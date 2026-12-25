@@ -1,0 +1,17 @@
+type Detail = { before: Integer, score: Integer, after: Integer }
+type Summary = { score: Integer }
+type Small = { slot: Summary? }
+mutable box: { name: String, slot: Detail? } = {
+	name = "one"
+	slot = { before = 1, score = 2, after = 3 }
+}
+use visible: Small = box
+assert visible.slot is not none
+use current = visible.slot
+console.log(current, current.score) -- prints: { score = 2 } 2
+box.slot = none
+console.log(current) -- prints: none
+box.slot = Detail { before = 4, score = 5, after = 6 }
+use alias: Summary? = box.slot
+alias = none
+console.log(box.slot, current) -- prints: none none

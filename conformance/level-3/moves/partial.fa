@@ -1,0 +1,7 @@
+mutable holder = { nested = { items = [1], count = 2 }, pair = ([3], 4) }
+let items = holder.nested.items
+let tupleItems = holder.pair[0]
+console.log(holder.nested.count, holder.pair[1], items, tupleItems) -- prints: 2 4 [1] [3]
+holder.nested.items = [5]
+holder.pair[0] = [6]
+console.log(holder) -- prints: { nested = { items = [5], count = 2 }, pair = ([6], 4) }

@@ -1,0 +1,16 @@
+function work = () => {
+	mutable object = { score = 2 }
+	use score = object.score
+	function add = (n: Integer) => { score += n }
+	add(3)
+	console.log(object.score) -- prints: 5
+	object.score = 10
+	add(4)
+	console.log(score) -- prints: 14
+	mutable batch = [1]
+	function append = (x: Integer) => { batch.push(x) }
+	append(2)
+	append(3)
+	console.log(batch) -- prints: [1, 2, 3]
+}
+work()

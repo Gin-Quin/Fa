@@ -1,0 +1,13 @@
+-- prints: [[2], [1]] [[1], [2]]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Array<Int53> = array(1)
+	local second: Array<Int53> = array(2)
+	local grid: Array<Array<Int53>> = array(first, second)
+	local original: Array<Array<Int53>> = copy(grid)
+	call array.swap(grid, 1, 0)
+	call array.swap(grid, 1, 1)
+	call console.log(grid, original)
+}

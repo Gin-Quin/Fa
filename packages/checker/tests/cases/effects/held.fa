@@ -1,0 +1,9 @@
+type Counter = { count: Integer }
+function remove = (values: Array<Counter>): Integer mutates values => {
+	values.clear()
+	1
+}
+function show = (x: Counter, y: Integer) => console.log(x.count, y)
+mutable a: Array<Counter> = [{ count = 1 }]
+use first = a[0]
+show(first, remove(a)) -- error: REF001

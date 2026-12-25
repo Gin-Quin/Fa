@@ -1,0 +1,8 @@
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Factory<T> = {
+	label: String
+	function duplicate = (value: T): T => copy value -- error: MEM003
+}
+
+let factory: Factory<Handle> = { label = "A" }
+console.log(factory.label)

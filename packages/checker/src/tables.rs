@@ -178,7 +178,11 @@ fn entry_key(entry: &Expression) -> Option<&Expression> {
 	Some(key)
 }
 
-fn same_literal(left: &Expression, right: &Expression) -> bool {
+pub(crate) fn different_keys(left: &Expression, right: &Expression) -> bool {
+	same_literal(left, left) && same_literal(right, right) && !same_literal(left, right)
+}
+
+pub(crate) fn same_literal(left: &Expression, right: &Expression) -> bool {
 	use ExpressionKind::*;
 	match (&left.kind, &right.kind) {
 		(Integer(a), Integer(b)) => a == b,
@@ -236,6 +240,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let source = body.temporary(map.span(), Type::Table(id))?;
 		let saved = Value::new(ExpressionKind::Local(source), Type::Table(id), map.span());
+		let identity = Box::new(key.expression.clone());
 		let position = if body.has_key(&map, &key) {
 			self.key_index(saved, key, false, span)
 		} else {
@@ -243,8 +248,12 @@ impl<'tree> Checker<'tree> {
 		};
 		let kind = ExpressionKind::Index {
 			array: Box::new(map.expression),
-			input: Some(crate::checked::IndexInput::Map(source)),
-			index: Box::new(position.expression),
+			input: Some(crate::checked::IndexInput::MapSlot {
+				table: source,
+				key: identity,
+				optional: false,
+			}),
+			index: crate::checked::Index::plain(position.expression),
 		};
 		let item = Value::new(kind, self.types.table_item(id), span)
 			.with(None, map.effects.then(position.effects));

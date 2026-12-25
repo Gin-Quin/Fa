@@ -33,7 +33,19 @@ fn lowered(source: &str, file: &str, target: Target, golden: bool) -> Option<Str
 	if tree.has_errors() {
 		return None;
 	}
-	let lowered = fa_lowering::lower(&checked.program?, file, &tree.source_map);
+	let lowered = match fa_lowering::lower(&checked.program?, file, &tree.source_map) {
+		Ok(program) => program,
+		Err(errors) => {
+			if golden
+				|| (target == Target::JavaScript
+					&& file.contains("conformance")
+					&& !errors.iter().all(|e| is_announced(&e)))
+			{
+				panic!("{file} ({target:?}): {errors:?}");
+			}
+			return None;
+		}
+	};
 	if let Err(errors) = fa_ir::validate(&lowered) {
 		panic!("{file} ({target:?}): {errors:#?}\n{lowered}");
 	}
@@ -158,8 +170,9 @@ fn a_template_without_parts_is_the_empty_string() {
 	// The parser makes "" a literal, so no source file gives this template.
 	let tree = parse("let text = \"\"");
 	let mut program = check(&tree, Target::JavaScript).program.unwrap();
-	let lower =
-		|program: &fa_checker::Program| fa_lowering::lower(program, "empty.fa", &tree.source_map);
+	let lower = |program: &fa_checker::Program| {
+		fa_lowering::lower(program, "empty.fa", &tree.source_map).unwrap()
+	};
 	let literal = lower(&program);
 	let [Statement::Declare { value, .. }] = program.entry.block.statements.as_mut_slice() else {
 		panic!("expected a declaration");

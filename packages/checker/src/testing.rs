@@ -45,6 +45,8 @@ pub fn check<'tree>(
 	suite.setup?;
 	// Initializers run at the start of each test, never at the top level.
 	Some(CheckedBody {
+		requirements: Vec::new(),
+		returned: None,
 		locals: vec![],
 		modules: vec![],
 		block: Block::default(),

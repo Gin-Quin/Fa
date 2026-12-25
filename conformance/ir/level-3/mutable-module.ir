@@ -1,0 +1,34 @@
+-- prints: changed 4
+-- prints: 4
+file "counter.fa"
+entry main
+
+function initial(): Int53 {
+	return 1
+}
+
+function add(): Void throws String {
+	mut slot: Int53 = module initial()
+	slot = add(slot, 3)
+	throw "changed"
+}
+
+function nested(): Void throws String {
+	mut slot: Int53 = module initial()
+	do {
+		call add()
+	} catch error: String {
+		call console.log(error, slot)
+	}
+}
+
+function main(): Void {
+	local count: Int53 = call initial()
+	expose count as initial
+	do {
+		call nested()
+	} catch error: String {
+		call console.log(error)
+	}
+	call console.log(count)
+}

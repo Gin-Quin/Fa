@@ -1,0 +1,17 @@
+function first = (items: Array<Integer>): (Integer in items)? => {
+	if items.length == 0 { return none }
+	use one = items[0]
+	one
+}
+mutable items = [1, 2]
+use item = first(items)
+if item is not none {
+	item += 10
+}
+console.log(items, first([])) -- prints: [11, 2] none
+let indirect = first
+use selected = indirect(items)
+if selected is not none {
+	selected += 1
+}
+console.log(items) -- prints: [12, 2]

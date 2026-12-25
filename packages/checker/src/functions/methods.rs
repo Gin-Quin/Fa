@@ -107,12 +107,56 @@ impl<'tree> Checker<'tree> {
 		for &member in members {
 			if let View::Function { name, is_predicate } = syntax::view(self.tree, member) {
 				if self.text(name) == "destroy" {
-					self.later(syntax::later("a `destroy` method", 3), name.span());
+					self.declare_destructor(owner, name, member, is_predicate);
 				} else {
 					self.declare_function(name, is_predicate, member, Some(owner));
 				}
 			}
 		}
+	}
+
+	/// A finalizer belongs to the written declaration, including its type
+	/// arguments. Reserve it even if no user call ever names this method.
+	fn declare_destructor(
+		&mut self,
+		owner: usize,
+		name: fa_parser::Name,
+		member: usize,
+		predicate: bool,
+	) {
+		let file = self.tree.source_map.file_index(name.start as usize);
+		if !self.modules.is_foreign(file) {
+			self.error(
+				codes::FOREIGN_DESTRUCTOR,
+				"Declare a `destroy` method in a `.foreign.fa` file",
+				name.span(),
+			);
+			return;
+		}
+		let valid = !predicate && syntax::function_generics(self.tree, member).is_empty()
+			&& syntax::specialized_signature(self.tree,member).is_ok_and(|s| {
+				matches!(s.parameters, [p] if matches!(syntax::parameter(self.tree,*p),syntax::Parameter::Untyped(n) if self.text(n)=="self"))
+					&& s.errors.is_none() && s.requirements.is_empty()
+			});
+		if !valid {
+			self.bad_destructor(name.span());
+			return;
+		}
+		if self.owned_function(owner, "destroy").is_some() {
+			self.error(
+				codes::DECLARED_TWICE,
+				"This type already has a `destroy` method",
+				name.span(),
+			);
+			return;
+		}
+		let id = FunctionId(self.functions.len() as u32);
+		self.reserve_function(name, false, member, Some(owner));
+		self.types.declare_destructor(owner, id);
+	}
+
+	pub(super) fn bad_destructor(&mut self, span: SourceSpan) {
+		self.error(codes::DESTRUCTOR_SIGNATURE,"Write `function destroy = (self) => { … }`. It takes only `self`, returns `Void` and cannot throw",span);
 	}
 
 	pub fn owned_function(&self, owner: usize, name: &str) -> Option<FunctionId> {
@@ -293,6 +337,7 @@ impl<'tree> Checker<'tree> {
 		for (member, method, function) in methods {
 			body.facts = before.clone();
 			let mut branch = Supplied {
+				gathered: supplied.gathered.clone(),
 				locals: supplied.locals.clone(),
 				statements: Vec::new(),
 				effects: Effects::NONE,

@@ -6,7 +6,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, Field, LocalId, ObjectId, ObjectPart, PathStep, Statement, Type, UnionSource,
+	Category, ExpressionKind, Field, LocalId, ObjectId, ObjectPart, PathStep, Statement, Type,
+	UnionSource,
 };
 use crate::codes;
 use crate::facts::Proof;
@@ -15,7 +16,7 @@ use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
 use crate::statements;
-use crate::syntax::{self, BindingPattern, Member, Parameter, View, later};
+use crate::syntax::{self, BindingPattern, Member, Parameter, View};
 use crate::values::{Effects, Value, Wants};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub struct Bindings {
 	kind: LocalKind,
 	names: Vec<Name>,
 	has_array: bool,
+	stored_structures: usize,
 	context: Context,
 }
 
@@ -43,6 +45,7 @@ impl Bindings {
 			effects: Effects::NONE,
 			names: Vec::new(),
 			has_array: false,
+			stored_structures: 0,
 			context,
 			kind,
 		}
@@ -62,8 +65,6 @@ impl Bindings {
 		}
 	}
 }
-
-pub(crate) const REFERENCE_BINDING: syntax::Later = later("a reference binding", 3);
 
 pub(crate) fn declaration_kind(kind: DeclarationKind) -> Option<LocalKind> {
 	match kind {
@@ -85,7 +86,11 @@ impl<'tree> Checker<'tree> {
 		let (kind, context) = match kind {
 			DeclarationKind::Use => (LocalKind::Let, Context::Reference),
 			DeclarationKind::MutableUse => {
-				self.later(REFERENCE_BINDING, self.span(pattern));
+				self.error(
+					codes::EXPECTED_PLACE,
+					"Write a separate `mutable use` for each reference",
+					self.span(pattern),
+				);
 				self.recover_pattern(body, pattern);
 				return None;
 			}
@@ -182,6 +187,8 @@ impl<'tree> Checker<'tree> {
 			return self.bind_name(body, bindings, name, value);
 		}
 		self.inferred_type(value.value_type(), span)?;
+		let start = bindings.statements.len();
+		let before = bindings.stored_structures;
 		let source = if matches!(bindings.context, Context::Iteration | Context::Reference) {
 			value
 		} else {
@@ -191,7 +198,19 @@ impl<'tree> Checker<'tree> {
 		};
 		self.nested(span, 1, |checker| {
 			checker.bind_parts(body, bindings, pattern, source)
-		})
+		})?;
+		// Looking through an array to bind plain fields borrows the items.
+		// Only a pattern retaining structural data needs the whole source.
+		if bindings.stored_structures > before
+			&& let Some(Statement::Declare { value, .. }) = bindings.statements.get_mut(start)
+			&& self
+				.types
+				.array_item(value.value_type)
+				.is_some_and(|item| self.types.ownership(item) == Category::Structure)
+		{
+			value.kind = ExpressionKind::StoreItems(Box::new(value.clone()));
+		}
+		Some(())
 	}
 
 	fn bind_name(
@@ -214,6 +233,11 @@ impl<'tree> Checker<'tree> {
 		if bindings.context == Context::Reference {
 			bindings.push(self.borrow_place(body, Some(name), None, value, false)?);
 			return Some(());
+		}
+		if bindings.context == Context::Declaration
+			&& self.types.ownership(value.value_type()) == Category::Structure
+		{
+			bindings.stored_structures += 1;
 		}
 		let local = self.declare(body, name, bindings.kind, Some(value.value_type()))?;
 		if value.effects.completes {
@@ -302,11 +326,26 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 						let part = Value::array_read(value.clone(), None, index, item_type, span);
+						let start = bindings.statements.len();
+						let before = bindings.stored_structures;
 						self.bind_pattern(body, bindings, item, part)?;
+						if bindings.stored_structures > before
+							&& self.types.ownership(item_type) == Category::Structure
+							&& let Some(Statement::Declare { value, .. }) =
+								bindings.statements.get_mut(start)
+						{
+							// The outer input already contributes all its items.
+							value.kind = ExpressionKind::Copy(Box::new(value.clone()));
+						}
 					}
 					if let Some(rest) = rest {
 						let tail = self.array_rest(value, items.len(), item_type, self.span(rest));
+						let before = bindings.stored_structures;
 						self.bind_pattern(body, bindings, rest, tail)?;
+						if self.types.ownership(item_type) == Category::Ordinary {
+							// A fresh tail of ordinary items retains no input storage.
+							bindings.stored_structures = before;
+						}
 					}
 					return Some(());
 				}

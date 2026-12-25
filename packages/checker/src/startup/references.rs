@@ -1,0 +1,143 @@
+//! Module references share the selection ABI of borrowed results. The
+//! declaration evaluates its keys once. A reader imports both the selection
+//! and the original module slot, even through a chain of namespace aliases.
+
+use fa_parser::{Name, SourceSpan};
+
+use super::Initializer;
+use crate::check::{Checker, checked_body};
+use crate::checked::{Block, ExpressionKind, LocalId, Returned, Statement};
+use crate::codes;
+use crate::references::ModuleReference;
+use crate::scopes::{Body, LocalKind, ReturnRule};
+use crate::syntax::{self, View};
+use crate::values::Value;
+
+impl<'tree> Checker<'tree> {
+	/// A standalone reference is normally checked at its statement, where
+	/// earlier assignments and index proofs are available. Do not lift it
+	/// into an initializer for a read which is already forbidden.
+	pub(crate) fn read_module(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: Name,
+		span: SourceSpan,
+	) -> Option<Value> {
+		if !matches!(
+			body.return_rule,
+			ReturnRule::TopLevel | ReturnRule::Initializer
+		) && let Some(value) = self.globals.values.get(&name)
+			&& !value.required
+			&& matches!(value.state, super::State::Pending)
+			&& let View::Use {
+				mutable, source, ..
+			} = syntax::view(self.tree, value.index)
+		{
+			let indexed = self.in_declaration(name, |checker| {
+				let View::Index { target, .. } = syntax::view(checker.tree, source) else {
+					return false;
+				};
+				syntax::identifier(checker.tree, target)
+					.and_then(|id| checker.modules.lookup(checker.text(id)))
+					.and_then(|owner| checker.globals.values.get(&owner))
+					.is_some_and(|v| v.kind == LocalKind::Mutable)
+			});
+			if mutable || indexed {
+				self.module_reference_error(
+					if mutable {
+						codes::CAPTURED_MUTABLE_REFERENCE
+					} else {
+						codes::MODULE_REFERENCE
+					},
+					span,
+				);
+				return None;
+			}
+		}
+		let local = self.module_local(body, name)?;
+		self.local_value(body, local, span)
+	}
+
+	pub(crate) fn module_reference_error(&mut self, code: &'static str, span: SourceSpan) {
+		self.error(code, "This module reference may change before the function runs. Obtain it inside the function or pass it as an argument", span);
+	}
+
+	pub(super) fn connect_reference(
+		&mut self,
+		body: &mut Body<'tree>,
+		local: LocalId,
+		name: Name,
+	) -> Option<()> {
+		if let Some(reference) = self.globals.references.get(&name).cloned() {
+			let root = self.module_local(body, reference.owner)?;
+			reference.install(body, local, root);
+		}
+		Some(())
+	}
+
+	pub(super) fn reference_initializers(
+		&mut self,
+		mut body: Body<'tree>,
+		mut statements: Vec<Statement>,
+		names: &[Name],
+	) -> Option<Vec<Initializer>> {
+		let first = *names.first()?;
+		// In a pattern, only the first borrow evaluates the source. All
+		// projections below it have fixed field names or literal indices.
+		if names.len() > 1 {
+			let source = statements.remove(0);
+			let Statement::Borrow { local, .. } = source else {
+				return None;
+			};
+			let init = self.selection_initializer(&body, vec![source], local, first)?;
+			self.globals.pattern_sources.push((init.id, first));
+			self.connect(&mut body, local, init);
+		}
+		let mut results = Vec::new();
+		for &name in names {
+			let local = body.lookup(self.text(name))?;
+			let slot = body.local(local)?;
+			let root = slot.item_of?;
+			let id = body.modules.iter().find(|(id, _)| *id == root)?.1;
+			let owner = self.globals.name_of(id)?;
+			let register = ModuleReference::new(&body, local, owner)?;
+			let init = self.selection_initializer(&body, statements.clone(), local, name)?;
+			self.globals.values.get_mut(&name)?.kind = slot.kind;
+			self.globals.references.insert(name, register);
+			results.push(init);
+		}
+		Some(results)
+	}
+
+	fn selection_initializer(
+		&mut self,
+		body: &Body<'tree>,
+		statements: Vec<Statement>,
+		local: LocalId,
+		name: Name,
+	) -> Option<Initializer> {
+		let span = name.span();
+		let slot = body.local(local)?;
+		let ty = slot.value_type?;
+		let root = slot.item_of?;
+		let owner = body.local(root)?.value_type?;
+		let selection = body.facts.references.selection(local, owner)?;
+		let block = Block {
+			statements,
+			result: Some(Box::new(
+				Value::new(ExpressionKind::Local(local), ty, span).expression,
+			)),
+		};
+		let mut checked = checked_body(body.clone(), block)?;
+		checked.returned = Some(Box::new(Returned {
+			owner: Value::new(ExpressionKind::Local(root), owner, span).expression,
+			selection,
+		}));
+		let id = self.generated_function("reference", span, 0, ty, checked);
+		Some(Initializer {
+			id,
+			ty,
+			interval: None,
+		})
+	}
+}

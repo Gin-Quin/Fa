@@ -1,0 +1,13 @@
+type Counter = { score: Integer }
+function overwrite = (items: Array<Counter>) mutates items[0] => {
+	if items.length > 0 { items[0] = { score = 0 } }
+}
+function forward = (...items: Counter) mutates items => {
+	overwrite(items) -- error: EFF016
+}
+function increment = (...items: Counter) mutates items => {
+	for item in items { item.score += 1 }
+}
+type Fixed = { readonly score: Integer }
+mutable fixed = [Fixed { score = 1 }]
+increment(...fixed) -- error: E-OBJ-10

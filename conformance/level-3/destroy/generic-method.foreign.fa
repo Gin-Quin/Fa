@@ -1,0 +1,8 @@
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Box<T> = {
+	item: T
+	function take = (self): T => self.item -- error: MEM002
+}
+
+let owned: Box<Handle> = { item = Handle { id = 1 } }
+console.log(owned.item.id)

@@ -1,0 +1,12 @@
+mutable numbers = [1, 2, 3]
+use first = numbers[0]
+
+function read = (item: Integer in numbers): Integer => item
+function inside = (): Integer => {
+	use item = numbers.get(0)
+	item ?? 0
+}
+
+console.log(read(first), inside(), [1, 2].map((n) => n + first)) -- prints: 1 1 [2, 3]
+numbers.clear()
+console.log(inside()) -- prints: 0

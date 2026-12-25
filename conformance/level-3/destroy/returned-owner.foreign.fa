@@ -1,0 +1,15 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+function tickets = () => [Ticket { id = 1 }, Ticket { id = 2 }]
+function first = (items: Array<Ticket> = tickets()): Ticket in items throws IndexError =>
+	try items[0]
+function display = () requires ticket: Ticket => console.log("read", ticket.id)
+function run = (): Void throws IndexError => {
+	provide Ticket = try first(tickets())
+	display()
+	console.log("done")
+}
+run() catch _ => console.log("failed")
+-- prints: read 1
+-- prints: done
+-- prints: close 1
+-- prints: close 2

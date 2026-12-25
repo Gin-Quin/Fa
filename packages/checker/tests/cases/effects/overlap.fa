@@ -1,0 +1,7 @@
+type Player = { score: Integer, other: Integer }
+function set = (p: Player, x: Integer) mutates p.score => {
+	p.score = x
+}
+mutable player: Player = { score = 1, other = 2 }
+set(player, player.other)
+set(player, player.score) -- error: REF013

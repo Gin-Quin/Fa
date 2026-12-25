@@ -1,0 +1,18 @@
+function write = (items: Array<Integer>, index: Integer) throws IndexError mutates items[index] => {
+	try items[index] += 10
+}
+function forward = (items: Array<Integer>, i: Integer) throws IndexError mutates items[i] => {
+	try write(items, i)
+}
+mutable items = [1, 2, 3]
+for item, index in items {
+	try forward(items, index)
+	console.log(item)
+}
+-- prints: 11
+-- prints: 12
+-- prints: 13
+try write(items, -1)
+write(items, 5) catch _ => console.log("miss")
+-- prints: miss
+console.log(items) -- prints: [11, 12, 23]

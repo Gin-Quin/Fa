@@ -1,0 +1,12 @@
+type State = { value: Integer }
+function get = (): Integer requires state: State => state.value
+type Getter = () => Integer requires s: State
+function make = (): Getter => () => get()
+function read = (getValue: Getter): Integer requires state: State => getValue()
+mutable state = State { value = 2 }
+provide State = state
+let getter = make()
+state.value += 1
+console.log(read(getter)) -- prints: 3
+provide State = { value = 5 }
+console.log(read(getter)) -- prints: 5

@@ -1,0 +1,8 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+mutable items = [Handle { id = 2 }, Handle { id = 1 }, Handle { id = 3 }]
+items.sortInPlace((a, b) => a.id - b.id)
+console.log(items[0].id, items[1].id, items[2].id)
+-- prints: 1 2 3
+-- prints: close 1
+-- prints: close 2
+-- prints: close 3

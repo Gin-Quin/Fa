@@ -1,0 +1,9 @@
+function looped = (count: Integer) => {
+	mutable values: Array<Integer?> = [3, none]
+	mutable use slot = values[0]
+	for index in 0..count {
+		slot = index -- error: REF022
+		reuse slot = values.get(index)
+	}
+	console.log(values)
+}

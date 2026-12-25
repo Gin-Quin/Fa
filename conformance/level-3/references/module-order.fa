@@ -1,0 +1,7 @@
+function read = (): Integer => width
+
+console.log(read()) -- prints: 2
+use width = size.width
+mutable size = { width = 2 }
+size.width = 3
+console.log(width, size.width, read()) -- prints: 3 3 3

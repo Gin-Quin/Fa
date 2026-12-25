@@ -1,0 +1,6 @@
+function read = (action: () => Integer): Integer => action()
+function size = (items: Array<Integer>): Integer => {
+	function named = (): Integer => items.length
+	read(named) + read(() => items.length)
+}
+console.log(size([1, 2, 3])) -- prints: 6

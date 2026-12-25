@@ -1,0 +1,13 @@
+type Problem = Errors { Empty }
+function require = (flag: Boolean) throws Problem => {
+	if flag { throw Problem.Empty }
+}
+function select = (flag: Boolean): Array<Integer> => {
+	let items = [4]
+	do {
+		let first = items -- error: MEM004
+		require(flag)
+		first
+	} catch _ => items
+}
+console.log(select(false))

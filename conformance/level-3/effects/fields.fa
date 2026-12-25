@@ -1,0 +1,10 @@
+type Player = { score: Integer, tasks: Array<String> }
+function reset = (players: Array<Player>) mutates players[..].score => {
+	for player in players {
+		player.score = 0
+	}
+}
+mutable team: Array<Player> = [{ score = 1, tasks = ["a"] }, { score = 3, tasks = ["b"] }]
+use first = try team[0].tasks[0]
+reset(team)
+console.log(first, team[1].score) -- prints: a 0

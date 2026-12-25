@@ -83,7 +83,12 @@ const GLOBALS: [&str; 15] = [
 ];
 
 fn collect_tags(value_type: &Type, tags: &mut BTreeSet<String>) {
-	for record in value_type.records() {
+	for record in value_type
+		.alternatives()
+		.iter()
+		.filter(|ty| !matches!(ty, Type::Recursive(_)))
+		.flat_map(Type::records)
+	{
 		if let Kind::Tagged(tag) = record.kind() {
 			tags.insert(tag.into());
 		}
@@ -126,6 +131,9 @@ impl Names {
 			})
 			.collect();
 		let mut tags = BTreeSet::new();
+		for definition in program.layouts.definitions() {
+			collect_tags(definition, &mut tags);
+		}
 		for function in &program.functions {
 			collect_tags(&function.result, &mut tags);
 			for local in &function.locals {

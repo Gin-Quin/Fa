@@ -1,0 +1,23 @@
+type Counter = { score: Integer }
+type Change = (item: Counter) => Void mutates item.score
+type Visit = (item: Counter) => Void
+mutable shared = Counter { score = 1 }
+function apply = (action: Change, depth: Integer): Void mutates shared.score => {
+	if depth > 0 {
+		apply((item) => { item.score += 1 }, depth - 1)
+	}
+	action(shared)
+}
+function local = (action: Visit, depth: Integer): Void => {
+	if depth > 0 {
+		local((item) => { item.score += 3 }, depth - 1)
+	}
+	mutable counter = Counter { score = 1 }
+	action(counter)
+	console.log(counter.score)
+}
+apply((item) => { item.score += 2 }, 2)
+console.log(shared.score)                   -- prints: 5
+local((item) => console.log(item.score), 1) -- prints: 4
+-- prints: 1
+-- prints: 1

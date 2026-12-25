@@ -1,0 +1,19 @@
+type Counter = { score: Integer }
+mutable global = Counter { score = 1 }
+mutable many = [Counter { score = 2 }]
+function increment = (...items: Counter) mutates items => {
+	for item in items { item.score += 1 }
+	console.log(global.score, many.length)
+}
+function test = () mutates global, many => {
+	increment(global)  -- error: REF013
+	increment(...many) -- error: REF013
+}
+function change = (read: () => Integer, ...items: Counter) mutates items => {
+	for item in items { item.score += 1 }
+	console.log(read())
+}
+function captured = () => {
+	mutable local = Counter { score = 1 }
+	change(() => local.score, local) -- error: REF013
+}

@@ -217,6 +217,7 @@ impl<'tree> Checker<'tree> {
 		let last = signatures.last()?;
 		let result = last.result;
 		let errors = self.types.union(signatures.iter().map(|step| step.errors));
+		let access = self.chain_access(&signatures);
 		let (checked, guarantees) = self.chain_body(&steps, &signatures, errors, span, None)?;
 		let id = self.generated_function(
 			"compose",
@@ -233,6 +234,7 @@ impl<'tree> Checker<'tree> {
 			result,
 			errors,
 			contract: Contract {
+				access,
 				fields: first.contract.fields.clone(),
 				preconditions: first.contract.preconditions.clone(),
 				guarantees,
@@ -292,6 +294,26 @@ impl<'tree> Checker<'tree> {
 		Some(signatures)
 	}
 
+	fn chain_access(&self, signatures: &[FunctionType]) -> Box<crate::access::Access> {
+		let mut access = signatures[0].contract.access.clone();
+		for step in &signatures[1..] {
+			access.then(&step.contract.access);
+			for &ty in step.requirements() {
+				if !access
+					.requirements
+					.iter()
+					.any(|&a| self.same_requirement(a, ty))
+				{
+					access.requirements.push(ty);
+				}
+			}
+		}
+		access
+			.requirements
+			.sort_by_cached_key(|&ty| self.requirement_order(ty));
+		access
+	}
+
 	fn chain_body(
 		&mut self,
 		steps: &[Value],
@@ -310,14 +332,26 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let offset = body.locals.len();
+		let access = self.chain_access(signatures);
+		body.access.interface = access.bound(&[], &[], offset);
 		body.errors = errors;
 		let mut inputs = Vec::new();
-		for &ty in &first.parameters {
+		for (i, &ty) in first.parameters.iter().enumerate() {
 			let local = body
-				.declare("", span, LocalKind::Parameter, Some(ty))
+				.declare(
+					"",
+					span,
+					if first.mutates(i) {
+						LocalKind::Mutable
+					} else {
+						LocalKind::Parameter
+					},
+					Some(ty),
+				)
 				.ok()?;
 			inputs.push(self.local_value(&mut body, local, span)?);
 		}
+		self.wrapper_requirements(&mut body, &access, span)?;
 		let sides = first.inputs(&mut body, offset)?;
 		first.contract.assume(&mut body, &sides);
 		let result_side = Interval::of_type(result).map(|interval| Side {
@@ -329,10 +363,10 @@ impl<'tree> Checker<'tree> {
 		let mut output = if let Some((target, defaults)) = entry {
 			// Prove the public contract against the declared types.
 			// The implementation accepts optional slots for omissions.
-			let fact = self.invocation_fact(&mut body, first, &inputs, at)?;
+			let fact = self.invocation_fact(&mut body, first, &mut inputs, at, None)?;
 			let mut arguments = Vec::new();
 			for (position, mut input) in inputs.into_iter().enumerate() {
-				if let Some(DefaultArgument::Entry(default)) = defaults[position] {
+				if let Some(Some(DefaultArgument::Entry(default))) = defaults.get(position) {
 					body.locals[position].value_type = Some(default.incoming);
 					input.expression.value_type = default.incoming;
 				}
@@ -345,7 +379,7 @@ impl<'tree> Checker<'tree> {
 			Value::new(call, first.result, at).called(fact, Effects::NONE)
 		} else {
 			let callee = self.local_value(&mut body, LocalId(0), at)?;
-			self.invoke(&mut body, first, callee, inputs, Effects::NONE, at)?
+			self.invoke(&mut body, first, (callee, None), inputs, Effects::NONE, at)?
 		};
 		let mut guarantees = Vec::new();
 		for (i, step) in signatures.iter().enumerate().skip(1) {
@@ -398,13 +432,23 @@ impl<'tree> Checker<'tree> {
 					.collect();
 			}
 			let local = self.bind_argument(&mut body, expected, argument, &mut statements)?;
+			if step.mutates(0) {
+				body.locals[local.0 as usize].kind = LocalKind::Mutable;
+			}
 			let input = self.local_value(&mut body, local, at)?;
 			let callee = if entry.is_some() {
 				steps[i].clone()
 			} else {
 				self.local_value(&mut body, LocalId(i as u32), at)?
 			};
-			output = self.invoke(&mut body, step, callee, vec![input], Effects::NONE, at)?;
+			output = self.invoke(
+				&mut body,
+				step,
+				(callee, None),
+				vec![input],
+				Effects::NONE,
+				at,
+			)?;
 		}
 		let mut block = output.into_block().block;
 		block.statements.splice(..0, statements);

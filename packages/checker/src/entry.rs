@@ -50,7 +50,11 @@ impl<'tree> Checker<'tree> {
 				return None;
 			};
 			let local = self.module_local(body, name)?;
-			block.block.result = Some(Box::new(self.local_value(body, local, span)?.expression));
+			// The configuration reader takes a snapshot of the exported
+			// binding. Other initializers can still observe that binding.
+			block.block.result = Some(Box::new(
+				self.local_value(body, local, span)?.copied().expression,
+			));
 			return Some(());
 		}
 		let function = export.and_then(|name| {
@@ -73,6 +77,14 @@ impl<'tree> Checker<'tree> {
 		let entry = &self.functions[index];
 		let checked = entry.checked.as_ref()?;
 		let (ty, errors) = (checked.result, checked.body.errors);
+		if !checked.body.requirements.is_empty() {
+			self.error(
+				codes::ENTRY_REQUIREMENT,
+				"The entry function must provide its own requirements",
+				span,
+			);
+			return None;
+		}
 		let parameters = entry.parameters();
 		let takes_arguments = matches!(parameters,[p] if p.value_type==Some(argv.value_type()));
 		let integer = Type::Integer(IntegerBase::Integer.whole(self.target));
@@ -88,7 +100,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let id = FunctionId(index as u32);
 		let values: Vec<_> = takes_arguments.then_some(argv).into_iter().collect();
-		self.call_clauses(id, body, &values, span)?;
+		self.call_clauses(id, body, &values, span, false)?;
 		if block.effects.completes {
 			body.errors = self.types.union([body.errors, errors]);
 			let call = ExpressionKind::Call {

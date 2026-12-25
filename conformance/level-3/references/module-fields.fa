@@ -1,0 +1,10 @@
+mutable user = { address = { city = "Paris" }, age = 20 }
+use address = user.address
+use { age } = user
+function describe = (): String => "{address.city} {age}"
+function next = () mutates user.age => { age += 1 }
+
+console.log(describe()) -- prints: Paris 20
+user = { address = { city = "Lyon" }, age = 30 }
+next()
+console.log(describe(), user.age) -- prints: Lyon 31 31

@@ -9,8 +9,8 @@ use fa_codebase_parser::{Codebase, Layout};
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{
-	ArrayStorage, Body as CheckedBody, IntegerBase, IntegerType, Kind, Local, MAXIMUM_DEPTH,
-	Program, Target, Type, Types, UnionSource,
+	ArrayStorage, Body as CheckedBody, Executable, IntegerBase, IntegerType, Kind, Local,
+	MAXIMUM_DEPTH, Program, Target, Type, Types, UnionSource,
 };
 use crate::codes;
 use crate::constants::ConstantError;
@@ -43,6 +43,8 @@ pub struct Checker<'tree> {
 	/// Type declaration containing the field type or default being read.
 	pub type_scope: Option<usize>,
 	pub globals: crate::startup::Globals,
+	pub exclusive: Vec<crate::access::Exclusive>,
+	pub callbacks: crate::functions::Callbacks,
 	/// Typed field defaults wait until their owning type is known.
 	pub field_defaults: Vec<(Name, usize, Type, Option<usize>)>,
 	/// Names introduced by top-level declarations, including destructuring.
@@ -198,14 +200,22 @@ fn check_sources<'tree>(
 	// added members to Error, check again with their positions reserved up front.
 	let mut expected = Vec::new();
 	let mut executable = None;
+	let mut callbacks = crate::functions::Callbacks::default();
 	for _ in 0..MAXIMUM_DEPTH {
 		let mut checker = Checker::new(tree, modules(), target, ErrorTypes::new(expected));
-		let (body, tests) = checker.check_entries(roots, entry);
+		checker.callbacks = callbacks;
+		let (body, tests, executable_code) = checker.check_entries(roots, entry);
+		let replay = checker.resolve_callbacks();
+		callbacks = std::mem::take(&mut checker.callbacks);
+		if replay {
+			expected = checker.error_types.found;
+			continue;
+		}
 		if executable.is_none() && !checker.error_types.complete() {
 			expected = checker.error_types.found;
 			continue;
 		}
-		let candidate = checker.finish(body, tests);
+		let candidate = checker.finish(body, tests, executable_code);
 		if checker.error_types.complete() {
 			checker.report_folder_conflicts(roots);
 			return checker.validated(executable.unwrap_or(candidate));
@@ -220,7 +230,7 @@ fn check_sources<'tree>(
 		program: None,
 		diagnostics: vec![
 			Diagnostic::error(
-				"Too many dependent error specializations",
+				"Too many dependent function or error specializations",
 				syntax::span(tree, roots[entry]),
 			)
 			.with_code(codes::DEPTH_LIMIT),
@@ -251,6 +261,8 @@ impl<'tree> Checker<'tree> {
 			top_level_values: Vec::new(),
 			reflected_locals: Vec::new(),
 			globals: Default::default(),
+			exclusive: Vec::new(),
+			callbacks: Default::default(),
 			field_defaults: Vec::new(),
 			depth: 0,
 			depth_errors: 0,
@@ -264,11 +276,11 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		roots: &[usize],
 		entry: usize,
-	) -> (Option<CheckedBody>, Vec<crate::checked::Test>) {
+	) -> (Option<CheckedBody>, Vec<crate::checked::Test>, Executable) {
 		let tree = self.tree;
 		self.declare_modules(roots, entry);
 		if self.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
-			return (None, vec![]);
+			return (None, vec![], Executable::default());
 		}
 		self.check_declarations(0, 0);
 		let statements = syntax::module(tree, roots[entry]);
@@ -279,8 +291,9 @@ impl<'tree> Checker<'tree> {
 		} else {
 			statements::top_level(self, statements, roots[entry])
 		};
-		self.finish_functions();
-		(entry, tests)
+		let executable = self.finish_functions();
+		self.check_exclusive_calls();
+		(entry, tests, executable)
 	}
 
 	pub fn text(&self, name: Name) -> &'tree str {
@@ -644,6 +657,10 @@ impl<'tree> Checker<'tree> {
 
 	fn read_type_expression(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let span = self.span(index);
+		if syntax::reference_type(self.tree, index).is_some() {
+			self.error(codes::STORED_REFERENCE, "A stored type owns its fields and elements. Use `in` on a reference binding, parameter or result", span);
+			return None;
+		}
 		if let View::Name(name) = syntax::view(self.tree, index)
 			&& let Some(argument) = self.bound_type(self.text(name))
 		{
@@ -1086,6 +1103,7 @@ impl<'tree> Checker<'tree> {
 	/// Reports the parameters and the local values never read. Called only for a body checked
 	/// without error: in a body with one, a use may be missing because of it.
 	pub fn report_unused(&mut self, body: &Body<'tree>) {
+		self.escaping_writes(body);
 		for local in body.unused() {
 			let message = format!(
 				"`{}` is never used: remove it, or start its name with `_`",
@@ -1099,6 +1117,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		mut entry: Option<CheckedBody>,
 		mut tests: Vec<crate::checked::Test>,
+		executable: Executable,
 	) -> Checked {
 		let mut functions: Option<Vec<_>> = self
 			.functions
@@ -1110,11 +1129,13 @@ impl<'tree> Checker<'tree> {
 		}
 		let diagnostics = std::mem::take(&mut self.diagnostics);
 		self.check_generic_bodies();
+		self.types.set_open_error(self.error_types.all);
 		let program = match (functions, entry) {
 			(Some(functions), Some(entry)) => Some(Program {
 				target: self.target,
 				types: std::mem::take(&mut self.types),
 				functions,
+				executable,
 				entry,
 				tests,
 			}),
@@ -1147,29 +1168,70 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 	let locals = body
 		.locals
 		.into_iter()
+		.enumerate()
 		.map(
-			|LocalState {
-			     name,
-			     value_type,
-			     kind,
-			     item_of,
-			     capture_from,
-			     direct_function,
-			     is_read,
-			     ..
-			 }| {
+			|(
+				position,
+				LocalState {
+					name,
+					value_type,
+					kind,
+					item_of,
+					capture_from,
+					direct_function,
+					is_provider,
+					is_read,
+					..
+				},
+			)| {
 				Some(Local {
+					is_temporary: name.is_empty() && !is_provider,
+					projection: body
+						.access
+						.projections
+						.get(&crate::checked::LocalId(position as u32))
+						.copied()
+						.map(Box::new),
+					dependent: body
+						.access
+						.interface
+						.dependent(position)
+						.cloned()
+						.map(Box::new),
+					writes_through: body.access.interface.mutates(position)
+						|| body
+							.access
+							.requirement(crate::checked::LocalId(position as u32))
+							.is_some_and(|ty| body.access.interface.writes_requirement(ty))
+						|| body
+							.access
+							.captures
+							.writes(crate::checked::LocalId(position as u32))
+						|| (matches!(kind, LocalKind::Mutable | LocalKind::ReadOnlyModule(_))
+							&& body.modules.iter().any(|(id, _)| id.0 as usize == position)),
 					name: name.to_string(),
 					is_binding: kind == LocalKind::Binding,
 					is_capture: capture_from.is_some() && is_read,
 					direct_function: direct_function && capture_from.is_none(),
 					item_of,
-					value_type: value_type?,
+					value_type: body
+						.access
+						.views
+						.get(&crate::checked::LocalId(position as u32))
+						.map(|view| view.storage)
+						.unwrap_or(value_type?),
 				})
 			},
 		)
 		.collect::<Option<Vec<_>>>()?;
 	Some(CheckedBody {
+		requirements: body
+			.access
+			.requirements
+			.into_iter()
+			.map(|(_, local)| local)
+			.collect(),
+		returned: body.access.returned,
 		modules: body.modules,
 		locals,
 		block,

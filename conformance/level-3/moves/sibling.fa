@@ -1,0 +1,9 @@
+function bundle = (first: Boolean): { items: Array<Integer>, count: Integer } => {
+	let items = [3, 5]
+	if first {
+		{ items, count = items.length }
+	} else {
+		{ count = items.length, items }
+	}
+}
+console.log(bundle(true).count, bundle(false).items) -- prints: 2 [3, 5]

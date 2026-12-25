@@ -18,10 +18,12 @@ use crate::syntax::{self, View};
 use crate::values::Wants;
 
 mod patterns;
+mod references;
 
 #[derive(Default)]
 pub struct Globals {
 	values: HashMap<Name, Declaration>,
+	references: HashMap<Name, crate::references::ModuleReference>,
 	names: Vec<Name>,
 	/// Every name of a pattern shares one initializer for the source and defaults.
 	pub(super) patterns: HashMap<usize, Vec<Name>>,
@@ -53,15 +55,13 @@ struct Initializer {
 	interval: Option<Interval>,
 }
 
-fn initial_interval(kind: LocalKind, ty: Type, interval: Option<Interval>) -> Option<Interval> {
-	if kind == LocalKind::Let && !matches!(ty, Type::Union(_)) {
-		interval
-	} else {
-		None
-	}
-}
-
 impl Globals {
+	pub(crate) fn name_of(&self, id: FunctionId) -> Option<Name> {
+		self.values.iter().find_map(|(&name, value)| {
+			matches!(value.state, State::Ready(init) if init.id == id).then_some(name)
+		})
+	}
+
 	pub fn register(&mut self, name: Name, index: usize, kind: LocalKind, required: bool) {
 		self.names.push(name);
 		self.values.insert(
@@ -134,7 +134,7 @@ impl<'tree> Checker<'tree> {
 			return bound;
 		}
 		matches!(syntax::view(self.tree, index),
-			View::Declaration { name, .. } if self.bind_module_value(body, name))
+			View::Declaration { name, .. } | View::Use { name, .. } if self.bind_module_value(body, name))
 	}
 
 	fn bind_module_value(&mut self, body: &mut Body<'tree>, name: Name) -> bool {
@@ -148,51 +148,56 @@ impl<'tree> Checker<'tree> {
 		};
 		if let Some(local) = self.declare(body, name, value.kind, init.map(|i| i.ty))
 			&& let Some(init) = init
+			&& !body.modules.contains(&(local, init.id))
 		{
 			self.connect(body, local, init);
+			self.connect_reference(body, local, name);
 		}
 		true
 	}
 
 	pub fn module_local(&mut self, body: &mut Body<'tree>, name: Name) -> Option<LocalId> {
-		let init = self.initializer(name)?;
+		let mut init = self.initializer(name)?;
 		if let Some(&(local, _)) = body.modules.iter().find(|(_, id)| *id == init.id) {
 			return Some(local);
 		}
 		let local = body.temporary(name.span(), init.ty)?;
 		let kind = self.globals.values[&name].kind;
-		let needs_effect = kind == LocalKind::Mutable && body.return_rule != ReturnRule::TopLevel;
-		body.locals[local.0 as usize].kind = if needs_effect || !self.modules.can_write(name) {
+		// Entry sees each freshly initialized value. A function can run
+		// after any number of writes, so only immutable facts carry over.
+		if body.return_rule != ReturnRule::TopLevel && kind != LocalKind::Let {
+			init.interval = None;
+		}
+		body.locals[local.0 as usize].kind = if !self.modules.can_write(name) {
 			LocalKind::ReadOnlyModule(name)
 		} else {
 			kind
 		};
 		self.connect(body, local, init);
+		self.connect_reference(body, local, name)?;
 		Some(local)
 	}
 
 	pub fn refuse_module_write<T>(&mut self, name: Name, span: SourceSpan) -> Option<T> {
-		if self.modules.can_write(name) {
-			self.later(
-				syntax::later("a mutation effect on a module value", 3),
-				span,
-			);
-		} else {
-			self.error(
-				codes::PRIVATE_WRITE,
-				"Only the declaring file can change a namespace member",
-				span,
-			);
-		}
+		debug_assert!(!self.modules.can_write(name));
+		self.error(
+			codes::PRIVATE_WRITE,
+			"Only the declaring file can change a namespace member",
+			span,
+		);
 		None
 	}
 
 	fn connect(&self, body: &mut Body<'tree>, local: LocalId, init: Initializer) {
 		body.modules.push((local, init.id));
 		if let Some(range) = self.fact_range(init.ty) {
-			let side = Side::within(init.interval.unwrap_or(range));
-			body.facts
-				.declare(local, range, side, matches!(init.ty, Type::Union(_)));
+			let union = matches!(init.ty, Type::Union(_));
+			let start = if union {
+				range
+			} else {
+				init.interval.unwrap_or(range)
+			};
+			body.facts.declare(local, range, Side::within(start), union);
 		}
 	}
 
@@ -254,7 +259,22 @@ impl<'tree> Checker<'tree> {
 			if names.is_empty() {
 				return Some(vec![]);
 			}
+			if kind == fa_parser::nodes::DeclarationKind::Use {
+				return self.reference_initializers(body, bindings.statements, names);
+			}
 			self.pattern_initializers(body, bindings, names, self.span(value))
+		} else if let View::Use {
+			name,
+			source,
+			type_expression,
+			mutable,
+		} = syntax::view(self.tree, index)
+		{
+			let mut body = Body::new(ReturnRule::Initializer);
+			let (binding, _) =
+				self.reference_declaration(&mut body, name, type_expression, source, mutable)?;
+			self.check_initializer_errors(&body, source)?;
+			self.reference_initializers(body, vec![binding], names)
 		} else {
 			Some(vec![self.check_initializer(index)?])
 		}
@@ -302,7 +322,6 @@ impl<'tree> Checker<'tree> {
 	fn check_initializer(&mut self, index: usize) -> Option<Initializer> {
 		let View::Declaration {
 			name,
-			kind,
 			type_expression,
 			value,
 			..
@@ -331,7 +350,7 @@ impl<'tree> Checker<'tree> {
 			&format!("`{text}`"),
 			&format!("{text}: Integer? = none"),
 		)?;
-		let interval = initial_interval(kind, ty, result.interval);
+		let interval = result.interval;
 		self.report_unused(&body);
 		let checked = checked_body(body, result.into_block().block)?;
 		let id = self.generated_function("init", name.span(), 0, ty, checked);
@@ -449,6 +468,10 @@ impl<'tree> Checker<'tree> {
 				let local = bound.get(&id).copied().unwrap_or_else(|| {
 					let local = LocalId(body.locals.len() as u32);
 					body.locals.push(Local {
+						is_temporary: false,
+						projection: None,
+						dependent: None,
+						writes_through: false,
 						name: String::new(),
 						value_type: functions[id.0 as usize].result,
 						is_binding: false,
@@ -489,7 +512,30 @@ fn direct_calls(body: &mut CheckedBody) -> Vec<FunctionId> {
 		}
 		false
 	});
-	body.modules.retain(|(local, _)| used.contains(local));
+	if let Some(returned) = &body.returned
+		&& let ExpressionKind::Local(root) = returned.owner.kind
+	{
+		used.insert(root);
+	}
+	for &(alias, _) in &body.modules {
+		if used.contains(&alias)
+			&& let Some(root) = body.locals[alias.0 as usize].item_of
+		{
+			used.insert(root);
+		}
+	}
+	// A dependent parameter resolves its selection at entry even if the
+	// implementation only reads the selected value.
+	let owners: HashSet<_> = body
+		.locals
+		.iter()
+		.filter_map(|local| match local.dependent.as_deref()?.owner {
+			crate::checked::Owner::Module(id) => Some(id),
+			_ => None,
+		})
+		.collect();
+	body.modules
+		.retain(|(local, id)| used.contains(local) || owners.contains(id));
 	calls
 }
 

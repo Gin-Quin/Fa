@@ -1,0 +1,11 @@
+function view = (items: Array<Integer>): Array<Integer> in items => items[..]
+function more = (items: Array<Integer>) mutates items => {
+	items.push(2)
+}
+mutable items = [1, 2, 3]
+use all = view(items)
+all.push(4) -- error: REF016
+let f = view
+use via = f(items)
+via = []  -- error: REF016
+more(via) -- error: REF016

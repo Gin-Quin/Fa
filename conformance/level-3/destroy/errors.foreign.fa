@@ -1,0 +1,4 @@
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Failure = Errors {
+	Bad = { handles: Array<Handle> } -- error: MEM005
+}

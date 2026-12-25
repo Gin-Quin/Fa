@@ -23,6 +23,7 @@ pub fn parse(text: &str) -> Result<Program, ParseError> {
 		functions,
 		locals: HashMap::new(),
 		declarations: Vec::new(),
+		layouts: Layouts::default(),
 	}
 	.program()
 }
@@ -32,6 +33,7 @@ struct Parser<'text> {
 	functions: HashMap<&'text str, FunctionId>,
 	locals: HashMap<&'text str, (LocalId, Type)>,
 	declarations: Vec<Local>,
+	layouts: Layouts,
 }
 
 impl<'text> Parser<'text> {
@@ -92,17 +94,26 @@ impl<'text> Parser<'text> {
 		let mut file = None;
 		let mut entry = None;
 		let mut tests = Vec::new();
+		let mut layouts = Vec::new();
 		loop {
 			let keyword = self.take();
 			match keyword.text {
 				"" => break,
 				"file" => file = Some(self.take().string()?),
+				"layout" if entry.is_none() && functions.is_empty() => {
+					if self.number()? as usize != layouts.len() {
+						return Err(keyword.expected("a consecutive layout index"));
+					}
+					self.require("=")?;
+					layouts.push(self.value_type()?);
+				}
 				"entry" => {
 					if entry.is_some() {
 						return Err(keyword.error("expected only one entry line, found another"));
 					}
 					let name = self.function_name()?;
 					entry = Some(self.function_reference(name, "entry")?);
+					self.layouts = Layouts::new(std::mem::take(&mut layouts));
 				}
 				"test" => {
 					let mode = if self.consume("skip") {
@@ -132,6 +143,7 @@ impl<'text> Parser<'text> {
 		}
 		let entry = entry.ok_or_else(|| self.current().expected("an entry line"))?;
 		Ok(Program {
+			layouts: self.layouts.clone(),
 			functions,
 			entry,
 			tests,
@@ -202,7 +214,10 @@ impl<'text> Parser<'text> {
 					.or_insert((LocalId(count), value_type));
 				count += 1;
 			}
-			after_local = matches!(name.text, "local" | "catch" | "borrow");
+			after_local = matches!(
+				name.text,
+				"local" | "catch" | "borrow" | "mut" | "resolve" | "view"
+			);
 		}
 		self.tokens = start;
 	}
@@ -210,6 +225,10 @@ impl<'text> Parser<'text> {
 	fn parameter_ownership(&mut self) -> Ownership {
 		if self.second() != ":" && self.consume("own") {
 			Ownership::Owned
+		} else if self.second() != ":" && self.consume("view") {
+			Ownership::View
+		} else if self.second() != ":" && self.consume("mut") {
+			Ownership::Mutable
 		} else {
 			Ownership::Borrowed
 		}
@@ -251,6 +270,12 @@ impl<'text> Parser<'text> {
 					Ok(Field { name, value_type })
 				})?;
 				Ok(Type::Record(fields))
+			}
+			"Rec" => {
+				self.require("<")?;
+				let index = self.number()? as usize;
+				self.require(">")?;
+				Ok(self.layouts.reference(index))
 			}
 			"Fields" => {
 				self.require("{")?;
@@ -300,6 +325,18 @@ impl<'text> Parser<'text> {
 				}
 				self.require(")")?;
 				Ok(Type::Record(fields))
+			}
+			"Selection" | "OptionalSelection" => {
+				self.require("<")?;
+				let owner = self.value_type()?;
+				self.require(",")?;
+				let item = self.value_type()?;
+				self.require(">")?;
+				Ok(Type::Selection(Box::new(Selection {
+					owner,
+					item,
+					optional: token.text == "OptionalSelection",
+				})))
 			}
 			"Function" => {
 				self.require("<")?;
@@ -516,6 +553,28 @@ impl<'text> Parser<'text> {
 				let initializer = self.function_reference(name, "module initializer")?;
 				Ok(Statement::Expose { local, initializer })
 			}
+			"resolve" | "reselect" => {
+				let rebind = keyword.text == "reselect";
+				let local = if rebind {
+					let name = self.name()?;
+					self.locals
+						.get(name.text)
+						.ok_or_else(|| name.error("unknown reference"))?
+						.0
+				} else {
+					self.declaration(Ownership::Borrowed)?
+				};
+				self.require("=")?;
+				let owner = self.place()?;
+				self.require("from")?;
+				let selection = self.operand()?;
+				Ok(Statement::Resolve {
+					local,
+					owner,
+					selection,
+					rebind,
+				})
+			}
 			"borrow" => {
 				let local = self.declaration(Ownership::Borrowed)?;
 				self.require("=")?;
@@ -544,6 +603,26 @@ impl<'text> Parser<'text> {
 					guard,
 				})
 			}
+			"defer_drop" | "defer_child" | "finalize" => {
+				self.require("(")?;
+				let place = self.place()?;
+				self.require(",")?;
+				let name = self.function_name()?;
+				let destructor = self.function_reference(name, "destructor")?;
+				self.require(")")?;
+				if keyword.text == "defer_child" {
+					Ok(Statement::DeferChild { place, destructor })
+				} else if keyword.text == "finalize" {
+					Ok(Statement::Finalize { place, destructor })
+				} else if place.path.is_empty() {
+					Ok(Statement::Defer {
+						local: place.local,
+						destructor,
+					})
+				} else {
+					Err(keyword.error("a deferred drop needs a local"))
+				}
+			}
 			"drop" | "drop_if_live" => {
 				self.require("(")?;
 				let name = self.name()?;
@@ -565,8 +644,13 @@ impl<'text> Parser<'text> {
 					conditional: keyword.text == "drop_if_live",
 				})
 			}
-			"local" => {
-				let local = self.declaration(Ownership::Owned)?;
+			"local" | "mut" | "view" => {
+				let ownership = match keyword.text {
+					"mut" => Ownership::Mutable,
+					"view" => Ownership::View,
+					_ => Ownership::Owned,
+				};
+				let local = self.declaration(ownership)?;
 				let value = if self.consume("=") {
 					Some(self.value()?)
 				} else {
@@ -703,6 +787,19 @@ impl<'text> Parser<'text> {
 			if let Some((index, field)) = field {
 				place.push_field(index);
 				current = &field.value_type;
+			} else if let Some((start, end)) = written
+				.strip_prefix("[view:")
+				.and_then(|s| s.strip_suffix(']'))
+				.and_then(|s| s.split_once(':'))
+			{
+				let view = PathStep::View(Box::new([
+					self.index(token, start)?,
+					self.index(token, end)?,
+				]));
+				if let Some((_, ty)) = view.resolve(current) {
+					current = ty;
+				}
+				place.path.push(view);
 			} else if let Some(index) = written
 				.strip_prefix("[byte:")
 				.and_then(|s| s.strip_suffix(']'))
@@ -745,6 +842,21 @@ impl<'text> Parser<'text> {
 
 	fn operand(&mut self) -> Parsed<Operand> {
 		let token = self.current();
+		if self.second() == "(" && self.consume("gather") {
+			return self
+				.list(|parser| {
+					let spread = parser.second() == "(" && parser.consume("spread");
+					if spread {
+						parser.require("(")?;
+					}
+					let place = parser.place()?;
+					if spread {
+						parser.require(")")?;
+					}
+					Ok(VariadicItem { spread, place })
+				})
+				.map(Operand::Gather);
+		}
 		if self.ownership_operand() {
 			self.take();
 			self.require("(")?;
@@ -753,6 +865,7 @@ impl<'text> Parser<'text> {
 			return Ok(match token.text {
 				"move" => Operand::Move(place),
 				"borrow" => Operand::Borrow(place),
+				"forward" => Operand::Forward(place),
 				_ => Operand::Copy(place),
 			});
 		}
@@ -852,7 +965,8 @@ impl<'text> Parser<'text> {
 	}
 
 	fn ownership_operand(&self) -> bool {
-		self.second() == "(" && matches!(self.current().text, "copy" | "move" | "borrow")
+		self.second() == "("
+			&& matches!(self.current().text, "copy" | "move" | "borrow" | "forward")
 	}
 
 	fn value(&mut self) -> Parsed<Value> {
@@ -883,7 +997,22 @@ impl<'text> Parser<'text> {
 	fn operation(&mut self) -> Parsed<Value> {
 		let token = self.take();
 		let name = token.text;
-		if name == "arguments" {
+		if name == "select" {
+			self.require("(")?;
+			let owner = self.place()?;
+			self.require(",")?;
+			let (place, guard) = self.borrow_source()?;
+			self.require(")")?;
+			Ok(Value::Select(Some(Box::new(Selected {
+				owner,
+				place,
+				guard,
+			}))))
+		} else if name == "absent" {
+			self.require("(")?;
+			self.require(")")?;
+			Ok(Value::Select(None))
+		} else if name == "arguments" {
 			self.require("(")?;
 			self.require(")")?;
 			self.reject_stop("the program arguments")?;

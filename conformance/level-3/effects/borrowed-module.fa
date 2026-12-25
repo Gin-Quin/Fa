@@ -1,0 +1,6 @@
+type Item = { score: Integer }
+type Visit = (item: Item) => Void
+mutable player = Item { score = 4 }
+function apply = (visit: Visit) => visit(player)
+apply((item) => { item.score += 5 })
+console.log(player.score) -- prints: 9

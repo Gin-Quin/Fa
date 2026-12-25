@@ -6,7 +6,7 @@ group.tags.reserve(7)
 mutable ana = Person { age = 3 }
 group.members["Ana"] = ana
 ana.age = 4
-let old = group
+let old = copy group
 group.members["Bao"] = ana
 group.tags.add("test")
 console.log(group.members.get("Ana")?.age, old.members.size, group.members.size) -- prints: 3 1 2

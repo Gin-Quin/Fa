@@ -1,0 +1,8 @@
+mutable numbers = [1, 2, 3]
+function read = (): Integer => numbers[0] -- error: E-ERR-3
+function empty = () mutates numbers => { numbers.clear() }
+use initial = numbers[0]
+console.log(initial)
+empty()
+console.log(initial)    -- error: REF001
+console.log(numbers[0]) -- error: E-ERR-3

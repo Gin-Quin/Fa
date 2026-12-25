@@ -1,0 +1,14 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type List = { head: Handle, tail: List? }
+do {
+	mutable list: List? = none
+	for id in 0..4 {
+		list = List { head = Handle { id }, tail = list }
+	}
+	console.log("done")
+}
+-- prints: done
+-- prints: drop 3
+-- prints: drop 2
+-- prints: drop 1
+-- prints: drop 0

@@ -1,0 +1,12 @@
+type Score = { score: Integer }
+type Player = { score: Integer<min = 0, max = 10>, name: String }
+function change = (p: Score) mutates p.score => { p.score = -1 }
+function insert = (data: Array<Score>) mutates data => { data.push({ score = -1 }) }
+
+mutable player = Player { name = "Ada", score = 3 }
+change(player) -- error: EF004
+mutable players = [player]
+insert(players) -- error: EF004
+use short: Score = player
+change(short)    -- error: EF004
+short.score = -1 -- error: EF004

@@ -105,9 +105,14 @@ impl<'tree> Checker<'tree> {
 		if reserved {
 			let union = self.error_types.reserved[position];
 			if !self.types.define_error(union, members) {
-				self.later(crate::syntax::later("a recursive type", 3), name.span());
+				self.error(
+					codes::INFINITE_TYPE,
+					"This error has no finite payload",
+					name.span(),
+				);
 				return None;
 			}
+			self.types.mark_recursive(union, self.text(name).to_owned());
 			return Some(union);
 		}
 		Some(self.types.add_named_union(self.text(name), members, true))

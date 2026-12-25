@@ -13,13 +13,14 @@ pairs[0].start .= { x = 7 }
 let fixed = Point { x = 1, y = 2 }
 fixed .= { x = 2 } -- error: E-DECL-4
 function reset = (point: Point) => {
-	point .= { x = 0 } -- error: E-DECL-4
+	point .= { x = 0 } -- error: EFF003
 }
 mutable ledger = Ledger { account = {}, other = {} }
 ledger.other .= { label = "card" }
 ledger.account .= { label = "card" } -- error: E-OBJ-10
-ledger.other .= { balance = 1 } -- error: E-OBJ-10
-mutable maybe = if line.start.x > 0 { fixed } else { none }
+ledger.other .= { balance = 1 }      -- error: E-OBJ-10
+function present = (p: Point): Boolean => p.x > 0
+mutable maybe = if present(line.start) { fixed } else { none }
 maybe .= { x = 1 } -- error: E-OPT-1
 if maybe is not none {
 	maybe .= { x = 2 }

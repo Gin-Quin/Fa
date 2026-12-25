@@ -1,0 +1,16 @@
+type List = { head: Integer, tail: List? }
+mutable list: List? = none
+for head in 0..50000 {
+	list = List { head, tail = list }
+}
+let other = copy list
+console.log(other == list)
+mutable cursor = list
+mutable count = 0
+while cursor is not none {
+	count += 1
+	cursor = cursor.tail
+}
+console.log(count)
+-- prints: true
+-- prints: 50000

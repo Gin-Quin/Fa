@@ -1,0 +1,22 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+function make = (id: Integer) => Resource { id }
+function read = (item: Resource, plus: Integer = 1): Integer => item.id + plus
+function maybe = (id: Integer): Resource? => make(id)
+console.log("call", read(make(1)), read(make(2), 1))
+console.log("when", when maybe(3) is {
+	Resource as item => item.id
+	else => 0
+})
+console.log("scope", do {
+	let item = make(4)
+	item.id
+})
+console.log("end")
+-- prints: call 2 3
+-- prints: close 2
+-- prints: close 1
+-- prints: when 3
+-- prints: close 3
+-- prints: close 4
+-- prints: scope 4
+-- prints: end

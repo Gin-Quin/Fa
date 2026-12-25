@@ -1,0 +1,8 @@
+type Pair = { a: Integer, b: Integer }
+function set = (p: Pair, n: Integer) mutates p.b => { p.b = n }
+function pick = (flag: Boolean) => {
+	mutable p = Pair { a = 1, b = 2 }
+	mutable use n = p.a
+	if flag { reuse n = p.b }
+	set(p, n) -- error: REF013
+}

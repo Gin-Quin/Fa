@@ -1,0 +1,18 @@
+type Account = {
+	readonly balance: Integer
+	function deposit = (self) mutates self.balance => { self.balance += 1 }
+}
+type Other = { readonly balance: Integer }
+type Open = { balance: Integer }
+function narrow = (input: Open) mutates input.balance => { input.balance = 1 }
+function wide = (input: Open) mutates input => { input.balance = 2 }
+function external = (input: Account) mutates input.balance => {
+	input.balance = 0 -- error: E-OBJ-10
+}
+
+mutable other = Other { balance = 1 }
+Account.deposit(other) -- error: E-OBJ-10
+narrow(other)          -- error: E-OBJ-10
+wide(other)            -- error: E-OBJ-10
+use view: Open = other
+wide(view) -- error: E-OBJ-10

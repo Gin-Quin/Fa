@@ -38,6 +38,19 @@ fn check(path: &Path) -> Result<(), String> {
 	let expected = fa_conformance::expectations(&fa_parser::parse(&source))?;
 	let compilation =
 		compile(&source, &file, Target::JavaScript).map_err(|error| error.to_string())?;
+	let diagnostics = expected
+		.diagnostics
+		.iter()
+		.map(|d| {
+			(
+				PathBuf::from(file.as_ref()),
+				d.line,
+				d.severity,
+				d.code.clone(),
+			)
+		})
+		.collect();
+	check_diagnostics(&compilation, diagnostics)?;
 	check_execution(path, compilation, expected)
 }
 
@@ -147,6 +160,25 @@ fn check_modules(folder: &Path) -> Result<(), String> {
 			expectations.exit = case.exit;
 		}
 	}
+	check_diagnostics(&compilation, expected)?;
+	if let Some(program) = &compilation.program {
+		round_trip(program);
+		let native = project
+			.compile(Target::Native, true)
+			.map_err(|error| error.to_string())?;
+		let native_program = native
+			.program
+			.as_ref()
+			.ok_or_else(|| format!("no native IR:\n{}", native.rendered_diagnostics()))?;
+		round_trip(native_program);
+	}
+	check_execution(&entry, compilation, expectations)
+}
+
+fn check_diagnostics(
+	compilation: &Compilation,
+	mut expected: Vec<(PathBuf, usize, Severity, String)>,
+) -> Result<(), String> {
 	for diagnostic in &compilation.diagnostics {
 		let (file, line, _) = compilation
 			.source_map
@@ -171,18 +203,7 @@ fn check_modules(folder: &Path) -> Result<(), String> {
 			compilation.rendered_diagnostics()
 		));
 	}
-	if let Some(program) = &compilation.program {
-		round_trip(program);
-		let native = project
-			.compile(Target::Native, true)
-			.map_err(|error| error.to_string())?;
-		let native_program = native
-			.program
-			.as_ref()
-			.ok_or_else(|| format!("no native IR:\n{}", native.rendered_diagnostics()))?;
-		round_trip(native_program);
-	}
-	check_execution(&entry, compilation, expectations)
+	Ok(())
 }
 
 fn round_trip(program: &fa_ir::Program) {

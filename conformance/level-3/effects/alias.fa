@@ -1,0 +1,5 @@
+mutable point = { left = 2, right = 3 }
+use first = point.left
+function increment = () mutates first => { first += 1 }
+increment()
+console.log(point.left, first) -- prints: 3 3

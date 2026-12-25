@@ -1,0 +1,12 @@
+mutable scores: Map<String, Integer> = [("a", 1), ("b", 2)]
+use b: (Integer in scores)? = scores.get("b")
+use c = scores.getOrInsert("c", 3)
+c += 7
+scores.delete("a")
+if b is not none { b += 3 }
+console.log(b, c, scores.size) -- prints: 5 10 2
+scores["b"] = 6
+console.log(b, c) -- prints: 6 10
+use absent = scores.get("d")
+scores["d"] = 9
+console.log(absent) -- prints: none

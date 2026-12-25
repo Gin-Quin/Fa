@@ -1,0 +1,12 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function key = (): String => "a"
+do {
+	let items: Map<String, Handle> = [("a", Handle { id = 1 }), (key(), Handle { id = 2 })]
+	let unique: Set<Handle> = [Handle { id = 3 }, Handle { id = 3 }]
+	console.log(items.size, unique.size)
+}
+-- prints: drop 1
+-- prints: drop 3
+-- prints: 1 1
+-- prints: drop 3
+-- prints: drop 2

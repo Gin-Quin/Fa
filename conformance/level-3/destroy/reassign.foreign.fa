@@ -1,0 +1,10 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function replace = (box: { item: Handle }) mutates box.item => {
+	box.item = Handle { id = 2 }
+}
+mutable holder = { item = Handle { id = 1 } }
+replace(holder)
+console.log(holder.item.id)
+-- prints: drop 1
+-- prints: 2
+-- prints: drop 2

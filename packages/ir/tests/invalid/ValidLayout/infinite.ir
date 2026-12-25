@@ -1,0 +1,6 @@
+file "invalid.fa"
+layout 0 = { child: Rec<0> }
+entry main
+
+function main(): Void {
+}

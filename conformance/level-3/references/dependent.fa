@@ -1,0 +1,7 @@
+function add = (items: Array<Integer>, slot: Integer in items, n: Integer) mutates slot => {
+	slot += n
+}
+mutable numbers = [1, 2]
+use element = numbers[1]
+add(numbers, element, 4)
+console.log(numbers, element) -- prints: [1, 6] 6

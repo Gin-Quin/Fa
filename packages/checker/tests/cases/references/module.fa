@@ -1,0 +1,7 @@
+mutable numbers = [1, 2]
+use item = numbers[0]
+mutable use cursor = numbers[1]
+
+function later = (): Integer => item     -- error: REF023
+function delayed = (): Integer => cursor -- error: REF011
+console.log(item, cursor)

@@ -1,0 +1,5 @@
+type X = { x: Integer }
+type Y = { y: Integer }
+let holder = { item = { x = 1, y = 2 } }
+use view: { item: X | Y } = holder -- error: TY041
+console.log(view)

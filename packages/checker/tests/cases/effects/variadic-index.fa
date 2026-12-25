@@ -1,0 +1,9 @@
+type Player = { scores: Array<Integer> }
+function clear = (...players: Player) mutates players[1].scores => {
+	if players.length > 1 { players[1].scores.clear() }
+}
+mutable a = Player { scores = [1] }
+mutable b = [Player { scores = [2] }, Player { scores = [3] }]
+use first = try b[0].scores[0]
+clear(a, ...b)
+console.log(first) -- error: REF001

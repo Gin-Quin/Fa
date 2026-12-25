@@ -1,0 +1,6 @@
+mutable rows = [[1, 2], [3], [4]]
+let sorted = (copy rows).sort((a, b) => a.length - b.length)
+rows.sortInPlace((a, b) => a.length - b.length)
+rows.reverseInPlace()
+console.log(rows, sorted)
+-- prints: [[1, 2], [4], [3]] [[3], [4], [1, 2]]

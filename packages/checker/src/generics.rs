@@ -117,6 +117,7 @@ pub struct Generics<'tree> {
 	instances: HashMap<(Declaration, Vec<Argument>), Instance>,
 	bindings: HashMap<Instance, Bindings>,
 	pub active: Bindings,
+	pub(crate) effect_instances: HashMap<(FunctionId, Vec<(usize, Type)>), FunctionId>,
 	pub(crate) type_calls: Vec<usize>,
 	callbacks: HashMap<crate::checked::ObjectId, callables::Callback<'tree>>,
 	pub(crate) probing: bool,
@@ -256,6 +257,22 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	pub(crate) fn specialization_name(&self, owner: usize) -> Option<String> {
+		let bindings = self.generics.bindings.get(&Instance::Type(owner))?;
+		let name = self.text(self.declared_types[owner].name);
+		let args = bindings
+			.0
+			.iter()
+			.map(|(_, value)| match value {
+				Argument::Type(ty) => self.type_name(*ty),
+				Argument::Constant(value) => value.spelling(),
+				Argument::Supplied(i) => self.subject(self.span(*i)).to_string(),
+			})
+			.collect::<Vec<_>>()
+			.join(",");
+		Some(format!("{name}<{args}>"))
+	}
+
 	pub fn is_specialization(&self, owner: usize) -> bool {
 		self.generics.bindings.contains_key(&Instance::Type(owner))
 	}
@@ -270,6 +287,19 @@ impl<'tree> Checker<'tree> {
 	pub fn activate_type(&mut self, owner: usize) {
 		if let Some(owner) = self.specialized_owner(owner) {
 			self.generics.active = self.generics.bindings[&Instance::Type(owner)].clone();
+		}
+	}
+
+	pub(crate) fn inherit_bindings(&mut self, source: usize, target: usize) {
+		if let Some(bindings) = self
+			.generics
+			.bindings
+			.get(&Instance::Function(source))
+			.cloned()
+		{
+			self.generics
+				.bindings
+				.insert(Instance::Function(target), bindings);
 		}
 	}
 
@@ -450,6 +480,23 @@ impl<'tree> Checker<'tree> {
 		arguments: Vec<Argument>,
 	) -> Option<Instance> {
 		let key = ((template.name, template.owner, template.scope), arguments);
+		if matches!(template.definition,Definition::Type{value} if matches!(syntax::view(self.tree,value),syntax::View::Object(_)|syntax::View::NamedUnion{..}))
+			&& self
+				.generics
+				.instances
+				.iter()
+				.any(|((decl, args), instance)| {
+					*decl == key.0
+						&& args != &key.1
+						&& matches!(instance,Instance::Type(i) if self.resolving(*i))
+				}) {
+			self.error(
+				codes::INFINITE_TYPE,
+				"A recursive type must use the same generic arguments on each recursive edge",
+				template.name.span(),
+			);
+			return None;
+		}
 		if let Some(&instance) = self.generics.instances.get(&key) {
 			return Some(instance);
 		}

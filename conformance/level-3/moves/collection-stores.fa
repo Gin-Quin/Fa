@@ -1,0 +1,15 @@
+let matrix = [[1], [2]]
+let slice = matrix[0..1]           -- error: MEM004
+let converted = Array.from(matrix) -- error: MEM004
+let spread = [...matrix]           -- error: MEM004
+let reversed = matrix.reverse()    -- error: MEM004
+console.log(matrix, slice, converted, spread, reversed)
+
+let holder = { nested = [[3]] }
+let duplicate = { ...holder }
+console.log(holder, duplicate) -- error: MEM002
+
+let first: Set<Array<Integer>> = [[4]]
+let second: Set<Array<Integer>> = [[5]]
+let union = first.union(second) -- error: MEM004
+console.log(first, union)

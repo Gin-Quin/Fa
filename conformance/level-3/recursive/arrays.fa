@@ -1,0 +1,7 @@
+type Nest = Array<Nest>
+mutable items: Nest = []
+items.push([])
+items.push([[], [[]]])
+let more = copy items
+console.log(items, more, items == more)
+-- prints: [[], [[], [[]]]] [[], [[], [[]]]] true

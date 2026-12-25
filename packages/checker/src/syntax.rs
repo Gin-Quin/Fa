@@ -3,8 +3,8 @@
 //! later language level carry the name of the feature and its level.
 
 use fa_parser::nodes::{
-	CompoundOperator, ContractKind, DeclarationKind, IntegerLiteral, PatternField, StringPart,
-	TestModifier, WhenBranch,
+	CompoundOperator, ContractKind, DeclarationKind, EffectKind, IntegerLiteral, PatternField,
+	StringPart, TestModifier, WhenBranch,
 };
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
@@ -187,6 +187,10 @@ pub enum View<'tree> {
 		type_expression: Option<usize>,
 		value: Option<usize>,
 	},
+	Provide {
+		ty: usize,
+		value: usize,
+	},
 	Use {
 		name: Name,
 		type_expression: Option<usize>,
@@ -289,6 +293,7 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			View::If { .. }
 			| View::Declaration { .. }
 			| View::Use { .. }
+			| View::Provide { .. }
 			| View::Reuse { .. }
 			| View::Destructuring { .. }
 			| View::Assignment { .. }
@@ -506,6 +511,13 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			None => View::Name(*name),
 		},
 		Node::EmptyGroup => View::EmptyGroup,
+		Node::Provide {
+			type_expression,
+			expression,
+		} => View::Provide {
+			ty: *type_expression,
+			value: *expression,
+		},
 		Node::Use {
 			name,
 			type_expression,
@@ -1005,6 +1017,9 @@ pub fn is_arrow(tree: &TypedSyntaxTree, index: usize) -> bool {
 
 /// A function declaration with its clauses, each kind in source order.
 pub struct Signature<'tree> {
+	pub requirements: Vec<usize>,
+	pub mutations: Vec<usize>,
+	pub invalidations: Vec<usize>,
 	pub parameters: &'tree [usize],
 	pub result_type: Option<usize>,
 	/// The type written after `throws`.
@@ -1083,25 +1098,52 @@ pub fn specialized_signature(
 			clauses.push((span(tree, clause), *condition));
 		}
 	}
-	let (result_type, errors) = if signature.is_type {
-		match node(tree, *body) {
-			Node::Throws { signature, errors } => (Some(*signature), Some(*errors)),
-			Node::Effect { .. } | Node::Requires { .. } => {
-				return refuse("a function type with effects", 3);
+	let mut requirements = signature.requirements.clone();
+	let mut mutations = signature.mutations.clone();
+	let mut invalidations = signature.invalidations.clone();
+	let mut errors = signature.errors;
+	let mut result_type = signature.return_type_expression;
+	if signature.is_type {
+		let mut result = *body;
+		loop {
+			match node(tree, result) {
+				Node::Throws {
+					signature,
+					errors: declared,
+				} => {
+					errors = Some(*declared);
+					result = *signature;
+				}
+				Node::Effect {
+					signature,
+					kind,
+					paths,
+				} => {
+					match kind {
+						EffectKind::Mutates => mutations.extend_from_slice(paths),
+						EffectKind::Invalidates => invalidations.extend_from_slice(paths),
+					}
+					result = *signature;
+				}
+				Node::Requires {
+					signature,
+					requirements: items,
+				} => {
+					requirements.extend_from_slice(items);
+					result = *signature;
+				}
+				_ => break,
 			}
-			_ => (Some(*body), None),
 		}
-	} else {
-		(signature.return_type_expression, signature.errors)
-	};
+		result_type = Some(result);
+	}
 	if signature.is_async {
 		refuse("an `async` function", 5)
-	} else if !signature.requirements.is_empty() {
-		refuse("`requires`", 3)
-	} else if !signature.mutations.is_empty() || !signature.invalidations.is_empty() {
-		refuse("an effect (`mutates`, `invalidates`)", 3)
 	} else {
 		Ok(Signature {
+			requirements,
+			mutations,
+			invalidations,
 			parameters: &signature.parameters,
 			preconditions,
 			postconditions,
@@ -1125,14 +1167,21 @@ pub fn refused_in_contract<'signature>(
 	let expression = |index| node(tree, ungrouped(tree, index));
 	let parameter_type = |name| body.local(body.lookup(tree.name(name))?)?.value_type;
 	let optional = |name| parameter_type(name).is_some_and(Type::is_optional);
+	let marker = |index| matches!(expression(index), Node::FunctionCall{function,parameters} if parameters.len()==1 && matches!(expression(*function),Node::Identifier{name} if matches!(tree.name(*name),"old"|"new")));
 	let tests_none = |value, pattern| {
 		matches!(expression(pattern), Node::None)
-			&& matches!(expression(value), Node::Identifier { name } if optional(*name))
+			&& (matches!(expression(value), Node::Identifier { name } if optional(*name))
+				|| marker(value))
 	};
 	let offset = |operands: &[usize], addition: bool| {
 		let &[left, right] = operands else {
 			return false;
 		};
+		if (marker(left) && matches!(expression(right), Node::Integer(_)))
+			|| (addition && marker(right) && matches!(expression(left), Node::Integer(_)))
+		{
+			return true;
+		}
 		match (expression(left), expression(right)) {
 			// Both operands are visited below to check member access.
 			(
@@ -1146,6 +1195,7 @@ pub fn refused_in_contract<'signature>(
 	let mut pending = vec![index];
 	while let Some(index) = pending.pop() {
 		match expression(index) {
+			Node::FunctionCall { .. } if body.access.observations.ensures && marker(index) => {}
 			Node::Is { left, right, .. } if tests_none(*left, *right) => {}
 			Node::Equal { operands } | Node::NotEqual { operands }
 				if matches!(operands.as_slice(), &[left, right]
@@ -1432,11 +1482,9 @@ fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
 		{
 			later("a `Task` type with `throws`", 5)
 		}
-		Node::In { .. } | Node::InRelation { .. } | Node::Relation { .. } | Node::Link { .. } => {
-			later("a reference type", 3)
+		Node::InRelation { .. } | Node::Relation { .. } | Node::Link { .. } => {
+			later("a relation", 7)
 		}
-		Node::Requires { .. } | Node::Provide { .. } => later("a requirement", 3),
-		Node::Effect { .. } => later("an effect (`mutates`, `invalidates`)", 3),
 		Node::Await { .. } => later("`await`", 5),
 		Node::Start { .. } => later("`start`", 5),
 		Node::State { .. } => later("`state`", 6),

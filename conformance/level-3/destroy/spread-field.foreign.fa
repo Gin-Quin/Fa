@@ -1,0 +1,4 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+let holder = { item = Handle { id = 1 } }
+let data = { ...holder } -- error: MEM003
+console.log(data.item.id)

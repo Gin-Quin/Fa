@@ -1,0 +1,3 @@
+let matrix = [[1], [2]]
+let row = matrix[0]
+console.log(row) -- prints: [1]

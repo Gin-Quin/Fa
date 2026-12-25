@@ -1,0 +1,12 @@
+type Resource = {
+	id: Integer
+	function bump = (self) mutates self => { self.id += 1 }
+	function destroy = (self) => console.log("close", self.id)
+}
+do {
+	mutable rows = [[Resource { id = 4 }]]
+	rows.get(0)?.get(-1)?.bump()
+	console.log(rows.get(0)?.get(0)?.id, rows.get(1)?.get(0)?.id)
+}
+-- prints: 5 none
+-- prints: close 5

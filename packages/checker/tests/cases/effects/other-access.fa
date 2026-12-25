@@ -1,0 +1,26 @@
+type Counter = { value: Integer }
+mutable named: Counter = { value = 2 }
+function report = () => console.log(named.value)
+function see = () => report()
+function step = (record: Counter) mutates record.value => {
+	see()
+	record.value += 1
+}
+function run = (record: Counter, action: () => Void) mutates record.value => {
+	record.value += 1
+	action()
+}
+step(named) -- error: REF013
+let stored = step
+stored(named)                              -- error: REF013
+run(named, report)                         -- error: REF013
+run(named, () => console.log(named.value)) -- error: REF013
+
+function inside = () => {
+	mutable local: Counter = { value = 3 }
+	run(local, () => console.log(local.value)) -- error: REF013
+	function printLocal = () => console.log(local.value)
+	function indirect = () => printLocal()
+	run(local, indirect) -- error: REF013
+}
+inside()

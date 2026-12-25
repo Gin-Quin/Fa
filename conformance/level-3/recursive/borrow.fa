@@ -1,0 +1,11 @@
+type List = { head: Integer, tail: List? }
+let list = List { head = 1, tail = List { head = 2, tail = none } }
+mutable use cursor: List? = list
+while cursor is not none {
+	console.log(cursor.head)
+	reuse cursor = cursor.tail
+}
+console.log(list.head)
+-- prints: 1
+-- prints: 2
+-- prints: 1

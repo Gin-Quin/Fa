@@ -29,7 +29,25 @@ pub enum Statement {
 		place: Place,
 		guard: Option<Expression>,
 	},
+	Resolve {
+		local: LocalId,
+		owner: Place,
+		selection: Expression,
+		rebind: bool,
+	},
 	ClearReference(LocalId),
+	Defer {
+		local: LocalId,
+		destructor: FunctionId,
+	},
+	DeferChild {
+		place: Place,
+		destructor: FunctionId,
+	},
+	Finalize {
+		place: Place,
+		destructor: FunctionId,
+	},
 	Drop {
 		local: LocalId,
 		destructor: Option<FunctionId>,
@@ -135,7 +153,16 @@ pub enum Expression {
 		optional: bool,
 	},
 	TableKind(Place),
+	Select(Box<fa_ir::Selected>),
 	TagIdentifier(String),
+	/// A writable argument, possibly seen through fewer fields.
+	Forward(Place),
+	Gather(Vec<fa_ir::VariadicItem>, bool),
+	Take(Box<Expression>, Vec<Place>),
+	Loan {
+		place: Place,
+		target: Type,
+	},
 	/// Copy the record alternatives that can reach the receiver of type `target`.
 	Copy {
 		place: Place,
@@ -209,6 +236,7 @@ pub enum Callee {
 	Function(FunctionId),
 	Indirect(LocalId),
 	Bind(FunctionId),
+	Capture(FunctionId),
 	Expose(FunctionId, LocalId),
 	Module(FunctionId),
 	Builtin(Builtin),
@@ -294,8 +322,14 @@ pub enum Helper {
 	EqualBytes,
 	Table,
 	TablePut,
+	ArraySwap,
 	TableEqual,
+	Drain,
+	TreeCopy,
+	TreeText,
+	Forward,
 	KeyIndex,
+	View,
 	BytesText,
 	EncodeUtf8,
 	DecodeUtf8,
@@ -339,8 +373,14 @@ impl Helper {
 				| Self::EqualBytes
 				| Self::Table
 				| Self::TablePut
+				| Self::ArraySwap
 				| Self::TableEqual
+				| Self::Drain
+				| Self::TreeCopy
+				| Self::TreeText
+				| Self::Forward
 				| Self::KeyIndex
+				| Self::View
 				| Self::BytesText
 				| Self::EncodeUtf8
 				| Self::DecodeUtf8
@@ -547,13 +587,18 @@ impl Expression {
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
+			| Expression::Gather(..)
+			| Expression::Forward(_)
+			| Expression::Loan { .. }
+			| Expression::Select(_)
 			| Expression::Integer(_)
 			| Expression::BigInt(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
-			Expression::ProjectCall { value: operand, .. }
+			Expression::Take(operand, _)
+			| Expression::ProjectCall { value: operand, .. }
 			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
 			| Expression::Negate(operand)
@@ -591,13 +636,18 @@ impl Expression {
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
+			| Expression::Gather(..)
+			| Expression::Forward(_)
+			| Expression::Loan { .. }
+			| Expression::Select(_)
 			| Expression::Integer(_)
 			| Expression::BigInt(_)
 			| Expression::Float64(_)
 			| Expression::Boolean(_)
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
-			Expression::ProjectCall { value: operand, .. }
+			Expression::Take(operand, _)
+			| Expression::ProjectCall { value: operand, .. }
 			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
 			| Expression::Negate(operand)
@@ -640,10 +690,34 @@ impl Expression {
 		| Expression::Iterate { place, .. }
 		| Expression::TableKind(place)
 		| Expression::Tag { place, .. }
+		| Expression::Forward(place)
+		| Expression::Loan { place, .. }
 		| Expression::Copy { place, .. } = self
 		{
 			found.push(place.local);
 			read_indices(place, found);
+		}
+		if let Expression::Gather(parts, _) = self {
+			for part in parts {
+				found.push(part.place.local);
+				read_indices(&part.place, found);
+			}
+		}
+		if let Expression::Take(_, places) = self {
+			for place in places {
+				found.push(place.local);
+				read_indices(place, found);
+			}
+		}
+		if let Expression::Select(source) = self {
+			for place in [&source.owner, &source.place] {
+				found.push(place.local);
+				read_indices(place, found);
+			}
+			if let Some(place) = source.guard.as_ref().and_then(fa_ir::Operand::place) {
+				found.push(place.local);
+				read_indices(place, found);
+			}
 		}
 		if let Expression::Optional { place, .. } = self {
 			read_indices(place, found);
@@ -684,8 +758,10 @@ impl Expression {
 	/// Whether the expression is itself a call whose running can be seen: a call with effects.
 	pub fn is_seen_call(&self) -> bool {
 		match self {
+			Expression::Take(..) => true,
 			Expression::Call { callee, .. } => match callee {
 				Callee::Bind(_)
+				| Callee::Capture(_)
 				| Callee::String
 				| Callee::Number
 				| Callee::BigInt
@@ -721,6 +797,10 @@ impl Expression {
 			Self::Caught
 			| Self::Place(_)
 			| Self::Copy { .. }
+			| Self::Gather(..)
+			| Self::Forward(_)
+			| Self::Loan { .. }
+			| Self::Select(_)
 			| Self::TagIdentifier(_)
 			| Self::Integer(_)
 			| Self::BigInt(_)
@@ -772,8 +852,12 @@ impl Statement {
 			| Statement::Continue(_)
 			| Statement::Try { .. }
 			| Statement::ClearReference(_)
+			| Statement::Resolve { .. }
 			| Statement::Borrow { .. }
 			| Statement::Drop { .. }
+			| Statement::DeferChild { .. }
+			| Statement::Finalize { .. }
+			| Statement::Defer { .. }
 			| Statement::Live { .. } => None,
 		}
 	}
@@ -789,8 +873,12 @@ impl Statement {
 			| Statement::Continue(_)
 			| Statement::Try { .. }
 			| Statement::ClearReference(_)
+			| Statement::Resolve { .. }
 			| Statement::Borrow { .. }
 			| Statement::Drop { .. }
+			| Statement::DeferChild { .. }
+			| Statement::Finalize { .. }
+			| Statement::Defer { .. }
 			| Statement::Live { .. } => None,
 		}
 	}

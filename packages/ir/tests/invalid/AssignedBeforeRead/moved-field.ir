@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: { a: Int53 } = record(2)
+	local y: Int53 = move(x.a)
+	call console.log(x)
+}

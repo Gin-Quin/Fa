@@ -1,0 +1,26 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+type Problem = Errors { Failure }
+function make = (id: Integer) => Resource { id }
+function combine = (previous: Resource, n: Integer): Resource => make(previous.id + n)
+function fail = (previous: Resource, n: Integer): Resource throws Problem => {
+	if n == 1 { throw Problem.Failure }
+	combine(previous, n)
+}
+do {
+	let first = make(10)
+	console.log("result", [1, 2].reduce(combine, first).id)
+	let empty: Array<Integer> = []
+	let kept = empty.reduce(combine, make(20))
+	console.log("empty", kept.id)
+	[1, 2].reduce(fail, make(30)) catch _ => console.log("failed")
+	console.log("done")
+}
+-- prints: close 10
+-- prints: close 11
+-- prints: result 13
+-- prints: close 13
+-- prints: empty 20
+-- prints: close 30
+-- prints: failed
+-- prints: done
+-- prints: close 20

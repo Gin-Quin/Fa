@@ -1,0 +1,8 @@
+type Trouble = Errors { Failed }
+function invoke = (read: () => Integer): Integer => read()
+function store = (read: () => Integer): (() => Integer) => read
+function fail = (): Integer throws Trouble => {
+	throw Trouble.Failed
+}
+console.log(invoke(fail)) -- error: E-ERR-3
+let saved = store(fail)   -- error: E-TYPE-1

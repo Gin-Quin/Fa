@@ -1,0 +1,392 @@
+//! Apply a resolved interface to the caller's arguments, shared values
+//! and providers. The call may write even when it returns an error.
+
+use fa_parser::SourceSpan;
+
+use super::{Access, Effect, Root, Selection, Step};
+use crate::check::Checker;
+use crate::checked::{
+	Expression, ExpressionKind, FieldPath, LocalId, PathStep, Type, VariadicItem,
+};
+use crate::codes;
+use crate::facts::Side;
+use crate::field_facts::FieldChange;
+use crate::iteration::{overlaps, place};
+use crate::references::Change;
+use crate::scopes::{Body, LocalKind};
+use crate::values::Value;
+
+impl<'tree> Checker<'tree> {
+	pub(crate) fn apply_access(
+		&mut self,
+		body: &mut Body<'tree>,
+		access: &Access,
+		values: &[Value],
+		span: SourceSpan,
+	) -> Option<()> {
+		let bound;
+		let access = if access.requirements.is_empty() {
+			access
+		} else {
+			bound = access.with_providers(values.len() - access.requirements.len());
+			&bound
+		};
+		self.check_dependencies(body, access, values)?;
+		for value in values {
+			self.capture_effects(body, value, values, span)?;
+		}
+		// Earlier arguments may have lost their storage while evaluating a
+		// later argument. Check them again before applying the call itself.
+		for argument in values {
+			if !self.loaded(argument.value_type())
+				&& let Some(local) = place(&argument.expression, None)
+			{
+				self.check_reference(body, local, argument.span())?;
+			}
+		}
+		if let Some((position, parts)) =
+			values
+				.iter()
+				.enumerate()
+				.find_map(|(i, v)| match &v.expression.kind {
+					ExpressionKind::Gather(parts) => Some((i, parts)),
+					_ => None,
+				}) {
+			self.apply_variadic(body, access, values, position, parts, span)
+		} else {
+			for effect in &access.changes {
+				self.apply_visible(body, access, effect, values, false, span)?;
+			}
+			Some(())
+		}
+	}
+
+	/// Each part is a separate argument for the purposes of aliasing.
+	/// Compute every relative index before applying the first write.
+	fn apply_variadic(
+		&mut self,
+		body: &mut Body<'tree>,
+		access: &Access,
+		values: &[Value],
+		position: usize,
+		parts: &[VariadicItem],
+		span: SourceSpan,
+	) -> Option<()> {
+		let mut expanded = values.to_vec();
+		expanded.extend(parts.iter().map(|part| {
+			Value::new(
+				part.value.kind.clone(),
+				part.value.value_type,
+				part.value.span,
+			)
+		}));
+		let mut changes = Vec::new();
+		for effect in &access.changes {
+			if effect.root != Root::Parameter(position) {
+				changes.push((effect.clone(), false));
+				continue;
+			}
+			for (i, part) in parts.iter().enumerate() {
+				let mut change = effect.clone();
+				if let Some(Step::Item(selection)) = change.path.first_mut() {
+					let Some(relative) =
+						selection.on_input(body, values, values[position].side(), part)
+					else {
+						continue;
+					};
+					*selection = relative;
+				}
+				change.root = Root::Parameter(values.len() + i);
+				self.variadic_path(&mut change, part)?;
+				changes.push((change, part.spread));
+			}
+		}
+		for (effect, spread) in &changes {
+			self.apply_visible(body, access, effect, &expanded, *spread, span)?;
+		}
+		Some(())
+	}
+
+	fn variadic_path(&mut self, change: &mut Effect, part: &VariadicItem) -> Option<()> {
+		if !part.spread {
+			change.declared = self.types.array_item(change.declared)?;
+			if matches!(change.path.first(), Some(Step::Item(_))) {
+				change.path.remove(0);
+			}
+		} else if let Type::Table(table) = part.value.value_type {
+			// A spread visits entries. In a map only the second tuple
+			// field is writable and the index names no key.
+			if !table.is_map()
+				|| !matches!(change.path.as_slice(),
+				[Step::Item(_), Step::Field(name), ..] if name == "1")
+			{
+				self.error(
+					codes::READ_ONLY_ELEMENT,
+					"Set elements and map keys are read-only. Change only the value of a map entry",
+					part.value.span,
+				);
+				return None;
+			}
+			change.path.remove(1);
+			change.path[0] = Step::Item(Selection::every());
+			change.declared = self
+				.types
+				.table(self.types.array_item(change.declared)?, table.kind);
+		} else if change.path.is_empty() {
+			// Only the elements can change. Their array never loses slots.
+			change.path.push(Step::Item(Selection::every()));
+		}
+		Some(())
+	}
+
+	/// A structural view exposes only its writable fields to the callee.
+	fn apply_visible(
+		&mut self,
+		body: &mut Body<'tree>,
+		access: &Access,
+		effect: &Effect,
+		values: &[Value],
+		spread: bool,
+		span: SourceSpan,
+	) -> Option<()> {
+		let view = if spread && matches!(effect.path.as_slice(), [Step::Item(_)]) {
+			self.types.array_item(effect.declared)
+		} else if effect.path.is_empty()
+			&& let Root::Parameter(position) = effect.root
+			&& let Some(argument) = values.get(position)
+			&& (argument.value_type() != effect.declared
+				|| place(&argument.expression, None)
+					.is_some_and(|id| body.access.views.contains_key(&id)))
+		{
+			Some(effect.declared)
+		} else {
+			None
+		};
+		if let Some(Type::Object(view)) = view {
+			// Only the fields visible in the callee can be replaced.
+			let fields: Vec<_> = self
+				.types
+				.fields(view)
+				.iter()
+				.filter(|f| !f.readonly)
+				.map(|f| f.name.clone())
+				.collect();
+			for name in fields {
+				let mut visible = effect.clone();
+				visible.path.push(Step::Field(name));
+				self.apply_change(body, access, &visible, values, spread, span)?;
+			}
+		} else {
+			self.apply_change(body, access, effect, values, spread, span)?;
+		}
+		Some(())
+	}
+
+	fn apply_change(
+		&mut self,
+		body: &mut Body<'tree>,
+		access: &Access,
+		effect: &Effect,
+		values: &[Value],
+		spread: bool,
+		span: SourceSpan,
+	) -> Option<()> {
+		let mut path = Vec::new();
+		let (local, ty) = match effect.root {
+			Root::Requirement(_) => unreachable!("requirements have been bound at the call"),
+			Root::Parameter(position) => {
+				let value = values.get(position)?;
+				let Some(local) = place(&value.expression, Some(&mut path)) else {
+					if self.fresh_input(body, &value.expression) {
+						return self.check_effect_type(effect, value.value_type(), value.span());
+					}
+					self.error(
+						codes::MUTABLE_RECEIVER,
+						"Pass a mutable place for this argument",
+						value.span(),
+					);
+					return None;
+				};
+				self.check_designation(body, local, value.span())?;
+				if body.local(local)?.kind != LocalKind::Mutable {
+					self.error(
+						codes::MUTABLE_RECEIVER,
+						"This argument is read-only, but the function changes it",
+						value.span(),
+					);
+					return None;
+				}
+				self.writable_fields(&path, value.span())?;
+				if body.access.views.contains_key(&local) {
+					self.writable_fields(
+						&body.storage_path(&self.types, local, &path),
+						value.span(),
+					)?;
+				}
+				let actual = body
+					.storage(&self.types, local, &path)
+					.unwrap_or(value.value_type());
+				self.check_effect_type(effect, actual, value.span())?;
+				(local, value.value_type())
+			}
+			Root::Module(name) => {
+				let local = self.module_local(body, name)?;
+				(local, body.local(local)?.value_type?)
+			}
+		};
+		if body.facts.references.is_view(local)
+			&& path.is_empty()
+			&& (effect.invalidates || !matches!(effect.path.first(), Some(Step::Item(_))))
+		{
+			self.error(
+				codes::VIEW_WRITE,
+				"The call can change the extent of this slice. Pass its owner instead",
+				span,
+			);
+			return None;
+		}
+		let (ty, change) = self.effect_path(body, (local, ty), effect, values, &mut path, span)?;
+		let (owner, selected) = body.expand_paths(&self.types, local, &path);
+		// Forwarding a spread retains the callee's item-only contract.
+		// An ordinary array parameter could replace the selected slot.
+		if !spread
+			&& body.access.variadic == Some(owner)
+			&& matches!(effect.path.last(), Some(Step::Item(_)))
+			&& selected
+				.iter()
+				.any(|p| matches!(p.as_slice(), [PathStep::Index(..)]))
+		{
+			self.variadic_write(span);
+		}
+		self.check_other_arguments(body, access, effect.root, values, owner, &selected)?;
+		if matches!(change, Change::Capacity) {
+			return self.check_change(body, local, &path, span, change);
+		}
+		self.check_change(body, local, &path, span, change)?;
+		self.change_fields(body, local, &path, FieldChange::Store(None), span);
+		if let Some(range) = self.fact_range(ty)
+			&& let Some(slot) = self.length_slot(body, local, &path, ty, span)
+		{
+			body.facts.assign(slot, Side::within(range));
+			self.sync_aliases(body, slot, None);
+		}
+		Some(())
+	}
+
+	/// Change paths use names and written indices. Actual places use
+	/// positions in the caller's records and the pre-call index facts.
+	fn effect_path(
+		&mut self,
+		body: &mut Body,
+		(local, mut ty): (LocalId, Type),
+		effect: &Effect,
+		values: &[Value],
+		path: &mut FieldPath,
+		span: SourceSpan,
+	) -> Option<(Type, Change)> {
+		let mut change = Change::Replace;
+		for (depth, step) in effect.path.iter().enumerate() {
+			// Earlier indices only select the collection. Deletion affects
+			// the final index, never its parent in a nested collection.
+			let remove = effect.invalidates && depth + 1 == effect.path.len();
+			match (ty, step) {
+				(Type::Object(id), Step::Field(name)) => {
+					let field = self.types.fields(id).iter().position(|f| f.name == *name)?;
+					path.push(PathStep::Field(ty, field));
+				}
+				(_, Step::Capacity) => {
+					change = Change::Capacity;
+					break;
+				}
+				(_, Step::Count) => {
+					change = Change::RetainItems;
+					break;
+				}
+				(Type::Table(id), Step::Item(selection)) => {
+					let kind = match selection {
+						Selection::One(term) => {
+							term.instantiate(body, |i| Some(values.get(i)?.expression.kind.clone()))
+						}
+						_ => None,
+					};
+					let key = Box::new(Expression {
+						kind: kind.unwrap_or(ExpressionKind::Local(local)),
+						value_type: self.types.table_key(id),
+						span,
+					});
+					if remove {
+						change = Change::Table { key, removed: true };
+						break;
+					}
+					path.push(PathStep::Index(ty, crate::checked::Index::plain(*key)));
+					if id.is_map() {
+						path.push(PathStep::Field(self.types.table_item(id), 1));
+					}
+				}
+				(_, Step::Item(selection)) => {
+					let length = self
+						.length_slot(body, local, path, ty, span)
+						.and_then(|id| body.facts.read(id));
+					let facts = selection.at_call(body, values, length);
+					if remove {
+						let first = facts
+							.first
+							.unwrap_or_else(|| Side::within(crate::intervals::Interval::exact(0)));
+						change = Change::Remove(Box::new(crate::references::Removal {
+							first,
+							last: facts.last,
+							written: selection.written_start(values).unwrap_or(first),
+							pop: false,
+						}));
+						break;
+					}
+					let operand = Expression {
+						kind: ExpressionKind::Local(local),
+						value_type: Type::Integer(self.integer()),
+						span,
+					};
+					path.push(PathStep::Index(
+						ty,
+						Box::new(crate::checked::Index { operand, facts }),
+					));
+				}
+				_ => return None,
+			}
+			ty = self.step_type(ty, step)?;
+		}
+		Some((ty, change))
+	}
+
+	fn check_other_arguments(
+		&mut self,
+		body: &Body,
+		access: &Access,
+		changed: Root,
+		values: &[Value],
+		owner: LocalId,
+		selected: &[FieldPath],
+	) -> Option<()> {
+		for (other, argument) in values.iter().enumerate() {
+			if changed == Root::Parameter(other) || access.declares_alias(changed, other) {
+				continue;
+			}
+			let mut steps = Vec::new();
+			if let Some(id) = place(&argument.expression, Some(&mut steps)) {
+				let (base, steps) = body.expand_paths(&self.types, id, &steps);
+				if base == owner
+					&& selected
+						.iter()
+						.any(|target| steps.iter().any(|other| overlaps(other, target)))
+				{
+					self.error(
+						codes::ARGUMENT_ALIAS,
+						"This argument overlaps a place the call can change. Pass a separate value",
+						argument.span(),
+					);
+					return None;
+				}
+			}
+		}
+		Some(())
+	}
+}

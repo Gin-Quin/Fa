@@ -1,0 +1,4 @@
+mutable numbers = [1, 2]
+use first = numbers[0]
+let saved: Array<() => Integer> = [() => first] -- error: REF023
+console.log(saved[0]())

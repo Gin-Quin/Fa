@@ -3,5 +3,6 @@ entry main
 
 function main(): Void {
 	local x: { a: Int53 } = record(2)
-	local y: Int53 = move(x.a)
+	borrow alias: { a: Int53 } = x
+	local y: Int53 = move(alias.a)
 }

@@ -26,7 +26,14 @@ impl Validator<'_, '_> {
 				Some(constant.value_type())
 			}
 			Operand::Place(place) => self.place(place, false),
-			Operand::Copy(place) | Operand::Borrow(place) | Operand::Move(place) => {
+			Operand::Gather(_) => {
+				self.report(Rule::Ownership, "gather is a borrowed argument");
+				None
+			}
+			Operand::Forward(place)
+			| Operand::Copy(place)
+			| Operand::Borrow(place)
+			| Operand::Move(place) => {
 				self.report(Rule::Ownership, "expected a plain read");
 				self.place(place, false)
 			}
@@ -147,7 +154,7 @@ impl Validator<'_, '_> {
 		};
 		self.write_through(change.place);
 		let array = self.place(change.place, false);
-		if let Some(index) = change.index {
+		for index in change.indices {
 			self.index(index, Rule::CallArguments);
 		}
 		let table = matches!(method, TablePut | TableTake);
@@ -247,11 +254,57 @@ impl Validator<'_, '_> {
 			);
 		}
 		for argument in arguments {
+			if let (Input::Parameter, Operand::Gather(parts)) = (input, argument) {
+				let Some((_, item)) = expected.next().and_then(|(_, ty)| ty.array()) else {
+					self.report(rule, "gather requires an array parameter");
+					continue;
+				};
+				for part in parts {
+					if let Some(ty) = self.place(&part.place, false) {
+						let given = if part.spread {
+							ty.sequence().map(|(_, item)| item)
+						} else {
+							Some(&ty)
+						};
+						if !given.is_some_and(|ty| item.accepts(ty)) {
+							self.report(rule, "incompatible variadic argument");
+						}
+					}
+				}
+				continue;
+			}
 			let given = match (input, argument) {
-				(Input::Parameter, Operand::Borrow(place)) => self.place(place, false),
+				// An aggregate evaluates all its fields before taking
+				// ownership of any of them.
+				(Input::Field, Operand::Move(place)) => self.place(place, false),
+				(Input::Parameter, Operand::Forward(place)) => {
+					let mut given = self.place(place, false);
+					if let Some(Type::Function(signature)) = &mut given
+						&& let Some(errors) = signature.errors.take()
+					{
+						self.failure(&errors, None);
+					} else {
+						self.report(
+							Rule::CallArguments,
+							"only a throwing callback can forward errors",
+						);
+					}
+					given
+				}
+				(Input::Parameter | Input::Capture, Operand::Borrow(place)) => {
+					self.place(place, false)
+				}
 				_ => self.stored(argument),
 			};
 			self.argument(argument, given, expected.next(), rule);
+		}
+		if matches!(input, Input::Field) {
+			for argument in arguments {
+				if let Operand::Move(_) = argument {
+					// Recheck availability to reject overlapping transfers.
+					self.stored(argument);
+				}
+			}
 		}
 	}
 
@@ -312,15 +365,19 @@ impl Validator<'_, '_> {
 			return None;
 		};
 		let parameters = function.locals.get(..function.parameter_count)?;
-		if parameters
-			.iter()
-			.take(captures.len())
-			.any(|parameter| parameter.ownership == Ownership::Owned)
-		{
-			self.report(
-				Rule::Ownership,
-				"a closure stores values for borrowed parameters",
-			);
+		for (parameter, capture) in parameters.iter().zip(captures) {
+			match (parameter.ownership, capture) {
+				(Ownership::Borrowed, Operand::Borrow(place)) if place.path.is_empty() => {}
+				(Ownership::Mutable, Operand::Borrow(place)) if place.path.is_empty() => {
+					self.write_through(place)
+				}
+				(Ownership::Mutable, _) | (Ownership::Owned, _) | (_, Operand::Borrow(_)) => self
+					.report(
+						Rule::Ownership,
+						"a mutable capture borrows a named slot and a stored capture provides a value",
+					),
+				_ => {}
+			}
 		}
 		self.arguments(
 			captures,
@@ -404,6 +461,10 @@ impl Validator<'_, '_> {
 						_ => unreachable!(),
 					}
 				}
+				return;
+			}
+			Value::Select(source) => {
+				self.select(source.as_deref(), target.as_ref());
 				return;
 			}
 			Value::Arguments => Some(Type::Array(Box::new(Type::String))),

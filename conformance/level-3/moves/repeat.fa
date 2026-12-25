@@ -1,0 +1,3 @@
+let items = [4, 5]
+let pair = (items, items) -- error: MEM004
+console.log(pair)

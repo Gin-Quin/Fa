@@ -1,0 +1,6 @@
+type Odd = { number: Integer, next: Even? }
+type Even = { number: Integer, next: Odd }
+let first = Odd { number = 1, next = { number = 2, next = { number = 3, next = none } } }
+if first.next is not none {
+	console.log(first.number, first.next.number, first.next.next.number) -- prints: 1 2 3
+}

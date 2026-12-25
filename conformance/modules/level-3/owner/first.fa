@@ -1,0 +1,1 @@
+export function = <Item>(values: Array<Item>): (Item in values)? => values.get(0)

@@ -1,0 +1,13 @@
+type Player = { scores: Array<Integer> }
+function clear = (...players: Player) mutates players[1].scores => {
+	if players.length > 1 { players[1].scores.clear() }
+}
+mutable a = Player { scores = [1] }
+mutable b = Player { scores = [2] }
+use first = a.scores[0]
+clear(a, b)
+console.log(first, b.scores) -- prints: 1 []
+mutable c = [Player { scores = [3] }, Player { scores = [4] }]
+use last = try c[1].scores[0]
+clear(a, ...c)
+console.log(first, c[0].scores, last) -- prints: 1 [] 4

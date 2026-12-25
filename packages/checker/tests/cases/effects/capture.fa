@@ -1,0 +1,22 @@
+function escape = (): (() => Void) => {
+	mutable total = 0
+	function add = () => {
+		total += 1 -- error: REF021
+	}
+	add
+}
+function leak = (f: () => Void) => {
+	let stored = f
+	stored()
+}
+function run = () => {
+	mutable total = 0
+	leak(() => { total += 1 }) -- error: REF021
+}
+function invalid = () => {
+	mutable list = [1]
+	function add = () => { list.push(2) }
+	use item = list[0]
+	add()
+	console.log(item) -- error: REF001
+}

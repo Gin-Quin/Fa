@@ -10,7 +10,7 @@ function %entry(): Void {
 	local position: { value: Integer<0, 1> } = record(0)
 	local %1: Integer<0, 1> = position.value
 	local %2: Int53 = numbers[%1]
-	local %3: Array<Int53> = numbers
+	local %3: Array<Int53> = copy(numbers)
 	numbers = array(30)
 	call console.log(%2, %3[0], pair)
 }

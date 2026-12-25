@@ -1,0 +1,5 @@
+mutable scores: Map<Integer, Integer> = [(1, 2), (2, 4)]
+use second = scores[2]
+scores.delete(1)
+second += 1
+console.log(second, scores.get(2)) -- prints: 5 5

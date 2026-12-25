@@ -1,0 +1,11 @@
+file "scope.fa"
+entry main
+
+function main(): Void {
+	local n: Int53 = 1
+	defer_drop(n, finish)
+	defer_drop(n, finish)
+}
+
+function finish(value: Int53): Void {
+}

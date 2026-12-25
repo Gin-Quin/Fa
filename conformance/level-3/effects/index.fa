@@ -1,0 +1,7 @@
+let slot: 0 = 0
+mutable values = [10, 20]
+function write = () mutates values[0] => {
+	if values.length > 0 { values[slot] = 42 }
+}
+write()
+console.log(values) -- prints: [42, 20]

@@ -2,7 +2,7 @@ function build = (_flag: Boolean): Array<Integer> => {
 	let values = [1, 2]
 	mutable kept = [0]
 	for _index in 0..2 {
-		kept = values
+		kept = copy values
 	}
 	kept
 }

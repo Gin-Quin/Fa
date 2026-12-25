@@ -1,0 +1,12 @@
+-- prints: 1 4 2
+file "list.fa"
+layout 0 = { item: Int53, next: Rec<0>? }
+entry main
+
+function main(): Void {
+	local end: Rec<0> = record(2, none)
+	local first: Rec<0> = record(1, move(end))
+	local other: Rec<0> = copy(first)
+	other.item = 4
+	call console.log(first.item, other.item, other.next.item)
+}

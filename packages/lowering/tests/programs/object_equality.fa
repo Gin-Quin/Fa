@@ -1,8 +1,12 @@
 type Point = { x: Integer, y: Integer }
 mutable point = Point { x = 1, y = 2 }
-let maybe: Point? = if point.x > 0 { point } else { none }
+let maybe: Point? = if positive(point.x) { point } else { none }
 console.log(point == { x = 1, y = 2 }, point != maybe, maybe == none)
-console.log(point == do {
-	point.x = 5
-	point
-})
+console.log(
+	point == do {
+		point.x = 5
+		point
+	}
+)
+
+function positive = (n: Integer): Boolean => n > 0

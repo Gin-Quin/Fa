@@ -172,6 +172,7 @@ impl<'tree> Checker<'tree> {
 				if !value.effects.completes {
 					return Some(value.as_ref().clone().at(span));
 				}
+				self.check_borrowed_input(body, value);
 				let call = MethodCall {
 					explicit,
 					arguments,
@@ -330,14 +331,13 @@ impl<'tree> Checker<'tree> {
 						self.argument_count("toArray", span, arguments, std::iter::empty())?;
 						return Some(self.bytes_to_array(value.as_ref().clone(), span));
 					}
-					(Type::Array(id), "find") if wants == Wants::Reference => {
-						return self.array_find(body, value.as_ref().clone(), id, arguments, span);
-					}
-					(Type::Table(_), "get" | "getOrInsert" | "find")
-						if wants == Wants::Reference =>
+					(ty @ (Type::Array(_) | Type::Table(_)), "find")
+						if !matches!(ty, Type::Table(id) if id.is_map())
+							&& (wants == Wants::Reference
+								|| self.types.ownership(self.types.collection_item(ty)?)
+									!= crate::checked::Category::Ordinary) =>
 					{
-						self.later(syntax::later("this reference lookup", 3), span);
-						return None;
+						return self.find_item(body, value.as_ref().clone(), arguments, span);
 					}
 					(Type::Table(id), name)
 						if matches!(name, "reserve" | "delete" | "take" | "clear")
@@ -347,7 +347,16 @@ impl<'tree> Checker<'tree> {
 						return self.table_method(
 							body,
 							value.as_ref().clone(),
-							(name, mark),
+							(
+								name,
+								mark,
+								wants == Wants::Reference
+									|| name == "get"
+										&& self.types.map_pair(id).is_some_and(|(_, item)| {
+											self.types.ownership(item)
+												!= crate::checked::Category::Ordinary
+										}),
+							),
 							arguments,
 							span,
 						);
@@ -367,7 +376,11 @@ impl<'tree> Checker<'tree> {
 							span,
 						);
 					}
-					(Type::Array(id), "get") if wants == Wants::Reference => {
+					(Type::Array(id), "get")
+						if wants == Wants::Reference
+							|| self.types.ownership(self.types.item_type(id))
+								!= crate::checked::Category::Ordinary =>
+					{
 						return self.array_lookup(
 							body,
 							value.as_ref().clone(),

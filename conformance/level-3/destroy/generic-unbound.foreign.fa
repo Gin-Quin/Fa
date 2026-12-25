@@ -1,0 +1,14 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+
+type Details<T> = {
+	item: T
+	function keep = <Other>(self, value: Other): Other => {
+		console.log(self.item)
+		value
+	}
+}
+
+let held: Details<Handle> = { item = Handle { id = 1 } }
+console.log(held.item.id)
+-- prints: 1
+-- prints: close 1

@@ -1,0 +1,6 @@
+type Row = { name: String }
+function show = () requires item: Row => { console.log(item.name) }
+mutable items = [Row { name = "first" }]
+provide Row = items[0]
+items.clear()
+show() -- error: REF001

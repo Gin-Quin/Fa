@@ -1,0 +1,6 @@
+type Item = { score: Integer }
+function bump = (...items: Item) mutates items => {
+	for item in items { item.score += 1 }
+}
+mutable players: Set<Item> = [Item { score = 1 }]
+bump(...players) -- error: REF014

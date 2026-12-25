@@ -1,0 +1,10 @@
+type Player = { scores: Array<Integer> }
+function remove = (players: Array<Player>) throws IndexError invalidates players[0].scores[1..] => {
+	if players.length > 0 { try players[0].scores.delete(1) }
+}
+mutable players = [Player { scores = [1, 2] }, Player { scores = [3] }]
+use item = players[0]
+use score = try item.scores[0]
+use other = try players[1].scores[0]
+try remove(players)
+console.log(item.scores, score, other) -- prints: [1] 1 3

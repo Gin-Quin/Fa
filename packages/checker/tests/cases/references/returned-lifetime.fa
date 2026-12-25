@@ -1,0 +1,6 @@
+function first = (items: Array<Integer>): (Integer in items)? => items.get(0)
+use bad = first([1, 2]) -- error: REF004
+mutable numbers = [1, 2]
+use item = first(numbers)
+numbers.push(3)
+console.log(item) -- error: REF001

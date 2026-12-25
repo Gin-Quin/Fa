@@ -1,0 +1,8 @@
+file "references.fa"
+entry main
+
+function main(): Void {
+	local left: Array<Int53> = array(1)
+	local right: Array<Int53> = array(2)
+	local selected: Selection<Array<Int53>, Int53> = select(left, right[0])
+}

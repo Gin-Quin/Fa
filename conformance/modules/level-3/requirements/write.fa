@@ -1,0 +1,4 @@
+use Log = folder.Log
+export function = (text: String) requires log: Log mutates log.messages => {
+	log.messages.push(text)
+}

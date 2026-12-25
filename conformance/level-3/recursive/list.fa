@@ -1,0 +1,16 @@
+type List = { head: Integer, tail: List? }
+mutable list: List? = none
+for head in 0..3 {
+	list = List { head, tail = list }
+}
+mutable other = copy list
+if other is not none { other.head = 8 }
+console.log(list?.head, other?.head) -- prints: 2 8
+mutable cursor = list
+while cursor is not none {
+	console.log(cursor.head)
+	cursor = cursor.tail
+}
+-- prints: 2
+-- prints: 1
+-- prints: 0

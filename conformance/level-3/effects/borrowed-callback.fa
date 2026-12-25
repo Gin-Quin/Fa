@@ -1,0 +1,14 @@
+type Lists = { kept: Array<Integer>, changed: Array<Integer> }
+type Visit = (lists: Lists) => Void
+function apply = (lists: Lists, visit: Visit) => visit(lists)
+function relay = (lists: Lists, visit: Visit) => { apply(lists, visit) }
+function append = (item: Lists) mutates item.changed => {
+	item.changed.push(9)
+}
+
+mutable data = Lists { kept = [3], changed = [4] }
+use first = data.kept[0]
+apply(data, (lists) => { lists.changed.push(5) })
+relay(data, append)
+apply(visit = append, lists = data)
+console.log(data.changed, first) -- prints: [4, 5, 9, 9] 3

@@ -1,0 +1,5 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Owner = { handle: Handle, function destroy = (self) => console.log(self.handle.id) }
+let outer = { item = Owner { handle = Handle { id = 2 } } }
+let invalid = outer.item.handle -- error: MEM002
+console.log(invalid.id)

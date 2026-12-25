@@ -32,6 +32,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn type_name(&self, value_type: Type) -> String {
+		if let Some(name) = self.types.recursive_name(value_type) {
+			return name.to_owned();
+		}
 		if let Some(name) = self.abstract_parameter(value_type) {
 			return self.text(name).to_owned();
 		}
@@ -209,8 +212,18 @@ impl<'tree> Checker<'tree> {
 		accepts_void: bool,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let value = self.nested(span, 1, |checker| checker.expression(body, index, wants))?;
-		let value = self.typed(body, value, wants, accepts_void)?;
+		let request = if matches!(wants, Wants::Result(_))
+			&& body.access.returned.is_some()
+			&& matches!(
+				syntax::view(self.tree, index),
+				View::Call { .. } | View::Try(_)
+			) {
+			Wants::Reference
+		} else {
+			wants
+		};
+		let value = self.nested(span, 1, |checker| checker.expression(body, index, request))?;
+		let mut value = self.typed(body, value, wants, accepts_void)?;
 		// A written branch checks its own returns. An operation that merely
 		// uses a branch or a block internally still owes a proof here.
 		if let Wants::Result(expected) = wants
@@ -218,6 +231,10 @@ impl<'tree> Checker<'tree> {
 			&& value.value_type() != Type::Void
 			&& !syntax::forwards_result(self.tree, index)
 		{
+			if body.access.returned.is_some() {
+				value.borrow_view();
+			}
+			self.check_return_owner(body, &value)?;
 			let returned = value.saved(self, &mut body.facts, expected);
 			self.prove_guarantees(body, Some(returned), value.span());
 		}
@@ -307,7 +324,7 @@ impl<'tree> Checker<'tree> {
 			let span = value.span();
 			let effects = value.effects;
 			let block = value.into_block();
-			value = Value::new(ExpressionKind::Do(block.block), target, span)
+			value = Value::new(ExpressionKind::Sequence(block.block), target, span)
 				.with(block.interval, effects);
 		}
 		let target = match wants.value() {
@@ -519,7 +536,12 @@ impl<'tree> Checker<'tree> {
 
 	/// Every arm is a call: the frame of this function is on the stack once per level of
 	/// nesting, and it stays small only that way.
-	fn expression(&mut self, body: &mut Body<'tree>, index: usize, wants: Wants) -> Option<Value> {
+	pub(crate) fn expression(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		wants: Wants,
+	) -> Option<Value> {
 		let span = self.span(index);
 		if body.return_rule == ReturnRule::Constant {
 			match syntax::view(self.tree, index) {
@@ -628,6 +650,16 @@ impl<'tree> Checker<'tree> {
 			View::Compose(operands) => self
 				.composition(body, operands, span, None, wants)
 				.map(|(value, _)| value),
+			View::Call {
+				callee,
+				arguments: [argument],
+			} if body.access.observations.ensures
+				&& syntax::identifier(self.tree, callee)
+					.is_some_and(|name| matches!(self.text(name), "old" | "new")) =>
+			{
+				let exit = self.text(syntax::identifier(self.tree, callee)?) == "new";
+				self.contract_moment(body, *argument, exit, span)
+			}
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments, wants),
 			View::Access(operands) if matches!(syntax::view(self.tree, operands[0]), View::Name(name) if self.text(name) == "console") => {
 				self.console_reference(body, operands, span)
@@ -698,8 +730,16 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let mut value = self.value(body, operand, wants.value())?;
 		if value.effects.completes {
+			// A copy to a narrower record duplicates only the selected
+			// data. The original owner retains its destructor.
+			let value_type = match (wants.value(), value.value_type()) {
+				(Wants::Type(expected), ty @ Type::Object(_)) => {
+					self.types.alternative_for(expected, ty).unwrap_or(ty)
+				}
+				_ => value.value_type(),
+			};
 			value.expression = Expression {
-				value_type: value.value_type(),
+				value_type,
 				kind: ExpressionKind::Copy(Box::new(value.expression)),
 				span,
 			};
@@ -1059,6 +1099,7 @@ impl<'tree> Checker<'tree> {
 	fn interpolated(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
 		let value = self.value(body, index, Wants::Operand)?;
 		self.printable(&value)?;
+		self.check_borrowed_input(body, &value);
 		if value.value_type() == Type::Void {
 			self.error(
 				codes::INTERPOLATE_VOID,
@@ -1085,8 +1126,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			if let Some(declaration) = self.global_named(body, text) {
-				let local = self.module_local(body, declaration)?;
-				return self.local_value(body, local, span);
+				return self.read_module(body, declaration, span);
 			}
 			if text == "arguments"
 				&& body.return_rule == crate::scopes::ReturnRule::TopLevel
@@ -1123,12 +1163,33 @@ impl<'tree> Checker<'tree> {
 		body.mark_read(local);
 		self.check_reference(body, local, span)?;
 		let value_type = body.local(local)?.value_type?;
-		let mut value = Value::new(ExpressionKind::Local(local), value_type, span);
+		let kind = if let Some(input) = body.view_input(&self.types, local, &[]) {
+			let read = Value::new(ExpressionKind::Local(local), input, span);
+			let value = self.record_store(body, read, value_type)?.expression;
+			ExpressionKind::ReadView {
+				local,
+				value: Box::new(value),
+			}
+		} else {
+			ExpressionKind::Local(local)
+		};
+		let mut value = Value::new(kind, value_type, span);
 		// A name whose initializer leaves can only be read in unreachable code.
 		if value_type == Type::Never {
 			value.effects = Effects::effect(false, false);
 		}
-		self.read_facts(body, local, value)
+		let slot = if body.facts.references.contains(local) {
+			let (root, fields) = self.observation_path(body, local, Vec::new());
+			if fields.is_empty() {
+				local
+			} else {
+				body.observe(root, fields, value_type, span)
+					.unwrap_or(local)
+			}
+		} else {
+			local
+		};
+		self.read_facts(body, slot, value)
 	}
 
 	pub fn read_facts(

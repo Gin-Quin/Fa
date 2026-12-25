@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: Array<Int53> = array(4)
+	call clear(copy(data))
+}
+
+function clear(mut data: Array<Int53>): Void {
+	call array.reverse(data)
+}

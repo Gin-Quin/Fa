@@ -7,7 +7,7 @@ use fa_ir::{
 	Value,
 };
 
-use super::{Builder, Counter, Destination, Enclosing, binary, order, unary};
+use super::{Builder, Counter, Destination, Enclosing, binary, unary};
 
 #[derive(Clone)]
 pub(super) enum Limit {
@@ -182,7 +182,7 @@ impl Builder<'_> {
 				self.expression(start, destination);
 				match end {
 					Some(end) => Limit::Bound {
-						end: self.preserve(end, |local| order::block_writes(body, local)),
+						end: self.preserve(end, |builder, local| builder.block_writes(body, local)),
 						inclusive: *inclusive,
 					},
 					None => Limit::Open,

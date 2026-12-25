@@ -1,2 +1,0 @@
-mutable labels: Map<String, Integer> = [("a", 1)]
-use first = labels.get("a") -- error: E-LEVEL-1

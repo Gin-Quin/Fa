@@ -1,0 +1,13 @@
+type Profile = { name: String }
+type Extra = { name: String, address: String }
+function read = (): String requires config: Profile => config.name
+function block = () => { console.log(read()) } -- error: REQ001
+console.log(read())                            -- error: REQ001
+provide Extra = { name = "test", address = "there" }
+console.log(read()) -- error: REQ001
+do {
+	provide Profile = { name = "nested" }
+	console.log(read())
+}
+console.log(read())             -- error: REQ001
+let hidden: () => String = read -- error: REQ007

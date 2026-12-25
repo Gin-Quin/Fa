@@ -1,0 +1,15 @@
+type Player = { score: Integer }
+type Member = { name: String, score: Integer }
+function bump = (...items: Player) mutates items => {
+	for item in items {
+		item.score += 2
+		console.log(item)
+	}
+}
+mutable first = Member { name = "Anna", score = 1 }
+mutable rest = [Member { name = "Bob", score = 2 }]
+bump(first, ...rest)
+console.log(first.name, first.score, rest[0].name, rest[0].score)
+-- prints: { score = 3 }
+-- prints: { score = 4 }
+-- prints: Anna 3 Bob 4

@@ -1,0 +1,5 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Other = { id: Integer, function destroy = (self) => console.log("other", self.id) }
+let handle = Handle { id = 4 }
+let different: Other = handle -- error: MEM003
+console.log(different.id)

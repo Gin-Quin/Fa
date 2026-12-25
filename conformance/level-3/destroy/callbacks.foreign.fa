@@ -1,0 +1,14 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function read = (action: () => Integer): Integer => action()
+function relay = (action: () => Integer): Integer => read(action)
+function run = (h: Handle) => {
+	function named = (): Integer => h.id
+	console.log(read(named), relay(() => h.id))
+	console.log([1, 2].map((n) => n + h.id))
+	console.log("still", h.id)
+}
+run(Handle { id = 4 })
+-- prints: 4 4
+-- prints: [5, 6]
+-- prints: still 4
+-- prints: drop 4

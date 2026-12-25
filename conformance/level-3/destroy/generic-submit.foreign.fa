@@ -1,0 +1,8 @@
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Batch<Item> = {
+	item: Item
+	function count = (self, action: <T>(item: T) => Integer): Integer => action(self.item) -- error: MEM003
+}
+
+let owned: Batch<Handle> = { item = Handle { id = 1 } }
+console.log(owned.item.id)

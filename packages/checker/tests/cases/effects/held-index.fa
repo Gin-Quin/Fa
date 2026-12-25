@@ -1,0 +1,13 @@
+type Data = { count: Integer }
+function consume = (a: Array<Data>): Integer mutates a => {
+	a.clear()
+	2
+}
+function show = (x: Data, y: Integer) => console.log(x.count, y)
+mutable a: Array<Data> = [{ count = 5 }]
+show(a[0], consume(a)) -- error: REF013
+mutable b: Array<Data> = [{ count = 7 }]
+show(y = 2, x = b[0])
+show(x = b[0], y = consume(b)) -- error: REF013
+mutable c: Array<Data> = [{ count = 2 }]
+console.log(c[0] == { count = consume(c) }) -- error: REF013

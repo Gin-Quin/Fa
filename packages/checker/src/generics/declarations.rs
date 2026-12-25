@@ -7,7 +7,7 @@ use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Definition, Instance, Template};
 use crate::check::Checker;
-use crate::checked::{Field, MAXIMUM_DEPTH, Type};
+use crate::checked::{Category, Field, MAXIMUM_DEPTH, Type};
 use crate::codes;
 use crate::syntax::{self, View};
 
@@ -29,6 +29,35 @@ impl<'tree> Checker<'tree> {
 			span,
 		);
 		true
+	}
+
+	/// A method may store a field or an argument of its generic owner, even
+	/// when the application never calls that method. Give the ownership
+	/// pass the concrete bodies for owners with non-ordinary bindings.
+	/// Visit only owners in the source application. Specializing a method
+	/// can itself mention an unbounded sequence of different owners.
+	pub(crate) fn check_member_ownership(&mut self) {
+		let mut owners: Vec<_> = self.generics.members.keys().copied().collect();
+		owners.sort_unstable();
+		for owner in owners {
+			let bindings = &self.generics.bindings[&Instance::Type(owner)];
+			if !bindings.0.iter().any(|(_, argument)| match argument {
+				Argument::Type(ty) => self.types.ownership(*ty) != Category::Ordinary,
+				_ => false,
+			}) {
+				continue;
+			}
+			for member in self.generics.members[&owner].clone() {
+				if !member.is_function() {
+					continue;
+				}
+				self.in_scope(member.scope, |checker| {
+					checker.type_scope = member.owner;
+					checker.activate_type(owner);
+					checker.validate_template(member);
+				});
+			}
+		}
 	}
 
 	/// The program and its startup order have been detached from this checker.

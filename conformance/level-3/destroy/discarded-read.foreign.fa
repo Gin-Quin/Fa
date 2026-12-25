@@ -1,0 +1,14 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+do {
+	mutable items = [Resource { id = 1 }, Resource { id = 2 }]
+	items.get(0)
+	items.find((item) => item.id == 1)
+	items[1] -- warning: W-DO-1
+	console.log("observed")
+	items.pop()
+	console.log("kept", items.length)
+}
+-- prints: observed
+-- prints: close 2
+-- prints: kept 1
+-- prints: close 1

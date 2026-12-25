@@ -1,0 +1,10 @@
+function describe = (items: Array<Integer?>, slot: Integer? in items): String => "{slot}"
+function replace = (items: Array<Integer?>, slot: Integer? in items, n: Integer?) mutates slot => {
+	use value = slot
+	value = n
+}
+mutable counts: Array<Integer?> = [41, none]
+console.log(describe(counts, counts.get(5)), describe(counts, counts.get(0))) -- prints: none 41
+use empty = counts[1]
+replace(counts, empty, 3)
+console.log(counts) -- prints: [41, 3]

@@ -32,6 +32,9 @@ impl LiteralParts {
 
 	fn record(&mut self, value: &Expression) -> Option<usize> {
 		let part = match &value.kind {
+			ExpressionKind::Copy(source) | ExpressionKind::StoreItems(source) => {
+				return self.record(source);
+			}
 			ExpressionKind::Integer(value) => Part::Integer(*value),
 			ExpressionKind::Boolean(value) => Part::Boolean(*value),
 			ExpressionKind::String(text) => Part::Text(Interval::units(text)),
@@ -57,6 +60,9 @@ impl LiteralParts {
 
 	fn projection(&self, value: &Expression) -> Option<usize> {
 		match &value.kind {
+			ExpressionKind::Copy(source) | ExpressionKind::StoreItems(source) => {
+				self.projection(source)
+			}
 			ExpressionKind::Local(local) => self.locals.get(local).copied(),
 			ExpressionKind::Field { object, field } => {
 				let Part::Fields(fields) = &self.parts[self.projection(object)?] else {
@@ -65,7 +71,7 @@ impl LiteralParts {
 				*fields.get(*field)?
 			}
 			ExpressionKind::Index { array, index, .. } => {
-				let ExpressionKind::Integer(index) = index.kind else {
+				let ExpressionKind::Integer(index) = index.operand.kind else {
 					return None;
 				};
 				let Part::Items(items) = &self.parts[self.projection(array)?] else {

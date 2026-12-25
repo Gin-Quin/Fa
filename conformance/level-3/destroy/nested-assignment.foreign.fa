@@ -1,0 +1,8 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("ticket", self.id) }
+type Seat = { id: Integer, function destroy = (self) => console.log("seat", self.id) }
+type Box = { payload: Ticket? }
+type Other = { payload: Seat? }
+
+mutable box = Box { payload = Ticket { id = 1 } }
+use alternate: Other = box
+alternate = Other { payload = Seat { id = 3 } } -- error: MEM003

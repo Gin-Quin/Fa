@@ -1,0 +1,17 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("child", self.id) }
+type Owner = { item: Resource, function destroy = (self) => console.log("parent", self.item.id) }
+function make = (): Owner? => Owner { item = Resource { id = 4 } }
+function read = (item: Resource?, message: String = "value") => console.log(message, item?.id)
+read(make()?.item)
+read(message = "named", item = make()?.item)
+function number = (item: Resource?, add: Integer = 1): Integer => (item?.id ?? 0) + add
+console.log("result", number(make()?.item))
+-- prints: value 4
+-- prints: parent 4
+-- prints: child 4
+-- prints: named 4
+-- prints: parent 4
+-- prints: child 4
+-- prints: result 5
+-- prints: parent 4
+-- prints: child 4

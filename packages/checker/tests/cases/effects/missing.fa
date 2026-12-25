@@ -1,0 +1,11 @@
+type Player = { score: Integer }
+function bonus = (p: Player) => {
+	p.score += 1 -- error: EFF003
+}
+function change = (a: Array<Integer>) => {
+	a.push(1) -- error: EFF003
+}
+mutable count = 0
+function nextNumber = () => {
+	count += 1 -- error: EFF003
+}

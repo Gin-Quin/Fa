@@ -1,0 +1,8 @@
+type Config = { delta: Integer }
+function change = (n: Integer): Integer requires config: Config => n + config.delta
+function run = (numbers: Array<Integer>): Array<Integer> requires c: Config => {
+	numbers.map((n) => change(n))
+}
+
+provide Config = { delta = 2 }
+console.log(run([1, 2]), [3, 4].map(change)) -- prints: [3, 4] [5, 6]

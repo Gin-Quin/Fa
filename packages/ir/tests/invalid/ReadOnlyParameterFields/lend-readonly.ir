@@ -1,0 +1,13 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+}
+
+function read(data: Array<Int53>): Void {
+	call change(borrow(data))
+}
+
+function change(mut values: Array<Int53>): Void {
+	call array.reverse(values)
+}

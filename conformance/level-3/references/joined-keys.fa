@@ -1,0 +1,11 @@
+function pick = (flag: Boolean) => {
+	mutable scores: Map<String, Integer> = [("a", 1), ("b", 2), ("c", 3)]
+	mutable use selected = scores.get("a")
+	if flag { reuse selected = scores.get("c") }
+	use saved = selected
+	reuse selected = scores.get("b")
+	scores.delete("b")
+	console.log(saved)
+}
+pick(false) -- prints: 1
+pick(true)  -- prints: 3

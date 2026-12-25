@@ -1,0 +1,9 @@
+function check = (take: Boolean) => {
+	let holder = { items = [1], count = 2 }
+	if take {
+		let items = holder.items
+		console.log(items)
+	}
+	console.log(holder.count)
+	console.log(holder) -- error: MEM002
+}

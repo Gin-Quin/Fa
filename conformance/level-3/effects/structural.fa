@@ -1,0 +1,10 @@
+type User = { score: Integer, tasks: Array<String> }
+type Score = { score: Integer }
+function bonus = (view: Score) mutates view => {
+	view.score += 3
+}
+
+mutable player: User = { score = 1, tasks = ["a"] }
+use task = player.tasks[0]
+bonus(player)
+console.log(player.score, task) -- prints: 4 a

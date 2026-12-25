@@ -22,6 +22,7 @@ pub enum Rule {
 	ValidNames,
 	ValidRange,
 	ValidEnumeration,
+	ValidLayout,
 	ValidFields,
 	ValidUnion,
 	ValidTag,
@@ -75,6 +76,14 @@ pub fn validate_for_evaluation(program: &Program) -> Result<(), Vec<ValidationEr
 
 fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<ValidationError>> {
 	let mut errors = Vec::new();
+	if !program.layouts.valid() {
+		errors.push(ValidationError {
+			rule: Rule::ValidLayout,
+			function: None,
+			message: "every layout must have a finite construction".into(),
+		});
+		return Err(errors);
+	}
 	if program.functions.get(program.entry.index()).is_none() {
 		errors.push(ValidationError {
 			rule: Rule::EntryExists,
@@ -117,6 +126,11 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 			labels: HashSet::new(),
 			flow: Flow::default(),
 		};
+		if index == 0 {
+			for i in 0..program.layouts.definitions().len() {
+				validator.written_type(program.layouts.reference(i).unfold());
+			}
+		}
 		if !names.insert(&function.name) {
 			validator.report(
 				Rule::UniqueFunctionNames,
@@ -183,9 +197,10 @@ impl<'program> Validator<'program, '_> {
 
 	fn validate(&mut self) {
 		self.signature();
-		for step in walk(&self.function.body) {
+		let mut steps = walk(&self.function.body).peekable();
+		while let Some(step) = steps.next() {
 			match step {
-				Step::Statement(statement) => self.statement(statement),
+				Step::Statement(statement) => self.statement(statement, steps.peek()),
 				Step::Else(_) => self.flow.start_else(),
 				Step::Handler(error) => {
 					self.flow.start_else();
@@ -248,6 +263,9 @@ impl<'program> Validator<'program, '_> {
 		}
 		for index in 0..function.parameter_count.min(function.locals.len()) {
 			let parameter = LocalId(index as u32);
+			if function.local(parameter).ownership == Ownership::View {
+				self.report(Rule::Ownership, "only a local can be a projected view");
+			}
 			self.declare(parameter, function.local(parameter).ownership);
 			self.flow.assign(parameter);
 		}
@@ -287,6 +305,15 @@ impl<'program> Validator<'program, '_> {
 
 	/// Check every type, including those nested inside a record.
 	fn written_type(&mut self, value_type: &Type) {
+		if let Type::Recursive(edge) = value_type {
+			if !edge.belongs_to(&self.program.layouts) {
+				self.report(
+					Rule::ValidLayout,
+					format!("unknown layout {}", edge.index()),
+				);
+			}
+			return;
+		}
 		if let Type::Union(types) = value_type {
 			if types.len() < 2
 				|| types.iter().any(|member| member.kind().is_none())
@@ -309,7 +336,24 @@ impl<'program> Validator<'program, '_> {
 				self.written_type(data);
 			}
 		}
+		if let Type::Selection(selection) = value_type {
+			self.written_type(&selection.owner);
+			self.written_type(&selection.item);
+			if !selection.item.has_values() || !selection.owner.has_values() {
+				self.report(
+					Rule::Ownership,
+					"a selection needs storage for its owner and item",
+				);
+			}
+		}
 		if let Type::Function(signature) = value_type {
+			if signature
+				.parameters
+				.iter()
+				.any(|p| p.ownership == Ownership::View)
+			{
+				self.report(Rule::Ownership, "only a local can be a projected view");
+			}
 			for input in signature
 				.parameters
 				.iter()
@@ -420,7 +464,7 @@ impl<'program> Validator<'program, '_> {
 		}
 	}
 
-	fn statement(&mut self, statement: &Statement) {
+	fn statement(&mut self, statement: &Statement, next: Option<&Step<'_>>) {
 		if !self.flow.is_reachable() {
 			self.report(
 				Rule::NothingAfterExit,
@@ -462,14 +506,60 @@ impl<'program> Validator<'program, '_> {
 				place,
 				guard,
 			} => self.reborrow(*local, place, guard.as_ref()),
+			Statement::Resolve {
+				local,
+				owner,
+				selection,
+				rebind,
+			} => self.resolve_selection(*local, owner, selection, *rebind),
 			Statement::ClearReference(local) => self.clear_reference(*local),
+			Statement::Defer { local, destructor } => self.defer(*local, *destructor),
+			Statement::DeferChild { place, destructor } => self.defer_child(place, *destructor),
+			Statement::Finalize { place, destructor } => self.finalize(place, *destructor, next),
 			Statement::Drop {
 				local,
 				destructor,
 				conditional,
 			} => self.drop_local(*local, *destructor, *conditional),
 			Statement::Declare { local, value } => {
-				let target = self.declare(*local, Ownership::Owned);
+				let mode = if self
+					.function
+					.locals
+					.get(local.index())
+					.is_some_and(|l| l.ownership == Ownership::View)
+				{
+					if let Some(Value::Use(Operand::Place(source))) = value {
+						let owner = self.owners.resolve(source).into_owned();
+						let owner = self
+							.owners
+							.views
+							.get(&owner.local)
+							.cloned()
+							.unwrap_or(owner);
+						self.owners.views.insert(*local, owner);
+					} else {
+						self.report(Rule::Ownership, "a read-only view needs a place");
+					}
+					Ownership::View
+				} else if let Some(Value::Module(id)) = value
+					&& let Some(binding) = self.function.locals.get(local.index())
+					&& binding.ownership == Ownership::Mutable
+				{
+					if self.depth != 0
+						|| self
+							.module_type(*id)
+							.is_some_and(|ty| ty != binding.value_type)
+					{
+						self.report(
+							Rule::Ownership,
+							"a mutable module binding needs the exact type and outer scope",
+						);
+					}
+					Ownership::Mutable
+				} else {
+					Ownership::Owned
+				};
+				let target = self.declare(*local, mode);
 				if let Some(value) = value {
 					self.value(value, target);
 					self.flow.assign(*local);
@@ -483,6 +573,8 @@ impl<'program> Validator<'program, '_> {
 					self.flow.assign(place.local);
 				} else if was_available && !self.available(place) {
 					self.report(Rule::Ownership, "the assignment moves its own destination");
+				} else {
+					self.flow.assign_field(&self.owners.resolve(place));
 				}
 			}
 			Statement::Call(call) => {
@@ -630,18 +722,34 @@ impl<'program> Validator<'program, '_> {
 
 	/// Assigning a field reads the containing record.
 	fn place(&mut self, place: &Place, writing: bool) -> Option<Type> {
+		self.check_place(place, writing, writing)
+	}
+
+	fn check_place(&mut self, place: &Place, writing: bool, allow_missing: bool) -> Option<Type> {
 		let local = self.local(place.local)?;
 		let field = !place.path.is_empty() || self.owners.is_reference(place.local);
 		if self.in_scope(place.local, local)
 			&& (!writing || field)
-			&& !self.flow.assigned(place.local)
+			&& (!self.flow.assigned(place.local)
+				|| self
+					.flow
+					.missing(&self.owners.resolve(place), allow_missing))
 		{
 			self.report(
 				Rule::AssignedBeforeRead,
 				format!("{:?} may be unassigned", local.name),
 			);
 		}
+		if writing && !field && self.owners.views.contains_key(&place.local) {
+			self.report(Rule::Ownership, "a read-only view cannot be assigned");
+		}
 		if writing && field {
+			if matches!(
+				self.owners.resolve(place).path.last(),
+				Some(PathStep::View(_))
+			) {
+				self.report(Rule::Ownership, "a view cannot be replaced");
+			}
 			self.write_through(place);
 		}
 		for index in place.indices() {
@@ -657,12 +765,15 @@ impl<'program> Validator<'program, '_> {
 		let resolved = self.owners.resolve(place);
 		let value_type = if writing && local.value_type.has_none() && place.path.is_empty() {
 			// An unknown owner has already been reported at the borrow.
-			resolved
-				.value_type(self.function)
+			self.owners
+				.selected
+				.get(&place.local)
+				.or_else(|| resolved.value_type(self.function))
 				.or_else(|| place.value_type(self.function))
 		} else {
 			place.value_type(self.function)
-		};
+		}
+		.cloned();
 		if writing && resolved.data_type(self.function).is_some() {
 			self.report(Rule::ValidPath, "cannot assign member data directly");
 		}
@@ -672,7 +783,7 @@ impl<'program> Validator<'program, '_> {
 				format!("invalid field path {:?} in {:?}", place.path, local.name),
 			);
 		}
-		value_type.cloned()
+		value_type
 	}
 
 	fn write_through(&mut self, place: &Place) {
@@ -693,6 +804,9 @@ impl<'program> Validator<'program, '_> {
 		});
 		if readonly {
 			self.report(Rule::ValidPath, "cannot change a key in place");
+		}
+		if self.owners.views.contains_key(&place.local) {
+			self.report(Rule::Ownership, "cannot change a read-only view");
 		}
 		if place.local.index() < self.function.parameter_count
 			&& let Some(local) = self.function.locals.get(place.local.index())

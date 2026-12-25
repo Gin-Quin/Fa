@@ -141,7 +141,7 @@ impl Traversal {
 			let insert = match current.value_type() {
 				Type::Table(id) if self == Self::Map => {
 					let key = item.clone().field(0, checker.types.table_key(id));
-					checker.map_put(current, key, value, span)
+					checker.map_put(current, key.stored_item(&checker.types), value, span)
 				}
 				Type::Table(_) => crate::table_methods::table_put(current, value, span),
 				_ => Change::Push.call(vec![current, value], Type::Void, span),
@@ -153,7 +153,7 @@ impl Traversal {
 			Self::Reduce => statements.push(assign(call)),
 			_ => {
 				let mut matched = match self {
-					Self::Filter => vec![push(item.clone())],
+					Self::Filter => vec![push(item.clone().stored_item(&checker.types))],
 					Self::Find | Self::FindIndex => vec![assign(item)],
 					_ => vec![assign(Value::boolean(self == Self::Some, span))],
 				};
@@ -218,6 +218,11 @@ impl<'tree> Checker<'tree> {
 			)
 		};
 		let length = collection.side();
+		let collection = match (method, inputs) {
+			(Traversal::Filter, _) => collection.giving_items(&self.types, item),
+			(Traversal::Map, Inputs::Map(key, _)) => collection.giving_items(&self.types, key),
+			_ => collection,
+		};
 		let copy = method != Traversal::FindIndex;
 		let mut result = self.capture(body, collection, span, copy, |checker, body, source| {
 			let collection = checker.local_value(body, source, span)?;
@@ -372,12 +377,16 @@ impl<'tree> Checker<'tree> {
 				errors: Type::Never,
 				contract: Contract::default(),
 			};
-			self.nested(span, 1, |checker| {
+			let previous = body.access.captures.borrowed.replace(index);
+			let value = self.nested(span, 1, |checker| {
 				checker.lambda(body, index, Some(&expected), result.is_none())
-			})?
+			});
+			body.access.captures.borrowed = previous;
+			value?
 		} else {
 			self.callback_expression(body, index)?
 		};
+		self.capture_effects(body, &value, &[], span)?;
 		self.adapt_callback(body, value, parameters, result)
 	}
 
@@ -392,12 +401,16 @@ impl<'tree> Checker<'tree> {
 		if !value.effects.completes {
 			return Some(value);
 		}
-		let Type::Function(id) = value.value_type() else {
+		let Type::Function(_) = value.value_type() else {
 			self.error(
 				codes::TYPE_MISMATCH,
 				"A collection callback must be a function",
 				span,
 			);
+			return None;
+		};
+		let value = self.bind_callback_requirements(body, value)?;
+		let Type::Function(id) = value.value_type() else {
 			return None;
 		};
 		let source = self.types.function(id);

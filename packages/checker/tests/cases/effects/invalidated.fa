@@ -1,0 +1,7 @@
+function extend = (values: Array<Integer>) mutates values => {
+	values.push(1)
+}
+mutable values = [2]
+use item = values[0]
+extend(values)
+console.log(item) -- error: REF001

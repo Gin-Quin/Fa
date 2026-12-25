@@ -1,0 +1,10 @@
+type Item = { score: Integer }
+function pick = (flag: Boolean, one: Item?, two: Item?) => {
+	mutable pair = { left = one, right = two }
+	if pair.left is not none and pair.right is not none {
+		mutable use choice = pair.left
+		if flag { reuse choice = pair.right }
+		choice = none
+		console.log(pair.right.score) -- error: E-OPT-1
+	}
+}

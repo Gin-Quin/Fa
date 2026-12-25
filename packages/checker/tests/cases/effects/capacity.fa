@@ -1,0 +1,9 @@
+function append = (rows: GrowingArray<Integer>) mutates rows.capacity => {
+	rows.push(1) -- error: EFF004
+}
+function insert = (tags: GrowingSet<Integer>) mutates tags.capacity => {
+	tags.add(2) -- error: EFF004
+}
+function reserve = (items: Array<Integer>) mutates items.capacity => {
+	items.reserve(10) -- error: EFF004
+}

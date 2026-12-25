@@ -1,0 +1,5 @@
+function read = (values: Array<Integer>, slot: (Integer in values)?): Integer => slot ?? -1
+mutable data = [10, 20]
+console.log(read(data, data.get(1)), read(data, data.get(4)), read(data, none)) -- prints: 20 -1 -1
+let stored = read
+console.log(stored(data, data.find((n) => n == 10))) -- prints: 10

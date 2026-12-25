@@ -1,0 +1,8 @@
+type Link<T> = { value: T, next: Link<T>? }
+type Node = { value: String, next: Node? }
+function count = (node: Node): Integer => {
+	if node.next is none { return 1 }
+	1 + count(node.next)
+}
+let link = Link<String> { value = "a", next = { value = "b", next = none } }
+console.log(count(link), link.next?.value) -- prints: 2 b

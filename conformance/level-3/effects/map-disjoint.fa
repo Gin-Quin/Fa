@@ -1,0 +1,5 @@
+type Player = { scores: Array<Integer> }
+mutable players: Map<String, Player> = [("a", { scores = [1] }), ("b", { scores = [2] })]
+use first = try players["a"].scores[0]
+players["b"].scores = [4]
+console.log(first, players["b"].scores) -- prints: 1 [4]

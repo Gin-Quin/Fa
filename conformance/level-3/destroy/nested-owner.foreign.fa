@@ -1,0 +1,8 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("ticket", self.id) }
+type Seat = { id: Integer, function destroy = (self) => console.log("seat", self.id) }
+type Box = { payload: Ticket? }
+type Other = { payload: Seat? }
+
+let source = Box { payload = Ticket { id = 1 } }
+let target: Other = source -- error: MEM003
+console.log(target.payload?.id)

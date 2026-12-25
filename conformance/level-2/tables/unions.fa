@@ -1,6 +1,6 @@
 type Choice = Set<Integer> | Map<String, Integer> | Array<String> | None
 function show = (source: Choice) => {
-	mutable item = source
+	mutable item = copy source
 	if item is Set<Integer> {
 		item.add(5)
 		console.log(item.includes(5), item.size)
@@ -39,7 +39,7 @@ let scores: Map<String, Integer>? = [("a", 9)]
 console.log(scores)
 -- prints: [("a", 9)]
 function byte = (value: Bytes | Set<String>) => {
-	mutable source = value
+	mutable source = copy value
 	if source is Bytes {
 		for _item in source {
 			_item = 8

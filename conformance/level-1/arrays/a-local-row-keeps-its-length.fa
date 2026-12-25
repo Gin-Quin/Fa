@@ -1,11 +1,11 @@
-function keep = (items: Array<Array<Integer>>): Array<Array<Integer>> => items
+function keep = (items: Array<Array<Integer>>): Array<Array<Integer>> => copy items
 let grid = [[1, 2], [3]]
-let row = grid[0]
+let row = copy grid[0]
 if row.length > 1 {
 	console.log(row[1])
 }
 -- prints: 2
-mutable duplicate = grid
+mutable duplicate = copy grid
 console.log(grid, duplicate)
 -- prints: [[1, 2], [3]] [[1, 2], [3]]
 duplicate = keep([[], [4]])

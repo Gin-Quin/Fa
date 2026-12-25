@@ -1,0 +1,8 @@
+namespace box = {
+	mutable contents = { size = 1 }
+	use size = contents.size
+	function read = (): Integer => size
+}
+use number = box.size
+number = 3
+console.log(box.read(), box.contents.size) -- prints: 3 3

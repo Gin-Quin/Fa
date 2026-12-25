@@ -11,7 +11,9 @@ use fa_parser::SourceSpan;
 
 use crate::intervals::Interval;
 
+mod cleanup;
 mod walk;
+pub use cleanup::Cleanup;
 pub use walk::Visit;
 
 /// No block and no expression of a checked program nests deeper than this. A chain counts one
@@ -43,10 +45,19 @@ pub struct Program {
 	pub types: Types,
 	/// Declarations and generated functions, indexed by their stable IDs.
 	pub functions: Vec<Function>,
+	/// End of the concrete declarations. Checking a generic type can
+	/// append methods that exist only to validate their ownership rules.
+	pub executable: Executable,
 	/// The top-level statements, in the order of the source.
 	pub entry: Body,
 	/// One independent entry per test, in source order.
 	pub tests: Vec<Test>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Executable {
+	pub functions: usize,
+	pub layouts: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +99,10 @@ pub struct Function {
 /// The code of a function or of the top level, with every value it declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Body {
+	/// Trailing arguments, resolved from the lexical environment at the call.
+	pub requirements: Vec<LocalId>,
+	/// The caller owns the path returned by this function.
+	pub returned: Option<Box<Returned>>,
 	pub locals: Vec<Local>,
 	/// Entry points initialize and expose these bindings in order. Other bodies
 	/// read each value from the entry point when called.
@@ -100,6 +115,13 @@ pub struct Body {
 /// A parameter, a declaration or a loop counter (empty name for an omitted binding).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
+	/// An intermediate result with no source binding or provider lifetime.
+	pub is_temporary: bool,
+	/// A mutable reference that can change its field path within one owner.
+	pub projection: Option<Box<Selection>>,
+	pub dependent: Option<Box<Dependent>>,
+	/// A borrowed argument whose writes are visible to the caller.
+	pub writes_through: bool,
 	pub name: String,
 	/// A pattern binds a place for the duration of its branch.
 	pub is_binding: bool,
@@ -110,6 +132,14 @@ pub struct Local {
 	/// An iteration binding or reference names a place in this root.
 	pub item_of: Option<LocalId>,
 	pub value_type: Type,
+}
+
+/// How an owned store can obtain its value from a place.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Category {
+	Ordinary,
+	Structure,
+	Unique,
 }
 
 /// The order fixes the positions of union alternatives, with `None` first.
@@ -435,6 +465,37 @@ pub struct FunctionType {
 	pub(crate) contract: crate::contracts::Contract,
 }
 
+impl FunctionType {
+	pub fn requirements(&self) -> &[Type] {
+		&self.contract.access.requirements
+	}
+
+	pub fn parameter(&self, position: usize) -> Type {
+		self.parameters
+			.get(position)
+			.copied()
+			.unwrap_or_else(|| self.requirements()[position - self.parameters.len()])
+	}
+
+	pub fn dependent(&self, position: usize) -> Option<&Dependent> {
+		self.contract.access.dependent(position)
+	}
+
+	pub fn returned(&self) -> Option<Selection> {
+		self.contract.access.returned()
+	}
+
+	pub fn mutates(&self, position: usize) -> bool {
+		if position >= self.parameters.len() {
+			return self
+				.contract
+				.access
+				.writes_requirement(self.parameter(position));
+		}
+		self.contract.access.mutates(position)
+	}
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ObjectOrigin {
 	Source(Option<usize>),
@@ -444,6 +505,9 @@ enum ObjectOrigin {
 /// One entry per enumeration, literal, named union member, union, array or object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
+	destructors: Vec<(usize, FunctionId)>,
+	open_error: Option<Type>,
+	recursive: Vec<(Type, String)>,
 	enumerations: Vec<Enumeration>,
 	enumeration_subsets: Vec<Vec<Integer>>,
 	flags: Vec<Vec<String>>,
@@ -512,7 +576,7 @@ impl Types {
 		})
 	}
 
-	pub(crate) fn members<'a>(&'a self, value_type: &'a Type) -> &'a [Type] {
+	pub fn members<'a>(&'a self, value_type: &'a Type) -> &'a [Type] {
 		match value_type {
 			Type::Union(union) => self.alternatives(*union),
 			_ => std::slice::from_ref(value_type),
@@ -565,7 +629,7 @@ impl Types {
 	}
 
 	/// The alternative for a checked value. Its kind alone can name several literals.
-	pub(crate) fn alternative_for(&self, expected: Type, given: Type) -> Option<Type> {
+	pub fn alternative_for(&self, expected: Type, given: Type) -> Option<Type> {
 		if matches!(given, Type::Object(_)) && self.members(&expected).contains(&given) {
 			return Some(given);
 		}
@@ -595,13 +659,7 @@ impl Types {
 	/// Whether every value of the given type goes where the expected type is wanted.
 	/// A field has no fact beyond its type. Defaults and readonly belong to the written type.
 	pub(crate) fn accepts(&self, expected: Type, given: Type) -> bool {
-		self.accepts_with(expected, given, |expected, given| match (expected, given) {
-			(Type::Integer(expected), Type::Integer(given)) => {
-				Interval::of(expected).contains(Interval::of(given))
-			}
-			// every binary32 value is a binary64 value
-			_ => (expected, given) == (Type::Float, Type::Float32),
-		})
+		self.accepts_with(expected, given, number_fits)
 	}
 
 	/// How two different number types relate is the caller's: comparisons accept any two integer
@@ -611,6 +669,39 @@ impl Types {
 		expected: Type,
 		given: Type,
 		numbers: fn(Type, Type) -> bool,
+	) -> bool {
+		self.accepts_pair(expected, given, numbers, &mut Vec::new())
+	}
+
+	fn accepts_pair(
+		&self,
+		expected: Type,
+		given: Type,
+		numbers: fn(Type, Type) -> bool,
+		active: &mut Vec<(Type, Type)>,
+	) -> bool {
+		let pair = (expected, given);
+		// Compare two recursive layouts coinductively. The first visit is
+		// still responsible for checking every sibling of this edge.
+		if self.recursive_name(expected).is_some() {
+			if active.contains(&pair) {
+				return true;
+			}
+			active.push(pair);
+			let fits = self.accepts_shape(expected, given, numbers, active);
+			active.pop();
+			fits
+		} else {
+			self.accepts_shape(expected, given, numbers, active)
+		}
+	}
+
+	fn accepts_shape(
+		&self,
+		expected: Type,
+		given: Type,
+		numbers: fn(Type, Type) -> bool,
+		active: &mut Vec<(Type, Type)>,
 	) -> bool {
 		match (expected, given) {
 			_ if expected == given || given == Type::Never => true,
@@ -625,17 +716,17 @@ impl Types {
 			(_, Type::Union(union)) => self
 				.alternatives(union)
 				.iter()
-				.all(|&item| self.accepts_with(expected, item, numbers)),
+				.all(|&item| self.accepts_pair(expected, item, numbers, active)),
 			(Type::Union(_), Type::Integer(integer)) if self.both_integer_kinds(expected) => {
 				self.integers(expected).any(|item| {
 					item.base.is_wide() == integer.base.is_wide()
-						&& self.accepts_with(Type::Integer(item), given, numbers)
+						&& self.accepts_pair(Type::Integer(item), given, numbers, active)
 				})
 			}
 			(Type::Union(union), _) => self
 				.alternatives(union)
 				.iter()
-				.any(|&item| self.accepts_with(item, given, numbers)),
+				.any(|&item| self.accepts_pair(item, given, numbers, active)),
 			(Type::Enumeration(wanted), Type::Enumeration(actual)) => {
 				wanted.same_declaration(actual)
 					&& (wanted.subset.is_none()
@@ -659,13 +750,13 @@ impl Types {
 				if expected.storage != given.storage {
 					return false;
 				}
-				self.accepts_stored(self.item_type(expected), self.item_type(given))
+				self.accepts_stored(self.item_type(expected), self.item_type(given), active)
 			}
 			(Type::Table(expected), Type::Table(given)) if expected.kind == given.kind => {
 				// Changing a key would change lookup and could collapse distinct entries.
 				match (self.map_pair(expected), self.map_pair(given)) {
 					(Some((key, value)), Some((other_key, other_value))) => {
-						key == other_key && self.accepts_stored(value, other_value)
+						key == other_key && self.accepts_stored(value, other_value, active)
 					}
 					_ => false,
 				}
@@ -683,7 +774,12 @@ impl Types {
 				(!tuple || expected.len() == given.len())
 					&& expected.iter().all(|field| {
 						Field::find(given, &field.name).is_some_and(|(_, other)| {
-							self.accepts(field.value_type, other.value_type)
+							self.accepts_pair(
+								field.value_type,
+								other.value_type,
+								number_fits,
+								active,
+							)
 						})
 					})
 			}
@@ -693,13 +789,73 @@ impl Types {
 
 	/// A scalar assignment can convert an integer between storage kinds.
 	/// A collection element or a union alternative keeps its own kind.
-	fn accepts_stored(&self, expected: Type, given: Type) -> bool {
+	fn accepts_stored(&self, expected: Type, given: Type, active: &mut Vec<(Type, Type)>) -> bool {
 		if let (Type::Integer(left), Type::Integer(right)) = (expected, given)
 			&& left.base.is_wide() != right.base.is_wide()
 		{
 			return false;
 		}
-		self.accepts(expected, given)
+		self.accepts_pair(expected, given, number_fits, active)
+	}
+
+	pub(crate) fn reserve_array(&mut self) -> Type {
+		let item = self.arrays.len() as u32;
+		self.arrays.push(Type::Never);
+		Type::Array(ArrayId {
+			item,
+			storage: ArrayStorage::Dynamic,
+		})
+	}
+
+	/// All uses of a recursive edge already name the reserved id.
+	pub(crate) fn complete(&mut self, reserved: Type, actual: Type) {
+		match (reserved, actual) {
+			(Type::Object(id), Type::Object(other)) => {
+				self.objects[id.0 as usize].1 = self.fields(other).to_vec();
+			}
+			(Type::Array(id), Type::Array(other)) => {
+				self.arrays[id.item as usize] = self.item_type(other)
+			}
+			_ => {
+				for (a, b) in self
+					.members(&reserved)
+					.to_vec()
+					.into_iter()
+					.zip(self.members(&actual).to_vec())
+				{
+					if let (Type::Tagged(a), Type::Tagged(b)) = (a, b) {
+						self.tagged[a.0 as usize].payload = self.tagged(b).payload.clone();
+					}
+				}
+			}
+		}
+	}
+
+	pub(crate) fn mark_recursive(&mut self, ty: Type, name: String) {
+		for member in self.members(&ty).to_vec() {
+			if let Type::Tagged(id) = member
+				&& !self.contains_type(self.tagged(id).data(), |v| v == member)
+			{
+				continue;
+			}
+			if self.recursive_name(member).is_none() {
+				self.recursive.push((member, name.clone()));
+			}
+		}
+	}
+
+	pub fn contains_recursion(&self, ty: Type) -> bool {
+		self.contains_type([ty], |t| self.recursive_name(t).is_some())
+	}
+
+	pub fn recursive(&self) -> impl Iterator<Item = Type> + '_ {
+		self.recursive.iter().map(|(ty, _)| *ty)
+	}
+	pub fn recursive_name(&self, ty: Type) -> Option<&str> {
+		self.recursive
+			.iter()
+			.find(|(t, _)| *t == ty)
+			.map(|(_, n)| n.as_str())
 	}
 
 	pub(crate) fn add_named_union(
@@ -734,12 +890,6 @@ impl Types {
 		members: Vec<(String, Option<Payload>)>,
 	) -> bool {
 		let tags = self.members(&union).to_vec();
-		let data = members
-			.iter()
-			.filter_map(|(_, data)| data.as_ref().map(Payload::data));
-		if self.contains_type(data, |ty| tags.contains(&ty)) {
-			return false;
-		}
 		for (tag, (name, payload)) in tags.into_iter().zip(members) {
 			let Type::Tagged(id) = tag else {
 				unreachable!("reserved error member")
@@ -748,7 +898,7 @@ impl Types {
 			debug_assert_eq!(item.name, name);
 			item.payload = payload;
 		}
-		true
+		self.finite(union)
 	}
 
 	/// Follow the data a type can hold. A named member contributes its data,
@@ -756,7 +906,7 @@ impl Types {
 	pub(crate) fn contains_type(
 		&self,
 		roots: impl IntoIterator<Item = Type>,
-		matches: impl Fn(Type) -> bool,
+		mut matches: impl FnMut(Type) -> bool,
 	) -> bool {
 		let mut pending = roots.into_iter().collect::<Vec<_>>();
 		let mut seen = HashSet::new();
@@ -783,6 +933,55 @@ impl Types {
 			}
 		}
 		false
+	}
+
+	pub(crate) fn declare_destructor(&mut self, owner: usize, id: FunctionId) {
+		self.destructors.push((owner, id));
+	}
+
+	pub(crate) fn set_open_error(&mut self, error: Option<Type>) {
+		self.open_error = error;
+	}
+
+	pub fn destructor(&self, ty: Type) -> Option<FunctionId> {
+		let Type::Object(id) = ty else { return None };
+		let owner = self.object_owner(id)?;
+		self.destructors
+			.iter()
+			.find(|(index, _)| *index == owner)
+			.map(|(_, id)| *id)
+	}
+
+	/// Follow owned children only. A function's arguments and results are
+	/// not part of its environment, and inline storage is bounded.
+	pub fn ownership(&self, root: Type) -> Category {
+		let mut pending = vec![root];
+		let mut seen = HashSet::new();
+		let mut category = Category::Ordinary;
+		while let Some(ty) = pending.pop() {
+			if !seen.insert(ty) {
+				continue;
+			}
+			if self.destructor(ty).is_some() {
+				return Category::Unique;
+			}
+			if self.recursive_name(ty).is_some() || self.open_error == Some(ty) {
+				category = Category::Structure;
+			}
+			match ty {
+				Type::Object(id) => pending.extend(self.fields(id).iter().map(|f| f.value_type)),
+				Type::Array(_) | Type::Table(_) => {
+					if !matches!(ty,Type::Array(id) if id.capacity().is_some()) {
+						category = Category::Structure;
+					}
+					pending.extend(self.collection_item(ty));
+				}
+				Type::Union(id) => pending.extend(self.alternatives(id)),
+				Type::Tagged(id) => pending.extend(self.tagged(id).data()),
+				_ => {}
+			}
+		}
+		category
 	}
 
 	pub fn tagged(&self, id: TaggedId) -> &Tagged {
@@ -981,7 +1180,7 @@ impl Types {
 		let absorbs = |first, second| match (source, first, second) {
 			(UnionSource::Written, Type::Object(_) | Type::Array(_), _) => first == second,
 			(_, Type::Object(a), Type::Object(b)) if self.distinct_origins(a, b) => false,
-			_ => self.accepts_stored(first, second),
+			_ => self.accepts_stored(first, second, &mut Vec::new()),
 		};
 		let mut alternatives = Vec::new();
 		for value_type in types {
@@ -1078,9 +1277,17 @@ impl Types {
 		Some(id)
 	}
 
-	pub fn needs_item_type(&self, value_type: Type) -> bool {
-		self.array_item(value_type)
-			.is_some_and(|item| item == Type::Never || self.needs_item_type(item))
+	pub fn needs_item_type(&self, mut value_type: Type) -> bool {
+		while let Some(item) = self.array_item(value_type) {
+			if item == Type::Never {
+				return true;
+			}
+			if self.recursive_name(item).is_some() {
+				return false;
+			}
+			value_type = item;
+		}
+		false
 	}
 
 	/// A generic callback has one slot per required specialization. Reserve
@@ -1326,11 +1533,30 @@ pub struct FieldChoice {
 	pub field: usize,
 }
 
+/// An executable index and its identity at selection time. Lowering
+/// evaluates only the operand. The checker uses the saved identity even
+/// when subsequent arguments have reassigned the original index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Index {
+	pub operand: Expression,
+	pub(crate) facts: crate::access::IndexFacts,
+}
+
+impl Index {
+	pub(crate) fn plain(operand: Expression) -> Box<Self> {
+		Box::new(Self {
+			operand,
+			facts: Default::default(),
+		})
+	}
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PathStep {
+	View(Type, Box<Expression>),
 	Field(Type, usize),
 	Shared(SharedField),
-	Index(Type, Box<Expression>),
+	Index(Type, Box<Index>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1422,14 +1648,63 @@ impl Range {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+	pub owner: Type,
+	pub item: Type,
+	pub optional: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dependent {
+	pub owner: Owner,
+	pub fields: Vec<(Type, usize)>,
+	pub selection: Selection,
+}
+
+impl Dependent {
+	/// A read-only slot of optional type also accepts a lookup that
+	/// found nothing. A write still needs a proof of designation.
+	pub fn input(&self) -> Selection {
+		Selection {
+			optional: self.selection.optional || self.selection.item.may_be_none(),
+			..self.selection
+		}
+	}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+	Parameter(usize),
+	Module(FunctionId),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Returned {
+	pub owner: Expression,
+	pub selection: Selection,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IndexInput {
+	/// Slice or UTF-16 unit. The original owner replaces the saved value.
+	View(Option<LocalId>),
+	/// A call selects a place below a particular owner, possibly through fields.
+	Returned {
+		selection: Box<Selection>,
+		temporary: bool,
+		path: Box<[PathStep]>,
+	},
 	Length(LocalId),
 	/// A checked lookup for a borrow. A miss produces the position -1.
 	Lookup(LocalId),
 	/// A search reads the selected collection through this binding.
 	/// As for `Lookup`, its position is -1 when there is no match.
 	Find(LocalId),
-	Map(LocalId),
+	MapSlot {
+		table: LocalId,
+		key: Box<Expression>,
+		optional: bool,
+	},
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1443,6 +1718,22 @@ impl Expression {
 	/// The receiver of a borrow whose position decides presence.
 	pub fn guarded_receiver(&self) -> Option<&Expression> {
 		match &self.kind {
+			ExpressionKind::Field { object, field: 1 }
+				if matches!(
+					object.kind,
+					ExpressionKind::Index {
+						input: Some(IndexInput::MapSlot { optional: true, .. }),
+						..
+					}
+				) =>
+			{
+				object.guarded_receiver()
+			}
+			ExpressionKind::Index {
+				array,
+				input: Some(IndexInput::MapSlot { optional: true, .. }),
+				..
+			} => Some(array),
 			ExpressionKind::Index {
 				array,
 				input: Some(IndexInput::Lookup(_) | IndexInput::Find(_)),
@@ -1506,6 +1797,16 @@ pub enum BitOperator {
 	ShiftRight,
 }
 
+/// A half-open segment of the collected arguments. Its offsets are
+/// fixed when the input is evaluated, even for multiple spreads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariadicItem {
+	pub value: Expression,
+	pub spread: bool,
+	pub(crate) start: Interval,
+	pub(crate) end: Interval,
+}
+
 /// The operands of every kind are evaluated in the order of their fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExpressionKind {
@@ -1528,6 +1829,9 @@ pub enum ExpressionKind {
 	BigInt(num_bigint::BigInt),
 	/// An explicit, independent snapshot at this point in evaluation order.
 	Copy(Box<Expression>),
+	/// A collection whose items are used to construct independent storage.
+	/// The ownership pass must check the transfer of the source as a whole.
+	StoreItems(Box<Expression>),
 	ToBigInt(Box<Expression>),
 	ParseInteger(Box<Expression>),
 	ParseFloat(Box<Expression>),
@@ -1545,6 +1849,12 @@ pub enum ExpressionKind {
 	Template(Vec<TemplatePart>),
 	/// A read of a local, narrowed to the alternatives the facts leave possible.
 	Local(LocalId),
+	/// An alias whose read requires a record alternative tag. Place operations
+	/// keep using the original storage, including writes through the view.
+	ReadView {
+		local: LocalId,
+		value: Box<Expression>,
+	},
 	/// Whether the local holds this alternative of its declared union.
 	Is {
 		local: LocalId,
@@ -1579,6 +1889,9 @@ pub enum ExpressionKind {
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
+	/// A variadic argument of borrowed items, each either one argument
+	/// or all the elements of a spread collection.
+	Gather(Vec<VariadicItem>),
 	EncodeUtf8(Box<Expression>),
 	DecodeUtf8(Box<Expression>),
 	DecodeUtf8Lossy(Box<Expression>),
@@ -1617,7 +1930,7 @@ pub enum ExpressionKind {
 		array: Box<Expression>,
 		/// Bind the length for array bounds, or the evaluated map for a key lookup.
 		input: Option<IndexInput>,
-		index: Box<Expression>,
+		index: Box<Index>,
 	},
 	/// A field, tuple item or member data (position zero).
 	Field {
@@ -1675,6 +1988,14 @@ pub enum ExpressionKind {
 		callee: Callee,
 		arguments: Vec<Expression>,
 	},
+	/// A field projection through `?.`. The receiver is evaluated once.
+	/// A read may borrow the field while a store may transfer it.
+	OptionalField {
+		receiver: Box<Expression>,
+		local: LocalId,
+		absent: Box<Expression>,
+		field: Box<Expression>,
+	},
 	/// When the expression has a value, each block gives it with its result, or never completes.
 	If {
 		condition: Box<Expression>,
@@ -1687,8 +2008,11 @@ pub enum ExpressionKind {
 		error: LocalId,
 		handler: Block,
 	},
-	/// A `do` block: its statements, then its result, which is its value.
+	/// A written `do` block ends the lifetime of its declarations.
 	Do(Block),
+	/// Generated steps within one statement. Their temporaries survive
+	/// the call, including any operands that follow the sequence.
+	Sequence(Block),
 	/// Repeats its body until a `break`, whose value is the value of the loop. A `loop` used as
 	/// a statement has the type `Void`.
 	Loop {
@@ -1799,6 +2123,7 @@ pub enum Builtin {
 	ArrayTake,
 	ArrayPop,
 	ArraySort,
+	ArraySwap,
 	ArrayReverse,
 	TablePut,
 	TableTake,
@@ -1807,5 +2132,15 @@ pub enum Builtin {
 impl Builtin {
 	pub fn changes_array(self) -> bool {
 		!matches!(self, Self::ConsoleLog | Self::ConsoleError)
+	}
+}
+
+fn number_fits(expected: Type, given: Type) -> bool {
+	match (expected, given) {
+		(Type::Integer(expected), Type::Integer(given)) => {
+			Interval::of(expected).contains(Interval::of(given))
+		}
+		// every binary32 value is a binary64 value
+		_ => (expected, given) == (Type::Float, Type::Float32),
 	}
 }

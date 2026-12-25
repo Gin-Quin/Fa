@@ -1,0 +1,4 @@
+export function = <Item>(
+	items: Array<Item>
+	value: Item in items = try items[0]
+): Item in items throws IndexError => value

@@ -1,0 +1,7 @@
+mutable tags: Set<Integer> = [1, 2]
+use first = tags.find((value) => value == 1)
+tags.reserve(20)
+console.log(first) -- error: REF001
+use held = tags.find((value) => value == 1)
+tags.delete(2)
+console.log(held) -- error: REF001

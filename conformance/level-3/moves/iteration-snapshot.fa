@@ -1,0 +1,11 @@
+type Reader = () => Integer
+mutable actions: Array<Reader> = []
+mutable grid = [[1, 2], [3]]
+for row in grid {
+	let saved = copy row
+	actions.push(() => saved.length)
+}
+grid = []
+for action in actions { console.log(action()) }
+-- prints: 2
+-- prints: 1

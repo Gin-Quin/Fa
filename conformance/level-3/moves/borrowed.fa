@@ -1,0 +1,3 @@
+function extract = (holder: { items: Array<Integer> }): Array<Integer> => holder.items -- error: MEM004
+function pass = <Value>(value: Value): Value => value                                  -- error: MEM004
+console.log(pass([3]))

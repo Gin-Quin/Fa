@@ -1,0 +1,13 @@
+function drop = (
+	items: Array<Integer>
+	index: Integer
+) throws IndexError invalidates items[index..] => {
+	try items.delete(index)
+}
+mutable a = [1, 2, 3]
+use last = a[2]
+try drop(a, 1)
+console.log(last) -- error: REF001
+function erase = (items: Array<Integer>, index: Integer) throws IndexError mutates items[index] => {
+	try items.delete(index) -- error: EFF002
+}

@@ -1,0 +1,4 @@
+export type<T> = {
+	item: T
+	function duplicate = (self): T => copy self.item -- error: MEM003
+}

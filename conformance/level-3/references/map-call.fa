@@ -1,0 +1,12 @@
+function remove = (points: Map<String, Integer>, key: String) invalidates points[key] => {
+	points.delete(key)
+}
+function lookup = (points: Map<String, Integer>, key: String): (Integer in points)? =>
+	points.get(key)
+mutable points: Map<String, Integer> = [("a", 1), ("b", 2)]
+use second = lookup(points, "b")
+remove(points, "a")
+if second is not none {
+	second += 2
+}
+console.log(second, points.get("b")) -- prints: 4 4

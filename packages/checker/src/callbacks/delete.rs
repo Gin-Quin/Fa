@@ -35,8 +35,8 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let argument = self.single_argument("deleteWhere", span, arguments, "callback")?;
-		let root = self.mutable_receiver(body, &collection, "deleteWhere")?;
 		let mut statements = Vec::new();
+		let root = self.mutable_receiver(body, &mut collection, "deleteWhere", &mut statements)?;
 		let path = self.writable_path(body, &mut collection.expression, &mut statements)?;
 		let inputs = Inputs::new(self, ty);
 		let parameters = match inputs {
@@ -55,7 +55,7 @@ impl<'tree> Checker<'tree> {
 			&predicate.expression,
 			"deleteWhere",
 		)?;
-		if body.invalidated(mark, root, &path, true) {
+		if body.invalidated(&self.types, mark, root, &path, true) {
 			self.error(
 				codes::CONFLICTING_CHANGE,
 				"An argument changes the receiving collection",
@@ -133,7 +133,7 @@ impl<'tree> Checker<'tree> {
 			result: None,
 		};
 		Some(
-			Value::new(ExpressionKind::Do(block), Type::Void, span)
+			Value::new(ExpressionKind::Sequence(block), Type::Void, span)
 				.with(None, effects.then(Effects::effect(false, true))),
 		)
 	}

@@ -2,8 +2,10 @@ function change = (index: Integer) => {
 	mutable items = [10, 20]
 	items.insert(index, 90) catch error => console.log(error)
 	console.log(items)
-	let value = items.take(index) catch error => { console.log(error)
-		0 }
+	let value = items.take(index) catch error => {
+		console.log(error)
+		0
+	}
 	console.log(value, items)
 	items.delete(index) catch error => console.log(error)
 	console.log(items)
@@ -25,7 +27,7 @@ function getIndex = (): Integer => {
 	-1
 }
 mutable grid = [[1], [2, 3]]
-let snapshot = grid
+let snapshot = copy grid
 try grid[getIndex()].push(4)
 console.log(grid, snapshot)
 -- prints: index

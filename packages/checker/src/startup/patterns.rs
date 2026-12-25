@@ -2,7 +2,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::{Initializer, initial_interval};
+use super::Initializer;
 use crate::check::{Checker, checked_body};
 use crate::checked::{Block, ExpressionKind, Field, ObjectPart, Type};
 use crate::destructuring::Bindings;
@@ -28,11 +28,7 @@ impl<'tree> Checker<'tree> {
 			let local = body.lookup(text)?;
 			let ty = body.local(local)?.value_type?;
 			let interval = body.facts.read(local).map(|side| side.interval);
-			intervals.push(initial_interval(
-				self.globals.values[&name].kind,
-				ty,
-				interval,
-			));
+			intervals.push(interval);
 			fields.push(Field::new(text.to_owned(), ty));
 			let value = Value::new(ExpressionKind::Local(local), ty, name.span());
 			parts.push(ObjectPart::Value(position, value.expression));
@@ -82,7 +78,7 @@ impl<'tree> Checker<'tree> {
 		let record_value = Value::new(ExpressionKind::Local(local), source.ty, span);
 		let value = self.field_at(record_value, record, position, span);
 		let ty = value.value_type();
-		let checked = checked_body(body, value.into_block().block)?;
+		let checked = checked_body(body, value.copied().into_block().block)?;
 		let id = self.generated_function("init", span, 0, ty, checked);
 		Some(Initializer { id, ty, interval })
 	}

@@ -1,0 +1,4 @@
+mutable numbers = [2, 4]
+function read = (slot: (Integer in numbers)?): Integer => slot ?? -1
+use first = numbers.get(0)
+console.log(read(first), read(none)) -- prints: 2 -1

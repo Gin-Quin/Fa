@@ -1,0 +1,20 @@
+type Score = { points: Integer }
+type User = { name: String, points: Integer }
+function award = (n: Integer) requires target: Score mutates target.points => {
+	target.points += n
+}
+function bonus = () requires player: Score mutates player => { award(2) }
+function extra = () => award(1)
+
+mutable user = User { name = "Ada", points = 4 }
+provide Score = user
+bonus()
+extra()
+console.log(user.name, user.points) -- prints: Ada 7
+
+mutable scores = [Score { points = 0 }, Score { points = 10 }]
+mutable i = 1
+provide Score = scores[i]
+i = 0
+award(3)
+console.log(i, scores[0].points, scores[1].points) -- prints: 0 0 13

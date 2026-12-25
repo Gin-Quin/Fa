@@ -14,5 +14,5 @@ function corner = (ready: Boolean): Point => {
 let line: Line = { start = { x = 1, y = 2 }, end = origin() }
 mutable point = Point { x = 3, y = 4 }
 point = { x = 5, y = 6 }
-let chosen: Point = if point.x > 0 { { x = 7, y = 8 } } else { corner(true) }
+let chosen: Point = if line.end.x > 0 { { x = 7, y = 8 } } else { corner(true) }
 console.log(length({ start = point, end = { x = 9, y = 10 } }), line.start.y, chosen.x)

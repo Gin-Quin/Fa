@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: { a: Int53, b: Int53 } = record(2, 3)
+	borrow alias: Int53 = x.a
+	local y: Int53 = move(x.a)
+	x.a = 4
+	call console.log(alias)
+}

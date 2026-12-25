@@ -1,0 +1,19 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+function read = (item: Resource?) => item?.id ?? 0
+do {
+	mutable items = [Resource { id = 1 }, Resource { id = 2 }]
+	console.log("first", items.get(0)?.id, read(items.find((item) => item.id == 1)))
+	console.log("absent", read(items.get(8)), items.find((item) => item.id == 8)?.id)
+	items.pop()
+	mutable table: Map<String, Resource> = [("a", Resource { id = 3 })]
+	console.log("lookup", read(table.get("a")), table.get("b")?.id)
+	table.delete("a")
+	console.log("done")
+}
+-- prints: first 1 1
+-- prints: absent 0 none
+-- prints: close 2
+-- prints: lookup 3 none
+-- prints: close 3
+-- prints: done
+-- prints: close 1

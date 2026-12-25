@@ -1,0 +1,21 @@
+function first = <T>(items: Array<T>): (T in items)? => items.get(0)
+function forward = (items: Array<Integer>): (Integer in items)? => first(items)
+type Group = {
+	values: Array<Integer>
+	function pick = (self): (Integer in self.values)? => forward(self.values)
+}
+function choose = (): Integer => {
+	console.log("choose")
+	0
+}
+mutable groups: Array<Group> = [{ values = [2, 4] }]
+use chosen = try groups[choose()].pick() -- prints: choose
+if chosen is not none {
+	chosen += 1
+}
+console.log(groups[0].values) -- prints: [3, 4]
+let saved = first<String>
+mutable names = ["Ana"]
+use name = saved(names)
+if name is not none { name = "Bao" }
+console.log(names[0]) -- prints: Bao

@@ -2,7 +2,7 @@ file "array_pattern.fa"
 entry %entry
 
 function split(items: Array<Int53>): Array<Int53> throws .IndexError({ index: Int53, length: Int53 }) {
-	local %0: Array<Int53> = items
+	borrow %0: Array<Int53> = items
 	local %1: Int53 = 1
 	local %2: Int53 = length(%0)
 	local %3: Boolean = less(%1, %2)
@@ -20,7 +20,7 @@ function split(items: Array<Int53>): Array<Int53> throws .IndexError({ index: In
 	local %8: Int53 = length(%0)
 	local rest: Array<Int53> = slice(%0, 2, %8)
 	call console.log(first, second)
-	return rest
+	return move(rest)
 }
 
 function %entry(): Void throws .IndexError({ index: Int53, length: Int53 }) {

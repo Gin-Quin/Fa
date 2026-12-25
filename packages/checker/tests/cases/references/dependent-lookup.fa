@@ -1,0 +1,7 @@
+function bump = (values: Array<Integer>, slot: (Integer in values)?) mutates slot => {
+	if slot is not none { slot += 1 }
+}
+mutable data = [10, 20]
+bump(data, data.get(1)) -- error: REF022
+bump(data, data.get(3)) -- error: REF022
+bump(data, none)        -- error: REF022

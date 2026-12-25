@@ -45,6 +45,8 @@ pub struct LocalState<'tree> {
 	/// A value of the outermost scope of the top level is a module value, which is never
 	/// reported as unused.
 	pub is_module_value: bool,
+	/// An anonymous declaration kept by a `provide` statement.
+	pub is_provider: bool,
 	pub capture_from: Option<LocalId>,
 	/// A local function used only as a callee can read its captures at each call.
 	pub direct_function: bool,
@@ -158,6 +160,7 @@ pub enum OffsetRule {
 
 #[derive(Clone, Default)]
 struct LexicalScope<'tree> {
+	providers: Vec<(Type, LocalId)>,
 	locals: Vec<LocalId>,
 	/// Type declarations and file aliases occupy a name without owning a local.
 	declarations: Vec<&'tree str>,
@@ -165,6 +168,7 @@ struct LexicalScope<'tree> {
 
 #[derive(Clone)]
 pub struct Body<'tree> {
+	pub(crate) access: Box<crate::access::AccessState>,
 	pub locals: Vec<LocalState<'tree>>,
 	/// The body reads a shared value through one local for the duration of a call.
 	pub modules: Vec<(LocalId, FunctionId)>,
@@ -194,7 +198,7 @@ pub struct Body<'tree> {
 	/// Array places whose structure must stay fixed until their loops end.
 	pub iterations: Vec<Iteration>,
 	/// Writes while evaluating a destination, its indices and the following operands.
-	pub selections: Option<Vec<(LocalId, FieldPath)>>,
+	pub selections: Option<Vec<(LocalId, FieldPath, bool)>>,
 	/// The final field being assigned. Earlier steps through the place are reads.
 	pub assigned_field: Option<SourceSpan>,
 	/// The first `return` without a value, for a function whose result is inferred.
@@ -225,6 +229,7 @@ pub enum Cover {
 impl<'tree> Body<'tree> {
 	pub fn new(return_rule: ReturnRule) -> Self {
 		Body {
+			access: Box::default(),
 			locals: Vec::new(),
 			modules: Vec::new(),
 			direct_instances: HashMap::new(),
@@ -276,6 +281,22 @@ impl<'tree> Body<'tree> {
 		self.scopes.rotate_right(1);
 	}
 
+	pub(crate) fn provide(&mut self, ty: Type, local: LocalId) {
+		self.locals[local.0 as usize].is_provider = true;
+		self.scopes
+			.last_mut()
+			.expect("a block")
+			.providers
+			.push((ty, local));
+	}
+
+	pub(crate) fn providers(&self) -> impl Iterator<Item = (Type, LocalId)> + '_ {
+		self.scopes
+			.iter()
+			.rev()
+			.flat_map(|s| s.providers.iter().rev().copied())
+	}
+
 	pub fn open_scope(&mut self) {
 		self.scopes.push(LexicalScope::default());
 	}
@@ -304,6 +325,26 @@ impl<'tree> Body<'tree> {
 		{
 			return Err(existing);
 		}
+		// Looking up a module alias can import its owner before the
+		// owner's declaration. Give that slot its source name here.
+		if !name.is_empty()
+			&& self.return_rule == ReturnRule::TopLevel
+			&& self.is_outermost_scope()
+			&& let Some(&(local, _)) = self.modules.iter().find(|&&(local, _)| {
+				let slot = &self.locals[local.0 as usize];
+				slot.name.is_empty() && slot.name_span == name_span
+			}) {
+			let slot = &mut self.locals[local.0 as usize];
+			slot.name = name;
+			slot.kind = kind;
+			slot.value_type = value_type;
+			slot.is_module_value = true;
+			let scope = self.scopes.last_mut().expect("module scope");
+			if !scope.locals.contains(&local) {
+				scope.locals.push(local);
+			}
+			return Ok(local);
+		}
 		let local = LocalId(self.locals.len() as u32);
 		self.locals.push(LocalState {
 			name,
@@ -319,6 +360,7 @@ impl<'tree> Body<'tree> {
 			direct_function: kind == LocalKind::Parameter
 				&& matches!(value_type, Some(Type::Function(_))),
 			local_function: None,
+			is_provider: false,
 			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {

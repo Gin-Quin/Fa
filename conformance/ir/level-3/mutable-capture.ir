@@ -1,0 +1,19 @@
+-- prints: 3
+file "main.fa"
+entry main
+
+function main(): Void {
+	local total: Int53 = 1
+	local increment: Function<(): Void> = closure add(borrow(total))
+	call invoke(increment)
+	call console.log(total)
+}
+
+function invoke(step: Function<(): Void>): Void {
+	call @step()
+	call @step()
+}
+
+function add(mut total: Int53): Void {
+	total = add(total, 1) or stop "Integer" at 1:1
+}

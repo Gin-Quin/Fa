@@ -112,6 +112,12 @@ impl<'tree> Modules<'tree> {
 		&self.codebase.files[self.loaded[self.file()]]
 	}
 
+	pub fn is_foreign(&self, file: usize) -> bool {
+		self.codebase.files[self.loaded[file]]
+			.path
+			.ends_with(".foreign.fa")
+	}
+
 	pub fn in_configuration(&self) -> bool {
 		matches!(self.source().root, Root::Package | Root::Workspace)
 	}
@@ -362,16 +368,8 @@ impl<'tree> Checker<'tree> {
 				// Only the entry's top-level statements are visited again.
 				// A namespace or a sibling file can contain a refused declaration
 				// that nobody reads, or that a later alias would otherwise hide.
-				View::Use { name, .. } if module => {
-					self.later(syntax::later("a module reference", 3), self.span(index));
-					self.bind_declaration(name);
-					continue;
-				}
 				View::Use { name, .. } => {
-					let name = self.text(name);
-					self.modules.scopes[self.modules.current]
-						.alias_names
-						.insert(name, index);
+					self.register_reference(index, vec![name], module);
 					continue;
 				}
 				View::Later(feature, name) if module => {
@@ -402,10 +400,7 @@ impl<'tree> Checker<'tree> {
 					continue;
 				}
 				View::Destructuring { pattern, .. } if module => {
-					self.later(destructuring::REFERENCE_BINDING, self.span(pattern));
-					for name in syntax::binding_names(self.tree, pattern) {
-						self.bind_declaration(name);
-					}
+					self.register_reference(index, syntax::binding_names(self.tree, pattern), true);
 					continue;
 				}
 				View::Function { name, .. }
@@ -430,6 +425,33 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		self.declare_functions(statements);
+	}
+
+	/// A standalone reference still binds in statement order unless it is
+	/// needed by a function. Repeating an invalidated name is checked there.
+	fn register_reference(&mut self, index: usize, names: Vec<Name>, required: bool) {
+		let mut declared = Vec::new();
+		for name in names {
+			let text = self.text(name);
+			let scope = &mut self.modules.scopes[self.modules.current];
+			if !required && scope.names.contains_key(text) {
+				continue;
+			}
+			scope.alias_names.insert(text, index);
+			self.bind_declaration(name);
+			self.globals
+				.register(name, index, crate::scopes::LocalKind::Let, required);
+			declared.push(name);
+		}
+		if matches!(syntax::view(self.tree, index), View::Destructuring { .. }) {
+			if declared.is_empty() && required {
+				self.globals
+					.empty_patterns
+					.insert(index, self.modules.current);
+			} else if !declared.is_empty() {
+				self.globals.patterns.insert(index, declared);
+			}
+		}
 	}
 
 	fn bind_declaration(&mut self, name: Name) {

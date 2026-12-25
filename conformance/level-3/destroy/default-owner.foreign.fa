@@ -1,0 +1,11 @@
+type Ticket = { id: Integer, function destroy = (self) => {} }
+function tickets = () => [Ticket { id = 1 }]
+function first = (items: Array<Ticket> = tickets()): Ticket in items throws IndexError =>
+	try items[0]
+type Reader = {
+	id: Integer
+	function select = (self, items: Array<Ticket> = tickets()): (Ticket in items)? => items.get(0)
+}
+let reader = Reader { id = 0 }
+console.log((try first()).id)    -- error: REF004
+console.log(reader.select()?.id) -- error: REF004

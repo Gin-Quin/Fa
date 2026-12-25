@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 51] = [
+pub const NAMES: [&str; 57] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -49,8 +49,14 @@ pub const NAMES: [&str; 51] = [
 	"$equalBytes",
 	"$table",
 	"$tablePut",
+	"$arraySwap",
 	"$tableEqual",
+	"$drain",
+	"$treeCopy",
+	"$treeText",
+	"$forward",
 	"$keyIndex",
+	"$view",
 	"$bytesText",
 	"$encodeUtf8",
 	"$decodeUtf8",
@@ -111,11 +117,97 @@ const TABLE: &str = r#"function $table(items, map) {
 	return entries;
 }"#;
 
+const ARRAY_SWAP: &str = r#"function $arraySwap(array, left, right) {
+	const saved = array[left];
+	array[left] = array[right];
+	array[right] = saved;
+}"#;
+
 const TABLE_PUT: &str = r#"function $tablePut(entries, item) {
 	const index = $keyIndex(entries, entries.$map ? item[0] : item);
 	if (index < 0) entries.push(item);
 	else if (entries.$map) entries[index] = item;
 	return index < 0;
+}"#;
+
+// Leave reads of an array view live and forward item writes. All view
+// bounds and the prohibition on resizing are checked before code generation.
+const VIEW: &str = r#"function $view(values, start, end) {
+	if (typeof values === "string") return values.slice(start, end);
+	if (ArrayBuffer.isView(values)) return values.subarray(start, end);
+	const index = key => typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key) && +key < end - start;
+	return new Proxy(Array(end - start), {
+		get: (items, key) => index(key) ? values[start + +key] : items[key],
+		has: (items, key) => index(key) || key in items,
+		set: (items, key, value) => {
+			if (!index(key)) return false;
+			values[start + +key] = value;
+			return true;
+		}
+	});
+}"#;
+
+// Only this call recognizes the boundary. An intervening Fa catch can
+// handle its own failures without intercepting the callback's extra errors.
+const FORWARD: &str = r#"function $forward(invoke, positions, ...args) {
+	const boundary = {};
+	for (const i of positions) {
+		const callback = args[i];
+		args[i] = (...values) => {
+			try {
+				return callback(...values);
+			} catch (error) {
+				if (error instanceof $Failure) throw { boundary, error };
+				throw error;
+			}
+		};
+	}
+	try {
+		return invoke(...args);
+	} catch (failure) {
+		if (failure?.boundary === boundary) throw failure.error;
+		throw failure;
+	}
+}"#;
+
+// Every edge in an owned value gets its own destination. Do not retain
+// shared subtrees, and do not spend a stack frame per recursive child.
+const TREE_COPY: &str = r#"function $treeCopy(root) {
+	const pending = [];
+	function copy(value) {
+		if (value == null || typeof value !== "object") return value;
+		if (ArrayBuffer.isView(value)) return value.slice();
+		const result = Array.isArray(value) ? new Array(value.length) : {};
+		pending.push([value, result]);
+		return result;
+	}
+	const result = copy(root);
+	while (pending.length) {
+		const [source, target] = pending.pop();
+		for (const key of Object.keys(source)) {
+			const value = copy(source[key]);
+			if (key === "__proto__") Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
+			else target[key] = value;
+		}
+	}
+	return result;
+}"#;
+
+// A generated case produces text fragments, or deferred visits to children.
+const TREE_TEXT: &str = r#"function $treeText(layout, value) {
+	const pending = [{ layout, value }];
+	const parts = [];
+	while (pending.length) {
+		const part = pending.pop();
+		if (Array.isArray(part)) {
+			for (let i = part.length - 1; i >= 0; i--) pending.push(part[i]);
+		} else if (part != null && typeof part === "object") {
+			pending.push($treeParts(part.layout, part.value));
+		} else {
+			parts.push(String(part));
+		}
+	}
+	return parts.join("");
 }"#;
 
 const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
@@ -125,22 +217,33 @@ const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
 // Keys compare recursively by SameValueZero. For ordinary map equality
 // the values retain IEEE comparison, including through nested records.
 const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
-	if (left == null || right == null || typeof left !== "object" || typeof right !== "object") {
-		return left === right || (key && Number.isNaN(left) && Number.isNaN(right));
-	}
-	if (Array.isArray(left) !== Array.isArray(right) || ArrayBuffer.isView(left) !== ArrayBuffer.isView(right)) return false;
-	if (left.$map !== right.$map) return false;
-	if (left.$map !== undefined) {
-		return left.length === right.length && left.every(item => {
-			const index = $keyIndex(right, left.$map ? item[0] : item);
-			return index >= 0 && (!left.$map || $tableEqual(item[1], right[index][1], key));
-		});
-	}
+	const pending = [[left, right]];
 	const visible = field => !field.startsWith('#');
-	const fields = Object.keys(left).filter(visible);
-	return fields.length === Object.keys(right).filter(visible).length && fields.every(field =>
-		Object.hasOwn(right, field) && $tableEqual(left[field], right[field], key)
-	);
+	while (pending.length) {
+		const [a, b] = pending.pop();
+		if (a == null || b == null || typeof a !== "object" || typeof b !== "object") {
+			if (a !== b && !(key && Number.isNaN(a) && Number.isNaN(b))) return false;
+			continue;
+		}
+		if (Array.isArray(a) !== Array.isArray(b) || ArrayBuffer.isView(a) !== ArrayBuffer.isView(b)) return false;
+		if (a.$map !== b.$map) return false;
+		if (a.$map !== undefined) {
+			if (a.length !== b.length) return false;
+			for (const item of a) {
+				const index = $keyIndex(b, a.$map ? item[0] : item);
+				if (index < 0) return false;
+				if (a.$map) pending.push([item[1], b[index][1]]);
+			}
+			continue;
+		}
+		const fields = Object.keys(a).filter(visible);
+		if (fields.length !== Object.keys(b).filter(visible).length) return false;
+		for (const field of fields) {
+			if (!Object.hasOwn(b, field)) return false;
+			pending.push([a[field], b[field]]);
+		}
+	}
+	return true;
 }"#;
 
 const EQUAL_BYTES: &str = r#"function $equalBytes(left, right) {
@@ -477,8 +580,25 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::FilledBytes => return FILLED_BYTES.to_string(),
 		Helper::Table => return TABLE.to_string(),
 		Helper::TablePut => return TABLE_PUT.to_string(),
+		Helper::ArraySwap => return ARRAY_SWAP.to_string(),
 		Helper::TableEqual => return TABLE_EQUAL.to_string(),
+		Helper::Drain => {
+			return r#"function $drain(destroy, value) {
+	const pending = [destroy, value];
+	while (pending.length) {
+		const item = pending.pop();
+		const visit = pending.pop();
+		visit(item, pending);
+	}
+}
+"#
+			.to_string();
+		}
+		Helper::TreeCopy => return TREE_COPY.to_string(),
+		Helper::TreeText => return TREE_TEXT.to_string(),
+		Helper::Forward => return FORWARD.to_string(),
 		Helper::KeyIndex => return KEY_INDEX.to_string(),
+		Helper::View => return VIEW.to_string(),
 		Helper::EqualBytes => return EQUAL_BYTES.to_string(),
 		Helper::BytesText => return BYTES_TEXT.to_string(),
 		Helper::EncodeUtf8 => return ENCODE_UTF8.to_string(),

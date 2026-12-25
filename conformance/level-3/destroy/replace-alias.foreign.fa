@@ -1,0 +1,18 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+do {
+	mutable items: InlineArray<Handle, 2> = [Handle { id = 1 }]
+	use current = items
+	items = [Handle { id = 2 }]
+	console.log(current.length, current[0].id)
+}
+-- prints: close 1
+-- prints: 1 2
+-- prints: close 2
+
+mutable next = Handle { id = 3 }
+use selected = next
+next = Handle { id = 4 }
+console.log(selected.id)
+-- prints: close 3
+-- prints: 4
+-- prints: close 4

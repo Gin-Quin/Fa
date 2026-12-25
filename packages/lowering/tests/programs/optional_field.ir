@@ -14,26 +14,25 @@ function next(counter: { value: Int53? }): Int53 {
 
 function %entry(): Void throws .IndexError({ index: Int53, length: Int53 }) {
 	local %0: Array<Int53> = array(1)
-	local %1: Array<Array<Int53>> = array(%0)
-	local grid: { rows: Array<Array<Int53>>? } = record(%1)
-	local %2: Array<Array<Int53>>? = grid.rows
+	local %1: Array<Array<Int53>> = array(move(%0))
+	local grid: { rows: Array<Array<Int53>>? } = record(move(%1))
+	borrow %2: Array<Array<Int53>>? = grid.rows
 	local %3: Boolean = not_equal(%2, none)
 	if %3 {
-		local %5: Array<Array<Int53>> = grid.rows
-		local %4: Int53 = length(%5)
-		local %7: Int53 = 0
-		local %8: Boolean = less(%7, %4)
-		local %6: Int53
-		if %8 {
-			%6 = %7
+		local %4: Int53 = length(grid.rows[as:array])
+		local %6: Int53 = 0
+		local %7: Boolean = less(%6, %4)
+		local %5: Int53
+		if %7 {
+			%5 = %6
 		} else {
-			local %9: { index: Int53, length: Int53 } = record(%7, %4)
-			local %10: .IndexError({ index: Int53, length: Int53 }) = tag(.IndexError, %9)
-			throw %10
+			local %8: { index: Int53, length: Int53 } = record(%6, %4)
+			local %9: .IndexError({ index: Int53, length: Int53 }) = tag(.IndexError, %8)
+			throw %9
 		}
-		call array.push(grid.rows[%6], 2)
+		call array.push(grid.rows[as:array][%5], 2)
 	}
-	local %11: { value: Int53? } = record(2)
-	local %12: Int53 = call next(%11)
-	call console.log(%12, grid)
+	local %10: { value: Int53? } = record(2)
+	local %11: Int53 = call next(%10)
+	call console.log(%11, grid)
 }

@@ -1,0 +1,9 @@
+use { second, replace, first } = folder
+console.log(second.id, first.id)
+replace(3)
+console.log(second.id)
+-- prints: 2 1
+-- prints: close 2
+-- prints: 3
+-- prints: close 3
+-- prints: close 1

@@ -1,0 +1,9 @@
+function pick = (flag: Boolean) => {
+	mutable pair = { a = [1], b = [2] }
+	mutable use selected = pair.a
+	if flag { reuse selected = pair.b }
+	for number in selected {
+		pair.b.push(5) -- error: E-LOOP-4
+		console.log(number)
+	}
+}

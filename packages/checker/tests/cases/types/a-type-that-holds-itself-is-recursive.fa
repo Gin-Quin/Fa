@@ -1,9 +1,9 @@
 -- A type that holds itself, directly or through other types, is a recursive type (level 3).
 -- The error is reported once, where the cycle closes, and the uses report nothing more.
-type Node = { value: Integer, next: Node? } -- error: E-LEVEL-1
+type Node = { value: Integer, next: Node? }
 type Ping = { pong: Pong }
-type Pong = { ping: Ping } -- error: E-LEVEL-1
+type Pong = { ping: Ping } -- error: MEM001
 type Again = Alias
-type Alias = Again -- error: E-LEVEL-1
-function last = (node: Node) => node
+type Alias = Again -- error: MEM001
+function first = (node: Node) => node.value
 function bounce = (ping: Ping) => ping

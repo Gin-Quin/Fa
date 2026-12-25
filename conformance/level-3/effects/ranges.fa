@@ -1,0 +1,24 @@
+function drop = (
+	items: Array<Integer>
+	index: Integer
+) throws IndexError invalidates items[index..] => {
+	try items.delete(index)
+}
+function pop = (items: Array<Integer>) invalidates items[items.length - 1] => {
+	items.pop()
+}
+mutable a = [1, 2, 3]
+use first = a[0]
+try drop(a, 2)
+console.log(first, a) -- prints: 1 [1, 2]
+mutable b = [4, 5]
+use start = b[0]
+pop(b)
+console.log(start, b) -- prints: 4 [4]
+function check = (i: Integer<min = 0, max = 2>) => {
+	mutable numbers = [3, 5, 7, 9]
+	use value = numbers[i]
+	numbers.delete(i + 1)
+	console.log(value)
+}
+check(2) -- prints: 7

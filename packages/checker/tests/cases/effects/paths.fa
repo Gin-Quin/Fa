@@ -1,0 +1,12 @@
+function unknown = (xs: Array<Integer>) mutates ys => { -- error: EFF008
+	xs.push(1)
+}
+function removeAll = (xs: Array<Integer>) invalidates xs => { -- error: EFF009
+	xs.clear()
+}
+function flat = (x: Integer) mutates x => { -- error: EFF005
+	console.log(x)
+}
+function replace = (xs: Array<Integer>) mutates xs => {
+	xs = [] -- error: EFF006
+}

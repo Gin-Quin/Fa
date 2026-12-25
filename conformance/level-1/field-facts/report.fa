@@ -6,7 +6,7 @@ function score = (items: Array<Integer>, index: Integer = 0): Integer
 function title = (data: Bytes): String => String.fromUtf8(data) catch error => "at {error.position}"
 
 mutable report = Report { title = title("été 🌞".toUtf8()), scores = [12, 4] }
-let snapshot = report
+let snapshot = copy report
 if report.scores is not none and report.scores.length > 0 {
 	report.scores.push(9)
 	report.scores.sortInPlace()

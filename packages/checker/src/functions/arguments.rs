@@ -2,6 +2,8 @@
 //! evaluates omitted defaults in parameter order. After a binding pattern,
 //! defaults run at entry because they can read its names.
 
+use std::rc::Rc;
+
 use fa_parser::SourceSpan;
 
 use crate::check::{Checker, checked_body};
@@ -10,6 +12,7 @@ use crate::checked::{
 	LocalId, ObjectPart, Statement, Type,
 };
 use crate::codes;
+use crate::contracts::Contract;
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, OffsetRule, ReturnRule};
@@ -18,17 +21,19 @@ use crate::syntax;
 use crate::values::{CallFact, Effects, Value, Wants};
 
 pub(super) struct Supplied {
+	pub gathered: Option<Value>,
 	pub locals: Vec<Option<LocalId>>,
 	pub statements: Vec<Statement>,
 	pub effects: Effects,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum DefaultArgument {
 	/// The result in terms of earlier parameters, for the preconditions of the call.
 	Helper {
 		function: FunctionId,
 		result: Option<Side>,
+		summary: Rc<Contract>,
 	},
 	/// A default that can refer to fields bound by a previous pattern.
 	Entry(EntryDefault),
@@ -75,7 +80,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		owner: usize,
 		start: &mut Body<'tree>,
-		pending: &'tree [usize],
+		(earlier, pending): (&'tree [usize], &'tree [usize]),
 		index: usize,
 		result: Type,
 	) -> Option<DefaultArgument> {
@@ -87,9 +92,28 @@ impl<'tree> Checker<'tree> {
 		if self.functions[owner].is_predicate {
 			self.validate_condition(&body, index)?;
 			body.offsets = OffsetRule::MustFit;
+		} else {
+			body.access.infer = true;
+			body.access.parameters = parameter_count;
+			for parameter in &mut body.locals {
+				parameter.kind = LocalKind::Mutable;
+			}
 		}
+		// A default has the same owner contract as an explicit argument.
+		// Earlier reference parameters are also passed by selection.
+		self.dependent_parameters(&mut body, earlier)?;
+		let wants = if let syntax::Parameter::Typed {
+			type_expression, ..
+		} = syntax::parameter(self.tree, pending[0])
+			&& self.dependent_type(type_expression).is_some()
+		{
+			self.return_type(&mut body, type_expression)?;
+			Wants::Result(result)
+		} else {
+			Wants::Type(result)
+		};
 		let value = self.once(Some(owner), |checker| {
-			checker.value(&mut body, index, Wants::Type(result))
+			checker.value(&mut body, index, wants)
 		})?;
 		for (parameter, read) in start.locals.iter_mut().zip(&mut body.locals) {
 			parameter.is_read |= read.is_read;
@@ -97,12 +121,14 @@ impl<'tree> Checker<'tree> {
 		}
 		self.report_unused(&body);
 		start.errors = self.types.union([start.errors, body.errors]);
+		start.access.default_changes(&body.access, self.span(index));
 		let result = if value.effects.completes {
 			result
 		} else {
 			Type::Never
 		};
 		let side = Interval::of_type(result).map(|_| value.saved(self, &mut body.facts, result));
+		let (summary, side) = Contract::default_argument(start, &body, side, self.span(index));
 		let function = self.generated_function(
 			"default",
 			self.span(index),
@@ -113,6 +139,7 @@ impl<'tree> Checker<'tree> {
 		Some(DefaultArgument::Helper {
 			function,
 			result: side,
+			summary: Rc::new(summary),
 		})
 	}
 
@@ -257,6 +284,7 @@ impl<'tree> Checker<'tree> {
 		let mut slots = vec![("self", receiver.value_type())];
 		slots.extend_from_slice(parameters);
 		let Supplied {
+			gathered: _,
 			locals,
 			statements,
 			effects,
@@ -341,21 +369,54 @@ impl<'tree> Checker<'tree> {
 		tail: Option<(&[usize], SourceSpan)>,
 	) -> Option<Supplied> {
 		let first = usize::from(receiver.is_some());
+		let has_callback = parameters
+			.iter()
+			.any(|(_, ty)| matches!(ty, Type::Function(_)));
+		let borrow = |checker: &Self, position, value: &Value| {
+			// A later callback can add writes to an earlier parameter.
+			if has_callback
+				&& matches!(
+					value.value_type(),
+					Type::Object(_) | Type::Array(_) | Type::Table(_) | Type::Union(_)
+				)
+				&& crate::iteration::place_root(&value.expression).is_some()
+			{
+				return true;
+			}
+			functions.iter().any(|id| {
+				checker.functions[id.0 as usize]
+					.signature
+					.as_ref()
+					.is_some_and(|s| {
+						s.contract.access.mutates(position)
+							|| (s.contract.access.binds_place(position)
+								&& crate::iteration::place_root(&value.expression).is_some())
+					})
+			})
+		};
 		let mut locals = vec![None; parameters.len()];
 		let mut statements = Vec::with_capacity(parameters.len());
 		let mut effects = Effects::NONE;
 		let mut valid = true;
+		let mut held = Vec::new();
 		if let Some(mut value) = receiver {
+			if !self.loaded(value.value_type()) {
+				held.push(value.expression.clone());
+			}
 			self.snapshot_argument(body, functions, 0, &mut value);
 			effects = value.effects;
-			locals[0] = Some(self.bind_argument(body, parameters[0].1, value, &mut statements)?);
+			locals[0] = Some(if borrow(self, 0, &value) {
+				self.borrow_argument(body, value, &mut statements)?
+			} else {
+				self.bind_argument(body, parameters[0].1, value, &mut statements)?
+			});
 		}
 		for (position, index) in positions {
 			let position = first + position;
 			let expected = parameters[position].1;
-			let Some(value) =
-				self.supplied_value(body, index, Wants::Type(expected), functions, position)
-			else {
+			let Some(value) = self.after_arguments(body, &held, |checker, body| {
+				checker.supplied_value(body, index, Wants::Type(expected), functions, position)
+			}) else {
 				valid = false;
 				continue;
 			};
@@ -364,32 +425,58 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				break;
 			}
-			locals[position] = Some(
-				self.call_input(
-					body,
-					expected,
-					value,
-					&mut statements,
-					functions
-						.iter()
-						.all(|&id| self.borrows_argument(id, position)),
-				)?,
-			);
+			if !self.loaded(value.value_type())
+				&& crate::iteration::place_root(&value.expression).is_some()
+			{
+				held.push(value.expression.clone());
+			}
+			self.check_borrowed_input(body, &value);
+			if borrow(self, position, &value) {
+				locals[position] = Some(self.borrow_argument(body, value, &mut statements)?);
+				continue;
+			}
+			let borrowed = functions
+				.iter()
+				.all(|&id| self.borrows_argument(id, position));
+			locals[position] =
+				Some(self.call_input(body, expected, value, &mut statements, borrowed)?);
 		}
+		let mut gathered = None;
 		if let Some((tail, span)) = tail
 			&& effects.completes
 		{
 			let fixed = parameters.len() - 1;
 			let expected = parameters[fixed].1;
-			let array = self.array_literal(body, tail, span, Wants::Type(expected))?;
+			// A borrowed callback can change individual variadic arguments.
+			// Know this before deciding whether to build a value array.
+			let mut mutable = false;
+			for &function in functions {
+				let types = locals
+					.iter()
+					.enumerate()
+					.filter_map(|(i, local)| Some((i, body.local((*local)?)?.value_type?)));
+				let target = self.with_callback_types(function, types, span)?;
+				mutable |= self.functions[target.0 as usize]
+					.signature
+					.as_ref()?
+					.contract
+					.access
+					.mutates(fixed);
+			}
+			let array = self.after_arguments(body, &held, |checker, body| {
+				checker.variadic_value(body, tail, span, expected, mutable, Some(&mut statements))
+			})?;
 			effects = effects.then(array.effects);
 			if !effects.completes {
 				statements.push(Statement::Expression(array.expression));
+			} else if matches!(array.expression.kind, ExpressionKind::Gather(_)) {
+				gathered = Some(array);
 			} else {
 				locals[fixed] = Some(self.bind_argument(body, expected, array, &mut statements)?);
 			}
 		}
 		valid.then_some(Supplied {
+			gathered,
 			locals,
 			statements,
 			effects,
@@ -407,6 +494,7 @@ impl<'tree> Checker<'tree> {
 		supplied: Supplied,
 	) -> Option<Value> {
 		let Supplied {
+			mut gathered,
 			locals,
 			mut statements,
 			mut effects,
@@ -414,20 +502,40 @@ impl<'tree> Checker<'tree> {
 		if !effects.completes {
 			return Some(Value::stopped(statements, effects, span));
 		}
-		let defaults = self.functions[function.0 as usize]
-			.signature
-			.as_ref()?
-			.defaults
-			.clone();
+		let signature = self.functions[function.0 as usize].signature.as_ref()?;
+		for (position, local) in locals.iter().enumerate() {
+			if local.is_none()
+				&& signature.contract.access.returns_from(position)
+				&& self.types.ownership(parameters[position].1) == crate::checked::Category::Unique
+			{
+				self.error(
+					codes::EXPECTED_PLACE,
+					format!(
+						"Pass `{}` explicitly. It owns a resource borrowed by the result",
+						parameters[position].0
+					),
+					span,
+				);
+				return None;
+			}
+		}
+		let defaults = signature.defaults.clone();
 		// Every default sees just the preceding parameters, all already bound.
 		let mut values: Vec<Value> = Vec::with_capacity(parameters.len());
 		let mut sides = Vec::new();
 		let mut target = function;
 		for (position, &(_, expected)) in parameters.iter().enumerate() {
+			if position + 1 == parameters.len()
+				&& let Some(value) = gathered.take()
+			{
+				sides.push(value.saved(self, &mut body.facts, expected));
+				values.push(value);
+				continue;
+			}
 			let local = match locals[position] {
 				Some(local) => local,
 				None => {
-					let (helper, result) = match defaults[position]? {
+					let (helper, result, summary) = match defaults[position].clone()? {
 						DefaultArgument::Entry(default) => {
 							target = default.implementation?;
 							// This slot gives clause checking only the declared
@@ -435,8 +543,14 @@ impl<'tree> Checker<'tree> {
 							values.push(Value::new(ExpressionKind::None, expected, span));
 							continue;
 						}
-						DefaultArgument::Helper { function, result } => (function, result),
+						DefaultArgument::Helper {
+							function,
+							result,
+							summary,
+						} => (function, result, summary),
 					};
+					let supplied = values.len();
+					self.supply_requirements(body, &summary.access, &mut values, span)?;
 					let kind = ExpressionKind::Call {
 						callee: Callee::Function(helper),
 						arguments: values
@@ -445,8 +559,14 @@ impl<'tree> Checker<'tree> {
 							.collect(),
 					};
 					let helper = self.functions.get(helper.0 as usize)?.checked.as_ref()?;
-					if helper.result == Type::Never {
-						self.call_errors(function, span, body)?;
+					let (stop, errors) = (helper.result == Type::Never, helper.body.errors);
+					let mut inputs = sides.clone();
+					summary.append_fields(self, body, &values, &mut inputs)?;
+					self.apply_access(body, &summary.access, &values, span)?;
+					if errors != Type::Never {
+						self.fails(body, errors, Some("default argument"), span)?;
+					}
+					if stop {
 						body.facts.never_reached();
 						let stop = Value::new(kind, Type::Never, span);
 						statements.push(Statement::Expression(stop.expression));
@@ -456,10 +576,28 @@ impl<'tree> Checker<'tree> {
 							span,
 						));
 					}
-					let fact = CallFact::Result(result.map(|side| side.substitute(&sides)));
+					let fact = CallFact::Result(result.map(|side| side.substitute(&inputs)));
+					summary.success(self, body, &values, inputs, Type::Void);
+					values.truncate(supplied);
+					for earlier in &mut values {
+						if let ExpressionKind::Local(local) = earlier.expression.kind {
+							*earlier = self.local_value(body, local, earlier.span())?;
+						}
+					}
+					sides.clear();
+					for (earlier, &(_, ty)) in values.iter().zip(parameters) {
+						if Interval::tracked(ty).is_some() {
+							sides.push(earlier.saved(self, &mut body.facts, ty));
+						}
+					}
 					let value = Value::new(kind, expected, span).called(fact, Effects::NONE);
 					effects = effects.then(value.effects);
-					self.bind_argument(body, expected, value, &mut statements)?
+					if summary.access.returned().is_some() {
+						let value = self.returned_call(body, &summary.access, value)?;
+						self.borrow_argument(body, value, &mut statements)?
+					} else {
+						self.bind_argument(body, expected, value, &mut statements)?
+					}
 				}
 			};
 			// Preserve the caller's spelling when a clause refers to this
@@ -470,7 +608,19 @@ impl<'tree> Checker<'tree> {
 			}
 			values.push(value);
 		}
-		let (result, fact) = self.function_call(function, span, body, Some(&values))?;
+		let pattern = target != function;
+		let function = self.with_callback_effects(function, &values, span)?;
+		target = if pattern {
+			self.functions[function.0 as usize]
+				.signature
+				.as_ref()?
+				.defaults
+				.iter()
+				.find_map(DefaultArgument::implementation)?
+		} else {
+			function
+		};
+		let (result, fact) = self.function_call(function, span, body, Some(&mut values))?;
 		if result == Type::Never {
 			body.facts.never_reached();
 		}
@@ -479,7 +629,7 @@ impl<'tree> Checker<'tree> {
 			.enumerate()
 			.map(|(position, value)| {
 				if target != function
-					&& let Some(DefaultArgument::Entry(default)) = defaults[position]
+					&& let Some(Some(DefaultArgument::Entry(default))) = defaults.get(position)
 				{
 					if locals[position].is_none() {
 						return Value::new(ExpressionKind::None, Type::None, span).expression;
@@ -506,11 +656,44 @@ impl<'tree> Checker<'tree> {
 				.push(Statement::Expression(call.expression));
 		}
 		call.expression = crate::checked::Expression {
-			kind: ExpressionKind::Do(block),
+			kind: ExpressionKind::Sequence(block),
 			value_type: result,
 			span,
 		};
-		Some(call)
+		let access = self.functions[function.0 as usize]
+			.signature
+			.as_ref()?
+			.contract
+			.access
+			.clone();
+		self.returned_call(body, &access, call)
+	}
+
+	pub(crate) fn borrow_argument(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: Value,
+		statements: &mut Vec<Statement>,
+	) -> Option<LocalId> {
+		if crate::iteration::place_root(&value.expression).is_none() {
+			if self.fresh_input(body, &value.expression) {
+				let local = self.bind_argument(body, value.value_type(), value, statements)?;
+				body.locals[local.0 as usize].kind = LocalKind::Mutable;
+				return Some(local);
+			}
+			self.error(
+				codes::MUTABLE_RECEIVER,
+				"Pass a mutable place for this argument",
+				value.span(),
+			);
+			return None;
+		}
+		let (binding, _) = self.borrow_place(body, None, None, value, false)?;
+		let Statement::Borrow { local, .. } = binding else {
+			unreachable!()
+		};
+		statements.push(binding);
+		Some(local)
 	}
 
 	pub(crate) fn bind_argument(
@@ -521,6 +704,8 @@ impl<'tree> Checker<'tree> {
 		statements: &mut Vec<Statement>,
 	) -> Option<LocalId> {
 		let local = body.temporary(value.span(), expected)?;
+		crate::access::AccessState::remember(body, local, &value.expression);
+		body.access.captures.bind(local, &value.expression);
 		for (field, side) in &value.field_inputs {
 			let slot = body.observe(local, field.path.clone(), field.ty, value.span())?;
 			body.facts.assign(slot, *side);
@@ -547,6 +732,8 @@ impl<'tree> Checker<'tree> {
 				0,
 				Type::Void,
 				CheckedBody {
+					requirements: Vec::new(),
+					returned: None,
 					modules: Vec::new(),
 					locals: Vec::new(),
 					block: Block::default(),
@@ -654,6 +841,8 @@ impl<'tree> Checker<'tree> {
 		let mut value = Value::new(call, result, span);
 		value.effects = Effects::effect(false, result != Type::Never);
 		let wrapper = CheckedBody {
+			requirements: Vec::new(),
+			returned: None,
 			modules: Vec::new(),
 			locals,
 			block: value.into_block().block,

@@ -1,0 +1,20 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+do {
+	let items = [Handle { id = 1 }, Handle { id = 2 }, Handle { id = 3 }]
+	let second = items[1]
+	console.log("kept", second.id)
+}
+-- prints: kept 2
+-- prints: close 2
+-- prints: close 1
+-- prints: close 3
+function choose = (): Handle throws IndexError => {
+	let rows = [[Handle { id = 4 }, Handle { id = 5 }], [Handle { id = 6 }]]
+	try rows[0][0]
+}
+let kept = try choose()
+console.log("kept", kept.id)
+-- prints: close 5
+-- prints: close 6
+-- prints: kept 4
+-- prints: close 4

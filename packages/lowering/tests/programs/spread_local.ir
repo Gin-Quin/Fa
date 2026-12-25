@@ -3,6 +3,6 @@ entry %entry
 
 function %entry(): Void {
 	local defaults: { host: String, port: Int53, secure: Boolean } = record("localhost", 80, false)
-	local custom: { host: String, port: Int53, secure: Boolean } = record(defaults.host, 8080, defaults.secure)
+	local custom: { host: String, port: Int53, secure: Boolean } = record(copy(defaults.host), 8080, copy(defaults.secure))
 	call console.log(custom)
 }

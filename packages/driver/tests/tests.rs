@@ -70,6 +70,34 @@ function %entry(): Void {
 	check_entries("test-args.js", &program, &[("arguments", 0, "[]\n", "")]);
 }
 
+#[test]
+fn checking_an_unused_generic_method_preserves_the_test_entries() {
+	let source = r#"type Box<Item> = {
+	item: Item
+	function keep = <Other>(self, value: Other): Other => {
+		console.log(self.item)
+		value
+	}
+}
+let current: Box<Array<Integer>> = { item = [3] }
+test "first" { console.log(current.item) }
+test "second" { console.log(current.item.length) }
+"#;
+	let compilation = compile(source, "generic.test.fa", Target::JavaScript).unwrap();
+	assert!(
+		!compilation.has_errors(),
+		"{}",
+		compilation.rendered_diagnostics()
+	);
+	let program = compilation.program.unwrap();
+	assert!(!program.to_string().contains("function keep"));
+	check_entries(
+		"generic-tests.js",
+		&program,
+		&[("first", 0, "[3]\n", ""), ("second", 0, "1\n", "")],
+	);
+}
+
 fn check_entries(file: &str, program: &fa_ir::Program, expected: &[(&str, i32, &str, &str)]) {
 	assert_eq!(program.tests.len(), expected.len());
 	let module = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);

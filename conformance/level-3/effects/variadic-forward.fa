@@ -1,0 +1,11 @@
+type Item = { score: Integer }
+function bonus = (...items: Item) mutates items => {
+	for item in items { item.score += 2 }
+}
+function forward = (...items: Item) mutates items => {
+	bonus(...items)
+}
+mutable a = Item { score = 1 }
+mutable b = Item { score = 2 }
+forward(a, b)
+console.log(a, b) -- prints: { score = 3 } { score = 4 }

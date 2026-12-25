@@ -1,0 +1,8 @@
+type Config = { name: String }
+function read = (): String requires c: Config => c.name
+function run = (name: String = read()) requires c: Config => {
+	console.log(name)
+}
+provide Config = { name = "first" }
+run()          -- prints: first
+run("written") -- prints: written

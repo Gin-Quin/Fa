@@ -1,0 +1,25 @@
+-- prints: outside
+file "main.fa"
+entry main
+
+function main(): Void {
+	local read: Function<(): Void throws String> = closure fail()
+	do {
+		call invoke(forward(read))
+	} catch error: String {
+		call console.log(error)
+	}
+}
+
+function invoke(step: Function<(): Void>): Void {
+	do {
+		call @step()
+		throw "inside"
+	} catch error: String {
+		call console.log(error)
+	}
+}
+
+function fail(): Void throws String {
+	throw "outside"
+}

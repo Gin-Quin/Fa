@@ -6,10 +6,10 @@ let path: Map<Tuple<Float, Point>, String> = [((0.0, a), "here")]
 console.log(a == a, points.size, points.includes(a), path.includes((-0.0, a))) -- prints: false 2 true true
 let first: Set<Float> = [Float.nan, -0.0, 0.0]
 let second: Set<Float> = [0.0, Float.nan]
-let groups: Set<Set<Float>> = [first, second]
+let groups: Set<Set<Float>> = [copy first, copy second]
 let ordinary: Array<Float> = [Float.nan]
 console.log(first.size, first == second, groups.size, ordinary.includes(Float.nan)) -- prints: 2 true 1 false
 let rows: Set<Array<Float>> = [[Float.nan], [Float.nan]]
 let data: Map<Integer, Float> = [(1, Float.nan)]
-let maps: Set<Map<Integer, Float>> = [data, data]
+let maps: Set<Map<Integer, Float>> = [copy data, copy data]
 console.log(rows.size, rows.includes([Float.nan]), data == data, maps.size) -- prints: 1 true false 1

@@ -1,0 +1,12 @@
+type Counter = { value: Integer }
+function bump = (...items: Counter) mutates items => {
+	for item in items { item.value += 1 }
+}
+mutable a = Counter { value = 1 }
+mutable b = Counter { value = 2 }
+mutable more = [Counter { value = 3 }, Counter { value = 4 }]
+bump(a, b)
+let stored = bump
+stored(b, ...more)
+bump()
+console.log(a.value, b.value, more[0].value, more[1].value) -- prints: 2 4 4 5

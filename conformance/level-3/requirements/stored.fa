@@ -1,0 +1,14 @@
+type Profile = { name: String }
+type Read = () => String requires session: Profile
+function read = (): String requires config: Profile => config.name
+function call = (get: Read): String requires profile: Profile => get()
+function make = (): Read => read
+
+provide Profile = { name = "first" }
+let get: Read = make()
+console.log(get()) -- prints: first
+do {
+	provide Profile = { name = "second" }
+	console.log(get(), call(read)) -- prints: second second
+}
+console.log(get()) -- prints: first

@@ -1,0 +1,10 @@
+type Lists = { items: Array<Integer> }
+type Visit = (value: Lists) => Void
+function apply = (data: Lists, visit: Visit) => {
+	assert data.items.length > 0
+	use first = data.items[0]
+	visit(data)
+	console.log(first) -- error: REF001
+}
+mutable data = Lists { items = [1] }
+apply(data, (value) => { value.items.clear() })

@@ -1,0 +1,13 @@
+type View = { score: Integer, name: String }
+type Player = { id: Integer, name: String, score: Integer }
+function bonus = (view: View) mutates view.score => { view.score += 10 }
+
+mutable player = Player { id = 1, name = "Ada", score = 2 }
+use view: View = player
+let snapshot = view
+view.name = "Bea"
+bonus(view)
+console.log(view, snapshot) -- prints: { score = 12, name = "Bea" } { score = 2, name = "Ada" }
+console.log(player)         -- prints: { id = 1, name = "Bea", score = 12 }
+player.score = 33
+console.log(view.score) -- prints: 33

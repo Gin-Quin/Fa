@@ -1,0 +1,4 @@
+let holder = { items = [1], count = 2 }
+let items = holder.items
+console.log(holder.count, items)
+console.log(holder) -- error: MEM002

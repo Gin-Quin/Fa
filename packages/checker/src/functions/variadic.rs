@@ -1,7 +1,12 @@
+use fa_parser::SourceSpan;
+
 use crate::check::Checker;
-use crate::checked::Type;
+use crate::checked::{Category, ExpressionKind, Statement, Type, VariadicItem};
 use crate::codes;
+use crate::intervals::Interval;
+use crate::scopes::Body;
 use crate::syntax::{self, Parameter};
+use crate::values::{Effects, Value, Wants};
 
 impl<'tree> Checker<'tree> {
 	pub(super) fn check_variadic(&mut self, parameters: &[usize]) -> Option<bool> {
@@ -69,5 +74,111 @@ impl<'tree> Checker<'tree> {
 			arguments.len().min(fixed)
 		};
 		Some(arguments.split_at(count))
+	}
+
+	pub(crate) fn variadic_write(&mut self, span: SourceSpan) {
+		self.error(codes::VARIADIC_WRITE, "A variadic parameter lends its items. Change a field or pass the collection as an array parameter", span);
+	}
+
+	pub(super) fn variadic_value(
+		&mut self,
+		body: &mut Body<'tree>,
+		tail: &[usize],
+		span: SourceSpan,
+		array: Type,
+		mutable: bool,
+		mut bindings: Option<&mut Vec<Statement>>,
+	) -> Option<Value> {
+		let item = self.types.array_item(array)?;
+		if !mutable && self.types.ownership(item) == Category::Ordinary {
+			return self.array_literal(body, tail, span, Wants::Type(array));
+		}
+		let mut values = Vec::<VariadicItem>::new();
+		let mut effects = Effects::NONE;
+		let mut length = Interval::exact(0);
+		for &index in tail {
+			let spread = syntax::spread(self.tree, index);
+			let expected = if spread.is_some() { array } else { item };
+			let wants = if spread.is_some_and(|inner| {
+				!matches!(syntax::view(self.tree, inner), syntax::View::List(_))
+			}) {
+				Wants::Value
+			} else {
+				Wants::Type(expected)
+			};
+			let value = self.after_arguments(
+				body,
+				values.iter().map(|item| &item.value),
+				|checker, body| checker.value(body, spread.unwrap_or(index), wants),
+			)?;
+			self.check_borrowed_input(body, &value);
+			effects = effects.then(value.effects);
+			if !effects.completes {
+				let prefix = values
+					.into_iter()
+					.map(|item| item.value)
+					.chain([value.expression]);
+				return Some(Value::stopped_operands(prefix, effects, span));
+			}
+			let ty = value.value_type();
+			let start = length;
+			if spread.is_some() {
+				if !self
+					.types
+					.collection_item(ty)
+					.is_some_and(|element| self.types.accepts(item, element))
+				{
+					self.error(
+						codes::TYPE_MISMATCH,
+						"Spread a collection with compatible elements",
+						value.span(),
+					);
+					return None;
+				}
+				if !mutable && self.types.ownership(item) == Category::Unique {
+					self.error(
+						codes::UNIQUE_COPY,
+						"Spreading this collection would copy a resource",
+						value.span(),
+					);
+					return None;
+				}
+				let range = value.side().interval;
+				length.minimum += range.minimum;
+				length.maximum += range.maximum;
+			} else {
+				length = length.plus(1);
+			}
+			if mutable
+				&& crate::iteration::place_root(&value.expression).is_none()
+				&& !self.fresh_input(body, &value.expression)
+			{
+				self.error(
+					codes::MUTABLE_RECEIVER,
+					"Each argument must be a mutable place",
+					value.span(),
+				);
+				return None;
+			}
+			let expression = if let Some(statements) = &mut bindings {
+				let span = value.span();
+				let local = if mutable || crate::iteration::place_root(&value.expression).is_some()
+				{
+					self.borrow_argument(body, value, statements)?
+				} else {
+					self.bind_argument(body, ty, value, statements)?
+				};
+				self.local_value(body, local, span)?.expression
+			} else {
+				value.expression
+			};
+			values.push(VariadicItem {
+				value: expression,
+				spread: spread.is_some(),
+				start,
+				end: length,
+			});
+		}
+		Some(Value::new(ExpressionKind::Gather(values), array, span).with(Some(length), effects))
 	}
 }

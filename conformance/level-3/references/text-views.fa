@@ -1,0 +1,9 @@
+mutable text = "hello world"
+mutable use word: String in text = text[0..5]
+use first = word
+reuse word = text[-5..]
+use unit = text[1]
+console.log(first, word, unit, word.length) -- prints: hello world e 5
+text += "!"
+reuse word = text[6..]
+console.log(word) -- prints: world!

@@ -23,11 +23,11 @@ console.log(compose((n) => n + 4, (s) => s.length, "abc"))
 -- prints: 7
 type Stack<Item> = {
 	#items: Array<Item>
-	function create = (items: Array<Item>): Self => Self { #items = items }
+	function create = (items: Array<Item>): Self => Self { #items = copy items }
 	function map = <Result>(self, transform: (item: Item) => Result) => Stack<Result> {
 		#items = self.#items.map(transform)
 	}
-	function toArray = (self) => self.#items
+	function toArray = (self) => copy self.#items
 }
 let numbers = Stack<Integer>.create([1, 2, 3])
 console.log(numbers.map((n) => n * 2).toArray())

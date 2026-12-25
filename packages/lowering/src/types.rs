@@ -1,0 +1,220 @@
+//! Compile source types to finite layouts. Recursive occurrences are
+//! references on the first pass, and bound to the table on the second.
+
+use fa_checker::checked::{self, Type};
+use fa_ir::{Field, Layouts, Range};
+
+use super::Builder;
+
+pub(super) fn layouts(types: &checked::Types, count: usize) -> Layouts {
+	let raw = Layouts::default();
+	let shapes = Shapes {
+		types,
+		layouts: &raw,
+		empty: &fa_ir::Type::None,
+	};
+	Layouts::new(
+		types
+			.recursive()
+			.take(count)
+			.map(|t| shapes.definition(t))
+			.collect(),
+	)
+}
+
+pub(super) fn storage(types: &checked::Types, layouts: &Layouts, ty: Type) -> fa_ir::Type {
+	Shapes {
+		types,
+		layouts,
+		empty: &fa_ir::Type::None,
+	}
+	.storage_type(ty)
+}
+
+struct Shapes<'a> {
+	types: &'a checked::Types,
+	layouts: &'a Layouts,
+	empty: &'a fa_ir::Type,
+}
+
+impl Builder<'_> {
+	fn shapes(&self) -> Shapes<'_> {
+		Shapes {
+			types: self.context.types,
+			layouts: self.context.layouts,
+			empty: &self.empty_item,
+		}
+	}
+	pub(super) fn storage_type(&self, ty: Type) -> fa_ir::Type {
+		self.shapes().storage_type(ty)
+	}
+	pub(super) fn value_type(&self, ty: Type) -> fa_ir::Type {
+		self.shapes().value_type(ty)
+	}
+	pub(super) fn selection_type(&self, ty: checked::Selection) -> fa_ir::Type {
+		self.shapes().selection_type(ty)
+	}
+}
+
+impl Shapes<'_> {
+	/// `Never` can occur in an empty array, a parameter with no possible
+	/// argument, or an uninhabited field. These positions have no data.
+	/// A function result keeps `Never` to describe its control flow.
+	fn storage_type(&self, ty: Type) -> fa_ir::Type {
+		match ty {
+			Type::Never => fa_ir::Type::None,
+			_ => self.value_type(ty),
+		}
+	}
+
+	fn value_type(&self, value_type: Type) -> fa_ir::Type {
+		if let Some(index) = self.types.recursive().position(|ty| ty == value_type) {
+			return self.layouts.reference(index);
+		}
+		self.definition(value_type)
+	}
+
+	fn definition(&self, value_type: Type) -> fa_ir::Type {
+		match value_type {
+			Type::Integer(integer) => {
+				let (minimum, maximum) = integer.range();
+				fa_ir::Type::Integer(Range {
+					minimum,
+					maximum,
+					wide: integer.base.is_wide(),
+				})
+			}
+			Type::Fields(id) => fa_ir::Type::Fields(self.types.flags(id).to_vec()),
+			Type::Enumeration(id) => fa_ir::Type::Enumeration(
+				self.types
+					.enumeration(id)
+					.members
+					.iter()
+					.map(|member| fa_ir::Member {
+						name: member.name.clone(),
+						value: member.value,
+					})
+					.collect(),
+			),
+			Type::Tagged(id) => {
+				let member = self.types.tagged(id);
+				let tag = member.ir_tag();
+				fa_ir::Type::Tagged(
+					if let Some(literal) = member.literal()
+						&& !member.is_error
+					{
+						fa_ir::Tagged::transparent(tag, self.value_type(literal.value_type))
+					} else {
+						fa_ir::Tagged::new(tag, member.data().map(|data| self.storage_type(data)))
+					},
+				)
+			}
+			Type::Float | Type::FloatLiteral(_) => fa_ir::Type::Float64,
+			Type::BigInt => fa_ir::Type::BigInt,
+			Type::Float32 => fa_ir::Type::Float32,
+			Type::Percentage => fa_ir::Type::Percentage,
+			Type::Boolean | Type::BooleanLiteral(_) => fa_ir::Type::Boolean,
+			Type::String | Type::Literal(_) => fa_ir::Type::String,
+			Type::None => fa_ir::Type::None,
+			Type::Union(union) => {
+				let distinguish_objects = self.types.has_object_choice(value_type);
+				// Keep one hull per integer representation. The string
+				// literals follow each other and all become one String.
+				let integers = [false, true].into_iter().filter_map(|wide| {
+					self.types
+						.integer_storage(value_type, Some(wide))
+						.map(Type::Integer)
+				});
+				let others = self
+					.types
+					.alternatives(union)
+					.iter()
+					.copied()
+					.filter(|item| !matches!(item, Type::Integer(_)));
+				let mut alternatives: Vec<_> = integers
+					.chain(others)
+					.map(|alternative| {
+						let data = self.value_type(alternative);
+						if distinguish_objects
+							&& let Type::Object(id) = alternative
+							&& !self.types.is_tuple(id)
+						{
+							fa_ir::Type::Tagged(fa_ir::Tagged::transparent(id.ir_tag(), data))
+						} else {
+							data
+						}
+					})
+					.collect();
+				alternatives.dedup();
+				fa_ir::Type::union(alternatives)
+			}
+			Type::Table(id) => {
+				let item = Box::new(self.storage_type(self.types.table_item(id)));
+				if id.is_map() {
+					fa_ir::Type::Map(item)
+				} else {
+					fa_ir::Type::Set(item)
+				}
+			}
+			Type::Function(id) => {
+				let signature = self.types.function(id);
+				fa_ir::Type::Function(Box::new(fa_ir::FunctionType {
+					parameters: signature
+						.parameters
+						.iter()
+						.chain(signature.requirements())
+						.enumerate()
+						.map(|(position, &parameter)| fa_ir::Parameter {
+							ownership: if signature.mutates(position) {
+								fa_ir::Ownership::Mutable
+							} else {
+								fa_ir::Ownership::Borrowed
+							},
+							value_type: signature.dependent(position).map_or_else(
+								|| self.storage_type(parameter),
+								|d| self.selection_type(d.input()),
+							),
+						})
+						.collect(),
+					result: signature.returned().map_or_else(
+						|| self.value_type(signature.result),
+						|s| self.selection_type(s),
+					),
+					errors: signature
+						.errors
+						.has_values()
+						.then(|| self.value_type(signature.errors)),
+				}))
+			}
+			Type::Array(id) if id.is_bytes() => fa_ir::Type::Bytes,
+			Type::Array(id) => {
+				let item = match self.types.item_type(id) {
+					Type::Never => self.empty.clone(),
+					item => self.value_type(item),
+				};
+				fa_ir::Type::Array(Box::new(item))
+			}
+			Type::Object(object) => {
+				let fields = self.types.fields(object).iter();
+				fa_ir::Type::Record(
+					fields
+						.map(|field| Field {
+							name: field.name.clone(),
+							value_type: self.storage_type(field.value_type),
+						})
+						.collect(),
+				)
+			}
+			Type::Void => fa_ir::Type::Void,
+			Type::Never => fa_ir::Type::Never,
+		}
+	}
+
+	fn selection_type(&self, selection: checked::Selection) -> fa_ir::Type {
+		fa_ir::Type::Selection(Box::new(fa_ir::Selection {
+			owner: self.storage_type(selection.owner),
+			item: self.storage_type(selection.item),
+			optional: selection.optional,
+		}))
+	}
+}

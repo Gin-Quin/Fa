@@ -1,0 +1,13 @@
+let matrix = [[1, 2], [3, 4]]
+let [[a], [b]] = matrix
+let [[_first, ...tail]] = matrix
+console.log(a, b, tail, matrix)
+-- prints: 1 3 [2] [[1, 2], [3, 4]]
+let [first, ...others] = matrix
+console.log(first, others) -- prints: [1, 2] [[3, 4]]
+
+let rows = [{ items = [5], count = 6 }]
+let [{ count }] = rows
+console.log(count, rows) -- prints: 6 [{ items = [5], count = 6 }]
+let [{ items }] = rows
+console.log(items) -- prints: [5]

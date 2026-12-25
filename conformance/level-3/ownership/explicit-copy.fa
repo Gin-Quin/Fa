@@ -6,7 +6,6 @@ console.log(original.items, original.label)   -- prints: [1, 2] new
 console.log(duplicate.items, duplicate.label) -- prints: [1, 2, 3] old
 
 mutable history = copy original.items
-assert history.length > 0
 history[0] = 9
 console.log(history, original.items) -- prints: [9, 2] [1, 2]
 

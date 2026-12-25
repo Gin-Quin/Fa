@@ -1,0 +1,6 @@
+file "invalid.fa"
+entry main
+
+function main(): Void {
+	local item: Rec<10>
+}

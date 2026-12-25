@@ -1,0 +1,17 @@
+type Player = {
+	score: Integer
+	function add = (self, points: Integer = 1) mutates self.score => {
+		self.score += points
+	}
+}
+function award = (player: Player, points: Integer = 4) mutates player.score => {
+	player.add(points)
+}
+function increment = (player: Player) => player.add()
+
+mutable players: Array<Player> = [Player { score = 0 }]
+players[0].add()
+award(points = 2, player = players[0])
+award(players[0])
+increment(players[0])
+console.log(players[0].score) -- prints: 8

@@ -133,6 +133,8 @@ impl<'tree> Checker<'tree> {
 		let interface = self.types.function(id);
 		let mut start = Body::new(ReturnRule::Written(interface.result));
 		start.declared_errors = Some(interface.errors);
+		start.access.interface = (*interface.contract.access).clone();
+		start.access.parameters = interface.parameters.len();
 		for (position, &parameter) in interface.parameters.iter().enumerate() {
 			let name = interface.names.get(position).copied().unwrap_or_default();
 			let text = if name.is_empty() { "" } else { self.text(name) };
@@ -179,17 +181,26 @@ impl<'tree> Checker<'tree> {
 			self.value(&mut scope, expression, Wants::Type(ty))?
 		};
 		let Type::Function(id) = ty else { return None };
-		let interface = self.types.function(id);
+		let interface = self.types.function(id).clone();
 		let parameter_count = interface.parameters.len();
 		let mut body = self.functions[function].signature.as_ref()?.start.clone();
-		let arguments = interface
+		let mut arguments = interface
 			.parameters
 			.iter()
 			.enumerate()
 			.map(|(i, &ty)| Value::new(ExpressionKind::Local(LocalId(i as u32)), ty, span))
 			.collect();
-		let call = target.invoke_callback(arguments, parameter_count, interface.result, span);
+		self.wrapper_requirements(&mut body, &interface.contract.access, span)?;
+		self.supply_requirements(&mut body, &interface.contract.access, &mut arguments, span)?;
+		let call = target.invoke_callback(
+			arguments,
+			parameter_count + interface.requirements().len(),
+			interface.result,
+			span,
+		);
 		body.errors = interface.errors;
+		self.wrapper_result(&mut body, span)?;
+		let call = self.returned_call(&mut body, &interface.contract.access, call)?;
 		Some(Function {
 			name: self.function_label(function),
 			span,

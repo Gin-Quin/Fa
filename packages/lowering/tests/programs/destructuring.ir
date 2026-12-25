@@ -7,6 +7,6 @@ function %entry(): Void {
 	local label: String = %0[0]
 	local %2: { a: Int53, b: Int53 } = %0[1]
 	local first: Int53 = %2.a
-	local others: { b: Int53 } = record(%2.b)
+	local others: { b: Int53 } = record(copy(%2.b))
 	call console.log(label, first, others)
 }

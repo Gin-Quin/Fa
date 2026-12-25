@@ -1,0 +1,14 @@
+let original = { name = "test", values = [1], more = [2] }
+let { name as title, ...options } = original
+let result = { name = title, ...options }
+console.log(result) -- prints: { name = "test", values = [1], more = [2] }
+
+mutable holder = { items = [3], count = 4 }
+let { items } = holder
+console.log(holder.count, items) -- prints: 4 [3]
+holder.items = [5]
+console.log(holder) -- prints: { items = [5], count = 4 }
+
+let nested = { row = { counts = [2] }, active = true }
+let { row { counts } } = nested
+console.log(nested.active, counts) -- prints: true [2]

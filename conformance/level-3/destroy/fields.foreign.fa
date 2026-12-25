@@ -1,0 +1,4 @@
+type Handle = { items: Array<Integer>, function destroy = (self) => {} }
+let handle = Handle { items = [4, 5] }
+let items = handle.items -- error: MEM004
+console.log(items)

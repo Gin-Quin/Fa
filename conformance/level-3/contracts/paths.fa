@@ -1,0 +1,26 @@
+type Count = { n: Integer<min = 0>, spare: Integer }
+function spend = (p: Count, early: Boolean): Integer mutates p.n
+	where p.n > 0
+	ensures new(p.n) == old(p.n) - 1
+	ensures result == new(p.n)
+=> {
+	use n = p.n
+	if early {
+		n -= 1
+		return n
+	}
+	p.n -= 1
+	n
+}
+
+type Debit = (counter: Count, shortcut: Boolean) => Integer mutates counter.n
+	where counter.n > 0
+	ensures new(counter.n) == old(counter.n) - 1
+	ensures result == new(counter.n)
+
+mutable stock = Count { n = 3, spare = 2 }
+let debit: Debit = spend
+let first: Integer<min = 2, max = 2> = debit(stock, true)
+let other: Integer<min = 2, max = 2> = stock.spare
+let second: Integer<min = 1, max = 1> = debit(stock, false)
+console.log(first, second, other) -- prints: 2 1 2

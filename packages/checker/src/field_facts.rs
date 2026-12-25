@@ -4,13 +4,14 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{LocalId, PathStep, Type};
+use crate::checked::{Expression, ExpressionKind, LocalId, ObjectPart, PathStep, Type};
 use crate::facts::{Facts, Side};
 use crate::intervals::Interval;
 use crate::iteration::{overlaps, place};
 use crate::scopes::Body;
 use crate::values::Value;
 
+#[derive(Clone, Copy)]
 pub enum FieldChange<'a> {
 	/// The right side can be missing after a diagnostic. In that case the
 	/// next pass of a loop cannot rely on anything about the old value.
@@ -112,6 +113,65 @@ impl<'tree> Checker<'tree> {
 		Some((root, self.field_names(&path)?))
 	}
 
+	/// All names of the same stable field path use the owner's fact slot.
+	/// A dynamic index can distinguish two aliases, so keep its own slot.
+	pub(crate) fn observation_path(
+		&self,
+		body: &Body,
+		local: LocalId,
+		fields: Vec<String>,
+	) -> (LocalId, Vec<String>) {
+		let (root, paths) = body.expand_paths(&self.types, local, &[]);
+		let [path] = paths.as_slice() else {
+			// A choice of fields is stable under its own name only.
+			return (local, fields);
+		};
+		if path.is_empty() {
+			return (root, fields);
+		}
+		if let Some(mut prefix) = self.field_names(path) {
+			prefix.extend(fields);
+			(root, prefix)
+		} else {
+			(local, fields)
+		}
+	}
+
+	/// Initial fields of a mutable record must take part in joins and writes.
+	pub(crate) fn store_fields(
+		&self,
+		body: &mut Body,
+		root: LocalId,
+		names: &mut Vec<String>,
+		value: &Expression,
+	) {
+		let (Type::Object(id), ExpressionKind::Object(parts)) = (value.value_type, &value.kind)
+		else {
+			return;
+		};
+		if parts
+			.iter()
+			.any(|part| matches!(part, ObjectPart::Spread { .. }))
+		{
+			return;
+		}
+		for part in parts {
+			let ObjectPart::Value(i, expr) = part else {
+				continue;
+			};
+			let field = &self.types.fields(id)[*i];
+			names.push(field.name.clone());
+			self.store_fields(body, root, names, expr);
+			if !matches!(field.value_type, Type::Union(_))
+				&& let Some(range) = literal_range(expr)
+				&& let Some(slot) = body.observe(root, names.clone(), field.value_type, expr.span)
+			{
+				body.facts.assign(slot, Side::within(range));
+			}
+			names.pop();
+		}
+	}
+
 	/// Use names across alternative records whose fields have different positions.
 	/// A tagged member's data projection has no source field of its own.
 	pub(crate) fn field_names(&self, path: &[PathStep]) -> Option<Vec<String>> {
@@ -148,6 +208,7 @@ impl<'tree> Checker<'tree> {
 		if field.discriminant.is_none()
 			&& let Some(root) = place(&field.expression, Some(&mut path))
 			&& let Some(fields) = self.field_names(&path)
+			&& let (root, fields) = self.observation_path(body, root, fields)
 			&& let Some(slot) = body.observe(root, fields, field.value_type(), field.span())
 		{
 			return self.read_facts(body, slot, field);
@@ -165,10 +226,11 @@ impl<'tree> Checker<'tree> {
 		collection: Type,
 		span: SourceSpan,
 	) -> Option<LocalId> {
-		if path.is_empty() && body.local(local)?.value_type == Some(collection) {
+		let (local, fields) = self.observation_path(body, local, self.field_names(path)?);
+		if fields.is_empty() && body.local(local)?.value_type == Some(collection) {
 			return Some(local);
 		}
-		body.observe(local, self.field_names(path)?, collection, span)
+		body.observe(local, fields, collection, span)
 	}
 
 	/// A replacement invalidates descendants. A method only changes the
@@ -181,47 +243,80 @@ impl<'tree> Checker<'tree> {
 		change: FieldChange<'_>,
 		span: SourceSpan,
 	) {
-		let names = self.field_names(path);
-		let stored = if let FieldChange::Store(Some(value)) = change
-			&& let Some(fields) = &names
-			&& let Some(declared) = self.field_type(path)
-			&& let Some(slot) = body.observe(local, fields.clone(), declared, span)
-		{
-			let side = value.saved(self, &mut body.facts, declared);
-			body.facts.assign(slot, side);
-			Some(slot)
+		let (root, paths) = body.expand_paths(&self.types, local, path);
+		// After `reuse` on a branch the write can affect any one of
+		// the possible destinations. None is known to hold the new value.
+		let change = if paths.len() > 1 && matches!(change, FieldChange::Store(_)) {
+			FieldChange::Store(None)
 		} else {
-			None
+			change
 		};
-		let (root, changed) = body.expand_path(local, path);
-		for field in &body.observations {
-			if Some(field.slot) == stored {
-				continue;
-			}
-			let alias;
-			let prefix = if field.root == local {
-				&names
+		for changed in &paths {
+			let (local, path) = if self.field_names(changed).is_some() {
+				(root, changed.as_ref())
 			} else {
-				// An indexed write can replace the item of a surrounding loop.
-				// It cannot prove which iteration is affected.
-				let (owner, item) = body.expand_path(field.root, &[]);
-				if owner != root || !overlaps(&changed, &item) {
+				(local, path)
+			};
+			let names = self.field_names(path);
+			let stored = if let FieldChange::Store(Some(value)) = change
+				&& let Some(fields) = &names
+				&& let Some(declared) = self.field_type(path)
+				&& let Some(slot) = body.observe(local, fields.clone(), declared, span)
+			{
+				let side = value.saved(self, &mut body.facts, declared);
+				body.facts.assign(slot, side);
+				Some(slot)
+			} else {
+				None
+			};
+			for field in &body.observations {
+				if Some(field.slot) == stored {
 					continue;
 				}
-				alias = self.field_names(changed.get(item.len()..).unwrap_or_default());
-				&alias
-			};
-			if let Some(prefix) = prefix
-				&& field.fields.starts_with(prefix)
-				&& (matches!(change, FieldChange::Store(_))
-					|| matches!(
-						field.declared,
-						Type::Array(_) | Type::String | Type::Table(_)
-					))
-				&& let Some(range) = Interval::tracked(field.declared)
+				let affected = if field.root == local {
+					names
+						.as_ref()
+						.is_some_and(|prefix| field.fields.starts_with(prefix))
+				} else {
+					// An indexed write can replace a loop item or a possible
+					// target of a reference selected in a branch.
+					let (owner, items) = body.expand_paths(&self.types, field.root, &[]);
+					owner == root
+						&& items.iter().any(|item| {
+							overlaps(changed, item)
+								&& self
+									.field_names(changed.get(item.len()..).unwrap_or_default())
+									.is_some_and(|prefix| field.fields.starts_with(&prefix))
+						})
+				};
+				if affected
+					&& (matches!(change, FieldChange::Store(_))
+						|| matches!(
+							field.declared,
+							Type::Array(_) | Type::String | Type::Table(_)
+						))
+					&& let Some(range) = Interval::tracked(field.declared)
+				{
+					body.facts.assign(field.slot, Side::within(range));
+				}
+			}
+			if let FieldChange::Store(Some(value)) = change
+				&& let Some(mut fields) = names
 			{
-				body.facts.assign(field.slot, Side::within(range));
+				self.store_fields(body, local, &mut fields, &value.expression);
 			}
 		}
 	}
+}
+
+pub(crate) fn literal_range(expr: &Expression) -> Option<Interval> {
+	Some(match &expr.kind {
+		ExpressionKind::Integer(value) => Interval::exact(*value),
+		ExpressionKind::Boolean(value) => Interval::exact(i128::from(*value)),
+		ExpressionKind::String(text) => Interval::units(text),
+		ExpressionKind::Array(items) if matches!(expr.value_type, Type::Array(_)) => {
+			Interval::exact(items.len() as i128)
+		}
+		_ => return None,
+	})
 }

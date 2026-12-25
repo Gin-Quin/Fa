@@ -1,0 +1,10 @@
+type Item = { score: Integer }
+type Visit = (item: Item) => Void
+function apply = (visit: Visit, ...items: Item) => {
+	for item in items { visit(item) }
+}
+mutable a = Item { score = 1 }
+mutable b = Item { score = 2 }
+mutable more = [Item { score = 3 }]
+apply((item) => { item.score += 4 }, a, b, ...more)
+console.log(a.score, b.score, more[0].score) -- prints: 5 6 7

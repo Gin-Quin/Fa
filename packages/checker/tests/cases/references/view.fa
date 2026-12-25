@@ -1,0 +1,15 @@
+mutable data = [1, 2, 3]
+use view = data[0..2]
+use alias = view
+view = [2, 4]   -- error: REF016
+alias.push(10)  -- error: REF016
+view.clear()    -- error: REF016
+view.reserve(3) -- error: REF016
+data.push(10)
+console.log(view) -- error: REF001
+
+mutable text = "a word"
+use word = text[2..]
+word += "!" -- error: REF016
+text = "a"
+console.log(word) -- error: REF001

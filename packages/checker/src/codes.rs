@@ -5,17 +5,33 @@ pub const LATER_LEVEL: &str = "E-LEVEL-1";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
+/// Owned data, resources and their finalizers.
+pub const FOREIGN_DESTRUCTOR: &str = "FFI003";
+pub const DESTRUCTOR_SIGNATURE: &str = "FFI011";
+pub const INFINITE_TYPE: &str = "MEM001";
+pub const MOVED_VALUE: &str = "MEM002";
+pub const UNIQUE_COPY: &str = "MEM003";
+pub const REQUIRED_COPY: &str = "MEM004";
+pub const UNIQUE_ERROR: &str = "MEM005";
+
 /// A local reference and the place it designates.
 pub const INVALIDATED_REFERENCE: &str = "REF001";
 pub const POSSIBLY_INVALIDATED_REFERENCE: &str = "REF002";
 pub const REPEATED_REFERENCE: &str = "REF003";
+pub const RETURN_OWNER: &str = "REF008";
+pub const WRONG_OWNER: &str = "REF009";
+pub const VARIADIC_WRITE: &str = "EFF016";
+pub const STORED_REFERENCE: &str = "REF010";
+pub const DEPENDENT_ARGUMENT: &str = "REF020";
 pub const EXPECTED_PLACE: &str = "REF004";
 pub const FIXED_REFERENCE: &str = "REF005";
 pub const REFERENCE_TYPE: &str = "REF006";
 pub const REPEATED_MUTABLE_REFERENCE: &str = "REF007";
 pub const CAPTURED_MUTABLE_REFERENCE: &str = "REF011";
 pub const READ_ONLY_ELEMENT: &str = "REF014";
+pub const VIEW_WRITE: &str = "REF016";
 pub const READ_ONLY_ALIAS: &str = "REF015";
+pub const MODULE_REFERENCE: &str = "REF023";
 pub const ABSENT_REFERENCE: &str = "REF022";
 
 /// Invalid generic declarations or applications.
@@ -280,6 +296,7 @@ pub const TUPLE_WITHOUT_PARENTHESES: &str = "E-TUP-5";
 pub const TYPE_MISMATCH: &str = "E-TYPE-1";
 
 /// A function that calls itself without a declared result type.
+pub const RECURSIVE_CALLBACK: &str = "EFF021";
 pub const RECURSION_WITHOUT_TYPE: &str = "EFF020";
 /// A function with a result type that can end without a value.
 pub const MISSING_RESULT: &str = "FN011";
@@ -333,6 +350,19 @@ pub const MUTABLE_RECEIVER: &str = "EFF007";
 /// An argument is a place inside the collection that the call changes.
 pub const ALIASED_ARGUMENT: &str = "EF030";
 /// A later argument invalidates the receiver during a call.
+pub const INVALIDATION_NOT_COVERED: &str = "EFF002";
+pub const MUTATION_NOT_DECLARED: &str = "EFF003";
+pub const MUTATION_NOT_COVERED: &str = "EFF004";
+pub const FLAT_PARAMETER: &str = "EFF005";
+pub const PARAMETER_ASSIGNMENT: &str = "EFF006";
+pub const EFFECT_PATH: &str = "EFF008";
+pub const INVALIDATE_OWNER: &str = "EFF009";
+pub const UNUSED_EFFECT: &str = "EFF011";
+pub const MISSING_REQUIREMENT: &str = "REQ001";
+pub const ENTRY_REQUIREMENT: &str = "REQ002";
+pub const IMMUTABLE_PROVIDER: &str = "REQ004";
+pub const STORED_REQUIREMENT: &str = "REQ007";
+pub const ARGUMENT_ALIAS: &str = "REF013";
 pub const CONFLICTING_CHANGE: &str = "EFF001";
 /// A right side of `.=` that is not an object literal written in place: a spread.
 pub const UPDATE_NOT_IN_PLACE: &str = "E-OBJ-13";
@@ -417,7 +447,7 @@ pub const INLINE_PATTERN_TYPE: &str = "WFN002";
 /// A declaration must use the function keyword to name a lambda.
 pub const LAMBDA_DECLARATION: &str = "FN001";
 pub const EXTRA_LAMBDA_PARAMETER: &str = "FN062";
-pub const CAPTURE_WRITE: &str = "FN070";
+pub const CAPTURE_WRITE: &str = "REF021";
 
 pub const COMPOSITION_ARITY: &str = "FN090";
 pub const COMPOSITION_TYPE: &str = "FN091";

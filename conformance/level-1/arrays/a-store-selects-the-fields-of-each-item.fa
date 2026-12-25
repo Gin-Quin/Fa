@@ -1,4 +1,4 @@
 let heroes = [{ name = "Ada", power = 9 }]
-let people: Array<{ name: String }> = heroes
+let people: Array<{ name: String }> = copy heroes
 console.log(people, heroes == people)
 -- prints: [{ name = "Ada" }] true

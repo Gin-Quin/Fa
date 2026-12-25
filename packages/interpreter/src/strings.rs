@@ -41,7 +41,7 @@ fn matches<'a>(text: &'a [u16], search: &'a [u16]) -> impl Iterator<Item = usize
 	})
 }
 
-impl<'run> Frame<'run, '_, '_> {
+impl<'run> Frame<'run, '_> {
 	pub(super) fn encode_utf8(&self, units: &[u16]) -> Result<Datum<'run>, i32> {
 		let text = self
 			.run

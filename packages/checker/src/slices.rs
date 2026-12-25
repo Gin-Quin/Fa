@@ -17,6 +17,49 @@ use crate::statements::initialize;
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
 
+impl Value {
+	/// The checked slice already contains the ordered, normalized bounds.
+	/// For a borrow keep the original place instead of copying its value.
+	pub(super) fn borrow_view(&mut self) {
+		let mut inner = &self.expression;
+		while let ExpressionKind::Sequence(block) = &inner.kind {
+			let Some(result) = &block.result else {
+				return;
+			};
+			inner = result;
+		}
+		let source = match &inner.kind {
+			ExpressionKind::Slice(args) => &args[0],
+			ExpressionKind::ReadString {
+				text,
+				operation: StringRead::Unit,
+				..
+			} => text,
+			_ => return,
+		};
+		let (source, saved) = if let ExpressionKind::Local(owner) = source.kind
+			&& let ExpressionKind::Sequence(block) = &self.expression.kind
+			&& let Some(Statement::Declare { local, value }) = block.statements.first()
+			&& *local == owner
+		{
+			(value.clone(), Some(owner))
+		} else {
+			(source.clone(), None)
+		};
+		let mut index = self.expression.clone();
+		if let Some(_) = saved
+			&& let ExpressionKind::Sequence(ref mut block) = index.kind
+		{
+			block.statements.remove(0);
+		}
+		self.expression.kind = ExpressionKind::Index {
+			array: Box::new(source),
+			index: crate::checked::Index::plain(index),
+			input: Some(crate::checked::IndexInput::View(saved)),
+		};
+	}
+}
+
 enum Selection {
 	Written(Box<RangeBounds>, bool),
 	Stored(Box<Value>),

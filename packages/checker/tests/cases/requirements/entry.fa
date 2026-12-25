@@ -1,0 +1,2 @@
+type Config = { delta: Integer }
+export function = () requires c: Config => { console.log(c.delta) } -- error: REQ002

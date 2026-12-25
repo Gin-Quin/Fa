@@ -92,7 +92,10 @@ impl<'tree> Checker<'tree> {
 			return Some(());
 		}
 		for mut statement in std::mem::take(statements) {
-			if let Statement::Declare { value, .. } = &mut statement
+			if let Statement::Declare {
+				local: table,
+				value,
+			} = &mut statement
 				&& let Type::Object(id) = value.value_type
 				&& let Some(callback) = self.generics.callbacks.get(&id)
 				&& matches!(callback.source, Source::Local(_))
@@ -100,17 +103,41 @@ impl<'tree> Checker<'tree> {
 					statement: index, ..
 				} = callback.formal.definition
 			{
+				if callback.escapes {
+					// Even a direct call reads the snapshot taken at the
+					// declaration. Construct each specialization just once.
+					let bindings = callback
+						.entries
+						.iter()
+						.enumerate()
+						.filter_map(|(i, entry)| {
+							let local = entry.direct?;
+							let source = Value::new(
+								ExpressionKind::Local(*table),
+								Type::Object(id),
+								entry.value.span,
+							);
+							Some(Statement::Declare {
+								local,
+								value: source.field(i, entry.value.value_type).expression,
+							})
+						})
+						.collect::<Vec<_>>();
+					*value = self.callback_argument(body, id, index)?.expression;
+					statements.push(statement);
+					statements.extend(bindings);
+					continue;
+				}
 				for entry in &callback.entries {
 					if let Some(local) = entry.direct {
-						body.locals[local.0 as usize].direct_function = !callback.escapes;
+						body.locals[local.0 as usize].direct_function = true;
 						statements.push(Statement::Declare {
 							local,
 							value: entry.value.clone(),
 						});
 					}
 				}
-				if !callback.escapes && callback.entries.iter().all(|entry| entry.direct.is_some())
-				{
+				if callback.entries.iter().all(|entry| entry.direct.is_some()) {
 					for &source in &callback.reads {
 						body.mark_read(source);
 					}

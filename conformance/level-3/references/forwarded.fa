@@ -1,0 +1,8 @@
+function choose = (items: Array<Integer>, i: Integer): (Integer in items)? => items.get(i)
+function relay = (items: Array<Integer>, i: Integer): (Integer in items)? => choose(items, i)
+function twice = (items: Array<Integer>, i: Integer): (Integer in items)? => relay(items, i)
+
+mutable values = [10, 20]
+use found = twice(values, 1)
+if found is not none { found += 2 }
+console.log(values, twice(values, 3)) -- prints: [10, 22] none

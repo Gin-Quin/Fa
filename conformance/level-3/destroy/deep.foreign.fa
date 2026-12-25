@@ -1,0 +1,18 @@
+type Link = {
+	n: Integer
+	next: Link?
+	function destroy = (self) => {
+		if self.n == 0 { console.log("last") }
+	}
+}
+do {
+	mutable list: Link? = none
+	for n in 0..50000 {
+		list = Link { n, next = list }
+	}
+	console.log("built")
+}
+console.log("done")
+-- prints: built
+-- prints: last
+-- prints: done

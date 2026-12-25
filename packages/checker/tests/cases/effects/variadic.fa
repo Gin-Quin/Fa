@@ -1,0 +1,15 @@
+type Item = { score: Integer }
+function remove = (...items: Item) mutates items => {
+	items.pop() -- error: EFF016
+}
+function replace = (...items: Item) mutates items => {
+	if items.length > 0 { items[0] = { score = 0 } } -- error: EFF016
+}
+function reset = (...items: Item) mutates items => {
+	for item in items { item.score = 0 }
+}
+let frozen = Item { score = 5 }
+mutable first = Item { score = 1 }
+reset(frozen)       -- error: EFF007
+reset(first, first) -- error: REF013
+reset(...[first])   -- error: EFF007

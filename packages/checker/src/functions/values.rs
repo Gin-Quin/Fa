@@ -15,7 +15,7 @@ use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, LocalState, ReturnRule};
 use crate::syntax::{self, Parameter};
-use crate::values::{CallFact, ConditionOf, Effects, Value, Wants};
+use crate::values::{CallFact, ConditionOf, Effects, Value};
 
 impl<'tree> Checker<'tree> {
 	pub fn function_type(&mut self, index: usize) -> Option<Type> {
@@ -66,7 +66,7 @@ impl<'tree> Checker<'tree> {
 					syntax::spread(self.tree, index).unwrap_or(index),
 				),
 			};
-			let parameter = self.written_in(&mut start, written, false)?;
+			let parameter = self.parameter_type(&mut start, written)?;
 			let parameter = self.formal_type(index, parameter);
 			if start
 				.declare(name, span, LocalKind::Parameter, Some(parameter))
@@ -82,12 +82,22 @@ impl<'tree> Checker<'tree> {
 			parameters.push(parameter);
 		}
 		let written = signature.result_type?;
-		let result = self.written_in(&mut start, written, true)?;
+		start.access.parameters = parameters.len();
+		self.dependent_parameters(&mut start, signature.parameters)?;
+		self.declare_requirements(&mut start, &signature.requirements)?;
+		let result = self.return_type(&mut start, written)?;
 		let result = self.success_type(result, self.span(written))?;
 		let errors = match signature.errors {
 			Some(index) => self.declared_errors(index)?,
 			None => Type::Never,
 		};
+		self.declare_access(
+			&mut start,
+			parameters.len(),
+			&signature.mutations,
+			&signature.invalidations,
+			false,
+		)?;
 		let contract = self.signature_contract(
 			&mut start,
 			ResultState::Known(result),
@@ -222,7 +232,14 @@ impl<'tree> Checker<'tree> {
 					.chain(values.into_iter().map(|value| value.expression));
 				return Some(Value::stopped_operands(prefix, effects, span));
 			}
-			return self.invoke(body, &signature, function, values, effects, span);
+			return self.invoke(
+				body,
+				&signature,
+				(function, Some("function value")),
+				values,
+				effects,
+				span,
+			);
 		}
 		let parameters: Vec<_> = signature
 			.parameters
@@ -250,7 +267,20 @@ impl<'tree> Checker<'tree> {
 		)?;
 		let mut values = values?;
 		if signature.variadic && effects.completes {
-			let array = self.array_literal(body, tail, span, Wants::Type(parameters[fixed].1))?;
+			let array = self.after_arguments(
+				body,
+				values.iter().map(|v| &v.expression),
+				|checker, body| {
+					checker.variadic_value(
+						body,
+						tail,
+						span,
+						parameters[fixed].1,
+						signature.mutates(fixed),
+						None,
+					)
+				},
+			)?;
 			effects = effects.then(array.effects);
 			values.push(array);
 		}
@@ -260,41 +290,88 @@ impl<'tree> Checker<'tree> {
 				.chain(values.into_iter().map(|value| value.expression));
 			return Some(Value::stopped_operands(prefix, effects, span));
 		}
-		if signature.errors != Type::Never {
-			self.fails(body, signature.errors, Some("function value"), span)?;
-		}
-		self.invoke(body, &signature, function, values, effects, span)
+		self.invoke(
+			body,
+			&signature,
+			(function, Some("function value")),
+			values,
+			effects,
+			span,
+		)
 	}
 
 	pub(super) fn invoke(
 		&mut self,
 		body: &mut Body<'tree>,
 		signature: &FunctionType,
-		function: Value,
+		(function, site): (Value, Option<&str>),
 		values: Vec<Value>,
 		effects: Effects,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let values = if signature.prints_arguments {
+		let mut values = if signature.prints_arguments {
 			vec![self.console_line(values, span)?]
 		} else {
 			values
 		};
-		let fact = self.invocation_fact(body, signature, &values, span)?;
+		if site.is_some() {
+			self.capture_effects(body, &function, &values, span)?;
+		}
+		let fact = self.invocation_fact(body, signature, &mut values, span, site)?;
+		if site.is_some() {
+			self.exclusive_call(
+				body,
+				&signature.contract.access,
+				&values,
+				crate::access::Code::of(body, &function.expression),
+				span,
+			);
+		}
+		let mut statements = Vec::new();
+		let mut arguments = Vec::new();
+		for (position, value) in values.into_iter().enumerate() {
+			if signature.contract.access.returns_from(position)
+				&& !matches!(value.expression.kind, ExpressionKind::Local(_))
+			{
+				let local = if crate::iteration::place_root(&value.expression).is_some() {
+					self.borrow_argument(body, value, &mut statements)?
+				} else {
+					self.bind_argument(
+						body,
+						signature.parameters[position],
+						value,
+						&mut statements,
+					)?
+				};
+				arguments.push(self.local_value(body, local, span)?.expression);
+			} else {
+				arguments.push(value.expression);
+			}
+		}
 		let kind = ExpressionKind::IndirectCall {
 			callee: Box::new(function.expression),
-			arguments: values.into_iter().map(|value| value.expression).collect(),
+			arguments,
 		};
-		Some(Value::new(kind, signature.result, span).called(fact, effects))
+		let call = Value::new(kind, signature.result, span).called(fact, effects);
+		let call = if statements.is_empty() {
+			call
+		} else {
+			let mut block = call.into_block();
+			block.block.statements.splice(..0, statements);
+			block.into_value(span)
+		};
+		self.returned_call(body, &signature.contract.access, call)
 	}
 
 	pub(super) fn invocation_fact(
 		&mut self,
 		body: &mut Body<'tree>,
 		signature: &FunctionType,
-		values: &[Value],
+		values: &mut Vec<Value>,
 		span: SourceSpan,
+		site: Option<&str>,
 	) -> Option<CallFact> {
+		self.supply_requirements(body, &signature.contract.access, values, span)?;
 		let inputs: Vec<_> = values
 			.iter()
 			.zip(signature.parameters.iter().copied())
@@ -307,10 +384,18 @@ impl<'tree> Checker<'tree> {
 		signature
 			.contract
 			.append_fields(self, body, values, &mut sides)?;
-		let outcome = signature
+		let outcome = signature.contract.require(self, body, &inputs, &sides);
+		self.report_call(outcome, site.unwrap_or("function value"), span)?;
+		self.apply_access(body, &signature.contract.access, values, span)?;
+		if site.is_some() {
+			self.forwarded_errors(body, values, &signature.parameters, span)?;
+			if signature.errors != Type::Never {
+				self.fails(body, signature.errors, site, span)?;
+			}
+		}
+		let fact = signature
 			.contract
-			.apply(self, body, &inputs, sides, signature.result);
-		let fact = self.report_call(outcome, "function value", span)?;
+			.success(self, body, values, sides, signature.result);
 		if signature.result == Type::Never {
 			body.facts.never_reached();
 		}
@@ -319,10 +404,10 @@ impl<'tree> Checker<'tree> {
 
 	pub(super) fn report_call(
 		&mut self,
-		outcome: Result<CallFact, Vec<Failure>>,
+		outcome: Result<(), Vec<Failure>>,
 		name: &str,
 		span: SourceSpan,
-	) -> Option<CallFact> {
+	) -> Option<()> {
 		outcome
 			.map_err(|failures| self.report(failures, name, ConditionOf::Where, span))
 			.ok()
@@ -352,13 +437,33 @@ impl<'tree> Checker<'tree> {
 			return Some(value);
 		}
 		let span = value.span();
+		if target.result != Type::Void
+			&& self.types.ownership(source.result) == crate::checked::Category::Unique
+			&& self.types.ownership(target.result) != crate::checked::Category::Unique
+		{
+			self.error(codes::UNIQUE_COPY,"A function adapter cannot take data from a resource result. Select the data in the function body",span);
+			return None;
+		}
+		self.compatible_access(&source.contract.access, &target.contract.access, span)?;
 		let mut body = Body::new(ReturnRule::Written(target.result));
 		body.declare("", span, LocalKind::Parameter, Some(value.value_type()))
 			.ok()?;
-		for &ty in &target.parameters {
-			body.declare("", span, LocalKind::Parameter, Some(ty))
-				.ok()?;
+		for (i, &ty) in target.parameters.iter().enumerate() {
+			body.declare(
+				"",
+				span,
+				if target.mutates(i) {
+					LocalKind::Mutable
+				} else {
+					LocalKind::Parameter
+				},
+				Some(ty),
+			)
+			.ok()?;
 		}
+		self.wrapper_requirements(&mut body, &target.contract.access, span)?;
+		body.access.interface = target.contract.access.bound(&[], &[], 1);
+		self.wrapper_result(&mut body, span)?;
 		let mut sides = target.inputs(&mut body, 1)?;
 		target.contract.assume(&mut body, &sides);
 		let mut args = Vec::new();
@@ -379,7 +484,20 @@ impl<'tree> Checker<'tree> {
 			args = vec![self.spread_line(&mut body, parts, span)?];
 		}
 		let function = self.local_value(&mut body, LocalId(0), span)?;
-		let result = self.invoke(&mut body, &source, function, args, Effects::NONE, span)?;
+		let result = self.invoke(
+			&mut body,
+			&source,
+			(function, None),
+			args,
+			Effects::NONE,
+			span,
+		)?;
+		let offset = sides.len() - target.contract.fields.len();
+		for (i, field) in target.contract.fields.iter().enumerate() {
+			if field.exit {
+				sides[offset + i] = field.input(&mut body, 1)?;
+			}
+		}
 		if Interval::of_type(target.result).is_some() && result.effects.completes {
 			sides.push(result.saved(self, &mut body.facts, target.result));
 		}
@@ -394,6 +512,12 @@ impl<'tree> Checker<'tree> {
 		if source.parameters == target.parameters
 			&& source.result == target.result
 			&& source.errors == target.errors
+			&& source.requirements() == target.requirements()
+			&& source.requirements().iter().all(|&ty| {
+				source.contract.access.writes_requirement(ty)
+					== target.contract.access.writes_requirement(ty)
+			})
+			&& (0..source.parameters.len()).all(|i| source.mutates(i) == target.mutates(i))
 		{
 			value.expression.value_type = ty;
 			return Some(value);
@@ -409,12 +533,19 @@ impl<'tree> Checker<'tree> {
 				.block
 		};
 		body.errors = target.errors;
+		let mut checked = checked_body(body, block)?;
+		for (i, parameter) in checked.locals[1..=target.parameters.len()]
+			.iter_mut()
+			.enumerate()
+		{
+			parameter.writes_through = target.mutates(i);
+		}
 		let adapter = self.generated_function(
 			"adapter",
 			span,
 			target.parameters.len() + 1,
 			target.result,
-			checked_body(body, block)?,
+			checked,
 		);
 		Some(
 			Value::new(
@@ -483,25 +614,44 @@ impl Contract {
 		}
 	}
 
-	pub(super) fn apply(
+	pub(super) fn require(
 		&self,
 		checker: &Checker,
 		body: &mut Body,
 		inputs: &[(&Value, Type)],
-		mut sides: Vec<Side>,
-		result: Type,
-	) -> Result<CallFact, Vec<Failure>> {
-		let facts = &mut body.facts;
+		sides: &[Side],
+	) -> Result<(), Vec<Failure>> {
+		let facts = &body.facts;
 		let failures: Vec<_> = self
 			.preconditions
 			.iter()
 			.filter_map(|clause| {
-				clause.failure(checker.tree, facts, &sides, |i| inputs.get(i).copied())
+				clause.failure(checker.tree, facts, sides, |i| inputs.get(i).copied())
 			})
 			.collect();
 		if !failures.is_empty() {
 			return Err(failures);
 		}
+		Ok(())
+	}
+
+	/// Called only on the success edge, after recording any failure and
+	/// forgetting the observations the invocation may have changed.
+	pub(super) fn success(
+		&self,
+		checker: &Checker,
+		body: &mut Body,
+		values: &[Value],
+		mut sides: Vec<Side>,
+		result: Type,
+	) -> CallFact {
+		let offset = sides.len() - self.fields.len();
+		for (i, field) in self.fields.iter().enumerate() {
+			if field.exit {
+				sides[offset + i] = field.argument(checker, body, &values[field.parameter]);
+			}
+		}
+		let facts = &mut body.facts;
 		let value = if self.guarantees.is_empty() {
 			None
 		} else {
@@ -511,6 +661,6 @@ impl Contract {
 		for clause in &self.guarantees {
 			*facts = clause.learned(facts, &sides);
 		}
-		Ok(CallFact::Result(value.map(|side| facts.resolve(side))))
+		CallFact::Result(value.map(|side| facts.resolve(side)))
 	}
 }

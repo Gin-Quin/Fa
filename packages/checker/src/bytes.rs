@@ -106,7 +106,7 @@ impl<'tree> Checker<'tree> {
 			let mut statements = Vec::new();
 			let local = self.bind_argument(body, array, source, &mut statements)?;
 			Expression {
-				kind: ExpressionKind::Do(Block {
+				kind: ExpressionKind::Sequence(Block {
 					statements,
 					result: Some(Box::new(self.local_value(body, local, span)?.expression)),
 				}),
@@ -161,7 +161,7 @@ impl<'tree> Checker<'tree> {
 		let side = length.side();
 		let kind = ExpressionKind::FilledBytes(Box::new([length.expression, byte.expression]));
 		let bytes = self.bytes();
-		let kind = ExpressionKind::Do(Block {
+		let kind = ExpressionKind::Sequence(Block {
 			statements,
 			result: Some(Box::new(Expression {
 				kind,

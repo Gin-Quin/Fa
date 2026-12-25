@@ -1,0 +1,3 @@
+type Handle = { id: Integer, function destroy = (self) => {} }
+function invalid = (input: Handle): Handle => input        -- error: MEM002
+function duplicate = (input: Handle): Handle => copy input -- error: MEM003

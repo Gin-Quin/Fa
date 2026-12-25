@@ -1,0 +1,16 @@
+-- prints: 1
+-- prints: 2
+file "list.fa"
+layout 0 = { item: Int53, next: Rec<0>? }
+entry main
+
+function main(): Void {
+	local end: Rec<0> = record(2, none)
+	local first: Rec<0> = record(1, move(end))
+	defer_drop(first, release)
+}
+
+function release(node: Rec<0>): Void {
+	call console.log(node.item)
+	defer_child(node.next, release)
+}

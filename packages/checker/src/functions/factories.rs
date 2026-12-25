@@ -40,7 +40,9 @@ impl<'tree> Checker<'tree> {
 	fn factory_closure(&mut self, call: &Expression) -> Option<Expression> {
 		let mut locals = HashMap::new();
 		let invocation = match &call.kind {
-			ExpressionKind::Do(block) => returned(block, &mut locals)?,
+			ExpressionKind::Do(block) | ExpressionKind::Sequence(block) => {
+				returned(block, &mut locals)?
+			}
 			_ => call,
 		};
 		let ExpressionKind::Call {

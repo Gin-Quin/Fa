@@ -1,0 +1,10 @@
+function read = (items: Array<Integer>, value: Integer in items) => value
+function pick = (flag: Boolean) => {
+	mutable pair = { a = [1], b = [2] }
+	mutable use selected = pair.a
+	if flag { reuse selected = pair.b }
+	use saved = selected[0]
+	console.log(read(pair.a, saved))           -- error: REF020
+	use wrong: Integer in pair.a = selected[0] -- error: REF006
+	console.log(wrong)
+}

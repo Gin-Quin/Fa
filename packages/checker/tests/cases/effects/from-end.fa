@@ -1,0 +1,10 @@
+function change = (
+	items: Array<Array<Integer>>
+	index: Integer
+) throws IndexError mutates items[index] => {
+	try items[index] = [8]
+}
+mutable values = [[1], [2], [3]]
+use last = try values[2][0]
+try change(values, -1)
+console.log(last) -- error: REF001

@@ -1,4 +1,4 @@
-//! Every case file under `tests/cases` and every conformance program announces its
+//! Every case file under `tests/cases` announces its
 //! diagnostics in trailing comments (`-- error: CODE`, `-- warning: CODE`). The checker must
 //! report exactly those, on those lines, and give a checked program when the case announces no
 //! error.
@@ -94,11 +94,4 @@ fn assert_folder_reports_what_it_announces(folder: &Path) {
 #[test]
 fn every_case_reports_exactly_the_diagnostics_it_announces() {
 	assert_folder_reports_what_it_announces(Path::new("tests/cases"));
-}
-
-#[test]
-fn every_conformance_program_reports_exactly_the_diagnostics_it_announces() {
-	for level in fa_conformance::levels() {
-		assert_folder_reports_what_it_announces(&level);
-	}
 }

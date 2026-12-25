@@ -1,0 +1,13 @@
+type Counter = { val: Integer }
+type Holder = { readonly counter: Counter, readonly rows: Array<Integer> }
+type Open = { counter: Counter, rows: Array<Integer> }
+function change = (c: Counter) mutates c.val => { c.val = 4 }
+mutable h = Holder { counter = { val = 1 }, rows = [1] }
+change(h.counter) -- error: E-OBJ-10
+h.rows.push(3)    -- error: E-OBJ-10
+use view: Open = h
+change(view.counter) -- error: E-OBJ-10
+view.counter.val = 7 -- error: E-OBJ-10
+view.rows.push(3)    -- error: E-OBJ-10
+use sub = view.counter
+change(sub) -- error: EFF007

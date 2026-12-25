@@ -1,0 +1,13 @@
+type Player = { score: Integer, name: String }
+function bonus = (player: Player, points: Integer) mutates player.score => {
+	player.score += points
+}
+
+mutable team: Array<Player> = [{ score = 2, name = "Ana" }]
+use first = team[0]
+let saved = first
+bonus(first, 5)
+console.log(first.score, team[0].score, saved.score) -- prints: 7 7 2
+let indirect = bonus
+indirect(team[0], 3)
+console.log(first.score) -- prints: 10

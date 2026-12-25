@@ -1,0 +1,12 @@
+type Triple = { a: Integer, b: Integer, c: Integer }
+function set = (p: Triple, n: Integer) mutates p.b => { p.b = n }
+function pick = (flag: Boolean) => {
+	mutable p = Triple { a = 1, b = 2, c = 3 }
+	mutable use selected = p.a
+	if flag { reuse selected = p.c }
+	set(p, selected)
+	selected += 5
+	console.log(p)
+}
+pick(false) -- prints: { a = 6, b = 1, c = 3 }
+pick(true)  -- prints: { a = 1, b = 3, c = 8 }

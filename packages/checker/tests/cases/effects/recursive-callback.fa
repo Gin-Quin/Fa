@@ -1,0 +1,23 @@
+type Counter = { score: Integer }
+type Visit = (item: Counter) => Void
+mutable first = Counter { score = 1 }
+function apply = (action: Visit, depth: Integer): Void => {
+	if depth > 0 {
+		apply((item) => { item.score += 1 }, depth - 1) -- error: EFF021
+	}
+	action(first)
+}
+
+mutable second = Counter { score = 5 }
+function again = (action: Visit, depth: Integer): Void => {
+	action(second)
+	if depth > 0 { relay(action, depth) }
+}
+function relay = (action: Visit, depth: Integer): Void => {
+	again(action, depth - 1)
+	if depth > 1 {
+		again((item) => { item.score += 1 }, depth - 2) -- error: EFF021
+	}
+}
+apply((item) => console.log(item.score), 1)
+again((item) => console.log(item.score), 2)

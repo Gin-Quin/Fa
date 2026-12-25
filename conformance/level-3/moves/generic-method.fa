@@ -1,0 +1,6 @@
+type Box<T> = {
+	item: T
+	function duplicate = (self): T => self.item -- error: MEM004
+}
+let boxed: Box<Array<Integer>> = { item = [1] }
+console.log(boxed.item)

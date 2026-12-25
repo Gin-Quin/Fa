@@ -1,13 +1,16 @@
 //! A local reference keeps the path selected by its initializer. Branches
 //! and loops carry validity alongside the ordinary value and length facts.
 
+mod targets;
+
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use fa_parser::{Name, SourceSpan};
 
+use self::targets::Target;
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, FieldPath, Integer, LocalId, PathStep, Statement, Type};
+use crate::checked::{ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
@@ -18,27 +21,85 @@ use crate::syntax;
 use crate::values::{Effects, Value, Wants};
 
 /// Which descendants can lose their storage on a successful write.
+#[derive(Clone)]
 pub enum Change {
 	Replace,
-	RemoveFrom(Integer),
+	Remove(Box<Removal>),
 	RetainItems,
+	Capacity,
+	Table {
+		key: Box<crate::checked::Expression>,
+		removed: bool,
+	},
+}
+
+/// Endpoints as they were before the call. A symbolic offset can
+/// prove disjointness even when the numeric intervals overlap.
+#[derive(Clone)]
+pub struct Removal {
+	pub first: Side,
+	pub last: Option<Side>,
+	pub written: Side,
+	pub pop: bool,
+}
+
+impl Removal {
+	pub fn contains(&self, selected: Side) -> bool {
+		use crate::access::before;
+		!before(selected, self.first) && !self.last.is_some_and(|last| before(last, selected))
+	}
 }
 
 impl Change {
-	fn invalidates(&self, reference: &Reference, depth: usize) -> bool {
+	pub fn pop(length: Side) -> Self {
+		let last = Side {
+			interval: length.interval.plus(-1),
+			origin: length.origin.map(|o| o.plus(-1)),
+		};
+		Self::Remove(Box::new(Removal {
+			first: last,
+			last: Some(last),
+			written: last,
+			pop: true,
+		}))
+	}
+
+	pub fn remove_from(written: Side, position: Side) -> Self {
+		Self::Remove(Box::new(Removal {
+			first: position,
+			last: None,
+			written,
+			pop: false,
+		}))
+	}
+
+	fn invalidates(&self, reference: &Target, depth: usize) -> bool {
 		match self {
-			Self::RetainItems => false,
-			Self::RemoveFrom(start) => {
+			Self::RetainItems | Self::Capacity => false,
+			Self::Table { key, removed } => {
+				let Some(PathStep::Index(Type::Table(_), selected)) = reference.path.get(depth)
+				else {
+					return false;
+				};
+				!crate::tables::different_keys(key, selected.key())
+					&& (*removed || reference.owning_edge.is_some_and(|edge| edge > depth))
+			}
+			Self::Remove(removal) => {
+				if let Some(PathStep::View(_, bounds)) = reference.path.get(depth) {
+					return view_extent(bounds).is_none_or(|(start, end)| {
+						end > start
+							&& removal.contains(Side::within(Interval {
+								minimum: start,
+								maximum: end - 1,
+							}))
+					});
+				}
 				let Some(PathStep::Index(_, index)) = reference.path.get(depth) else {
 					return false;
 				};
-				if last_index(&reference.path) == Some(depth) {
-					reference
-						.selected
-						.is_none_or(|range| range.maximum >= *start)
-				} else {
-					!matches!(index.kind, ExpressionKind::Integer(position) if position < *start)
-				}
+				index
+					.position()
+					.is_none_or(|position| removal.contains(position))
 			}
 			Self::Replace => reference.owning_edge.is_some_and(|step| step >= depth),
 		}
@@ -63,21 +124,66 @@ enum Designation {
 #[derive(Clone)]
 struct Reference {
 	root: LocalId,
-	path: Rc<FieldPath>,
+	targets: Rc<Vec<Target>>,
+	/// While a collection has several possible targets, ownership follows
+	/// that particular choice. A later `reuse` creates a different choice.
+	owner_choice: Option<Rc<Vec<Target>>>,
 	storage: Type,
 	designation: Designation,
-	/// The deepest edge whose storage a replacement may destroy.
-	owning_edge: Option<usize>,
-	/// The last collection index, captured when the reference is bound.
-	/// A join keeps the hull for effects removing a suffix of the collection.
-	selected: Option<Interval>,
 	mutable: bool,
 	invalid: Option<Invalidation>,
 }
 
+/// A module stores a selection relative to the original declaration, not
+/// the local numbers of its initializer. Importing it restores that path.
+#[derive(Clone)]
+pub(crate) struct ModuleReference {
+	pub owner: Name,
+	reference: Reference,
+	view: Option<crate::access::StructuralView>,
+}
+
+impl ModuleReference {
+	pub(crate) fn new(body: &Body, local: LocalId, owner: Name) -> Option<Self> {
+		let mut reference = body.facts.references.0.get(&local)?.clone();
+		for target in Rc::make_mut(&mut reference.targets) {
+			for step in &mut target.path {
+				if let PathStep::Index(_, index) = step {
+					index.facts.forget_origins();
+				}
+			}
+		}
+		Some(Self {
+			owner,
+			reference,
+			view: body.access.views.get(&local).copied(),
+		})
+	}
+
+	pub(crate) fn install(self, body: &mut Body, alias: LocalId, root: LocalId) {
+		let mut reference = self.reference;
+		if let Some(ty) = self.view {
+			body.access.views.insert(alias, ty);
+		}
+		reference.root = root;
+		let state = &mut body.locals[alias.0 as usize];
+		state.item_of = Some(root);
+		state.is_module_value = true;
+		body.facts.references.0.insert(alias, reference);
+	}
+}
+
 impl Reference {
-	fn merge(&mut self, local: LocalId, other: &Self) -> bool {
-		let before = (self.invalid, self.selected, self.designation);
+	fn merge(&mut self, other: &Self, back_edge: bool) -> bool {
+		let mut changed = self.join_targets(other, back_edge);
+		if self.owner_choice.is_some()
+			&& other.designation != Designation::Absent
+			&& !same_choice(self.owner_choice.as_ref(), other.owner_choice.as_ref())
+		{
+			self.owner_choice = None;
+			changed = true;
+		}
+		let before = (self.invalid, self.designation);
 		if self.designation != other.designation {
 			self.designation = Designation::Maybe;
 		}
@@ -92,17 +198,7 @@ impl Reference {
 				..change
 			}),
 		};
-		if self.mutable && self.selected != other.selected {
-			self.selected = self.selected.zip(other.selected).map(|(a, b)| a.hull(b));
-			// Use the binding as an opaque index identity in the overlap
-			// analysis. This path is never emitted as an expression.
-			if let Some(index) = last_index(&self.path)
-				&& let PathStep::Index(_, key) = &mut Rc::make_mut(&mut self.path)[index]
-			{
-				key.kind = ExpressionKind::Local(local);
-			}
-		}
-		before != (self.invalid, self.selected, self.designation)
+		changed || before != (self.invalid, self.designation)
 	}
 }
 
@@ -110,8 +206,93 @@ impl Reference {
 pub struct References(BTreeMap<LocalId, Reference>);
 
 impl References {
+	fn owner_choice(&self, local: LocalId, steps: &[PathStep]) -> Option<&Rc<Vec<Target>>> {
+		let source = self.0.get(&local)?;
+		if last_index(steps).is_some() {
+			Some(&source.targets)
+		} else {
+			source.owner_choice.as_ref()
+		}
+	}
+
+	pub(crate) fn selection(
+		&self,
+		alias: LocalId,
+		owner: Type,
+	) -> Option<crate::checked::Selection> {
+		let reference = self.0.get(&alias)?;
+		Some(crate::checked::Selection {
+			owner,
+			item: reference.storage,
+			optional: reference.designation != Designation::Present,
+		})
+	}
+
+	pub(crate) fn module_risk(&self, body: &Body, local: LocalId) -> Option<&'static str> {
+		let reference = self.0.get(&local)?;
+		if !body.local(local)?.is_module_value {
+			return None;
+		}
+		if reference.mutable {
+			return Some(codes::CAPTURED_MUTABLE_REFERENCE);
+		}
+		if reference
+			.targets
+			.iter()
+			.any(|target| target.owning_edge.is_some())
+			&& body.local(reference.root)?.kind != LocalKind::Let
+		{
+			return Some(codes::MODULE_REFERENCE);
+		}
+		None
+	}
+
 	pub fn contains(&self, local: LocalId) -> bool {
 		self.0.contains_key(&local)
+	}
+
+	pub(crate) fn dependent_path<'a>(
+		&self,
+		root: LocalId,
+		path: &'a [PathStep],
+		access: &crate::access::Access,
+	) -> Option<(LocalId, &'a [PathStep])> {
+		for (&id, reference) in &self.0 {
+			if access.dependent(id.0 as usize).is_some()
+				&& reference.root == root
+				&& path.starts_with(&reference.targets[0].path)
+			{
+				return Some((id, &path[reference.targets[0].path.len()..]));
+			}
+		}
+		None
+	}
+
+	pub(crate) fn dependent(
+		&mut self,
+		local: LocalId,
+		root: LocalId,
+		path: FieldPath,
+		storage: Type,
+		optional: bool,
+	) {
+		let owning_edge = path.len() - 1;
+		self.0.insert(
+			local,
+			Reference {
+				root,
+				targets: Rc::new(vec![Target::new(path, Some(owning_edge))]),
+				owner_choice: None,
+				storage,
+				designation: if optional {
+					Designation::Maybe
+				} else {
+					Designation::Present
+				},
+				mutable: false,
+				invalid: None,
+			},
+		);
 	}
 
 	pub fn movable(&self, local: LocalId) -> bool {
@@ -120,11 +301,22 @@ impl References {
 			.is_some_and(|reference| reference.mutable)
 	}
 
-	pub fn expand(&self, local: LocalId, path: &[PathStep]) -> Option<(LocalId, FieldPath)> {
+	pub fn is_view(&self, local: LocalId) -> bool {
+		self.0.get(&local).is_some_and(|r| {
+			r.targets
+				.iter()
+				.any(|t| matches!(t.path.last(), Some(PathStep::View(..))))
+		})
+	}
+
+	pub fn expand(&self, local: LocalId, path: &[PathStep]) -> Option<(LocalId, Vec<FieldPath>)> {
 		let reference = self.0.get(&local)?;
-		let mut full = (*reference.path).clone();
-		full.extend_from_slice(path);
-		Some((reference.root, full))
+		let paths = reference
+			.targets
+			.iter()
+			.map(|target| target.extend(local, path))
+			.collect();
+		Some((reference.root, paths))
 	}
 
 	pub fn join(&self, other: &Self) -> Self {
@@ -133,7 +325,7 @@ impl References {
 			let Some(second) = other.0.get(local) else {
 				return false;
 			};
-			reference.merge(*local, second);
+			reference.merge(second, false);
 			true
 		});
 		result
@@ -152,7 +344,7 @@ impl References {
 		for (&local, initial) in &self.0 {
 			if let Some(next) = back.0.get(&local) {
 				let mut combined = initial.clone();
-				if combined.merge(local, next) {
+				if combined.merge(next, true) {
 					changes.0.insert(local, combined);
 					changed = true;
 				}
@@ -169,8 +361,8 @@ impl<'tree> Checker<'tree> {
 		if body.facts.references.0.is_empty() {
 			return;
 		}
-		let (root, path) = body.expand_path(local, &[]);
-		if !path.is_empty() {
+		let (root, paths) = body.expand_paths(&self.types, local, &[]);
+		if paths.iter().any(|path| !path.is_empty()) {
 			return;
 		}
 		let Some(side) = body.facts.read(local) else {
@@ -179,7 +371,10 @@ impl<'tree> Checker<'tree> {
 		let mut targets = vec![root];
 		for (&alias, reference) in &body.facts.references.0 {
 			if reference.root == root
-				&& reference.path.is_empty()
+				&& reference
+					.targets
+					.iter()
+					.all(|target| target.path.is_empty())
 				&& reference.invalid.is_none()
 				&& reference.designation == Designation::Present
 			{
@@ -234,10 +429,11 @@ impl<'tree> Checker<'tree> {
 				syntax::View::Call { .. } => Wants::Reference,
 				_ => Wants::Value,
 			};
-			let value = self.value(body, source, wants)?;
+			let mut value = self.value(body, source, wants)?;
+			value.borrow_view();
 			let mut path = Vec::new();
 			if let Some(local) = place(&value.expression, Some(&mut path))
-				&& body.invalidated(mark, local, &path, false)
+				&& body.invalidated(&self.types, mark, local, &path, false)
 			{
 				self.error(
 					codes::CONFLICTING_CHANGE,
@@ -257,11 +453,14 @@ impl<'tree> Checker<'tree> {
 		let mut edge = None;
 		for (i, step) in path.iter().enumerate() {
 			if matches!(parent, Type::Union(_) | Type::Tagged(_))
-				|| matches!(step, PathStep::Index(..) | PathStep::Shared(_))
-			{
+				|| matches!(
+					step,
+					PathStep::Index(..) | PathStep::View(..) | PathStep::Shared(_)
+				) {
 				edge = Some(i);
 			}
 			parent = match step {
+				PathStep::View(ty, _) => *ty,
 				PathStep::Index(Type::Array(id), _) => self.types.item_type(*id),
 				_ => self.field_type(&path[..=i]).unwrap_or(Type::Void),
 			};
@@ -274,6 +473,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &Body,
 		value: &Value,
+		held: bool,
 	) -> Option<(Reference, Type, LocalKind)> {
 		let mut steps = Vec::new();
 		let Some(local) = place(&value.expression, Some(&mut steps)) else {
@@ -285,14 +485,25 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let source = body.local(local)?;
-		let declared = if steps.is_empty() {
+		let declared = if value.expression.guarded_receiver().is_some()
+			|| matches!(
+				value.expression.kind,
+				ExpressionKind::Index {
+					input: Some(crate::checked::IndexInput::Returned { .. }),
+					..
+				}
+			) {
+			value.value_type()
+		} else if steps.is_empty() {
 			source.value_type?
 		} else {
 			self.field_type(&steps).unwrap_or(value.value_type())
 		};
 		let kind = match source.kind {
 			kind @ (LocalKind::Mutable | LocalKind::ReadOnlyModule(_))
-				if self.mutable_path(&steps) && source.capture_from.is_none() =>
+				if self.mutable_path(&steps)
+					&& self.mutable_path(&body.storage_path(&self.types, local, &steps))
+					&& source.capture_from.is_none() =>
 			{
 				kind
 			}
@@ -300,8 +511,39 @@ impl<'tree> Checker<'tree> {
 		};
 		// Indices belonging to a previous binding have already been evaluated.
 		let inherited = body.facts.references.0.get(&local);
-		let (storage, designation) = if let Some(array) = value.expression.guarded_receiver() {
-			(self.types.array_item(array.value_type)?, Designation::Maybe)
+		let (storage, designation) = if let ExpressionKind::Index {
+			input:
+				Some(crate::checked::IndexInput::Returned {
+					selection,
+					temporary,
+					..
+				}),
+			..
+		} = &value.expression.kind
+		{
+			if *temporary && !held {
+				self.error(
+					codes::EXPECTED_PLACE,
+					"The temporary owner ends here. Bind the collection before borrowing the result",
+					value.span(),
+				);
+				return None;
+			}
+			(
+				selection.item,
+				if selection.optional {
+					Designation::Maybe
+				} else {
+					Designation::Present
+				},
+			)
+		} else if let Some(array) = value.expression.guarded_receiver() {
+			let storage = match array.value_type {
+				Type::Table(id) if id.is_map() => self.types.map_pair(id)?.1,
+				Type::Table(id) => self.types.table_item(id),
+				ty => self.types.array_item(ty)?,
+			};
+			(storage, Designation::Maybe)
 		} else if steps.is_empty()
 			&& let Some(source) = inherited
 		{
@@ -309,26 +551,35 @@ impl<'tree> Checker<'tree> {
 		} else {
 			(declared, Designation::Present)
 		};
-		let selected = if last_index(&steps).is_none()
-			&& let Some(previous) = inherited
+		let storage = body.storage(&self.types, local, &steps).unwrap_or(storage);
+		let (root, targets) = if let Some(parent) = inherited
+			&& steps.is_empty()
 		{
-			previous.selected
+			(parent.root, parent.targets.clone())
 		} else {
-			freeze_indices(&value.index_ranges, &mut steps)
-		};
-		let (root, path) = body.expand_path(local, &steps);
-		let owning_edge = match inherited {
-			Some(parent) if steps.is_empty() => parent.owning_edge,
-			_ => self.owning_edge(body, root, &path),
+			let (root, paths) = body.expand_paths(&self.types, local, &steps);
+			let targets = paths
+				.into_iter()
+				.enumerate()
+				.map(|(i, path)| {
+					if let Some(parent) = inherited
+						&& parent.targets[i].descendants
+					{
+						return parent.targets[i].clone();
+					}
+					let edge = self.owning_edge(body, root, &path);
+					Target::new(path, edge)
+				})
+				.collect();
+			(root, Rc::new(targets))
 		};
 		Some((
 			Reference {
 				root,
 				storage,
 				designation,
-				owning_edge,
-				path: Rc::new(path),
-				selected,
+				targets,
+				owner_choice: body.facts.references.owner_choice(local, &steps).cloned(),
 				mutable: false,
 				invalid: None,
 			},
@@ -380,9 +631,16 @@ impl<'tree> Checker<'tree> {
 				..previous
 			}
 		} else {
-			let (next, read, kind) = self.reference_target(body, &value)?;
+			let (mut next, read, kind) = self.reference_target(body, &value, false)?;
+			// A cursor can start on the root and then follow optional children.
+			// Its write type must still fit the original non-optional slot.
+			if next.storage == declared && self.without_none(declared) == Some(previous.storage) {
+				next.storage = previous.storage;
+			}
 			if next.storage != previous.storage
-				|| (read != declared && !declared.is_optional())
+				|| (read != declared
+					&& !declared.is_optional()
+					&& !self.types.accepts(declared, read))
 				|| kind != body.local(local)?.kind
 				|| !same_owner(&previous, &next)
 			{
@@ -393,17 +651,23 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			if !same_projection(&previous.path, &next.path) {
-				self.later(
-					syntax::later("changing the projection of a reference", 3),
-					value.span(),
+			if !same_projection(&previous.targets[0].path, &next.targets[0].path)
+				|| returns_selection(&value.expression)
+			{
+				let owner = body.local(next.root)?.value_type?;
+				body.access.projections.insert(
+					local,
+					crate::checked::Selection {
+						owner,
+						item: next.storage,
+						optional: declared.may_be_none() && next.storage != declared,
+					},
 				);
-				return None;
 			}
 			next
 		};
 		if let Some(writes) = &mut body.selections {
-			writes.push((local, Vec::new()));
+			writes.push((local, Vec::new(), false));
 		}
 		for observation in body.observations.iter().filter(|o| o.root == local) {
 			if let Some(range) = self.fact_range(observation.declared) {
@@ -437,10 +701,21 @@ impl<'tree> Checker<'tree> {
 		value: Value,
 		mutable: bool,
 	) -> Option<(Statement, Effects)> {
-		let (mut reference, mut declared, kind) = self.reference_target(body, &value)?;
+		let (mut reference, mut declared, kind) =
+			self.reference_target(body, &value, name.is_none())?;
+		let input = declared;
 		if let Some(annotation) = annotation {
-			let written = self.reference_type(body, annotation, reference.root, &reference.path)?;
-			if written != declared {
+			let written = self.reference_type(body, annotation, &value.expression)?;
+			let view = written.may_be_none() == declared.may_be_none()
+				&& self
+					.types
+					.members(&written)
+					.iter()
+					.any(|ty| matches!(ty, Type::Object(_) | Type::Array(_) | Type::Table(_)))
+				&& self.types.accepts(written, declared);
+			if view || mutable && self.without_none(written) == Some(declared) {
+				declared = written;
+			} else if written != declared {
 				if value.value_type().may_be_none() || self.without_none(declared) != Some(written)
 				{
 					self.error(
@@ -451,7 +726,9 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 				// This edge leads into the proven payload of the final slot.
-				reference.owning_edge = Some(reference.path.len());
+				for target in Rc::make_mut(&mut reference.targets) {
+					target.owning_edge = Some(target.path.len());
+				}
 				reference.storage = written;
 				reference.designation = Designation::Present;
 				declared = written;
@@ -488,6 +765,48 @@ impl<'tree> Checker<'tree> {
 			}
 		};
 		body.locals[alias.0 as usize].item_of = Some(reference.root);
+		// A guarded lookup has an optional read even when the selected slot
+		// cannot hold `none`. The physical view includes that guard too.
+		let read = if declared.may_be_none() {
+			self.optional(reference.storage)
+		} else {
+			reference.storage
+		};
+		if declared != read {
+			let mut steps = Vec::new();
+			let source = place(&value.expression, Some(&mut steps))?;
+			let input = body
+				.view_input(&self.types, source, &steps)
+				.unwrap_or(input);
+			let input = if self.types.changes_records(input, declared) {
+				let span = annotation.map_or(value.span(), |index| self.span(index));
+				self.check_view_choices(input, declared, span)?;
+				Some(input)
+			} else {
+				None
+			};
+			body.access.views.insert(
+				alias,
+				crate::access::StructuralView {
+					storage: read,
+					input,
+				},
+			);
+		}
+		if mutable
+			&& (returns_selection(&value.expression)
+				|| (reference.storage != read && reference.designation == Designation::Present))
+		{
+			let owner = body.local(reference.root)?.value_type?;
+			body.access.projections.insert(
+				alias,
+				crate::checked::Selection {
+					owner,
+					item: reference.storage,
+					optional: reference.storage != read,
+				},
+			);
+		}
 		reference.mutable = mutable;
 		body.facts.references.0.insert(alias, reference);
 		let (statement, effects) = statements::initialize(self, body, alias, value, None);
@@ -502,8 +821,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		annotation: usize,
-		root: LocalId,
-		path: &[PathStep],
+		source: &crate::checked::Expression,
 	) -> Option<Type> {
 		let (inner, optional) = match syntax::view(self.tree, annotation) {
 			syntax::View::Optional(inner) => (inner, true),
@@ -515,13 +833,12 @@ impl<'tree> Checker<'tree> {
 		// A type names a path. Resolving it must never run the path.
 		let value = self.value(&mut body.clone(), owner, Wants::Value)?;
 		let mut steps = Vec::new();
-		let expected = place(&value.expression, Some(&mut steps)).map(|local| {
-			freeze_indices(&value.index_ranges, &mut steps);
-			body.expand_path(local, &steps)
-		});
-		let matches = expected.is_some_and(|(local, steps)| {
-			local == root && owner_path(path).is_some_and(|prefix| same_path(prefix, &steps))
-		});
+		let mut path = Vec::new();
+		let matches = place(&value.expression, Some(&mut steps))
+			.zip(place(source, Some(&mut path)))
+			.is_some_and(|(owner, local)| {
+				body.proves_owner(&self.types, owner, &steps, local, &path)
+			});
 		if !matches || value.effects.has_effect {
 			self.error(
 				codes::REFERENCE_TYPE,
@@ -565,6 +882,11 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		// Once the guard proves that a lookup selected a slot, assigning
+		// `none` changes its contents without undoing that proof.
+		if let Some(reference) = body.facts.references.0.get_mut(&local) {
+			reference.designation = Designation::Present;
+		}
 		Some(())
 	}
 
@@ -579,7 +901,7 @@ impl<'tree> Checker<'tree> {
 			return state.value_type;
 		};
 		if state.kind == LocalKind::Let {
-			let code = if owner_path(&reference.path).is_some() {
+			let code = if owner_path(&reference.targets[0].path).is_some() {
 				codes::READ_ONLY_ELEMENT
 			} else {
 				codes::READ_ONLY_ALIAS
@@ -596,6 +918,41 @@ impl<'tree> Checker<'tree> {
 		Some(storage)
 	}
 
+	/// A number or a boolean is loaded before the next operand runs.
+	/// A compound value still has a place to protect until the operation.
+	pub(crate) fn loaded(&self, ty: Type) -> bool {
+		ty.is_number()
+			|| matches!(
+				ty,
+				Type::Boolean
+					| Type::BooleanLiteral(_)
+					| Type::Enumeration(_)
+					| Type::Fields(_)
+					| Type::None
+			)
+			|| matches!(ty,Type::Union(id) if self.types.alternatives(id).iter().all(|member|member.is_number()))
+	}
+
+	pub(crate) fn check_held(
+		&mut self,
+		body: &Body,
+		previous: &crate::checked::Expression,
+		mark: usize,
+		span: SourceSpan,
+	) -> Option<()> {
+		let mut path = Vec::new();
+		if !self.loaded(previous.value_type)
+			&& let Some(local) = place(previous, Some(&mut path))
+		{
+			self.check_reference(body, local, previous.span)?;
+			if body.invalidated(&self.types, mark, local, &path, false) {
+				self.error(codes::ARGUMENT_ALIAS,"This operation changes storage still borrowed by an earlier operand. Bind an independent copy first",span);
+				return None;
+			}
+		}
+		Some(())
+	}
+
 	pub fn check_reference(&mut self, body: &Body, local: LocalId, span: SourceSpan) -> Option<()> {
 		if let Some(captures) = body.borrowed_captures.get(&local)
 			&& body.local(local)?.direct_function
@@ -608,6 +965,14 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn check_validity(&mut self, body: &Body, local: LocalId, span: SourceSpan) -> Option<()> {
+		if !matches!(
+			body.return_rule,
+			crate::scopes::ReturnRule::TopLevel | crate::scopes::ReturnRule::Initializer
+		) && let Some(code) = body.facts.references.module_risk(body, local)
+		{
+			self.module_reference_error(code, span);
+			return None;
+		}
 		let Some(change) = body
 			.facts
 			.references
@@ -635,7 +1000,19 @@ impl<'tree> Checker<'tree> {
 			.source_map
 			.file_position("", change.operation.start);
 		let name = &body.local(local)?.name;
-		let repair = if body.facts.references.0[&local].mutable {
+		let provider = body.providers().any(|(_, id)| id == local);
+		let subject = if provider {
+			"The provided place".to_string()
+		} else if name.is_empty() {
+			"This argument".to_string()
+		} else {
+			format!("`{name}`")
+		};
+		let repair = if provider {
+			"Provide a valid place before this call"
+		} else if name.is_empty() {
+			"Evaluate it after the change"
+		} else if body.facts.references.0[&local].mutable {
 			"Move it with `reuse`"
 		} else {
 			"Declare it again with `use`"
@@ -643,7 +1020,7 @@ impl<'tree> Checker<'tree> {
 		self.error(
 			code,
 			format!(
-				"`{name}` {reason} by `{operation}` on line {}. {repair}",
+				"{subject} {reason} by `{operation}` on line {}. {repair}",
 				line + 1
 			),
 			span,
@@ -660,33 +1037,61 @@ impl<'tree> Checker<'tree> {
 		root: LocalId,
 		path: &[PathStep],
 		span: SourceSpan,
-		change: Change,
+		change: &Change,
 	) {
+		if matches!(change, Change::Capacity) {
+			return;
+		}
 		let payload = body.facts.references.0.get(&local).is_some_and(|binding| {
-			binding.path.len() == path.len() && binding.owning_edge == Some(path.len())
+			binding.targets.iter().any(|target| {
+				target.path.len() == path.len()
+					&& target.owning_edge == Some(path.len())
+					&& overlaps(&target.path, path)
+			})
 		});
 		let mut forgotten = Vec::new();
 		for (&alias, reference) in &mut body.facts.references.0 {
 			if reference.invalid.is_some()
 				|| reference.designation == Designation::Absent
 				|| reference.root != root
-				|| path.len() > reference.path.len()
-				|| !overlaps(path, &reference.path)
 			{
 				continue;
 			}
-			let remaining = &reference.path[path.len()..];
-			// A store through the payload leaves the enclosing optional in place.
-			let keeps_payload = payload
-				&& reference.owning_edge == Some(path.len())
-				&& !matches!(remaining.first(), Some(PathStep::Index(..)));
-			if !keeps_payload && change.invalidates(reference, path.len()) {
-				reference.invalid = Some(Invalidation {
-					operation: span,
-					possible: false,
-				});
-			} else if alias != local && (remaining.is_empty() || matches!(change, Change::Replace))
-			{
+			let mut forget = false;
+			for target in reference.targets.iter() {
+				if !overlaps(path, &target.path) {
+					continue;
+				}
+				if path.len() > target.path.len() && !target.descendants {
+					continue;
+				}
+				if matches!(path.last(), Some(PathStep::Index(..)))
+					&& target.path.get(path.len() - 1..).is_some_and(|remaining| {
+						remaining.iter().all(|p| matches!(p, PathStep::View(..)))
+					}) {
+					continue;
+				}
+				let remaining = target.path.get(path.len()..).unwrap_or_default();
+				// A store through the payload leaves the enclosing optional in place.
+				let keeps_payload = payload
+					&& target.owning_edge == Some(path.len())
+					&& !matches!(remaining.first(), Some(PathStep::Index(..)));
+				if !keeps_payload
+					&& (change.invalidates(target, path.len())
+						|| target.descendants
+							&& alias != local
+							&& matches!(change, Change::Replace))
+				{
+					reference.invalid = Some(Invalidation {
+						operation: span,
+						possible: false,
+					});
+					break;
+				}
+				forget |=
+					alias != local && (remaining.is_empty() || matches!(change, Change::Replace));
+			}
+			if forget {
 				forgotten.push(alias);
 			}
 		}
@@ -704,30 +1109,120 @@ impl<'tree> Checker<'tree> {
 
 /// The nearest collection contains the selected element, even when the
 /// reference designates an inline field of that element.
-fn owner_path(path: &[PathStep]) -> Option<&[PathStep]> {
+pub(crate) fn owner_path(path: &[PathStep]) -> Option<&[PathStep]> {
 	Some(&path[..last_index(path)?])
+}
+
+fn view_extent(
+	mut value: &crate::checked::Expression,
+) -> Option<(crate::checked::Integer, crate::checked::Integer)> {
+	while let ExpressionKind::Sequence(block) = &value.kind {
+		value = block.result.as_deref()?;
+	}
+	let ExpressionKind::Slice(args) = &value.kind else {
+		return None;
+	};
+	if let (ExpressionKind::Integer(a), ExpressionKind::Integer(b)) = (&args[1].kind, &args[2].kind)
+	{
+		Some((*a, *b))
+	} else {
+		None
+	}
 }
 
 fn last_index(path: &[PathStep]) -> Option<usize> {
 	path.iter()
-		.rposition(|step| matches!(step, PathStep::Index(..)))
+		.rposition(|step| matches!(step, PathStep::Index(..) | PathStep::View(..)))
+}
+
+fn same_choice(left: Option<&Rc<Vec<Target>>>, right: Option<&Rc<Vec<Target>>>) -> bool {
+	left.zip(right).is_some_and(|(a, b)| Rc::ptr_eq(a, b))
+}
+
+impl Body<'_> {
+	/// The nearest collection must agree on every incoming path. When two
+	/// names each have a choice, compare alternatives only if both still
+	/// refer to the very same choice, not two independent branch outcomes.
+	pub(crate) fn proves_owner(
+		&self,
+		types: &crate::checked::Types,
+		owner: LocalId,
+		prefix: &[PathStep],
+		local: LocalId,
+		suffix: &[PathStep],
+	) -> bool {
+		let (root, expected) = self.expand_paths(types, owner, prefix);
+		let (base, selected) = self.expand_paths(types, local, suffix);
+		if root != base {
+			return false;
+		}
+		let matches = |path: &FieldPath, prefix: &FieldPath| {
+			owner_path(path).is_some_and(|steps| same_path(steps, prefix))
+		};
+		if let [prefix] = expected.as_slice() {
+			return selected.iter().all(|path| matches(path, prefix));
+		}
+		let refs = &self.facts.references;
+		same_choice(
+			refs.0.get(&owner).map(|r| &r.targets),
+			refs.owner_choice(local, suffix),
+		) && expected.len() == selected.len()
+			&& selected
+				.iter()
+				.zip(&expected)
+				.all(|(path, prefix)| matches(path, prefix))
+	}
 }
 
 fn same_owner(first: &Reference, next: &Reference) -> bool {
-	first.root == next.root
-		&& match (owner_path(&first.path), owner_path(&next.path)) {
-			(Some(a), Some(b)) => same_path(a, b),
-			(None, None) => true,
-			_ => false,
+	if first.root != next.root {
+		return false;
+	}
+	let same = |a: &Target, b: &Target| match (owner_path(&a.path), owner_path(&b.path)) {
+		(Some(a), Some(b)) => same_path(a, b),
+		(None, None) => true,
+		_ => false,
+	};
+	if same_choice(first.owner_choice.as_ref(), next.owner_choice.as_ref())
+		&& first.targets.len() == next.targets.len()
+	{
+		return first
+			.targets
+			.iter()
+			.zip(next.targets.iter())
+			.all(|(a, b)| same(a, b));
+	}
+	first
+		.targets
+		.iter()
+		.chain(next.targets.iter())
+		.all(|target| same(&first.targets[0], target))
+}
+
+fn returns_selection(mut value: &crate::checked::Expression) -> bool {
+	loop {
+		match &value.kind {
+			ExpressionKind::Index {
+				input: Some(crate::checked::IndexInput::Returned { .. }),
+				..
+			} => return true,
+			ExpressionKind::Field { object, .. } | ExpressionKind::Index { array: object, .. } => {
+				value = object
+			}
+			_ => return false,
 		}
+	}
 }
 
 fn same_projection(left: &[PathStep], right: &[PathStep]) -> bool {
 	left.len() == right.len()
-		&& left
-			.iter()
-			.zip(right)
-			.all(|(a, b)| matches!((a, b), (PathStep::Index(..), PathStep::Index(..))) || a == b)
+		&& left.iter().zip(right).all(|(a, b)| {
+			matches!(
+				(a, b),
+				(PathStep::Index(..), PathStep::Index(..))
+					| (PathStep::View(..), PathStep::View(..))
+			) || a == b
+		})
 }
 
 fn same_path(left: &[PathStep], right: &[PathStep]) -> bool {
@@ -736,28 +1231,18 @@ fn same_path(left: &[PathStep], right: &[PathStep]) -> bool {
 			.iter()
 			.zip(right)
 			.all(|(left, right)| match (left, right) {
-				(PathStep::Index(_, a), PathStep::Index(_, b)) => a.kind == b.kind,
+				(PathStep::Index(_, a), PathStep::Index(_, b)) => {
+					match (a.position(), b.position()) {
+						(Some(x), Some(y)) if x.origin.is_some() && x.origin == y.origin => true,
+						(Some(x), Some(y))
+							if x.interval.minimum == x.interval.maximum
+								&& x.interval == y.interval =>
+						{
+							true
+						}
+						_ => a == b || crate::tables::same_literal(&a.operand, &b.operand),
+					}
+				}
 				_ => left == right,
 			})
-}
-
-/// An exact index belongs to the reference even if the variable used to
-/// select the item later changes. The executable expression is untouched.
-fn freeze_indices(ranges: &[Interval], path: &mut [PathStep]) -> Option<Interval> {
-	let last = last_index(path)?;
-	let mut ranges = ranges.iter().rev();
-	let mut selected = None;
-	for (i, step) in path.iter_mut().enumerate().rev() {
-		if let PathStep::Index(Type::Array(_), index) = step
-			&& let Some(&range) = ranges.next()
-		{
-			if i == last {
-				selected = Some(range);
-			}
-			if range.minimum == range.maximum {
-				index.kind = ExpressionKind::Integer(range.minimum);
-			}
-		}
-	}
-	selected
 }

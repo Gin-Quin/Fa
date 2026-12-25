@@ -1,0 +1,11 @@
+type Boxed<T> = { value: T }
+type Session = { name: String, id: Integer }
+type Other = { id: Integer, name: String }
+
+function show = () requires a: Boxed<String>, b: Boxed<Integer>, c: Session => {
+	console.log(a.value, b.value, c.name, c.id)
+}
+provide Boxed<Integer> = { value = 3 }
+provide Other = { id = 4, name = "Eva" }
+provide Boxed<String> = { value = "word" }
+show() -- prints: word 3 Eva 4

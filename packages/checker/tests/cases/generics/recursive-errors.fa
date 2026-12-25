@@ -1,6 +1,0 @@
-type Problem<T> = Errors { Wrong = { value: T } } -- error: E-LEVEL-1
-type Wrapped = Problem<Error>
-
-type Box<T> = { item: T }
-type Failure<T> = Errors { Missing, Nested = T } -- error: E-LEVEL-1
-type Indirect = Failure<Box<Error?>>

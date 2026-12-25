@@ -1,0 +1,11 @@
+type State = { n: Integer<min = 0> }
+function write = (value: Integer<min = 0>, state: State) mutates state.n
+	ensures new(state.n) == value
+=> {
+	state.n = value
+}
+function replace = write with (value = 7)
+mutable state = State { n = 4 }
+replace(state)
+let seven: Integer<min = 7, max = 7> = state.n
+console.log(seven) -- prints: 7

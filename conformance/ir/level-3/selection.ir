@@ -1,0 +1,25 @@
+-- prints: 2 7
+-- prints: none
+file "references.fa"
+entry main
+
+function pick(items: Array<Int53>, i: Int53): Selection<Array<Int53>, Int53> {
+	local selected: Selection<Array<Int53>, Int53> = select(items, items[i])
+	return selected
+}
+
+function miss(): OptionalSelection<Array<Int53>, Int53> {
+	local selected: OptionalSelection<Array<Int53>, Int53> = absent()
+	return selected
+}
+
+function main(): Void {
+	local items: Array<Int53> = array(2, 4)
+	local key: Selection<Array<Int53>, Int53> = call pick(items, 1)
+	resolve item: Int53 = items from key
+	item = 7
+	call console.log(items[0], items[1])
+	local missing: OptionalSelection<Array<Int53>, Int53> = call miss()
+	resolve other: Int53? = items from missing
+	call console.log(other)
+}

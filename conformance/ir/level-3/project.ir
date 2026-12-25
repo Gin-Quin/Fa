@@ -1,0 +1,10 @@
+-- prints: { items = [1] }
+file "view.fa"
+entry main
+
+function main(): Void {
+	local row: Array<Int53> = array(1)
+	local data: { id: Int53, items: Array<Int53> } = record(3, move(row))
+	view part: { items: Array<Int53> } = data
+	call console.log(part)
+}

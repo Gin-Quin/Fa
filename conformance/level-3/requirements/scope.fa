@@ -1,0 +1,22 @@
+type Session = { user: String }
+type Alias = Session
+type Visitor = { user: String }
+type Logger = { info: (message: String) => Void }
+function greet = () requires logger: Logger, session: Session => {
+	logger.info("Hi {session.user}")
+}
+function welcome = () requires visitor: Visitor, log: Logger => { greet() }
+function relay = () => welcome()
+
+provide Logger = { info = (message) => console.log(message) }
+provide Session = { user = "first" }
+relay() -- prints: Hi first
+do {
+	provide Alias = { user = "inner" }
+	welcome() -- prints: Hi inner
+	provide Visitor = { user = "replacement" }
+	greet() -- prints: Hi replacement
+}
+relay() -- prints: Hi first
+provide Alias = { user = "last" }
+greet() -- prints: Hi last

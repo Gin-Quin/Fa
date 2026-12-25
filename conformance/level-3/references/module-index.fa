@@ -1,0 +1,8 @@
+function choose = (): Integer => {
+	console.log("choose") -- prints: choose
+	2
+}
+let numbers = [2, 4, 6]
+use item = numbers.get(choose())
+function read = (): Integer => item ?? 0
+console.log(read(), read(), item) -- prints: 6 6 6

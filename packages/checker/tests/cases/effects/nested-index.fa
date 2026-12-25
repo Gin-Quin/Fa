@@ -1,0 +1,8 @@
+type Player = { scores: Array<Integer> }
+function remove = (players: Array<Player>) throws IndexError invalidates players[0].scores[1..] => {
+	if players.length > 0 { try players[0].scores.delete(1) }
+}
+mutable players = [Player { scores = [1, 2] }]
+use last = try players[0].scores[1]
+try remove(players)
+console.log(last) -- error: REF001

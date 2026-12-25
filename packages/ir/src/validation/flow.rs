@@ -1,9 +1,35 @@
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
-use crate::{Label, LocalId};
+use crate::{Label, LocalId, Place};
 
-type Assigned = HashSet<LocalId>;
+/// A partially moved record still supplies its other fields. A path is
+/// missing at a join if *any* incoming path gave up that field.
+#[derive(Clone, Default)]
+struct Assigned {
+	roots: HashSet<LocalId>,
+	missing: Vec<Place>,
+}
+
+impl Assigned {
+	fn intersect(&mut self, incoming: &Self) -> bool {
+		let before = self.roots.len();
+		self.roots.retain(|local| incoming.roots.contains(local));
+		let mut changed = self.roots.len() != before;
+		for field in &incoming.missing {
+			if self.roots.contains(&field.local) && !self.missing.contains(field) {
+				self.missing.push(field.clone());
+				changed = true;
+			}
+		}
+		changed
+	}
+
+	fn remove(&mut self, id: &LocalId) {
+		self.roots.remove(id);
+		self.missing.retain(|place| place.local != *id);
+	}
+}
 
 /// The state at the current statement of the walk: the locals in scope, the locals that every path
 /// to here assigned, and whether any path reaches here at all.
@@ -49,7 +75,7 @@ enum Control {
 /// path reaches yet, so the first path sets it.
 fn merge(paths: &mut Option<Assigned>, incoming: &Assigned) {
 	if let Some(common) = paths {
-		common.retain(|local| incoming.contains(local));
+		common.intersect(incoming);
 	} else {
 		*paths = Some(incoming.clone());
 	}
@@ -73,7 +99,29 @@ impl Flow {
 	}
 
 	pub fn assign(&mut self, local: LocalId) {
-		self.assigned.insert(local);
+		self.assigned.roots.insert(local);
+		self.assigned.missing.retain(|place| place.local != local);
+	}
+
+	pub fn assign_field(&mut self, target: &Place) {
+		self.assigned
+			.missing
+			.retain(|p| p.local != target.local || !p.path.starts_with(&target.path));
+	}
+
+	pub fn take_field(&mut self, field: &Place) {
+		self.assigned.missing.push(field.clone());
+	}
+
+	pub fn missing(&self, place: &Place, writing: bool) -> bool {
+		self.assigned.missing.iter().any(|hole| {
+			place.local == hole.local
+				&& if writing {
+					place.path.len() > hole.path.len() && place.path.starts_with(&hole.path)
+				} else {
+					place.path.starts_with(&hole.path) || hole.path.starts_with(&place.path)
+				}
+		})
 	}
 
 	pub fn consume(&mut self, local: LocalId) {
@@ -88,7 +136,7 @@ impl Flow {
 				..
 			} = &mut parent.control
 			{
-				before.retain(|local| self.assigned.contains(local));
+				before.intersect(&self.assigned);
 				break;
 			}
 		}
@@ -112,7 +160,7 @@ impl Flow {
 	}
 
 	pub fn assigned(&self, local: LocalId) -> bool {
-		self.assigned.contains(&local)
+		self.assigned.roots.contains(&local)
 	}
 
 	pub fn is_reachable(&self) -> bool {
@@ -176,7 +224,7 @@ impl Flow {
 			.entries
 			.entry(label)
 			.or_insert_with(|| self.assigned.clone());
-		self.assigned.retain(|local| entry.contains(local));
+		self.assigned.intersect(entry);
 		self.enter(Control::Loop {
 			label,
 			at_breaks: None,
@@ -197,9 +245,7 @@ impl Flow {
 
 	fn back_edge(&mut self, target: Label) {
 		if let Some(entry) = self.entries.get_mut(&target) {
-			let previous = entry.len();
-			entry.retain(|local| self.assigned.contains(local));
-			self.changed |= entry.len() != previous;
+			self.changed |= entry.intersect(&self.assigned);
 		}
 	}
 

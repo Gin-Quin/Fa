@@ -1,0 +1,14 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Pair = { kept: Handle, extra: Handle }
+type Small = { kept: Handle }
+function read = (view: Small) => console.log("read", view.kept.id)
+do {
+	let pair = Pair { kept = Handle { id = 1 }, extra = Handle { id = 2 } }
+	read(pair)
+	let small: Small = pair
+	console.log("kept", small.kept.id)
+}
+-- prints: read 1
+-- prints: drop 2
+-- prints: kept 1
+-- prints: drop 1

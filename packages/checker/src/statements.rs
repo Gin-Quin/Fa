@@ -350,6 +350,7 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			mutable,
 		} => checker.reference_declaration(body, name, type_expression, source, mutable),
 		View::Reuse { name, source } => checker.reuse(body, name, source),
+		View::Provide { ty, value } => checker.provide(body, ty, value),
 		View::Assignment {
 			target,
 			operator,
@@ -864,6 +865,7 @@ pub fn initialize(
 	value: Value,
 	written: Option<Type>,
 ) -> (Statement, Effects) {
+	crate::access::Code::bind(body, local, &value.expression);
 	if body
 		.local(local)
 		.is_some_and(|state| state.kind == LocalKind::Let)
@@ -883,6 +885,11 @@ pub fn initialize(
 		state.literal_string = literal;
 		state.literal_float = float;
 		state.discriminant = value.discriminant.clone();
+	} else if body
+		.local(local)
+		.is_some_and(|s| s.kind == LocalKind::Mutable)
+	{
+		checker.store_fields(body, local, &mut Vec::new(), &value.expression);
 	}
 	// the interval comes from the value, with its own type, until a write replaces it; a written
 	// union type starts with an unknown position, as the declared value has that type
@@ -958,6 +965,12 @@ fn assignment<'tree>(
 		let is_update = operator == Some(CompoundOperator::Update);
 		let mut declarations = Vec::new();
 		let place = assigned_place(checker, body, target, operator, &mut declarations);
+		if let Some(destination) = &place && let Some(variadic) = body.access.variadic {
+			let (root, paths) = body.expand_paths(&checker.types, destination.local, &destination.path);
+			if root == variadic && paths.iter().any(|path| matches!(path.as_slice(), [crate::checked::PathStep::Index(..)])) {
+				checker.variadic_write(checker.span(target));
+			}
+		}
 		let selected = place
 			.as_ref()
 			.filter(|place| !place.path.is_empty() || body.facts.references.contains(place.local))
@@ -985,7 +998,7 @@ fn assignment<'tree>(
 		};
 		// A proof belongs to the place read before the rest of the assignment.
 		if let Some((local, path)) = selected
-			&& body.invalidated(mark, local, &path, false)
+			&& body.invalidated(&checker.types, mark, local, &path, false)
 		{
 			checker.error(
 				codes::CONFLICTING_CHANGE,
@@ -1005,7 +1018,7 @@ fn assignment<'tree>(
 
 fn statement_block(statements: Vec<Statement>, span: SourceSpan) -> Statement {
 	Statement::Expression(Expression {
-		kind: ExpressionKind::Do(Block {
+		kind: ExpressionKind::Sequence(Block {
 			statements,
 			result: None,
 		}),
@@ -1061,7 +1074,8 @@ fn assign_value<'tree>(
 	if let Some(key) = map_key {
 		let map = read?;
 		let span = checker.span(target);
-		if body.invalidated(mark, local, &path, true) {
+		checker.check_view_write(body, local, &path, span)?;
+		if body.invalidated(&checker.types, mark, local, &path, true) {
 			checker.error(
 				codes::CONFLICTING_CHANGE,
 				"An operand changes the receiving map",
@@ -1069,7 +1083,17 @@ fn assign_value<'tree>(
 			);
 			return None;
 		}
-		checker.collection_write(body, local, &path, map.value_type(), span)?;
+		checker.table_write(
+			body,
+			local,
+			&path,
+			map.value_type(),
+			span,
+			crate::references::Change::Table {
+				key: Box::new(key.expression.clone()),
+				removed: false,
+			},
+		)?;
 		return Some(checker.map_put(map, key, value?, span).into_statement());
 	}
 	if value.as_ref().is_some_and(|value| !value.effects.completes) {
@@ -1328,12 +1352,39 @@ fn assigned_place<'tree>(
 		body.mark_read(local);
 		checker.check_reference(body, local, span)?;
 	}
+	if !is_field && body.facts.references.is_view(local) {
+		checker.error(
+			codes::VIEW_WRITE,
+			"A slice cannot be replaced. Write individual items or use `reuse`",
+			span,
+		);
+		return None;
+	}
 	let value_type = checker.reference_destination(body, local, span)?;
 	let state = body.local(local)?;
-	if state.capture_from.is_some() {
+	if !is_field
+		&& ((local.0 as usize) < body.access.parameters || body.access.requirement(local).is_some())
+		&& body.access.interface.dependent(local.0 as usize).is_none()
+	{
+		checker.error(
+			codes::PARAMETER_ASSIGNMENT,
+			format!("`{name}` is a parameter. Assign its fields or declare a local mutable value"),
+			span,
+		);
+		return None;
+	}
+	if state.capture_from.is_some() && state.kind != LocalKind::Mutable {
 		checker.error(
 			codes::CAPTURE_WRITE,
 			format!("The captured value `{name}` is immutable"),
+			span,
+		);
+		return None;
+	}
+	if is_field && value_type != Type::String && body.access.missing_mutation(local) {
+		checker.error(
+			codes::MUTATION_NOT_DECLARED,
+			format!("Declare the write to `{name}` with `mutates`"),
 			span,
 		);
 		return None;

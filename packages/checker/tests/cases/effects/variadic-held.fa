@@ -1,0 +1,16 @@
+type Item = { ids: Array<Integer> }
+mutable items = [Item { ids = [1] }]
+function clear = (): Integer mutates items => {
+	items.clear()
+	return 2
+}
+function show = (item: Item, ...numbers: Integer) => console.log(item.ids, numbers)
+show(items[0], clear()) -- error: REF013
+
+mutable other = [Item { ids = [3] }]
+function reset = (): Integer mutates other => {
+	other.clear()
+	return 4
+}
+let stored = show
+stored(other[0], reset()) -- error: REF013

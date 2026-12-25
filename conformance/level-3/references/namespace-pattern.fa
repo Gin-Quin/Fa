@@ -1,0 +1,6 @@
+namespace box = {
+	let points = [{ x = 1, y = 2 }]
+	use { x, y } = points[0]
+	function read = (): Integer => x + y
+}
+console.log(box.x, box.y, box.read()) -- prints: 1 2 3

@@ -1,0 +1,8 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+
+function test = (flag: Boolean) => {
+	let a = Handle { id = 3 }
+	provide Handle = if flag { a } else { Handle { id = 5 } } -- error: MEM003
+	console.log("here")
+}
+test(true)

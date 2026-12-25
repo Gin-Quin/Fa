@@ -1,0 +1,15 @@
+let matrix = [[1], [2]]
+let slice = (copy matrix)[0..1]
+let filtered = (copy matrix).filter((row) => row.length > 0)
+let mapped = matrix.map((row) => copy row)
+let concatenated = [...copy matrix, ...copy matrix]
+let converted = Array.from(copy matrix)
+let spread = [...copy matrix]
+let [first, ...rest] = copy matrix
+console.log(matrix, slice, filtered, mapped, concatenated)
+console.log(converted, spread, first, rest)
+let reversed = matrix.reverse()
+console.log(reversed)
+-- prints: [[1], [2]] [[1]] [[1], [2]] [[1], [2]] [[1], [2], [1], [2]]
+-- prints: [[1], [2]] [[1], [2]] [1] [[2]]
+-- prints: [[2], [1]]

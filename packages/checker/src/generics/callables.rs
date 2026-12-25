@@ -8,7 +8,8 @@ use fa_parser::{Name, SourceSpan};
 use super::{Argument, Context, Definition, Instance, Template, Usage};
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, FunctionId, FunctionType, LocalId, ObjectId, ObjectPart, Type,
+	Category, Expression, ExpressionKind, FunctionId, FunctionType, LocalId, ObjectId, ObjectPart,
+	Type,
 };
 use crate::codes;
 use crate::functions::LocalFunction;
@@ -628,6 +629,19 @@ impl<'tree> Checker<'tree> {
 		let source = callback.source.clone();
 		if let Source::Local(body) = source {
 			return self.local_slot(id, arguments, statement, body, context, span);
+		}
+		// A generic function type does not promise a borrow. Its caller
+		// must be safe with every conforming implementation, even if the
+		// particular argument passed at this call only reads the value.
+		if arguments.iter().any(|argument| {
+			matches!(argument, Argument::Type(ty) if self.types.ownership(*ty) == Category::Unique)
+		}) {
+			self.error(
+				codes::UNIQUE_COPY,
+				"A generic callback may copy this resource. Give the callback a concrete parameter type",
+				span,
+			);
+			return None;
 		}
 		let ty = self.concrete_function_type(statement)?;
 		let Type::Function(expected) = ty else {

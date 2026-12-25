@@ -1,11 +1,11 @@
 type Human = { name: String }
 type Hero = { ...Human, powers: Array<String> }
 function renamed = (human: Human, name: String): Type<human> => {
-	mutable duplicate = human
+	mutable duplicate = copy human
 	duplicate.name = name
 	duplicate
 }
-function same = (human: Human) => human
+function same = (human: Human): Type<human> => copy human
 function plain = (human: Human): Human => human
 function source = (): Hero => {
 	console.log("once")

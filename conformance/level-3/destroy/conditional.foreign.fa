@@ -1,0 +1,17 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function make = (n: Integer): Ticket => Ticket { id = n }
+function id = (item: Ticket): Integer => item.id
+function run = (flag: Boolean) => {
+	let a = make(1)
+	let b = make(2)
+	mutable items: Array<Ticket> = []
+	items.push(if flag { a } else { b })
+	console.log(id(if flag { make(3) } else { make(4) }))
+	console.log(id(items.pop() ?? make(5)))
+}
+run(true)
+-- prints: 3
+-- prints: drop 3
+-- prints: 1
+-- prints: drop 1
+-- prints: drop 2

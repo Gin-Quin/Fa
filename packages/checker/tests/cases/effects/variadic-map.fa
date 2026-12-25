@@ -1,0 +1,6 @@
+type Pair = Tuple<String, Integer>
+function rename = (...items: Pair) mutates items => {
+	for item in items { item[0] = "a" }
+}
+mutable players: Map<String, Integer> = [("b", 3)]
+rename(...players) -- error: REF014

@@ -1,0 +1,17 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+
+function show = () requires handle: Handle => console.log("seen", handle.id)
+function test = (i: Integer): Void throws IndexError => {
+	provide Handle = try [Handle { id = 1 }, Handle { id = 2 }][i]
+	show()
+	console.log("done")
+}
+test(1) catch _ => console.log("unexpected")
+test(2) catch _ => console.log("caught")
+-- prints: seen 2
+-- prints: done
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 1
+-- prints: drop 2
+-- prints: caught

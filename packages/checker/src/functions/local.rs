@@ -35,7 +35,10 @@ impl LocalFunction {
 			return self.public;
 		}
 		let mut signature = checker.types.function(id).clone();
-		signature.contract = Contract::default();
+		signature.contract = Contract {
+			access: signature.contract.access,
+			..Contract::default()
+		};
 		for (i, default) in self.defaults.iter().enumerate() {
 			if let Some(DefaultArgument::Entry(default)) = default {
 				signature.parameters[i] = default.incoming;
@@ -64,8 +67,8 @@ impl LocalFunction {
 
 impl<'tree> Checker<'tree> {
 	/// Check the receiver of a callback before deciding if a function
-	/// passed by name needs a creation-time snapshot. A recursive edge
-	/// without a checked body conservatively counts as storage.
+	/// passed by name needs a creation-time snapshot. On recursive edges
+	/// `resolve_callbacks` checks the unfinished receiver at the end.
 	pub(super) fn supplied_value(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -74,7 +77,7 @@ impl<'tree> Checker<'tree> {
 		functions: &[FunctionId],
 		position: usize,
 	) -> Option<Value> {
-		if self.callback_candidate(body, index) {
+		if matches!(wants, Wants::Type(Type::Function(_))) || self.callback_candidate(body, index) {
 			self.nested(self.span(index), 1, |checker| {
 				for function in functions {
 					checker.check_function(function.0 as usize);
@@ -88,7 +91,16 @@ impl<'tree> Checker<'tree> {
 				return self.borrowed_argument(body, index, wants);
 			}
 		}
-		let mut value = self.value(body, index, wants)?;
+		let mut value = if functions.iter().any(|id| {
+			self.functions[id.0 as usize]
+				.signature
+				.as_ref()
+				.is_some_and(|s| s.contract.access.dependent(position).is_some())
+		}) {
+			self.reference_argument(body, index, wants)?
+		} else {
+			self.value(body, index, wants)?
+		};
 		self.snapshot_argument(body, functions, position, &mut value);
 		Some(value)
 	}
@@ -113,19 +125,6 @@ impl<'tree> Checker<'tree> {
 			if body.lookup(self.text(name)).and_then(|id|body.local(id)).is_some_and(|s|s.direct_function))
 	}
 
-	pub(super) fn borrows_argument(&self, function: FunctionId, position: usize) -> bool {
-		let entry = &self.functions[function.0 as usize];
-		entry
-			.signature
-			.as_ref()
-			.is_some_and(|s| s.forward.is_none())
-			&& entry
-				.checked
-				.as_ref()
-				.and_then(|f| f.body.locals.get(position))
-				.is_some_and(|parameter| parameter.direct_function)
-	}
-
 	/// A borrowed callback can read changes made by later arguments. A
 	/// name needs no temporary and a lambda can be built at invocation.
 	pub(super) fn call_input(
@@ -145,6 +144,11 @@ impl<'tree> Checker<'tree> {
 		let direct = borrowed
 			&& matches!(&value.expression.kind, ExpressionKind::Closure(_,captures)
 				if captures.iter().all(|e|matches!(e.kind,ExpressionKind::Local(_))));
+		let ty = if borrowed && matches!(value.value_type(), Type::Function(_)) {
+			value.value_type()
+		} else {
+			ty
+		};
 		let local = self.bind_argument(body, ty, value, statements)?;
 		body.locals[local.0 as usize].direct_function = direct;
 		Some(local)
@@ -156,13 +160,73 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		wants: Wants,
 	) -> Option<Value> {
-		if let syntax::View::Name(name) = syntax::view(self.tree, index)
+		let value = if let syntax::View::Name(name) = syntax::view(self.tree, index)
+			&& self.callback_at(body, index).is_none()
 			&& let Some(local) = body.lookup(self.text(name))
 		{
-			let value = self.local_reference(body, local, self.span(index))?;
-			return self.typed(body, value, wants, false);
+			self.local_reference(body, local, self.span(index))?
+		} else {
+			let previous = body.access.captures.borrowed.replace(index);
+			let argument = body.access.borrowed_argument.replace(index);
+			let value = self.nested(self.span(index), 1, |checker| {
+				checker.expression(body, index, wants)
+			});
+			body.access.captures.borrowed = previous;
+			body.access.borrowed_argument = argument;
+			value?
+		};
+		let value = if let Wants::Type(Type::Function(expected)) = wants
+			&& self.types.function(expected).requirements().is_empty()
+		{
+			self.bind_callback_requirements(body, value)?
+		} else {
+			value
+		};
+		let mut target = wants;
+		if let (Type::Function(source), Wants::Type(Type::Function(expected))) =
+			(value.value_type(), wants)
+		{
+			let mut signature = self.types.function(expected).clone();
+			let actual = self.types.function(source);
+			let changes = signature
+				.contract
+				.access
+				.include_changes(&actual.contract.access);
+			let forwards = actual.errors != Type::Never && signature.errors == Type::Never;
+			if forwards {
+				signature.errors = actual.errors;
+			}
+			if changes || forwards {
+				target = Wants::Type(self.types.function_type(signature));
+			}
 		}
-		self.value(body, index, wants)
+		self.typed(body, value, target, false)
+	}
+
+	/// An error absent from the borrowed callback type belongs to its
+	/// caller. Only errors explicitly offered to a receiver can be caught there.
+	pub(super) fn forwarded_errors(
+		&mut self,
+		body: &mut Body<'tree>,
+		values: &[Value],
+		expected: &[Type],
+		span: SourceSpan,
+	) -> Option<()> {
+		for (value, expected) in values.iter().zip(expected) {
+			if let (Type::Function(source), Type::Function(target)) =
+				(value.value_type(), *expected)
+				&& self.types.function(target).errors == Type::Never
+				&& self.types.function(source).errors != Type::Never
+			{
+				self.fails(
+					body,
+					self.types.function(source).errors,
+					Some("callback"),
+					span,
+				)?;
+			}
+		}
+		Some(())
 	}
 
 	pub(crate) fn local_reference(
@@ -327,10 +391,14 @@ impl<'tree> Checker<'tree> {
 				Value::new(ExpressionKind::None, interface.parameters[i], span)
 			});
 		}
-		if interface.errors != Type::Never {
-			self.fails(body, interface.errors, Some(name), span)?;
-		}
-		let mut call = self.invoke(body, &interface, function, values, effects, span)?;
+		let mut call = self.invoke(
+			body,
+			&interface,
+			(function, Some(name)),
+			values,
+			effects,
+			span,
+		)?;
 		if let ExpressionKind::IndirectCall { arguments, .. } = &mut call.expression.kind {
 			declaration.supply(arguments, |i| slots[i].is_some(), span);
 		}

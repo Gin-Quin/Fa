@@ -1,0 +1,311 @@
+//! The data type of a result does not say where it lives. Keep the
+//! owner symbolic until all arguments have been evaluated and bound.
+
+use fa_parser::SourceSpan;
+
+use super::{Access, Root, Step, Term};
+use crate::check::Checker;
+use crate::checked::{
+	Expression, ExpressionKind, IndexInput, LocalId, PathStep, Returned, Selection, Type,
+};
+use crate::codes;
+use crate::iteration::place;
+use crate::scopes::Body;
+use crate::syntax::{self, View};
+use crate::values::Value;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Owner {
+	pub(super) root: Root,
+	steps: Vec<Step>,
+	selection: Selection,
+}
+
+/// A path below the declared owner. A checked body can provide more
+/// precise information than the function type alone, even across imports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Projection {
+	Index(Type, Option<Term>),
+	View(Type),
+	Field(Type, usize),
+}
+
+impl Access {
+	pub(crate) fn returned(&self) -> Option<Selection> {
+		self.result.as_ref().map(|r| r.selection)
+	}
+
+	pub(crate) fn returns_from(&self, position: usize) -> bool {
+		self.result
+			.as_ref()
+			.is_some_and(|r| r.root == Root::Parameter(position))
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	pub(crate) fn return_type(
+		&mut self,
+		body: &mut Body<'tree>,
+		annotation: usize,
+	) -> Option<Type> {
+		let (inner, optional) = match syntax::view(self.tree, annotation) {
+			View::Optional(inner) => (inner, true),
+			_ => (annotation, false),
+		};
+		let Some((written, path)) = syntax::reference_type(self.tree, inner) else {
+			return self.written_in(body, annotation, true);
+		};
+		let item = self.written_in(body, written, false)?;
+		let span = self.span(path);
+		let Some((root, _, steps)) = self.signature_path(body, path, false) else {
+			self.error(
+				codes::RETURN_OWNER,
+				"A returned reference needs a collection owned by a parameter or a module",
+				span,
+			);
+			return None;
+		};
+		let local = match root {
+			Root::Requirement(_) => {
+				self.error(
+					codes::RETURN_OWNER,
+					"Return a reference in an explicit parameter or a module value",
+					span,
+				);
+				return None;
+			}
+			Root::Parameter(i) => LocalId(i as u32),
+			Root::Module(name) => self.module_local(body, name)?,
+		};
+		let owner = self.owner_expression(body, local, &steps, span)?;
+		if !matches!(
+			owner.value_type,
+			Type::Array(_) | Type::Table(_) | Type::String
+		) {
+			self.error(
+				codes::RETURN_OWNER,
+				"Name the collection owning the returned place after `in`",
+				span,
+			);
+			return None;
+		}
+		let selection = Selection {
+			owner: owner.value_type,
+			item,
+			optional,
+		};
+		body.access.returned = Some(Box::new(Returned { owner, selection }));
+		body.access.interface.result = Some(Owner {
+			root,
+			steps,
+			selection,
+		});
+		Some(if optional { self.optional(item) } else { item })
+	}
+
+	pub(crate) fn wrapper_result(
+		&mut self,
+		body: &mut Body<'tree>,
+		span: SourceSpan,
+	) -> Option<()> {
+		self.wrapper_dependencies(body, span)?;
+		let Some(result) = body.access.interface.result.clone() else {
+			return Some(());
+		};
+		let local = match result.root {
+			Root::Requirement(_) => return None,
+			Root::Parameter(i) => LocalId(i as u32),
+			Root::Module(name) => self.module_local(body, name)?,
+		};
+		let owner = self.owner_expression(body, local, &result.steps, span)?;
+		body.access.returned = Some(Box::new(Returned {
+			owner,
+			selection: result.selection,
+		}));
+		Some(())
+	}
+
+	fn owner_expression(
+		&mut self,
+		body: &Body,
+		local: LocalId,
+		steps: &[Step],
+		span: SourceSpan,
+	) -> Option<Expression> {
+		let mut owner = Expression {
+			kind: ExpressionKind::Local(local),
+			value_type: body.local(local)?.value_type?,
+			span,
+		};
+		for step in steps {
+			let value_type = self.step_type(owner.value_type, step)?;
+			let kind = match (owner.value_type, step) {
+				(Type::Object(id), Step::Field(name)) => {
+					let field = self.types.fields(id).iter().position(|f| f.name == *name)?;
+					ExpressionKind::Field {
+						object: Box::new(owner),
+						field,
+					}
+				}
+				_ => {
+					self.error(
+						codes::RETURN_OWNER,
+						"Name one collection as the owner of the returned place",
+						span,
+					);
+					return None;
+				}
+			};
+			owner = Expression {
+				kind,
+				value_type,
+				span,
+			};
+		}
+		Some(owner)
+	}
+
+	pub(crate) fn check_return_owner(&mut self, body: &mut Body, value: &Value) -> Option<()> {
+		let Some(result) = &body.access.returned else {
+			return Some(());
+		};
+		if result.selection.optional && matches!(value.expression.kind, ExpressionKind::None) {
+			return Some(());
+		}
+		let mut prefix = Vec::new();
+		let owner = place(&result.owner, Some(&mut prefix))?;
+		let mut path = Vec::new();
+		if let Some(local) = place(&value.expression, Some(&mut path))
+			&& body.proves_owner(&self.types, owner, &prefix, local, &path)
+		{
+			let (_, paths) = body.expand_paths(&self.types, local, &path);
+			for path in paths {
+				let owner = crate::references::owner_path(&path)?;
+				let projection = path[owner.len()..]
+					.iter()
+					.map_while(|step| {
+						Some(match step {
+							PathStep::View(ty, _) => Projection::View(*ty),
+							PathStep::Index(ty, index) => {
+								Projection::Index(*ty, Term::of(body, &index.operand))
+							}
+							PathStep::Field(ty, position) => Projection::Field(*ty, *position),
+							_ => return None,
+						})
+					})
+					.collect::<Vec<_>>();
+				if !body.access.interface.projections.contains(&projection) {
+					body.access.interface.projections.push(projection);
+				}
+			}
+			return Some(());
+		}
+		self.error(
+			codes::WRONG_OWNER,
+			"Return an element of the collection named after `in`, or a place inside that element",
+			value.span(),
+		);
+		None
+	}
+
+	/// All visible arguments have slots at this point. Only the call is
+	/// evaluated at the index position. The base reuses the owner's slot.
+	pub(crate) fn returned_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		access: &Access,
+		mut call: Value,
+	) -> Option<Value> {
+		let Some(result) = &access.result else {
+			return Some(call);
+		};
+		let span = call.span();
+		let (local, temporary) = match result.root {
+			Root::Requirement(_) => return None,
+			Root::Module(name) => (self.module_local(body, name)?, false),
+			Root::Parameter(position) => {
+				let mut inner = &call.expression;
+				while let ExpressionKind::Sequence(block) = &inner.kind {
+					inner = block.result.as_ref()?;
+				}
+				let (ExpressionKind::Call { arguments, .. }
+				| ExpressionKind::IndirectCall { arguments, .. }) = &inner.kind
+				else {
+					return None;
+				};
+				let arg = arguments.get(position)?;
+				let ExpressionKind::Local(local) = arg.kind else {
+					self.error(
+						codes::EXPECTED_PLACE,
+						"Bind the collection before using it as a reference owner",
+						arg.span,
+					);
+					return None;
+				};
+				let temporary = body.local(local)?.name.is_empty()
+					&& !body.facts.references.contains(local)
+					&& !body.modules.iter().any(|&(slot, _)| slot == local);
+				(local, temporary)
+			}
+		};
+		let owner = self.owner_expression(body, local, &result.steps, span)?;
+		let argument = |i: usize| {
+			let mut expr = &call.expression;
+			while let ExpressionKind::Sequence(block) = &expr.kind {
+				expr = block.result.as_deref()?;
+			}
+			let (ExpressionKind::Call { arguments, .. }
+			| ExpressionKind::IndirectCall { arguments, .. }) = &expr.kind
+			else {
+				return None;
+			};
+			Some(arguments.get(i)?.kind.clone())
+		};
+		let mut path = Vec::new();
+		if let Some(first) = access.projections.first() {
+			for (i, p) in first.iter().enumerate() {
+				let exact = access
+					.projections
+					.iter()
+					.all(|other| other.get(i) == Some(p));
+				let key = |kind| {
+					Box::new(Expression {
+						kind,
+						value_type: Type::Integer(self.integer()),
+						span,
+					})
+				};
+				path.push(match p {
+					Projection::Field(ty, n) if exact => PathStep::Field(*ty, *n),
+					Projection::View(ty) => PathStep::View(*ty, key(ExpressionKind::Local(local))),
+					Projection::Index(ty, term) => {
+						let kind = term
+							.as_ref()
+							.filter(|_| exact)
+							.and_then(|t| t.instantiate(body, argument))
+							.unwrap_or(ExpressionKind::Local(local));
+						PathStep::Index(*ty, crate::checked::Index::plain(*key(kind)))
+					}
+					_ => break,
+				});
+			}
+		} else if result.selection.owner == result.selection.item {
+			path.push(PathStep::View(owner.value_type, Box::new(owner.clone())));
+		}
+		let value_type = call.value_type();
+		call.expression = Expression {
+			kind: ExpressionKind::Index {
+				array: Box::new(owner),
+				input: Some(IndexInput::Returned {
+					selection: Box::new(result.selection),
+					temporary,
+					path: path.into_boxed_slice(),
+				}),
+				index: crate::checked::Index::plain(call.expression),
+			},
+			value_type,
+			span,
+		};
+		Some(call)
+	}
+}

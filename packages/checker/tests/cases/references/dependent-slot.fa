@@ -1,0 +1,7 @@
+function at = (items: Array<Integer?>, i: Integer): (Integer? in items)? => items.get(i)
+function replace = (items: Array<Integer?>, slot: Integer? in items) mutates slot => { slot = 4 }
+mutable counts: Array<Integer?> = [41, none]
+replace(counts, counts.get(5)) -- error: REF022
+replace(counts, at(counts, 5)) -- error: REF022
+use item = counts.get(5)
+replace(counts, item) -- error: REF022

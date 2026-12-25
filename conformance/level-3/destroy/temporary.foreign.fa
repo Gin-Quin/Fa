@@ -1,0 +1,9 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+
+function make = () => ({ child = Handle { id = 7 } })
+function read = (item: Handle, n: Integer = 1) => item.id + n
+console.log("read", read(make().child))
+console.log("done")
+-- prints: read 8
+-- prints: drop 7
+-- prints: done

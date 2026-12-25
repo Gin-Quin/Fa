@@ -1,0 +1,19 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+do {
+	mutable items: Map<String, Handle> = [("a", Handle { id = 1 }), ("b", Handle { id = 2 })]
+	items["c"] = Handle { id = 3 }
+	items["a"] = Handle { id = 4 }
+	console.log("size", items.size)
+	items.delete("b")
+	let third = items.take("c")
+	if third is not none { console.log("kept", third.id) }
+	items.clear()
+	console.log("done")
+}
+-- prints: drop 1
+-- prints: size 3
+-- prints: drop 2
+-- prints: kept 3
+-- prints: drop 4
+-- prints: done
+-- prints: drop 3

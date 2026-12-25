@@ -1,0 +1,20 @@
+type Boxed = { n: Integer, other: Integer }
+function unmarked = (p: Boxed) mutates p.n
+	ensures p.n == 1 -- error: E-CONTRACT-2
+=> { p.n = 1 }
+
+function stable = (p: Boxed) mutates p.n
+	ensures new(p.other) == 1 -- error: E-CONTRACT-2
+=> { p.n = 1 }
+
+function invariant = (p: Boxed) mutates p.n
+	ensures new(p.n) == old(p.n)
+=> { p.n = 1 } -- error: E-CONTRACT-3
+
+function wrong = (a: Array<Integer>) mutates a[..]
+	ensures old(a.length) > 0 -- error: E-CONTRACT-2
+=> { for item in a { item = 0 } }
+
+function invalid = (p: Boxed) mutates p.n
+	ensures new(p.n + 1) > 0 -- error: E-CONTRACT-2
+=> { p.n = 2 }

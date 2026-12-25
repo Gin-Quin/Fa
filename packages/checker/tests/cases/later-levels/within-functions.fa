@@ -1,4 +1,4 @@
-type Mutator = (item: String) => Void mutates item -- error: E-LEVEL-1
-function send = () => { start example() } -- error: E-LEVEL-1
-state count = 0 -- error: E-LEVEL-1
-let now = @clock() -- error: E-LEVEL-1
+type Mutator = (item: String) => Void mutates item -- error: EFF005
+function send = () => { start example() }          -- error: E-LEVEL-1
+state count = 0                                    -- error: E-LEVEL-1
+let now = @clock()                                 -- error: E-LEVEL-1

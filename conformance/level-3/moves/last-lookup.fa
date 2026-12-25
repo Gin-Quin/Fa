@@ -1,0 +1,7 @@
+let matrix = [[1], [2]]
+let first = matrix.get(0)
+let rows = [[3], [4]]
+let second = rows.find((row) => row.includes(4))
+let scores: Map<String, Array<Integer>> = [("a", [5]), ("b", [6])]
+let kept = [scores.get("b")]
+console.log(first, second, kept) -- prints: [1] [4] [[6]]

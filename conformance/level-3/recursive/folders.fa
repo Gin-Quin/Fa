@@ -1,0 +1,12 @@
+type Folder = { name: String, children: Array<Folder> }
+function size = (directory: Folder): Integer => {
+	mutable count = 1
+	for child in directory.children { count += size(child) }
+	count
+}
+
+mutable directory = Folder { name = "root", children = [] }
+directory.children.push({ name = "first", children = [] })
+let snapshot = copy directory
+directory.children.push({ name = "next", children = [] })
+console.log(size(snapshot), size(directory)) -- prints: 2 3

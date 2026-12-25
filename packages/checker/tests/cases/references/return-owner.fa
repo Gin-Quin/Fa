@@ -1,0 +1,10 @@
+function local = (): Integer in items => { -- error: REF008
+	let items = [1]
+	items[0]
+}
+function other = (items: Array<Integer>, wrong: Array<Integer>): (Integer in items)? => {
+	if items.length > 0 { return items[0] }
+	if wrong.length > 0 { return wrong[0] } -- error: REF009
+	none
+}
+function size = (items: Array<Integer>): Integer in items => items.length -- error: REF009

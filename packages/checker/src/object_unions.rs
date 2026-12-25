@@ -319,10 +319,7 @@ impl<'tree> Checker<'tree> {
 				object: Box::new(object.expression),
 				field,
 			};
-			Value {
-				index_ranges: object.index_ranges,
-				..Value::new(kind, result, span).with(None, object.effects)
-			}
+			Value::new(kind, result, span).with(None, object.effects)
 		} else {
 			// Different field types require a store into the join on each path.
 			// Evaluate the receiver once, even when it came from a call.

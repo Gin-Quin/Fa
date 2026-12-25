@@ -1,0 +1,7 @@
+type Pair = { x: Integer, y: Integer }
+mutable points: Array<Pair> = [{ x = 1, y = 2 }, { x = 3, y = 4 }]
+mutable use current = points[0].x
+use first = current
+reuse current = points[1].y
+current += 5
+console.log(first, current, points[1].y) -- prints: 1 9 9

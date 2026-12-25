@@ -2,7 +2,7 @@ let fixed = 12
 fixed = 13 -- error: E-DECL-3
 fixed += 1 -- error: E-DECL-3
 function increment = (value: Integer): Integer => {
-	value += 1 -- error: E-DECL-3
+	value += 1 -- error: EFF006
 	value
 }
 console.log(increment(fixed))

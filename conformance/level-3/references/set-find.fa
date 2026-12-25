@@ -1,0 +1,11 @@
+mutable values: Set<Array<Integer>> = [[1], [2, 3]]
+mutable use found: (Array<Integer> in values)? = values.find((row) => row.length == 1)
+console.log(found)
+use saved = found
+reuse found = values.find((row) => row.length == 2)
+console.log(saved, found)
+reuse found = values.find((row) => row.length > 3)
+console.log(saved, found, values.size)
+-- prints: [1]
+-- prints: [1] [2, 3]
+-- prints: [1] none 2

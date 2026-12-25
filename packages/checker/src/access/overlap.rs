@@ -1,0 +1,298 @@
+//! A caller can lend an argument exclusively only if the invoked code
+//! cannot reach it by another route. Local captures are known immediately.
+//! Check paths through other functions once all bodies are available.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fa_parser::SourceSpan;
+
+use super::{Access, Root};
+use crate::check::Checker;
+use crate::checked::{
+	Callee, Expression, ExpressionKind, FunctionId, LocalId, Statement, Type, Visit,
+};
+use crate::codes;
+use crate::iteration::{overlaps, place};
+use crate::scopes::{Body, LocalKind};
+use crate::values::Value;
+
+#[derive(Clone, Default)]
+pub(super) struct Known(BTreeMap<LocalId, Code>);
+
+#[derive(Clone, Default)]
+pub(crate) struct Code {
+	functions: BTreeSet<FunctionId>,
+	parameters: BTreeSet<usize>,
+	captures: BTreeSet<LocalId>,
+	unknown: bool,
+}
+
+impl Code {
+	pub(crate) fn direct(function: FunctionId) -> Self {
+		Self {
+			functions: BTreeSet::from([function]),
+			..Self::default()
+		}
+	}
+
+	fn include(&mut self, other: Self) {
+		self.functions.extend(other.functions);
+		self.parameters.extend(other.parameters);
+		self.captures.extend(other.captures);
+		self.unknown |= other.unknown;
+	}
+
+	pub(crate) fn of(body: &Body, expr: &Expression) -> Self {
+		match &expr.kind {
+			ExpressionKind::Closure(id, captures) => {
+				let mut code = Self::direct(*id);
+				for capture in captures {
+					if let ExpressionKind::Local(source) = capture.kind {
+						code.captures.insert(source);
+					}
+					if matches!(capture.value_type, Type::Function(_)) {
+						code.include(Self::of(body, capture));
+					}
+				}
+				code
+			}
+			ExpressionKind::Local(local) if (local.0 as usize) < body.access.parameters => Self {
+				parameters: BTreeSet::from([local.0 as usize]),
+				..Self::default()
+			},
+			ExpressionKind::Local(local)
+				if body.local(*local).is_some_and(|s| s.kind == LocalKind::Let) =>
+			{
+				if let Some(code) = body.access.known.0.get(local) {
+					return code.clone();
+				}
+				if let Some((_, id)) = body.modules.iter().find(|(slot, _)| slot == local) {
+					return Self::direct(*id);
+				}
+				Self {
+					unknown: true,
+					..Self::default()
+				}
+			}
+			ExpressionKind::Do(block) | ExpressionKind::Sequence(block)
+				if let Some(value) = &block.result =>
+			{
+				Self::of(body, value)
+			}
+			_ => Self {
+				unknown: true,
+				..Self::default()
+			},
+		}
+	}
+
+	pub(crate) fn bind(body: &mut Body, local: LocalId, expr: &Expression) {
+		if matches!(expr.value_type, Type::Function(_)) {
+			let mut code = Self::of(body, expr);
+			if body
+				.local(local)
+				.is_some_and(|s| !s.name.is_empty() && !s.direct_function)
+			{
+				// A stored closure owns its local environment. A module is
+				// still shared and is read whenever the closure runs.
+				code.captures
+					.retain(|&id| body.local(id).is_some_and(|s| s.is_module_value));
+			}
+			body.access.known.0.insert(local, code);
+		}
+	}
+}
+
+pub(crate) struct Exclusive {
+	owner: FunctionId,
+	functions: BTreeSet<FunctionId>,
+	span: SourceSpan,
+}
+
+impl<'tree> Checker<'tree> {
+	pub(crate) fn exclusive_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		access: &Access,
+		values: &[Value],
+		mut code: Code,
+		span: SourceSpan,
+	) {
+		if self.loops.rehearsing.is_some() {
+			return;
+		}
+		for &(position, name) in &access.loans {
+			if let Some(argument) = values.get(position)
+				&& let Some(owner) = self.module_local(body, name)
+			{
+				let callback = Code::of(body, &argument.expression);
+				self.exclusive(body, owner, &[Vec::new()], &callback, span);
+			}
+		}
+		let initial = code.clone();
+		for value in values {
+			if matches!(value.value_type(), Type::Function(_)) {
+				let mut callback = Code::of(body, &value.expression);
+				// A callback passed beside a changed argument can still
+				// reach shared state by another name. Only a direct call
+				// of the parameter can lend it a module value explicitly.
+				callback.unknown |= !callback.parameters.is_empty();
+				code.include(callback);
+				for source in body
+					.access
+					.captures
+					.changed_by(&value.expression)
+					.collect::<Vec<_>>()
+				{
+					let (owner, path) = body.expand_paths(&self.types, source, &[]);
+					self.exclusive(body, owner, &path, &initial, span);
+				}
+			}
+		}
+		for effect in &access.changes {
+			let position = match effect.root {
+				Root::Parameter(i) => i,
+				Root::Module(_) => continue,
+				Root::Requirement(ty) => {
+					let Some(i) = access
+						.requirements
+						.iter()
+						.position(|&required| required == ty)
+					else {
+						continue;
+					};
+					values.len() - access.requirements.len() + i
+				}
+			};
+			let Some(value) = values.get(position) else {
+				continue;
+			};
+			let mut check = |expression: &Expression| {
+				let mut path = Vec::new();
+				if let Some(local) = place(expression, Some(&mut path)) {
+					let (root, path) = body.expand_paths(&self.types, local, &path);
+					self.exclusive(body, root, &path, &code, span);
+				}
+			};
+			if let ExpressionKind::Gather(parts) = &value.expression.kind {
+				for item in parts {
+					check(&item.value);
+				}
+			} else {
+				check(&value.expression);
+			}
+		}
+	}
+
+	fn exclusive(
+		&mut self,
+		body: &mut Body,
+		root: LocalId,
+		paths: &[crate::checked::FieldPath],
+		code: &Code,
+		span: SourceSpan,
+	) {
+		let module = body.modules.iter().find(|(id, _)| *id == root).copied();
+		let shared = module.is_some()
+			|| body
+				.local(root)
+				.is_some_and(|s| s.is_module_value && !s.name.is_empty());
+		if shared && code.unknown
+			|| code.captures.iter().any(|&id| {
+				let (other, selection) = body.expand_paths(&self.types, id, &[]);
+				other == root
+					&& paths
+						.iter()
+						.any(|p| selection.iter().any(|s| overlaps(p, s)))
+			}) {
+			self.exclusive_error(span);
+		} else if let Some((_, owner)) = module {
+			if let Some(name) = self.globals.name_of(owner) {
+				for &parameter in &code.parameters {
+					let loan = (parameter, name);
+					if !body.access.interface.loans.contains(&loan) {
+						body.access.interface.loans.push(loan);
+					}
+				}
+			}
+			self.exclusive.push(Exclusive {
+				owner,
+				functions: code.functions.clone(),
+				span,
+			});
+		}
+	}
+
+	fn exclusive_error(&mut self, span: SourceSpan) {
+		self.error(codes::ARGUMENT_ALIAS, "The call can also reach this mutable argument through a module or callback. Pass an independent value", span);
+	}
+
+	pub(crate) fn check_exclusive_calls(&mut self) {
+		if self.exclusive.is_empty() {
+			return;
+		}
+		// Follow actual reads, rather than all signature dependencies. A
+		// dependent parameter already declares its overlap with its owner.
+		let edges: Vec<_> =
+			self.functions
+				.iter()
+				.map(|entry| {
+					let mut calls = Vec::new();
+					let mut reads = BTreeSet::new();
+					if let Some(function) = &entry.checked {
+						let body = &function.body;
+						body.block.any(&mut |visit| {
+							let local = match visit {
+								Visit::Expression(expr) => match &expr.kind {
+									ExpressionKind::Local(local)
+									| ExpressionKind::Is { local, .. } => Some(*local),
+									ExpressionKind::Call {
+										callee: Callee::Function(id),
+										..
+									}
+									| ExpressionKind::Closure(id, _) => {
+										calls.push(*id);
+										None
+									}
+									_ => None,
+								},
+								Visit::Statement(Statement::Assign { local, .. }) => Some(*local),
+								_ => None,
+							};
+							if let Some(id) = local {
+								let root = body.locals[id.0 as usize].item_of.unwrap_or(id);
+								if let Some((_, module)) =
+									body.modules.iter().find(|(slot, _)| *slot == root)
+								{
+									reads.insert(*module);
+									if matches!(
+										body.locals[root.0 as usize].value_type,
+										Type::Function(_)
+									) {
+										calls.push(*module);
+									}
+								}
+							}
+							false
+						});
+					}
+					(calls, reads)
+				})
+				.collect();
+		for check in std::mem::take(&mut self.exclusive) {
+			let mut pending = check.functions;
+			let mut seen = BTreeSet::new();
+			while let Some(id) = pending.pop_first() {
+				if seen.insert(id)
+					&& let Some((calls, reads)) = edges.get(id.0 as usize)
+				{
+					if reads.contains(&check.owner) {
+						self.exclusive_error(check.span);
+						break;
+					}
+					pending.extend(calls);
+				}
+			}
+		}
+	}
+}

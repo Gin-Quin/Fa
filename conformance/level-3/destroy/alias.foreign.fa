@@ -1,0 +1,5 @@
+type Handle = { id: Integer, function destroy = (self) => {} }
+let first = Handle { id = 1 }
+use borrowed = first
+let moved = first
+console.log(moved.id, borrowed.id) -- error: REF001

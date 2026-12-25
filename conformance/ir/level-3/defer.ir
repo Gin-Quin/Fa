@@ -1,0 +1,24 @@
+-- prints: end 2
+-- prints: failed
+-- prints: end 1
+-- prints: end 3
+file "scope.fa"
+entry main
+
+function main(): Void {
+	local first: Int53 = 1
+	defer_drop(first, end)
+	do {
+		local second: Int53 = 2
+		defer_drop(second, end)
+		throw "failed"
+	} catch error: String {
+		call console.log(error)
+	}
+	drop_if_live(first, end)
+	first = 3
+}
+
+function end(item: Int53): Void {
+	call console.log("end", item)
+}

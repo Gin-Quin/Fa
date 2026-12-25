@@ -83,6 +83,7 @@ impl<'tree> Checker<'tree> {
 			defaults: Vec::new(),
 			borrowed: Vec::new(),
 		});
+		outer.access.captures.bind(local, &value.expression);
 		outer.locals[local.0 as usize].local_function = Some(Box::new(public));
 		outer.locals[local.0 as usize].direct_function = matches!(&value.expression.kind,ExpressionKind::Closure(_,captures)
 			if captures.iter().all(|e|matches!(e.kind,ExpressionKind::Local(_))));
@@ -191,9 +192,14 @@ impl<'tree> Checker<'tree> {
 			};
 			defaults.push(default);
 		}
+		body.access.parameters = parameters.len();
+		if variadic {
+			body.access.variadic = Some(LocalId((parameters.len() - 1) as u32));
+		}
+		self.declare_requirements(&mut body, &signature.requirements)?;
 		let result = match signature.result_type {
 			Some(written) => {
-				let ty = self.written_in(&mut body, written, true)?;
+				let ty = self.return_type(&mut body, written)?;
 				Some(self.success_type(ty, self.span(written))?)
 			}
 			None if named_block => Some(Type::Void),
@@ -209,7 +215,40 @@ impl<'tree> Checker<'tree> {
 			None if named_block => Some(Type::Never),
 			None => None,
 		};
-		let contract = if let Some(expected) = expected
+		if signature.mutations.is_empty()
+			&& signature.invalidations.is_empty()
+			&& expected.is_some()
+			&& name.is_none()
+		{
+			body.access.infer = outer.access.borrowed_argument == Some(index);
+			body.access.infer_requirements = outer.access.captures.borrowed == Some(index)
+				|| !matches!(
+					syntax::view(self.tree, signature.body),
+					syntax::View::Block(_)
+				);
+			body.access.interface = (*expected?.contract.access).clone();
+			if signature.requirements.is_empty() {
+				self.wrapper_requirements(&mut body, &expected?.contract.access, span)?;
+			}
+			for (i, state) in body.locals.iter_mut().take(parameters.len()).enumerate() {
+				if body.access.infer || body.access.interface.mutates(i) {
+					state.kind = LocalKind::Mutable;
+				}
+			}
+		} else {
+			let infer = !matches!(
+				syntax::view(self.tree, signature.body),
+				syntax::View::Block(_)
+			) && signature.postconditions.is_empty();
+			self.declare_access(
+				&mut body,
+				parameters.len(),
+				&signature.mutations,
+				&signature.invalidations,
+				infer,
+			)?;
+		}
+		let mut contract = if let Some(expected) = expected
 			&& signature.preconditions.is_empty()
 			&& signature.postconditions.is_empty()
 			&& parameters == expected.parameters
@@ -217,6 +256,7 @@ impl<'tree> Checker<'tree> {
 		{
 			let inputs = expected.inputs(&mut body, 0)?;
 			expected.contract.assume(&mut body, &inputs);
+			expected.contract.record_entry(&mut body)?;
 			expected.contract.clone()
 		} else {
 			self.signature_contract(
@@ -300,6 +340,17 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
+				if name.is_none()
+					&& outer.access.captures.borrowed != Some(index)
+					&& let Some(code) = outer.facts.references.module_risk(outer, local)
+				{
+					self.error(
+						code,
+						"This closure may outlive the selected module element. Obtain it inside the closure",
+						span,
+					);
+					return None;
+				}
 				self.check_reference(outer, local, span)?;
 			}
 		}
@@ -307,6 +358,11 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|state| state.direct_function)
 			.collect();
+		let writes = body.access.captures.clone();
+		if name.is_none() && outer.access.captures.borrowed != Some(index) {
+			self.reject_captured_writes(&writes);
+		}
+		*contract.access = body.access.interface.clone();
 		let mut checked = checked_body(body, block.block)?;
 		for (i, default) in defaults.iter().enumerate() {
 			if let Some(DefaultArgument::Entry(default)) = default {
@@ -314,6 +370,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
+		outer.access.captures.register(function, writes);
 		let ty = self.types.function_type(FunctionType {
 			prints_arguments: false,
 			variadic,
@@ -455,6 +512,9 @@ impl<'tree> Checker<'tree> {
 						body.declare(text, name.span(), LocalKind::Parameter, Some(ty))
 				{
 					body.locals[inner.0 as usize].capture_from = Some(local);
+					if state.kind == LocalKind::Mutable {
+						body.locals[inner.0 as usize].kind = LocalKind::Mutable;
+					}
 					body.locals[inner.0 as usize].direct_function = state.direct_function;
 					body.locals[inner.0 as usize].local_function = state.local_function.clone();
 				}

@@ -1,0 +1,11 @@
+type Player = { score: Integer }
+function bump = (p: Player) mutates p.score => {
+	p.score += 1
+}
+function log = (p: Player) => console.log(p.score)
+type Update = (target: Player) => Void mutates target
+let change: Update = bump
+let show: Update = log
+mutable player: Player = { score = 1 }
+change(player)
+show(player) -- prints: 2

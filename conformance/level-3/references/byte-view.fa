@@ -1,0 +1,4 @@
+mutable bytes = "test".toUtf8()
+use middle = bytes[1..3]
+middle[0] = 65
+console.log(bytes[1], middle[0], middle.length) -- prints: 65 65 2

@@ -1,0 +1,17 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Label = { id: Integer, function destroy = (self) => console.log("label", self.id) }
+type Box<T> = {
+	name: String
+	item: T
+	function destroy = (self) => console.log(self.name)
+}
+do {
+	let first: Box<Handle> = { name = "first", item = Handle { id = 4 } }
+	let second: Box<Label> = { name = "second", item = Label { id = 7 } }
+	console.log(first.item.id, second.item.id)
+}
+-- prints: 4 7
+-- prints: second
+-- prints: label 7
+-- prints: first
+-- prints: drop 4

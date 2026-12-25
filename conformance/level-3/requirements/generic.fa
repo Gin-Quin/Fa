@@ -1,0 +1,7 @@
+type Cache<T> = { name: String }
+function show = () requires numbers: Cache<Integer>, strings: Cache<String> => {
+	console.log(numbers.name, strings.name)
+}
+provide Cache<String> = { name = "strings" }
+provide Cache<Integer> = { name = "numbers" }
+show() -- prints: numbers strings

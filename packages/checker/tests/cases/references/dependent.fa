@@ -1,0 +1,6 @@
+function read = (items: Array<Integer>, slot: Integer in items) => slot
+let numbers = [1, 2]
+let other = [3]
+console.log(read(numbers, numbers[0]))
+console.log(read(numbers, other[0])) -- error: REF020
+console.log(read(numbers, 4))        -- error: REF020

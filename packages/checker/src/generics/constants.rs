@@ -30,6 +30,23 @@ enum Data {
 }
 
 impl Constant {
+	pub(super) fn spelling(&self) -> String {
+		match &self.data {
+			Data::Integer(n) => n.to_string(),
+			Data::Boolean(b) => b.to_string(),
+			Data::String(s) => format!("{s:?}"),
+			Data::Flags(bits) => bits.to_string(),
+			Data::Array(items) | Data::Object(items) => format!(
+				"[{}]",
+				items
+					.iter()
+					.map(Self::spelling)
+					.collect::<Vec<_>>()
+					.join(",")
+			),
+		}
+	}
+
 	fn read(value: &Expression) -> Option<Self> {
 		let ty = value.value_type;
 		let data = match &value.kind {

@@ -1,0 +1,12 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Tree = Union {
+	Leaf = Handle
+	Children = Array<Tree>
+}
+do {
+	let _tree = Tree.Children([Tree.Leaf(Handle { id = 4 }), Tree.Leaf(Handle { id = 5 })])
+	console.log("tree")
+}
+-- prints: tree
+-- prints: drop 4
+-- prints: drop 5

@@ -1,0 +1,12 @@
+type Problem = Errors { Empty }
+function require = (flag: Boolean) throws Problem => {
+	if flag { throw Problem.Empty }
+}
+function select = (flag: Boolean): Array<Integer> => {
+	let items = [8, 2]
+	do {
+		require(flag)
+		items
+	} catch _ => items
+}
+console.log(select(true), select(false)) -- prints: [8, 2] [8, 2]

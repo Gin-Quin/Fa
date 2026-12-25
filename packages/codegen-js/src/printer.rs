@@ -1,7 +1,7 @@
 //! The text of the JavaScript tree: tabs, semicolons, double quotes, braces always, and the
 //! parentheses the precedence needs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fa_ir::{
 	Builtin, FloatFunction, FunctionId, Kind, Label, LocalId, Place, Program, Type, field_names,
@@ -34,7 +34,12 @@ const UNARY: u8 = 13;
 const PRIMARY: u8 = 14;
 
 pub fn print(module: &Module, program: &Program, names: &Names) -> String {
+	let layouts = (0..program.layouts.definitions().len())
+		.map(|i| program.layouts.reference(i))
+		.collect::<Vec<_>>();
 	let mut printer = Printer {
+		layouts: &layouts,
+		fragments: false,
 		rounds_integers: module.rounds_integers,
 		program,
 		names,
@@ -43,6 +48,13 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		calls_stop: false,
 		fails: false,
 		function: module.top_level.id,
+		mutable_modules: program
+			.functions
+			.iter()
+			.flat_map(|f| f.mutable_modules().map(|(_, id)| id))
+			.collect(),
+		imports: BTreeMap::new(),
+		selections: BTreeMap::new(),
 		assigned: Vec::new(),
 		references: Vec::new(),
 		rebound: Vec::new(),
@@ -77,6 +89,9 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		printer.entries(module);
 	}
 	sections.push(std::mem::take(&mut printer.output));
+	if printer.helpers.contains_key(&Helper::TreeText) {
+		sections.push(printer.layout_text());
+	}
 	if printer.helpers.contains_key(&Helper::CheckedPower)
 		|| printer.helpers.contains_key(&Helper::RoundedBigPower)
 	{
@@ -123,6 +138,8 @@ struct Reference {
 }
 
 struct Printer<'program> {
+	layouts: &'program [Type],
+	fragments: bool,
 	rounds_integers: bool,
 	program: &'program Program,
 	names: &'program Names,
@@ -135,6 +152,9 @@ struct Printer<'program> {
 	/// The function whose statements are printed, with the locals it assigns again and the
 	/// labels of the loops around the current statement.
 	function: FunctionId,
+	mutable_modules: BTreeSet<FunctionId>,
+	imports: BTreeMap<LocalId, String>,
+	selections: BTreeMap<LocalId, (Place, String)>,
 	assigned: Vec<bool>,
 	/// Direct JavaScript destinations, resolved when a borrow is printed.
 	references: Vec<Option<Reference>>,
@@ -146,6 +166,28 @@ struct Printer<'program> {
 }
 
 impl<'program> Printer<'program> {
+	/// In a recursive layout, concatenate fragments on the explicit stack in
+	/// `$treeText`. Generate the same field names and scalar formatting as
+	/// for nonrecursive types, with each child deferred until its turn.
+	fn layout_text(&mut self) -> String {
+		self.fragments = true;
+		self.line("function $treeParts($layout, $node) {");
+		self.line("\tconst $child = (layout, value) => ({ layout, value });");
+		self.line("\tswitch ($layout) {");
+		for (index, edge) in self.layouts.iter().enumerate() {
+			let shape = edge.unfold();
+			self.callbacks.push(vec![("$node".into(), shape)]);
+			let expression = crate::translate::layout_text(shape);
+			let parts = self.expression(&expression, 0);
+			self.callbacks.pop();
+			self.line(&format!("\t\tcase {index}: return {parts};"));
+		}
+		self.line("\t}");
+		self.line("}");
+		self.fragments = false;
+		std::mem::take(&mut self.output)
+	}
+
 	fn entries(&mut self, module: &Module) {
 		if module.tests.is_empty() {
 			self.enter(&module.top_level);
@@ -163,14 +205,21 @@ impl<'program> Printer<'program> {
 	fn function(&mut self, function: &Function) {
 		self.enter(function);
 		let parameters: Vec<&str> = (0..self.program.function(function.id).parameter_count)
-			.map(|index| self.local(LocalId(index as u32)))
+			.map(|index| self.names.local(function.id, LocalId(index as u32)))
 			.collect();
-		let header = format!(
-			"function {}({}) {{",
-			self.names.function(function.id),
-			parameters.join(", ")
-		);
-		self.line(&header);
+		let name = self.names.function(function.id);
+		if schedules_children(&function.body) {
+			self.helpers.entry(Helper::Drain).or_default();
+			let input = parameters[0];
+			self.line(&format!("function {name}({input}, $pending) {{"));
+			self.depth += 1;
+			self.line(&format!(
+				"if ($pending === undefined) return $drain({name}, {input});"
+			));
+			self.depth -= 1;
+		} else {
+			self.line(&format!("function {name}({}) {{", parameters.join(", ")));
+		}
 		self.block(&function.body);
 		self.line("}");
 	}
@@ -179,12 +228,37 @@ impl<'program> Printer<'program> {
 		self.function = function.id;
 		self.assigned = vec![false; self.program.function(function.id).locals.len()];
 		self.references = vec![None; self.assigned.len()];
+		self.selections.clear();
 		self.rebound = vec![false; self.assigned.len()];
 		mark_assigned(&function.body, &mut self.assigned, &mut self.rebound);
+		let source = self.program.function(function.id);
+		self.imports = source
+			.mutable_modules()
+			.map(|(local, id)| (local, format!("$modules[{}].value", id.index())))
+			.collect();
+		for (i, parameter) in source.parameters().iter().enumerate() {
+			if parameter.ownership == fa_ir::Ownership::Mutable {
+				let local = LocalId(i as u32);
+				self.imports.insert(
+					local,
+					format!("{}.value", self.names.local(function.id, local)),
+				);
+			}
+		}
+		mark_loans(&source.body, &mut self.assigned);
+		for statement in &source.body.statements {
+			if let fa_ir::Statement::Expose { local, initializer } = statement
+				&& self.mutable_modules.contains(initializer)
+			{
+				self.assigned[local.index()] = true;
+			}
+		}
 	}
 
 	fn local(&self, local: LocalId) -> &str {
-		self.names.local(self.function, local)
+		self.imports
+			.get(&local)
+			.map_or_else(|| self.names.local(self.function, local), String::as_str)
 	}
 
 	fn root(&self, local: LocalId) -> (&str, &'program Type) {
@@ -213,9 +287,19 @@ impl<'program> Printer<'program> {
 			&& let Some(reference) = &self.references[local.index()]
 		{
 			let mut indices = reference.indices.iter();
-			let path =
-				self.path_with_indices(&reference.place, 0, |_| indices.next().unwrap().clone());
-			let target = format!("{}{path}", self.local(reference.place.local));
+			let target = self.path_with_indices(
+				&reference.place,
+				0,
+				self.local(reference.place.local),
+				|_, ty, prefix| {
+					let key = indices.next().unwrap();
+					if matches!(ty, Type::Map(_) | Type::Set(_)) {
+						format!("$keyIndex({prefix}, {key})")
+					} else {
+						key.clone()
+					}
+				},
+			);
 			if !writing && let Some(present) = &reference.present {
 				return format!("({present} ? {target} : undefined)");
 			}
@@ -229,7 +313,7 @@ impl<'program> Printer<'program> {
 	}
 
 	fn path(&self, place: &Place, skip: usize) -> String {
-		self.path_with_indices(place, skip, |index| self.index(index))
+		self.path_with_indices(place, skip, "", |index, _, _| self.index(index))
 	}
 
 	fn index(&self, index: &fa_ir::Operand) -> String {
@@ -251,9 +335,10 @@ impl<'program> Printer<'program> {
 		&self,
 		place: &Place,
 		mut skip: usize,
-		mut index_name: impl FnMut(&fa_ir::Operand) -> String,
+		root: &str,
+		mut index_name: impl FnMut(&fa_ir::Operand, &Type, &str) -> String,
 	) -> String {
-		let mut text = String::new();
+		let mut text = root.to_owned();
 		place
 			.resolve_from(self.root(place.local).1, |record, step| {
 				if skip > 0 {
@@ -282,9 +367,15 @@ impl<'program> Printer<'program> {
 							text.push_str(name);
 						}
 					}
+					fa_ir::PathStep::View(bounds) => {
+						let first = index_name(&bounds[0], record.value_type, &text);
+						let end = index_name(&bounds[1], record.value_type, &text);
+						text = format!("$view({text}, {first}, {end})");
+					}
 					fa_ir::PathStep::Index(index) | fa_ir::PathStep::Byte(index) => {
+						let position = index_name(index, record.value_type, &text);
 						text.push('[');
-						text.push_str(&index_name(index));
+						text.push_str(&position);
 						text.push(']');
 					}
 				}
@@ -334,6 +425,9 @@ impl<'program> Printer<'program> {
 		self.callbacks.push(bindings);
 		let text = self.expression_outside_block(body);
 		self.callbacks.pop();
+		if self.fragments && matches!(method, Iteration::Join) {
+			return format!(r#"{source}.map(({parameters}, $i) => [$i ? ", " : "", {text}])"#);
+		}
 		let name = match method {
 			Iteration::Join | Iteration::Map => "map",
 			Iteration::Every(_) => "every",
@@ -360,15 +454,279 @@ impl<'program> Printer<'program> {
 		self.depth -= 1;
 	}
 
+	/// One try per block, even for thousands of declarations. Only
+	/// registrations reached before a failure run, in reverse order.
 	fn statements(&mut self, statements: &[Statement]) {
-		for statement in statements {
+		let mut remaining = statements.iter();
+		for statement in remaining.by_ref() {
+			if let Statement::Defer { local, destructor } = statement {
+				self.protected(*local, *destructor, remaining.as_slice());
+				return;
+			}
 			self.statement(statement);
 		}
+	}
+
+	fn protected(&mut self, first: LocalId, destructor: FunctionId, statements: &[Statement]) {
+		let mut registered = vec![(first, destructor)];
+		let mut hoisted = BTreeSet::new();
+		for statement in statements {
+			if let Statement::Defer { local, destructor } = statement {
+				registered.push((*local, *destructor));
+				hoisted.insert(*local);
+			}
+		}
+		// Declarations reached later need a binding visible to finally.
+		// A count also distinguishes later loop rounds and failed stores.
+		let count = self.parameter("deferred");
+		if registered.len() > 1 {
+			self.line(&format!("let {count} = 1;"));
+			for statement in statements {
+				if let Statement::Declare { local, .. } = statement
+					&& hoisted.contains(local)
+				{
+					self.line(&format!("let {};", self.local(*local)));
+				}
+			}
+		}
+		self.line("try {");
+		self.depth += 1;
+		let mut reached = 1;
+		for statement in statements {
+			match statement {
+				Statement::Declare { local, value } if hoisted.contains(local) => {
+					if let Some(value) = value {
+						let value = self.expression(value, CONDITIONAL);
+						self.line(&format!("{} = {value};", self.local(*local)));
+					}
+				}
+				Statement::Defer { .. } => {
+					reached += 1;
+					self.line(&format!("{count} = {reached};"));
+				}
+				_ => self.statement(statement),
+			}
+		}
+		self.depth -= 1;
+		self.line("} finally {");
+		self.depth += 1;
+		for (i, (local, destructor)) in registered.into_iter().enumerate().rev() {
+			let active = if i == 0 {
+				String::new()
+			} else {
+				format!("{count} > {i} && ")
+			};
+			self.line(&format!(
+				"if ({active}$live${}) {}({});",
+				local.0,
+				self.names.function(destructor),
+				self.local(local)
+			));
+		}
+		self.depth -= 1;
+		self.line("}");
+	}
+
+	/// Convert the suffix below an owner to field names and frozen keys.
+	/// A forwarded selection carries only this suffix across the next call.
+	/// A table borrow captures the logical key. Deleting a different entry
+	/// may move the physical row without invalidating the borrow.
+	fn capture_keys(
+		&mut self,
+		place: &Place,
+		indices: &mut [String],
+		inherited: usize,
+	) -> Vec<usize> {
+		let mut position = 0;
+		let mut keys = Vec::new();
+		if place
+			.path
+			.iter()
+			.any(|step| matches!(step, fa_ir::PathStep::View(_)))
+		{
+			self.helpers.entry(Helper::View).or_default();
+		}
+		self.path_with_indices(place, 0, self.local(place.local), |_, ty, prefix| {
+			let i = position;
+			position += 1;
+			if !matches!(ty, Type::Map(_) | Type::Set(_)) {
+				return indices[i].clone();
+			}
+			let base = prefix;
+			if i >= inherited {
+				let field = if matches!(ty, Type::Map(_)) {
+					"?.[0]"
+				} else {
+					""
+				};
+				indices[i] = format!("{base}[{}]{field}", indices[i]);
+			}
+			keys.push(i);
+			format!("$keyIndex({base}, {})", indices[i])
+		});
+		if !keys.is_empty() {
+			self.helpers.entry(Helper::KeyIndex).or_default();
+		}
+		keys
+	}
+
+	fn selection(&mut self, source: &fa_ir::Selected) -> (String, u8) {
+		let mut place = source.place.clone();
+		let mut indices = Vec::new();
+		let mut tests = Vec::new();
+		if let Some(reference) = &self.references[place.local.index()] {
+			indices.extend_from_slice(&reference.indices);
+			if let Some(present) = &reference.present {
+				tests.push(present.clone());
+			}
+			let mut base = reference.place.clone();
+			base.path.extend(place.path);
+			place = base;
+		}
+		if let Some(guard) = &source.guard {
+			let test = match guard {
+				fa_ir::Operand::Constant(fa_ir::Constant::Boolean(b)) => b.to_string(),
+				_ => self.place(guard.place().expect("checked guard")),
+			};
+			tests.push(test);
+		}
+		let inherited = indices.len();
+		indices.extend(source.place.indices().map(|operand| self.index(operand)));
+		for i in self.capture_keys(&place, &mut indices, inherited) {
+			indices[i] = format!(
+				"(($key) => $table => $table[$keyIndex($table, $key)])({})",
+				indices[i]
+			);
+		}
+		let mut indices = indices.into_iter();
+		let mut keys = Vec::new();
+		// The selected place may have a dynamic prefix itself. Pass only
+		// the keys *below* this call's owner, which can be a prefix of
+		// that dynamic selection or the very binding it was made from.
+		let mut skip = source.owner.path.len();
+		let mut trim = None;
+		let mut owner = source.owner.local;
+		if let Some(reference) = &self.references[owner.index()] {
+			owner = reference.place.local;
+			skip += reference.place.path.len();
+		}
+		if owner != place.local
+			&& let Some((_, selection)) = self.selections.get(&place.local)
+		{
+			keys.push(format!("...{selection}"));
+			if let Some((_, prefix)) = self.selections.get(&owner) {
+				trim = Some(format!("{prefix}.length"));
+			}
+			skip = 0;
+		}
+		place
+			.resolve(self.program.function(self.function), |record, step| {
+				let key = match step {
+					fa_ir::PathStep::Position(i) if !inline_data(record.value_type) => {
+						Some(quoted(&record.fields[i - record.offset].name))
+					}
+					fa_ir::PathStep::Shared { name, .. } => Some(quoted(name)),
+					fa_ir::PathStep::View(_) => {
+						let start = indices.next().unwrap();
+						let end = indices.next().unwrap();
+						Some(format!(
+							"(($a, $b) => $o => ({{ value: $view($o, $a, $b) }}))({start}, {end}), \"value\""
+						))
+					}
+					fa_ir::PathStep::Byte(_) | fa_ir::PathStep::Index(_) => indices.next(),
+					_ => None,
+				};
+				if skip > 0 {
+					skip -= 1;
+				} else if let Some(key) = key {
+					keys.push(key);
+				}
+			})
+			.expect("checked selection");
+		let mut result = format!("[{}]", keys.join(", "));
+		if let Some(trim) = trim {
+			result.push_str(&format!(".slice({trim})"));
+		}
+		if tests.is_empty() {
+			(result, PRIMARY)
+		} else {
+			(
+				format!("{} ? {result} : undefined", tests.join(" && ")),
+				CONDITIONAL,
+			)
+		}
+	}
+
+	/// Keep the final access assignable. In particular a replacement of
+	/// an inline object does not leave a reference pointing at its old copy.
+	fn resolve(&mut self, local: LocalId, owner: &Place, path: String, rebind: bool) {
+		let name = format!("$keys${}", local.0);
+		let mutable = self.rebound[local.index()];
+		let keyword = if rebind {
+			""
+		} else if mutable {
+			"let "
+		} else {
+			"const "
+		};
+		self.line(&format!("{keyword}{name} = {path};"));
+		let present = self
+			.root(local)
+			.1
+			.has_none()
+			.then(|| format!("$present${}", local.0));
+		if let Some(test) = &present {
+			self.line(&format!("{keyword}{test} = {name} !== undefined;"));
+		}
+		if rebind {
+			return;
+		}
+		let root = self.place(owner);
+		let parent = format!(
+			"{name}.slice(0, -1).reduce(($o, $k) => typeof $k === \"function\" ? $k($o) : $o[$k], {root})"
+		);
+		let target = if self.root(local).1.accepts(self.place_type(owner)) {
+			// The empty path selects the root itself, including on a later
+			// reseat. Keep both arms writable with the same final subscript.
+			format!(
+				"({name}.length ? {parent} : {{ get value() {{ return {root}; }}, set value($v) {{ {root} = $v; }} }})[{name}.at(-1) ?? \"value\"]"
+			)
+		} else {
+			format!("{parent}[{name}.at(-1)]")
+		};
+		self.imports.insert(local, target);
+		self.selections.insert(local, (owner.clone(), name));
+		self.references[local.index()] = Some(Reference {
+			place: local.into(),
+			indices: Vec::new(),
+			present,
+		});
 	}
 
 	/// Capture indices at the declaration. The root and inline fields stay
 	/// live, including when a later assignment replaces the whole object.
 	fn borrow(&mut self, local: LocalId, place: &Place, rebind: bool, guard: Option<&Expression>) {
+		if let Some((owner, mut path)) = self.selections.get(&place.local).cloned()
+			&& (place.path.is_empty() || self.rebound[place.local.index()])
+		{
+			// A subplace of a movable selection freezes its parent's keys
+			// too. Reading them again after `reuse` would select a sibling.
+			if !place.path.is_empty() {
+				path = self
+					.selection(&fa_ir::Selected {
+						owner: owner.clone(),
+						place: place.clone(),
+						guard: None,
+					})
+					.0;
+			}
+			if let Some(guard) = guard {
+				let test = self.expression(guard, CONDITIONAL);
+				path = format!("{test} ? {path} : undefined");
+			}
+			self.resolve(local, &owner, path, rebind);
+			return;
+		}
 		let mut reference = self.references[place.local.index()]
 			.clone()
 			.unwrap_or_else(|| Reference {
@@ -393,6 +751,7 @@ impl<'program> Printer<'program> {
 		reference
 			.indices
 			.extend(place.indices().map(|index| self.index(index)));
+		let keys = self.capture_keys(&reference.place, &mut reference.indices, inherited);
 		if rebind {
 			let previous = self.references[local.index()]
 				.as_ref()
@@ -431,7 +790,7 @@ impl<'program> Printer<'program> {
 			let stable = if position < inherited {
 				!self.rebound[place.local.index()]
 			} else {
-				matches!(source, fa_ir::Operand::Constant(_))
+				!keys.contains(&position) && matches!(source, fa_ir::Operand::Constant(_))
 			};
 			if !mutable && stable {
 				continue;
@@ -451,6 +810,15 @@ impl<'program> Printer<'program> {
 				rebind,
 				guard,
 			} => self.borrow(*local, place, *rebind, guard.as_ref()),
+			Statement::Resolve {
+				local,
+				owner,
+				selection,
+				rebind,
+			} => {
+				let path = self.expression(selection, CONDITIONAL);
+				self.resolve(*local, owner, path, *rebind);
+			}
 			Statement::ClearReference(local) => {
 				let name = self.references[local.index()]
 					.as_ref()
@@ -465,6 +833,21 @@ impl<'program> Printer<'program> {
 			} => {
 				let keyword = if *declare { "let " } else { "" };
 				self.line(&format!("{keyword}$live${} = {value};", local.0));
+			}
+			Statement::Defer { .. } => unreachable!("handled by the enclosing block"),
+			Statement::DeferChild { place, destructor } => {
+				let value = self.place(place);
+				self.line(&format!(
+					"if ({value} !== undefined) $pending.push({}, {value});",
+					self.names.function(*destructor)
+				));
+			}
+			Statement::Finalize { place, destructor } => {
+				let value = self.place(place);
+				self.line(&format!(
+					"if ({value} !== undefined) {}({value});",
+					self.names.function(*destructor)
+				));
 			}
 			Statement::Drop {
 				local,
@@ -496,6 +879,9 @@ impl<'program> Printer<'program> {
 				local,
 				value: Some(value),
 			} => {
+				if self.imports.contains_key(local) {
+					return;
+				}
 				let keyword = if self.assigned[local.index()] {
 					"let"
 				} else {
@@ -628,6 +1014,18 @@ impl<'program> Printer<'program> {
 	fn expression(&mut self, expression: &Expression, minimum: u8) -> String {
 		let (text, precedence) = match expression {
 			Expression::Caught => (format!("{CAUGHT}.value"), PRIMARY),
+			Expression::Take(value, places) => {
+				let value = self.expression(value, CONDITIONAL);
+				let wipe = places
+					.iter()
+					.map(|place| format!("{} = undefined;", self.place(place)))
+					.collect::<Vec<_>>()
+					.join(" ");
+				(
+					format!("(($v) => {{ {wipe} return $v; }})({value})"),
+					PRIMARY,
+				)
+			}
 			Expression::Place(place) => (self.place(place), PRIMARY),
 			Expression::Optional { base, place, start } => {
 				let base = self.expression(base, PRIMARY);
@@ -692,6 +1090,39 @@ impl<'program> Printer<'program> {
 				(format!("{}{access}", self.place(place)), PRIMARY)
 			}
 			Expression::TagIdentifier(name) => (self.names.tag(name).to_string(), PRIMARY),
+			Expression::Select(source) => self.selection(source),
+			Expression::Forward(place) => (self.place(place), PRIMARY),
+			Expression::Gather(parts, mutable) => {
+				let items = parts
+					.iter()
+					.map(|part| {
+						let value = self.place(&part.place);
+						if part.spread {
+							format!("...{value}")
+						} else {
+							value
+						}
+					})
+					.collect::<Vec<_>>()
+					.join(", ");
+				if *mutable {
+					(format!("{{ value: [{items}] }}"), PRIMARY)
+				} else {
+					(format!("[{items}]"), PRIMARY)
+				}
+			}
+			Expression::Loan { place, target } => {
+				let source = self.place(place);
+				let destination =
+					format!("{}{}", self.access(place.local, true), self.path(place, 0));
+				let view = self.writable_view(place, target, source);
+				(
+					format!(
+						"{{ get value() {{ return {view}; }}, set value($v) {{ {destination} = $v; }} }}"
+					),
+					PRIMARY,
+				)
+			}
 			Expression::Copy { place, target } => self.copy(place, target),
 			Expression::ProjectCall {
 				callee,
@@ -876,11 +1307,34 @@ impl<'program> Printer<'program> {
 			// A test module receives the entry selector from the runner.
 			Callee::Arguments if !self.program.tests.is_empty() => return "[]".to_owned(),
 			Callee::Arguments => return "process.argv.slice(2)".to_owned(),
+			Callee::Module(id) if self.mutable_modules.contains(&id) => {
+				return format!("$modules[{}].read()", id.index());
+			}
 			Callee::Module(id) => return format!("$modules[{}]()", id.index()),
 			Callee::Expose(id, local) => {
 				let ty = &self.program.function(id).result;
 				let (snapshot, _) = self.copy(&local.into(), ty);
+				if self.mutable_modules.contains(&id) {
+					let name = self.local(local);
+					return format!(
+						"$modules[{}] = {{ get value() {{ return {name}; }}, set value($v) {{ {name} = $v; }}, read: () => ({snapshot}) }}",
+						id.index()
+					);
+				}
 				return format!("$modules[{}] = () => ({snapshot})", id.index());
+			}
+			Callee::Capture(function) => {
+				let rest = self.parameter("args");
+				let mut captures = arguments
+					.iter()
+					.map(|arg| self.expression(arg, CONDITIONAL))
+					.collect::<Vec<_>>();
+				captures.push(format!("...{rest}"));
+				return format!(
+					"((...{rest}) => {}({}))",
+					self.names.function(function),
+					captures.join(", ")
+				);
 			}
 			Callee::Bind(function) => {
 				let name = self.names.function(function);
@@ -900,6 +1354,10 @@ impl<'program> Printer<'program> {
 			Callee::Transform(operation) => return self.transform(operation, arguments),
 			Callee::Builtin(Builtin::ConsoleLog) => "console.log",
 			Callee::Builtin(Builtin::ConsoleError) => "console.error",
+			Callee::Builtin(Builtin::ArraySwap) => {
+				self.helpers.entry(Helper::ArraySwap).or_default();
+				helpers::name(Helper::ArraySwap)
+			}
 			Callee::Builtin(Builtin::TablePut) => {
 				self.helpers.entry(Helper::TablePut).or_default();
 				helpers::name(Helper::TablePut)
@@ -926,6 +1384,11 @@ impl<'program> Printer<'program> {
 					_ => unreachable!("array method"),
 				};
 			}
+			Callee::Helper {
+				helper: Helper::TreeText,
+				..
+			} if self.fragments => "$child",
+			Callee::String if self.fragments => return self.expression(&arguments[0], CONDITIONAL),
 			Callee::Helper {
 				helper,
 				explicit_bounds,
@@ -966,10 +1429,24 @@ impl<'program> Printer<'program> {
 			Callee::RoundToFloat32 => "Math.fround",
 			Callee::FromCodePoint => "String.fromCodePoint",
 		};
+		let positions = arguments
+			.iter()
+			.enumerate()
+			.filter(|(_, arg)| matches!(arg, Expression::Forward(_)))
+			.map(|(i, _)| i.to_string())
+			.collect::<Vec<_>>();
 		let arguments: Vec<String> = arguments
 			.iter()
 			.map(|argument| self.expression(argument, CONDITIONAL))
 			.collect();
+		if !positions.is_empty() {
+			self.helpers.entry(Helper::Forward).or_default();
+			return format!(
+				"$forward({callee}, [{}], {})",
+				positions.join(", "),
+				arguments.join(", ")
+			);
+		}
 		format!("{callee}({})", arguments.join(", "))
 	}
 
@@ -979,6 +1456,16 @@ impl<'program> Printer<'program> {
 			[] => return quoted(""),
 			[TemplatePart::Text(literal)] => return quoted(literal),
 			_ => {}
+		}
+		if self.fragments {
+			let parts: Vec<_> = parts
+				.iter()
+				.map(|part| match part {
+					TemplatePart::Text(literal) => quoted(literal),
+					TemplatePart::Value(value) => self.expression(value, 0),
+				})
+				.collect();
+			return format!("[{}]", parts.join(", "));
 		}
 		let mut text = String::from("`");
 		for part in parts {
@@ -1031,9 +1518,47 @@ impl<'program> Printer<'program> {
 		entries
 	}
 
+	/// A structural view exposes exactly the promised fields. A setter
+	/// changes their original slots even when control leaves by throwing.
+	fn writable_view(&self, place: &Place, target: &Type, source: String) -> String {
+		let from = self.place_type(place);
+		if from == target {
+			return source;
+		}
+		let Some((given, expected)) = crate::tree::copied_records(from, target)
+			.find(|(given, _)| given.value_type.kind() == Some(Kind::Object))
+		else {
+			return source;
+		};
+		let mut entries = Vec::new();
+		for (index, field) in expected.fields.iter().enumerate() {
+			let position = field
+				.position_in(given.fields, index)
+				.expect("accepted field");
+			let mut part = place.clone();
+			part.push_field(given.offset + position);
+			let access = self.place(&part);
+			let read = self.writable_view(&part, &field.value_type, access.clone());
+			let key = quoted(&field.name);
+			entries.push(format!(
+				"get [{key}]() {{ return {read}; }}, set [{key}]($v) {{ {access} = $v; }}"
+			));
+		}
+		let result = format!("{{ {} }}", entries.join(", "));
+		if from.has_none() {
+			format!("{source} === undefined ? undefined : {result}")
+		} else {
+			result
+		}
+	}
+
 	fn copy(&mut self, place: &Place, target: &Type) -> (String, u8) {
 		let source_type = self.place_type(place);
 		let source = self.place(place);
+		if target.recursive_member() && source_type.recursive_member() {
+			self.helpers.entry(Helper::TreeCopy).or_default();
+			return (format!("$treeCopy({source})"), PRIMARY);
+		}
 		let mut scalar = source_type
 			.shared(target)
 			.filter(|(member, _)| member.fields().is_none());
@@ -1213,9 +1738,53 @@ fn needs_label(body: &[Statement], label: Label, nested: bool) -> bool {
 	})
 }
 
+fn mark_loans(block: &fa_ir::Block, assigned: &mut [bool]) {
+	for statement in &block.statements {
+		for input in statement.inputs() {
+			if let fa_ir::Operand::Borrow(place) = input
+				&& place.path.is_empty()
+			{
+				assigned[place.local.index()] = true;
+			}
+		}
+		match statement {
+			fa_ir::Statement::If {
+				then_block: first,
+				else_block: second,
+				..
+			}
+			| fa_ir::Statement::Catch {
+				body: first,
+				handler: second,
+				..
+			} => {
+				mark_loans(first, assigned);
+				mark_loans(second, assigned);
+			}
+			fa_ir::Statement::Loop { body, .. } => mark_loans(body, assigned),
+			_ => {}
+		}
+	}
+}
+
+fn schedules_children(body: &[Statement]) -> bool {
+	body.iter().any(|statement| {
+		matches!(statement, Statement::DeferChild { .. })
+			|| statement
+				.blocks()
+				.iter()
+				.any(|child| schedules_children(child))
+	})
+}
+
 fn mark_assigned(statements: &[Statement], assigned: &mut [bool], rebound: &mut [bool]) {
 	for statement in statements {
 		if let Statement::ClearReference(local)
+		| Statement::Resolve {
+			local,
+			rebind: true,
+			..
+		}
 		| Statement::Borrow {
 			local,
 			rebind: true,
@@ -1227,7 +1796,9 @@ fn mark_assigned(statements: &[Statement], assigned: &mut [bool], rebound: &mut 
 		if let Statement::Drop { local, .. } = statement {
 			assigned[local.index()] = true;
 		}
-		if let Statement::Borrow { place, .. } | Statement::Assign { place, .. } = statement
+		if let Statement::Borrow { place, .. }
+		| Statement::Resolve { owner: place, .. }
+		| Statement::Assign { place, .. } = statement
 			&& place.path.is_empty()
 		{
 			assigned[place.local.index()] = true;

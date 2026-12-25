@@ -3,17 +3,17 @@ namespace counter = {
 	mutable history: Array<Integer> = []
 	mutable seen: Set<Integer> = []
 	function increment = () => {
-		count += 1 -- error: E-LEVEL-1
-		history.push(count) -- error: E-LEVEL-1
-		seen.add(count) -- error: E-LEVEL-1
-		history.deleteWhere((n) => n == 0) -- error: E-LEVEL-1
+		count += 1                         -- error: EFF003
+		history.push(count)                -- error: EFF003
+		seen.add(count)                    -- error: EFF003
+		history.deleteWhere((n) => n == 0) -- error: EFF003
 	}
 }
 function reset = () => {
-	counter.count = 0 -- error: E-LEVEL-1
+	counter.count = 0 -- error: EFF003
 }
 function overwrite = () => {
 	for item in counter.history {
-		item = 0 -- error: E-LEVEL-1
+		item = 0 -- error: EFF003
 	}
 }

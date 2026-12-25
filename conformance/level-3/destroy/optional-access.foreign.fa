@@ -1,0 +1,16 @@
+type Resource = {
+	score: Integer
+	function bonus = (self) mutates self.score => { self.score += 10 }
+	function destroy = (self) => console.log("drop", self.score)
+}
+function make = (score: Integer): Resource? => if score > 0 { Resource { score } } else { none }
+function run = () => {
+	make(1)?.bonus()
+	mutable items: Array<Resource?> = [Resource { score = 2 }, none]
+	items[0]?.bonus()
+	items[1]?.bonus()
+	console.log(items[0]?.score)
+}
+run() -- prints: drop 11
+-- prints: 12
+-- prints: drop 12

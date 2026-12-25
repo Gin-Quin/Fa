@@ -1,0 +1,13 @@
+type Item = { score: Integer }
+function run = (item: Item, action: () => Void) mutates item => {
+	item.score += 1
+	action()
+}
+function f = () => console.log("called")
+mutable item = Item { score = 1 }
+mutable stored = f
+run(item, stored) -- error: REF013
+function useHandler = (handler: () => Void) mutates item => {
+	run(item, handler) -- error: REF013
+}
+useHandler(f)

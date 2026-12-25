@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: { a: Int53, b: Int53 } = record(2, 3)
+	loop @0 {
+		local y: Int53 = move(x.a)
+		continue @0
+	}
+}

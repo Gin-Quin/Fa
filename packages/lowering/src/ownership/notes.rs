@@ -1,0 +1,259 @@
+//! The representation erases some source distinctions, including the
+//! capacity of an inline array. Keep their types and exact diagnostic
+//! locations alongside the IR until ownership has been decided.
+
+use fa_checker::SourceSpan;
+use fa_checker::checked::{Category, Expression, ExpressionKind, ObjectPart, Type, Types};
+use fa_ir::{LocalId, Statement};
+
+#[derive(Clone, Copy)]
+pub(super) struct Source {
+	pub span: SourceSpan,
+	pub ty: Type,
+}
+
+impl From<&Expression> for Source {
+	fn from(value: &Expression) -> Self {
+		Self {
+			span: value.span,
+			ty: value.value_type,
+		}
+	}
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Site {
+	pub(super) source: Option<Source>,
+	inputs: Vec<Source>,
+	pub(super) ends: Vec<LocalId>,
+	pub(super) replaced: Option<Type>,
+	pub(super) put: Option<Type>,
+	pub(super) omitted: Vec<(fa_ir::Place, Type, Type)>,
+}
+
+impl Site {
+	pub(super) fn span(&self) -> SourceSpan {
+		self.source
+			.map_or(SourceSpan::new(0, 0), |source| source.span)
+	}
+	pub(super) fn input(&self, index: usize) -> Option<Source> {
+		self.inputs.get(index).copied().or(self.source)
+	}
+
+	fn at(value: &Expression, types: &Types) -> Self {
+		use ExpressionKind::*;
+		let inputs = match &value.kind {
+			Array(items)
+			| Closure(_, items)
+			| Call {
+				arguments: items, ..
+			}
+			| IndirectCall {
+				arguments: items, ..
+			} => items.iter().map(Source::from).collect(),
+			Object(parts) => {
+				let mut values = Vec::new();
+				for part in parts {
+					match part {
+						ObjectPart::Value(index, field)
+						| ObjectPart::ConfigurationDefault(index, field) => {
+							values.push((*index, Source::from(field)))
+						}
+						ObjectPart::Spread { source, fields, .. } => {
+							values.extend(fields.iter().map(|(_, i)| {
+								// A spread requests a copy of each selected field.
+								// The source's own destructor is not among them.
+								let ty = if let Type::Object(object) = value.value_type {
+									types.fields(object)[*i].value_type
+								} else {
+									source.value_type
+								};
+								(
+									*i,
+									Source {
+										ty,
+										span: source.span,
+									},
+								)
+							}));
+						}
+					}
+				}
+				values.sort_by_key(|(index, _)| *index);
+				values.into_iter().map(|(_, source)| source).collect()
+			}
+			Tag(_, Some(data)) | Copy(data) | StoreItems(data) | Throw(data) => {
+				vec![Source::from(data.as_ref())]
+			}
+			_ => Vec::new(),
+		};
+		Self {
+			source: Some(value.into()),
+			inputs,
+			..Self::default()
+		}
+	}
+}
+
+#[derive(Default)]
+pub(crate) struct Notes {
+	/// The builder emits the children of each statement first.
+	pub(super) statements: Vec<Site>,
+	pub(super) result: Option<Type>,
+	pub(crate) callbacks: Vec<bool>,
+	pub(super) transferred: Vec<bool>,
+	pub(super) locals: Vec<Type>,
+	pub(super) temporary: Vec<bool>,
+	/// Sources consumed by a collection operation even when the loop
+	/// over their items only reads the temporary itself.
+	pub(crate) item_sources: Vec<LocalId>,
+	/// Anonymous guarded reads. An explicit `use` always stays a borrow.
+	pub(crate) lookups: Vec<LocalId>,
+	/// Generated declarations with no checked binding last one statement.
+	short: Vec<bool>,
+	ends: Vec<Option<usize>>,
+	current: Site,
+}
+
+impl Notes {
+	pub(crate) fn new(result: Option<Type>) -> Self {
+		Self {
+			result,
+			..Self::default()
+		}
+	}
+
+	/// A lookup used as an owned value expands from one borrow to a
+	/// declaration, an assignment and a branch. Keep the end of each
+	/// temporary at the same source statement.
+	pub(super) fn expand_lookups(&mut self, positions: &[usize]) {
+		let mut expanded = Vec::with_capacity(self.statements.len() + positions.len() * 2);
+		let mut positions = positions.iter().peekable();
+		let mut ends = Vec::with_capacity(self.statements.len());
+		for (i, site) in self.statements.drain(..).enumerate() {
+			if positions.next_if_eq(&&i).is_some() {
+				expanded.extend([site.clone(), site.clone()]);
+			}
+			ends.push(expanded.len());
+			expanded.push(site);
+		}
+		for end in self.ends.iter_mut().flatten() {
+			*end = ends[*end];
+		}
+		self.statements = expanded;
+	}
+
+	pub(crate) fn ty(&self, local: LocalId) -> Type {
+		self.locals[local.index()]
+	}
+	pub(crate) fn enter(&mut self, types: &Types, value: &Expression) -> Site {
+		std::mem::replace(&mut self.current, Site::at(value, types))
+	}
+
+	pub(crate) fn leave(&mut self, previous: Site) {
+		self.current = previous;
+	}
+
+	pub(crate) fn emit(&mut self, statement: &Statement) {
+		let mut site = self.current.clone();
+		if matches!(
+			statement,
+			Statement::Return(_)
+				| Statement::Assign {
+					value: fa_ir::Value::Use(_),
+					..
+				}
+		) {
+			site.inputs.clear();
+		}
+		self.statements.push(site);
+	}
+
+	pub(crate) fn put(&mut self, table: Type, item: &Expression) {
+		let site = self.statements.last_mut().unwrap();
+		site.put = Some(table);
+		site.inputs = vec![
+			Source {
+				span: item.span,
+				ty: table,
+			},
+			Source::from(item),
+		];
+	}
+
+	pub(crate) fn replacement(&mut self, ty: Type) {
+		self.statements.last_mut().unwrap().replaced = Some(ty);
+	}
+
+	/// A name introduced to order operands lasts to the end of the source
+	/// statement, just like a temporary introduced during lowering.
+	pub(crate) fn prepare(&mut self, statements: &[Statement]) {
+		for statement in statements {
+			if let Statement::Declare { local, .. }
+			| Statement::Borrow { local, .. }
+			| Statement::Resolve {
+				local,
+				rebind: false,
+				..
+			} = statement
+			{
+				let i = local.index();
+				self.short[i] |= self.temporary[i];
+			}
+		}
+	}
+
+	/// A source block may be flattened into a larger IR block. Retain its
+	/// lexical end as well as the end of each statement's temporaries.
+	pub(crate) fn end(&mut self, statements: &[Statement], scope: bool, keep: Option<LocalId>) {
+		for statement in statements {
+			let local = match statement {
+				Statement::Declare { local, .. }
+				| Statement::Borrow { local, .. }
+				| Statement::Resolve {
+					local,
+					rebind: false,
+					..
+				} => *local,
+				_ => continue,
+			};
+			let i = local.index();
+			if (scope || self.short[i]) && keep != Some(local) {
+				self.ends[i].get_or_insert(self.statements.len() - 1);
+			}
+		}
+	}
+
+	/// A hidden binding can borrow a temporary through a field, a lookup,
+	/// or a returned selection. Keep the owner to the end of that binding.
+	/// A missing end means that the enclosing IR block runs the cleanup.
+	pub(super) fn lifetimes(&mut self, types: &Types, flow: &super::Flow, places: &super::Places) {
+		for (alias, root) in places.aliases() {
+			let i = root.index();
+			// A nested binding (in particular an iteration item) is gone
+			// on every exit of its own IR block. Only a sibling declaration
+			// can extend a temporary beyond its statement.
+			if self.temporary[i] && flow.depth[alias.index()] == flow.depth[i] {
+				self.ends[i] = self.ends[i]
+					.zip(self.ends[alias.index()])
+					.map(|(a, b)| a.max(b));
+			}
+		}
+		for statement in flow.steps.iter().rev() {
+			if let Statement::Declare { local, .. } = statement
+				&& let Some(end) = self.ends[local.index()]
+				&& types.ownership(self.ty(*local)) == Category::Unique
+			{
+				self.statements[end].ends.push(*local);
+			}
+		}
+	}
+
+	pub(crate) fn local(&mut self, id: LocalId, ty: Type, temporary: bool, short: bool) {
+		debug_assert_eq!(id.index(), self.locals.len());
+		self.locals.push(ty);
+		self.temporary.push(temporary);
+		self.short.push(short);
+		self.ends.push(None);
+	}
+}

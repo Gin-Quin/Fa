@@ -1,0 +1,15 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function read = (item: Handle?) => {
+	if item != none { console.log(item.id) }
+}
+do {
+	mutable item: Handle? = none
+	read(item)
+	item = Handle { id = 6 }
+	read(item)
+	item = none
+	console.log("done")
+}
+-- prints: 6
+-- prints: drop 6
+-- prints: done

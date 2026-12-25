@@ -1,0 +1,6 @@
+function wrong = (items: Array<Integer>, value: Integer in items = 1) => value -- error: REF009
+function other = (
+	left: Array<Integer>
+	right: Array<Integer>
+	item: (Integer in left)? = right.get(0) -- error: REF009
+) => item

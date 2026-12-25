@@ -1,0 +1,12 @@
+type Account = {
+	readonly amounts: Array<Integer>
+	function add = (self, amount: Integer) mutates self.amounts => {
+		self.amounts.push(amount)
+	}
+}
+function record = (input: Account, amount: Integer) mutates input.amounts => {
+	input.add(amount)
+}
+mutable account = Account { amounts = [] }
+record(account, 4)
+console.log(account.amounts) -- prints: [4]

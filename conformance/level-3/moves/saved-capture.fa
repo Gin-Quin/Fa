@@ -1,0 +1,7 @@
+type Reader = () => Integer
+function reader = (input: Array<Integer>): Reader => {
+	mutable snapshot = copy input
+	snapshot.push(2)
+	() => snapshot.length
+}
+console.log(reader([1])()) -- prints: 2

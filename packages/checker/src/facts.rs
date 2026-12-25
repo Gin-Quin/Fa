@@ -495,6 +495,20 @@ impl Facts {
 		}
 	}
 
+	/// Express an output of a default argument in terms of values already
+	/// bound by the caller. Only an exact difference survives this boundary.
+	pub(crate) fn relative_to(&self, side: Side, inputs: &[Side]) -> Side {
+		let mut output = self.resolve(side);
+		output.origin = output.origin.and_then(|to| {
+			inputs.iter().enumerate().find_map(|(i, input)| {
+				let from = self.resolve(*input).origin?;
+				let delta = self.between(to, from);
+				(delta == -self.between(from, to)).then(|| Origin::parameter_at(i).plus(delta))
+			})
+		});
+		output
+	}
+
 	/// Chains through zero are already accounted for by the intervals.
 	fn difference(&self, left: ValueId, right: ValueId, chain: Option<&Integer>) -> Integer {
 		let through_zero = self.intervals[&left].maximum - self.intervals[&right].minimum;

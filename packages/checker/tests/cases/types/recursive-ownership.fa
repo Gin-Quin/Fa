@@ -1,0 +1,4 @@
+type NeverEnds = Union { More = { child: NeverEnds } } -- error: MEM001
+type Impossible = { other: Worse }
+type Worse = { child: Impossible }                     -- error: MEM001
+type Changing<Item> = { next: Changing<Array<Item>>? } -- error: MEM001

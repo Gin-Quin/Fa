@@ -12,10 +12,15 @@ impl Types {
 	/// A map also needs an explicit copy when its value type changes. The IR
 	/// only accepts maps with exactly matching key and value types.
 	pub(crate) fn changes_records(&self, source: Type, target: Type) -> bool {
-		if source == target {
+		self.changed_pair(source, target, &mut Vec::new())
+	}
+
+	fn changed_pair(&self, source: Type, target: Type, active: &mut Vec<(Type, Type)>) -> bool {
+		if source == target || active.contains(&(source, target)) {
 			return false;
 		}
-		self.members(&source).iter().any(|&item| {
+		active.push((source, target));
+		let changed = self.members(&source).iter().any(|&item| {
 			let Some(dest) = self.alternative_for(target, item) else {
 				return false;
 			};
@@ -29,18 +34,24 @@ impl Types {
 							&& self.fields(to).iter().any(|target| {
 								Field::find(self.fields(from), &target.name).is_some_and(
 									|(_, source)| {
-										self.changes_records(source.value_type, target.value_type)
+										self.changed_pair(
+											source.value_type,
+											target.value_type,
+											active,
+										)
 									},
 								)
 							}))
 				}
 				(Type::Array(from), Type::Array(to)) => {
-					self.changes_records(self.item_type(from), self.item_type(to))
+					self.changed_pair(self.item_type(from), self.item_type(to), active)
 				}
 				(Type::Table(from), Type::Table(to)) => from != to && self.accepts(dest, item),
 				_ => false,
 			}
-		})
+		});
+		active.pop();
+		changed
 	}
 }
 

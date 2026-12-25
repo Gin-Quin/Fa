@@ -1,0 +1,8 @@
+mutable scores: Map<String, Integer> = [("a", 1), ("b", 2)]
+use b = scores.get("b")
+b = 2 -- error: REF022
+scores.delete("b")
+console.log(b) -- error: REF001
+use a = scores.get("a")
+scores.clear()
+console.log(a) -- error: REF001

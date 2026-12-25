@@ -1,0 +1,4 @@
+let values = [1, 2]
+let first = (values, values[0])
+console.log(first)
+-- prints: ([1, 2], 1)

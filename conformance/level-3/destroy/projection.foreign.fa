@@ -1,0 +1,11 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Plain = { id: Integer }
+function data = (resource: Handle): Plain => copy resource
+function view = (value: Plain) => console.log(value.id)
+let handle = Handle { id = 4 }
+let plain = data(handle)
+view(handle)
+view(plain)
+-- prints: 4
+-- prints: 4
+-- prints: drop 4

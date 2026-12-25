@@ -2,12 +2,12 @@ type Step = (n: Integer) => Integer where n >= 0 ensures result >= n
 function run = (step: Step) => step(1)
 console.log(run((_value) => -1)) -- error: E-CONTRACT-3
 console.log(run((value) => value))
-console.log(run((a, b) => a)) -- error: FN062
+console.log(run((a, b) => a))     -- error: FN062
 function makeBad = () => (x) => x -- error: FN061
-let stored = (x: Integer) => x -- error: FN001
+let stored = (x: Integer) => x    -- error: FN001
 function invalid = (): (() => Void) => {
 	mutable count = 0
 	() => {
-		count += 1 -- error: FN070
+		count += 1 -- error: REF021
 	}
 }

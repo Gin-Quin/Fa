@@ -1,0 +1,10 @@
+mutable pair = { a = [1], b = [2] }
+mutable use current = pair.a
+use first = current[0]
+reuse current = pair.b
+use second = current.get(0)
+reuse current = pair.a
+if second is not none { second += 10 }
+reuse current = pair.b
+first += 5
+console.log(pair, first, second) -- prints: { a = [6], b = [12] } 6 12

@@ -24,5 +24,5 @@ console.log(x)
 -- The table helpers use Object for structural keys and nested copies.
 let Object = 5
 let rows: Set<{ id: Integer }> = [{ id = Object }, { id = Object }]
-let saved = rows
+let saved = copy rows
 console.log(saved.size, rows.includes({ id = 5 })) -- prints: 1 true

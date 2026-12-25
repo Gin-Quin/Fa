@@ -1,0 +1,5 @@
+type Resource = { id: Integer, function destroy = (self) => {} }
+type Owner = { item: Resource, function destroy = (self) => console.log(self.item.id) }
+function make = (): Owner? => Owner { item = Resource { id = 4 } }
+let child = make()?.item -- error: MEM002
+console.log(child?.id)

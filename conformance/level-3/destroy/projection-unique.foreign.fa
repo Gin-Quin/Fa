@@ -1,0 +1,6 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Owner = { handle: Handle, function destroy = (self) => console.log(self.handle.id) }
+type Plain = { handle: Handle }
+let whole = Owner { handle = Handle { id = 1 } }
+let kept: Plain = whole -- error: MEM003
+console.log(kept.handle.id)

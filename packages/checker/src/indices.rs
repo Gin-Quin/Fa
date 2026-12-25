@@ -249,9 +249,11 @@ impl<'tree> Checker<'tree> {
 					let missing = Value::new(ExpressionKind::None, Type::None, span);
 					let effects = item.effects;
 					let mut value = match bounds.proof() {
-						Proof::Always => {
-							Value::new(ExpressionKind::Do(item.into_block().block), result, span)
-						}
+						Proof::Always => Value::new(
+							ExpressionKind::Sequence(item.into_block().block),
+							result,
+							span,
+						),
 						Proof::Never => Value::new(ExpressionKind::None, result, span),
 						Proof::Unknown => Value::choice(valid, item, missing, result, span),
 					};

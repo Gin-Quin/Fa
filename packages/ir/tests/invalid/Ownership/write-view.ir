@@ -1,0 +1,8 @@
+file "view.fa"
+entry main
+
+function main(): Void {
+	local record0: { id: Int53, n: Int53 } = record(1, 2)
+	view slice: { n: Int53 } = record0
+	slice.n = 3
+}

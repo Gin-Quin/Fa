@@ -29,6 +29,11 @@ pub fn module(program: &Program) -> tree::Module {
 		let mut returned = vec![false; function.locals.len()];
 		let mut tracked = vec![false; function.locals.len()];
 		mark_locals(&function.body, &mut changed, &mut returned, &mut tracked);
+		for (position, parameter) in function.locals.iter().enumerate() {
+			if parameter.ownership == fa_ir::Ownership::Mutable {
+				changed[position] = true;
+			}
+		}
 		let mut translator = Translator {
 			rounds_integers,
 			program,
@@ -220,9 +225,14 @@ fn has_cycle(calls: &[Vec<usize>], mut incoming: Vec<usize>) -> bool {
 /// place that a `return` gives (returned), wherever the statement stands.
 fn mark_locals(block: &Block, changed: &mut [bool], returned: &mut [bool], tracked: &mut [bool]) {
 	for statement in &block.statements {
-		// A receiver of a move may subsequently change the same object.
+		// Transfers and explicit loans can expose writes by the receiver.
 		for input in statement.inputs() {
-			if let Operand::Move(place) = input {
+			if let Operand::Gather(parts) = input {
+				for part in parts {
+					changed[part.place.local.index()] = true;
+				}
+			}
+			if let Operand::Move(place) | Operand::Borrow(place) = input {
 				changed[place.local.index()] = true;
 			}
 		}
@@ -230,11 +240,19 @@ fn mark_locals(block: &Block, changed: &mut [bool], returned: &mut [bool], track
 			changed[change.place.local.index()] = true;
 		}
 		match statement {
-			Statement::Borrow { local, place, .. } | Statement::Reborrow { local, place, .. } => {
+			Statement::Expose { local, .. } => changed[local.index()] = true,
+			Statement::Resolve {
+				local,
+				owner: place,
+				..
+			}
+			| Statement::Borrow { local, place, .. }
+			| Statement::Reborrow { local, place, .. } => {
 				changed[local.index()] = true;
 				changed[place.local.index()] = true;
 			}
-			Statement::Drop {
+			Statement::Defer { local, .. }
+			| Statement::Drop {
 				local,
 				conditional: true,
 				..
@@ -296,7 +314,9 @@ impl<'program> Translator<'program> {
 		for statement in &block.statements {
 			// Even a call that throws takes ownership of all its moved inputs.
 			for input in statement.inputs() {
-				if let Operand::Move(place) = input {
+				if let Operand::Move(place) = input
+					&& place.path.is_empty()
+				{
 					self.live(&mut body, place.local, false);
 				}
 			}
@@ -333,6 +353,17 @@ impl<'program> Translator<'program> {
 					arguments: Vec::new(),
 				})
 			}
+			Statement::Resolve {
+				local,
+				owner,
+				selection,
+				rebind,
+			} => tree::Statement::Resolve {
+				local: *local,
+				owner: owner.clone(),
+				selection: self.operand(selection),
+				rebind: *rebind,
+			},
 			Statement::ClearReference(local) => tree::Statement::ClearReference(*local),
 			Statement::Borrow {
 				local,
@@ -349,6 +380,34 @@ impl<'program> Translator<'program> {
 				local: *local,
 				place: place.clone(),
 			},
+			Statement::Defer { local, destructor } => {
+				self.calls.push(destructor.index());
+				tree::Statement::Defer {
+					local: *local,
+					destructor: *destructor,
+				}
+			}
+			Statement::DeferChild { place, destructor } => {
+				self.calls.push(destructor.index());
+				tree::Statement::DeferChild {
+					place: place.clone(),
+					destructor: *destructor,
+				}
+			}
+			Statement::Finalize { place, destructor } => {
+				self.calls.push(destructor.index());
+				if place.path.is_empty() && self.tracked[place.local.index()] {
+					return tree::Statement::Drop {
+						local: place.local,
+						destructor: Some(*destructor),
+						conditional: true,
+					};
+				}
+				tree::Statement::Finalize {
+					place: place.clone(),
+					destructor: *destructor,
+				}
+			}
 			Statement::Drop {
 				local,
 				destructor,
@@ -484,6 +543,8 @@ impl<'program> Translator<'program> {
 				)
 			}
 			Value::Use(operand) => self.store(receiver, target, operand),
+			Value::Select(Some(source)) => Expression::Select(source.clone()),
+			Value::Select(None) => Expression::Undefined,
 			Value::Arguments => Expression::Call {
 				callee: tree::Callee::Arguments,
 				arguments: Vec::new(),
@@ -506,13 +567,26 @@ impl<'program> Translator<'program> {
 			Value::Closure(id, captures) => {
 				self.calls.push(id.index());
 				let parameters = self.program.function(*id).parameters();
+				let live = captures.iter().zip(parameters).any(|(arg, parameter)| {
+					matches!(arg, Operand::Borrow(_))
+						&& parameter.ownership == fa_ir::Ownership::Borrowed
+				});
 				let arguments = captures
 					.iter()
 					.zip(parameters)
 					.map(|(operand, parameter)| {
 						let ty = &parameter.value_type;
+						if let Operand::Borrow(place) = operand {
+							if parameter.ownership == fa_ir::Ownership::Borrowed {
+								return self.argument(operand, ty);
+							}
+							return Expression::Loan {
+								place: place.clone(),
+								target: ty.clone(),
+							};
+						}
 						let value = self.argument(operand, ty);
-						if ty.records().next().is_some() {
+						if !matches!(operand, Operand::Move(_)) && ty.records().next().is_some() {
 							tree::copied(value, ty)
 						} else {
 							value
@@ -520,18 +594,38 @@ impl<'program> Translator<'program> {
 					})
 					.collect();
 				Expression::Call {
-					callee: tree::Callee::Bind(*id),
+					callee: if live {
+						tree::Callee::Capture(*id)
+					} else {
+						tree::Callee::Bind(*id)
+					},
 					arguments,
 				}
 			}
 			Value::Array(_) | Value::Record(_) | Value::Tag(..) => {
 				let (record, arguments) = value.constructor(target).expect("validated constructor");
+				let mut taken = Vec::new();
 				let fields = record
 					.slots(arguments.len())
 					.zip(arguments)
-					.map(|((_, target), operand)| self.store(receiver, target, operand))
+					.map(|((_, target), operand)| {
+						if let Operand::Move(place) = operand
+							&& !place.path.is_empty()
+							&& self.tracked[place.local.index()]
+						{
+							taken.push(place.clone());
+							self.convert(&Operand::Borrow(place.clone()), target)
+						} else {
+							self.store(receiver, target, operand)
+						}
+					})
 					.collect();
-				Expression::Object(record.value_type.clone(), fields)
+				let object = Expression::Object(record.value_type.clone(), fields);
+				if taken.is_empty() {
+					object
+				} else {
+					Expression::Take(Box::new(object), taken)
+				}
 			}
 			// A negation and every float function but the square root give a value of their operand's
 			// type, so a `Float32` needs no rounding.
@@ -1114,6 +1208,21 @@ impl<'program> Translator<'program> {
 		(left_place, left_type): (&Place, &Type),
 		(right_place, right_type): (&Place, &Type),
 	) -> Expression {
+		if left_type.recursive_member() && right_type.recursive_member() {
+			let same = helper_call(
+				Helper::TableEqual,
+				vec![
+					Expression::Place(left_place.clone()),
+					Expression::Place(right_place.clone()),
+				],
+				false,
+			);
+			return if operator == Operator::Equal {
+				same
+			} else {
+				same.negated()
+			};
+		}
 		let scalar = left_type
 			.shared(right_type)
 			.any(|(member, _)| member.fields().is_none());
@@ -1255,7 +1364,7 @@ impl<'program> Translator<'program> {
 		if let Some(change) = call.array_change() {
 			let place = change.place;
 			let mut arguments = vec![Expression::Place(place.clone())];
-			if let Some(index) = change.index {
+			for index in change.indices {
 				arguments.push(self.index(index));
 			}
 			if let Some(value) = change.value {
@@ -1278,7 +1387,23 @@ impl<'program> Translator<'program> {
 				let arguments = operands
 					.iter()
 					.zip(parameters)
-					.map(|(operand, parameter)| self.argument(operand, &parameter.value_type))
+					.map(|(operand, parameter)| {
+						if let Operand::Gather(parts) = operand {
+							Expression::Gather(
+								parts.clone(),
+								parameter.ownership == fa_ir::Ownership::Mutable,
+							)
+						} else if let Operand::Forward(place) = operand {
+							Expression::Forward(place.clone())
+						} else if parameter.ownership == fa_ir::Ownership::Mutable {
+							Expression::Loan {
+								place: operand.place().expect("mutable place").clone(),
+								target: parameter.value_type.clone(),
+							}
+						} else {
+							self.argument(operand, &parameter.value_type)
+						}
+					})
 					.collect();
 				(tree::Callee::Indirect(local), arguments)
 			}
@@ -1287,7 +1412,23 @@ impl<'program> Translator<'program> {
 				let arguments = operands
 					.iter()
 					.zip(&self.program.function(function).locals)
-					.map(|(operand, parameter)| self.argument(operand, &parameter.value_type))
+					.map(|(operand, parameter)| {
+						if let Operand::Gather(parts) = operand {
+							Expression::Gather(
+								parts.clone(),
+								parameter.ownership == fa_ir::Ownership::Mutable,
+							)
+						} else if let Operand::Forward(place) = operand {
+							Expression::Forward(place.clone())
+						} else if parameter.ownership == fa_ir::Ownership::Mutable {
+							Expression::Loan {
+								place: operand.place().expect("mutable place").clone(),
+								target: parameter.value_type.clone(),
+							}
+						} else {
+							self.argument(operand, &parameter.value_type)
+						}
+					})
 					.collect();
 				(tree::Callee::Function(function), arguments)
 			}
@@ -1351,10 +1492,12 @@ impl<'program> Translator<'program> {
 
 	fn value_type(&self, operand: &Operand) -> Cow<'program, Type> {
 		match operand {
+			Operand::Gather(_) => unreachable!("a gathered argument uses the parameter type"),
 			Operand::Constant(constant) => Cow::Owned(constant.value_type()),
 			Operand::Place(place)
 			| Operand::Copy(place)
 			| Operand::Move(place)
+			| Operand::Forward(place)
 			| Operand::Borrow(place) => Cow::Borrowed(self.place_type(place)),
 		}
 	}
@@ -1405,9 +1548,12 @@ impl<'program> Translator<'program> {
 		let value = self.argument(operand, target);
 		match operand {
 			Operand::Place(place) => self.copy_for(receiver, target, place, value),
-			Operand::Constant(_) | Operand::Copy(_) | Operand::Borrow(_) | Operand::Move(_) => {
-				value
-			}
+			Operand::Constant(_)
+			| Operand::Gather(_)
+			| Operand::Forward(_)
+			| Operand::Copy(_)
+			| Operand::Borrow(_)
+			| Operand::Move(_) => value,
 		}
 	}
 
@@ -1454,6 +1600,7 @@ impl<'program> Translator<'program> {
 
 	fn operand(&self, operand: &Operand) -> Expression {
 		match operand {
+			Operand::Gather(_) => unreachable!("a gathered argument uses the parameter type"),
 			Operand::Constant(Constant::BigInt(value)) => Expression::BigInt(value.to_string()),
 			Operand::Constant(Constant::Integer(value)) => {
 				integer(*value, !Range::INT53.contains(*value))
@@ -1462,8 +1609,15 @@ impl<'program> Translator<'program> {
 			Operand::Constant(Constant::Boolean(value)) => Expression::Boolean(*value),
 			Operand::Constant(Constant::String(text)) => Expression::String(text.clone()),
 			Operand::Constant(Constant::None) => Expression::Undefined,
+			Operand::Move(place) if !place.path.is_empty() && self.tracked[place.local.index()] => {
+				Expression::Take(
+					Box::new(Expression::Place(place.clone())),
+					vec![place.clone()],
+				)
+			}
 			Operand::Place(place)
 			| Operand::Copy(place)
+			| Operand::Forward(place)
 			| Operand::Borrow(place)
 			| Operand::Move(place) => Expression::Place(place.clone()),
 		}
@@ -1619,7 +1773,7 @@ fn from_big(value: Expression, target: &Type) -> Expression {
 
 /// A record may be shared only when all of its numeric fields keep their representation.
 pub fn converts_fields(source: &Type, target: &Type) -> bool {
-	if source == target {
+	if source == target || (source.recursive_member() && target.recursive_member()) {
 		return false;
 	}
 	tree::copied_records(source, target).any(|(given, expected)| {
@@ -1798,6 +1952,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::Number => type_of("number"),
 		Kind::Wide => type_of("bigint"),
 		Kind::String => type_of("string"),
+		Kind::Selection => unreachable!("selections cannot appear in Fa unions"),
 		Kind::Function => type_of("function"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
@@ -1879,7 +2034,7 @@ fn combine(mut tests: Vec<Expression>, equal: bool) -> Expression {
 
 fn contains_string(value_type: &Type) -> bool {
 	value_type.alternatives().iter().any(|member| match member {
-		Type::String => true,
+		Type::String | Type::Recursive(_) => true,
 		Type::Array(item) | Type::Set(item) | Type::Map(item) => contains_string(item),
 		_ if let Some(fields) = member.fields() => fields
 			.iter()
@@ -1903,6 +2058,10 @@ fn framed(before: &str, value: Expression, after: &str) -> Expression {
 }
 
 /// Branch by kind only for alternatives that need their own printed form.
+pub(super) fn layout_text(ty: &Type) -> Expression {
+	shown(Expression::Place(tree::ITEM.into()), ty, TextContext::Field)
+}
+
 fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expression {
 	let inside_record = !matches!(context, TextContext::Top);
 	let none = || Expression::String("none".into());
@@ -1975,7 +2134,21 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	// parentheses can surround the whole choice of the other alternatives.
 	let mut object = None;
 	for record in value_type.records() {
-		let text = record_text(place, record, inside_record);
+		let text = match value_type
+			.alternatives()
+			.iter()
+			.find(|ty| ty.kind() == Some(record.kind()))
+		{
+			Some(Type::Recursive(edge)) => helper_call(
+				Helper::TreeText,
+				vec![
+					Expression::Integer(edge.index() as i128),
+					Expression::Place(place.clone()),
+				],
+				false,
+			),
+			_ => record_text(place, record, inside_record),
+		};
 		if matches!(context, TextContext::Data(_)) && record.kind() == Kind::Object {
 			object = Some(text);
 		} else {

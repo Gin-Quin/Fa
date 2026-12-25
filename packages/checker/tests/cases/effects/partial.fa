@@ -1,0 +1,5 @@
+type Counter = { n: Integer }
+function increase = (c: Counter, by: Integer) mutates c.n => { c.n += by }
+mutable counter = Counter { n = 1 }
+let bound = increase with (c = counter) -- error: EFF007
+console.log(counter.n)

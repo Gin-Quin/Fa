@@ -1,0 +1,9 @@
+type Pair = { left: Integer, right: Integer }
+function side = (items: Array<Pair>, left: Boolean): Integer in items throws IndexError =>
+	if left { try items[0].left } else { try items[0].right }
+mutable pairs: Array<Pair> = [{ left = 2, right = 3 }]
+use right = try side(pairs, false)
+right += 5
+let saved = right
+pairs[0].right = 6
+console.log(saved, right) -- prints: 8 6

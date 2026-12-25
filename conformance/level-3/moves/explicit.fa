@@ -1,0 +1,3 @@
+let items = [8]
+let pair = (copy items, items)
+console.log(pair) -- prints: ([8], [8])

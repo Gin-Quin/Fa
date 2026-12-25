@@ -1,0 +1,11 @@
+type Counter = { count: Integer }
+function twice = (item: Counter, act: (x: Counter) => Void mutates x.count) mutates item.count => {
+	act(item)
+	act(item)
+}
+function bump = (item: Counter) mutates item.count => {
+	item.count += 1
+}
+mutable counter: Counter = { count = 0 }
+twice(counter, bump)
+console.log(counter.count) -- prints: 2

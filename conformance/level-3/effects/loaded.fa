@@ -1,0 +1,12 @@
+function consume = (a: Array<Integer>): Integer mutates a => {
+	a.clear()
+	2
+}
+function show = (x: Integer, y: Integer) => console.log(x, y)
+mutable a = [1, 2]
+show(a[0], consume(a)) -- prints: 1 2
+mutable b = [8, 9]
+use first = b[0]
+show(first, consume(b)) -- prints: 8 2
+mutable c = [11, 12]
+console.log(c[1] + consume(c)) -- prints: 14

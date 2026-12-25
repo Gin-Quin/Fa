@@ -1,0 +1,4 @@
+type Handle = {
+	id: Integer
+	function destroy = (self) => console.log(self.id) -- error: FFI003
+}

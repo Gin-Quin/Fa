@@ -33,7 +33,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		Some(block.into_value(span))
+		Some(block.finish(span, ExpressionKind::Do))
 	}
 }
 
@@ -53,9 +53,17 @@ impl BlockValue {
 	}
 
 	pub fn into_value(self, span: SourceSpan) -> Value {
+		self.finish(span, ExpressionKind::Sequence)
+	}
+
+	fn finish(
+		self,
+		span: SourceSpan,
+		expression: impl FnOnce(crate::checked::Block) -> ExpressionKind,
+	) -> Value {
 		// like an `if`, a `do` that drops its value is a statement, whose own code warns
 		let effects = Effects::effect(self.effects.breaks, self.effects.completes);
-		let kind = ExpressionKind::Do(self.block);
+		let kind = expression(self.block);
 		Value::new(kind, self.value_type, span).with(self.interval, effects)
 	}
 }

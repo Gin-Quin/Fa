@@ -1,0 +1,7 @@
+mutable list = { items = [1, 2] }
+use numbers = list.items
+function first = (): Integer in numbers throws IndexError => try list.items[0]
+
+use entry = try first()
+entry = 4
+console.log(list.items, numbers) -- prints: [4, 2] [4, 2]

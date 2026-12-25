@@ -1,0 +1,21 @@
+type Item = { score: Integer }
+function run = (item: Item, action: () => Void) mutates item => {
+	item.score += 1
+	action()
+}
+function f = () => console.log("called")
+mutable item = Item { score = 1 }
+let known = f
+run(item, known) -- prints: called
+let before = item.score
+run(item, () => console.log(before)) -- prints: 2
+
+function test = (action: () => Void) => {
+	mutable local: Item = { score = 5 }
+	run(local, action)
+	console.log(local.score)
+}
+test(known)
+-- prints: called
+-- prints: 6
+console.log(item.score) -- prints: 3

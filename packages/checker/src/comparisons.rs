@@ -416,7 +416,13 @@ impl<'tree> Checker<'tree> {
 				.and_then(Option::as_ref)
 				.map_or(Wants::Value, |left| Wants::Type(left.value_type()));
 			let wants = self.key_set_wants(operand, other, Wants::NumericOperand(None));
-			let value = self.value(body, operand, wants);
+			let value = body.selecting(|body, mark| {
+				let next = self.value(body, operand, wants)?;
+				if let Some(Some(previous)) = values.last() {
+					self.check_held(body, &previous.expression, mark, next.span())?;
+				}
+				Some(next)
+			});
 			let stopped = value.as_ref().is_some_and(|value| !value.effects.completes);
 			values.push(value);
 			if stopped {

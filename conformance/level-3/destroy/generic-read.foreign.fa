@@ -1,0 +1,11 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+type Holder<T> = {
+	item: T
+	function read = (self, reader: (value: T) => Integer): Integer => reader(self.item)
+}
+do {
+	let held: Holder<Handle> = { item = Handle { id = 1 } }
+	console.log(held.item.id)
+}
+-- prints: 1
+-- prints: close 1

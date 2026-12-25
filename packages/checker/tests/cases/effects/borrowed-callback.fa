@@ -1,0 +1,12 @@
+type Data = { items: Array<Integer> }
+type Visit = (value: Data) => Void
+function apply = (data: Data, visit: Visit) => visit(data)
+function relay = (data: Data, visit: Visit) => apply(data, visit)
+function add = (data: Data) mutates data.items => { data.items.push(3) }
+mutable numbers = Data { items = [1] }
+use saved = numbers.items[0]
+relay(numbers, add)
+console.log(saved) -- error: REF001
+let fixed = Data { items = [2] }
+apply(fixed, (value) => { value.items.clear() }) -- error: EFF007
+let stored: Visit = add                          -- error: EFF004

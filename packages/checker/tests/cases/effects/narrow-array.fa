@@ -1,0 +1,6 @@
+type Spot = { x: Integer }
+type Dot = { label: String, x: Integer }
+mutable dots = [Dot { label = "A", x = 1 }]
+use visible: Array<Spot> = dots
+visible.push(Spot { x = 4 }) -- error: EF004
+visible[0] = Spot { x = 3 }  -- error: EF004

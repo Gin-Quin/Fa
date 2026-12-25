@@ -1,0 +1,10 @@
+function pick = (items: Array<Integer>, index: Integer): (Integer in items)? => {
+	return loop {
+		if index < 0 { break none }
+		break items[index] catch _ => none
+	}
+}
+mutable numbers = [3, 7]
+use selected = pick(numbers, 1)
+if selected is not none { selected = 9 }
+console.log(numbers, pick(numbers, -1), pick(numbers, 10)) -- prints: [3, 9] none none

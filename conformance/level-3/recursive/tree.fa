@@ -1,0 +1,19 @@
+type Tree = Union {
+	Leaf = { value: Integer }
+	Branch = { left: Tree, right: Tree }
+}
+
+function sum = (tree: Tree): Integer => when tree is {
+	Tree.Leaf as leaf => leaf.value
+	Tree.Branch as branch => sum(branch.left) + sum(branch.right)
+}
+
+let tree = Tree.Branch {
+	left = Tree.Leaf { value = 2 }
+	right = Tree.Branch {
+		left = Tree.Leaf { value = 3 }
+		right = Tree.Leaf { value = 4 }
+	}
+}
+let other = copy tree
+console.log(sum(other), sum(tree)) -- prints: 9 9

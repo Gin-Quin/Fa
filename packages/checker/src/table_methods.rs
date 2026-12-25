@@ -12,6 +12,7 @@ use crate::codes;
 use crate::facts::Side;
 use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
+use crate::references::Change;
 use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants};
 
@@ -24,7 +25,19 @@ impl<'tree> Checker<'tree> {
 		ty: Type,
 		span: SourceSpan,
 	) -> Option<()> {
-		self.check_write(body, root, path, span)?;
+		self.table_write(body, root, path, ty, span, Change::Replace)
+	}
+
+	pub(crate) fn table_write(
+		&mut self,
+		body: &mut Body,
+		root: LocalId,
+		path: &[PathStep],
+		ty: Type,
+		span: SourceSpan,
+		change: Change,
+	) -> Option<()> {
+		self.check_change(body, root, path, span, change)?;
 		self.change_fields(body, root, path, FieldChange::Contents, span);
 		if let Some(slot) = self.length_slot(body, root, path, ty, span) {
 			body.facts
@@ -67,7 +80,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		mut table: Value,
-		(name, mark): (&str, usize),
+		(name, mark, by_ref): (&str, usize, bool),
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
@@ -79,19 +92,40 @@ impl<'tree> Checker<'tree> {
 		let positions = self.positions(name, span, arguments, &parameters, |_| false)?;
 		let mut prefix = Vec::new();
 		let mut effects = table.effects;
-		let destination = if name == "get" {
+		let by_ref = by_ref && matches!(name, "get" | "getOrInsert");
+		let destination = if name == "get" && by_ref {
+			None
+		} else if name == "get" {
 			let receiver = self.bind_argument(body, ty, table, &mut prefix)?;
 			table = Value::new(ExpressionKind::Local(receiver), ty, span);
 			None
 		} else {
-			let root = self.mutable_receiver(body, &table, name)?;
-			let path = self.writable_path(body, &mut table.expression, &mut prefix)?;
+			if by_ref && crate::iteration::place_root(&table.expression).is_none() {
+				self.error(
+					codes::EXPECTED_PLACE,
+					"Bind the table before borrowing its entry",
+					table.span(),
+				);
+				return None;
+			}
+			let root = self.mutable_receiver(body, &mut table, name, &mut prefix)?;
+			let path = if by_ref {
+				let mut path = Vec::new();
+				crate::iteration::place(&table.expression, Some(&mut path))?;
+				path
+			} else {
+				self.writable_path(body, &mut table.expression, &mut prefix)?
+			};
 			Some((root, path))
 		};
+		let mut key = None;
 		let mut values = vec![None; parameters.len()];
 		for (position, index) in positions {
 			let expected = parameters[position].1;
 			let argument = self.value(body, index, Wants::Type(expected))?;
+			if position == 0 {
+				key = Some(Box::new(argument.expression.clone()));
+			}
 			if destination.is_some() {
 				self.check_alias(body, &table.expression, &argument.expression, name)?;
 			}
@@ -105,7 +139,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let mut values = values.into_iter().collect::<Option<Vec<_>>>()?;
 		if let Some((root, path)) = destination {
-			if body.invalidated(mark, root, &path, true) {
+			if body.invalidated(&self.types, mark, root, &path, true) {
 				self.error(
 					codes::CONFLICTING_CHANGE,
 					"An argument changes the receiving table",
@@ -113,10 +147,21 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			let change = match name {
+				// A regular set can rehash on any structural operation.
+				_ if id.kind == TableKind::Set => Change::Replace,
+				"reserve" => Change::Capacity,
+				"getOrInsert" | "add" => Change::RetainItems,
+				"clear" => Change::Replace,
+				_ => Change::Table {
+					key: key.take()?,
+					removed: true,
+				},
+			};
 			if name == "reserve" {
-				self.check_write(body, root, &path, span)?;
+				self.check_change(body, root, &path, span, change)?;
 			} else {
-				self.collection_write(body, root, &path, ty, span)?;
+				self.table_write(body, root, &path, ty, span, change)?;
 			}
 			if name == "clear" {
 				prefix.push(Statement::Assign {
@@ -126,6 +171,31 @@ impl<'tree> Checker<'tree> {
 				});
 			}
 			effects = effects.then(Effects::effect(false, true));
+		}
+		if by_ref {
+			let source = body.temporary(table.span(), ty)?;
+			let saved = Value::new(ExpressionKind::Local(source), ty, span);
+			let mut position = self.entry_position(body, saved, values, span)?.into_block();
+			position.block.statements.splice(..0, prefix);
+			let index = position.into_value(span);
+			let optional = name == "get";
+			let input = Some(crate::checked::IndexInput::MapSlot {
+				table: source,
+				key: key?,
+				optional,
+			});
+			let pair = table
+				.indexed(input, index, self.types.table_item(id), span)
+				.with(None, effects);
+			let value = self.types.map_pair(id)?.1;
+			return Some(pair.field(
+				1,
+				if optional {
+					self.optional(value)
+				} else {
+					value
+				},
+			));
 		}
 		let result = match name {
 			"reserve" | "clear" => None,
@@ -137,7 +207,37 @@ impl<'tree> Checker<'tree> {
 			statements: prefix,
 			result: result.map(|value| Box::new(value.expression)),
 		};
-		Some(Value::new(ExpressionKind::Do(block), value_type, span).with(None, effects))
+		Some(Value::new(ExpressionKind::Sequence(block), value_type, span).with(None, effects))
+	}
+
+	/// A borrowed lookup returns the position of the original slot, including
+	/// one just inserted. The key and eager default have already been bound.
+	fn entry_position(
+		&mut self,
+		body: &mut Body<'tree>,
+		table: Value,
+		mut arguments: Vec<Value>,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let key = arguments.remove(0);
+		let index = self.key_index(table.clone(), key.clone(), false, span);
+		let Some(default) = arguments.pop() else {
+			return Some(index);
+		};
+		self.held(body, index, span, |checker, body, local| {
+			let index = checker.local_value(body, local, span)?;
+			let found = checker.key_found(index.clone(), span)?;
+			let insert = checker.map_put(table.clone(), key.clone(), default, span);
+			let mut missing = checker.key_index(table, key, false, span).into_block();
+			missing.prepend(Statement::Expression(insert.expression), insert.effects);
+			Some(Value::choice(
+				found,
+				index,
+				missing.into_value(span),
+				Type::Integer(checker.integer()),
+				span,
+			))
+		})
 	}
 
 	fn table_lookup(
@@ -250,8 +350,9 @@ impl<'tree> Checker<'tree> {
 		let (position, ty) = if name == "keys" { (0, key) } else { (1, value) };
 		let target = self.types.array(ty);
 		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
-		self.fold_collection(body, table, empty, |_, _, _, output, item, _| {
-			let field = item.field(position, ty);
+		let table = table.giving_items(&self.types, ty);
+		self.fold_collection(body, table, empty, |checker, _, _, output, item, _| {
+			let field = item.field(position, ty).stored_item(&checker.types);
 			let push =
 				crate::array_methods::Change::Push.call(vec![output, field], Type::Void, span);
 			Some(push.into_block().block)
@@ -301,12 +402,17 @@ impl<'tree> Checker<'tree> {
 		let result = self.types.table(item, TableKind::Set);
 		if name == "union" {
 			let initial = if first.value_type() == result {
-				first
+				first.stored_collection(&self.types)
 			} else {
 				self.collect_items(body, first, result)?
 			};
 			return self.append_items(body, second, initial);
 		}
+		let first = if name == "isSubsetOf" {
+			first
+		} else {
+			first.giving_items(&self.types, item)
+		};
 		let initial = if name == "isSubsetOf" {
 			Value::boolean(true, span)
 		} else {
@@ -331,7 +437,9 @@ impl<'tree> Checker<'tree> {
 						value: Value::boolean(false, span).expression,
 					}
 				} else {
-					Statement::Expression(table_put(output, item, span).expression)
+					Statement::Expression(
+						table_put(output, item.stored_item(&checker.types), span).expression,
+					)
 				};
 				let branch = ExpressionKind::If {
 					condition: Box::new(include.expression),

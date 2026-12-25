@@ -1,0 +1,5 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Plain = { id: Integer }
+function make = (): Handle => Handle { id = 6 }
+let reader: () => Plain = make -- error: MEM003
+console.log(reader().id)

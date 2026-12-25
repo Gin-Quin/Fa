@@ -1,0 +1,19 @@
+type Trace = { lines: Array<String> }
+function write = () requires trace: Trace mutates trace.lines => {
+	trace.lines.push("next")
+}
+provide Trace = { lines = ["a"] }
+write() -- error: REQ004
+let fixed: Trace = { lines = [] }
+provide Trace = fixed
+write() -- error: REQ004
+mutable trace = Trace { lines = ["first"] }
+use first = trace.lines[0]
+provide Trace = trace
+write()
+console.log(first) -- error: REF001
+function reset = (input: Trace) requires other: Trace mutates input => {
+	input.lines.clear()
+	console.log(other.lines)
+}
+reset(trace) -- error: REF013

@@ -1,0 +1,16 @@
+-- prints: 7 9
+file "items.fa"
+entry main
+
+function main(): Void {
+	local first: { n: Int53 } = record(1)
+	local second: { n: Int53 } = record(2)
+	local more: Array<{ n: Int53 }> = array(second)
+	call change(gather(first, spread(more)))
+	call console.log(first.n, more[0].n)
+}
+
+function change(mut values: Array<{ n: Int53 }>): Void {
+	values[0].n = 7
+	values[1].n = 9
+}

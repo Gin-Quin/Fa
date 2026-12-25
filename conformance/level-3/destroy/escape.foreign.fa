@@ -1,0 +1,7 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Reader = () => Integer
+function bad = (): Reader => {
+	let h = Handle { id = 1 }
+	() => h.id -- error: MEM003
+}
+console.log(bad()())

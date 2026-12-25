@@ -1,0 +1,11 @@
+type Counter = { score: Integer }
+type Visit = (item: Counter) => Void
+function apply = (action: Visit, depth: Integer): Void => {
+	if depth > 0 {
+		apply((item) => { item.score += 1 }, depth - 1) -- error: EFF003
+	}
+	let saved = action
+	mutable item = Counter { score = 1 }
+	saved(item)
+}
+apply((item) => console.log(item.score), 1)

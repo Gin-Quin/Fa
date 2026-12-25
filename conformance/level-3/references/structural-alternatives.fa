@@ -1,0 +1,14 @@
+type A = { x: Integer }
+type B = { y: Integer }
+type Both = { x: Integer, y: Integer }
+mutable data = { value = Both { x = 1, y = 2 } }
+use first: { value: A } = data
+use second: { value: B } = data
+use left: { value: A | B } = first
+use right: { value: A | B } = second
+data.value.y = 3
+console.log(left, right, left == right) -- prints: { value = { x = 1 } } { value = { y = 3 } } false
+use again = right
+use picked = again.value
+console.log(again, picked)               -- prints: { value = { y = 3 } } { y = 3 }
+if picked is B { console.log(picked.y) } -- prints: 3

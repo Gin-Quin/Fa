@@ -1,0 +1,7 @@
+type Player = { score: Integer }
+function bump = (p: Player) mutates p.score => {
+	p.score += 1
+}
+let hidden: (p: Player) => Void = bump -- error: EFF004
+function first = (a: Array<Integer>, _b: Array<Integer>): (Integer in a)? => a.get(0)
+let wrong: (a: Array<Integer>, b: Array<Integer>) => (Integer in b)? = first -- error: REF009

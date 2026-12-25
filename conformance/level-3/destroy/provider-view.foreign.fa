@@ -1,0 +1,13 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+
+type View = { n: Integer }
+function make = () => ({ n = 1, hidden = Handle { id = 9 } })
+function show = () requires view: View => console.log(view.n)
+do {
+	provide View = make()
+	show()
+}
+console.log("end")
+-- prints: 1
+-- prints: drop 9
+-- prints: end

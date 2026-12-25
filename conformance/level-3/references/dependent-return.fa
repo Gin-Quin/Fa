@@ -1,0 +1,9 @@
+type Identity = (items: Array<Integer>, value: Integer in items) => Integer in items
+function same = (values: Array<Integer>, slot: Integer in values): Integer in values => slot
+let call: Identity = same
+
+mutable data = [1, 2]
+use item = data[0]
+use selected = call(data, item)
+selected += 7
+console.log(data, item) -- prints: [8, 2] 8

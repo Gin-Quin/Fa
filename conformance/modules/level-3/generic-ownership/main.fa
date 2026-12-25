@@ -1,0 +1,4 @@
+use Item = folder.Handle
+use { Box } = folder
+let box: Box<Item> = { item = Item { id = 3 } }
+console.log(box.item.id)

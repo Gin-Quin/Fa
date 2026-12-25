@@ -1,0 +1,10 @@
+type Problem<T> = Errors { Wrong = { value: T } }
+type Wrapped = Problem<Error>
+
+type Box<T> = { item: T }
+type Failure<T> = Errors { Missing, Nested = T }
+type Indirect = Failure<Box<Error?>>
+
+let cause: Error = Indirect.Missing
+let problem = Wrapped.Wrong { value = cause }
+console.log(problem) -- prints: Problem.Wrong { value = Failure.Missing }

@@ -1,7 +1,7 @@
 //! Walk the expressions and statements that remain after checking. Stop when
 //! the visitor returns true. This covers omitted defaults exactly where used.
 
-use super::{Block, Expression, ExpressionKind, Range, Statement, TemplatePart};
+use super::{Block, Expression, ExpressionKind, PathStep, Range, Statement, TemplatePart};
 
 pub enum Visit<'a> {
 	Statement(&'a Statement),
@@ -26,7 +26,8 @@ impl Expression {
 			| None
 			| Local(_)
 			| Is { .. } => false,
-			Negate { operand, .. }
+			ReadView { value: operand, .. }
+			| Negate { operand, .. }
 			| ObjectAlternative(_, operand)
 			| FlagNames(operand)
 			| Not(operand)
@@ -42,6 +43,7 @@ impl Expression {
 			| ParseInteger(operand)
 			| ParseFloat(operand)
 			| Copy(operand)
+			| StoreItems(operand)
 			| ToBigInt(operand)
 			| ToPercentage(operand)
 			| ToInteger(operand) => changes(operand),
@@ -51,7 +53,7 @@ impl Expression {
 			Tag(_, data) => data.as_deref().is_some_and(changes),
 			Throw(error) => changes(error),
 			Field { object, .. } | SharedField { object, .. } => changes(object),
-			Index { array, index, .. } => changes(array) || changes(index),
+			Index { array, index, .. } => changes(array) || changes(&index.operand),
 			ReadString { text, index, .. } => changes(text) || changes(index),
 			SearchString { text, search, .. } => changes(text) || changes(search),
 			FilledBytes(operands) => operands.iter().any(changes),
@@ -74,12 +76,19 @@ impl Expression {
 				changes(first) || rest.iter().any(|(_, value)| changes(value))
 			}
 			IndirectCall { callee, arguments } => changes(callee) || arguments.iter().any(changes),
+			Gather(items) => items.iter().any(|item| changes(&item.value)),
 			Closure(_, arguments) | Call { arguments, .. } | Array(arguments) => {
 				arguments.iter().any(changes)
 			}
 			Template(parts) => parts
 				.iter()
 				.any(|part| matches!(part, TemplatePart::Expression(value) if changes(value))),
+			OptionalField {
+				receiver,
+				absent,
+				field,
+				..
+			} => changes(receiver) || changes(absent) || changes(field),
 			If {
 				condition,
 				then_block,
@@ -90,7 +99,7 @@ impl Expression {
 					|| else_block.as_ref().is_some_and(|block| block.any(visit))
 			}
 			Catch { body, handler, .. } => body.any(visit) || handler.any(visit),
-			Do(block) | Loop { body: block } => block.any(visit),
+			Do(block) | Sequence(block) | Loop { body: block } => block.any(visit),
 		}
 	}
 }
@@ -100,8 +109,14 @@ impl Block {
 		self.statements.iter().any(|statement| {
 			visit(Visit::Statement(statement))
 				|| match statement {
-					Assign { value, .. }
-					| Borrow { value, .. }
+					Assign { path, value, .. } => {
+						path.iter().any(|step| match step {
+							PathStep::Index(_, index) => index.operand.any(visit),
+							PathStep::View(_, index) => index.any(visit),
+							PathStep::Field(..) | PathStep::Shared(_) => false,
+						}) || value.any(visit)
+					}
+					Borrow { value, .. }
 					| Reuse { value, .. }
 					| Declare { value, .. }
 					| Expression(value)

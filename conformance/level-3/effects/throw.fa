@@ -1,0 +1,8 @@
+type Problem = Errors { Failed }
+function append = (values: Array<Integer>) throws Problem mutates values => {
+	values.push(9)
+	throw Problem.Failed
+}
+
+mutable values = [1]
+append(values) catch _ => console.log(values) -- prints: [1, 9]

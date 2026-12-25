@@ -1,0 +1,9 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+type Envelope = { item: Resource? }
+function send = (id: Integer): Envelope? => Envelope { item = Resource { id } }
+console.log("total", send(8)?.item?.id, send(9)?.item?.id)
+console.log("done")
+-- prints: total 8 9
+-- prints: close 9
+-- prints: close 8
+-- prints: done

@@ -1,0 +1,22 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Problem = Errors { Failed }
+function fail = (): Handle throws Problem => {
+	let local = Handle { id = 2 }
+	console.log("fail", local.id)
+	throw Problem.Failed
+}
+function replace = () => {
+	mutable initial = Handle { id = 1 }
+	do {
+		let other = Handle { id = 3 }
+		console.log(other.id)
+		initial = fail()
+	} catch _ => console.log("still", initial.id)
+}
+replace()
+-- prints: 3
+-- prints: fail 2
+-- prints: drop 2
+-- prints: drop 3
+-- prints: still 1
+-- prints: drop 1

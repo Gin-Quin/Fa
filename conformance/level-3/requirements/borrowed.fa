@@ -1,0 +1,12 @@
+type State = { count: Integer }
+function visit = (n: Integer): Integer requires state: State mutates state.count => {
+	state.count += n
+	state.count
+}
+function repeat = (fn: (value: Integer) => Integer): Integer => fn(2) + fn(3)
+
+mutable state = State { count = 0 }
+provide State = state
+console.log(repeat(visit), state.count) -- prints: 7 5
+let values = [1, 2].map(visit)
+console.log(values, state.count) -- prints: [6, 8] 8

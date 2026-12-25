@@ -1,0 +1,17 @@
+type Item = {
+	score: Integer
+	function bump = (self): Integer mutates self.score => {
+		self.score += 1
+		self.score
+	}
+}
+function make = (score: Integer): Item => Item { score }
+function numbers = (): Array<Integer> => [1, 2]
+function update = (item: Item): Integer mutates item.score => {
+	item.score += 2
+	item.score
+}
+let base = Item { score = 3 }
+console.log(update(copy base), base.score)     -- prints: 5 3
+console.log(make(10).bump(), update(make(12))) -- prints: 11 14
+console.log(numbers().pop())                   -- prints: 2

@@ -18,7 +18,7 @@ mutable middle: Bytes = bytes[1..=-1]
 middle[0] = Byte(1)
 console.log(bytes, middle, bytes[3..], bytes[2..0])
 -- prints: [0, 42, 255] [1, 255] [] []
-let original = { data = bytes }
+let original = { data = copy bytes }
 for _byte, index in bytes {
 	_byte = Byte(index)
 }

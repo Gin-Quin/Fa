@@ -1,0 +1,9 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type View = { id: Integer }
+function bonus = (view: View) mutates view.id => { view.id += 1 }
+do {
+	mutable user = { name = "Ada", id = 5, ticket = Resource { id = 2 } }
+	use visible: View = user
+	bonus(visible)
+	console.log(visible, user.ticket.id) -- prints: { id = 6 } 2
+} -- prints: drop 2

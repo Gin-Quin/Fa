@@ -1,0 +1,7 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+let holder = { item = Resource { id = 1 }, other = Resource { id = 2 } }
+let { item } = holder
+console.log(holder.other.id, item.id)
+-- prints: 2 1
+-- prints: close 1
+-- prints: close 2

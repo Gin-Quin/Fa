@@ -1,0 +1,11 @@
+file "scope.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	defer_child(x, show)
+}
+
+function show(x: Int53): Void {
+	call console.log(x)
+}

@@ -1,0 +1,7 @@
+function remove = (points: Map<String, Integer>, key: String) invalidates points[key] => {
+	points.delete(key)
+}
+mutable points: Map<String, Integer> = [("a", 1), ("b", 2)]
+use second = points.get("b")
+remove(points, "b")
+console.log(second) -- error: REF001

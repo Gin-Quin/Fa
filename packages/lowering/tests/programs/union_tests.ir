@@ -54,7 +54,7 @@ function %entry(): Void {
 	local item: Int8 | Boolean | String | (Boolean, String) | { x: Int53 } | None = %0
 	local %1: Boolean = is(item, { x: Int53 })
 	if %1 {
-		item.x = add(item.x, 2) or stop "Integer" at 14:2
+		item.x = add(item.x, 2)
 	}
 	call console.log(item)
 }

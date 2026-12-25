@@ -1,0 +1,8 @@
+file "view.fa"
+entry main
+
+function main(): Void {}
+
+function test(view n: Int53): Void {
+	call console.log(n)
+}

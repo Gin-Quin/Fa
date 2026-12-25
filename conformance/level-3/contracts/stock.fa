@@ -1,0 +1,21 @@
+type Stock = {
+	available: Integer<min = 0>
+	reserved: Integer<min = 0>
+}
+
+function takeOne = (stock: Stock) mutates stock.available
+	where stock.available > 0
+	ensures new(stock.available) == old(stock.available) - 1
+=> {
+	stock.available -= 1
+}
+
+mutable stock = Stock { available = 3, reserved = 2 }
+use alias = stock
+takeOne(alias)
+let remaining: Integer<min = 2, max = 2> = stock.available
+let previous: Integer<min = 2, max = 2> = alias.reserved
+let f = takeOne
+f(stock)
+let last: Integer<min = 1, max = 1> = alias.available
+console.log(remaining, previous, last) -- prints: 2 2 1

@@ -1,0 +1,6 @@
+function clear = (items: Array<Integer>) mutates items => {
+	items.clear()
+}
+mutable items = [1, 2]
+clear(items)
+console.log(items.length) -- prints: 0

@@ -1,0 +1,2 @@
+use { Handle, first } = folder
+export mutable = Handle { id = first.id + 1 }

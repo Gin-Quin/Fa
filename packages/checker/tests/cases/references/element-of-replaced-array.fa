@@ -1,4 +1,4 @@
 mutable data = { values = [1] }
-use first = try data.values[0]
+use first = data.values[0]
 data = { values = [2] }
 console.log(first) -- error: REF001

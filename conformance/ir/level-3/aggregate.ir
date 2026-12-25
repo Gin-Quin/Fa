@@ -1,0 +1,10 @@
+-- prints: 1
+file "fields.fa"
+entry main
+
+function main(): Void {
+	local array0: Array<Int53> = array(1)
+	local row: { values: Array<Int53> } = record(array0)
+	local pair: (Array<Int53>, Int53) = record(move(row.values), row.values[0])
+	call console.log(pair[1])
+}

@@ -1,0 +1,10 @@
+file "scope.fa"
+entry main
+
+function main(): Void {
+	local data: { n: Int53 } = record(4)
+	finalize(data.n, release)
+}
+
+function release(value: String): Void {
+}

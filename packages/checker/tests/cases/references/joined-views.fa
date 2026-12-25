@@ -1,0 +1,8 @@
+function pick = (flag: Boolean) => {
+	mutable scores = [1, 2, 3, 4]
+	mutable use selected = scores[0..1]
+	if flag { reuse selected = scores[2..4] }
+	use saved = selected[0]
+	scores.delete(2)
+	console.log(saved) -- error: REF001
+}

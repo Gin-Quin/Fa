@@ -1,0 +1,8 @@
+file "view.fa"
+entry main
+
+function main(): Void {
+	local data: { id: Int53, n: Int53 } = record(1, 2)
+	view slice: { n: Int53 } = data
+	local other: { n: Int53 } = move(slice)
+}

@@ -1,6 +1,8 @@
 //! Types and objects: the types declared with `type`, the object types, the object literals and
 //! the fields they are read through (design/checker.md, section 5.18).
 
+mod recursion;
+
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
@@ -12,7 +14,7 @@ use crate::codes;
 use crate::members::{MethodTarget, Receiver};
 use crate::modules::Reference;
 use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
-use crate::syntax::{self, Member, Step, View, later};
+use crate::syntax::{self, Member, Step, View};
 use crate::values::{Effects, Value, Wants};
 
 /// A type declaration, including those nested inside a type. Each has one
@@ -23,6 +25,7 @@ pub struct DeclaredType {
 	pub(crate) scope: usize,
 	value: usize,
 	state: Resolution,
+	recursive: Option<(Type, SourceSpan)>,
 }
 
 impl DeclaredType {
@@ -122,6 +125,7 @@ impl<'tree> Checker<'tree> {
 			parent,
 			value,
 			state,
+			recursive: None,
 		});
 	}
 
@@ -132,6 +136,7 @@ impl<'tree> Checker<'tree> {
 			value,
 			parent,
 			state: Resolution::Pending,
+			recursive: None,
 		});
 	}
 
@@ -211,10 +216,7 @@ impl<'tree> Checker<'tree> {
 		let declared = &mut self.declared_types[position];
 		match declared.state {
 			Resolution::Done(value_type) => value_type,
-			Resolution::Resolving => {
-				self.later(later("a recursive type", 3), span);
-				None
-			}
+			Resolution::Resolving => self.recursive_slot(position, span),
 			Resolution::Pending => {
 				declared.state = Resolution::Resolving;
 				let value = declared.value;
@@ -237,6 +239,7 @@ impl<'tree> Checker<'tree> {
 						})
 					})
 				});
+				let value_type = value_type.and_then(|ty| self.finish_recursion(position, ty));
 				self.declared_types[position].state = Resolution::Done(value_type);
 				if !self
 					.declared_types
@@ -1038,7 +1041,9 @@ impl<'tree> Checker<'tree> {
 	) -> Option<FieldPath> {
 		match &mut expression.kind {
 			ExpressionKind::Local(_) => Some(Vec::new()),
-			ExpressionKind::Slice(_) | ExpressionKind::Do(_) if writing => {
+			ExpressionKind::Slice(_) | ExpressionKind::Do(_) | ExpressionKind::Sequence(_)
+				if writing =>
+			{
 				self.error(
 					codes::NOT_MUTABLE,
 					"This expression gives a copy, which cannot be assigned",
@@ -1064,6 +1069,15 @@ impl<'tree> Checker<'tree> {
 				// index or the value of the assignment has a chance to run.
 				if let Some(input) = input.take() {
 					let (local, value) = match input {
+						crate::checked::IndexInput::View(_)
+						| crate::checked::IndexInput::Returned { .. } => {
+							self.error(
+								codes::EXPECTED_PLACE,
+								"Name the reference with `use` before writing through it",
+								expression.span,
+							);
+							return None;
+						}
 						crate::checked::IndexInput::Length(local)
 						| crate::checked::IndexInput::Lookup(local) => (
 							local,
@@ -1073,24 +1087,29 @@ impl<'tree> Checker<'tree> {
 								span: array.span,
 							},
 						),
-						crate::checked::IndexInput::Map(local)
-						| crate::checked::IndexInput::Find(local) => (local, (**array).clone()),
+						crate::checked::IndexInput::MapSlot { table, key, .. } => {
+							index.facts.map_key(body, key);
+							(table, (**array).clone())
+						}
+						crate::checked::IndexInput::Find(local) => (local, (**array).clone()),
 					};
 					declarations.push(Statement::Declare { local, value });
 				}
 				// The read of a compound assignment and every write of an update share this index.
-				let stable = match index.kind {
+				let operand = &mut index.operand;
+				let stable = match operand.kind {
 					ExpressionKind::Integer(_) => true,
 					ExpressionKind::Local(local) => body.local(local)?.kind != LocalKind::Mutable,
 					_ => false,
 				};
 				if !stable {
-					let local = body.temporary(index.span, index.value_type)?;
+					let local = body.temporary(operand.span, operand.value_type)?;
 					let held = Expression {
 						kind: ExpressionKind::Local(local),
-						..**index
+						..*operand
 					};
-					let value = std::mem::replace(index.as_mut(), held);
+					let value = std::mem::replace(operand, held);
+					crate::access::AccessState::remember(body, local, &value);
 					declarations.push(Statement::Declare { local, value });
 				}
 				path.push(PathStep::Index(array.value_type, index.clone()));
@@ -1131,6 +1150,19 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// Methods, including specializations of the declaring type, may
+	/// update their own readonly fields through a mutable receiver.
+	pub(super) fn may_write_field(&self, object: ObjectId, field: usize) -> bool {
+		!self.types.fields(object)[field].readonly
+			|| self.same_declaration(self.types.object_owner(object), self.method_owner)
+	}
+
+	pub(super) fn same_declaration(&self, owner: Option<usize>, other: Option<usize>) -> bool {
+		owner.zip(other).is_some_and(|(target, caller)| {
+			self.declared_types[target].name == self.declared_types[caller].name
+		})
+	}
+
 	pub fn writable_field(
 		&mut self,
 		object: Type,
@@ -1138,9 +1170,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<PathStep> {
 		if let Type::Object(id) = object
-			&& let member = &self.types.fields(id)[field]
-			&& member.readonly
+			&& !self.may_write_field(id, field)
 		{
+			let member = &self.types.fields(id)[field];
 			self.error(
 				codes::READONLY_FIELD,
 				format!(
@@ -1191,8 +1223,7 @@ impl<'tree> Checker<'tree> {
 					(Some(checker.resolved(position, span)?), &operands[len..])
 				}
 				Some((Reference::Value(declaration), len)) => {
-					let local = checker.module_local(body, declaration)?;
-					let value = checker.local_value(body, local, span)?;
+					let value = checker.read_module(body, declaration, span)?;
 					return operands[len..].iter().try_fold(value, |value, &name| {
 						checker.step(body, value, Step::Field(name))
 					});
@@ -1256,7 +1287,46 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let left = self.value(body, left, Wants::Operand)?;
+		self.check_borrowed_input(body, &left);
 		Some(self.safe_read(body, left, steps)?.at(span))
+	}
+
+	/// The test and the rest of the optional chain use the same place.
+	/// In particular a method may modify an indexed payload, and the index
+	/// is not evaluated again after checking for `none`.
+	fn held_receiver(
+		&mut self,
+		body: &mut Body<'tree>,
+		subject: Value,
+		span: SourceSpan,
+		calls: bool,
+		test: impl FnOnce(&mut Self, &mut Body<'tree>, crate::checked::LocalId) -> Option<Value>,
+	) -> Option<Value> {
+		if let ExpressionKind::Local(local) = subject.expression.kind {
+			return test(self, body, local);
+		}
+		let placed = crate::iteration::place_root(&subject.expression).is_some();
+		if !calls || !placed {
+			let fresh = calls && self.fresh_input(body, &subject.expression);
+			return self.held(body, subject, span, |checker, body, local| {
+				if fresh {
+					body.locals[local.0 as usize].kind = LocalKind::Mutable;
+				}
+				test(checker, body, local)
+			});
+		}
+		body.open_scope();
+		let result = self.nested(span, 1, |checker| {
+			let (binding, effects) = checker.borrow_place(body, None, None, subject, false)?;
+			let Statement::Borrow { local, .. } = binding else {
+				unreachable!()
+			};
+			let mut value = test(checker, body, local)?.into_block();
+			value.prepend(binding, effects);
+			Some(value.into_value(span))
+		});
+		body.close_scope();
+		result
 	}
 
 	/// `left?.steps`: `none` when `left` is `none`, else the steps read on the value it holds, up
@@ -1309,7 +1379,10 @@ impl<'tree> Checker<'tree> {
 			}
 		};
 		self.nested(span, path.len(), |checker| {
-			checker.held(body, left, span, |checker, body, local| {
+			let test_receiver = |checker: &mut Self,
+			                     body: &mut Body<'tree>,
+			                     local,
+			                     receiver: Option<Expression>| {
 				let test = checker.alternative_test(body, local, Type::None, left_span)?;
 				let mut leaving = None;
 				body.split(&test.condition(), false, &mut leaving);
@@ -1323,18 +1396,51 @@ impl<'tree> Checker<'tree> {
 					(checker.optional(read.value_type()), none.into_block().block)
 				};
 				let effects = test.effects.then(read.effects.optional());
-				let kind = ExpressionKind::If {
-					condition: Box::new(test.expression),
-					then_block,
-					else_block: Some(read.into_block().block),
+				let kind = match receiver {
+					Some(receiver) => ExpressionKind::OptionalField {
+						receiver: Box::new(receiver),
+						local,
+						absent: Box::new(test.expression),
+						field: Box::new(read.expression),
+					},
+					None => ExpressionKind::If {
+						condition: Box::new(test.expression),
+						then_block,
+						else_block: Some(read.into_block().block),
+					},
 				};
 				Some(Value::new(kind, value_type, span).with(None, effects))
-			})
+			};
+			if !matches!(left.expression.kind, ExpressionKind::Local(_))
+				&& checker.types.ownership(left.value_type()) != crate::checked::Category::Ordinary
+				&& steps.iter().all(|(_, step)| matches!(step, Step::Field(_)))
+			{
+				body.open_scope();
+				let result = checker.nested(span, 1, |checker| {
+					let local = body.temporary(left_span, left.value_type())?;
+					let (statement, effects) =
+						crate::statements::initialize(checker, body, local, left, None);
+					let Statement::Declare { value, .. } = statement else {
+						unreachable!()
+					};
+					let mut result = test_receiver(checker, body, local, Some(value))?;
+					result.effects = effects.then(result.effects);
+					Some(result)
+				});
+				body.close_scope();
+				result
+			} else {
+				let calls = steps.iter().any(|(_, step)| matches!(step, Step::Call(_)));
+				checker.held_receiver(body, left, span, calls, |checker, body, local| {
+					test_receiver(checker, body, local, None)
+				})
+			}
 		})
 	}
 
 	/// One step of a path on a value: the field that a name reads, or an item.
 	fn step(&mut self, body: &mut Body<'tree>, value: Value, step: Step) -> Option<Value> {
+		self.check_borrowed_input(body, &value);
 		if !value.effects.completes {
 			return Some(value);
 		}
@@ -1375,12 +1481,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		// Different specializations of one declaration share its private scope.
-		if text.starts_with('#')
-			&& !owner
-				.zip(self.method_owner)
-				.is_some_and(|(target, caller)| {
-					self.declared_types[target].name == self.declared_types[caller].name
-				}) {
+		if text.starts_with('#') && !self.same_declaration(owner, self.method_owner) {
 			self.error(
 				codes::PRIVATE_MEMBER,
 				format!("Only functions of the declaring type can use `{text}`"),
@@ -1479,10 +1580,7 @@ impl Value {
 			object: Box::new(self.expression),
 			field,
 		};
-		Self {
-			index_ranges: self.index_ranges,
-			..Self::new(kind, value_type, span).with(None, self.effects)
-		}
+		Self::new(kind, value_type, span).with(None, self.effects)
 	}
 }
 

@@ -1,0 +1,8 @@
+function pick = (flag: Boolean) => {
+	mutable scores: Map<String, Integer> = [("a", 1), ("b", 2)]
+	mutable use selected = scores.get("a")
+	if flag { reuse selected = scores.get("b") }
+	use saved = selected
+	scores.delete("b")
+	console.log(saved) -- error: REF001
+}

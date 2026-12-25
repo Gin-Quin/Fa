@@ -1,0 +1,10 @@
+file "view.fa"
+entry main
+
+function main(): Void {
+	local data: { id: Int53, n: Int53 } = record(3, 5)
+	view part: { n: Int53 } = data
+	borrow alias: Int53 = part.n
+	local saved: { id: Int53, n: Int53 } = move(data)
+	call console.log(alias)
+}

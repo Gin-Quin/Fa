@@ -6,6 +6,7 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::Checker;
 use crate::checked::{
 	Expression, ExpressionKind, FieldPath, LocalId, PathStep, Range, Statement, StringRead, Type,
+	Types,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -39,10 +40,10 @@ pub struct Count {
 #[derive(Clone)]
 pub struct Iteration {
 	root: LocalId,
-	path: FieldPath,
+	paths: Vec<FieldPath>,
 	length: Side,
 	/// Each name and the full path from the original collection.
-	bindings: Vec<(LocalId, FieldPath)>,
+	bindings: Vec<(LocalId, Vec<FieldPath>)>,
 }
 
 impl<'tree> Checker<'tree> {
@@ -51,6 +52,7 @@ impl<'tree> Checker<'tree> {
 			return self.range_count(body, source, range);
 		}
 		let value = self.value(body, source.iterable, Wants::Value)?;
+		self.check_borrowed_input(body, &value);
 		if !value.effects.completes {
 			return Some(Source::Leaves(Box::new(value)));
 		}
@@ -282,14 +284,14 @@ impl<'tree> Checker<'tree> {
 		self.inferred_type(collection.value_type(), span)?;
 		let effects = collection.effects;
 		let mut prefix = Vec::new();
-		let (root, path) = if let Some(local) = place_root(&collection.expression) {
+		let (root, paths) = if let Some(local) = place_root(&collection.expression) {
 			let path = self.place_path(body, &mut collection.expression, &mut prefix, false)?;
-			body.expand_path(local, &path)
+			body.expand_paths(&self.types, local, &path)
 		} else {
 			let local = body.temporary(span, collection.value_type())?;
 			prefix.push(initialize(self, body, local, collection, None).0);
 			collection = self.local_value(body, local, span)?;
-			(local, Vec::new())
+			(local, vec![Vec::new()])
 		};
 		if collection.origin.is_none() {
 			collection.origin = body.facts.new_value(collection.side().interval).origin;
@@ -306,7 +308,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut iteration = Iteration {
 			root,
-			path,
+			paths,
 			length,
 			bindings: Vec::new(),
 		};
@@ -314,7 +316,7 @@ impl<'tree> Checker<'tree> {
 			let read = ExpressionKind::Index {
 				input: None,
 				array: Box::new(collection.expression),
-				index: Box::new(index),
+				index: crate::checked::Index::plain(index),
 			};
 			let item = Value::new(read, item_type, self.span(pattern));
 			let bindings = self.iteration_bindings(body, pattern, item)?;
@@ -336,7 +338,7 @@ impl<'tree> Checker<'tree> {
 			let Statement::Declare { local, value } = binding else {
 				continue;
 			};
-			let Some((root, path)) = body.read_place(value) else {
+			let Some((root, paths)) = body.read_place(&self.types, value) else {
 				continue;
 			};
 			debug_assert_eq!(root, iteration.root);
@@ -344,11 +346,11 @@ impl<'tree> Checker<'tree> {
 			let state = &mut body.locals[local.0 as usize];
 			state.item_of = Some(root);
 			if let Some(kind @ (LocalKind::Mutable | LocalKind::ReadOnlyModule(_))) = owner
-				&& self.mutable_path(&path)
+				&& paths.iter().all(|path| self.mutable_path(path))
 			{
 				state.kind = kind;
 			}
-			iteration.bindings.push((*local, path));
+			iteration.bindings.push((*local, paths));
 		}
 	}
 
@@ -358,13 +360,13 @@ impl<'tree> Checker<'tree> {
 			PathStep::Index(Type::Table(id), _) => {
 				id.is_map() && matches!(path.get(position + 1), Some(PathStep::Field(_, 1)))
 			}
-			PathStep::Field(Type::Object(id), field) => !self.types.fields(*id)[*field].readonly,
+			PathStep::Field(Type::Object(id), field) => self.may_write_field(*id, *field),
 			PathStep::Shared(field) => {
 				field.has_one_type(&self.types)
 					&& field
 						.choices
 						.iter()
-						.all(|choice| !self.types.fields(choice.object)[choice.field].readonly)
+						.all(|choice| self.may_write_field(choice.object, choice.field))
 			}
 			_ => true,
 		})
@@ -379,13 +381,15 @@ impl<'tree> Checker<'tree> {
 		argument: &Expression,
 		method: &str,
 	) -> Option<()> {
-		if let Some((other, path)) = body.read_place(argument)
-			&& let Some((root, changed)) = body.read_place(receiver)
+		if let Some((other, paths)) = body.read_place(&self.types, argument)
+			&& let Some((root, changed)) = body.read_place(&self.types, receiver)
 			&& other == root
-			&& overlaps(&changed, &path)
+			&& let Some(changed) = changed
+				.iter()
+				.find(|c| paths.iter().any(|path| overlaps(c, path)))
 		{
 			// A copy would not help if the loop itself forbids this call.
-			self.can_change(body, root, &changed, receiver.span)?;
+			self.can_change(body, root, changed, receiver.span)?;
 			self.error(
 				codes::ALIASED_ARGUMENT,
 				format!("`{method}` changes the collection containing this argument. Copy the argument to a local first"),
@@ -400,11 +404,30 @@ impl<'tree> Checker<'tree> {
 	/// including when the receiver is a field or an iteration binding.
 	pub fn mutable_receiver(
 		&mut self,
-		body: &Body,
-		receiver: &Value,
+		body: &mut Body<'tree>,
+		receiver: &mut Value,
 		method: &str,
+		prefix: &mut Vec<Statement>,
 	) -> Option<LocalId> {
-		if let Some(local) = place_root(&receiver.expression) {
+		if place_root(&receiver.expression).is_none()
+			&& self.fresh_input(body, &receiver.expression)
+		{
+			let local = self.borrow_argument(body, receiver.clone(), prefix)?;
+			receiver.expression.kind = ExpressionKind::Local(local);
+		}
+		let mut path = Vec::new();
+		if let Some(local) = place(&receiver.expression, Some(&mut path)) {
+			self.check_view_write(body, local, &path, receiver.span())?;
+			if matches!(receiver.expression.kind, ExpressionKind::Local(_))
+				&& body.facts.references.is_view(local)
+			{
+				self.error(
+					codes::VIEW_WRITE,
+					"A slice has a fixed extent. Change the owner or use `reuse`",
+					receiver.span(),
+				);
+				return None;
+			}
 			match body.local(local)?.kind {
 				LocalKind::Mutable => return Some(local),
 				LocalKind::ReadOnlyModule(name) => {
@@ -430,8 +453,10 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		if body.iterations.iter().any(|iteration| {
 			root == iteration.root
-				&& path.len() <= iteration.path.len()
-				&& overlaps(path, &iteration.path)
+				&& iteration
+					.paths
+					.iter()
+					.any(|source| path.len() <= source.len() && overlaps(path, source))
 		}) {
 			self.error(
 				codes::ITERATION_WRITE,
@@ -452,6 +477,11 @@ impl<'tree> Checker<'tree> {
 		path: &[PathStep],
 		span: SourceSpan,
 	) -> Option<()> {
+		// A whole assignment was already checked against the actual slot
+		// type by `reference_destination`, including a write of `none`.
+		if !path.is_empty() {
+			self.check_view_write(body, local, path, span)?;
+		}
 		self.check_change(body, local, path, span, crate::references::Change::Replace)
 	}
 
@@ -463,29 +493,45 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		change: crate::references::Change,
 	) -> Option<()> {
-		let (root, path) = body.expand_path(local, path);
-		self.can_change(body, root, &path, span)?;
-		self.change_references(body, local, root, &path, span, change);
-		for iteration in body
-			.iterations
-			.iter()
-			.filter(|iteration| root == iteration.root)
-		{
-			for (item, bound) in &iteration.bindings {
-				if *item != local
-					&& path.len() <= bound.len()
-					&& overlaps(&path, bound)
-					&& let Some(range) = body
-						.local(*item)?
-						.value_type
-						.and_then(|ty| self.fact_range(ty))
-				{
-					body.facts.assign(*item, Side::within(range));
+		let (root, paths) = body.expand_paths(&self.types, local, path);
+		for path in paths {
+			self.can_change(body, root, &path, span)?;
+			if let Some((parameter, suffix)) =
+				body.facts
+					.references
+					.dependent_path(root, &path, &body.access.interface)
+			{
+				self.record_change(body, parameter, suffix, &change, span)?;
+			} else {
+				self.record_change(body, root, &path, &change, span)?;
+			}
+			let retains_items = matches!(
+				change,
+				crate::references::Change::RetainItems | crate::references::Change::Capacity
+			);
+			self.change_references(body, local, root, &path, span, &change);
+			for iteration in body
+				.iterations
+				.iter()
+				.filter(|iteration| root == iteration.root)
+			{
+				for (item, bound) in &iteration.bindings {
+					if *item != local
+						&& bound
+							.iter()
+							.any(|bound| path.len() <= bound.len() && overlaps(&path, bound))
+						&& let Some(range) = body
+							.local(*item)?
+							.value_type
+							.and_then(|ty| self.fact_range(ty))
+					{
+						body.facts.assign(*item, Side::within(range));
+					}
 				}
 			}
-		}
-		if let Some(writes) = &mut body.selections {
-			writes.push((root, path));
+			if let Some(writes) = &mut body.selections {
+				writes.push((root, path, retains_items));
+			}
 		}
 		Some(())
 	}
@@ -507,50 +553,75 @@ impl Body<'_> {
 	/// A write to a sibling or below the selection leaves the path intact.
 	pub fn invalidated(
 		&self,
+		types: &Types,
 		mark: usize,
 		local: LocalId,
 		path: &[PathStep],
 		receiver: bool,
 	) -> bool {
-		let (root, path) = self.expand_path(local, path);
+		let (root, paths) = self.expand_paths(types, local, path);
 		self.selections.as_ref().is_some_and(|writes| {
-			writes[mark..].iter().any(|(changed, prefix)| {
-				// `reuse` moves the binding without writing through it.
-				(*changed == local && local != root)
-					|| (*changed == root
-						&& prefix.len() <= path.len()
-						&& overlaps(prefix, &path)
-						&& (receiver || prefix.len() < path.len()))
-			})
+			writes[mark..]
+				.iter()
+				.any(|(changed, prefix, retains_items)| {
+					// `reuse` moves the binding without writing through it.
+					(*changed == local && local != root)
+						|| (*changed == root
+							&& paths.iter().any(|path| {
+								prefix.len() <= path.len()
+									&& overlaps(prefix, path)
+									&& (receiver || (!retains_items && prefix.len() < path.len()))
+							}))
+				})
 		})
 	}
 
-	fn read_place(&self, expression: &Expression) -> Option<(LocalId, FieldPath)> {
+	fn read_place(
+		&self,
+		types: &Types,
+		expression: &Expression,
+	) -> Option<(LocalId, Vec<FieldPath>)> {
 		let mut path = Vec::new();
 		let root = place(expression, Some(&mut path))?;
-		Some(self.expand_path(root, &path))
+		Some(self.expand_paths(types, root, &path))
 	}
 
 	/// Paths through references and loop bindings use the original root.
-	pub(super) fn expand_path(&self, local: LocalId, path: &[PathStep]) -> (LocalId, FieldPath) {
-		if let Some(owner) = self.facts.references.expand(local, path) {
-			return owner;
+	pub(super) fn expand_paths(
+		&self,
+		types: &Types,
+		local: LocalId,
+		path: &[PathStep],
+	) -> (LocalId, Vec<FieldPath>) {
+		if self.facts.references.contains(local) {
+			let physical = self.storage_path(types, local, path);
+			return self
+				.facts
+				.references
+				.expand(local, &physical)
+				.expect("reference binding");
 		}
 		for iteration in &self.iterations {
 			if let Some((_, prefix)) = iteration.bindings.iter().find(|(item, _)| *item == local) {
 				let mut full = prefix.clone();
-				full.extend_from_slice(path);
+				for item in &mut full {
+					item.extend_from_slice(path);
+				}
 				return (iteration.root, full);
 			}
 		}
-		(local, path.to_vec())
+		(local, vec![path.to_vec()])
 	}
 
 	/// A repeated read of the same field or indexed place sees the length
 	/// against which the loop tested its index.
 	pub fn iterated_length(&self, array: &mut Value) {
 		for iteration in self.iterations.iter().rev() {
-			if same_place(&array.expression, iteration.root, &iteration.path) {
+			if iteration
+				.paths
+				.iter()
+				.all(|path| same_place(&array.expression, iteration.root, path))
+			{
 				array.origin = iteration.length.origin;
 				array.interval = Some(iteration.length.interval);
 				break;
@@ -567,15 +638,36 @@ pub fn place_root(value: &Expression) -> Option<LocalId> {
 pub(super) fn place(mut value: &Expression, mut path: Option<&mut FieldPath>) -> Option<LocalId> {
 	loop {
 		value = match &value.kind {
-			ExpressionKind::Local(local) => {
+			ExpressionKind::Local(local) | ExpressionKind::ReadView { local, .. } => {
 				if let Some(path) = path {
 					path.reverse();
 				}
 				return Some(*local);
 			}
-			ExpressionKind::Index { array, index, .. } => {
+			ExpressionKind::Index {
+				array,
+				index,
+				input,
+			} => {
 				if let Some(path) = &mut path {
-					path.push(PathStep::Index(array.value_type, index.clone()));
+					match input {
+						Some(crate::checked::IndexInput::View(_)) => path.push(PathStep::View(
+							array.value_type,
+							Box::new(index.operand.clone()),
+						)),
+						Some(crate::checked::IndexInput::Returned { path: suffix, .. })
+							if !suffix.is_empty() =>
+						{
+							path.extend(suffix.iter().rev().cloned())
+						}
+						Some(crate::checked::IndexInput::MapSlot { key, .. }) => {
+							path.push(PathStep::Index(
+								array.value_type,
+								crate::checked::Index::plain((**key).clone()),
+							))
+						}
+						_ => path.push(PathStep::Index(array.value_type, index.clone())),
+					}
 				}
 				array
 			}
@@ -609,18 +701,28 @@ fn same_place(value: &Expression, root: LocalId, path: &[PathStep]) -> bool {
 		(
 			ExpressionKind::Index { array, index, .. },
 			Some((PathStep::Index(_, expected), prefix)),
-		) => index.kind == expected.kind && same_place(array, root, prefix),
+		) => index.operand.kind == expected.operand.kind && same_place(array, root, prefix),
 		_ => false,
 	}
 }
 
 /// Two indices may select the same element unless they are distinct constants.
 pub(super) fn overlaps(left: &[PathStep], right: &[PathStep]) -> bool {
-	left.iter().zip(right).all(|(left, right)| match (left, right) {
-		(PathStep::Field(_, a), PathStep::Field(_, b)) => a == b,
-		(PathStep::Shared(a), PathStep::Shared(b)) => a.name == b.name,
-		(PathStep::Field(_, index), PathStep::Shared(field)) | (PathStep::Shared(field), PathStep::Field(_, index)) => field.choices.iter().any(|choice| choice.field == *index),
-		(PathStep::Index(_, a), PathStep::Index(_, b)) => !matches!((&a.kind, &b.kind), (ExpressionKind::Integer(a), ExpressionKind::Integer(b)) if a != b),
-		_ => false,
-	})
+	left.iter()
+		.zip(right)
+		.all(|(left, right)| match (left, right) {
+			(PathStep::View(..), PathStep::View(..) | PathStep::Index(..))
+			| (PathStep::Index(..), PathStep::View(..)) => true,
+			(PathStep::Field(_, a), PathStep::Field(_, b)) => a == b,
+			(PathStep::Shared(a), PathStep::Shared(b)) => a.name == b.name,
+			(PathStep::Field(_, index), PathStep::Shared(field))
+			| (PathStep::Shared(field), PathStep::Field(_, index)) => {
+				field.choices.iter().any(|choice| choice.field == *index)
+			}
+			(PathStep::Index(Type::Table(_), a), PathStep::Index(Type::Table(_), b)) => {
+				!crate::tables::different_keys(a.key(), b.key())
+			}
+			(PathStep::Index(_, a), PathStep::Index(_, b)) => a.overlaps(b),
+			_ => false,
+		})
 }

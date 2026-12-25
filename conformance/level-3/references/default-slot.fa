@@ -1,0 +1,12 @@
+function add = (
+	items: Array<Integer>
+	slot: Integer in items = try items[0]
+	n: Integer = slot + 1
+): Void throws IndexError mutates slot => { slot += n }
+
+function read = (items: Array<Integer>, slot: (Integer in items)? = items.get(-1)) => slot ?? -1
+
+mutable values = [2, 4]
+try add(values)
+try add(values, values[1], 10)
+console.log(values, read(values), read([])) -- prints: [5, 14] 14 -1

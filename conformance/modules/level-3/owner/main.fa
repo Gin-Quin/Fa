@@ -1,0 +1,6 @@
+use { select as pick } = folder.lookups
+mutable data = [1, 2]
+let read = pick<Integer>
+use chosen = read(data)
+if chosen is not none { chosen += 2 }
+console.log(data) -- prints: [3, 2]

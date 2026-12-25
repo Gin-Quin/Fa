@@ -1,0 +1,10 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+let a = Handle { id = 1 }
+let b = Handle { id = 2 }
+function read = () => console.log(a.id, b.id)
+read()
+console.log("done")
+-- prints: 1 2
+-- prints: done
+-- prints: drop 2
+-- prints: drop 1

@@ -1,0 +1,9 @@
+file "scope.fa"
+entry main
+
+function main(): Void {
+}
+
+function consume(x: Int53): Void {
+	defer_drop(x, consume)
+}

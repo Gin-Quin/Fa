@@ -1,0 +1,7 @@
+file "file.fa"
+entry main
+
+function main(): Void {
+	mut fake: Int53 = 1
+	call console.log(fake)
+}

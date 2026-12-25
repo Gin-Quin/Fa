@@ -1,5 +1,7 @@
 type Child = { name: String, score: Integer }
 
+function isEmpty = (child: Child?): Boolean => child is none
+
 mutable box: { child: Child? } = { child = { name = "Ana", score = 2 } }
 if box.child is not none {
 	use slot = box.child
@@ -9,7 +11,7 @@ if box.child is not none {
 	score += 4
 	console.log(child.name, score) -- prints: Bao 7
 	box.child = none
-	console.log(slot is none) -- prints: true
+	console.log(isEmpty(slot)) -- prints: true
 	slot = { name = "Cleo", score = 6 }
 	console.log(slot.name, slot.score) -- prints: Cleo 6
 }

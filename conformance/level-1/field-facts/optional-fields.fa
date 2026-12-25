@@ -18,7 +18,7 @@ function size = (h: Holder): Integer => {
 }
 console.log(size(holder))
 -- prints: 3
-mutable box: Holder? = holder
+mutable box: Holder? = copy holder
 if box is not none and box.counter is not none {
 	box.counter.count = 9
 }

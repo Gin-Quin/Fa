@@ -1,0 +1,9 @@
+use first = folder.choose
+mutable data = [1, 2]
+use selected = try first<Integer>(data)
+selected += 6
+console.log(data) -- prints: [7, 2]
+mutable words = ["red", "green"]
+use last = try first<String>(words, words[1])
+last = "blue"
+console.log(words) -- prints: ["red", "blue"]

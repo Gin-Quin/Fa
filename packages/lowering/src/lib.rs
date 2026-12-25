@@ -8,19 +8,27 @@ use fa_checker::checked::{
 	self, ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, ObjectPart, Target,
 	TemplatePart, Type,
 };
-use fa_checker::{SourceMap, SourceSpan};
+use fa_checker::{Diagnostic, SourceMap, SourceSpan};
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, Field, FieldOrigin, FloatFunction, Function,
+	BinaryOperator, Block, Call, Callee, Constant, FieldOrigin, FloatFunction, Function,
 	FunctionId, Label, Local, LocalId, Location, Operand, Overflow, PathStep, Place, Program,
-	Range, Statement, UnaryOperator, Value,
+	Statement, UnaryOperator, Value,
 };
 
+mod borrows;
 mod order;
+mod ownership;
 mod ranges;
+mod selections;
+mod types;
 
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
 /// runtime checks; `source_map` gives the line and the column of a span.
-pub fn lower(program: &checked::Program, file: &str, source_map: &SourceMap) -> Program {
+pub fn lower(
+	program: &checked::Program,
+	file: &str,
+	source_map: &SourceMap,
+) -> Result<Program, Vec<Diagnostic>> {
 	lower_with_overflow_checks(program, file, source_map, true)
 }
 
@@ -30,16 +38,31 @@ pub fn lower_with_overflow_checks(
 	file: &str,
 	source_map: &SourceMap,
 	overflow_checks: bool,
-) -> Program {
+) -> Result<Program, Vec<Diagnostic>> {
+	let layouts = types::layouts(&program.types, program.executable.layouts);
 	let context = Context {
+		layouts: &layouts,
 		overflow_checks,
 		target: program.target,
 		types: &program.types,
+		functions: &program.functions,
 		source_map,
 		file,
 	};
+	let checks = program.executable.functions..program.functions.len();
+	let all = program.types.recursive().count();
+	let extended = (all > program.executable.layouts).then(|| types::layouts(&program.types, all));
+	let validation = Context {
+		layouts: extended.as_ref().unwrap_or(&layouts),
+		..context
+	};
 	let mut functions = Vec::new();
-	for function in &program.functions {
+	for (index, function) in program.functions.iter().enumerate() {
+		let context = if checks.contains(&index) {
+			&validation
+		} else {
+			&context
+		};
 		functions.push(context.function(
 			&function.name,
 			source_map.file_position(file, function.span.start).0,
@@ -79,17 +102,24 @@ pub fn lower_with_overflow_checks(
 		.as_ref()
 		.map_or(Type::Void, |expression| expression.value_type);
 	functions.push(context.function("%entry", file, 0, result, &program.entry, true));
-	Program {
+	let (functions, notes) = functions.into_iter().unzip();
+	let types = &program.types;
+	let mut program = Program {
+		layouts,
 		functions,
 		entry,
 		tests,
-	}
+	};
+	ownership::analyze(&mut program, notes, types, source_map, checks)?;
+	Ok(program)
 }
 
 struct Context<'source> {
+	layouts: &'source fa_ir::Layouts,
 	overflow_checks: bool,
 	target: Target,
 	types: &'source checked::Types,
+	functions: &'source [checked::Function],
 	source_map: &'source SourceMap,
 	file: &'source str,
 }
@@ -113,10 +143,14 @@ impl Context<'_> {
 		result: Type,
 		body: &checked::Body,
 		root: bool,
-	) -> Function {
+	) -> (Function, ownership::Notes) {
 		let mut builder = Builder {
+			// A returned selection carries its path, without transferring its payload.
+			notes: ownership::Notes::new(body.returned.is_none().then_some(result)),
 			context: &Context { file, ..*self },
 			source: &body.locals,
+			modules: &body.modules,
+			returned: body.returned.as_deref(),
 			names: HashMap::new(),
 			locals: Vec::new(),
 			bindings: HashMap::new(),
@@ -139,14 +173,17 @@ impl Context<'_> {
 		for index in 0..parameter_count {
 			builder.parameter(checked::LocalId(index as u32));
 		}
-		let parameter_count = builder.locals.len();
-		for parameter in &mut builder.locals {
-			parameter.ownership = fa_ir::Ownership::Borrowed;
+		for &local in &body.requirements {
+			builder.parameter(local);
 		}
-		for &(local, function) in &body.modules {
+		let visible = parameter_count;
+		let parameter_count = builder.locals.len();
+		// In a function the first read can be the alias rather than its
+		// owner. Import all module slots before resolving any selection.
+		let mut aliases = Vec::new();
+		for &(id, function) in &body.modules {
 			let initializer = FunctionId(function.0);
-			let name = builder.named(local);
-			let local = builder.local(name, body.locals[local.0 as usize].value_type);
+			let binding = &body.locals[id.0 as usize];
 			let value = if root {
 				Value::Call(Call {
 					callee: Callee::Function(initializer),
@@ -155,33 +192,66 @@ impl Context<'_> {
 			} else {
 				Value::Module(initializer)
 			};
-			builder.emit(Statement::Declare {
-				local,
-				value: Some(value),
-			});
+			let local = if let Some(result) = &self.functions[function.0 as usize].body.returned {
+				let key = builder.selection_local(result.selection, Some(value));
+				if let Some(owner) = binding.item_of {
+					aliases.push((id, owner, key));
+				}
+				key
+			} else {
+				let name = builder.named(id);
+				let local = builder.local(name, binding.value_type);
+				if !root && binding.writes_through {
+					builder.locals[local.index()].ownership = fa_ir::Ownership::Mutable;
+				}
+				builder.emit(Statement::Declare {
+					local,
+					value: Some(value),
+				});
+				local
+			};
 			if root {
 				builder.emit(Statement::Expose { local, initializer });
 			}
 		}
+		for (alias, owner, key) in aliases {
+			let name = builder.named(alias);
+			let local = builder.local(name, body.locals[alias.0 as usize].value_type);
+			builder.locals[local.index()].ownership = fa_ir::Ownership::Borrowed;
+			builder.emit(Statement::Resolve {
+				local,
+				owner: builder.binding(owner),
+				selection: Operand::Place(key.into()),
+				rebind: false,
+			});
+		}
+		builder.resolve_parameters(visible);
 		builder.statements(&body.block, None);
-		Function {
+		let function = Function {
 			name: name.to_owned(),
 			file: file.to_owned(),
 			parameter_count,
-			result: builder.value_type(result),
+			result: builder.returned.map_or_else(
+				|| builder.value_type(result),
+				|r| builder.selection_type(r.selection),
+			),
 			errors: body
 				.errors
 				.has_values()
 				.then(|| builder.value_type(body.errors)),
 			locals: builder.locals,
 			body: builder.block,
-		}
+		};
+		(function, builder.notes)
 	}
 }
 
 struct Builder<'source> {
+	notes: ownership::Notes,
 	context: &'source Context<'source>,
 	source: &'source [checked::Local],
+	modules: &'source [(checked::LocalId, checked::FunctionId)],
+	returned: Option<&'source checked::Returned>,
 	names: HashMap<&'source str, usize>,
 	locals: Vec<Local>,
 	bindings: HashMap<checked::LocalId, Place>,
@@ -242,143 +312,6 @@ impl Destination {
 }
 
 impl Builder<'_> {
-	/// `Never` can occur in an empty array, a parameter with no possible
-	/// argument, or an uninhabited field. These positions have no data.
-	/// A function result keeps `Never` to describe its control flow.
-	fn storage_type(&self, ty: Type) -> fa_ir::Type {
-		match ty {
-			Type::Never => fa_ir::Type::None,
-			_ => self.value_type(ty),
-		}
-	}
-
-	fn value_type(&self, value_type: Type) -> fa_ir::Type {
-		match value_type {
-			Type::Integer(integer) => {
-				let (minimum, maximum) = integer.range();
-				fa_ir::Type::Integer(Range {
-					minimum,
-					maximum,
-					wide: integer.base.is_wide(),
-				})
-			}
-			Type::Fields(id) => fa_ir::Type::Fields(self.context.types.flags(id).to_vec()),
-			Type::Enumeration(id) => fa_ir::Type::Enumeration(
-				self.context
-					.types
-					.enumeration(id)
-					.members
-					.iter()
-					.map(|member| fa_ir::Member {
-						name: member.name.clone(),
-						value: member.value,
-					})
-					.collect(),
-			),
-			Type::Tagged(id) => {
-				let member = self.context.types.tagged(id);
-				let tag = member.ir_tag();
-				fa_ir::Type::Tagged(
-					if let Some(literal) = member.literal()
-						&& !member.is_error
-					{
-						fa_ir::Tagged::transparent(tag, self.value_type(literal.value_type))
-					} else {
-						fa_ir::Tagged::new(tag, member.data().map(|data| self.storage_type(data)))
-					},
-				)
-			}
-			Type::Float | Type::FloatLiteral(_) => fa_ir::Type::Float64,
-			Type::BigInt => fa_ir::Type::BigInt,
-			Type::Float32 => fa_ir::Type::Float32,
-			Type::Percentage => fa_ir::Type::Percentage,
-			Type::Boolean | Type::BooleanLiteral(_) => fa_ir::Type::Boolean,
-			Type::String | Type::Literal(_) => fa_ir::Type::String,
-			Type::None => fa_ir::Type::None,
-			Type::Union(union) => {
-				let distinguish_objects = self.context.types.has_object_choice(value_type);
-				// Keep one hull per integer representation. The string
-				// literals follow each other and all become one String.
-				let integers = [false, true].into_iter().filter_map(|wide| {
-					self.context
-						.types
-						.integer_storage(value_type, Some(wide))
-						.map(Type::Integer)
-				});
-				let others = self
-					.context
-					.types
-					.alternatives(union)
-					.iter()
-					.copied()
-					.filter(|item| !matches!(item, Type::Integer(_)));
-				let mut alternatives: Vec<_> = integers
-					.chain(others)
-					.map(|alternative| {
-						let data = self.value_type(alternative);
-						if distinguish_objects
-							&& let Type::Object(id) = alternative
-							&& !self.context.types.is_tuple(id)
-						{
-							fa_ir::Type::Tagged(fa_ir::Tagged::transparent(id.ir_tag(), data))
-						} else {
-							data
-						}
-					})
-					.collect();
-				alternatives.dedup();
-				fa_ir::Type::union(alternatives)
-			}
-			Type::Table(id) => {
-				let item = Box::new(self.storage_type(self.context.types.table_item(id)));
-				if id.is_map() {
-					fa_ir::Type::Map(item)
-				} else {
-					fa_ir::Type::Set(item)
-				}
-			}
-			Type::Function(id) => {
-				let signature = self.context.types.function(id);
-				fa_ir::Type::Function(Box::new(fa_ir::FunctionType {
-					parameters: signature
-						.parameters
-						.iter()
-						.map(|&parameter| fa_ir::Parameter {
-							ownership: fa_ir::Ownership::Borrowed,
-							value_type: self.storage_type(parameter),
-						})
-						.collect(),
-					result: self.value_type(signature.result),
-					errors: signature
-						.errors
-						.has_values()
-						.then(|| self.value_type(signature.errors)),
-				}))
-			}
-			Type::Array(id) if id.is_bytes() => fa_ir::Type::Bytes,
-			Type::Array(id) => {
-				let item = match self.context.types.item_type(id) {
-					Type::Never => self.empty_item.clone(),
-					item => self.value_type(item),
-				};
-				fa_ir::Type::Array(Box::new(item))
-			}
-			Type::Object(object) => {
-				let fields = self.context.types.fields(object).iter();
-				fa_ir::Type::Record(
-					fields
-						.map(|field| Field {
-							name: field.name.clone(),
-							value_type: self.storage_type(field.value_type),
-						})
-						.collect(),
-				)
-			}
-			Type::Void => fa_ir::Type::Void,
-			Type::Never => fa_ir::Type::Never,
-		}
-	}
-
 	fn binding(&self, local: checked::LocalId) -> Place {
 		self.bindings[&local].clone()
 	}
@@ -400,7 +333,18 @@ impl Builder<'_> {
 	/// A function or handler receives this local from its caller.
 	fn parameter(&mut self, local: checked::LocalId) -> LocalId {
 		let destination = self.named(local);
-		self.local(destination, self.source[local.0 as usize].value_type)
+		let source = &self.source[local.0 as usize];
+		let id = self.local(destination, source.value_type);
+		self.notes.callbacks.push(source.direct_function);
+		if let Some(d) = &source.dependent {
+			self.locals[id.index()].value_type = self.selection_type(d.input());
+		}
+		self.locals[id.0 as usize].ownership = if source.writes_through {
+			fa_ir::Ownership::Mutable
+		} else {
+			fa_ir::Ownership::Borrowed
+		};
+		id
 	}
 
 	fn temporary_name(&mut self) -> String {
@@ -413,6 +357,11 @@ impl Builder<'_> {
 	// A declared local has the type of its declaration, which may be wider than its value.
 	fn local(&mut self, destination: Destination, value_type: Type) -> LocalId {
 		let local = LocalId(self.locals.len() as u32);
+		let short = !matches!(&destination, Destination::Declare(..));
+		let temporary = match &destination {
+			Destination::Declare(id, _) => self.source[id.0 as usize].is_temporary,
+			_ => true,
+		};
 		let (name, value_type) = match destination {
 			Destination::Declare(source, name) => {
 				self.bindings.insert(source, local.into());
@@ -420,6 +369,7 @@ impl Builder<'_> {
 			}
 			_ => (self.temporary_name(), value_type),
 		};
+		self.notes.local(local, value_type, temporary, short);
 		let value_type = self.storage_type(value_type);
 		self.locals.push(Local {
 			name,
@@ -430,6 +380,7 @@ impl Builder<'_> {
 	}
 
 	fn emit(&mut self, statement: Statement) {
+		self.notes.emit(&statement);
 		self.block.statements.push(statement);
 	}
 
@@ -469,15 +420,28 @@ impl Builder<'_> {
 	/// a destination of its own float type, which says where it rounds. A record constructor
 	/// needs its own fields in order before a store can select them by name.
 	fn needs_temporary(&self, destination: &Destination, value_type: Type, value: &Value) -> bool {
+		// A projected call result must acquire its original owner before
+		// a narrower destination can select fields from it.
+		if matches!(value, Value::Call(_) | Value::Record(_))
+			&& self.context.types.ownership(value_type) == checked::Category::Unique
+			&& match destination {
+				Destination::Declare(id, _) => self.source[id.0 as usize].value_type != value_type,
+				Destination::Assign(_) => true,
+				_ => false,
+			} {
+			return true;
+		}
 		let arithmetic =
 			matches!(value, Value::Binary { .. } | Value::Unary { .. }) && value_type.is_number();
 		let conversion = match (value_type, value) {
 			(Type::Integer(integer), Value::Use(operand)) => {
 				let source = match operand {
+					Operand::Gather(_) => unreachable!("a variadic list is not an integer"),
 					Operand::Constant(constant) => &constant.value_type(),
 					Operand::Place(place)
 					| Operand::Copy(place)
 					| Operand::Move(place)
+					| Operand::Forward(place)
 					| Operand::Borrow(place) => self.place_type(place),
 				};
 				source.both_integer_kinds()
@@ -577,15 +541,29 @@ impl Builder<'_> {
 	}
 
 	fn leading_statements(&mut self, block: &checked::Block) {
+		self.prefix(block, false);
+	}
+
+	fn prefix(&mut self, block: &checked::Block, sequence: bool) {
 		for statement in &block.statements {
+			let start = self.block.statements.len();
 			if let checked::Statement::Declare { local, value } = statement
-				&& let Some(place) = self.bound_place(block, *local, value)
+				&& let Some(place) = self.bound_place(block, *local, value, sequence)
 			{
 				self.bindings.insert(*local, place);
 			} else {
 				self.statement(statement);
 			}
+			if sequence {
+				self.notes.prepare(&self.block.statements[start..]);
+			} else {
+				self.end_lifetime(start, false, None);
+			}
 		}
+	}
+
+	fn end_lifetime(&mut self, start: usize, scope: bool, keep: Option<LocalId>) {
+		self.notes.end(&self.block.statements[start..], scope, keep);
 	}
 
 	/// A loop binding always names the indexed place, including through a
@@ -595,14 +573,28 @@ impl Builder<'_> {
 		block: &checked::Block,
 		local: checked::LocalId,
 		value: &Expression,
+		sequence: bool,
 	) -> Option<Place> {
 		let binding = &self.source[local.0 as usize];
+		if sequence
+			&& binding.is_temporary
+			&& let Some(place) = self.optional_input(block, local, value)
+		{
+			return Some(place);
+		}
 		if binding.item_of.is_some() {
-			return Some(self.project(value, Projection::Place));
+			let place = self.project(value, Projection::Place);
+			// A borrowed iteration item cannot give up its collection's
+			// storage, even if this iteration returns from the function.
+			if self.context.types.ownership(binding.value_type) != checked::Category::Ordinary {
+				let local = self.borrow(local, value.value_type, place, None);
+				return Some(local.into());
+			}
+			return Some(place);
 		}
 		if binding.is_binding
 			&& !order::depends_on(value, &|subject| {
-				order::block_writes(block, &self.same_root(subject))
+				self.block_writes(block, &self.same_root(subject))
 			}) {
 			let place = self.place(value);
 			// A scalar operation needs its narrowed operand type. Keep a union
@@ -637,10 +629,43 @@ impl Builder<'_> {
 		(place, guard)
 	}
 
+	fn borrow(
+		&mut self,
+		source: checked::LocalId,
+		ty: Type,
+		place: Place,
+		guard: Option<Operand>,
+	) -> LocalId {
+		let name = self.named(source);
+		self.borrow_at(name, ty, place, guard)
+	}
+
+	fn borrow_at(
+		&mut self,
+		destination: Destination,
+		ty: Type,
+		place: Place,
+		guard: Option<Operand>,
+	) -> LocalId {
+		let local = self.local(destination, ty);
+		self.locals[local.index()].ownership = fa_ir::Ownership::Borrowed;
+		self.emit(Statement::Borrow {
+			local,
+			place,
+			guard,
+		});
+		local
+	}
+
 	fn statement(&mut self, statement: &checked::Statement) {
 		use checked::Statement::*;
 		match statement {
 			Reuse { local, value } => {
+				if !matches!(value.kind, ExpressionKind::None)
+					&& self.project_reference(*local, value, true)
+				{
+					return;
+				}
 				let local = self.binding(*local).local;
 				if matches!(value.kind, ExpressionKind::None) {
 					self.emit(Statement::ClearReference(local));
@@ -654,15 +679,11 @@ impl Builder<'_> {
 				}
 			}
 			Borrow { local, value } => {
+				if self.project_reference(*local, value, false) {
+					return;
+				}
 				let (place, guard) = self.reference(value);
-				let name = self.named(*local);
-				let local = self.local(name, value.value_type);
-				self.locals[local.index()].ownership = fa_ir::Ownership::Borrowed;
-				self.emit(Statement::Borrow {
-					local,
-					place,
-					guard,
-				});
+				self.borrow(*local, value.value_type, place, guard);
 			}
 			Declare { local, value } => {
 				if self.source[local.0 as usize].direct_function
@@ -685,8 +706,22 @@ impl Builder<'_> {
 				self.expression(value, destination);
 			}
 			Assign { local, path, value } => {
+				let ty = self.slot_type(self.source[local.0 as usize].value_type, path);
 				let place = self.path(self.binding(*local), path);
-				self.expression(value, Destination::Assign(place));
+				if self.context.types.ownership(ty) == checked::Category::Unique {
+					// The old value survives a failing right side, including
+					// one that reads the place before replacing it.
+					let previous = self.notes.enter(self.context.types, value);
+					let value = self.expression(value, Destination::Temporary);
+					self.emit(Statement::Assign {
+						place,
+						value: Value::Use(value),
+					});
+					self.notes.replacement(ty);
+					self.notes.leave(previous);
+				} else {
+					self.expression(value, Destination::Assign(place));
+				}
 			}
 			Expression(expression) => {
 				self.evaluate(expression);
@@ -732,8 +767,21 @@ impl Builder<'_> {
 	}
 
 	fn return_value(&mut self, expression: Option<&Expression>) {
+		if let (Some(result), Some(expression)) = (self.returned, expression)
+			&& expression.value_type.has_values()
+		{
+			let local = self.selection_local(result.selection, None);
+			self.select_result(expression, local);
+			self.emit(Statement::Return(Some(Operand::Place(local.into()))));
+			return;
+		}
 		let value = expression.and_then(|expression| self.evaluate(expression));
+		let previous =
+			expression.map(|expression| self.notes.enter(self.context.types, expression));
 		self.emit(Statement::Return(value));
+		if let Some(previous) = previous {
+			self.notes.leave(previous);
+		}
 	}
 
 	fn labeled_loop(&mut self, build: impl FnOnce(&mut Self, Label)) {
@@ -834,7 +882,8 @@ impl Builder<'_> {
 		result: Option<LocalId>,
 	) {
 		let body = self.branch(body, result);
-		let error = self.parameter(error);
+		let name = self.named(error);
+		let error = self.local(name, self.source[error.0 as usize].value_type);
 		let handler = self.branch(handler, result);
 		self.emit(Statement::Catch {
 			body,
@@ -844,6 +893,13 @@ impl Builder<'_> {
 	}
 
 	fn evaluate(&mut self, expression: &Expression) -> Option<Operand> {
+		let old = self.notes.enter(self.context.types, expression);
+		let result = self.evaluate_at(expression);
+		self.notes.leave(old);
+		result
+	}
+
+	fn evaluate_at(&mut self, expression: &Expression) -> Option<Operand> {
 		if expression.value_type.has_values() {
 			return Some(self.operand(expression));
 		}
@@ -853,8 +909,18 @@ impl Builder<'_> {
 				self.emit(Statement::Call(call));
 			}
 			ExpressionKind::Call { callee, arguments } => {
-				let call = self.call(*callee, arguments);
-				self.emit(Statement::Call(call));
+				let mut call = self.call(*callee, arguments);
+				if call.callee == Callee::Builtin(fa_ir::Builtin::ArrayDelete)
+					&& let Some(item) = self.context.types.collection_item(arguments[0].value_type)
+					&& self.context.types.ownership(item) == checked::Category::Unique
+				{
+					// Taking into a statement temporary runs the normal item
+					// destructor on removal.
+					call.callee = Callee::Builtin(fa_ir::Builtin::ArrayTake);
+					self.write(Destination::Temporary, item, Value::Call(call));
+				} else {
+					self.emit(Statement::Call(call));
+				}
 			}
 			ExpressionKind::If {
 				condition,
@@ -869,8 +935,18 @@ impl Builder<'_> {
 				error,
 				handler,
 			} => self.catch(body, *error, handler, None),
+			ExpressionKind::Sequence(block) => {
+				let start = self.block.statements.len();
+				self.prefix(block, true);
+				if let Some(result) = &block.result {
+					self.evaluate(result);
+				}
+				self.end_lifetime(start, true, None);
+			}
 			ExpressionKind::Do(block) => {
+				let start = self.block.statements.len();
 				self.statements(block, None);
+				self.end_lifetime(start, true, None);
 			}
 			ExpressionKind::Loop { body } => self.repetition(None, body, None),
 			ExpressionKind::Throw(error) => {
@@ -906,11 +982,11 @@ impl Builder<'_> {
 		{
 			return self.before(part, later);
 		}
-		self.preserve(first, |local| {
+		self.preserve(first, |builder, local| {
 			later
 				.clone()
 				.into_iter()
-				.any(|next| order::writes(next, local))
+				.any(|next| builder.writes(next, local))
 		})
 	}
 
@@ -923,10 +999,24 @@ impl Builder<'_> {
 	fn preserve(
 		&mut self,
 		expression: &Expression,
-		written: impl Fn(&dyn Fn(checked::LocalId) -> bool) -> bool,
+		written: impl Fn(&Self, &dyn Fn(checked::LocalId) -> bool) -> bool,
 	) -> Operand {
-		if order::depends_on(expression, &|local| written(&self.same_root(local))) {
-			return self.expression(expression, Destination::Temporary);
+		if order::depends_on(expression, &|local| written(self, &self.same_root(local))) {
+			let saved = self.expression(expression, Destination::Temporary);
+			if let Some(Statement::Declare {
+				local,
+				value: Some(Value::Use(input)),
+			}) = self.block.statements.last_mut()
+				&& saved.place().is_some_and(|p| p.local == *local)
+				&& let Operand::Place(place) = input
+				&& self.context.types.ownership(expression.value_type)
+					!= checked::Category::Ordinary
+			{
+				// The later operand writes the source. Save a snapshot at
+				// evaluation, before the next operand gets control.
+				*input = Operand::Copy(place.clone());
+			}
+			return saved;
 		}
 		self.operand(expression)
 	}
@@ -957,6 +1047,20 @@ impl Builder<'_> {
 	}
 
 	fn expression(&mut self, expression: &Expression, destination: Destination) -> Operand {
+		let old = self.notes.enter(self.context.types, expression);
+		let value = self.expression_at(expression, destination);
+		self.notes.leave(old);
+		value
+	}
+
+	fn expression_at(&mut self, expression: &Expression, destination: Destination) -> Operand {
+		if let Destination::Assign(place) = &destination
+			&& self.returned.is_some()
+			&& matches!(self.place_type(place), fa_ir::Type::Selection(_))
+		{
+			self.select_result(expression, place.local);
+			return Operand::Place(place.clone());
+		}
 		let given = expression.value_type;
 		if self.context.types.needs_item_type(given) {
 			if let Destination::Assign(place) = &destination {
@@ -987,6 +1091,10 @@ impl Builder<'_> {
 		use ExpressionKind::*;
 		let value = match &expression.kind {
 			Arguments => Value::Arguments,
+			StoreItems(source) => {
+				let operand = self.operand(source);
+				return self.item_source(operand, expression.value_type, destination);
+			}
 			Copy(source) => {
 				let operand = match self.operand(source) {
 					Operand::Place(place) => Operand::Copy(place),
@@ -1035,6 +1143,7 @@ impl Builder<'_> {
 			Boolean(boolean) => Value::Use(Operand::Constant(Constant::Boolean(*boolean))),
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
+			ReadView { value, .. } => return self.expression(value, destination),
 			Local(local) if self.direct.contains_key(local) => {
 				let value = self.current_function(*local);
 				return self.write(destination, expression.value_type, Value::Use(value));
@@ -1159,6 +1268,28 @@ impl Builder<'_> {
 			),
 			ObjectAlternative(id, data) => Value::Tag(id.ir_tag(), Some(self.operand(data))),
 			Object(fields) => self.record(fields),
+			Gather(_) => unreachable!("a gathered list is a call argument"),
+			Array(items)
+				if let Type::Table(id) = expression.value_type
+					&& !items.is_empty()
+					&& self.context.types.ownership(expression.value_type)
+						== checked::Category::Unique =>
+			{
+				// A repeated computed key in a literal must release one
+				// of the entries just like an ordinary insertion.
+				let table = expression.value_type;
+				let values = self.operands(items, false, Some(self.context.types.table_item(id)));
+				let target = self.write(destination.stored(), table, Value::Array(vec![]));
+				for (item, value) in items.iter().zip(values) {
+					let call = fa_ir::Call {
+						callee: Callee::Builtin(fa_ir::Builtin::TablePut),
+						arguments: vec![target.clone(), value],
+					};
+					self.write(Destination::Temporary, Type::Boolean, Value::Call(call));
+					self.notes.put(table, item);
+				}
+				return target;
+			}
 			Array(items) => Value::Array(self.operands(
 				items,
 				false,
@@ -1189,13 +1320,20 @@ impl Builder<'_> {
 				unary(unary_operator(&expression.kind), self.operand(operand))
 			}
 			Field { .. } | SharedField { .. } | Index { .. } => {
+				if expression.guarded_receiver().is_some() {
+					let (place, guard) = self.reference(expression);
+					let alias =
+						self.borrow_at(Destination::Temporary, expression.value_type, place, guard);
+					self.notes.lookups.push(alias);
+					return self.read(alias.into(), expression.value_type, destination);
+				}
 				let place = self.place(expression);
 				return self.read(place, expression.value_type, destination);
 			}
-			Closure(id, captures) => Value::Closure(
-				FunctionId(id.0),
-				self.operands(captures, false, Option::None),
-			),
+			Closure(id, captures) => {
+				let values = self.operands(captures, false, Option::None);
+				self.closure(FunctionId(id.0), values)
+			}
 			IndirectCall { callee, arguments } => {
 				Value::Call(self.indirect_call(callee, arguments))
 			}
@@ -1209,6 +1347,34 @@ impl Builder<'_> {
 			Or { left, right } => return self.logic(left, right, true, destination),
 			Fallback { left, right } => {
 				return self.fallback(left, right, destination, expression.value_type);
+			}
+			OptionalField {
+				receiver,
+				local,
+				absent,
+				field,
+			} => {
+				let receiver = self.operand(receiver);
+				self.bindings
+					.insert(*local, receiver.place().expect("optional owner").clone());
+				let condition = self.operand(absent);
+				let result = self.result(destination, expression.value_type);
+				let then_block = self.nested(|builder| {
+					builder.write(
+						Destination::Assign(result.into()),
+						Type::None,
+						Value::Use(Operand::Constant(Constant::None)),
+					);
+				});
+				let else_block = self.nested(|builder| {
+					builder.expression(field, Destination::Assign(result.into()));
+				});
+				self.emit(Statement::If {
+					condition,
+					then_block,
+					else_block,
+				});
+				return Operand::Place(result.into());
 			}
 			If {
 				condition,
@@ -1230,6 +1396,20 @@ impl Builder<'_> {
 				return Operand::Place(local.into());
 			}
 			Do(block) => return self.do_value(block, destination, expression.value_type),
+			Sequence(block) => {
+				let result = block
+					.result
+					.as_deref()
+					.expect("a value sequence has a result");
+				return self.with_item_type(
+					result.value_type,
+					&self.value_type(expression.value_type),
+					|builder| {
+						builder.prefix(block, true);
+						builder.expression(result, destination)
+					},
+				);
+			}
 			Loop { body } => {
 				let local = self.result(destination, expression.value_type);
 				self.repetition(Option::None, body, Some(local));
@@ -1251,7 +1431,22 @@ impl Builder<'_> {
 			.as_ref()
 			.expect("a `do` with a value ends with its result");
 		self.with_item_type(result.value_type, &self.value_type(value_type), |builder| {
-			builder.statements(block, Some(destination)).unwrap()
+			let start = builder.block.statements.len();
+			builder.leading_statements(block);
+			let owns = builder.block.statements[start..].iter().any(|statement| {
+				matches!(statement, Statement::Declare { local, .. }
+					if builder.context.types.ownership(builder.notes.ty(*local)) == checked::Category::Unique)
+			});
+			let result = builder.expression(
+				result,
+				if owns {
+					destination.stored()
+				} else {
+					destination
+				},
+			);
+			builder.end_lifetime(start, true, result.place().map(|p| p.local));
+			result
 		})
 	}
 
@@ -1271,13 +1466,39 @@ impl Builder<'_> {
 		self.write(destination.stored(), value_type, value)
 	}
 
+	fn item_source(&mut self, input: Operand, ty: Type, destination: Destination) -> Operand {
+		let result = self.write(destination.stored(), ty, Value::Use(input));
+		if let Some(place) = result.place() {
+			self.notes.item_sources.push(place.local);
+		}
+		result
+	}
+
 	fn slice(&mut self, operands: &[Expression; 3]) -> Value {
 		let [sequence, start, end] = operands;
-		Value::Slice(Box::new([
-			self.before(sequence, [start, end]),
-			self.before(start, [end]),
-			self.operand(end),
-		]))
+		let mut source = self.before(sequence, [start, end]);
+		let start = self.before(start, [end]);
+		let end = self.operand(end);
+		// Bounds can read the original collection. Transfer it only after
+		// those reads. A borrowed slice takes the separate view path.
+		if let Some(item) = self.context.types.array_item(sequence.value_type) {
+			source = match self.context.types.ownership(item) {
+				checked::Category::Ordinary => source,
+				checked::Category::Structure => {
+					self.item_source(source, sequence.value_type, Destination::Temporary)
+				}
+				checked::Category::Unique => {
+					let copy =
+						Operand::Copy(source.place().expect("a slice uses a collection").clone());
+					self.write(
+						Destination::Temporary,
+						sequence.value_type,
+						Value::Use(copy),
+					)
+				}
+			};
+		}
+		Value::Slice(Box::new([source, start, end]))
 	}
 
 	/// These methods explicitly select a machine word. The JavaScript Integer
@@ -1347,24 +1568,30 @@ impl Builder<'_> {
 		}
 	}
 
-	/// A narrowed read used by an operation goes into a local of its type:
-	/// the store that the interpreter verifies. An object is only compared or printed, which
-	/// accept a union containing a record: it goes where it is expected as the place it is.
+	/// Reading a known union member can leave a record in place. A narrower
+	/// structural view must expose just its own fields, even if a test
+	/// already established the presence of the wider record.
 	fn read(&mut self, mut place: Place, value_type: Type, destination: Destination) -> Operand {
 		self.object_data(&mut place, value_type);
 		self.sequence_storage(&mut place, value_type);
 		// An empty array gets its item type from the enclosing destination.
-		let is_narrowed = !self.context.types.needs_item_type(value_type)
-			&& self.place_type(&place) != &self.value_type(value_type);
-		let read = Value::Use(Operand::Place(place));
-		let destination = match destination {
-			Destination::Operand
-				if is_narrowed && !matches!(value_type, Type::Object(_) | Type::Tagged(_)) =>
+		let destination = if matches!(destination, Destination::Operand)
+			&& !self.context.types.needs_item_type(value_type)
+		{
+			let read = self.value_type(value_type);
+			let stored = self.place_type(&place);
+			if *stored == read
+				|| matches!(value_type, Type::Object(_) | Type::Tagged(_))
+					&& stored.alternatives().contains(&read)
 			{
+				destination
+			} else {
 				Destination::Temporary
 			}
-			destination => destination,
+		} else {
+			destination
 		};
+		let read = Value::Use(Operand::Place(place));
 		self.write(destination, value_type, read)
 	}
 
@@ -1396,8 +1623,15 @@ impl Builder<'_> {
 						FieldOrigin::Written
 					};
 					operands.extend(fields.iter().map(|(path, to)| {
-						let field = Operand::Place(self.path(source.clone(), path));
-						(*to, (field, origin))
+						let field = self.path(source.clone(), path);
+						let ty = self.slot_type(part.evaluated().value_type, path);
+						let operand =
+							if self.context.types.ownership(ty) == checked::Category::Structure {
+								Operand::Place(field)
+							} else {
+								Operand::Copy(field)
+							};
+						(*to, (operand, origin))
 					}));
 				}
 			}
@@ -1407,12 +1641,33 @@ impl Builder<'_> {
 		Value::Record(operands.into_iter().map(|(_, operand)| operand).collect())
 	}
 
+	fn slot_type(&self, root: Type, path: &checked::FieldPath) -> Type {
+		let types = self.context.types;
+		match path.last() {
+			None => root,
+			Some(checked::PathStep::Field(ty, field)) => match ty {
+				Type::Object(id) => types.fields(*id)[*field].value_type,
+				Type::Tagged(id) => types.tagged(*id).data().unwrap_or(Type::None),
+				_ => unreachable!("record or member data"),
+			},
+			Some(checked::PathStep::Index(sequence, _)) => {
+				types.collection_item(*sequence).unwrap_or(Type::None)
+			}
+			Some(checked::PathStep::Shared(field)) => {
+				let choice = field.choices[0];
+				types.fields(choice.object)[choice.field].value_type
+			}
+			Some(checked::PathStep::View(..)) => unreachable!("a view cannot be replaced"),
+		}
+	}
+
 	fn path(&mut self, mut place: Place, path: &checked::FieldPath) -> Place {
 		for step in path {
 			match step {
 				checked::PathStep::Field(object, field) => self.select(&mut place, *object, *field),
+				checked::PathStep::View(..) => unreachable!("a view is named before writing"),
 				checked::PathStep::Index(sequence, index) => {
-					self.index(&mut place, *sequence, index, false)
+					self.index(&mut place, *sequence, &index.operand, false)
 				}
 				checked::PathStep::Shared(field) => place.path.push(self.shared_field(field)),
 			}
@@ -1462,6 +1717,16 @@ impl Builder<'_> {
 			.records()
 			.find(|record| record.kind() == kind)
 			.unwrap();
+		let field = if let Some(view) = object.record()
+			&& view.kind() == fa_ir::Kind::Object
+			&& view.fields != record.fields
+		{
+			view.fields[field]
+				.position_in(record.fields, field)
+				.expect("structural view field")
+		} else {
+			field
+		};
 		place.push_field(record.offset + field);
 	}
 
@@ -1470,14 +1735,53 @@ impl Builder<'_> {
 	fn sequence_storage(&self, place: &mut Place, sequence: Type) {
 		if matches!(sequence, Type::Table(_) | Type::Array(_))
 			&& matches!(self.place_type(place), fa_ir::Type::Union(_))
-			&& self
-				.place_type(place)
-				.records()
-				.any(|r| r.value_type.key().is_some())
 			&& let Some(step) = PathStep::for_sequence(&self.value_type(sequence))
 		{
 			place.path.push(step);
 		}
+	}
+
+	fn view(&mut self, place: &mut Place, mut bounds: &Expression) {
+		while let ExpressionKind::Sequence(block) = &bounds.kind {
+			self.leading_statements(block);
+			bounds = block.result.as_deref().expect("checked view");
+		}
+		let (start, end) = match &bounds.kind {
+			ExpressionKind::Slice(args) => {
+				let [_, start, end] = args.as_ref();
+				(self.before(start, [end]), self.operand(end))
+			}
+			ExpressionKind::ReadString { index, .. } => {
+				let start = self.operand(index);
+				let end = self.write(
+					Destination::Temporary,
+					index.value_type,
+					binary(
+						BinaryOperator::Add,
+						start.clone(),
+						Operand::Constant(Constant::Integer(1.into())),
+					),
+				);
+				(start, end)
+			}
+			_ => unreachable!("slice or string unit"),
+		};
+		let mut operands = [start, end];
+		for operand in &mut operands {
+			if let Operand::Place(p) = operand
+				&& !p.path.is_empty()
+			{
+				let value_type = self.place_type(p).clone();
+				let local = self.local(Destination::Temporary, Type::None);
+				self.locals[local.index()].value_type = value_type;
+				self.emit(Statement::Declare {
+					local,
+					value: Some(Value::Use(operand.clone())),
+				});
+				*operand = Operand::Place(local.into());
+			}
+		}
+		place.path.push(PathStep::View(Box::new(operands)));
 	}
 
 	fn index(&mut self, place: &mut Place, sequence: Type, index: &Expression, save: bool) {
@@ -1512,6 +1816,9 @@ impl Builder<'_> {
 	fn project(&mut self, expression: &Expression, mode: Projection) -> Place {
 		let mut result = match &expression.kind {
 			ExpressionKind::Local(local) => self.binding(*local),
+			ExpressionKind::ReadView { local, .. } if mode != Projection::Read => {
+				self.binding(*local)
+			}
 			ExpressionKind::SharedField { object, field } => {
 				let mut place = self.project(object, mode);
 				place.path.push(self.shared_field(field));
@@ -1527,22 +1834,37 @@ impl Builder<'_> {
 				input,
 				index,
 			} => {
+				let index = &index.operand;
+				if let Some(checked::IndexInput::Returned { selection, .. }) = input {
+					return self.returned_place(array, index, **selection);
+				}
 				let mut place = if mode == Projection::Read {
-					let Operand::Place(place) = self.before(array, [index.as_ref()]) else {
+					let Operand::Place(place) = self.before(array, [index]) else {
 						unreachable!("an array is never a constant")
 					};
 					place
 				} else {
-					let parent =
-						if mode == Projection::SaveIndices || order::writes(index, &|_| true) {
-							Projection::SaveIndices
-						} else {
-							Projection::Place
-						};
+					let parent = if mode == Projection::SaveIndices || self.writes(index, &|_| true)
+					{
+						Projection::SaveIndices
+					} else {
+						Projection::Place
+					};
 					self.project(array, parent)
 				};
 				match input {
-					Some(checked::IndexInput::Find(local)) => {
+					Some(checked::IndexInput::Returned { .. }) => unreachable!(),
+					Some(checked::IndexInput::View(source)) => {
+						if let Some(source) = source {
+							self.bindings.insert(*source, place.clone());
+						}
+						self.view(&mut place, index);
+						return place;
+					}
+					Some(
+						checked::IndexInput::MapSlot { table: local, .. }
+						| checked::IndexInput::Find(local),
+					) => {
 						self.bindings.insert(*local, place.clone());
 					}
 					Some(
@@ -1555,11 +1877,6 @@ impl Builder<'_> {
 							self.source[local.0 as usize].value_type,
 							length,
 						);
-					}
-					Some(checked::IndexInput::Map(local)) => {
-						let saved = Value::Use(Operand::Place(place.clone()));
-						let destination = self.named(*local);
-						self.write(destination, array.value_type, saved);
 					}
 					None => {}
 				}
@@ -1613,6 +1930,20 @@ impl Builder<'_> {
 		}
 	}
 
+	fn closure(&self, function: FunctionId, mut values: Vec<Operand>) -> Value {
+		let captures = self.context.functions[function.index()]
+			.body
+			.locals
+			.iter()
+			.filter(|state| state.is_capture);
+		for (value, capture) in values.iter_mut().zip(captures) {
+			if capture.writes_through {
+				*value = Operand::Borrow(value.place().expect("writable capture").clone());
+			}
+		}
+		Value::Closure(function, values)
+	}
+
 	/// Local functions may call other local functions. Resolve their captures
 	/// in declaration order, sharing any common dependencies for this use.
 	fn current_function(&mut self, root: checked::LocalId) -> Operand {
@@ -1638,21 +1969,76 @@ impl Builder<'_> {
 				})
 				.collect();
 			let ty = self.source[local.0 as usize].value_type;
-			let result = self.write(
-				Destination::Temporary,
-				ty,
-				Value::Closure(*function, values),
-			);
+			let result = self.write(Destination::Temporary, ty, self.closure(*function, values));
 			built.insert(local, result);
 		}
 		built.remove(&root).expect("a direct function")
 	}
 
+	/// Select mutable places in evaluation order. A later argument may
+	/// change the index variable without changing the selected element.
+	fn user_arguments<'a>(
+		&mut self,
+		arguments: &[Expression],
+		writes: impl Fn(usize) -> bool,
+		target: impl Fn(usize) -> Type,
+		dependent: impl Fn(usize) -> Option<&'a checked::Dependent>,
+	) -> Vec<Operand> {
+		let mut operands = Vec::with_capacity(arguments.len());
+		for (position, argument) in arguments.iter().enumerate() {
+			let operand = if let ExpressionKind::Gather(items) = &argument.kind {
+				Operand::Gather(
+					items
+						.iter()
+						.map(|item| fa_ir::VariadicItem {
+							spread: item.spread,
+							place: self.project(&item.value, Projection::SaveIndices),
+						})
+						.collect(),
+				)
+			} else if let Some(dependency) = dependent(position) {
+				self.dependent_argument(dependency, &operands, argument)
+			} else if let (Type::Function(source), Type::Function(expected)) =
+				(argument.value_type, target(position))
+				&& self.context.types.function(source).errors != Type::Never
+				&& self.context.types.function(expected).errors == Type::Never
+			{
+				let value = self.before(argument, &arguments[position + 1..]);
+				Operand::Forward(value.place().expect("borrowed callback").clone())
+			} else if writes(position) {
+				Operand::Borrow(self.project(argument, Projection::SaveIndices))
+			} else if (position + 1..arguments.len()).any(|i| {
+				dependent(i).is_some_and(|d| d.owner == checked::Owner::Parameter(position))
+			}) {
+				// A later lookup selects a place below this exact owner. Its
+				// callback must not cause a snapshot of the collection.
+				Operand::Place(self.project(argument, Projection::SaveIndices))
+			} else if let Some(value) = self.optional_argument(argument, &arguments[position + 1..])
+			{
+				value
+			} else {
+				self.before(argument, &arguments[position + 1..])
+			};
+			operands.push(operand);
+		}
+		operands
+	}
+
 	fn indirect_call(&mut self, callee: &Expression, arguments: &[Expression]) -> Call {
+		let Type::Function(id) = callee.value_type else {
+			unreachable!("function value")
+		};
+		let signature = self.context.types.function(id);
+		let writes = |position| signature.mutates(position);
 		if let ExpressionKind::Local(local) = callee.kind
 			&& self.direct.contains_key(&local)
 		{
-			let arguments = self.operands(arguments, false, None);
+			let arguments = self.user_arguments(
+				arguments,
+				writes,
+				|i| signature.parameter(i),
+				|position| signature.dependent(position),
+			);
 			let Operand::Place(place) = self.current_function(local) else {
 				unreachable!()
 			};
@@ -1667,14 +2053,39 @@ impl Builder<'_> {
 		debug_assert!(place.path.is_empty());
 		Call {
 			callee: Callee::Indirect(place.local),
-			arguments: self.operands(arguments, false, None),
+			arguments: self.user_arguments(
+				arguments,
+				writes,
+				|i| signature.parameter(i),
+				|position| signature.dependent(position),
+			),
 		}
 	}
 
 	fn call(&mut self, callee: checked::Callee, arguments: &[Expression]) -> Call {
 		use checked::Builtin::*;
 		let callee = match callee {
-			checked::Callee::Function(function) => Callee::Function(FunctionId(function.0)),
+			checked::Callee::Function(function) => {
+				let target = &self.context.functions[function.0 as usize];
+				let parameter = |position: usize| {
+					let index = if position < target.parameter_count {
+						position
+					} else {
+						target.body.requirements[position - target.parameter_count].0 as usize
+					};
+					&target.body.locals[index]
+				};
+				let arguments = self.user_arguments(
+					arguments,
+					|position| parameter(position).writes_through,
+					|position| parameter(position).value_type,
+					|position| parameter(position).dependent.as_deref(),
+				);
+				return Call {
+					callee: Callee::Function(FunctionId(function.0)),
+					arguments,
+				};
+			}
 			checked::Callee::Builtin(builtin) => {
 				let callee = Callee::Builtin(match builtin {
 					ConsoleLog => fa_ir::Builtin::ConsoleLog,
@@ -1685,6 +2096,7 @@ impl Builder<'_> {
 					ArrayTake => fa_ir::Builtin::ArrayTake,
 					ArrayPop => fa_ir::Builtin::ArrayPop,
 					ArraySort => fa_ir::Builtin::ArraySort,
+					ArraySwap => fa_ir::Builtin::ArraySwap,
 					ArrayReverse => fa_ir::Builtin::ArrayReverse,
 					TablePut => fa_ir::Builtin::TablePut,
 					TableTake => fa_ir::Builtin::TableTake,
@@ -1818,7 +2230,9 @@ impl Builder<'_> {
 	fn assertion(&mut self, condition: &Expression, text: &str, location: Location) {
 		match &condition.kind {
 			// A pattern on a computed value holds its subject in a temporary in a `do`.
-			ExpressionKind::Do(block) if let Some(result) = &block.result => {
+			ExpressionKind::Do(block) | ExpressionKind::Sequence(block)
+				if let Some(result) = &block.result =>
+			{
 				self.leading_statements(block);
 				self.assertion(result, text, location);
 			}
@@ -2021,7 +2435,13 @@ impl Builder<'_> {
 fn multiple_writes(kind: &ExpressionKind) -> bool {
 	use ExpressionKind::*;
 	match kind {
-		And { .. } | Or { .. } | Fallback { .. } | If { .. } | Catch { .. } | Loop { .. } => true,
+		And { .. }
+		| Or { .. }
+		| Fallback { .. }
+		| OptionalField { .. }
+		| If { .. }
+		| Catch { .. }
+		| Loop { .. } => true,
 		Comparison { rest, .. } => rest.len() > 1,
 		_ => false,
 	}

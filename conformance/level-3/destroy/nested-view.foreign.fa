@@ -1,0 +1,10 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("ticket", self.id) }
+type Seat = { id: Integer, function destroy = (self) => console.log("seat", self.id) }
+type Box = { payload: Ticket? }
+type Other = { payload: Seat? }
+function replace = (box: Other) mutates box.payload => { box.payload = Seat { id = 2 } }
+
+mutable box = Box { payload = Ticket { id = 1 } }
+use alternate: Other = box
+alternate.payload = Seat { id = 3 } -- error: EF004
+replace(box)                        -- error: EF004

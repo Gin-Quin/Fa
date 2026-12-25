@@ -1,0 +1,16 @@
+type Trouble = Errors { Outer }
+
+function invoke = (read: () => Integer): Integer => read()
+function relay = (read: () => Integer): Integer => invoke(read)
+function fail = (): Integer throws Trouble => {
+	throw Trouble.Outer
+}
+function local = (): Integer throws Trouble => {
+	throw Trouble.Outer
+}
+function combine = (read: () => Integer): Integer => (read() + local()) catch _ => 100
+function handle = (read: () => Integer throws Trouble): Integer => read() catch _ => 50
+console.log(invoke(fail) catch _ => 1)            -- prints: 1
+console.log(relay(() => try fail()) catch _ => 2) -- prints: 2
+console.log(combine(fail) catch _ => 3)           -- prints: 3
+console.log(combine(() => 4), handle(fail))       -- prints: 100 50

@@ -29,7 +29,8 @@ pub fn present(function: &fa_ir::Function, tree: Function) -> Function {
 
 /// Keep a plain None leaf visible to a later copy, even inside a record.
 fn can_fold(value_type: &Type) -> bool {
-	*value_type != Type::None
+	!value_type.recursive_member()
+		&& *value_type != Type::None
 		&& value_type
 			.records()
 			.all(|record| record.slots(1).all(|(_, slot)| can_fold(slot)))
@@ -73,6 +74,17 @@ impl<'program> Presenter<'program> {
 			// A borrow retains its owner. Neither binding can be folded
 			// into a later read, even when it has a generated name.
 			match statement {
+				Statement::Resolve {
+					local,
+					owner,
+					selection,
+					..
+				} => {
+					self.assignments[local.index()] += 1;
+					self.assignments[owner.local.index()] += 1;
+					selection.reads(&mut reads);
+					crate::tree::read_indices(owner, &mut reads);
+				}
 				Statement::Borrow {
 					local,
 					place,
@@ -86,7 +98,13 @@ impl<'program> Presenter<'program> {
 					self.assignments[place.local.index()] += 1;
 					crate::tree::read_indices(place, &mut reads);
 				}
-				Statement::Drop { local, .. } | Statement::Live { local, .. } => {
+				Statement::DeferChild { place, .. } | Statement::Finalize { place, .. } => {
+					reads.push(place.local);
+					crate::tree::read_indices(place, &mut reads);
+				}
+				Statement::Defer { local, .. }
+				| Statement::Drop { local, .. }
+				| Statement::Live { local, .. } => {
 					self.assignments[local.index()] += 1;
 				}
 				_ => {}

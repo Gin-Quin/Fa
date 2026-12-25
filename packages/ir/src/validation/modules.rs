@@ -57,7 +57,10 @@ fn inspect(
 	if let Statement::Drop {
 		destructor: Some(id),
 		..
-	} = statement
+	}
+	| Statement::Defer { destructor: id, .. }
+	| Statement::DeferChild { destructor: id, .. }
+	| Statement::Finalize { destructor: id, .. } = statement
 	{
 		pending.push(*id);
 	}

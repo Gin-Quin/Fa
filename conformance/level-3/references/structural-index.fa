@@ -1,0 +1,8 @@
+type Score = { points: Integer }
+type User = { name: String, points: Integer }
+mutable users = [User { name = "Ada", points = 1 }, User { name = "Bob", points = 2 }]
+mutable use current: Score in users = users[0]
+use saved = current
+reuse current = users[1]
+current.points = 4
+console.log(saved, current, users) -- prints: { points = 1 } { points = 4 } [{ name = "Ada", points = 1 }, { name = "Bob", points = 4 }]

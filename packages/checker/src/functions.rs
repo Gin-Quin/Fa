@@ -4,7 +4,7 @@
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::{Checker, checked_body};
-use crate::checked::{Builtin, Callee, ExpressionKind, Function, FunctionId, Type};
+use crate::checked::{Builtin, Callee, Executable, ExpressionKind, Function, FunctionId, Type};
 use crate::codes;
 use crate::contracts::Contract;
 use crate::facts::{Condition, Side};
@@ -12,13 +12,14 @@ use crate::intervals::Interval;
 use crate::modules::Reference;
 use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, Rehearsal, ReturnRule};
 use crate::statements;
-use crate::syntax::{self, Parameter, View, later};
+use crate::syntax::{self, Parameter, View};
 use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 
 mod arguments;
 mod composition;
 mod console;
 mod declarations;
+mod effects;
 mod factories;
 mod lambdas;
 mod local;
@@ -28,6 +29,7 @@ mod values;
 mod variadic;
 
 pub(crate) use arguments::DefaultArgument;
+pub(crate) use effects::Callbacks;
 pub(crate) use local::LocalFunction;
 pub(crate) use methods::MethodCall;
 
@@ -39,7 +41,7 @@ pub struct FunctionEntry<'tree> {
 	pub is_predicate: bool,
 	/// `None` when a part of it is refused: the error is reported, its body is not checked and
 	/// its calls report nothing more.
-	signature: Option<Signature<'tree>>,
+	pub(crate) signature: Option<Signature<'tree>>,
 	result: ResultState,
 	/// The errors that leave the function, `Never` when it cannot fail.
 	errors: ResultState,
@@ -84,14 +86,14 @@ impl<'tree> FunctionEntry<'tree> {
 	}
 }
 
-struct Signature<'tree> {
+pub(crate) struct Signature<'tree> {
 	variadic: bool,
 	parameter_nodes: &'tree [usize],
 	/// A declaration forwarding calls to a statically known function value.
 	forward: Option<Box<declarations::Forward>>,
 	start: Body<'tree>,
 	defaults: Vec<Option<DefaultArgument>>,
-	contract: Contract,
+	pub(crate) contract: Contract,
 	/// The condition of a predicate, once its body has been checked.
 	condition: Option<Condition>,
 	/// The type written after `throws`.
@@ -167,20 +169,29 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A generic application in a global, test or function can add declarations.
-	pub fn finish_functions(&mut self) {
-		let mut next = 0;
+	fn finish_from(&mut self, mut next: usize) {
 		while next < self.functions.len() {
 			self.read_function(next);
 			self.check_function(next);
 			next += 1;
 		}
+	}
+
+	pub fn finish_functions(&mut self) -> Executable {
+		self.finish_from(0);
+		let executable = Executable {
+			functions: self.functions.len(),
+			layouts: self.types.recursive().count(),
+		};
+		self.check_member_ownership();
+		self.finish_from(executable.functions);
 		for function in 0..self.functions.len() {
 			let entry = &self.functions[function];
 			// a call met while the errors were inferred read none: right only if there are none
 			let infers_failures = entry.infers_errors()
 				&& matches!(entry.errors, ResultState::Known(errors) if errors != Type::Never);
 			if !(entry.is_inferred || entry.is_predicate || infers_failures)
-				|| !calls_itself(&self.functions, function)
+				|| !reaches(&self.functions, function, function)
 			{
 				continue;
 			}
@@ -204,6 +215,7 @@ impl<'tree> Checker<'tree> {
 			let message = format!("`{name}` calls itself, directly or through {advice}");
 			self.error(code, message, entry.declaration.span());
 		}
+		executable
 	}
 
 	fn declare_function(
@@ -351,16 +363,32 @@ impl<'tree> Checker<'tree> {
 		let mut entry = None;
 		let mut is_refused = false;
 		for position in 0..signature.parameters.len() {
-			let remaining = &signature.parameters[position..];
 			let owner = self.functions[function].owner.filter(|_| position == 0);
-			match self.parameter(function, owner, remaining, &mut start, &mut entry) {
+			match self.parameter(
+				function,
+				owner,
+				signature.parameters,
+				position,
+				&mut start,
+				&mut entry,
+			) {
 				Some(default) => defaults.push(default),
 				None => is_refused = true,
 			}
 		}
+		start.access.parameters = defaults.len();
+		if variadic {
+			start.access.variadic = Some(crate::checked::LocalId(
+				(signature.parameters.len() - 1) as u32,
+			));
+		}
+		if !is_refused {
+			self.dependent_parameters(&mut start, signature.parameters)?;
+			self.declare_requirements(&mut start, &signature.requirements)?;
+		}
 		let result_type = match signature.result_type {
 			Some(written) => {
-				let result = self.written_in(&mut start, written, true)?;
+				let result = self.return_type(&mut start, written)?;
 				Some(self.success_type(result, self.span(written))?)
 			}
 			None if is_predicate => Some(Type::Boolean),
@@ -377,6 +405,14 @@ impl<'tree> Checker<'tree> {
 		if is_refused {
 			return None;
 		}
+		let inferred = !is_predicate && !is_block && signature.postconditions.is_empty();
+		self.declare_access(
+			&mut start,
+			defaults.len(),
+			&signature.mutations,
+			&signature.invalidations,
+			inferred,
+		)?;
 		let contract = self.signature_contract(
 			&mut start,
 			result,
@@ -406,7 +442,7 @@ impl<'tree> Checker<'tree> {
 		preconditions: Vec<(SourceSpan, usize)>,
 		postconditions: Vec<(SourceSpan, usize)>,
 	) -> Option<Contract> {
-		let parameters = start.locals.len();
+		let parameters = start.access.parameters;
 		let clause_span = preconditions
 			.first()
 			.or(postconditions.first())
@@ -418,12 +454,14 @@ impl<'tree> Checker<'tree> {
 		let result_value = result_range.map(|range| start.facts.new_value(range));
 		let preconditions = self.clauses(start, preconditions, ConditionOf::Where)?;
 		let mut contract = Contract {
+			access: Box::new(start.access.interface.clone()),
 			preconditions,
 			..Contract::default()
 		};
 		let published = match postconditions.first() {
 			Some(&(span, _)) => {
 				let mut reading = start.clone();
+				reading.access.observations.ensures = true;
 				self.declare_result(&mut reading, result, result_value, span)?;
 				contract.guarantees =
 					self.clauses(&mut reading, postconditions, ConditionOf::Ensures)?;
@@ -443,6 +481,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		contract.record_entry(start)?;
 		Some(contract)
 	}
 
@@ -551,11 +590,12 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		function: usize,
 		owner: Option<usize>,
-		remaining: &'tree [usize],
+		parameters: &'tree [usize],
+		position: usize,
 		body: &mut Body<'tree>,
 		entry: &mut Option<FunctionId>,
 	) -> Option<Option<DefaultArgument>> {
-		let index = remaining[0];
+		let index = parameters[position];
 		let (name, type_expression, default) = match self
 			.definition_parameter(index, owner.is_some())?
 		{
@@ -602,7 +642,7 @@ impl<'tree> Checker<'tree> {
 		let value_type = self
 			.callback_parameter(name)
 			.or_else(|| self.returned_binding(name))
-			.or_else(|| type_expression.and_then(|written| self.written_in(body, written, false)));
+			.or_else(|| type_expression.and_then(|written| self.parameter_type(body, written)));
 		// An entry point receives the same `arguments` as its file.
 		if text != "arguments"
 			|| self.modules.exported() != Some(self.functions[function].declaration)
@@ -618,7 +658,8 @@ impl<'tree> Checker<'tree> {
 				Some(self.entry_default(entry, index, value_type))
 			}
 			Some(index) => {
-				Some(self.default_argument(function, body, remaining, index, value_type)?)
+				let parameter = parameters.split_at(position);
+				Some(self.default_argument(function, body, parameter, index, value_type)?)
 			}
 			None => None,
 		};
@@ -681,6 +722,16 @@ impl<'tree> Checker<'tree> {
 		let mut body = signature.start.clone();
 		let parameter_count = signature.parameters().len();
 		let is_predicate = entry.is_predicate;
+		if !is_predicate {
+			for parameter in body.locals.iter_mut().take(parameter_count) {
+				if matches!(
+					parameter.value_type,
+					Some(Type::Array(_) | Type::Table(_) | Type::Object(_) | Type::Union(_))
+				) {
+					parameter.kind = LocalKind::Mutable;
+				}
+			}
+		}
 		let wants = match result {
 			ResultState::Known(Type::Void) => Wants::Discard,
 			ResultState::Known(result) if result.has_values() => Wants::Result(result),
@@ -707,6 +758,9 @@ impl<'tree> Checker<'tree> {
 			Some(_) => self.exact_errors(name, &body, written_errors),
 			None => None,
 		};
+		if block.is_some() {
+			self.finish_access(function, &body);
+		}
 		let checked = block.zip(result).and_then(|(block, result)| {
 			let body = checked_body(body, block.block)?;
 			let function = Function {
@@ -718,6 +772,15 @@ impl<'tree> Checker<'tree> {
 			};
 			Some(self.with_entry_defaults(function, &defaults))
 		});
+		if name == "destroy"
+			&& self.functions[function].owner.is_some()
+			&& checked.as_ref().is_some_and(|f| {
+				f.result != Type::Void
+					|| f.body.errors != Type::Never
+					|| f.body.locals[0].writes_through
+			}) {
+			self.bad_destructor(span);
+		}
 		if let Some(entry) = self.functions.get_mut(function) {
 			entry.checked = checked;
 			if entry.result == ResultState::Pending {
@@ -1011,7 +1074,11 @@ impl<'tree> Checker<'tree> {
 		// A predicate can first be needed here. Know which fields it reads
 		// before checking an argument that might replace an earlier one.
 		if let Some(Callee::Function(function)) = callee
-			&& self.functions[function.0 as usize].is_predicate
+			&& (self.functions[function.0 as usize].is_predicate
+				|| self.functions[function.0 as usize]
+					.signature
+					.as_ref()
+					.is_some_and(|s| s.start.access.infer))
 		{
 			self.infer_signature(function, span)?;
 		}
@@ -1039,7 +1106,8 @@ impl<'tree> Checker<'tree> {
 			.collect();
 		if let Some(Callee::Function(function)) = callee
 			&& let Some(signature) = entry.and_then(|entry| entry.signature.as_ref())
-			&& (receiver.is_some()
+			&& (signature.contract.access.returned().is_some()
+				|| receiver.is_some()
 				|| signature.variadic
 				|| arguments
 					.iter()
@@ -1055,7 +1123,7 @@ impl<'tree> Checker<'tree> {
 				checker.bound_call(body, function, span, arguments, &parameters, receiver)
 			});
 		}
-		let (values, effects) = match callee {
+		let (mut values, effects) = match callee {
 			Some(Callee::Builtin(_)) => self.console_arguments(body, arguments, callee, span),
 			_ => self.arguments(body, arguments, &parameters, callee),
 		};
@@ -1068,11 +1136,15 @@ impl<'tree> Checker<'tree> {
 			let prefix = values?.into_iter().map(|value| value.expression);
 			return Some(Value::stopped_operands(prefix, effects, span));
 		}
+		let callee = match (callee, values.as_deref()) {
+			(Callee::Function(function), Some(arguments)) => {
+				Callee::Function(self.with_callback_effects(function, arguments, span)?)
+			}
+			_ => callee,
+		};
 		let called = match callee {
 			Callee::Builtin(_) => Some((Type::Void, CallFact::Result(None))),
-			Callee::Function(function) => {
-				self.function_call(function, span, body, values.as_deref())
-			}
+			Callee::Function(function) => self.function_call(function, span, body, values.as_mut()),
 		};
 		let kind = ExpressionKind::Call {
 			callee,
@@ -1096,6 +1168,23 @@ impl<'tree> Checker<'tree> {
 		self.call_arguments(body, arguments, parameters, callee, None)
 	}
 
+	/// An argument can invalidate an earlier compound operand. Keep the
+	/// selection open across all the inputs, including a variadic tail.
+	fn after_arguments<'a>(
+		&mut self,
+		body: &mut Body<'tree>,
+		held: impl IntoIterator<Item = &'a crate::checked::Expression>,
+		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<Value>,
+	) -> Option<Value> {
+		body.selecting(|body, mark| {
+			let next = check(self, body)?;
+			for previous in held {
+				self.check_held(body, previous, mark, next.span())?;
+			}
+			Some(next)
+		})
+	}
+
 	fn call_arguments(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -1110,9 +1199,27 @@ impl<'tree> Checker<'tree> {
 			let wants = parameters
 				.get(position)
 				.map_or(Wants::Operand, |&(_, expected)| Wants::Type(expected));
-			let value = self.argument(body, argument, wants, callee, position);
+			let read = |checker: &mut Self, body: &mut Body<'tree>| {
+				if contract.is_some_and(|c| c.access.dependent(position).is_some()) {
+					checker.reference_argument(body, argument, wants)
+				} else {
+					checker.argument(body, argument, wants, callee, position)
+				}
+			};
+			let value = if position > 0
+				&& let Some(held) = &values
+			{
+				self.after_arguments(
+					body,
+					held.iter().map(|value: &Value| &value.expression),
+					read,
+				)
+			} else {
+				read(self, body)
+			};
 			match (value, &mut values) {
 				(Some(mut value), Some(values)) => {
+					self.check_borrowed_input(body, &value);
 					if let Some(contract) = contract {
 						contract.snapshot(self, body, position, &mut value);
 					}
@@ -1239,7 +1346,11 @@ impl<'tree> Checker<'tree> {
 			&& (entry.signature.is_none() || (entry.is_checked && self.caller.is_none()))
 		{
 			if !self.initializer_calls_back(position) {
-				self.later(later("a recursive type", 3), span);
+				self.error(
+					codes::INFINITE_TYPE,
+					"This default depends on its own unfinished signature",
+					span,
+				);
 			}
 			return None;
 		}
@@ -1379,7 +1490,19 @@ impl<'tree> Checker<'tree> {
 	fn infer_signature(&mut self, function: FunctionId, span: SourceSpan) -> Option<()> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let name = entry.name;
-		if (entry.is_inferred || entry.is_predicate || entry.infers_errors()) && !entry.is_checked {
+		if (entry.is_inferred
+			|| entry.is_predicate
+			|| entry.infers_errors()
+			|| entry
+				.signature
+				.as_ref()
+				.is_some_and(|s| s.start.access.infer)
+			|| entry
+				.signature
+				.as_ref()
+				.is_some_and(|s| s.contract.access.returned().is_some()))
+			&& !entry.is_checked
+		{
 			// A chain of bodies checked on demand nests like code. Only an inferred
 			// result can be replaced by a written type.
 			let inferring = self.inferring;
@@ -1401,10 +1524,22 @@ impl<'tree> Checker<'tree> {
 		function: FunctionId,
 		span: SourceSpan,
 		body: &mut Body<'tree>,
-		values: Option<&[Value]>,
+		values: Option<&mut Vec<Value>>,
 	) -> Option<(Type, CallFact)> {
-		self.call_errors(function, span, body)?;
-		let fact = self.call_clauses(function, body, values?, span)?;
+		self.infer_signature(function, span)?;
+		let Some(values) = values else {
+			self.call_errors(function, span, body)?;
+			return None;
+		};
+		let access = &self.functions[function.0 as usize]
+			.signature
+			.as_ref()?
+			.contract
+			.access;
+		if !access.requirements.is_empty() {
+			self.supply_requirements(body, &access.clone(), values, span)?;
+		}
+		let fact = self.call_clauses(function, body, values, span, true)?;
 		// an inferred result still pending is on a cycle of calls: its call stays silent, and
 		// the function gets `EFF020` at the end
 		match self.functions.get(function.0 as usize)?.result {
@@ -1424,6 +1559,7 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		values: &[Value],
 		span: SourceSpan,
+		ordinary: bool,
 	) -> Option<CallFact> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let (name, signature) = (entry.name, entry.signature.as_ref()?);
@@ -1469,16 +1605,37 @@ impl<'tree> Checker<'tree> {
 			ResultState::Known(ty) => ty,
 			_ => Type::Never,
 		};
-		let outcome =
-			signature
-				.contract
-				.apply(self, body, &inputs.collect::<Vec<_>>(), sides, result);
-		self.report_call(outcome, name, span)
+		let contract = signature.contract.clone();
+		let outcome = contract.require(self, body, &inputs.collect::<Vec<_>>(), &sides);
+		self.report_call(outcome, name, span)?;
+		if ordinary {
+			self.apply_access(body, &contract.access, values, span)?;
+			self.exclusive_call(
+				body,
+				&contract.access,
+				values,
+				crate::access::Code::direct(function),
+				span,
+			);
+			if values
+				.iter()
+				.any(|v| matches!(v.value_type(), Type::Function(_)))
+			{
+				let expected = self.functions[function.0 as usize]
+					.parameters()
+					.iter()
+					.map(|p| p.value_type.unwrap_or(Type::Never))
+					.collect::<Vec<_>>();
+				self.forwarded_errors(body, values, &expected, span)?;
+			}
+			self.call_errors(function, span, body)?;
+		}
+		Some(contract.success(self, body, values, sides, result))
 	}
 }
 
-/// Whether `start` reaches itself through its calls.
-fn calls_itself(functions: &[FunctionEntry], start: usize) -> bool {
+/// Whether at least one call leads from `start` to `target`.
+fn reaches(functions: &[FunctionEntry], start: usize, target: usize) -> bool {
 	let callees = |function: usize| {
 		functions
 			.get(function)
@@ -1487,7 +1644,7 @@ fn calls_itself(functions: &[FunctionEntry], start: usize) -> bool {
 	let mut seen = vec![false; functions.len()];
 	let mut pending: Vec<usize> = callees(start).unwrap_or_default().to_vec();
 	while let Some(function) = pending.pop() {
-		if function == start {
+		if function == target {
 			return true;
 		}
 		if let Some(seen) = seen.get_mut(function).filter(|seen| !**seen) {

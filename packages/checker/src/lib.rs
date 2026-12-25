@@ -1,6 +1,7 @@
 //! The checker of Fa: it resolves the names, gives every expression its type and reports what
 //! is wrong. `design/checker.md` describes it.
 
+mod access;
 mod arithmetic;
 mod array_methods;
 mod arrays;
@@ -11,7 +12,7 @@ mod bytes;
 mod callbacks;
 mod check;
 pub mod checked;
-mod codes;
+pub mod codes;
 mod comparisons;
 pub mod configuration;
 mod constants;

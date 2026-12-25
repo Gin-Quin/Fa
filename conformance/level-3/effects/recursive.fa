@@ -1,0 +1,9 @@
+function count = (values: Array<Integer>, n: Integer) mutates values => {
+	if n > 0 {
+		values.push(n)
+		count(values, n - 1)
+	}
+}
+mutable values: Array<Integer> = []
+count(values, 3)
+console.log(values) -- prints: [3, 2, 1]

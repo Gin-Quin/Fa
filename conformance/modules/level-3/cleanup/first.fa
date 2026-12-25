@@ -1,0 +1,2 @@
+use Handle = folder.Handle
+export = Handle { id = 1 }

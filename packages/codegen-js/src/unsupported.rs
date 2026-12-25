@@ -40,6 +40,14 @@ impl Display for Unsupported {
 }
 
 pub fn check(program: &Program) -> Result<(), Unsupported> {
+	for (index, definition) in program.layouts.definitions().iter().enumerate() {
+		if outside_int53(definition) {
+			return Err(Unsupported {
+				function: format!("layout {index}"),
+				refused: Refused::Result(Box::new(definition.clone())),
+			});
+		}
+	}
 	for function in &program.functions {
 		if let Some(refused) = refused(function) {
 			return Err(Unsupported {
@@ -75,6 +83,10 @@ fn refused(function: &Function) -> Option<Refused> {
 
 fn outside_int53(value_type: &Type) -> bool {
 	match value_type {
+		Type::Recursive(_) => false,
+		Type::Selection(selection) => {
+			outside_int53(&selection.owner) || outside_int53(&selection.item)
+		}
 		Type::Array(item) | Type::Set(item) | Type::Map(item) => outside_int53(item),
 		Type::Function(signature) => signature
 			.parameters

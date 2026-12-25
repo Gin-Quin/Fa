@@ -1,0 +1,12 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log(self.id) }
+function read = (item: Ticket): Integer => item.id
+function run = (flag: Boolean) => {
+	let a = Ticket { id = 1 }
+	let b = Ticket { id = 2 }
+	console.log(read(if flag { a } else { b }))                -- error: MEM003
+	console.log((if flag { a } else { Ticket { id = 3 } }).id) -- error: MEM003
+	console.log(read(do { a }))                                -- error: MEM003
+	console.log(read(loop { break b }))                        -- error: MEM003
+	console.log(read(if flag { Ticket { id = 4 } } else { Ticket { id = 5 } }))
+}
+run(true)

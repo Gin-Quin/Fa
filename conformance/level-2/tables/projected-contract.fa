@@ -26,15 +26,15 @@ function wrapped = (group: { team: Team }) => {
 	}
 }
 let team: Team = { label = "A", players = [(1, { name = "Ada", power = "fly" })] }
-show(team)        -- prints: 1 1
-wrapped({ team }) -- prints: 1
+show(team)                    -- prints: 1 1
+wrapped({ team = copy team }) -- prints: 1
 
 function previous = (roster: Roster, _next: Integer): Integer
 	where roster.players.size > 0
 	ensures result == roster.players.size
 => roster.players.size
 function change = (start: Team) => {
-	mutable current = start
+	mutable current = copy start
 	if current.players.size > 0 {
 		let oldSize = previous(current, do {
 			current.players = []

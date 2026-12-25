@@ -1,0 +1,4 @@
+type View = { points: Integer }
+let user = { name = "Ada", points = 1 }
+use visible: View = user
+console.log(visible.name) -- error: E-OBJ-5

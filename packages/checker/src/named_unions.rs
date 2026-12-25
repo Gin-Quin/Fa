@@ -91,6 +91,12 @@ impl Checker<'_> {
 				}
 				None => None,
 			};
+			if are_errors
+				&& let Some(data) = &payload
+				&& self.types.ownership(data.data()) == crate::checked::Category::Unique
+			{
+				self.error(codes::UNIQUE_ERROR,format!("The payload of `{text}` owns a unique value. Store a description of the resource in the error"),definition.map_or(span,|i|self.span(i)));
+			}
 			if late {
 				shape.push(ErrorMember {
 					name: member,

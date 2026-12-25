@@ -1,0 +1,20 @@
+-- prints: 1
+-- prints: 2
+file "scope.fa"
+entry main
+
+function main(): Void {
+	local data: { a: Int53, b: Int53 } = record(1, 2)
+	defer_drop(data, release)
+	local part: Int53 = move(data.a)
+	defer_drop(part, print)
+}
+
+function release(data: { a: Int53, b: Int53 }): Void {
+	finalize(data.a, print)
+	finalize(data.b, print)
+}
+
+function print(value: Int53): Void {
+	call console.log(value)
+}

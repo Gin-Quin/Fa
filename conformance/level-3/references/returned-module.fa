@@ -1,0 +1,5 @@
+mutable numbers = [3, 6]
+function choose = (index: Integer): (Integer in numbers)? => numbers.get(index)
+use slot = choose(1)
+if slot is not none { slot += 1 }
+console.log(numbers) -- prints: [3, 7]

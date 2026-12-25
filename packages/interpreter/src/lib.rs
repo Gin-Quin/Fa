@@ -111,15 +111,19 @@ fn execute<T: Send>(
 					testing: matches!(entry, Entry::Test(_)),
 					steps: matches!(entry, Entry::Evaluation).then(|| Cell::new(100_000_000)),
 				};
-				let entry = Frame {
+				let mut entry = Frame {
 					program,
 					run: &run,
 					function: program.function(function),
 					depth: 0,
+					children: Vec::new(),
 					locals: Vec::new(),
 					references: HashMap::new(),
+					captures: RefCell::default(),
+					loans: Vec::new(),
+					scope: 0,
 					exposed: Vec::new(),
-					outer: None,
+					modules: HashMap::new(),
 				};
 				match entry.execute() {
 					Ok(Flow::Throw(error)) => {
@@ -251,6 +255,22 @@ struct Slots<'run> {
 	defaults: Option<Box<[bool]>>,
 }
 
+/// A list can be much deeper than the host stack. Drain the children of
+/// a uniquely held node before releasing it. Shared nodes remain untouched
+/// until their last holder goes away.
+impl Drop for Slots<'_> {
+	fn drop(&mut self) {
+		let mut pending = std::mem::take(&mut self.values);
+		while let Some(mut item) = pending.pop() {
+			if let Datum::Record(_, fields) | Datum::Closure(_, fields) = &mut item
+				&& let Some(node) = Rc::get_mut(fields)
+			{
+				pending.append(&mut node.value.values);
+			}
+		}
+	}
+}
+
 impl Slots<'_> {
 	fn is_default(&self, index: usize) -> bool {
 		self.defaults
@@ -283,6 +303,10 @@ enum FloatFormat {
 /// A value while the program runs. A string is shared by its holders, never copied.
 #[derive(Clone)]
 enum Datum<'run> {
+	Selection(Option<Rc<[PathStep]>>),
+	/// A borrowed closure environment never exposes this slot as Fa data.
+	Live(LoanId),
+	Forward(usize, Rc<Datum<'run>>),
 	/// The last typed store selects the numeric kind or the enumeration.
 	Integer(Integer, Option<&'run Type>),
 	Flags(u128, &'run [String]),
@@ -329,6 +353,25 @@ impl Datum<'_> {
 	/// Set items and map keys compare by SameValueZero at every depth.
 	/// A map value inherits the mode of the enclosing comparison.
 	fn equal(&self, other: &Self, key: bool) -> bool {
+		let mut pending = Vec::new();
+		let mut pair = (self, other);
+		loop {
+			if !pair.0.equal_node(pair.1, key, &mut pending) {
+				return false;
+			}
+			let Some(next) = pending.pop() else {
+				return true;
+			};
+			pair = next;
+		}
+	}
+
+	fn equal_node<'a>(
+		&'a self,
+		other: &'a Self,
+		key: bool,
+		pending: &mut Vec<(&'a Self, &'a Self)>,
+	) -> bool {
 		match (self, other) {
 			(
 				Self::Integer(_, Some(Type::Enumeration(_))),
@@ -354,23 +397,24 @@ impl Datum<'_> {
 				if self.kind() == other.kind() =>
 			{
 				if matches!(left, Type::Array(_) | Type::Bytes) {
-					return first.value.len() == second.value.len()
-						&& first
-							.value
-							.iter()
-							.zip(second.value.iter())
-							.all(|(a, b)| a.equal(b, key));
+					if first.value.len() != second.value.len() {
+						return false;
+					}
+					pending.extend(first.value.iter().zip(second.value.iter()).rev());
+					return true;
 				}
 				if left.key().is_some() {
 					return first.value.len() == second.value.len()
 						&& first.value.iter().all(|entry| {
 							entry.key(left).key_index(right, &second.value).is_some_and(
 								|position| {
-									!matches!(left, Type::Map(_))
-										|| entry
-											.pair()
-											.1
-											.equal(second.value[position].pair().1, key)
+									if matches!(left, Type::Map(_)) {
+										pending.push((
+											entry.pair().1,
+											second.value[position].pair().1,
+										));
+									}
+									true
 								},
 							)
 						});
@@ -382,13 +426,13 @@ impl Datum<'_> {
 				};
 				let fields = left.fields().unwrap();
 				let given = right.fields().unwrap();
-				fields.iter().enumerate().all(|(index, field)| {
-					if field.is_private() {
-						return true;
+				for (index, field) in fields.iter().enumerate().rev() {
+					if !field.is_private() {
+						let position = field.position_in(given, index).expect("validated field");
+						pending.push((&first.value[index], &second.value[position]));
 					}
-					let position = field.position_in(given, index).expect("validated field");
-					first.value[index].equal(&second.value[position], key)
-				})
+				}
+				true
 			}
 			_ => false,
 		}
@@ -609,7 +653,9 @@ impl Datum<'_> {
 			Self::Boolean(_) => Kind::Boolean,
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
-			Self::Closure(..) => Kind::Function,
+			Self::Forward(..) | Self::Closure(..) => Kind::Function,
+			Self::Live(_) => unreachable!("captured slot before parameter binding"),
+			Self::Selection(_) => Kind::Selection,
 			Self::None => Kind::None,
 		}
 	}
@@ -645,7 +691,9 @@ impl Datum<'_> {
 			Self::Boolean(boolean) => write!(output, "{boolean}"),
 			Self::Text(text) => output.write_units(&text.value),
 			Self::Record(..) => value.show(output),
-			Self::Closure(..) => output.write_str("<function>"),
+			Self::Forward(..) | Self::Closure(..) => output.write_str("<function>"),
+			Self::Live(_) => unreachable!("captured slot before parameter binding"),
+			Self::Selection(_) => output.write_str("<selection>"),
 			Self::None => output.write_str("none"),
 		}
 	}
@@ -674,63 +722,81 @@ impl Datum<'_> {
 	}
 
 	fn show(&self, output: &mut dyn Printer) -> fmt::Result {
-		let Self::Record(shape, record) = self else {
-			unreachable!()
-		};
-		if let Type::Tagged(member) = shape {
-			output.write_str(fa_ir::tag_label(&member.tag))?;
-			return match record.value.first() {
-				None => Ok(()),
-				Some(data) if data.kind() == Kind::Object => {
-					output.write_char(' ')?;
-					data.print(output)
+		enum Part<'a, 'run> {
+			Text(&'a str),
+			Value(&'a Datum<'run>),
+		}
+		let mut pending = vec![Part::Value(self)];
+		while let Some(part) = pending.pop() {
+			let value = match part {
+				Part::Text(text) => {
+					output.write_str(text)?;
+					continue;
 				}
-				Some(data) => {
-					output.write_char('(')?;
-					data.print_quoted(output)?;
-					output.write_char(')')
-				}
+				Part::Value(value) => value.displayed(),
 			};
-		}
-		if shape.record().is_some_and(fa_ir::Record::is_range)
-			&& let [start, end, Self::Boolean(inclusive)] = record.value.as_slice()
-		{
-			if !matches!(start, Self::None) {
-				start.print(output)?;
-			}
-			output.write_str("..")?;
-			if !matches!(end, Self::None) {
-				if *inclusive {
-					output.write_str("=")?;
+			let Self::Record(shape, record) = value else {
+				value.print_quoted(output)?;
+				continue;
+			};
+			if let Type::Tagged(member) = shape {
+				output.write_str(fa_ir::tag_label(&member.tag))?;
+				if let Some(data) = record.value.first() {
+					if data.kind() == Kind::Object {
+						output.write_char(' ')?;
+					} else {
+						output.write_char('(')?;
+						pending.push(Part::Text(")"));
+					}
+					pending.push(Part::Value(data));
 				}
-				end.print(output)?;
-			}
-			return Ok(());
-		}
-		let (open, close, names) = match shape {
-			Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes => ("[", "]", None),
-			Type::Record(fields) if fields.iter().all(fa_ir::Field::is_private) => {
-				return output.write_str("{}");
-			}
-			Type::Record(fields) if fa_ir::is_tuple(fa_ir::field_names(fields)) => ("(", ")", None),
-			_ => ("{ ", " }", shape.fields()),
-		};
-		output.write_str(open)?;
-		let mut first = true;
-		for (index, value) in record.value.iter().enumerate() {
-			if names.is_some_and(|fields| fields[index].is_private()) {
 				continue;
 			}
-			if !first {
-				output.write_str(", ")?;
+			if shape.record().is_some_and(fa_ir::Record::is_range)
+				&& let [start, end, Self::Boolean(inclusive)] = record.value.as_slice()
+			{
+				if !matches!(start, Self::None) {
+					start.print(output)?;
+				}
+				output.write_str("..")?;
+				if !matches!(end, Self::None) {
+					if *inclusive {
+						output.write_str("=")?;
+					}
+					end.print(output)?;
+				}
+				continue;
 			}
-			first = false;
-			if let Some(fields) = names {
-				write!(output, "{} = ", fields[index].name)?;
+			let (open, close, names) = match shape {
+				Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes => ("[", "]", None),
+				Type::Record(fields) if fields.iter().all(fa_ir::Field::is_private) => {
+					output.write_str("{}")?;
+					continue;
+				}
+				Type::Record(fields) if fa_ir::is_tuple(fa_ir::field_names(fields)) => {
+					("(", ")", None)
+				}
+				_ => ("{ ", " }", shape.fields()),
+			};
+			output.write_str(open)?;
+			pending.push(Part::Text(close));
+			let mut last = true;
+			for (index, value) in record.value.iter().enumerate().rev() {
+				if names.is_some_and(|fields| fields[index].is_private()) {
+					continue;
+				}
+				if !last {
+					pending.push(Part::Text(", "));
+				}
+				last = false;
+				pending.push(Part::Value(value));
+				if let Some(fields) = names {
+					pending.push(Part::Text(" = "));
+					pending.push(Part::Text(&fields[index].name));
+				}
 			}
-			value.print_quoted(output)?;
 		}
-		output.write_str(close)
+		Ok(())
 	}
 
 	fn compare(&self, other: &Self, test: fn(Ordering) -> bool) -> bool {
@@ -764,24 +830,39 @@ impl Datum<'_> {
 	}
 }
 
-/// Module storage stays in the root frame. A call borrows its current
-/// contents and descendants keep that borrow for the duration of the call.
-#[derive(Clone, Copy)]
-struct ModuleValues<'run, 'frame> {
-	exposed: &'frame [(fa_ir::FunctionId, fa_ir::LocalId)],
-	locals: &'frame [Option<Datum<'run>>],
+struct Captured<'run> {
+	value: Datum<'run>,
+	changed: bool,
 }
 
-struct Frame<'run, 'writer, 'frame> {
+/// The defining activation owns the slot. Only nonescaping callbacks
+/// may refer to it. Removing the activation removes its slots too.
+type LoanId = (usize, LocalId);
+
+/// A single module environment follows execution down the call stack.
+/// Before a call the frame publishes its slots. Afterwards it refreshes
+/// them, including when a handler will see the callee's failure.
+struct Reference<'run> {
+	place: Place,
+	/// Dense table positions can shift when a different key is removed.
+	/// Array indices, by contrast, stay fixed for the life of a borrow.
+	keys: Vec<(usize, Datum<'run>)>,
+}
+
+struct Frame<'run, 'writer> {
+	children: Vec<Metered<'run, (fa_ir::FunctionId, Datum<'run>)>>,
+	captures: RefCell<HashMap<LoanId, Captured<'run>>>,
+	loans: Vec<(LocalId, LoanId)>,
+	scope: usize,
 	exposed: Vec<(fa_ir::FunctionId, fa_ir::LocalId)>,
-	outer: Option<ModuleValues<'run, 'frame>>,
+	modules: HashMap<fa_ir::FunctionId, Datum<'run>>,
 	program: &'run Program,
 	run: &'run Run<'writer>,
 	function: &'run Function,
 	depth: usize,
 	locals: Vec<Option<Datum<'run>>>,
 	/// A borrowed place keeps its root slot and its already evaluated indices.
-	references: HashMap<LocalId, Place>,
+	references: HashMap<LocalId, Reference<'run>>,
 }
 
 /// How a block ends. A call ends as its body does: it completes, returns or fails.
@@ -792,18 +873,64 @@ enum Flow<'run> {
 	Return(Option<Datum<'run>>),
 	/// A failure, with its error: it ends each block up to the innermost handler.
 	Throw(Datum<'run>),
+	Forward(usize, Datum<'run>),
 }
 
-impl<'run> Frame<'run, '_, '_> {
-	fn module_values(&self) -> ModuleValues<'run, '_> {
-		self.outer.unwrap_or(ModuleValues {
-			exposed: &self.exposed,
-			locals: &self.locals,
-		})
+impl<'run, 'writer> Frame<'run, 'writer> {
+	fn publish(&mut self) {
+		// An earlier argument can create a closure before a later one
+		// replaces a captured slot or moves one of its fields.
+		for (&(scope, id), slot) in self.captures.get_mut().iter_mut() {
+			if scope == self.scope
+				&& let Some(value) = &self.locals[id.index()]
+			{
+				slot.value = value.clone();
+			}
+		}
+		for &(id, key) in &self.loans {
+			if self.function.local(id).ownership != fa_ir::Ownership::Mutable {
+				continue;
+			}
+			let slot = self.captures.get_mut().get_mut(&key).expect("live capture");
+			slot.value = self.locals[id.index()]
+				.as_ref()
+				.expect("borrowed capture")
+				.clone();
+			slot.changed = true;
+		}
+		for &(id, slot) in &self.exposed {
+			if let Some(value) = &self.locals[slot.index()] {
+				self.modules.insert(id, value.clone());
+			}
+		}
+	}
+
+	fn refresh(&mut self) -> Result<(), i32> {
+		let mut changes = Vec::new();
+		for (&(scope, local), slot) in self.captures.get_mut().iter_mut() {
+			if scope == self.scope && slot.changed {
+				changes.push((local, slot.value.clone()));
+				slot.changed = false;
+			}
+		}
+		for &(local, key) in &self.loans {
+			self.locals[local.index()] = Some(self.captures.borrow()[&key].value.clone());
+		}
+		for (local, value) in changes {
+			let place = local.into();
+			let positions = self.positions(&place)?.1;
+			*self.destination(&place, positions)? = value;
+		}
+		for &(id, slot) in &self.exposed {
+			if let Some(value) = self.modules.get(&id) {
+				self.locals[slot.index()] = Some(value.clone());
+			}
+		}
+		Ok(())
 	}
 
 	/// The flow that ends the body: it completes, returns or fails, never breaks.
-	fn execute(mut self) -> Result<Flow<'run>, i32> {
+	fn execute(&mut self) -> Result<Flow<'run>, i32> {
 		// The locals are counted as long as the frame lives: deep calls of a function with many
 		// locals run out of memory, never out of the memory of the machine.
 		let bytes = self.function.locals.len() * size_of::<Option<Datum>>();
@@ -820,7 +947,11 @@ impl<'run> Frame<'run, '_, '_> {
 
 	fn verify_arguments(&mut self) -> Result<(), i32> {
 		for (index, parameter) in self.function.parameters().iter().enumerate() {
-			let value = self.locals[index].take().expect("assigned argument");
+			let mut value = self.locals[index].take().expect("assigned argument");
+			if let Datum::Live(slot) = value {
+				value = self.captures.borrow()[&slot].value.clone();
+				self.loans.push((LocalId(index as u32), slot));
+			}
 			self.locals[index] = Some(self.project(value, &parameter.value_type)?);
 		}
 		Ok(())
@@ -896,7 +1027,8 @@ impl<'run> Frame<'run, '_, '_> {
 			(Datum::Float(number, _), Some(Type::Float64)) => {
 				return Ok(Datum::Float(*number, FloatFormat::Double));
 			}
-			(Datum::Closure(..), Some(Type::Function(_)))
+			(Datum::Selection(_), Some(Type::Selection(_)))
+			| (Datum::Forward(..) | Datum::Closure(..), Some(Type::Function(_)))
 			| (Datum::Big(_), Some(Type::BigInt))
 			| (Datum::Boolean(_), Some(Type::Boolean))
 			| (Datum::Text(_), Some(Type::String))
@@ -932,17 +1064,62 @@ impl<'run> Frame<'run, '_, '_> {
 		}
 		self.depth += 1;
 		let mut flow = Flow::Completed;
-		for statement in &block.statements {
+		let mut deferred = 0;
+		for (index, statement) in block.statements.iter().enumerate() {
+			if matches!(statement, Statement::Defer { .. }) {
+				deferred = index + 1;
+				continue;
+			}
 			flow = self.statement(statement)?;
 			if !matches!(flow, Flow::Completed) {
 				break;
 			}
 		}
+		if deferred != 0 {
+			self.cleanup(&block.statements[..deferred])?;
+		}
 		self.depth -= 1;
 		Ok(flow)
 	}
 
+	fn cleanup(&mut self, statements: &[Statement]) -> Result<(), i32> {
+		for statement in statements.iter().rev() {
+			if let Statement::Defer { local, destructor } = statement {
+				self.drop_local(*local, Some(*destructor), true)?;
+			}
+		}
+		Ok(())
+	}
+
 	fn statement(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
+		match statement {
+			Statement::Declare { local, value: None } => self.locals[local.index()] = None,
+			Statement::Declare {
+				local,
+				value: Some(value),
+			} => {
+				let result = self.store(&Place::from(*local), value)?;
+				if let Value::Module(id) = value
+					&& self.function.local(*local).ownership == fa_ir::Ownership::Mutable
+				{
+					self.exposed.push((*id, *local));
+				}
+				return Ok(result);
+			}
+			Statement::Assign { place, value } => return self.store(place, value),
+			Statement::Call(call) => {
+				if let failure @ (Flow::Throw(_) | Flow::Forward(..)) = self.call(call)? {
+					return Ok(failure);
+				}
+			}
+			_ => return self.control(statement),
+		}
+		Ok(Flow::Completed)
+	}
+
+	/// Keep the large branch and handler temporaries off the recursive
+	/// call path. The nesting limit counts blocks, including function bodies.
+	fn control(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
 			Statement::Expose { local, initializer } => self.exposed.push((*initializer, *local)),
 			Statement::Borrow {
@@ -966,33 +1143,41 @@ impl<'run> Frame<'run, '_, '_> {
 				}
 			}
 			Statement::ClearReference(local) => self.clear_reference(*local)?,
+			Statement::Resolve {
+				local,
+				owner,
+				selection,
+				..
+			} => self.resolve_selection(*local, owner, selection)?,
+			Statement::Defer { .. } => unreachable!("registered by the enclosing block"),
+			Statement::DeferChild { place, destructor } => {
+				let child = self.value(place, |_, _| {})?;
+				if !matches!(child, Datum::None) {
+					let task = self.run.hold(size_of::<(fa_ir::FunctionId, Datum)>(), || {
+						(*destructor, child.clone())
+					})?;
+					self.children.push(task);
+				}
+			}
+			Statement::Finalize { place, destructor } => {
+				if place.path.is_empty()
+					&& self.function.local(place.local).ownership == fa_ir::Ownership::Owned
+				{
+					self.drop_local(place.local, Some(*destructor), true)?;
+				} else if !matches!(self.value(place, |_, _| {})?, Datum::None) {
+					self.call(&Call {
+						callee: Callee::Function(*destructor),
+						arguments: vec![Operand::Borrow(place.clone())],
+					})?;
+				}
+			}
 			Statement::Drop {
 				local,
 				destructor,
 				conditional,
-			} => {
-				let slot = local.index();
-				if *conditional && self.locals[slot].is_none() {
-					return Ok(Flow::Completed);
-				}
-				if let Some(id) = destructor {
-					self.call(&Call {
-						callee: Callee::Function(*id),
-						arguments: vec![Operand::Borrow((*local).into())],
-					})?;
-				}
-				self.locals[slot] = None;
-			}
-			Statement::Declare { local, value: None } => self.locals[local.index()] = None,
-			Statement::Declare {
-				local,
-				value: Some(value),
-			} => return self.store(&Place::from(*local), value),
-			Statement::Assign { place, value } => return self.store(place, value),
-			Statement::Call(call) => {
-				if let failure @ Flow::Throw(_) = self.call(call)? {
-					return Ok(failure);
-				}
+			} => self.drop_local(*local, *destructor, *conditional)?,
+			Statement::Declare { .. } | Statement::Assign { .. } | Statement::Call(_) => {
+				unreachable!("handled before control flow")
 			}
 			Statement::If {
 				condition,
@@ -1019,13 +1204,15 @@ impl<'run> Frame<'run, '_, '_> {
 				let value = value
 					.as_ref()
 					.map(|operand| self.read_as(operand, &self.function.result));
-				return Ok(Flow::Return(value.transpose()?));
+				let value = value.transpose()?;
+				self.release_moves(statement.inputs())?;
+				return Ok(Flow::Return(value));
 			}
 			Statement::Stop { reason, location } => return Err(self.stop(reason, location)),
 			Statement::AssertionFailed(assertion) => return self.assertion_failed(assertion),
 			Statement::Throw(operand) => {
 				let error = self.read(operand)?;
-				self.release_moves(statement.inputs());
+				self.release_moves(statement.inputs())?;
 				return Ok(Flow::Throw(error));
 			}
 			Statement::Catch {
@@ -1045,6 +1232,25 @@ impl<'run> Frame<'run, '_, '_> {
 		Ok(Flow::Completed)
 	}
 
+	fn drop_local(
+		&mut self,
+		local: LocalId,
+		destructor: Option<fa_ir::FunctionId>,
+		conditional: bool,
+	) -> Result<(), i32> {
+		if conditional && self.locals[local.index()].is_none() {
+			return Ok(());
+		}
+		if let Some(id) = destructor {
+			self.call(&Call {
+				callee: Callee::Function(id),
+				arguments: vec![Operand::Borrow(local.into())],
+			})?;
+		}
+		self.locals[local.index()] = None;
+		Ok(())
+	}
+
 	/// An absent designation has no storage. A place containing `none`
 	/// still has a path and can be assigned a value.
 	fn absent(&self, local: LocalId) -> bool {
@@ -1061,34 +1267,130 @@ impl<'run> Frame<'run, '_, '_> {
 		Ok(())
 	}
 
-	fn borrow(&mut self, local: LocalId, place: &Place) -> Result<(), i32> {
-		let mut owner = self
-			.references
-			.get(&place.local)
-			.cloned()
-			.unwrap_or_else(|| place.local.into());
+	fn selection(&self, source: &fa_ir::Selected) -> Result<Datum<'run>, i32> {
+		if self.absent(source.place.local)
+			|| source
+				.guard
+				.as_ref()
+				.map(|guard| self.read(guard))
+				.transpose()?
+				.as_ref()
+				.is_some_and(|v| !boolean(v))
+		{
+			return Ok(Datum::Selection(None));
+		}
+		let owner = self.frozen(&source.owner)?;
+		let selected = self.frozen(&source.place)?;
+		if owner.local != selected.local || !selected.path.starts_with(&owner.path) {
+			return Err(self.internal_error("selection outside its owner"));
+		}
+		self.value(&selected, |_, _| {})?;
+		Ok(Datum::Selection(Some(Rc::from(
+			&selected.path[owner.path.len()..],
+		))))
+	}
+
+	fn resolve_selection(
+		&mut self,
+		local: LocalId,
+		owner: &Place,
+		selection: &Operand,
+	) -> Result<(), i32> {
+		let Datum::Selection(path) = self.read(selection)? else {
+			unreachable!("validated selection")
+		};
+		if let Some(path) = path {
+			let mut place = owner.clone();
+			place.path.extend_from_slice(&path);
+			self.borrow(local, &place)
+		} else {
+			self.clear_reference(local)
+		}
+	}
+
+	fn frozen(&self, place: &Place) -> Result<Place, i32> {
+		let mut owner = if let Some(reference) = self.references.get(&place.local) {
+			let mut owner = reference.place.clone();
+			for (i, key) in &reference.keys {
+				let prefix = Place {
+					local: owner.local,
+					path: owner.path[..*i].to_vec(),
+				};
+				let table = self.value(&prefix, |_, _| {})?;
+				let Datum::Record(shape, data) = table else {
+					unreachable!("table owner")
+				};
+				let index = key
+					.key_index(shape, &data.value)
+					.ok_or_else(|| self.internal_error("missing borrowed key"))?;
+				owner.path[*i] =
+					PathStep::Index(Operand::Constant(Constant::Integer((index as i64).into())));
+			}
+			owner
+		} else {
+			place.local.into()
+		};
 		for mut step in place.path.iter().cloned() {
+			if let PathStep::View(bounds) = &mut step {
+				for index in bounds.iter_mut() {
+					*index = Operand::Constant(Constant::Integer(self.read(index)?.integer()));
+				}
+			}
 			if let PathStep::Index(index) | PathStep::Byte(index) = &mut step {
 				*index = Operand::Constant(Constant::Integer(self.read(index)?.integer()));
 			}
 			owner.path.push(step);
 		}
+		Ok(owner)
+	}
+
+	fn borrow(&mut self, local: LocalId, place: &Place) -> Result<(), i32> {
+		if self.absent(place.local) {
+			return self.clear_reference(local);
+		}
+		let owner = self.frozen(place)?;
 		// Check the promised bounds and member even for an unused alias.
 		let datum = self.value(&owner, |_, _| {})?;
 		let declared = &self.function.local(local).value_type;
 		if matches!(datum, Datum::None) && !declared.has_none() {
 			return Err(self.outside(datum, declared));
 		}
-		self.references.insert(local, owner);
+		let mut keys = Vec::new();
+		let mut ty = &self.function.local(owner.local).value_type;
+		for (i, step) in owner.path.iter().enumerate() {
+			let (shape, selected) = step.resolve(ty).expect("checked path");
+			if let PathStep::Index(operand) = step
+				&& matches!(shape.value_type, Type::Map(_) | Type::Set(_))
+			{
+				let prefix = Place {
+					local: owner.local,
+					path: owner.path[..i].to_vec(),
+				};
+				let entries = self.aggregate(self.value(&prefix, |_, _| {})?, shape.value_type)?;
+				let index = self.array_index(operand, entries.len(), false)?;
+				keys.push((i, entries[index].key(shape.value_type).clone()));
+			}
+			ty = selected;
+		}
+		self.references
+			.insert(local, Reference { place: owner, keys });
 		Ok(())
 	}
 
-	fn release_moves(&mut self, inputs: &[Operand]) {
+	fn release_moves(&mut self, inputs: &[Operand]) -> Result<(), i32> {
 		for operand in inputs {
 			if let Operand::Move(place) = operand {
-				self.locals[place.local.index()] = None;
+				if place.path.is_empty() {
+					self.locals[place.local.index()] = None;
+				} else {
+					// The hole is invisible to Fa reads. The enclosing
+					// destructor skips it until the field is initialized.
+					let (_, positions) = self.positions(place)?;
+					*self.destination(place, positions)? = Datum::None;
+				}
 			}
 		}
+		Ok(())
 	}
 
 	/// A failed call leaves its destination untouched. Its arguments can
@@ -1102,10 +1404,14 @@ impl<'run> Frame<'run, '_, '_> {
 			},
 			value => {
 				let result = self.evaluate(target, value)?;
-				self.release_moves(value.inputs());
+				self.release_moves(value.inputs())?;
 				result
 			}
 		};
+		self.commit(place, value)
+	}
+
+	fn commit(&mut self, place: &Place, value: Datum<'run>) -> Result<Flow<'run>, i32> {
 		if place.path.is_empty() && !self.function.is_reference(place.local) {
 			self.locals[place.local.index()] = Some(value);
 		} else {
@@ -1130,7 +1436,10 @@ impl<'run> Frame<'run, '_, '_> {
 		if self.absent(place.local) {
 			return Err(self.internal_error("write through an absent reference"));
 		}
-		let root = self.references.get(&place.local).unwrap_or(place);
+		let root = self
+			.references
+			.get(&place.local)
+			.map_or(place, |r| &r.place);
 		let mut destination = self.locals[root.local.index()]
 			.as_mut()
 			.expect("verified path");
@@ -1153,12 +1462,22 @@ impl<'run> Frame<'run, '_, '_> {
 		place: &Place,
 		mut visit: impl FnMut(&Slots, usize),
 	) -> Result<&Datum<'run>, i32> {
-		let owner = self.references.get(&place.local);
+		self.locate(place, &mut visit).map(|(value, _)| value)
+	}
+
+	fn locate(
+		&self,
+		place: &Place,
+		mut visit: impl FnMut(&Slots, usize),
+	) -> Result<(&Datum<'run>, Option<std::ops::Range<usize>>), i32> {
+		let mut view: Option<std::ops::Range<usize>> = None;
+		let reference = self.references.get(&place.local);
+		let owner = reference.map(|r| &r.place);
 		let local = owner.unwrap_or(place).local.index();
 		let mut value = self.locals[local].as_ref().expect("assigned before read");
 		let mut value_type = &self.function.locals[local].value_type;
 		let prefix = owner.map_or(&[][..], |place| place.path.as_slice());
-		for step in prefix.iter().chain(&place.path) {
+		for (i, step) in prefix.iter().chain(&place.path).enumerate() {
 			let (shape, selected) = step.resolve(value_type).expect("validated path");
 			let (record, index) = match step {
 				PathStep::Shared { tags, name } => {
@@ -1186,16 +1505,42 @@ impl<'run> Frame<'run, '_, '_> {
 					value_type = selected;
 					continue;
 				}
+				PathStep::View(bounds) => {
+					let size = match value {
+						Datum::Text(text) => text.value.len(),
+						Datum::Record(_, items) => items.value.len(),
+						_ => return Err(self.outside(value, selected)),
+					};
+					let range = view.unwrap_or(0..size);
+					let start = self.array_index(&bounds[0], range.len(), true)?;
+					let end = self.array_index(&bounds[1], range.len(), true)?;
+					if start > end {
+						return Err(self.internal_error("reversed view bounds"));
+					}
+					view = Some(range.start + start..range.start + end);
+					value_type = selected;
+					continue;
+				}
 				PathStep::Index(operand) | PathStep::Byte(operand) => {
 					let record = self.aggregate(value, shape.value_type)?;
-					(record, self.array_index(operand, record.len(), false)?)
+					let index = if let Some(range) = view.take() {
+						range.start + self.array_index(operand, range.len(), false)?
+					} else if let Some((_, key)) =
+						reference.and_then(|r| r.keys.iter().find(|(position, _)| *position == i))
+					{
+						key.key_index(shape.value_type, record)
+							.ok_or_else(|| self.internal_error("missing borrowed key"))?
+					} else {
+						self.array_index(operand, record.len(), false)?
+					};
+					(record, index)
 				}
 			};
 			visit(record, index);
 			value = &record[index];
 			value_type = selected;
 		}
-		Ok(value)
+		Ok((value, view))
 	}
 
 	fn aggregate<'a>(
@@ -1248,10 +1593,29 @@ impl<'run> Frame<'run, '_, '_> {
 					string.encode_utf16().collect()
 				});
 			}
+			Operand::Gather(_) => unreachable!("validated variadic argument"),
+			Operand::Forward(place) => {
+				Datum::Forward(self.scope, Rc::new(self.value(place, |_, _| {})?.clone()))
+			}
 			Operand::Place(place)
 			| Operand::Copy(place)
 			| Operand::Move(place)
-			| Operand::Borrow(place) => self.value(place, |_, _| {})?.clone(),
+			| Operand::Borrow(place) => {
+				let (value, view) = self.locate(place, |_, _| {})?;
+				if let Some(range) = view {
+					match value {
+						Datum::Text(text) => {
+							self.text(range.len(), || text.value[range].to_vec())?
+						}
+						Datum::Record(shape, items) => {
+							self.record(shape, items.value[range].iter().cloned().map(Ok))?
+						}
+						_ => unreachable!("checked view"),
+					}
+				} else {
+					value.clone()
+				}
+			}
 		})
 	}
 
@@ -1356,14 +1720,19 @@ impl<'run> Frame<'run, '_, '_> {
 	fn call(&mut self, call: &Call) -> Result<Flow<'run>, i32> {
 		if let Some(change) = call.array_change() {
 			let result = self.change_array(change)?;
-			self.release_moves(&call.arguments);
+			self.release_moves(&call.arguments)?;
 			return Ok(result);
 		}
 		let mut arguments = Vec::new();
+		let mut forward = None;
 		let callee = match call.callee {
 			Callee::Indirect(local) => {
-				let Datum::Closure(function, captures) = self.value(&local.into(), |_, _| {})?
-				else {
+				let mut callback = self.value(&local.into(), |_, _| {})?;
+				if let Datum::Forward(scope, value) = callback {
+					forward = Some(*scope);
+					callback = value;
+				}
+				let Datum::Closure(function, captures) = callback else {
 					unreachable!("validated indirect call")
 				};
 				arguments.extend(captures.value.iter().cloned().map(Some));
@@ -1372,25 +1741,32 @@ impl<'run> Frame<'run, '_, '_> {
 			other => other,
 		};
 		for argument in &call.arguments {
-			arguments.push(Some(self.read(argument)?));
+			let value = if let (Callee::Function(id), Operand::Gather(parts)) = (callee, argument) {
+				let parameter = &self.program.function(id).locals[arguments.len()];
+				self.gather(parts, &parameter.value_type)?
+			} else {
+				self.read(argument)?
+			};
+			arguments.push(Some(value));
 		}
-		self.release_moves(&call.arguments);
+		self.release_moves(&call.arguments)?;
 		match callee {
 			Callee::Indirect(_) => unreachable!("resolved indirect call"),
 			Callee::Function(identifier) => {
 				let function = self.program.function(identifier);
-				let mut frame = Frame {
-					locals: arguments,
-					references: HashMap::new(),
-					exposed: Vec::new(),
-					outer: Some(self.module_values()),
-					program: self.program,
-					run: self.run,
-					function,
-					depth: self.depth,
-				};
+				let mut frame = self.activation(function, arguments);
 				frame.verify_arguments()?;
-				frame.execute()
+				let outcome = frame.execute()?;
+				if !frame.children.is_empty() {
+					frame.drain()?;
+				}
+				self.receive(&mut frame)?;
+				self.write_back(function, &call.arguments, frame.locals)?;
+				Ok(match (forward, outcome) {
+					(Some(scope), Flow::Throw(error)) => Flow::Forward(scope, error),
+					(_, Flow::Forward(scope, error)) if self.scope == scope => Flow::Throw(error),
+					(_, outcome) => outcome,
+				})
 			}
 			Callee::Builtin(destination) => {
 				let line = fmt::from_fn(|formatter| {
@@ -1406,12 +1782,173 @@ impl<'run> Frame<'run, '_, '_> {
 		}
 	}
 
+	fn activation(&mut self, function: &'run Function, locals: Vec<Option<Datum<'run>>>) -> Self {
+		self.publish();
+		Frame {
+			locals,
+			references: HashMap::new(),
+			children: Vec::new(),
+			captures: std::mem::take(&mut self.captures),
+			loans: Vec::new(),
+			scope: self.scope + 1,
+			exposed: Vec::new(),
+			modules: std::mem::take(&mut self.modules),
+			program: self.program,
+			run: self.run,
+			function,
+			depth: self.depth,
+		}
+	}
+
+	fn receive(&mut self, frame: &mut Self) -> Result<(), i32> {
+		frame.publish();
+		self.captures = std::mem::take(&mut frame.captures);
+		self.captures
+			.get_mut()
+			.retain(|(scope, _), _| *scope <= self.scope);
+		self.modules = std::mem::take(&mut frame.modules);
+		self.refresh()
+	}
+
+	/// Siblings stay on the explicit stack while a child schedules its
+	/// own children. No activation outlives the visit to one node.
+	fn drain(&mut self) -> Result<(), i32> {
+		while let Some(next) = self.children.pop() {
+			let (id, value) = &next.value;
+			let mut frame = self.activation(self.program.function(*id), vec![Some(value.clone())]);
+			frame.children = std::mem::take(&mut self.children);
+			frame.verify_arguments()?;
+			frame.execute()?;
+			self.receive(&mut frame)?;
+			self.children = frame.children;
+		}
+		Ok(())
+	}
+
+	/// A variadic list borrows its arguments in order. Projection happens
+	/// separately for each item, so a spread can contain wider records.
+	fn gather(&self, parts: &[fa_ir::VariadicItem], ty: &'run Type) -> Result<Datum<'run>, i32> {
+		let (_, item) = ty.array().expect("checked variadic type");
+		let mut values = Vec::new();
+		for part in parts {
+			let value = self.read(&Operand::Place(part.place.clone()))?;
+			if part.spread {
+				let Datum::Record(_, fields) = value else {
+					return Err(self.outside(&value, ty));
+				};
+				values.extend(fields.value.iter().cloned());
+			} else {
+				values.push(value);
+			}
+		}
+		self.record(
+			ty,
+			values.into_iter().map(|value| self.project(value, item)),
+		)
+	}
+
+	fn write_back(
+		&mut self,
+		function: &Function,
+		arguments: &[Operand],
+		mut locals: Vec<Option<Datum<'run>>>,
+	) -> Result<(), i32> {
+		let offset = function.parameter_count - arguments.len();
+		// Changes are visible to the caller even on the way to a handler.
+		let mut changes = Vec::new();
+		for (position, argument) in arguments.iter().enumerate() {
+			let slot = offset + position;
+			if function.locals[slot].ownership == fa_ir::Ownership::Mutable {
+				let value = locals[slot].take().expect("borrowed parameter");
+				if let Operand::Gather(parts) = argument {
+					let Datum::Record(_, items) = value else {
+						return Err(self.internal_error("expected a variadic list"));
+					};
+					let mut updated = items.value.iter();
+					for part in parts {
+						let mut positions = Vec::new();
+						let (original, view) =
+							self.locate(&part.place, |_, i| positions.push(i))?;
+						let mut next = |old: &Datum<'run>, path| {
+							let new = updated.next().ok_or_else(|| {
+								self.internal_error("the variadic list changed length")
+							})?;
+							changes.push((&part.place, path, self.merge_view(old, new.clone())?));
+							Ok::<_, i32>(())
+						};
+						if part.spread {
+							let Datum::Record(_, fields) = original else {
+								return Err(self.internal_error("expected a spread collection"));
+							};
+							for i in view.unwrap_or(0..fields.value.len()) {
+								let mut path = positions.clone();
+								path.push(i);
+								next(&fields.value[i], path)?;
+							}
+						} else {
+							next(original, positions)?;
+						}
+					}
+					if updated.next().is_some() {
+						return Err(self.internal_error("the variadic list changed length"));
+					}
+					continue;
+				}
+				let place = argument.place().expect("mutable argument");
+				let original = self.read(argument)?;
+				let value = self.merge_view(&original, value)?;
+				let mut positions = Vec::new();
+				let (_, view) = self.locate(place, |_, i| positions.push(i))?;
+				if let Some(range) = view {
+					let Datum::Record(_, items) = value else {
+						return Err(self.internal_error("expected a mutable array view"));
+					};
+					if items.value.len() != range.len() {
+						return Err(self.internal_error("a mutable view changed length"));
+					}
+					for (i, item) in range.zip(items.value.iter()) {
+						let mut position = positions.clone();
+						position.push(i);
+						changes.push((place, position, item.clone()));
+					}
+				} else {
+					changes.push((place, positions, value));
+				}
+			}
+		}
+		for (place, indices, value) in changes {
+			*self.destination(place, indices)? = value;
+		}
+		Ok(())
+	}
+
+	fn merge_view(&self, original: &Datum<'run>, value: Datum<'run>) -> Result<Datum<'run>, i32> {
+		if let (Datum::Record(full, original), Datum::Record(shape, updated)) = (original, &value)
+			&& full != shape
+			&& let (Some(fields), Some(view)) = (full.fields(), shape.fields())
+		{
+			return self.record_fields(
+				full,
+				fields.iter().enumerate().map(|(index, field)| {
+					let old = &original.value[index];
+					if let Some(position) = field.position_in(view, index) {
+						let data = self.merge_view(old, updated.value[position].clone())?;
+						Ok((data, updated.value.is_default(position)))
+					} else {
+						Ok((old.clone(), original.value.is_default(index)))
+					}
+				}),
+			);
+		}
+		Ok(value)
+	}
+
 	fn change_array(&mut self, change: ArrayChange) -> Result<Flow<'run>, i32> {
 		use Builtin::*;
 		let ArrayChange {
 			method,
 			place,
-			index,
+			indices,
 			value,
 		} = change;
 		let (shape, item) = place
@@ -1435,7 +1972,17 @@ impl<'run> Frame<'run, '_, '_> {
 			}
 			return Ok(Flow::Completed);
 		}
-		let index = match index {
+		if let [left, right] = indices {
+			let left = self.array_index(left, length, false)?;
+			let right = self.array_index(right, length, false)?;
+			let run = self.run;
+			let Datum::Record(_, record) = self.destination(place, positions)? else {
+				unreachable!("verified array")
+			};
+			run.make_mut(record)?.value.swap(left, right);
+			return Ok(Flow::Completed);
+		}
+		let index = match indices.first() {
 			Some(index) => self.array_index(index, length, method == ArrayInsert)?,
 			None if matches!(method, ArrayPush | TablePut) => length,
 			None if length == 0 => return Ok(Flow::Return(Some(Datum::None))),
@@ -1518,6 +2065,8 @@ impl<'run> Frame<'run, '_, '_> {
 		use UnaryOperator::*;
 
 		Ok(match value {
+			Value::Select(Option::None) => Datum::Selection(Option::None),
+			Value::Select(Some(source)) => self.selection(source)?,
 			Value::Is(operand, member) => {
 				Boolean(Some(self.read(operand)?.kind()) == member.kind())
 			}
@@ -1534,19 +2083,35 @@ impl<'run> Frame<'run, '_, '_> {
 				)?
 			}
 			Value::Module(id) => {
-				let values = self.module_values();
-				let value = values
+				let value = self
 					.exposed
 					.iter()
 					.find(|(key, _)| key == id)
-					.and_then(|(_, local)| values.locals[local.index()].as_ref())
+					.and_then(|(_, local)| self.locals[local.index()].as_ref())
+					.or_else(|| self.modules.get(id))
 					.ok_or_else(|| self.run.stop("uninitialized module value"))?;
 				self.project(value.clone(), target)?
 			}
 			Value::Closure(id, captures) => {
 				let parameters = self.program.function(*id).parameters();
 				let captured = captures.iter().zip(parameters).map(|(operand, parameter)| {
-					Ok((self.read_as(operand, &parameter.value_type)?, false))
+					let mut value = self.read_as(operand, &parameter.value_type)?;
+					if let Operand::Borrow(place) = operand {
+						let slot = self
+							.loans
+							.iter()
+							.find(|(id, _)| *id == place.local)
+							.map_or((self.scope, place.local), |&(_, key)| key);
+						self.captures.borrow_mut().insert(
+							slot,
+							Captured {
+								value,
+								changed: false,
+							},
+						);
+						value = Live(slot);
+					}
+					Ok((value, false))
 				});
 				Closure(*id, self.stored(Option::None, captured)?)
 			}

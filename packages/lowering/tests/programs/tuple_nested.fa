@@ -2,7 +2,9 @@ type Point = { x: Integer, y: Integer }
 type Line = { ends: Tuple<Point, Point>, label: String }
 mutable line = Line { ends = ({ x = 1, y = 2 }, { x = 3, y = 4 }), label = "a" }
 line.ends[1].x = 9
-let found: Tuple<Line, Integer>? = if line.ends[0].x > 0 { (line, 1) } else { none }
+let found: Tuple<Line, Integer>? = if positive(line.ends[0].x) { (line, 1) } else { none }
 if found is not none {
 	console.log(found[0].ends[1].x, found[1])
 }
+
+function positive = (n: Integer): Boolean => n > 0

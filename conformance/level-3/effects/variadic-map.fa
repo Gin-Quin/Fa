@@ -1,0 +1,9 @@
+type Pair = Tuple<String, Integer>
+function bump = (...items: Pair) mutates items[..][1] => {
+	for item in items { item[1] += 1 }
+}
+mutable players: Map<String, Integer> = [("a", 1), ("b", 3)]
+bump(...players)
+let stored = bump
+stored(...players)
+console.log(players) -- prints: [("a", 3), ("b", 5)]

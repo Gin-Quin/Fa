@@ -1,13 +1,14 @@
-mutable box = { items = [3] }
+function items = (): Array<Integer> => [3]
+mutable box = { items = items() }
 use collection = box.items
 if box.items.length > 0 {
 	collection.clear()
-	console.log(box.items[0]) -- error: E-ERR-3
+	console.log(box.items[0]) -- error: CL060
 }
 
-mutable group = { scores = [2] }
+mutable group = { scores = items() }
 use scores = group.scores
 if scores.length > 0 {
 	group.scores.clear()
-	console.log(scores[0]) -- error: E-ERR-3
+	console.log(scores[0]) -- error: CL060
 }

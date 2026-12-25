@@ -1,0 +1,7 @@
+type Pair = { a: Array<Integer>, b: Array<Integer> }
+function pick = (pair: Pair, flag: Boolean): Integer in pair.a => {
+	mutable use selected = pair.a
+	if flag { reuse selected = pair.b }
+	assert selected.length > 0
+	selected[0] -- error: REF009
+}

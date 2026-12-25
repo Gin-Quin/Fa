@@ -11,11 +11,11 @@ let heroes = team() -- prints: team
 show(heroes)
 -- prints: 2 { name = "Ada" }
 -- prints: 1 { name = "Bob" }
-mutable people: Map<Integer, Human> = heroes
+mutable people: Map<Integer, Human> = copy heroes
 console.log(heroes == people) -- prints: true
 people[2] = { name = "Sam" }
 console.log(people.get(2)?.name, heroes.get(2)?.power) -- prints: Sam fly
-let groups: Array<Map<Integer, Hero>> = [heroes]
+let groups: Array<Map<Integer, Hero>> = [copy heroes]
 let narrowed: Array<Map<Integer, Human>> = groups
 console.log(narrowed[0].get(1)?.name) -- prints: Bob
 type Robot = { id: Integer }

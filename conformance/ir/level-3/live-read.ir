@@ -1,0 +1,26 @@
+-- prints: 1
+-- prints: 2
+file "callback.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 0
+	local inc: Function<(): Void> = closure add(borrow(x))
+	local read: Function<(): Void> = closure print(borrow(x))
+	call invoke(inc, read)
+}
+
+function invoke(step: Function<(): Void>, read: Function<(): Void>): Void {
+	call @step()
+	call @read()
+	call @step()
+	call @read()
+}
+
+function add(mut x: Int53): Void {
+	x = add(x, 1)
+}
+
+function print(x: Int53): Void {
+	call console.log(x)
+}

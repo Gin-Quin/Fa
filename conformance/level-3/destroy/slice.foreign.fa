@@ -1,0 +1,4 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+let original = [Resource { id = 1 }, Resource { id = 2 }]
+let kept = original[0..1] -- error: MEM003
+console.log(original.length, kept.length)

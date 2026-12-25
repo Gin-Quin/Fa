@@ -1,0 +1,12 @@
+type Counter = { score: Integer }
+type Visit = (item: Counter) => Void
+mutable first = Counter { score = 1 }
+function apply = (action: Visit, depth: Integer): Void => {
+	if depth > 0 { relay(action, depth - 1) }
+	action(first)
+}
+function relay = (action: Visit, depth: Integer): Void => {
+	apply(action, depth)
+}
+apply((item) => { item.score += 2 }, 3)
+console.log(first.score) -- prints: 9

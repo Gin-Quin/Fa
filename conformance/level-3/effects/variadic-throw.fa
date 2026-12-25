@@ -1,0 +1,8 @@
+type Failure = Errors { Stop }
+function fill = <T>(value: T, ...arrays: Array<T>) throws Failure mutates arrays => {
+	for items in arrays { items.push(value) }
+	throw Failure.Stop
+}
+mutable a = [1]
+mutable b = [2]
+fill(3, a, b) catch _ => console.log(a, b) -- prints: [1, 3] [2, 3]

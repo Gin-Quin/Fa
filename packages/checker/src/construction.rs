@@ -193,7 +193,12 @@ impl<'tree> Checker<'tree> {
 		}
 		let mut statements = Vec::new();
 		let mut effects = source.effects;
-		let saved = self.bind_argument(body, result, source, &mut statements)?;
+		let saved = self.bind_argument(
+			body,
+			result,
+			source.stored_collection(&self.types),
+			&mut statements,
+		)?;
 		if let Some(index) = capacity {
 			let mut size = self.integer();
 			size.minimum = Integer::ZERO;
@@ -205,7 +210,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let mut copy = self.local_value(body, saved, span)?;
-		copy.expression.kind = ExpressionKind::Do(Block {
+		copy.expression.kind = ExpressionKind::Sequence(Block {
 			statements,
 			result: Some(Box::new(copy.expression.clone())),
 		});
@@ -309,12 +314,15 @@ impl<'tree> Checker<'tree> {
 		let span = source.span();
 		let target = initial.value_type();
 		let expected = self.types.collection_item(target)?;
+		let source = source.giving_items(&self.types, expected);
 		self.fold_collection(
 			body,
 			source,
 			initial,
 			|checker, body, _, result, item, _| {
-				let converted = checker.typed(body, item, Wants::Type(expected), false)?;
+				let converted = checker
+					.typed(body, item, Wants::Type(expected), false)?
+					.copied();
 				let insert = match target {
 					Type::Table(_) => crate::table_methods::table_put(result, converted, span),
 					_ => Change::Push.call(vec![result, converted], Type::Void, span),

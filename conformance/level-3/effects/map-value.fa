@@ -1,0 +1,10 @@
+type Player = { score: Integer, active: Boolean }
+function bump = (
+	players: Map<String, Player>
+	key: String
+) throws KeyNotFound mutates players[key].score => {
+	try players[key].score += 1
+}
+mutable players: Map<String, Player> = [("a", { score = 2, active = true })]
+try bump(players, "a")
+console.log(players["a"].score) -- prints: 3

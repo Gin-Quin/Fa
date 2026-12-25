@@ -1,0 +1,10 @@
+function last = (items: Array<Integer>): Integer mutates items => {
+	items.clear()
+	2
+}
+function show = (x: Integer, ...values: Integer) => console.log(x, values)
+mutable first = [1]
+mutable second = [3]
+show(first[0], last(first)) -- prints: 1 [2]
+let stored = show
+stored(second[0], 4, last(second)) -- prints: 3 [4, 2]

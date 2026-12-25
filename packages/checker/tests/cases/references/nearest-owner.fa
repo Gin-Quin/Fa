@@ -1,0 +1,13 @@
+function read = (items: Array<Array<Integer>>, slot: Integer in items) => slot
+function inner = (items: Array<Array<Integer>>): (Integer in items)? => {
+	if items.length > 0 {
+		use row = items[0]
+		assert row.length > 0
+		return row[0] -- error: REF009
+	}
+	none
+}
+let matrix = [[1]]
+use row = matrix[0]
+assert row.length > 0
+console.log(read(matrix, row[0])) -- error: REF020

@@ -1,0 +1,4 @@
+type Handle = { id: Integer, function destroy = (self) => {} }
+let first = Handle { id = 1 }
+let moved = first
+console.log(moved.id, first.id) -- error: MEM002

@@ -1,7 +1,7 @@
 mutable original = [{ x = 1, y = 2 }]
-mutable changed = original
+mutable changed = copy original
 changed[0].x = 4
-let box = { items = changed }
+let box = { items = copy changed }
 original[0].y = 5
 changed[0] .= { x = changed[0].y, y = changed[0].x }
 console.log(original, changed, box.items)

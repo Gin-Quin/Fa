@@ -350,14 +350,40 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 		}
+		// Once namespace aliases have settled, a suffix below a value
+		// designates storage. Register it before reporting missing members
+		// so another alias can select it, even in a different file.
+		if body.is_none() {
+			pending.retain(|&(scope, index)| {
+				self.modules.current = scope;
+				let Some((alias, source)) = syntax::alias(self.tree, index) else { return true };
+				let single = [syntax::ungrouped(self.tree, source)];
+				let operands = match syntax::view(self.tree, source) {
+					View::Access(operands) => operands,
+					View::Name(_) => &single,
+					_ => &[],
+				};
+				if !operands.is_empty() && !matches!(
+					self.path(None, operands, Some(index)),
+					Ok(Some((Symbol::Declaration(name), _))) if !self.modules.namespace(Symbol::Declaration(name)) && matches!(self.reference(name), Reference::Value(_))
+				) {
+					return true;
+				}
+				let required = self.modules.scopes[scope].parent.is_some()
+					|| self.modules.role() != crate::entry::Role::Standalone;
+				self.register_reference(index, self.alias_names(alias), required);
+				false
+			});
+		}
 		for (scope, index) in pending {
 			self.modules.current = scope;
 			if !self.bind_alias(index, body, AliasPass::Report)
 				&& body.is_none()
-				&& (self.modules.scopes[scope].parent.is_some()
-					|| self.modules.role() != crate::entry::Role::Standalone)
+				&& let Some((alias, _)) = syntax::alias(self.tree, index)
 			{
-				self.later(syntax::later("a reference to a place", 3), self.span(index));
+				let required = self.modules.scopes[scope].parent.is_some()
+					|| self.modules.role() != crate::entry::Role::Standalone;
+				self.register_reference(index, self.alias_names(alias), required);
 			}
 		}
 	}

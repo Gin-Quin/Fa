@@ -6,8 +6,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Block, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, LocalId, ObjectPart,
-	Statement, Type, UnionId,
+	Block, Category, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, LocalId,
+	ObjectPart, Statement, Type, Types, UnionId,
 };
 use crate::facts::{Condition, Facts, Origin, Proof, Side};
 use crate::intervals::Interval;
@@ -74,9 +74,6 @@ pub enum CallFact {
 /// A checked expression, with its effects and what the facts need of it.
 #[derive(Clone)]
 pub struct Value {
-	/// Normalized array positions along a place, in evaluation order. A later
-	/// selector can change an earlier variable before we finally borrow it.
-	pub(crate) index_ranges: Vec<Interval>,
 	/// A structural conversion preserves the source's public scalar fields and sizes.
 	pub(crate) projected_from: Option<Box<(LocalId, Vec<String>)>>,
 	/// The field observations required by a call, read before its next argument.
@@ -170,7 +167,6 @@ impl Value {
 
 	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {
 		Value {
-			index_ranges: Vec::new(),
 			integer_literal: false,
 			field_inputs: Vec::new(),
 			projected_from: None,
@@ -314,6 +310,59 @@ impl Value {
 		self
 	}
 
+	/// A construction can copy ordinary items. For structures, transfer
+	/// the entire input once before iterating over its elements.
+	pub(crate) fn stored_collection(self, types: &Types) -> Self {
+		if types
+			.collection_item(self.value_type())
+			.is_some_and(|ty| types.ownership(ty) == Category::Structure)
+		{
+			self.store_items()
+		} else {
+			self.copied()
+		}
+	}
+
+	/// Filter, spreads and projections into new collections iterate over
+	/// the source once. Only retained structural items need its ownership.
+	pub(crate) fn giving_items(self, types: &Types, item: Type) -> Self {
+		if types.ownership(item) == Category::Structure {
+			self.store_items()
+		} else {
+			self
+		}
+	}
+
+	/// A generated traversal can select its items individually once the
+	/// enclosing store accounts for their source. A unique item must still
+	/// report an attempted duplication, including on an empty loop.
+	pub(crate) fn stored_item(self, types: &Types) -> Self {
+		if types.ownership(self.value_type()) == Category::Ordinary {
+			self
+		} else {
+			self.copied()
+		}
+	}
+
+	fn store_items(mut self) -> Self {
+		self.expression = Expression {
+			value_type: self.value_type(),
+			span: self.span(),
+			kind: ExpressionKind::StoreItems(Box::new(self.expression)),
+		};
+		self
+	}
+
+	/// A storage operation that already has permission to copy its input.
+	pub fn copied(mut self) -> Self {
+		self.expression = Expression {
+			value_type: self.value_type(),
+			span: self.span(),
+			kind: ExpressionKind::Copy(Box::new(self.expression)),
+		};
+		self
+	}
+
 	/// The value of a folded chain, which covers the whole chain, parentheses included.
 	pub fn at(mut self, span: SourceSpan) -> Self {
 		self.expression.span = span;
@@ -332,7 +381,7 @@ impl Value {
 	/// including the operand that leaves, with no store or operation afterwards.
 	pub fn stopped(statements: Vec<Statement>, effects: Effects, span: SourceSpan) -> Self {
 		debug_assert!(!effects.completes);
-		let kind = ExpressionKind::Do(Block {
+		let kind = ExpressionKind::Sequence(Block {
 			statements,
 			result: None,
 		});
@@ -534,7 +583,9 @@ pub fn known(interval: Option<Interval>, value_type: Type) -> Interval {
 fn is_literal(expression: &Expression) -> bool {
 	match &expression.kind {
 		ExpressionKind::Integer(_) => true,
-		ExpressionKind::Do(block) => block.result.as_deref().is_some_and(is_literal),
+		ExpressionKind::Do(block) | ExpressionKind::Sequence(block) => {
+			block.result.as_deref().is_some_and(is_literal)
+		}
 		ExpressionKind::Catch { body, handler, .. } => [body, handler]
 			.into_iter()
 			.all(|block| block.result.as_deref().is_none_or(is_literal)),

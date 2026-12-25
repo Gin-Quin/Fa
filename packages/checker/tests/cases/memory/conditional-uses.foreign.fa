@@ -1,0 +1,18 @@
+type Ticket = {
+	id: Integer
+	function show = (self): Integer => self.id
+	function destroy = (self) => console.log(self.id)
+}
+function test = (flag: Boolean, opt: Ticket?) => {
+	let a = Ticket { id = 1 }
+	let b = Ticket { id = 2 }
+	let items = [Ticket { id = 3 }]
+	let stored = Ticket.show
+	console.log(stored(if flag { a } else { b }))                         -- error: MEM003
+	console.log((if flag { a } else { b }).show())                        -- error: MEM003
+	console.log((opt ?? a).id)                                            -- error: MEM003
+	console.log((if flag { items } else { [b] })[0].id)                   -- error: MEM003
+	for item in (if flag { items } else { [a] }) { console.log(item.id) } -- error: MEM003
+	console.log("{if flag { a } else { b }}")                             -- error: MEM003
+}
+test(true, none)

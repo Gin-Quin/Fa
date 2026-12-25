@@ -1,0 +1,9 @@
+type Score = { points: Integer }
+mutable player = { name = "Ada", points = 1 }
+use visible: Score = player
+function increment = () mutates visible.points => { visible.points += 1 }
+function show = () => console.log(visible)
+
+increment()
+show()              -- prints: { points = 2 }
+console.log(player) -- prints: { name = "Ada", points = 2 }

@@ -15,10 +15,13 @@ use crate::syntax;
 use crate::values::{ConditionOf, Value};
 
 mod fields;
+mod moments;
 pub(crate) use fields::FieldInput;
+pub(crate) use moments::Moments;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {
+	pub(crate) access: Box<crate::access::Access>,
 	pub(crate) fields: Vec<FieldInput>,
 	pub preconditions: Vec<Clause>,
 	pub guarantees: Vec<Clause>,
@@ -79,6 +82,9 @@ impl<'tree> Checker<'tree> {
 		let mut read = Vec::new();
 		for (span, index) in clauses {
 			self.validate_condition(body, index)?;
+			if body.access.observations.ensures {
+				self.check_markers(body, index)?;
+			}
 			body.offsets = OffsetRule::Exact;
 			let (value, when_true, _) = self.condition(body, index, kind);
 			body.offsets = OffsetRule::Checked;
@@ -107,7 +113,7 @@ impl<'tree> Checker<'tree> {
 			return;
 		};
 		let sides: Vec<Side> = (0..parameters)
-			.filter_map(|local| body.parameter_side(LocalId(local as u32)))
+			.filter_map(|local| body.entry_side(LocalId(local as u32)))
 			.chain(contract.fields.iter().map(|field| field.at_return(body)))
 			.chain(returned)
 			.collect();

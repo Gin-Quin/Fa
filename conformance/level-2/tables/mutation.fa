@@ -1,5 +1,5 @@
 mutable numbers: Set<Integer> = [1, 2]
-let initial = numbers
+let initial = copy numbers
 console.log(numbers.add(2), numbers.add(3), numbers.size, initial.size)             -- prints: false true 3 2
 console.log(numbers.delete(2), numbers.delete(2), numbers.take(1), numbers.take(1)) -- prints: true false 1 none
 numbers.clear()
@@ -8,7 +8,7 @@ mutable inventory: Map<String, Integer> = []
 inventory["apples"] = 3
 inventory["apples"] = 4
 inventory["oranges"] = 2
-let before = inventory
+let before = copy inventory
 console.log(inventory.get("apples") ?? 0, inventory.get("cherries"), inventory.size) -- prints: 4 none 2
 console.log(
 	inventory.delete("apples")

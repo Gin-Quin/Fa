@@ -1,0 +1,12 @@
+mutable total = 0
+function add = (n: Integer) mutates total => {
+	total += n
+}
+function read = () => total
+function twice = (n: Integer) mutates total => {
+	add(n)
+	add(n)
+}
+add(1)
+twice(3)
+console.log(total, read()) -- prints: 7 7

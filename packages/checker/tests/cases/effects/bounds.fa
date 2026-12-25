@@ -1,0 +1,8 @@
+type Player = { score: Integer, name: String }
+function change = (player: Player) mutates player.score => {
+	player.score = 3
+	player.name = "B" -- error: EFF004
+}
+let fixed = { score = 2, name = "Ana" }
+change(fixed)                       -- error: EFF007
+change({ score = 2, name = "Ana" }) -- error: EFF007

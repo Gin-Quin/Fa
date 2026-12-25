@@ -1,0 +1,3 @@
+mutable matrix = [[1], [2]]
+let row = matrix[0] -- error: MEM004
+console.log(matrix, row)

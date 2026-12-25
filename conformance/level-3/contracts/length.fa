@@ -1,0 +1,10 @@
+function append = (items: Array<Integer>) mutates items
+	where items.length < 10
+	ensures new(items.length) == old(items.length) + 1
+=> {
+	items.push(3)
+}
+mutable numbers = [2, 4]
+append(numbers)
+let count: Integer<min = 3, max = 3> = numbers.length
+console.log(count, numbers[2]) -- prints: 3 3

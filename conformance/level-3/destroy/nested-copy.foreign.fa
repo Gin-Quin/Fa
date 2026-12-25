@@ -1,0 +1,11 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Pair = { kept: Ticket, extra: Ticket? }
+type Small = { kept: Ticket, extra: { id: Integer }? }
+do {
+	let pair = Pair { kept = Ticket { id = 2 }, extra = Ticket { id = 3 } }
+	let visible: Small = pair
+	console.log("kept", visible.kept.id, visible.extra?.id)
+}
+-- prints: drop 3
+-- prints: kept 2 3
+-- prints: drop 2

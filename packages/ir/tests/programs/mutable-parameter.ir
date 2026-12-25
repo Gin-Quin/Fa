@@ -1,0 +1,26 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local arrayData: Array<Int53> = array(1)
+	local row: { values: Array<Int53> } = record(arrayData)
+	local saved: Array<Int53> = row.values
+	call append(borrow(row.values), 2)
+	call console.log(row.values, saved)
+	local action: Function<(mut Array<Int53>): Void throws String> = closure fail()
+	do {
+		call @action(borrow(row.values))
+	} catch error: String {
+		call console.log(error, row.values)
+	}
+}
+
+file "edit.fa"
+function append(mut items: Array<Int53>, item: Int53): Void {
+	call array.push(items, item)
+}
+
+function fail(mut values: Array<Int53>): Void throws String {
+	call append(borrow(values), 3)
+	throw "changed"
+}

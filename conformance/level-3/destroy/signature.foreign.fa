@@ -1,0 +1,4 @@
+type Bad = { function destroy = (self, id: Integer) => console.log(id) } -- error: FFI011
+type Value = { function destroy = (self): Integer => 1 }                 -- error: FFI011
+type Problem = Errors { Bad }
+type Fails = { function destroy = (self) throws Problem => throw Problem.Bad } -- error: FFI011

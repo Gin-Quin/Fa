@@ -1,0 +1,12 @@
+let counts: Set<Array<Integer>> = [[1], [2]]
+let others: Set<Array<Integer>> = [[2], [3]]
+let added = (copy counts).union(copy others)
+let common = (copy counts).intersection(others)
+let one = counts.difference(others)
+console.log(added, common, one) -- prints: [[1], [2], [3]] [[2]] [[1]]
+
+let rows: Map<Array<Integer>, Array<Integer>> = [([1], [2])]
+let names = (copy rows).keys()
+let doubled = (copy rows).map((_, value) => value.length * 2)
+let values = rows.values()
+console.log(names, doubled, values) -- prints: [[1]] [([1], 2)] [[2]]

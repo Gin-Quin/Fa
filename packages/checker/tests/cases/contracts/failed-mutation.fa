@@ -1,0 +1,28 @@
+type State = { n: Integer }
+type Problem = Errors { Failed }
+function change = (p: State, fail: Boolean) throws Problem mutates p.n
+	ensures new(p.n) == 1
+=> {
+	p.n = 2
+	if fail { throw Problem.Failed }
+	p.n = 1
+}
+
+mutable state = State { n = 0 }
+change(state, true) catch _ => {
+	let wrong: Integer<min = 1, max = 1> = state.n -- error: E-NUM-14
+	console.log(wrong)
+}
+let after: Integer<min = 1, max = 1> = state.n -- error: E-NUM-14
+console.log(after)
+
+function reset = (xs: Array<Integer>) mutates xs
+	ensures new(xs.length) == 1
+=> {
+	xs.clear()
+	xs.push(3)
+}
+mutable list = [4]
+use first = list[0]
+reset(list)
+console.log(first) -- error: REF001

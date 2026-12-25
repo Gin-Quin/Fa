@@ -14,6 +14,7 @@ use crate::values::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FieldInput {
+	pub exit: bool,
 	pub parameter: usize,
 	pub path: Vec<String>,
 	pub ty: Type,
@@ -25,6 +26,12 @@ impl FieldInput {
 	}
 
 	pub fn at_return(&self, body: &Body) -> Side {
+		let root = LocalId(self.parameter as u32);
+		if self.path.is_empty() {
+			return body
+				.parameter_side(root)
+				.unwrap_or_else(|| Side::within(self.range()));
+		}
 		body.observations
 			.iter()
 			.find(|field| {
@@ -32,22 +39,36 @@ impl FieldInput {
 					&& field.fields == self.path
 					&& field.declared == self.ty
 			})
-			.and_then(|field| body.facts.read(field.slot))
+			.and_then(|field| {
+				if self.exit {
+					body.facts.read(field.slot)
+				} else {
+					Some(body.facts.resolve(field.initial))
+				}
+			})
 			.unwrap_or_else(|| Side::within(self.range()))
 	}
 
 	pub fn input(&self, body: &mut Body, start: usize) -> Option<Side> {
 		let root = LocalId((start + self.parameter) as u32);
 		let span = body.local(root)?.name_span;
-		let slot = body.observe(root, self.path.clone(), self.ty, span)?;
+		let slot = if self.path.is_empty() {
+			root
+		} else {
+			body.observe(root, self.path.clone(), self.ty, span)?
+		};
 		body.facts.read(slot)
 	}
 
 	/// Read the identity at argument evaluation. A narrower record may
 	/// present the fields in a different order from the written type.
 	fn read(&self, checker: &Checker, body: &mut Body, value: &Value) -> Option<Side> {
-		if let Some((root, mut names)) = checker.field_source(value) {
+		if let Some((root, names)) = checker.field_source(value) {
+			let (root, mut names) = checker.observation_path(body, root, names);
 			names.extend_from_slice(&self.path);
+			if names.is_empty() {
+				return body.parameter_side(root);
+			}
 			let mut ty = body.local(root)?.value_type?;
 			let mut positions = Vec::with_capacity(names.len());
 			for name in &names {
@@ -84,19 +105,15 @@ impl FieldInput {
 				_ => None,
 			})?;
 		}
-		let exact = match expression.kind {
-			ExpressionKind::Integer(value) => Interval::exact(value),
-			ExpressionKind::Boolean(value) => Interval::exact(i128::from(value)),
-			ExpressionKind::String(ref text) => Interval::units(text),
-			ExpressionKind::Array(ref items) if matches!(expression.value_type, Type::Array(_)) => {
-				Interval::exact(items.len() as i128)
-			}
-			_ => return None,
-		};
-		Some(Side::within(exact))
+		crate::field_facts::literal_range(expression).map(Side::within)
 	}
 
 	pub fn argument(&self, checker: &Checker, body: &mut Body, value: &Value) -> Side {
+		if self.exit {
+			return self
+				.read(checker, body, value)
+				.unwrap_or_else(|| Side::within(self.range()));
+		}
 		value
 			.field_inputs
 			.iter()
@@ -129,7 +146,9 @@ impl Checker<'_> {
 		let Some(local) = body.lookup(self.text(name)).and_then(|id| body.local(id)) else {
 			return false;
 		};
-		if local.kind != LocalKind::Parameter || local.name == "result" {
+		if !matches!(local.kind, LocalKind::Parameter | LocalKind::Mutable)
+			|| local.name == "result"
+		{
 			return false;
 		}
 		let Some(mut ty @ Type::Object(_)) = local.value_type else {
@@ -186,12 +205,17 @@ impl Contract {
 			let parameter = field.root.0 as usize;
 			if parameter < parameters && !field.fields.is_empty() {
 				self.fields.push(FieldInput {
+					exit: false,
 					parameter,
 					path: field.fields.clone(),
 					ty: field.declared,
 				});
 				bind(field.initial);
 			}
+		}
+		for (field, _, initial) in &body.access.observations.exits {
+			self.fields.push(field.clone());
+			bind(*initial);
 		}
 		if let Some(result) = result {
 			bind(result);
@@ -241,11 +265,9 @@ impl Contract {
 		parameter: usize,
 		value: &mut Value,
 	) {
-		for field in self
-			.fields
-			.iter()
-			.filter(|field| field.parameter == parameter)
-		{
+		for field in self.fields.iter().filter(|field| {
+			field.parameter == parameter && !field.exit && !self.access.mutates(parameter)
+		}) {
 			let side = field.argument(checker, body, value);
 			value.field_inputs.push((field.clone(), side));
 		}

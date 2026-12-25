@@ -1,0 +1,23 @@
+type Resource = { id: Integer, function destroy = (self) => console.log("close", self.id) }
+function lookup = (key: String): Resource? => {
+	let map: Map<String, Resource> = [("a", Resource { id = 1 }), ("b", Resource { id = 2 })]
+	map.get(key)
+}
+do {
+	let items = [Resource { id = 3 }, Resource { id = 4 }]
+	let a = items.get(0)
+	let more = [Resource { id = 5 }, Resource { id = 6 }]
+	let b = more.find((value) => value.id == 6)
+	let c = lookup("b")
+	let d = lookup("missing")
+	console.log(a?.id, b?.id, c?.id, d?.id)
+}
+-- prints: close 1
+-- prints: close 1
+-- prints: close 2
+-- prints: 3 6 2 none
+-- prints: close 2
+-- prints: close 6
+-- prints: close 5
+-- prints: close 3
+-- prints: close 4

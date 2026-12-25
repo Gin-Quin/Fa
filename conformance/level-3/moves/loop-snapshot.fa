@@ -1,0 +1,16 @@
+type Item = { score: Integer }
+mutable items = [Item { score = 1 }, Item { score = 3 }]
+mutable readers: Array<() => Integer> = []
+for item in items {
+	readers.push(() => item.score)
+	item.score += 2
+	function saved = (): Integer => item.score
+	readers.push(saved)
+	item.score += 5
+}
+items.clear()
+for read in readers { console.log(read()) }
+-- prints: 1
+-- prints: 3
+-- prints: 3
+-- prints: 5

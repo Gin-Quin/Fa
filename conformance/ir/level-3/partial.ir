@@ -1,0 +1,13 @@
+-- prints: [1] 3
+-- prints: { items = [2], n = 3 }
+file "partial.fa"
+entry main
+
+function main(): Void {
+	local initial: Array<Int53> = array(1)
+	local data: { items: Array<Int53>, n: Int53 } = record(move(initial), 3)
+	local items: Array<Int53> = move(data.items)
+	call console.log(items, data.n)
+	data.items = array(2)
+	call console.log(data)
+}

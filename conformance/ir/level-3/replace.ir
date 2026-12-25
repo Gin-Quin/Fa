@@ -1,0 +1,19 @@
+-- prints: close 1
+-- prints: 2
+-- prints: close 2
+file "main.fa"
+entry main
+
+function main(): Void {
+	local handle: { id: Int53 } = record(1)
+	defer_drop(handle, release)
+	borrow alias: { id: Int53 } = handle
+	local next: { id: Int53 } = record(2)
+	finalize(handle, release)
+	handle = move(next)
+	call console.log(alias.id)
+}
+
+function release(handle: { id: Int53 }): Void {
+	call console.log("close", handle.id)
+}

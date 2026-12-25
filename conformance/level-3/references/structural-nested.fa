@@ -1,0 +1,8 @@
+type Spot = { x: Integer }
+type Dot = { label: String, y: Integer, x: Integer }
+type Points = { items: Array<Spot> }
+mutable user = { name = "Ada", items = [Dot { label = "A", y = 2, x = 1 }] }
+use visible: Points = user
+use first = try visible.items[0]
+first.x += 1
+console.log(visible, first, user.items) -- prints: { items = [{ x = 2 }] } { x = 2 } [{ label = "A", y = 2, x = 2 }]

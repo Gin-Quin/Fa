@@ -1,0 +1,9 @@
+type Offset = { delta: Integer }
+type Scale = { factor: Integer }
+function add = (n: Integer): Integer requires c: Offset => n + c.delta
+function multiply = (n: Integer): Integer requires s: Scale => n * s.factor
+function twice = multiply with (n = 2)
+let process = add then multiply
+provide Offset = { delta = 2 }
+provide Scale = { factor = 3 }
+console.log(process(5), twice()) -- prints: 21 6

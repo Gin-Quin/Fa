@@ -1,0 +1,19 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+do {
+	mutable items: Array<Handle> = [Handle { id = 1 }, Handle { id = 2 }, Handle { id = 3 }]
+	items.delete(0)
+	console.log("remaining", items.length)
+	let second = items.take(0)
+	items.push(Handle { id = 4 })
+	items.pop()
+	console.log("kept", second.id)
+	items.clear()
+	console.log("done")
+}
+-- prints: drop 1
+-- prints: remaining 2
+-- prints: drop 4
+-- prints: kept 2
+-- prints: drop 3
+-- prints: done
+-- prints: drop 2

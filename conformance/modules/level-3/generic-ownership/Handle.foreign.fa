@@ -1,0 +1,1 @@
+export type = { id: Integer, function destroy = (self) => {} }

@@ -910,13 +910,6 @@ fn an_explicit_copy_keeps_its_own_node_in_the_checked_program() {
 #[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
 	for (source, feature, level) in [
-		(
-			"type File = { function destroy = (self) => {} }",
-			"destroy",
-			3,
-		),
-		("type Node = { next: Node? }", "recursive type", 3),
-		("function step = (x: Integer) mutates x => {}", "mutates", 3),
 		("start example()", "start", 5),
 		("state count = 0", "state", 6),
 		("static count = 1", "static", 7),

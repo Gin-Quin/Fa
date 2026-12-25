@@ -1,0 +1,13 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local item: Int53 = 1
+	defer_drop(item, release)
+	finalize(item, release)
+	call console.log(item)
+}
+
+function release(item: Int53): Void {
+	call console.log(item)
+}

@@ -1,6 +1,6 @@
 type Choice = Bytes | Array<String> | { value: Integer }
 function show = (input: Choice) => {
-	mutable data = input
+	mutable data = copy input
 	if data is Bytes {
 		for _byte in data {
 			_byte = 7

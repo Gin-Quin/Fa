@@ -1,0 +1,10 @@
+file "items.fa"
+entry main
+
+function main(): Void {
+	local variable: Int53 = 7
+	call change(gather(spread(variable)))
+}
+
+function change(mut values: Array<Int53>): Void {
+}

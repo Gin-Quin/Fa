@@ -1,0 +1,5 @@
+type Ticket = { id: Integer, function destroy = (self) => console.log(self.id) }
+function read = <A: { id: Integer }>(item: A): Integer => item.id
+function run = (action: <T: { id: Integer }>(item: T) => Integer, item: Ticket): Integer =>
+	action(item) -- error: MEM003
+console.log(run(read, Ticket { id = 5 }))

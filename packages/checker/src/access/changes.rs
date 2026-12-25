@@ -1,0 +1,240 @@
+//! Express a concrete write in the function's public vocabulary, then
+//! infer its effect or check it against the paths the function declares.
+
+use fa_parser::SourceSpan;
+
+use super::{Base, Effect, Root, Selection, Step, Term};
+use crate::check::Checker;
+use crate::checked::{ExpressionKind, Integer, LocalId, PathStep, Type};
+use crate::codes;
+use crate::facts::Side;
+use crate::references::Change;
+use crate::scopes::{Body, ReturnRule};
+
+impl<'tree> Checker<'tree> {
+	pub(super) fn symbolic(body: &Body, side: Side) -> Option<Term> {
+		if let Some(origin) = side.origin {
+			for i in 0..body.access.parameters {
+				if let Some(base) = body.facts.read(LocalId(i as u32)).and_then(|s| s.origin)
+					&& base.parameter().0 == origin.parameter().0
+				{
+					let term = if matches!(
+						body.locals[i].value_type,
+						Some(Type::Array(_) | Type::Table(_))
+					) {
+						Base::Count(i)
+					} else {
+						Base::Parameter(i)
+					};
+					return Some(Term {
+						base: term,
+						offset: origin.parameter().1 - base.parameter().1,
+					});
+				}
+			}
+		}
+		(side.interval.minimum == side.interval.maximum).then_some(Term {
+			base: Base::Zero,
+			offset: side.interval.minimum,
+		})
+	}
+
+	pub(crate) fn record_change(
+		&mut self,
+		body: &mut Body,
+		root: LocalId,
+		path: &[PathStep],
+		change: &Change,
+		span: SourceSpan,
+	) -> Option<()> {
+		if body.access.variadic == Some(root) && path.is_empty() {
+			self.variadic_write(span);
+		}
+		if let Some(source) = body.local(root)?.capture_from {
+			body.mark_read(root);
+			body.access
+				.captures
+				.record(root, source, path, change, span);
+			return Some(());
+		}
+		let declared = body.local(root)?.value_type?;
+		let root = if (root.0 as usize) < body.access.parameters {
+			Root::Parameter(root.0 as usize)
+		} else if let Some(ty) = body.access.requirement(root) {
+			Root::Requirement(ty)
+		} else if body.return_rule != ReturnRule::TopLevel
+			&& let Some(&(_, id)) = body.modules.iter().find(|(local, _)| *local == root)
+		{
+			Root::Module(self.globals.name_of(id)?)
+		} else {
+			return Some(());
+		};
+		let mut steps = self.written_path(body, path);
+		match change {
+			Change::RetainItems => steps.push(Step::Count),
+			Change::Capacity => steps.push(Step::Capacity),
+			Change::Table { key, removed } => {
+				if !removed {
+					let mut count = steps.clone();
+					count.push(Step::Count);
+					self.cover_effect(
+						body,
+						Effect {
+							declared,
+							root,
+							path: count,
+							invalidates: false,
+						},
+						span,
+					)?;
+				}
+				steps.push(Step::Item(Selection::table_key(body, &key.kind)));
+			}
+			Change::Remove(bounds) => {
+				steps.push(Step::Item(Selection::removed(body, root, bounds)))
+			}
+			Change::Replace => {}
+		}
+		let actual = Effect {
+			declared,
+			root,
+			path: steps,
+			invalidates: matches!(
+				change,
+				Change::Remove(_) | Change::Table { removed: true, .. }
+			),
+		};
+		self.cover_effect(body, actual, span)
+	}
+
+	fn written_path(&self, body: &Body, path: &[PathStep]) -> Vec<Step> {
+		let mut steps = Vec::new();
+		for (depth, step) in path.iter().enumerate() {
+			// A map is stored as pairs. In a signature `table[key]`
+			// already names the value, without the internal tuple field.
+			if matches!(step, PathStep::Field(_, 1))
+				&& depth != 0
+				&& matches!(path[depth - 1], PathStep::Index(Type::Table(id), _) if id.is_map())
+			{
+				continue;
+			}
+			steps.push(match step {
+				PathStep::Field(Type::Object(object), field) => {
+					Step::Field(self.types.fields(*object)[*field].name.clone())
+				}
+				PathStep::Shared(field) => Step::Field(field.name.clone()),
+				PathStep::Index(_, index) => {
+					Step::Item(index.facts.written.clone().unwrap_or_else(|| {
+						Term::of(body, &index.operand).map_or_else(Selection::every, Selection::One)
+					}))
+				}
+				_ => continue,
+			});
+		}
+		steps
+	}
+
+	pub(super) fn cover_effect(
+		&mut self,
+		body: &mut Body,
+		actual: Effect,
+		span: SourceSpan,
+	) -> Option<()> {
+		let root = actual.root;
+		let mut covered = false;
+		for (index, effect) in body.access.interface.changes.iter().enumerate() {
+			if effect.covers(&actual) {
+				if let Some((_, used)) = body.access.declarations.get_mut(index) {
+					*used = true;
+				}
+				covered = true;
+			}
+		}
+		if covered {
+			return Some(());
+		}
+		if body.access.infer {
+			body.access.interface.changes.push(actual);
+			return Some(());
+		}
+		let (code, message) = if actual.invalidates {
+			(
+				codes::INVALIDATION_NOT_COVERED,
+				"Declare the elements this operation can invalidate with `invalidates`",
+			)
+		} else if body
+			.access
+			.interface
+			.changes
+			.iter()
+			.any(|effect| effect.root == root)
+		{
+			(
+				codes::MUTATION_NOT_COVERED,
+				"This write is outside the declared mutation path",
+			)
+		} else {
+			(
+				codes::MUTATION_NOT_DECLARED,
+				"Declare the place this function changes with `mutates`",
+			)
+		};
+		self.error(code, message, span);
+		None
+	}
+}
+
+impl Selection {
+	fn table_key(body: &Body, key: &ExpressionKind) -> Self {
+		match key {
+			ExpressionKind::String(text) => Selection::One(Term {
+				base: Base::Key(text.clone()),
+				offset: Integer::ZERO,
+			}),
+			ExpressionKind::Integer(n) => Selection::One(Term {
+				base: Base::Zero,
+				offset: *n,
+			}),
+			ExpressionKind::Local(id) if (id.0 as usize) < body.access.parameters => {
+				Selection::One(Term {
+					base: Base::Parameter(id.0 as usize),
+					offset: Integer::ZERO,
+				})
+			}
+			_ => Selection::every(),
+		}
+	}
+
+	fn removed(body: &Body, root: Root, bounds: &crate::references::Removal) -> Self {
+		if bounds.pop
+			&& let Root::Parameter(position) = root
+		{
+			return Self::One(Term {
+				base: Base::Count(position),
+				offset: -Integer::ONE,
+			});
+		}
+		let Some(first) = Checker::symbolic(body, bounds.written) else {
+			return Self::every();
+		};
+		let Some(last) = bounds.last else {
+			return Self::Range {
+				start: Some(first),
+				end: None,
+				inclusive: false,
+			};
+		};
+		let Some(end) = Checker::symbolic(body, last) else {
+			return Self::every();
+		};
+		if first == end {
+			Self::One(first)
+		} else {
+			Self::Range {
+				start: Some(first),
+				end: Some(end),
+				inclusive: true,
+			}
+		}
+	}
+}

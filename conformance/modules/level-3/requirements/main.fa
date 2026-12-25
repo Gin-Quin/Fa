@@ -1,0 +1,13 @@
+use { Log, append } = folder
+mutable log = Log { messages = [] }
+let emit = append
+provide Log = log
+emit("one")
+do {
+	mutable other = Log { messages = [] }
+	provide Log = other
+	append("two")
+	console.log(other.messages) -- prints: ["two"]
+}
+emit("three")
+console.log(log.messages) -- prints: ["one", "three"]

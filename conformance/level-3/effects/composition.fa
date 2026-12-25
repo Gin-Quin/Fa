@@ -1,0 +1,9 @@
+type Count = { n: Integer }
+function change = (c: Count): Integer mutates c.n => {
+	c.n += 1
+	c.n
+}
+function double = (n: Integer): Integer => n * 2
+let process = change then double
+mutable count = Count { n = 2 }
+console.log(process(count), count.n) -- prints: 6 3

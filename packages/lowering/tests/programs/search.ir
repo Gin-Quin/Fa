@@ -3,7 +3,7 @@ entry %entry
 
 function %entry(): Void {
 	local numbers: Array<Int53> = array(1, 2)
-	local %0: Array<Int53> = numbers
+	local %0: Array<Int53> = copy(numbers)
 	numbers = array()
 	local %1: Int53? = none
 	local %2: Int53 = 0

@@ -1,0 +1,8 @@
+function pick = (flag: Boolean) => {
+	mutable pair = { a = [1], b = [2] }
+	mutable use selected = pair.a
+	if flag { reuse selected = pair.b }
+	use saved = selected[0]
+	pair.b.push(5)
+	console.log(saved) -- error: REF001
+}

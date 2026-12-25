@@ -1,5 +1,5 @@
 mutable grid: { rows: Array<Array<Integer>>? } = { rows = [[1]] }
-let saved = grid
+let saved = copy grid
 if grid.rows is not none {
 	try grid.rows[0].push(2)
 	for row in grid.rows {

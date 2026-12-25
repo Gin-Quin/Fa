@@ -123,6 +123,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let value = self.value(body, target, Wants::Operand)?;
+		self.check_borrowed_input(body, &value);
 		self.item_of(body, value, index, span, false)
 	}
 

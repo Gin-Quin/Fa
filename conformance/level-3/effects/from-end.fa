@@ -1,0 +1,10 @@
+function remove = (
+	items: Array<Integer>
+	index: Integer
+) throws IndexError invalidates items[index..] => {
+	try items.delete(index)
+}
+mutable values = [1, 2, 3]
+use first = values[0]
+try remove(values, -1)
+console.log(first, values) -- prints: 1 [1, 2]

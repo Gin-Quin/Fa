@@ -1,0 +1,24 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+function run = (take: Boolean) => {
+	mutable holder = { first = Handle { id = 1 }, second = Handle { id = 2 } }
+	if take {
+		let first = holder.first
+		console.log(first.id)
+	}
+	console.log(holder.second.id)
+	holder.first = Handle { id = 3 }
+	console.log("end")
+}
+run(true)
+run(false)
+-- prints: 1
+-- prints: drop 1
+-- prints: 2
+-- prints: end
+-- prints: drop 3
+-- prints: drop 2
+-- prints: 2
+-- prints: drop 1
+-- prints: end
+-- prints: drop 3
+-- prints: drop 2

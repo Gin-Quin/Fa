@@ -1,0 +1,7 @@
+type Resource = { id: Integer, function destroy = (self) => {} }
+function run = () => {
+	let pair = { item = Resource { id = 10 }, bonus = 2 }
+	let value = [1].reduce((last, n) => Resource { id = last.id + n + pair.item.id }, pair.item) -- error: MEM002
+	console.log(value.id)
+}
+run()

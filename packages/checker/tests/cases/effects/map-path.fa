@@ -1,0 +1,7 @@
+type Player = { score: Integer, active: Boolean }
+function bump = (
+	players: Map<String, Player>
+	key: String
+) throws KeyNotFound mutates players[key].score => {
+	try players[key].active = true -- error: EFF004
+}

@@ -1,0 +1,5 @@
+let numbers = [2, 4]
+type Box = { value: Integer in numbers } -- error: REF010
+type List = Array<Integer in numbers>    -- error: REF010
+type Wrapper<T> = { value: T }
+type Hidden = Wrapper<Integer in numbers> -- error: REF010

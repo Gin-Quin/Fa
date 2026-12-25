@@ -1,0 +1,441 @@
+//! Ownership runs after expression order and the control flow of calls,
+//! matches, loops and handlers are explicit. Each store considers the
+//! liveness of its source up to the next definite replacement.
+
+mod captures;
+mod cleanup;
+mod flow;
+mod notes;
+mod places;
+mod projection;
+mod temporaries;
+
+use std::collections::HashSet;
+use std::ops::Range;
+
+use fa_checker::checked::{Category, Types};
+use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
+use fa_ir::{
+	Block, Callee, Function, LocalId, Operand, Ownership, Place, Program, Statement, Type, Value,
+};
+
+use flow::{Flow, Point};
+pub(super) use notes::Notes;
+use places::{Access, Places, contains, overlap};
+
+pub(super) fn analyze(
+	program: &mut Program,
+	mut notes: Vec<Notes>,
+	types: &Types,
+	map: &SourceMap,
+	checks: Range<usize>,
+) -> Result<(), Vec<Diagnostic>> {
+	let mut diagnostics = Vec::new();
+	let callbacks: Vec<_> = notes
+		.iter_mut()
+		.map(|n| std::mem::take(&mut n.callbacks))
+		.collect();
+	for (i, notes) in notes.iter_mut().enumerate() {
+		temporaries::classify(program, i, notes, types);
+		let function = &program.functions[i];
+		let flow = Flow::new(program, function);
+		assert_eq!(flow.steps.len(), notes.statements.len());
+		let places = Places::new(function, &flow);
+		notes.lifetimes(types, &flow, &places);
+		let mut accesses: Vec<_> = flow.steps.iter().map(|s| places.access(s)).collect();
+		let escaping = captures::escaping(&flow, notes, &callbacks);
+		captures::delayed_reads(program, &flow, &places, &escaping, &mut accesses);
+		let analysis = Analysis {
+			escaping,
+			function,
+			flow,
+			places,
+			accesses,
+			notes,
+			types,
+			map,
+		};
+		let mut decisions = analysis.decide(&mut diagnostics);
+		notes.transferred = analysis.transferred(&decisions);
+		for (decision, site) in decisions.iter_mut().zip(&mut notes.statements) {
+			site.omitted = std::mem::take(&mut decision.omitted);
+		}
+		apply(&mut program.functions[i].body, &mut decisions.into_iter());
+	}
+	if diagnostics.is_empty() {
+		// The declarations precede all test bodies and the entry point.
+		// Only these entry indices move when the validation bodies go away.
+		if !checks.is_empty() {
+			program.entry.0 -= checks.len() as u32;
+			for test in &mut program.tests {
+				test.function.0 -= checks.len() as u32;
+			}
+			program.functions.drain(checks.clone());
+			notes.drain(checks);
+		}
+		cleanup::insert(program, &notes, types);
+		Ok(())
+	} else {
+		diagnostics.sort_by_key(|d| d.span.start);
+		diagnostics.dedup_by_key(|d| (d.span, d.code));
+		Err(diagnostics)
+	}
+}
+
+struct Analysis<'a> {
+	escaping: Vec<bool>,
+	function: &'a Function,
+	flow: Flow<'a>,
+	places: Places,
+	accesses: Vec<Access>,
+	notes: &'a Notes,
+	types: &'a Types,
+	map: &'a SourceMap,
+}
+
+#[derive(Default)]
+struct Decisions {
+	moves: Vec<usize>,
+	borrows: Vec<usize>,
+	omitted: Vec<(Place, fa_checker::checked::Type, fa_checker::checked::Type)>,
+}
+
+/// Follow the same postorder as the builder. Both engines consume these
+/// exact decisions, including moves from a nested record field.
+fn apply(block: &mut Block, decisions: &mut impl Iterator<Item = Decisions>) {
+	for statement in &mut block.statements {
+		match statement {
+			Statement::If {
+				then_block: first,
+				else_block: second,
+				..
+			}
+			| Statement::Catch {
+				body: first,
+				handler: second,
+				..
+			} => {
+				apply(first, decisions);
+				apply(second, decisions);
+			}
+			Statement::Loop { body, .. } => apply(body, decisions),
+			_ => {}
+		}
+		let decision = decisions.next().expect("decision per statement");
+		for index in decision.borrows {
+			let input = &mut statement.inputs_mut()[index];
+			*input = Operand::Borrow(input.place().unwrap().clone());
+		}
+		for index in decision.moves {
+			let input = &mut statement.inputs_mut()[index];
+			*input = Operand::Move(input.place().unwrap().clone());
+		}
+	}
+}
+
+fn value(statement: &Statement) -> Option<&Value> {
+	match statement {
+		Statement::Declare {
+			value: Some(value), ..
+		}
+		| Statement::Assign { value, .. } => Some(value),
+		_ => None,
+	}
+}
+
+impl Analysis<'_> {
+	/// A declaration followed unconditionally by its whole transfer has
+	/// no exit where cleanup runs. Split at joins, branches and calls
+	/// that could interrupt a sequence, including an uncaught failure.
+	fn transferred(&self, decisions: &[Decisions]) -> Vec<bool> {
+		let mut result = vec![false; self.function.locals.len()];
+		let mut assigned = vec![false; result.len()];
+		let mut declared = vec![None; result.len()];
+		let mut start = 0;
+		for (i, step) in self.flow.steps.iter().enumerate() {
+			if let Statement::Assign { place, .. } = step {
+				assigned[place.local.index()] = true;
+			}
+			for &moved in &decisions[i].moves {
+				let place = step.inputs()[moved].place().unwrap();
+				if place.path.is_empty() && declared[place.local.index()] == Some(start) {
+					result[place.local.index()] = true;
+				}
+			}
+			let edges = self.flow.edges[i];
+			if edges.success != Some(i + 1)
+				|| edges.other.is_some()
+				|| step
+					.call()
+					.is_some_and(|call| !matches!(call.callee, Callee::Builtin(_)))
+			{
+				start = i + 1;
+			}
+			if let Statement::Declare {
+				local,
+				value: Some(_),
+			} = step
+				&& edges.success == Some(i + 1)
+			{
+				declared[local.index()] = Some(start);
+			}
+		}
+		for (transferred, written) in result.iter_mut().zip(assigned) {
+			*transferred &= !written;
+		}
+		result
+	}
+
+	fn decide(&self, diagnostics: &mut Vec<Diagnostic>) -> Vec<Decisions> {
+		let mut decisions = Vec::new();
+		for (here, &step) in self.flow.steps.iter().enumerate() {
+			let mut decision = Decisions::default();
+			for (index, input) in step.inputs().iter().enumerate() {
+				let Some(place) = input.place() else { continue };
+				if !self.stores(step, index) {
+					if matches!(value(step), Some(Value::Closure(..)))
+						&& matches!(input, Operand::Place(_))
+						&& place.path.is_empty()
+					{
+						decision.borrows.push(index);
+					}
+					continue;
+				}
+				let site = &self.notes.statements[here];
+				let source = site.input(index);
+				let span = source.map_or_else(|| site.span(), |s| s.span);
+				let mut category = self.category(place, source);
+				if let (Some(source), Some(target)) =
+					(self.source(place, source), self.destination(here, index))
+				{
+					match self.projected(source, target, place, input, &mut decision.omitted) {
+						Ok(result) => category = result,
+						Err(reason) => {
+							diagnostics.push(if reason == Category::Unique {
+								self.unique_copy(place, span)
+							} else {
+								self.cannot_take(place, span, false)
+							});
+							continue;
+						}
+					}
+				}
+				if matches!(input, Operand::Copy(_)) {
+					if category == Category::Unique {
+						diagnostics.push(self.unique_copy(place, span));
+					}
+					continue;
+				}
+				if category == Category::Ordinary || !matches!(input, Operand::Place(_)) {
+					continue;
+				}
+				match self.transfer(here, index, place, span, category) {
+					Ok(()) => decision.moves.push(index),
+					Err(d) => diagnostics.push(d),
+				}
+			}
+			decisions.push(decision);
+		}
+		decisions
+	}
+
+	fn category(&self, place: &Place, source: Option<notes::Source>) -> Category {
+		let Some(ty) = place.value_type(self.function) else {
+			return Category::Ordinary;
+		};
+		if !has_data(ty) {
+			return Category::Ordinary;
+		}
+		if place.path.is_empty() {
+			let declared = self.notes.locals[place.local.index()];
+			let category = self.types.ownership(declared);
+			if category == Category::Ordinary || source.is_none_or(|s| s.ty == declared) {
+				return category;
+			}
+		}
+		source.map_or_else(
+			|| {
+				if structure(ty) {
+					Category::Structure
+				} else {
+					Category::Ordinary
+				}
+			},
+			|s| self.types.ownership(s.ty),
+		)
+	}
+
+	fn stores(&self, step: &Statement, index: usize) -> bool {
+		if let Statement::Declare { local, .. } = step
+			&& self.function.local(*local).ownership == Ownership::View
+		{
+			return false;
+		}
+		if let Some(call) = step.call() {
+			// Ordinary and mutable parameters both borrow. An insertion
+			// stores its final argument in the receiver.
+			return call
+				.array_change()
+				.is_some_and(|change| change.value.is_some() && index + 1 == call.arguments.len());
+		}
+		if let Some(Value::Closure(..)) = value(step)
+			&& let Statement::Declare { local, .. } = step
+			&& !self.escaping[local.index()]
+		{
+			return false;
+		}
+		true
+	}
+
+	fn transfer(
+		&self,
+		here: Point,
+		index: usize,
+		place: &Place,
+		span: SourceSpan,
+		category: Category,
+	) -> Result<(), Diagnostic> {
+		let step = self.flow.steps[here];
+		let unique = category == Category::Unique;
+		if unique && matches!(value(step), Some(Value::Closure(..))) {
+			return Err(self.unique_copy(place, span));
+		}
+		let owner = self.function.local(place.local);
+		let mut unit = place.clone();
+		places::whole_collection(&mut unit);
+		if self.slot(place).1
+			|| self.places.modules[place.local.index()]
+			|| owner.ownership != Ownership::Owned
+		{
+			return Err(self.cannot_take(place, span, unique));
+		}
+		// Reads of a sibling operand take place before the transfer.
+		// Two transfers in a single aggregate still need distinct owners.
+		let stored_again = step.inputs().iter().enumerate().any(|(i, input)| {
+			i > index
+				&& self.stores(step, i)
+				&& matches!(input, Operand::Place(p) if overlap(&unit, p)
+					&& self.category(p, self.notes.statements[here].input(i)) != Category::Ordinary)
+		});
+		let receiving = step.call().and_then(|call| call.array_change());
+		if stored_again || receiving.is_some_and(|c| overlap(c.place, &unit)) {
+			return Err(self.cannot_take(place, span, unique));
+		}
+		if let Some((point, read, alias)) = self.next_use(here, &unit) {
+			let whole = unit.path.len() > read.path.len() && contains(read, &unit);
+			if unique || whole {
+				let name = places::name(self.function, place);
+				let line = self
+					.map
+					.line_col(span.start)
+					.map_or(0, |(line, _)| line + 1);
+				let site = self.notes.statements[point].span();
+				let (code, message) = if let Some(alias) = alias {
+					let alias = &self.function.local(alias).name;
+					(
+						codes::INVALIDATED_REFERENCE,
+						format!(
+							"`{alias}` refers to `{name}` moved on line {line}. Use the reference before the move"
+						),
+					)
+				} else {
+					let fix = if unique {
+						"Use its new owner or replace the moved value"
+					} else {
+						"Copy the field at the move or assign it again before this use"
+					};
+					(
+						codes::MOVED_VALUE,
+						format!("`{name}` may have moved on line {line}. {fix}"),
+					)
+				};
+				return Err(Diagnostic::error(message, site)
+					.with_code(code)
+					.with_related(span, format!("`{name}` moves here")));
+			}
+			return Err(self.cannot_take(place, span, false));
+		}
+		Ok(())
+	}
+
+	fn cannot_take(&self, place: &Place, span: SourceSpan, unique: bool) -> Diagnostic {
+		let name = places::name(self.function, place);
+		if unique {
+			return Diagnostic::error(
+				format!(
+					"`{name}` must have a single owner. Transfer an owned value or remove the item with `take`"
+				),
+				span,
+			)
+			.with_code(codes::MOVED_VALUE);
+		}
+		let message = if name.starts_with("this value") {
+			"This store needs an independent structure. Write `copy` before the value".to_owned()
+		} else {
+			format!(
+				"This store needs an independent structure. Write `copy {name}` or borrow the original with `use`"
+			)
+		};
+		Diagnostic::error(message, span).with_code(codes::REQUIRED_COPY)
+	}
+
+	fn unique_copy(&self, place: &Place, span: SourceSpan) -> Diagnostic {
+		let name = places::name(self.function, place);
+		Diagnostic::error(
+			format!("`{name}` owns a unique value. Transfer its owner instead of copying it"),
+			span,
+		)
+		.with_code(codes::UNIQUE_COPY)
+	}
+
+	/// A source is live if a path reaches an overlapping read before a
+	/// covering write. Follow a failed call with the original destination.
+	/// Loop heads can be visited from both the entry and the back edge.
+	fn next_use(&self, here: Point, place: &Place) -> Option<(Point, &Place, Option<LocalId>)> {
+		let mut pending = Vec::new();
+		let mut visited = HashSet::new();
+		let follow = |i: Point, pending: &mut Vec<Point>| {
+			let edges = self.flow.edges[i];
+			pending.extend(edges.other);
+			if self.accesses[i]
+				.writes
+				.as_ref()
+				.is_none_or(|p| !contains(p, place))
+			{
+				pending.extend(edges.success);
+			}
+		};
+		follow(here, &mut pending);
+		while let Some(point) = pending.pop() {
+			if !visited.insert(point) {
+				continue;
+			}
+			let access = &self.accesses[point];
+			if let Some(read) = access.reads.iter().find(|r| overlap(&r.place, place)) {
+				return Some((point, &read.place, read.alias));
+			}
+			if let Some(written) = &access.writes
+				&& contains(place, written)
+				&& written != place
+			{
+				// Replacing a descendant needs its ancestor's storage.
+				return Some((point, written, None));
+			}
+			follow(point, &mut pending);
+		}
+		None
+	}
+}
+
+fn has_data(ty: &Type) -> bool {
+	ty.alternatives().iter().any(|t| t.fields().is_some())
+}
+
+fn structure(ty: &Type) -> bool {
+	ty.alternatives().iter().any(|t| match t {
+		Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes | Type::Recursive(_) => true,
+		_ => t
+			.fields()
+			.is_some_and(|fields| fields.iter().any(|f| structure(&f.value_type))),
+	})
+}

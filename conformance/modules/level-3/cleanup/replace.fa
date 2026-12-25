@@ -1,0 +1,4 @@
+use { Handle, second } = folder
+export function = (id: Integer) mutates second => {
+	second = Handle { id }
+}

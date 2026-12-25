@@ -1,11 +1,15 @@
 //! The data of a program. `design/intermediate-representation.md` specifies every type of this
 //! file, section by section.
 
+mod layouts;
+pub use layouts::{Layouts, Recursive};
+
 use crate::Integer;
 
 /// A program: its functions, and the one that runs first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
+	pub layouts: Layouts,
 	pub functions: Vec<Function>,
 	/// The function that holds the top-level statements of the source.
 	pub entry: FunctionId,
@@ -78,6 +82,22 @@ pub struct Function {
 }
 
 impl Function {
+	/// Imports that share the entry's slot for the duration of a call.
+	pub fn mutable_modules(&self) -> impl Iterator<Item = (LocalId, FunctionId)> + '_ {
+		self.body.statements.iter().filter_map(|statement| {
+			if let Statement::Declare {
+				local,
+				value: Some(Value::Module(id)),
+			} = statement
+				&& self.local(*local).ownership == Ownership::Mutable
+			{
+				Some((*local, *id))
+			} else {
+				None
+			}
+		})
+	}
+
 	/// Parameters borrow an argument for a call. A local borrow is instead
 	/// a live alias within the function and writes through to its owner.
 	pub fn is_reference(&self, local: LocalId) -> bool {
@@ -112,6 +132,11 @@ pub struct Local {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ownership {
 	Borrowed,
+	/// A read-only local initialized with a projected value. Its visible
+	/// fields may borrow the source, which retains its cleanup obligations.
+	View,
+	/// A non-owning argument whose contents can be changed on any exit.
+	Mutable,
 	Owned,
 }
 
@@ -235,10 +260,10 @@ pub struct FunctionType {
 	pub errors: Option<Type>,
 }
 
-/// A type is a tree: it prints without its program, and two types are equal when they are
-/// written alike.
+/// A finite type tree. Recursive edges name entries in the program's layout table.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
+	Recursive(Recursive),
 	Integer(Range),
 	BigInt,
 	Enumeration(Vec<Member>),
@@ -259,6 +284,8 @@ pub enum Type {
 	/// A map item is a pair of its key and its value.
 	Map(Box<Type>),
 	Function(Box<FunctionType>),
+	/// A relative projection, never the contents of the selected slot.
+	Selection(Box<Selection>),
 	Tagged(Tagged),
 	/// The type whose only value is `none`.
 	None,
@@ -283,6 +310,7 @@ pub enum Kind<'a> {
 	Set,
 	Map,
 	Function,
+	Selection,
 	Object,
 	Tagged(&'a str),
 	None,
@@ -348,6 +376,7 @@ impl<'a> Record<'a> {
 impl Type {
 	pub fn kind(&self) -> Option<Kind<'_>> {
 		Some(match self {
+			Type::Recursive(r) => return r.kind(),
 			Type::Integer(range) if range.wide => Kind::Wide,
 			Type::BigInt => Kind::Wide,
 			Type::Fields(paths) if paths.len() > 32 => Kind::Wide,
@@ -364,6 +393,7 @@ impl Type {
 			Type::Set(_) => Kind::Set,
 			Type::Map(_) => Kind::Map,
 			Type::Function(_) => Kind::Function,
+			Type::Selection(_) => Kind::Selection,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
 			Type::Tagged(member) => Kind::Tagged(&member.tag),
@@ -435,6 +465,7 @@ impl Type {
 		self.alternatives()
 			.iter()
 			.find(|member| member.kind() == Some(kind))
+			.map(Type::unfold)
 	}
 
 	/// An integer can change representation on a store or an equality.
@@ -468,6 +499,7 @@ impl Type {
 	pub fn records(&self) -> impl Iterator<Item = Record<'_>> {
 		let mut offset = 0;
 		self.alternatives().iter().filter_map(move |member| {
+			let member = member.unfold();
 			let fields = member.fields()?;
 			let start = offset;
 			offset += fields.len();
@@ -481,7 +513,7 @@ impl Type {
 
 	/// The fixed fields of an aggregate. An array has only indexed items.
 	pub fn fields(&self) -> Option<&[Field]> {
-		match self {
+		match self.unfold() {
 			Type::Record(fields) => Some(fields),
 			Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes => Some(&[]),
 			Type::Tagged(member) => Some(member.data.as_deref().map_or(&[], std::slice::from_ref)),
@@ -497,7 +529,7 @@ impl Type {
 	}
 
 	pub fn sequence_item(&self) -> Option<&Type> {
-		match self {
+		match self.unfold() {
 			Type::Array(item) | Type::Set(item) | Type::Map(item) => Some(item),
 			_ => None,
 		}
@@ -565,7 +597,11 @@ impl Type {
 	/// their underlying types is checked separately for stores and equality.
 	pub fn shared<'a>(&'a self, other: &'a Type) -> impl Iterator<Item = (&'a Type, &'a Type)> {
 		self.alternatives().iter().filter_map(move |member| {
-			let same = other.alternative(member.kind()?);
+			let kind = member.kind()?;
+			let same = other
+				.alternatives()
+				.iter()
+				.find(|ty| ty.kind() == Some(kind));
 			let target = if self.both_numeric_kinds() || other.both_numeric_kinds() {
 				// Numeric kinds can mean different things in the same union.
 				// Pair a fixed integer with the other fixed integer first.
@@ -613,11 +649,52 @@ impl Type {
 	/// A store can narrow to any compatible alternative on the checker's proof. A `Float32` goes
 	/// into a `Float64` as it is, as an integer goes into a wider range; equality never mixes them.
 	pub fn accepts(&self, source: &Type) -> bool {
-		self == source
-			|| self.shared(source).any(|(expected, given)| {
-				matches!((expected, given), (Type::Float64, Type::Float32))
-					|| expected.compatible(given, Type::accepts)
-			})
+		self.accepts_pair(source, false, &mut Vec::new())
+	}
+
+	fn accepts_pair(
+		&self,
+		source: &Type,
+		equality: bool,
+		active: &mut Vec<(usize, usize)>,
+	) -> bool {
+		if !equality && self == source {
+			return true;
+		}
+		if equality && (*self == Type::None || *source == Type::None) {
+			return true;
+		}
+		let mut pairs = self.shared(source).peekable();
+		let mut compare = |(target, actual): (&Type, &Type)| {
+			let edge = if let (Type::Recursive(a), Type::Recursive(b)) = (target, actual) {
+				let pair = (a.index(), b.index());
+				if active.contains(&pair) {
+					return true;
+				}
+				active.push(pair);
+				true
+			} else {
+				false
+			};
+			let (target, actual) = (target.unfold(), actual.unfold());
+			let fits = match (target, actual) {
+				(Type::Function(_) | Type::Selection(_), _) if equality => false,
+				(Type::Map(item) | Type::Set(item), _) if equality => {
+					target == actual && item.accepts_pair(item, true, active)
+				}
+				(Type::Float64, Type::Float32) if !equality => true,
+				_ => target.compatible(actual, |a, b| a.accepts_pair(b, equality, active)),
+			};
+			if edge {
+				active.pop();
+			}
+			fits
+		};
+		if equality {
+			pairs.peek().is_some() && pairs.all(&mut compare)
+		} else {
+			pairs.any(&mut compare)
+		}
 	}
 
 	/// Each shared kind can choose its own accepting record.
@@ -629,11 +706,7 @@ impl Type {
 
 	/// A record comparison follows one direction through all of its fields.
 	pub fn accepts_for_equality(&self, other: &Type) -> bool {
-		self.compare_alternatives(other, |left, right| match left {
-			Type::Function(_) => false,
-			Type::Map(item) | Type::Set(item) => left == right && item.accepts_for_equality(item),
-			_ => left.compatible(right, Type::accepts_for_equality),
-		})
+		self.accepts_pair(other, true, &mut Vec::new())
 	}
 
 	fn compare_alternatives(&self, other: &Type, compare: fn(&Type, &Type) -> bool) -> bool {
@@ -645,7 +718,7 @@ impl Type {
 	}
 
 	/// Compare two alternatives of the same kind.
-	fn compatible(&self, other: &Type, accepts: fn(&Type, &Type) -> bool) -> bool {
+	fn compatible(&self, other: &Type, mut accepts: impl FnMut(&Type, &Type) -> bool) -> bool {
 		match (self, other) {
 			(Type::Tagged(left), Type::Tagged(right))
 				if left.is_transparent() != right.is_transparent() =>
@@ -778,6 +851,8 @@ pub enum PathStep {
 	AsSet,
 	AsMap,
 	Index(Operand),
+	/// A borrowed half-open range. Both bounds are saved at the borrow.
+	View(Box<[Operand; 2]>),
 	/// A union can have both a Bytes alternative and an array or tuple.
 	Byte(Operand),
 }
@@ -819,6 +894,20 @@ impl PathStep {
 					.find(|r| Self::for_sequence(r.value_type).as_ref() == Some(self))?;
 				Some((record, record.value_type))
 			}
+			Self::View(_) => {
+				let value_type = current
+					.alternatives()
+					.iter()
+					.find(|ty| matches!(ty, Type::Array(_) | Type::Bytes | Type::String))?;
+				Some((
+					Record {
+						value_type,
+						fields: &[],
+						offset: 0,
+					},
+					value_type,
+				))
+			}
 			Self::Index(_) => current.sequence().or_else(|| current.bytes()),
 			Self::Byte(_) => current.bytes(),
 		}
@@ -843,13 +932,14 @@ impl From<LocalId> for Place {
 
 impl Place {
 	pub fn indices(&self) -> impl Iterator<Item = &Operand> {
-		self.path.iter().filter_map(|step| match step {
-			PathStep::Index(index) | PathStep::Byte(index) => Some(index),
+		self.path.iter().flat_map(|step| match step {
+			PathStep::Index(index) | PathStep::Byte(index) => std::slice::from_ref(index),
+			PathStep::View(bounds) => &bounds[..],
 			PathStep::Position(_)
 			| PathStep::Shared { .. }
 			| PathStep::AsArray
 			| PathStep::AsSet
-			| PathStep::AsMap => None,
+			| PathStep::AsMap => &[],
 		})
 	}
 
@@ -906,15 +996,29 @@ pub enum Operand {
 	Move(Place),
 	/// Lend a place for the duration of a call.
 	Borrow(Place),
+	/// A borrowed callback. Its extra failures go to this call's handler,
+	/// passing through the intervening functions and their handlers.
+	Forward(Place),
+	/// A variadic argument lends each item separately. A spread lends
+	/// every element of its collection, in iteration order.
+	Gather(Vec<VariadicItem>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariadicItem {
+	pub place: Place,
+	pub spread: bool,
 }
 
 impl Operand {
 	pub fn place(&self) -> Option<&Place> {
 		match self {
-			Self::Place(place) | Self::Copy(place) | Self::Move(place) | Self::Borrow(place) => {
-				Some(place)
-			}
-			Self::Constant(_) => None,
+			Self::Place(place)
+			| Self::Copy(place)
+			| Self::Move(place)
+			| Self::Borrow(place)
+			| Self::Forward(place) => Some(place),
+			Self::Constant(_) | Self::Gather(_) => None,
 		}
 	}
 }
@@ -1006,9 +1110,36 @@ impl FromIterator<(Operand, FieldOrigin)> for RecordFields {
 	}
 }
 
+/// A selection can only be resolved against an owner of the promised type.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Selection {
+	pub owner: Type,
+	pub item: Type,
+	pub optional: bool,
+}
+
+impl Selection {
+	pub fn read_type(&self) -> Type {
+		if self.optional && !self.item.has_none() {
+			Type::union([self.item.clone(), Type::None])
+		} else {
+			self.item.clone()
+		}
+	}
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selected {
+	pub owner: Place,
+	pub place: Place,
+	pub guard: Option<Operand>,
+}
+
 /// One operation: the right side of a declaration or of an assignment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
+	/// The path below an owner, or absence. An absent slot differs from a slot holding none.
+	Select(Option<Box<Selected>>),
 	/// A new array of the strings supplied by the host.
 	Arguments,
 	Use(Operand),
@@ -1279,6 +1410,7 @@ pub enum Builtin {
 	ArrayTake,
 	ArrayPop,
 	ArraySort,
+	ArraySwap,
 	ArrayReverse,
 	TablePut,
 	TableTake,
@@ -1295,6 +1427,7 @@ impl Builtin {
 			| Self::ArrayTake
 			| Self::ArrayPop
 			| Self::ArraySort
+			| Self::ArraySwap
 			| Self::ArrayReverse
 			| Self::TablePut
 			| Self::TableTake => true,
@@ -1306,7 +1439,7 @@ impl Builtin {
 pub struct ArrayChange<'a> {
 	pub method: Builtin,
 	pub place: &'a Place,
-	pub index: Option<&'a Operand>,
+	pub indices: &'a [Operand],
 	pub value: Option<&'a Operand>,
 }
 
@@ -1322,17 +1455,18 @@ impl Call {
 		let [Operand::Place(place), arguments @ ..] = self.arguments.as_slice() else {
 			return None;
 		};
-		let (index, value) = match (method, arguments) {
-			(ArrayPush | TablePut, [value]) => (None, Some(value)),
-			(ArrayInsert, [index, value]) => (Some(index), Some(value)),
-			(ArrayDelete | ArrayTake | TableTake, [index]) => (Some(index), None),
-			(ArrayPop | ArraySort | ArrayReverse, []) => (None, None),
+		let (indices, value): (&[_], _) = match (method, arguments) {
+			(ArrayPush | TablePut, [value]) => (&[], Some(value)),
+			(ArrayInsert, [_, value]) => (&arguments[..1], Some(value)),
+			(ArrayDelete | ArrayTake | TableTake, [_])
+			| (ArraySwap, [_, _])
+			| (ArrayPop | ArraySort | ArrayReverse, []) => (arguments, None),
 			_ => return None,
 		};
 		Some(ArrayChange {
 			method,
 			place,
-			index,
+			indices,
 			value,
 		})
 	}
@@ -1356,6 +1490,13 @@ pub enum Statement {
 		local: LocalId,
 		value: Option<Value>,
 	},
+	/// Apply a returned path to the caller's place.
+	Resolve {
+		local: LocalId,
+		owner: Place,
+		selection: Operand,
+		rebind: bool,
+	},
 	/// Bind an alias. The path names its owner and captures each index now.
 	Borrow {
 		local: LocalId,
@@ -1371,6 +1512,26 @@ pub enum Statement {
 	},
 	/// An optional reference can be detached without touching its owner.
 	ClearReference(LocalId),
+	/// Run a conditional drop at each exit of this block. A conditional
+	/// drop earlier in the block can end this lifetime sooner.
+	Defer {
+		local: LocalId,
+		destructor: FunctionId,
+	},
+	/// Schedule a present child of this destructor's parameter for
+	/// destruction after the function, last scheduled first. Engines
+	/// drain children iteratively, even for arbitrarily deep values.
+	DeferChild {
+		place: Place,
+		destructor: FunctionId,
+	},
+	/// Destroy a field or item still present in its enclosing value.
+	/// On an owned local, finalize the previous contents if live just
+	/// before installing an already evaluated replacement.
+	Finalize {
+		place: Place,
+		destructor: FunctionId,
+	},
 	/// Consume a local, optionally calling a non-throwing destructor first.
 	Drop {
 		local: LocalId,
@@ -1413,6 +1574,26 @@ pub enum Statement {
 }
 
 impl Statement {
+	/// The ownership pass annotates these inputs without changing their order.
+	pub fn inputs_mut(&mut self) -> &mut [Operand] {
+		match self {
+			Self::Declare {
+				value: Some(value), ..
+			}
+			| Self::Assign { value, .. } => match value {
+				Value::Use(operand) => std::slice::from_mut(operand),
+				Value::Call(call) => &mut call.arguments,
+				Value::Array(items) | Value::Closure(_, items) => items,
+				Value::Record(fields) => &mut fields.values,
+				Value::Tag(_, data) => data.as_mut_slice(),
+				_ => &mut [],
+			},
+			Self::Call(call) => &mut call.arguments,
+			Self::Throw(operand) | Self::Return(Some(operand)) => std::slice::from_mut(operand),
+			_ => &mut [],
+		}
+	}
+
 	/// A consuming call takes its arguments even on a failure edge.
 	pub fn inputs(&self) -> &[Operand] {
 		match self {

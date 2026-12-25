@@ -1,0 +1,7 @@
+mutable tags: Set<Integer> = [1, 2, 3]
+use two = tags.find((value) => value == 2)
+if two is not none {
+	two = 4 -- error: REF014
+}
+tags.add(5)
+console.log(two) -- error: REF001

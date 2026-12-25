@@ -1,0 +1,7 @@
+type State = { count: Integer }
+function bump = () requires target: State mutates target => {
+	target.count += 1
+}
+function call = () requires s: State => { bump() } -- error: EFF003
+function missing = () => bump()
+function check = () => { missing() } -- error: REQ001

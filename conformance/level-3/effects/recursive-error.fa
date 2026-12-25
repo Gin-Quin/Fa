@@ -1,0 +1,10 @@
+type Trouble = Errors { Failed }
+function apply = (read: () => Integer, depth: Integer): Integer => {
+	if depth > 0 { return relay(read, depth - 1) }
+	return read()
+}
+function relay = (read: () => Integer, depth: Integer): Integer => apply(read, depth)
+function fail = (): Integer throws Trouble => {
+	throw Trouble.Failed
+}
+console.log(apply(fail, 4) catch _ => 99) -- prints: 99

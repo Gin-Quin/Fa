@@ -3,18 +3,34 @@ use std::fmt::{self, Display, Formatter, Write};
 use crate::walk::{Step, walk};
 use crate::*;
 
+fn permission(ownership: Ownership) -> &'static str {
+	match ownership {
+		Ownership::Borrowed => "",
+		Ownership::View => "view ",
+		Ownership::Mutable => "mut ",
+		Ownership::Owned => "own ",
+	}
+}
+
 impl Display for Type {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
+			Type::Recursive(edge) => write!(output, "Rec<{}>", edge.index()),
+			Type::Selection(selection) => {
+				let prefix = if selection.optional { "Optional" } else { "" };
+				write!(
+					output,
+					"{prefix}Selection<{}, {}>",
+					selection.owner, selection.item
+				)
+			}
 			Type::Function(signature) => {
 				output.write_str("Function<(")?;
 				for (position, parameter) in signature.parameters.iter().enumerate() {
 					if position > 0 {
 						output.write_str(", ")?;
 					}
-					if parameter.ownership == Ownership::Owned {
-						output.write_str("own ")?;
-					}
+					output.write_str(permission(parameter.ownership))?;
 					write!(output, "{}", parameter.value_type)?;
 				}
 				write!(output, "): {}", signature.result)?;
@@ -182,6 +198,9 @@ impl Display for Program {
 		if let Some(first) = file {
 			writeln!(output, "file {}", Quoted(first))?;
 		}
+		for (index, ty) in self.layouts.definitions().iter().enumerate() {
+			writeln!(output, "layout {index} = {ty}")?;
+		}
 		writeln!(output, "entry {}", self.function_name(self.entry))?;
 		for test in &self.tests {
 			let mode = match test.mode {
@@ -240,9 +259,7 @@ impl Printer<'_> {
 			if index > 0 {
 				output.write_str(", ")?;
 			}
-			if parameter.ownership == Ownership::Owned {
-				output.write_str("own ")?;
-			}
+			output.write_str(permission(parameter.ownership))?;
 			write!(output, "{}: {}", parameter.name, parameter.value_type)?;
 		}
 		write!(output, "): {}", function.result)?;
@@ -297,6 +314,27 @@ impl Printer<'_> {
 				self.name(*local),
 				self.program.function_name(*initializer)
 			),
+			Statement::Resolve {
+				local,
+				owner,
+				selection,
+				rebind,
+			} => {
+				if *rebind {
+					write!(output, "reselect {}", self.name(*local))?;
+				} else {
+					write!(output, "resolve {}", self.name(*local))?;
+					if let Some(binding) = self.function.locals.get(local.index()) {
+						write!(output, ": {}", binding.value_type)?;
+					}
+				}
+				write!(
+					output,
+					" = {} from {}",
+					self.place(owner),
+					self.operand(selection)
+				)
+			}
 			Statement::ClearReference(local) => {
 				write!(output, "reborrow {} = none", self.name(*local))
 			}
@@ -328,6 +366,24 @@ impl Printer<'_> {
 					None => write!(output, " = {}", self.place(place)),
 				}
 			}
+			Statement::Defer { local, destructor } => write!(
+				output,
+				"defer_drop({}, {})",
+				self.name(*local),
+				self.program.function_name(*destructor)
+			),
+			Statement::DeferChild { place, destructor } => write!(
+				output,
+				"defer_child({}, {})",
+				self.place(place),
+				self.program.function_name(*destructor)
+			),
+			Statement::Finalize { place, destructor } => write!(
+				output,
+				"finalize({}, {})",
+				self.place(place),
+				self.program.function_name(*destructor)
+			),
 			Statement::Drop {
 				local,
 				destructor,
@@ -341,7 +397,12 @@ impl Printer<'_> {
 				output.write_str(")")
 			}
 			Statement::Declare { local, value } => {
-				write!(output, "local {}", self.name(*local))?;
+				let keyword = match self.function.locals.get(local.index()).map(|l| l.ownership) {
+					Some(Ownership::Mutable) => "mut",
+					Some(Ownership::View) => "view",
+					_ => "local",
+				};
+				write!(output, "{keyword} {}", self.name(*local))?;
 				if let Some(local) = self.function.locals.get(local.index()) {
 					write!(output, ": {}", local.value_type)?;
 				}
@@ -392,6 +453,11 @@ impl Printer<'_> {
 			PathStep::AsArray => text.push_str("[as:array]"),
 			PathStep::AsSet => text.push_str("[as:set]"),
 			PathStep::AsMap => text.push_str("[as:map]"),
+			PathStep::View(bounds) => text.push_str(&format!(
+				"[view:{}:{}]",
+				self.operand(&bounds[0]),
+				self.operand(&bounds[1])
+			)),
 			PathStep::Byte(index) => text.push_str(&format!("[byte:{}]", self.operand(index))),
 			PathStep::Index(index) => text.push_str(&format!("[{}]", self.operand(index))),
 		});
@@ -411,7 +477,23 @@ impl Printer<'_> {
 			Operand::Constant(Constant::None) => "none".into(),
 			Operand::Copy(place) => format!("copy({})", self.place(place)),
 			Operand::Move(place) => format!("move({})", self.place(place)),
+			Operand::Forward(place) => format!("forward({})", self.place(place)),
 			Operand::Borrow(place) => format!("borrow({})", self.place(place)),
+			Operand::Gather(parts) => {
+				let parts = parts
+					.iter()
+					.map(|part| {
+						let slot = self.place(&part.place);
+						if part.spread {
+							format!("spread({slot})")
+						} else {
+							slot
+						}
+					})
+					.collect::<Vec<_>>()
+					.join(", ");
+				format!("gather({parts})")
+			}
 			Operand::Place(place) => {
 				let name = self.place(place);
 				if super::is_named_float(&name) {
@@ -443,6 +525,16 @@ impl Printer<'_> {
 	fn value(&self, value: &Value) -> String {
 		match value {
 			Value::Use(operand) => self.operand(operand),
+			Value::Select(None) => "absent()".to_owned(),
+			Value::Select(Some(source)) => {
+				let place = self.place(&source.place);
+				let place = if let Some(guard) = &source.guard {
+					format!("guarded({}, {place})", self.operand(guard))
+				} else {
+					place
+				};
+				format!("select({}, {place})", self.place(&source.owner))
+			}
 			Value::Arguments => "arguments()".to_owned(),
 			Value::Module(id) => format!("module {}()", self.program.function_name(*id)),
 			Value::Closure(id, captures) => format!(

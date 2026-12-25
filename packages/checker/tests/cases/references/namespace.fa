@@ -1,0 +1,7 @@
+namespace store = {
+	mutable numbers = [1, 2]
+	use first = numbers.get(0)
+}
+use again = store.first
+use twice = again
+function read = (): Integer => twice ?? 0 -- error: REF023

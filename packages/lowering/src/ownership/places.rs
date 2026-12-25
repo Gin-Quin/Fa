@@ -1,0 +1,220 @@
+//! A field is independent of its siblings. A collection, in contrast,
+//! cannot be left with a hole. Treat a read across an index as keeping the
+//! containing collection live. Follow aliases to the place they designate.
+
+use fa_ir::{Callee, Function, LocalId, Operand, PathStep, Place, Statement, Value};
+
+use super::flow::Flow;
+
+#[derive(Default)]
+pub(super) struct Places {
+	aliases: Vec<Option<Place>>,
+	pub modules: Vec<bool>,
+}
+
+impl Places {
+	pub fn new(function: &Function, flow: &Flow<'_>) -> Self {
+		let mut result = Self {
+			aliases: vec![None; function.locals.len()],
+			modules: vec![false; function.locals.len()],
+		};
+		for &statement in &flow.steps {
+			match statement {
+				Statement::Declare {
+					local,
+					value: Some(Value::Module(_)),
+				}
+				| Statement::Expose { local, .. } => result.modules[local.index()] = true,
+				Statement::Declare {
+					local,
+					value: Some(Value::Use(Operand::Place(place))),
+				} if function.local(*local).ownership == fa_ir::Ownership::View => {
+					result.aliases[local.index()] = Some(result.resolve(place));
+				}
+				Statement::Borrow { local, place, .. }
+				| Statement::Resolve {
+					local,
+					owner: place,
+					..
+				} => {
+					result.aliases[local.index()] = Some(result.resolve(place));
+				}
+				_ => {}
+			}
+		}
+		result
+	}
+
+	pub(super) fn aliases(&self) -> impl Iterator<Item = (LocalId, LocalId)> + '_ {
+		self.aliases
+			.iter()
+			.enumerate()
+			.filter_map(|(i, alias)| Some((LocalId(i as u32), alias.as_ref()?.local)))
+	}
+
+	pub(super) fn resolve(&self, source: &Place) -> Place {
+		let mut place = match &self.aliases[source.local.index()] {
+			Some(alias) => {
+				let mut place = alias.clone();
+				place.path.extend_from_slice(&source.path);
+				place
+			}
+			None => source.clone(),
+		};
+		whole_collection(&mut place);
+		place
+	}
+
+	pub fn access(&self, statement: &Statement) -> Access {
+		let mut access = Access::default();
+		let mut add = |place: &Place| {
+			let alias = self.aliases[place.local.index()]
+				.as_ref()
+				.map(|_| place.local);
+			access.reads.push(Read {
+				place: self.resolve(place),
+				alias,
+			});
+			for key in place.indices().filter_map(Operand::place) {
+				access.reads.push(Read {
+					place: self.resolve(key),
+					alias: None,
+				});
+			}
+		};
+		match statement {
+			Statement::Declare { local, .. } => access.writes = Some((*local).into()),
+			Statement::Assign { place, .. } => {
+				let written = self.resolve(place);
+				if through_index(place) || self.aliases[place.local.index()].is_some() {
+					add(place);
+				} else {
+					access.writes = Some(written);
+				}
+			}
+			Statement::Borrow { place, .. }
+			| Statement::Reborrow { place, .. }
+			| Statement::Resolve { owner: place, .. } => add(place),
+			Statement::Expose { local, .. } => add(&(*local).into()),
+			_ => {}
+		}
+		if let Some(call) = statement.call()
+			&& let Callee::Indirect(local) = call.callee
+		{
+			add(&local.into());
+		}
+		for operand in statement.inputs() {
+			if let Operand::Gather(parts) = operand {
+				for part in parts {
+					add(&part.place);
+				}
+			}
+			if let Some(place) = operand.place() {
+				add(place);
+			}
+		}
+		let mut operand = |value: &Operand| {
+			if let Some(place) = value.place() {
+				add(place);
+			}
+		};
+		match statement {
+			Statement::If { condition, .. } => operand(condition),
+			Statement::AssertionFailed(failure) => failure.operands.iter().for_each(operand),
+			Statement::Resolve { selection, .. }
+			| Statement::Borrow {
+				guard: Some(selection),
+				..
+			}
+			| Statement::Reborrow {
+				guard: Some(selection),
+				..
+			} => operand(selection),
+			Statement::Declare {
+				value: Some(value), ..
+			}
+			| Statement::Assign { value, .. } => match value {
+				Value::Select(Some(source)) => {
+					if let Some(guard) = &source.guard {
+						operand(guard);
+					}
+					add(&source.owner);
+					add(&source.place);
+				}
+				Value::Binary { left, right, .. } => {
+					operand(left);
+					operand(right);
+				}
+				Value::Unary { operand: arg, .. } | Value::Is(arg, _) => operand(arg),
+				Value::Slice(args) => args.iter().for_each(operand),
+				Value::Transform(_, args) => args.iter().for_each(operand),
+				_ => {}
+			},
+			_ => {}
+		}
+		access
+	}
+}
+
+#[derive(Default)]
+pub(super) struct Access {
+	pub reads: Vec<Read>,
+	pub writes: Option<Place>,
+}
+
+pub(super) struct Read {
+	pub place: Place,
+	pub alias: Option<LocalId>,
+}
+
+pub(super) fn contains(outer: &Place, inner: &Place) -> bool {
+	outer.local == inner.local && inner.path.starts_with(&outer.path)
+}
+
+pub(super) fn overlap(a: &Place, b: &Place) -> bool {
+	contains(a, b) || contains(b, a)
+}
+
+fn field(step: &PathStep) -> bool {
+	matches!(step, PathStep::Position(_) | PathStep::Shared { .. })
+}
+
+pub(super) fn through_index(place: &Place) -> bool {
+	place.path.iter().any(|step| !field(step))
+}
+
+pub(super) fn whole_collection(place: &mut Place) {
+	if let Some(index) = place.path.iter().position(|step| !field(step)) {
+		place.path.truncate(index);
+	}
+}
+
+pub(super) fn name(function: &Function, place: &Place) -> String {
+	let local = function.local(place.local);
+	let mut name = if local.name.starts_with('%') {
+		"this value".to_owned()
+	} else {
+		local.name.clone()
+	};
+	let mut ty = &local.value_type;
+	for step in &place.path {
+		let Some((record, next)) = step.resolve(ty) else {
+			break;
+		};
+		match step {
+			PathStep::Position(i) => {
+				let field = &record.fields[i - record.offset].name;
+				if field.parse::<usize>().is_ok() {
+					name.push_str(&format!("[{field}]"));
+				} else if !field.starts_with('#') {
+					name.push_str(&format!(".{field}"));
+				}
+			}
+			PathStep::Index(_) | PathStep::Byte(_) | PathStep::View(_) => name.push_str("[…]"),
+			PathStep::Shared { name: field, .. } => name.push_str(&format!(".{field}")),
+			_ => {}
+		}
+		ty = next;
+	}
+	name
+}

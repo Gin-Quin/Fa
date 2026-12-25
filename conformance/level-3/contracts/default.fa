@@ -1,0 +1,21 @@
+type Count = { value: Integer }
+function bump = (p: Count): Integer mutates p.value
+	ensures new(p.value) == old(p.value) + 1
+	ensures result == new(p.value)
+=> {
+	assert p.value < 10
+	p.value += 1
+	p.value
+}
+function keep = (p: Count, n: Integer = bump(p)): Integer mutates p.value
+	ensures new(p.value) == old(p.value)
+=> {
+	p.value = p.value
+	n
+}
+mutable count = Count { value = 3 }
+console.log(keep(count)) -- prints: 4
+let four: Integer<min = 4, max = 4> = count.value
+console.log(keep(count, 7)) -- prints: 7
+let same: Integer<min = 4, max = 4> = count.value
+console.log(four, same) -- prints: 4 4

@@ -190,7 +190,7 @@ fn package_settings_can_use_the_workspace_namespace_and_local_helpers() {
 		&[
 			(
 				"workspace.fa",
-				"export = { targets = folder.shared.targets }\n",
+				"export = { targets = copy folder.shared.targets }\n",
 			),
 			(
 				"shared.fa",
@@ -220,9 +220,9 @@ let custom: BuildOptions = { overflowChecks = true }
 let settings: PackageConfiguration = {
 	name = "tool"
 	targets = platforms(["web"])
-	build = custom
+	build = copy custom
 }
-export = settings
+export = copy settings
 "#,
 		)],
 	);
@@ -249,7 +249,7 @@ fn a_workspace_annotation_can_omit_fields_including_the_package_name() {
 		&[
 			(
 				"workspace.fa",
-				"let common: WorkspaceConfiguration = { entry = \"application/task.fa\" }\nexport = common\n",
+				"let common: WorkspaceConfiguration = { entry = \"application/task.fa\" }\nexport = copy common\n",
 			),
 			(
 				"packages/job/package.fa",
@@ -278,16 +278,16 @@ fn typed_configuration_inherits_unwritten_fields_and_preserves_explicit_defaults
 			(
 				"packages/inherit/settings.fa",
 				r#"let options: BuildOptions = { minify = false, overflowChecks = true }
-export = options"#,
+export = copy options"#,
 			),
 			(
 				"packages/inherit/package.fa",
 				r#"let config: PackageConfiguration = {
 	name = "inherit"
-	build = folder.settings
+	build = copy folder.settings
 	test = { include = ["tests/*.test.fa"] }
 }
-export = config"#,
+export = copy config"#,
 			),
 			(
 				"packages/explicit/package.fa",
@@ -298,7 +298,7 @@ export = config"#,
 	build = { output = "build" }
 	test = { timeout = 5000, include = ["**/*.test.fa"] }
 }
-export = config"#,
+export = copy config"#,
 			),
 		],
 	);
@@ -335,19 +335,22 @@ fn helpers_read_defaults_but_only_export_written_settings() {
 			),
 			(
 				"packages/tool/package.fa",
-				r#"function settings = (base: BuildOptions): BuildOptions => BuildOptions { ...base, minify = false }
+				r#"function settings = (base: BuildOptions): BuildOptions => BuildOptions {
+	...copy base
+	minify = false
+}
 let options: BuildOptions = {}
 let config: PackageConfiguration = {
 	name = options.output
 	build = settings(options)
 	overrides = { bun = { test = { include = ["cli/*.test.fa"] } } }
 }
-export = config"#,
+export = copy config"#,
 			),
 			(
 				"packages/rest/package.fa",
 				r#"function rename = (initial: PackageConfiguration): PackageConfiguration => {
-	let { name, ...options } = initial
+	let { name, ...options } = copy initial
 	return { name = name, ...options }
 }
 export = rename({ name = "rest" })"#,
@@ -355,8 +358,8 @@ export = rename({ name = "rest" })"#,
 			(
 				"packages/pattern/package.fa",
 				r#"let original: PackageConfiguration = { name = "pattern", build = { overflowChecks = false } }
-let { name as title, ...options } = original
-export = { name = title, ...options }"#,
+let { name as title, ...options } = copy original
+export = { name = title, ...copy options }"#,
 			),
 			(
 				"packages/project/package.fa",
@@ -366,7 +369,7 @@ export = { name = "project", build = keepOutput({}) }"#,
 			(
 				"packages/edit/package.fa",
 				r#"function edit = (initial: PackageConfiguration): PackageConfiguration => {
-	mutable config = initial
+	mutable config = copy initial
 	config.build.output = initial.build.output
 	config.test.include = ["edited/*.test.fa"]
 	return config

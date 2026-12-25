@@ -1,0 +1,16 @@
+type Book = { n: Integer, function destroy = (self) => console.log("close", self.n) }
+type Pair = { kept: Book, other: Book }
+type Parcel = { pair: Pair? }
+function send = (n: Integer): Parcel? => if n > 0 {
+	Parcel { pair = Pair { kept = Book { n }, other = Book { n = n + 1 } } }
+} else { none }
+do {
+	let first = send(2)?.pair?.kept
+	console.log("first", first?.n)
+	let second = send(0)?.pair?.kept
+	console.log("second", second?.n)
+}
+-- prints: close 3
+-- prints: first 2
+-- prints: second none
+-- prints: close 2

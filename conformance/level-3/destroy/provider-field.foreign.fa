@@ -1,0 +1,13 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+
+function show = () requires handle: Handle => console.log("seen", handle.id)
+function pair = () => ({ a = Handle { id = 1 }, b = Handle { id = 2 } })
+do {
+	provide Handle = pair().a
+	show()
+}
+console.log("done")
+-- prints: drop 2
+-- prints: seen 1
+-- prints: drop 1
+-- prints: done

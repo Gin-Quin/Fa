@@ -154,6 +154,18 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			if source.mutates(position) {
+				self.error(codes::MUTABLE_RECEIVER,"A partial application cannot bind a parameter that the function changes. Pass its mutable place at each call",name.span());
+				return None;
+			}
+			if source.contract.access.binds_place(position) {
+				self.error(
+					codes::WRONG_OWNER,
+					"Keep both the reference and its owner as parameters of the function",
+					name.span(),
+				);
+				return None;
+			}
 			if positions[position].replace(values.len()).is_some() {
 				self.error(
 					codes::ARGUMENT_GIVEN_TWICE,
@@ -182,10 +194,11 @@ impl<'tree> Checker<'tree> {
 				)));
 			}
 		}
-		let contract = self.partial_contract(body, &source, &positions, &values, span)?;
+		let (contract, _) = self.partial_contract(body, &source, &positions, &values, span)?;
 		let defaults = self.remaining_defaults(&source, &positions, &values, &defaults, span)?;
 		let mut wrapper = Body::new(ReturnRule::Written(source.result));
 		wrapper.errors = source.errors;
+		wrapper.access.interface = contract.access.bound(&[], &[], values.len());
 		for captured in &values {
 			wrapper
 				.declare("", span, LocalKind::Parameter, Some(captured.value_type()))
@@ -207,7 +220,16 @@ impl<'tree> Checker<'tree> {
 			inputs.push(self.local_value(&mut wrapper, id, span)?);
 		}
 		let callee = self.local_value(&mut wrapper, LocalId(0), span)?;
-		let call = callee.invoke_callback(inputs, source.parameters.len(), source.result, span);
+		self.wrapper_requirements(&mut wrapper, &contract.access, span)?;
+		self.supply_requirements(&mut wrapper, &contract.access, &mut inputs, span)?;
+		let call = callee.invoke_callback(
+			inputs,
+			source.parameters.len() + source.requirements().len(),
+			source.result,
+			span,
+		);
+		self.wrapper_result(&mut wrapper, span)?;
+		let call = self.returned_call(&mut wrapper, &source.contract.access, call)?;
 		let checked = checked_body(wrapper, call.into_block().block)?;
 		let id = self.generated_function(
 			"partial",
@@ -243,7 +265,7 @@ impl<'tree> Checker<'tree> {
 		positions: &[Option<usize>],
 		values: &[Value],
 		span: SourceSpan,
-	) -> Option<Contract> {
+	) -> Option<(Contract, Vec<Side>)> {
 		let mut signature = Body::new(ReturnRule::NotWritten);
 		let mut remaining = Vec::new();
 		let mut hidden = Vec::new();
@@ -268,7 +290,10 @@ impl<'tree> Checker<'tree> {
 				inputs.push(Side::within(range));
 			}
 		}
-		let mut result = Contract::default();
+		let mut result = Contract {
+			access: Box::new(source.contract.access.bound(positions, values, 0)),
+			..Contract::default()
+		};
 		for field in &source.contract.fields {
 			if let Some(index) = positions[field.parameter] {
 				let side = field.argument(self, body, &values[index]);
@@ -319,7 +344,7 @@ impl<'tree> Checker<'tree> {
 			.filter(|clause| !hidden.iter().any(|&i| clause.mentions(i)))
 			.map(|c| c.substitute(&sides))
 			.collect();
-		Some(result)
+		Some((result, sides))
 	}
 
 	/// A default is a helper taking all previous arguments. Fill any
@@ -334,15 +359,11 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Vec<Option<DefaultArgument>>> {
 		let mut result = Vec::new();
 		let mut arguments = Vec::new();
-		let mut sides = Vec::new();
 		let mut body = Body::new(ReturnRule::FieldDefault);
-		for (i, &default) in defaults.iter().enumerate() {
+		for (i, default) in defaults.iter().enumerate() {
 			let ty = source.parameters[i];
 			if let Some(index) = positions[i] {
 				let value = &values[index];
-				if Interval::tracked(ty).is_some() {
-					sides.push(Side::within(value.side().interval));
-				}
 				arguments.push(match default {
 					Some(DefaultArgument::Entry(default)) => {
 						default.supply(value.expression.clone())
@@ -351,12 +372,23 @@ impl<'tree> Checker<'tree> {
 				});
 				continue;
 			}
-			result.push(match default {
-				Some(DefaultArgument::Entry(_)) => default,
-				Some(DefaultArgument::Helper { function, result }) => {
+			result.push(match default.clone() {
+				Some(DefaultArgument::Entry(_)) => default.clone(),
+				Some(DefaultArgument::Helper {
+					function,
+					result,
+					summary,
+				}) => {
+					let mut original = source.clone();
+					original.contract = (*summary).clone();
+					original.parameters.truncate(i);
+					original.result = Type::Void;
+					let (summary, sides) =
+						self.partial_contract(&mut body, &original, &positions[..i], values, span)?;
 					let helper = self.functions.get(function.0 as usize)?.checked.as_ref()?;
 					let mut wrapper = body.clone();
 					wrapper.errors = helper.body.errors;
+					wrapper.access.interface = (*summary.access).clone();
 					let kind = ExpressionKind::Call {
 						callee: Callee::Function(function),
 						arguments: arguments.clone(),
@@ -373,6 +405,7 @@ impl<'tree> Checker<'tree> {
 					Some(DefaultArgument::Helper {
 						function,
 						result: result.map(|s| s.substitute(&sides)),
+						summary: summary.into(),
 					})
 				}
 				None => None,
@@ -384,7 +417,6 @@ impl<'tree> Checker<'tree> {
 			let local = body
 				.declare("", span, LocalKind::Parameter, Some(ty))
 				.ok()?;
-			sides.extend(body.facts.read(local));
 			arguments.push(Value::new(ExpressionKind::Local(local), ty, span).expression);
 		}
 		// When an argument is omitted after a pattern, the original

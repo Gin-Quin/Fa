@@ -1,0 +1,11 @@
+mutable items = [1]
+for number in 2..5 {
+	let old = items
+	items = [number]
+	console.log(old)
+}
+console.log(items)
+-- prints: [1]
+-- prints: [2]
+-- prints: [3]
+-- prints: [4]

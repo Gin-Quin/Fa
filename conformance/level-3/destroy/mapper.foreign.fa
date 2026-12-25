@@ -1,0 +1,13 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Problem = Errors { Failed }
+function make = (id: Integer): Handle throws Problem => {
+	if id == 3 { throw Problem.Failed }
+	Handle { id }
+}
+do {
+	let items = [1, 2, 3].map(make)
+	console.log("items", items.length)
+} catch _ => console.log("failed")
+-- prints: drop 1
+-- prints: drop 2
+-- prints: failed

@@ -1,0 +1,14 @@
+type Item = { score: Integer }
+function make = (): Item => Item { score = 3 }
+function change = (...items: Item) mutates items => {
+	for item in items {
+		item.score += 1
+		console.log(item.score)
+	}
+}
+let other = Item { score = 5 }
+change(make(), copy other) -- prints: 4
+-- prints: 6
+let indirect = change
+indirect(make())         -- prints: 4
+console.log(other.score) -- prints: 5

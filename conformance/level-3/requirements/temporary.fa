@@ -1,0 +1,10 @@
+type Data = { n: Integer }
+function show = () requires d: Data => { console.log(d.n) }
+function choose = (pick: Boolean) => {
+	provide Data = if pick { { n = 1 } } else { { n = 2 } }
+	show()
+}
+choose(true)  -- prints: 1
+choose(false) -- prints: 2
+provide Data = [Data { n = 9 }][0]
+show() -- prints: 9

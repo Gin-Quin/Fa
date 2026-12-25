@@ -1,0 +1,17 @@
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+
+mutable n = 0
+loop {
+	n += 1
+	let handle = Handle { id = n }
+	console.log("before", handle.id)
+	while (if n < 2 { continue } else if n == 2 { break } else { n > 10 }) {
+		console.log("unreachable")
+	}
+}
+console.log("done")
+-- prints: before 1
+-- prints: drop 1
+-- prints: before 2
+-- prints: drop 2
+-- prints: done

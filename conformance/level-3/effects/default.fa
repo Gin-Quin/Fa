@@ -1,0 +1,12 @@
+type Player = { score: Integer }
+function bump = (p: Player): Integer mutates p.score => {
+	p.score += 1
+	p.score
+}
+function show = (p: Player, points: Integer = bump(p)) mutates p.score => {
+	console.log(points, p.score)
+}
+mutable player: Player = { score = 3 }
+show(player)              -- prints: 4 4
+show(player, 8)           -- prints: 8 4
+console.log(player.score) -- prints: 4

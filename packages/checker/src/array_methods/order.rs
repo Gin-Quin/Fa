@@ -7,8 +7,8 @@ use fa_parser::SourceSpan;
 use super::void_block;
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, Block, ComparisonOperator, ExpressionKind, FieldPath, LocalId, Overflow,
-	PathStep, Range, Statement, Type,
+	ArithmeticOperator, Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Overflow,
+	Range, Statement, Type,
 };
 use crate::codes;
 use crate::scopes::Body;
@@ -23,19 +23,28 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let length = array.side();
-		let mut sorted = self.capture(body, array, span, true, |checker, body, local| {
-			let source = checker.local_value(body, local, span)?;
-			let action = checker.sort_by(body, source.clone(), (local, Vec::new()), order, span)?;
-			if !action.effects.completes {
-				return Some(action);
-			}
-			let ty = source.value_type();
-			let block = Block {
-				statements: vec![Statement::Expression(action.expression)],
-				result: Some(Box::new(source.expression)),
-			};
-			Some(Value::new(ExpressionKind::Do(block), ty, span).with(None, action.effects))
-		})?;
+		let mut sorted = self.capture(
+			body,
+			array.stored_collection(&self.types),
+			span,
+			true,
+			|checker, body, local| {
+				let source = checker.local_value(body, local, span)?;
+				let action = checker.sort_by(body, source.clone(), order, span)?;
+				if !action.effects.completes {
+					return Some(action);
+				}
+				let ty = source.value_type();
+				let block = Block {
+					statements: vec![Statement::Expression(action.expression)],
+					result: Some(Box::new(source.expression)),
+				};
+				Some(
+					Value::new(ExpressionKind::Sequence(block), ty, span)
+						.with(None, action.effects),
+				)
+			},
+		)?;
 		sorted.interval = Some(length.interval);
 		sorted.origin = length.origin;
 		Some(sorted)
@@ -45,7 +54,6 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		array: Value,
-		place: (LocalId, FieldPath),
 		order: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
@@ -57,7 +65,7 @@ impl<'tree> Checker<'tree> {
 		let effects = array.effects;
 		let mut sorted = self.capture(body, callback, span, true, |checker, body, local| {
 			let order = checker.local_value(body, local, span)?;
-			checker.insertion_sort(body, array, place, order, item, span)
+			checker.insertion_sort(body, array, order, item, span)
 		})?;
 		sorted.effects = effects.then(sorted.effects);
 		Some(sorted)
@@ -67,7 +75,6 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		array: Value,
-		(local, path): (LocalId, FieldPath),
 		order: Value,
 		item: Type,
 		span: SourceSpan,
@@ -95,7 +102,6 @@ impl<'tree> Checker<'tree> {
 		let integer = Type::Integer(self.integer());
 		let index = body.temporary(span, integer)?;
 		let cursor = body.temporary(span, integer)?;
-		let saved = body.temporary(span, item)?;
 		let at = |local| Value::new(ExpressionKind::Local(local), integer, span);
 		let zero = Value::integer(0.into(), integer, span);
 		let one = Value::integer(1.into(), integer, span);
@@ -118,29 +124,24 @@ impl<'tree> Checker<'tree> {
 		let read = |at| Value::array_read(array.clone(), None, at, item, span);
 		let left = read(previous.clone());
 		let right = read(at(cursor));
-		let compared =
-			order.invoke_callback(vec![left.clone(), right.clone()], count, result, span);
+		let compared = order.invoke_callback(vec![left, right], count, result, span);
 		let inverted = self.compared(vec![compared, zero], &[ComparisonOperator::Greater], span)?;
-		let write = |at: Value, value: Value| {
-			let mut path = path.clone();
-			path.push(PathStep::Index(array.value_type(), Box::new(at.expression)));
-			Statement::Assign {
-				local,
-				path,
-				value: value.expression,
-			}
-		};
+		// An exchange keeps both items live, including resources with a destructor.
+		let exchange = Value::new(
+			ExpressionKind::Call {
+				callee: Callee::Builtin(Builtin::ArraySwap),
+				arguments: vec![
+					array.expression.clone(),
+					previous.expression.clone(),
+					at(cursor).expression,
+				],
+			},
+			Type::Void,
+			span,
+		);
 		let swap = Block {
 			statements: vec![
-				Statement::Declare {
-					local: saved,
-					value: left.expression,
-				},
-				write(previous.clone(), right),
-				write(
-					at(cursor),
-					Value::new(ExpressionKind::Local(saved), item, span),
-				),
+				Statement::Expression(exchange.expression),
 				Statement::Assign {
 					local: cursor,
 					path: Vec::new(),

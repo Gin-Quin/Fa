@@ -15,7 +15,7 @@ line.start = 3 -- error: E-TYPE-1
 let fixed = Point { x = 1, y = 2 }
 fixed.x = 2 -- error: E-DECL-4
 function reset = (point: Point) => {
-	point.x = 0 -- error: E-DECL-4
+	point.x = 0 -- error: EFF003
 }
 mutable maybe = if line.start.x > 0 { fixed } else { none }
 maybe.x = 1 -- error: E-OPT-1

@@ -1,0 +1,16 @@
+type Chain = { name: String, next: Chain? }
+let chain = Chain { name = "a", next = { name = "b", next = none } }
+mutable other = copy chain
+console.log(chain == other, chain)
+other.name = "c"
+console.log(chain != other)
+
+type Tree = Union {
+	Node = { children: Array<Tree> }
+	End
+}
+let tree = Tree.Node { children = [Tree.End, Tree.Node { children = [] }] }
+console.log(tree)
+-- prints: true { name = "a", next = { name = "b", next = none } }
+-- prints: true
+-- prints: Tree.Node { children = [Tree.End, Tree.Node { children = [] }] }

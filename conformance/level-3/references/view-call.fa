@@ -1,0 +1,12 @@
+function head = (items: Array<Integer>): Array<Integer> in items throws IndexError =>
+	try items[0..2]
+function mark = (items: Array<Integer>) throws IndexError mutates items[0] => {
+	try items[0] += 5
+}
+mutable items = [1, 2, 3, 4]
+use pair = try head(items)
+try mark(pair)
+let f = head
+use other = try f(items)
+try other[1] = 9
+console.log(pair, other, items) -- prints: [6, 9] [6, 9] [6, 9, 3, 4]

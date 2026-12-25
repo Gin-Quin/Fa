@@ -175,7 +175,7 @@ impl<'tree> Checker<'tree> {
 				],
 				result: Some(Box::new(result.expression)),
 			};
-			Some(Value::new(ExpressionKind::Do(block), target, span))
+			Some(Value::new(ExpressionKind::Sequence(block), target, span))
 		})?;
 		folded.effects = effects;
 		Some(folded)
@@ -253,6 +253,7 @@ impl<'tree> Checker<'tree> {
 		let local = body.temporary(span, ty)?;
 		let result = Value::new(ExpressionKind::Local(local), ty, span);
 		let operation = method.call(vec![result.clone()], Type::Void, span);
+		let array = array.stored_collection(&self.types);
 		let block = Block {
 			statements: vec![
 				Statement::Declare {
@@ -263,8 +264,8 @@ impl<'tree> Checker<'tree> {
 			],
 			result: Some(Box::new(result.expression)),
 		};
-		let mut copy =
-			Value::new(ExpressionKind::Do(block), ty, span).with(array.interval, array.effects);
+		let mut copy = Value::new(ExpressionKind::Sequence(block), ty, span)
+			.with(array.interval, array.effects);
 		copy.origin = array.origin;
 		Some(copy)
 	}
@@ -318,17 +319,18 @@ impl<'tree> Checker<'tree> {
 		};
 		let arguments =
 			self.builtin_arguments(name, span, arguments, parameters.iter().copied())?;
-		let local = self.mutable_receiver(body, &array, name)?;
 		let mut statements = Vec::new();
+		let local = self.mutable_receiver(body, &mut array, name, &mut statements)?;
 		let path = self.writable_path(body, &mut array.expression, &mut statements)?;
 		let mut effects = array.effects;
 		let value_type = array.value_type();
 		let length = array.side();
+		let stable = matches!(value_type, Type::Array(id)
+			if id.storage == crate::checked::ArrayStorage::Growing || id.capacity().is_some());
 		let mut change = match method {
-			Change::Push | Change::Reserve if matches!(value_type, Type::Array(id) if id.storage == crate::checked::ArrayStorage::Growing) => {
-				ReferenceChange::RetainItems
-			}
-			Change::Pop => ReferenceChange::RemoveFrom(length.interval.minimum - Integer::ONE),
+			Change::Reserve if stable => ReferenceChange::Capacity,
+			Change::Push if stable => ReferenceChange::RetainItems,
+			Change::Pop => ReferenceChange::pop(length),
 			_ => ReferenceChange::Replace,
 		};
 
@@ -357,8 +359,9 @@ impl<'tree> Checker<'tree> {
 				unreachable!("array operation")
 			};
 			let call = if matches!(method, Change::Delete | Change::Take) {
-				let position = self.array_position(body, &array, method, name, arguments[0].1)?;
-				change = ReferenceChange::RemoveFrom(position.side().interval.minimum);
+				let (position, written) =
+					self.array_position(body, &array, method, name, arguments[0].1)?;
+				change = ReferenceChange::remove_from(written, position.side());
 				let result = if method == Change::Take {
 					self.types.item_type(id)
 				} else {
@@ -366,7 +369,7 @@ impl<'tree> Checker<'tree> {
 				};
 				method.call(vec![array, position], result, span)
 			} else if custom_order {
-				self.sort_by(body, array, (local, path.clone()), arguments[0].1, span)?
+				self.sort_by(body, array, arguments[0].1, span)?
 			} else {
 				self.array_call(body, array, id, (method, name), &arguments, span)?
 			};
@@ -376,7 +379,7 @@ impl<'tree> Checker<'tree> {
 			}
 			Some(call)
 		};
-		if body.invalidated(mark, local, &path, true) {
+		if body.invalidated(&self.types, mark, local, &path, true) {
 			self.error(
 				codes::CONFLICTING_CHANGE,
 				"An argument changes the receiving collection: evaluate it before the method call",
@@ -425,15 +428,19 @@ impl<'tree> Checker<'tree> {
 		method: Change,
 		name: &str,
 		argument: usize,
-	) -> Option<Value> {
+	) -> Option<(Value, Side)> {
 		let index =
 			self.array_argument(body, array, name, argument, Type::Integer(self.integer()))?;
 		if !index.effects.completes {
-			return Some(index);
+			return Some((index, Side::within(Interval::exact(0))));
 		}
 		let length = self.length(array.clone(), array.span());
 		let bounds = Bounds::new(body, length.side(), index.side(), method == Change::Insert);
-		self.checked_position(body, length, index, bounds, name)
+		let written = index.side();
+		Some((
+			self.checked_position(body, length, index, bounds, name)?,
+			written,
+		))
 	}
 
 	fn array_call(
@@ -456,7 +463,7 @@ impl<'tree> Checker<'tree> {
 			let mut args = Vec::new();
 			if method == Change::Insert {
 				let argument = arguments[usize::from(early_item.is_some())].1;
-				let position = checker.array_position(body, &array, method, name, argument)?;
+				let (position, _) = checker.array_position(body, &array, method, name, argument)?;
 				if !position.effects.completes {
 					return Some(position.after(array).at(span));
 				}
@@ -539,7 +546,7 @@ impl<'tree> Checker<'tree> {
 
 fn void_block(statements: Vec<Statement>, effects: Effects, span: SourceSpan) -> Value {
 	Value::new(
-		ExpressionKind::Do(Block {
+		ExpressionKind::Sequence(Block {
 			statements,
 			result: None,
 		}),

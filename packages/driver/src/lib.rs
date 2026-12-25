@@ -87,8 +87,13 @@ fn finish(
 				&tree.source_map,
 				overflow_checks,
 			);
-			validate(&lowered, file, evaluating)?;
-			program = Some(lowered);
+			match lowered {
+				Ok(lowered) => {
+					validate(&lowered, file, evaluating)?;
+					program = Some(lowered);
+				}
+				Err(errors) => diagnostics.extend(errors),
+			}
 		}
 	}
 	if program.is_none() && !diagnostics.iter().any(Diagnostic::is_error) {

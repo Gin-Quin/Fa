@@ -54,6 +54,7 @@ OperationNames!(Builtin,
 	ArrayTake => "array.take",
 	ArrayPop => "array.pop",
 	ArraySort => "array.sort",
+	ArraySwap => "array.swap",
 	ArrayReverse => "array.reverse"
 );
 

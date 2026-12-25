@@ -1,0 +1,10 @@
+type Item = { score: Integer }
+function bonus = (item: Item) mutates item.score => { item.score += 1 }
+function make = (): Item => Item { score = 1 }
+function run = (flag: Boolean) => {
+	mutable item = make()
+	bonus(if flag { make() } else { item })               -- error: EFF007
+	bonus(if flag { make() } else { Item { score = 2 } }) -- error: EFF007
+	bonus({ inner = make() }.inner)                       -- error: EFF007
+	console.log(item)
+}

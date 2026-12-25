@@ -351,7 +351,7 @@ impl Analysis<'_> {
 		let position = self.map.line_col(moved.start);
 		let line = position.map_or(0, |(line, _)| line + 1);
 		let (code, message) = if let Some(alias) = alias {
-			let alias = &self.function.local(alias).name;
+			let alias = places::written_name(self.function.local(alias));
 			(
 				codes::INVALIDATED_REFERENCE,
 				format!(

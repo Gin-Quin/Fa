@@ -182,3 +182,22 @@ fn a_template_without_parts_is_the_empty_string() {
 	assert_eq!(fa_ir::validate(&template), Ok(()));
 	assert_eq!(template, literal);
 }
+
+#[test]
+fn an_ownership_error_names_a_local_as_written() {
+	let source = "\
+do { let list = [0] }
+do {
+	mutable list = [0]
+	let second = list
+	list.push(1)
+}
+";
+	let tree = parse(source);
+	let program = check(&tree, Target::JavaScript).program.unwrap();
+	let errors = fa_lowering::lower(&program, "names.fa", &tree.source_map).unwrap_err();
+	assert!(
+		errors[0].message.contains("Write `copy list` "),
+		"{errors:?}"
+	);
+}

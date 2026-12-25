@@ -2,7 +2,7 @@
 //! cannot be left with a hole. Treat a read across an index as keeping the
 //! containing collection live. Follow aliases to the place they designate.
 
-use fa_ir::{Callee, Function, LocalId, Operand, PathStep, Place, Statement, Value};
+use fa_ir::{Callee, Function, Local, LocalId, Operand, PathStep, Place, Statement, Value};
 
 use super::flow::Flow;
 
@@ -189,12 +189,20 @@ pub(super) fn whole_collection(place: &mut Place) {
 	}
 }
 
+/// The IR numbers the locals of a function that have the same name.
+pub(super) fn written_name(local: &Local) -> &str {
+	local
+		.name
+		.split_once('.')
+		.map_or(&local.name, |(name, _)| name)
+}
+
 pub(super) fn name(function: &Function, place: &Place) -> String {
 	let local = function.local(place.local);
 	let mut name = if local.name.starts_with('%') {
 		"this value".to_owned()
 	} else {
-		local.name.clone()
+		written_name(local).to_owned()
 	};
 	let mut ty = &local.value_type;
 	for step in &place.path {

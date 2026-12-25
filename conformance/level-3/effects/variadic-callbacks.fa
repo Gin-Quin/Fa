@@ -1,0 +1,33 @@
+type Failure = Errors { Missing }
+type Step = (Integer) => String
+function runAll = (label: String, ...steps: Step) => {
+	for step in steps {
+		console.log(label, step(steps.length))
+	}
+}
+function attempt = (...steps: (Integer) => String throws Failure) throws Failure => {
+	for step in steps { console.log(try step(1)) }
+}
+function build = (count: Integer): Array<Step> => {
+	mutable built: Array<Step> = []
+	for i in 0..count {
+		let text = "step {i}"
+		built.push((n) => "{text} of {n}")
+	}
+	built
+}
+let suffix = "!".repeat(3)
+let some = build(2)
+runAll("none")
+runAll("some", (n) => "total {n}{suffix}", ...some, (_) => "last")
+-- prints: some total 4!!!
+-- prints: some step 0 of 4
+-- prints: some step 1 of 4
+-- prints: some last
+let run: (String, ...Step) => Void = runAll
+run("value", ...build(1), some[0] catch _ => (_) => "absent")
+-- prints: value step 0 of 2
+-- prints: value step 0 of 2
+attempt((_) => "good{suffix}", (_) => throw Failure.Missing, (_) => "never") catch error => console.log("caught", error)
+-- prints: good!!!
+-- prints: caught Failure.Missing

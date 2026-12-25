@@ -498,7 +498,7 @@ impl Writer<'_, '_> {
 		Ok(())
 	}
 
-	fn release_items_block(&mut self, array: &Word) {
+	pub fn release_items_block(&mut self, array: &Word) {
 		let items = self.load(Machine::Pointer, array);
 		self.call(&runtime::RELEASE, &[items]);
 	}

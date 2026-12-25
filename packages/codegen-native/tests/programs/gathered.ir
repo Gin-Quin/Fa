@@ -1,0 +1,17 @@
+-- The array of a variadic parameter lives for the call. The places take their items back.
+-- prints: a! [{ name = "b!" }]
+file "main.fa"
+entry main
+
+function mark(mut rows: Array<{ name: String }>): Void {
+	rows[0].name = concatenate(rows[0].name, "!")
+	rows[1].name = concatenate(rows[1].name, "!")
+}
+
+function main(): Void {
+	local first: { name: String } = record("a")
+	local second: { name: String } = record("b")
+	local more: Array<{ name: String }> = array(second)
+	call mark(gather(first, spread(more)))
+	call console.log(first.name, more)
+}

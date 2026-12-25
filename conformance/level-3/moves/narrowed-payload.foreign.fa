@@ -1,0 +1,48 @@
+-- A value narrowed to a member of a union gives this member away. The union
+-- it leaves has nothing more to destroy, wherever it is stored.
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Thing = Resource | { name: String }
+type Holder = { thing: Thing, count: Integer }
+
+function make = (value: Integer): Thing => if value > 0 { Resource { value } } else { { name = "other" } }
+
+function returned = (value: Integer): Resource? => {
+	let made = make(value)
+	if made is Resource { return made }
+	none
+}
+console.log(returned(0) is none) -- prints: true
+console.log("returned", returned(1)?.value)
+-- prints: returned 1
+-- prints: drop 1
+
+function rewrapped = (value: Integer): Holder? => {
+	let made = make(value)
+	if made is Resource { return Holder { thing = made, count = value } }
+	none
+}
+console.log("rewrapped", rewrapped(2)?.count)
+-- prints: rewrapped 2
+-- prints: drop 2
+
+function fromField = (value: Integer): Resource? => {
+	let holder = Holder { thing = make(value), count = value }
+	if holder.thing is Resource { return holder.thing }
+	none
+}
+console.log("field", fromField(3)?.value)
+-- prints: field 3
+-- prints: drop 3
+
+function replace = (value: Integer) => {
+	mutable target = Resource { value = 0 }
+	let made = make(value)
+	if made is Resource { target = made } -- prints: drop 0
+	console.log("target", target.value)
+}
+replace(4)
+-- prints: target 4
+-- prints: drop 4

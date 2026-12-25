@@ -1,0 +1,25 @@
+-- A parameter changes the payload of a narrowed union where the union keeps it.
+type Item = { value: Integer }
+type Shape = Union { Circle = Item, Square = Item, Empty }
+type Mixed = Item | String
+
+function change = (item: Item) mutates item => {
+	item.value += 1
+}
+
+mutable circle: Shape.Circle = Shape.Circle { value = 5 }
+change(circle)
+console.log(circle) -- prints: Shape.Circle { value = 6 }
+
+mutable shape: Shape = Shape.Square { value = 1 }
+if shape is Shape.Square {
+	change(shape)
+	use square = shape
+	square = Shape.Square { value = square.value + 10 }
+	change(square)
+}
+console.log(shape) -- prints: Shape.Square { value = 13 }
+
+mutable mixed: Mixed = Item { value = 1 }
+if mixed is Item { change(mixed) }
+console.log(mixed) -- prints: { value = 2 }

@@ -609,10 +609,7 @@ impl<'program> Translator<'program> {
 					.slots(arguments.len())
 					.zip(arguments)
 					.map(|((_, target), operand)| {
-						if let Operand::Move(place) = operand
-							&& !place.path.is_empty()
-							&& self.tracked[place.local.index()]
-						{
+						if let Some(place) = self.partial_move(operand) {
 							taken.push(place.clone());
 							self.convert(&Operand::Borrow(place.clone()), target)
 						} else {
@@ -1514,8 +1511,22 @@ impl<'program> Translator<'program> {
 		value
 	}
 
+	/// A part that leaves its owner must not be destroyed again with it.
+	fn partial_move<'operand>(&self, operand: &'operand Operand) -> Option<&'operand Place> {
+		match operand {
+			Operand::Move(place) if !place.path.is_empty() && self.tracked[place.local.index()] => {
+				Some(place)
+			}
+			_ => None,
+		}
+	}
+
 	/// Reading the object itself drops the enclosing tag, even for a borrowed argument.
 	fn convert(&self, operand: &Operand, target: &Type) -> Expression {
+		if let Some(place) = self.partial_move(operand) {
+			let value = self.convert(&Operand::Borrow(place.clone()), target);
+			return Expression::Take(Box::new(value), vec![place.clone()]);
+		}
 		if let Some(place) = operand.place()
 			&& converts_fields(self.place_type(place), target)
 		{
@@ -1609,12 +1620,6 @@ impl<'program> Translator<'program> {
 			Operand::Constant(Constant::Boolean(value)) => Expression::Boolean(*value),
 			Operand::Constant(Constant::String(text)) => Expression::String(text.clone()),
 			Operand::Constant(Constant::None) => Expression::Undefined,
-			Operand::Move(place) if !place.path.is_empty() && self.tracked[place.local.index()] => {
-				Expression::Take(
-					Box::new(Expression::Place(place.clone())),
-					vec![place.clone()],
-				)
-			}
 			Operand::Place(place)
 			| Operand::Copy(place)
 			| Operand::Forward(place)

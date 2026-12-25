@@ -226,12 +226,16 @@ impl<'program> Printer<'program> {
 
 	fn enter(&mut self, function: &Function) {
 		self.function = function.id;
-		self.assigned = vec![false; self.program.function(function.id).locals.len()];
-		self.references = vec![None; self.assigned.len()];
-		self.selections.clear();
-		self.rebound = vec![false; self.assigned.len()];
-		mark_assigned(&function.body, &mut self.assigned, &mut self.rebound);
 		let source = self.program.function(function.id);
+		self.references = vec![None; source.locals.len()];
+		self.selections.clear();
+		let mut assigned = vec![false; source.locals.len()];
+		let mut rebound = assigned.clone();
+		// The payload of a union can be stored as the local itself.
+		let whole = |place: &Place| self.path(place, 0).is_empty();
+		mark_assigned(&function.body, &whole, &mut assigned, &mut rebound);
+		mark_loans(&source.body, &whole, &mut assigned);
+		(self.assigned, self.rebound) = (assigned, rebound);
 		self.imports = source
 			.mutable_modules()
 			.map(|(local, id)| (local, format!("$modules[{}].value", id.index())))
@@ -245,7 +249,6 @@ impl<'program> Printer<'program> {
 				);
 			}
 		}
-		mark_loans(&source.body, &mut self.assigned);
 		for statement in &source.body.statements {
 			if let fa_ir::Statement::Expose { local, initializer } = statement
 				&& self.mutable_modules.contains(initializer)
@@ -310,6 +313,18 @@ impl<'program> Printer<'program> {
 
 	fn place(&self, place: &Place) -> String {
 		format!("{}{}", self.binding(place.local), self.path(place, 0))
+	}
+
+	/// What a place holds once its value has left. A cleanup still reads the tag
+	/// of a union whose payload is stored inline, and no alternative must match.
+	fn moved(&self, place: &Place) -> &'static str {
+		let mut inline = false;
+		place
+			.resolve_from(self.root(place.local).1, |record, _| {
+				inline = inline_data(record.value_type);
+			})
+			.expect("validated place");
+		if inline { "{}" } else { "undefined" }
 	}
 
 	fn path(&self, place: &Place, skip: usize) -> String {
@@ -1017,7 +1032,7 @@ impl<'program> Printer<'program> {
 				let value = self.expression(value, CONDITIONAL);
 				let wipe = places
 					.iter()
-					.map(|place| format!("{} = undefined;", self.place(place)))
+					.map(|place| format!("{} = {};", self.place(place), self.moved(place)))
 					.collect::<Vec<_>>()
 					.join(" ");
 				(
@@ -1737,12 +1752,16 @@ fn needs_label(body: &[Statement], label: Label, nested: bool) -> bool {
 	})
 }
 
-fn mark_loans(block: &fa_ir::Block, assigned: &mut [bool]) {
+fn mark_loans(block: &fa_ir::Block, whole: &impl Fn(&Place) -> bool, assigned: &mut [bool]) {
 	for statement in &block.statements {
 		for input in statement.inputs() {
-			if let fa_ir::Operand::Borrow(place) = input
-				&& place.path.is_empty()
-			{
+			let place = match input {
+				fa_ir::Operand::Borrow(place) => place,
+				// Leaving with its payload empties the local.
+				fa_ir::Operand::Move(place) if !place.path.is_empty() => place,
+				_ => continue,
+			};
+			if whole(place) {
 				assigned[place.local.index()] = true;
 			}
 		}
@@ -1757,10 +1776,10 @@ fn mark_loans(block: &fa_ir::Block, assigned: &mut [bool]) {
 				handler: second,
 				..
 			} => {
-				mark_loans(first, assigned);
-				mark_loans(second, assigned);
+				mark_loans(first, whole, assigned);
+				mark_loans(second, whole, assigned);
 			}
-			fa_ir::Statement::Loop { body, .. } => mark_loans(body, assigned),
+			fa_ir::Statement::Loop { body, .. } => mark_loans(body, whole, assigned),
 			_ => {}
 		}
 	}
@@ -1776,7 +1795,12 @@ fn schedules_children(body: &[Statement]) -> bool {
 	})
 }
 
-fn mark_assigned(statements: &[Statement], assigned: &mut [bool], rebound: &mut [bool]) {
+fn mark_assigned(
+	statements: &[Statement],
+	whole: &impl Fn(&Place) -> bool,
+	assigned: &mut [bool],
+	rebound: &mut [bool],
+) {
 	for statement in statements {
 		if let Statement::ClearReference(local)
 		| Statement::Resolve {
@@ -1798,12 +1822,12 @@ fn mark_assigned(statements: &[Statement], assigned: &mut [bool], rebound: &mut 
 		if let Statement::Borrow { place, .. }
 		| Statement::Resolve { owner: place, .. }
 		| Statement::Assign { place, .. } = statement
-			&& place.path.is_empty()
+			&& whole(place)
 		{
 			assigned[place.local.index()] = true;
 		}
 		for block in statement.blocks() {
-			mark_assigned(block, assigned, rebound);
+			mark_assigned(block, whole, assigned, rebound);
 		}
 	}
 }

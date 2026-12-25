@@ -113,6 +113,7 @@ version = "0.1.0"
 dependencies = [
  "fa-conformance",
  "fa-ir",
+ "fa-operations",
  "num-integer",
  "num-traits",
  "unicode-segmentation",
@@ -123,6 +124,7 @@ name = "fa-ir"
 version = "0.1.0"
 dependencies = [
  "ethnum",
+ "fa-operations",
  "num-bigint",
 ]
 
@@ -140,8 +142,13 @@ dependencies = [
 name = "fa-native-runtime"
 version = "0.1.0"
 dependencies = [
+ "fa-operations",
  "libc",
 ]
+
+[[package]]
+name = "fa-operations"
+version = "0.1.0"
 
 [[package]]
 name = "fa-parser"

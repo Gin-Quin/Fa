@@ -29,5 +29,5 @@ pub fn tag_label(tag: &str) -> &str {
 	tag.strip_prefix('.').unwrap_or(tag)
 }
 
-pub use text::{ParseError, escape, parse};
+pub use text::{ParseError, parse};
 pub use validation::{Rule, ValidationError, validate, validate_for_evaluation};

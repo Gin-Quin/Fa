@@ -4,6 +4,7 @@ members = [
     "packages/parser",
     "packages/codebase-parser",
     "packages/native-runtime",
+    "packages/operations",
     "packages/formatter",
     "packages/ir",
     "packages/checker",

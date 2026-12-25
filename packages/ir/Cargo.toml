@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 ethnum = "1.5.3"
+fa-operations = { path = "../operations" }
 num-bigint = "0.4.6"

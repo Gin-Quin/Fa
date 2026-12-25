@@ -7,7 +7,6 @@ mod printer;
 mod tokens;
 
 pub use parser::parse;
-pub use printer::escape;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParseError {

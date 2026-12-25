@@ -711,7 +711,8 @@ impl Datum<'_> {
 		output.write_char('"')?;
 		let mut start = 0;
 		for (index, unit) in text.value.iter().enumerate() {
-			if let Some(escaped) = char::from_u32(u32::from(*unit)).and_then(fa_ir::escape) {
+			if let Some(escaped) = char::from_u32(u32::from(*unit)).and_then(fa_operations::escape)
+			{
 				output.write_units(&text.value[start..index])?;
 				output.write_str(escaped)?;
 				start = index + 1;

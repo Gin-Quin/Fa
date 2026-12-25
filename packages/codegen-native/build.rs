@@ -8,8 +8,10 @@ use std::process::Command;
 fn main() {
 	let packages = PathBuf::from(variable("CARGO_MANIFEST_DIR")).join("..");
 	let runtime = packages.join("native-runtime");
-	for changed in [runtime.join("src"), runtime.join("Cargo.toml")] {
-		println!("cargo::rerun-if-changed={}", changed.display());
+	for package in [&runtime, &packages.join("operations")] {
+		for changed in [package.join("src"), package.join("Cargo.toml")] {
+			println!("cargo::rerun-if-changed={}", changed.display());
+		}
 	}
 	let manifest = packages.join("../Cargo.toml");
 	for (name, features) in [

@@ -142,7 +142,7 @@ impl Display for Quoted<'_> {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		output.write_char('"')?;
 		for character in self.0.chars() {
-			match escape(character) {
+			match fa_operations::escape(character) {
 				Some(escaped) => output.write_str(escaped)?,
 				None if character.is_control() => write!(output, "\\u{{{:x}}}", character as u32)?,
 				None => output.write_char(character)?,
@@ -150,21 +150,6 @@ impl Display for Quoted<'_> {
 		}
 		output.write_char('"')
 	}
-}
-
-/// The escape of a character inside the quoted string of a composite value, for the six
-/// characters that have one. Only the IR text form also escapes the other control characters, as
-/// Unicode escapes.
-pub fn escape(character: char) -> Option<&'static str> {
-	Some(match character {
-		'\\' => "\\\\",
-		'"' => "\\\"",
-		'\n' => "\\n",
-		'\r' => "\\r",
-		'\t' => "\\t",
-		'\0' => "\\0",
-		_ => return None,
-	})
 }
 
 impl Display for Location {

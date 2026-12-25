@@ -38,6 +38,7 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-formatter` | `packages/formatter` | `fa format` | Kept |
 | `fa-codebase-parser` | `packages/codebase-parser` | The files and folders of a package or a workspace | Kept |
 | `fa-native-runtime` | `packages/native-runtime` | The runtime linked into each [native program](native-code.md#7-the-runtime) | In progress |
+| `fa-operations` | `packages/operations` | The algorithms that the interpreter and the native runtime share, without the standard library | In progress |
 | `fa-ir` | `packages/ir` | IR types, text format and validation | Level 3 |
 | `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 3 |
 | `fa-lowering` | `packages/lowering` | Checked program to IR | Level 3 |

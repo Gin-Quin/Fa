@@ -746,11 +746,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(annotation) = annotation {
 			let written = self.reference_type(body, annotation, &value.expression)?;
 			let view = written.may_be_none() == declared.may_be_none()
-				&& self
-					.types
-					.members(&written)
-					.iter()
-					.any(|ty| matches!(ty, Type::Object(_) | Type::Array(_) | Type::Table(_)))
+				&& self.types.has_fields(written)
 				&& self.types.accepts(written, declared);
 			if view || mutable && self.without_none(written) == Some(declared) {
 				declared = written;

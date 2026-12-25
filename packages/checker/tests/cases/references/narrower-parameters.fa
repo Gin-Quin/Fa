@@ -1,0 +1,29 @@
+-- A reference parameter designates one stored type of its collection.
+type Small = { name: String }
+type Big = { name: String, size: Integer }
+type Pair = { big: Big, small: Small }
+type Two = { left: Big, right: { name: String, code: Integer } }
+type Either = { id: "a", name: String } | { id: "b", size: Integer }
+type Slim = { id: "a" } | { id: "b" }
+function read = (rows: Array<Big>, item: Small in rows) mutates item => { item.name = "a" }
+function exact = (rows: Array<Pair>, item: Small in rows) => { console.log(item) }
+function several = (rows: Array<Two>, item: Small in rows) => { console.log(item) } -- error: REF006
+function number = (rows: Array<Int32>, item: Integer in rows) => { console.log(item) } -- error: REF006
+function union = (rows: Array<Either>, item: Slim in rows) => { console.log(item) } -- error: REF006
+function absent = (rows: Array<Big>, item: Small? in rows) => { console.log(item) } -- error: REF006
+function absentNumber = (rows: Array<Integer>, item: Integer? in rows) => { console.log(item) } -- error: REF006
+function optional = (rows: Array<Big?>, item: Small? in rows) => { console.log(item) }
+function exactUnion = (rows: Array<Either>, item: Either in rows) => { console.log(item) }
+function result = (rows: Array<Big>): (Small in rows)? => rows.find((row) => row.size == 1) -- error: REF006
+type Reader = (rows: Array<Int32>, item: Integer in rows) => Void -- error: REF006
+function choose = (rows: Array<Pair>): (Small in rows)? => {
+	if rows.length > 0 { return rows[0].big } -- error: REF006
+	none
+}
+mutable rows: Array<Pair> = [{ big = { name = "a", size = 1 }, small = { name = "b" } }]
+exact(rows, rows[0].small)
+exact(rows, rows[0].big) -- error: REF006
+mutable names: Array<Big> = [{ name = "a", size = 1 }]
+use name = names[0].name
+read(names, names[0])
+console.log(name)

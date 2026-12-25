@@ -96,6 +96,7 @@ impl<'tree> Checker<'tree> {
 			item,
 			optional,
 		};
+		let selection = self.stored_selection(selection, false, self.span(annotation))?;
 		body.access.returned = Some(Box::new(Returned { owner, selection }));
 		body.access.interface.result = Some(Owner {
 			root,
@@ -180,6 +181,8 @@ impl<'tree> Checker<'tree> {
 		if let Some(local) = place(&value.expression, Some(&mut path))
 			&& body.proves_owner(&self.types, owner, &prefix, local, &path)
 		{
+			let selection = result.selection;
+			self.check_stored_type(body, value, (local, &path), selection)?;
 			let (_, paths) = body.expand_paths(&self.types, local, &path);
 			for path in paths {
 				let owner = crate::references::owner_path(&path)?;

@@ -3,7 +3,9 @@
 
 use std::collections::HashSet;
 
-use super::{Access, Root, Step};
+use fa_parser::SourceSpan;
+
+use super::{Access, Root, Step, StructuralView};
 use crate::check::Checker;
 use crate::checked::{
 	Dependent, Expression, ExpressionKind, LocalId, Owner, PathStep, Selection, Type, Types,
@@ -36,17 +38,12 @@ impl Access {
 	}
 }
 
-/// The places that an argument `item in owner` may designate, as far as the types tell.
-#[derive(Default)]
-struct Places {
-	writable: bool,
-	/// An element of a set, a key, a read-only field, or a place with a narrower type.
-	restricted: bool,
-}
-
-impl Places {
-	fn of(types: &Types, selection: Selection) -> Self {
-		let mut pending = match selection.owner {
+impl Selection {
+	/// The places that an argument `item in owner` may designate, as far as the types tell: the
+	/// type that each one stores, and whether it can be written. An element of a set, a key and a
+	/// read-only field can't.
+	fn places(self, types: &Types) -> Vec<(Type, bool)> {
+		let mut pending = match self.owner {
 			Type::Array(id) => vec![(types.item_type(id), true)],
 			Type::Table(id) => match types.map_pair(id) {
 				Some((key, value)) => vec![(key, false), (value, true)],
@@ -54,16 +51,18 @@ impl Places {
 			},
 			_ => Vec::new(),
 		};
-		let mut places = Self::default();
+		let mut places = Vec::new();
 		let mut seen = HashSet::new();
 		while let Some((place, writable)) = pending.pop() {
 			if !seen.insert((place, writable)) {
 				continue;
 			}
 			for &held in types.members(&place) {
-				if types.accepts(selection.item, held) {
-					places.writable |= writable;
-					places.restricted |= !writable || ![place, held].contains(&selection.item);
+				let fits = [place, held]
+					.into_iter()
+					.filter(|&ty| types.accepts(self.item, ty));
+				if let Some(stored) = fits.max_by_key(|&ty| (ty == self.item, ty == place)) {
+					places.push((stored, writable));
 				}
 				match held {
 					Type::Object(id) => pending.extend(
@@ -80,18 +79,94 @@ impl Places {
 	}
 }
 
+impl<'tree> Checker<'tree> {
+	/// The same selection with the type that the collection stores. A parameter can hide some
+	/// fields of its place when the types alone tell what the place stores, and when reading them
+	/// needs no conversion.
+	pub(super) fn stored_selection(
+		&mut self,
+		selection: Selection,
+		is_parameter: bool,
+		span: SourceSpan,
+	) -> Option<Selection> {
+		let Selection { owner, item, .. } = selection;
+		let mut stored: Vec<Type> = selection
+			.places(&self.types)
+			.into_iter()
+			.map(|place| place.0)
+			.collect();
+		stored.extend(self.types.accepts(item, owner).then_some(owner));
+		if stored.is_empty() || stored.contains(&item) {
+			return Some(selection);
+		}
+		let first = stored[0];
+		let adds_none = item.may_be_none() && !first.may_be_none();
+		if is_parameter
+			&& !adds_none
+			&& self.types.has_fields(item)
+			&& !self.types.changes_records(first, item)
+			&& stored.iter().all(|&ty| ty == first)
+		{
+			return Some(Selection {
+				item: first,
+				..selection
+			});
+		}
+		let mut message = format!(
+			"A reference has the type of its place, and {} doesn't store {}",
+			self.describe(owner),
+			self.describe(item)
+		);
+		if adds_none {
+			message.push_str(". Write `(T in place)?` for a reference that may be absent");
+		}
+		self.error(codes::REFERENCE_TYPE, message, span);
+		None
+	}
+
+	/// The types of a signature say which type a selected place stores.
+	pub(super) fn check_stored_type(
+		&mut self,
+		body: &Body,
+		value: &Value,
+		(local, path): (LocalId, &[PathStep]),
+		selection: Selection,
+	) -> Option<()> {
+		let stored = body
+			.storage(&self.types, local, path)
+			.or_else(|| self.place_type(body, local, path))
+			.unwrap_or(value.value_type());
+		if stored == selection.item || self.without_none(stored) == Some(selection.item) {
+			return Some(());
+		}
+		self.error(
+			codes::REFERENCE_TYPE,
+			format!(
+				"This place holds {}, but the signature designates {}",
+				self.describe(stored),
+				self.describe(selection.item)
+			),
+			value.span(),
+		);
+		None
+	}
+}
+
 impl Dependent {
 	/// Whether the item is always an element of a set or a key of a map.
 	pub(super) fn is_read_only(&self, types: &Types) -> bool {
 		matches!(self.selection.owner, Type::Table(_))
-			&& !Places::of(types, self.selection).writable
+			&& !self.selection.places(types).iter().any(|place| place.1)
 	}
 
 	/// A caller checks the places a function names. One that only names the owner must be able to
 	/// write the item wherever it is.
 	pub(super) fn changes_with_owner(&self, types: &Types) -> bool {
-		let places = Places::of(types, self.selection);
-		places.writable && !places.restricted
+		let places = self.selection.places(types);
+		!places.is_empty()
+			&& places
+				.iter()
+				.all(|&place| place == (self.selection.item, true))
 	}
 }
 
@@ -111,7 +186,7 @@ impl<'tree> Checker<'tree> {
 	pub(super) fn wrapper_dependencies(
 		&mut self,
 		body: &mut Body<'tree>,
-		span: fa_parser::SourceSpan,
+		span: SourceSpan,
 	) -> Option<()> {
 		for (position, dependent) in body.access.interface.dependencies.clone() {
 			let slot = LocalId(position as u32);
@@ -119,19 +194,20 @@ impl<'tree> Checker<'tree> {
 				Owner::Parameter(i) => LocalId(i as u32),
 				Owner::Module(id) => self.module_local(body, self.globals.name_of(id)?)?,
 			};
-			self.bind_dependency(body, root, slot, &dependent, span);
+			self.bind_dependency(body, root, slot, &dependent, span)?;
 		}
 		Some(())
 	}
 
+	/// The parameter can show fewer fields than its place stores.
 	fn bind_dependency(
-		&self,
+		&mut self,
 		body: &mut Body,
 		root: LocalId,
 		slot: LocalId,
 		dependency: &Dependent,
-		span: fa_parser::SourceSpan,
-	) {
+		span: SourceSpan,
+	) -> Option<()> {
 		let key = Expression {
 			kind: ExpressionKind::Local(slot),
 			value_type: Type::Integer(self.integer()),
@@ -152,6 +228,20 @@ impl<'tree> Checker<'tree> {
 		body.facts
 			.references
 			.dependent(slot, root, path, selection.item, selection.optional);
+		let visible = body.local(slot)?.value_type?;
+		let storage = if selection.optional {
+			self.optional(selection.item)
+		} else {
+			selection.item
+		};
+		if visible != storage {
+			let view = StructuralView {
+				storage,
+				input: None,
+			};
+			body.access.views.insert(slot, view);
+		}
+		Some(())
 	}
 
 	pub(crate) fn dependent_type(&self, index: usize) -> Option<(usize, usize, bool)> {
@@ -241,16 +331,17 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			let selection = Selection {
+				owner: ty,
+				item,
+				optional,
+			};
 			let dependent = Dependent {
 				owner,
 				fields,
-				selection: Selection {
-					owner: ty,
-					item,
-					optional,
-				},
+				selection: self.stored_selection(selection, true, self.span(type_expression))?,
 			};
-			self.bind_dependency(start, root, LocalId(position as u32), &dependent, span);
+			self.bind_dependency(start, root, LocalId(position as u32), &dependent, span)?;
 			start
 				.access
 				.interface
@@ -303,6 +394,7 @@ impl<'tree> Checker<'tree> {
 				&& let Some(local) = place(&given.expression, Some(&mut suffix))
 				&& body.proves_owner(&self.types, root, &prefix, local, &suffix)
 			{
+				self.check_stored_type(body, given, (local, &suffix), dependent.selection)?;
 				continue;
 			}
 			self.error(

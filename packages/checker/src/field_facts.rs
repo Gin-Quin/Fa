@@ -238,10 +238,11 @@ impl<'tree> Checker<'tree> {
 		local: LocalId,
 		path: &[PathStep],
 	) -> Option<Type> {
-		if path.is_empty() {
-			body.local(local)?.value_type
-		} else {
-			self.field_type(path)
+		match path.last() {
+			None => body.local(local)?.value_type,
+			Some(PathStep::Index(ty, _)) => self.types.collection_item(*ty),
+			Some(PathStep::View(ty, _)) => Some(*ty),
+			Some(_) => self.field_type(path),
 		}
 	}
 

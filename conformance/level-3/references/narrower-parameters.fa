@@ -1,0 +1,43 @@
+-- A reference parameter can show fewer fields than its place stores. A write changes the place.
+type Small = { name: String }
+type Big = { name: String, size: Integer }
+type Reader = (rows: Array<Big>, item: Small in rows) => Void
+
+function read = (rows: Array<Big>, item: Small in rows) => { console.log(item, item == Small { name = "a" }) }
+function maybe = (rows: Array<Big>, item: (Small in rows)?) => { console.log(item) }
+function some = (rows: Array<Big>, part: Array<Small> in rows) => { console.log(part) }
+function rename = (rows: Array<Big>, item: Small in rows, name: String) mutates item => { item.name = name }
+function renameWithOwner = (rows: Array<Big>, item: Small in rows) mutates rows => {
+	item.name = "owner"
+	console.log(rows)
+}
+function forward = (rows: Array<Big>, item: Small in rows) mutates item => {
+	rename(rows, item, "forward")
+	use alias = item
+	let saved = item
+	alias.name += "!"
+	console.log(alias, saved)
+}
+function value = (rows: Map<String, Big>, item: Small in rows) mutates item => { item.name += "?" }
+
+mutable rows: Array<Big> = [{ name = "a", size = 1 }]
+read(rows, rows[0]) -- prints: { name = "a" } true
+maybe(rows, rows[0]) -- prints: { name = "a" }
+maybe(rows, none) -- prints: none
+maybe(rows, rows.find((row) => row.size == 1)) -- prints: { name = "a" }
+some(rows, rows[..]) -- prints: [{ name = "a" }]
+rename(rows, rows[0], "b")
+console.log(rows) -- prints: [{ name = "b", size = 1 }]
+renameWithOwner(rows, rows[0]) -- prints: [{ name = "owner", size = 1 }]
+for row in rows {
+	forward(rows, row) -- prints: { name = "forward!" } { name = "forward" }
+	console.log(row) -- prints: { name = "forward!", size = 1 }
+	use view: Small = row
+	rename(rows, view, "view")
+	console.log(row, view) -- prints: { name = "view", size = 1 } { name = "view" }
+	let reader: Reader = read
+	reader(rows, view) -- prints: { name = "view" } false
+}
+mutable map: Map<String, Big> = [("k", { name = "a", size = 1 })]
+for (_key, item) in map { value(map, item) }
+console.log(map) -- prints: [("k", { name = "a?", size = 1 })]

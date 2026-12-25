@@ -61,6 +61,13 @@ impl Body<'_> {
 }
 
 impl Types {
+	/// Whether a reference of this type can hide fields of its place.
+	pub(crate) fn has_fields(&self, ty: Type) -> bool {
+		self.members(&ty)
+			.iter()
+			.any(|ty| matches!(ty, Type::Object(_) | Type::Array(_) | Type::Table(_)))
+	}
+
 	fn view_step(&self, storage: Type, step: &PathStep) -> Option<(PathStep, Type)> {
 		match step {
 			PathStep::Field(ty @ Type::Object(view), position) => {
@@ -161,11 +168,7 @@ impl Checker<'_> {
 			return Some(());
 		};
 		self.writable_fields(&body.storage_path(&self.types, local, path), span)?;
-		let written = match path.last() {
-			None => body.local(local)?.value_type?,
-			Some(PathStep::Index(ty, _)) => self.types.collection_item(*ty)?,
-			Some(_) => self.field_type(path).unwrap_or(stored),
-		};
+		let written = self.place_type(body, local, path).unwrap_or(stored);
 		self.writable_type(stored, written, span)
 	}
 

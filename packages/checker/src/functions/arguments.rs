@@ -683,7 +683,7 @@ impl<'tree> Checker<'tree> {
 
 	/// A fact can name the alternative of a bound argument, but its parameter receives the
 	/// layout of the whole union.
-	fn whole_argument(
+	pub(crate) fn whole_argument(
 		&mut self,
 		body: &mut Body<'tree>,
 		local: LocalId,
@@ -691,17 +691,14 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let value = self.local_value(body, local, span)?;
-		if value.value_type() == expected
-			|| !self.types.has_object_choice(expected)
-			|| body.local(local)?.value_type != Some(expected)
+		if let Type::Union(union) = expected
+			&& value.value_type() != expected
+			&& self.types.has_object_choice(expected)
+			&& body.local(local)?.value_type == Some(expected)
 		{
-			return Some(value);
+			return Some(value.widened(self, union));
 		}
-		let side = value.saved(self, &mut body.facts, expected);
-		let mut whole = Value::new(ExpressionKind::Local(local), expected, span);
-		whole.interval = Some(side.interval);
-		whole.origin = side.origin;
-		Some(whole)
+		Some(value)
 	}
 
 	/// Hold a value until the call: a compound value is lent where it is.

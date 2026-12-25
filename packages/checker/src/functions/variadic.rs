@@ -159,14 +159,14 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			let expression = if let Some(statements) = &mut bindings {
-				let span = value.span();
+				let (span, ty) = (value.span(), value.value_type());
 				let local = if mutable || crate::iteration::place_root(&value.expression).is_some()
 				{
 					self.borrow_argument(body, value, statements)?
 				} else {
-					self.bind_argument(body, value.value_type(), value, statements)?
+					self.bind_argument(body, ty, value, statements)?
 				};
-				self.local_value(body, local, span)?.expression
+				self.whole_argument(body, local, ty, span)?.expression
 			} else {
 				value.expression
 			};

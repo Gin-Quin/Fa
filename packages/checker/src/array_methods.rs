@@ -434,7 +434,7 @@ impl<'tree> Checker<'tree> {
 			if !is_constant(&value.expression) {
 				let span = value.span();
 				let local = self.bind_argument(body, expected, value, statements)?;
-				value = self.local_value(body, local, span)?;
+				value = self.whole_argument(body, local, expected, span)?;
 			}
 			values[position] = Some(value);
 		}

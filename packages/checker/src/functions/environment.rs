@@ -14,7 +14,7 @@ impl<'tree> Checker<'tree> {
 	/// Resolve candidates in the enclosing lexical scope. Only reads in
 	/// the checked body become captures, so shadowing does not copy a value.
 	pub(super) fn enclose(
-		&self,
+		&mut self,
 		body: &mut Body<'tree>,
 		outer: &Body<'tree>,
 		root: usize,
@@ -25,16 +25,20 @@ impl<'tree> Checker<'tree> {
 			let node = syntax::node(self.tree, index);
 			if let Some(name) = syntax::identifier(self.tree, index) {
 				let text = self.text(name);
-				if body.lookup(text).is_none()
-					&& let Some(local) = outer.lookup(text)
-					// The body reads a shared value itself, even when it is stored.
-					&& (!outer.is_module(local) || outer.facts.references.contains(local))
+				if body.lookup(text).is_some() {
+					continue;
+				}
+				// The body reads a shared value itself, even when it is stored.
+				let captured = outer.lookup(text).filter(|&local| {
+					!outer.is_module(local) || outer.facts.references.contains(local)
+				});
+				if let Some(local) = captured {
+					capture(body, outer, local, text, name.span(), escapes);
+				} else if let Some(local) = self.connected_module(outer, text)
+					&& outer.keeps(local)
+					&& let Some(inner) = self.environment(body, outer, local)
 				{
-					let inner = capture(body, outer, local, text, name.span());
-					// An escaping closure owns snapshots of all its captures.
-					if let Some(inner) = inner.filter(|_| escapes || outer.keeps(local)) {
-						adopt(body, outer, inner, local);
-					}
+					adopt(body, outer, inner, local);
 				}
 			}
 			pending.extend(node.children());
@@ -107,9 +111,16 @@ impl<'tree> Checker<'tree> {
 			.locals
 			.iter()
 			.position(|state| state.capture_from == Some(source));
-		known
-			.map(|position| LocalId(position as u32))
-			.or_else(|| capture(body, outer, source, "", outer.local(source)?.name_span))
+		known.map(|position| LocalId(position as u32)).or_else(|| {
+			capture(
+				body,
+				outer,
+				source,
+				"",
+				outer.local(source)?.name_span,
+				false,
+			)
+		})
 	}
 }
 
@@ -119,6 +130,7 @@ fn capture<'tree>(
 	source: LocalId,
 	name: &'tree str,
 	span: SourceSpan,
+	escapes: bool,
 ) -> Option<LocalId> {
 	let state = outer.local(source)?;
 	let local = body
@@ -131,6 +143,10 @@ fn capture<'tree>(
 	}
 	inner.direct_function = state.direct_function;
 	inner.local_function = state.local_function.clone();
+	// An escaping closure owns snapshots of all its captures.
+	if escapes || outer.keeps(source) {
+		adopt(body, outer, local, source);
+	}
 	Some(local)
 }
 

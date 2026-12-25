@@ -77,3 +77,24 @@ function found = () => {
 }
 found()
 -- prints: [{ score = 0, name = none }, { score = 6, name = none }]
+
+-- A module value and a place inside an unchanged value are kept too.
+let greeting = player(3)
+let groups = [[1, 2], [3, 4, 5]]
+function places = (rows: Array<Array<Integer>>) => {
+	if greeting.name is not none { console.log([1].map((x) => greeting.name.length + x)) }
+	for group in groups {
+		if group.length > 2 {
+			function last = () => [1].map((x) => group[2] + x)
+			console.log(last())
+		}
+	}
+	if rows.length == 0 { return }
+	use row = rows[0]
+	if row.length > 1 { console.log([1].map((x) => row[1] + x)) }
+}
+places(groups)
+-- prints: [2]
+-- prints: [6]
+-- prints: [3]
+if greeting.name is not none { console.log([1].map((x) => greeting.name.length + x)) } -- prints: [2]

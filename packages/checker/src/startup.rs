@@ -156,6 +156,14 @@ impl<'tree> Checker<'tree> {
 		true
 	}
 
+	/// The local of a module value that this body already reads.
+	pub(crate) fn connected_module(&self, body: &Body, text: &str) -> Option<LocalId> {
+		let name = self.global_named(body, text)?;
+		let mut modules = body.modules.iter();
+		let (local, _) = modules.find(|(_, id)| self.globals.name_of(*id) == Some(name))?;
+		Some(*local)
+	}
+
 	pub fn module_local(&mut self, body: &mut Body<'tree>, name: Name) -> Option<LocalId> {
 		let mut init = self.initializer(name)?;
 		if let Some(&(local, _)) = body.modules.iter().find(|(_, id)| *id == init.id) {

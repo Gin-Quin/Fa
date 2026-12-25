@@ -234,6 +234,11 @@ impl References {
 		}
 	}
 
+	/// The local that holds the place behind this name.
+	pub(crate) fn root(&self, local: LocalId) -> Option<LocalId> {
+		self.0.get(&local).map(|reference| reference.root)
+	}
+
 	pub(crate) fn selection(
 		&self,
 		alias: LocalId,

@@ -82,3 +82,25 @@ function key = (scores: Map<String, Integer>, one: String, other: String) mutate
 	}
 	write() -- error: EFF004
 }
+
+mutable shared: Integer? = 3
+function clear = () mutates shared => { shared = none }
+function module = () mutates shared => {
+	if shared is not none {
+		console.log([1].map((x) => {
+			clear()
+			shared + x -- error: E-OPT-1
+		}))
+	}
+}
+
+function moved = (rows: Array<Array<Integer>>) => {
+	if rows.length < 2 { return }
+	mutable use row = rows[0]
+	if row.length > 1 {
+		[0, 1].map((x) => {
+			reuse row = rows[1]
+			row[1] + x -- error: E-ERR-3
+		})
+	}
+}

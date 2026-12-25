@@ -435,15 +435,14 @@ fn the_native_target_gives_an_executable() {
 	assert_eq!(run, stopped);
 	assert_eq!(files(&temporary), [".keep"]);
 
-	let build = [
-		"build",
-		"--target=native",
-		"--overflow-checks=true",
-		"examples/main.fa",
-	];
-	assert_eq!(fa(&folder, &build), outcome(0, "", ""));
+	let build = ["build", "--target=native", "examples/main.fa"];
+	let checked = [&build[..], &["--overflow-checks=true"]].concat();
+	let wrapped = outcome(0, "before\n9007199254740992\n-9223372036854775808\n", "");
 	let executable = folder.join("examples/build/native/main");
-	assert_eq!(finish(&mut Command::new(executable)), stopped);
+	for (build, expected) in [(&build[..], wrapped), (&checked, stopped)] {
+		assert_eq!(fa(&folder, build), outcome(0, "", ""));
+		assert_eq!(finish(&mut Command::new(&executable)), expected);
+	}
 	let llvm = fa(&folder, &["compiler", "llvm", "examples/main.fa"]);
 	assert!(llvm.output.contains("define i32 @fa_entry()"), "{llvm:?}");
 }
@@ -641,6 +640,7 @@ test skip "not ready" { console.log("never") }
 	let folder = folder("test-passing", &[("math.test.fa", source)]);
 	for arguments in [
 		&["test", "math.test.fa"][..],
+		&["test", "--target=native", "math.test.fa"],
 		&["compiler", "interpret", "math.test.fa"],
 	] {
 		assert_eq!(
@@ -655,7 +655,7 @@ test skip "not ready" { console.log("never") }
 }
 
 #[test]
-fn assertion_and_error_failures_leave_the_next_test_runnable_on_both_engines() {
+fn assertion_and_error_failures_leave_the_next_test_runnable_on_every_engine() {
 	let source = r#"type Problem = Errors { Missing }
 function missing = (): Integer throws Problem => { throw Problem.Missing }
 function observe = (n: Integer): Integer => {
@@ -678,6 +678,7 @@ test "recovers" {
 	let errors = "stop: assertion failed: 0 < observe(n) <= observe(5)\n  left: 0\n  right: 0\n  at checks.test.fa:8:2\nstop: assertion failed: 0 < observe(n) <= observe(5)\n  left: 6\n  right: 5\n  at checks.test.fa:8:2\nerror: Problem.Missing\n";
 	for arguments in [
 		&["test", "checks.test.fa"][..],
+		&["test", "--target=native", "checks.test.fa"],
 		&["compiler", "interpret", "checks.test.fa"],
 	] {
 		assert_eq!(fa(&folder, arguments), outcome(1, output, errors));
@@ -1116,6 +1117,15 @@ export function = (arguments: Array<String>): Integer => {
 	);
 	for command in [
 		&["run", "main.fa", "--", "--flag", "a b", ""][..],
+		&[
+			"run",
+			"--target=native",
+			"main.fa",
+			"--",
+			"--flag",
+			"a b",
+			"",
+		],
 		&["compiler", "interpret", "main.fa", "--flag", "a b", ""],
 	] {
 		assert_eq!(

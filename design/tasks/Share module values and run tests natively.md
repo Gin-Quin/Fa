@@ -1,12 +1,10 @@
 ---
-status: backlog
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
 tags: [compiler, level-4, native, modules]
 ids: []
-depends-on:
-  - "[[Call function values natively]]"
 ---
 
 # Share module values and run tests natively

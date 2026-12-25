@@ -46,7 +46,6 @@ level-1/union-scalars.ir
 level-1/union-views.ir
 level-1/utf8.ir
 level-1/wide-indices.ir
-level-2/arguments.ir
 level-2/closures.ir
 level-2/table-lookup.ir
 level-2/table-union.ir

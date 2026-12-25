@@ -62,6 +62,13 @@ impl Owners {
 			Cow::Borrowed(place)
 		}
 	}
+
+	/// Whether a place is a view step, which shows a part of its owner and has no slot.
+	pub fn is_part(&self, place: &Place) -> bool {
+		let place = self.resolve(place);
+		let step = (place.path.iter()).rfind(|step| !step.is_narrowing());
+		matches!(step, Some(PathStep::View(_)))
+	}
 }
 
 impl Validator<'_, '_> {

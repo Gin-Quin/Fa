@@ -748,10 +748,7 @@ impl<'program> Validator<'program, '_> {
 			self.report(Rule::Ownership, "a read-only view cannot be assigned");
 		}
 		if writing && field {
-			if matches!(
-				self.owners.resolve(place).path.last(),
-				Some(PathStep::View(_))
-			) {
+			if self.owners.is_part(place) {
 				self.report(Rule::Ownership, "a view cannot be replaced");
 			}
 			self.write_through(place);

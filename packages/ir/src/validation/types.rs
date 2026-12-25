@@ -153,6 +153,9 @@ impl Validator<'_, '_> {
 			return None;
 		};
 		self.write_through(change.place);
+		if self.owners.is_part(change.place) {
+			self.report(Rule::Ownership, format!("a view cannot receive {method}"));
+		}
 		let array = self.place(change.place, false);
 		for index in change.indices {
 			self.index(index, Rule::CallArguments);

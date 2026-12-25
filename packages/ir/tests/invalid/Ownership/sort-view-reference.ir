@@ -1,0 +1,8 @@
+file "view.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(3, 2, 1)
+	borrow part: Array<Int53> = items[view:0:2]
+	call array.sort(part)
+}

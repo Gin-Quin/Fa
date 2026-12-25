@@ -62,8 +62,8 @@ function live = (start: Holder?) => {
 }
 live(make("b"))
 -- prints: 2 other b
--- prints: close b
 -- prints: close other b
+-- prints: close b
 live(none) -- prints: nothing none
 
 function store = (name: String) => {
@@ -82,11 +82,11 @@ store("c")
 -- prints: close other c
 -- prints: record c
 -- prints: show c default
--- prints: close c
 -- prints: close other c
+-- prints: close c
 -- prints: show c named
--- prints: close c
 -- prints: close other c
+-- prints: close c
 -- prints: close other c
 -- prints: c
 -- prints: close c

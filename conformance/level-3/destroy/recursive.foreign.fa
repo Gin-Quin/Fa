@@ -8,7 +8,7 @@ do {
 	console.log("done")
 }
 -- prints: done
--- prints: drop 3
--- prints: drop 2
--- prints: drop 1
 -- prints: drop 0
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 3

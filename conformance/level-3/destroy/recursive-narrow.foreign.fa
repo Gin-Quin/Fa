@@ -7,8 +7,8 @@ do {
 	let visible: Small = head
 	console.log("kept", visible.kept.id, visible.next?.kept.id)
 }
--- prints: drop 5
 -- prints: drop 7
+-- prints: drop 5
 -- prints: kept 4 6
--- prints: drop 4
 -- prints: drop 6
+-- prints: drop 4

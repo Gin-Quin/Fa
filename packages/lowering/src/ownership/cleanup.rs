@@ -341,8 +341,10 @@ impl Plans<'_> {
 		}
 		match ty {
 			Type::Object(id) => {
+				// The last field goes first, like locals. A recursive type
+				// already runs its deferred children from the last one.
 				let mut fields = self.field_drops(id, kept, recursive);
-				if recursive {
+				if !recursive {
 					fields.reverse();
 				}
 				out.append(&mut fields);

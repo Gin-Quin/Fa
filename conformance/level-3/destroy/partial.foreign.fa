@@ -15,10 +15,10 @@ run(false)
 -- prints: drop 1
 -- prints: 2
 -- prints: end
--- prints: drop 3
 -- prints: drop 2
+-- prints: drop 3
 -- prints: 2
 -- prints: drop 1
 -- prints: end
--- prints: drop 3
 -- prints: drop 2
+-- prints: drop 3

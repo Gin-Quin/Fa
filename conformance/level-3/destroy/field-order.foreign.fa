@@ -1,0 +1,91 @@
+-- The destructor of a value runs before those of its fields, and the last field
+-- goes first, like the locals of a block. A collection starts with its first
+-- item. A recursive type follows the same order.
+type Part = { name: String, function destroy = (self) => console.log(self.name) }
+type Whole = {
+	first: Part
+	second: Part
+	function destroy = (self) => console.log("whole", self.first.name)
+}
+type Group = { before: Part, wholes: Array<Whole>, pair: Tuple<Part, Part>, after: Part? }
+type Node = {
+	first: Part
+	children: Array<Node>
+	last: Part
+	function destroy = (self) => console.log("node", self.first.name)
+}
+type Choice = Union { Two = { left: Part, right: Part }, Nothing }
+function part = (name: String): Part => Part { name }
+function whole = (name: String): Whole => Whole {
+	first = part("{name}1")
+	second = part("{name}2")
+}
+function leaf = (name: String): Node => Node {
+	first = part("{name}1")
+	children = []
+	last = part("{name}2")
+}
+do {
+	let _group = Group {
+		before = part("before")
+		wholes = [whole("a"), whole("b")]
+		pair = (part("left"), part("right"))
+		after = part("after")
+	}
+	console.log("group")
+}
+-- prints: group
+-- prints: after
+-- prints: right
+-- prints: left
+-- prints: whole a1
+-- prints: a2
+-- prints: a1
+-- prints: whole b1
+-- prints: b2
+-- prints: b1
+-- prints: before
+do {
+	let _root = Node {
+		first = part("root1")
+		children = [leaf("x"), leaf("y")]
+		last = part("root2")
+	}
+	console.log("tree")
+}
+-- prints: tree
+-- prints: node root1
+-- prints: root2
+-- prints: node x1
+-- prints: x2
+-- prints: x1
+-- prints: node y1
+-- prints: y2
+-- prints: y1
+-- prints: root1
+do {
+	let _map = [("key", whole("m"))]
+	let _choice = Choice.Two { left = part("l"), right = part("r") }
+	console.log("rest")
+}
+-- prints: rest
+-- prints: r
+-- prints: l
+-- prints: whole m1
+-- prints: m2
+-- prints: m1
+do {
+	let group = Group {
+		before = part("before")
+		wholes = []
+		pair = (part("left"), part("right"))
+		after = part("after")
+	}
+	let _taken = group.pair
+	console.log("taken")
+}
+-- prints: taken
+-- prints: right
+-- prints: left
+-- prints: after
+-- prints: before

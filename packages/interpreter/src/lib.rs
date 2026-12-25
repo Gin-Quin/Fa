@@ -2033,6 +2033,17 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			&& full != shape
 			&& let (Some(fields), Some(view)) = (full.fields(), shape.fields())
 		{
+			// A narrower item type allows changes of the items, never of the array itself.
+			if let Type::Array(_) = full {
+				if original.value.len() != updated.value.len() {
+					return Err(self.internal_error("a narrower view changed an array's length"));
+				}
+				let items = original.value.iter().zip(updated.value.iter());
+				return self.record(
+					full,
+					items.map(|(old, new)| self.merge_view(old, new.clone())),
+				);
+			}
 			return self.record_fields(
 				full,
 				fields.iter().enumerate().map(|(index, field)| {

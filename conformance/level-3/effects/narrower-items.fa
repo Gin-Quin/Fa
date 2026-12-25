@@ -1,0 +1,36 @@
+-- A function that sees fewer fields changes the items of an array where they are.
+type Leaf = { name: String }
+type Branch = { name: String, leaves: Array<Leaf> }
+type NumberedLeaf = { id: Integer, name: String }
+type NumberedBranch = { id: Integer, name: String, leaves: Array<NumberedLeaf> }
+function renameLeaves = (branch: Branch) mutates branch.leaves[..].name => {
+	for leaf in branch.leaves { leaf.name += "!" }
+}
+function renameBranch = (branch: Branch): Integer mutates branch.name => {
+	branch.name = "branch"
+	branch.leaves.length
+}
+mutable branch: NumberedBranch = {
+	id = 1
+	name = "a"
+	leaves = [{ id = 2, name = "b" }, { id = 3, name = "c" }]
+}
+console.log(renameBranch(branch)) -- prints: 2
+renameLeaves(branch)
+console.log(branch) -- prints: { id = 1, name = "branch", leaves = [{ id = 2, name = "b!" }, { id = 3, name = "c!" }] }
+
+type Tree = { name: String, children: Array<Tree> }
+type NumberedTree = { id: Integer, name: String, children: Array<NumberedTree> }
+function renameTree = (tree: Tree) mutates tree.name, tree.children[..].children[..].name => {
+	tree.name = "root"
+	for child in tree.children {
+		for leaf in child.children { leaf.name = "leaf" }
+	}
+}
+mutable tree: NumberedTree = {
+	id = 1
+	name = "a"
+	children = [{ id = 2, name = "b", children = [{ id = 3, name = "c", children = [] }] }]
+}
+renameTree(tree)
+console.log(tree) -- prints: { id = 1, name = "root", children = [{ id = 2, name = "b", children = [{ id = 3, name = "leaf", children = [] }] }] }

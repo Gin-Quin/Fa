@@ -45,6 +45,8 @@ pub struct Program {
 	pub types: Types,
 	/// Declarations and generated functions, indexed by their stable IDs.
 	pub functions: Vec<Function>,
+	/// The storage of the module values, indexed by their stable IDs.
+	pub modules: Vec<Module>,
 	/// End of the concrete declarations. Checking a generic type can
 	/// append methods that exist only to validate their ownership rules.
 	pub executable: Executable,
@@ -84,6 +86,21 @@ pub struct FunctionId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LocalId(pub u32);
 
+/// The position of a module value in [`Program::modules`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ModuleId(pub u32);
+
+/// A value that lives as long as the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Module {
+	pub value_type: Type,
+	/// Computes the value before the entry starts. A top-level value without
+	/// one starts with the statement of the entry that declares it.
+	pub initializer: Option<FunctionId>,
+	/// The storage of a reference is the path from its owner to its place.
+	pub selection: Option<Selection>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
 	pub name: String,
@@ -106,7 +123,7 @@ pub struct Body {
 	pub locals: Vec<Local>,
 	/// Entry points initialize and expose these bindings in order. Other bodies
 	/// read each value from the entry point when called.
-	pub modules: Vec<(LocalId, FunctionId)>,
+	pub modules: Vec<(LocalId, ModuleId)>,
 	/// A call here runs a function read from storage, which can use any module value.
 	pub runs_unknown: bool,
 	pub block: Block,
@@ -1699,7 +1716,7 @@ impl Dependent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
 	Parameter(usize),
-	Module(FunctionId),
+	Module(ModuleId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,15 +1,14 @@
-//! Module initializers are ordinary checked functions. Check them in their own
-//! scope and decide once per entry point which ones to call, and in what order.
+//! Every value of a file lives in module storage. A statement of the entry
+//! starts its own value where it stands. The other ones, and those that
+//! something needs earlier, have an initializer, an ordinary checked function.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use fa_parser::{Name, SourceSpan};
 
+use crate::access::Code;
 use crate::check::{Checker, checked_body};
-use crate::checked::{
-	Body as CheckedBody, Callee, ExpressionKind, Function, FunctionId, Local, LocalId, Statement,
-	Test, Type, Visit,
-};
+use crate::checked::{FunctionId, LocalId, Module, ModuleId, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
@@ -17,6 +16,7 @@ use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::Wants;
 
+mod order;
 mod patterns;
 mod references;
 
@@ -25,12 +25,22 @@ pub struct Globals {
 	values: HashMap<Name, Declaration>,
 	references: HashMap<Name, crate::references::ModuleReference>,
 	names: Vec<Name>,
+	modules: Vec<Stored>,
+	/// Values of the entry that something needs before their statement. Each
+	/// check of the program can find more of them for the next one.
+	pub(crate) early: HashSet<Name>,
 	/// Every name of a pattern shares one initializer for the source and defaults.
 	pub(super) patterns: HashMap<usize, Vec<Name>>,
-	pattern_sources: Vec<(FunctionId, Name)>,
 	/// Empty patterns have no name that could demand their initializer.
 	pub(super) empty_patterns: BTreeMap<usize, usize>,
 	reading: Vec<(Name, Option<usize>)>,
+}
+
+struct Stored {
+	name: Name,
+	module: Module,
+	/// What a stored function runs.
+	code: Code,
 }
 
 struct Declaration {
@@ -43,6 +53,8 @@ struct Declaration {
 #[derive(Clone, Copy)]
 enum State {
 	Pending,
+	/// A later call could invalidate this reference: functions cannot read it.
+	Risky(&'static str),
 	Reading,
 	Failed,
 	Ready(Initializer),
@@ -50,16 +62,43 @@ enum State {
 
 #[derive(Clone, Copy)]
 struct Initializer {
-	id: FunctionId,
+	id: ModuleId,
 	ty: Type,
 	interval: Option<Interval>,
 }
 
 impl Globals {
-	pub(crate) fn name_of(&self, id: FunctionId) -> Option<Name> {
-		self.values.iter().find_map(|(&name, value)| {
-			matches!(value.state, State::Ready(init) if init.id == id).then_some(name)
-		})
+	pub(crate) fn name_of(&self, id: ModuleId) -> Name {
+		self.modules[id.0 as usize].name
+	}
+
+	pub(crate) fn code(&self, id: ModuleId) -> &Code {
+		&self.modules[id.0 as usize].code
+	}
+
+	pub(crate) fn storage(&self) -> Vec<Module> {
+		self.modules.iter().map(|stored| stored.module).collect()
+	}
+
+	fn store(&mut self, name: Name, module: Module, code: Code) -> ModuleId {
+		self.modules.push(Stored { name, module, code });
+		ModuleId(self.modules.len() as u32 - 1)
+	}
+
+	fn initialized(
+		&mut self,
+		name: Name,
+		id: FunctionId,
+		ty: Type,
+		interval: Option<Interval>,
+	) -> Initializer {
+		let module = Module {
+			value_type: ty,
+			initializer: Some(id),
+			selection: None,
+		};
+		let id = self.store(name, module, Code::direct(id));
+		Initializer { id, ty, interval }
 	}
 
 	pub fn register(&mut self, name: Name, index: usize, kind: LocalKind, required: bool) {
@@ -69,7 +108,7 @@ impl Globals {
 			Declaration {
 				index,
 				kind,
-				required,
+				required: required || self.early.contains(&name),
 				state: State::Pending,
 			},
 		);
@@ -81,36 +120,14 @@ impl<'tree> Checker<'tree> {
 		let name = self.modules.lookup(text)?;
 		let value = self.globals.values.get(&name)?;
 		// A standalone statement can see itself only through an earlier binding.
-		if !value.required
-			&& matches!(value.state, State::Pending)
-			&& body.return_rule == ReturnRule::TopLevel
-			&& self.globals.reading.is_empty()
-			&& self.modules.owns(name)
-		{
+		if body.return_rule == ReturnRule::TopLevel && matches!(value.state, State::Reading) {
 			return None;
 		}
 		Some(name)
 	}
 
-	/// Keep the order of ordinary standalone statements. A declaration used
-	/// above its definition, from another module or from a function is shared.
-	pub fn check_initializers(&mut self, statements: &[usize]) {
-		for &index in statements {
-			if matches!(
-				syntax::view(self.tree, index),
-				View::Function { .. } | View::TypeDeclaration { .. }
-			) {
-				continue;
-			}
-			for reference in syntax::identifiers(self.tree, index) {
-				if let Some(name) = self.modules.own_declaration(self.text(reference))
-					&& reference.end <= name.start
-					&& let Some(value) = self.globals.values.get_mut(&name)
-				{
-					value.required = true;
-				}
-			}
-		}
+	/// Check the values that are ready before the entry starts.
+	pub fn check_initializers(&mut self) {
 		for (index, scope) in self.globals.empty_patterns.clone() {
 			self.in_scope(scope, |checker| checker.read_initializers(index, &[]));
 		}
@@ -121,8 +138,81 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// A statement of the entry gives its value to the storage that functions
+	/// read, unless an initializer already did.
+	pub(crate) fn module_statement(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		run: impl FnOnce(&mut Self, &mut Body<'tree>) -> bool,
+	) -> bool {
+		if self.bind_module(body, index) {
+			return true;
+		}
+		let names = match syntax::view(self.tree, index) {
+			View::Declaration { name, .. } | View::Use { name, .. } => vec![name],
+			_ => self
+				.globals
+				.patterns
+				.get(&index)
+				.cloned()
+				.unwrap_or_default(),
+		};
+		self.set_states(&names, State::Reading);
+		let reading = self.globals.reading.len();
+		self.globals
+			.reading
+			.extend(names.first().map(|&name| (name, None)));
+		let is_valid = run(self, body);
+		self.globals.reading.truncate(reading);
+		for name in names {
+			let state = self.start_in_place(body, name);
+			self.set_states(&[name], state);
+		}
+		is_valid
+	}
+
+	fn set_states(&mut self, names: &[Name], state: State) {
+		for name in names {
+			if let Some(value) = self.globals.values.get_mut(name) {
+				value.state = state;
+			}
+		}
+	}
+
+	fn start_in_place(&mut self, body: &mut Body<'tree>, name: Name) -> State {
+		let declared = body
+			.lookup(self.text(name))
+			.filter(|&local| body.locals[local.0 as usize].name_span == name.span());
+		let Some((local, ty)) =
+			declared.and_then(|local| Some((local, body.local(local)?.value_type?)))
+		else {
+			return State::Failed;
+		};
+		if let Some(code) = body.facts.references.module_risk(body, local) {
+			return State::Risky(code);
+		}
+		let selection = if body.facts.references.contains(local) {
+			let Some(selection) = self.share_reference(body, local, name) else {
+				return State::Failed;
+			};
+			Some(selection)
+		} else {
+			None
+		};
+		let module = Module {
+			value_type: ty,
+			initializer: None,
+			selection,
+		};
+		let interval = body.facts.read(local).map(|side| side.interval);
+		let id = self.globals.store(name, module, Code::named(body, local));
+		body.modules.push((local, id));
+		State::Ready(Initializer { id, ty, interval })
+	}
+
 	/// A declaration already checked as an initializer is available at entry.
-	pub fn bind_module(&mut self, body: &mut Body<'tree>, index: usize) -> bool {
+	fn bind_module(&mut self, body: &mut Body<'tree>, index: usize) -> bool {
 		if self.globals.empty_patterns.contains_key(&index) {
 			return true;
 		}
@@ -142,7 +232,7 @@ impl<'tree> Checker<'tree> {
 			return false;
 		};
 		let init = match value.state {
-			State::Pending => return false,
+			State::Pending | State::Reading => return false,
 			State::Ready(init) => Some(init),
 			_ => None,
 		};
@@ -160,7 +250,7 @@ impl<'tree> Checker<'tree> {
 	pub(crate) fn connected_module(&self, body: &Body, text: &str) -> Option<LocalId> {
 		let name = self.global_named(body, text)?;
 		let mut modules = body.modules.iter();
-		let (local, _) = modules.find(|(_, id)| self.globals.name_of(*id) == Some(name))?;
+		let (local, _) = modules.find(|(_, id)| self.globals.name_of(*id) == name)?;
 		Some(*local)
 	}
 
@@ -198,6 +288,10 @@ impl<'tree> Checker<'tree> {
 
 	fn connect(&self, body: &mut Body<'tree>, local: LocalId, init: Initializer) {
 		body.modules.push((local, init.id));
+		if matches!(init.ty, Type::Function(_)) {
+			let code = self.globals.code(init.id).clone();
+			body.access.knows(local, code);
+		}
 		if let Some(range) = self.fact_range(init.ty) {
 			let union = matches!(init.ty, Type::Union(_));
 			let start = if union {
@@ -214,7 +308,7 @@ impl<'tree> Checker<'tree> {
 		let index = value.index;
 		match value.state {
 			State::Ready(init) => return Some(init),
-			State::Failed => return None,
+			State::Failed | State::Risky(_) => return None,
 			State::Reading => {
 				let first = self
 					.globals
@@ -362,7 +456,7 @@ impl<'tree> Checker<'tree> {
 		self.report_unused(&body);
 		let checked = checked_body(body, result.into_block().block)?;
 		let id = self.generated_function("init", name.span(), 0, ty, checked);
-		Some(Initializer { id, ty, interval })
+		Some(self.globals.initialized(name, id, ty, interval))
 	}
 
 	fn check_initializer_errors(&mut self, body: &Body, value: usize) -> Option<()> {
@@ -376,188 +470,4 @@ impl<'tree> Checker<'tree> {
 		}
 		Some(())
 	}
-
-	pub fn startup(
-		&mut self,
-		functions: &mut [Function],
-		entry: &mut CheckedBody,
-		tests: &mut [Test],
-	) {
-		let initializers: HashMap<_, _> = self
-			.globals
-			.values
-			.iter()
-			.filter_map(|(&name, value)| {
-				if let State::Ready(init) = value.state {
-					Some((init.id, name))
-				} else {
-					None
-				}
-			})
-			.chain(self.globals.pattern_sources.iter().copied())
-			.collect();
-		if initializers.is_empty() {
-			return;
-		}
-		let calls: Vec<_> = functions
-			.iter_mut()
-			.map(|f| direct_calls(&mut f.body))
-			.collect();
-		let dependencies = |body: &CheckedBody, mut pending: Vec<FunctionId>| {
-			let mut seen = HashSet::new();
-			let mut values: BTreeSet<_> = body.modules.iter().map(|&(_, id)| id).collect();
-			while let Some(call) = pending.pop() {
-				if !seen.insert(call) {
-					continue;
-				}
-				let index = call.0 as usize;
-				if let Some(function) = functions.get(index) {
-					values.extend(function.body.modules.iter().map(|&(_, id)| id));
-					pending.extend(&calls[index]);
-				}
-			}
-			values
-		};
-		let edges: HashMap<_, _> = initializers
-			.keys()
-			.map(|&id| {
-				let index = id.0 as usize;
-				(
-					id,
-					dependencies(&functions[index].body, calls[index].clone()),
-				)
-			})
-			.collect();
-		let mut order = Vec::new();
-		let mut following: HashMap<FunctionId, Vec<FunctionId>> = HashMap::new();
-		let mut remaining = HashMap::new();
-		let mut ready = BTreeSet::new();
-		for (&id, reads) in &edges {
-			if reads.is_empty() {
-				ready.insert((initializers[&id].start, id));
-			}
-			remaining.insert(id, reads.len());
-			for &read in reads {
-				following.entry(read).or_default().push(id);
-			}
-		}
-		while let Some((_, id)) = ready.pop_first() {
-			order.push(id);
-			for &next in following.get(&id).into_iter().flatten() {
-				let count = remaining.get_mut(&next).unwrap();
-				*count -= 1;
-				if *count == 0 {
-					ready.insert((initializers[&next].start, next));
-				}
-			}
-		}
-		if order.len() != edges.len() {
-			// Report only cycle members. A value that merely needs a member
-			// of the cycle has no error of its own.
-			for (&id, &count) in &remaining {
-				if count > 0 && reachable(&edges, edges[&id].clone()).contains(&id) {
-					self.cycle(initializers[&id]);
-				}
-			}
-			return;
-		}
-		for body in std::iter::once(entry).chain(tests.iter_mut().map(|t| &mut t.body)) {
-			let direct = direct_calls(body);
-			let used = reachable(&edges, dependencies(body, direct));
-			let bound: HashMap<_, _> = body
-				.modules
-				.drain(..)
-				.map(|(local, id)| (id, local))
-				.collect();
-			for &id in &order {
-				if !used.contains(&id) {
-					continue;
-				}
-				let local = bound.get(&id).copied().unwrap_or_else(|| {
-					let local = LocalId(body.locals.len() as u32);
-					body.locals.push(Local {
-						is_temporary: false,
-						projection: None,
-						dependent: None,
-						writes_through: false,
-						name: String::new(),
-						value_type: functions[id.0 as usize].result,
-						is_binding: false,
-						is_capture: false,
-						direct_function: false,
-						item_of: None,
-					});
-					local
-				});
-				body.modules.push((local, id));
-			}
-		}
-	}
-}
-
-/// A rewritten default or closure is a function like any other. Discard
-/// bindings read only in code that could never be reached.
-fn direct_calls(body: &mut CheckedBody) -> Vec<FunctionId> {
-	let mut calls = Vec::new();
-	let mut used = HashSet::new();
-	body.block.any(&mut |visit| {
-		match visit {
-			Visit::Statement(Statement::Assign { local, .. }) => {
-				used.insert(*local);
-			}
-			Visit::Expression(expression) => match &expression.kind {
-				ExpressionKind::Local(local) | ExpressionKind::Is { local, .. } => {
-					used.insert(*local);
-				}
-				ExpressionKind::Call {
-					callee: Callee::Function(id),
-					..
-				}
-				| ExpressionKind::Closure(id, _) => calls.push(*id),
-				_ => {}
-			},
-			_ => {}
-		}
-		false
-	});
-	if let Some(returned) = &body.returned
-		&& let ExpressionKind::Local(root) = returned.owner.kind
-	{
-		used.insert(root);
-	}
-	for &(alias, _) in &body.modules {
-		if used.contains(&alias)
-			&& let Some(root) = body.locals[alias.0 as usize].item_of
-		{
-			used.insert(root);
-		}
-	}
-	// A dependent parameter resolves its selection at entry even if the
-	// implementation only reads the selected value.
-	let owners: HashSet<_> = body
-		.locals
-		.iter()
-		.filter_map(|local| match local.dependent.as_deref()?.owner {
-			crate::checked::Owner::Module(id) => Some(id),
-			_ => None,
-		})
-		.collect();
-	body.modules
-		.retain(|(local, id)| used.contains(local) || owners.contains(id));
-	calls
-}
-
-fn reachable(
-	edges: &HashMap<FunctionId, BTreeSet<FunctionId>>,
-	mut seen: BTreeSet<FunctionId>,
-) -> BTreeSet<FunctionId> {
-	let mut pending: Vec<_> = seen.iter().copied().collect();
-	while let Some(id) = pending.pop() {
-		for &next in &edges[&id] {
-			if seen.insert(next) {
-				pending.push(next);
-			}
-		}
-	}
-	seen
 }

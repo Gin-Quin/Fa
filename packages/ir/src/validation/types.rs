@@ -402,22 +402,12 @@ impl Validator<'_, '_> {
 		})))
 	}
 
-	pub(super) fn module_type(&mut self, id: FunctionId) -> Option<Type> {
-		let Some(function) = self.program.functions.get(id.index()) else {
-			self.report(Rule::KnownCallee, "unknown module initializer");
-			return None;
-		};
-		if function.parameter_count != 0
-			|| !function.result.has_values()
-			|| function.errors.is_some()
-		{
-			self.report(
-				Rule::ValidFunction,
-				"a module initializer takes no arguments and returns a value without errors",
-			);
-			return None;
+	pub(super) fn module_type(&mut self, id: ModuleId) -> Option<Type> {
+		let ty = self.program.modules.get(id.index()).cloned();
+		if ty.is_none() {
+			self.report(Rule::KnownModule, format!("unknown module value {}", id.0));
 		}
-		Some(function.result.clone())
+		ty
 	}
 
 	pub(super) fn value(&mut self, value: &Value, target: Option<Type>) {

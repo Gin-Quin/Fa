@@ -1,0 +1,13 @@
+mutable count = 1
+mutable callbacks: Array<() => Void> = []
+callbacks.push(() => { count = 5 }) -- error: EFF003
+for step in [1, 2] {
+	function next = () => { count += step } -- error: EFF003
+	next()
+}
+mutable items = [1, 2]
+use item = items[0]
+mutable reads: Array<() => Integer> = []
+reads.push(() => item) -- error: REF023
+function read = (): Integer => item -- error: REF023
+console.log(read(), [1].map((value) => value + item), count, reads.length)

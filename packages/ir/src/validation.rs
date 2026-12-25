@@ -40,6 +40,7 @@ pub enum Rule {
 	OverflowOnArithmeticOnly,
 	BooleanCondition,
 	KnownCallee,
+	KnownModule,
 	CallArguments,
 	CallResult,
 	UniqueLabels,
@@ -130,6 +131,9 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 			for i in 0..program.layouts.definitions().len() {
 				validator.written_type(program.layouts.reference(i).unfold());
 			}
+			for ty in &program.modules {
+				validator.written_type(ty);
+			}
 		}
 		if !names.insert(&function.name) {
 			validator.report(
@@ -174,7 +178,7 @@ struct Validator<'program, 'errors> {
 	identifier: FunctionId,
 	errors: &'errors mut Vec<ValidationError>,
 	declared: HashSet<LocalId>,
-	exposed: HashSet<FunctionId>,
+	exposed: HashSet<ModuleId>,
 	owners: Owners,
 	reads_modules: &'errors mut bool,
 	/// The local of the last `local` statement met: the next one comes after it in the table.
@@ -472,14 +476,14 @@ impl<'program> Validator<'program, '_> {
 			);
 		}
 		match statement {
-			Statement::Expose { local, initializer } => {
+			Statement::Expose { local, module } => {
 				let entry = self.program.entry == self.identifier
 					|| self
 						.program
 						.tests
 						.iter()
 						.any(|test| test.function == self.identifier);
-				if self.depth != 0 || !entry || !self.exposed.insert(*initializer) {
+				if self.depth != 0 || !entry || !self.exposed.insert(*module) {
 					self.report(
 						Rule::ValidFunction,
 						"expose a module binding once at the top of an entry",
@@ -487,12 +491,12 @@ impl<'program> Validator<'program, '_> {
 				}
 				let actual = self.operand(&Operand::Place((*local).into()));
 				self.expose_owner(*local);
-				if let Some(expected) = self.module_type(*initializer)
+				if let Some(expected) = self.module_type(*module)
 					&& actual.is_some_and(|ty| ty != expected)
 				{
 					self.report(
 						Rule::ResultType,
-						"module binding and initializer have different types",
+						"an exposed local has another type than its module value",
 					);
 				}
 			}

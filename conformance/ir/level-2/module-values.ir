@@ -1,6 +1,7 @@
 -- prints: 15
 -- prints: 8 15
 file "counter.fa"
+module 0: Int53
 entry main
 
 function initial(): Int53 {
@@ -8,14 +9,14 @@ function initial(): Int53 {
 }
 
 function current(): Int53 {
-	local value: Int53 = module initial()
+	local value: Int53 = module 0
 	return value
 }
 
 file "main.fa"
 function main(): Void {
 	local count: Int53 = call initial()
-	expose count as initial
+	expose count as module 0
 	local first: Int53 = call current()
 	call console.log(first)
 	count = 8

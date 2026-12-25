@@ -201,6 +201,9 @@ impl Display for Program {
 		for (index, ty) in self.layouts.definitions().iter().enumerate() {
 			writeln!(output, "layout {index} = {ty}")?;
 		}
+		for (index, ty) in self.modules.iter().enumerate() {
+			writeln!(output, "module {index}: {ty}")?;
+		}
 		writeln!(output, "entry {}", self.function_name(self.entry))?;
 		for test in &self.tests {
 			let mode = match test.mode {
@@ -308,12 +311,14 @@ impl Printer<'_> {
 
 	fn statement(&self, output: &mut Formatter<'_>, statement: &Statement) -> fmt::Result {
 		match statement {
-			Statement::Expose { local, initializer } => write!(
-				output,
-				"expose {} as {}",
-				self.name(*local),
-				self.program.function_name(*initializer)
-			),
+			Statement::Expose { local, module } => {
+				write!(
+					output,
+					"expose {} as module {}",
+					self.name(*local),
+					module.0
+				)
+			}
 			Statement::Resolve {
 				local,
 				owner,
@@ -536,7 +541,7 @@ impl Printer<'_> {
 				format!("select({}, {place})", self.place(&source.owner))
 			}
 			Value::Arguments => "arguments()".to_owned(),
-			Value::Module(id) => format!("module {}()", self.program.function_name(*id)),
+			Value::Module(id) => format!("module {}", id.0),
 			Value::Closure(id, captures) => format!(
 				"closure {}({})",
 				self.program.function_name(*id),

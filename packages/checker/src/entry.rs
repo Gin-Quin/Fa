@@ -73,6 +73,7 @@ impl<'tree> Checker<'tree> {
 			}
 			return Some(());
 		};
+		self.check_function(index);
 		let argv = self.program_arguments(span);
 		let entry = &self.functions[index];
 		let checked = entry.checked.as_ref()?;

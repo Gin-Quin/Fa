@@ -610,6 +610,7 @@ impl<'tree> Checker<'tree> {
 					.collect();
 				checker.aliases_in(pending, Some(body));
 				checker.check_declarations(first_type, first_function);
+				checker.check_bodies(first_function);
 			});
 		}
 		body.hide_outer(

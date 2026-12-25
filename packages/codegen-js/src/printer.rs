@@ -4,15 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_ir::{
-	Builtin, FloatFunction, FunctionId, Kind, Label, LocalId, Place, Program, Type, field_names,
-	is_tuple,
+	Builtin, FloatFunction, FunctionId, Kind, Label, LocalId, ModuleId, Place, Program, Type,
+	field_names, is_tuple,
 };
 
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
 use crate::tree::{
-	Callee, Expression, Function, Helper, ITEM, Iteration, Module, Operator, Read, Statement,
-	TemplatePart,
+	Callee, Expression, Function, Helper, ITEM, Iteration, Module, Operator, Read, Source,
+	Statement, TemplatePart,
 };
 
 const TREE_COPY: (&str, &str) = ("$treeCopy(", ")");
@@ -69,12 +69,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		exact_copies: false,
 	};
 	let mut sections = Vec::new();
-	if program.functions.iter().any(|f| {
-		f.body
-			.statements
-			.iter()
-			.any(|s| matches!(s, fa_ir::Statement::Expose { .. }))
-	}) {
+	if !program.modules.is_empty() {
 		sections.push("const $modules = [];\n".to_string());
 	}
 	for function in &module.functions {
@@ -168,7 +163,7 @@ struct Printer<'program> {
 	/// The function whose statements are printed, with the locals it assigns again and the
 	/// labels of the loops around the current statement.
 	function: FunctionId,
-	mutable_modules: BTreeSet<FunctionId>,
+	mutable_modules: BTreeSet<ModuleId>,
 	imports: BTreeMap<LocalId, String>,
 	selections: BTreeMap<LocalId, (Place, String)>,
 	assigned: Vec<bool>,
@@ -327,8 +322,8 @@ impl<'program> Printer<'program> {
 			}
 		}
 		for statement in &source.body.statements {
-			if let fa_ir::Statement::Expose { local, initializer } = statement
-				&& self.mutable_modules.contains(initializer)
+			if let fa_ir::Statement::Expose { local, module } = statement
+				&& self.mutable_modules.contains(module)
 			{
 				self.assigned[local.index()] = true;
 			}
@@ -1238,13 +1233,18 @@ impl<'program> Printer<'program> {
 				copy
 			}
 			Expression::ProjectCall {
-				callee,
+				source,
 				target,
 				value,
 			} => {
 				let argument = self.expression(value, CONDITIONAL);
 				let parameter = self.parameter("result");
-				let source = callee.result(self.program, self.program.function(self.function));
+				let source = match *source {
+					Source::Module(id) => &self.program.modules[id.index()],
+					Source::Call(callee) => {
+						callee.result(self.program, self.program.function(self.function))
+					}
+				};
 				self.callbacks.push(vec![(parameter.clone(), source)]);
 				let (converted, _) = self.copy(&ITEM.into(), target);
 				self.callbacks.pop();
@@ -1425,7 +1425,7 @@ impl<'program> Printer<'program> {
 			}
 			Callee::Module(id) => return format!("$modules[{}]()", id.index()),
 			Callee::Expose(id, local) => {
-				let ty = &self.program.function(id).result;
+				let ty = &self.program.modules[id.index()];
 				let (snapshot, _) = self.copy(&local.into(), ty);
 				if self.mutable_modules.contains(&id) {
 					let name = self.local(local);

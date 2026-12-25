@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use super::{Rule, ValidationError};
 use crate::walk::{Step, walk};
-use crate::{Callee, FunctionId, Program, Statement, Value};
+use crate::{Callee, FunctionId, ModuleId, Program, Statement, Value};
 
 pub(super) fn check(program: &Program, errors: &mut Vec<ValidationError>) {
 	for entry in std::iter::once(program.entry).chain(program.tests.iter().map(|t| t.function)) {
@@ -16,24 +16,17 @@ pub(super) fn check(program: &Program, errors: &mut Vec<ValidationError>) {
 			let Step::Statement(statement) = step else {
 				continue;
 			};
-			if let Statement::Expose { initializer, .. } = statement {
-				available.insert(*initializer);
+			if let Statement::Expose { module, .. } = statement {
+				available.insert(*module);
 			}
-			inspect(program, entry, statement, &available, &mut pending, errors);
+			inspect(entry, statement, &available, &mut pending, errors);
 			while let Some(function) = pending.pop() {
 				if !visited.insert(function) {
 					continue;
 				}
 				for step in walk(&program.function(function).body) {
 					if let Step::Statement(statement) = step {
-						inspect(
-							program,
-							function,
-							statement,
-							&available,
-							&mut pending,
-							errors,
-						);
+						inspect(function, statement, &available, &mut pending, errors);
 					}
 				}
 			}
@@ -42,10 +35,9 @@ pub(super) fn check(program: &Program, errors: &mut Vec<ValidationError>) {
 }
 
 fn inspect(
-	program: &Program,
 	function: FunctionId,
 	statement: &Statement,
-	available: &HashSet<FunctionId>,
+	available: &HashSet<ModuleId>,
 	pending: &mut Vec<FunctionId>,
 	errors: &mut Vec<ValidationError>,
 ) {
@@ -71,11 +63,10 @@ fn inspect(
 	{
 		match value {
 			Value::Module(id) if !available.contains(id) => {
-				let name = &program.function(*id).name;
 				errors.push(ValidationError {
 					rule: Rule::ValidFunction,
 					function: Some(function),
-					message: format!("module binding `{name}` can be read before it is exposed"),
+					message: format!("module value {} can be read before it is exposed", id.0),
 				});
 			}
 			Value::Closure(id, _) => pending.push(*id),

@@ -116,6 +116,44 @@ impl Expression {
 	}
 }
 
+impl Statement {
+	pub fn any(&self, visit: &mut dyn FnMut(Visit) -> bool) -> bool {
+		use Statement::*;
+		visit(Visit::Statement(self))
+			|| match self {
+				Assign { path, value, .. } => {
+					path.iter().any(|step| match step {
+						PathStep::Index(_, index) => index.operand.any(visit),
+						PathStep::View(_, index) => index.any(visit),
+						PathStep::Field(..) | PathStep::Shared(_) | PathStep::Within => false,
+					}) || value.any(visit)
+				}
+				Borrow { value, .. }
+				| Reuse { value, .. }
+				| Declare { value, .. }
+				| Expression(value)
+				| Return(Some(value))
+				| Break(Some(value))
+				| Assert {
+					condition: value, ..
+				} => value.any(visit),
+				For { range, body, .. } => {
+					body.any(visit)
+						|| match range.as_ref() {
+							Range::Direct { start, end, .. } => {
+								start.any(visit) || end.as_ref().is_some_and(|end| end.any(visit))
+							}
+							Range::Stored(value) => value.any(visit),
+						}
+				}
+				While {
+					condition, body, ..
+				} => condition.any(visit) || body.any(visit),
+				Break(None) | Continue | Return(None) => false,
+			}
+	}
+}
+
 impl Block {
 	/// Visit the values that the `break`s of this loop give, without those of the loops inside.
 	pub fn any_break(&self, visit: &mut dyn FnMut(&Expression) -> bool) -> bool {
@@ -141,41 +179,7 @@ impl Block {
 	}
 
 	pub fn any(&self, visit: &mut dyn FnMut(Visit) -> bool) -> bool {
-		use Statement::*;
-		self.statements.iter().any(|statement| {
-			visit(Visit::Statement(statement))
-				|| match statement {
-					Assign { path, value, .. } => {
-						path.iter().any(|step| match step {
-							PathStep::Index(_, index) => index.operand.any(visit),
-							PathStep::View(_, index) => index.any(visit),
-							PathStep::Field(..) | PathStep::Shared(_) | PathStep::Within => false,
-						}) || value.any(visit)
-					}
-					Borrow { value, .. }
-					| Reuse { value, .. }
-					| Declare { value, .. }
-					| Expression(value)
-					| Return(Some(value))
-					| Break(Some(value))
-					| Assert {
-						condition: value, ..
-					} => value.any(visit),
-					For { range, body, .. } => {
-						body.any(visit)
-							|| match range.as_ref() {
-								Range::Direct { start, end, .. } => {
-									start.any(visit)
-										|| end.as_ref().is_some_and(|end| end.any(visit))
-								}
-								Range::Stored(value) => value.any(visit),
-							}
-					}
-					While {
-						condition, body, ..
-					} => condition.any(visit) || body.any(visit),
-					Break(None) | Continue | Return(None) => false,
-				}
-		}) || self.result.as_ref().is_some_and(|value| value.any(visit))
+		self.statements.iter().any(|statement| statement.any(visit))
+			|| self.result.as_ref().is_some_and(|value| value.any(visit))
 	}
 }

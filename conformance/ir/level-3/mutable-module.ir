@@ -1,6 +1,7 @@
 -- prints: changed 4
 -- prints: 4
 file "counter.fa"
+module 0: Int53
 entry main
 
 function initial(): Int53 {
@@ -8,13 +9,13 @@ function initial(): Int53 {
 }
 
 function add(): Void throws String {
-	mut slot: Int53 = module initial()
+	mut slot: Int53 = module 0
 	slot = add(slot, 3)
 	throw "changed"
 }
 
 function nested(): Void throws String {
-	mut slot: Int53 = module initial()
+	mut slot: Int53 = module 0
 	do {
 		call add()
 	} catch error: String {
@@ -24,7 +25,7 @@ function nested(): Void throws String {
 
 function main(): Void {
 	local count: Int53 = call initial()
-	expose count as initial
+	expose count as module 0
 	do {
 		call nested()
 	} catch error: String {

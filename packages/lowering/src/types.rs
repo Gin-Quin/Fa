@@ -31,6 +31,23 @@ pub(super) fn storage(types: &checked::Types, layouts: &Layouts, ty: Type) -> fa
 	.storage_type(ty)
 }
 
+/// A module reference stores the path to its place, never the place itself.
+pub(super) fn module(
+	types: &checked::Types,
+	layouts: &Layouts,
+	module: &checked::Module,
+) -> fa_ir::Type {
+	let shapes = Shapes {
+		types,
+		layouts,
+		empty: &fa_ir::Type::None,
+	};
+	module.selection.map_or_else(
+		|| shapes.storage_type(module.value_type),
+		|selection| shapes.selection_type(selection),
+	)
+}
+
 struct Shapes<'a> {
 	types: &'a checked::Types,
 	layouts: &'a Layouts,

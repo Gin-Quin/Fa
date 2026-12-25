@@ -1,7 +1,8 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
 use fa_ir::{
-	Builtin, Float64, FloatFunction, FunctionId, Label, LocalId, Member, Place, Record, Type,
+	Builtin, Float64, FloatFunction, FunctionId, Label, LocalId, Member, ModuleId, Place, Record,
+	Type,
 };
 
 /// A function of the program, or the statements of the entry written at the top level.
@@ -172,7 +173,7 @@ pub enum Expression {
 	},
 	/// Convert fields in a returned aggregate after evaluating the call once.
 	ProjectCall {
-		callee: fa_ir::Callee,
+		source: Source,
 		target: Type,
 		value: Box<Expression>,
 	},
@@ -232,6 +233,13 @@ pub enum Operator {
 	Coalesce,
 }
 
+/// What gives the type of a returned aggregate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+	Call(fa_ir::Callee),
+	Module(ModuleId),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Callee {
 	Arguments,
@@ -239,8 +247,8 @@ pub enum Callee {
 	Indirect(LocalId),
 	Bind(FunctionId),
 	Capture(FunctionId),
-	Expose(FunctionId, LocalId),
-	Module(FunctionId),
+	Expose(ModuleId, LocalId),
+	Module(ModuleId),
 	Builtin(Builtin),
 	Transform(fa_ir::StringOperation),
 	Helper {

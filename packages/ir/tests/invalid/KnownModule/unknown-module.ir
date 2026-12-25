@@ -1,0 +1,8 @@
+file "main.fa"
+module 0: Int53
+entry main
+
+function main(): Void {
+	local count: Int53 = 1
+	expose count as module 1
+}

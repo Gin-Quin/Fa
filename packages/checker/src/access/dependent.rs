@@ -192,7 +192,7 @@ impl<'tree> Checker<'tree> {
 			let slot = LocalId(position as u32);
 			let root = match dependent.owner {
 				Owner::Parameter(i) => LocalId(i as u32),
-				Owner::Module(id) => self.module_local(body, self.globals.name_of(id)?)?,
+				Owner::Module(id) => self.module_local(body, self.globals.name_of(id))?,
 			};
 			self.bind_dependency(body, root, slot, &dependent, span)?;
 		}
@@ -384,7 +384,7 @@ impl<'tree> Checker<'tree> {
 			let mut prefix = Vec::new();
 			let owner = match dependent.owner {
 				Owner::Parameter(i) => place(&values.get(i)?.expression, Some(&mut prefix)),
-				Owner::Module(id) => self.module_local(body, self.globals.name_of(id)?),
+				Owner::Module(id) => self.module_local(body, self.globals.name_of(id)),
 			};
 			for &(ty, i) in &dependent.fields {
 				prefix.push(PathStep::Field(ty, i));

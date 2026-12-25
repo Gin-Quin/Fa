@@ -383,15 +383,12 @@ fn each_function_reference(block: &mut Block, change: &mut dyn FnMut(&mut Functi
 				destructor: Some(id),
 				..
 			}
-			| Statement::Expose {
-				initializer: id, ..
-			}
 			| Statement::Declare {
-				value: Some(Value::Closure(id, _) | Value::Module(id)),
+				value: Some(Value::Closure(id, _)),
 				..
 			}
 			| Statement::Assign {
-				value: Value::Closure(id, _) | Value::Module(id),
+				value: Value::Closure(id, _),
 				..
 			} => change(id),
 			Statement::If {

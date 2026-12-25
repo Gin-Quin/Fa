@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::path::Path;
 
 use fa_codebase_parser::{Codebase, Layout};
@@ -203,9 +204,11 @@ fn check_sources<'tree>(
 	let mut expected = Vec::new();
 	let mut executable = None;
 	let mut callbacks = crate::functions::Callbacks::default();
+	let mut early = HashSet::new();
 	for _ in 0..MAXIMUM_DEPTH {
 		let mut checker = Checker::new(tree, modules(), target, ErrorTypes::new(expected));
 		checker.callbacks = callbacks;
+		checker.globals.early = early.clone();
 		let (body, tests, executable_code) = checker.check_entries(roots, entry);
 		let replay = checker.resolve_callbacks();
 		callbacks = std::mem::take(&mut checker.callbacks);
@@ -218,6 +221,12 @@ fn check_sources<'tree>(
 			continue;
 		}
 		let candidate = checker.finish(body, tests, executable_code);
+		let found = std::mem::take(&mut checker.globals.early);
+		if found != early {
+			early = found;
+			expected = checker.error_types.found;
+			continue;
+		}
 		if checker.error_types.complete() {
 			checker.report_folder_conflicts(roots);
 			return checker.validated(executable.unwrap_or(candidate));
@@ -287,7 +296,7 @@ impl<'tree> Checker<'tree> {
 		}
 		self.check_declarations(0, 0);
 		let statements = syntax::module(tree, roots[entry]);
-		self.check_initializers(statements);
+		self.check_initializers();
 		let mut tests = Vec::new();
 		let entry = if self.modules.is_test() {
 			crate::testing::check(self, statements, &mut tests)
@@ -1156,6 +1165,7 @@ impl<'tree> Checker<'tree> {
 				target: self.target,
 				types: std::mem::take(&mut self.types),
 				functions,
+				modules: self.globals.storage(),
 				executable,
 				entry,
 				tests,

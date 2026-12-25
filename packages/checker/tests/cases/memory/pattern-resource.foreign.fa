@@ -1,4 +1,4 @@
--- A default can't replace the resource of a caller, nor a shared pattern copy one.
+-- A default can't replace the resource of a caller, nor a pattern needed above it copy one.
 type File = {
 	name: String
 	function destroy = (self) => console.log("close", self.name)
@@ -11,7 +11,11 @@ function owned = () => {
 	let { file = File { name = "spare" }, label } = make()
 	console.log(file.name, label)
 }
+read()
 let { file, label } = make() -- error: MEM003
 function read = () => console.log(file?.name, label)
+let { file as kept, label as title } = make()
+function shown = () => console.log(kept?.name, title)
+shown()
 let { file as single = File { name = "spare" } } = make()
 console.log(single.name)

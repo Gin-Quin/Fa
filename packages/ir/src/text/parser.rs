@@ -95,6 +95,7 @@ impl<'text> Parser<'text> {
 		let mut entry = None;
 		let mut tests = Vec::new();
 		let mut layouts = Vec::new();
+		let mut modules = Vec::new();
 		loop {
 			let keyword = self.take();
 			match keyword.text {
@@ -106,6 +107,13 @@ impl<'text> Parser<'text> {
 					}
 					self.require("=")?;
 					layouts.push(self.value_type()?);
+				}
+				"module" if entry.is_none() && functions.is_empty() => {
+					if self.number()? as usize != modules.len() {
+						return Err(keyword.expected("a consecutive module index"));
+					}
+					self.require(":")?;
+					modules.push(self.value_type()?);
 				}
 				"entry" => {
 					if entry.is_some() {
@@ -144,6 +152,7 @@ impl<'text> Parser<'text> {
 		let entry = entry.ok_or_else(|| self.current().expected("an entry line"))?;
 		Ok(Program {
 			layouts: self.layouts.clone(),
+			modules,
 			functions,
 			entry,
 			tests,
@@ -549,9 +558,9 @@ impl<'text> Parser<'text> {
 					.ok_or_else(|| name.error("unknown module local"))?
 					.0;
 				self.require("as")?;
-				let name = self.function_name()?;
-				let initializer = self.function_reference(name, "module initializer")?;
-				Ok(Statement::Expose { local, initializer })
+				self.require("module")?;
+				let module = ModuleId(self.number()?);
+				Ok(Statement::Expose { local, module })
 			}
 			"resolve" | "reselect" => {
 				let rebind = keyword.text == "reselect";
@@ -973,14 +982,14 @@ impl<'text> Parser<'text> {
 		if self.second() == "(" && !self.ownership_operand() {
 			return self.operation();
 		}
-		let arguments = self.tokens.get(2).is_some_and(|token| token.text == "(");
-		if arguments && self.consume("module") {
-			let name = self.function_name()?;
-			let id = self.function_reference(name, "module initializer")?;
-			self.require("(")?;
-			self.require(")")?;
-			return Ok(Value::Module(id));
+		if self
+			.second()
+			.starts_with(|digit: char| digit.is_ascii_digit())
+			&& self.consume("module")
+		{
+			return Ok(Value::Module(ModuleId(self.number()?)));
 		}
+		let arguments = self.tokens.get(2).is_some_and(|token| token.text == "(");
 		if arguments && self.consume("closure") {
 			let name = self.function_name()?;
 			let function = self.function_reference(name, "function")?;

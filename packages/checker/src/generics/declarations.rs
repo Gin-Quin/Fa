@@ -115,6 +115,7 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 			self.check_declarations(first_type, first_function);
+			self.check_bodies(first_function);
 		}
 		Some(())
 	}

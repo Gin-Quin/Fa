@@ -163,7 +163,7 @@ impl<'tree> Checker<'tree> {
 					_ => return None,
 				});
 			}
-			(Root::Module(self.globals.name_of(id)?), owner)
+			(Root::Module(self.globals.name_of(id)), owner)
 		};
 		steps.reverse();
 		let ty = start.local(local)?.value_type?;

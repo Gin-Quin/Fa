@@ -9,7 +9,7 @@ use fa_parser::SourceSpan;
 use super::{Access, AccessState, Root};
 use crate::check::Checker;
 use crate::checked::{
-	Callee, Expression, ExpressionKind, FunctionId, LocalId, Statement, Type, Visit,
+	Callee, Expression, ExpressionKind, FunctionId, LocalId, ModuleId, Statement, Type, Visit,
 };
 use crate::codes;
 use crate::iteration::{overlaps, place};
@@ -73,7 +73,7 @@ impl Code {
 		}
 	}
 
-	fn named(body: &Body, local: LocalId) -> Self {
+	pub(crate) fn named(body: &Body, local: LocalId) -> Self {
 		if (local.0 as usize) < body.access.parameters {
 			return Self {
 				parameters: BTreeSet::from([local.0 as usize]),
@@ -81,13 +81,10 @@ impl Code {
 			};
 		}
 		let state = body.local(local);
-		if state.is_some_and(|s| s.kind == LocalKind::Let || s.capture_from.is_some()) {
-			if let Some(code) = body.access.known.0.get(&local) {
-				return code.clone();
-			}
-			if let Some((_, id)) = body.modules.iter().find(|(slot, _)| *slot == local) {
-				return Self::direct(*id);
-			}
+		if state.is_some_and(|s| s.kind == LocalKind::Let || s.capture_from.is_some())
+			&& let Some(code) = body.access.known.0.get(&local)
+		{
+			return code.clone();
 		}
 		Self {
 			unknown: true,
@@ -117,11 +114,15 @@ impl AccessState {
 	pub(crate) fn recurses(&mut self, own: LocalId) {
 		self.known.0.insert(own, Code::default());
 	}
+
+	pub(crate) fn knows(&mut self, function: LocalId, code: Code) {
+		self.known.0.insert(function, code);
+	}
 }
 
 pub(crate) struct Exclusive {
-	/// The initializer of the module value, when another function reads it.
-	owner: Option<FunctionId>,
+	/// The module value, when another function reads it.
+	owner: Option<ModuleId>,
 	functions: BTreeSet<FunctionId>,
 	span: SourceSpan,
 }
@@ -288,9 +289,8 @@ impl<'tree> Checker<'tree> {
 			self.exclusive_error(span);
 			return false;
 		}
-		if let Some((_, owner)) = module
-			&& let Some(name) = self.globals.name_of(owner)
-		{
+		if let Some((_, owner)) = module {
+			let name = self.globals.name_of(owner);
 			for &parameter in &code.parameters {
 				let loan = (parameter, name);
 				if !body.access.interface.loans.contains(&loan) {
@@ -360,7 +360,9 @@ impl<'tree> Checker<'tree> {
 										body.locals[root.0 as usize].value_type,
 										Type::Function(_)
 									) {
-										calls.push(*module);
+										let code = self.globals.code(*module);
+										calls.extend(&code.functions);
+										unknown |= code.unknown;
 									}
 								}
 							}

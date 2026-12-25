@@ -1,7 +1,7 @@
 //! The lowering of Fa: from the checked program to the intermediate representation.
 //! `design/lowering.md` specifies it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::mem;
 
 use fa_checker::checked::{
@@ -11,8 +11,8 @@ use fa_checker::checked::{
 use fa_checker::{Diagnostic, SourceMap, SourceSpan};
 use fa_ir::{
 	BinaryOperator, Block, Call, Callee, Constant, FieldOrigin, FloatFunction, Function,
-	FunctionId, Label, Local, LocalId, Location, Operand, Overflow, PathStep, Place, Program,
-	Statement, UnaryOperator, Value,
+	FunctionId, Label, Local, LocalId, Location, ModuleId, Operand, Overflow, PathStep, Place,
+	Program, Statement, UnaryOperator, Value,
 };
 
 mod borrows;
@@ -41,7 +41,16 @@ pub fn lower_with_overflow_checks(
 	overflow_checks: bool,
 ) -> Result<Program, Vec<Diagnostic>> {
 	let layouts = types::layouts(&program.types, program.executable.layouts);
+	let bodies = (program.functions.iter().map(|function| &function.body))
+		.chain(program.tests.iter().map(|test| &test.body))
+		.chain([&program.entry]);
+	let shared: BTreeSet<_> = bodies
+		.flat_map(|body| body.modules.iter().map(|&(_, id)| id))
+		.collect();
+	let shared: Vec<_> = shared.into_iter().collect();
 	let context = Context {
+		modules: &program.modules,
+		shared: &shared,
 		layouts: &layouts,
 		overflow_checks,
 		target: program.target,
@@ -105,8 +114,13 @@ pub fn lower_with_overflow_checks(
 	functions.push(context.function("%entry", file, 0, result, &program.entry, true));
 	let (functions, notes) = functions.into_iter().unzip();
 	let types = &program.types;
+	let modules = shared
+		.iter()
+		.map(|id| types::module(types, &layouts, &program.modules[id.0 as usize]))
+		.collect();
 	let mut program = Program {
 		layouts,
+		modules,
 		functions,
 		entry,
 		tests,
@@ -117,6 +131,9 @@ pub fn lower_with_overflow_checks(
 
 struct Context<'source> {
 	layouts: &'source fa_ir::Layouts,
+	modules: &'source [checked::Module],
+	/// The module values that some function reads, in order.
+	shared: &'source [checked::ModuleId],
 	overflow_checks: bool,
 	target: Target,
 	types: &'source checked::Types,
@@ -126,6 +143,11 @@ struct Context<'source> {
 }
 
 impl Context<'_> {
+	fn module(&self, id: checked::ModuleId) -> ModuleId {
+		let index = self.shared.binary_search(&id).expect("a shared value");
+		ModuleId(index as u32)
+	}
+
 	/// The first character of the span, its line and its column counted from 1.
 	fn location(&self, span: SourceSpan) -> Location {
 		let (file, line, column) = self.source_map.file_position(self.file, span.start);
@@ -184,19 +206,25 @@ impl Context<'_> {
 		// In a function the first read can be the alias rather than its
 		// owner. Import all module slots before resolving any selection.
 		let mut aliases = Vec::new();
-		for &(id, function) in &body.modules {
-			let initializer = FunctionId(function.0);
+		for &(id, module) in &body.modules {
+			let checked::Module {
+				initializer,
+				selection,
+				..
+			} = self.modules[module.0 as usize];
+			let module = self.module(module);
 			let binding = &body.locals[id.0 as usize];
-			let value = if root {
-				Value::Call(Call {
-					callee: Callee::Function(initializer),
+			let value = match initializer {
+				// The entry exposes this value once it has declared it.
+				None if root => continue,
+				Some(initializer) if root => Value::Call(Call {
+					callee: Callee::Function(FunctionId(initializer.0)),
 					arguments: vec![],
-				})
-			} else {
-				Value::Module(initializer)
+				}),
+				_ => Value::Module(module),
 			};
-			let local = if let Some(result) = &self.functions[function.0 as usize].body.returned {
-				let key = builder.selection_local(result.selection, Some(value));
+			let local = if let Some(selection) = selection {
+				let key = builder.selection_local(selection, Some(value));
 				if let Some(owner) = binding.item_of {
 					aliases.push((id, owner, key));
 				}
@@ -214,7 +242,7 @@ impl Context<'_> {
 				local
 			};
 			if root {
-				builder.emit(Statement::Expose { local, initializer });
+				builder.emit(Statement::Expose { local, module });
 			}
 		}
 		for (alias, owner, key) in aliases {
@@ -254,7 +282,7 @@ struct Builder<'source> {
 	context: &'source Context<'source>,
 	source: &'source [checked::Local],
 	parameters: &'source [checked::Local],
-	modules: &'source [(checked::LocalId, checked::FunctionId)],
+	modules: &'source [(checked::LocalId, checked::ModuleId)],
 	returned: Option<&'source checked::Returned>,
 	names: HashMap<&'source str, usize>,
 	locals: Vec<Local>,
@@ -562,12 +590,24 @@ impl Builder<'_> {
 				self.bindings.insert(*local, place);
 			} else {
 				self.statement(statement);
+				if let checked::Statement::Declare { local, .. } = statement {
+					self.expose(*local, None);
+				}
 			}
 			if sequence {
 				self.notes.prepare(&self.block.statements[start..]);
 			} else {
 				self.end_lifetime(start, false, None);
 			}
+		}
+	}
+
+	/// Functions can read a value of the entry once its statement has run.
+	fn expose(&mut self, name: checked::LocalId, local: Option<LocalId>) {
+		if let Some(&(_, id)) = self.modules.iter().find(|(shared, _)| *shared == name) {
+			let local = local.unwrap_or_else(|| self.binding(name).local);
+			let module = self.context.module(id);
+			self.emit(Statement::Expose { local, module });
 		}
 	}
 

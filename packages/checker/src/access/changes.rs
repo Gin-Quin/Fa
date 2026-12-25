@@ -67,7 +67,7 @@ impl<'tree> Checker<'tree> {
 		} else if body.return_rule != ReturnRule::TopLevel
 			&& let Some(&(_, id)) = body.modules.iter().find(|(local, _)| *local == root)
 		{
-			Root::Module(self.globals.name_of(id)?)
+			Root::Module(self.globals.name_of(id))
 		} else {
 			return Some(());
 		};
@@ -168,7 +168,7 @@ impl<'tree> Checker<'tree> {
 		Some(Effect {
 			root: match dependent.owner {
 				Owner::Parameter(owner) => Root::Parameter(owner),
-				Owner::Module(id) => Root::Module(self.globals.name_of(id)?),
+				Owner::Module(id) => Root::Module(self.globals.name_of(id)),
 			},
 			path: fields
 				.chain([Step::Item(Selection::every())])

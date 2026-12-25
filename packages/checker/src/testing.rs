@@ -25,14 +25,13 @@ pub fn check<'tree>(
 		.copied()
 		.filter(|&index| {
 			!checker.is_alias(index)
-				&& !checker.bind_module(&mut body, index)
 				&& matches!(
 					syntax::view(checker.tree, index),
-					View::Declaration { .. } | View::Destructuring { .. }
+					View::Declaration { .. } | View::Destructuring { .. } | View::Use { .. }
 				)
 		})
 		.collect();
-	let setup = statements::statements_of(checker, &mut body, &declarations, Wants::Discard);
+	let setup = statements::check_statements(checker, &mut body, &declarations, Wants::Discard);
 	if setup.is_some() {
 		checker.report_unused(&body);
 		// Local declarations in the initializers have already been checked for unused values.

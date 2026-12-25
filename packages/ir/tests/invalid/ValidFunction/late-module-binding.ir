@@ -1,16 +1,13 @@
 file "main.fa"
+module 0: Int53
 entry main
 
-function initial(): Int53 {
-	return 42
-}
-
 function read(): Int53 {
-	local value: Int53 = module initial()
+	local value: Int53 = module 0
 	return value
 }
 
 function main(): Void {
 	local n: Int53 = call read()
-	expose n as initial
+	expose n as module 0
 }

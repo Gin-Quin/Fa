@@ -1,0 +1,42 @@
+function trace = (value: Integer): Integer => {
+	console.log("start", value)
+	return value
+}
+
+-- a value starts at its statement, even when functions read it
+mutable first = 1
+first = 3
+mutable second = trace(first + 1) -- prints: start 4
+console.log("between") -- prints: between
+let third = trace(second + 1) -- prints: start 5
+function sum = (): Integer => first + second + third
+console.log(sum()) -- prints: 12
+
+-- the statement has the facts, the errors and the arguments of the top level
+mutable items = [7, 8]
+let last = items[1]
+let parsed = try Integer.parse("4")
+let given = arguments.length
+function known = (): Integer => last + parsed + given
+console.log(known()) -- prints: 12
+
+-- each name of a pattern starts there too
+mutable (left, right) = (second, second + 1)
+function both = (): Integer => left * right
+left += 1
+console.log(both()) -- prints: 25
+
+-- so does a reference to a field
+mutable user = { address = { city = first } }
+use address = user.address
+function city = (): Integer => address.city
+address.city += 1
+console.log(city(), user.address.city) -- prints: 4 4
+
+-- a function called above it needs its value earlier
+console.log(early()) -- prints: 2
+base = 9
+mutable base = 1
+mutable ready = base + 1
+function early = (): Integer => ready
+console.log(early(), base, ready) -- prints: 2 9 2

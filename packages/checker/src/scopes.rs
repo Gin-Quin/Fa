@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use fa_parser::{Name, SourceSpan};
 
-use crate::checked::{FieldPath, FunctionId, LocalId, ObjectId, Type};
+use crate::checked::{FieldPath, LocalId, ModuleId, ObjectId, Type};
 use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
 use crate::field_facts::Observation;
 use crate::intervals::Interval;
@@ -171,7 +171,7 @@ pub struct Body<'tree> {
 	pub(crate) access: Box<crate::access::AccessState>,
 	pub locals: Vec<LocalState<'tree>>,
 	/// The body reads a shared value through one local for the duration of a call.
-	pub modules: Vec<(LocalId, FunctionId)>,
+	pub modules: Vec<(LocalId, ModuleId)>,
 	/// Direct generic function slots allocated in this body's current pass.
 	pub direct_instances: HashMap<(ObjectId, usize), LocalId>,
 	scopes: Vec<LexicalScope<'tree>>,
@@ -308,8 +308,9 @@ impl<'tree> Body<'tree> {
 		self.scopes.pop();
 	}
 
-	fn is_outermost_scope(&self) -> bool {
-		self.scopes.len() == 1
+	/// The scope of the values that every function of the program can read.
+	pub(crate) fn is_top_level(&self) -> bool {
+		self.return_rule == ReturnRule::TopLevel && self.scopes.len() == 1
 	}
 
 	/// Declares a local in the innermost scope, or gives the local of the same name that this
@@ -331,8 +332,7 @@ impl<'tree> Body<'tree> {
 		// Looking up a module alias can import its owner before the
 		// owner's declaration. Give that slot its source name here.
 		if !name.is_empty()
-			&& self.return_rule == ReturnRule::TopLevel
-			&& self.is_outermost_scope()
+			&& self.is_top_level()
 			&& let Some(&(local, _)) = self.modules.iter().find(|&&(local, _)| {
 				let slot = &self.locals[local.0 as usize];
 				slot.name.is_empty() && slot.name_span == name_span
@@ -364,7 +364,7 @@ impl<'tree> Body<'tree> {
 				&& matches!(value_type, Some(Type::Function(_))),
 			local_function: None,
 			is_provider: false,
-			is_module_value: self.return_rule == ReturnRule::TopLevel && self.is_outermost_scope(),
+			is_module_value: self.is_top_level(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {
 			scope.locals.push(local);

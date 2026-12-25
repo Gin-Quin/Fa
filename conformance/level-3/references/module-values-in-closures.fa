@@ -1,0 +1,50 @@
+type Read = () => Integer
+mutable reads: Array<Read> = []
+
+-- a stored closure reads the module value when it runs
+mutable count = 1
+reads.push(() => count)
+count = 2
+console.log(reads.map((read) => read())) -- prints: [2]
+
+-- it copies nothing, whatever the size of the value
+mutable items = [1]
+reads.push(() => items.length)
+items.push(2)
+console.log(reads.map((read) => read())) -- prints: [2, 2]
+
+-- its type declares the module value it changes
+mutable writes: Array<() mutates count => Void> = []
+writes.push(() => { count = 5 })
+for write in writes {
+	write()
+}
+console.log(count) -- prints: 5
+
+-- the same goes for a closure created inside another one
+function each = (values: Array<Integer>, visit: (Integer) mutates reads => Void) mutates reads => {
+	for value in values {
+		visit(value)
+	}
+}
+each([10, 20], (value) => { reads.push(() => count + value) })
+count = 6
+console.log(reads.map((read) => read())) -- prints: [6, 2, 16, 26]
+
+-- and for a function of a block, once it is stored
+for start in [100] {
+	function next = () mutates count => { count += start }
+	function read = () => count
+	reads.push(read)
+	next()
+	console.log(read()) -- prints: 106
+}
+count = 7
+console.log(reads.map((read) => read())) -- prints: [7, 2, 17, 27, 7]
+
+-- a stable reference designates its place, not the value of that moment
+mutable user = { address = { city = 1 } }
+use address = user.address
+reads.push(() => address.city)
+user = { address = { city = 3 } }
+console.log(reads.map((read) => read())) -- prints: [7, 2, 17, 27, 7, 3]

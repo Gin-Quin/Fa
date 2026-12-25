@@ -1,12 +1,9 @@
 file "main.fa"
+module 0: Int53
 entry main
 
 function main(): Void {
-	local x: Int53 = call initial()
-	expose x as initial
+	local x: Int53 = 3
+	expose x as module 0
 	drop(x)
-}
-
-function initial(): Int53 {
-	return 3
 }

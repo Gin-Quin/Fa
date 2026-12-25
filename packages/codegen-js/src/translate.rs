@@ -381,12 +381,10 @@ impl<'program> Translator<'program> {
 
 	fn statement(&mut self, statement: &Statement) -> tree::Statement {
 		match statement {
-			Statement::Expose { local, initializer } => {
-				tree::Statement::Expression(Expression::Call {
-					callee: tree::Callee::Expose(*initializer, *local),
-					arguments: Vec::new(),
-				})
-			}
+			Statement::Expose { local, module } => tree::Statement::Expression(Expression::Call {
+				callee: tree::Callee::Expose(*module, *local),
+				arguments: Vec::new(),
+			}),
 			Statement::Resolve {
 				local,
 				owner,
@@ -584,14 +582,14 @@ impl<'program> Translator<'program> {
 				arguments: Vec::new(),
 			},
 			Value::Module(id) => {
-				let result = &self.program.function(*id).result;
+				let result = &self.program.modules[id.index()];
 				let value = Expression::Call {
 					callee: tree::Callee::Module(*id),
 					arguments: Vec::new(),
 				};
 				if converts_fields(result, target) {
 					return Expression::ProjectCall {
-						callee: Callee::Function(*id),
+						source: tree::Source::Module(*id),
 						target: target.clone(),
 						value: Box::new(value),
 					};
@@ -691,7 +689,7 @@ impl<'program> Translator<'program> {
 						let result = call.callee.result(self.program, self.function);
 						if converts_fields(result, target) {
 							return Expression::ProjectCall {
-								callee: call.callee,
+								source: tree::Source::Call(call.callee),
 								target: target.clone(),
 								value: Box::new(value),
 							};

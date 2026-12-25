@@ -1,0 +1,16 @@
+-- a destructor needs the module values that it reads as soon as a resource exists
+type Handle = {
+	id: Integer
+	function destroy = (self) => console.log("close", self.id, limit)
+}
+function use_one = () => {
+	let handle = Handle { id = 1 }
+	console.log("open", handle.id)
+}
+use_one()
+-- prints: open 1
+-- prints: close 1 5
+mutable limit = 5
+use_one()
+-- prints: open 1
+-- prints: close 1 5

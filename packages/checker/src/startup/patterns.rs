@@ -46,12 +46,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let checked = checked_body(body, block)?;
 		let id = self.generated_function("pattern", span, 0, ty, checked);
-		self.globals.pattern_sources.push((id, *names.first()?));
-		let source = Initializer {
-			id,
-			ty,
-			interval: None,
-		};
+		let source = self.globals.initialized(*names.first()?, id, ty, None);
 		names
 			.iter()
 			.zip(intervals)
@@ -82,13 +77,13 @@ impl<'tree> Checker<'tree> {
 		if self.types.ownership(ty) == Category::Unique {
 			let text = self.text(name);
 			let message = format!(
-				"A pattern of module values used in a function or above it copies each part, but `{text}` is a resource. Declare the whole object and read its fields"
+				"A pattern that starts before its own line, for a line above or another file, copies each part, but `{text}` is a resource. Declare the whole object and read its fields"
 			);
 			self.error(codes::UNIQUE_COPY, message, span);
 			return None;
 		}
 		let checked = checked_body(body, value.copied().into_block().block)?;
 		let id = self.generated_function("init", span, 0, ty, checked);
-		Some(Initializer { id, ty, interval })
+		Some(self.globals.initialized(name, id, ty, interval))
 	}
 }

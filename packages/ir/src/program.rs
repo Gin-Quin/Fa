@@ -10,6 +10,8 @@ use crate::Integer;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
 	pub layouts: Layouts,
+	/// The types of the values that every function of the program can share.
+	pub modules: Vec<Type>,
 	pub functions: Vec<Function>,
 	/// The function that holds the top-level statements of the source.
 	pub entry: FunctionId,
@@ -49,6 +51,16 @@ impl FunctionId {
 	}
 }
 
+/// The position of a module value in [`Program::modules`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ModuleId(pub u32);
+
+impl ModuleId {
+	pub fn index(self) -> usize {
+		self.0 as usize
+	}
+}
+
 /// The position of a local in [`Function::locals`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LocalId(pub u32);
@@ -83,7 +95,7 @@ pub struct Function {
 
 impl Function {
 	/// Imports that share the entry's slot for the duration of a call.
-	pub fn mutable_modules(&self) -> impl Iterator<Item = (LocalId, FunctionId)> + '_ {
+	pub fn mutable_modules(&self) -> impl Iterator<Item = (LocalId, ModuleId)> + '_ {
 		self.body.statements.iter().filter_map(|statement| {
 			if let Statement::Declare {
 				local,
@@ -1143,8 +1155,8 @@ pub enum Value {
 	/// A new array of the strings supplied by the host.
 	Arguments,
 	Use(Operand),
-	/// Read the live module binding identified by its initializer.
-	Module(FunctionId),
+	/// Read the live module value that the entry exposed.
+	Module(ModuleId),
 	/// Bind a prefix of the function parameters once, in order.
 	Closure(FunctionId, Vec<Operand>),
 	Is(Operand, Type),
@@ -1483,7 +1495,7 @@ pub enum Statement {
 	/// The entry gives every called function access to the current value of this local.
 	Expose {
 		local: LocalId,
-		initializer: FunctionId,
+		module: ModuleId,
 	},
 	/// The local starts to exist in the current block, with a value or without one.
 	Declare {

@@ -157,6 +157,7 @@ impl Builder<'_> {
 			let name = self.named(alias);
 			let local = self.local(name, source.value_type);
 			self.locals[local.index()].ownership = Ownership::Borrowed;
+			self.expose(alias, Some(key));
 			local
 		};
 		self.emit(Statement::Resolve {

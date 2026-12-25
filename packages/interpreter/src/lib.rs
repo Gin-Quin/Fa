@@ -844,7 +844,7 @@ type SlotId = (usize, LocalId);
 enum Lender {
 	Slot(SlotId),
 	/// The functions that name a module value share it with the closures.
-	Module(fa_ir::FunctionId),
+	Module(fa_ir::ModuleId),
 }
 
 /// A borrowed capture designates a place of its lender. An activation keeps one
@@ -873,8 +873,8 @@ struct Frame<'run, 'writer> {
 	/// follow the locals of the function. The flag tells that a capture can write.
 	lenders: Vec<(Lender, &'run Type, bool)>,
 	scope: usize,
-	exposed: Vec<(fa_ir::FunctionId, fa_ir::LocalId)>,
-	modules: HashMap<fa_ir::FunctionId, Datum<'run>>,
+	exposed: Vec<(fa_ir::ModuleId, fa_ir::LocalId)>,
+	modules: HashMap<fa_ir::ModuleId, Datum<'run>>,
 	program: &'run Program,
 	run: &'run Run<'writer>,
 	function: &'run Function,
@@ -1197,7 +1197,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	/// call path. The nesting limit counts blocks, including function bodies.
 	fn control(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
-			Statement::Expose { local, initializer } => self.exposed.push((*initializer, *local)),
+			Statement::Expose { local, module } => self.exposed.push((*module, *local)),
 			Statement::Borrow {
 				local,
 				place,

@@ -4,9 +4,10 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::Initializer;
+use super::{Initializer, State};
+use crate::access::Code;
 use crate::check::{Checker, checked_body};
-use crate::checked::{Block, ExpressionKind, LocalId, Returned, Statement};
+use crate::checked::{Block, ExpressionKind, LocalId, Module, Returned, Selection, Statement};
 use crate::codes;
 use crate::references::ModuleReference;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -23,12 +24,16 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 		span: SourceSpan,
 	) -> Option<Value> {
+		let value = self.globals.values.get(&name)?;
+		if let State::Risky(code) = value.state {
+			self.module_reference_error(code, span);
+			return None;
+		}
 		if !matches!(
 			body.return_rule,
 			ReturnRule::TopLevel | ReturnRule::Initializer
-		) && let Some(value) = self.globals.values.get(&name)
-			&& !value.required
-			&& matches!(value.state, super::State::Pending)
+		) && !value.required
+			&& matches!(value.state, State::Pending)
 			&& let View::Use {
 				mutable, source, ..
 			} = syntax::view(self.tree, value.index)
@@ -94,23 +99,32 @@ impl<'tree> Checker<'tree> {
 				return None;
 			};
 			let init = self.selection_initializer(&body, vec![source], local, first)?;
-			self.globals.pattern_sources.push((init.id, first));
 			self.connect(&mut body, local, init);
 		}
 		let mut results = Vec::new();
 		for &name in names {
 			let local = body.lookup(self.text(name))?;
-			let slot = body.local(local)?;
-			let root = slot.item_of?;
-			let id = body.modules.iter().find(|(id, _)| *id == root)?.1;
-			let owner = self.globals.name_of(id)?;
-			let register = ModuleReference::new(&body, local, owner)?;
-			let init = self.selection_initializer(&body, statements.clone(), local, name)?;
-			self.globals.values.get_mut(&name)?.kind = slot.kind;
-			self.globals.references.insert(name, register);
-			results.push(init);
+			self.share_reference(&body, local, name)?;
+			results.push(self.selection_initializer(&body, statements.clone(), local, name)?);
 		}
 		Some(results)
+	}
+
+	/// Functions reach the place again from its owner.
+	pub(super) fn share_reference(
+		&mut self,
+		body: &Body<'tree>,
+		alias: LocalId,
+		name: Name,
+	) -> Option<Selection> {
+		let state = body.local(alias)?;
+		let root = state.item_of?;
+		let owner = body.modules.iter().find(|(local, _)| *local == root)?.1;
+		let reference = ModuleReference::new(body, alias, self.globals.name_of(owner))?;
+		self.globals.values.get_mut(&name)?.kind = state.kind;
+		self.globals.references.insert(name, reference);
+		let owner = body.local(root)?.value_type?;
+		body.facts.references.selection(alias, owner)
 	}
 
 	fn selection_initializer(
@@ -138,8 +152,13 @@ impl<'tree> Checker<'tree> {
 			selection,
 		}));
 		let id = self.generated_function("reference", span, 0, ty, checked);
+		let module = Module {
+			value_type: ty,
+			initializer: Some(id),
+			selection: Some(selection),
+		};
 		Some(Initializer {
-			id,
+			id: self.globals.store(name, module, Code::direct(id)),
 			ty,
 			interval: None,
 		})

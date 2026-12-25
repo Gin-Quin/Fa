@@ -161,10 +161,13 @@ impl<'tree> Checker<'tree> {
 			let span = self.declared_types[position].name.span();
 			self.resolved(position, span);
 		}
-		for function in functions.clone() {
+		for function in functions {
 			self.read_function(function);
 		}
-		for function in functions {
+	}
+
+	pub(crate) fn check_bodies(&mut self, first_function: usize) {
+		for function in first_function..self.functions.len() {
 			self.check_function(function);
 		}
 	}

@@ -1,0 +1,8 @@
+file "main.fa"
+module 0: Int53
+entry main
+
+function main(): Void {
+	local name: String = "Ana"
+	expose name as module 0
+}

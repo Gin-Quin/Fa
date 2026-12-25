@@ -36,14 +36,13 @@ pub fn top_level<'tree>(
 		.filter(|&statement| {
 			syntax::namespace(checker.tree, statement).is_none()
 				&& !checker.is_alias(statement)
-				&& !checker.bind_module(&mut body, statement)
 				&& !matches!(
 					syntax::view(checker.tree, statement),
 					View::Function { .. } | View::TypeDeclaration { .. }
 				)
 		})
 		.collect();
-	let mut block = statements_of(checker, &mut body, &statements, Wants::Discard)?;
+	let mut block = check_statements(checker, &mut body, &statements, Wants::Discard)?;
 	checker.report_unused(&body);
 	checker.complete_entry(&mut body, &mut block, root)?;
 	checked_body(body, block.block)
@@ -209,7 +208,7 @@ pub(crate) fn statements_of<'tree>(
 		check_statements(checker, body, statements, wants)
 	})
 }
-fn check_statements<'tree>(
+pub(crate) fn check_statements<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	statements: &[usize],
@@ -234,7 +233,13 @@ fn check_statements<'tree>(
 			continue;
 		}
 		warn_never_runs(checker, index, &result, &mut warned);
-		is_valid &= run(checker, body, index, &mut result);
+		is_valid &= if body.is_top_level() {
+			checker.module_statement(body, index, |checker, body| {
+				run(checker, body, index, &mut result)
+			})
+		} else {
+			run(checker, body, index, &mut result)
+		};
 	}
 	if let Some((_, last)) = tail {
 		warn_never_runs(checker, last, &result, &mut warned);

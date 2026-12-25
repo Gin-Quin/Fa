@@ -29,9 +29,7 @@ impl<'tree> Checker<'tree> {
 					continue;
 				}
 				// The body reads a shared value itself, even when it is stored.
-				let captured = outer.lookup(text).filter(|&local| {
-					!outer.is_module(local) || outer.facts.references.contains(local)
-				});
+				let captured = outer.lookup(text).filter(|&local| !outer.is_module(local));
 				if let Some(local) = captured {
 					capture(body, outer, local, text, name.span(), escapes);
 				} else if let Some(local) = self.connected_module(outer, text)
@@ -105,7 +103,7 @@ impl<'tree> Checker<'tree> {
 		source: LocalId,
 	) -> Option<LocalId> {
 		if let Some(&(_, id)) = outer.modules.iter().find(|(local, _)| *local == source) {
-			let name = self.globals.name_of(id)?;
+			let name = self.globals.name_of(id);
 			return self.module_local(body, name);
 		}
 		let known = body

@@ -1,0 +1,14 @@
+-- A function that changes a union could replace a value stored with one of its types.
+type Person = { kind: "person", name: String }
+type Greeting = { kind: "greeting", name: String }
+function rename = (value: Person | Greeting, count: Integer = 1) mutates value => {
+	value.name = "name {count}"
+}
+mutable person = Person { kind = "person", name = "a" }
+rename(person) -- error: EF004
+rename(count = 2, value = person) -- error: EF004
+rename(Person { kind = "person", name = "b" }) -- error: EFF007
+mutable people = [person]
+for one in people { rename(one) } -- error: EF004
+mutable either: Person | Greeting = person
+rename(either)

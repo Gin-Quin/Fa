@@ -679,11 +679,7 @@ impl<'tree> Checker<'tree> {
 				body.locals[local.0 as usize].kind = LocalKind::Mutable;
 				return Some(local);
 			}
-			self.error(
-				codes::MUTABLE_RECEIVER,
-				"Pass a mutable place for this argument",
-				value.span(),
-			);
+			self.refuse_change(&value);
 			return None;
 		}
 		let (binding, _) = self.borrow_place(body, None, None, value, false)?;

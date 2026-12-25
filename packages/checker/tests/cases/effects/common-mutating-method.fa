@@ -35,4 +35,4 @@ if value is Person {
 	console.log(value.name) -- error: E-NAR-1
 }
 mutable person = Person { name = "Ana", tags = [] }
-change(person) -- error: EFF007
+change(person) -- error: EF004

@@ -259,12 +259,32 @@ impl<'tree> Checker<'tree> {
 		if self.fresh_input(body, &value.expression) {
 			return self.check_effect_type(effect, value.value_type(), value.span());
 		}
-		self.error(
-			codes::MUTABLE_RECEIVER,
-			"Pass a mutable place for this argument",
-			value.span(),
-		);
+		self.refuse_change(value);
 		None
+	}
+
+	/// The argument is no place. A place converted to a union keeps its own type, which the
+	/// function could replace.
+	pub(crate) fn refuse_change(&mut self, value: &Value) {
+		let (code, message) = if let ExpressionKind::ObjectAlternative(_, stored) =
+			&value.expression.kind
+			&& place(stored, None).is_some()
+		{
+			let changed = self.describe(value.value_type());
+			let stored = self.describe(stored.value_type);
+			(
+				codes::NARROWER_WRITE,
+				format!(
+					"The function changes {changed}, but this place stores {stored}. Declare it with the type of the parameter"
+				),
+			)
+		} else {
+			(
+				codes::MUTABLE_RECEIVER,
+				"Pass a mutable place for this argument".to_string(),
+			)
+		};
+		self.error(code, message, value.span());
 	}
 
 	/// The type the callee sees. A parameter with the type of the whole place

@@ -440,6 +440,9 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		};
+		if self.declares_lambda(name, value) {
+			return None;
+		}
 		let mut body = Body::new(ReturnRule::Initializer);
 		let written = type_expression.map(|i| self.written_type(i, false));
 		let wants = written.flatten().map_or(Wants::Value, Wants::Type);

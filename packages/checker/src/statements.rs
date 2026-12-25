@@ -817,14 +817,7 @@ fn declaration<'tree>(
 		{
 			None
 		}
-		Some(value) if syntax::lambda(checker.tree, value) => {
-			checker.error(
-				codes::LAMBDA_DECLARATION,
-				format!("Declare this function with `function {text} = …`"),
-				name.span(),
-			);
-			None
-		}
+		Some(value) if checker.declares_lambda(name, value) => None,
 		Some(value) => checker.tail(body, value, wants),
 		None => {
 			let span = name.span();
@@ -916,6 +909,20 @@ pub fn initialize(
 }
 
 impl<'tree> Checker<'tree> {
+	/// `let name = (value) => …`: only `function` declares a function by its body.
+	pub fn declares_lambda(&mut self, name: Name, value: usize) -> bool {
+		let is_lambda = syntax::lambda(self.tree, value);
+		if is_lambda {
+			let text = self.text(name);
+			self.error(
+				codes::LAMBDA_DECLARATION,
+				format!("Declare this function with `function {text} = …`"),
+				name.span(),
+			);
+		}
+		is_lambda
+	}
+
 	/// The type that a value gives to a name, a local, a field or an item of a tuple: the written
 	/// type, which may be wider, or else the type of the value. A value without type (`Void`), a
 	/// `none` without a written type and a written type with an error give none. `example` shows

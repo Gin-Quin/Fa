@@ -11,3 +11,6 @@ function invalid = (): (() => Void) => {
 		count += 1 -- error: REF021
 	}
 }
+namespace Tools = {
+	let twice = (x: Integer) => x * 2 -- error: FN001
+}

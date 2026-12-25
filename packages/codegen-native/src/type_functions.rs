@@ -188,11 +188,20 @@ impl Writer<'_, '_> {
 				(Some(given), Some(data)) => self.transfer(transfer, given, source, data, target),
 				_ => Ok(()),
 			},
-			(Type::Array(_), Type::Array(_)) | (Type::Bytes, Type::Bytes) => {
+			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
 				self.transfer_items(transfer, from, source, to, target)
 			}
 			_ => unsupported(format_args!("storing {from} in {to}")),
 		}
+	}
+
+	/// Writes the tag of an alternative, when the type is a union, and gives the place of its value.
+	pub fn select(&mut self, to: &Type, kind: Kind<'_>, target: &Word) -> Word {
+		let Type::Union(_) = to else {
+			return target.clone();
+		};
+		self.store_tag(to, kind, target);
+		self.offset(target, payload_offset(to))
 	}
 
 	pub fn store_tag(&mut self, union: &Type, kind: Kind<'_>, target: &Word) {

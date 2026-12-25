@@ -30,7 +30,7 @@ impl<'a> Body<'_, 'a> {
 					self.writer.item(&address, selected, &index)
 				}
 				(PathStep::View(bounds), Type::Array(_) | Type::Bytes) => {
-					self.view(&address, selected, bounds)?
+					self.view(&address, selected, bounds.each_ref())?
 				}
 				_ => return unsupported(format_args!("the step {step:?} in {current}")),
 			};

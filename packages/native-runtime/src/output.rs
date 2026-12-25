@@ -105,7 +105,7 @@ pub(crate) fn write_pieces_to_errors() -> bool {
 }
 
 /// A lone surrogate has no UTF-8 encoding. Its replacement takes three bytes as well.
-fn replace_surrogates(bytes: &mut [u8]) {
+pub(crate) fn replace_surrogates(bytes: &mut [u8]) {
 	let mut start = 0;
 	while let Some(offset) = bytes[start..].iter().position(|&byte| byte == 0xed) {
 		start += offset;

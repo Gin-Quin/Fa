@@ -2,7 +2,7 @@
 //!
 //! The runtime moves items as bytes. What depends on their type is written here.
 
-use fa_ir::{Operand, Range, Type};
+use fa_ir::{Kind, Operand, Range, Type};
 
 use crate::function::Body;
 use crate::layout::Layout;
@@ -20,15 +20,20 @@ const CAPACITY: u64 = 16;
 /// How the generated code holds a position and a length.
 static POSITION: Type = Type::Integer(Range::NATIVE_INTEGER);
 
-impl Body<'_, '_> {
+impl<'a> Body<'_, 'a> {
 	/// A proven position in an array.
 	pub fn index(&mut self, operand: &Operand) -> Result<Word> {
 		self.read(operand, &POSITION)
 	}
 
 	/// The header of the items between two positions of an array, which still owns them.
-	pub fn view(&mut self, array: &Word, value_type: &Type, bounds: &[Operand; 2]) -> Result<Word> {
-		let [start, end] = [self.index(&bounds[0])?, self.index(&bounds[1])?];
+	pub fn view(
+		&mut self,
+		array: &Word,
+		value_type: &Type,
+		[start, end]: [&Operand; 2],
+	) -> Result<Word> {
+		let [start, end] = [self.index(start)?, self.index(end)?];
 		let items = self.writer.item(array, item_type(value_type), &start);
 		let length = (self.writer).result(WORD, format_args!("sub {end}, {}", start.name));
 		let view = self.writer.temporary(value_type);
@@ -37,14 +42,95 @@ impl Body<'_, '_> {
 		Ok(view)
 	}
 
+	/// The header of an operand, which is an array or bytes.
+	pub fn sequence(&mut self, operand: &Operand) -> Result<(Word, &'a Type)> {
+		if let Some(place) = operand.place() {
+			let (address, value_type) = self.locate(place)?;
+			if let Type::Array(_) | Type::Bytes = value_type {
+				return Ok((address, value_type));
+			}
+		}
+		let value_type = self.operand_type(operand);
+		unsupported(format_args!("an operation on the items of {value_type}"))
+	}
+
 	/// The number of items, as an operation of the IR gives it.
-	pub fn length(&mut self, array: &Operand) -> Result<(Word, Type)> {
-		let value_type = self.operand_type(array);
-		let (Type::Array(_) | Type::Bytes, Some(place)) = (&value_type, array.place()) else {
-			return unsupported(format_args!("the length of {value_type}"));
+	pub fn length(&mut self, operand: &Operand) -> Result<(Word, Type)> {
+		let (array, _) = self.sequence(operand)?;
+		Ok((self.writer.length(&array), POSITION.clone()))
+	}
+
+	pub fn slice(
+		&mut self,
+		[sequence, start, end]: &[Operand; 3],
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		let (array, from) = self.sequence(sequence)?;
+		let view = self.view(&array, from, [start, end])?;
+		(self.writer).transfer(Transfer::Copy, from, &view, to, target)
+	}
+
+	/// Copies an array as bytes, or bytes as an array: both have the same layout.
+	pub fn copy_as_other_kind(
+		&mut self,
+		operand: &Operand,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		let (source, from) = self.sequence(operand)?;
+		let other = match from {
+			Type::Bytes => to.array(),
+			_ => to.bytes(),
 		};
-		let (address, _) = self.locate(place)?;
-		Ok((self.writer.length(&address), POSITION.clone()))
+		let (other, _) = other.expect("validated conversion");
+		let target = self.writer.select(to, other.kind(), target);
+		(self.writer).transfer(Transfer::Copy, from, &source, other.value_type, &target)
+	}
+
+	pub fn fill_bytes(
+		&mut self,
+		count: &Operand,
+		byte: &Operand,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		let item = item_type(&Type::Bytes);
+		let count = self.index(count)?;
+		let byte = self.read(byte, item)?;
+		let target = self.writer.select(to, Kind::Bytes, target);
+		self.writer.create_items(item, &count, &target);
+		self.writer.each_position(&count, |writer, position| {
+			let place = writer.item(&target, item, position);
+			writer.store(&byte, &place);
+			Ok(())
+		})
+	}
+
+	pub fn encode_utf8(&mut self, text: &Operand, to: &Type, target: &Word) -> Result<()> {
+		let text = self.read(text, &Type::String)?;
+		let target = self.writer.select(to, Kind::Bytes, target);
+		self.writer.call(&runtime::ENCODE_UTF8, &[text, target]);
+		Ok(())
+	}
+
+	/// Gives the text, or the position of the first byte that is not UTF-8.
+	pub fn decode_utf8(&mut self, bytes: &Operand, to: &Type, target: &Word) -> Result<()> {
+		let (bytes, _) = self.sequence(bytes)?;
+		let writer = &mut self.writer;
+		let position = writer.temporary(&POSITION);
+		let text = writer.compute(&runtime::DECODE_UTF8, &[bytes, position.clone()]);
+		let valid = writer.result(BOOLEAN, format_args!("icmp ne {text}, null"));
+		let [success, failure, end] = [(); 3].map(|()| writer.label());
+		writer.branch(&valid, &success, &failure);
+		writer.place(&success);
+		writer.store_as(text, &Type::String, to, target)?;
+		writer.jump(&end);
+		writer.place(&failure);
+		let position = writer.load(WORD, &position);
+		writer.store_as(position, &POSITION, to, target)?;
+		writer.place(&end);
+		Ok(())
 	}
 
 	pub fn create_array(&mut self, item: &Type, operands: &[Operand], target: &Word) -> Result<()> {

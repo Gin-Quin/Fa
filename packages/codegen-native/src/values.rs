@@ -5,7 +5,7 @@ use fa_ir::{
 };
 
 use crate::function::Body;
-use crate::layout::{Layout, Number, field_offset, payload_offset};
+use crate::layout::{Layout, Number, field_offset};
 use crate::llvm::{BOOLEAN, Word};
 use crate::numbers::Bounded;
 use crate::runtime;
@@ -16,12 +16,7 @@ impl Body<'_, '_> {
 	/// Writes the result of an operation in a place that owns nothing yet.
 	pub fn evaluate(&mut self, to: &Type, value: &Value, target: &Word) -> Result<()> {
 		if let Some((record, operands)) = value.constructor(to) {
-			let mut start = target.clone();
-			if let Type::Union(_) = to {
-				let kind = record.kind();
-				self.writer.store_tag(to, kind, target);
-				start = self.writer.offset(target, payload_offset(to));
-			}
+			let start = self.writer.select(to, record.kind(), target);
 			return match record.value_type {
 				Type::Record(fields) => moves_last(operands).try_for_each(|(index, operand)| {
 					let place = self.writer.offset(&start, field_offset(fields, index));
@@ -52,6 +47,28 @@ impl Body<'_, '_> {
 					self.writer.release(from, &result)
 				}
 			}
+			Value::Slice(operands) => self.slice(operands, to, target),
+			Value::Unary {
+				operator: UnaryOperator::ToBytes | UnaryOperator::BytesToArray,
+				operand,
+				..
+			} => self.copy_as_other_kind(operand, to, target),
+			Value::Unary {
+				operator: UnaryOperator::EncodeUtf8,
+				operand,
+				..
+			} => self.encode_utf8(operand, to, target),
+			Value::Unary {
+				operator: UnaryOperator::DecodeUtf8,
+				operand,
+				..
+			} => self.decode_utf8(operand, to, target),
+			Value::Binary {
+				operator: BinaryOperator::FilledBytes,
+				left,
+				right,
+				..
+			} => self.fill_bytes(left, right, to, target),
 			_ => {
 				let (result, from) = self.compute(to, value)?;
 				self.writer.store_as(result, &from, to, target)
@@ -92,6 +109,11 @@ impl Body<'_, '_> {
 					))
 				}
 				UnaryOperator::Length => self.length(operand),
+				UnaryOperator::DecodeUtf8Lossy => {
+					let (bytes, _) = self.sequence(operand)?;
+					let text = (self.writer).compute(&runtime::DECODE_UTF8_LOSSY, &[bytes]);
+					Ok((text, Type::String))
+				}
 				UnaryOperator::Negate => {
 					let zero = Operand::Constant(Constant::Integer(0.into()));
 					self.arithmetic(to, BinaryOperator::Subtract, &zero, operand, overflow)

@@ -1,10 +1,51 @@
 //! Arrays and byte sequences: items side by side in one block.
 //!
-//! The runtime knows only the size of an item. Generated code copies and releases the items.
+//! The runtime moves the items as bytes. Generated code copies and releases them.
 
 use core::ptr::null_mut;
+use core::slice;
 
 use crate::memory::fa_allocate;
+
+/// An array, as the program stores it.
+#[repr(C)]
+pub struct Array {
+	/// The first item. Null when the array has no block.
+	items: *mut u8,
+	length: usize,
+	/// The number of items that the block can hold, or zero in a view, which has no block.
+	capacity: usize,
+}
+
+impl Array {
+	pub(crate) fn of_bytes(bytes: &[u8]) -> Self {
+		let items = fa_allocate_items(bytes.len(), 1);
+		// SAFETY: the new block has room for the bytes. A null one receives none.
+		unsafe { items.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
+		Self {
+			items,
+			length: bytes.len(),
+			capacity: bytes.len(),
+		}
+	}
+
+	/// The items of a byte sequence.
+	///
+	/// # Safety
+	/// The array holds bytes and stays as it is while they are read.
+	pub(crate) unsafe fn bytes(&self) -> &[u8] {
+		if self.items.is_null() {
+			return &[];
+		}
+		// SAFETY: a live array has as many items as its length.
+		unsafe { slice::from_raw_parts(self.items, self.length) }
+	}
+
+	#[cfg(test)]
+	pub(crate) fn block(self) -> *mut u8 {
+		self.items
+	}
+}
 
 /// A block for `length` items, which hold anything. An empty array has none.
 #[unsafe(no_mangle)]

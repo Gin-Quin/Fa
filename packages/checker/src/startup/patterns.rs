@@ -4,7 +4,8 @@ use fa_parser::{Name, SourceSpan};
 
 use super::Initializer;
 use crate::check::{Checker, checked_body};
-use crate::checked::{Block, ExpressionKind, Field, ObjectPart, Type};
+use crate::checked::{Block, Category, ExpressionKind, Field, ObjectPart, Type};
+use crate::codes;
 use crate::destructuring::Bindings;
 use crate::intervals::Interval;
 use crate::scopes::{Body, ReturnRule};
@@ -78,6 +79,14 @@ impl<'tree> Checker<'tree> {
 		let record_value = Value::new(ExpressionKind::Local(local), source.ty, span);
 		let value = self.field_at(record_value, record, position, span);
 		let ty = value.value_type();
+		if self.types.ownership(ty) == Category::Unique {
+			let text = self.text(name);
+			let message = format!(
+				"A pattern of module values used in a function or above it copies each part, but `{text}` is a resource. Declare the whole object and read its fields"
+			);
+			self.error(codes::UNIQUE_COPY, message, span);
+			return None;
+		}
 		let checked = checked_body(body, value.copied().into_block().block)?;
 		let id = self.generated_function("init", span, 0, ty, checked);
 		Some(Initializer { id, ty, interval })

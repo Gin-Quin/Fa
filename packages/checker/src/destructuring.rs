@@ -488,10 +488,19 @@ impl<'tree> Checker<'tree> {
 			(Some(mut value), Some(default)) if value.value_type().is_optional() => {
 				// The caller keeps the parts of its argument. One that a default
 				// can replace is a copy, like the rest of the pattern.
-				if bindings.context == Context::Parameter
-					&& self.types.ownership(value.value_type()) == Category::Structure
-				{
-					value = value.copied();
+				if bindings.context == Context::Parameter {
+					match self.types.ownership(value.value_type()) {
+						Category::Ordinary => {}
+						Category::Structure => value = value.copied(),
+						Category::Unique => {
+							self.error(
+								codes::PATTERN_DEFAULT,
+								format!("The caller keeps the resource `{text}`, so a default can't replace it. Name the whole parameter and test the field in the body"),
+								self.span(default),
+							);
+							return None;
+						}
+					}
 				}
 				let expected = self.without_none(value.value_type())?;
 				self.fallback_step(body, Some(value), default, Wants::Type(expected))?

@@ -390,16 +390,18 @@ impl Analysis<'_> {
 
 	fn cannot_take(&self, place: &Place, span: SourceSpan, unique: bool) -> Diagnostic {
 		let name = places::name(self.function, place);
+		let is_unnamed = name.starts_with("this value");
 		if unique {
-			return Diagnostic::error(
+			let message = if is_unnamed {
+				"This resource already has an owner. Borrow it with `use` or remove the item with `take`".to_owned()
+			} else {
 				format!(
 					"`{name}` must have a single owner. Transfer an owned value or remove the item with `take`"
-				),
-				span,
-			)
-			.with_code(codes::MOVED_VALUE);
+				)
+			};
+			return Diagnostic::error(message, span).with_code(codes::MOVED_VALUE);
 		}
-		let message = if name.starts_with("this value") {
+		let message = if is_unnamed {
 			"This store needs an independent structure. Write `copy` before the value".to_owned()
 		} else {
 			format!(

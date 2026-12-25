@@ -1,0 +1,17 @@
+-- A default can't replace the resource of a caller, nor a shared pattern copy one.
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+type Pair = { file: File?, label: String }
+function make = (): Pair => Pair { file = File { name = "a" }, label = "x" }
+function defaulted = ({ file = File { name = "spare" }, label }: Pair) => console.log(file.name, label) -- error: E-DST-4
+function whole = ({ file, label }: Pair) => console.log(file?.name, label)
+function owned = () => {
+	let { file = File { name = "spare" }, label } = make()
+	console.log(file.name, label)
+}
+let { file, label } = make() -- error: MEM003
+function read = () => console.log(file?.name, label)
+let { file as single = File { name = "spare" } } = make()
+console.log(single.name)

@@ -591,9 +591,9 @@ impl<'tree> Checker<'tree> {
 					let fact = CallFact::Result(result.map(|side| side.substitute(&inputs)));
 					summary.success(self, body, &values, inputs, Type::Void);
 					values.truncate(supplied);
-					for earlier in &mut values {
+					for (earlier, &(_, ty)) in values.iter_mut().zip(parameters) {
 						if let ExpressionKind::Local(local) = earlier.expression.kind {
-							*earlier = self.local_value(body, local, earlier.span())?;
+							*earlier = self.whole_argument(body, local, ty, earlier.span())?;
 						}
 					}
 					sides.clear();
@@ -614,7 +614,7 @@ impl<'tree> Checker<'tree> {
 			};
 			// Preserve the caller's spelling when a clause refers to this
 			// argument after the temporaries have been reordered.
-			let value = self.local_value(body, local, body.local(local)?.name_span)?;
+			let value = self.whole_argument(body, local, expected, body.local(local)?.name_span)?;
 			if Interval::tracked(expected).is_some() {
 				sides.push(value.saved(self, &mut body.facts, expected));
 			}
@@ -679,6 +679,29 @@ impl<'tree> Checker<'tree> {
 			.access
 			.clone();
 		self.returned_call(body, &access, call)
+	}
+
+	/// A fact can name the alternative of a bound argument, but its parameter receives the
+	/// layout of the whole union.
+	fn whole_argument(
+		&mut self,
+		body: &mut Body<'tree>,
+		local: LocalId,
+		expected: Type,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let value = self.local_value(body, local, span)?;
+		if value.value_type() == expected
+			|| !self.types.has_object_choice(expected)
+			|| body.local(local)?.value_type != Some(expected)
+		{
+			return Some(value);
+		}
+		let side = value.saved(self, &mut body.facts, expected);
+		let mut whole = Value::new(ExpressionKind::Local(local), expected, span);
+		whole.interval = Some(side.interval);
+		whole.origin = side.origin;
+		Some(whole)
 	}
 
 	/// Hold a value until the call: a compound value is lent where it is.

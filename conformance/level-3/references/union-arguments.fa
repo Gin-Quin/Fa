@@ -1,0 +1,20 @@
+-- An argument keeps the layout of its parameter when a fact names its alternative.
+type Cat = { size: Integer }
+type Dog = { name: String }
+type Home = {
+	number: Integer
+	function describe = (self, pet: Cat | Dog) => console.log(self.number, pet is Cat)
+}
+function show = (pet: Cat | Dog, number: Integer, other: Cat | Dog = Cat { size = 2 }): Void => {
+	console.log(number, pet is Cat, other is Cat)
+}
+mutable cat = Cat { size = 1 }
+let home = Home { number = 3 }
+show(number = 1, pet = cat)                         -- prints: 1 true true
+show(Dog { name = "Rex" }, 2, Dog { name = "Ada" }) -- prints: 2 false false
+home.describe(cat)                                  -- prints: 3 true
+home.describe(Dog { name = "Rex" })                 -- prints: 3 false
+function again = (pet: Cat | Dog) =>
+	if pet is Cat { home.describe(pet) } else { show(number = 4, pet = pet) }
+again(cat)                  -- prints: 3 true
+again(Dog { name = "Rex" }) -- prints: 4 false true

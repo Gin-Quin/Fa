@@ -1581,7 +1581,7 @@ The checker checks each default once, before introducing its parameter or assumi
 
 The caller binds arguments in three steps.
 
-1. Match positional arguments to the first parameters and each named argument to its parameter. Check and save the supplied expressions exactly once in written order.
+1. Match positional arguments to the first parameters and each named argument to its parameter. Check and save the supplied expressions exactly once in written order. A [local function](../conformance/level-3/references/local-binding.fa) and a common method of several alternatives bind through the same code. They only answer what the function does with each argument.
 2. Walk parameters in declaration order. For each omission, call its default function with the earlier saved values and save its result. A default that only names a parameter, a module value or a field of one has no function: the caller [lends this place](../conformance/level-3/references/default-places.foreign.fa). A failure leaves the binding immediately. The next default and the body cannot run.
 3. Prove the preconditions on the bound values, call the function with the saved arguments in parameter order and learn the guarantees. A default contributes its interval and any proven offset from an earlier parameter. Temporaries created by a predicate call in a clause are separate from the parameters of the declaration.
 

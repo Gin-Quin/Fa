@@ -11,7 +11,7 @@ use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, Way};
 
-use super::arguments::Supplied;
+use super::arguments::{CallTarget, Supplied};
 
 #[derive(Clone, Copy)]
 pub(crate) struct MethodCall<'a> {
@@ -274,7 +274,6 @@ impl<'tree> Checker<'tree> {
 		let members = self.types.members(&ty).to_vec();
 		let mut methods = Vec::new();
 		let mut parameters = vec![("self", ty)];
-		let mut optional = Vec::new();
 		let mut variadic = false;
 		for member in members {
 			let Some(method) = self.value_method(member, text) else {
@@ -318,32 +317,17 @@ impl<'tree> Checker<'tree> {
 			if methods.is_empty() {
 				variadic = signature.variadic;
 				parameters.extend(declared);
-				optional = signature.defaults[1..]
-					.iter()
-					.map(Option::is_some)
-					.collect();
-			} else {
-				for (allowed, default) in optional.iter_mut().zip(&signature.defaults[1..]) {
-					*allowed &= default.is_some();
-				}
 			}
 			methods.push((member, method, function));
 		}
-		let fixed = parameters.len() - usize::from(variadic);
-		let (prefix, tail) = if variadic {
-			self.variadic_arguments(arguments, fixed - 1, parameters[fixed].0)?
-		} else {
-			(arguments, &[][..])
-		};
-		let positions =
-			self.positions(text, span, prefix, &parameters[1..fixed], |i| optional[i])?;
-		let supplied = self.bind_supplied(
+		let functions: Vec<_> = methods.iter().map(|(_, _, id)| *id).collect();
+		let supplied = self.bind_written(
 			body,
-			&methods.iter().map(|(_, _, id)| *id).collect::<Vec<_>>(),
+			CallTarget::Functions(&functions),
+			(text, span),
+			arguments,
 			&parameters,
-			positions,
 			Some(receiver),
-			variadic.then_some((tail, span)),
 		)?;
 		if !supplied.effects.completes {
 			return Some(Value::stopped(supplied.statements, supplied.effects, span));

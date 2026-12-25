@@ -40,7 +40,7 @@ pub(crate) struct Access {
 	pub(crate) requirements: Vec<Type>,
 	result: Option<Owner>,
 	projections: Vec<Vec<returns::Projection>>,
-	dependencies: Vec<(usize, Dependent)>,
+	pub(crate) dependencies: Vec<(usize, Dependent)>,
 	changes: Vec<Effect>,
 	/// A module value the receiver lends to a callback for writing.
 	/// Check that callback's other accesses once its code is known.

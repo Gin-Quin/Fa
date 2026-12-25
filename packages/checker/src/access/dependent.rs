@@ -183,7 +183,7 @@ impl<'tree> Checker<'tree> {
 
 	/// Generated adapters have the same aliases as the function type
 	/// they implement, after shifting past the captured arguments.
-	pub(super) fn wrapper_dependencies(
+	pub(crate) fn wrapper_dependencies(
 		&mut self,
 		body: &mut Body<'tree>,
 		span: SourceSpan,

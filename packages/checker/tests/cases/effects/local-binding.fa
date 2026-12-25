@@ -1,0 +1,37 @@
+mutable total = 0
+function dependent = () => {
+	mutable all = [[1, 2], [3]]
+	let other = [1]
+	function show = (all: Array<Array<Integer>>, row: Array<Integer> in all) => console.log(row)
+	function clear = (all: Array<Array<Integer>>, row: Array<Integer> in all) mutates all => {
+		all.clear()
+		console.log(row) -- error: REF001
+	}
+	show(all, other) -- error: REF020
+	clear(all, all[0])
+}
+function lend = (action: (all: Array<Integer>, item: Integer in all) => Void mutates all) => {
+	mutable all = [1, 2]
+	for i in 0..1 {
+		if i < all.length { action(all, all[i]) }
+	}
+}
+lend((all, item) => {
+	all.clear()
+	console.log(item) -- error: REF001
+})
+function plain = (action: (all: Array<Integer>, item: Integer) => Void) => action([1], 1)
+plain((all: Array<Integer>, item: Integer in all) => console.log(item, all)) -- error: REF009
+
+-- The changes of every callback are changes of the call.
+function changed = () => {
+	mutable row = [1]
+	function both = (change: (row: Array<Integer>) => Void, count: () => Void) => {
+		change(row)
+		count()
+	}
+	both((row) => { row.push(1) }, () => { total += 1 }) -- error: EFF003
+	console.log(row)
+}
+dependent()
+changed()

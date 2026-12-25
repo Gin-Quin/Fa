@@ -36,6 +36,7 @@ mod recursion;
 mod values;
 mod variadic;
 
+use arguments::CallTarget;
 pub(crate) use arguments::DefaultArgument;
 pub(crate) use effects::Callbacks;
 pub(crate) use lambdas::bind_function;
@@ -1334,7 +1335,13 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let value = if let Some(Callee::Function(function)) = callee {
-			self.supplied_value(body, argument, wants, &[function], position)?
+			self.supplied_value(
+				body,
+				argument,
+				wants,
+				CallTarget::Functions(&[function]),
+				position,
+			)?
 		} else {
 			self.value(body, argument, wants)?
 		};

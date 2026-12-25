@@ -1,0 +1,112 @@
+-- A call of a local function binds its arguments like any call: a reference
+-- keeps its owner and a variadic parameter lends each argument.
+mutable shared = [1, 2]
+function dependent = () => {
+	mutable all = [[1, 2], [3]]
+	function show = (all: Array<Array<Integer>>, row: Array<Integer> in all) => {
+		console.log(row, all.length)
+	}
+	function grow = (all: Array<Array<Integer>>, row: Array<Integer> in all) mutates row => {
+		row.push(all.length)
+	}
+	for row in all {
+		grow(all, row)
+		show(row = row, all = all)
+	}
+	-- prints: [1, 2, 2] 2
+	-- prints: [3, 2] 2
+	function walk = (
+		items: Array<Integer>
+		item: Integer in items
+		depth: Integer
+	): Void mutates item => {
+		item += depth
+		if depth > 0 { walk(items, item, depth - 1) }
+	}
+	mutable numbers = [1, 2]
+	for number in numbers { walk(numbers, number, 2) }
+	console.log(numbers) -- prints: [4, 5]
+}
+dependent()
+
+function other_owners = () mutates shared => {
+	function add = (item: Integer in shared) mutates item => { item += 1 }
+	for item in shared { add(item) }
+	console.log(shared) -- prints: [2, 3]
+	function first = <T>(items: Array<T>, item: T in items) => console.log(item, items)
+	let names = ["a", "b"]
+	for name in names { first(names, name) }
+	-- prints: a ["a", "b"]
+	-- prints: b ["a", "b"]
+}
+other_owners()
+
+function visit = (action: (items: Array<Integer>, item: Integer in items) => Void) => {
+	let items = [5, 6]
+	for item in items { action(items, item) }
+}
+function lent = () => {
+	mutable total = 0
+	function add = (items: Array<Integer>, item: Integer in items) => {
+		total += item * items.length
+	}
+	visit(add)
+	visit((items: Array<Integer>, item: Integer in items) => console.log(items, item))
+	visit((items, item) => console.log(item, items))
+	console.log(total)
+	-- prints: [5, 6] 5
+	-- prints: [5, 6] 6
+	-- prints: 5 [5, 6]
+	-- prints: 6 [5, 6]
+	-- prints: 22
+}
+lent()
+
+function variadic = () => {
+	mutable first = [1, 2]
+	mutable second = [3]
+	mutable count = 0
+	function show = (label: String, ...rows: Array<Integer>) => {
+		console.log(label, rows.length)
+		for row in rows { console.log(row) }
+	}
+	function each = (change: (row: Array<Integer>) => Void, ...rows: Array<Integer>) => {
+		for row in rows { change(row) }
+	}
+	each((row) => { row.push(9) }, first, second)
+	each((row) => { count += row.length }, first, second)
+	show("all", first, second, [4])
+	show("none")
+	console.log(first, second, count)
+	-- prints: all 3
+	-- prints: [1, 2, 9]
+	-- prints: [3, 9]
+	-- prints: [4]
+	-- prints: none 0
+	-- prints: [1, 2, 9] [3, 9] 5
+}
+variadic()
+
+type Shape = { side: Integer } | { radius: Integer, name: String }
+function chosen = () => {
+	mutable shape: Shape = { side = 1 }
+	function show = (shape: Shape, count: Integer = 1) => console.log(shape, count)
+	show(shape) -- prints: { side = 1 } 1
+	shape = { radius = 2, name = "a" }
+	show(shape, 3) -- prints: { radius = 2, name = "a" } 3
+}
+chosen()
+
+-- A function held as a value has the names of its type.
+function adder = (base: Integer): ((value: Integer, log: () => Void) => Integer) =>
+	(value, log) => {
+		log()
+		value + base
+	}
+function named = () => {
+	function add = adder(2)
+	console.log(add(log = () => console.log("log"), value = 1))
+	-- prints: log
+	-- prints: 3
+}
+named()

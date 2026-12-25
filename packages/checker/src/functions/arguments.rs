@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use fa_parser::SourceSpan;
 
-use crate::access::{AccessState, NamedPlace};
+use super::LocalFunction;
+use crate::access::{Access, AccessState, NamedPlace};
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	Block, Body as CheckedBody, Callee, Category, Expression, ExpressionKind, Field, Function,
@@ -21,6 +22,14 @@ use crate::scopes::{Body, LocalKind, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax;
 use crate::values::{CallFact, Effects, Value, Wants};
+
+/// The code that receives the arguments of a call.
+#[derive(Clone, Copy)]
+pub(super) enum CallTarget<'a> {
+	/// Each alternative of a common method, or none for a built-in operation.
+	Functions(&'a [FunctionId]),
+	Local(&'a Value, &'a LocalFunction),
+}
 
 pub(super) struct Supplied {
 	pub gathered: Option<Value>,
@@ -299,7 +308,14 @@ impl<'tree> Checker<'tree> {
 			locals,
 			statements,
 			effects,
-		} = self.bind_supplied(body, &[], &slots, positions, Some(receiver), None)?;
+		} = self.bind_supplied(
+			body,
+			CallTarget::Functions(&[]),
+			&slots,
+			positions,
+			Some(receiver),
+			None,
+		)?;
 		if !effects.completes {
 			return Some(Value::stopped(statements, effects, span));
 		}
@@ -346,27 +362,127 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 		}
-		let defaults = entry.signature.as_ref()?.defaults.clone();
+		let target = CallTarget::Functions(&[function]);
+		let supplied =
+			self.bind_written(body, target, (name, span), arguments, parameters, receiver)?;
+		self.complete_call(body, function, span, parameters, supplied)
+	}
+
+	/// Give each written argument its parameter, then evaluate them all.
+	pub(super) fn bind_written(
+		&mut self,
+		body: &mut Body<'tree>,
+		target: CallTarget,
+		(name, span): (&str, SourceSpan),
+		arguments: &[usize],
+		parameters: &[(&str, Type)],
+		receiver: Option<Value>,
+	) -> Option<Supplied> {
 		let first = usize::from(receiver.is_some());
-		let variadic = entry.signature.as_ref()?.variadic;
+		let variadic = self.is_variadic(target);
 		let fixed = parameters.len() - usize::from(variadic);
 		let (prefix, tail) = if variadic {
 			self.variadic_arguments(arguments, fixed - first, parameters[fixed].0)?
 		} else {
 			(arguments, &[][..])
 		};
+		let optional: Vec<_> = (first..fixed)
+			.map(|position| self.has_default(target, position))
+			.collect();
 		let positions = self.positions(name, span, prefix, &parameters[first..fixed], |i| {
-			defaults[first + i].is_some()
+			optional[i]
 		})?;
-		let supplied = self.bind_supplied(
+		self.bind_supplied(
 			body,
-			&[function],
+			target,
 			parameters,
 			positions,
 			receiver,
 			variadic.then_some((tail, span)),
-		)?;
-		self.complete_call(body, function, span, parameters, supplied)
+		)
+	}
+
+	fn is_variadic(&self, target: CallTarget) -> bool {
+		match target {
+			CallTarget::Functions(functions) => (functions.iter())
+				.filter_map(|id| self.functions[id.0 as usize].signature.as_ref())
+				.any(|signature| signature.variadic),
+			CallTarget::Local(_, function) => self.types.function(function.interface()).variadic,
+		}
+	}
+
+	fn has_default(&self, target: CallTarget, position: usize) -> bool {
+		let written = |defaults: &[Option<DefaultArgument>]| {
+			defaults.get(position).is_some_and(Option::is_some)
+		};
+		match target {
+			CallTarget::Functions(functions) => (functions.iter())
+				.filter_map(|id| self.functions[id.0 as usize].signature.as_ref())
+				.all(|signature| written(&signature.defaults)),
+			CallTarget::Local(_, function) => written(&function.defaults),
+		}
+	}
+
+	/// Whether the declared access of any receiver passes the test.
+	pub(super) fn declares(&self, target: CallTarget, test: impl Fn(&Access) -> bool) -> bool {
+		match target {
+			CallTarget::Functions(functions) => (functions.iter())
+				.filter_map(|id| self.functions[id.0 as usize].signature.as_ref())
+				.any(|signature| test(&signature.contract.access)),
+			CallTarget::Local(_, function) => {
+				test(&self.types.function(function.interface()).contract.access)
+			}
+		}
+	}
+
+	/// Whether every receiver only calls or lends this callback.
+	pub(super) fn borrows_callback(&mut self, target: CallTarget, position: usize) -> bool {
+		match target {
+			CallTarget::Functions(functions) => {
+				(functions.iter()).all(|&id| self.borrows_argument(id, position))
+			}
+			CallTarget::Local(_, function) => function.borrows(position),
+		}
+	}
+
+	/// The position and the type of each argument that a local holds.
+	pub(super) fn bound_types(
+		&self,
+		body: &Body,
+		locals: &[Option<LocalId>],
+	) -> Vec<(usize, Type)> {
+		(locals.iter().enumerate())
+			.filter_map(|(i, local)| Some((i, body.local((*local)?)?.value_type?)))
+			.collect()
+	}
+
+	/// A borrowed callback can change individual variadic arguments. Know this before
+	/// deciding whether to build a value array.
+	fn changes_items(
+		&mut self,
+		body: &mut Body<'tree>,
+		target: CallTarget,
+		locals: &[Option<LocalId>],
+		span: SourceSpan,
+	) -> Option<bool> {
+		let last = locals.len() - 1;
+		let types = self.bound_types(body, locals);
+		match target {
+			CallTarget::Functions(functions) => {
+				let mut changes = false;
+				for &function in functions {
+					let instance =
+						self.with_callback_types(function, types.iter().copied(), span)?;
+					changes |=
+						self.declares(CallTarget::Functions(&[instance]), |a| a.mutates(last));
+				}
+				Some(changes)
+			}
+			CallTarget::Local(value, function) => {
+				let (_, _, interface) = self.with_callbacks(body, (value, function), &types)?;
+				Some(interface.contract.access.mutates(last))
+			}
+		}
 	}
 
 	/// Whether a call holds the place of this argument until it runs.
@@ -380,21 +496,15 @@ impl<'tree> Checker<'tree> {
 		value.expression.guarded_receiver().is_some() && !self.loaded(value.value_type())
 	}
 
-	fn lends_argument(&self, functions: &[FunctionId], position: usize, value: &Value) -> bool {
-		self.lends_place(value)
-			|| functions.iter().any(|id| {
-				self.functions[id.0 as usize]
-					.signature
-					.as_ref()
-					.is_some_and(|s| s.contract.access.borrows(position, value))
-			})
+	fn lends_argument(&self, target: CallTarget, position: usize, value: &Value) -> bool {
+		self.lends_place(value) || self.declares(target, |access| access.borrows(position, value))
 	}
 
 	/// Evaluate the receiver first, then the supplied arguments in source order.
 	pub(super) fn bind_supplied(
 		&mut self,
 		body: &mut Body<'tree>,
-		functions: &[FunctionId],
+		target: CallTarget,
 		parameters: &[(&str, Type)],
 		positions: Vec<(usize, usize)>,
 		receiver: Option<Value>,
@@ -411,7 +521,7 @@ impl<'tree> Checker<'tree> {
 				held.push(value.expression.clone());
 			}
 			effects = value.effects;
-			locals[0] = Some(if self.lends_argument(functions, 0, &value) {
+			locals[0] = Some(if self.lends_argument(target, 0, &value) {
 				self.borrow_argument(body, value, &mut statements)?
 			} else {
 				self.bind_argument(body, parameters[0].1, value, &mut statements)?
@@ -421,7 +531,7 @@ impl<'tree> Checker<'tree> {
 			let position = first + position;
 			let expected = parameters[position].1;
 			let Some(value) = self.after_arguments(body, &held, |checker, body| {
-				checker.supplied_value(body, index, Wants::Type(expected), functions, position)
+				checker.supplied_value(body, index, Wants::Type(expected), target, position)
 			}) else {
 				valid = false;
 				continue;
@@ -435,13 +545,11 @@ impl<'tree> Checker<'tree> {
 				held.push(value.expression.clone());
 			}
 			self.check_borrowed_input(body, &value);
-			if self.lends_argument(functions, position, &value) {
+			if self.lends_argument(target, position, &value) {
 				locals[position] = Some(self.borrow_argument(body, value, &mut statements)?);
 				continue;
 			}
-			let borrowed = functions
-				.iter()
-				.all(|&id| self.borrows_argument(id, position));
+			let borrowed = self.borrows_callback(target, position);
 			locals[position] =
 				Some(self.call_input(body, expected, value, &mut statements, borrowed)?);
 		}
@@ -451,22 +559,7 @@ impl<'tree> Checker<'tree> {
 		{
 			let fixed = parameters.len() - 1;
 			let expected = parameters[fixed].1;
-			// A borrowed callback can change individual variadic arguments.
-			// Know this before deciding whether to build a value array.
-			let mut mutable = false;
-			for &function in functions {
-				let types = locals
-					.iter()
-					.enumerate()
-					.filter_map(|(i, local)| Some((i, body.local((*local)?)?.value_type?)));
-				let target = self.with_callback_types(function, types, span)?;
-				mutable |= self.functions[target.0 as usize]
-					.signature
-					.as_ref()?
-					.contract
-					.access
-					.mutates(fixed);
-			}
+			let mutable = self.changes_items(body, target, &locals, span)?;
 			let array = self.after_arguments(body, &held, |checker, body| {
 				checker.variadic_value(body, tail, span, expected, mutable, Some(&mut statements))
 			})?;
@@ -543,7 +636,7 @@ impl<'tree> Checker<'tree> {
 				Some(DefaultArgument::Place(named)) => {
 					let value = self.supplied_place(body, &named, &values, span)?;
 					let value = self.typed(body, value, Wants::Type(expected), false)?;
-					if self.lends_argument(&[function], position, &value) {
+					if self.lends_argument(CallTarget::Functions(&[function]), position, &value) {
 						self.borrow_argument(body, value, &mut statements)?
 					} else {
 						self.bind_argument(body, expected, value, &mut statements)?

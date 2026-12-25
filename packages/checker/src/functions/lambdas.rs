@@ -206,6 +206,7 @@ impl<'tree> Checker<'tree> {
 		if variadic {
 			body.access.variadic = Some(LocalId((parameters.len() - 1) as u32));
 		}
+		self.dependent_parameters(&mut body, signature.parameters)?;
 		self.declare_requirements(&mut body, &signature.requirements)?;
 		let result = match signature.result_type {
 			Some(written) => {
@@ -227,6 +228,7 @@ impl<'tree> Checker<'tree> {
 		};
 		if signature.mutations.is_empty()
 			&& signature.invalidations.is_empty()
+			&& body.access.interface.dependencies.is_empty()
 			&& expected.is_some()
 			&& name.is_none()
 		{
@@ -237,6 +239,7 @@ impl<'tree> Checker<'tree> {
 					syntax::View::Block(_)
 				);
 			body.access.interface = (*expected?.contract.access).clone();
+			self.wrapper_dependencies(&mut body, span)?;
 			if signature.requirements.is_empty() {
 				self.wrapper_requirements(&mut body, &expected?.contract.access, span)?;
 			}
@@ -489,7 +492,7 @@ impl<'tree> Checker<'tree> {
 					type_expression,
 					..
 				} => {
-					let ty = self.written_in(body, type_expression, false)?;
+					let ty = self.parameter_type(body, type_expression)?;
 					(name, self.formal_type(index, ty))
 				}
 				Parameter::Destructured {

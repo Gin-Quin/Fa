@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fa_codegen_js::Style;
-use fa_conformance::{Run, run_with_bun};
+use fa_conformance::{Run, on_every_core, run_with_bun};
 use fa_driver::{Compilation, Project, Severity, Target, compile, interpret};
 
 #[test]
@@ -17,12 +17,11 @@ fn every_program_does_what_it_announces_on_every_engine() {
 		assert!(!found.is_empty(), "no program in {}", level.display());
 		programs.extend(found);
 	}
-	let mut failures = Vec::new();
-	for path in &programs {
-		if let Err(message) = check(path) {
-			failures.push(format!("{}: {message}", path.display()));
-		}
-	}
+	let failures: Vec<_> = on_every_core(&programs, |path| check(path).err())
+		.into_iter()
+		.zip(&programs)
+		.filter_map(|(message, path)| Some(format!("{}: {}", path.display(), message?)))
+		.collect();
 	assert!(
 		failures.is_empty(),
 		"{} of {} programs differ:\n\n{}",
@@ -102,30 +101,29 @@ fn check_execution(
 	Ok(())
 }
 
-/// A file of the test's own folder, named after the folder and the name of the program.
+/// A file of the test's own folder. Its name holds the end of the path of the program, from its
+/// level, because the programs run at the same time.
 fn module_path(program: &Path, style: &str) -> PathBuf {
 	let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("conformance");
 	fs::create_dir_all(&folder)
 		.unwrap_or_else(|error| panic!("cannot create {}: {error}", folder.display()));
-	let name = |path: Option<&Path>| {
-		path.and_then(Path::file_stem)
-			.unwrap_or_default()
-			.to_string_lossy()
-			.into_owned()
-	};
-	folder.join(format!(
-		"{}-{}.{style}.mjs",
-		name(program.parent()),
-		name(Some(program))
-	))
+	let program = program.with_extension("");
+	let mut steps: Vec<_> = program
+		.iter()
+		.rev()
+		.take(4)
+		.map(|step| step.to_string_lossy())
+		.collect();
+	steps.reverse();
+	folder.join(format!("{}.{style}.mjs", steps.join("-")))
 }
 
 /// A directory holds one program, with expectations next to the source they describe.
 #[test]
 fn modules_keep_their_own_names_locations_and_expectations() {
-	for folder in fa_conformance::module_programs() {
-		check_modules(&folder).unwrap_or_else(|message| panic!("{}\n{message}", folder.display()));
-	}
+	on_every_core(&fa_conformance::module_programs(), |folder| {
+		check_modules(folder).unwrap_or_else(|message| panic!("{}\n{message}", folder.display()));
+	});
 }
 
 fn check_modules(folder: &Path) -> Result<(), String> {

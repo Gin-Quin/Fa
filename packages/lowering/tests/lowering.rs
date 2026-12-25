@@ -4,7 +4,7 @@ use std::path::Path;
 
 use fa_checker::checked::MAXIMUM_DEPTH;
 use fa_checker::{Target, check};
-use fa_conformance::programs;
+use fa_conformance::{on_every_core, programs};
 use fa_parser::parse;
 
 fn validated(path: &Path, target: Target, golden: bool) -> Option<String> {
@@ -62,9 +62,9 @@ fn every_accepted_program_lowers_to_valid_intermediate_representation_on_each_ta
 		let files = programs(&folder);
 		let folder = folder.display();
 		for target in [Target::JavaScript, Target::Native] {
-			let accepted = files
-				.iter()
-				.filter(|path| validated(path, target, false).is_some())
+			let accepted = on_every_core(&files, |path| validated(path, target, false).is_some())
+				.into_iter()
+				.filter(|&is_accepted| is_accepted)
 				.count();
 			println!(
 				"{folder} ({target:?}): {accepted} accepted out of {}",
@@ -108,20 +108,20 @@ fn the_deepest_accepted_code_lowers_to_valid_intermediate_representation() {
 		),
 		("let x = ", "if 1 < 2 { 1 } else ", "{ 2 }", ""),
 	];
+	let limit = MAXIMUM_DEPTH + 8;
+	let sizes: Vec<_> = (1..=limit).collect();
 	for (start, open, middle, close) in shapes {
-		let limit = MAXIMUM_DEPTH + 8;
-		let deepest = (1..=limit)
-			.filter(|&size| {
-				let source = format!(
-					"{start}{}{middle}{}\n",
-					open.repeat(size),
-					close.repeat(size)
-				);
-				lowered(&source, "deep.fa", Target::JavaScript, false).is_some()
-			})
-			.max();
+		let accepted = on_every_core(&sizes, |&size| {
+			let source = format!(
+				"{start}{}{middle}{}\n",
+				open.repeat(size),
+				close.repeat(size)
+			);
+			lowered(&source, "deep.fa", Target::JavaScript, false).is_some()
+		});
+		let deepest = accepted.iter().rposition(|&is_accepted| is_accepted);
 		assert!(
-			deepest.is_some_and(|deepest| deepest < limit),
+			deepest.is_some_and(|deepest| sizes[deepest] < limit),
 			"{open:?}: the deepest accepted size is {deepest:?}"
 		);
 	}

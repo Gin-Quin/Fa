@@ -3,10 +3,10 @@
 
 use std::fs;
 use std::panic;
-use std::path::{Path, PathBuf};
-use std::thread;
+use std::path::Path;
 
 use fa_checker::{Target, check_file};
+use fa_conformance::on_every_core;
 
 #[test]
 fn the_checker_handles_each_legacy_program_or_reports_an_error() {
@@ -17,17 +17,12 @@ fn the_checker_handles_each_legacy_program_or_reports_an_error() {
 		"no program under {}",
 		folder.display()
 	);
-	let workers = thread::available_parallelism().map_or(1, usize::from);
-	let failures: Vec<String> = thread::scope(|scope| {
-		let workers: Vec<_> = programs
-			.chunks(programs.len().div_ceil(workers))
-			.map(|programs| scope.spawn(|| failures(programs)))
-			.collect();
-		workers
-			.into_iter()
-			.flat_map(|worker| worker.join().expect("a worker reports its failures"))
-			.collect()
-	});
+	let failures: Vec<_> = on_every_core(&programs, |path| {
+		fails(path).then(|| path.display().to_string())
+	})
+	.into_iter()
+	.flatten()
+	.collect();
 	assert!(
 		failures.is_empty(),
 		"the checker failed on:\n{}",
@@ -35,25 +30,18 @@ fn the_checker_handles_each_legacy_program_or_reports_an_error() {
 	);
 }
 
-/// The programs on which the checker panics, or returns neither a program
-/// nor an error.
-fn failures(programs: &[PathBuf]) -> Vec<String> {
-	let mut failures = Vec::new();
-	for path in programs {
-		let source =
-			fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-		let result = panic::catch_unwind(|| {
-			let tree = fa_parser::parse(&source);
-			let file = path.to_string_lossy();
-			for target in [Target::JavaScript, Target::Native] {
-				let checked = check_file(&tree, target, &file);
-				let failed = tree.has_errors() || checked.diagnostics.iter().any(|d| d.is_error());
-				assert_eq!(checked.program.is_none(), failed, "{file} ({target:?})");
-			}
-		});
-		if result.is_err() {
-			failures.push(path.display().to_string());
+/// Whether the checker panics, or returns neither a program nor an error.
+fn fails(path: &Path) -> bool {
+	let source =
+		fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+	let result = panic::catch_unwind(|| {
+		let tree = fa_parser::parse(&source);
+		let file = path.to_string_lossy();
+		for target in [Target::JavaScript, Target::Native] {
+			let checked = check_file(&tree, target, &file);
+			let failed = tree.has_errors() || checked.diagnostics.iter().any(|d| d.is_error());
+			assert_eq!(checked.program.is_none(), failed, "{file} ({target:?})");
 		}
-	}
-	failures
+	});
+	result.is_err()
 }

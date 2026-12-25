@@ -4,7 +4,10 @@
 mod runs;
 
 use std::fs;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use fa_parser::{Severity, TypedSyntaxTree};
 
@@ -147,6 +150,35 @@ pub fn programs(folder: &Path) -> Vec<PathBuf> {
 	collect_programs(folder, &mut found);
 	found.sort();
 	found
+}
+
+/// Does the work for every item, shared between the cores. The results keep the order of the
+/// items, and a panic of the work goes on in the test.
+pub fn on_every_core<Item: Sync, Output: Send>(
+	items: &[Item],
+	work: impl Fn(&Item) -> Output + Sync,
+) -> Vec<Output> {
+	let next = AtomicUsize::new(0);
+	let share = || {
+		let mut done = Vec::new();
+		loop {
+			let index = next.fetch_add(1, Ordering::Relaxed);
+			let Some(item) = items.get(index) else {
+				return done;
+			};
+			done.push((index, work(item)));
+		}
+	};
+	let mut results: Vec<_> = thread::scope(|scope| {
+		let cores = thread::available_parallelism().map_or(1, usize::from);
+		let workers: Vec<_> = (0..cores).map(|_| scope.spawn(share)).collect();
+		workers
+			.into_iter()
+			.flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
+			.collect()
+	});
+	results.sort_by_key(|(index, _)| *index);
+	results.into_iter().map(|(_, output)| output).collect()
 }
 
 fn entries(folder: &Path) -> impl Iterator<Item = fs::DirEntry> {

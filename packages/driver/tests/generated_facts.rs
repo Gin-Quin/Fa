@@ -2,6 +2,7 @@
 use std::fmt::Write;
 use std::panic;
 
+use fa_conformance::on_every_core;
 use fa_driver::{Target, compile, interpret};
 use fa_ir::{
 	BinaryOperator, Block, Builtin, Call, Callee, Constant, Local, Operand, Overflow, Statement,
@@ -213,21 +214,22 @@ fn run(source: &str, target: Target) -> Option<(usize, usize)> {
 #[test]
 fn generated_facts_hold_at_runtime() {
 	const PROGRAMS: usize = 3000;
-	let mut accepted = 0;
-	let mut operations = 0;
-	let mut inside_loops = 0;
-	for index in 1..=PROGRAMS {
-		let seed = (index as u64).wrapping_mul(0x75ac_3e97_dc34_1b29);
+	let indices: Vec<_> = (1..=PROGRAMS as u64).collect();
+	let runs = on_every_core(&indices, |index| {
+		let seed = index.wrapping_mul(0x75ac_3e97_dc34_1b29);
 		let mut random = Random(seed);
 		let target = random.pick(&[Target::Native, Target::JavaScript]);
 		let source = random.program(target);
-		let result = panic::catch_unwind(|| run(&source, target))
-			.unwrap_or_else(|_| panic!("seed {seed:#x} ({target:?})\n{source}"));
-		if let Some((total, in_loops)) = result {
-			accepted += 1;
-			operations += total;
-			inside_loops += in_loops;
-		}
+		panic::catch_unwind(|| run(&source, target))
+			.unwrap_or_else(|_| panic!("seed {seed:#x} ({target:?})\n{source}"))
+	});
+	let mut accepted = 0;
+	let mut operations = 0;
+	let mut inside_loops = 0;
+	for (total, in_loops) in runs.into_iter().flatten() {
+		accepted += 1;
+		operations += total;
+		inside_loops += in_loops;
 	}
 	println!(
 		"{accepted} accepted, {} refused, {operations} unchecked operations, {inside_loops} in loops excluding fuel",

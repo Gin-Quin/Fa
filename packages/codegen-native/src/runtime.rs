@@ -51,6 +51,13 @@ pub const ARRAY_SWAP: Function = function("fa_array_swap", None, &[POINTER, WORD
 pub const ARRAY_REVERSE: Function = function("fa_array_reverse", None, &[POINTER, WORD]);
 pub const ARRAY_SORT: Function = function("fa_array_sort", None, &[POINTER, WORD, POINTER]);
 
+pub const OPEN_DESTRUCTOR: Function = function("fa_open_destructor", Some(WORD), &[POINTER]);
+pub const CLOSE_DESTRUCTOR: Function = function("fa_close_destructor", None, &[WORD]);
+pub const DEFER_CHILD: Function = function("fa_defer_child", None, &[POINTER, POINTER]);
+pub const ADD_HOLE: Function = function("fa_add_hole", None, &[POINTER, POINTER]);
+pub const REMOVE_HOLES: Function = function("fa_remove_holes", None, &[WORD]);
+pub const IS_HOLE: Function = function("fa_is_hole", Some(BOOLEAN), &[POINTER, POINTER]);
+
 pub const HASH_PAIR: Function = function("fa_hash_pair", Some(WORD), &[WORD, WORD]);
 pub const HASH_TEXT: Function = function("fa_hash_text", Some(WORD), &[POINTER]);
 pub const TABLE_FIND: Function = function(

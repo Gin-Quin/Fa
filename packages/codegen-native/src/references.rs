@@ -247,12 +247,9 @@ impl<'a> Body<'_, 'a> {
 
 	/// The address of a value in the type of a reference, from that of its place.
 	fn narrow(&mut self, address: Word, source: &Type, stored: &Type) -> Result<Word> {
-		match (source, stored) {
-			_ if source == stored => Ok(address),
-			(Type::Union(_), _) if source.alternatives().contains(stored) => {
-				Ok(self.writer.payload(source, &address))
-			}
-			_ => unsupported(format_args!("a reference to {stored} in {source}")),
+		match self.writer.alternative(&address, source, stored) {
+			Some(address) => Ok(address),
+			None => unsupported(format_args!("a reference to {stored} in {source}")),
 		}
 	}
 

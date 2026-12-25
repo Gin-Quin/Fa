@@ -5,7 +5,7 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use fa_ir::{Kind, Type};
+use fa_ir::{FunctionId, Kind, Type};
 
 use crate::integers::Bounded;
 use crate::layout::{Layout, Number, TAG, VIEW_OFFSET, field_offset, integers, payload_offset};
@@ -38,6 +38,8 @@ pub enum TypeFunction {
 	Print(Context, Type),
 	/// Ends the program after an operation on two integers with these registers.
 	/// `void (i32 operator, left, right, ptr type name, ptr location)`.
+	/// Calls a destructor for the value at an address. `void (ptr value)`.
+	Destroy(FunctionId),
 	StopOverflow([Number; 2]),
 }
 
@@ -70,6 +72,7 @@ impl Display for TypeFunction {
 			Self::Put(value_type) => format!("put {value_type}"),
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
 			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
+			Self::Destroy(destructor) => format!("destroy {}", destructor.index()),
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
 		output.write_str(&quoted("@", &name))
@@ -117,6 +120,11 @@ impl TypeFunction {
 			}
 			Self::Print(context, value_type) => {
 				writer.print_parts(*context, value_type, &first)?;
+				writer.close("ret void");
+				("void", first.to_string())
+			}
+			Self::Destroy(destructor) => {
+				writer.destroy_parts(*destructor, &first);
 				writer.close("ret void");
 				("void", first.to_string())
 			}
@@ -443,6 +451,17 @@ impl Writer<'_, '_> {
 		match value_type {
 			Type::Union(_) => self.holds(value_type, address, part.kind().expect("a value")),
 			_ => Word::boolean(true),
+		}
+	}
+
+	/// The address of a value as one of the alternatives of its type, which it holds.
+	pub fn alternative(&mut self, address: &Word, stored: &Type, part: &Type) -> Option<Word> {
+		match stored {
+			_ if stored == part => Some(address.clone()),
+			Type::Union(alternatives) if alternatives.contains(part) => {
+				Some(self.payload(stored, address))
+			}
+			_ => None,
 		}
 	}
 

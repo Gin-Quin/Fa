@@ -360,7 +360,9 @@ impl Validator<'_, '_> {
 		let Some(ty) = self.check_place(place, false, true) else {
 			return;
 		};
+		let parameter = &self.function.locals[0].value_type;
 		if place.local != LocalId(0)
+			|| place.path.is_empty() && !matches!(parameter, Type::Union(_))
 			|| self.function.parameter_count != 1
 			|| self.function.locals[0].ownership != Ownership::Borrowed
 			|| self.function.errors.is_some()

@@ -8,6 +8,16 @@ pub(crate) enum Step<'program> {
 	End,
 }
 
+impl Block {
+	/// Every statement of the block and of the blocks inside it, in the order of the text.
+	pub fn all_statements(&self) -> impl Iterator<Item = &Statement> {
+		walk(self).filter_map(|step| match step {
+			Step::Statement(statement) => Some(statement),
+			_ => None,
+		})
+	}
+}
+
 /// Keep nesting on the heap even for programs supplied directly by a lowering.
 pub(crate) fn walk(block: &Block) -> impl Iterator<Item = Step<'_>> {
 	let mut pending = Vec::new();

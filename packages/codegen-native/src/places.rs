@@ -137,9 +137,16 @@ impl<'a> Body<'_, 'a> {
 	pub fn read(&mut self, operand: &Operand, to: &Type) -> Result<Word> {
 		match operand {
 			Operand::Constant(constant) => self.constant(constant, to),
-			Operand::Place(place) | Operand::Copy(place) | Operand::Move(place) => {
+			Operand::Place(place)
+			| Operand::Copy(place)
+			| Operand::Move(place)
+			| Operand::Borrow(place) => {
 				let (address, from) = self.locate(place)?;
-				self.load(&address, from, to)
+				let value = self.load(&address, from, to)?;
+				if let Operand::Move(place) = operand {
+					self.emptied(place)?;
+				}
+				Ok(value)
 			}
 			_ => unsupported(format_args!("the operand {operand:?}")),
 		}
@@ -171,7 +178,11 @@ impl<'a> Body<'_, 'a> {
 			_ => return unsupported(format_args!("the operand {operand:?}")),
 		};
 		let (source, from) = self.locate(place)?;
-		self.writer.transfer(transfer, from, &source, to, target)
+		self.writer.transfer(transfer, from, &source, to, target)?;
+		if let Operand::Move(place) = operand {
+			self.emptied(place)?;
+		}
+		Ok(())
 	}
 
 	fn store_constant(&mut self, constant: &Constant, to: &Type, target: &Word) -> Result<()> {

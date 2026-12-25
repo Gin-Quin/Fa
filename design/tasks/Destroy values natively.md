@@ -1,5 +1,5 @@
 ---
-status: backlog
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
@@ -11,10 +11,10 @@ depends-on:
 
 # Destroy values natively
 
-Generate the [cleanup statements](../intermediate-representation.md#cleanup) and the recursive values.
+Generate the [cleanup statements](../intermediate-representation.md#cleanup).
 
 ## Scope
 
 - `defer_drop`, `drop`, `drop_if_live` and `finalize`, with one liveness flag per registered local
-- `Rec<n>` blocks: creation, access, copy, equality, printing and release without recursion
+- Fields and items moved out of a value before its destructor
 - `defer_child` and its list of pending children

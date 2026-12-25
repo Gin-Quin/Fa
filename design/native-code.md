@@ -45,7 +45,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | `None`, member without data | `{}`, no byte |
 | `String` | A pointer to a [text block](#text) |
 | `BigInt` | A pointer to a block of digits |
-| Record, tuple | A structure with the fields in declared order |
+| Record, tuple | A structure with the fields in declared order. One without data takes a byte, so that two of them never share an address. |
 | Member with data | Its data |
 | Union | `{ tag, payload }`. The tag is an `i8`, the position of the alternative in [kind order](intermediate-representation.md#23-types). The payload has the size and alignment of the largest alternative. |
 | Array, `Bytes` | `{ items, length, capacity }`, with the items side by side |
@@ -149,7 +149,14 @@ The [ownership pass](lowering.md#5-ownership) writes every copy, move and destru
 
 A `mut` parameter of another type receives a temporary too. The owner [takes its contents back](../conformance/ir/level-3/lent-changes.ir) when the call ends, whether it succeeds or fails, and keeps the fields that the parameter does not have. An array takes its items back one by one, because the checker refuses a change of its length through another item type. The [exclusive access](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12) of the argument makes this temporary invisible.
 
-A local with a registered destructor also has a flag, since a destructor must run on a value that owns no memory. `defer_drop` and `drop_if_live` test it. A move or a drop clears it.
+### Destructors
+
+A destructor must run on a value that owns no memory, so zeros cannot tell whether a local still has its value. [`cleanup.rs`](../packages/codegen-native/src/cleanup.rs) keeps what only the running program knows:
+
+- **A flag for each local** that a destructor can end. `defer_drop`, `drop_if_live` and the `finalize` of a local test it. A declaration and an assignment set it, a move and a drop clear it.
+- **The address of each hole**: the [field or the item moved out](../conformance/ir/level-3/moved-fields.ir) of such a local. A destructor receives a complete value and does not know what its caller took from it. While it runs, the runtime holds the addresses of the holes, each with its type, since a record and its first field have the same address. `finalize` and `defer_child` skip a place that is in this list.
+
+The children of `defer_child` wait in another list of the runtime. The outermost destructor empties it at its end, the last child first. A destructor that the list calls leaves its own children there, so a chain of any length takes no more stack. The memory of the whole value goes back afterwards.
 
 ### References
 
@@ -173,7 +180,7 @@ The caller adds an offset to the address of its own value.
 
 Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy, a move and a loan take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal.
 
-A chain of recursive values must not use the stack. The release of a `Rec<n>` block goes through the runtime, which keeps the blocks still to visit in a list. A copy does the same. The children registered by `defer_child` wait in another list, which the outermost destructor empties.
+A chain of recursive values must not use the stack. The release of a `Rec<n>` block goes through the runtime, which keeps the blocks still to visit in a list. A copy does the same.
 
 ## 6. Stops and limits
 

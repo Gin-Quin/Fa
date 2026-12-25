@@ -1,0 +1,23 @@
+-- A destructor runs when its local still owns a value, without the field moved out of it.
+-- prints: end 2
+-- prints: end 1
+file "destructors.fa"
+entry main
+
+function end(item: { id: Int53 }): Void {
+	call console.log("end", item.id)
+}
+
+function endPair(value: { first: { id: Int53 }, second: { id: Int53 } }): Void {
+	finalize(value.second, end)
+	finalize(value.first, end)
+}
+
+function main(): Void {
+	local first: { id: Int53 } = record(1)
+	local second: { id: Int53 } = record(2)
+	local pair: { first: { id: Int53 }, second: { id: Int53 } } = record(move(first), move(second))
+	defer_drop(pair, endPair)
+	local taken: { id: Int53 } = move(pair.second)
+	drop(taken, end)
+}

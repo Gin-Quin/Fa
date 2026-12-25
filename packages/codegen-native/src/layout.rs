@@ -50,7 +50,7 @@ impl Layout {
 			Type::Set(_) | Type::Map(_) => Self::header(TABLE, 32),
 			Type::Function(_) => Self::header(FUNCTION, 16),
 			Type::Selection(selection) => Self::selection(&selection.item),
-			Type::Record(fields) => Self::structure(fields.iter().map(|field| &field.value_type)),
+			Type::Record(fields) => Self::record(fields),
 			Type::Tagged(member) => Self::structure(member.data()),
 			Type::None | Type::Void | Type::Never => Self::structure([]),
 			Type::Union(alternatives) => Self::union(alternatives),
@@ -79,6 +79,19 @@ impl Layout {
 			alignment: 8,
 			scalar: None,
 			managed: true,
+		}
+	}
+
+	/// A record without data takes a byte, so that two of them never share an address.
+	fn record(fields: &[Field]) -> Self {
+		let layout = Self::structure(fields.iter().map(|field| &field.value_type));
+		if layout.size > 0 {
+			return layout;
+		}
+		Self {
+			text: "{ i8 }".into(),
+			size: 1,
+			..layout
 		}
 	}
 

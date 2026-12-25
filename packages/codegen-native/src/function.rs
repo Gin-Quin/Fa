@@ -8,6 +8,7 @@ use fa_ir::{
 };
 
 use crate::calls::Ending;
+use crate::cleanup::Lives;
 use crate::convention::{Convention, Return};
 use crate::layout::Layout;
 use crate::llvm::{Label, Word};
@@ -16,7 +17,7 @@ use crate::printing::Context;
 use crate::references::Reference;
 use crate::runtime;
 use crate::type_functions::Transfer;
-use crate::unsupported::{Result, unsupported};
+use crate::unsupported::Result;
 
 pub struct Body<'module, 'a> {
 	pub writer: Writer<'module, 'a>,
@@ -28,6 +29,7 @@ pub struct Body<'module, 'a> {
 	pub references: HashMap<LocalId, Reference<'a>>,
 	/// The locals that other functions reach as module values.
 	exposed: Vec<(LocalId, ModuleId)>,
+	pub lives: Lives,
 	/// The blocks that hold the current statement, from the body of the function.
 	scopes: Vec<Scope<'a>>,
 }
@@ -61,8 +63,10 @@ pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 		slots: vec![None; function.locals.len()],
 		references: HashMap::new(),
 		exposed: exposed(&function.body),
+		lives: Lives::default(),
 		scopes: vec![Scope::default()],
 	};
+	body.prepare_destructors(id)?;
 	body.receive_parameters()?;
 	body.statements(&function.body)?;
 	body.leave(0)?;
@@ -100,6 +104,7 @@ impl<'a> Body<'_, 'a> {
 			self.slots[local.index()] = Some(slot);
 			if rebound || parameter.ownership == Ownership::Owned {
 				self.own(local);
+				self.filled(&local.into());
 			}
 		}
 		Ok(())
@@ -170,6 +175,7 @@ impl<'a> Body<'_, 'a> {
 				self.writer.release(value_type, &address)?;
 				let size = Layout::of(value_type).size;
 				self.writer.copy_bytes(&result, &address, size);
+				self.filled(place);
 				Ok(())
 			}
 			Statement::Call(call) => self.call(call, None).map(|_| ()),
@@ -236,7 +242,15 @@ impl<'a> Body<'_, 'a> {
 			}
 			// The local has had the place of the module value since its declaration.
 			Statement::Expose { .. } => Ok(()),
-			_ => unsupported(format_args!("the statement {statement:?}")),
+			Statement::Defer { local, destructor } => {
+				self.at_exit(Ending::Destroy(*local, *destructor));
+				Ok(())
+			}
+			Statement::Drop {
+				local, destructor, ..
+			} => self.drop_local(*local, *destructor),
+			Statement::Finalize { place, destructor } => self.finalize(place, *destructor),
+			Statement::DeferChild { place, destructor } => self.defer_child(place, *destructor),
 		}
 	}
 
@@ -282,6 +296,10 @@ impl<'a> Body<'_, 'a> {
 			}
 		}
 		self.own(local);
+		self.filled(&local.into());
+		if value.is_none() {
+			self.set_live(local, false);
+		}
 		Ok(())
 	}
 
@@ -391,6 +409,7 @@ impl<'a> Body<'_, 'a> {
 			let ending = Ending::Release(error_type, self.address(error));
 			scope.endings.push(ending);
 		}
+		self.filled(&error.into());
 		self.block(handler, scope)?;
 		self.writer.place(&end);
 		Ok(())
@@ -456,16 +475,7 @@ fn exposed(body: &Block) -> Vec<(LocalId, ModuleId)> {
 
 /// Whether a block gives a whole local another value.
 fn rebinds(block: &Block, local: LocalId) -> bool {
-	let inside = |block| rebinds(block, local);
-	(block.statements.iter()).any(|statement| match statement {
-		Statement::Assign { place, .. } => place.local == local && place.path.is_empty(),
-		Statement::If {
-			then_block,
-			else_block,
-			..
-		} => inside(then_block) || inside(else_block),
-		Statement::Loop { body, .. } => inside(body),
-		Statement::Catch { body, handler, .. } => inside(body) || inside(handler),
-		_ => false,
-	})
+	(block.all_statements()).any(
+		|statement| matches!(statement, Statement::Assign { place, .. } if *place == local.into()),
+	)
 }

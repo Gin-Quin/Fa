@@ -18,9 +18,21 @@ pub struct Literal {
 }
 
 impl Literal {
-	fn print(&self) {
+	#[cfg(test)]
+	pub(crate) fn of(text: &'static str) -> Self {
+		Self {
+			start: text.as_ptr(),
+			length: text.len(),
+		}
+	}
+
+	pub(crate) fn bytes(&self) -> &[u8] {
 		// SAFETY: the generator writes the address of a constant with its length.
-		piece(unsafe { slice::from_raw_parts(self.start, self.length) });
+		unsafe { slice::from_raw_parts(self.start, self.length) }
+	}
+
+	fn print(&self) {
+		piece(self.bytes());
 	}
 }
 

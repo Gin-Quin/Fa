@@ -27,6 +27,7 @@ The owner opened the level on 2026-12-25 and confirmed LLVM. The [design](../nat
 | [Look up sets and maps natively](Look%20up%20sets%20and%20maps%20natively.md) |
 | [Share module values and run tests natively](Share%20module%20values%20and%20run%20tests%20natively.md) |
 | [Borrow and move places natively](Borrow%20and%20move%20places%20natively.md) |
+| [Store recursive values natively](Store%20recursive%20values%20natively.md) |
 | [Store growing arrays natively](Store%20growing%20arrays%20natively.md) |
 | [Destroy values natively](Destroy%20values%20natively.md) |
 | [Generate native units independently](Generate%20native%20units%20independently.md) |

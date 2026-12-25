@@ -881,6 +881,11 @@ impl PathStep {
 		})
 	}
 
+	/// Whether the step gives the same value as one alternative of its type.
+	pub fn is_narrowing(&self) -> bool {
+		matches!(self, Self::AsArray | Self::AsSet | Self::AsMap)
+	}
+
 	pub fn resolve<'a>(&self, current: &'a Type) -> Option<(Record<'a>, &'a Type)> {
 		match self {
 			Self::Position(position) => {

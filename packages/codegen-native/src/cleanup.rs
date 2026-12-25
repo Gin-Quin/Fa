@@ -1,0 +1,247 @@
+//! The destructors of the program: `design/native-code.md`, section 5.
+//!
+//! The ownership pass says where a destructor runs. What only the running program knows is
+//! whether a local still owns its value, and what was moved out of it.
+
+use std::collections::HashMap;
+
+use fa_ir::{Function, FunctionId, Kind, LocalId, Operand, Ownership, Place, Statement, Type};
+
+use crate::calls::Ending;
+use crate::convention::Convention;
+use crate::function::Body;
+use crate::layout::Layout;
+use crate::llvm::{BOOLEAN, Machine, Word, list};
+use crate::module::Writer;
+use crate::runtime::{self, WORD};
+use crate::type_functions::TypeFunction;
+use crate::unsupported::{Result, unsupported};
+
+/// What a function remembers about the locals that a destructor can end.
+#[derive(Default)]
+pub struct Lives {
+	/// Whether each of these locals owns a value.
+	live: HashMap<LocalId, Word>,
+	/// Each place below them that a move can empty, and the slot of its address, which is null
+	/// while the place keeps its value.
+	holes: Vec<(Place, Word)>,
+}
+
+impl<'a> Body<'_, 'a> {
+	/// Reserves what the destructors of the function need.
+	pub fn prepare_destructors(&mut self, id: FunctionId) -> Result<()> {
+		let function = self.function;
+		let mut leaves_children = false;
+		for statement in function.body.all_statements() {
+			let local = match statement {
+				Statement::Defer { local, .. } => *local,
+				Statement::Drop {
+					local,
+					destructor: Some(_),
+					..
+				} => *local,
+				Statement::Finalize { place, .. } if owns_whole(function, place) => place.local,
+				Statement::DeferChild { .. } => {
+					leaves_children = true;
+					continue;
+				}
+				_ => continue,
+			};
+			if !self.lives.live.contains_key(&local) {
+				let name = format!("{} is live", function.local(local).name);
+				let slot = self.writer.slot(&name, &Type::Boolean);
+				self.lives.live.insert(local, slot);
+			}
+		}
+		for operand in function.body.all_statements().flat_map(Statement::inputs) {
+			let Operand::Move(place) = operand else {
+				continue;
+			};
+			let place = field(place);
+			let known = self.lives.holes.iter().any(|(hole, _)| *hole == place);
+			if !place.path.is_empty() && !known && self.lives.live.contains_key(&place.local) {
+				let name = format!("hole {}", self.lives.holes.len());
+				let slot = self.writer.pointer_slot(&name);
+				self.lives.holes.push((place, slot));
+			}
+		}
+		if leaves_children {
+			let destructor = self.writer.type_function(TypeFunction::Destroy(id))?;
+			let waiting = (self.writer).compute(&runtime::OPEN_DESTRUCTOR, &[destructor]);
+			self.at_exit(Ending::DestroyChildren(waiting));
+		}
+		Ok(())
+	}
+
+	/// Remembers that a place received a value.
+	pub fn filled(&mut self, place: &Place) {
+		if place.path.is_empty() {
+			self.set_live(place.local, true);
+		}
+		for (_, slot) in self.holes(place) {
+			self.writer.store(&Word::pointer("null"), &slot);
+		}
+	}
+
+	pub fn set_live(&mut self, local: LocalId, live: bool) {
+		if let Some(slot) = self.lives.live.get(&local) {
+			self.writer.store(&Word::boolean(live), slot);
+		}
+	}
+
+	/// Remembers that the value of a place moved away.
+	pub fn emptied(&mut self, place: &Place) -> Result<()> {
+		let place = field(place);
+		if place.path.is_empty() {
+			self.set_live(place.local, false);
+		} else if let Some((_, slot)) = self.lives.holes.iter().find(|(hole, _)| *hole == place) {
+			let slot = slot.clone();
+			let (address, _) = self.designate(&place)?;
+			self.writer.store(&address, &slot);
+		}
+		Ok(())
+	}
+
+	/// The holes at a place or below it.
+	fn holes(&self, place: &Place) -> Vec<(Place, Word)> {
+		(self.lives.holes.iter())
+			.filter(|(hole, _)| hole.local == place.local && hole.path.starts_with(&place.path))
+			.cloned()
+			.collect()
+	}
+
+	/// Runs `write` while the destructors know the holes of a place.
+	fn with_holes(
+		&mut self,
+		place: &Place,
+		write: impl FnOnce(&mut Self) -> Result<()>,
+	) -> Result<()> {
+		let holes = self.holes(place);
+		for (hole, slot) in &holes {
+			let address = self.writer.load(Machine::Pointer, slot);
+			let name = self.stored_type(hole).to_string();
+			let name = self.writer.module.literal(&name);
+			self.writer.call(&runtime::ADD_HOLE, &[address, name]);
+		}
+		write(self)?;
+		if !holes.is_empty() {
+			let count = Word::new(WORD, holes.len());
+			self.writer.call(&runtime::REMOVE_HOLES, &[count]);
+		}
+		Ok(())
+	}
+
+	/// Ends the value of a local, if it still has one.
+	pub fn destroy_local(&mut self, local: LocalId, destructor: FunctionId) -> Result<()> {
+		let slot = &self.lives.live[&local];
+		let live = self.writer.load(BOOLEAN, slot);
+		self.choose(&live, |body, live| {
+			if !live {
+				return Ok(());
+			}
+			body.set_live(local, false);
+			let place = Place::from(local);
+			body.with_holes(&place, |body| {
+				let address = body.address(local);
+				(body.writer).call_type_function(TypeFunction::Destroy(destructor), &[&address])
+			})
+		})
+	}
+
+	/// The statement `drop`: the memory goes back at once.
+	pub fn drop_local(&mut self, local: LocalId, destructor: Option<FunctionId>) -> Result<()> {
+		if let Some(destructor) = destructor {
+			self.destroy_local(local, destructor)?;
+		}
+		let value_type = &self.function.local(local).value_type;
+		let layout = Layout::of(value_type);
+		if layout.managed {
+			let address = self.address(local);
+			self.writer.release(value_type, &address)?;
+			self.writer.clear(&address, layout.size);
+		}
+		Ok(())
+	}
+
+	/// Runs a destructor for the value of a place, which something else replaces or releases.
+	pub fn finalize(&mut self, place: &Place, destructor: FunctionId) -> Result<()> {
+		if owns_whole(self.function, place) {
+			return self.destroy_local(place.local, destructor);
+		}
+		self.with_holes(place, |body| {
+			body.if_present(place, |body, address, _| {
+				(body.writer).call_type_function(TypeFunction::Destroy(destructor), &[address])
+			})
+		})
+	}
+
+	/// Leaves the value of a place to the destructor of the whole one.
+	pub fn defer_child(&mut self, place: &Place, destructor: FunctionId) -> Result<()> {
+		let expected = &self.writer.module.program.function(destructor).locals[0].value_type;
+		self.if_present(place, |body, address, stored| {
+			let Some(address) = body.writer.alternative(address, stored, expected) else {
+				return unsupported(format_args!("a child {expected} in {stored}"));
+			};
+			let destructor = body
+				.writer
+				.type_function(TypeFunction::Destroy(destructor))?;
+			(body.writer).call(&runtime::DEFER_CHILD, &[destructor, address]);
+			Ok(())
+		})
+	}
+
+	/// Runs `write` with the address of a value, unless it is `none` or was moved away.
+	fn if_present(
+		&mut self,
+		place: &Place,
+		mut write: impl FnMut(&mut Self, &Word, &'a Type) -> Result<()>,
+	) -> Result<()> {
+		let (address, stored) = self.designate(place)?;
+		let name = self.writer.module.literal(&stored.to_string());
+		let mut absent = (self.writer).compute(&runtime::IS_HOLE, &[address.clone(), name]);
+		if stored.has_none() {
+			let is_none = self.writer.holds(stored, &address, Kind::None);
+			absent = (self.writer).result(BOOLEAN, format_args!("or {absent}, {}", is_none.name));
+		}
+		self.choose(&absent, |body, absent| match absent {
+			true => Ok(()),
+			false => write(body, &address, stored),
+		})
+	}
+}
+
+impl Writer<'_, '_> {
+	/// The body of `TypeFunction::Destroy`: calls the destructor for the value at an address.
+	pub fn destroy_parts(&mut self, destructor: FunctionId, address: &Word) {
+		let function = self.module.program.function(destructor);
+		let convention = Convention::of(function);
+		let argument = match Layout::of(&function.locals[0].value_type).scalar {
+			Some(machine) => self.load(machine, address),
+			None => address.clone(),
+		};
+		let nowhere = convention
+			.fails
+			.then(|| [(); 2].map(|()| Word::pointer("null")));
+		let arguments: Vec<_> = (nowhere.into_iter().flatten()).chain([argument]).collect();
+		self.emit(format_args!(
+			"call {} {}({})",
+			convention.answer(),
+			convention.symbol,
+			list(&arguments)
+		));
+	}
+}
+
+/// The field or the item that a move empties, whatever view of it the program had.
+fn field(place: &Place) -> Place {
+	let mut place = place.clone();
+	while (place.path.last()).is_some_and(|step| step.is_narrowing()) {
+		place.path.pop();
+	}
+	place
+}
+
+/// Whether a place is a local that owns its value.
+fn owns_whole(function: &Function, place: &Place) -> bool {
+	place.path.is_empty() && function.local(place.local).ownership == Ownership::Owned
+}

@@ -233,7 +233,7 @@ The owner of `select` and that of `resolve` are the same storage: an argument le
 | `defer_drop(x, f)` | At each exit of the block that holds the statement, when `x` still owns a value. The registrations of a block run in reverse order. |
 | `drop(x, f)`, `drop_if_live(x, f)` | Now, which consumes `x`. The conditional form does nothing when no value is left. It [ends early](../conformance/ir/level-3/defer.ir) the lifetime of a local with a registration. |
 | `finalize(place, f)` | Now, on the previous content of a field, an item or a local that [the next statement replaces](../conformance/ir/level-3/replace.ir). The slot itself survives, with the references to it. |
-| `defer_child(place, f)` | After the current destructor, last scheduled first. The engines keep a [list of pending children](../conformance/ir/level-3/children.ir) instead of calling deeper, so a chain of any length can be destroyed. |
+| `defer_child(place, f)` | After the current destructor, last scheduled first. The engines keep a [list of pending children](../conformance/ir/level-3/children.ir) instead of calling deeper, so a chain of any length can be destroyed. The place is a field or an item of the parameter, or the alternative that a union holds. |
 
 A destructor takes a single borrowing parameter of the exact type, returns `Void` and cannot throw. A value moved away on one path only needs no flag in the IR: `defer_drop` asks whether the local still owns a value. A live `none` is still a value.
 

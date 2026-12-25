@@ -1,6 +1,6 @@
 //! Calls: arguments, results and failures.
 
-use fa_ir::{Builtin, Call, Callee, FunctionId, Local, Operand, Ownership, Type};
+use fa_ir::{Builtin, Call, Callee, FunctionId, Local, LocalId, Operand, Ownership, Type};
 
 use crate::convention::{Convention, Return};
 use crate::function::Body;
@@ -22,6 +22,10 @@ pub enum Ending<'a> {
 		lent: (&'a Type, Word),
 		owner: (&'a Type, Word),
 	},
+	/// The destructor of a local that can own a value.
+	Destroy(LocalId, FunctionId),
+	/// Destroys what a destructor left for later, down to a number of values that waited before.
+	DestroyChildren(Word),
 }
 
 impl<'a> Body<'_, 'a> {
@@ -130,7 +134,7 @@ impl<'a> Body<'_, 'a> {
 			(Ownership::Owned, _) if scalar => self.take(operand, value_type),
 			(Ownership::Mutable, Operand::Borrow(place)) => {
 				let (address, stored) = self.designate(place)?;
-				if stored == value_type {
+				if let Some(address) = self.writer.alternative(&address, stored, value_type) {
 					return Ok(address);
 				}
 				let slot = self.lend_as(&address, stored, value_type)?;
@@ -140,9 +144,9 @@ impl<'a> Body<'_, 'a> {
 				});
 				Ok(slot)
 			}
-			(Ownership::Borrowed, Operand::Place(place)) => {
+			(Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place)) => {
 				let (address, stored) = self.locate(place)?;
-				if stored == value_type {
+				if let Some(address) = self.writer.alternative(&address, stored, value_type) {
 					return Ok(address);
 				}
 				let slot = self.lend_as(&address, stored, value_type)?;
@@ -179,6 +183,12 @@ impl<'a> Body<'_, 'a> {
 			Ending::Return { lent, owner } => {
 				let ((from, slot), (to, address)) = (lent, owner);
 				(self.writer).transfer(Transfer::Return, from, slot, to, address)
+			}
+			Ending::Destroy(local, destructor) => self.destroy_local(*local, *destructor),
+			Ending::DestroyChildren(waiting) => {
+				let waiting = std::slice::from_ref(waiting);
+				self.writer.call(&runtime::CLOSE_DESTRUCTOR, waiting);
+				Ok(())
 			}
 		}
 	}

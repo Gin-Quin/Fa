@@ -1,0 +1,124 @@
+-- A destructor skips what was moved out of its value, and only that: two empty records or a value
+-- and its first field do not get mixed up.
+-- prints: end empty
+-- prints: siblings
+-- prints: end empty
+-- prints: end 0
+-- prints: round 0
+-- prints: end 1
+-- prints: end 2
+-- prints: round 1
+-- prints: end 1
+-- prints: end 2
+-- prints: end 3
+-- prints: end 4
+-- prints: end 5
+-- prints: caught 4
+-- prints: item 0
+-- prints: end 6
+-- prints: end 7
+-- prints: item 1
+-- prints: end 7
+-- prints: end 6
+file "main.fa"
+entry main
+
+function main(): Void {
+	call siblings()
+	call rounds()
+	do {
+		call failure()
+	} catch error: Int53 {
+		call console.log("caught", error)
+	}
+	call items(0)
+	call items(1)
+}
+
+function siblings(): Void {
+	local item: { id: Int53 } = record(0)
+	local first: { } = record()
+	local second: { } = record()
+	local pair: { item: { id: Int53 }, first: { }, second: { } } = record(move(item), move(first), move(second))
+	defer_drop(pair, endPair)
+	local taken: { } = move(pair.second)
+	drop(taken, endEmpty)
+	call console.log("siblings")
+}
+
+function rounds(): Void {
+	local index: Int53 = 0
+	loop @0 {
+		local first: { id: Int53 } = record(1)
+		local second: { id: Int53 } = record(2)
+		local inner: { first: { id: Int53 }, second: { id: Int53 } } = record(move(first), move(second))
+		local outer: { inner: { first: { id: Int53 }, second: { id: Int53 } } } = record(move(inner))
+		defer_drop(outer, endOuter)
+		call console.log("round", index)
+		local start: Boolean = equal(index, 0)
+		index = add(index, 1)
+		if start {
+			local taken: { id: Int53 } = move(outer.inner.first)
+			drop(taken, end)
+			continue @0
+		}
+		local replaced: { id: Int53 } = move(outer.inner.first)
+		drop(replaced, end)
+		local next: { id: Int53 } = record(3)
+		finalize(outer.inner.first, end)
+		outer.inner.first = move(next)
+		break @0
+	}
+}
+
+function failure(): Void throws Int53 {
+	local first: { id: Int53 } = record(4)
+	local second: { id: Int53 } = record(5)
+	local inner: { first: { id: Int53 }, second: { id: Int53 } } = record(move(first), move(second))
+	defer_drop(inner, endInner)
+	call refuse(move(inner.first))
+}
+
+function refuse(own item: { id: Int53 }): Void throws Int53 {
+	defer_drop(item, end)
+	throw item.id
+}
+
+function items(index: Int53): Void {
+	local first: { id: Int53 } = record(6)
+	local second: { id: Int53 } = record(7)
+	local items: Array<{ id: Int53 }> = array(move(first), move(second))
+	defer_drop(items, endItems)
+	local taken: { id: Int53 } = move(items[index])
+	defer_drop(taken, end)
+	call console.log("item", index)
+}
+
+file "destructors.fa"
+function end(item: { id: Int53 }): Void {
+	call console.log("end", item.id)
+}
+
+function endEmpty(item: { }): Void {
+	call console.log("end empty")
+}
+
+function endPair(value: { item: { id: Int53 }, first: { }, second: { } }): Void {
+	finalize(value.second, endEmpty)
+	finalize(value.first, endEmpty)
+	finalize(value.item, end)
+}
+
+function endOuter(value: { inner: { first: { id: Int53 }, second: { id: Int53 } } }): Void {
+	finalize(value.inner, endInner)
+}
+
+function endInner(value: { first: { id: Int53 }, second: { id: Int53 } }): Void {
+	finalize(value.second, end)
+	finalize(value.first, end)
+}
+
+function endItems(items: Array<{ id: Int53 }>): Void {
+	finalize(items[0], end)
+	finalize(items[1], end)
+}

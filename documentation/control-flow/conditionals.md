@@ -339,7 +339,7 @@ let area = when shape is {
 }
 ```
 
-A name bound with `as` exists only in its branch, and may shadow a name of the enclosing scope.
+A name bound with `as` exists only in its branch, and may shadow a name of the enclosing scope. When the subject is a place, a lookup such as `rows.get(0)` or a path with `?.`, the name [designates](/values/declaring-values#references-with-use) the matched part instead of copying it. A number or another flat value is read when the pattern matches.
 
 The subject itself is not narrowed by a branch: the narrowed value comes from `as`. The one exception is a subject that is a plain local name (a local value or a parameter): it is also [narrowed](#narrowing) inside each branch, and to the remaining members in the `else` branch.
 

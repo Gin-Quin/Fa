@@ -365,6 +365,8 @@ A later read counts through an alias, and through a [closure that borrowed the p
 
 **Temporaries.** A name that the lowering introduced to order operands is [not a store](../packages/lowering/src/ownership/temporaries.rs). It becomes a borrow, a view of fewer fields, or a copy when the source can change before the name is read. A stored lookup such as `const last = items.last()` transfers the item on a hit and leaves `none` on a miss.
 
+**Branches.** The result of a conditional can show data of a resource [created in a branch](../conformance/level-3/destroy/branch-temporary.foreign.fa). Its temporary is [declared before the conditional](../packages/lowering/src/branches.rs) and assigned in the branch, so it lives to the end of the statement as it would outside a branch. A resource that moves into the result needs no such name. A `provide` keeps the temporaries that its value shows to the end of the block.
+
 **Projections.** A store in a type with fewer fields can drop a resource that the destination does not see. The pass [records what is omitted](../packages/lowering/src/ownership/projection.rs), and the cleanup destroys it at the store.
 
 **Cleanup.** Once every transfer is known, the pass [inserts the destruction](../packages/lowering/src/ownership/cleanup.rs):

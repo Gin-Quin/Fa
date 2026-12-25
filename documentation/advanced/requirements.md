@@ -58,7 +58,7 @@ Requirements are never passed explicitly at the call site.
 - A provided value is visible **from the `provide` statement to the end of its block**. A call made before the `provide` statement doesn't see it.
 - `provide Type = place` (a value, a field, an element) provides an **alias** of the place, like [`use`](/values/declaring-values): nothing is copied, and the provided value is `mutable` if the place is.
 - `provide Type = expression` (an object literal, a call) provides an immutable **temporary**, owned by the block and destroyed at its end. A conditional expression provides the selected value as a temporary. It cannot copy a task or resource from a place. Provide the place directly or create a fresh value in each branch.
-- If an element of a temporary array is provided, directly or through a function returning a reference, the block keeps the array alive and destroys it with all its elements at the end.
+- If an element of a temporary array is provided, directly, in a branch or through a function returning a reference, the block keeps the array alive and destroys it with all its elements at the end.
 - The value only needs to satisfy the provided type [structurally](/advanced/structural-typing): a value with more fields is seen through the provided type.
 
 ## Requirements are matched by type

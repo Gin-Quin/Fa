@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 58] = [
+pub const NAMES: [&str; 59] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -53,6 +53,7 @@ pub const NAMES: [&str; 58] = [
 	"$tableEqual",
 	"$drain",
 	"$treeCopy",
+	"$treeEqual",
 	"$treeText",
 	"$parent",
 	"$forward",
@@ -187,27 +188,41 @@ const FORWARD: &str = r#"function $forward(invoke, positions, ...args) {
 }
 "#;
 
-// Every edge in an owned value gets its own destination. Do not retain
-// shared subtrees, and do not spend a stack frame per recursive child.
-const TREE_COPY: &str = r#"function $treeCopy(root) {
-	const pending = [];
-	function copy(value) {
-		if (value == null || typeof value !== "object") return value;
-		if (ArrayBuffer.isView(value)) return value.slice();
-		const result = Array.isArray(value) ? new Array(value.length) : {};
-		pending.push([value, result]);
-		return result;
+// A generated case copies a node with the types of its pair. List the nodes first, then copy
+// the children before their parents, without a stack frame per recursive child.
+const TREE_COPY: &str = r#"function $treeCopy(pair, value) {
+	const root = { pair, value, children: [] };
+	const nodes = [root];
+	for (const node of nodes) {
+		$treeNode(node.pair, node.value, (pair, value) => {
+			const child = { pair, value, children: [] };
+			node.children.push(child);
+			nodes.push(child);
+		});
 	}
-	const result = copy(root);
+	for (const node of nodes.reverse()) {
+		let next = 0;
+		node.copy = $treeNode(node.pair, node.value, () => node.children[next++].copy);
+	}
+	return root.copy;
+}
+"#;
+
+// Compare the copies of two nodes without their children, then their children in order.
+const TREE_EQUAL: &str = r#"function $treeEqual(left, right) {
+	const pending = [[left, right]];
 	while (pending.length) {
-		const [source, target] = pending.pop();
-		for (const key of Object.keys(source)) {
-			const value = copy(source[key]);
-			if (key === "__proto__") Object.defineProperty(target, key, { value, writable: true, enumerable: true, configurable: true });
-			else target[key] = value;
-		}
+		const [[first, a], [second, b]] = pending.pop();
+		const left = [];
+		const right = [];
+		const same = $tableEqual(
+			$treeNode(first, a, (...child) => { left.push(child); }),
+			$treeNode(second, b, (...child) => { right.push(child); })
+		);
+		if (!same || left.length !== right.length) return false;
+		left.forEach((child, i) => pending.push([child, right[i]]));
 	}
-	return result;
+	return true;
 }
 "#;
 
@@ -618,6 +633,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 			.to_string();
 		}
 		Helper::TreeCopy => return TREE_COPY.to_string(),
+		Helper::TreeEqual => return TREE_EQUAL.to_string(),
 		Helper::Parent => return PARENT.to_string(),
 		Helper::TreeText => return TREE_TEXT.to_string(),
 		Helper::Forward => return FORWARD.to_string(),

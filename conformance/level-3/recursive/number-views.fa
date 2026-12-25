@@ -1,0 +1,59 @@
+-- A recursive value read through wider numbers or fewer fields gives the declared type
+-- in its whole depth when it is copied, borrowed, changed, compared and printed.
+type Small = { name: String, value: Int32, next: Small?, rows: Array<Small> }
+type Big = { name: String, value: Int64, next: Big?, rows: Array<Big> }
+type Loose = { value: Integer, next: Loose? }
+type Short = { value: Int64, next: Short? }
+
+function add = (value: Int64): Int64 => value + 9_007_199_254_740_991
+function read = (node: Big) => {
+	console.log(add(node.value))
+	if node.next != none { console.log(add(node.next.value)) }
+	for row in node.rows { console.log(add(row.value)) }
+}
+function rename = (node: Big) mutates node.name => {
+	node.name += "{add(node.value)}"
+	read(node)
+}
+function loose = (node: Loose) => { console.log(node.value + 1, node) }
+function each = (nodes: Array<Big>) => { for node in nodes { read(node) } }
+function same = (left: Short, right: Short) => { console.log(left == right) }
+function mixed = (left: Short, right: Big) => { console.log(left == right, right == left) }
+
+mutable small: Small = {
+	name = "a"
+	value = 1
+	next = { name = "b", value = 2, next = none, rows = [] }
+	rows = [{ name = "c", value = 3, next = none, rows = [] }]
+}
+read(small) -- prints: 9007199254740992
+-- prints: 9007199254740993
+-- prints: 9007199254740994
+rename(small) -- prints: 9007199254740992
+-- prints: 9007199254740993
+-- prints: 9007199254740994
+console.log(small.name) -- prints: a9007199254740992
+loose(small) -- prints: 2 { value = 1, next = { value = 2, next = none } }
+each([copy small]) -- prints: 9007199254740992
+-- prints: 9007199254740993
+-- prints: 9007199254740994
+
+mutable big: Big = copy small
+read(big) -- prints: 9007199254740992
+-- prints: 9007199254740993
+-- prints: 9007199254740994
+console.log(big == small) -- prints: true
+same(small, big) -- prints: true
+big.name = "other"
+console.log(big == small) -- prints: false
+same(small, big) -- prints: true
+mixed(small, big) -- prints: true true
+if big.next != none { big.next.value = 5 }
+same(small, big) -- prints: false
+mixed(small, big) -- prints: false false
+use view: Big = small
+read(view) -- prints: 9007199254740992
+-- prints: 9007199254740993
+-- prints: 9007199254740994
+view.name = "view"
+console.log(small.name) -- prints: view

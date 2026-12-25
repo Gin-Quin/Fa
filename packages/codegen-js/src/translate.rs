@@ -1206,14 +1206,18 @@ impl<'program> Translator<'program> {
 		(right_place, right_type): (&Place, &Type),
 	) -> Expression {
 		if left_type.recursive_member() && right_type.recursive_member() {
-			let same = helper_call(
-				Helper::TableEqual,
-				vec![
-					Expression::Place(left_place.clone()),
-					Expression::Place(right_place.clone()),
-				],
-				false,
-			);
+			// Both sides give the fields to compare, with the same representation of a number.
+			let target = if left_type.accepts_for_equality(right_type) {
+				left_type
+			} else {
+				right_type
+			};
+			let side = |place: &Place| Expression::Copy {
+				place: place.clone(),
+				target: target.clone(),
+			};
+			let sides = vec![side(left_place), side(right_place)];
+			let same = helper_call(Helper::TreeEqual, sides, false);
 			return if operator == Operator::Equal {
 				same
 			} else {
@@ -1778,20 +1782,32 @@ fn from_big(value: Expression, target: &Type) -> Expression {
 
 /// A record may be shared only when all of its numeric fields keep their representation.
 pub fn converts_fields(source: &Type, target: &Type) -> bool {
-	if source == target || (source.recursive_member() && target.recursive_member()) {
+	converts_pair(source, target, &mut Vec::new())
+}
+
+fn converts_pair<'a>(
+	source: &'a Type,
+	target: &'a Type,
+	recursive: &mut Vec<(&'a Type, &'a Type)>,
+) -> bool {
+	if source == target || recursive.contains(&(source, target)) {
 		return false;
+	}
+	if source.recursive_member() && target.recursive_member() {
+		recursive.push((source, target));
 	}
 	tree::copied_records(source, target).any(|(given, expected)| {
 		if let (Type::Array(given), Type::Array(expected)) = (given.value_type, expected.value_type)
 		{
-			return converts_number(given, expected) || converts_fields(given, expected);
+			return converts_number(given, expected) || converts_pair(given, expected, recursive);
 		}
 		expected.fields.iter().enumerate().any(|(index, field)| {
 			let position = field
 				.position_in(given.fields, index)
 				.expect("accepted field");
 			let source = &given.fields[position].value_type;
-			converts_number(source, &field.value_type) || converts_fields(source, &field.value_type)
+			converts_number(source, &field.value_type)
+				|| converts_pair(source, &field.value_type, recursive)
 		})
 	})
 }

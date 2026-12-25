@@ -11,6 +11,7 @@ use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
 use crate::unsupported::Result;
+use crate::variadic::Gathered;
 
 /// What stays to do with a value when a call or a block ends, by a success or by a failure.
 #[derive(Clone)]
@@ -23,6 +24,8 @@ pub enum Ending<'a> {
 		lent: (&'a Type, Word),
 		owner: (&'a Type, Word),
 	},
+	/// The items that separate places lent to one array.
+	Gathered(Gathered<'a>),
 	/// The destructor of a local that can own a value.
 	Destroy(LocalId, FunctionId),
 	/// Destroys what a destructor left for later, down to a number of values that waited before.
@@ -177,6 +180,7 @@ impl<'a> Body<'_, 'a> {
 				let (address, stored) = self.designate(place)?;
 				(self.writer).lend_argument(address, stored, (ownership, value_type), endings)
 			}
+			(_, Operand::Gather(parts)) => self.gather(parts, (ownership, value_type), endings),
 			(ownership, _) => {
 				let slot = self.writer.temporary(value_type);
 				self.store_operand(operand, value_type, &slot)?;
@@ -286,11 +290,7 @@ impl Writer<'_, '_> {
 			return Ok(address);
 		}
 		let slot = self.temporary(value_type);
-		if value_type.has_none() && !stored.has_none() {
-			self.lend_optional(stored, &address, value_type, &slot)?;
-		} else {
-			self.transfer(Transfer::Lend, stored, &address, value_type, &slot)?;
-		}
+		self.lend_value(stored, &address, value_type, &slot)?;
 		endings.push(match ownership {
 			Ownership::Mutable => Ending::Return {
 				lent: (value_type, slot.clone()),
@@ -311,6 +311,7 @@ impl Writer<'_, '_> {
 				self.transfer(Transfer::Return, from, slot, to, address)?;
 				self.release_lent(to, from, slot)
 			}
+			Ending::Gathered(gathered) => self.end_gathered(gathered),
 			Ending::Destroy(..) | Ending::DestroyChildren(_) => {
 				unreachable!("only a body destroys")
 			}

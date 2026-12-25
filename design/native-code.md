@@ -168,6 +168,8 @@ The [ownership pass](lowering.md#5-ownership) writes every copy, move and destru
 
 A `mut` parameter of another type receives a temporary too. The owner [takes its contents back](../conformance/ir/level-3/lent-changes.ir) when the call ends, whether it succeeds or fails, and keeps the fields that the parameter does not have. An array takes its items back one by one, because the checker refuses a change of its length through another item type. The [exclusive access](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12) of the argument makes this temporary invisible.
 
+A [variadic parameter](../conformance/ir/level-3/gathered-items.ir) receives a temporary array. Each place lends its value to one item, and each item of a `spread` collection lends its own. When the call ends, the places of a `mut` parameter take their items back, then the block of the array is released. The number of items cannot change in between: the checker refuses it (`EFF016`).
+
 ### Destructors
 
 A destructor must run on a value that owns no memory, so zeros cannot tell whether a local still has its value. [`cleanup.rs`](../packages/codegen-native/src/cleanup.rs) keeps what only the running program knows:

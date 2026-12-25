@@ -27,6 +27,7 @@ mod toolchain;
 mod type_functions;
 mod unsupported;
 mod values;
+mod variadic;
 
 use std::path::Path;
 

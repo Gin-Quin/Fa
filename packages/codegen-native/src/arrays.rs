@@ -532,7 +532,7 @@ impl Writer<'_, '_> {
 		Ok(())
 	}
 
-	fn release_items_block(&mut self, array_type: &Type, array: &Word) {
+	pub fn release_items_block(&mut self, array_type: &Type, array: &Word) {
 		if is_growing(array_type) {
 			return self.call(&runtime::GROWING_RELEASE, slice::from_ref(array));
 		}

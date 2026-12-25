@@ -308,6 +308,7 @@ impl<'tree> Checker<'tree> {
 				.declare(self.text(name), name.span(), LocalKind::Let, ty)
 				.ok()?;
 			body.locals[id.0 as usize].local_function = public.map(Box::new);
+			body.access.recurses(id);
 			Some(id)
 		} else {
 			None

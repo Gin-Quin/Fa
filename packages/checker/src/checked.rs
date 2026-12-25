@@ -107,6 +107,8 @@ pub struct Body {
 	/// Entry points initialize and expose these bindings in order. Other bodies
 	/// read each value from the entry point when called.
 	pub modules: Vec<(LocalId, FunctionId)>,
+	/// A call here runs a function read from storage, which can use any module value.
+	pub runs_unknown: bool,
 	pub block: Block,
 	/// The errors that leave the body, `Never` when it cannot fail. A function declares them.
 	pub errors: Type,

@@ -1,0 +1,89 @@
+-- A function read from storage can use any module value: a call that runs one,
+-- even through other functions, changes only local places through its arguments.
+type Action = () => Void
+mutable named = [1]
+mutable handlers: Array<Action> = [() => { console.log(named.length) }]
+function runAll = (items: Array<Integer>) mutates items => {
+	items.push(1)
+	for handler in handlers {
+		handler()
+	}
+}
+runAll(named) -- error: REF013
+
+function run = (action: Action) => action()
+function runInside = (items: Array<Integer>) mutates items => {
+	items.push(1)
+	run(() => {
+		for handler in handlers {
+			handler()
+		}
+	})
+}
+runInside(named) -- error: REF013
+
+mutable compares: Array<(left: Integer, right: Integer) => Integer> = [(left, right) => left - right]
+function sortAll = (items: Array<Integer>) mutates items => {
+	mutable local = [3, 1, 2]
+	for compare in compares {
+		local.sortInPlace(compare)
+	}
+	items.push(local.length)
+}
+sortAll(named) -- error: REF013
+
+type Counter = {
+	value: Array<Integer>
+	format: () => Void
+	function increment = (self) mutates self.value => {
+		self.value = [7, 8]
+		self.format()
+	}
+}
+mutable counter = Counter { value = [1], format = () => { console.log(0) } }
+counter.increment() -- error: REF013
+
+function throughCapture = (items: Array<Integer>) mutates items => {
+	function count = () => { console.log(named.length) }
+	mutable action = count
+	function show = () => action()
+	items.push(1)
+	show()
+}
+throughCapture(named) -- error: REF013
+
+function change = (items: Array<Integer>, action: Action) mutates items => {
+	items.push(1)
+	action()
+}
+function enclosing = (action: Action) mutates named => {
+	function inside = () mutates named => {
+		change(named, action) -- error: REF013
+	}
+	inside()
+}
+enclosing(() => { console.log("called") })
+
+-- Local places, and code that every caller knows.
+function copied = (): Integer => {
+	mutable changed = named
+	runAll(changed)
+	mutable local = Counter { value = [1], format = () => { console.log(0) } }
+	local.increment()
+	return named.length + changed.length + local.value.length
+}
+console.log(copied())
+
+function known = (items: Array<Integer>, action: () => Integer) mutates items => {
+	mutable count = 0
+	function next = () => { count += 1 }
+	function twice = () => {
+		next()
+		next()
+	}
+	function sum = (n: Integer): Integer => if n <= 0 { 0 } else { n + sum(n - 1) }
+	function given = () => action()
+	twice()
+	items.push(count + sum(3) + given())
+}
+known(named, () => 4)

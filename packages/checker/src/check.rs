@@ -1254,6 +1254,7 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 			.collect(),
 		returned: body.access.returned,
 		modules: body.modules,
+		runs_unknown: body.access.runs_unknown,
 		locals,
 		block,
 		errors,

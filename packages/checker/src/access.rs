@@ -329,6 +329,7 @@ pub(crate) struct AccessState {
 	known: overlap::Known,
 	pub(crate) views: BTreeMap<LocalId, StructuralView>,
 	pub(crate) variadic: Option<LocalId>,
+	pub(crate) runs_unknown: bool,
 	pub(crate) requirements: Vec<(Type, LocalId)>,
 	pub(crate) captures: Captures,
 	pub(crate) observations: crate::contracts::Moments,

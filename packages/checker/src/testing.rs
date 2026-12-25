@@ -49,6 +49,7 @@ pub fn check<'tree>(
 		returned: None,
 		locals: vec![],
 		modules: vec![],
+		runs_unknown: false,
 		block: Block::default(),
 		errors: Type::Never,
 	})

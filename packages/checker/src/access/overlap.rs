@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fa_parser::SourceSpan;
 
-use super::{Access, Root};
+use super::{Access, AccessState, Root};
 use crate::check::Checker;
 use crate::checked::{
 	Callee, Expression, ExpressionKind, FunctionId, LocalId, Statement, Type, Visit,
@@ -24,6 +24,9 @@ pub(crate) struct Code {
 	functions: BTreeSet<FunctionId>,
 	parameters: BTreeSet<usize>,
 	captures: BTreeSet<LocalId>,
+	/// It runs a parameter of an enclosing function, which that function's
+	/// callers check.
+	enclosing: bool,
 	unknown: bool,
 }
 
@@ -39,6 +42,7 @@ impl Code {
 		self.functions.extend(other.functions);
 		self.parameters.extend(other.parameters);
 		self.captures.extend(other.captures);
+		self.enclosing |= other.enclosing;
 		self.unknown |= other.unknown;
 	}
 
@@ -56,24 +60,7 @@ impl Code {
 				}
 				code
 			}
-			ExpressionKind::Local(local) if (local.0 as usize) < body.access.parameters => Self {
-				parameters: BTreeSet::from([local.0 as usize]),
-				..Self::default()
-			},
-			ExpressionKind::Local(local)
-				if body.local(*local).is_some_and(|s| s.kind == LocalKind::Let) =>
-			{
-				if let Some(code) = body.access.known.0.get(local) {
-					return code.clone();
-				}
-				if let Some((_, id)) = body.modules.iter().find(|(slot, _)| slot == local) {
-					return Self::direct(*id);
-				}
-				Self {
-					unknown: true,
-					..Self::default()
-				}
-			}
+			ExpressionKind::Local(local) => Self::named(body, *local),
 			ExpressionKind::Do(block) | ExpressionKind::Sequence(block)
 				if let Some(value) = &block.result =>
 			{
@@ -83,6 +70,28 @@ impl Code {
 				unknown: true,
 				..Self::default()
 			},
+		}
+	}
+
+	fn named(body: &Body, local: LocalId) -> Self {
+		if (local.0 as usize) < body.access.parameters {
+			return Self {
+				parameters: BTreeSet::from([local.0 as usize]),
+				..Self::default()
+			};
+		}
+		let state = body.local(local);
+		if state.is_some_and(|s| s.kind == LocalKind::Let || s.capture_from.is_some()) {
+			if let Some(code) = body.access.known.0.get(&local) {
+				return code.clone();
+			}
+			if let Some((_, id)) = body.modules.iter().find(|(slot, _)| *slot == local) {
+				return Self::direct(*id);
+			}
+		}
+		Self {
+			unknown: true,
+			..Self::default()
 		}
 	}
 
@@ -103,13 +112,41 @@ impl Code {
 	}
 }
 
+impl AccessState {
+	/// A call of the function being checked runs no other code than its body.
+	pub(crate) fn recurses(&mut self, own: LocalId) {
+		self.known.0.insert(own, Code::default());
+	}
+}
+
 pub(crate) struct Exclusive {
-	owner: FunctionId,
+	/// The initializer of the module value, when another function reads it.
+	owner: Option<FunctionId>,
 	functions: BTreeSet<FunctionId>,
 	span: SourceSpan,
 }
 
 impl<'tree> Checker<'tree> {
+	/// A captured function runs the same code in the closure.
+	pub(crate) fn share_code(
+		&mut self,
+		body: &mut Body<'tree>,
+		outer: &Body<'tree>,
+		(capture, source): (LocalId, LocalId),
+	) -> Option<()> {
+		if !matches!(outer.local(source)?.value_type, Some(Type::Function(_))) {
+			return Some(());
+		}
+		let mut code = Code::named(outer, source);
+		code.enclosing |= !std::mem::take(&mut code.parameters).is_empty();
+		code.captures = std::mem::take(&mut code.captures)
+			.into_iter()
+			.map(|place| self.environment(body, outer, place))
+			.collect::<Option<_>>()?;
+		body.access.known.0.insert(capture, code);
+		Some(())
+	}
+
 	pub(crate) fn exclusive_call(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -121,6 +158,7 @@ impl<'tree> Checker<'tree> {
 		if self.loops.rehearsing.is_some() {
 			return;
 		}
+		body.access.runs_unknown |= code.unknown;
 		let mut separate = true;
 		for &(position, name) in &access.loans {
 			if let Some(argument) = values.get(position)
@@ -210,12 +248,14 @@ impl<'tree> Checker<'tree> {
 	/// so the references it captures must still be valid.
 	pub(crate) fn check_repeated(
 		&mut self,
-		body: &Body,
+		body: &mut Body,
 		callback: &Value,
 		span: SourceSpan,
 	) -> Option<()> {
 		if matches!(callback.value_type(), Type::Function(_)) {
-			for source in Code::of(body, &callback.expression).captures {
+			let code = Code::of(body, &callback.expression);
+			body.access.runs_unknown |= code.unknown;
+			for source in code.captures {
 				self.check_reference(body, source, span)?;
 			}
 		}
@@ -237,7 +277,7 @@ impl<'tree> Checker<'tree> {
 			|| body
 				.local(root)
 				.is_some_and(|s| s.is_module_value && !s.name.is_empty());
-		if shared && code.unknown
+		if shared && (code.unknown || code.enclosing)
 			|| code.captures.iter().any(|&id| {
 				let (other, selection) = body.expand_paths(&self.types, id, &[]);
 				other == root
@@ -248,17 +288,19 @@ impl<'tree> Checker<'tree> {
 			self.exclusive_error(span);
 			return false;
 		}
-		if let Some((_, owner)) = module {
-			if let Some(name) = self.globals.name_of(owner) {
-				for &parameter in &code.parameters {
-					let loan = (parameter, name);
-					if !body.access.interface.loans.contains(&loan) {
-						body.access.interface.loans.push(loan);
-					}
+		if let Some((_, owner)) = module
+			&& let Some(name) = self.globals.name_of(owner)
+		{
+			for &parameter in &code.parameters {
+				let loan = (parameter, name);
+				if !body.access.interface.loans.contains(&loan) {
+					body.access.interface.loans.push(loan);
 				}
 			}
+		}
+		if shared {
 			self.exclusive.push(Exclusive {
-				owner,
+				owner: module.map(|(_, owner)| owner),
 				functions: code.functions.clone(),
 				span,
 			});
@@ -286,8 +328,10 @@ impl<'tree> Checker<'tree> {
 				.map(|entry| {
 					let mut calls = Vec::new();
 					let mut reads = BTreeSet::new();
+					let mut unknown = false;
 					if let Some(function) = &entry.checked {
 						let body = &function.body;
+						unknown = body.runs_unknown;
 						body.block.any(&mut |visit| {
 							let local = match visit {
 								Visit::Expression(expr) => match &expr.kind {
@@ -323,7 +367,7 @@ impl<'tree> Checker<'tree> {
 							false
 						});
 					}
-					(calls, reads)
+					(calls, reads, unknown)
 				})
 				.collect();
 		for check in std::mem::take(&mut self.exclusive) {
@@ -331,9 +375,9 @@ impl<'tree> Checker<'tree> {
 			let mut seen = BTreeSet::new();
 			while let Some(id) = pending.pop_first() {
 				if seen.insert(id)
-					&& let Some((calls, reads)) = edges.get(id.0 as usize)
+					&& let Some((calls, reads, unknown)) = edges.get(id.0 as usize)
 				{
-					if reads.contains(&check.owner) {
+					if *unknown || check.owner.is_some_and(|owner| reads.contains(&owner)) {
 						self.exclusive_error(check.span);
 						break;
 					}

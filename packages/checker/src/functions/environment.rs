@@ -91,13 +91,14 @@ impl<'tree> Checker<'tree> {
 					.or_default()
 					.push(shared);
 			}
+			self.share_code(body, outer, (local, source))?;
 		}
 		Some(())
 	}
 
 	/// The name of an outer place in this body. One the source does not
 	/// mention stays unread, so it adds no capture at run time.
-	fn environment(
+	pub(crate) fn environment(
 		&mut self,
 		body: &mut Body<'tree>,
 		outer: &Body<'tree>,

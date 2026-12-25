@@ -35,7 +35,7 @@ struct Exact {
 }
 
 /// What the runtime receives by address. It holds every operand.
-const WIDE: Number = Number {
+pub const WIDE: Number = Number {
 	bits: 256,
 	signed: true,
 };
@@ -374,7 +374,7 @@ impl Writer<'_, '_> {
 	}
 
 	/// Calls a runtime function that writes an integer at its last address.
-	fn compute_wide(&mut self, function: &runtime::Function, arguments: &[Word]) -> Word {
+	pub fn compute_wide(&mut self, function: &runtime::Function, arguments: &[Word]) -> Word {
 		let slot = self.wide_slot();
 		self.call(function, &[arguments, std::slice::from_ref(&slot)].concat());
 		self.load(WIDE.machine(), &slot)

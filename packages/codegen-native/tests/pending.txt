@@ -1,6 +1,3 @@
-level-1/arbitrary-integers.ir
-level-1/numeric-kinds.ir
-level-1/parse-numbers.ir
 level-1/release-arithmetic.ir
 level-2/closures.ir
 level-2/table-lookup.ir

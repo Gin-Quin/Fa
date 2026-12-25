@@ -99,6 +99,11 @@ impl Body<'_, '_> {
 				operand,
 				..
 			} => self.parse_float(operand, to, target),
+			Value::Unary {
+				operator: UnaryOperator::ParseInteger,
+				operand,
+				..
+			} => self.parse_integer(operand, to, target),
 			Value::Binary {
 				operator: BinaryOperator::FilledBytes,
 				left,
@@ -195,6 +200,7 @@ impl Body<'_, '_> {
 				UnaryOperator::Negate if is_float(&self.operand_type(operand)) => {
 					self.negate_float(operand, to)
 				}
+				UnaryOperator::Negate if self.is_big(operand) => self.negate_big(operand),
 				UnaryOperator::Negate => {
 					let operation = self.negation(operand)?;
 					self.settle(&operation, to, overflow)
@@ -206,6 +212,10 @@ impl Body<'_, '_> {
 				}
 				UnaryOperator::ToFloat => self.convert_to_float(operand, to),
 				UnaryOperator::ToPercentage => self.convert_to_percentage(operand, to),
+				UnaryOperator::ToBigInt => self.convert_to_big(operand),
+				UnaryOperator::ToInteger if self.is_big(operand) => {
+					self.convert_from_big(operand, to)
+				}
 				UnaryOperator::ToInteger => self.convert_to_integer(operand, to),
 				UnaryOperator::FloatFunction(function) => {
 					self.float_function(*function, operand, to)
@@ -269,6 +279,11 @@ impl Body<'_, '_> {
 			_ if is_float(&self.operand_type(left)) => {
 				self.float_operation(operator, left, right, to)
 			}
+			_ if let Some(operator) = operator.arithmetic()
+				&& self.is_big(left) =>
+			{
+				self.compute_big(operator, left, right)
+			}
 			_ => {
 				let operation = self.operation(operator, left, right)?;
 				self.settle(&operation, to, overflow)
@@ -282,14 +297,8 @@ impl Body<'_, '_> {
 		left: &Operand,
 		right: &Operand,
 	) -> Result<Operation> {
-		let operator = match operator {
-			BinaryOperator::Add => Operator::Add,
-			BinaryOperator::Subtract => Operator::Subtract,
-			BinaryOperator::Multiply => Operator::Multiply,
-			BinaryOperator::FloorDivide => Operator::FloorDivide,
-			BinaryOperator::FloorRemainder => Operator::FloorRemainder,
-			BinaryOperator::Power => Operator::Power,
-			_ => return unsupported(format_args!("the operation {operator:?}")),
+		let Some(operator) = operator.arithmetic() else {
+			return unsupported(format_args!("the operation {operator:?}"));
 		};
 		Ok(Operation {
 			operator,
@@ -336,7 +345,7 @@ impl Body<'_, '_> {
 	}
 
 	/// An operand that is stored as an integer, with every value of its type.
-	fn integer(&mut self, operand: &Operand) -> Result<Bounded> {
+	pub fn integer(&mut self, operand: &Operand) -> Result<Bounded> {
 		let value_type = self.operand_type(operand);
 		let Some(range) = integers(&value_type) else {
 			return unsupported(format_args!("arithmetic on {value_type}"));

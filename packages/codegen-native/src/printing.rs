@@ -45,6 +45,7 @@ impl Writer<'_, '_> {
 				let value = self.lend(&Bounded { word: value, range });
 				self.call(&runtime::PRINT_WIDE_INTEGER, &[value]);
 			}
+			Type::BigInt => self.call(&runtime::PRINT_BIG, &[value]),
 			Type::Float64 => self.call(&runtime::PRINT_FLOAT, &[value]),
 			Type::Float32 => {
 				let value = self.widen(value);

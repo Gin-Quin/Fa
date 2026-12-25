@@ -116,6 +116,7 @@ impl Writer<'_, '_> {
 	pub fn copy(&mut self, value: Word, value_type: &Type) -> Result<Word> {
 		match value_type {
 			Type::String => Ok(self.compute(&runtime::TEXT_COPY, &[value])),
+			Type::BigInt => Ok(self.compute(&runtime::BIG_COPY, &[value])),
 			_ if Layout::of(value_type).managed => {
 				unsupported(format_args!("a copy of {value_type}"))
 			}
@@ -139,6 +140,7 @@ impl Writer<'_, '_> {
 	pub fn release_scalar(&mut self, value: Word, value_type: &Type) -> Result<()> {
 		match value_type {
 			Type::String => self.call(&runtime::TEXT_RELEASE, &[value]),
+			Type::BigInt => self.call(&runtime::BIG_RELEASE, &[value]),
 			_ if Layout::of(value_type).managed => {
 				return unsupported(format_args!("the release of {value_type}"));
 			}

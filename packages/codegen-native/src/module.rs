@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Display, Formatter, Write};
 use std::ops::{Deref, DerefMut};
 
-use fa_ir::{Location, ModuleId, Program, Type};
+use fa_ir::{BigInt, Location, ModuleId, Program, Type};
 
 use crate::layout::{Layout, TAG};
 use crate::llvm::{Code, Machine, Word, escaped, list, quoted};
@@ -116,6 +116,19 @@ impl<'a> Module<'a> {
 			"{{ i64, i64, i64, [{length} x i8] }} {{ i64 -1, i64 {length}, i64 {}, [{length} x i8] c\"{}\" }}",
 			text.encode_utf16().count(),
 			escaped(text.as_bytes())
+		))
+	}
+
+	/// A big integer of the program, in the form of the runtime.
+	pub fn big_integer(&mut self, value: &BigInt) -> Word {
+		let digits: Vec<_> = (value.iter_u32_digits())
+			.map(|digit| Word::new(Machine::Integer(32), digit))
+			.collect();
+		let count = digits.len();
+		let sign = if *value < BigInt::ZERO { "-" } else { "" };
+		self.constant(format!(
+			"{{ i64, i64, [{count} x i32] }} {{ i64 -1, i64 {sign}{count}, [{count} x i32] [{}] }}",
+			list(&digits)
 		))
 	}
 

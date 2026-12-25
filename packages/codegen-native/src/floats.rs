@@ -134,6 +134,10 @@ impl Body<'_, '_> {
 
 	/// The binary64 value nearest to a number.
 	fn nearest_float(&mut self, operand: &Operand) -> Result<Word> {
+		if self.is_big(operand) {
+			let value = self.big_integer(operand)?;
+			return Ok(self.writer.compute(&runtime::BIG_TO_FLOAT, &[value]));
+		}
 		let value_type = self.operand_type(operand);
 		let Some(range) = integers(&value_type) else {
 			return self.float(operand);

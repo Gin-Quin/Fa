@@ -1,0 +1,15 @@
+-- prints: -18446744073709551623 [0, 7] true 7
+file "main.fa"
+entry main
+
+function compute(value: BigInt, small: Int53): Void {
+	local difference: BigInt = subtract(-18446744073709551616n, value)
+	local items: Array<BigInt> = array(0n, value)
+	local before: Boolean = less(difference, value)
+	local opposite: BigInt? = to_bigint(small)
+	call console.log(difference, items, before, opposite)
+}
+
+function main(): Void {
+	call compute(7n, 7)
+}

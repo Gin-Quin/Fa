@@ -117,8 +117,6 @@ dependencies = [
  "fa-conformance",
  "fa-ir",
  "fa-operations",
- "num-integer",
- "num-traits",
 ]
 
 [[package]]
@@ -153,6 +151,9 @@ name = "fa-operations"
 version = "0.1.0"
 dependencies = [
  "ethnum",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
  "unicode-segmentation",
 ]
 

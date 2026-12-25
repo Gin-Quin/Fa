@@ -55,6 +55,46 @@ pub unsafe extern "C" fn fa_resize(block: *mut u8, size: usize) -> *mut u8 {
 	block.cast()
 }
 
+/// What a block with several owners starts with: their number, or [`Owners::PROGRAM`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct Owners(isize);
+
+impl Owners {
+	pub(crate) const ONE: Self = Self(1);
+	/// A constant of the program, which nobody releases.
+	const PROGRAM: Self = Self(-1);
+}
+
+/// One more owner of a block.
+///
+/// # Safety
+/// `block` is null or a live block that starts with its owners.
+pub(crate) unsafe fn share<Block>(block: *mut Block) -> *mut Block {
+	// SAFETY: the caller lends the block.
+	if let Some(owners) = unsafe { block.cast::<Owners>().as_mut() }
+		&& *owners != Owners::PROGRAM
+	{
+		owners.0 += 1;
+	}
+	block
+}
+
+/// Forgets one owner of a block, and the block with the last of them.
+///
+/// # Safety
+/// As for [`share`]. The owner does not use the block afterwards.
+pub(crate) unsafe fn give_back<Block>(block: *mut Block) {
+	// SAFETY: the caller lends the block, and the last owner gives it.
+	unsafe {
+		match block.cast::<Owners>().as_mut() {
+			None | Some(&mut Owners::PROGRAM) => {}
+			Some(&mut Owners::ONE) => fa_release(block.cast()),
+			Some(owners) => owners.0 -= 1,
+		}
+	}
+}
+
 /// The collections of the runtime use the same blocks as the program.
 pub struct Blocks;
 

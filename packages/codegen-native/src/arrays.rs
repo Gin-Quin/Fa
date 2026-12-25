@@ -337,9 +337,14 @@ impl Writer<'_, '_> {
 
 	/// The order of two items of a sorted array: negative, zero or positive.
 	pub fn order(&mut self, item: &Type, left: &Word, right: &Word) -> Result<Word> {
-		if let Type::String = item {
+		let order = match item {
+			Type::String => Some(&runtime::TEXT_ORDER),
+			Type::BigInt => Some(&runtime::BIG_ORDER),
+			_ => None,
+		};
+		if let Some(order) = order {
 			let sides = [left, right].map(|side| self.load(Machine::Pointer, side));
-			return Ok(self.compute(&runtime::TEXT_ORDER, &sides));
+			return Ok(self.compute(order, &sides));
 		}
 		// A union can hold two kinds of integers, which are compared as one.
 		let ranges: Vec<_> = (item.alternatives().iter())

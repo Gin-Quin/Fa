@@ -1,11 +1,11 @@
 //! The places and the operands of the IR: finding a value, reading it and giving it to a new
 //! owner.
 
-use fa_ir::{Constant, Operand, PathStep, Place, Type};
+use fa_ir::{Constant, Kind, Operand, PathStep, Place, Type};
 
 use crate::function::Body;
 use crate::layout::{Layout, Number, field_offset, payload_offset};
-use crate::llvm::Word;
+use crate::llvm::{Machine, Word};
 use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
 
@@ -15,8 +15,14 @@ impl<'a> Body<'_, 'a> {
 		let mut address = self.address(place.local);
 		let mut current = &self.function.local(place.local).value_type;
 		for step in &place.path {
-			let PathStep::Position(position) = step else {
-				return unsupported(format_args!("the step {step:?}"));
+			let position = match step {
+				PathStep::Position(position) => position,
+				PathStep::Shared { tags, name } => {
+					address = self.locate_shared(current, &address, tags, name)?;
+					current = step.resolve(current).expect("validated place").1;
+					continue;
+				}
+				_ => return unsupported(format_args!("the step {step:?}")),
 			};
 			let (record, index) = current.field_step(*position).expect("validated place");
 			if matches!(current, Type::Union(_)) {
@@ -28,6 +34,32 @@ impl<'a> Body<'_, 'a> {
 			current = &record.fields[index].value_type;
 		}
 		Ok((address, current))
+	}
+
+	/// The address of a field that the objects of several members have. Each one has its own
+	/// offset. The value holds the first member when it holds none of the others.
+	fn locate_shared(
+		&mut self,
+		union: &Type,
+		address: &Word,
+		tags: &[String],
+		name: &str,
+	) -> Result<Word> {
+		let payload = self.writer.payload(union, address);
+		let mut found: Option<Word> = None;
+		for tag in tags {
+			let (record, index) = union.tagged_field(tag, name).expect("validated step");
+			let place = (self.writer).offset(&payload, field_offset(record.fields, index));
+			found = Some(match found {
+				None => place,
+				Some(other) => {
+					let holds = self.writer.holds(union, address, Kind::Tagged(tag));
+					let choice = format!("select {holds}, {place}, {other}");
+					self.writer.result(Machine::Pointer, choice)
+				}
+			});
+		}
+		Ok(found.expect("a shared step has members"))
 	}
 
 	/// The scalar of type `to` that a place holds. The place still owns it.

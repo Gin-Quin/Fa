@@ -42,7 +42,6 @@ level-1/record-equality.ir
 level-1/record-printing.ir
 level-1/release-arithmetic.ir
 level-1/repetition-limit.ir
-level-1/shared-fields.ir
 level-1/string-code-points.ir
 level-1/string-code-units.ir
 level-1/string-cut-surrogates.ir

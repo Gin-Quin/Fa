@@ -37,9 +37,23 @@ pub(crate) struct LocalDeclaration {
 	/// Known before the function, since its own code can need an instance.
 	pub instances: Option<Instances>,
 	pub function: Option<LocalFunction>,
+	/// Check the closure for the default of this parameter, in place of the function.
+	pub default: Option<usize>,
 }
 
 impl LocalFunction {
+	/// A function held as a value.
+	pub(crate) fn held(body: &Body, value: &Expression, alias: Option<FunctionId>) -> Self {
+		Self {
+			alias,
+			public: value.value_type,
+			defaults: Vec::new(),
+			borrowed: Vec::new(),
+			writes: body.access.captures.called(value),
+			instances: None,
+		}
+	}
+
 	/// The signature that the declaration writes.
 	pub(super) fn interface(&self) -> FunctionTypeId {
 		let Type::Function(id) = self.public else {
@@ -182,7 +196,7 @@ impl<'tree> Checker<'tree> {
 		value
 	}
 
-	fn borrowed_argument(
+	pub(crate) fn borrowed_argument(
 		&mut self,
 		body: &mut Body<'tree>,
 		index: usize,
@@ -272,7 +286,7 @@ impl<'tree> Checker<'tree> {
 		let instances = (declaration.instances.as_ref())
 			.expect("a function that borrows a callback can be checked again");
 		let (function, declaration) =
-			self.local_instance(body, instances, wanted, function.span())?;
+			self.local_instance(body, instances, Some(wanted), function.span())?;
 		self.with_callbacks(body, (&function, &declaration), types)
 	}
 
@@ -360,6 +374,27 @@ impl<'tree> Checker<'tree> {
 		))
 	}
 
+	/// Call a local function with the arguments that these locals hold.
+	pub(super) fn invoke_local(
+		&mut self,
+		body: &mut Body<'tree>,
+		(function, declaration, name): (&Value, &LocalFunction, Option<&str>),
+		arguments: (&[Option<LocalId>], Option<Value>),
+		effects: Effects,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let locals = arguments.0;
+		let types = self.bound_types(body, locals);
+		let (function, declaration, interface) =
+			self.with_callbacks(body, (function, declaration), &types)?;
+		let values = self.bound_arguments(body, &interface.parameters, arguments, span)?;
+		let mut call = self.invoke(body, &interface, (function, name), values, effects, span)?;
+		if let ExpressionKind::IndirectCall { arguments, .. } = &mut call.expression.kind {
+			declaration.supply(arguments, |i| locals[i].is_some(), span);
+		}
+		Some(call)
+	}
+
 	pub(super) fn local_call(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -404,50 +439,23 @@ impl<'tree> Checker<'tree> {
 			})
 			.collect();
 		let target = CallTarget::Local(&function, declaration);
+		let mut supplied =
+			self.bind_written(body, target, (name, span), arguments, &parameters, None)?;
+		if supplied.effects.completes {
+			let defaults = (target, declaration.defaults.as_slice());
+			self.bind_defaults(body, defaults, &parameters, &mut supplied, span)?;
+		}
 		let Supplied {
 			gathered,
-			mut locals,
+			locals,
 			mut statements,
 			effects,
-		} = self.bind_written(body, target, (name, span), arguments, &parameters, None)?;
+		} = supplied;
 		if !effects.completes {
 			return Some(Value::stopped(statements, effects, span));
 		}
-		for (position, default) in declaration.defaults.iter().enumerate() {
-			if let Some(DefaultArgument::Place(named)) = default
-				&& locals[position].is_none()
-			{
-				let default = (position, parameters[position].1, named);
-				self.lend_default(body, target, default, &mut locals, &mut statements, span)?;
-			}
-		}
-		let types = self.bound_types(body, &locals);
-		let (function, declaration, interface) =
-			self.with_callbacks(body, (&function, declaration), &types)?;
-		let mut values = Vec::with_capacity(locals.len());
-		for (&local, &ty) in locals.iter().zip(&interface.parameters) {
-			values.push(match local {
-				Some(local) => {
-					self.whole_argument(body, local, ty, body.local(local)?.name_span)?
-				}
-				// An omitted argument may have any value of its declared type.
-				None => Value::new(ExpressionKind::None, ty, span),
-			});
-		}
-		if let Some(gathered) = gathered {
-			*values.last_mut()? = gathered;
-		}
-		let mut call = self.invoke(
-			body,
-			&interface,
-			(function, Some(name)),
-			values,
-			effects,
-			span,
-		)?;
-		if let ExpressionKind::IndirectCall { arguments, .. } = &mut call.expression.kind {
-			declaration.supply(arguments, |i| locals[i].is_some(), span);
-		}
+		let function = (&function, declaration, Some(name));
+		let call = self.invoke_local(body, function, (&locals, gathered), effects, span)?;
 		let mut block = call.into_block();
 		block.block.statements.splice(..0, statements.drain(..));
 		Some(block.into_value(span))

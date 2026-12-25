@@ -1,0 +1,148 @@
+-- The caller gives a structure to an omitted parameter, whatever its default reads.
+type Point = { x: Integer, y: Integer }
+type Post = { tags: Array<String>?, title: String }
+
+function local = () => {
+	mutable rows = [1, 2]
+	function sum = (items: Array<Integer> = [1, 2]): Integer => items.length
+	function count = (items: Array<Integer>? = none): Integer =>
+		if items is none { 0 } else { items.length }
+	function pair = (a: Integer, items: Array<Integer> = [a, 2]): Integer => items.length + a
+	console.log(sum(), sum(rows), count(), count(rows), pair(3), pair(3, []))
+	rows.push(3)
+	console.log(sum(rows), count(rows))
+	function draw = (point: Point = { x = 0, y = 1 }, other: Point = point) =>
+		console.log(point, other)
+	draw()
+	draw(other = { x = 2, y = 3 })
+}
+local()
+-- prints: 2 2 0 2 5 3
+-- prints: 3 3
+-- prints: { x = 0, y = 1 } { x = 0, y = 1 }
+-- prints: { x = 0, y = 1 } { x = 2, y = 3 }
+
+-- A pattern gives its names to the defaults after it.
+function area = ({ x, y }: Point, items: Array<Integer> = [x, y]): Integer => items.length + x + y
+console.log(area({ x = 1, y = 2 }), area({ x = 1, y = 2 }, [])) -- prints: 5 3
+function show = (
+	{ tags = [], title }: Post
+	items: Array<String> = tags
+	more: Array<String> = [title, ...items]
+) => console.log(tags, items, more)
+mutable post = Post { tags = ["a"], title = "t" }
+show(post)                         -- prints: ["a"] ["a"] ["t", "a"]
+show(post, ["b"])                  -- prints: ["a"] ["b"] ["t", "b"]
+show({ tags = none, title = "u" }) -- prints: [] [] ["u"]
+
+-- It reads what is around a local function when the call runs.
+function captured = (point: Point) => {
+	mutable rows = [1]
+	mutable first = 5
+	function print = (
+		{ x, y }: Point
+		items: Array<Integer> = rows
+		own: Array<Integer> = copy rows
+		mixed: Array<Integer> = [first, x, y, own.length]
+		optional: Array<Integer>? = rows
+	) mutates own => {
+		own.push(0)
+		console.log(items, own, mixed, optional)
+	}
+	print(point)
+	rows.push(2)
+	first += 1
+	print(point, mixed = [])
+	function inside = () => {
+		print(point)
+		let numbers = [7].map((n) => {
+			print(point, [n], optional = none)
+			n
+		})
+		console.log(numbers)
+	}
+	inside()
+	console.log(rows)
+}
+captured({ x = 3, y = 4 })
+-- prints: [1] [1, 0] [5, 3, 4, 1] [1]
+-- prints: [1, 2] [1, 2, 0] [] [1, 2]
+-- prints: [1, 2] [1, 2, 0] [6, 3, 4, 2] [1, 2]
+-- prints: [7] [1, 2, 0] [6, 3, 4, 2] none
+-- prints: [7]
+-- prints: [1, 2]
+
+-- The function changes the place that its default names, and never another.
+function changes = () => {
+	mutable rows = [1]
+	function grow = (items: Array<Integer> = rows) mutates items => { items.push(items.length) }
+	function growCopy = (items: Array<Integer> = copy rows) mutates items => {
+		items.push(9)
+		console.log(items)
+	}
+	mutable own = [0]
+	grow()
+	grow(own)
+	growCopy()
+	growCopy(own)
+	console.log(rows, own)
+}
+changes()
+-- prints: [1, 1, 9]
+-- prints: [0, 1, 9]
+-- prints: [1, 1] [0, 1, 9]
+
+function generic = () => {
+	mutable rows = [4]
+	function print = <T>(value: T, items: Array<Integer> = rows, more: Array<T> = [value]) => {
+		console.log(value, items, more)
+	}
+	print("a")
+	rows.push(5)
+	print(1, more = [2, 3])
+	function each = <T>(value: T) => print(value)
+	each(true)
+	function walk = (n: Integer, items: Array<Integer> = copy rows): Integer => {
+		if n > 0 { walk(n - 1) + walk(n - 1, []) } else { items.length }
+	}
+	console.log(walk(1), walk(2))
+}
+generic()
+-- prints: a [4] ["a"]
+-- prints: 1 [4, 5] [2, 3]
+-- prints: true [4, 5] [true]
+-- prints: 2 4
+
+-- A stored function receives each argument.
+function stored = () => {
+	let first = 1
+	function print = (
+		n: Integer
+		items: Array<Integer> = [n, first]
+		more: Array<Integer> = []
+	) => {
+		console.log(items, more)
+	}
+	let action: (n: Integer, items: Array<Integer>, more: Array<Integer>) => Void = print
+	let bound = print with (n = 0, more = [8])
+	print(5)
+	action(5, [6], [7])
+	bound([9])
+}
+stored()
+-- prints: [5, 1] []
+-- prints: [6] [7]
+-- prints: [9] [8]
+function tagged = (tag: String, { x, y }: Point, items: Array<Integer> = [x, y]) => {
+	console.log(tag, items)
+}
+function first = tagged with (tag = "first")
+first({ x = 1, y = 2 })      -- prints: first [1, 2]
+first({ x = 1, y = 2 }, [3]) -- prints: first [3]
+function build = ({ x, y }: Point, items: Array<Integer> = [x, y]): Array<Integer> => [
+	...items
+	x + y
+]
+function length = (items: Array<Integer>): Integer => items.length
+function buildLength = build then length
+console.log(buildLength({ x = 1, y = 2 }), buildLength({ x = 1, y = 2 }, [])) -- prints: 3 1

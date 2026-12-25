@@ -665,16 +665,12 @@ impl<'tree> Checker<'tree> {
 		}
 		let value_type = self.formal_type(index, value_type?);
 		let default = match default {
-			Some(expression) if body.locals.iter().any(|local| local.name.is_empty()) => {
-				let pending = &parameters[position..];
-				match self.named_default(body, defaults, pending, expression, value_type) {
-					Some(place) => Some(place),
+			Some(expression) => {
+				let before = (parameters, defaults);
+				match self.caller_default(Some(function), body, before, expression, value_type)? {
+					Some(default) => Some(default),
 					None => Some(self.entry_default(entry, index, value_type)?),
 				}
-			}
-			Some(index) => {
-				let parameter = parameters.split_at(position);
-				Some(self.default_argument(function, body, parameter, index, value_type)?)
 			}
 			None => None,
 		};

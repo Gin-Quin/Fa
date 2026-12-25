@@ -1,3 +1,8 @@
+type Size = { count: Integer? }
 function greet = ({ name: String }, suffix: String? = name) => console.log(suffix)
 greet({ name = "A" })
 greet({ name = "B" }, none)
+function load = (): Integer => 2
+function print = ({ count = load() }: Size, limit: Integer? = count) => console.log(limit)
+print({ count = none })
+print({ count = 4 }, none)

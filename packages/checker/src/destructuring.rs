@@ -644,6 +644,13 @@ impl<'tree> Checker<'tree> {
 				continue;
 			}
 			let parameter = syntax::parameter(self.tree, index);
+			if let Parameter::Typed {
+				default: Some(default),
+				..
+			} = parameter
+			{
+				self.read_by_default(body, default);
+			}
 			if !matches!(
 				parameter,
 				Parameter::Destructured { .. } | Parameter::Anonymous(_)
@@ -667,6 +674,19 @@ impl<'tree> Checker<'tree> {
 			statements.extend(bindings.statements);
 		}
 		Some(statements)
+	}
+
+	/// The caller runs this default, but it uses the names of the function.
+	fn read_by_default(&self, body: &mut Body<'tree>, default: usize) {
+		for name in self.names(default) {
+			if let Some(local) = body.lookup(self.text(name))
+				&& body
+					.local(local)
+					.is_some_and(|state| state.capture_from.is_none())
+			{
+				body.mark_read(local);
+			}
+		}
 	}
 
 	fn anonymous_bindings(

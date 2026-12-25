@@ -58,7 +58,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Only what the pass returns or finds remains, as for a loop.
-	pub(super) fn rehearse<T>(&mut self, pass: impl FnOnce(&mut Self) -> T) -> T {
+	pub(crate) fn rehearse<T>(&mut self, pass: impl FnOnce(&mut Self) -> T) -> T {
 		let rehearsing = self.loops.rehearsing.replace(Rehearsal::Loop);
 		let result = pass(self);
 		self.loops.rehearsing = rehearsing;

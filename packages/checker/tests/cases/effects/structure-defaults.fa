@@ -1,0 +1,140 @@
+type Size = { count: Integer? }
+type Failure = Errors { missing }
+function load = (): Integer => 3
+
+-- Only the function can run a default that waits for another one inside it.
+function patterned = ({ count = load() }: Size, items: Array<Integer> = [count]) => { -- error: MEM004
+	console.log(count, items)
+}
+function independent = (
+	{ count = load() }: Size
+	n: Integer = count
+	items: Array<Integer> = [1]
+) => console.log(count, n, items)
+independent({ count = none })
+function waiting = () => {
+	let k = 2
+	function show = ({ count = load() }: Size, items: Array<Integer> = [count, k]) => { -- error: MEM004
+		console.log(items)
+	}
+	show({ count = none })
+}
+waiting()
+function hidden = () => {
+	let k = 2
+	let count = [100]
+	function show = ({ count = k }: Size, items: Array<Integer> = count) => { -- error: MEM004
+		console.log(count, items)
+	}
+	show({ count = none })
+	function run = ({ count = k }: Size, action: () => Void = () => console.log(count)) => { -- error: MEM004
+		action()
+		console.log(count)
+	}
+	run({ count = none })
+}
+hidden()
+function recursive = () => {
+	function make = (
+		n: Integer
+		items: Array<Integer> = if n > 0 { make(n - 1) } else { [] } -- error: MEM004
+	): Array<Integer> => copy items
+	console.log(make(2))
+}
+recursive()
+
+-- A stored function holds copies, so a call can't lend it the original.
+function stored = () => {
+	mutable rows = [1]
+	function show = (items: Array<Integer> = rows) => console.log(items) -- error: REF021
+	show()
+	let action = show
+	rows.push(2)
+	action([9])
+	function given = (items: Array<Integer> = rows) => console.log(items)
+	given([1])
+	let other = given
+	other([9])
+}
+stored()
+
+-- A closure for each call can't also reach the changes around the function.
+function closures = () => {
+	mutable count = 1
+	let fixed = 1
+	function show = (n: Integer, action: () => Void = () => console.log(n, count)) => action() -- error: REF021
+	show(1)
+	function read = (n: Integer, action: () => Void = () => console.log(n, fixed)) => action()
+	read(1)
+}
+closures()
+function kept = () => {
+	mutable count = 1
+	function keep = (action: () => Void = () => { count += 1 }): Array<() => Void> => [action] -- error: REF021
+	console.log(keep().length)
+}
+kept()
+
+-- The call lends the place, and makes the changes of a default.
+function overlap = () => {
+	mutable rows = [1]
+	function grow = (items: Array<Integer> = rows) mutates items => {
+		items.push(1)
+		console.log(rows)
+	}
+	mutable own = [1]
+	grow(own)
+	grow() -- error: REF013
+}
+overlap()
+function changes = (given: Array<Array<Integer>>) => {
+	mutable rows = [1]
+	mutable groups = copy given
+	if groups.length > 1 { rows.clear() }
+	function next = (): Integer => {
+		rows.clear()
+		1
+	}
+	function show = (items: Array<Integer> = [next()]) => console.log(items)
+	if rows.length > 0 {
+		show()
+		console.log(rows[0]) -- error: E-ERR-3
+	}
+	if rows.length > 0 {
+		show([1])
+		console.log(rows[0])
+	}
+	function empty = (items: Array<Array<Integer>> = groups) mutates items => { items.clear() }
+	if groups.length > 0 {
+		use first = groups[0]
+		empty()
+		console.log(first) -- error: REF001
+	}
+}
+changes([[1]])
+
+mutable total = 0
+function signatures = (k: Integer) => {
+	function next = (): Array<Integer> throws Failure => {
+		if k > 0 { throw Failure.missing }
+		[k]
+	}
+	function show = (items: Array<Integer> = try next()): Void => console.log(items)
+	show([1])                                                                          -- error: E-ERR-3
+	function later = (items: Array<Integer> = [k, last], last: Integer = 2): Void => { -- error: FN020
+		console.log(items, last)
+	}
+	later()
+}
+signatures(1)
+function moduleChanges = (k: Integer) mutates total => {
+	function bump = (): Integer mutates total => {
+		total += k
+		total
+	}
+	function show = (items: Array<Integer> = [bump()]) => { -- error: EFF003
+		console.log(items)
+	}
+	show([1])
+}
+moduleChanges(1)

@@ -22,8 +22,7 @@ function test = () => {
 	console.log(actions.length)
 	function typed = (rows: Array<String> = shared) => console.log(rows) -- error: E-TYPE-1
 	typed()
-	-- The function runs any other default, so it can't lend a place.
-	function select = (all: Array<Integer>, item: (Integer in all)? = none) => { -- error: REF020
+	function select = (all: Array<Integer>, item: (Integer in all)? = none) => {
 		console.log(all, item)
 	}
 }

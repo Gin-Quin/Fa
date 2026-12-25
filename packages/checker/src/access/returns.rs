@@ -1,18 +1,20 @@
 //! The data type of a result does not say where it lives. Keep the
 //! owner symbolic until all arguments have been evaluated and bound.
 
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 
 use super::{Access, Root, Step, Term};
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, IndexInput, LocalId, ObjectId, PathStep, Returned, Selection, Type,
+	Expression, ExpressionKind, IndexInput, LocalId, ObjectId, PathStep, Returned, Selection,
+	Statement, Type,
 };
 use crate::codes;
+use crate::generics::Instances;
 use crate::iteration::place;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
-use crate::values::Value;
+use crate::values::{Value, Wants};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Owner {
@@ -21,11 +23,19 @@ pub(super) struct Owner {
 	selection: Selection,
 }
 
-/// A parameter or a module value, or a field of one.
-#[derive(Clone, Debug)]
+/// What a default names, or a field of it.
+#[derive(Clone)]
 pub(crate) struct NamedPlace {
-	pub(super) root: Root,
-	fields: Vec<(ObjectId, usize)>,
+	pub(super) root: PlaceRoot,
+	pub(super) fields: Vec<(ObjectId, usize)>,
+}
+
+#[derive(Clone)]
+pub(super) enum PlaceRoot {
+	Parameter(usize),
+	Module(Name),
+	/// A local of the body that declares the function.
+	Around(Instances),
 }
 
 /// A path below the declared owner. A checked body can provide more
@@ -231,9 +241,19 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		value: &Value,
+		patterns: &[Statement],
 	) -> Option<NamedPlace> {
 		let mut path = Vec::new();
-		let local = place(&value.expression, Some(&mut path))?;
+		let mut local = place(&value.expression, Some(&mut path))?;
+		// A name of a pattern stands for a part of its argument.
+		while let Some(part) = patterns.iter().find_map(|binding| match binding {
+			Statement::Declare { local: name, value } if *name == local => Some(value),
+			_ => None,
+		}) {
+			let mut above = Vec::new();
+			local = place(part, Some(&mut above))?;
+			path.splice(..0, above);
+		}
 		let (local, paths) = body.expand_paths(&self.types, local, &path);
 		let [path] = paths.as_slice() else {
 			return None;
@@ -251,6 +271,11 @@ impl<'tree> Checker<'tree> {
 			.collect::<Vec<_>>();
 		let (named, rest) = path.split_at(fields.len());
 		if rest.is_empty() {
+			let root = match root {
+				Root::Parameter(position) => PlaceRoot::Parameter(position),
+				Root::Module(name) => PlaceRoot::Module(name),
+				Root::Requirement(_) => return None,
+			};
 			return Some(NamedPlace { root, fields });
 		}
 		if !self.lends_place(value) {
@@ -277,6 +302,39 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
+	/// The place around a local function that a default names, when the caller lends it.
+	pub(crate) fn captured_place(
+		&mut self,
+		outer: &Body<'tree>,
+		instances: &Instances,
+		default: usize,
+		ty: Type,
+	) -> Option<NamedPlace> {
+		if !self.types.has_places(ty) && !self.types.is_callback(ty) {
+			return None;
+		}
+		let mut trial = outer.clone();
+		let value = self
+			.rehearse(|checker| checker.borrowed_argument(&mut trial, default, Wants::Type(ty)))?;
+		let mut path = Vec::new();
+		let local = place(&value.expression, Some(&mut path))?;
+		let fields = path.iter().map(|step| match step {
+			PathStep::Field(Type::Object(object), field) => Some((*object, *field)),
+			_ => None,
+		});
+		let fields = fields.collect::<Option<_>>()?;
+		let root = Value::new(
+			ExpressionKind::Local(local),
+			trial.local(local)?.value_type?,
+			value.span(),
+		);
+		self.lend_around(instances, root)?;
+		Some(NamedPlace {
+			fields,
+			..NamedPlace::around(instances.clone())
+		})
+	}
+
 	/// The place that an omitted argument lends, among the `locals` of the arguments before it.
 	pub(crate) fn supplied_place(
 		&mut self,
@@ -285,10 +343,10 @@ impl<'tree> Checker<'tree> {
 		locals: &[Option<LocalId>],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let local = match named.root {
-			Root::Requirement(_) => return None,
-			Root::Module(name) => self.module_local(body, name)?,
-			Root::Parameter(position) => locals[position]?,
+		let local = match &named.root {
+			PlaceRoot::Parameter(position) => locals[*position]?,
+			PlaceRoot::Module(name) => self.module_local(body, *name)?,
+			PlaceRoot::Around(instances) => self.lent_local(body, instances, span)?,
 		};
 		let place = self.local_value(body, local, span)?;
 		named

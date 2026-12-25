@@ -1,10 +1,10 @@
 //! Direct calls bind the written arguments in source order. The caller then
-//! evaluates omitted defaults in parameter order. After a binding pattern,
-//! a default that names no place runs at entry because it can read its names.
+//! evaluates omitted defaults in parameter order. One that has to wait for a
+//! default inside a pattern runs at entry, in the function itself.
 
 use std::rc::Rc;
 
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 
 use super::LocalFunction;
 use crate::access::{Access, AccessState, NamedPlace};
@@ -16,6 +16,7 @@ use crate::checked::{
 use crate::codes;
 use crate::contracts::Contract;
 use crate::facts::Side;
+use crate::generics::Instances;
 use crate::intervals::Interval;
 use crate::iteration::place;
 use crate::scopes::{Body, LocalKind, OffsetRule, ReturnRule};
@@ -48,7 +49,9 @@ pub(crate) enum DefaultArgument {
 		result: Option<Side>,
 		summary: Rc<Contract>,
 	},
-	/// A default that can refer to fields bound by a previous pattern.
+	/// The caller calls this closure of a local function, which reads what is around it.
+	Closure(Instances),
+	/// A default that runs in the function, after the default of a field in a previous pattern.
 	Entry(EntryDefault),
 }
 
@@ -104,58 +107,68 @@ impl<'tree> Checker<'tree> {
 	/// of the preceding parameters, so neither engine has to bind arguments.
 	pub(super) fn default_argument(
 		&mut self,
-		owner: usize,
+		is_predicate: bool,
 		start: &mut Body<'tree>,
 		(earlier, pending): (&'tree [usize], &'tree [usize]),
 		index: usize,
 		result: Type,
 	) -> Option<DefaultArgument> {
-		let parameter_count = start.locals.len();
-		let mut body = start.clone();
+		// A default has the same owner contract as an explicit argument.
+		let dependent = match syntax::parameter(self.tree, pending[0]) {
+			syntax::Parameter::Typed {
+				type_expression, ..
+			} => Some(type_expression).filter(|&written| self.dependent_type(written).is_some()),
+			_ => None,
+		};
+		// An expression that names nothing needs no argument, not even one that is not known.
+		let mut body = if dependent.is_none() && syntax::identifiers(self.tree, index).is_empty() {
+			Body::new(ReturnRule::FieldDefault)
+		} else {
+			start.clone()
+		};
+		let earlier = &earlier[..body.locals.len()];
+		let parameter_count = earlier.len();
 		body.return_rule = ReturnRule::FieldDefault;
 		body.pending_parameters = pending;
 		body.errors = Type::Never;
-		if self.functions[owner].is_predicate {
+		let bindings = if is_predicate {
+			let bindings = self.earlier_names(&mut body, earlier)?;
 			self.validate_condition(&body, index)?;
 			body.offsets = OffsetRule::MustFit;
+			bindings
 		} else {
 			body.access.infer = true;
 			body.access.parameters = parameter_count;
 			for parameter in &mut body.locals {
 				parameter.kind = LocalKind::Mutable;
 			}
-		}
-		// A default has the same owner contract as an explicit argument.
+			self.earlier_names(&mut body, earlier)?
+		};
 		// Earlier reference parameters are also passed by selection.
 		self.dependent_parameters(&mut body, earlier)?;
-		let wants = if let syntax::Parameter::Typed {
-			type_expression, ..
-		} = syntax::parameter(self.tree, pending[0])
-			&& self.dependent_type(type_expression).is_some()
-		{
+		let wants = if let Some(type_expression) = dependent {
 			self.return_type(&mut body, type_expression)?;
 			Wants::Result(result)
 		} else {
 			Wants::Type(result)
 		};
-		let value = self.once(Some(owner), |checker| {
-			checker.value(&mut body, index, wants)
-		})?;
+		let value = self.value(&mut body, index, wants)?;
 		let returned = body.access.returned.is_some();
 		let place = if value.effects.completes && !returned {
-			self.default_place(&mut body, &value)
+			self.default_place(&mut body, &value, &bindings)
 		} else {
 			None
 		};
 		for (parameter, read) in start.locals.iter_mut().zip(&mut body.locals) {
-			parameter.is_read |= read.is_read;
 			// The call lends a named callback. The body tells whether it is stored.
 			parameter.direct_function &= read.direct_function || place.is_some();
 			read.is_read = true;
 		}
 		self.report_unused(&body);
 		start.errors = self.types.union([start.errors, body.errors]);
-		start.access.default_changes(&body.access, self.span(index));
+		start
+			.access
+			.default_changes(&body.access.interface, self.span(index));
 		if let Some(place) = place {
 			return Some(DefaultArgument::Place(place));
 		}
@@ -166,12 +179,14 @@ impl<'tree> Checker<'tree> {
 		};
 		let side = Interval::of_type(result).map(|_| value.saved(self, &mut body.facts, result));
 		let (summary, side) = Contract::default_argument(start, &body, side, self.span(index));
+		let mut block = value.into_block().block;
+		block.statements.splice(..0, bindings);
 		let function = self.generated_function(
 			"default",
 			self.span(index),
 			parameter_count,
 			result,
-			checked_body(body, value.into_block().block)?,
+			checked_body(body, block)?,
 		);
 		Some(DefaultArgument::Helper {
 			function,
@@ -180,64 +195,212 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// The place that a default names, when the caller can lend it like a written argument: an
-	/// earlier parameter, a module value or a field of one. The function runs any other default
-	/// of a local function or after a pattern, whose names only its body knows.
-	pub(super) fn named_default(
+	/// Whether a default has to run after another one that only the function can run: the
+	/// default of a field in a pattern, or of a parameter that waits for one. A constant is the
+	/// same value at any time.
+	pub(super) fn waits(
 		&mut self,
-		start: &mut Body<'tree>,
+		(index, ty): (usize, Type),
+		earlier: &[usize],
 		defaults: &[Option<DefaultArgument>],
-		pending: &'tree [usize],
-		index: usize,
-		ty: Type,
-	) -> Option<DefaultArgument> {
-		if !matches!(
-			syntax::view(self.tree, index),
-			syntax::View::Name(_) | syntax::View::Access(_)
-		) {
-			return None;
+	) -> bool {
+		let runs_inside = |(&parameter, default): (&usize, &Option<DefaultArgument>)| {
+			let syntax::Parameter::Destructured { pattern, .. } =
+				syntax::parameter(self.tree, parameter)
+			else {
+				return matches!(default, Some(DefaultArgument::Entry(_)));
+			};
+			let bound = syntax::binding_names(self.tree, pattern);
+			let is_read = |name: &Name| bound.iter().all(|bound| bound.span() != name.span());
+			syntax::identifiers(self.tree, pattern).iter().any(is_read)
+		};
+		if !earlier.iter().zip(defaults).any(runs_inside) {
+			return false;
 		}
-		let position = defaults.len();
-		let mut body = start.clone();
-		body.return_rule = ReturnRule::FieldDefault;
-		body.access.parameters = position;
-		body.hidden_parameters = position..position + pending.len();
-		body.pending_parameters = pending;
-		let value = self.rehearse(|checker| checker.value(&mut body, index, Wants::Type(ty)))?;
-		let named = self.default_place(&mut body, &value)?;
-		if let Some(source) = named.parameter() {
-			if let Some(DefaultArgument::Entry(_)) = defaults[source] {
-				return None;
-			}
-			start.mark_read(LocalId(source as u32));
-		}
-		Some(DefaultArgument::Place(named))
+		let mut empty = Body::new(ReturnRule::FieldDefault);
+		let value = self.rehearse(|checker| checker.value(&mut empty, index, Wants::Type(ty)));
+		!syntax::identifiers(self.tree, index).is_empty()
+			|| value.is_none_or(|value| value.effects.has_effect)
 	}
 
-	/// Lend the place that a default names, in the slot of the omitted argument.
-	pub(super) fn lend_default(
+	/// The default that the caller evaluates like the same argument written in the call, or
+	/// `None` when the function has to run it.
+	pub(super) fn caller_default(
+		&mut self,
+		function: Option<usize>,
+		start: &mut Body<'tree>,
+		(parameters, defaults): (&'tree [usize], &[Option<DefaultArgument>]),
+		index: usize,
+		ty: Type,
+	) -> Option<Option<DefaultArgument>> {
+		let (earlier, pending) = parameters.split_at(defaults.len());
+		if !self.waits((index, ty), earlier, defaults) {
+			let is_predicate = function.is_some_and(|owner| self.functions[owner].is_predicate);
+			return self
+				.once(function, |checker| {
+					checker.default_argument(is_predicate, start, (earlier, pending), index, ty)
+				})
+				.map(Some);
+		}
+		let default = self.rehearse(|checker| {
+			checker.default_argument(false, &mut start.clone(), (earlier, pending), index, ty)
+		});
+		// The value of this place can't change before the function reads it.
+		Some(default.filter(|default| match default {
+			DefaultArgument::Place(named) => {
+				let source = named
+					.parameter()
+					.and_then(|source| defaults[source].as_ref());
+				!matches!(source, Some(DefaultArgument::Entry(_)))
+					&& (self.types.has_places(ty) || named.is_parameter())
+			}
+			_ => false,
+		}))
+	}
+
+	/// The names of the patterns before a default. The function binds them again for its body,
+	/// and says there what is wrong with them.
+	pub(super) fn earlier_names(
 		&mut self,
 		body: &mut Body<'tree>,
-		target: CallTarget,
-		(position, expected, named): (usize, Type, &NamedPlace),
-		locals: &mut [Option<LocalId>],
-		statements: &mut Vec<Statement>,
+		earlier: &'tree [usize],
+	) -> Option<Vec<Statement>> {
+		let said = self.diagnostics.len();
+		let first = body.locals.len();
+		let bindings = self.parameter_bindings(body, earlier, &[])?;
+		self.diagnostics.truncate(said);
+		for local in &mut body.locals[first..] {
+			local.is_read = true;
+		}
+		Some(bindings)
+	}
+
+	/// Give each omitted argument its default, in parameter order. It sees just the arguments
+	/// before it.
+	pub(super) fn bind_defaults(
+		&mut self,
+		body: &mut Body<'tree>,
+		(target, defaults): (CallTarget, &[Option<DefaultArgument>]),
+		parameters: &[(&str, Type)],
+		supplied: &mut Supplied,
 		span: SourceSpan,
-	) -> Option<LocalId> {
-		let value = self.supplied_place(body, named, locals, span)?;
-		let borrowed = self.types.is_callback(expected) && self.borrows_callback(target, position);
-		let value = if borrowed {
-			self.lent_callback(body, value, Wants::Type(expected))?
-		} else {
-			self.typed(body, value, Wants::Type(expected), false)?
+	) -> Option<()> {
+		let types: Vec<_> = parameters.iter().map(|&(_, ty)| ty).collect();
+		let last = supplied.locals.len() - usize::from(supplied.gathered.is_some());
+		for position in 0..last {
+			if supplied.locals[position].is_some() {
+				continue;
+			}
+			let default = defaults.get(position)?.as_ref()?;
+			let earlier = &supplied.locals[..position];
+			let expected = types[position];
+			let borrowed =
+				self.types.is_callback(expected) && self.borrows_callback(target, position);
+			let value = match default {
+				DefaultArgument::Place(named) => {
+					let value = self.supplied_place(body, named, earlier, span)?;
+					if borrowed {
+						self.lent_callback(body, value, Wants::Type(expected))?
+					} else {
+						if let ExpressionKind::Local(local) = value.expression.kind {
+							body.store_function(local);
+						}
+						self.typed(body, value, Wants::Type(expected), false)?
+					}
+				}
+				DefaultArgument::Helper {
+					function,
+					result,
+					summary,
+				} => {
+					let helper = (*function, *result, &**summary);
+					self.run_default(body, helper, (earlier, &types), expected, span)?
+				}
+				DefaultArgument::Closure(instances) => {
+					let (function, local) = self.local_instance(body, instances, None, span)?;
+					let function = (&function, &local, Some("default argument"));
+					self.invoke_local(body, function, (earlier, None), Effects::NONE, span)?
+				}
+				DefaultArgument::Entry(_) => continue,
+			};
+			let statements = &mut supplied.statements;
+			supplied.effects = supplied.effects.then(value.effects);
+			if !value.effects.completes {
+				statements.push(Statement::Expression(value.expression));
+				break;
+			}
+			let local = if self.lends_argument(target, position, &value) {
+				self.borrow_argument(body, value, statements)?
+			} else {
+				self.call_input(body, expected, value, statements, borrowed)?
+			};
+			supplied.locals[position] = Some(local);
+		}
+		Some(())
+	}
+
+	/// Preserve the caller's spelling when a clause refers to an argument after the temporaries
+	/// have been reordered.
+	pub(super) fn bound_arguments(
+		&mut self,
+		body: &mut Body<'tree>,
+		types: &[Type],
+		(locals, gathered): (&[Option<LocalId>], Option<Value>),
+		span: SourceSpan,
+	) -> Option<Vec<Value>> {
+		let mut values = (locals.iter().zip(types))
+			.map(|(&local, &ty)| match local {
+				Some(local) => self.whole_argument(body, local, ty, body.local(local)?.name_span),
+				// The function runs this default. It can give any value of the declared type.
+				None => Some(Value::new(ExpressionKind::None, ty, span)),
+			})
+			.collect::<Option<Vec<_>>>()?;
+		if let Some(gathered) = gathered {
+			*values.last_mut()? = gathered;
+		}
+		Some(values)
+	}
+
+	/// Call the function of a default with the arguments before it.
+	fn run_default(
+		&mut self,
+		body: &mut Body<'tree>,
+		(function, result, summary): (FunctionId, Option<Side>, &Contract),
+		(earlier, types): (&[Option<LocalId>], &[Type]),
+		expected: Type,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let helper = self.functions.get(function.0 as usize)?.checked.as_ref()?;
+		let (stops, errors) = (helper.result == Type::Never, helper.body.errors);
+		let earlier = &earlier[..helper.parameter_count];
+		let mut values = self.bound_arguments(body, types, (earlier, None), span)?;
+		let mut inputs = Vec::new();
+		for (value, &ty) in values.iter().zip(types) {
+			if Interval::tracked(ty).is_some() {
+				inputs.push(value.saved(self, &mut body.facts, ty));
+			}
+		}
+		self.supply_requirements(body, &summary.access, &mut values, span)?;
+		let arguments = values.iter().map(|value| value.expression.clone());
+		let kind = ExpressionKind::Call {
+			callee: Callee::Function(function),
+			arguments: arguments.collect(),
 		};
-		let local = if self.lends_argument(target, position, &value) {
-			self.borrow_argument(body, value, statements)?
-		} else {
-			self.call_input(body, expected, value, statements, borrowed)?
-		};
-		locals[position] = Some(local);
-		Some(local)
+		summary.append_fields(self, body, &values, &mut inputs)?;
+		self.apply_access(body, &summary.access, &values, span)?;
+		if errors != Type::Never {
+			self.fails(body, errors, Some("default argument"), span)?;
+		}
+		if stops {
+			body.facts.never_reached();
+			return Some(
+				Value::new(kind, Type::Never, span).with(None, Effects::effect(false, false)),
+			);
+		}
+		let fact = CallFact::Result(result.map(|side| side.substitute(&inputs)));
+		summary.success(self, body, &values, inputs, Type::Void);
+		let value = Value::new(kind, expected, span).called(fact, Effects::NONE);
+		self.returned_call(body, &summary.access, value)
 	}
 
 	/// The parameter position and value expression of each supplied argument.
@@ -657,25 +820,14 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// Each alternative of a common method shares the supplied arguments but
-	/// evaluates its own defaults and applies its own contract.
-	pub(super) fn complete_call(
+	/// A default ends with the call, so it can't own a resource that the result borrows.
+	fn keep_owners(
 		&mut self,
-		body: &mut Body<'tree>,
 		function: FunctionId,
-		span: SourceSpan,
 		parameters: &[(&str, Type)],
-		supplied: Supplied,
-	) -> Option<Value> {
-		let Supplied {
-			mut gathered,
-			mut locals,
-			mut statements,
-			mut effects,
-		} = supplied;
-		if !effects.completes {
-			return Some(Value::stopped(statements, effects, span));
-		}
+		locals: &[Option<LocalId>],
+		span: SourceSpan,
+	) -> Option<()> {
 		let signature = self.functions[function.0 as usize].signature.as_ref()?;
 		for (position, local) in locals.iter().enumerate() {
 			if local.is_none()
@@ -693,112 +845,44 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		}
-		let defaults = signature.defaults.clone();
-		// Every default sees just the preceding parameters, all already bound.
-		let mut values: Vec<Value> = Vec::with_capacity(parameters.len());
-		let mut sides = Vec::new();
-		let mut target = function;
-		for (position, &(_, expected)) in parameters.iter().enumerate() {
-			if position + 1 == parameters.len()
-				&& let Some(value) = gathered.take()
-			{
-				sides.push(value.saved(self, &mut body.facts, expected));
-				values.push(value);
-				continue;
-			}
-			let omitted = locals[position].is_none();
-			let default = defaults.get(position).filter(|_| omitted);
-			let local = match default.cloned().flatten() {
-				None => locals[position]?,
-				Some(DefaultArgument::Place(named)) => self.lend_default(
-					body,
-					CallTarget::Functions(&[function]),
-					(position, expected, &named),
-					&mut locals,
-					&mut statements,
-					span,
-				)?,
-				Some(DefaultArgument::Entry(default)) => {
-					target = default.implementation?;
-					// This slot gives clause checking only the declared
-					// type. Emit the omission as a real none below.
-					values.push(Value::new(ExpressionKind::None, expected, span));
-					continue;
-				}
-				Some(DefaultArgument::Helper {
-					function: helper,
-					result,
-					summary,
-				}) => {
-					let supplied = values.len();
-					self.supply_requirements(body, &summary.access, &mut values, span)?;
-					let kind = ExpressionKind::Call {
-						callee: Callee::Function(helper),
-						arguments: values
-							.iter()
-							.map(|value| value.expression.clone())
-							.collect(),
-					};
-					let helper = self.functions.get(helper.0 as usize)?.checked.as_ref()?;
-					let (stop, errors) = (helper.result == Type::Never, helper.body.errors);
-					let mut inputs = sides.clone();
-					summary.append_fields(self, body, &values, &mut inputs)?;
-					self.apply_access(body, &summary.access, &values, span)?;
-					if errors != Type::Never {
-						self.fails(body, errors, Some("default argument"), span)?;
-					}
-					if stop {
-						body.facts.never_reached();
-						let stop = Value::new(kind, Type::Never, span);
-						statements.push(Statement::Expression(stop.expression));
-						return Some(Value::stopped(
-							statements,
-							effects.then(Effects::effect(false, false)),
-							span,
-						));
-					}
-					let fact = CallFact::Result(result.map(|side| side.substitute(&inputs)));
-					summary.success(self, body, &values, inputs, Type::Void);
-					values.truncate(supplied);
-					for (earlier, &(_, ty)) in values.iter_mut().zip(parameters) {
-						if let ExpressionKind::Local(local) = earlier.expression.kind {
-							*earlier = self.whole_argument(body, local, ty, earlier.span())?;
-						}
-					}
-					sides.clear();
-					for (earlier, &(_, ty)) in values.iter().zip(parameters) {
-						if Interval::tracked(ty).is_some() {
-							sides.push(earlier.saved(self, &mut body.facts, ty));
-						}
-					}
-					let value = Value::new(kind, expected, span).called(fact, Effects::NONE);
-					effects = effects.then(value.effects);
-					if summary.access.returned().is_some() {
-						let value = self.returned_call(body, &summary.access, value)?;
-						self.borrow_argument(body, value, &mut statements)?
-					} else {
-						self.bind_argument(body, expected, value, &mut statements)?
-					}
-				}
-			};
-			locals[position] = Some(local);
-			// Preserve the caller's spelling when a clause refers to this
-			// argument after the temporaries have been reordered.
-			let value = self.whole_argument(body, local, expected, body.local(local)?.name_span)?;
-			if Interval::tracked(expected).is_some() {
-				sides.push(value.saved(self, &mut body.facts, expected));
-			}
-			values.push(value);
+		Some(())
+	}
+
+	/// Each alternative of a common method shares the supplied arguments but
+	/// evaluates its own defaults and applies its own contract.
+	pub(super) fn complete_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		function: FunctionId,
+		span: SourceSpan,
+		parameters: &[(&str, Type)],
+		mut supplied: Supplied,
+	) -> Option<Value> {
+		if !supplied.effects.completes {
+			return Some(Value::stopped(supplied.statements, supplied.effects, span));
 		}
-		let pattern = target != function;
+		self.keep_owners(function, parameters, &supplied.locals, span)?;
+		let signature = self.functions[function.0 as usize].signature.as_ref()?;
+		let defaults = signature.defaults.clone();
+		let target = CallTarget::Functions(&[function]);
+		self.bind_defaults(body, (target, &defaults), parameters, &mut supplied, span)?;
+		let Supplied {
+			gathered,
+			locals,
+			statements,
+			effects,
+		} = supplied;
+		if !effects.completes {
+			return Some(Value::stopped(statements, effects, span));
+		}
+		let types: Vec<_> = parameters.iter().map(|&(_, ty)| ty).collect();
+		let mut values = self.bound_arguments(body, &types, (&locals, gathered), span)?;
 		let function = self.with_callback_effects(function, &values, span)?;
-		target = if pattern {
-			self.functions[function.0 as usize]
-				.signature
-				.as_ref()?
-				.defaults
-				.iter()
-				.find_map(DefaultArgument::implementation)?
+		let signature = self.functions[function.0 as usize].signature.as_ref()?;
+		let target = if defaults.iter().zip(&locals).any(|(default, local)| {
+			local.is_none() && matches!(default, Some(DefaultArgument::Entry(_)))
+		}) {
+			(signature.defaults.iter()).find_map(DefaultArgument::implementation)?
 		} else {
 			function
 		};
@@ -983,6 +1067,17 @@ impl<'tree> Checker<'tree> {
 			self.error(
 				codes::DEPENDENT_ARGUMENT,
 				"This default can't designate a place. Give this reference in each call",
+				self.span(expression),
+			);
+			return None;
+		}
+		// The function would have to choose between two places, or to store a lent closure.
+		if self.types.ownership(ty) != Category::Ordinary
+			|| implementation.is_none() && self.types.is_callback(ty)
+		{
+			self.error(
+				codes::REQUIRED_COPY,
+				"Only the function can run this default, so it can't replace a value that each call lends. Give this argument in each call",
 				self.span(expression),
 			);
 			return None;

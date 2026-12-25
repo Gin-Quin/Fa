@@ -4,11 +4,11 @@
 use fa_parser::{Name, SourceSpan};
 
 use super::{DefaultArgument, LocalDeclaration, LocalFunction, ResultState};
-use crate::access::Captures;
+use crate::access::{Captures, NamedPlace};
 use crate::check::{Checker, checked_body};
-use crate::checked::{Expression, ExpressionKind, FunctionType, LocalId, Statement, Type};
+use crate::checked::{Expression, ExpressionKind, Field, FunctionType, LocalId, Statement, Type};
 use crate::codes;
-use crate::scopes::{Body, LocalKind, LoopPass, ReturnRule};
+use crate::scopes::{Body, LocalKind, LocalState, LoopPass, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter};
 use crate::values::{Effects, Value, Wants};
@@ -84,14 +84,8 @@ impl<'tree> Checker<'tree> {
 			value.as_ref().map(Value::value_type),
 		)?;
 		let value = value?;
-		let public = declaration.function.unwrap_or_else(|| LocalFunction {
-			alias,
-			public: value.value_type(),
-			defaults: Vec::new(),
-			borrowed: Vec::new(),
-			writes: outer.access.captures.called(&value.expression),
-			instances: None,
-		});
+		let public = (declaration.function)
+			.unwrap_or_else(|| LocalFunction::held(outer, &value.expression, alias));
 		bind_function(outer, local, public, &value.expression)?;
 		Some(statements::initialize(self, outer, local, value, None))
 	}
@@ -123,9 +117,9 @@ impl<'tree> Checker<'tree> {
 		declaration: &mut LocalDeclaration,
 	) -> Option<Value> {
 		let recursive = match syntax::view(self.tree, index) {
-			syntax::View::Function { name, .. } => {
-				Some(name).filter(|&name| self.mentions(index, self.text(name)))
-			}
+			syntax::View::Function { name, .. } => Some(name).filter(|&name| {
+				declaration.default.is_none() && self.mentions(index, self.text(name))
+			}),
 			_ => None,
 		};
 		if let Some(name) = recursive
@@ -158,7 +152,11 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let known = declaration.function.take();
-		let signature = self.arrow_signature(index)?;
+		let mut signature = self.arrow_signature(index)?;
+		let mut pending: &[usize] = &[];
+		if let Some(parameter) = declaration.default {
+			(signature, pending) = self.default_signature(signature, parameter)?;
+		}
 		let name = match syntax::view(self.tree, index) {
 			syntax::View::Function { name, .. } => Some(name),
 			_ => None,
@@ -170,13 +168,17 @@ impl<'tree> Checker<'tree> {
 			);
 		let mut body = Body::new(ReturnRule::NotWritten);
 		body.facts = outer.facts.enclosed();
+		body.pending_parameters = pending;
 		let variadic = self.check_variadic(signature.parameters)?;
-		let mut parameters =
-			self.lambda_parameters(&mut body, signature.parameters, expected, span)?;
 		// An instance of a declared function has callbacks with more effects.
 		let instance = expected.filter(|_| name.is_some());
-		let types = instance.map_or(&parameters, |instance| &instance.parameters);
-		let defaults = self.local_defaults(&mut body, outer, signature.parameters, name, types)?;
+		let (mut parameters, defaults) = self.lambda_parameters(
+			(&mut body, outer),
+			(index, name),
+			signature.parameters,
+			expected,
+			declaration,
+		)?;
 		if let Some(instance) = instance {
 			parameters.clone_from(&instance.parameters);
 			for (state, &ty) in body.locals.iter_mut().zip(&parameters) {
@@ -344,7 +346,9 @@ impl<'tree> Checker<'tree> {
 		let result = self.body_result(&body, signature.body, state, wants, Some(&block))?;
 		let label = name.map(|n| self.text(n)).unwrap_or("lambda");
 		let errors = self.exact_errors(label, &body, signature.errors)?;
-		self.report_unused(&body);
+		if declaration.default.is_none() {
+			self.report_unused(&body);
+		}
 		let borrowed = name.is_some() || outer.access.captures.borrowed == Some(index);
 		let captures = captures(&body, outer, borrowed, span);
 		for capture in &captures {
@@ -450,64 +454,141 @@ impl<'tree> Checker<'tree> {
 		))
 	}
 
-	/// The caller lends a place that a default names. The function runs any other default.
-	fn local_defaults(
+	/// The caller gives this default too. It lends a place or a lambda that is around the
+	/// function, and calls a closure for another value that reads what is there.
+	fn local_default(
 		&mut self,
-		body: &mut Body<'tree>,
-		outer: &Body<'tree>,
-		parameters: &'tree [usize],
-		name: Option<Name>,
-		types: &[Type],
-	) -> Option<Vec<Option<DefaultArgument>>> {
-		let mut defaults = Vec::with_capacity(parameters.len());
-		for (position, &index) in parameters.iter().enumerate() {
-			let Parameter::Typed {
-				default: Some(expression),
-				..
-			} = syntax::parameter(self.tree, index)
-			else {
-				defaults.push(None);
-				continue;
-			};
-			if name.is_none() {
-				self.error(
-					codes::FUNCTION_TYPE_DEFAULT,
-					"Only a named function declaration can give a parameter a default",
-					self.span(expression),
-				);
-				return None;
-			}
-			let captures = self.names(expression).into_iter().any(|name| {
-				let text = self.text(name);
-				let parameter = body
-					.lookup(text)
-					.filter(|&local| (local.0 as usize) < position);
-				let around = outer.lookup(text).filter(|&local| !outer.is_module(local));
-				parameter.is_none() && around.is_some()
-			});
-			let pending = &parameters[position..];
-			let named = if captures {
-				None
-			} else {
-				let written = body.local(LocalId(position as u32))?.value_type?;
-				self.named_default(body, &defaults, pending, expression, written)
-			};
-			defaults.push(Some(match named {
-				Some(place) => place,
-				None => self.optional_input(None, index, types[position])?,
-			}));
+		(body, outer): (&mut Body<'tree>, &mut Body<'tree>),
+		(parameters, defaults): (&'tree [usize], &[Option<DefaultArgument>]),
+		(function, name): (usize, Option<Name>),
+		declaration: &mut LocalDeclaration,
+		(default, ty): (usize, Type),
+	) -> Option<Option<DefaultArgument>> {
+		let span = self.span(default);
+		let Some(name) = name else {
+			self.error(
+				codes::FUNCTION_TYPE_DEFAULT,
+				"Only a named function declaration can give a parameter a default",
+				span,
+			);
+			return None;
+		};
+		let earlier = &parameters[..defaults.len()];
+		// Its own closure would hold itself.
+		if self.mentions(default, self.text(name)) {
+			return Some(None);
 		}
-		Some(defaults)
+		let (inside, around): (Vec<_>, Vec<_>) = syntax::identifiers(self.tree, default)
+			.into_iter()
+			.map(|name| self.text(name))
+			.partition(|text| self.names_parameter(body, earlier, text));
+		let captures: Vec<_> = (around.iter())
+			.filter_map(|text| outer.lookup(text))
+			.filter(|&local| !outer.is_module(local))
+			.collect();
+		if captures.is_empty() {
+			return self.caller_default(None, body, (parameters, defaults), default, ty);
+		}
+		let mut instances = (declaration.instances)
+			.get_or_insert_with(|| self.reserve_local(outer, function, name))
+			.clone();
+		let mut lent = instances.clone();
+		lent.select(default, Some(ty));
+		if let Some(place) = self.captured_place(outer, &lent, default, ty) {
+			return Some(Some(DefaultArgument::Place(place)));
+		}
+		// It runs like a lambda written in the call, which reads the current values around it.
+		let is_lent = syntax::lambda(self.tree, default) && self.types.is_callback(ty);
+		if is_lent && inside.is_empty() {
+			self.default_closure(&lent, span)?;
+			return Some(Some(DefaultArgument::Place(NamedPlace::around(lent))));
+		}
+		let mut captures = captures.iter().map(|local| &outer.locals[local.0 as usize]);
+		if is_lent && captures.any(|state| state.kind == LocalKind::Mutable) {
+			self.error(
+				codes::CAPTURE_WRITE,
+				"This closure reads a parameter and a value that can change around the function. Give it in each call",
+				span,
+			);
+			return None;
+		}
+		if self.waits((default, ty), earlier, defaults) {
+			return Some(None);
+		}
+		instances.select(parameters[defaults.len()], None);
+		let closure = self.default_closure(&instances, span)?;
+		let signature = self.types.function(closure.interface()).clone();
+		body.errors = self.types.union([body.errors, signature.errors]);
+		body.access
+			.default_changes(&signature.contract.access, span);
+		for (position, &ty) in signature.parameters.iter().enumerate() {
+			if self.types.is_callback(ty) && !closure.borrows(position) {
+				body.store_function(LocalId(position as u32));
+			}
+		}
+		Some(Some(DefaultArgument::Closure(instances)))
+	}
+
+	/// Whether a parameter has this name, or a part of its pattern.
+	fn names_parameter(&self, body: &Body, parameters: &[usize], text: &str) -> bool {
+		let is_part = |(&parameter, state): (&usize, &LocalState)| match (
+			syntax::parameter(self.tree, parameter),
+			state.value_type,
+		) {
+			(Parameter::Destructured { pattern, .. }, _) => {
+				let names = syntax::binding_names(self.tree, pattern);
+				names.into_iter().any(|name| self.text(name) == text)
+			}
+			(Parameter::Anonymous(_), Some(Type::Object(id))) => {
+				Field::find(self.types.fields(id), text).is_some()
+			}
+			_ => false,
+		};
+		body.lookup(text).is_some() || parameters.iter().zip(&body.locals).any(is_part)
+	}
+
+	/// The closure of a default is a function of the parameters before it. It can't read the
+	/// others.
+	fn default_signature(
+		&self,
+		written: syntax::Signature<'tree>,
+		parameter: usize,
+	) -> Option<(syntax::Signature<'tree>, &'tree [usize])> {
+		let position = written.parameters.iter().position(|&p| p == parameter)?;
+		let (parameters, pending) = written.parameters.split_at(position);
+		let Parameter::Typed {
+			type_expression,
+			default: Some(body),
+			..
+		} = syntax::parameter(self.tree, parameter)
+		else {
+			return None;
+		};
+		let signature = syntax::Signature {
+			requirements: Vec::new(),
+			mutations: Vec::new(),
+			invalidations: Vec::new(),
+			parameters,
+			result_type: Some(type_expression),
+			errors: None,
+			preconditions: Vec::new(),
+			postconditions: Vec::new(),
+			body,
+		};
+		Some((signature, pending))
 	}
 
 	fn lambda_parameters(
 		&mut self,
-		body: &mut Body<'tree>,
-		written: &[usize],
+		(body, outer): (&mut Body<'tree>, &mut Body<'tree>),
+		function: (usize, Option<Name>),
+		written: &'tree [usize],
 		expected: Option<&FunctionType>,
-		span: SourceSpan,
-	) -> Option<Vec<Type>> {
+		declaration: &mut LocalDeclaration,
+	) -> Option<(Vec<Type>, Vec<Option<DefaultArgument>>)> {
+		let span = self.span(function.0);
 		let mut parameters = Vec::new();
+		let mut defaults = Vec::new();
 		for (position, &index) in written.iter().enumerate() {
 			let offered = expected.and_then(|ty| ty.parameters.get(position)).copied();
 			if expected.is_some() && offered.is_none() {
@@ -522,16 +603,32 @@ impl<'tree> Checker<'tree> {
 				Parameter::Typed {
 					name,
 					type_expression,
-					..
+					default,
 				} => {
 					let ty = self.parameter_type(body, type_expression)?;
-					(name, self.formal_type(index, ty))
+					let ty = self.formal_type(index, ty);
+					// The closure of a default receives all the arguments before it.
+					if let Some(default) = default.filter(|_| declaration.default.is_none()) {
+						let given = self.local_default(
+							(body, outer),
+							(written, &defaults),
+							function,
+							declaration,
+							(default, ty),
+						)?;
+						defaults.push(Some(match given {
+							Some(default) => default,
+							None => self.optional_input(None, index, offered.unwrap_or(ty))?,
+						}));
+					}
+					(name, ty)
 				}
 				Parameter::Destructured {
 					type_expression, ..
 				}
 				| Parameter::Anonymous(type_expression) => {
 					parameters.push(self.pattern_parameter(body, index, type_expression)?);
+					defaults.push(None);
 					continue;
 				}
 				Parameter::Untyped(name) => {
@@ -553,6 +650,7 @@ impl<'tree> Checker<'tree> {
 			};
 			self.declare(body, name, LocalKind::Parameter, Some(ty))?;
 			parameters.push(ty);
+			defaults.resize(parameters.len(), None);
 		}
 		if let Some(expected) = expected {
 			for &ty in &expected.parameters[parameters.len()..] {
@@ -563,7 +661,8 @@ impl<'tree> Checker<'tree> {
 				parameters.push(ty);
 			}
 		}
-		Some(parameters)
+		defaults.resize(parameters.len(), None);
+		Some((parameters, defaults))
 	}
 }
 

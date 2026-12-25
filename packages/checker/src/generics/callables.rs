@@ -157,6 +157,7 @@ struct Entry {
 	writes: Option<(FunctionId, Vec<Write>)>,
 	/// The instances that the value names by locals of a copied body.
 	instances: Vec<(LocalId, Slot)>,
+	/// `None` for a place that the default of a parameter lends.
 	declaration: Option<LocalFunction>,
 }
 

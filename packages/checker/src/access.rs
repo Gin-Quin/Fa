@@ -424,16 +424,11 @@ impl AccessState {
 		position < self.parameters && !self.infer && !self.interface.may_change(types, position)
 	}
 
-	pub(crate) fn default_changes(&mut self, source: &AccessState, span: SourceSpan) {
+	pub(crate) fn default_changes(&mut self, source: &Access, span: SourceSpan) {
 		self.default_needs
-			.extend(source.interface.requirements.iter().map(|&ty| (ty, span)));
-		self.defaults.extend(
-			source
-				.interface
-				.changes
-				.iter()
-				.map(|change| (change.clone(), span)),
-		);
+			.extend(source.requirements.iter().map(|&ty| (ty, span)));
+		self.defaults
+			.extend(source.changes.iter().map(|change| (change.clone(), span)));
 	}
 }
 

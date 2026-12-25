@@ -1,0 +1,106 @@
+-- Defaults run once for each call, in the order of the parameters. The default of a
+-- field in a pattern runs first, in the function.
+type Size = { count: Integer? }
+mutable total = 0
+function next = (): Integer mutates total => {
+	total += 1
+	total
+}
+function local = () => {
+	mutable last = 0
+	function step = (): Integer => {
+		last += 1
+		last
+	}
+	function show = (a: Array<Integer> = [step()], b: Array<Integer> = [step(), last]) => {
+		console.log(a, b, last)
+	}
+	show()
+	show([0])
+	show(b = [step()], a = [step()])
+	console.log(last)
+}
+local()
+-- prints: [1] [2, 2] 2
+-- prints: [0] [3, 3] 3
+-- prints: [5] [4] 5
+-- prints: 5
+
+function after = (
+	{ count = next() }: Size
+	n: Integer = total
+	m: Integer = next()
+	k: Integer = total
+	items: Array<Integer> = []
+	optional: Array<Integer>? = none
+) mutates total => console.log(count, n, m, k, items, optional)
+after({ count = none })                  -- prints: 1 1 2 2 [] none
+after({ count = 9 }, m = 5, items = [1]) -- prints: 9 2 5 2 [1] none
+after({ count = none }, optional = [2])  -- prints: 3 3 4 4 [] [2]
+
+-- The name of a field hides the same name around the function.
+function hidden = () => {
+	let count = 100
+	mutable rows = [1, 2]
+	function show = (
+		{ count = rows.length }: Size
+		n: Integer = count
+		all: Array<Integer> = rows
+	) => console.log(count, n, all)
+	show({ count = none })
+	rows.push(3)
+	show({ count = none })
+	console.log(count)
+}
+hidden()
+-- prints: 2 2 [1, 2]
+-- prints: 3 3 [1, 2, 3]
+-- prints: 100
+
+-- A callback changes what is around the function, and reads its current values.
+function callbacks = () mutates total => {
+	mutable count = 0
+	function add = () => { count += 1 }
+	function twice = (action: () => Void = add) => {
+		action()
+		action()
+	}
+	twice()
+	twice(() => { count += 5 })
+	function report = (action: () => Void = () => console.log(count)) => action()
+	report()
+	count += 1
+	report()
+	report(() => console.log(-count))
+	function reset = (
+		{ count as value = next() }: Size
+		action: () => Void = () => { count = 0 }
+	) mutates total => {
+		action()
+		console.log(value)
+	}
+	reset({ count = 3 })
+	console.log(count)
+}
+callbacks()
+-- prints: 12
+-- prints: 13
+-- prints: -13
+-- prints: 3
+-- prints: 0
+
+-- An error of a default belongs to the call.
+type Failure = Errors { missing }
+function failures = (k: Integer) => {
+	function load = (): Array<Integer> throws Failure =>
+		if k > 0 { throw Failure.missing } else { [k] }
+	function show = (a: Array<Integer> = try load()): Void throws Failure => console.log(a)
+	show() catch _error => console.log("caught")
+	show([4]) catch _error => console.log("caught")
+}
+failures(1)
+-- prints: caught
+-- prints: [4]
+failures(0)
+-- prints: [0]
+-- prints: [4]

@@ -380,7 +380,7 @@ impl<'tree> Checker<'tree> {
 				continue;
 			}
 			result.push(match default.clone() {
-				Some(DefaultArgument::Entry(_)) => default.clone(),
+				Some(DefaultArgument::Entry(_) | DefaultArgument::Closure(_)) => default.clone(),
 				Some(DefaultArgument::Place(place)) => Some(match place.bound(positions) {
 					Ok(place) => DefaultArgument::Place(place),
 					Err(literal) => {
@@ -411,13 +411,14 @@ impl<'tree> Checker<'tree> {
 						self.partial_contract(&mut body, &original, &positions[..i], values, span)?;
 					let helper = self.functions.get(function.0 as usize)?.checked.as_ref()?;
 					let (errors, helper_result) = (helper.body.errors, helper.result);
+					let inputs = arguments[..helper.parameter_count].to_vec();
 					let mut wrapper = body.clone();
 					wrapper.errors = errors;
 					wrapper.access.interface = (*summary.access).clone();
 					self.wrapper_result(&mut wrapper, span)?;
 					let kind = ExpressionKind::Call {
 						callee: Callee::Function(function),
-						arguments: arguments.clone(),
+						arguments: inputs,
 					};
 					let call = Value::new(kind, helper_result, span);
 					let call = self.returned_call(&mut wrapper, &original.contract.access, call)?;

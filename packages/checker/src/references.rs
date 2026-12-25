@@ -927,12 +927,13 @@ impl<'tree> Checker<'tree> {
 				.value_type()
 				.may_be_none()
 		{
-			let name = &body.local(local)?.name;
-			self.error(
-				codes::ABSENT_REFERENCE,
-				format!("`{name}` may designate nothing. Test `{name} is not none` before writing"),
-				span,
-			);
+			let message = match body.local(local)?.name.as_ref() {
+				"" => "The argument may designate nothing. Test the reference first".to_owned(),
+				name => format!(
+					"`{name}` may designate nothing. Test `{name} is not none` before writing"
+				),
+			};
+			self.error(codes::ABSENT_REFERENCE, message, span);
 			return None;
 		}
 		// Once the guard proves that a lookup selected a slot, assigning

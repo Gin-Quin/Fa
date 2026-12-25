@@ -1,24 +1,37 @@
 //! A closure captures leading arguments. Translate every position on a
 //! remaining path, including index expressions and dependent owners.
 
-use super::returns::{NamedPlace, Projection};
+use super::returns::{NamedPlace, PlaceRoot, Projection};
 use super::{Access, Base, Root, Selection, Step, Term};
 use crate::checked::{ExpressionKind, Owner};
+use crate::generics::Instances;
 use crate::values::Value;
 
 impl NamedPlace {
+	/// What the body that declares a function holds for a default.
+	pub(crate) fn around(instances: Instances) -> Self {
+		Self {
+			root: PlaceRoot::Around(instances),
+			fields: Vec::new(),
+		}
+	}
+
 	/// The position of the parameter that holds this place.
 	pub(crate) fn parameter(&self) -> Option<usize> {
 		match self.root {
-			Root::Parameter(position) => Some(position),
+			PlaceRoot::Parameter(position) => Some(position),
 			_ => None,
 		}
+	}
+
+	pub(crate) fn is_parameter(&self) -> bool {
+		self.fields.is_empty() && self.parameter().is_some()
 	}
 
 	/// The same place once some parameters are bound, or the bound parameter that it names.
 	pub(crate) fn bound(&self, positions: &[Option<usize>]) -> Result<Self, usize> {
 		let mut place = self.clone();
-		if let Root::Parameter(position) = &mut place.root {
+		if let PlaceRoot::Parameter(position) = &mut place.root {
 			if let Some(value) = positions[*position] {
 				return Err(value);
 			}

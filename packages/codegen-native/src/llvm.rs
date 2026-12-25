@@ -49,6 +49,10 @@ impl Word {
 		Self::new(Machine::Pointer, name)
 	}
 
+	pub fn null() -> Self {
+		Self::pointer("null")
+	}
+
 	/// LLVM reads the bits of a `double`, also for a `float` that holds the same value.
 	pub fn float(machine: Machine, value: f64) -> Self {
 		Self::new(machine, format_args!("0x{:016X}", value.to_bits()))

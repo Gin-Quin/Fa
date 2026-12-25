@@ -1,15 +1,15 @@
 //! Calls: arguments, results and failures.
 
-use fa_ir::{Builtin, Call, Callee, FunctionId, Local, Operand, Ownership, Type};
+use fa_ir::{Builtin, Call, Callee, Operand, Ownership, Type};
 
-use crate::convention::{Convention, Return};
+use crate::convention::{Convention, Return, Slots};
 use crate::function::Body;
 use crate::layout::Layout;
-use crate::llvm::{BOOLEAN, Machine, Word, list};
+use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
-use crate::unsupported::{Result, unsupported};
+use crate::unsupported::Result;
 
 /// What stays to do with a value when a call or a block ends, by a success or by a failure.
 #[derive(Clone)]
@@ -24,6 +24,16 @@ pub enum Ending<'a> {
 	},
 }
 
+/// The function that a call reaches.
+struct Target<'a> {
+	convention: Convention,
+	/// What a function value captured.
+	environment: Word,
+	parameters: Vec<(Ownership, &'a Type)>,
+	result: &'a Type,
+	errors: Option<&'a Type>,
+}
+
 impl<'a> Body<'_, 'a> {
 	/// The type that the callee gives.
 	pub fn result_type(&self, call: &Call) -> &'a Type {
@@ -33,9 +43,35 @@ impl<'a> Body<'_, 'a> {
 	/// Calls a function. Its result goes to `slot`, which has the type of the result, or comes
 	/// back in a register when no slot is given.
 	pub fn call(&mut self, call: &Call, slot: Option<&Word>) -> Result<Option<Word>> {
-		let id = match call.callee {
-			Callee::Function(id) => id,
-			Callee::Indirect(_) => return unsupported("a call through a function value"),
+		let target = match call.callee {
+			Callee::Function(id) => {
+				let callee = self.writer.module.program.function(id);
+				let parameters = callee.parameters().iter();
+				Target {
+					convention: Convention::of(callee),
+					environment: Word::null(),
+					parameters: parameters
+						.map(|local| (local.ownership, &local.value_type))
+						.collect(),
+					result: &callee.result,
+					errors: callee.errors.as_ref(),
+				}
+			}
+			Callee::Indirect(local) => {
+				let signature = self.function.signature(local);
+				let (address, _) = self.storage(local);
+				let [code, environment] = self.writer.load_function(&address);
+				let parameters = signature.parameters.iter();
+				Target {
+					convention: Convention::of_value(code.name, signature),
+					environment,
+					parameters: parameters
+						.map(|given| (given.ownership, &given.value_type))
+						.collect(),
+					result: &signature.result,
+					errors: signature.errors.as_ref(),
+				}
+			}
 			Callee::Builtin(Builtin::ConsoleLog | Builtin::ConsoleError) => {
 				self.write_line(call)?;
 				return Ok(None);
@@ -46,7 +82,7 @@ impl<'a> Body<'_, 'a> {
 				return Ok(None);
 			}
 		};
-		self.call_function(id, &call.arguments, slot)
+		self.call_function(target, &call.arguments, slot)
 	}
 
 	fn write_line(&mut self, call: &Call) -> Result<()> {
@@ -63,56 +99,50 @@ impl<'a> Body<'_, 'a> {
 
 	fn call_function(
 		&mut self,
-		id: FunctionId,
+		callee: Target<'a>,
 		operands: &[Operand],
 		slot: Option<&Word>,
 	) -> Result<Option<Word>> {
-		let callee = self.writer.module.program.function(id);
-		let convention = Convention::of(callee);
+		let convention = &callee.convention;
 		let mut endings = Vec::new();
-		let arguments: Vec<_> = (operands.iter().zip(callee.parameters()))
-			.map(|(operand, parameter)| self.argument(operand, parameter, &mut endings))
+		let arguments: Vec<_> = (operands.iter().zip(&callee.parameters))
+			.map(|(operand, parameter)| self.argument(operand, *parameter, &mut endings))
 			.collect::<Result<_>>()?;
 
 		// A register brings no result of a call that can fail.
 		let own_slot = (slot.is_none() && convention.result == Return::Slot)
-			.then(|| self.writer.temporary(&callee.result));
+			.then(|| self.writer.temporary(callee.result));
 		let result = slot.or(own_slot.as_ref()).cloned();
-		let error = (callee.errors.as_ref()).map(|errors| (errors, self.error_place(errors)));
-		let slots = [
-			(convention.fails || convention.result == Return::Slot)
-				.then(|| result.unwrap_or_else(|| Word::pointer("null"))),
-			error.as_ref().map(|(_, place)| place.clone()),
-		];
-		let arguments: Vec<_> = slots.into_iter().flatten().chain(arguments).collect();
-		let instruction = format!(
-			"call {} {}({})",
-			convention.answer(),
-			convention.symbol,
-			list(&arguments)
-		);
+		let error = (callee.errors).map(|errors| (errors, self.error_place(errors)));
+		let slots = Slots {
+			environment: callee.environment,
+			result: result.unwrap_or_else(Word::null),
+			error: (error.as_ref()).map_or_else(Word::null, |(_, place)| place.clone()),
+		};
+		let instruction = convention.call(slots, arguments);
 
-		let answer = match (convention.result, error) {
-			(_, Some((errors, place))) => {
+		let answer = match convention.result {
+			_ if convention.fails => {
 				let status = self.writer.result(Machine::Pointer, instruction);
-				self.check(&status, errors, &place, &endings)?;
+				let crosses = convention.is_crossed && self.convention.is_crossed;
+				self.check(&status, error, crosses, &endings)?;
 				None
 			}
-			(Return::Register(machine), None) => Some(self.writer.result(machine, instruction)),
-			(_, None) => {
+			Return::Register(machine) => Some(self.writer.result(machine, instruction)),
+			Return::Nothing | Return::Slot => {
 				self.writer.emit(instruction);
 				None
 			}
 		};
 		self.end_all(&endings)?;
-		if callee.result == Type::Never {
+		if *callee.result == Type::Never {
 			self.writer.close("unreachable");
 		}
 		if let (Some(answer), Some(slot)) = (&answer, slot) {
 			self.writer.store(answer, slot);
 			return Ok(None);
 		}
-		let read = own_slot.zip(Layout::of(&callee.result).scalar);
+		let read = own_slot.zip(Layout::of(callee.result).scalar);
 		Ok(answer.or_else(|| read.map(|(own, machine)| self.writer.load(machine, &own))))
 	}
 
@@ -120,12 +150,11 @@ impl<'a> Body<'_, 'a> {
 	fn argument(
 		&mut self,
 		operand: &Operand,
-		parameter: &'a Local,
+		(ownership, value_type): (Ownership, &'a Type),
 		endings: &mut Vec<Ending<'a>>,
 	) -> Result<Word> {
-		let value_type = &parameter.value_type;
 		let scalar = Layout::of(value_type).scalar.is_some();
-		match (parameter.ownership, operand) {
+		match (ownership, operand) {
 			(Ownership::Borrowed, _) if scalar => self.read(operand, value_type),
 			(Ownership::Owned, _) if scalar => self.take(operand, value_type),
 			(Ownership::Mutable, Operand::Borrow(place)) => {
@@ -193,26 +222,54 @@ impl<'a> Body<'_, 'a> {
 		}
 	}
 
-	/// Goes on after a call that succeeded. A failure leaves for its handler.
+	/// Goes on after a call that succeeded. The failure of the callee, with its error at a place,
+	/// leaves for its handler. When another one can cross the call, it leaves the function with
+	/// its status, and the call that recognizes it stands above.
 	fn check(
 		&mut self,
 		status: &Word,
-		errors: &Type,
-		place: &Word,
+		own: Option<(&Type, Word)>,
+		crosses: bool,
 		endings: &[Ending],
 	) -> Result<()> {
+		if own.is_none() && !crosses {
+			return Ok(());
+		}
 		let [success, failure] = [(); 2].map(|()| self.writer.label());
 		let succeeded = (self.writer).result(BOOLEAN, format_args!("icmp eq {status}, null"));
 		self.writer.branch(&succeeded, &success, &failure);
 		self.writer.place(&failure);
 		self.end_all(endings)?;
+		match own {
+			Some((errors, place)) if crosses => {
+				let is_own = format!("icmp eq {status}, {}", place.name);
+				let is_own = self.writer.result(BOOLEAN, is_own);
+				self.choose(&is_own, |body, is_own| match is_own {
+					true => body.receive(errors, &place),
+					false => body.pass(status),
+				})?;
+			}
+			Some((errors, place)) => self.receive(errors, &place)?,
+			None => self.pass(status)?,
+		}
+		self.writer.place(&success);
+		Ok(())
+	}
+
+	/// Leaves the function with the status of a failure that a call above recognizes.
+	fn pass(&mut self, status: &Word) -> Result<()> {
+		self.leave(0)?;
+		self.writer.close(format_args!("ret {status}"));
+		Ok(())
+	}
+
+	/// Leaves for the handler of an error, which stands at a place that a callee received.
+	fn receive(&mut self, errors: &Type, place: &Word) -> Result<()> {
 		let (expected, receiver) = self.receiver();
 		if receiver != *place {
 			(self.writer).transfer(Transfer::Move, errors, place, expected, &receiver)?;
 			self.writer.release(errors, place)?;
 		}
-		self.fail()?;
-		self.writer.place(&success);
-		Ok(())
+		self.fail()
 	}
 }

@@ -87,10 +87,24 @@ pub(crate) unsafe fn share<Block>(block: *mut Block) -> *mut Block {
 pub(crate) unsafe fn give_back<Block>(block: *mut Block) {
 	// SAFETY: the caller lends the block, and the last owner gives it.
 	unsafe {
-		match block.cast::<Owners>().as_mut() {
-			None | Some(&mut Owners::PROGRAM) => {}
-			Some(&mut Owners::ONE) => fa_release(block.cast()),
-			Some(owners) => owners.0 -= 1,
+		if forget_owner(block) {
+			fa_release(block.cast());
+		}
+	}
+}
+
+/// Forgets one owner of a block. Gives whether it was the last one, which releases the block.
+///
+/// # Safety
+/// As for [`share`].
+pub(crate) unsafe fn forget_owner<Block>(block: *mut Block) -> bool {
+	// SAFETY: the caller lends the block.
+	match unsafe { block.cast::<Owners>().as_mut() } {
+		None | Some(&mut Owners::PROGRAM) => false,
+		Some(&mut Owners::ONE) => true,
+		Some(owners) => {
+			owners.0 -= 1;
+			false
 		}
 	}
 }

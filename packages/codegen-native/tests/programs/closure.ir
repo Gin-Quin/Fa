@@ -1,0 +1,24 @@
+-- The captured values stand in an environment that the copies of the function share.
+-- prints: 12
+file "main.fa"
+entry main
+
+function lengthen(text: String, first: Int53, second: Int53): Int53 {
+	local start: Int53 = length(text)
+	local middle: Int53 = add(start, first)
+	local result: Int53 = add(middle, second)
+	return result
+}
+
+function apply(step: Function<(Int53): Int53>, value: Int53): Int53 {
+	local result: Int53 = call @step(value)
+	return result
+}
+
+function main(): Void {
+	local text: String = concatenate("a", "b")
+	local step: Function<(Int53): Int53> = closure lengthen(move(text), 3)
+	local other: Function<(Int53): Int53> = step
+	local result: Int53 = call apply(other, 7)
+	call console.log(result)
+}

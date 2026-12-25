@@ -173,7 +173,7 @@ The caller adds an offset to the address of its own value.
 
 Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy, a move and a loan take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal.
 
-A chain of recursive values must not use the stack. The release of a `Rec<n>` block goes through the runtime, which keeps the blocks still to visit in a list. A copy does the same. The children registered by `defer_child` wait in another list, which the outermost destructor empties.
+A chain of recursive values must not use the stack. The release of a `Rec<n>` block goes through the runtime, which keeps the blocks still to visit in a list. A copy does the same. So does the release of an environment, since a function can capture another one. The children registered by `defer_child` wait in another list, which the outermost destructor empties.
 
 ## 6. Stops and limits
 

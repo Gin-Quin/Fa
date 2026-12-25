@@ -3,6 +3,7 @@
 mod arrays;
 mod big_integers;
 mod calls;
+mod closures;
 mod comparison;
 mod convention;
 mod entry;

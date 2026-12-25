@@ -21,7 +21,7 @@ use crate::unsupported::{Result, unsupported};
 pub struct Body<'module, 'a> {
 	pub writer: Writer<'module, 'a>,
 	pub function: &'a Function,
-	convention: Convention,
+	pub convention: Convention,
 	/// The address of each local declared so far.
 	slots: Vec<Option<Word>>,
 	/// The locals that designate a place of another owner.
@@ -149,7 +149,7 @@ impl<'a> Body<'_, 'a> {
 	}
 
 	/// Releases what the blocks from `depth` own, without closing them: another path stays inside.
-	fn leave(&mut self, depth: usize) -> Result<()> {
+	pub fn leave(&mut self, depth: usize) -> Result<()> {
 		if self.writer.is_closed() {
 			return Ok(());
 		}

@@ -1,0 +1,128 @@
+-- prints: <2:a> <3:a>
+-- prints: [1, 2, 9] [1, 2]
+-- prints: { apply = <function>, name = "b" } <function>
+-- prints: 6 7 (6, "x")
+-- prints: none 12
+-- prints: 100
+-- prints: [<function>, <function>] 5 9
+-- prints: { name = "end", next = 21 }
+file "main.fa"
+entry main
+
+function wrap(before: String, inside: { count: Int53, text: String }, after: String): String {
+	local count: String = to_text(inside.count)
+	local start: String = concatenate(before, count)
+	local middle: String = concatenate(start, ":")
+	local text: String = concatenate(middle, inside.text)
+	local result: String = concatenate(text, after)
+	return move(result)
+}
+
+function extend(items: Array<Int53>, item: Int53): Array<Int53> {
+	local result: Array<Int53> = copy(items)
+	call array.push(result, item)
+	return move(result)
+}
+
+function add(left: Int53, right: Int53): Int53 {
+	local result: Int53 = add(left, right)
+	return result
+}
+
+function both(first: Function<(Int53): Int53>, second: Function<(Int53): Int53>, value: Int53): Int53 {
+	local middle: Int53 = call @first(value)
+	local result: Int53 = call @second(middle)
+	return result
+}
+
+function pair(left: Int53, right: String): (Int53, String) {
+	local result: (Int53, String) = record(left, right)
+	return move(result)
+}
+
+function adder(count: Int53): Function<(Int53): Int53> {
+	local result: Function<(Int53): Int53> = closure add(count)
+	return move(result)
+}
+
+function try(callback: Function<(Int53): Int53>?, value: Int53): Int53? {
+	local missing: Boolean = is(callback, None)
+	if missing {
+		return none
+	}
+	local present: Function<(Int53): Int53> = callback
+	local result: Int53 = call @present(value)
+	return result
+}
+
+function repeat(step: Function<(Int53): Int53>, count: Int53, value: Int53): Int53 {
+	local done: Boolean = equal(count, 0)
+	if done {
+		return value
+	}
+	local next: Int53 = call @step(value)
+	local rest: Int53 = subtract(count, 1)
+	local result: Int53 = call repeat(step, rest, next)
+	return result
+}
+
+function finish(name: String, own next: Int53, own row: { name: String, next: Int53 }): { name: String, next: Int53 } {
+	row.name = name
+	row.next = add(row.next, next)
+	return move(row)
+}
+
+function main(): Void {
+	local before: String = concatenate("<", "")
+	local inside: { count: Int53, text: String } = record(2, "a")
+	local show: Function<(String): String> = closure wrap(before, inside)
+	inside.count = 3
+	local other: Function<(String): String> = closure wrap(move(before), move(inside))
+	local first: String = call @show(">")
+	show = other
+	local second: String = call @show(">")
+	call console.log(first, second)
+
+	local items: Array<Int53> = array(1, 2)
+	local push: Function<(Int53): Array<Int53>> = closure extend(items)
+	local extended: Array<Int53> = call @push(9)
+	call console.log(extended, items)
+
+	local three: Function<(Int53): Int53> = call adder(3)
+	local row: { apply: Function<(Int53): Int53>, name: String } = record(three, "b")
+	local saved: { apply: Function<(Int53): Int53>, name: String } = row
+	call console.log(saved, three)
+
+	local twice: Function<(Int53): Int53> = closure both(three, move(row.apply))
+	local six: Int53 = call @twice(0)
+	local one: Function<(Int53): Int53> = call adder(1)
+	twice = closure both(move(twice), move(one))
+	local seven: Int53 = call @twice(0)
+	local make: Function<(Int53, String): (Int53, String)> = closure pair()
+	local made: (Int53, String) = call @make(six, "x")
+	call console.log(six, seven, made)
+
+	local maybe: Function<(Int53): Int53>? = none
+	local nothing: Int53? = call try(maybe, 5)
+	maybe = move(twice)
+	local something: Int53? = call try(maybe, 5)
+	call console.log(nothing, something)
+
+	local grown: Int53 = call repeat(three, 33, 1)
+	call console.log(grown)
+
+	local steps: Array<Function<(Int53): Int53>> = array(three)
+	local four: Function<(Int53): Int53> = call adder(4)
+	call array.push(steps, move(four))
+	local last: Function<(Int53): Int53> = steps[1]
+	local five: Int53 = call @last(1)
+	steps[0] = move(last)
+	last = steps[0]
+	local nine: Int53 = call @last(five)
+	call console.log(steps, five, nine)
+
+	local end: Function<(own Int53, own { name: String, next: Int53 }): { name: String, next: Int53 }> = closure finish("end")
+	local start: { name: String, next: Int53 } = record("start", 1)
+	local ended: { name: String, next: Int53 } = call @end(20, move(start))
+	call console.log(ended)
+}

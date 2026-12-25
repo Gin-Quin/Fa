@@ -1,0 +1,79 @@
+-- prints: [2, 4] 2
+-- prints: odd 3!
+-- prints: caught odd 7
+-- prints: 13
+-- prints: last
+file "main.fa"
+entry main
+
+function half(prefix: String, value: Int53): Int53 throws String {
+	local rest: Int53 = floor_remainder(value, 2)
+	local even: Boolean = equal(rest, 0)
+	if even {
+		local result: Int53 = floor_divide(value, 2)
+		return result
+	}
+	local digits: String = to_text(value)
+	local text: String = concatenate(prefix, digits)
+	throw move(text)
+}
+
+function each(items: Array<Int53>, change: Function<(Int53): Int53 throws String>): Array<Int53> throws { text: String } {
+	local result: Array<Int53> = array()
+	local index: Int53 = 0
+	do {
+		loop @0 {
+			local count: Int53 = length(items)
+			local done: Boolean = equal(index, count)
+			if done {
+				break @0
+			}
+			local item: Int53 = call @change(items[index])
+			call array.push(result, item)
+			index = add(index, 1)
+		}
+	} catch text: String {
+		text = concatenate(text, "!")
+		local error: { text: String } = record(move(text))
+		throw move(error)
+	}
+	return move(result)
+}
+
+function recover(change: Function<(Int53): Int53 throws String>, value: Int53, other: Int53): Int53 {
+	do {
+		local result: Int53 = call @change(value)
+		return result
+	} catch error: String | Int53 {
+		call console.log("caught", error)
+	}
+	return other
+}
+
+function leave(error: String): Never throws String {
+	throw error
+}
+
+function main(): Void {
+	local change: Function<(Int53): Int53 throws String> = closure half("odd ")
+	do {
+		local even: Array<Int53> = array(4, 8)
+		local halves: Array<Int53> = call each(even, change)
+		local count: Int53 = length(halves)
+		call console.log(halves, count)
+		local mixed: Array<Int53> = array(4, 3)
+		halves = call each(mixed, change)
+		call console.log("never", halves)
+	} catch failure: { text: String } {
+		call console.log(failure.text)
+	}
+	local guarded: Function<(Int53, Int53): Int53> = closure recover(move(change))
+	local other: Int53 = call @guarded(7, 13)
+	call console.log(other)
+	local stop: Function<(): Never throws String> = closure leave("last")
+	do {
+		call @stop()
+	} catch error: String {
+		call console.log(error)
+	}
+}

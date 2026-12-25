@@ -1531,13 +1531,17 @@ impl Builder<'_> {
 		self.with_item_type(result.value_type, &self.value_type(value_type), |builder| {
 			let start = builder.block.statements.len();
 			builder.leading_statements(block);
+			let types = builder.context.types;
+			// A block copies an ordinary record, as a store does.
+			let copies = types.may_have_places(value_type)
+				&& types.ownership(value_type) == checked::Category::Ordinary;
 			let owns = builder.block.statements[start..].iter().any(|statement| {
 				matches!(statement, Statement::Declare { local, .. }
-					if builder.context.types.ownership(builder.notes.ty(*local)) == checked::Category::Unique)
+					if types.ownership(builder.notes.ty(*local)) == checked::Category::Unique)
 			});
 			let result = builder.expression(
 				result,
-				if owns {
+				if owns || copies {
 					destination.stored()
 				} else {
 					destination

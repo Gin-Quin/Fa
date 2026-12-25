@@ -144,7 +144,7 @@ impl<'tree> Checker<'tree> {
 		let container = value.expression.clone();
 		body.selecting(|body, mark| {
 			let item = self.selected_item(body, value, index, span, writing)?;
-			let given = self.given(&container);
+			let given = self.types.given(&container);
 			let mut path = Vec::new();
 			if let Some(local) = place(given, Some(&mut path)) {
 				self.check_reference(body, local, container.span)?;

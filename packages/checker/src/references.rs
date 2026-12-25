@@ -12,7 +12,7 @@ use fa_parser::{Name, SourceSpan};
 pub(crate) use self::shared::detach;
 use self::targets::Target;
 use crate::check::Checker;
-use crate::checked::{Category, ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
+use crate::checked::{ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
@@ -990,20 +990,6 @@ impl<'tree> Checker<'tree> {
 			)
 	}
 
-	/// A block copies an ordinary value, but gives the place of any other one.
-	pub(crate) fn given<'a>(
-		&self,
-		mut value: &'a crate::checked::Expression,
-	) -> &'a crate::checked::Expression {
-		while let ExpressionKind::Do(block) | ExpressionKind::Sequence(block) = &value.kind
-			&& self.types.ownership(value.value_type) != Category::Ordinary
-			&& let Some(result) = &block.result
-		{
-			value = result;
-		}
-		value
-	}
-
 	pub(crate) fn check_held(
 		&mut self,
 		body: &Body,
@@ -1011,7 +997,7 @@ impl<'tree> Checker<'tree> {
 		mark: usize,
 		span: SourceSpan,
 	) -> Option<()> {
-		let previous = self.given(previous);
+		let previous = self.types.given(previous);
 		if !self.loaded(previous.value_type)
 			&& let Some((local, path)) = optional_place(previous)
 		{

@@ -713,7 +713,7 @@ impl<'tree> Checker<'tree> {
 		body.access.captures.bind(local, &value.expression);
 		let mut path = Vec::new();
 		if !self.loaded(value.value_type())
-			&& let Some(source) = place(&value.expression, Some(&mut path))
+			&& let Some(source) = place(self.types.given(&value.expression), Some(&mut path))
 		{
 			let source = body.expand_paths(&self.types, source, &path);
 			body.access.supplied.insert(local, source);

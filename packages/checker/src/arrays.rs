@@ -334,7 +334,7 @@ impl<'tree> Checker<'tree> {
 
 	/// The length that a held collection has now, after code that may have changed it.
 	pub(crate) fn measure(&self, body: &mut Body, collection: &mut Value) {
-		let given = self.given(&collection.expression);
+		let given = self.types.given(&collection.expression);
 		let mut path = Vec::new();
 		let ty = collection.value_type();
 		if matches!(ty, Type::Array(_) | Type::Table(_))

@@ -1,0 +1,17 @@
+type Item = {
+	value: Integer
+	function add = (self, other: Item) mutates self => {
+		self.value += 10
+		console.log(self.value, other.value)
+	}
+}
+function change = (target: Item, other: Item) mutates target => {
+	target.value += 10
+	console.log(target.value, other.value)
+}
+
+-- A block copies a plain record, so the call can change the original.
+mutable shared = Item { value = 1 }
+change(shared, do { shared })                  -- prints: 11 1
+shared.add(do { shared })                      -- prints: 21 11
+change(other = do { shared }, target = shared) -- prints: 31 21

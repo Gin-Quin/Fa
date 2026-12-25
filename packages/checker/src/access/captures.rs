@@ -256,7 +256,7 @@ impl Body<'_> {
 		places: &[FieldPath],
 	) -> bool {
 		let mut steps = Vec::new();
-		let Some(local) = place(&argument.expression, Some(&mut steps)) else {
+		let Some(local) = place(types.given(&argument.expression), Some(&mut steps)) else {
 			return false;
 		};
 		let (root, paths) = match self.access.supplied.get(&local) {

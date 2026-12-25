@@ -1023,6 +1023,17 @@ impl Types {
 		}
 	}
 
+	/// A block copies an ordinary value, but gives the place of any other one.
+	pub(crate) fn given<'a>(&self, mut value: &'a Expression) -> &'a Expression {
+		while let ExpressionKind::Do(block) | ExpressionKind::Sequence(block) = &value.kind
+			&& self.ownership(value.value_type) != Category::Ordinary
+			&& let Some(result) = &block.result
+		{
+			value = result;
+		}
+		value
+	}
+
 	/// Whether a value of the type may have places. Any other value is loaded or never changes.
 	pub fn may_have_places(&self, ty: Type) -> bool {
 		self.members(&ty)

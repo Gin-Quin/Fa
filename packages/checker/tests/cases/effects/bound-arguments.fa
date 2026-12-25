@@ -10,6 +10,8 @@ use same = numbers
 add(numbers, numbers) -- error: REF013
 add(target = numbers, source = numbers) -- error: REF013
 add(source = same, target = numbers) -- error: REF013
+add(numbers, do { numbers }) -- error: REF013
+add(source = do { numbers }, target = numbers) -- error: REF013
 team.add(team.members) -- error: REF013
 team.add(extra = 1, others = team.members) -- error: REF013
 record(team.members) -- error: REF013

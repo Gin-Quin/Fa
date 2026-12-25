@@ -1379,6 +1379,15 @@ impl Types {
 		id
 	}
 
+	/// The value of a callback parameter: a function, or the closures of a generic one.
+	pub fn is_callback(&self, ty: Type) -> bool {
+		match ty {
+			Type::Function(_) => true,
+			Type::Object(id) => self.objects[id.0 as usize].0 == ObjectOrigin::Callback,
+			_ => false,
+		}
+	}
+
 	pub(crate) fn callback_slot(&mut self, id: ObjectId, ty: Type) -> usize {
 		let fields = &mut self.objects[id.0 as usize].1;
 		let slot = fields.len();
@@ -1816,6 +1825,19 @@ impl Expression {
 		};
 		let mut captures = captures.iter();
 		captures.all(|capture| matches!(capture.kind, ExpressionKind::Local(_)))
+	}
+
+	/// A lent callback, or the closures of a generic one, can be built where the call runs.
+	pub(crate) fn is_lent_closure(&self) -> bool {
+		let builds_late =
+			|part: &Self| matches!(part.kind, ExpressionKind::Local(_)) || part.is_lent_closure();
+		match &self.kind {
+			ExpressionKind::Closure(_, captures) => captures.iter().all(builds_late),
+			ExpressionKind::Object(parts) => {
+				(parts.iter()).all(|part| builds_late(part.evaluated()))
+			}
+			_ => false,
+		}
 	}
 
 	/// The receiver of a borrow whose position decides presence.

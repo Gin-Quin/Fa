@@ -84,10 +84,11 @@ function forward = (action: <T>(value: T) => T) => action(2)
 function forwarded = () => {
 	mutable values = [1, 2]
 	function clear = <T>(value: T): T => {
-		values.clear() -- error: REF021
+		values.clear()
 		value
 	}
 	forward(clear)
+	console.log(values[1]) -- error: E-ERR-3
 }
 direct()
 borrowed()

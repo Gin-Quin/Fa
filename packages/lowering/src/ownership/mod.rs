@@ -43,7 +43,7 @@ pub(super) fn analyze(
 		let places = Places::new(function, &flow);
 		notes.lifetimes(types, &flow, &places);
 		let mut accesses: Vec<_> = flow.steps.iter().map(|s| places.access(s)).collect();
-		let escaping = captures::escaping(&flow, notes, &callbacks);
+		let escaping = captures::escaping(&flow, notes, &callbacks, types);
 		captures::delayed_reads(program, &flow, &places, &escaping, &mut accesses);
 		let analysis = Analysis {
 			escaping,

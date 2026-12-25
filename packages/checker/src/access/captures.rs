@@ -150,6 +150,9 @@ impl Captures {
 				.filter(|capture| matches!(capture.value_type, Type::Function(_)))
 				.flat_map(|capture| self.called(capture))
 				.collect(),
+			ExpressionKind::Object(parts) => (parts.iter())
+				.flat_map(|part| self.called(part.evaluated()))
+				.collect(),
 			ExpressionKind::Local(id) => self.changes(*id),
 			_ => Vec::new(),
 		}

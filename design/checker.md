@@ -1891,6 +1891,8 @@ A callback may change more than its parameter type declares, as in `items.each((
 
 An instance of a local function, for type arguments or for the changes of a callback, is a [hidden local](../packages/checker/src/generics/callables/locals.rs) of the body that declares the function. The bodies inside it capture this local like the function itself. Every instance so reads the [current captures](../conformance/level-3/references/generic-local-captures.fa), and a stored function takes its copies for all its instances at its declaration.
 
+A callback with its own type parameters is [lent like any other](../conformance/level-3/references/generic-callback-captures.fa): the closures of all its instances together. Its type must declare the module values and the parameters that it changes (`EFF004`), because the receiver is not checked again for it.
+
 ### Requirements
 
 A `provide` is a [lexical binding](../packages/checker/src/access/requirements.rs) found by type. A function receives its requirements as trailing borrowed parameters, sorted by the shape of the type. The call sites supply them, including through functions that only pass them on. The interpreter and JavaScript therefore see ordinary arguments. A private function without `requires` infers them. The entry must provide everything that remains (`REQ002`).

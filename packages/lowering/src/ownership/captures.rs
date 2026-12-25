@@ -4,12 +4,18 @@
 
 use std::collections::HashMap;
 
+use fa_checker::checked::Types;
 use fa_ir::{Callee, FunctionId, LocalId, Operand, Place, Program, Statement, Value};
 
 use super::places::Read;
 use super::{Access, Flow, Notes, Places, value};
 
-pub(super) fn escaping(flow: &Flow<'_>, notes: &Notes, callbacks: &[Vec<bool>]) -> Vec<bool> {
+pub(super) fn escaping(
+	flow: &Flow<'_>,
+	notes: &Notes,
+	callbacks: &[Vec<bool>],
+	types: &Types,
+) -> Vec<bool> {
 	let mut escapes = vec![false; notes.locals.len()];
 	if !flow
 		.steps
@@ -36,11 +42,7 @@ pub(super) fn escaping(flow: &Flow<'_>, notes: &Notes, callbacks: &[Vec<bool>]) 
 			let Some(place) = operand.place() else {
 				continue;
 			};
-			if !place.path.is_empty()
-				|| !matches!(
-					notes.ty(place.local),
-					fa_checker::checked::Type::Function(_)
-				) {
+			if !place.path.is_empty() || !types.is_callback(notes.ty(place.local)) {
 				continue;
 			}
 			let input = place.local.index();
@@ -53,7 +55,8 @@ pub(super) fn escaping(flow: &Flow<'_>, notes: &Notes, callbacks: &[Vec<bool>]) 
 				}
 			} else if let Some(to) = target
 				&& notes.temporary[to]
-				&& matches!(value(step), Some(Value::Use(_) | Value::Closure(..)))
+				&& (matches!(value(step), Some(Value::Use(_) | Value::Closure(..)))
+					|| types.is_callback(notes.locals[to]))
 			{
 				sources[to].push(input);
 				continue;
@@ -112,9 +115,12 @@ pub(super) fn delayed_reads(
 				}
 				paths
 			}
-			Value::Use(Operand::Place(input)) if let Some(paths) = captures.get(&input.local) => {
-				paths.clone()
-			}
+			// The closures of a generic callback are lent together.
+			Value::Use(_) | Value::Record(_) => (value.inputs().iter())
+				.filter_map(|operand| captures.get(&operand.place()?.local))
+				.flatten()
+				.cloned()
+				.collect(),
 			_ => continue,
 		};
 		if !paths.is_empty() {

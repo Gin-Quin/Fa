@@ -673,17 +673,16 @@ impl<'tree> Checker<'tree> {
 			}
 			None => None,
 		};
-		if body
-			.declare(text, name.span(), LocalKind::Parameter, Some(value_type))
-			.is_err()
-		{
+		let Ok(local) = body.declare(text, name.span(), LocalKind::Parameter, Some(value_type))
+		else {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already a parameter: give this one another name"),
 				name.span(),
 			);
 			return None;
-		}
+		};
+		body.locals[local.0 as usize].direct_function = self.types.is_callback(value_type);
 		Some(default)
 	}
 

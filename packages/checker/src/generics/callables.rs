@@ -7,6 +7,7 @@ use std::rc::Rc;
 use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Context, Definition, Instance, Template, Usage};
+use crate::access::Write;
 use crate::check::Checker;
 use crate::checked::{
 	Category, Expression, ExpressionKind, FunctionId, FunctionType, LocalId, ObjectId, ObjectPart,
@@ -96,6 +97,8 @@ struct Captures {
 	stored: Vec<LocalId>,
 	/// The hidden locals that only the copy of the body has.
 	instances: Vec<(LocalId, Slot)>,
+	/// What the closure of a lambda changes around it.
+	writes: Option<(FunctionId, Vec<Write>)>,
 }
 
 impl Captures {
@@ -151,6 +154,7 @@ pub(crate) struct Slot {
 
 struct Entry {
 	value: Expression,
+	writes: Option<(FunctionId, Vec<Write>)>,
 	/// The instances that the value names by locals of a copied body.
 	instances: Vec<(LocalId, Slot)>,
 	declaration: Option<LocalFunction>,
@@ -292,7 +296,6 @@ impl<'tree> Checker<'tree> {
 				return None;
 			};
 			let source = if let Some((local, id, [])) = self.callback_at(body, index) {
-				self.generics.callbacks.get_mut(&id)?.escapes = true;
 				Source::Forward(local, id)
 			} else if let Some((function, None)) = self.generic_at(Some(body), index)
 				&& function.is_function()
@@ -552,33 +555,68 @@ impl<'tree> Checker<'tree> {
 		id: ObjectId,
 		index: usize,
 	) -> Option<Value> {
+		let lent = body.access.captures.borrowed == Some(index);
 		if let Some((local, source, [])) = self.callback_at(body, index)
 			&& source == id
 		{
+			if !lent {
+				body.store_function(local);
+			}
 			return self.local_value(body, local, self.span(index));
 		}
 		let callback = self.generics.callbacks.get(&id)?;
-		let entries = callback.entries.len();
 		callback.captures.apply(body);
-		for &local in &callback.captures.reads {
-			body.store_capture(local);
+		if !lent {
+			for &local in &callback.captures.reads {
+				body.store_capture(local);
+			}
 		}
+		let entries = callback.entries.len();
 		let mut parts = Vec::with_capacity(entries);
 		for position in 0..entries {
 			let slot = Slot {
 				table: id,
 				position,
 			};
-			parts.push(ObjectPart::Value(
-				position,
-				self.instance_value(body, slot)?,
-			));
+			let value = self.slot_argument(body, slot, lent)?;
+			parts.push(ObjectPart::Value(position, value));
 		}
 		Some(Value::new(
 			ExpressionKind::Object(parts),
 			Type::Object(id),
 			self.span(index),
 		))
+	}
+
+	/// The closure of one slot, where the function that receives the table is called. A stored
+	/// one takes its copies like any stored closure.
+	fn slot_argument(
+		&mut self,
+		body: &mut Body<'tree>,
+		slot: Slot,
+		lent: bool,
+	) -> Option<Expression> {
+		let value = self.instance_value(body, slot)?;
+		let callback = self.generics.callbacks.get(&slot.table)?;
+		let forwards = matches!(callback.source, Source::Forward(..));
+		let entry = &callback.entries[slot.position];
+		if let Some((function, writes)) = entry.writes.clone() {
+			body.access.captures.register(function, writes);
+		}
+		if lent {
+			return Some(value);
+		}
+		let instances = entry.instances.clone();
+		self.reject_captured_writes(&body.access.captures.called(&value));
+		for (_, slot) in instances {
+			if forwards {
+				self.store_instance(body, slot)?;
+			} else {
+				let local = self.instance(body, slot)?;
+				body.store_capture(local);
+			}
+		}
+		Some(value)
 	}
 
 	pub(crate) fn callback_instance(
@@ -776,20 +814,36 @@ impl<'tree> Checker<'tree> {
 				if !parameters.is_empty() {
 					checker.bind_generic_arguments(parameters, slots(), span)?;
 				}
-				captures.check(&body, |scope| {
-					checker.with_declaration(
-						scope,
-						index,
-						Some(&expected),
-						false,
-						&mut LocalDeclaration::default(),
-					)
-				})
+				checker.lambda_slot(&body, index, &expected, &mut captures)
 			})?,
 		};
 		let mut scope = Body::new(ReturnRule::NotWritten);
 		let value = self.typed(&mut scope, value, Wants::Type(ty), false)?;
 		self.add_slot(id, value, None, captures)
+	}
+
+	/// Only the end of its receiver tells whether the closure of a lambda is stored, so note
+	/// what it changes.
+	fn lambda_slot(
+		&mut self,
+		body: &Body<'tree>,
+		index: usize,
+		expected: &FunctionType,
+		captures: &mut Captures,
+	) -> Option<Value> {
+		let mut writes = None;
+		let value = captures.check(body, |scope| {
+			scope.access.captures.borrowed = Some(index);
+			let declaration = &mut LocalDeclaration::default();
+			let value = self.with_declaration(scope, index, Some(expected), false, declaration)?;
+			if let ExpressionKind::Closure(function, _) = value.expression.kind {
+				let changes = scope.access.captures.called(&value.expression);
+				writes = Some((function, changes));
+			}
+			Some(value)
+		});
+		captures.writes = writes;
+		value
 	}
 
 	fn add_slot(
@@ -804,6 +858,7 @@ impl<'tree> Checker<'tree> {
 		let callback = self.generics.callbacks.get_mut(&id)?;
 		callback.entries.push(Entry {
 			value: value.expression,
+			writes: captures.writes.take(),
 			instances: std::mem::take(&mut captures.instances),
 			declaration,
 		});

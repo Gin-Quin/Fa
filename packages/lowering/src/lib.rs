@@ -179,6 +179,7 @@ impl Context<'_> {
 			locals: Vec::new(),
 			bindings: HashMap::new(),
 			direct: HashMap::new(),
+			lent: HashMap::new(),
 			empty_item: fa_ir::Type::None,
 			temporary_count: 0,
 			label_count: 0,
@@ -289,6 +290,8 @@ struct Builder<'source> {
 	bindings: HashMap<checked::LocalId, Place>,
 	/// A nonescaping local function takes these current locals at each use.
 	direct: HashMap<checked::LocalId, (FunctionId, Vec<checked::LocalId>)>,
+	/// The other lent callbacks: an adapter, or the closures of a generic one.
+	lent: HashMap<checked::LocalId, Expression>,
 	/// Representation of an uninhabited item in the current expression.
 	empty_item: fa_ir::Type,
 	temporary_count: usize,
@@ -751,20 +754,8 @@ impl Builder<'_> {
 				self.borrow(*local, value.value_type, place, guard);
 			}
 			Declare { local, value } => {
-				if self.source[local.0 as usize].direct_function
-					&& let ExpressionKind::Closure(function, captures) = &value.kind
-				{
-					let captures = captures
-						.iter()
-						.map(|operand| {
-							let ExpressionKind::Local(source) = operand.kind else {
-								unreachable!("a local declaration captures only locals")
-							};
-							source
-						})
-						.collect();
-					self.direct
-						.insert(*local, (FunctionId(function.0), captures));
+				if self.source[local.0 as usize].direct_function {
+					self.lend(*local, value);
 					return;
 				}
 				let source = &self.source[local.0 as usize];
@@ -1246,6 +1237,9 @@ impl Builder<'_> {
 			Local(local) if self.direct.contains_key(local) => {
 				let value = self.current_function(*local);
 				return self.write(destination, expression.value_type, Value::Use(value));
+			}
+			Local(local) if let Some(value) = self.lent.get(local) => {
+				return self.expression(&value.clone(), destination);
 			}
 			Local(local) => {
 				return self.read(self.binding(*local), expression.value_type, destination);
@@ -2074,6 +2068,21 @@ impl Builder<'_> {
 			}
 		}
 		Value::Closure(function, values)
+	}
+
+	/// A closure that only runs during a call is built where the call uses it.
+	fn lend(&mut self, local: checked::LocalId, value: &Expression) {
+		if let ExpressionKind::Closure(function, captures) = &value.kind {
+			let sources = captures.iter().map(|capture| match capture.kind {
+				ExpressionKind::Local(source) => Some(source),
+				_ => None,
+			});
+			if let Some(sources) = sources.collect() {
+				self.direct.insert(local, (FunctionId(function.0), sources));
+				return;
+			}
+		}
+		self.lent.insert(local, value.clone());
 	}
 
 	/// Local functions may call other local functions. Resolve their captures

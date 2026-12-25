@@ -94,7 +94,9 @@ impl<'tree> Checker<'tree> {
 		functions: &[FunctionId],
 		position: usize,
 	) -> Option<Value> {
-		if matches!(wants, Wants::Type(Type::Function(_))) || self.callback_candidate(body, index) {
+		if matches!(wants, Wants::Type(ty) if self.types.is_callback(ty))
+			|| self.callback_candidate(body, index)
+		{
 			self.nested(self.span(index), 1, |checker| {
 				for function in functions {
 					checker.check_function(function.0 as usize);
@@ -147,7 +149,7 @@ impl<'tree> Checker<'tree> {
 		{
 			return Some(local);
 		}
-		let direct = borrowed && value.expression.is_direct_closure();
+		let direct = borrowed && value.expression.is_lent_closure();
 		let ty = if borrowed && matches!(value.value_type(), Type::Function(_)) {
 			value.value_type()
 		} else {

@@ -1,0 +1,42 @@
+mutable total = 0
+function both = (action: <T>(value: T) => Void) => {
+	action(1)
+	action("a")
+}
+function change = (items: Array<Integer>, action: <T>(value: T) => Void) mutates items => {
+	action(1)
+	items.push(1)
+}
+function keep = (action: <T>(value: T) => Void): Array<() => Void> => {
+	mutable actions: Array<() => Void> = []
+	actions.push(() => action(1))
+	return actions
+}
+function lent = () => {
+	mutable values = [1, 2]
+	use first = values[0]
+	both((value) => console.log(value, first))
+	both((value) => {
+		values.clear()
+		console.log(value)
+	})
+	console.log(first)     -- error: REF001
+	console.log(values[1]) -- error: E-ERR-3
+	change(values, (value) => console.log(value, values)) -- error: REF013
+}
+function stored = () => {
+	mutable values = [1, 2]
+	let actions = keep((value) => {
+		values.clear() -- error: REF021
+		console.log(value)
+	})
+	console.log(actions.length)
+}
+-- The type of the parameter says every change around the callback.
+function shared = () => both((value) => { -- error: EFF004
+	total += 1
+	console.log(value)
+})
+lent()
+stored()
+shared()

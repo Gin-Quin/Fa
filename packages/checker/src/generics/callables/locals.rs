@@ -81,22 +81,28 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Selection> {
 		if selected.declaration.is_none() {
 			body.mark_read(selected.source);
+			if !borrowed {
+				body.store_function(selected.source);
+			}
 			return Some(selected);
 		}
 		let local = self.instance(body, selected.slot)?;
 		if !borrowed {
-			self.generics
-				.callbacks
-				.get_mut(&selected.slot.table)?
-				.escapes = true;
-			body.store_function(local);
+			self.store_instance(body, selected.slot)?;
 		}
 		selected.value = self.local_value(body, local, selected.value.span())?;
 		Some(selected)
 	}
 
+	pub(super) fn store_instance(&mut self, body: &mut Body<'tree>, slot: Slot) -> Option<()> {
+		let local = self.instance(body, slot)?;
+		body.store_function(local);
+		self.generics.callbacks.get_mut(&slot.table)?.escapes = true;
+		Some(())
+	}
+
 	/// The local that holds this instance in `body`.
-	fn instance(&mut self, body: &mut Body<'tree>, slot: Slot) -> Option<LocalId> {
+	pub(super) fn instance(&mut self, body: &mut Body<'tree>, slot: Slot) -> Option<LocalId> {
 		if let Some(&local) = body.instances.get(&slot) {
 			return Some(local);
 		}

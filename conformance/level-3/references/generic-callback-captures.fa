@@ -1,0 +1,99 @@
+-- A callback used at several types is lent like any callback: it reads its
+-- captures when it runs and can change them.
+function both = (action: <T>(value: T) => Void, change: () => Void) => {
+	action(1)
+	change()
+	action("a")
+}
+function live = () => {
+	mutable count = 1
+	mutable names = ["start"]
+	function add = <T>(value: T) => {
+		names.push("{value}")
+		count += 1
+	}
+	function show = <T>(value: T) => console.log(value, count, names)
+	count = 2
+	both(show, () => { count += 10 })
+	-- prints: 1 2 ["start"]
+	-- prints: a 12 ["start"]
+	both(add, () => { names.push("between") })
+	console.log(count, names) -- prints: 14 ["start", "1", "between", "a"]
+	both(
+		(value) => {
+			names.push("{value}")
+			console.log(value, count, names.length)
+		}
+		() => { count = 0 }
+	)
+	-- prints: 1 14 5
+	-- prints: a 0 6
+	names = []
+	both((value) => console.log(value, names), do {
+		names = ["argument"]
+		() => {}
+	})
+	-- prints: 1 ["argument"]
+	-- prints: a ["argument"]
+}
+live()
+
+-- The function that receives it can lend it again, also inside a loop.
+function each = (items: Array<Integer>, action: <T>(value: T) => Void) => {
+	for item in items { action(item) }
+	action("end")
+}
+function outer = (action: <T>(value: T) => Void) => {
+	function again = () => each([3], action)
+	each([1, 2], action)
+	again()
+	action(true)
+}
+function forwarded = () => {
+	mutable rows = [[0], [10]]
+	for row in rows {
+		outer((value) => {
+			row.push(row.length)
+			console.log(value, row)
+		})
+	}
+	console.log(rows)
+	-- prints: 1 [0, 1]
+	-- prints: 2 [0, 1, 2]
+	-- prints: end [0, 1, 2, 3]
+	-- prints: 3 [0, 1, 2, 3, 4]
+	-- prints: end [0, 1, 2, 3, 4, 5]
+	-- prints: true [0, 1, 2, 3, 4, 5, 6]
+	-- prints: 1 [10, 1]
+	-- prints: 2 [10, 1, 2]
+	-- prints: end [10, 1, 2, 3]
+	-- prints: 3 [10, 1, 2, 3, 4]
+	-- prints: end [10, 1, 2, 3, 4, 5]
+	-- prints: true [10, 1, 2, 3, 4, 5, 6]
+	-- prints: [[0, 1, 2, 3, 4, 5, 6], [10, 1, 2, 3, 4, 5, 6]]
+}
+forwarded()
+
+-- A function that stores it takes the copies of a stored closure.
+function keep = (action: <T>(value: T) => Void): Array<() => Void> => {
+	mutable actions: Array<() => Void> = []
+	actions.push(() => action(1))
+	actions.push(() => action("a"))
+	return actions
+}
+function stored = () => {
+	mutable count = 1
+	function show = <T>(value: T) => console.log(value, count)
+	count = 2
+	show("now") -- prints: now 1
+	let actions = keep(show)
+	let others = keep((value) => console.log(value, count))
+	count = 3
+	for action in actions { action() }
+	for action in others { action() }
+	-- prints: 1 1
+	-- prints: a 1
+	-- prints: 1 2
+	-- prints: a 2
+}
+stored()

@@ -205,11 +205,9 @@ impl<'tree> Checker<'tree> {
 			// of the parameter can lend it a module value explicitly.
 			callback.unknown |= !callback.parameters.is_empty();
 			code.include(callback);
-			if matches!(value.value_type(), Type::Function(_)) {
-				for write in body.access.captures.called(&value.expression) {
-					let (owner, path) = write.places(body, &self.types);
-					separate &= self.exclusive(body, owner, &path, &initial, span);
-				}
+			for write in body.access.captures.called(&value.expression) {
+				let (owner, path) = write.places(body, &self.types);
+				separate &= self.exclusive(body, owner, &path, &initial, span);
 			}
 		}
 		for effect in &access.changes {

@@ -704,6 +704,9 @@ fn removes_the_type_repeated_before_an_object_literal() {
 		"let point: Point<Integer> = Point<Integer> { x = 1, y = 2 }\nlet other: Point = Origin { x = 1 }\n",
 		"let point: Point<Integer> = { x = 1, y = 2 }\nlet other: Point = Origin { x = 1 }\n",
 	);
+	// a union member is built only by its name
+	let member = "let circle: Shape.Circle = Shape.Circle { radius = 1 }\n";
+	assert_formats(member, member);
 }
 
 #[test]

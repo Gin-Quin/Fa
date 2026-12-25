@@ -212,7 +212,7 @@ With `Point { x = 12, y = 1.5 }` the fields suggest different types for `NumberT
 
 Object literals use braces. Both `Point(12, 13)` and `Point(x = 12, y = 13)` are errors. A [named union member](/types/unions#named-unions) with a separately typed payload takes the value in parentheses, as in `OrderId.Order(12)`.
 
-Writing the type twice, as in `let point: Point<Integer> = Point<Integer> { ... }`, produces a warning. The formatter keeps the plain literal. Collections follow the same rule with [list literals](/collections/arrays#creating-collections).
+Writing the type twice, as in `let point: Point<Integer> = Point<Integer> { ... }`, produces a warning. The formatter keeps the plain literal. A [union member](/types/unions#named-unions) always needs its name, as in `let circle: Shape.Circle = Shape.Circle { ... }`. Collections follow the same rule with [list literals](/collections/arrays#creating-collections).
 
 ### Types inside a type
 

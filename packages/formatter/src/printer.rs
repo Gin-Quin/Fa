@@ -1141,10 +1141,12 @@ impl<'a> Printer<'a> {
 
 	/// The value of a declaration. With the rewrites, an object literal of the declared type is
 	/// written without the type: `let point: Point = Point { x = 1 }` is `let point: Point =
-	/// { x = 1 }` (types/declaring-types.md).
+	/// { x = 1 }` (types/declaring-types.md). A path such as `Shape.Circle` stays: a union member
+	/// is built only by its name.
 	fn initializer(&mut self, type_expression: Option<usize>, expression: usize) -> Document<'a> {
 		if self.options.rewrites
 			&& let Some(type_expression) = type_expression
+			&& !matches!(self.tree.at(type_expression), Node::Access { .. })
 			&& let Node::MemberIndex { target, members } = self.tree.at(expression)
 			&& self.tree.node_to_string(*target) == self.tree.node_to_string(type_expression)
 		{

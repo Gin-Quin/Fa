@@ -2,7 +2,6 @@ level-1/arbitrary-integers.ir
 level-1/array-equality.ir
 level-1/array-float-order.ir
 level-1/boolean-conditionals.ir
-level-1/flags.ir
 level-1/float-arithmetic.ir
 level-1/float-comparisons.ir
 level-1/float-extrema.ir

@@ -36,17 +36,13 @@ impl Body<'_, '_> {
 			}
 			Value::Call(call) => {
 				let from = self.result_type(call);
-				if from == to {
-					self.call_into(call, target)
-				} else if Layout::of(from).scalar.is_some() {
+				if from != to && Layout::of(from).scalar.is_some() {
 					let result = self.call(call, None)?.expect("a result");
-					self.writer.store_as(result, from, to, target)
-				} else {
-					let result = self.writer.temporary(from);
-					self.call_into(call, &result)?;
-					(self.writer).transfer(Transfer::Move, from, &result, to, target)?;
-					self.writer.release(from, &result)
+					return self.writer.store_as(result, from, to, target);
 				}
+				self.store_new(from, to, target, |body, place| {
+					body.call(call, Some(place)).map(|_| ())
+				})
 			}
 			Value::Module(id) => {
 				let from = &self.writer.module.program.modules[id.index()];
@@ -64,6 +60,11 @@ impl Body<'_, '_> {
 				}
 				Ok(())
 			}
+			Value::Unary {
+				operator: UnaryOperator::FlagNames,
+				operand,
+				..
+			} => self.flag_names(operand, to, target),
 			Value::Slice(operands) => self.slice(operands, to, target),
 			Value::Unary {
 				operator: UnaryOperator::ToBytes | UnaryOperator::BytesToArray,
@@ -123,8 +124,22 @@ impl Body<'_, '_> {
 		})
 	}
 
-	fn call_into(&mut self, call: &fa_ir::Call, target: &Word) -> Result<()> {
-		self.call(call, Some(target)).map(|_| ())
+	/// Gives a new value of `from` to a place of type `to`. `write` writes it at the address that it
+	/// receives.
+	pub fn store_new(
+		&mut self,
+		from: &Type,
+		to: &Type,
+		target: &Word,
+		write: impl FnOnce(&mut Self, &Word) -> Result<()>,
+	) -> Result<()> {
+		if from == to {
+			return write(self, target);
+		}
+		let value = self.writer.temporary(from);
+		write(self, &value)?;
+		(self.writer).transfer(Transfer::Move, from, &value, to, target)?;
+		self.writer.release(from, &value)
 	}
 
 	/// The result of an operation on scalars, with its own type.

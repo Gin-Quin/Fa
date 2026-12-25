@@ -28,18 +28,20 @@ define internal void @"print Array<String>"(ptr %.first) #0 {
 	%.8 = icmp ult i64 %.7, %.2
 	br i1 %.8, label %.5, label %.6
 .5:
-	%.11 = icmp eq i64 %.7, 0
-	br i1 %.11, label %.10, label %.9
-.9:
-	call void @fa_print_literal(ptr @.1, i64 2)
-	br label %.10
+	%.9 = icmp eq i64 %.7, 0
+	br i1 %.9, label %.10, label %.11
 .10:
-	%.12 = load ptr, ptr %.first
-	%.13 = getelementptr inbounds ptr, ptr %.12, i64 %.7
-	%.14 = load ptr, ptr %.13
-	call void @fa_print_quoted_text(ptr %.14)
-	%.15 = add i64 %.7, 1
-	store i64 %.15, ptr %".3"
+	br label %.12
+.11:
+	call void @fa_print_literal(ptr @.1, i64 2)
+	br label %.12
+.12:
+	%.13 = load ptr, ptr %.first
+	%.14 = getelementptr inbounds ptr, ptr %.13, i64 %.7
+	%.15 = load ptr, ptr %.14
+	call void @fa_print_quoted_text(ptr %.15)
+	%.16 = add i64 %.7, 1
+	store i64 %.16, ptr %".3"
 	br label %.4
 .6:
 	call void @fa_print_literal(ptr @.2, i64 1)

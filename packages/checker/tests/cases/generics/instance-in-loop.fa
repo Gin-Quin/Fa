@@ -1,0 +1,18 @@
+-- An instance of a function is checked once, also when it has an error and when
+-- a loop asks for it in each of its rehearsals.
+for index in 0..3 {
+	function show = <Item>(item: Item) => {
+		console.log(unknown, item) -- error: E-DECL-1
+	}
+	show(index)
+}
+function each = (items: Array<Integer>, action: <T>(value: T) => Void) => {
+	for item in items { action(item) }
+}
+each([1, 2], (value) => console.log(value))
+for index in 0..3 {
+	each([index], (value) => console.log(value, missing)) -- error: E-DECL-1
+	let next: Type<index> = index + 1
+	let other: Type<absent> = 1 -- error: E-DECL-1
+	console.log(next)
+}

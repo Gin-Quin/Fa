@@ -51,9 +51,11 @@ impl<'tree> Checker<'tree> {
 					.ok()?;
 			}
 		}
-		let value = self.once(None, |checker| {
-			checker.value(&mut scope, index, Wants::Value)
-		})?;
+		// The value never runs. Each rehearsal of a loop asks for it again.
+		let caller = self.caller.take();
+		let value = self.value(&mut scope, index, Wants::Value);
+		self.caller = caller;
+		let value = value?;
 		self.inferred_type(value.value_type(), value.span())
 	}
 

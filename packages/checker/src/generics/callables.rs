@@ -1,6 +1,7 @@
 //! A concrete callback expectation fixes the generic parameters of a lambda.
 //! The enclosing declaration's own bindings stay in scope for its body.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use fa_parser::{Name, SourceSpan};
@@ -81,6 +82,8 @@ pub(super) struct Callback<'tree> {
 	span: SourceSpan,
 	source: Source<'tree>,
 	context: Context,
+	/// The answer for each list of arguments: `None` after an error, which is said once.
+	slots: HashMap<Vec<Argument>, Option<(usize, Type)>>,
 	entries: Vec<Entry>,
 	captures: Captures,
 	escapes: bool,
@@ -147,7 +150,6 @@ pub(crate) struct Slot {
 }
 
 struct Entry {
-	arguments: Vec<Argument>,
 	value: Expression,
 	/// The instances that the value names by locals of a copied body.
 	instances: Vec<(LocalId, Slot)>,
@@ -477,6 +479,7 @@ impl<'tree> Checker<'tree> {
 				span,
 				source,
 				context,
+				slots: HashMap::new(),
 				entries: Vec::new(),
 				captures: Captures::default(),
 				escapes: false,
@@ -682,21 +685,19 @@ impl<'tree> Checker<'tree> {
 		arguments: Vec<Argument>,
 		span: SourceSpan,
 	) -> Option<(usize, Type)> {
-		let callback = self.generics.callbacks.get(&id)?;
-		if let Some(position) = callback
-			.entries
-			.iter()
-			.position(|entry| entry.arguments == arguments)
-		{
-			return Some((position, self.types.fields(id)[position].value_type));
+		if let Some(&known) = self.generics.callbacks.get(&id)?.slots.get(&arguments) {
+			return known;
 		}
-		self.once(None, |checker| checker.compile_slot(id, arguments, span))
+		let slot = self.once(None, |checker| checker.compile_slot(id, &arguments, span));
+		let callback = self.generics.callbacks.get_mut(&id)?;
+		callback.slots.insert(arguments, slot);
+		slot
 	}
 
 	fn compile_slot(
 		&mut self,
 		id: ObjectId,
-		arguments: Vec<Argument>,
+		arguments: &[Argument],
 		span: SourceSpan,
 	) -> Option<(usize, Type)> {
 		let callback = self.generics.callbacks.get(&id)?;
@@ -788,13 +789,12 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut scope = Body::new(ReturnRule::NotWritten);
 		let value = self.typed(&mut scope, value, Wants::Type(ty), false)?;
-		self.add_slot(id, arguments, value, None, captures)
+		self.add_slot(id, value, None, captures)
 	}
 
 	fn add_slot(
 		&mut self,
 		id: ObjectId,
-		arguments: Vec<Argument>,
 		value: Value,
 		declaration: Option<LocalFunction>,
 		mut captures: Captures,
@@ -803,7 +803,6 @@ impl<'tree> Checker<'tree> {
 		let position = self.types.callback_slot(id, ty);
 		let callback = self.generics.callbacks.get_mut(&id)?;
 		callback.entries.push(Entry {
-			arguments,
 			value: value.expression,
 			instances: std::mem::take(&mut captures.instances),
 			declaration,

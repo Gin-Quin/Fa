@@ -232,7 +232,7 @@ impl<'tree> Checker<'tree> {
 	pub(super) fn local_slot(
 		&mut self,
 		id: ObjectId,
-		arguments: Vec<Argument>,
+		arguments: &[Argument],
 		statement: usize,
 		scope: &Body<'tree>,
 		context: Context,
@@ -264,7 +264,7 @@ impl<'tree> Checker<'tree> {
 				checker.with_declaration(scope, statement, expected, false, &mut declaration)
 			})
 		})?;
-		self.add_slot(id, arguments, value, declaration.function, captures)
+		self.add_slot(id, value, declaration.function, captures)
 	}
 }
 

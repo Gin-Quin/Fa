@@ -37,7 +37,7 @@ The [level 3 copy case](modules/level-3/copy/main.fa) imports a generic function
 
 Keep the output, standard error and exit status in `main.fa`. Put each diagnostic on the line that produces it in the file that owns that line. A [stop location](modules/level-2/field-location/main.fa) uses a path relative to the case directory. A [refusal](modules/level-2/pattern-error/first.fa) can come entirely from a neighboring file.
 
-The [corpus check](../packages/conformance/tests/levels.rs) reads the files and verifies that the case announces an expectation. The [driver](../packages/driver/tests/conformance.rs) compares diagnostics by file, line, severity and code. For each accepted project it reads back the IR text for both target layouts and runs the JavaScript-target program in the reference interpreter and on Bun with direct and presented output. Use `cargo test -p fa-driver --test conformance` for both single-file and multi-file cases.
+The [corpus check](../packages/conformance/tests/levels.rs) reads the files and verifies that the case announces an expectation. The [driver](../packages/driver/tests/conformance.rs) compares diagnostics by file, line, severity and code. Each program is compiled for JavaScript and for native code. The IR of each target runs in the reference interpreter, then on Bun with direct and presented output or as a native executable without and with optimization. Until level 4 is complete, a program that the [native generator](../design/native-code.md) refuses passes. Use `cargo test -p fa-driver --test conformance` for both single-file and multi-file cases.
 
 ## Admitting a legacy program
 
@@ -58,6 +58,7 @@ An expectation is a `--` comment whose first word is a key followed by a colon.
 
 | Comment | Meaning |
 | --- | --- |
+| `-- target: bun` or `-- target: native` | The program concerns this target only, because another one [bounds an `Integer`](../documentation/values/numbers.md#compatibility-with-javascript) differently. Without this comment, the program does the same on every target. |
 | `-- prints: text` | One line of standard output. Lines are compared in order and exactly. |
 | `-- exit: N` | The exit status. It is 0 when the comment is absent. |
 | `-- stderr: text` | One line of standard error. Lines are compared in order and exactly, so a stop announces its two lines. |

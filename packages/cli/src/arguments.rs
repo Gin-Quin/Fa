@@ -1,5 +1,14 @@
 //! Reads the arguments of the command line into a `Command`.
 
+use fa_driver::Target;
+
+/// The options of every command that compiles.
+#[derive(Clone, Copy)]
+pub struct Settings {
+	pub target: Target,
+	pub overflow_checks: Option<bool>,
+}
+
 pub enum Selection {
 	File(String),
 	Packages(Option<String>),
@@ -15,16 +24,16 @@ pub enum Command {
 	Run {
 		selection: Selection,
 		arguments: Vec<String>,
-		overflow_checks: Option<bool>,
+		settings: Settings,
 	},
 	Test {
 		files: Vec<String>,
-		overflow_checks: Option<bool>,
+		settings: Settings,
 	},
 	Build {
 		selection: Selection,
 		output: Option<String>,
-		overflow_checks: Option<bool>,
+		settings: Settings,
 	},
 	Format {
 		files: Vec<String>,
@@ -32,12 +41,17 @@ pub enum Command {
 	},
 	Intermediate {
 		file: String,
-		overflow_checks: Option<bool>,
+		settings: Settings,
+	},
+	/// The LLVM IR of the native program.
+	Llvm {
+		file: String,
+		settings: Settings,
 	},
 	Interpret {
 		file: String,
 		arguments: Vec<String>,
-		overflow_checks: Option<bool>,
+		settings: Settings,
 	},
 }
 
@@ -52,20 +66,24 @@ Usage: fa <command> [arguments]
 Commands:
   check <file.fa>                           check a file and write its diagnostics
   check [<package>]                         check a package or workspace
-  run <package> [args...]                   run the application with Bun
+  run <package> [args...]                   run the application
   build [<package>] [--output=<directory>]  build package applications
                                             (relative output for several packages
                                              starts at each package root)
   test [<package>]                          run package tests
-  run [--target=bun] <file.fa> [args...]    compile a file and run it with Bun
-  test [<file.test.fa>...]                  run test files with Bun (the current directory
-                                            by default)
-  build <file.fa> [--output=<directory>]    compile a file into <directory>/bun/
+  run <file.fa> [args...]                   compile a file and run it
+  test [<file.test.fa>...]                  run test files (the current directory by default)
+  build <file.fa> [--output=<directory>]    compile a file into <directory>/<target>/
                                             (`build` beside the file by default)
   format [<file or folder>...] [--check]    format files or the closest package or workspace
                                             --check lists unformatted files without writing
   help                                      describe the commands
   version                                   write the version of fa
+
+Target:
+  --target=bun|native                       what run, test and build compile for: JavaScript
+                                            that runs on Bun (the default) or a native
+                                            executable; applies to compiler commands too
 
 Arithmetic:
   --overflow-checks=true|false              stop on possible integer overflow (on by
@@ -74,6 +92,7 @@ Arithmetic:
 
 For the developers of the compiler:
   compiler ir <file.fa>                     write the intermediate representation of a file
+  compiler llvm <file.fa>                   write the LLVM IR of a native program
   compiler interpret <file.fa> [args...]    run a file on the reference interpreter
 "
 );
@@ -98,8 +117,11 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 				Command::Help
 			});
 		}
-		"check" | "run" | "test" | "build" | "format" | "compiler ir" | "compiler interpret" => {}
-		"compiler" => return Err("`fa compiler` needs a command: `ir` or `interpret`".to_owned()),
+		"check" | "run" | "test" | "build" | "format" | "compiler ir" | "compiler llvm"
+		| "compiler interpret" => {}
+		"compiler" => {
+			return Err("`fa compiler` needs a command: `ir`, `llvm` or `interpret`".to_owned());
+		}
 		_ => {
 			return Err(format!(
 				"unknown command `{name}`; `fa help` lists the commands"
@@ -123,10 +145,27 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 	let mut files = Vec::new();
 	let mut output = None;
 	let mut check = false;
+	let mut target = None;
 	let mut overflow_checks = None;
 	for argument in rest {
 		match argument.as_str() {
-			"--target=bun" if matches!(name.as_str(), "run" | "build" | "test") => {}
+			option
+				if option.starts_with("--target=")
+					&& !matches!(name.as_str(), "check" | "format" | "compiler llvm") =>
+			{
+				if target.is_some() {
+					return Err("`--target` is given twice".to_owned());
+				}
+				target = Some(match &option["--target=".len()..] {
+					"bun" => Target::JavaScript,
+					"native" => Target::Native,
+					other => {
+						return Err(format!(
+							"unknown target `{other}`: choose `bun` or `native`"
+						));
+					}
+				});
+			}
 			"--check" if name == "format" => check = true,
 			"--output" | "--output=" if name == "build" => {
 				return Err("`--output` needs a directory: `--output=<directory>`".to_owned());
@@ -162,6 +201,13 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 			file => files.push(file.to_owned()),
 		}
 	}
+	let settings = Settings {
+		target: match name.as_str() {
+			"compiler llvm" => Target::Native,
+			_ => target.unwrap_or(Target::JavaScript),
+		},
+		overflow_checks,
+	};
 	if name == "test" {
 		if let Some(file) = files.iter().find(|file| !fa_driver::is_test_file(file))
 			&& (files.len() > 1 || file.ends_with(".fa"))
@@ -170,10 +216,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 				"`{file}` is not a test file: its name must end with `.test.fa`"
 			));
 		}
-		return Ok(Command::Test {
-			files,
-			overflow_checks,
-		});
+		return Ok(Command::Test { files, settings });
 	}
 	if name != "format" && files.len() > 1 {
 		return Err(format!(
@@ -210,17 +253,14 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 	}
 	if name.starts_with("compiler ") {
 		let file = file.expect("compiler commands need a file");
-		return Ok(if name == "compiler ir" {
-			Command::Intermediate {
-				file,
-				overflow_checks,
-			}
-		} else {
-			Command::Interpret {
+		return Ok(match name.as_str() {
+			"compiler ir" => Command::Intermediate { file, settings },
+			"compiler llvm" => Command::Llvm { file, settings },
+			_ => Command::Interpret {
 				file,
 				arguments,
-				overflow_checks,
-			}
+				settings,
+			},
 		});
 	}
 	let selection = if package {
@@ -233,12 +273,12 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 		"run" => Command::Run {
 			selection,
 			arguments,
-			overflow_checks,
+			settings,
 		},
 		_ => Command::Build {
 			selection,
 			output,
-			overflow_checks,
+			settings,
 		},
 	})
 }

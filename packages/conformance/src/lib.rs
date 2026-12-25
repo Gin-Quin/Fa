@@ -11,10 +11,19 @@ use std::thread;
 
 use fa_parser::{Severity, TypedSyntaxTree};
 
-pub use runs::{Run, difference, run_with_bun};
+pub use runs::{Run, difference, run_executable, run_with_bun};
+
+/// A target whose `Integer` bounds a program can depend on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+	Bun,
+	Native,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expectations {
+	/// The only target of the program, when another one gives another result.
+	pub target: Option<Target>,
 	/// The lines of standard output, in order.
 	pub prints: Vec<String>,
 	/// The exit status: 0 when the program announces none.
@@ -31,6 +40,12 @@ pub struct ExpectedDiagnostic {
 	pub line: usize,
 	pub severity: Severity,
 	pub code: String,
+}
+
+impl Expectations {
+	pub fn concern(&self, target: Target) -> bool {
+		self.target.is_none_or(|only| only == target)
+	}
 }
 
 /// Reads the expectations of a parsed program. An error names the line of a comment that looks
@@ -66,6 +81,13 @@ fn record(expectations: &mut Expectations, comment: &str, line: usize) -> Result
 		return Ok(());
 	};
 	match key {
+		"target" => {
+			expectations.target = Some(match value.trim() {
+				"bun" => Target::Bun,
+				"native" => Target::Native,
+				_ => return Err(format!("line {line}: unknown target `{value}`")),
+			});
+		}
 		"prints" => expectations.prints.push(value.to_string()),
 		"stderr" => expectations.stderr.push(value.to_string()),
 		"exit" => {
@@ -287,6 +309,18 @@ mod tests {
 		let expectations = expectations_of_lines(text).unwrap();
 		assert_eq!(expectations.prints, ["55"]);
 		assert_eq!(expectations.exit, 101);
+	}
+
+	#[test]
+	fn a_program_can_concern_one_target() {
+		let both = read("let a = 1\n").unwrap();
+		assert!(both.concern(Target::Bun) && both.concern(Target::Native));
+		let native = read("-- target: native\n").unwrap();
+		assert!(!native.concern(Target::Bun) && native.concern(Target::Native));
+		assert_eq!(
+			read("-- target: web\n"),
+			Err("line 1: unknown target `web`".to_string())
+		);
 	}
 
 	#[test]

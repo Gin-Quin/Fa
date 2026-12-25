@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use fa_codebase_parser::{Codebase, FileKind, discover, find_workspace};
 
-use crate::configuration;
+use crate::{Target, configuration, target_name};
 
 #[derive(Debug)]
 pub(crate) struct Libraries {
@@ -85,13 +85,13 @@ impl Source {
 	}
 }
 
-pub(crate) fn check(directory: &Path) -> Result<(), String> {
+pub(crate) fn check(directory: &Path, target: Target) -> Result<(), String> {
 	let file = directory.join("dependencies.fa");
 	if !file.is_file() {
 		return Err(format!("cannot read {}", file.display()));
 	}
 	if directory.join("package.fa").is_file() {
-		Libraries::load(directory)?;
+		Libraries::load(directory, target)?;
 	} else {
 		let workspace = find_workspace(directory);
 		for (name, source) in read(directory, None)? {
@@ -102,7 +102,7 @@ pub(crate) fn check(directory: &Path) -> Result<(), String> {
 }
 
 impl Libraries {
-	pub fn load(directory: &Path) -> Result<Self, String> {
+	pub fn load(directory: &Path, target: Target) -> Result<Self, String> {
 		let directory = directory
 			.canonicalize()
 			.map_err(|error| error.to_string())?;
@@ -122,7 +122,7 @@ impl Libraries {
 			let directory = &libraries.directories[index];
 			let local = read(directory, workspace)?;
 			if index != 0 {
-				let library = scan_library(directory, workspace)?;
+				let library = scan_library(directory, workspace, target)?;
 				libraries.modules.push(
 					library
 						.files
@@ -174,11 +174,16 @@ impl Libraries {
 	}
 }
 
-fn scan_library(directory: &Path, workspace: Option<&Path>) -> Result<Codebase, String> {
-	let config = crate::Configuration::load(directory, workspace)?;
-	if !config.targets.iter().any(|target| target == "bun") {
+fn scan_library(
+	directory: &Path,
+	workspace: Option<&Path>,
+	target: Target,
+) -> Result<Codebase, String> {
+	let config = crate::Configuration::load(directory, workspace, target)?;
+	let target = target_name(target);
+	if !config.targets.iter().any(|supported| supported == target) {
 		return Err(format!(
-			"{}: error[DEP009]: `{}` does not support the target `bun`",
+			"{}: error[DEP009]: `{}` does not support the target `{target}`",
 			directory.display(),
 			config.name
 		));

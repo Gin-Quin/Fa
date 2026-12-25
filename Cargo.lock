@@ -93,11 +93,13 @@ dependencies = [
  "fa-checker",
  "fa-codebase-parser",
  "fa-codegen-js",
+ "fa-codegen-native",
  "fa-conformance",
  "fa-interpreter",
  "fa-ir",
  "fa-lowering",
  "fa-parser",
+ "tempfile",
 ]
 
 [[package]]

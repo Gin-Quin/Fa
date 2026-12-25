@@ -1,5 +1,5 @@
-function load = (): Integer => 9007199254740991
+function load = (): Int32 => 2147483647
 
 export type = {
-	value: Integer = load() + 1
+	value: Int32 = load() + 1
 }

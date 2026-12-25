@@ -1,3 +1,4 @@
+-- target: bun
 -- The exact product is odd, even though a JavaScript number rounds it.
 function triple = (value: Integer): Integer => value * 3
 
@@ -6,4 +7,4 @@ console.log("before")
 console.log(triple(9_007_199_254_740_991))
 -- exit: 101
 -- stderr: stop: integer overflow: 27021597764222973 doesn't fit in Integer
--- stderr:   at multiplication.fa:2:48
+-- stderr:   at multiplication.fa:3:48

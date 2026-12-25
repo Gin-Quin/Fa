@@ -1,3 +1,4 @@
+-- target: bun
 -- On JavaScript, an `Integer` is checked against ±(2^53 − 1).
 function increment = (value: Integer): Integer => value + 1
 console.log(increment(9_007_199_254_740_990))
@@ -5,4 +6,4 @@ console.log(increment(9_007_199_254_740_990))
 console.log(increment(9_007_199_254_740_991))
 -- exit: 101
 -- stderr: stop: integer overflow: 9007199254740992 doesn't fit in Integer
--- stderr:   at addition.fa:2:51
+-- stderr:   at addition.fa:3:51

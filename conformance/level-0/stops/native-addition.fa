@@ -1,0 +1,9 @@
+-- target: native
+-- In native code, an `Integer` is checked against the bounds of 64 bits.
+function increment = (value: Integer): Integer => value + 1
+console.log(increment(9_007_199_254_740_991))
+-- prints: 9007199254740992
+console.log(increment(9_223_372_036_854_775_807))
+-- exit: 101
+-- stderr: stop: integer overflow: 9223372036854775808 doesn't fit in Integer
+-- stderr:   at native-addition.fa:3:51

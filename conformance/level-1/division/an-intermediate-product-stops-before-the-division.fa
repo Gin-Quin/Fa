@@ -1,3 +1,4 @@
+-- target: bun
 function big = (): Integer => 3_000_000_000
 let a = big()
 let b = big()
@@ -5,4 +6,4 @@ let c: Integer = a * b // 3_000_000_000
 console.log(c)
 -- exit: 101
 -- stderr: stop: integer overflow: 9000000000000000000 doesn't fit in Integer
--- stderr:   at an-intermediate-product-stops-before-the-division.fa:4:18
+-- stderr:   at an-intermediate-product-stops-before-the-division.fa:5:18

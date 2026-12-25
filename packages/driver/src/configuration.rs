@@ -8,10 +8,12 @@ use fa_checker::configuration::{self as schema, Initial, Shape};
 use fa_codebase_parser::{Codebase, Layout, find_workspace};
 use fa_interpreter::Evaluated;
 
-use crate::{Project, Target};
+use crate::{Project, Target, target_name};
 
+/// The settings of a package for one target.
 #[derive(Debug)]
 pub struct Configuration {
+	pub target: Target,
 	pub name: String,
 	pub targets: Vec<String>,
 	pub entry: String,
@@ -26,7 +28,8 @@ struct File {
 	name: Option<String>,
 	targets: Option<Vec<String>>,
 	base: Options,
-	bun: Options,
+	/// The overrides of the target of the command.
+	target: Options,
 }
 
 #[derive(Clone, Default)]
@@ -41,55 +44,68 @@ struct Options {
 /// Evaluate workspace defaults once per command, even for an empty workspace.
 pub(crate) struct Workspace<'a> {
 	root: Option<&'a Path>,
+	target: Target,
 	defaults: File,
 }
 
 impl<'a> Workspace<'a> {
-	pub(crate) fn load(root: Option<&'a Path>) -> Result<Self, String> {
+	pub(crate) fn load(root: Option<&'a Path>, target: Target) -> Result<Self, String> {
 		let defaults = root
-			.map(|path| read(path, "workspace.fa", None))
+			.map(|path| read(path, "workspace.fa", None, target))
 			.transpose()?
 			.unwrap_or_default();
-		Ok(Self { root, defaults })
+		Ok(Self {
+			root,
+			target,
+			defaults,
+		})
 	}
 
 	pub(crate) fn package(&self, directory: &Path) -> Result<Configuration, String> {
-		let package = read(directory, "package.fa", self.root)?;
-		Configuration::merge(directory, self.defaults.clone(), package)
+		let package = read(directory, "package.fa", self.root, self.target)?;
+		Configuration::merge(directory, self.defaults.clone(), package, self.target)
 	}
 }
 
 impl Configuration {
 	/// Check an explicitly named configuration in its own root. No package
 	/// application or script is involved in this check.
-	pub fn check_file(path: &Path) -> Result<bool, String> {
+	pub fn check_file(path: &Path, target: Target) -> Result<bool, String> {
 		let Some(directory) = path.parent() else {
 			return Ok(false);
 		};
 		match path.file_name().and_then(|name| name.to_str()) {
 			Some("workspace.fa") => {
-				Workspace::load(Some(directory))?;
+				Workspace::load(Some(directory), target)?;
 			}
 			Some("package.fa") => {
-				Self::load(directory, find_workspace(directory).as_deref())?;
+				Self::load(directory, find_workspace(directory).as_deref(), target)?;
 			}
 			Some("dependencies.fa")
 				if directory.join("package.fa").is_file()
 					|| directory.join("workspace.fa").is_file() =>
 			{
-				crate::dependencies::check(directory)?
+				crate::dependencies::check(directory, target)?
 			}
 			_ => return Ok(false),
 		}
 		Ok(true)
 	}
 
-	/// The settings used by the current JavaScript command-line target.
-	pub fn load(directory: &Path, workspace: Option<&Path>) -> Result<Self, String> {
-		Workspace::load(workspace)?.package(directory)
+	pub fn load(
+		directory: &Path,
+		workspace: Option<&Path>,
+		target: Target,
+	) -> Result<Self, String> {
+		Workspace::load(workspace, target)?.package(directory)
 	}
 
-	fn merge(directory: &Path, defaults: File, package: File) -> Result<Self, String> {
+	fn merge(
+		directory: &Path,
+		defaults: File,
+		package: File,
+		target: Target,
+	) -> Result<Self, String> {
 		let Some(name) = package.name else {
 			return Err(format!(
 				"{}: error[STR001]: the package needs a name",
@@ -101,6 +117,7 @@ impl Configuration {
 			.or(defaults.targets)
 			.unwrap_or_else(|| strings(schema::DEFAULT_TARGETS));
 		let mut result = Self {
+			target,
 			name,
 			targets,
 			entry: schema::ENTRY.into(),
@@ -109,7 +126,7 @@ impl Configuration {
 			include: strings(schema::TESTS),
 			timeout_ms: schema::TIMEOUT,
 		};
-		for options in [defaults.base, package.base, defaults.bun, package.bun] {
+		for options in [defaults.base, package.base, defaults.target, package.target] {
 			if let Some(entry) = options.entry {
 				result.entry = entry;
 			}
@@ -130,7 +147,12 @@ impl Configuration {
 	}
 }
 
-fn read(directory: &Path, file: &str, workspace: Option<&Path>) -> Result<File, String> {
+fn read(
+	directory: &Path,
+	file: &str,
+	workspace: Option<&Path>,
+	target: Target,
+) -> Result<File, String> {
 	let shape = if file == "workspace.fa" {
 		"WorkspaceConfiguration"
 	} else {
@@ -138,7 +160,7 @@ fn read(directory: &Path, file: &str, workspace: Option<&Path>) -> Result<File, 
 	};
 	evaluate(directory, file, workspace, |value| {
 		check_object(shape, value)?;
-		Ok(File::read(value))
+		Ok(File::read(value, target))
 	})
 }
 
@@ -262,13 +284,14 @@ fn check_object(shape: &str, value: Evaluated) -> Result<(), String> {
 }
 
 impl File {
-	fn read(export: Evaluated) -> Self {
-		let bun = field(export, "overrides").and_then(|value| field(value, "bun"));
+	fn read(export: Evaluated, target: Target) -> Self {
+		let name = target_name(target);
+		let overrides = field(export, "overrides").and_then(|value| field(value, name));
 		Self {
 			name: field(export, "name").and_then(Evaluated::text),
 			targets: field(export, "targets").and_then(list),
 			base: Options::read(export),
-			bun: bun.map(Options::read).unwrap_or_default(),
+			target: overrides.map(Options::read).unwrap_or_default(),
 		}
 	}
 }

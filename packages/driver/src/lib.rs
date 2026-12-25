@@ -16,12 +16,13 @@ pub use project::Project;
 use std::env;
 use std::fmt::{self, Display, Formatter, Write as _};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fa_codegen_js::Style;
 use fa_parser::SourceSpan;
 
 pub use fa_checker::{Target, is_test_file};
+pub use fa_codegen_native::{Failure as NativeFailure, generate as llvm};
 pub use fa_interpreter::{
 	run_test as interpret_test, run_with_arguments as interpret_with_arguments,
 };
@@ -43,6 +44,12 @@ pub struct Compilation {
 /// A bug of the compiler, never of the program it compiles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InternalError(String);
+
+impl InternalError {
+	pub fn new(message: String) -> Self {
+		Self(message)
+	}
+}
 
 impl Display for InternalError {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
@@ -179,6 +186,27 @@ pub fn javascript(program: &fa_ir::Program) -> Result<String, InternalError> {
 			"the JavaScript generator refused the program: {refusal}"
 		))
 	})
+}
+
+/// The name of a target in a configuration, on the command line and in the output folder.
+pub fn target_name(target: Target) -> &'static str {
+	match target {
+		Target::JavaScript => "bun",
+		Target::Native => "native",
+	}
+}
+
+/// Writes the executable of a program compiled for the native target.
+pub fn executable(
+	program: &fa_ir::Program,
+	optimize: bool,
+	path: &Path,
+) -> Result<(), NativeFailure> {
+	let options = fa_codegen_native::Options {
+		optimize,
+		checked: false,
+	};
+	fa_codegen_native::build(program, options, path)
 }
 
 /// Runs a program on the reference interpreter and gives its exit status.

@@ -1,0 +1,9 @@
+-- target: native
+-- An `Integer` holds every `Int64`, but not every `UInt64`.
+function widen = (value: Int64): Integer => Integer(value)
+function convert = (value: UInt64): Integer throws ArithmeticError => try Integer(value)
+function output = (value: UInt64): String => "{convert(value)}" catch error => error.message
+console.log(widen(Int64.minValue), widen(Int64.maxValue))
+-- prints: -9223372036854775808 9223372036854775807
+console.log(output(9223372036854775807), output(9223372036854775808))
+-- prints: 9223372036854775807 9223372036854775808 doesn't fit in Integer

@@ -10,28 +10,22 @@ use std::time::{Duration, Instant};
 
 use fa_driver::{Program, TestMode};
 
-use super::{Failure, bun, sources};
+use crate::arguments::Settings;
+
+use super::executable::Executable;
+use super::{Failure, sources};
 
 const FILE_TIMEOUT_SECONDS: u64 = 300;
 
-#[derive(Clone, Copy)]
-pub enum Engine {
-	Bun,
-	Interpreter,
-}
-
-pub fn run(
-	mut files: Vec<String>,
-	engine: Engine,
-	overflow_checks: Option<bool>,
-) -> Result<i32, Failure> {
+/// Runs the tests on the target, or on the interpreter.
+pub fn run(mut files: Vec<String>, interpreted: bool, settings: Settings) -> Result<i32, Failure> {
 	let mut suites = Vec::new();
 	let mut focused = false;
 	let mut errors = false;
 	let mut checked = Vec::new();
 	let package = files.first().filter(|file| !fa_driver::is_test_file(file));
 	if files.is_empty() || package.is_some() {
-		if let Some(packages) = sources::packages(package.map(String::as_str))? {
+		if let Some(packages) = sources::packages(package.map(String::as_str), settings.target)? {
 			for package in packages {
 				for path in package.tests() {
 					let file = package.directory.join(path);
@@ -40,7 +34,7 @@ pub fn run(
 						.unwrap_or(&file)
 						.to_string_lossy()
 						.into_owned();
-					let compiled = sources::compile_member(&package, path, overflow_checks, true)?;
+					let compiled = sources::compile_member(&package, path, settings, true)?;
 					checked.push((file, compiled, package.config.timeout_ms));
 				}
 			}
@@ -52,7 +46,7 @@ pub fn run(
 		}
 	}
 	for file in files {
-		let (compiled, timeout) = sources::compile_file(&file, overflow_checks, true)?;
+		let (compiled, timeout) = sources::compile_file(&file, settings, true)?;
 		checked.push((file, compiled, timeout));
 	}
 	for (file, compiled, timeout) in checked {
@@ -82,7 +76,11 @@ pub fn run(
 	let timeout = file_timeout()?;
 	let mut status = 0;
 	for (file, program, test_timeout) in suites {
-		status |= run_file(&file, &program, engine, focused, timeout, test_timeout)?;
+		let selected = |mode| mode == TestMode::Only || (!focused && mode == TestMode::Run);
+		let executable = (!interpreted && program.tests.iter().any(|test| selected(test.mode)))
+			.then(|| Executable::new(&program, settings.target, "test"))
+			.transpose()?;
+		status |= run_file(&file, &program, executable, selected, timeout, test_timeout)?;
 	}
 	Ok(status)
 }
@@ -148,18 +146,11 @@ fn refused_focus(file: &str) -> Option<&'static str> {
 fn run_file(
 	file: &str,
 	program: &Program,
-	engine: Engine,
-	focused: bool,
+	executable: Option<Executable>,
+	selected: impl Fn(TestMode) -> bool,
 	timeout: Duration,
 	test_timeout: Duration,
 ) -> Result<i32, Failure> {
-	let selected = |mode| mode == TestMode::Only || (!focused && mode == TestMode::Run);
-	let module = match engine {
-		Engine::Bun if program.tests.iter().any(|test| selected(test.mode)) => {
-			Some(bun::Module::new(&fa_driver::javascript(program)?, "test")?)
-		}
-		_ => None,
-	};
 	let started = Instant::now();
 	let mut failed = false;
 	let mut stopped = false;
@@ -169,8 +160,10 @@ fn run_file(
 		} else if stopped {
 			"not run"
 		} else {
-			let status = match &module {
-				Some(module) => run_test(module, file, index, started, timeout, test_timeout)?,
+			let status = match &executable {
+				Some(executable) => {
+					run_test(executable, file, index, started, timeout, test_timeout)?
+				}
 				None => {
 					fa_driver::interpret_test(program, index, &mut io::stdout(), &mut io::stderr())
 				}
@@ -194,7 +187,7 @@ fn run_file(
 }
 
 fn run_test(
-	module: &bun::Module,
+	executable: &Executable,
 	file: &str,
 	index: usize,
 	started: Instant,
@@ -203,7 +196,7 @@ fn run_test(
 ) -> Result<i32, Failure> {
 	let remaining = timeout.saturating_sub(started.elapsed());
 	if !remaining.is_zero()
-		&& let Some(status) = module.test(index, remaining.min(test_timeout))?
+		&& let Some(status) = executable.test(index, remaining.min(test_timeout))?
 	{
 		return Ok(status);
 	}

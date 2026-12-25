@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use fa_driver::Configuration;
+use fa_driver::{Configuration, Target};
 
 fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
 	let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -16,7 +16,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
 }
 
 #[test]
-fn computed_configuration_merges_written_fields_and_bun_overrides() {
+fn computed_configuration_merges_written_fields_and_the_overrides_of_the_target() {
 	let root = project(
 		"configuration",
 		&[
@@ -36,13 +36,17 @@ export = {
 	targets = [platform()]
 	entry = "application/server.fa"
 	build = { minify = false }
-	overrides = { bun = { build = { overflowChecks = true } } }
+	overrides = {
+		bun = { build = { overflowChecks = true } }
+		native = { build = { output = "binaries" } }
+	}
 }"#,
 			),
 			("packages/tool/label.fa", "export = \"tool\"\n"),
 		],
 	);
-	let config = Configuration::load(&root.join("packages/tool"), Some(&root)).unwrap();
+	let config =
+		Configuration::load(&root.join("packages/tool"), Some(&root), Target::JavaScript).unwrap();
 	assert_eq!(config.name, "tool");
 	assert_eq!(config.entry, "application/cli.fa");
 	assert_eq!(config.output, "builds");
@@ -50,6 +54,12 @@ export = {
 	assert_eq!(config.include, ["library/**/*.test.fa"]);
 	assert_eq!(config.timeout_ms, 90);
 	assert_eq!(config.targets, ["bun"]);
+
+	let native =
+		Configuration::load(&root.join("packages/tool"), Some(&root), Target::Native).unwrap();
+	assert_eq!(native.entry, "application/server.fa");
+	assert_eq!(native.output, "binaries");
+	assert_eq!(native.overflow_checks, Some(false));
 }
 
 #[test]
@@ -85,7 +95,7 @@ fn configuration_validates_nested_fields_targets_and_required_values() {
 		("let name = \"tool\"", "MOD005"),
 	] {
 		fs::write(root.join("package.fa"), text).unwrap();
-		let error = Configuration::load(&root, None).unwrap_err();
+		let error = Configuration::load(&root, None, Target::JavaScript).unwrap_err();
 		assert!(error.contains(code), "{text}: {error}");
 	}
 }
@@ -123,9 +133,13 @@ fn discovery_selects_the_closest_package_and_the_requested_workspace_member() {
 			),
 		],
 	);
-	let all = fa_driver::packages(&root, None).unwrap().unwrap();
+	let all = fa_driver::packages(&root, None, Target::JavaScript)
+		.unwrap()
+		.unwrap();
 	assert_eq!(all.len(), 2);
-	let selected = fa_driver::packages(&root, Some("worker")).unwrap().unwrap();
+	let selected = fa_driver::packages(&root, Some("worker"), Target::JavaScript)
+		.unwrap()
+		.unwrap();
 	assert_eq!(selected.len(), 1);
 	let worker = &selected[0];
 	assert_eq!(
@@ -147,9 +161,13 @@ fn discovery_selects_the_closest_package_and_the_requested_workspace_member() {
 		fa_driver::interpret(&code, &mut Vec::new(), &mut Vec::new()),
 		8
 	);
-	let closest = fa_driver::packages(&root.join("packages/tools/foo/library/nested"), None)
-		.unwrap()
-		.unwrap();
+	let closest = fa_driver::packages(
+		&root.join("packages/tools/foo/library/nested"),
+		None,
+		Target::JavaScript,
+	)
+	.unwrap()
+	.unwrap();
 	assert_eq!(closest.len(), 1);
 	assert_eq!(closest[0].config.name, "worker");
 }
@@ -165,7 +183,7 @@ fn duplicate_names_and_nested_packages_are_rejected() {
 		],
 	);
 	assert!(
-		fa_driver::packages(&root, None)
+		fa_driver::packages(&root, None, Target::JavaScript)
 			.unwrap_err()
 			.contains("CFG004")
 	);
@@ -177,7 +195,7 @@ fn duplicate_names_and_nested_packages_are_rejected() {
 	)
 	.unwrap();
 	assert!(
-		fa_driver::packages(&root, None)
+		fa_driver::packages(&root, None, Target::JavaScript)
 			.unwrap_err()
 			.contains("CFG006")
 	);
@@ -203,7 +221,8 @@ fn package_settings_can_use_the_workspace_namespace_and_local_helpers() {
 			("packages/tool/label.fa", "export = \"tool\"\n"),
 		],
 	);
-	let config = Configuration::load(&root.join("packages/tool"), Some(&root)).unwrap();
+	let config =
+		Configuration::load(&root.join("packages/tool"), Some(&root), Target::JavaScript).unwrap();
 	assert_eq!(config.targets, ["bun"]);
 	assert_eq!(config.output, "generated");
 	assert_eq!(config.name, "tool");
@@ -226,7 +245,7 @@ export = copy settings
 "#,
 		)],
 	);
-	let config = Configuration::load(&root, None).unwrap();
+	let config = Configuration::load(&root, None, Target::JavaScript).unwrap();
 	assert_eq!(config.targets, ["web", "bun"]);
 	assert_eq!(config.output, "build");
 	assert_eq!(config.entry, "application/main.fa");
@@ -238,7 +257,7 @@ export = copy settings
 		"let bad: Target = \"invalid\"\nexport = { name = bad }",
 	)
 	.unwrap();
-	let error = Configuration::load(&root, None).unwrap_err();
+	let error = Configuration::load(&root, None, Target::JavaScript).unwrap_err();
 	assert!(error.contains("E-TYPE-1"), "{error}");
 }
 
@@ -257,7 +276,8 @@ fn a_workspace_annotation_can_omit_fields_including_the_package_name() {
 			),
 		],
 	);
-	let config = Configuration::load(&root.join("packages/job"), Some(&root)).unwrap();
+	let config =
+		Configuration::load(&root.join("packages/job"), Some(&root), Target::JavaScript).unwrap();
 	assert_eq!(config.entry, "application/task.fa");
 }
 
@@ -302,7 +322,12 @@ export = copy config"#,
 			),
 		],
 	);
-	let inherited = Configuration::load(&root.join("packages/inherit"), Some(&root)).unwrap();
+	let inherited = Configuration::load(
+		&root.join("packages/inherit"),
+		Some(&root),
+		Target::JavaScript,
+	)
+	.unwrap();
 	assert_eq!(inherited.entry, "application/custom.fa");
 	assert_eq!(inherited.targets, ["bun"]);
 	assert_eq!(inherited.output, "dist");
@@ -310,7 +335,12 @@ export = copy config"#,
 	assert_eq!(inherited.include, ["tests/*.test.fa"]);
 	assert_eq!(inherited.timeout_ms, 90);
 
-	let explicit = Configuration::load(&root.join("packages/explicit"), Some(&root)).unwrap();
+	let explicit = Configuration::load(
+		&root.join("packages/explicit"),
+		Some(&root),
+		Target::JavaScript,
+	)
+	.unwrap();
 	assert_eq!(explicit.entry, "application/main.fa");
 	assert_eq!(explicit.targets, ["web", "bun", "native"]);
 	assert_eq!(explicit.output, "build");
@@ -378,17 +408,24 @@ export = edit({ name = "edit" })"#,
 			),
 		],
 	);
-	let tool = Configuration::load(&root.join("packages/tool"), Some(&root)).unwrap();
+	let tool =
+		Configuration::load(&root.join("packages/tool"), Some(&root), Target::JavaScript).unwrap();
 	assert_eq!(tool.name, "build");
 	assert_eq!(tool.output, "dist");
 	assert_eq!(tool.include, ["cli/*.test.fa"]);
 	assert_eq!(tool.timeout_ms, 60);
 
-	let rest = Configuration::load(&root.join("packages/rest"), Some(&root)).unwrap();
+	let rest =
+		Configuration::load(&root.join("packages/rest"), Some(&root), Target::JavaScript).unwrap();
 	assert_eq!(rest.entry, "application/other.fa");
 	assert_eq!(rest.output, "dist");
 
-	let pattern = Configuration::load(&root.join("packages/pattern"), Some(&root)).unwrap();
+	let pattern = Configuration::load(
+		&root.join("packages/pattern"),
+		Some(&root),
+		Target::JavaScript,
+	)
+	.unwrap();
 	assert_eq!(pattern.name, "pattern");
 	assert_eq!(pattern.entry, "application/other.fa");
 	assert_eq!(pattern.output, "dist");
@@ -396,10 +433,16 @@ export = edit({ name = "edit" })"#,
 	assert_eq!(pattern.overflow_checks, Some(false));
 	assert_eq!(pattern.timeout_ms, 60);
 
-	let projected = Configuration::load(&root.join("packages/project"), Some(&root)).unwrap();
+	let projected = Configuration::load(
+		&root.join("packages/project"),
+		Some(&root),
+		Target::JavaScript,
+	)
+	.unwrap();
 	assert_eq!(projected.output, "dist");
 
-	let edited = Configuration::load(&root.join("packages/edit"), Some(&root)).unwrap();
+	let edited =
+		Configuration::load(&root.join("packages/edit"), Some(&root), Target::JavaScript).unwrap();
 	assert_eq!(edited.entry, "application/other.fa");
 	assert_eq!(edited.output, "build");
 	assert_eq!(edited.include, ["edited/*.test.fa"]);

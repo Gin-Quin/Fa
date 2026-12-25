@@ -1,13 +1,14 @@
-//! Single-file programs and projects on the reference interpreter and both
-//! JavaScript styles. The checker suite compares single-file diagnostics.
+//! Single-file programs and projects, compiled for each target they concern: on the reference
+//! interpreter, in both JavaScript styles and in native code without and with optimization. The checker suite compares single-file diagnostics.
 //! A project's diagnostics must match by file, line, severity and code.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use fa_codegen_js::Style;
-use fa_conformance::{Run, on_every_core, run_with_bun};
-use fa_driver::{Compilation, Project, Severity, Target, compile, interpret};
+use fa_codegen_native::{Failure, Options, build};
+use fa_conformance::{Expectations, Run, on_every_core, run_executable, run_with_bun};
+use fa_driver::{Compilation, Program, Project, Severity, Target, compile, interpret};
 
 #[test]
 fn every_program_does_what_it_announces_on_every_engine() {
@@ -35,9 +36,7 @@ fn check(path: &Path) -> Result<(), String> {
 	let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
 	let file = path.file_name().unwrap_or_default().to_string_lossy();
 	let expected = fa_conformance::expectations(&fa_parser::parse(&source))?;
-	let compilation =
-		compile(&source, &file, Target::JavaScript).map_err(|error| error.to_string())?;
-	let diagnostics = expected
+	let diagnostics: Vec<_> = expected
 		.diagnostics
 		.iter()
 		.map(|d| {
@@ -49,14 +48,33 @@ fn check(path: &Path) -> Result<(), String> {
 			)
 		})
 		.collect();
-	check_diagnostics(&compilation, diagnostics)?;
-	check_execution(path, compilation, expected)
+	on_each_target(&expected, |target| {
+		let compilation = compile(&source, &file, target).map_err(|error| error.to_string())?;
+		check_diagnostics(&compilation, diagnostics.clone())?;
+		check_execution(path, &compilation, &expected, target)
+	})
+}
+
+fn on_each_target(
+	expected: &Expectations,
+	check: impl Fn(Target) -> Result<(), String>,
+) -> Result<(), String> {
+	for (target, name) in [
+		(Target::JavaScript, fa_conformance::Target::Bun),
+		(Target::Native, fa_conformance::Target::Native),
+	] {
+		if expected.concern(name) {
+			check(target).map_err(|message| format!("target {name:?}: {message}"))?;
+		}
+	}
+	Ok(())
 }
 
 fn check_execution(
 	path: &Path,
-	compilation: Compilation,
-	expected: fa_conformance::Expectations,
+	compilation: &Compilation,
+	expected: &Expectations,
+	target: Target,
 ) -> Result<(), String> {
 	let announces_error = expected
 		.diagnostics
@@ -87,7 +105,13 @@ fn check_execution(
 	expected
 		.compare(&run)
 		.map_err(|message| format!("interpreter: {message}\n{program}"))?;
+	match target {
+		Target::JavaScript => run_javascript(path, program, expected),
+		Target::Native => run_native(program, expected),
+	}
+}
 
+fn run_javascript(path: &Path, program: &Program, expected: &Expectations) -> Result<(), String> {
 	for (style, name) in [(Style::Direct, "direct"), (Style::Presented, "presented")] {
 		let javascript =
 			fa_codegen_js::generate(program, style).map_err(|refusal| refusal.to_string())?;
@@ -97,6 +121,27 @@ fn check_execution(
 		expected
 			.compare(&run_with_bun(&module))
 			.map_err(|message| format!("JavaScript, {name} style: {message}\n{javascript}"))?;
+	}
+	Ok(())
+}
+
+/// Until level 4 is complete, the generator refuses what it cannot compile yet.
+fn run_native(program: &Program, expected: &Expectations) -> Result<(), String> {
+	let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+	let executable = folder.path().join("program");
+	for optimize in [false, true] {
+		let options = Options {
+			optimize,
+			// The other run finds the blocks that are never released.
+			checked: !optimize,
+		};
+		match build(program, options, &executable) {
+			Err(Failure::Unsupported(_)) => return Ok(()),
+			built => built.map_err(|failure| format!("{failure}\n{program}"))?,
+		}
+		expected
+			.compare(&run_executable(&executable))
+			.map_err(|message| format!("{options:?}: {message}\n{program}"))?;
 	}
 	Ok(())
 }
@@ -129,10 +174,7 @@ fn modules_keep_their_own_names_locations_and_expectations() {
 fn check_modules(folder: &Path) -> Result<(), String> {
 	let entry = folder.join("main.fa");
 	let project = Project::standalone(&entry).unwrap();
-	let compilation = project
-		.compile(Target::JavaScript, true)
-		.map_err(|error| error.to_string())?;
-	let mut expectations = fa_conformance::Expectations::default();
+	let mut expectations = Expectations::default();
 	let mut expected = Vec::new();
 	for file in fa_conformance::programs(folder) {
 		let source = fs::read_to_string(&file).unwrap();
@@ -147,6 +189,7 @@ fn check_modules(folder: &Path) -> Result<(), String> {
 		}
 		expectations.diagnostics.append(&mut case.diagnostics);
 		if file == entry {
+			expectations.target = case.target;
 			expectations.prints = case.prints;
 			// A stop names its file relative to the program directory in the fixture.
 			for line in &mut case.stderr {
@@ -158,19 +201,16 @@ fn check_modules(folder: &Path) -> Result<(), String> {
 			expectations.exit = case.exit;
 		}
 	}
-	check_diagnostics(&compilation, expected)?;
-	if let Some(program) = &compilation.program {
-		round_trip(program);
-		let native = project
-			.compile(Target::Native, true)
+	on_each_target(&expectations, |target| {
+		let compilation = project
+			.compile(target, true)
 			.map_err(|error| error.to_string())?;
-		let native_program = native
-			.program
-			.as_ref()
-			.ok_or_else(|| format!("no native IR:\n{}", native.rendered_diagnostics()))?;
-		round_trip(native_program);
-	}
-	check_execution(&entry, compilation, expectations)
+		check_diagnostics(&compilation, expected.clone())?;
+		if let Some(program) = &compilation.program {
+			round_trip(program);
+		}
+		check_execution(&entry, &compilation, &expectations, target)
+	})
 }
 
 fn check_diagnostics(
@@ -204,7 +244,7 @@ fn check_diagnostics(
 	Ok(())
 }
 
-fn round_trip(program: &fa_ir::Program) {
+fn round_trip(program: &Program) {
 	let text = program.to_string();
 	assert_eq!(fa_ir::parse(&text).unwrap(), *program, "{text}");
 }

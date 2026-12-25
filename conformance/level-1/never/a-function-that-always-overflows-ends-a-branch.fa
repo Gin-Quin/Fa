@@ -1,3 +1,4 @@
+-- target: bun
 -- Every path of `overflow` stops the program, so the `if` has the value of its other branch.
 function overflow = (start: Integer<min = 1>): Never => {
 	mutable total: Integer = start
@@ -13,5 +14,5 @@ console.log(half(3))
 console.log("never")
 -- prints: 5
 -- stderr: stop: integer overflow: 13510798882111488 doesn't fit in Integer
--- stderr:   at a-function-that-always-overflows-ends-a-branch.fa:5:3
+-- stderr:   at a-function-that-always-overflows-ends-a-branch.fa:6:3
 -- exit: 101

@@ -1,3 +1,4 @@
+-- target: bun
 function convert = (value: Int64): Integer throws ArithmeticError => try Integer(value)
 function output = (value: Int64): String => "{convert(value)}" catch error => error.message
 let items: Array<Int64> = [9007199254740991, 9007199254740992, -9007199254740992]

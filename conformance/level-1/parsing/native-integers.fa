@@ -1,0 +1,6 @@
+-- target: native
+function read = (text: String): Integer throws ParseError => try Integer.parse(text)
+console.log(try read("9223372036854775807"), try read("-9223372036854775808"))
+-- prints: 9223372036854775807 -9223372036854775808
+console.log(read("9223372036854775808") catch _error => -1, read("-9223372036854775809") catch _error => 1)
+-- prints: -1 1

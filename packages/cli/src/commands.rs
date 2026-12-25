@@ -1,6 +1,6 @@
 //! Each command: it reads its files, calls the driver or the formatter, and writes the results.
 
-mod bun;
+mod executable;
 mod sources;
 mod testing;
 
@@ -10,7 +10,8 @@ use std::path::Path;
 
 use fa_driver::{InternalError, SourceMap, render_diagnostics};
 
-use crate::arguments::{Command, HELP};
+use crate::arguments::{Command, HELP, Selection};
+use executable::Executable;
 
 /// Why a command fails.
 pub enum Failure {
@@ -58,20 +59,17 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		Command::Run {
 			selection,
 			arguments,
-			overflow_checks,
+			settings,
 		} => {
-			return bun::Module::new(&sources::runnable(selection, overflow_checks)?, "run")?
-				.run(&arguments);
+			let program = sources::runnable(selection, settings)?;
+			return Executable::new(&program, settings.target, "run")?.run(&arguments);
 		}
-		Command::Test {
-			files,
-			overflow_checks,
-		} => return testing::run(files, testing::Engine::Bun, overflow_checks),
+		Command::Test { files, settings } => return testing::run(files, false, settings),
 		Command::Build {
 			selection,
 			output,
-			overflow_checks,
-		} => sources::build(selection, output.as_deref(), overflow_checks)?,
+			settings,
+		} => sources::build(selection, output.as_deref(), settings)?,
 		Command::Format { files, check } => {
 			let files =
 				fa_driver::format_sources(&sources::cwd()?, &files).map_err(Failure::Message)?;
@@ -83,27 +81,26 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 			}
 			return Ok(status);
 		}
-		Command::Intermediate {
-			file,
-			overflow_checks,
-		} => {
-			let compilation = sources::compile_file(&file, overflow_checks, true)?.0;
-			print!("{}", compilation.program.ok_or(Failure::Reported)?);
+		Command::Intermediate { file, settings } => {
+			print!("{}", sources::runnable(Selection::File(file), settings)?);
 		}
-		Command::Interpret {
-			file,
-			overflow_checks,
-			..
-		} if fa_driver::is_test_file(&file) => {
-			return testing::run(vec![file], testing::Engine::Interpreter, overflow_checks);
+		Command::Llvm { file, settings } => {
+			let program = sources::runnable(Selection::File(file), settings)?;
+			let text = fa_driver::llvm(&program);
+			print!(
+				"{}",
+				text.map_err(|refusal| Failure::Message(refusal.to_string()))?
+			);
+		}
+		Command::Interpret { file, settings, .. } if fa_driver::is_test_file(&file) => {
+			return testing::run(vec![file], true, settings);
 		}
 		Command::Interpret {
 			file,
 			arguments,
-			overflow_checks,
+			settings,
 		} => {
-			let compilation = sources::compile_file(&file, overflow_checks, true)?.0;
-			let program = compilation.program.ok_or(Failure::Reported)?;
+			let program = sources::runnable(Selection::File(file), settings)?;
 			return Ok(fa_driver::interpret_with_arguments(
 				&program,
 				&arguments,

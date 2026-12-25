@@ -33,7 +33,12 @@ fn differences(path: &Path) -> Vec<String> {
 		Ok(expectations) => expectations,
 		Err(error) => return vec![error],
 	};
-	let checked = check_file(&tree, Target::JavaScript, &path.to_string_lossy());
+	let target = if expectations.concern(fa_conformance::Target::Bun) {
+		Target::JavaScript
+	} else {
+		Target::Native
+	};
+	let checked = check_file(&tree, target, &path.to_string_lossy());
 	let reported: Vec<&Diagnostic> = tree
 		.diagnostics
 		.iter()

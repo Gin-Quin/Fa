@@ -436,5 +436,5 @@ Use a task completion, channel, lock or program exit to determine observable ord
 
 Owner decision, 2026-12-13. Adopted for the first public alpha. See [installation](../documentation/getting-started/installation.md).
 
-- **One public command.** Users put only `fa` on their `PATH`. `fa` invokes the private `fa-native` helper only when an operation needs the LLVM backend for `native`, `native-freestanding` or `wasm`.
+- **One public command.** Users put only `fa` on their `PATH`. `fa` starts private tools only when an operation needs LLVM for `native`, `native-freestanding` or `wasm`. Since 2026-12-25 these are [the tools of LLVM itself](native-code.md#2-from-the-ir-to-a-program), stored beside Bun, and no longer a `fa-native` helper (decided by the lead).
 - **Host requirements.** Users need no separate Bun or LLVM installation. Document remaining system dependencies per platform, including the C compiler driver and system libraries used to link hosted native executables.

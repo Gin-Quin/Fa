@@ -142,7 +142,7 @@ fn the_compiler_commands_need_a_command() {
 		outcome(
 			1,
 			"",
-			"fa: `fa compiler` needs a command: `ir` or `interpret`\n"
+			"fa: `fa compiler` needs a command: `ir`, `llvm` or `interpret`\n"
 		)
 	);
 }
@@ -166,6 +166,14 @@ fn an_option_that_is_not_built_yet_is_unknown() {
 		(
 			&["format", "main.fa", "--output=out"],
 			"unknown option `--output=out` for `fa format`",
+		),
+		(
+			&["run", "--target=web", "main.fa"],
+			"unknown target `web`: choose `bun` or `native`",
+		),
+		(
+			&["build", "main.fa", "--target=bun", "--target=native"],
+			"`--target` is given twice",
 		),
 	] {
 		assert_eq!(
@@ -403,6 +411,41 @@ fn build_writes_the_module_in_the_output_directory() {
 	assert_eq!(files(&folder), ["main.fa", "out"]);
 	assert_eq!(files(&folder.join("out/web/bun")), ["main.js"]);
 	assert_eq!(read(folder.join("out/web/bun/main.js")), module(HELLO));
+}
+
+#[test]
+fn the_native_target_gives_an_executable() {
+	let folder = folder(
+		"native",
+		&[("examples/main.fa", STOP), ("temporary/.keep", "")],
+	);
+	let stopped = outcome(
+		101,
+		"before\n9007199254740992\n",
+		"stop: integer overflow: 9223372036854775808 doesn't fit in Integer\n  at examples/main.fa:1:51\n",
+	);
+	let source = format!("{STOP}console.log(increment(9_223_372_036_854_775_807))\n");
+	fs::write(folder.join("examples/main.fa"), source).unwrap();
+	let temporary = folder.join("temporary");
+	let run = finish(
+		command(&folder, &["run", "--target=native", "examples/main.fa"])
+			.env("TMPDIR", &temporary)
+			.env("HOME", &folder),
+	);
+	assert_eq!(run, stopped);
+	assert_eq!(files(&temporary), [".keep"]);
+
+	let build = [
+		"build",
+		"--target=native",
+		"--overflow-checks=true",
+		"examples/main.fa",
+	];
+	assert_eq!(fa(&folder, &build), outcome(0, "", ""));
+	let executable = folder.join("examples/build/native/main");
+	assert_eq!(finish(&mut Command::new(executable)), stopped);
+	let llvm = fa(&folder, &["compiler", "llvm", "examples/main.fa"]);
+	assert!(llvm.output.contains("define i32 @fa_entry()"), "{llvm:?}");
 }
 
 #[test]

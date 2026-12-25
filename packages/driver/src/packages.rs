@@ -8,7 +8,7 @@ use fa_codebase_parser::{Codebase, FileKind, Root, SourceFile, discover, scan_wo
 
 use crate::configuration::Workspace;
 use crate::dependencies::Libraries;
-use crate::{Configuration, Project};
+use crate::{Configuration, Project, Target};
 
 #[derive(Debug)]
 pub struct Package {
@@ -20,19 +20,24 @@ pub struct Package {
 
 /// An explicit directory, the nearest package or the workspace's packages
 /// by declared name. Outside a project the CLI keeps its standalone mode.
-pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Package>>, String> {
+pub fn packages(
+	start: &Path,
+	selected: Option<&str>,
+	target: Target,
+) -> Result<Option<Vec<Package>>, String> {
 	let found = discover(start);
 	if let Some(path) = selected.map(|path| start.join(path))
 		&& path.join("package.fa").is_file()
 	{
 		let path = path.canonicalize().map_err(|error| error.to_string())?;
 		let workspace = discover(&path).workspace;
-		return Package::load(path, workspace.as_deref()).map(|package| Some(vec![package]));
+		return Package::load(path, workspace.as_deref(), target)
+			.map(|package| Some(vec![package]));
 	}
 	if let Some(path) = found.package
 		&& (selected.is_none() || found.workspace.is_none())
 	{
-		let package = Package::load(path, found.workspace.as_deref())?;
+		let package = Package::load(path, found.workspace.as_deref(), target)?;
 		if let Some(name) = selected
 			&& name != package.config.name
 		{
@@ -43,13 +48,13 @@ pub fn packages(start: &Path, selected: Option<&str>) -> Result<Option<Vec<Packa
 	let Some(workspace) = found.workspace else {
 		return Ok(None);
 	};
-	let defaults = Workspace::load(Some(&workspace))?;
+	let defaults = Workspace::load(Some(&workspace), target)?;
 	let found = scan_workspace(&workspace).map_err(|error| error.to_string())?;
 	if let Some(path) = found.nested.first() {
 		return Err(nested(path));
 	}
 	if found.packages.is_empty() && workspace.join("dependencies.fa").is_file() {
-		crate::dependencies::check(&workspace)?;
+		crate::dependencies::check(&workspace, target)?;
 	}
 	let mut all = BTreeMap::new();
 	for directory in found.packages {
@@ -83,8 +88,8 @@ fn nested(path: &Path) -> String {
 }
 
 impl Package {
-	fn load(directory: PathBuf, workspace: Option<&Path>) -> Result<Self, String> {
-		let config = Configuration::load(&directory, workspace)?;
+	fn load(directory: PathBuf, workspace: Option<&Path>, target: Target) -> Result<Self, String> {
+		let config = Configuration::load(&directory, workspace, target)?;
 		Self::configured(directory, config)
 	}
 
@@ -103,7 +108,7 @@ impl Package {
 		{
 			return Err(nested(&directory.join("package.fa")));
 		}
-		let libraries = Libraries::load(&directory)?;
+		let libraries = Libraries::load(&directory, config.target)?;
 		Ok(Self {
 			libraries,
 			directory,
@@ -113,7 +118,7 @@ impl Package {
 	}
 
 	/// A file outside the package's source roots remains a standalone program.
-	pub fn containing(path: &Path) -> Result<Option<(Self, String)>, String> {
+	pub fn containing(path: &Path, target: Target) -> Result<Option<(Self, String)>, String> {
 		let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
 		let Some(parent) = path.parent() else {
 			return Ok(None);
@@ -134,7 +139,7 @@ impl Package {
 			return Ok(None);
 		}
 		Ok(Some((
-			Self::load(directory, found.workspace.as_deref())?,
+			Self::load(directory, found.workspace.as_deref(), target)?,
 			relative,
 		)))
 	}

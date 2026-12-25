@@ -6,22 +6,23 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fa_driver::{Compilation, Configuration, Package, Project, Target};
+use fa_driver::{Compilation, Configuration, Package, Program, Project, Target, target_name};
 
-use crate::arguments::Selection;
+use crate::arguments::{Selection, Settings};
 
-use super::{Failure, write};
+use super::Failure;
+use super::executable::{emit, file_name};
 
 pub(super) fn cwd() -> Result<PathBuf, Failure> {
 	env::current_dir().map_err(|error| Failure::Message(error.to_string()))
 }
 
-pub fn packages(name: Option<&str>) -> Result<Option<Vec<Package>>, Failure> {
-	fa_driver::packages(&cwd()?, name).map_err(Failure::Message)
+pub fn packages(name: Option<&str>, target: Target) -> Result<Option<Vec<Package>>, Failure> {
+	fa_driver::packages(&cwd()?, name, target).map_err(Failure::Message)
 }
 
-fn selected(command: &str, name: Option<&str>) -> Result<Vec<Package>, Failure> {
-	packages(name)?.ok_or_else(|| {
+fn selected(command: &str, name: Option<&str>, target: Target) -> Result<Vec<Package>, Failure> {
+	packages(name, target)?.ok_or_else(|| {
 		Failure::Message(match name {
 			Some(name) => format!("no package named `{name}`"),
 			None => format!("`fa {command}` needs a file"),
@@ -29,54 +30,59 @@ fn selected(command: &str, name: Option<&str>) -> Result<Vec<Package>, Failure> 
 	})
 }
 
-pub fn compile(project: Project, checks: bool) -> Result<Compilation, Failure> {
-	let result = project.compile(Target::JavaScript, checks)?;
+fn compile(project: Project, target: Target, checks: bool) -> Result<Compilation, Failure> {
+	let result = project.compile(target, checks)?;
 	eprint!("{}", result.rendered_diagnostics());
 	Ok(result)
 }
 
 pub fn compile_file(
 	file: &str,
-	checks: Option<bool>,
+	settings: Settings,
 	default: bool,
 ) -> Result<(Compilation, u64), Failure> {
 	let path = Path::new(file);
 	if let Some((package, relative)) =
-		Package::containing(&cwd()?.join(path)).map_err(Failure::Message)?
+		Package::containing(&cwd()?.join(path), settings.target).map_err(Failure::Message)?
 	{
-		let compilation = compile_member(&package, &relative, checks, default)?;
+		let compilation = compile_member(&package, &relative, settings, default)?;
 		return Ok((compilation, package.config.timeout_ms));
 	}
 	let project = Project::standalone(path)
 		.map_err(|error| Failure::Message(format!("cannot read {file}: {error}")))?;
-	Ok((compile(project, checks.unwrap_or(default))?, 5000))
+	let checks = settings.overflow_checks.unwrap_or(default);
+	Ok((compile(project, settings.target, checks)?, 5000))
 }
 
 pub fn compile_member(
 	package: &Package,
 	path: &str,
-	checks: Option<bool>,
+	settings: Settings,
 	default: bool,
 ) -> Result<Compilation, Failure> {
 	let project = package.project(path).map_err(Failure::Message)?;
-	compile(
-		project,
-		checks.or(package.config.overflow_checks).unwrap_or(default),
-	)
+	let checks = settings.overflow_checks.or(package.config.overflow_checks);
+	compile(project, settings.target, checks.unwrap_or(default))
 }
 
 pub fn check(selection: Selection) -> Result<(), Failure> {
+	let settings = Settings {
+		target: Target::JavaScript,
+		overflow_checks: None,
+	};
 	let mut failed = false;
 	match selection {
 		Selection::File(file) => {
-			if !Configuration::check_file(&cwd()?.join(&file)).map_err(Failure::Message)? {
-				failed = compile_file(&file, None, true)?.0.has_errors();
+			if !Configuration::check_file(&cwd()?.join(&file), settings.target)
+				.map_err(Failure::Message)?
+			{
+				failed = compile_file(&file, settings, true)?.0.has_errors();
 			}
 		}
 		Selection::Packages(name) => {
-			for package in selected("check", name.as_deref())? {
+			for package in selected("check", name.as_deref(), settings.target)? {
 				for path in package.check_entries().map_err(Failure::Message)? {
-					failed |= compile_member(&package, path, None, true)?.has_errors();
+					failed |= compile_member(&package, path, settings, true)?.has_errors();
 				}
 			}
 		}
@@ -87,16 +93,15 @@ pub fn check(selection: Selection) -> Result<(), Failure> {
 	Ok(())
 }
 
-fn javascript(compiled: Compilation) -> Result<String, Failure> {
-	let program = compiled.program.ok_or(Failure::Reported)?;
-	Ok(fa_driver::javascript(&program)?)
+fn program(compiled: Compilation) -> Result<Program, Failure> {
+	compiled.program.ok_or(Failure::Reported)
 }
 
-pub fn runnable(selection: Selection, checks: Option<bool>) -> Result<String, Failure> {
+pub fn runnable(selection: Selection, settings: Settings) -> Result<Program, Failure> {
 	let compilation = match selection {
-		Selection::File(file) => compile_file(&file, checks, true)?.0,
+		Selection::File(file) => compile_file(&file, settings, true)?.0,
 		Selection::Packages(name) => {
-			let packages = selected("run", name.as_deref())?;
+			let packages = selected("run", name.as_deref(), settings.target)?;
 			let [package] = packages.as_slice() else {
 				return Err(Failure::Message("choose one package to run".into()));
 			};
@@ -109,27 +114,29 @@ pub fn runnable(selection: Selection, checks: Option<bool>) -> Result<String, Fa
 						package.config.name
 					))
 				})?;
-			compile_member(package, path, checks, true)?
+			compile_member(package, path, settings, true)?
 		}
 	};
-	javascript(compilation)
+	program(compilation)
 }
 
 pub fn build(
 	selection: Selection,
 	output: Option<&str>,
-	checks: Option<bool>,
+	settings: Settings,
 ) -> Result<(), Failure> {
+	let target = settings.target;
 	match selection {
 		Selection::File(file) => {
 			let source = Path::new(&file);
 			let name = source.file_stem().unwrap_or_default().to_string_lossy();
-			let module = javascript(compile_file(&file, checks, false)?.0)?;
+			let program = program(compile_file(&file, settings, false)?.0)?;
 			let output = output.map_or_else(|| source.with_file_name("build"), PathBuf::from);
-			write(&directory(output)?.join(format!("{name}.js")), &module)?;
+			let path = directory(output, target)?.join(file_name(&name, target));
+			emit(&program, target, true, &path)?;
 		}
 		Selection::Packages(name) => {
-			let packages = selected("build", name.as_deref())?;
+			let packages = selected("build", name.as_deref(), target)?;
 			let current = cwd()?;
 			let mut planned = BTreeMap::new();
 			for package in &packages {
@@ -138,45 +145,53 @@ pub fn build(
 					// library itself checks its modules without emitting code.
 					if (name.is_some() || current.starts_with(&package.directory))
 						&& let Some(path) = package.library()
-						&& compile_member(package, path, checks, false)?.has_errors()
+						&& compile_member(package, path, settings, false)?.has_errors()
 					{
 						return Err(Failure::Reported);
 					}
 					continue;
 				};
-				let module = javascript(compile_member(package, path, checks, false)?)?;
-				let target = match output {
+				let program = program(compile_member(package, path, settings, false)?)?;
+				let folder = match output {
 					Some(path) if packages.len() == 1 => PathBuf::from(path),
 					Some(path) => package.directory.join(path),
 					None => package.directory.join(&package.config.output),
 				};
 				// Canonicalize after creating the directory so distinct relative
 				// paths to one destination are detected before writing any module.
-				let path = directory(target)?;
+				let path = directory(folder, target)?;
 				let path = path
 					.canonicalize()
 					.map_err(|error| {
 						Failure::Message(format!("cannot resolve {}: {error}", path.display()))
 					})?
-					.join("main.js");
+					.join(application(&package.config.name, target));
 				let name = &package.config.name;
-				if let Some((other, _)) = planned.insert(path.clone(), (name, module)) {
+				if let Some((other, _)) = planned.insert(path.clone(), (name, program)) {
 					return Err(Failure::Message(format!(
 						"packages {other} and {name} both write {}. Choose separate output directories or build one package at a time",
 						path.display()
 					)));
 				}
 			}
-			for (path, (_, module)) in planned {
-				write(&path, &module)?;
+			for (path, (_, program)) in planned {
+				emit(&program, target, true, &path)?;
 			}
 		}
 	}
 	Ok(())
 }
 
-fn directory(output: PathBuf) -> Result<PathBuf, Failure> {
-	let directory = output.join("bun");
+/// The entry of a JavaScript build has one name. An executable has that of its package.
+fn application(package: &str, target: Target) -> String {
+	match target {
+		Target::JavaScript => file_name("main", target),
+		Target::Native => file_name(package, target),
+	}
+}
+
+fn directory(output: PathBuf, target: Target) -> Result<PathBuf, Failure> {
+	let directory = output.join(target_name(target));
 	fs::create_dir_all(&directory).map_err(|error| {
 		Failure::Message(format!("cannot create {}: {error}", directory.display()))
 	})?;

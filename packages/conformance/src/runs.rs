@@ -1,6 +1,6 @@
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use crate::Expectations;
 
@@ -10,6 +10,16 @@ pub struct Run {
 	pub standard_error: String,
 	/// The exit status, or `None` when a signal ended the process.
 	pub exit: Option<i32>,
+}
+
+impl Run {
+	fn of(output: &Output) -> Self {
+		Self {
+			standard_output: String::from_utf8_lossy(&output.stdout).into_owned(),
+			standard_error: String::from_utf8_lossy(&output.stderr).into_owned(),
+			exit: output.status.code(),
+		}
+	}
 }
 
 impl Expectations {
@@ -54,11 +64,17 @@ pub fn run_with_bun(module: &Path) -> Run {
 		.env_remove("FORCE_COLOR")
 		.output()
 		.unwrap_or_else(|error| panic!("cannot run Bun on {}: {error}", module.display()));
-	Run {
-		standard_output: String::from_utf8_lossy(&output.stdout).into_owned(),
-		standard_error: String::from_utf8_lossy(&output.stderr).into_owned(),
-		exit: output.status.code(),
-	}
+	Run::of(&output)
+}
+
+/// Runs a native program under a limit of time and of memory.
+pub fn run_executable(executable: &Path) -> Run {
+	let output = Command::new("bash")
+		.args(["-c", "ulimit -v 4000000; exec timeout 60 \"$0\""])
+		.arg(executable)
+		.output()
+		.unwrap_or_else(|error| panic!("cannot run {}: {error}", executable.display()));
+	Run::of(&output)
 }
 
 /// Bun, found through `PATH` or where its installer puts it.

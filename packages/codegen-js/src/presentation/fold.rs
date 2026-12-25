@@ -52,6 +52,12 @@ pub fn into(
 	{
 		return false;
 	}
+	// A function can return an object that it shares, with hidden fields.
+	if matches!(read, Expression::Copy { exact: true, .. })
+		&& matches!(value, Expression::Call { .. })
+	{
+		return false;
+	}
 	// Copying a literal can drop or reorder effects. An optional read may still
 	// share a record, so keep its name for the copy.
 	if matches!(read, Expression::Copy { .. })

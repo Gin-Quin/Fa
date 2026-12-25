@@ -251,6 +251,7 @@ const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
 
 // Keys compare recursively by SameValueZero. For ordinary map equality
 // the values retain IEEE comparison, including through nested records.
+// A record of the searched key can have hidden fields, unlike the key of the table on the left.
 const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
 	const pending = [[left, right]];
 	const visible = field => !field.startsWith('#');
@@ -272,7 +273,8 @@ const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
 			continue;
 		}
 		const fields = Object.keys(a).filter(visible);
-		if (fields.length !== Object.keys(b).filter(visible).length) return false;
+		const list = Array.isArray(a) || ArrayBuffer.isView(a);
+		if ((list || !key) && fields.length !== Object.keys(b).filter(visible).length) return false;
 		for (const field of fields) {
 			if (!Object.hasOwn(b, field)) return false;
 			pending.push([a[field], b[field]]);

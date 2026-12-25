@@ -13,3 +13,7 @@ let rows: Set<Array<Float>> = [[Float.nan], [Float.nan]]
 let data: Map<Integer, Float> = [(1, Float.nan)]
 let maps: Set<Map<Integer, Float>> = [copy data, copy data]
 console.log(rows.size, rows.includes([Float.nan]), data == data, maps.size) -- prints: 1 true false 1
+-- The start of a list is another key.
+mutable lists: Set<Array<Integer>> = [[], [1], [1, 2], [1]]
+lists.add([1, 2, 3])
+console.log(lists) -- prints: [[], [1], [1, 2], [1, 2, 3]]

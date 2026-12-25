@@ -1214,7 +1214,17 @@ impl<'program> Printer<'program> {
 					PRIMARY,
 				)
 			}
-			Expression::Copy { place, target } => self.copy(place, target),
+			Expression::Copy {
+				place,
+				target,
+				exact,
+			} => {
+				let outer = self.exact_copies;
+				self.exact_copies |= exact;
+				let copy = self.copy(place, target);
+				self.exact_copies = outer;
+				copy
+			}
 			Expression::ProjectCall {
 				callee,
 				target,
@@ -1723,6 +1733,7 @@ impl<'program> Printer<'program> {
 		let body = Expression::Copy {
 			place: ITEM.into(),
 			target: target.clone(),
+			exact: self.exact_copies,
 		};
 		self.iterate(
 			place,

@@ -587,7 +587,7 @@ impl<'program> Translator<'program> {
 						}
 						let value = self.argument(operand, ty);
 						if !matches!(operand, Operand::Move(_)) && ty.records().next().is_some() {
-							tree::copied(value, ty)
+							tree::copied(value, ty, false)
 						} else {
 							value
 						}
@@ -613,7 +613,8 @@ impl<'program> Translator<'program> {
 							taken.push(place.clone());
 							self.convert(&Operand::Borrow(place.clone()), target)
 						} else {
-							self.store(receiver, target, operand)
+							let stored = self.store(receiver, target, operand);
+							exact_key(record.value_type, target, stored)
 						}
 					})
 					.collect();
@@ -1212,10 +1213,7 @@ impl<'program> Translator<'program> {
 			} else {
 				right_type
 			};
-			let side = |place: &Place| Expression::Copy {
-				place: place.clone(),
-				target: target.clone(),
-			};
+			let side = |place: &Place| tree::copied(Expression::Place(place.clone()), target, true);
 			let sides = vec![side(left_place), side(right_place)];
 			let same = helper_call(Helper::TreeEqual, sides, false);
 			return if operator == Operator::Equal {
@@ -1265,16 +1263,22 @@ impl<'program> Translator<'program> {
 			tests.extend(record_guard(right, right_type, kind, equal));
 		}
 		if *first.value_type == Type::Bytes || first.value_type.key().is_some() {
+			let is_bytes = *first.value_type == Type::Bytes;
+			let side = |place: &Place| {
+				let place = Expression::Place(place.clone());
+				if is_bytes {
+					place
+				} else {
+					tree::copied(place, first.value_type, true)
+				}
+			};
 			let test = helper_call(
-				if *first.value_type == Type::Bytes {
+				if is_bytes {
 					Helper::EqualBytes
 				} else {
 					Helper::TableEqual
 				},
-				vec![
-					Expression::Place(left.clone()),
-					Expression::Place(right.clone()),
-				],
+				vec![side(left), side(right)],
 				false,
 			);
 			tests.push(if equal { test } else { test.negated() });
@@ -1373,7 +1377,8 @@ impl<'program> Translator<'program> {
 					.place_type(place)
 					.sequence()
 					.expect("validated sequence");
-				arguments.push(self.store(Receiver::Local(place.local), item, value));
+				let stored = self.store(Receiver::Local(place.local), item, value);
+				arguments.push(exact_key(self.place_type(place), item, stored));
 			}
 			return Expression::Call {
 				callee: tree::Callee::Builtin(change.method),
@@ -1510,7 +1515,7 @@ impl<'program> Translator<'program> {
 				.next()
 				.is_some()
 		{
-			return tree::copied(value, target);
+			return tree::copied(value, target, false);
 		}
 		value
 	}
@@ -1537,6 +1542,7 @@ impl<'program> Translator<'program> {
 			return Expression::Copy {
 				place: place.clone(),
 				target: target.clone(),
+				exact: false,
 			};
 		}
 		if let Some(place) = operand.place()
@@ -1585,7 +1591,7 @@ impl<'program> Translator<'program> {
 			&& (!self.shares(receiver, place.local)
 				|| converts_fields(self.place_type(place), target))
 		{
-			return tree::copied(value, target);
+			return tree::copied(value, target, false);
 		}
 		value
 	}
@@ -1777,6 +1783,18 @@ fn from_big(value: Expression, target: &Type) -> Expression {
 			callee: tree::Callee::Number,
 			arguments: vec![value],
 		}
+	}
+}
+
+/// A search in a table reads every field of its keys, including those that a shared object hides.
+fn exact_key(table: &Type, item: &Type, value: Expression) -> Expression {
+	if table
+		.key()
+		.is_some_and(|key| key.records().next().is_some())
+	{
+		tree::copied(value, item, true)
+	} else {
+		value
 	}
 }
 

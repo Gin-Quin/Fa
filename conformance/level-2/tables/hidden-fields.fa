@@ -1,0 +1,56 @@
+-- A value seen with fewer fields keeps none of the others in a copy, a key or a comparison
+type Small = { name: String }
+type Big = { name: String, size: Integer }
+type Shape = Union { Circle = Small, Square }
+type Item = { small: Small, count: Integer }
+type Node = { name: String, next: Node? }
+type WideNode = { name: String, size: Integer, next: WideNode? }
+
+function makeBig = (size: Integer): Big => Big { name = "a", size }
+function narrow = (): Small => makeBig(1)
+
+function keys = (value: Small) => {
+	let plain = Small { name = "a" }
+	mutable set: Set<Small> = [plain]
+	console.log(value is in set) -- prints: true
+	set.add(value)
+	set.add(narrow())
+	console.log(set) -- prints: [{ name = "a" }]
+	mutable counts: Map<Small, Integer> = []
+	for item in [value, plain, narrow()] {
+		counts[item] = (counts.get(item) ?? 0) + 1
+	}
+	console.log(counts, counts.get(plain)) -- prints: [({ name = "a" }, 3)] 3
+	counts.delete(value)
+	console.log(counts.size) -- prints: 0
+}
+
+function nestedKeys = (value: Small, values: Array<Small>) => {
+	let plain = Small { name = "a" }
+	let shapes: Set<Shape> = [Shape.Circle(value), Shape.Circle(plain)]
+	let items: Set<Item> = [{ small = value, count = 1 }, { small = narrow(), count = 1 }]
+	let pairs: Set<Tuple<Small, Integer>> = [(value, 1), (plain, 1)]
+	let arrays: Set<Array<Small>> = [copy values, [plain], values[..]]
+	let maps: Set<Map<String, Small>> = [[("key", value)], [("key", plain)]]
+	let options: Set<Small?> = [value, plain, none]
+	console.log(shapes.size, items.size, pairs.size, arrays.size, maps.size, options.size) -- prints: 1 1 1 1 1 2
+}
+
+function contents = (left: Small, right: Small) => {
+	let first: Map<String, Small> = [("key", left)]
+	let second: Map<String, Small> = [("key", right)]
+	console.log(first == second, first) -- prints: true [("key", { name = "a" })]
+	console.log({ size = 9, ...left })  -- prints: { size = 9, name = "a" }
+}
+
+function nodes = (node: Node) => {
+	let set: Set<Node> = [copy node, { name = "a", next = none }]
+	console.log(set) -- prints: [{ name = "a", next = none }]
+}
+
+let big = makeBig(1)
+keys(big)
+nestedKeys(big, [makeBig(1)])
+contents(big, makeBig(2))
+let wide: WideNode = { name = "a", size = 1, next = none }
+nodes(wide)

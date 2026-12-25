@@ -9,7 +9,7 @@ use crate::checked::{
 	Block, Category, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, LocalId,
 	ObjectPart, Statement, Type, Types, UnionId,
 };
-use crate::facts::{Condition, Facts, Origin, Proof, Side};
+use crate::facts::{Condition, Facts, Origin, Side};
 use crate::intervals::Interval;
 use crate::object_unions::Discriminant;
 use crate::scopes::Body;
@@ -457,8 +457,7 @@ impl Side {
 	}
 
 	pub fn may_equal(self, facts: &Facts, number: Integer) -> bool {
-		self.interval.contains(Interval::exact(number))
-			&& facts.prove_condition(&self.at_position(number)) != Proof::Never
+		self.interval.contains(Interval::exact(number)) && facts.may_hold(&self.at_position(number))
 	}
 
 	/// A remembered test can exclude a position inside the interval.

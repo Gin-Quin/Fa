@@ -865,11 +865,8 @@ impl Facts {
 
 	/// A condition holds exactly when its false outcome is never reached.
 	pub fn prove_condition(&self, condition: &Condition) -> Proof {
-		// Dead code is still checked, and its constants still go through IR validation.
 		if !self.is_reached {
-			let mut facts = self.clone();
-			facts.is_reached = true;
-			return facts.prove_condition(condition);
+			return self.revived().prove_condition(condition);
 		}
 		let (when_true, when_false) = self.outcomes(condition);
 		if !when_false.is_reached() {
@@ -909,6 +906,32 @@ impl Facts {
 				when_true.keep(condition, 1);
 				(when_true, when_false)
 			}),
+		}
+	}
+
+	/// Whether the condition can be true. Unlike `outcomes`, a conjunction never joins the ways
+	/// to be false: a union asks this for each of its alternatives at each read.
+	pub fn may_hold(&self, condition: &Condition) -> bool {
+		if !self.is_reached {
+			return self.revived().may_hold(condition);
+		}
+		self.when_true(condition).is_reached
+	}
+
+	/// Dead code is still checked, and its constants still go through IR validation.
+	fn revived(&self) -> Facts {
+		let mut facts = self.clone();
+		facts.is_reached = true;
+		facts
+	}
+
+	fn when_true(&self, condition: &Condition) -> Facts {
+		match condition {
+			Condition::And(left, right) => match self.decided(condition) {
+				Some((when_true, _)) => when_true,
+				None => self.when_true(left).when_true(right),
+			},
+			_ => self.outcomes(condition).0,
 		}
 	}
 

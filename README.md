@@ -19,7 +19,7 @@ function loadScore = (): Integer throws ApiError requires session: Session => {
 
 The compiler is being rebuilt from a clean base, one language level at a time. Each step lands with its tests before the next one starts. The [compiler architecture](design/compiler-architecture.md) describes the pipeline and where the rebuild stands.
 
-[Level 0](design/tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md), [level 1](design/tasks/Implement%20language%20level%201.md), [level 2](design/tasks/Implement%20language%20level%202.md) and [level 3](design/tasks/Implement%20language%20level%203.md) run on the reference interpreter and on Bun. Level 2 includes multi-file modules, packages, generics, methods, function values, destructuring, maps and sets. Level 3 adds [references](conformance/level-3/references/), [moves](conformance/level-3/moves/), [effects](conformance/level-3/effects/), [requirements](conformance/level-3/requirements/), recursive types and [destructors](conformance/level-3/destroy/). The [native engine](design/tasks/Implement%20language%20level%204.md) comes next. The documentation also covers planned features.
+[Level 0](design/tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md), [level 1](design/tasks/Implement%20language%20level%201.md), [level 2](design/tasks/Implement%20language%20level%202.md) and [level 3](design/tasks/Implement%20language%20level%203.md) run on the reference interpreter and on Bun. Level 2 includes multi-file modules, packages, generics, methods, function values, destructuring, maps and sets. Level 3 adds [references](conformance/level-3/references/), [moves](conformance/level-3/moves/), [effects](conformance/level-3/effects/), [requirements](conformance/level-3/requirements/), recursive types and [destructors](conformance/level-3/destroy/). The [native engine](design/tasks/Implement%20language%20level%204.md) is in progress. The documentation also covers planned features.
 
 Use [explicit paths](documentation/architecture/modules.md#import-rules) to reach another file. For example, call `folder.greet("Ada")` or declare `use greet = folder.greet`. The path `root.greet` always starts at the source root. Package dependencies live under `deps`.
 
@@ -167,7 +167,7 @@ just test
 
 ## Browsing tasks
 
-The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 3 is complete and level 4 comes next. The [incremental compilation design](design/incremental-compilation.md) describes its module boundaries. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
+The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 3 is complete and level 4, the native engine, is in progress. The [incremental compilation design](design/incremental-compilation.md) describes its module boundaries. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
 
 | Find | Command |
 | --- | --- |

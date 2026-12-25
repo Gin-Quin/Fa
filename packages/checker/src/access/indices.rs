@@ -129,6 +129,16 @@ impl Index {
 		self.facts.written = Some(written.map_or_else(Selection::every, Selection::One));
 	}
 
+	/// Any index that this expression can compute.
+	pub(super) fn repeated(&mut self) {
+		if !same_literal(self.key(), self.key()) {
+			self.facts = IndexFacts {
+				written: Some(Selection::every()),
+				..IndexFacts::default()
+			};
+		}
+	}
+
 	pub(crate) fn position(&self) -> Option<Side> {
 		if self.facts.first.is_some() && self.facts.first == self.facts.last {
 			return self.facts.first;

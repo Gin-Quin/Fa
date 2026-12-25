@@ -18,6 +18,7 @@ use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
 mod arguments;
 mod composition;
 mod console;
+mod cycles;
 mod declarations;
 mod effects;
 mod environment;
@@ -26,6 +27,7 @@ mod lambdas;
 mod local;
 mod methods;
 mod partial;
+mod recursion;
 mod values;
 mod variadic;
 
@@ -701,7 +703,9 @@ impl<'tree> Checker<'tree> {
 			return;
 		}
 		self.in_function(function, |checker| {
-			checker.once(Some(function), |checker| checker.check_body(function))
+			checker.once(Some(function), |checker| {
+				checker.check_recursive(function);
+			});
 		});
 	}
 
@@ -1520,6 +1524,7 @@ impl<'tree> Checker<'tree> {
 			}
 			self.inferring = inferring;
 		}
+		self.assume_access(function);
 		Some(())
 	}
 

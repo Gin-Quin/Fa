@@ -84,7 +84,8 @@ impl<'tree> Checker<'tree> {
 		if body.local(source)?.capture_from.is_some() {
 			return self.store_selection(selected);
 		}
-		selected.value = self.direct_instance(body, (id, selected.position), selected.value.span())?;
+		selected.value =
+			self.direct_instance(body, (id, selected.position), selected.value.span())?;
 		Some(())
 	}
 
@@ -101,7 +102,6 @@ impl<'tree> Checker<'tree> {
 			let local = body.temporary(span, entry.value.value_type)?;
 			body.direct_instances.insert(slot, local);
 			bind_function(body, local, entry.declaration.clone()?, &entry.value)?;
-			body.access.captures.share(local, entry.writes.clone());
 			local
 		};
 		if self.loops.rehearsing.is_none() {
@@ -133,9 +133,9 @@ impl<'tree> Checker<'tree> {
 		let table = self.generics.callbacks.get_mut(&selected.table)?;
 		table.escapes = true;
 		// The callback of an abstract check has a type but no closure.
-		if let Some(entry) = table.entries.get(selected.position) {
-			let writes = entry.writes.clone();
-			self.reject_captured_writes(&writes);
+		let entry = table.entries.get(selected.position);
+		if let Some(declaration) = entry.and_then(|entry| entry.declaration.clone()) {
+			self.reject_captured_writes(&declaration.writes);
 		}
 		Some(())
 	}
@@ -256,7 +256,6 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(usize, Type)> {
 		let mut captures = Captures::default();
 		let mut declaration = None;
-		let mut writes = Vec::new();
 		let parameters = syntax::function_generics(self.tree, statement);
 		let (generic, interface) = arguments.split_at(parameters.len());
 		let expected = match interface {
@@ -272,10 +271,7 @@ impl<'tree> Checker<'tree> {
 			checker.bind_generic_arguments(parameters, slots, span)?;
 			captures.check(&scope, |scope| {
 				let expected = expected.as_ref();
-				let value =
-					checker.with_declaration(scope, statement, expected, false, &mut declaration)?;
-				writes = scope.access.captures.called(&value.expression);
-				Some(value)
+				checker.with_declaration(scope, statement, expected, false, &mut declaration)
 			})
 		})?;
 		if interface.is_empty()
@@ -294,7 +290,6 @@ impl<'tree> Checker<'tree> {
 			arguments,
 			value: value.expression,
 			declaration,
-			writes,
 		});
 		callback.captures.add(captures);
 		Some((position, ty))

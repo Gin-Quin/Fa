@@ -5,6 +5,7 @@
 use fa_parser::SourceSpan;
 
 use super::DefaultArgument;
+use crate::access::Write;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	Expression, ExpressionKind, FunctionId, FunctionType, LocalId, Statement, Type,
@@ -24,9 +25,8 @@ pub(crate) struct LocalFunction {
 	pub public: Type,
 	pub defaults: Vec<Option<DefaultArgument>>,
 	pub borrowed: Vec<bool>,
-	/// While its own body is checked, a callback is known to be borrowed only
-	/// when a recursive call forwards the parameter in its own position.
-	pub unfinished: bool,
+	/// What a call changes around the declaration.
+	pub writes: Vec<Write>,
 	/// The function again, for callbacks that change what it lends them.
 	pub instances: Option<Instances>,
 }
@@ -54,25 +54,6 @@ impl LocalFunction {
 			}
 		}
 		checker.types.function_type(signature)
-	}
-
-	fn borrows(
-		&self,
-		checker: &Checker,
-		body: &Body,
-		function: &Expression,
-		(position, argument): (usize, Option<usize>),
-	) -> bool {
-		if self.borrowed.get(position) != Some(&true) {
-			return false;
-		}
-		!self.unfinished
-			|| matches!(function.kind, ExpressionKind::Local(local)
-				if body.local(local).is_some_and(|state| state.capture_from.is_none()))
-				&& argument.is_some_and(|argument| {
-					matches!(syntax::view(checker.tree, argument), syntax::View::Name(name)
-						if body.lookup(checker.text(name)) == Some(LocalId(position as u32)))
-				})
 	}
 
 	fn supply(
@@ -433,7 +414,7 @@ impl<'tree> Checker<'tree> {
 			.chain(interface.variadic.then_some((fixed, None)))
 		{
 			let ty = interface.parameters[position];
-			let borrowed = declaration.borrows(self, body, &function.expression, (position, index));
+			let borrowed = declaration.borrowed.get(position) == Some(&true);
 			let value = self.after_arguments(body, &held, |checker, body| match index {
 				Some(index) if borrowed => checker.borrowed_argument(body, index, Wants::Type(ty)),
 				Some(index) => checker.value(body, index, Wants::Type(ty)),

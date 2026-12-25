@@ -3,6 +3,7 @@
 
 use fa_parser::SourceSpan;
 
+use crate::access::Write;
 use crate::check::Checker;
 use crate::checked::{Integer, LocalId};
 use crate::facts::Side;
@@ -74,14 +75,8 @@ impl<'tree> Checker<'tree> {
 					body.access.views.insert(local, view);
 				}
 			}
-			let mut writes = outer.access.captures.changes(source);
-			for write in &mut writes {
-				write.source = self.environment(body, outer, write.source)?;
-				write.detach(body, |local| body.capture_of(local));
-			}
-			if !writes.is_empty() {
-				body.access.captures.share(local, writes);
-			}
+			let writes = outer.access.captures.changes(source);
+			self.share_writes(body, outer, local, writes)?;
 			for &source in outer.borrowed_captures.get(&source).into_iter().flatten() {
 				let shared = self.environment(body, outer, source)?;
 				body.borrowed_captures
@@ -91,6 +86,41 @@ impl<'tree> Checker<'tree> {
 			}
 			self.share_code(body, outer, (local, source))?;
 		}
+		Some(())
+	}
+
+	/// A recursive call uses again all that the body captures.
+	pub(super) fn share_recursion(
+		&mut self,
+		body: &mut Body<'tree>,
+		outer: &Body<'tree>,
+		own: LocalId,
+	) -> Option<()> {
+		let captures: Vec<_> = (0..body.locals.len() as u32)
+			.map(LocalId)
+			.filter(|local| body.locals[local.0 as usize].capture_from.is_some())
+			.collect();
+		let references = captures.iter().copied();
+		let references = references.filter(|&local| body.facts.references.contains(local));
+		body.borrowed_captures.insert(own, references.collect());
+		body.access.recurses(own, captures);
+		let known = body.local(own)?.local_function.as_ref();
+		let writes = known.map_or_else(Vec::new, |known| known.writes.clone());
+		self.share_writes(body, outer, own, writes)
+	}
+
+	fn share_writes(
+		&mut self,
+		body: &mut Body<'tree>,
+		outer: &Body<'tree>,
+		local: LocalId,
+		mut writes: Vec<Write>,
+	) -> Option<()> {
+		for write in &mut writes {
+			write.source = self.environment(body, outer, write.source)?;
+			write.detach(body, |local| body.capture_of(local));
+		}
+		body.access.captures.share(local, writes);
 		Some(())
 	}
 

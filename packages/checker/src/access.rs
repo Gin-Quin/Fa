@@ -234,6 +234,45 @@ impl Access {
 		self.changes.len() != before
 	}
 
+	/// Whether a call that assumed these effects saw all the actual ones.
+	pub(crate) fn includes(&self, actual: &Self) -> bool {
+		actual
+			.requirements
+			.iter()
+			.all(|ty| self.requirements.contains(ty))
+			&& (actual.changes.iter())
+				.all(|effect| self.changes.iter().any(|known| known.covers(effect)))
+	}
+
+	/// What a recursive function can change if a pass over its body finds this when each of
+	/// its calls changes `known`. Every call computes its own indexes. A path can also go one
+	/// field deeper at each pass, so one that is not `exact` changes its whole root.
+	pub(crate) fn repeated(&self, known: &Self, exact: bool) -> Self {
+		let mut access = Self {
+			changes: known.changes.clone(),
+			..self.clone()
+		};
+		for effect in &self.changes {
+			if access.changes.iter().any(|e| e.covers(effect)) {
+				continue;
+			}
+			let mut effect = effect.clone();
+			if !exact {
+				effect.path.clear();
+				effect.invalidates = false;
+			}
+			for step in &mut effect.path {
+				if let Step::Item(item) = step
+					&& item.bounds().is_none()
+				{
+					*item = Selection::every();
+				}
+			}
+			access.changes.push(effect);
+		}
+		access
+	}
+
 	/// Add what a callback changes in modules beyond its declared type. The
 	/// result is false if it also changes a value that its caller lends.
 	pub(crate) fn include_shared(&mut self, declared: &Self, actual: &Self) -> bool {

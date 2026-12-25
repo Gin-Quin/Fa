@@ -1,0 +1,103 @@
+-- A recursive call changes what its body changes, which only the end of the body tells.
+function inferred = (depth: Integer, items: Array<Integer>): Void => if depth > 0 {
+	if items.length > 0 {
+		inferred(depth - 1, items)
+		console.log(items.length, items[0]) -- error: E-ERR-3
+	}
+} else { items.clear() }
+
+function swapped = (depth: Integer, first: Array<Integer>, second: Array<Integer>): Void =>
+	if depth > 0 {
+		if second.length > 0 {
+			swapped(depth - 1, second, first)
+			console.log(second[0]) -- error: E-ERR-3
+		}
+	} else { first.clear() }
+
+type Lists = { values: Array<Integer> }
+function lend = (depth: Integer, lists: Lists, change: (lists: Lists) => Void): Void => {
+	if depth > 0 and lists.values.length > 0 {
+		lend(depth - 1, lists, change)
+		console.log(lists.values[0]) -- error: E-ERR-3
+	} else { change(lists) }
+}
+
+function captured = () => {
+	mutable items = [[1]]
+	function walk = (depth: Integer): Void => {
+		if depth <= 0 {
+			items.clear()
+		} else {
+			if items.length > 0 {
+				use first = items[0]
+				walk(depth - 1)
+				console.log(first) -- error: REF001
+			}
+		}
+	}
+	walk(1)
+}
+
+function reused = (items: Array<Array<Integer>>) mutates items => {
+	if items.length > 0 {
+		use first = items[0]
+		function walk = (depth: Integer): Void => {
+			if depth > 0 {
+				console.log(first)
+				items.clear()
+				walk(depth - 1) -- error: REF001
+			}
+		}
+		walk(2)
+	}
+}
+
+function aliased = () => {
+	mutable items = [1]
+	function walk = (depth: Integer, other: Array<Integer>): Void mutates other => {
+		if depth > 0 { walk(depth - 1, items) } -- error: REF013
+		if items.length > 0 {
+			other.clear()
+			console.log(items[0])
+		}
+	}
+	mutable other = [2]
+	walk(1, other)
+}
+
+-- The effects of a cycle of functions are those of all its bodies.
+function even = (depth: Integer, items: Array<Integer>): Void =>
+	if depth > 0 { odd(depth - 1, items) } else { items.clear() }
+function odd = (depth: Integer, items: Array<Integer>): Void => if depth > 0 {
+	if items.length > 0 {
+		even(depth - 1, items)
+		console.log(items[0]) -- error: E-ERR-3
+	}
+}
+
+type Visit = (lists: Lists) => Void
+mutable shared = Lists { values = [1] }
+function apply = (visit: Visit, depth: Integer): Void => {
+	if depth > 0 { relay(visit, depth - 1) }
+	visit(shared)
+}
+function relay = (visit: Visit, depth: Integer): Void => { apply(visit, depth) }
+function relayed = () mutates shared => {
+	apply((lists) => { lists.values.clear() }, 1)
+	if shared.values.length > 0 {
+		relay((lists) => { lists.values.clear() }, 1)
+		console.log(shared.values[0]) -- error: E-ERR-3
+	}
+}
+
+mutable items = [1]
+mutable grid = [[1]]
+mutable lists = Lists { values = [1] }
+inferred(2, items)
+swapped(2, items, [2])
+lend(2, lists, (lists) => { lists.values.clear() })
+captured()
+reused(grid)
+aliased()
+odd(2, items)
+relayed()

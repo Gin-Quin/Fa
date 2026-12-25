@@ -23,7 +23,7 @@ use crate::syntax;
 use crate::values::{Effects, Value, Wants};
 
 /// Which descendants can lose their storage on a successful write.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub enum Change {
 	/// The place gets another value.
 	Assign,
@@ -42,7 +42,7 @@ pub enum Change {
 
 /// Endpoints as they were before the call. A symbolic offset can
 /// prove disjointness even when the numeric intervals overlap.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Removal {
 	pub first: Side,
 	pub last: Option<Side>,

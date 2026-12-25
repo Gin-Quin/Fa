@@ -29,6 +29,36 @@ pub(crate) struct Write {
 }
 
 impl Write {
+	/// The same write by any number of calls, each with its own indexes and lengths.
+	fn repeated(&self) -> Self {
+		let mut write = self.clone();
+		for step in &mut write.path {
+			if let PathStep::Index(_, index) = step {
+				index.repeated();
+			}
+		}
+		match &mut write.change {
+			Change::Remove(_) => write.change = Change::Replace,
+			Change::Table { key, .. } => key.repeated(),
+			_ => {}
+		}
+		write
+	}
+
+	/// Add the writes that a pass over a recursive function finds.
+	pub(crate) fn include_repeated(known: &mut Vec<Self>, found: &[Self]) {
+		for write in found.iter().map(Self::repeated) {
+			let is_known = known.iter().any(|known| {
+				known.source == write.source
+					&& known.path == write.path
+					&& known.change == write.change
+			});
+			if !is_known {
+				known.push(write);
+			}
+		}
+	}
+
 	pub(super) fn places(&self, body: &Body, types: &Types) -> (LocalId, Vec<FieldPath>) {
 		body.expand_paths(types, self.source, &self.path)
 	}
@@ -95,14 +125,13 @@ impl Captures {
 	}
 
 	pub(crate) fn bind(&mut self, local: LocalId, expression: &Expression) {
-		let writes = self.called(expression);
-		if !writes.is_empty() {
-			self.locals.insert(local, writes);
-		}
+		self.share(local, self.called(expression));
 	}
 
 	pub(crate) fn share(&mut self, local: LocalId, writes: Vec<Write>) {
-		self.locals.insert(local, writes);
+		if !writes.is_empty() {
+			self.locals.insert(local, writes);
+		}
 	}
 
 	/// What a call of this local function can change around it.

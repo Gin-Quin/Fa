@@ -111,8 +111,15 @@ impl Code {
 
 impl AccessState {
 	/// A call of the function being checked runs no other code than its body.
-	pub(crate) fn recurses(&mut self, own: LocalId) {
-		self.known.0.insert(own, Code::default());
+	pub(crate) fn recurses(&mut self, own: LocalId, captures: Vec<LocalId>) {
+		let captures = captures.into_iter().collect();
+		self.known.0.insert(
+			own,
+			Code {
+				captures,
+				..Code::default()
+			},
+		);
 	}
 
 	pub(crate) fn knows(&mut self, function: LocalId, code: Code) {

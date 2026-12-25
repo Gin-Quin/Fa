@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use fa_parser::{Name, SourceSpan};
 
+use super::cycles::Cycles;
 use super::{DefaultArgument, FunctionEntry, Signature};
 use crate::check::Checker;
 use crate::checked::{FunctionId, Type};
@@ -22,6 +23,7 @@ pub(crate) struct Callbacks {
 	pending: Vec<(FunctionId, usize)>,
 	rejected: HashSet<(usize, usize)>,
 	calls: Vec<CallbackCall>,
+	pub(super) cycles: Cycles,
 }
 
 struct CallbackCall {
@@ -34,7 +36,7 @@ struct CallbackCall {
 
 impl Checker<'_> {
 	pub(crate) fn resolve_callbacks(&mut self) -> bool {
-		let mut changed = false;
+		let mut changed = self.resolve_cycles();
 		for (id, position) in self.callbacks.pending.drain(..) {
 			let entry = &self.functions[id.0 as usize];
 			if let Some(checked) = &entry.checked

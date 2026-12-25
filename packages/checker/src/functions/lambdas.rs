@@ -89,7 +89,7 @@ impl<'tree> Checker<'tree> {
 			public: value.value_type(),
 			defaults: Vec::new(),
 			borrowed: Vec::new(),
-			unfinished: false,
+			writes: outer.access.captures.called(&value.expression),
 			instances: None,
 		});
 		bind_function(outer, local, public, &value.expression)?;
@@ -128,12 +128,13 @@ impl<'tree> Checker<'tree> {
 		std::mem::swap(&mut self.loops, &mut loops);
 		// Its contract and control flow are local, but its result can depend
 		// on a call back into the enclosing declaration during inference.
+		self.rehearse_local(outer, index, expected, declaration);
 		let value = self.lambda_body(outer, index, expected, infer_result, declaration);
 		self.loops = loops;
 		value
 	}
 
-	fn lambda_body(
+	pub(super) fn lambda_body(
 		&mut self,
 		outer: &mut Body<'tree>,
 		index: usize,
@@ -142,6 +143,7 @@ impl<'tree> Checker<'tree> {
 		declaration: &mut Option<LocalFunction>,
 	) -> Option<Value> {
 		let span = self.span(index);
+		let known = declaration.take();
 		let signature = self.arrow_signature(index)?;
 		let name = match syntax::view(self.tree, index) {
 			syntax::View::Function { name, .. } => Some(name),
@@ -279,23 +281,26 @@ impl<'tree> Checker<'tree> {
 					contract: contract.clone(),
 				})
 			});
-			let public = ty.map(|public| LocalFunction {
-				alias: None,
-				public,
-				defaults: defaults.clone(),
-				borrowed: parameters
-					.iter()
-					.map(|ty| matches!(ty, Type::Function(_)))
-					.collect(),
-				unfinished: true,
-				instances: None,
+			let public = known.or_else(|| {
+				Some(LocalFunction {
+					alias: None,
+					public: ty?,
+					defaults: defaults.clone(),
+					borrowed: parameters
+						.iter()
+						.map(|ty| matches!(ty, Type::Function(_)))
+						.collect(),
+					writes: Vec::new(),
+					instances: None,
+				})
 			});
 			let ty = public.as_ref().map(|local| local.implementation_type(self));
 			let id = body
 				.declare(self.text(name), name.span(), LocalKind::Let, ty)
 				.ok()?;
-			body.locals[id.0 as usize].local_function = public.map(Box::new);
-			body.access.recurses(id);
+			let state = &mut body.locals[id.0 as usize];
+			state.local_function = public.map(Box::new);
+			state.direct_function = true;
 			Some(id)
 		} else {
 			None
@@ -304,6 +309,9 @@ impl<'tree> Checker<'tree> {
 		self.enclose(&mut body, outer, index, escapes);
 		if !escapes {
 			self.share_environment(&mut body, outer)?;
+		}
+		if let Some(own) = own {
+			self.share_recursion(&mut body, outer, own)?;
 		}
 		body.enclose();
 		let wants = match result {
@@ -375,7 +383,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
-		outer.access.captures.register(function, writes);
+		outer.access.captures.register(function, writes.clone());
 		let ty = self.types.function_type(FunctionType {
 			prints_arguments: false,
 			variadic,
@@ -390,7 +398,7 @@ impl<'tree> Checker<'tree> {
 				alias: None,
 				public: ty,
 				borrowed,
-				unfinished: false,
+				writes,
 				instances: None,
 				defaults,
 			};
@@ -511,7 +519,10 @@ pub(crate) fn bind_function(
 	declaration: LocalFunction,
 	value: &Expression,
 ) -> Option<()> {
-	outer.access.captures.bind(local, value);
+	outer
+		.access
+		.captures
+		.share(local, declaration.writes.clone());
 	let state = &mut outer.locals[local.0 as usize];
 	state.local_function = Some(Box::new(declaration));
 	state.direct_function = value.is_direct_closure();

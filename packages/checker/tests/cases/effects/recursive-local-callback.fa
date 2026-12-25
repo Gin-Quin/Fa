@@ -32,7 +32,7 @@ function checks = () => {
 		if depth > 0 {
 			kept.push(visit)
 			function again = (visit: Visit) => nested(visit, depth - 1)
-			again((n) => { total += n }) -- error: REF021
+			again((n) => { total += n }) -- error: REF013, REF021
 		}
 	}
 	nested((n) => console.log(n), 2)

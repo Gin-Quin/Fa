@@ -6,7 +6,6 @@ use std::rc::Rc;
 use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Context, Definition, Instance, Template, Usage};
-use crate::access::Write;
 use crate::check::Checker;
 use crate::checked::{
 	Category, Expression, ExpressionKind, FunctionId, FunctionType, LocalId, ObjectId, ObjectPart,
@@ -133,8 +132,6 @@ struct Entry {
 	arguments: Vec<Argument>,
 	value: Expression,
 	declaration: Option<LocalFunction>,
-	/// What a call changes around the declaration.
-	writes: Vec<Write>,
 }
 
 struct Selection {
@@ -765,7 +762,6 @@ impl<'tree> Checker<'tree> {
 			arguments,
 			value: value.expression,
 			declaration: None,
-			writes: Vec::new(),
 		});
 		callback.captures.add(captures);
 		Some((position, ty))

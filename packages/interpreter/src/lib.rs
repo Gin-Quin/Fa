@@ -117,10 +117,10 @@ fn execute<T: Send>(
 					function: program.function(function),
 					depth: 0,
 					children: Vec::new(),
-					locals: Vec::new(),
+					locals: vec![None; program.function(function).locals.len()],
 					references: HashMap::new(),
 					captures: RefCell::default(),
-					loans: Vec::new(),
+					lenders: Vec::new(),
 					scope: 0,
 					exposed: Vec::new(),
 					modules: HashMap::new(),
@@ -304,10 +304,8 @@ enum FloatFormat {
 #[derive(Clone)]
 enum Datum<'run> {
 	Selection(Option<Rc<[PathStep]>>),
-	/// A borrowed closure environment never exposes these slots as Fa data.
-	Live(LoanId),
-	/// The capture of a module value shares its slot with the functions that name it.
-	Module(fa_ir::FunctionId),
+	/// A borrowed closure environment never exposes a loan as Fa data.
+	Live(Rc<Loan<'run>>),
 	Forward(usize, Rc<Datum<'run>>),
 	/// The last typed store selects the numeric kind or the enumeration.
 	Integer(Integer, Option<&'run Type>),
@@ -656,9 +654,7 @@ impl Datum<'_> {
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
 			Self::Forward(..) | Self::Closure(..) => Kind::Function,
-			Self::Live(_) | Self::Module(_) => {
-				unreachable!("captured slot before parameter binding")
-			}
+			Self::Live(_) => unreachable!("captured slot before parameter binding"),
 			Self::Selection(_) => Kind::Selection,
 			Self::None => Kind::None,
 		}
@@ -696,9 +692,7 @@ impl Datum<'_> {
 			Self::Text(text) => output.write_units(&text.value),
 			Self::Record(..) => value.show(output),
 			Self::Forward(..) | Self::Closure(..) => output.write_str("<function>"),
-			Self::Live(_) | Self::Module(_) => {
-				unreachable!("captured slot before parameter binding")
-			}
+			Self::Live(_) => unreachable!("captured slot before parameter binding"),
 			Self::Selection(_) => output.write_str("<selection>"),
 			Self::None => output.write_str("none"),
 		}
@@ -843,11 +837,25 @@ struct Captured<'run> {
 
 /// The defining activation owns the slot. Only nonescaping callbacks
 /// may refer to it. Removing the activation removes its slots too.
-type LoanId = (usize, LocalId);
+type SlotId = (usize, LocalId);
 
-/// A single module environment follows execution down the call stack.
-/// Before a call the frame publishes its slots. Afterwards it refreshes
-/// them, including when a handler will see the callee's failure.
+/// The storage that a capture reads and writes through.
+#[derive(Clone, Copy, PartialEq)]
+enum Lender {
+	Slot(SlotId),
+	/// The functions that name a module value share it with the closures.
+	Module(fa_ir::FunctionId),
+}
+
+/// A borrowed capture designates a place of its lender. An activation keeps one
+/// slot for each lender, where all the captures below it meet.
+struct Loan<'run> {
+	lender: Lender,
+	value_type: &'run Type,
+	reference: Reference<'run>,
+}
+
+#[derive(Clone)]
 struct Reference<'run> {
 	place: Place,
 	/// Dense table positions can shift when a different key is removed.
@@ -855,10 +863,15 @@ struct Reference<'run> {
 	keys: Vec<(usize, Datum<'run>)>,
 }
 
+/// A single module environment follows execution down the call stack.
+/// Before a call the frame publishes its slots. Afterwards it refreshes
+/// them, including when a handler will see the callee's failure.
 struct Frame<'run, 'writer> {
 	children: Vec<Metered<'run, (fa_ir::FunctionId, Datum<'run>)>>,
-	captures: RefCell<HashMap<LoanId, Captured<'run>>>,
-	loans: Vec<(LocalId, LoanId)>,
+	captures: RefCell<HashMap<SlotId, Captured<'run>>>,
+	/// The lenders of the captures, with the types of their slots. These slots
+	/// follow the locals of the function. The flag tells that a capture can write.
+	lenders: Vec<(Lender, &'run Type, bool)>,
 	scope: usize,
 	exposed: Vec<(fa_ir::FunctionId, fa_ir::LocalId)>,
 	modules: HashMap<fa_ir::FunctionId, Datum<'run>>,
@@ -893,16 +906,15 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				slot.value = value.clone();
 			}
 		}
-		for &(id, key) in &self.loans {
-			if self.function.local(id).ownership != fa_ir::Ownership::Mutable {
-				continue;
+		let lent = self.locals.iter().skip(self.function.locals.len());
+		for (&(lender, _, writes), value) in self.lenders.iter().zip(lent) {
+			if let Lender::Slot(id) = lender
+				&& writes
+			{
+				let slot = self.captures.get_mut().get_mut(&id).expect("live capture");
+				slot.value = value.clone().expect("borrowed capture");
+				slot.changed = true;
 			}
-			let slot = self.captures.get_mut().get_mut(&key).expect("live capture");
-			slot.value = self.locals[id.index()]
-				.as_ref()
-				.expect("borrowed capture")
-				.clone();
-			slot.changed = true;
 		}
 		for &(id, slot) in &self.exposed {
 			if let Some(value) = &self.locals[slot.index()] {
@@ -911,28 +923,80 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		}
 	}
 
-	fn refresh(&mut self) -> Result<(), i32> {
-		let mut changes = Vec::new();
+	fn refresh(&mut self) {
 		for (&(scope, local), slot) in self.captures.get_mut().iter_mut() {
 			if scope == self.scope && slot.changed {
-				changes.push((local, slot.value.clone()));
+				self.locals[local.index()] = Some(slot.value.clone());
 				slot.changed = false;
 			}
 		}
-		for &(local, key) in &self.loans {
-			self.locals[local.index()] = Some(self.captures.borrow()[&key].value.clone());
-		}
-		for (local, value) in changes {
-			let place = local.into();
-			let positions = self.positions(&place)?.1;
-			*self.destination(&place, positions)? = value;
+		let lent = self.locals.iter_mut().skip(self.function.locals.len());
+		for (&(lender, ..), local) in self.lenders.iter().zip(lent) {
+			if let Lender::Slot(id) = lender {
+				*local = Some(self.captures.get_mut()[&id].value.clone());
+			}
 		}
 		for &(id, slot) in &self.exposed {
 			if let Some(value) = self.modules.get(&id) {
 				self.locals[slot.index()] = Some(value.clone());
 			}
 		}
-		Ok(())
+	}
+
+	fn slot_type(&self, slot: LocalId) -> &'run Type {
+		let locals = &self.function.locals;
+		locals.get(slot.index()).map_or_else(
+			|| self.lenders[slot.index() - locals.len()].1,
+			|local| &local.value_type,
+		)
+	}
+
+	/// Lend the storage behind a place, or its value when it designates nothing.
+	fn lend(&self, place: &Place) -> Result<Datum<'run>, i32> {
+		if self.absent(place.local) {
+			return Ok(Datum::None);
+		}
+		let reference = self.designate(self.frozen(place)?)?;
+		let slot = reference.place.local;
+		let lender = if let Some((id, _)) = self.exposed.iter().find(|(_, local)| *local == slot) {
+			Lender::Module(*id)
+		} else if let Some(index) = slot.index().checked_sub(self.function.locals.len()) {
+			self.lenders[index].0
+		} else {
+			let id = (self.scope, slot);
+			let captured = Captured {
+				value: self.locals[slot.index()].clone().expect("captured value"),
+				changed: false,
+			};
+			self.captures.borrow_mut().insert(id, captured);
+			Lender::Slot(id)
+		};
+		Ok(Datum::Live(Rc::new(Loan {
+			lender,
+			value_type: self.slot_type(slot),
+			reference,
+		})))
+	}
+
+	fn accept(&mut self, parameter: LocalId, loan: &Loan<'run>, writes: bool) {
+		let known = self.lenders.iter().position(|(l, ..)| *l == loan.lender);
+		let index = known.unwrap_or(self.lenders.len());
+		let slot = LocalId((self.function.locals.len() + index) as u32);
+		if known.is_none() {
+			let value = match loan.lender {
+				Lender::Slot(id) => self.captures.get_mut()[&id].value.clone(),
+				Lender::Module(id) => {
+					self.exposed.push((id, slot));
+					self.modules[&id].clone()
+				}
+			};
+			self.lenders.push((loan.lender, loan.value_type, false));
+			self.locals.push(Some(value));
+		}
+		self.lenders[index].2 |= writes;
+		let mut reference = loan.reference.clone();
+		reference.place.local = slot;
+		self.references.insert(parameter, reference);
 	}
 
 	/// The flow that ends the body: it completes, returns or fails, never breaks.
@@ -941,7 +1005,6 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		// locals run out of memory, never out of the memory of the machine.
 		let bytes = self.function.locals.len() * size_of::<Option<Datum>>();
 		let _locals = self.run.hold(bytes, || ())?;
-		self.locals.resize(self.function.locals.len(), None);
 		match self.block(&self.function.body)? {
 			Flow::Throw(error) => {
 				let errors = self.function.errors.as_ref().expect("validated failure");
@@ -952,16 +1015,15 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	}
 
 	fn verify_arguments(&mut self) -> Result<(), i32> {
+		self.locals.resize(self.function.locals.len(), None);
 		for (index, parameter) in self.function.parameters().iter().enumerate() {
-			let mut value = self.locals[index].take().expect("assigned argument");
-			if let Datum::Live(slot) = value {
-				value = self.captures.borrow()[&slot].value.clone();
-				self.loans.push((LocalId(index as u32), slot));
-			} else if let Datum::Module(id) = value {
-				value = self.modules[&id].clone();
-				self.exposed.push((id, LocalId(index as u32)));
+			let value = self.locals[index].take().expect("assigned argument");
+			if let Datum::Live(loan) = value {
+				let writes = parameter.ownership == fa_ir::Ownership::Mutable;
+				self.accept(LocalId(index as u32), &loan, writes);
+			} else {
+				self.locals[index] = Some(self.project(value, &parameter.value_type)?);
 			}
-			self.locals[index] = Some(self.project(value, &parameter.value_type)?);
 		}
 		Ok(())
 	}
@@ -1364,8 +1426,15 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		if matches!(datum, Datum::None) && !declared.has_none() {
 			return Err(self.outside(datum, declared));
 		}
+		let reference = self.designate(owner)?;
+		self.references.insert(local, reference);
+		Ok(())
+	}
+
+	/// Remember the keys on the way: the position of an entry can change.
+	fn designate(&self, owner: Place) -> Result<Reference<'run>, i32> {
 		let mut keys = Vec::new();
-		let mut ty = &self.function.local(owner.local).value_type;
+		let mut ty = self.slot_type(owner.local);
 		for (i, step) in owner.path.iter().enumerate() {
 			let (shape, selected) = step.resolve(ty).expect("checked path");
 			if let PathStep::Index(operand) = step
@@ -1381,9 +1450,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			}
 			ty = selected;
 		}
-		self.references
-			.insert(local, Reference { place: owner, keys });
-		Ok(())
+		Ok(Reference { place: owner, keys })
 	}
 
 	fn release_moves(&mut self, inputs: &[Operand]) -> Result<(), i32> {
@@ -1421,7 +1488,10 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	}
 
 	fn commit(&mut self, place: &Place, value: Datum<'run>) -> Result<Flow<'run>, i32> {
-		if place.path.is_empty() && !self.function.is_reference(place.local) {
+		if place.path.is_empty()
+			&& !self.function.is_reference(place.local)
+			&& !self.references.contains_key(&place.local)
+		{
 			self.locals[place.local.index()] = Some(value);
 		} else {
 			let (_, positions) = self.positions(place)?;
@@ -1484,7 +1554,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		let owner = reference.map(|r| &r.place);
 		let local = owner.unwrap_or(place).local.index();
 		let mut value = self.locals[local].as_ref().expect("assigned before read");
-		let mut value_type = &self.function.locals[local].value_type;
+		let mut value_type = self.slot_type(LocalId(local as u32));
 		let prefix = owner.map_or(&[][..], |place| place.path.as_slice());
 		for (i, step) in prefix.iter().chain(&place.path).enumerate() {
 			let (shape, selected) = step.resolve(value_type).expect("validated path");
@@ -1769,7 +1839,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				if !frame.children.is_empty() {
 					frame.drain()?;
 				}
-				self.receive(&mut frame)?;
+				self.receive(&mut frame);
 				self.write_back(function, &call.arguments, frame.locals)?;
 				Ok(match (forward, outcome) {
 					(Some(scope), Flow::Throw(error)) => Flow::Forward(scope, error),
@@ -1798,7 +1868,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			references: HashMap::new(),
 			children: Vec::new(),
 			captures: std::mem::take(&mut self.captures),
-			loans: Vec::new(),
+			lenders: Vec::new(),
 			scope: self.scope + 1,
 			exposed: Vec::new(),
 			modules: std::mem::take(&mut self.modules),
@@ -1809,14 +1879,14 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		}
 	}
 
-	fn receive(&mut self, frame: &mut Self) -> Result<(), i32> {
+	fn receive(&mut self, frame: &mut Self) {
 		frame.publish();
 		self.captures = std::mem::take(&mut frame.captures);
 		self.captures
 			.get_mut()
 			.retain(|(scope, _), _| *scope <= self.scope);
 		self.modules = std::mem::take(&mut frame.modules);
-		self.refresh()
+		self.refresh();
 	}
 
 	/// Siblings stay on the explicit stack while a child schedules its
@@ -1828,7 +1898,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			frame.children = std::mem::take(&mut self.children);
 			frame.verify_arguments()?;
 			frame.execute()?;
-			self.receive(&mut frame)?;
+			self.receive(&mut frame);
 			self.children = frame.children;
 		}
 		Ok(())
@@ -2105,25 +2175,8 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				let parameters = self.program.function(*id).parameters();
 				let captured = captures.iter().zip(parameters).map(|(operand, parameter)| {
 					let mut value = self.read_as(operand, &parameter.value_type)?;
-					if let Operand::Borrow(place) = operand
-						&& let Some((id, _)) =
-							self.exposed.iter().find(|(_, local)| *local == place.local)
-					{
-						value = Datum::Module(*id);
-					} else if let Operand::Borrow(place) = operand {
-						let slot = self
-							.loans
-							.iter()
-							.find(|(id, _)| *id == place.local)
-							.map_or((self.scope, place.local), |&(_, key)| key);
-						self.captures.borrow_mut().insert(
-							slot,
-							Captured {
-								value,
-								changed: false,
-							},
-						);
-						value = Live(slot);
+					if let Operand::Borrow(place) = operand {
+						value = self.lend(place)?;
 					}
 					Ok((value, false))
 				});

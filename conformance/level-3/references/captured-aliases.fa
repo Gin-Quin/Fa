@@ -1,0 +1,51 @@
+-- Two callbacks of one call capture the same place under different names. What
+-- the first one writes, the second one reads.
+type Point = { x: Integer }
+type Shape = { center: Point, points: Array<Point> }
+
+function run = (write: () => Void, read: () => Integer) => {
+	write()
+	console.log(read())
+}
+
+function show = () => {
+	mutable shape = Shape { center = Point { x = 1 }, points = [Point { x = 10 }, Point { x = 20 }] }
+	use center = shape.center
+	use coordinate = shape.center.x
+	run(() => { shape.center.x = 2 }, () => center.x) -- prints: 2
+	run(() => { center.x = 3 }, () => coordinate) -- prints: 3
+	run(() => { coordinate = 4 }, () => shape.center.x) -- prints: 4
+	run(() => { shape.center = Point { x = 5 } }, () => coordinate) -- prints: 5
+
+	-- Both names also meet inside one callback, and in a callback it creates.
+	run(() => { center.x += 1 }, () => {
+		shape.center.x += 10
+		run(() => { coordinate += 100 }, () => center.x)
+		coordinate + shape.center.x
+	})
+	-- prints: 116
+	-- prints: 232
+
+	use last = shape.points[1]
+	run(() => { last.x = 21 }, () => shape.points.get(1)?.x ?? 0) -- prints: 21
+	for point in shape.points {
+		run(() => { point.x += 1 }, () => last.x)
+		run(() => { for other in shape.points { other.x = 0 } }, () => point.x)
+	}
+	-- prints: 21
+	-- prints: 0
+	-- prints: 1
+	-- prints: 0
+	console.log(shape)
+	-- prints: { center = { x = 116 }, points = [{ x = 0 }, { x = 0 }] }
+}
+show()
+
+-- An alias of a module value follows the functions that change this value.
+mutable shape = { center = Point { x = 1 } }
+use center = shape.center
+function moveThen = (read: () => Integer): Integer mutates shape => {
+	shape.center.x += 1
+	read()
+}
+console.log(moveThen(() => center.x), moveThen(() => shape.center.x)) -- prints: 2 3

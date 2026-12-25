@@ -1930,13 +1930,23 @@ impl Builder<'_> {
 		}
 	}
 
-	fn closure(&self, function: FunctionId, mut values: Vec<Operand>) -> Value {
-		let captures = self.context.functions[function.index()]
+	fn closure(&mut self, function: FunctionId, mut values: Vec<Operand>) -> Value {
+		let context = self.context;
+		let captures = context.functions[function.index()]
 			.body
 			.locals
 			.iter()
 			.filter(|state| state.is_capture);
 		for (value, capture) in values.iter_mut().zip(captures) {
+			// An item of a loop is a place inside its collection. The closure
+			// needs a name for it, to read and change it when it runs.
+			if let Operand::Place(place) = value
+				&& !place.path.is_empty()
+			{
+				let place = place.clone();
+				let alias = self.borrow_at(Destination::Temporary, capture.value_type, place, None);
+				*value = Operand::Place(alias.into());
+			}
 			if capture.writes_through {
 				*value = Operand::Borrow(value.place().expect("writable capture").clone());
 			}
@@ -1969,7 +1979,9 @@ impl Builder<'_> {
 				})
 				.collect();
 			let ty = self.source[local.0 as usize].value_type;
-			let result = self.write(Destination::Temporary, ty, self.closure(*function, values));
+			let function = *function;
+			let value = self.closure(function, values);
+			let result = self.write(Destination::Temporary, ty, value);
 			built.insert(local, result);
 		}
 		built.remove(&root).expect("a direct function")

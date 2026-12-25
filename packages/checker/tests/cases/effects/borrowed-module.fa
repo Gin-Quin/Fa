@@ -3,3 +3,15 @@ type Visit = (item: Item) => Void
 mutable player = Item { score = 4 }
 function apply = (visit: Visit) => visit(player)
 apply((item) => { item.score += player.score }) -- error: REF013
+mutable shared: Item = { score = 1 }
+function renew = (): Integer mutates shared => {
+	shared = { score = 9 }
+	1
+}
+function raise = (): Integer mutates shared.score => {
+	shared.score += 1
+	2
+}
+function both = (item: Item, number: Integer) => console.log(item.score, number)
+both(shared, renew()) -- error: REF013
+both(shared, raise())

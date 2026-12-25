@@ -222,8 +222,9 @@ impl<'tree> Checker<'tree> {
 		let (ty, mut change) =
 			self.effect_path(body, (local, ty), effect, values, &mut path, span)?;
 		let mut fields = FieldChange::Store(None);
-		// The callee can only write what the narrowed argument holds.
-		if effect.path.is_empty() && !matches!(ty, Type::Union(_)) {
+		// The callee can only write what the narrowed argument holds. It can
+		// still assign the variable of a module value.
+		if matches!(change, Change::Replace) && !matches!(ty, Type::Union(_)) {
 			change = Change::Payload;
 			fields = FieldChange::Payload;
 		}

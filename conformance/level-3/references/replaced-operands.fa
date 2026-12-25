@@ -4,11 +4,6 @@ function clear = (items: Array<Integer>): Integer mutates items => {
 	items.clear()
 	5
 }
-mutable shared = [1, 2]
-function reset = (): Integer mutates shared => {
-	shared.clear()
-	6
-}
 function parameters = (box: Box, items: Array<Integer>) mutates box, items => {
 	show(items, clear(items))
 	show(box.items, clear(box.items))
@@ -25,7 +20,6 @@ function captured = () => {
 -- The call reads a variable after an argument has replaced its value.
 mutable items = [1, 2]
 show(items, clear(items)) -- prints: [] 5
-show(shared, reset())     -- prints: [] 6
 captured()                -- prints: [] 7
 
 -- And the same for a field, an item and a reference to one of them.

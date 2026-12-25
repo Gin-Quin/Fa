@@ -15,6 +15,11 @@ fn panicked(_: &core::panic::PanicInfo) -> ! {
 	stop::internal_error()
 }
 
+/// The division of 128-bit integers names this function in its unwinding tables. Nothing unwinds in
+/// a Fa program, so nothing calls it.
+#[unsafe(no_mangle)]
+extern "C" fn rust_eh_personality() {}
+
 unsafe extern "C" {
 	/// The entry of the program, written by the generator. Gives the exit status.
 	safe fn fa_entry() -> i32;

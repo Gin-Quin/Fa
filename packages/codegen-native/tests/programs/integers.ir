@@ -1,0 +1,23 @@
+-- prints: 4 97 100 -4 -2147483648
+-- exit: 101
+-- stderr: stop: integer overflow: 9223372036854775808 doesn't fit in Integer
+-- stderr:   at integers.fa:3:5
+file "integers.fa"
+entry main
+
+function next(n: NativeInteger): NativeInteger {
+	local result: NativeInteger = add(n, 1) or stop "Integer" at 3:5
+	return result
+}
+
+function main(): Void {
+	local a: Int32 = -7
+	local quotient: Int32 = floor_divide(a, 2)
+	local positive: Int32 = negate(quotient)
+	local wrapped: Integer<1, 100> = add(a, 4) or wrap
+	local nearest: Integer<1, 100> = subtract(100, a) or saturate
+	local power: Int32 = power(a, 99) or saturate
+	call console.log(positive, wrapped, nearest, quotient, power)
+	local last: NativeInteger = call next(9223372036854775807)
+	call console.log(last)
+}

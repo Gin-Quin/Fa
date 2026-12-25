@@ -140,7 +140,7 @@ A chain of recursive values must not use the stack. The release of a `Rec<n>` bl
 
 ## 6. Stops and limits
 
-A stop calls a runtime function that never returns: it writes what the program printed so far, then the [message](intermediate-representation.md#33-stops), and exits with 101. A checked operation uses the overflow instruction of LLVM when the range is a whole machine type. Otherwise it computes in a wider type and compares. The exact value of the message is computed again in the runtime.
+A stop calls a runtime function that never returns: it writes what the program printed so far, then the [message](intermediate-representation.md#33-stops), and exits with 101. A checked operation uses the overflow instruction of LLVM when the range is a whole machine type. Otherwise it computes in a wider type and compares: up to `i512`, for the product of two integers beyond 128 bits. The runtime computes the exact value of the message again from the operands.
 
 | Limit | How it is reached |
 | --- | --- |
@@ -183,7 +183,7 @@ A program that needs a construct not generated yet is refused with a message tha
 Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed LLVM.
 
 - **LLVM IR as text, not through the LLVM library.** The compiler stays in safe Rust, links nothing and needs no second executable. A trial compiled and linked a recursive program in 20 ms. The text is also what the tests compare. The previous engine linked LLVM 18 through bindings whose address operations are `unsafe`, and needed a separate `fa-native` helper.
-- **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library a small program stays under 15 KB.
+- **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library a small program stays under 25 KB, of which 12 KB print the exact result of an overflow.
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
 - **Reference counts only for what never changes**: text, big integers and the environments of closures. Everything else can change in place, so a copy of it is a real copy.

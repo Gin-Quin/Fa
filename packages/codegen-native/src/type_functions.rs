@@ -7,7 +7,7 @@ use std::fmt::{self, Display, Formatter};
 
 use fa_ir::{Kind, Type};
 
-use crate::layout::{Layout, Number, TAG, field_offset, payload_offset};
+use crate::layout::{Layout, Number, TAG, field_offset, integers, payload_offset};
 use crate::llvm::{BOOLEAN, Word, quoted};
 use crate::module::{Module, Writer};
 use crate::printing::Context;
@@ -28,6 +28,9 @@ pub enum TypeFunction {
 	Equal(Type, Type),
 	/// Adds the text of a value to the text under construction. `void (ptr value)`.
 	Print(Context, Type),
+	/// Ends the program after an operation on two integers with these registers.
+	/// `void (i32 operator, left, right, ptr type name, ptr location)`.
+	StopOverflow([Number; 2]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -49,6 +52,7 @@ impl Display for TypeFunction {
 			Self::Equal(left, right) => format!("equal {left} and {right}"),
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
 			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
+			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
 		output.write_str(&quoted("@", &name))
 	}
@@ -83,6 +87,7 @@ impl TypeFunction {
 				writer.close("ret void");
 				("void", first.to_string())
 			}
+			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 		};
 		writer.finish(format_args!("internal {result} {self}({parameters})"));
 		Ok(())
@@ -263,10 +268,10 @@ impl Writer<'_, '_> {
 	pub fn convert(&mut self, value: Word, from: &Type, to: &Type) -> Result<Word> {
 		match (from, to) {
 			_ if from == to => Ok(value),
-			(Type::Integer(from), Type::Integer(to)) => {
-				Ok(self.resize(value, Number::of(*from), Number::of(*to)))
-			}
-			_ => unsupported(format_args!("storing {from} in {to}")),
+			_ => match [from, to].map(|side| integers(side).map(Number::of)) {
+				[Some(from), Some(to)] => Ok(self.resize(&value, from, to)),
+				_ => unsupported(format_args!("storing {from} in {to}")),
+			},
 		}
 	}
 

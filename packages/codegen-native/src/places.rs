@@ -4,7 +4,7 @@
 use fa_ir::{Constant, Kind, Operand, PathStep, Place, Type};
 
 use crate::function::Body;
-use crate::layout::{Layout, Number, field_offset, payload_offset};
+use crate::layout::{Layout, Number, field_offset, integers, payload_offset};
 use crate::llvm::{Machine, Word};
 use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
@@ -163,8 +163,8 @@ impl<'a> Body<'_, 'a> {
 
 	fn constant(&mut self, constant: &Constant, to: &Type) -> Result<Word> {
 		Ok(match (constant, to) {
-			(Constant::Integer(value), Type::Integer(range)) => {
-				Word::new(Number::of(*range).machine(), value)
+			(Constant::Integer(value), _) if let Some(range) = integers(to) => {
+				Word::new(Number::of(range).machine(), value)
 			}
 			(Constant::Boolean(value), Type::Boolean) => Word::boolean(*value),
 			(Constant::String(text), Type::String) => self.writer.module.text(text),

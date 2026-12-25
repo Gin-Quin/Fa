@@ -1,7 +1,8 @@
 //! Printing: each value adds its text to the one under construction.
 
-use fa_ir::{Field, Kind, Record, Type, field_names, is_tuple, tag_label};
+use fa_ir::{Field, Kind, Range, Record, Type, field_names, is_tuple, tag_label};
 
+use crate::integers::Bounded;
 use crate::layout::{Layout, Number, field_offset};
 use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
@@ -34,17 +35,15 @@ impl Writer<'_, '_> {
 				self.call(&runtime::PRINT_QUOTED_TEXT, &[value]);
 			}
 			Type::String => self.call(&runtime::PRINT_TEXT, &[value]),
-			Type::Integer(range) if Layout::of(value_type).size <= 8 => {
-				let number = Number::of(*range);
-				let word = Number {
-					bits: 64,
-					signed: true,
-				};
-				if number.bits == 64 && !number.signed {
-					return unsupported(format_args!("printing {value_type}"));
-				}
-				let value = self.resize(value, number, word);
+			Type::Integer(range) if Range::NATIVE_INTEGER.includes(*range) => {
+				let word = Number::of(Range::NATIVE_INTEGER);
+				let value = self.resize(&value, Number::of(*range), word);
 				self.call(&runtime::PRINT_INTEGER, &[value]);
+			}
+			Type::Integer(range) => {
+				let range = *range;
+				let value = self.lend(&Bounded { word: value, range });
+				self.call(&runtime::PRINT_WIDE_INTEGER, &[value]);
 			}
 			Type::Boolean => self.print_choice(&value, "true", "false"),
 			_ => return unsupported(format_args!("printing {value_type}")),

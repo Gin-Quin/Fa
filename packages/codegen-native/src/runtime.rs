@@ -15,6 +15,8 @@ pub struct Function {
 
 pub const WORD: Machine = Machine::Integer(64);
 const POINTER: Machine = Machine::Pointer;
+/// `fa_operations::integers::Operator`.
+pub const OPERATOR: Machine = Machine::Integer(32);
 
 const fn function(
 	name: &'static str,
@@ -64,12 +66,19 @@ pub const PRINT_LITERAL: Function = function("fa_print_literal", None, &[POINTER
 pub const PRINT_TEXT: Function = function("fa_print_text", None, &[POINTER]);
 pub const PRINT_QUOTED_TEXT: Function = function("fa_print_quoted_text", None, &[POINTER]);
 pub const PRINT_INTEGER: Function = function("fa_print_integer", None, &[WORD]);
+pub const PRINT_WIDE_INTEGER: Function = function("fa_print_wide_integer", None, &[POINTER]);
 pub const PRINTED_TEXT: Function = function("fa_printed_text", Some(POINTER), &[]);
 pub const WRITE_LINE: Function = function("fa_write_line", None, &[BOOLEAN]);
 
+pub const POWER: Function = function("fa_power", None, &[POINTER; 3]);
+pub const POWER_MODULO: Function = function("fa_power_modulo", None, &[POINTER; 4]);
+
 pub const STOP: Function = stop("fa_stop", &[POINTER, POINTER]);
 pub const STOP_PRINTED: Function = stop("fa_stop_printed", &[POINTER]);
-pub const STOP_OVERFLOW: Function = stop("fa_stop_overflow", &[WORD, WORD, POINTER, POINTER]);
+pub const STOP_OVERFLOW: Function = stop(
+	"fa_stop_overflow",
+	&[OPERATOR, POINTER, POINTER, POINTER, POINTER],
+);
 
 /// The C interface extends a Boolean to a whole register, on both sides of a call.
 pub fn extension(machine: Machine) -> &'static str {

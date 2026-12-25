@@ -1,11 +1,12 @@
 //! The operations of the IR: the right side of a declaration or of an assignment.
 
-use fa_ir::{BinaryOperator, Constant, Operand, Overflow, Type, UnaryOperator, Value};
+use fa_ir::{BinaryOperator, Integer, Operand, Overflow, Type, UnaryOperator, Value};
+use fa_operations::integers::Operator;
 
 use crate::function::Body;
-use crate::layout::{Layout, field_offset};
+use crate::integers::{Bounded, Operation};
+use crate::layout::{Layout, field_offset, integers};
 use crate::llvm::Word;
-use crate::numbers::Bounded;
 use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
@@ -68,11 +69,43 @@ impl Body<'_, '_> {
 				right,
 				..
 			} => self.fill_bytes(left, right, to, target),
+			Value::Unary {
+				operator: UnaryOperator::Negate,
+				operand,
+				overflow: Overflow::None,
+			} => {
+				let operation = self.negation(operand)?;
+				self.store_tested(&operation, to, target)
+			}
+			Value::Binary {
+				operator,
+				left,
+				right,
+				overflow: Overflow::None,
+			} => {
+				let operation = self.operation(*operator, left, right)?;
+				self.store_tested(&operation, to, target)
+			}
 			_ => {
 				let (result, from) = self.compute(to, value)?;
 				self.writer.store_as(result, &from, to, target)
 			}
 		}
+	}
+
+	/// The result of an operation, or `none` when it does not fit.
+	fn store_tested(&mut self, operation: &Operation, to: &Type, target: &Word) -> Result<()> {
+		let range = to.integer_range().expect("validated destination");
+		let (result, fits) = self.writer.tested(operation, range);
+		let [exact, overflow, end] = [(); 3].map(|()| self.writer.label());
+		self.writer.branch(&fits, &exact, &overflow);
+		self.writer.place(&exact);
+		(self.writer).store_as(result, &Type::Integer(range), to, target)?;
+		self.writer.jump(&end);
+		self.writer.place(&overflow);
+		self.writer.store_empty(&Type::None, to, target)?;
+		self.writer.place(&end);
+		Ok(())
 	}
 
 	fn call_into(&mut self, call: &fa_ir::Call, target: &Word) -> Result<()> {
@@ -111,8 +144,17 @@ impl Body<'_, '_> {
 					Ok((text, Type::String))
 				}
 				UnaryOperator::Negate => {
-					let zero = Operand::Constant(Constant::Integer(0.into()));
-					self.arithmetic(to, BinaryOperator::Subtract, &zero, operand, overflow)
+					let operation = self.negation(operand)?;
+					self.settle(&operation, to, overflow)
+				}
+				UnaryOperator::BitNot => {
+					let ones = Bounded::constant(Integer::MINUS_ONE);
+					let sides = [self.integer(operand)?, ones];
+					self.bits(BinaryOperator::BitXor, sides, to, overflow)
+				}
+				UnaryOperator::FlagBits => {
+					let Bounded { word, range } = self.integer(operand)?;
+					Ok((word, Type::Integer(range)))
 				}
 				_ => unsupported(format_args!("the operation {operator:?}")),
 			},
@@ -149,37 +191,84 @@ impl Body<'_, '_> {
 			Equal | NotEqual | Less | LessOrEqual | Greater | GreaterOrEqual => {
 				Ok((self.compare(operator, left, right)?, Type::Boolean))
 			}
-			_ => self.arithmetic(to, operator, left, right, overflow),
+			BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => {
+				let sides = [self.integer(left)?, self.integer(right)?];
+				self.bits(operator, sides, to, overflow)
+			}
+			_ => {
+				let operation = self.operation(operator, left, right)?;
+				self.settle(&operation, to, overflow)
+			}
 		}
 	}
 
-	fn arithmetic(
+	fn operation(
 		&mut self,
-		to: &Type,
 		operator: BinaryOperator,
 		left: &Operand,
 		right: &Operand,
+	) -> Result<Operation> {
+		let operator = match operator {
+			BinaryOperator::Add => Operator::Add,
+			BinaryOperator::Subtract => Operator::Subtract,
+			BinaryOperator::Multiply => Operator::Multiply,
+			BinaryOperator::FloorDivide => Operator::FloorDivide,
+			BinaryOperator::FloorRemainder => Operator::FloorRemainder,
+			BinaryOperator::Power => Operator::Power,
+			_ => return unsupported(format_args!("the operation {operator:?}")),
+		};
+		Ok(Operation {
+			operator,
+			left: self.integer(left)?,
+			right: self.integer(right)?,
+		})
+	}
+
+	fn negation(&mut self, operand: &Operand) -> Result<Operation> {
+		Ok(Operation {
+			operator: Operator::Subtract,
+			left: Bounded::constant(Integer::ZERO),
+			right: self.integer(operand)?,
+		})
+	}
+
+	fn settle(
+		&mut self,
+		operation: &Operation,
+		to: &Type,
 		overflow: &Overflow,
 	) -> Result<(Word, Type)> {
-		let (Some(range), Some(left), Some(right)) = (
-			to.integer_range(),
-			self.integer(left)?,
-			self.integer(right)?,
-		) else {
-			return unsupported(format_args!("the operation {operator:?} on {to}"));
-		};
+		let range = to.integer_range().expect("validated destination");
 		let file = &self.function.file;
-		let result = (self.writer).arithmetic(operator, left, right, range, overflow, file)?;
+		let result = self.writer.settle(operation, range, overflow, file)?;
 		Ok((result, Type::Integer(range)))
 	}
 
-	/// An integer operand with its own range, or none for another type.
-	fn integer(&mut self, operand: &Operand) -> Result<Option<Bounded>> {
-		let Type::Integer(range) = self.operand_type(operand) else {
-			return Ok(None);
+	/// An operation on bits gives a whole word. Only that of an `Int53` can be outside its range.
+	fn bits(
+		&mut self,
+		operator: BinaryOperator,
+		sides: [Bounded; 2],
+		to: &Type,
+		overflow: &Overflow,
+	) -> Result<(Word, Type)> {
+		let range = to.integer_range().expect("validated destination");
+		let result = Operation {
+			operator: Operator::Add,
+			left: self.writer.bits(operator, sides, range),
+			right: Bounded::constant(Integer::ZERO),
 		};
-		let word = self.read(operand, &Type::Integer(range))?;
-		Ok(Some(Bounded { word, range }))
+		self.settle(&result, to, overflow)
+	}
+
+	/// An operand that is stored as an integer, with every value of its type.
+	fn integer(&mut self, operand: &Operand) -> Result<Bounded> {
+		let value_type = self.operand_type(operand);
+		let Some(range) = integers(&value_type) else {
+			return unsupported(format_args!("arithmetic on {value_type}"));
+		};
+		let word = self.read(operand, &value_type)?;
+		Ok(Bounded { word, range })
 	}
 
 	fn compare(

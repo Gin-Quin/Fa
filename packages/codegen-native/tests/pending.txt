@@ -11,8 +11,6 @@ level-1/array-reordering.ir
 level-1/array-slices.ir
 level-1/array-stack.ir
 level-1/array-views.ir
-level-1/bit-overflow.ir
-level-1/bits.ir
 level-1/boolean-conditionals.ir
 level-1/bytes.ir
 level-1/enumeration-printing.ir
@@ -30,12 +28,10 @@ level-1/float-printing.ir
 level-1/float-square-root.ir
 level-1/float32-arithmetic.ir
 level-1/float32-printing.ir
-level-1/integer-policies.ir
 level-1/negated-comparisons.ir
 level-1/numeric-kinds.ir
 level-1/optional-equality.ir
 level-1/optional-printing.ir
-level-1/optional-result.ir
 level-1/parse-numbers.ir
 level-1/percentages.ir
 level-1/record-equality.ir
@@ -61,14 +57,11 @@ level-1/text-operations.ir
 level-1/to-integer.ir
 level-1/tuple-equality.ir
 level-1/tuple-printing.ir
-level-1/tuple-sharing.ir
 level-1/union-scalars.ir
 level-1/union-views.ir
 level-1/utf8.ir
-level-1/wide-hull.ir
 level-1/wide-indices.ir
 level-1/wide-integers.ir
-level-1/wide-overflow.ir
 level-2/arguments.ir
 level-2/closures.ir
 level-2/module-values.ir

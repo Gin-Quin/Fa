@@ -5,10 +5,10 @@
 use fa_ir::{ArrayChange, Builtin, Kind, Operand, Range, Type};
 
 use crate::function::Body;
+use crate::integers::hull;
 use crate::layout::{Layout, Number, payload_offset};
 use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
-use crate::numbers::hull;
 use crate::runtime::{self, WORD};
 use crate::type_functions::{Transfer, TypeFunction};
 use crate::unsupported::{Result, unsupported};

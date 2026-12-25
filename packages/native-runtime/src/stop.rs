@@ -2,7 +2,9 @@
 
 use core::slice;
 
-use crate::output::{self, piece, print_digits};
+use fa_operations::integers::{Integer, Operator};
+
+use crate::output::{self, piece, print, print_digits};
 
 const STOPPED: i32 = 101;
 const FAILED_COMPILER: i32 = 70;
@@ -57,16 +59,20 @@ pub extern "C" fn fa_stop_printed(location: &Location) -> ! {
 }
 
 /// The exact result comes in two words, the lower one first.
+/// Computes the exact result again, for the message.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_stop_overflow(
-	low: u64,
-	high: i64,
+	operator: Operator,
+	left: &Integer,
+	right: &Integer,
 	type_name: &Literal,
 	location: &Location,
 ) -> ! {
-	let result = i128::from(high) << 64 | i128::from(low);
 	piece(b"stop: integer overflow: ");
-	print_digits(result.unsigned_abs(), result < 0);
+	match operator.exact(*left, *right) {
+		Ok(result) => print(result),
+		Err(beyond) => print(beyond),
+	}
 	piece(b" doesn't fit in ");
 	type_name.print();
 	stop_at(location)

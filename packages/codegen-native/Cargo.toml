@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 fa-ir = { path = "../ir" }
+fa-operations = { path = "../operations" }
 tempfile = "3"
 
 [dev-dependencies]

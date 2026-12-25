@@ -1,0 +1,20 @@
+-- A callback reads the module value that the function calling it changes by its
+-- name. Both see the same place.
+type User = { name: String, address: { city: String } }
+
+mutable user = User { name = "Ana", address = { city = "Lyon" } }
+
+function moveThen = (action: () => String): String mutates user => {
+	user.address.city = "Paris"
+	action()
+}
+console.log(moveThen(() => user.address.city)) -- prints: Paris
+
+-- The writer runs first, so the division meets the new divisor.
+mutable divisor = 1
+function clear = (): Integer mutates divisor => {
+	divisor = 0
+	0
+}
+function readAfter = (reader: () => Integer, writer: () => Integer): Integer => writer() + reader()
+console.log(readAfter(() => try 10 // divisor, () => clear()) catch _ => 7) -- prints: 7

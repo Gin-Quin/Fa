@@ -304,8 +304,10 @@ enum FloatFormat {
 #[derive(Clone)]
 enum Datum<'run> {
 	Selection(Option<Rc<[PathStep]>>),
-	/// A borrowed closure environment never exposes this slot as Fa data.
+	/// A borrowed closure environment never exposes these slots as Fa data.
 	Live(LoanId),
+	/// The capture of a module value shares its slot with the functions that name it.
+	Module(fa_ir::FunctionId),
 	Forward(usize, Rc<Datum<'run>>),
 	/// The last typed store selects the numeric kind or the enumeration.
 	Integer(Integer, Option<&'run Type>),
@@ -654,7 +656,9 @@ impl Datum<'_> {
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
 			Self::Forward(..) | Self::Closure(..) => Kind::Function,
-			Self::Live(_) => unreachable!("captured slot before parameter binding"),
+			Self::Live(_) | Self::Module(_) => {
+				unreachable!("captured slot before parameter binding")
+			}
 			Self::Selection(_) => Kind::Selection,
 			Self::None => Kind::None,
 		}
@@ -692,7 +696,9 @@ impl Datum<'_> {
 			Self::Text(text) => output.write_units(&text.value),
 			Self::Record(..) => value.show(output),
 			Self::Forward(..) | Self::Closure(..) => output.write_str("<function>"),
-			Self::Live(_) => unreachable!("captured slot before parameter binding"),
+			Self::Live(_) | Self::Module(_) => {
+				unreachable!("captured slot before parameter binding")
+			}
 			Self::Selection(_) => output.write_str("<selection>"),
 			Self::None => output.write_str("none"),
 		}
@@ -951,6 +957,9 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			if let Datum::Live(slot) = value {
 				value = self.captures.borrow()[&slot].value.clone();
 				self.loans.push((LocalId(index as u32), slot));
+			} else if let Datum::Module(id) = value {
+				value = self.modules[&id].clone();
+				self.exposed.push((id, LocalId(index as u32)));
 			}
 			self.locals[index] = Some(self.project(value, &parameter.value_type)?);
 		}
@@ -2096,7 +2105,12 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				let parameters = self.program.function(*id).parameters();
 				let captured = captures.iter().zip(parameters).map(|(operand, parameter)| {
 					let mut value = self.read_as(operand, &parameter.value_type)?;
-					if let Operand::Borrow(place) = operand {
+					if let Operand::Borrow(place) = operand
+						&& let Some((id, _)) =
+							self.exposed.iter().find(|(_, local)| *local == place.local)
+					{
+						value = Datum::Module(*id);
+					} else if let Operand::Borrow(place) = operand {
 						let slot = self
 							.loans
 							.iter()

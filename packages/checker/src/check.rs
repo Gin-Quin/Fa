@@ -40,6 +40,8 @@ pub struct Checker<'tree> {
 	pub method_owner: Option<usize>,
 	/// Number used only to label helpers in readable IR.
 	pub generated_count: usize,
+	/// The closures of loop rehearsals, which are checked and not kept.
+	pub discarded_closures: u32,
 	/// Type declaration containing the field type or default being read.
 	pub type_scope: Option<usize>,
 	pub globals: crate::startup::Globals,
@@ -257,6 +259,7 @@ impl<'tree> Checker<'tree> {
 			functions: Vec::new(),
 			method_owner: None,
 			generated_count: 0,
+			discarded_closures: 0,
 			type_scope: None,
 			top_level_values: Vec::new(),
 			reflected_locals: Vec::new(),

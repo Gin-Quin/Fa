@@ -1,0 +1,23 @@
+-- Each closure of a round keeps its own changes: `run` changes the length and
+-- `local` leaves it alone.
+function run = (write: () => Void) => write()
+
+function demo = () => {
+	mutable rows = [[1], [2]]
+	for row in rows {
+		run(() => { row.push(3) })
+		function local = () => row.length
+		row.push(9)
+		console.log(local())
+	}
+	mutable values = [1, 2]
+	loop {
+		function clear = () => { values.clear() }
+		function read = () => values.length
+		if read() == 0 { break }
+		values.push(1)
+		console.log(values[0], read())
+		clear()
+		console.log(values[0]) -- error: E-ERR-3
+	}
+}

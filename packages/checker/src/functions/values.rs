@@ -569,11 +569,13 @@ impl<'tree> Checker<'tree> {
 		result: Type,
 		body: crate::checked::Body,
 	) -> FunctionId {
-		let id = FunctionId(self.functions.len() as u32);
 		// The body of a loop rehearsal is discarded together with its closures.
+		// Their captures still need identifiers that no function shares.
 		if self.loops.rehearsing == Some(crate::scopes::Rehearsal::Loop) {
-			return id;
+			self.discarded_closures += 1;
+			return FunctionId(u32::MAX - self.discarded_closures);
 		}
+		let id = FunctionId(self.functions.len() as u32);
 		self.functions.push(FunctionEntry::generated(Function {
 			name: format!("%{prefix}{}", self.generated_count),
 			span,

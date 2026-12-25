@@ -1,0 +1,5 @@
+type Counter = { value: Integer, function bump = (self) mutates self => { self.value += 1 } }
+let fixed = [Counter { value = 1 }]
+fixed.get(0)?.bump() -- error: EFF007
+function counters = (): Set<Counter> => [{ value = 1 }]
+counters().find((counter) => counter.value == 1)?.bump() -- error: EFF007

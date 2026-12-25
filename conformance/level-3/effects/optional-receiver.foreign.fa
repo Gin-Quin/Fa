@@ -1,0 +1,36 @@
+-- A method called through `?.` changes the element that the lookup finds, not a copy of it.
+type Counter = { value: Integer, function bump = (self) mutates self => { self.value += 1 } }
+type Holder = { inside: Counter, maybe: Counter?, all: Array<Integer> }
+
+mutable counters = [Counter { value = 1 }]
+counters.get(0)?.bump()
+counters.find((counter) => counter.value == 2)?.bump()
+counters.get(5)?.bump()
+console.log(counters)
+
+mutable holders: Array<Holder> = [{ inside = { value = 1 }, maybe = { value = 5 }, all = [] }]
+holders.get(0)?.inside.bump()
+holders.get(0)?.maybe?.bump()
+holders.get(0)?.all.push(9)
+console.log(holders)
+
+mutable scores: Map<String, Counter> = [("ana", Counter { value = 7 })]
+scores.get("ana")?.bump()
+scores.get("bao")?.bump()
+console.log(scores)
+
+-- A fresh collection lends its element until the end of the statement.
+type Resource = {
+	value: Integer
+	function bump = (self) mutates self => { self.value += 1 }
+	function destroy = (self) => console.log("drop", self.value)
+}
+function entries = (value: Integer): Map<Integer, Resource> => [(1, Resource { value })]
+entries(16).get(1)?.bump()
+entries(18).get(2)?.bump()
+
+-- prints: [{ value = 3 }]
+-- prints: [{ inside = { value = 2 }, maybe = { value = 6 }, all = [9] }]
+-- prints: [("ana", { value = 8 })]
+-- prints: drop 17
+-- prints: drop 18

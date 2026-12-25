@@ -1286,7 +1286,13 @@ impl<'tree> Checker<'tree> {
 		steps: &[(bool, Step)],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let left = self.value(body, left, Wants::Operand)?;
+		// A method can change the element that a lookup finds.
+		let wants = if steps.iter().any(|(_, step)| matches!(step, Step::Call(_))) {
+			Wants::Reference
+		} else {
+			Wants::Operand
+		};
+		let left = self.value(body, left, wants)?;
 		self.check_borrowed_input(body, &left);
 		Some(self.safe_read(body, left, steps)?.at(span))
 	}
@@ -1367,8 +1373,12 @@ impl<'tree> Checker<'tree> {
 					let (explicit, arguments) = syntax::step_arguments(checker.tree, node)?;
 					let at = SourceSpan::new(value.span().start, checker.span(node).end);
 					let target = MethodTarget::Value(Box::new(value), name);
-					value =
-						checker.method_call(body, target, explicit, arguments, Wants::Any, at)?;
+					let wants = if steps.peek().is_none() && rest.is_empty() {
+						Wants::Any
+					} else {
+						Wants::Reference
+					};
+					value = checker.method_call(body, target, explicit, arguments, wants, at)?;
 				} else {
 					value = checker.step(body, value, step)?;
 				}

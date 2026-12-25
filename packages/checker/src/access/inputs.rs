@@ -30,7 +30,10 @@ impl Checker<'_> {
 					&& self
 						.mutable_path(&[crate::checked::PathStep::Field(object.value_type, *field)])
 			}
-			ExpressionKind::Index { array, .. } if matches!(array.value_type, Type::Array(_)) => {
+			ExpressionKind::Index { array, .. }
+				if matches!(array.value_type, Type::Array(_))
+					|| matches!(array.value_type, Type::Table(id) if id.is_map()) =>
+			{
 				fresh(array)
 			}
 			ExpressionKind::If {

@@ -339,7 +339,7 @@ The [object programs](../../conformance/level-1/objects/) exercise construction,
 
 The [checker](../../packages/checker/src/objects.rs) checks field writes in the declaring type's scope. A [method](../../conformance/level-3/effects/readonly-method.fa) keeps that permission when stored. A narrower view cannot [grant access to readonly fields](../../packages/checker/tests/cases/effects/readonly-place.fa) of a different owner.
 
-### Later work
+### Native target
 
-Native code can store an object inline on the stack or inside its enclosing value and construct a result in the caller's slot when this preserves evaluation order.
+Native code stores an object inline on the stack or inside its enclosing value, and a function writes a result in the slot of its caller.
 :::

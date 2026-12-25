@@ -302,7 +302,7 @@ let bounded = value.clamp(0, 100)
 
 The [checker](../../design/checker.md#512-integer-division-remainder-and-power) selects the numeric kind and proves which tests can be omitted. An unknown zero divisor or negative integer exponent can give a typed error. An arithmetic overflow has its own policy in the [IR](../../design/intermediate-representation.md). A division rounds down and its nonzero remainder has the sign of the divisor.
 
-Both engines implement the [explicit overflow policies](../../conformance/level-1/integer-policies/) independently of the build profile. Bit operations use the width and signedness of the receiver. A shift with an uncertain count checks it before shifting. JavaScript uses `BigInt` where ordinary bitwise operations would discard high bits.
+Every engine implements the [explicit overflow policies](../../conformance/level-1/integer-policies/) independently of the build profile. Bit operations use the width and signedness of the receiver. A shift with an uncertain count checks it before shifting. JavaScript uses `BigInt` where ordinary bitwise operations would discard high bits.
 
-The native engine will need the same quotient and remainder adjustment for signed operands, checks before a narrowing cast and a compute width that preserves intermediate results.
+The [native engine](../../design/native-code.md#6-stops-and-limits) adjusts the quotient and the remainder of signed operands in the same way, and computes in a width that preserves the intermediate results.
 :::

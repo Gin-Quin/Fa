@@ -367,7 +367,7 @@ The [checker](../../design/checker.md#520-unions) flattens alternatives and reco
 
 The [IR](../../design/intermediate-representation.md#tagged-types) gives nominal members stable tags. Object alternatives use transparent tags where the representation needs to distinguish multiple shapes. An internal tag is never part of the printed object. Literal members also print their data while retaining nominal identity for comparison. An error keeps its qualified name.
 
-The interpreter stores the tag and payload together. JavaScript uses a numeric tag and can put record fields directly beside it. Both engines test the selected alternative before using its payload. The [anonymous](../../conformance/level-1/unions/) and [named](../../conformance/level-1/named-unions/) programs cover nested stores, comparison, branch bindings and mutation.
+The interpreter stores the tag and payload together. JavaScript uses a numeric tag and can put record fields directly beside it. Native code stores a tag of one byte before room for the [largest alternative](../../design/native-code.md#3-layouts). Every engine tests the selected alternative before using its payload. The [anonymous](../../conformance/level-1/unions/) and [named](../../conformance/level-1/named-unions/) programs cover nested stores, comparison, branch bindings and mutation.
 
 ### Level 2
 
@@ -379,5 +379,5 @@ The [method checker](../../packages/checker/src/functions/methods.rs) identifies
 
 ### Later work
 
-A compact native layout can place selected payloads inline when the representation preserves identity, alignment and the cleanup state of every field. Links to other nodes must keep the owner's lifetime.
+A more compact native layout can omit the tag when the payload has unused values that identify the alternative. Links to other nodes must keep the owner's lifetime.
 :::

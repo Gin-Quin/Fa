@@ -382,5 +382,5 @@ The callee returns a selection relative to that owner. The [IR](../../design/int
 
 The interpreter stores the path steps and applies them to a place in the calling frame. JavaScript uses an array of keys, with map lookups resolved by key, and `undefined` for absence. A simple local alias can use the original variable or a property access directly. Both engines read and write the current value in the selected slot. An owned store is a separate operation decided by the ownership analysis.
 
-Native and WebAssembly representations come later. They must preserve the same distinction between taking the address of a slot, taking the address of its current payload and returning no address. A view needs a descriptor whose lifetime covers its use by the caller.
+A native reference is an [address](../../design/native-code.md#references). A returned one distinguishes an address in a block of the owner, an offset inside the owner itself and no address. A view is a header that lives as long as its use by the caller. WebAssembly must preserve the same distinctions.
 :::

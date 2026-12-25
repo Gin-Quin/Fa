@@ -5,7 +5,7 @@ An `InlineArray<Item, capacity>` is an ordered list with room for at most `capac
 Use an inline array for a small, bounded list, such as four neighbours or a short history. Use an [Array](/collections/arrays) when the number of items can grow without a fixed bound. A [CArray](/advanced/foreign-code) has exactly its declared count of initialized items. An inline array can start empty and change length.
 
 :::note
-Inline arrays support references, explicit mutation effects and cleanup of their initialized items. Physical inline storage belongs to the native target. Reflection and JSON support are planned for later work.
+Inline arrays support references, explicit mutation effects and cleanup of their initialized items. Storage inside the enclosing value, reflection and JSON support are planned.
 :::
 
 ## Construction
@@ -146,7 +146,7 @@ A generic application supplies the capacity before checking the specialized arra
 
 The [checker](../../packages/checker/src/array_methods.rs) distinguishes a stable push from a replacement. A [reference to an item](../../conformance/level-3/references/growing-items.fa) survives a push. A [reference to the array](../../conformance/level-3/destroy/replace-alias.foreign.fa) survives replacing its contents. The initialized prefix determines the sequence of destructors.
 
-### Native target at level 4
+### Native target
 
 The first item takes a block for the whole capacity, so no `push` moves an item. The [programs](../../conformance/ir/level-3/inline-references.ir) hold references across them.
 

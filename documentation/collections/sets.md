@@ -137,14 +137,14 @@ This is why the objects linked by [relations](/advanced/relations) live in a `Po
 
 ## How it works
 
-The native design keeps values **inline** in a hash table. `includes` hashes the complete value and compares the candidates. `add` writes to a free slot, doubling the table when needed. This rebuild can move every value. `delete` marks the slot for reclamation on the next rebuild. Iteration skips empty slots.
+The native target finds a value through a hash index. `includes` hashes the complete value and compares the candidates. `add` doubles the index when needed. The planned storage keeps values **inline** in the hash table, so a rebuild will move them. The following costs describe that design.
 
 | Operation | Cost in the native design |
 | --- | --- |
 | `includes`, `add`, `delete` | constant on average |
 | iteration | linear in the capacity of the table |
 
-The interpreter and JavaScript currently scan the stored values, so lookup can take linear time. `set.size` counts values. They have no positions. On these engines `set.capacity` equals `set.size`. The native capacity counts how many values can fit before rebuilding.
+JavaScript currently scans the stored values, so lookup can take linear time. `set.size` counts values. They have no positions. In the native design `set.capacity` counts how many values can fit before rebuilding. For now it [equals `set.size`](/collections/arrays#capacity-and-reservation) on every target.
 
 The [`GrowingSet`](/collections/growing-collections) design keeps values in stable slots so references can survive insertions.
 
@@ -231,7 +231,11 @@ The [interpreter](../../packages/interpreter/src/lib.rs) and [JavaScript helpers
 
 [Set lookups](../../conformance/level-3/references/set-find.fa) share the index search used by arrays. The [checker](../../packages/checker/tests/cases/references/set-find.fa) rejects writes through the resulting reference. A regular set can move its items even on `reserve`. A [growing set](../../conformance/level-3/references/stable-items.fa) preserves them across insertions and reservations.
 
+### Native target
+
+A set is an [array of entry addresses and an index of hashes](../../design/native-code.md#sets-and-maps). Equal values have equal hashes at every depth, and a candidate is compared completely. `delete` lowers the positions that follow its own, so it takes linear time. Iteration reads the entries in insertion order.
+
 ### Later work
 
-A native hash table must hash equal keys identically at every depth and compare complete values on collisions. A growing set must preserve the stable slots of existing values across a rebuild.
+The planned table keeps the values inline and marks a deleted slot for the next rebuild. A growing set must preserve the stable slots of existing values across a rebuild.
 :::

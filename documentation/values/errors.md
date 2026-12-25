@@ -392,5 +392,5 @@ The [IR](../../design/intermediate-representation.md#34-failures) distinguishes 
 
 The interpreter propagates a tagged error to the nearest handler. JavaScript wraps each thrown Fa value in the same [failure constructor](../../design/javascript-output.md#36-failures). A generated handler rethrows anything outside that constructor. See the [failure programs](../../conformance/level-1/errors/).
 
-A [failed call](../../conformance/level-3/destroy/throw.foreign.fa) leaves the handler with the values still live at the failure point. A [move before a throw](../../conformance/level-3/moves/handler-error.fa) stays effective. Native code will need a separate result path for the error tag and payload. Task failures and cancellation come at level 5.
+A [failed call](../../conformance/level-3/destroy/throw.foreign.fa) leaves the handler with the values still live at the failure point. A [move before a throw](../../conformance/level-3/moves/handler-error.fa) stays effective. Native code returns the [address of the error](../../design/native-code.md#failures) apart from the result. Task failures and cancellation come at level 5.
 :::

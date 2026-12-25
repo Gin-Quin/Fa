@@ -122,5 +122,5 @@ The engines represent a member by its number. Printing uses the corresponding na
 
 The [method checker](../../packages/checker/src/functions/methods.rs) looks up methods on the full declaration, even for an alias or subset. See [named methods](../../conformance/level-2/methods/named.fa) and [subsets](../../conformance/level-2/type-difference/members.fa).
 
-Native code may choose a dense declaration index internally. Conversion to an integer must still return the declared value.
+Native code stores the declared value in the narrowest integer that holds every member.
 :::

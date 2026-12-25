@@ -27,7 +27,7 @@ mutable buffer = Array<Integer>.from([], capacity = 1000)
 ```
 
 :::note
-The interpreter and JavaScript support [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. Native storage follows at level 4. Pools, columnars and general compile-time execution are planned for level 7.
+Every target supports [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. Pools, columnars and general compile-time execution are planned for level 7.
 :::
 
 Arrays own their storage. The native design allows immutable values in read-only data or bounded stack storage. See [memory management](/advanced/memory-management).
@@ -85,9 +85,9 @@ console.log(buffer.length, buffer.capacity) -- 1000 1000 on JavaScript
 
 `from(source, capacity = n)` requests space for at least `n` items in total and keeps the entire source. `reserve(n)` requests space for `n` **additional** items beyond the current `length` or `size`. It preserves contents and order and never shrinks storage. Both calls evaluate their arguments once.
 
-In native storage, capacity counts the items that fit before further allocation, including live items. Reserving in advance can avoid repeated allocations. The allocator may provide extra space. Map and set capacity accounts for both entry storage and the load limit of the hash index. Deletion can release pages and reduce capacity.
+In the native design, capacity counts the items that fit before further allocation, including live items. Reserving in advance can avoid repeated allocations. The allocator may provide extra space. Map and set capacity accounts for both entry storage and the load limit of the hash index. Deletion can release pages and reduce capacity.
 
-The interpreter and JavaScript ignore the storage hint and report the active `length` or `size` as capacity. Compile-time evaluation follows the same rule. Reading capacity takes constant time. The portable guarantee is `capacity >= length` or `capacity >= size`. In the example, native storage would hold at least 1500 items. For a portable limit, compare `length` or `size` with a bound of your own.
+The current compiler ignores the storage hint on every target and reports the active `length` or `size` as capacity. JavaScript will keep this rule. Compile-time evaluation follows the same rule. Reading capacity takes constant time. The portable guarantee is `capacity >= length` or `capacity >= size`. In the example, native storage would hold at least 1500 items. For a portable limit, compare `length` or `size` with a bound of your own.
 
 `reserve` requires a mutable receiver on every target. The [reference rules](/advanced/reference-checking) distinguish two cases.
 
@@ -340,7 +340,7 @@ Passing an item to a method that mutates its own array can cause an aliasing err
 
 ## How it works
 
-The native design keeps items **contiguous**, in a single block with a length and capacity. The following costs describe operations on that storage.
+The native target keeps items **contiguous**, in a single block with a length and capacity. The following costs describe operations on that storage.
 
 - Indexing takes one memory access and iteration reads the block from start to end.
 - `push` appends when capacity allows. Otherwise it allocates a block twice as large and moves every item there. Doubling keeps the average cost constant.
@@ -435,13 +435,17 @@ The interpreter uses copy-on-write storage. JavaScript uses dense arrays and cop
 
 The [checker](../../packages/checker/src/callbacks.rs) evaluates a receiver and callback once. It builds checked loops for traversal and calls the callback through its typed signature. [Array examples](../../conformance/level-2/array-callbacks.fa) exercise omitted arguments, short-circuiting, captures and empty inputs. [Errors](../../conformance/level-2/callback-errors.fa) stop the loop through the ordinary error path.
 
-[Comparator sorting](../../packages/checker/src/array_methods/order.rs) uses stable adjacent exchanges. [Predicate deletion](../../packages/checker/src/callbacks/delete.rs) commits each removal before the next test. Both engines execute the resulting IR. The checker uses length facts for [destructuring](../../conformance/level-2/destructuring/arrays.fa) and preserves source order for [spreads](../../conformance/level-2/tables/spreads.fa).
+[Comparator sorting](../../packages/checker/src/array_methods/order.rs) uses stable adjacent exchanges. [Predicate deletion](../../packages/checker/src/callbacks/delete.rs) commits each removal before the next test. Every engine executes the resulting IR. The checker uses length facts for [destructuring](../../conformance/level-2/destructuring/arrays.fa) and preserves source order for [spreads](../../conformance/level-2/tables/spreads.fa).
 
 ### Level 3
 
 [References and views](../../conformance/level-3/references/views.fa) keep the selected bounds. [Changes to a collection](../../packages/checker/src/array_methods.rs) invalidate the affected places. A [stored selection](../../conformance/level-3/moves/last-lookup.fa) can consume a last-use collection on a successful lookup. [Building another collection](../../conformance/level-3/moves/collection-consume.fa) checks ownership of the items it retains. Comparator sorting uses `array.swap` so that [resources change slots](../../conformance/level-3/destroy/order.foreign.fa) without running a destructor.
 
+### Native target
+
+An array is a [header and one block of items](../../design/native-code.md#arrays). An insertion into a full block doubles it. A view is a header without a block of its own, so a slice copies its items only when the program stores it.
+
 ### Later work
 
-Native storage must preserve the initialized prefix during growth, relocation and cleanup. See the [reservation decision](../../design/decisions.md#reservation-is-a-storage-hint).
+A native array will reserve the room that a storage hint asks for. See the [reservation decision](../../design/decisions.md#reservation-is-a-storage-hint).
 :::

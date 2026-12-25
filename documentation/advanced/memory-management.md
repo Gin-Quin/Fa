@@ -469,7 +469,7 @@ Local references name their owner and are checked statically. Stored references 
 :::implementation
 ## Implementation details
 
-The interpreter and JavaScript share the [IR ownership rules](../../design/intermediate-representation.md#ownership-and-cleanup). The [checker](../../design/checker.md#8-level-3) resolves the written type, parameter ownership and storage path. It checks whether an explicit copy is allowed and whether an error member owns a resource. The [ownership pass](../../packages/lowering/src/ownership/) decides which stores can transfer their source after lowering has made evaluation order explicit.
+Every engine follows the [IR ownership rules](../../design/intermediate-representation.md#ownership-and-cleanup). The [checker](../../design/checker.md#8-level-3) resolves the written type, parameter ownership and storage path. It checks whether an explicit copy is allowed and whether an error member owns a resource. The [ownership pass](../../packages/lowering/src/ownership/) decides which stores can transfer their source after lowering has made evaluation order explicit.
 
 ### Last uses
 
@@ -479,13 +479,17 @@ A partial move transfers the selected fields. In an indexed transfer the whole c
 
 ### Cleanup
 
-The [cleanup pass](../../packages/lowering/src/ownership/cleanup.rs) registers scope exits and inserts destruction of replaced values and temporaries. It uses the destructor of the written type, including its generic arguments. A destructor runs before cleanup of the fields it owns. A conditional transfer needs a live flag when different paths leave different owners. The [conformance programs](../../conformance/level-3/destroy/) check order and counts on both engines.
+The [cleanup pass](../../packages/lowering/src/ownership/cleanup.rs) registers scope exits and inserts destruction of replaced values and temporaries. It uses the destructor of the written type, including its generic arguments. A destructor runs before cleanup of the fields it owns. A conditional transfer needs a live flag when different paths leave different owners. The [conformance programs](../../conformance/level-3/destroy/) check order and counts on every engine.
 
 A [recursive type](../../packages/checker/src/objects/recursion.rs) reserves its identity before checking the children. Recursive storage, copies and destruction refer back to that identity. The [recursive programs](../../conformance/level-3/recursive/) include optional children, unions, generics and collections.
 
+### Native target
+
+Native code [releases the memory](../../design/native-code.md#5-ownership) of each value at the end of its scope, after the destructors that the IR calls. A move transfers inline fields or a collection header without duplicating the payload.
+
 ### Later targets and features
 
-Native and WebAssembly must use the same decisions. A move can transfer inline fields or a collection header without duplicating the payload. Shared handles, task frames and [links](/advanced/relations#links-without-a-reverse-side) need their own lifetime rules. Copying a complete owner of links must redirect the links to the corresponding copies.
+WebAssembly must use the same decisions. Shared handles, task frames and [links](/advanced/relations#links-without-a-reverse-side) need their own lifetime rules. Copying a complete owner of links must redirect the links to the corresponding copies.
 
 Region allocation for recursive trees, inline string layouts and compressed links are possible future representations. The [language levels](../../design/compiler-architecture.md#language-levels) defer optimizations until the native engine covers the first three levels.
 :::

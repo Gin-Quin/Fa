@@ -15,7 +15,7 @@ Each level is a superset of the one before it. Start with a file, grow into a pa
 | Workspace | `workspace.fa` | `dependencies.fa`, `packages/` |
 
 :::note
-The current compiler supports standalone files, packages and workspaces. Use `fa check`, `fa run`, `fa build`, `fa test` and `fa format`. The current target is Bun. Dependencies must be [local workspace packages](/architecture/dependencies#sibling-packages).
+The current compiler supports standalone files, packages and workspaces. Use `fa check`, `fa run`, `fa build`, `fa test` and `fa format`. The current targets are Bun and native executables. Dependencies must be [local workspace packages](/architecture/dependencies#sibling-packages).
 :::
 
 ## Standalone files
@@ -27,7 +27,7 @@ fa run myFile.fa  # <-- don't forget the .fa extension
 fa build myFile.fa  # <-- write build/bun/myFile.js
 ```
 
-`fa run` compiles the file for the `bun` target and runs it with [Bun](https://bun.sh), available separately from the [Fa compiler](/getting-started/installation).
+`fa run` compiles the file for the `bun` target and runs it with [Bun](https://bun.sh), available separately from the [Fa compiler](/getting-started/installation). With `--target=native` it runs a [native executable](/getting-started/installation#native-and-webassembly-targets) instead.
 
 The entry file's directory is the program's `root`. In the entry file, `folder` and `root` refer to the same directory. In a nested module, `folder` follows that module's logical folder. See [module paths](/architecture/modules#import-rules).
 
@@ -116,7 +116,7 @@ fa build myPackage  # <-- compile the application of myPackage
 
 Project commands look for the closest `package.fa`, then for the closest `workspace.fa`. Without a selector, a command inside a package uses that package. At the workspace root, name a package or let the command select all applicable members. `fa run` requires a single selected package with an application. To pass arguments, include the package name or directory, as in `fa run myPackage -- --verbose`.
 
-The table specifies the full command line, including planned features. For now, `fa run`, `fa test` and `fa build` accept `--target=bun` and `--overflow-checks=true` or `--overflow-checks=false`. Put options before the file or package with `fa run`. The compiler also provides `fa help` and `fa version`.
+The table specifies the full command line, including planned features. For now, `fa run`, `fa test` and `fa build` accept `--target=bun`, the default, or `--target=native`, and `--overflow-checks=true` or `--overflow-checks=false`. Put options before the file or package with `fa run`. The compiler also provides `fa help` and `fa version`.
 
 Scaffolding, development and preview commands, dependency updates, binding generation, watch mode, coverage, automatic fixes, JSON diagnostics and help for individual commands are pending.
 
@@ -138,7 +138,7 @@ Scaffolding, development and preview commands, dependency updates, binding gener
 | `fa help [<command>]` | describe the commands |
 | `fa version` | print the version of `fa` |
 
-The current `fa build` writes JavaScript in `build/bun/`. The package entry builds to `main.js`. A standalone output keeps the source file’s stem. See [installation](/getting-started/installation) for the commands to run either one. The planned outputs include a native executable, a WebAssembly module and its loader, and JavaScript for Node.js and the browser.
+The current `fa build` writes JavaScript in `build/bun/` or, with `--target=native`, an executable in `build/native/`. The JavaScript of a package is `main.js` and its executable has the name of the package. A standalone output keeps the source file’s stem. See [installation](/getting-started/installation) for the commands to run either one. The planned outputs include a WebAssembly module and its loader, and JavaScript for Node.js and the browser.
 
 The exit code of a command is `0` when it succeeds and `1` when it fails (a compile error, a failing test, a changed locked dependency, a wrong argument). `fa run` and `fa preview` exit with the exit code of the program: its returned value or `0`, `1` for an escaped error, `101` for a [stop](/values/errors#stops).
 

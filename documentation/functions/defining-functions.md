@@ -903,7 +903,7 @@ A [closure](../../conformance/ir/level-2/closures.ir) binds the leading argument
 
 [Callback analysis](../../packages/checker/src/functions/effects.rs) follows calls and forwarding, including [recursive calls](../../conformance/level-3/effects/recursive-error.fa). [Capture analysis](../../packages/lowering/src/ownership/captures.rs) keeps the places read by borrowed closures live. Escaping closures own their snapshots and cannot modify them.
 
-### Later work
+### Native target
 
-Native calls must preserve argument order and the full result type through recursive groups. See [who owns an argument](../../design/decisions.md#who-owns-an-argument) and [the owner contract](../../design/decisions.md#reference-results-carry-their-owner-contract).
+[Native calls](../../design/native-code.md#4-functions) pass scalars by value and larger values by address. See [who owns an argument](../../design/decisions.md#who-owns-an-argument) and [the owner contract](../../design/decisions.md#reference-results-carry-their-owner-contract).
 :::

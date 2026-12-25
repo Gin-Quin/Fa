@@ -1,7 +1,7 @@
 # Introduction
 
 :::caution
-Fa is in active development. The [current compiler](/getting-started/installation) runs level 3 programs on Bun, including projects with several files. It enforces ownership, references, effects and requirements. This introduction describes the full language design. Native compilation, tasks, reactivity and compile-time evaluation are planned for later levels.
+Fa is in active development. The [current compiler](/getting-started/installation) runs programs and projects with several files on Bun or as native executables. It enforces ownership, references, effects and requirements. This introduction describes the full language design. WebAssembly, tasks, reactivity and compile-time evaluation are planned for later levels.
 :::
 
 Fa is a programming language designed for **both AI agents and humans**.

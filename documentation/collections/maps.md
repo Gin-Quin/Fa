@@ -237,13 +237,13 @@ function remove = (loser: String) => {
 | `reserve(additional)` | `mutates self.capacity` |
 | `map[key]`, `get`, `includes`, `size`, `capacity`, `keys`, `values` | none |
 
-In native storage, `Map<String, Integer>.from([], capacity = 1000)` requests room for 1000 keys. `reserve(additional)` requests room for that many more entries and leaves all references valid.
+In the native design, `Map<String, Integer>.from([], capacity = 1000)` requests room for 1000 keys. `reserve(additional)` requests room for that many more entries and leaves all references valid.
 
 ## How it works
 
-The native design keeps entries in stable [pages](/collections/pools#how-it-works). A separate hash index holds their slot numbers. Lookup hashes the key, follows each candidate slot and compares the complete key. Insertion fills a free slot and records it in the index. Rebuilding the index at twice its size leaves entries in place. This costs one indirection per lookup and preserves references across insertions.
+The native target finds a key through a hash index, and an entry never moves. The planned storage keeps entries in stable [pages](/collections/pools#how-it-works). A separate hash index holds their slot numbers. Lookup hashes the key, follows each candidate slot and compares the complete key. Insertion fills a free slot and records it in the index. Rebuilding the index at twice its size leaves entries in place. This costs one indirection per lookup and preserves references across insertions.
 
-Iteration walks entry pages and skips free slots using each page's occupancy bitmap. The following costs describe the native design.
+Iteration walks entry pages and skips free slots using each page's occupancy bitmap. The following costs describe that design.
 
 | Operation | Cost |
 | --- | --- |
@@ -252,7 +252,7 @@ Iteration walks entry pages and skips free slots using each page's occupancy bit
 | `delete(key)` | constant on average |
 | iteration | linear in the number of slots |
 
-The interpreter and JavaScript currently scan entries for a key, so lookup can take linear time. `map.size` counts keys. Entries have no numeric positions.
+JavaScript currently scans the entries for a key, so lookup can take linear time. `map.size` counts keys. Entries have no numeric positions.
 
 ## Maps versus objects
 
@@ -278,7 +278,11 @@ The [IR](../../packages/ir/src/program.rs) distinguishes maps, sets and arrays. 
 
 The [checker](../../packages/checker/src/table_methods.rs) saves the key once. A [reference to a map value](../../conformance/level-3/references/map.fa) follows its key even when removing another entry changes the position in the dense table. [Replacing or removing a value](../../conformance/level-3/destroy/map.foreign.fa) releases the old value unless ownership passes to the caller.
 
+### Native target
+
+Each entry has a [block of its own](../../design/native-code.md#sets-and-maps), so a reference to a value survives the insertion and the removal of other keys. An array holds the addresses of the entries and an index gives the position of a hash. `delete` lowers the positions that follow its own, so it takes linear time.
+
 ### Later work
 
-Native storage must preserve values across growth and reserve enough space for both entries and the index. The current representation promises no iteration order.
+The [pages](/collections/pools#how-it-works) replace a block per entry and make a removal constant. The current representation promises no iteration order.
 :::

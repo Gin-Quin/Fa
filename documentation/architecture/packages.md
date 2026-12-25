@@ -134,11 +134,11 @@ The target list specifies which outputs an application can request.
 
 On `web`, `arguments` is empty: a browser page has no command-line arguments. A page also cannot report a deadlock when its event loop becomes idle, because it has no process-exit hook. Tests that require command-line arguments or a deadlock report do not apply to this target.
 
-The default list is `["web", "bun", "native"]`. The current CLI builds only the Bun output.
+The default list is `["web", "bun", "native"]`. The current CLI builds the Bun output, or the native one with `--target=native`.
 
 ### Cross-compilation
 
-The planned native engine will support cross-compilation for Windows, Linux and macOS. Target names are already valid in configuration files. The build commands in this section describe the planned interface.
+Cross-compilation for Windows, Linux and macOS is planned. Target names are already valid in configuration files. The build commands in this section describe the planned interface.
 
 A native target is named `native-<os>`, optionally followed by a CPU architecture, `x64` (the default) or `arm64`:
 

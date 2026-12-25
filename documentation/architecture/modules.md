@@ -599,7 +599,7 @@ The exit code of the program is:
 
 ### Development
 
-Run `fa run` inside the package to compile and run the application on Bun. The planned `fa develop` command will also watch for changes and rerun tests.
+Run `fa run` inside the package to compile and run the application, on Bun by default. The planned `fa develop` command will also watch for changes and rerun tests.
 
 ```bash
 fa develop
@@ -609,11 +609,11 @@ See [hot reloading](/architecture/hot-reloading) for the planned development wor
 
 ### Compilation
 
-Use `fa build` to compile the application. The current CLI supports `--target=bun` and writes `build/bun/main.js` by default.
+Use `fa build` to compile the application. By default it writes `build/bun/main.js`. With `--target=native` it writes an executable that has the name of the package, such as `build/native/scores`.
 
 ```bash
 fa build
-fa build --target=bun
+fa build --target=native
 ```
 
 ## Workspaces
@@ -639,11 +639,12 @@ The [entry role](../../packages/checker/src/entry.rs) distinguishes applications
 
 The checker carries the resolved declaration through imports and aliases. The [owner example](../../conformance/modules/level-3/owner/) follows a reference result through a re-export. The [cleanup example](../../conformance/modules/level-3/cleanup/) replaces an exported resource and checks reverse destruction order. The [interface tests](../../packages/driver/tests/ownership.rs) change an exported effect or returned owner path and check the diagnostic in the unchanged caller after each build.
 
-### Native (planned)
+### Native
 
-- A module-level value has a stable address. The compiler emits constant data when possible. A generated function initializes the other values before entry. Another destroys them in reverse order on normal exit.
+- A module-level value has a [stable address](../../design/native-code.md#entries-and-module-values). The entry initializes the values in the order of the [startup check](../../packages/checker/src/startup.rs) and destroys them in reverse order on a normal exit.
 - Module-level `use` and `mutable use` references initialize after their owners. Each refers to the original data. The same ordering applies to JavaScript.
 - `export mutable` is replaced in place: an assignment destroys the old value and writes the new one at the same address.
+- Each source file is a [unit](../../design/native-code.md#8-units), generated from its own functions and the signatures of the others.
 
 The planned `Json.parse` implementation checks a parsed tree against the expected schema before constructing the value, with the same diagnostics as JavaScript. Native integers accept all `Int64` values. JavaScript JSON integers stop at ±(2^53 − 1). On `wasm`, the JavaScript loader supplies file and clock operations, using `node:fs` for files on Node.js.
 

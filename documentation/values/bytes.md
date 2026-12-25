@@ -120,7 +120,11 @@ The interpreter currently accounts for each byte as a cell in a copy-on-write ag
 
 [Strict UTF-8 decoding](../../packages/lowering/tests/programs/utf8.ir) returns text or the index of the first invalid sequence. The checked failure path builds `Utf8Error` with that byte position. Lossy decoding replaces malformed subsequences with U+FFFD. Both paths preserve an initial byte order mark. JavaScript uses a shared encoder and separate strict and lossy decoders.
 
+### Native target
+
+A byte sequence is an [array](../../design/native-code.md#arrays) of single bytes, and a borrowed slice is a view of its owner.
+
 ### Later work
 
-A borrowed slice needs a live view of its owner. A native byte buffer needs only the live bytes. A conversion can reuse an allocation when ownership permits it and the destination has the required metadata and alignment.
+A conversion can reuse an allocation when ownership permits it and the destination has the required metadata and alignment.
 :::

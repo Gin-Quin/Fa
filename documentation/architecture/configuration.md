@@ -5,7 +5,7 @@ Packages and workspaces are configured with Fa files: `package.fa`, `workspace.f
 Configuration files are **regular Fa files**. There is no separate configuration language to learn: you can use values, functions and libraries. Since the type of the configuration is known, the compiler and the editor check it: a typo in a field name or an invalid value is an error, with autocompletion.
 
 :::note
-The compiler evaluates configuration files and local helpers. Use `fa check package.fa`, `fa check workspace.fa` or `fa check dependencies.fa` to check a configuration directly. The CLI uses the package name, `entry`, `build.output`, `build.overflowChecks`, `test.include`, `test.timeout` and their applicable Bun overrides. It checks dependency support for Bun against `targets`. Other output options and development settings are validated but have no effect yet. `@readFile`, `@import` and the static configuration namespaces in `std` are planned.
+The compiler evaluates configuration files and local helpers. Use `fa check package.fa`, `fa check workspace.fa` or `fa check dependencies.fa` to check a configuration directly. The CLI uses the package name, `entry`, `build.output`, `build.overflowChecks`, `test.include`, `test.timeout` and the overrides of the target being compiled. It checks dependency support for this target against `targets`. Other output options and development settings are validated but have no effect yet. `@readFile`, `@import` and the static configuration namespaces in `std` are planned.
 :::
 
 ## How configuration files are executed

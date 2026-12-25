@@ -462,9 +462,9 @@ See [arithmetic](/operations/arithmetic) for the available operations and [type 
 
 The [IR](../../design/intermediate-representation.md) records the selected arithmetic policy. The interpreter keeps exact wide operands and uses arbitrary precision for `BigInt`. JavaScript uses numbers for ordinary integers and fixed-width types through 32 bits, and `BigInt` for explicitly wide integers and arbitrary precision. Guarded conversions still check their range in a release build.
 
-Both engines round `Float32` results to binary32. A percentage stores a binary64 fraction and has its own display rule. See the [integer](../../conformance/level-1/integers/), [floating-point](../../conformance/level-1/floats/), [percentage](../../conformance/level-1/percentages/) and [parsing](../../conformance/level-1/parsing/) programs.
+Every engine rounds `Float32` results to binary32. A percentage stores a binary64 fraction and has its own display rule. See the [integer](../../conformance/level-1/integers/), [floating-point](../../conformance/level-1/floats/), [percentage](../../conformance/level-1/percentages/) and [parsing](../../conformance/level-1/parsing/) programs.
 
-### Native target at level 4
+### Native target
 
-Use the declared widths for storage and preserve intermediate precision through the checked operation. Reject non-finite and out-of-range values before an integer cast. Floating-point transformations must preserve signed zero, NaN and rounding.
+An integer is stored in the [narrowest machine integer](../../design/native-code.md#3-layouts) that holds its range, so a sized type has its declared width. A [checked operation](../../design/native-code.md#6-stops-and-limits) uses the overflow flag of the processor when the range is a whole machine type, and otherwise computes in a wider integer before it compares. A conversion from a float tests the value before the cast. A `BigInt` is an immutable block of digits that its copies share.
 :::

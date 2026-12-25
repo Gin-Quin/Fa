@@ -273,7 +273,7 @@ output.reserve(1024) -- room for 1024 more bytes than its current byte length
 
 Natively, `capacity` counts storage bytes, not UTF-16 code units: it is at least the current byte length, and an inline string has room for 23 bytes (11 on wasm32). A static string reports its byte length until a reservation or append gives it owned storage. `reserve(n)` takes a number of additional bytes, so no length has to be converted from code units: it makes room for at least the current byte length plus `n`, never shrinks and never changes the text. It requires a `mutable` receiver and declares `mutates self`, like an append: references into the string must be declared again afterwards.
 
-On JavaScript and during compile-time evaluation, the hints are ignored, `reserve` does nothing and `capacity` equals `length`. This keeps the property constant-time without measuring an encoding or inventing storage the engine does not expose. Use `utf8Length()` to measure an encoding, and `length` for code-unit positions. Capacity is a storage hint, not a portable limit: only `capacity >= length` holds on every target (see [capacity and reservation](/collections/arrays#capacity-and-reservation)). Copies need not preserve spare capacity.
+On JavaScript, during compile-time evaluation and, for now, natively, the hints are ignored, `reserve` does nothing and `capacity` equals `length`. This keeps the property constant-time without measuring an encoding or inventing storage the engine does not expose. Use `utf8Length()` to measure an encoding, and `length` for code-unit positions. Capacity is a storage hint, not a portable limit: only `capacity >= length` holds on every target (see [capacity and reservation](/collections/arrays#capacity-and-reservation)). Copies need not preserve spare capacity.
 
 `Json.stringify` escapes every lone surrogate as lowercase `\uXXXX`, so its JSON text is well-formed and parsing it restores the original code units. `Json.parse` preserves such escapes and joins an escaped high/low pair. See [JSON](/operations/json).
 
@@ -282,13 +282,15 @@ On JavaScript and during compile-time evaluation, the hints are ignored, `reserv
 
 ### Level 1
 
-Both engines observe UTF-16 code units. The [interpreter](../../packages/interpreter/src/strings.rs) works on units and JavaScript uses its built-in strings. Length, search results, indices, ordering and slice bounds count units. Indexing and slicing can produce a lone surrogate. Concatenation can join the halves of a pair again.
+Every engine observes UTF-16 code units. The [interpreter](../../packages/interpreter/src/strings.rs) works on units and JavaScript uses its built-in strings. Length, search results, indices, ordering and slice bounds count units. Indexing and slicing can produce a lone surrogate. Concatenation can join the halves of a pair again.
 
 A `for` reads one code point at a time and advances the index by its width in units. Grapheme splitting is a separate operation. The interpreter uses Unicode segmentation and JavaScript uses `Intl.Segmenter`. The host Unicode data can change the treatment of newly introduced characters. Case conversion operates on well-formed runs and preserves unpaired units.
 
 The [UTF-8 programs](../../conformance/level-1/bytes/utf8.fa) cover a byte order mark, malformed input, lone surrogates and byte offsets. Encoding replaces each unpaired unit with U+FFFD. `utf8Length()` counts the same bytes. Console output replaces unpaired units too. A capacity hint is evaluated once. The active engines report the current length as capacity.
 
-### Native target at level 4
+### Native target
 
-The [storage decision](../../design/decisions.md#strings-utf-16-semantics-utf-8-storage) calls for compact UTF-8 with support for isolated surrogates. An ASCII fast path can use byte offsets. Other strings need a mapping between unit indices and byte offsets. A view can start or end inside a pair and must keep the selected half. Rejoining halves and converting to UTF-8 must agree with the [string programs](../../conformance/level-1/strings/).
+A string is an immutable [block of UTF-8](../../design/native-code.md#text) that its copies share. An isolated surrogate keeps the three bytes that UTF-8 would give it. Positions are byte offsets in an ASCII text. In another one, finding a position scans the text from its start, so an indexed loop over it takes quadratic time while a `for` stays linear. A slice that cuts a pair keeps the selected half, and two halves that meet become one character again.
+
+The [storage decision](../../design/decisions.md#strings-utf-16-semantics-utf-8-storage) also plans inline short strings and a faster search of positions.
 :::

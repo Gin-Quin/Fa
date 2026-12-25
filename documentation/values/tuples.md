@@ -149,5 +149,5 @@ let logger: Logger = { report = log }
 
 A tuple is an ordered [IR record](../../design/intermediate-representation.md#tuples) with numbered fields. The [checker](../../design/checker.md#519-tuples) resolves each constant position before lowering. Reads and writes then use the selected field and its precise type. JavaScript stores the fields in an array. Printing keeps tuple syntax.
 
-The [tuple programs](../../conformance/level-1/tuples/) cover nested access, independent copies, equality and writes. The [destructuring programs](../../conformance/level-2/) and the [ownership programs](../../conformance/level-3/) use them too. Native layout can follow the same rules as an object with the positions in declaration order.
+The [tuple programs](../../conformance/level-1/tuples/) cover nested access, independent copies, equality and writes. The [destructuring programs](../../conformance/level-2/) and the [ownership programs](../../conformance/level-3/) use them too. Native code stores a tuple like an object, with the positions in declaration order.
 :::

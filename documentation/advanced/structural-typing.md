@@ -330,7 +330,7 @@ Named unions distinguish members by name. `MyUnion.Car` and `MyUnion.House` stay
 
 The [checker](../../design/checker.md#518-types-and-objects) compares an existing object with the destination recursively by field name. A literal must supply exactly the expected fields after spreads, defaults and implicit `none` values. A copy can drop extra fields or restore the destination order. [Direct calls returning a parameter](../../packages/checker/src/generics/returned.rs) can specialize the function on the argument's object type and check writes again.
 
-[Structural records](../../design/intermediate-representation.md#structural-records) describe the destination shape. The [store check](../../packages/checker/src/record_stores.rs) adds or removes object alternative tags in nested fields and collections. When a map value type changes, it builds the destination in iteration order with the same keys. Generated function adapters apply the same check to arguments and results. Both engines use the checked destination for printing and equality.
+[Structural records](../../design/intermediate-representation.md#structural-records) describe the destination shape. The [store check](../../packages/checker/src/record_stores.rs) adds or removes object alternative tags in nested fields and collections. When a map value type changes, it builds the destination in iteration order with the same keys. Generated function adapters apply the same check to arguments and results. Every engine uses the checked destination for printing and equality.
 
 ### Level 3
 

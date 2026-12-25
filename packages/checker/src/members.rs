@@ -17,6 +17,7 @@ use crate::codes;
 use crate::functions::MethodCall;
 use crate::integer_methods::IntegerMethod;
 use crate::intervals::Interval;
+use crate::iteration::place_root;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Value, Wants};
@@ -237,7 +238,7 @@ impl<'tree> Checker<'tree> {
 				if ty.may_be_none()
 					&& (Change::named(self.text(*name)).is_some()
 						|| matches!(self.text(*name), "deleteWhere" | "add" | "getOrInsert"))
-					&& let Some(local) = crate::iteration::place_root(&value.expression)
+					&& let Some(local) = place_root(&value.expression)
 				{
 					self.check_designation(body, local, value.span())?;
 				}
@@ -371,7 +372,7 @@ impl<'tree> Checker<'tree> {
 							(
 								name,
 								wants == Wants::Reference
-									|| name == "get"
+									|| (name == "get" || place_root(&value.expression).is_some())
 										&& self
 											.types
 											.map_pair(id)

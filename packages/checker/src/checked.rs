@@ -1828,6 +1828,25 @@ impl Expression {
 		)
 	}
 
+	/// Whether a call supplies this place: a returned reference, or the value
+	/// of a map entry that the call may have inserted.
+	pub(crate) fn selected_by_call(&self) -> bool {
+		let entry = match &self.kind {
+			ExpressionKind::Field { object, .. } => object,
+			_ => self,
+		};
+		match &entry.kind {
+			ExpressionKind::Index {
+				input: Some(input), ..
+			} => match input {
+				IndexInput::Returned { .. } => std::ptr::eq(entry, self),
+				IndexInput::MapSlot { .. } => !std::ptr::eq(entry, self),
+				_ => false,
+			},
+			_ => false,
+		}
+	}
+
 	/// A lambda that only names locals can be built where it is invoked.
 	pub(crate) fn is_direct_closure(&self) -> bool {
 		let ExpressionKind::Closure(_, captures) = &self.kind else {

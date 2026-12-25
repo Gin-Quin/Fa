@@ -107,15 +107,16 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let root = self.mutable_receiver(body, &mut table, name, &mut prefix)?;
-			let path = if by_ref {
+			Some(if by_ref {
+				let root = self.mutable_root(body, &table, name)?;
 				let mut path = Vec::new();
 				crate::iteration::place(&table.expression, Some(&mut path))?;
-				path
+				(root, path)
 			} else {
-				self.writable_path(body, &mut table.expression, &mut prefix)?
-			};
-			Some((root, path))
+				let root = self.mutable_receiver(body, &mut table, name, &mut prefix)?;
+				let path = self.writable_path(body, &mut table.expression, &mut prefix)?;
+				(root, path)
+			})
 		};
 		let receiver = destination.is_some().then_some(&table.expression);
 		let (mut values, ran) =

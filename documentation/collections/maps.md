@@ -151,7 +151,17 @@ for word in ["tea", "coffee", "tea"] {
 console.log(counts.get("tea")) -- 2
 ```
 
-Bind the result with `use` to update the value in the map. A `let` binding stores its own value.
+The result is the value in the map, so a method can change it directly.
+
+```fa
+mutable positions: Map<String, Array<Integer>> = []
+for word, index in ["tea", "coffee", "tea"] {
+	positions.getOrInsert(word, []).push(index)
+}
+console.log(positions) -- [("tea", [0, 2]), ("coffee", [1])]
+```
+
+Bind the result with `use` to assign it. A `let` binding stores its own value.
 
 ```fa
 mutable counts: Map<String, Integer> = []

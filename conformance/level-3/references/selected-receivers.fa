@@ -1,0 +1,54 @@
+-- A call that selects a place gives a receiver to change, as if `use` named it.
+type Row = { name: String, items: Array<Integer> }
+function pick = (rows: Array<Row>, index: Integer): Row in rows throws IndexError => try rows[index]
+
+mutable groups: Map<String, Array<Integer>> = [("b", [0])]
+groups.getOrInsert("a", []).push(1)
+groups.getOrInsert("a", [9]).push(2)
+console.log(groups)                                           -- prints: [("b", [0]), ("a", [1, 2])]
+console.log(groups.getOrInsert("z", [7, 8]).length)           -- prints: 2
+for item in groups.getOrInsert("z", []) { console.log(item) } -- prints: 7
+-- prints: 8
+
+function count = (words: Array<String>): Map<String, Array<Integer>> => {
+	mutable positions: Map<String, Array<Integer>> = []
+	for word, index in words { positions.getOrInsert(word, []).push(index) }
+	positions
+}
+console.log(count(["tea", "milk", "tea"])) -- prints: [("tea", [0, 2]), ("milk", [1])]
+
+mutable nested: Map<String, Map<Integer, Set<String>>> = []
+nested.getOrInsert("x", []).getOrInsert(2, []).add("one")
+nested.getOrInsert("x", []).getOrInsert(2, []).add("two")
+nested.getOrInsert("x", []).getOrInsert(3, []).add("three")
+console.log(nested) -- prints: [("x", [(2, ["one", "two"]), (3, ["three"])])]
+
+mutable rows = [Row { name = "a", items = [1] }, Row { name = "b", items = [] }]
+try pick(rows, 0).items.push(2)
+try pick(rows, 1).items.push(rows.length)
+console.log(rows)                                             -- prints: [{ name = "a", items = [1, 2] }, { name = "b", items = [2] }]
+pick(rows, 5).items.push(3) catch error => console.log(error) -- prints: IndexError { index = 5, length = 2 }
+
+-- The key and the default run once, before the arguments of the method.
+mutable steps = 0
+function step = (): Integer mutates steps => {
+	steps += 1
+	steps
+}
+mutable table: Map<Integer, Array<Integer>> = []
+table.getOrInsert(step(), [step()]).push(step())
+console.log(table) -- prints: [(1, [2, 3])]
+
+-- A field of an entry, below a parameter.
+function rename = (people: Map<Integer, Row>, key: Integer) mutates people => {
+	people.getOrInsert(key, Row { name = "new", items = [] }).items.push(key)
+}
+mutable people: Map<Integer, Row> = []
+rename(people, 4)
+rename(people, 4)
+console.log(people) -- prints: [(4, { name = "new", items = [4, 4] })]
+
+-- A loop reads or changes the items of the selected place.
+for item in try pick(rows, 0).items { item += 1 }
+for item in groups.getOrInsert("a", []) { item += 1 }
+console.log(rows, groups.get("a")) -- prints: [{ name = "a", items = [2, 3] }, { name = "b", items = [2] }] [2, 3]

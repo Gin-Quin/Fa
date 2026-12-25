@@ -1061,6 +1061,7 @@ impl<'tree> Checker<'tree> {
 				// Every earlier index is stable now. Check this step before the next
 				// index or the value of the assignment has a chance to run.
 				if let Some(input) = input.take() {
+					let selects = matches!(input, IndexInput::MapSlot { .. });
 					let (local, value) = match input {
 						IndexInput::View(_) | IndexInput::Returned { .. } => {
 							self.error(
@@ -1086,7 +1087,11 @@ impl<'tree> Checker<'tree> {
 							(local, (**array).clone())
 						}
 					};
-					declarations.push(Statement::Declare { local, value });
+					declarations.push(if selects {
+						Statement::Borrow { local, value }
+					} else {
+						Statement::Declare { local, value }
+					});
 				}
 				// The read of a compound assignment and every write of an update share this index.
 				let operand = &mut index.operand;

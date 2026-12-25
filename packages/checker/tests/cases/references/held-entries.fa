@@ -1,0 +1,56 @@
+function show = (items: Array<Integer>, index: Integer) => console.log(items, index)
+function entries = (key: String) => {
+	mutable groups: Map<String, Array<Integer>> = [("b", [0])]
+	use held = groups.getOrInsert("b", [])
+	show(held, do {
+		groups["c"] = []
+		1
+	})
+	show(held, do { -- error: REF013
+		groups.delete("c")
+		1
+	})
+	show(held, do { -- error: REF013
+		groups[key] = []
+		1
+	})
+	show(held, do { -- error: REF013
+		groups["b"] = []
+		1
+	})
+	groups -- error: REF013
+		.getOrInsert("b", [])
+		.push(do {
+			groups.delete("b")
+			1
+		})
+	groups -- error: REF013
+		.getOrInsert(key, [])
+		.push(do {
+			groups["b"] = []
+			1
+		})
+	groups -- error: REF013
+		.getOrInsert(key, [])
+		.push(do {
+			groups.clear()
+			1
+		})
+}
+entries("a")
+function pick = (rows: Array<Array<Integer>>): Array<Integer> in rows throws IndexError =>
+	try rows[0]
+function selected = (rows: Array<Array<Integer>>) throws IndexError mutates rows => {
+	try pick(rows).push(1)
+	try pick(rows).push(do { -- error: REF013
+		rows.clear()
+		1
+	})
+}
+function undeclared = (rows: Array<Array<Integer>>) throws IndexError => {
+	try pick(rows).push(1) -- error: EFF003
+}
+let fixed = [[1]]
+try pick(fixed).push(1) -- error: EFF007
+let table: Map<String, Array<Integer>> = []
+table.getOrInsert("a", []).push(1) -- error: EFF007

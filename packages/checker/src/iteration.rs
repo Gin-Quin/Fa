@@ -285,8 +285,10 @@ impl<'tree> Checker<'tree> {
 		self.inferred_type(collection.value_type(), span)?;
 		let effects = collection.effects;
 		let mut prefix = Vec::new();
-		let (root, paths) = if let Some(local) = place_root(&collection.expression) {
+		let (root, paths) = if place_root(&collection.expression).is_some() {
+			self.name_selected(body, &mut collection.expression, &mut prefix)?;
 			let path = self.place_path(body, &mut collection.expression, &mut prefix, false)?;
+			let local = place_root(&collection.expression)?;
 			body.expand_paths(&self.types, local, &path)
 		} else {
 			let local = body.temporary(span, collection.value_type())?;
@@ -410,12 +412,18 @@ impl<'tree> Checker<'tree> {
 		method: &str,
 		prefix: &mut Vec<Statement>,
 	) -> Option<LocalId> {
+		self.name_selected(body, &mut receiver.expression, prefix)?;
 		if place_root(&receiver.expression).is_none()
 			&& self.fresh_input(body, &receiver.expression)
 		{
 			let local = self.borrow_argument(body, receiver.clone(), prefix)?;
 			receiver.expression.kind = ExpressionKind::Local(local);
 		}
+		self.mutable_root(body, receiver, method)
+	}
+
+	/// The variable that a change of this place goes through.
+	pub fn mutable_root(&mut self, body: &Body, receiver: &Value, method: &str) -> Option<LocalId> {
 		let mut path = Vec::new();
 		if let Some(local) = place(&receiver.expression, Some(&mut path)) {
 			self.check_view_write(body, local, &path, receiver.span())?;
@@ -443,6 +451,27 @@ impl<'tree> Checker<'tree> {
 			receiver.span(),
 		);
 		None
+	}
+
+	/// A call selects its place once. Name it, as `use` does, before using it again.
+	fn name_selected(
+		&mut self,
+		body: &mut Body<'tree>,
+		place: &mut Expression,
+		prefix: &mut Vec<Statement>,
+	) -> Option<()> {
+		if place.selected_by_call() {
+			let value = Value::new(place.kind.clone(), place.value_type, place.span);
+			place.kind = ExpressionKind::Local(self.borrow_argument(body, value, prefix)?);
+			return Some(());
+		}
+		match &mut place.kind {
+			ExpressionKind::Field { object, .. } | ExpressionKind::SharedField { object, .. } => {
+				self.name_selected(body, object, prefix)
+			}
+			ExpressionKind::Index { array, .. } => self.name_selected(body, array, prefix),
+			_ => Some(()),
+		}
 	}
 
 	fn can_change(
@@ -574,6 +603,15 @@ impl Body<'_> {
 									|| match change {
 										Change::RetainItems | Change::Capacity => false,
 										Change::Assign => true,
+										// A new entry goes last. A removal can move the others.
+										Change::Table {
+											key,
+											removed: false,
+										} if let Some(PathStep::Index(_, selected)) =
+											path.get(prefix.len()) =>
+										{
+											key.same_entry(selected)
+										}
 										_ => {
 											prefix.len() < path.len()
 												|| unclear(prefix, path).is_some()

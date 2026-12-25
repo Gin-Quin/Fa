@@ -1347,7 +1347,7 @@ fn assigned_place<'tree>(
 		_ => {
 			checker.error(
 				codes::NOT_MUTABLE,
-				"Only a `mutable` value can be assigned",
+				"Only a variable, a field or an item can be assigned. Name the place with `use` first",
 				span,
 			);
 			return None;

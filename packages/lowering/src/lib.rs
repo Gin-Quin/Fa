@@ -1955,7 +1955,9 @@ impl Builder<'_> {
 				if let Some(checked::IndexInput::Returned { selection, .. }) = input {
 					return self.returned_place(array, index, **selection);
 				}
-				let mut place = if mode == Projection::Read {
+				// A map entry is selected after its key, which can insert it.
+				let selects = matches!(input, Some(checked::IndexInput::MapSlot { .. }));
+				let mut place = if mode == Projection::Read && !selects {
 					let Operand::Place(place) = self.before(array, [index]) else {
 						unreachable!("an array is never a constant")
 					};

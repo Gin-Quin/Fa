@@ -182,7 +182,8 @@ impl<'a> Body<'_, 'a> {
 			Ending::ReleaseLent(from, to, slot) => self.writer.release_lent(from, to, slot),
 			Ending::Return { lent, owner } => {
 				let ((from, slot), (to, address)) = (lent, owner);
-				(self.writer).transfer(Transfer::Return, from, slot, to, address)
+				(self.writer).transfer(Transfer::Return, from, slot, to, address)?;
+				self.writer.release_lent(to, from, slot)
 			}
 			Ending::Destroy(local, destructor) => self.destroy_local(*local, *destructor),
 			Ending::DestroyChildren(waiting) => {

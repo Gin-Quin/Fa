@@ -36,7 +36,7 @@ impl<'a> Body<'_, 'a> {
 				(current, stored) = (selected, selected);
 				continue;
 			}
-			address = self.writer.payload(stored, &address);
+			address = self.writer.contents(stored, record.kind(), &address);
 			address = match (step, record.value_type) {
 				(PathStep::Position(position), Type::Record(fields)) => {
 					let index = position - record.offset;
@@ -60,8 +60,8 @@ impl<'a> Body<'_, 'a> {
 		Ok((address, stored))
 	}
 
-	/// The address of a field that the objects of several members have. Each one has its own
-	/// offset. The value holds the first member when it holds none of the others.
+	/// The address of a field that the objects of several members have. The member that the value
+	/// holds decides where it stands.
 	fn locate_shared(
 		&mut self,
 		union: &Type,
@@ -69,21 +69,23 @@ impl<'a> Body<'_, 'a> {
 		tags: &[String],
 		name: &str,
 	) -> Result<Word> {
-		let payload = self.writer.payload(union, address);
-		let mut found: Option<Word> = None;
+		let writer = &mut self.writer;
+		let found = writer.pointer_temporary();
 		for tag in tags {
 			let (record, index) = union.tagged_field(tag, name).expect("validated step");
-			let place = (self.writer).offset(&payload, field_offset(record.fields, index));
-			found = Some(match found {
-				None => place,
-				Some(other) => {
-					let holds = self.writer.holds(union, address, Kind::Tagged(tag));
-					let choice = format!("select {holds}, {place}, {other}");
-					self.writer.result(Machine::Pointer, choice)
+			let data = &union.tagged(tag).expect("validated step").fields[0].value_type;
+			let holds = writer.holds(union, address, Kind::Tagged(tag));
+			writer.choose(holds, |writer, holds| {
+				if holds {
+					let member = writer.contents(union, Kind::Tagged(tag), address);
+					let (_, object) = writer.open(data, &member);
+					let place = writer.offset(&object, field_offset(record.fields, index));
+					writer.store(&place, &found);
 				}
-			});
+				Ok(())
+			})?;
 		}
-		Ok(found.expect("a shared step has members"))
+		Ok(writer.load(Machine::Pointer, &found))
 	}
 
 	/// The scalar of type `to` that a place holds. The place still owns it.

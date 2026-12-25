@@ -16,6 +16,7 @@ mod llvm;
 mod module;
 mod places;
 mod printing;
+mod recursive;
 mod references;
 mod runtime;
 mod strings;

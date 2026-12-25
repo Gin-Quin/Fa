@@ -1,0 +1,42 @@
+-- prints: true false 5088894
+-- prints: 1 true
+-- prints: true
+file "main.fa"
+layout 0 = { item: Int53, next: Rec<0>? }
+layout 1 = { item: Int64, next: Rec<1>? }
+entry main
+
+-- Each operation visits more blocks than the stack has room for.
+function main(): Void {
+	local list: Rec<0>? = none
+	local count: Int53 = 0
+	loop @0 {
+		local more: Boolean = less(count, 200000)
+		if more {
+			list = record(count, move(list))
+			count = add(count, 1)
+			continue @0
+		}
+		break @0
+	}
+	local other: Rec<0>? = copy(list)
+	local same: Boolean = equal(list, other)
+	other.item = 0
+	local changed: Boolean = equal(list, other)
+	local text: String = to_text(list)
+	local size: Int53 = length(text)
+	call console.log(same, changed, size)
+	local wide: Rec<1>? = copy(list)
+	same = equal(list, wide)
+	local key: Rec<1>? = copy(wide)
+	local lists: Set<Rec<1>?> = array(move(wide), move(key))
+	count = length(lists)
+	call console.log(count, same)
+	call change(borrow(list))
+	same = greater(list.item, 5)
+	call console.log(same)
+}
+
+function change(mut list: { item: Int53 }?): Void {
+	list.item = 6
+}

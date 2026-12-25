@@ -1,6 +1,7 @@
 @.0 = private unnamed_addr constant [1 x i8] c" "
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
+declare i64 @fa_hash_key(ptr, ptr) nounwind
 declare i64 @fa_hash_pair(i64, i64) nounwind
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
@@ -96,7 +97,7 @@ define internal zeroext i1 @"same key Int53 | Int64 and Int53 | Int64"(ptr %.fir
 }
 
 define internal zeroext i1 @"put Set<Int53 | Int64>"(ptr %.first, ptr %.second) #0 {
-	%.1 = call i64 @"hash Int53 | Int64"(ptr %.second)
+	%.1 = call i64 @fa_hash_key(ptr %.second, ptr @"hash Int53 | Int64")
 	%.2 = call i64 @fa_hash_pair(i64 %.1, i64 0)
 	%.3 = call i64 @fa_table_find(ptr %.first, ptr %.second, i64 %.2, ptr @"same key Int53 | Int64 and Int53 | Int64")
 	%.4 = icmp slt i64 %.3, 0
@@ -172,7 +173,7 @@ define internal void @"fa.main"() #0 {
 	store i8 1, ptr %".26"
 	%.28 = getelementptr inbounds i8, ptr %".26", i64 8
 	store i64 %.27, ptr %.28
-	%.29 = call i64 @"hash Int53 | Int64"(ptr %".26")
+	%.29 = call i64 @fa_hash_key(ptr %".26", ptr @"hash Int53 | Int64")
 	%.30 = call i64 @fa_hash_pair(i64 %.29, i64 0)
 	%.31 = call i64 @fa_table_find(ptr %"items", ptr %".26", i64 %.30, ptr @"same key Int53 | Int64 and Int53 | Int64")
 	store i64 %.31, ptr %"position"

@@ -1,0 +1,79 @@
+-- prints: first { next = { next = none, name = "last", id = 1 }, name = "first", id = 2 }
+-- prints: { name = "first", next = { name = "last" } }
+-- prints: { name = "first", next = { name = "last" } }
+-- prints: end { next = { next = none, name = "last!", id = 1 }, name = "first!", id = 2 }
+-- prints: end { next = { next = none, name = "last!", id = 1 }, name = "first!", id = 2 }
+-- prints: true true { name = "first!", next = { name = "last!", next = none } }
+-- prints: { name = "first!", next = { name = "last!", next = none } } { name = "first!", next = { name = "last!" } }
+-- prints: { next = none, name = "made", id = 4 }
+-- prints: { next = none, name = "made", id = -1 } { next = none, name = "made", id = 4 }
+-- prints: { next = none, name = "made", id = -1 }
+file "main.fa"
+layout 0 = { name: String, next: Rec<0>? }
+layout 1 = { next: Rec<1>?, name: String, id: Int53 }
+entry main
+
+function read(node: { name: String, next: Rec<0>? }): String {
+	return node.name
+}
+
+function inside(node: { name: String, next: { name: String }? }): Int53 {
+	call console.log(node)
+	return 3
+}
+
+function rename(mut node: Rec<0>): Void throws String {
+	node.name = concatenate(node.name, "!")
+	local none_left: Boolean = equal(node.next, none)
+	if none_left {
+		throw "end"
+	}
+	call rename(borrow(node.next))
+}
+
+function make(depth: Int53): Rec<1> throws Rec<1> {
+	local wrong: Boolean = less(depth, 0)
+	local node: Rec<1> = record(none, "made", depth)
+	if wrong {
+		throw move(node)
+	}
+	return move(node)
+}
+
+function main(): Void {
+	local last: Rec<1> = record(none, "last", 1)
+	local first: Rec<1> = record(move(last), "first", 2)
+	local plain: { next: Rec<1>?, name: String, id: Int53 } = copy(first)
+	local text: String = call read(first)
+	call console.log(text, plain)
+	text = call read(plain)
+	local number: Int53 = call inside(first)
+	number = call inside(plain)
+	do {
+		call rename(borrow(first))
+	} catch error: String {
+		call console.log(error, first)
+	}
+	do {
+		call rename(borrow(plain))
+	} catch failure: String {
+		call console.log(failure, plain)
+	}
+	local same: Boolean = equal(first, plain)
+	local narrow: { name: String, next: Rec<0>? } = move(plain)
+	local other: Boolean = equal(narrow, first)
+	call console.log(same, other, narrow)
+	local back: Rec<0> = move(narrow)
+	local again: { name: String, next: { name: String }? } = copy(back)
+	call console.log(back, again)
+	do {
+		local made: Rec<1>? = call make(4)
+		call console.log(made)
+		first = move(made)
+		first = call make(-1)
+	} catch wrong: Rec<1>? {
+		call console.log(wrong, first)
+		first = move(wrong)
+	}
+	call console.log(first)
+}

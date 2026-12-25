@@ -219,6 +219,10 @@ impl<'module, 'a> Writer<'module, 'a> {
 		self.code.slot(name, "ptr", 8)
 	}
 
+	pub fn pointer_temporary(&mut self) -> Word {
+		self.code.temporary("ptr", 8)
+	}
+
 	/// A slot for a value that the source does not name.
 	pub fn temporary(&mut self, value_type: &Type) -> Word {
 		let layout = Layout::of(value_type);

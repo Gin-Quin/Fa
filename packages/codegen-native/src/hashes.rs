@@ -13,6 +13,18 @@ use crate::type_functions::TypeFunction;
 use crate::unsupported::{Result, unsupported};
 
 impl Writer<'_, '_> {
+	/// The hash of a key for its table, whose index uses the low bits: every bit of the key counts
+	/// there.
+	pub fn hash_key(&mut self, key_type: &Type, key: &Word) -> Result<Word> {
+		let hash = if Layout::of(key_type).scalar.is_some() {
+			self.hash(key_type, key)?
+		} else {
+			let function = self.type_function(TypeFunction::Hash(key_type.clone()))?;
+			self.compute(&runtime::HASH_KEY, &[key.clone(), function])
+		};
+		Ok(self.join(&hash, &Word::new(WORD, 0)))
+	}
+
 	/// The hash of the value at an address.
 	pub fn hash(&mut self, value_type: &Type, address: &Word) -> Result<Word> {
 		let Some(machine) = Layout::of(value_type).scalar else {
@@ -100,6 +112,10 @@ impl Writer<'_, '_> {
 				})?;
 			}
 			Type::Set(_) | Type::Map(_) => self.hash_entries(value_type, address, &total)?,
+			Type::Recursive(_) => {
+				let hash = self.hash_block(value_type, address)?;
+				self.store(&hash, &total);
+			}
 			_ => {
 				let fields = value_type.fields().unwrap_or_default();
 				for (index, field) in fields.iter().enumerate() {
@@ -126,8 +142,7 @@ impl Writer<'_, '_> {
 		let length = self.length(table);
 		self.each_position(&length, |writer, position| {
 			let entry = writer.item(table_type, table, position);
-			let hash = writer.hash(item_type(table_type), &entry)?;
-			let hash = writer.join(&hash, &Word::new(WORD, 0));
+			let hash = writer.hash_key(item_type(table_type), &entry)?;
 			let before = writer.load(WORD, total);
 			let after = writer.result(WORD, format_args!("add {before}, {}", hash.name));
 			writer.store(&after, total);

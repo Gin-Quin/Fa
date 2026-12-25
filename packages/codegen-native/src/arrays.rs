@@ -136,7 +136,7 @@ impl<'a> Body<'_, 'a> {
 			.collect::<Result<_>>()?;
 		let (address, array_type) = self.designate(change.place)?;
 		let writer = &mut self.writer;
-		let array = writer.payload(array_type, &address);
+		let array = writer.contents(array_type, record.kind(), &address);
 		match (change.method, indices.as_slice(), new) {
 			(Builtin::ArrayPush, [], Some(new)) => {
 				let place = writer.push(item, &array);
@@ -307,9 +307,7 @@ impl Writer<'_, '_> {
 			let source = writer.item(from, source, position);
 			let target = writer.item(to, target, position);
 			writer.transfer(Transfer::Return, lent, &source, item, &target)
-		})?;
-		self.release_block(source);
-		Ok(())
+		})
 	}
 
 	/// The place of a new last item, which holds anything.
@@ -474,12 +472,12 @@ impl Writer<'_, '_> {
 		if value_type.key().is_some() {
 			self.call(&runtime::TABLE_RELEASE, slice::from_ref(array));
 		} else {
-			self.release_block(array);
+			self.release_items_block(array);
 		}
 		Ok(())
 	}
 
-	fn release_block(&mut self, array: &Word) {
+	fn release_items_block(&mut self, array: &Word) {
 		let items = self.load(Machine::Pointer, array);
 		self.call(&runtime::RELEASE, &[items]);
 	}
@@ -492,7 +490,7 @@ impl Writer<'_, '_> {
 			let place = writer.item(to, array, position);
 			writer.release_lent(given, item, &place)
 		})?;
-		self.release_block(array);
+		self.release_items_block(array);
 		Ok(())
 	}
 

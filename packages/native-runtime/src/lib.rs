@@ -19,6 +19,7 @@ pub mod numbers;
 pub mod output;
 #[cfg(feature = "program")]
 mod program;
+pub mod recursive;
 pub mod stop;
 pub mod strings;
 pub mod tables;

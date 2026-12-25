@@ -42,10 +42,12 @@ impl Layout {
 			Type::Float32 => Self::scalar(Machine::Float),
 			Type::Float64 | Type::Percentage => Self::scalar(Machine::Double),
 			Type::Boolean => Self::scalar(BOOLEAN),
-			Type::String | Type::BigInt | Type::Recursive(_) => Self {
+			Type::String | Type::BigInt => Self {
 				managed: true,
 				..Self::scalar(Machine::Pointer)
 			},
+			// It stays in memory, since most of what happens to it depends on its contents.
+			Type::Recursive(_) => Self::header("ptr", 8),
 			Type::Array(_) | Type::Bytes => Self::header(ARRAY, 24),
 			Type::Set(_) | Type::Map(_) => Self::header(TABLE, 32),
 			Type::Function(_) => Self::header(FUNCTION, 16),

@@ -1,5 +1,6 @@
 //! Hashes: equal keys have equal ones.
 
+use crate::recursive::apart;
 use crate::text::{Text, bytes};
 
 /// Joins two hashes in a third one, where every bit counts and their order too.
@@ -21,6 +22,20 @@ pub unsafe extern "C" fn fa_hash_text(text: Text) -> u64 {
 		word[..chunk.len()].copy_from_slice(chunk);
 		fa_hash_pair(hash, u64::from_le_bytes(word))
 	})
+}
+
+/// The hash of a key by the function of its type. A search in a table needs it even while the
+/// program compares or hashes the value that holds the table.
+///
+/// # Safety
+/// `hash` accepts the key.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_hash_key(
+	key: *const u8,
+	hash: unsafe extern "C" fn(*const u8) -> u64,
+) -> u64 {
+	// SAFETY: the caller gives the right address.
+	apart(|| unsafe { hash(key) })
 }
 
 #[cfg(test)]

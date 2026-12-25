@@ -1,0 +1,36 @@
+-- An enumeration and an integer compare their numbers, at every depth. A type that holds both
+-- numeric kinds keeps them apart.
+-- prints: true false true
+-- prints: true true false true
+-- prints: false true false false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local color: Enum { red, green, blue } = 1
+	local number: Int53 = 1
+	local wide: Int64 = 1
+	local other: Int53 = 2
+	local same: Boolean = equal(color, number)
+	local different: Boolean = equal(color, other)
+	local across: Boolean = equal(wide, color)
+	call console.log(same, different, across)
+	local named: { value: Enum { red, green, blue } } = record(color)
+	local counted: { value: Int53 } = record(number)
+	local fields: Boolean = equal(named, counted)
+	local colors: Array<Enum { red, green, blue }> = array(color, 2)
+	local numbers: Array<Int53> = array(number, other)
+	local items: Boolean = equal(colors, numbers)
+	local maybe: Enum { red, green, blue }? = color
+	local some: Int53 | String | None = number
+	local shared: Boolean = equal(maybe, some)
+	local apart: Boolean = not_equal(some, maybe)
+	call console.log(fields, shared, apart, items)
+	local first: Enum { red, green, blue } | Int64 = color
+	local second: Enum { red, green, blue } | Int64 = wide
+	local kinds: Boolean = equal(first, second)
+	local itself: Boolean = equal(first, color)
+	local integer: Boolean = equal(first, number)
+	local constant: Boolean = equal(first, 1)
+	call console.log(kinds, itself, integer, constant)
+}

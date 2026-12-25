@@ -334,7 +334,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 **A Fields value** enters a typed place as a nonnegative integer constant smaller than 2ⁿ for n paths. Two sets of the same type compare by mask. A printed set groups the selected paths by their common prefixes, so `5` in `Fields { read, nested.write, nested.execute }` gives `{ read, nested { execute } }`. Zero gives `{}`. The interpreter keeps a `u128` and a reference to the ordered paths. See the [shared program](../conformance/ir/level-1/flags.ir).
 
-**An enumeration compares for equality** with the same enumeration or with an integer, including a constant. Both `equal` and `not_equal` compare the underlying numbers. Arithmetic, `to_float` and ordering require a prior store into an integer place. For example, `local number: Int53 = color` implements `Integer(color)`.
+**An enumeration compares for equality** with the same enumeration or with an integer, including a constant. Both `equal` and `not_equal` compare the underlying numbers. In a [union with both numeric kinds](../conformance/ir/level-1/enumeration-numbers.ir) the two are different alternatives and never equal. Arithmetic, `to_float` and ordering require a prior store into an integer place. For example, `local number: Int53 = color` implements `Integer(color)`.
 
 **Integer arithmetic is exact unless explicitly rounded.** `add`, `subtract`, `multiply`, `floor_divide`, `floor_remainder`, `power` and `negate` compute the mathematical result, then compare it with the range of the place that receives it. The operation says what happens outside the range.
 

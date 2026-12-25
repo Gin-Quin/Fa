@@ -1,0 +1,30 @@
+-- prints: { x = 0.10000000149011612, y = 0.5 } { x = 0.1, y = 0.5 }
+-- prints: wide 18446744073709551615 false
+-- prints: float 0.5 true
+-- prints: single 0.5 true
+-- prints: -Infinity 0 0 2.5 NaN
+-- prints: -Infinity 0 0 2.5 NaN
+file "main.fa"
+entry main
+
+function show(kind: String, value: Float64 | UInt64): Void {
+	local small: Boolean = is(value, Float64)
+	call console.log(kind, value, small)
+}
+
+function main(): Void {
+	local single: { x: Float32, y: Float32? } = record(0.10000000149011612, 0.5)
+	local double: { x: Float64, y: Float64? } = single
+	call console.log(double, single)
+	call show("wide", 18446744073709551615)
+	call show("float", 0.5)
+	local half: Float32 = 0.5
+	local widened: Float64 | UInt64 = half
+	call show("single", widened)
+	local items: Array<Float32> = array(NaN, 2.5, 0.0, -0.0, -Infinity)
+	local wide: Array<Float64> = items
+	call array.sort(wide)
+	call console.log(wide[0], wide[1], wide[2], wide[3], wide[4])
+	call array.sort(items)
+	call console.log(items[0], items[1], items[2], items[3], items[4])
+}

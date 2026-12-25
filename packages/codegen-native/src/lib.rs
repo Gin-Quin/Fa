@@ -5,6 +5,7 @@ mod calls;
 mod comparison;
 mod convention;
 mod entry;
+mod floats;
 mod function;
 mod integers;
 mod layout;

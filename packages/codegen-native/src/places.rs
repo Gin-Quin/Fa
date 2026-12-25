@@ -3,6 +3,7 @@
 
 use fa_ir::{Constant, Kind, Operand, PathStep, Place, Type};
 
+use crate::floats::is_float;
 use crate::function::Body;
 use crate::layout::{Layout, Number, field_offset, integers, payload_offset};
 use crate::llvm::{Machine, Word};
@@ -167,6 +168,10 @@ impl<'a> Body<'_, 'a> {
 		Ok(match (constant, to) {
 			(Constant::Integer(value), _) if let Some(range) = integers(to) => {
 				Word::new(Number::of(range).machine(), value)
+			}
+			(Constant::Float64(value), _) if is_float(to) => {
+				let machine = Layout::of(to).scalar.expect("a float");
+				Word::float(machine, value.value())
 			}
 			(Constant::Boolean(value), Type::Boolean) => Word::boolean(*value),
 			(Constant::String(text), Type::String) => self.writer.module.text(text),

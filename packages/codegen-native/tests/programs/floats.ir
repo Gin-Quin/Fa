@@ -1,0 +1,18 @@
+-- prints: 0.1 0.30000000000000004 0.33333334 9 false 7% 3
+file "main.fa"
+entry main
+
+function compute(left: Float64, right: Float64, single: Float32): Void {
+	local least: Float64 = minimum(left, right)
+	local sum: Float64 = add(left, right)
+	local third: Float32 = divide(single, 3.0)
+	local times: Float64 = floor_divide(1.0, right)
+	local close: Boolean = less(left, right)
+	local share: Percentage = to_percentage(7)
+	local parsed: Float64? = parse_float("3")
+	call console.log(least, sum, third, times, close, share, parsed)
+}
+
+function main(): Void {
+	call compute(0.2, 0.1, 1.0)
+}

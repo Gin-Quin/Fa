@@ -3,6 +3,7 @@
 use fa_ir::{BinaryOperator, Integer, Operand, Overflow, Type, UnaryOperator, Value};
 use fa_operations::integers::Operator;
 
+use crate::floats::is_float;
 use crate::function::Body;
 use crate::integers::{Bounded, Operation};
 use crate::layout::{Layout, field_offset, integers};
@@ -92,6 +93,11 @@ impl Body<'_, '_> {
 				operand,
 				..
 			} => self.decode_utf8(operand, to, target),
+			Value::Unary {
+				operator: UnaryOperator::ParseFloat,
+				operand,
+				..
+			} => self.parse_float(operand, to, target),
 			Value::Binary {
 				operator: BinaryOperator::FilledBytes,
 				left,
@@ -185,6 +191,9 @@ impl Body<'_, '_> {
 					let text = (self.writer).compute(&runtime::DECODE_UTF8_LOSSY, &[bytes]);
 					Ok((text, Type::String))
 				}
+				UnaryOperator::Negate if is_float(&self.operand_type(operand)) => {
+					self.negate_float(operand, to)
+				}
 				UnaryOperator::Negate => {
 					let operation = self.negation(operand)?;
 					self.settle(&operation, to, overflow)
@@ -193,6 +202,12 @@ impl Body<'_, '_> {
 					let ones = Bounded::constant(Integer::MINUS_ONE);
 					let sides = [self.integer(operand)?, ones];
 					self.bits(BinaryOperator::BitXor, sides, to, overflow)
+				}
+				UnaryOperator::ToFloat => self.convert_to_float(operand, to),
+				UnaryOperator::ToPercentage => self.convert_to_percentage(operand, to),
+				UnaryOperator::ToInteger => self.convert_to_integer(operand, to),
+				UnaryOperator::FloatFunction(function) => {
+					self.float_function(*function, operand, to)
 				}
 				UnaryOperator::FlagBits => {
 					let Bounded { word, range } = self.integer(operand)?;
@@ -250,6 +265,9 @@ impl Body<'_, '_> {
 			}
 			UnitAt | CodeUnitAt | CodePointAt => self.text_at(operator, left, right),
 			Includes | StartsWith | EndsWith => self.text_holds(operator, left, right),
+			_ if is_float(&self.operand_type(left)) => {
+				self.float_operation(operator, left, right, to)
+			}
 			_ => {
 				let operation = self.operation(operator, left, right)?;
 				self.settle(&operation, to, overflow)

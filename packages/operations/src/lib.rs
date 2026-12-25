@@ -7,5 +7,6 @@
 extern crate alloc;
 
 pub mod fields;
+pub mod floats;
 pub mod integers;
 pub mod text;

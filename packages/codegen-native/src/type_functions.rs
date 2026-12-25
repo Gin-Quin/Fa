@@ -312,6 +312,7 @@ impl Writer<'_, '_> {
 	pub fn convert(&mut self, value: Word, from: &Type, to: &Type) -> Result<Word> {
 		match (from, to) {
 			_ if from == to => Ok(value),
+			(Type::Float32, Type::Float64) => Ok(self.widen(value)),
 			_ => match [from, to].map(|side| integers(side).map(Number::of)) {
 				[Some(from), Some(to)] => Ok(self.resize(&value, from, to)),
 				_ => unsupported(format_args!("storing {from} in {to}")),

@@ -45,6 +45,12 @@ impl Writer<'_, '_> {
 				let value = self.lend(&Bounded { word: value, range });
 				self.call(&runtime::PRINT_WIDE_INTEGER, &[value]);
 			}
+			Type::Float64 => self.call(&runtime::PRINT_FLOAT, &[value]),
+			Type::Float32 => {
+				let value = self.widen(value);
+				self.call(&runtime::PRINT_SINGLE, &[value]);
+			}
+			Type::Percentage => self.call(&runtime::PRINT_PERCENTAGE, &[value]),
 			Type::Boolean => self.print_choice(&value, "true", "false"),
 			Type::Enumeration(members) => self.print_member(members, &value),
 			Type::Fields(paths) => {

@@ -273,7 +273,7 @@ impl Writer<'_, '_> {
 	}
 
 	/// An instruction on two registers of one type.
-	fn combine(&mut self, instruction: &str, left: &Word, right: &Word) -> Word {
+	pub fn combine(&mut self, instruction: &str, left: &Word, right: &Word) -> Word {
 		let text = format_args!("{instruction} {left}, {}", right.name);
 		self.result(left.machine, text)
 	}

@@ -16,9 +16,8 @@ use fa_ir::{
 	Function, Integer, Kind, Label, LocalId, Location, Operand, Overflow, PathStep, Place, Program,
 	Range, Statement, Type, UnaryOperator, Value,
 };
-use fa_operations::fields;
 use fa_operations::integers::{self, Operator};
-use fa_operations::text;
+use fa_operations::{fields, floats, text};
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 
@@ -479,71 +478,6 @@ impl Printer for Units {
 	}
 }
 
-/// JavaScript uses fixed notation in [1e-6, 1e21) and prints both zeros alike.
-fn float_text(value: f64) -> String {
-	if value == 0.0 {
-		return "0".into();
-	}
-	if !value.is_finite() {
-		return fa_ir::Float64::new(value).to_string();
-	}
-	let fixed = (1e-6..1e21).contains(&value.abs());
-	let mut text = if fixed {
-		value.to_string()
-	} else {
-		format!("{value:e}")
-	};
-	// Rust's shortest conversion rounds ties up. At the same precision, explicit
-	// rounding picks the even digit. Keep it only if it still rounds back.
-	if let Some((_, fraction)) = text.split_once('.') {
-		let precision = fraction.find('e').unwrap_or(fraction.len());
-		let rounded = if fixed {
-			format!("{value:.precision$}")
-		} else {
-			format!("{value:.precision$e}")
-		};
-		if rounded.parse() == Ok(value) {
-			text = rounded;
-		}
-	}
-	if value.abs() >= 1e21 {
-		text = text.replace('e', "e+");
-	}
-	text
-}
-
-/// The first of the roundings of a `Float32` to 1, 2, … 9 significant digits that reads back as
-/// the same `Float32`, printed as that `Float64` prints: the helper `$float32Text` of JavaScript.
-fn float32_text(value: f64) -> String {
-	let mut digits = 1;
-	while digits < 9 && to_precision(value, digits) as f32 as f64 != value {
-		digits += 1;
-	}
-	float_text(to_precision(value, digits))
-}
-
-/// `Number(value.toPrecision(digits))` of JavaScript: the value rounded to `digits` significant
-/// digits, ties away from zero. `{:.112e}` writes every digit of a binary32 value. A binary64
-/// value has at most as many significant decimal digits as (2^53 - 1) * 5^1074.
-fn to_precision(value: f64, digits: usize) -> f64 {
-	if !value.is_finite() || value == 0.0 {
-		return value;
-	}
-	let places = if value as f32 as f64 == value {
-		112
-	} else {
-		767
-	};
-	let exact = format!("{:.places$e}", value.abs());
-	let (mantissa, exponent) = exact.split_once('e').expect("an exponent");
-	let mantissa = mantissa.replace('.', "");
-	let kept: u64 = mantissa[..digits].parse().expect("digits");
-	let rounded = kept + u64::from(mantissa.as_bytes()[digits] >= b'5');
-	let exponent: i32 = exponent.parse().expect("an exponent");
-	let decimal = format!("{rounded}e{}", exponent + 1 - digits as i32);
-	decimal.parse::<f64>().expect("a decimal").copysign(value)
-}
-
 /// Count the code units of a printed form before allocating. A record can repeat a shared string
 /// many times, so its text can exceed the memory limit even when the record fits.
 #[derive(Default)]
@@ -633,12 +567,14 @@ impl Datum<'_> {
 			Self::Integer(number, _) => write!(output, "{number}"),
 			Self::Big(number) => write!(output, "{}", number.value),
 			Self::Float(number, FloatFormat::Double) | Self::Rounded(number) => {
-				output.write_str(&float_text(*number))
+				output.write_str(&floats::text(*number))
 			}
 			Self::Float(number, FloatFormat::Percentage) => {
-				write!(output, "{}%", float_text(to_precision(*number * 100.0, 15)))
+				output.write_str(&floats::percentage_text(*number))
 			}
-			Self::Float(number, FloatFormat::Single) => output.write_str(&float32_text(*number)),
+			Self::Float(number, FloatFormat::Single) => {
+				output.write_str(&floats::single_text(*number))
+			}
 			Self::Boolean(boolean) => write!(output, "{boolean}"),
 			Self::Text(text) => output.write_units(&text.value),
 			Self::Record(..) => value.show(output),
@@ -2281,7 +2217,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 					if !value.is_finite() || value.fract() != 0.0 {
 						return Err(self.internal_error(format_args!(
 							"{} is not a finite whole number",
-							float_text(value)
+							floats::text(value)
 						)));
 					}
 					self.project(Integer(rounded_integer(value), Option::None), target)?
@@ -2414,7 +2350,6 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	}
 
 	/// Match the complete ASCII token before delegating the conversion.
-	/// In particular the host float parser also accepts `inf` and signed NaNs.
 	fn parse_number(&self, operator: UnaryOperator, units: &[u16]) -> Result<Datum<'run>, i32> {
 		if units.iter().any(|&unit| unit > 127) {
 			return Ok(Datum::None);
@@ -2424,16 +2359,9 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		})?;
 		let text = std::str::from_utf8(&bytes.value).expect("ASCII");
 		if operator == UnaryOperator::ParseFloat {
-			if !matches!(text, "Infinity" | "-Infinity" | "+Infinity" | "NaN")
-				&& !text
-					.bytes()
-					.all(|b| matches!(b, b'0'..=b'9' | b'.' | b'+' | b'-' | b'e' | b'E'))
-			{
-				return Ok(Datum::None);
-			}
-			return Ok(match text.parse::<f64>() {
-				Ok(value) => Datum::Float(value, FloatFormat::Double),
-				Err(_) => Datum::None,
+			return Ok(match floats::parse(text) {
+				Some(value) => Datum::Float(value, FloatFormat::Double),
+				None => Datum::None,
 			});
 		}
 		let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
@@ -2687,7 +2615,7 @@ fn number_operation(operator: BinaryOperator, mut left: f64, mut right: f64) -> 
 	use BinaryOperator::*;
 	match operator {
 		FloorDivide => (left / right).floor(),
-		FloorRemainder => float_floor_division(left, right).1,
+		FloorRemainder => floats::floor_division(left, right).1,
 		Power => {
 			let mut result = 1.0;
 			while right > 0.0 {
@@ -2736,9 +2664,9 @@ fn float_operation(operator: BinaryOperator, left: f64, right: f64) -> f64 {
 		Subtract => left - right,
 		Multiply => left * right,
 		Divide => left / right,
-		FloorDivide => float_floor_division(left, right).0,
-		FloorRemainder => float_floor_division(left, right).1,
-		Power => float_power(left, right),
+		FloorDivide => floats::floor_division(left, right).0,
+		FloorRemainder => floats::floor_division(left, right).1,
+		Power => floats::power(left, right, f64::powf),
 		Minimum | Maximum if left.is_nan() || right.is_nan() => f64::NAN,
 		// With NaN handled above, total order puts -0 before +0.
 		Minimum | Maximum => {
@@ -2769,36 +2697,6 @@ fn float_function(function: fa_ir::FloatFunction, value: f64) -> Datum<'static> 
 		},
 		FloatFormat::Double,
 	)
-}
-
-/// The floor quotient and the floor remainder of two floats, by the same binary64 operations as
-/// the JavaScript helpers `$floorDivide` and `$floorRemainder`. The quotient comes from the
-/// remainder, so that the quotient times the divisor plus the remainder gives the dividend back
-/// within rounding; it is then rounded to the integer the subtraction and division left it beside.
-fn float_floor_division(left: f64, right: f64) -> (f64, f64) {
-	let mut remainder = left % right;
-	let mut quotient = (left - remainder) / right;
-	if remainder != 0.0 && (remainder < 0.0) != (right < 0.0) {
-		remainder += right;
-		quotient -= 1.0;
-	} else {
-		// A zero remainder is the positive zero.
-		remainder += 0.0;
-	}
-	let mut floor = quotient.floor();
-	if quotient - floor > 0.5 {
-		floor += 1.0;
-	}
-	(floor, remainder)
-}
-
-/// The power of ECMAScript, which differs from C's `pow` when the exponent is NaN or when the base
-/// is ±1 and the exponent infinite: both give NaN.
-fn float_power(base: f64, exponent: f64) -> f64 {
-	if exponent.is_nan() || (base.abs() == 1.0 && exponent.is_infinite()) {
-		return f64::NAN;
-	}
-	base.powf(exponent)
 }
 
 fn boolean(value: &Datum) -> bool {

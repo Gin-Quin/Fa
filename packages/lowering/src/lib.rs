@@ -663,6 +663,12 @@ impl Builder<'_> {
 		guard: Option<Operand>,
 	) -> LocalId {
 		let local = self.local(destination, ty);
+		// A branch binding stands for the union, whose alternative each read selects.
+		if matches!(ty, Type::Object(_) | Type::Tagged(_))
+			&& let union @ fa_ir::Type::Union(_) = self.place_type(&place)
+		{
+			self.locals[local.index()].value_type = union.clone();
+		}
 		self.locals[local.index()].ownership = fa_ir::Ownership::Borrowed;
 		self.emit(Statement::Borrow {
 			local,

@@ -1,0 +1,33 @@
+type Person = { name: String, function describe = (self): String => self.name }
+type Greeting = { name: String, function describe = (self): String => "Hello {self.name}" }
+type Holder = { value: Person | Greeting | None }
+function describe = (value: Person | Greeting) => when value is {
+	Person as person => {
+		use same = person
+		same.describe()
+	}
+	Greeting as greeting => {
+		use name = greeting.name
+		"{greeting.describe()} {name}"
+	}
+}
+console.log(describe(Person { name = "Ada" }), describe(Greeting { name = "Bo" }))
+-- prints: Ada Hello Bo Bo
+function held = (holder: Holder) => when holder.value is {
+	Person as person => {
+		use same = person
+		same.name
+	}
+	Greeting as greeting => {
+		use same = greeting
+		same.describe()
+	}
+	None => "none"
+}
+let holders = [
+	Holder { value = Person { name = "Ada" } }
+	Holder { value = Greeting { name = "Bo" } }
+	Holder { value = none }
+]
+console.log(held(holders[0]), held(holders[1]), held(holders[2]))
+-- prints: Ada Hello Bo none

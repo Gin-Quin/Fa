@@ -205,12 +205,14 @@ impl Writer<'_, '_> {
 /// The alternatives of two types whose values can be equal. An integer also equals one of the
 /// other storage kind.
 fn comparable<'a>(left: &'a Type, right: &'a Type) -> impl Iterator<Item = (&'a Type, &'a Type)> {
-	(left.alternatives().iter())
-		.flat_map(|one| right.alternatives().iter().map(move |other| (one, other)))
-		.filter(|&pair| {
-			matches!(pair, (Type::Integer(_), Type::Integer(_)))
-				|| left.shared(right).any(|shared| shared == pair)
-		})
+	let is_integer = |part: &&Type| matches!(part, Type::Integer(_));
+	let integers = (left.alternatives().iter().filter(is_integer)).flat_map(move |one| {
+		let others = right.alternatives().iter().filter(is_integer);
+		others.map(move |other| (one, other))
+	});
+	let others =
+		(left.shared(right)).filter(move |(one, other)| !(is_integer(one) && is_integer(other)));
+	integers.chain(others)
 }
 
 /// The test of LLVM for a comparison of floats. With NaN only `not_equal` holds.

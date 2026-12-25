@@ -25,15 +25,12 @@ pub fn module(program: &Program) -> tree::Module {
 	let mut may_exceed_limit = false;
 	for (index, function) in program.functions.iter().enumerate() {
 		let id = FunctionId(index as u32);
-		let mut changed = vec![false; function.locals.len()];
-		let mut returned = vec![false; function.locals.len()];
-		let mut tracked = vec![false; function.locals.len()];
-		mark_locals(&function.body, &mut changed, &mut returned, &mut tracked);
-		for (position, parameter) in function.locals.iter().enumerate() {
-			if parameter.ownership == fa_ir::Ownership::Mutable {
-				changed[position] = true;
-			}
-		}
+		let Marks {
+			changed,
+			returned,
+			tracked,
+			..
+		} = Marks::of(function);
 		let mut translator = Translator {
 			rounds_integers,
 			program,
@@ -221,61 +218,98 @@ fn has_cycle(calls: &[Vec<usize>], mut incoming: Vec<usize>) -> bool {
 	incoming.iter().any(|&count| count > 0)
 }
 
-/// Marks each local the function writes through (changed), and each local at the root of a
-/// place that a `return` gives (returned), wherever the statement stands.
-fn mark_locals(block: &Block, changed: &mut [bool], returned: &mut [bool], tracked: &mut [bool]) {
-	for statement in &block.statements {
-		// Transfers and explicit loans can expose writes by the receiver.
-		for input in statement.inputs() {
-			if let Operand::Gather(parts) = input {
-				for part in parts {
-					changed[part.place.local.index()] = true;
+/// Indexed by local, wherever the statement stands.
+struct Marks {
+	/// The function writes through the local.
+	changed: Vec<bool>,
+	/// The local is at the root of a place that a `return` gives.
+	returned: Vec<bool>,
+	tracked: Vec<bool>,
+	/// Each reference with the local that owns its place.
+	references: Vec<(LocalId, LocalId)>,
+}
+
+impl Marks {
+	fn of(function: &fa_ir::Function) -> Self {
+		let count = function.locals.len();
+		let is_mutable = |local: &fa_ir::Local| local.ownership == fa_ir::Ownership::Mutable;
+		let mut marks = Self {
+			changed: function.locals.iter().map(is_mutable).collect(),
+			returned: vec![false; count],
+			tracked: vec![false; count],
+			references: Vec::new(),
+		};
+		marks.block(function, &function.body);
+		// A reference and its owner see the writes made through each other.
+		let mut settled = false;
+		while !settled {
+			settled = true;
+			for &(reference, owner) in &marks.references {
+				if marks.changed[reference.index()] != marks.changed[owner.index()] {
+					marks.changed[reference.index()] = true;
+					marks.changed[owner.index()] = true;
+					settled = false;
 				}
 			}
-			if let Operand::Move(place) | Operand::Borrow(place) = input {
-				changed[place.local.index()] = true;
-			}
 		}
-		if let Some(change) = statement.call().and_then(Call::array_change) {
-			changed[change.place.local.index()] = true;
-		}
-		match statement {
-			Statement::Expose { local, .. } => changed[local.index()] = true,
-			Statement::Resolve {
-				local,
-				owner: place,
-				..
+		marks
+	}
+
+	fn block(&mut self, function: &fa_ir::Function, block: &Block) {
+		for statement in &block.statements {
+			// Transfers and explicit loans can expose writes by the receiver.
+			for input in statement.inputs() {
+				if let Operand::Gather(parts) = input {
+					for part in parts {
+						self.changed[part.place.local.index()] = true;
+					}
+				}
+				if let Operand::Move(place) | Operand::Borrow(place) = input {
+					self.changed[place.local.index()] = true;
+				}
 			}
-			| Statement::Borrow { local, place, .. }
-			| Statement::Reborrow { local, place, .. } => {
-				changed[local.index()] = true;
-				changed[place.local.index()] = true;
+			if let Some(change) = statement.call().and_then(Call::array_change) {
+				self.changed[change.place.local.index()] = true;
 			}
-			Statement::Defer { local, .. }
-			| Statement::Drop {
-				local,
-				conditional: true,
-				..
-			} => tracked[local.index()] = true,
-			Statement::Assign { place, .. } if !place.path.is_empty() => {
-				changed[place.local.index()] = true;
+			match statement {
+				Statement::Expose { local, .. } => self.changed[local.index()] = true,
+				Statement::Resolve {
+					local,
+					owner: place,
+					..
+				}
+				| Statement::Borrow { local, place, .. }
+				| Statement::Reborrow { local, place, .. } => {
+					self.references.push((*local, place.local));
+				}
+				Statement::Defer { local, .. }
+				| Statement::Drop {
+					local,
+					conditional: true,
+					..
+				} => self.tracked[local.index()] = true,
+				Statement::Assign { place, .. }
+					if !place.path.is_empty() || function.is_reference(place.local) =>
+				{
+					self.changed[place.local.index()] = true;
+				}
+				Statement::Return(Some(Operand::Place(place)))
+				| Statement::Throw(Operand::Place(place)) => self.returned[place.local.index()] = true,
+				Statement::Catch { body, handler, .. } => {
+					self.block(function, body);
+					self.block(function, handler);
+				}
+				Statement::If {
+					then_block,
+					else_block,
+					..
+				} => {
+					self.block(function, then_block);
+					self.block(function, else_block);
+				}
+				Statement::Loop { body, .. } => self.block(function, body),
+				_ => {}
 			}
-			Statement::Return(Some(Operand::Place(place)))
-			| Statement::Throw(Operand::Place(place)) => returned[place.local.index()] = true,
-			Statement::Catch { body, handler, .. } => {
-				mark_locals(body, changed, returned, tracked);
-				mark_locals(handler, changed, returned, tracked);
-			}
-			Statement::If {
-				then_block,
-				else_block,
-				..
-			} => {
-				mark_locals(then_block, changed, returned, tracked);
-				mark_locals(else_block, changed, returned, tracked);
-			}
-			Statement::Loop { body, .. } => mark_locals(body, changed, returned, tracked),
-			_ => {}
 		}
 	}
 }
@@ -294,7 +328,7 @@ struct Translator<'program> {
 	program: &'program Program,
 	testing: bool,
 	function: &'program fa_ir::Function,
-	/// Indexed by local: see [`mark_locals`].
+	/// Indexed by local: see [`Marks`].
 	changed: Vec<bool>,
 	returned: Vec<bool>,
 	/// Only a conditional drop needs a flag, even when the value can be `none`.

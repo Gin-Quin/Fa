@@ -1,0 +1,23 @@
+-- prints: 1 1
+-- prints: 2 3 2
+file "main.fa"
+entry main
+
+function read(points: Array<{ x: Int53 }>): Void {
+	borrow first: { x: Int53 } = points[0]
+	local kept: { x: Int53 } = first
+	call console.log(kept.x, first.x)
+}
+
+function main(): Void {
+	local start: { x: Int53 } = record(1)
+	local points: Array<{ x: Int53 }> = array(start)
+	call read(points)
+	borrow first: { x: Int53 } = points[0]
+	borrow same: { x: Int53 } = first
+	same.x = 2
+	local kept: { x: Int53 } = first
+	points[0].x = 3
+	call console.log(kept.x, same.x, 2)
+	drop(points)
+}

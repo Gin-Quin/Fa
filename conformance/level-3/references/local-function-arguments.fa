@@ -43,3 +43,21 @@ function repeat = () => {
 }
 repeat()
 -- prints: [3, 2, 1, 4, 2, 1]
+
+-- A recursive call that forwards a callback does not keep it.
+function visitAll = () => {
+	mutable numbers: Array<Integer> = []
+	mutable total = 0
+	function walk = (values: Array<Integer>, depth: Integer, visit: (n: Integer) => Void): Void mutates values => {
+		if depth <= 0 {
+			return
+		}
+		walk(values, depth - 1, visit)
+		values.push(depth)
+		visit(depth)
+	}
+	walk(numbers, 3, (n) => { total += n })
+	console.log(numbers, total)
+}
+visitAll()
+-- prints: [1, 2, 3] 6

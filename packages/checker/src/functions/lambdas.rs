@@ -83,6 +83,7 @@ impl<'tree> Checker<'tree> {
 			public: value.value_type(),
 			defaults: Vec::new(),
 			borrowed: Vec::new(),
+			unfinished: false,
 		});
 		outer.access.captures.bind(local, &value.expression);
 		outer.locals[local.0 as usize].local_function = Some(Box::new(public));
@@ -301,7 +302,11 @@ impl<'tree> Checker<'tree> {
 				alias: None,
 				public,
 				defaults: defaults.clone(),
-				borrowed: Vec::new(),
+				borrowed: parameters
+					.iter()
+					.map(|ty| matches!(ty, Type::Function(_)))
+					.collect(),
+				unfinished: true,
 			});
 			let ty = public.as_ref().map(|local| local.implementation_type(self));
 			let id = body
@@ -403,6 +408,7 @@ impl<'tree> Checker<'tree> {
 				alias: None,
 				public: ty,
 				borrowed,
+				unfinished: false,
 				defaults,
 			};
 			let ty = local.implementation_type(self);

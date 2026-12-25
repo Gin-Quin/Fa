@@ -1,0 +1,41 @@
+-- A recursive call keeps a callback it forwards in its own position only as
+-- long as the function does.
+type Visit = (n: Integer) => Void
+function checks = () => {
+	mutable total = 0
+	mutable kept: Array<Visit> = []
+	function walk = (depth: Integer, visit: Visit): Void => {
+		if depth > 0 {
+			visit(depth)
+			walk(depth - 1, visit)
+		}
+	}
+	walk(3, (n) => { total += n })
+
+	function keep = (depth: Integer, visit: Visit): Void => {
+		if depth > 0 {
+			keep(depth - 1, visit)
+			kept.push(visit)
+		}
+	}
+	keep(3, (n) => { total += n }) -- error: REF021
+
+	function shift = (depth: Integer, first: Visit, second: Visit): Void => {
+		if depth > 0 {
+			kept.push(second)
+			shift(depth - 1, first, first)
+		}
+	}
+	shift(3, (n) => { total += n }, (n) => console.log(n)) -- error: REF021
+
+	function nested = (visit: Visit, depth: Integer): Void => {
+		if depth > 0 {
+			kept.push(visit)
+			function again = (visit: Visit) => nested(visit, depth - 1)
+			again((n) => { total += n }) -- error: REF021
+		}
+	}
+	nested((n) => console.log(n), 2)
+	console.log(total, kept.length)
+}
+checks()

@@ -2,6 +2,7 @@
 -- prints: { pair = (1, { name = "changed", size = 2 }), items = [7], data = T.A { name = "changed" } }
 -- prints: T.A { name = "outside" } 5
 -- prints: T.A { name = "outside" }
+-- prints: 2 [1, 2]
 -- The place holds its numbers as `Int53`. The callee reads them as `Int64` and changes the place
 -- beside them, in a member, an array or a tuple.
 -- The data has fields of its own only in the type of the caller.
@@ -22,6 +23,11 @@ function rename(mut x: T.A(Int64 | { name: String }), mut y: T.A(Int64 | { name:
 	call console.log(x, y[T.A])
 }
 
+function count(mut x: Set<Int53> | { z: Int64, name: String } | None): Void {
+	local size: Int53 = length(x[as:set])
+	call console.log(size, x)
+}
+
 function main(): Void {
 	local named: { name: String } = record("first")
 	local data: T.A({ name: String }) = tag(T.A, named)
@@ -34,4 +40,7 @@ function main(): Void {
 	local number: T.A(Int53) = tag(T.A, 5)
 	call rename(borrow(data), borrow(number))
 	call console.log(data)
+	local members: Set<Int53> = array(1, 2)
+	local optional: Set<Int53> | { name: String, z: Int53 } | None = members
+	call count(borrow(optional))
 }

@@ -1766,7 +1766,7 @@ impl<'program> Printer<'program> {
 			.shared(target)
 			.filter(|(member, _)| member.fields().is_none());
 		let first = scalar.next();
-		let only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
+		let mut only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
 		let mut result = first.map(|_| {
 			let scalar = crate::translate::assigned(
 				Expression::Place(place.clone()),
@@ -1780,7 +1780,10 @@ impl<'program> Printer<'program> {
 			let converted = record(self, place, given, expected);
 			result = Some(match result {
 				None => (converted, PRIMARY),
-				Some((other, precedence)) if other == converted => (other, precedence),
+				Some((other, precedence)) if other == converted => {
+					only_none = false;
+					(other, precedence)
+				}
 				Some((_, PRIMARY)) if only_none => (format!("{source} && {converted}"), AND),
 				Some((other, _)) => {
 					let test = crate::translate::test_kind(place, source_type, given.kind());

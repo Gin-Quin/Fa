@@ -17,9 +17,7 @@ use fa_ir::{
 	Range, Statement, Type, UnaryOperator, Value,
 };
 use fa_operations::integers::{self, Operator};
-use fa_operations::{fields, floats, text};
-use num_integer::Integer as _;
-use num_traits::ToPrimitive;
+use fa_operations::{big_integers, fields, floats, text};
 
 mod evaluation;
 mod strings;
@@ -2179,7 +2177,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				}
 				(Not, Boolean(value)) => Boolean(!value),
 				(ToFloat, Big(number)) => {
-					self.float_result(target, number.value.to_f64().expect("rounded number"))?
+					self.float_result(target, big_integers::to_float(&number.value))?
 				}
 				(ToFloat, value) => self.float_result(target, value.number())?,
 				(ToPercentage, value) => self.float_result(target, value.number() / 100.0)?,
@@ -2194,21 +2192,12 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 							.map(|name| self.text(name.len(), || name.encode_utf16().collect())),
 					)?
 				}
-				(ToBigInt, Integer(value, _)) => self.big_value(128, || {
-					if value < 0 {
-						BigInt::from(value.as_i128())
-					} else {
-						BigInt::from(value.as_u128())
-					}
-				})?,
+				(ToBigInt, Integer(value, _)) => {
+					self.big_value(128, || big_integers::from_integer(value))?
+				}
 				(ToBigInt, Rounded(_)) => return Err(self.run.stop(OUTSIDE_PROOF)),
 				(ToInteger, Big(number)) => {
-					let Some(value) = number
-						.value
-						.to_i128()
-						.map(fa_ir::Integer::new)
-						.or_else(|| number.value.to_u128().map(fa_ir::Integer::from))
-					else {
+					let Some(value) = big_integers::to_integer(&number.value) else {
 						return Err(self.outside(&Big(number), target));
 					};
 					self.project(Integer(value, Option::None), target)?
@@ -2364,14 +2353,11 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				None => Datum::None,
 			});
 		}
-		let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-		if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+		if !big_integers::is_decimal(text) {
 			return Ok(Datum::None);
 		}
 		// Each decimal digit needs at most four bits.
-		self.big_value(4 * digits.len() as u64, || {
-			BigInt::parse_bytes(text.as_bytes(), 10).expect("validated decimal digits")
-		})
+		self.big_value(4 * text.len() as u64, || big_integers::parse(text))
 	}
 
 	/// Reserve the result before allocating limbs. Reads and copies share it.
@@ -2390,37 +2376,20 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		left: &BigInt,
 		right: &BigInt,
 	) -> Result<Datum<'run>, i32> {
-		use BinaryOperator::*;
 		if let Some(reason) = operator.invalid_big_operand(right) {
 			return Err(self.internal_error(reason));
 		}
-		let bits = left.bits().max(right.bits()) + 1;
-		match operator {
-			Add => self.big_value(bits, || left + right),
-			Subtract => self.big_value(bits, || left - right),
-			Multiply => self.big_value(left.bits() + right.bits(), || left * right),
-			FloorDivide => self.big_value(left.bits() + 1, || left.div_floor(right)),
-			FloorRemainder => self.big_value(right.bits(), || left.mod_floor(right)),
-			Power => {
-				// Huge exponents are still cheap for zero and ±1.
-				let exponent = if left.bits() <= 1 {
-					if *right == BigInt::ZERO {
-						0
-					} else if right.is_odd() {
-						1
-					} else {
-						2
-					}
-				} else {
-					right
-						.to_u32()
-						.ok_or_else(|| self.run.stop("out of memory"))?
-				};
-				let bits = left.bits().saturating_mul(exponent.into()).max(1);
-				self.big_value(bits, || left.pow(exponent))
-			}
+		let operator = match operator {
+			BinaryOperator::Add => Operator::Add,
+			BinaryOperator::Subtract => Operator::Subtract,
+			BinaryOperator::Multiply => Operator::Multiply,
+			BinaryOperator::FloorDivide => Operator::FloorDivide,
+			BinaryOperator::FloorRemainder => Operator::FloorRemainder,
+			BinaryOperator::Power => Operator::Power,
 			_ => unreachable!("validated big integer arithmetic"),
-		}
+		};
+		let bits = big_integers::largest_size(operator, left, right);
+		self.big_value(bits, || big_integers::compute(operator, left, right))
 	}
 
 	fn wide(&self, operand: &Operand) -> bool {

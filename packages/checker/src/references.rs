@@ -1115,7 +1115,13 @@ impl<'tree> Checker<'tree> {
 				})
 			});
 		let replaces = matches!(change, Change::Assign | Change::Replace | Change::Payload);
-		let flat = self.field_type(path).is_some_and(|ty| self.loaded(ty));
+		let written = self.field_type(path);
+		// A write to an unclear or deeper place loses only a selection that the
+		// written value can contain.
+		let owns = |storage: Type| {
+			let selected = self.types.members(&storage);
+			written.is_none_or(|ty| self.types.contains_type([ty], |ty| selected.contains(&ty)))
+		};
 		let mut forgotten = Vec::new();
 		for (&alias, reference) in &mut body.facts.references.0 {
 			if reference.invalid.is_some()
@@ -1136,7 +1142,9 @@ impl<'tree> Checker<'tree> {
 				let forgets =
 					alias != local && !(payload && is_union && target.path.len() == path.len());
 				if let Some(depth) = unclear(path, &target.path) {
-					if !flat && target.owning_edge.is_some_and(|edge| edge >= depth) {
+					if owns(reference.storage)
+						&& target.owning_edge.is_some_and(|edge| edge >= depth)
+					{
 						reference.invalid = Some(Invalidation {
 							operation: span,
 							possible: true,
@@ -1165,7 +1173,10 @@ impl<'tree> Checker<'tree> {
 					);
 				if !keeps_payload
 					&& (change.invalidates(target, path.len())
-						|| target.descendants && alias != local && replaces)
+						|| target.descendants
+							&& alias != local
+							&& replaces
+							&& owns(reference.storage))
 				{
 					reference.invalid = Some(Invalidation {
 						operation: span,

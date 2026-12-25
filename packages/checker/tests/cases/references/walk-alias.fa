@@ -1,0 +1,24 @@
+-- A walk loses its item with a value that can contain it, whatever its depth.
+type Node = { value: Integer, tags: Array<Integer>, next: Node? }
+function values = () => {
+	mutable list = Node { value = 1, tags = [], next = Node { value = 2, tags = [], next = none } }
+	mutable use current = list
+	while current.next is not none {
+		reuse current = current.next
+		mutable use alias = list
+		alias.value += 1
+		alias.tags = [current.value]
+	}
+	console.log(current.value)
+}
+function children = () => {
+	mutable list = Node { value = 1, tags = [], next = Node { value = 2, tags = [], next = none } }
+	mutable use current = list
+	while current.next is not none { -- error: REF002
+		reuse current = current.next -- error: REF002
+		mutable use alias = list
+		alias.next = none
+	}
+}
+values()
+children()

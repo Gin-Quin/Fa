@@ -1,0 +1,27 @@
+-- A walk stays on its item while another name writes a part that cannot hold
+-- that item.
+type Node = { value: Integer, name: String, next: Node? }
+function raise = (node: Node, by: Integer = 10) mutates node.value => { node.value += by }
+
+function walk = () => {
+	mutable list = Node {
+		value = 1,
+		name = "a",
+		next = Node { value = 2, name = "b", next = Node { value = 3, name = "c", next = none } }
+	}
+	mutable use current = list
+	raise(current)
+	while current.next is not none {
+		reuse current = current.next
+		raise(current, 20)
+		mutable use alias = current
+		alias.name = alias.name + "!"
+		list.value += 1
+		console.log(current.value, current.name)
+	}
+	console.log(list.value)
+}
+walk()
+-- prints: 22 b!
+-- prints: 23 c!
+-- prints: 13

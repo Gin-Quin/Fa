@@ -7,7 +7,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	self, ArithmeticOperator, Expression, ExpressionKind, Integer, LocalId, Type, Types,
+	self, ArithmeticOperator, Expression, ExpressionKind, FieldPath, Integer, LocalId, Type, Types,
 };
 use crate::codes;
 use crate::scopes::Body;
@@ -334,6 +334,8 @@ pub(crate) struct AccessState {
 	pub(crate) observations: crate::contracts::Moments,
 	pub(crate) projections: BTreeMap<LocalId, crate::checked::Selection>,
 	saved: BTreeMap<LocalId, Term>,
+	/// The place whose value a temporary argument holds until its call.
+	pub(crate) supplied: BTreeMap<LocalId, (LocalId, Vec<FieldPath>)>,
 	pub(crate) returned: Option<Box<crate::checked::Returned>>,
 	pub(crate) interface: Access,
 	pub(crate) parameters: usize,

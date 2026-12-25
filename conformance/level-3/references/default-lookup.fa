@@ -1,0 +1,11 @@
+function show = (row: Array<Integer>?, label: String = "row") => console.log(label, row)
+mutable rows: Map<String, Array<Integer>> = [("first", [1]), ("second", [2])]
+show(rows.get("first"))
+-- prints: row [1]
+show(label = "named", row = rows.get("second"))
+-- prints: named [2]
+show(rows.get("missing"))
+-- prints: row none
+rows["first"] = [3]
+show(rows.get("first"))
+-- prints: row [3]

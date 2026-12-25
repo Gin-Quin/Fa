@@ -424,7 +424,10 @@ impl<'tree> Checker<'tree> {
 			}
 			let mut steps = Vec::new();
 			if let Some(id) = place(&argument.expression, Some(&mut steps)) {
-				let (base, steps) = body.expand_paths(&self.types, id, &steps);
+				let (base, steps) = match body.access.supplied.get(&id) {
+					Some(source) => source.clone(),
+					None => body.expand_paths(&self.types, id, &steps),
+				};
 				if base == owner
 					&& selected
 						.iter()

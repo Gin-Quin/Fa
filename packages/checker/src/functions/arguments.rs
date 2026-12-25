@@ -15,6 +15,7 @@ use crate::codes;
 use crate::contracts::Contract;
 use crate::facts::Side;
 use crate::intervals::Interval;
+use crate::iteration::place;
 use crate::scopes::{Body, LocalKind, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax;
@@ -381,6 +382,11 @@ impl<'tree> Checker<'tree> {
 			{
 				return true;
 			}
+			// A lookup selects an item where it is, without a copy.
+			if value.expression.guarded_receiver().is_some() && !checker.loaded(value.value_type())
+			{
+				return true;
+			}
 			functions.iter().any(|id| {
 				checker.functions[id.0 as usize]
 					.signature
@@ -700,6 +706,13 @@ impl<'tree> Checker<'tree> {
 		let local = body.temporary(value.span(), expected)?;
 		crate::access::AccessState::remember(body, local, &value.expression);
 		body.access.captures.bind(local, &value.expression);
+		let mut path = Vec::new();
+		if !self.loaded(value.value_type())
+			&& let Some(source) = place(&value.expression, Some(&mut path))
+		{
+			let source = body.expand_paths(&self.types, source, &path);
+			body.access.supplied.insert(local, source);
+		}
 		for (field, side) in &value.field_inputs {
 			let slot = body.observe(local, field.path.clone(), field.ty, value.span())?;
 			body.facts.assign(slot, *side);

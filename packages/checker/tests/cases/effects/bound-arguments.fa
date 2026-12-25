@@ -1,0 +1,20 @@
+type Team = { members: Array<Integer>, name: String, count: Integer, function add = (self, others: Array<Integer>, extra: Integer = 0) mutates self.members => self.members.push(others.length + extra) }
+function add = (target: Array<Integer>, source: Array<Integer>, extra: Integer = 0) mutates target => target.push(source.length + extra)
+function rename = (team: Team, name: String, count: Integer) mutates team.name => {
+	team.name = "{name}{count}"
+}
+mutable team = Team { members = [1], name = "a", count = 0 }
+function record = (source: Array<Integer>, extra: Integer = 0) mutates team.members => team.members.push(source.length + extra)
+mutable numbers = [1]
+use same = numbers
+add(numbers, numbers) -- error: REF013
+add(target = numbers, source = numbers) -- error: REF013
+add(source = same, target = numbers) -- error: REF013
+team.add(team.members) -- error: REF013
+team.add(extra = 1, others = team.members) -- error: REF013
+record(team.members) -- error: REF013
+rename(count = 1, name = team.name, team = team) -- error: REF013
+add(numbers, copy numbers)
+add(source = team.members, target = numbers)
+team.add(extra = team.count, others = numbers)
+rename(count = team.count, name = "b", team = team)

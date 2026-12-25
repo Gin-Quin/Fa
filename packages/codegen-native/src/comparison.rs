@@ -59,6 +59,9 @@ impl Writer<'_, '_> {
 			(Type::Union(_), _) | (_, Type::Union(_)) => {
 				self.return_equal_alternatives(equality, (left, first), (right, second))
 			}
+			(Type::Recursive(_), _) | (_, Type::Recursive(_)) => {
+				self.return_equal_blocks(equality, (left, first), (right, second))
+			}
 			(Type::Record(_) | Type::Tagged(_), Type::Record(_) | Type::Tagged(_)) => {
 				// The type that accepts the other one names the fields to compare.
 				if left.accepts_for_equality(right) {

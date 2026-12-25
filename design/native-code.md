@@ -54,7 +54,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | `Rec<n>` | A pointer to a heap block that holds the entry `n` of the layout table |
 | Selection | [Where the selected place stands](#references), in an `i64`, then the value of a view when the item can be one |
 
-A **scalar** is a number, a Boolean, a string, a `BigInt` or a `Rec<n>`: a value that one register holds. Every other value is an **aggregate** and is always handled through its address.
+A **scalar** is a number, a Boolean, a string or a `BigInt`: a value that one register holds. Every other value is an **aggregate** and is always handled through its address. So is a `Rec<n>`, because a change of its type, its equality and its printing go through its contents as those of a record do.
 
 A type is **managed** when a value of it can own a block: strings, big integers, collections, functions, recursive types and everything that contains one. The others are copied bit by bit and never released.
 
@@ -142,8 +142,8 @@ A module value is a global place. The local that the entry [exposes](intermediat
 The [ownership pass](lowering.md#5-ownership) writes every copy, move and destructor call. What is left to the engine is memory.
 
 - **Copy.** A plain read of a stored value and `copy` give an independent value. An unmanaged value is copied bit by bit.
-- **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item. A constructor [reads its other operands first](../conformance/ir/level-3/move-beside-read.ir). An array that changes its item type gets a new block, and the source keeps the old one until its release.
-- **Lend.** A borrowed argument and a view give the address of the value when both sides have the same type. For another type, a temporary shares the blocks of the value: only an array whose item type changes needs a new one, released when the loan ends.
+- **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item. A constructor [reads its other operands first](../conformance/ir/level-3/move-beside-read.ir). An array that changes its item type and a `Rec<n>` that becomes a `Rec<m>` get new blocks, and the source keeps the old ones until its release.
+- **Lend.** A borrowed argument and a view give the address of the value when both sides have the same type. For another type, a temporary shares the blocks of the value: only these two changes need new ones, released when the loan ends.
 - **Parameter given another value.** A borrowed parameter that the body [assigns as a whole](../conformance/ir/level-0/parameters-are-copies.ir) starts as a copy that the function owns.
 - **Release.** At each exit of a block, each owned managed local declared so far is released, last first. An assignment releases the previous value after it has computed the new one.
 
@@ -180,7 +180,19 @@ The caller adds an offset to the address of its own value.
 
 Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy, a move and a loan take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal. The equality of keys is a function apart, where NaN equals itself.
 
-A chain of recursive values must not use the stack. The release of a `Rec<n>` block goes through the runtime, which keeps the blocks still to visit in a list. A copy does the same. So does the release of an environment, since a function can capture another one.
+### Recursive values
+
+A chain of recursive values must not use the stack. The function of a type never enters a `Rec<n>` block itself. It gives the block to the runtime with the function of the contents. The first call visits this block, then those that waited, the last one first. A call from inside an operation only adds its block to the list, and this is enough for each operation:
+
+| Operation | What waits |
+| --- | --- |
+| Release | The block, freed after its contents |
+| Copy, move or loan with another type | The contents of a new block, whose address the parent already has |
+| Equality | The two blocks. The answer so far is `true`, and the first difference ends the visit. |
+| Hash | The block, whose hash joins the total when its turn comes |
+| Printing | The block and its position in the text. The text that follows waits too. |
+
+The search of a key in a table needs its whole answer at once, even inside a comparison or a hash, so it starts a visit of its own. The release of an environment has a list too, since a function can capture another one.
 
 ## 6. Stops and limits
 

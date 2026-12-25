@@ -55,8 +55,8 @@ pub enum Transfer {
 	Move,
 	/// The target shares the blocks of the source, which keeps them. `ReleaseLent` ends the loan.
 	Lend,
-	/// The source replaces the value that it was lent. The target keeps the fields that the source
-	/// does not have.
+	/// The source replaces the value that it was lent, and `ReleaseLent` still ends its loan. The
+	/// target keeps the fields that the source does not have.
 	Return,
 }
 
@@ -204,6 +204,10 @@ impl Writer<'_, '_> {
 				self.release_function(address);
 				Ok(())
 			}
+			Type::Recursive(_) => {
+				let (contents, block) = self.open(value_type, address);
+				self.release_block(&block, TypeFunction::Release(contents.clone()))
+			}
 			Type::Selection(selection) => {
 				let view = self.offset(address, VIEW_OFFSET);
 				self.release(&selection.item, &view)
@@ -241,6 +245,8 @@ impl Writer<'_, '_> {
 			(Type::Tagged(given), Type::Tagged(member)) => (given.data().into_iter())
 				.zip(member.data())
 				.try_for_each(|(given, data)| self.release_lent(given, data, address)),
+			(_, Type::Recursive(_)) => self.release_lent_block(from, to, address),
+			(Type::Recursive(_), _) => self.release_lent(from.unfold(), to, address),
 			_ => self.release_lent_items(from, to, address),
 		}
 	}
@@ -325,6 +331,11 @@ impl Writer<'_, '_> {
 				self.copy_function(source, target);
 				Ok(())
 			}
+			(_, Type::Recursive(_)) => self.transfer_block(transfer, from, source, to, target),
+			(Type::Recursive(_), _) => {
+				let (contents, block) = self.open(from, source);
+				self.transfer(transfer, contents, &block, to, target)
+			}
 			(Type::Selection(selection), Type::Selection(_)) => {
 				self.copy_bytes(source, target, VIEW_OFFSET);
 				let [source, target] = [source, target].map(|side| self.offset(side, VIEW_OFFSET));
@@ -336,17 +347,21 @@ impl Writer<'_, '_> {
 		}
 	}
 
-	/// Writes the tag of an alternative, when the type is a union, and gives the place of its value.
+	/// Prepares the place of a new value: the tag of its alternative, when the type is a union, and
+	/// its block, when the alternative is recursive. Gives the place of what stays to write.
 	pub fn select(&mut self, to: &Type, kind: Kind<'_>, target: &Word) -> Word {
-		let Type::Union(_) = to else {
-			return target.clone();
-		};
-		self.store_tag(to, kind, target);
-		self.offset(target, payload_offset(to))
+		if let Type::Union(_) = to {
+			self.store_tag(to, kind, target);
+		}
+		let place = self.payload(to, target);
+		match part(to, kind) {
+			recursive @ Type::Recursive(_) => self.create_block(recursive, &place),
+			_ => place,
+		}
 	}
 
 	pub fn store_tag(&mut self, union: &Type, kind: Kind<'_>, target: &Word) {
-		let tag = tag_of(union, kind).expect("validated alternative");
+		let tag = tag_of(union, kind);
 		self.store(&Word::new(TAG, tag), target);
 	}
 
@@ -459,7 +474,7 @@ impl Writer<'_, '_> {
 	/// Whether a union holds the alternative of a kind.
 	pub fn holds(&mut self, union: &Type, address: &Word, kind: Kind<'_>) -> Word {
 		let tag = self.load(TAG, address);
-		let expected = tag_of(union, kind).expect("validated alternative");
+		let expected = tag_of(union, kind);
 		self.result(BOOLEAN, format_args!("icmp eq {tag}, {expected}"))
 	}
 
@@ -490,11 +505,24 @@ impl Writer<'_, '_> {
 			_ => address.clone(),
 		}
 	}
+
+	/// The address of the contents of the alternative of a kind.
+	pub fn contents(&mut self, value_type: &Type, kind: Kind<'_>, address: &Word) -> Word {
+		let payload = self.payload(value_type, address);
+		self.open(part(value_type, kind), &payload).1
+	}
 }
 
 /// The tag of the alternative of a kind.
-fn tag_of(union: &Type, kind: Kind<'_>) -> Option<usize> {
-	(union.alternatives().iter()).position(|alternative| alternative.kind() == Some(kind))
+fn tag_of(union: &Type, kind: Kind<'_>) -> usize {
+	(union.alternatives().iter())
+		.position(|alternative| alternative.kind() == Some(kind))
+		.expect("validated alternative")
+}
+
+/// The alternative of a kind, as the place holds it.
+pub fn part<'t>(value_type: &'t Type, kind: Kind<'_>) -> &'t Type {
+	&value_type.alternatives()[tag_of(value_type, kind)]
 }
 
 /// The tag in `to` of what an alternative of `from` becomes.
@@ -515,7 +543,8 @@ fn lends_in_new_blocks(from: &Type, to: &Type) -> bool {
 		return false;
 	}
 	(from.shared(to)).any(|(given, part)| match (given, part) {
-		(Type::Array(_) | Type::Bytes, _) => given != part,
+		(Type::Array(_) | Type::Bytes, _) | (_, Type::Recursive(_)) => given != part,
+		(Type::Recursive(_), _) => lends_in_new_blocks(given.unfold(), part),
 		(Type::Record(given), Type::Record(fields)) => {
 			(fields.iter().enumerate()).any(|(index, field)| {
 				(field.position_in(given, index)).is_some_and(|position| {

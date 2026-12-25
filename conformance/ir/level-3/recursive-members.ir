@@ -1,0 +1,43 @@
+-- prints: leaf 1
+-- prints: Tree.Leaf { name = "leaf", size = 1 }
+-- prints: big 3
+-- prints: Tree.Big { size = 3, name = "big", left = Tree.Leaf { name = "leaf", size = 1 } }
+-- prints: node 7
+-- prints: Tree.Node { name = "node", size = 7, below = Tree.Big { size = 3, name = "big", left = Tree.Leaf { name = "leaf", size = 1 } } }
+-- prints: node 8
+-- prints: Tree.Node { name = "node", size = 8, below = Tree.Big { size = 3, name = "big", left = Tree.Leaf { name = "leaf", size = 1 } } }
+-- prints: changed 3
+-- prints: Tree.Big { size = 3, name = "changed", left = Tree.Leaf { name = "leaf", size = 1 } }
+-- prints: changed too 1
+-- prints: Tree.Leaf { name = "changed too", size = 1 }
+-- prints: false true
+file "main.fa"
+layout 0 = { size: Int53, name: String, left: Rec<1> | Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | None }
+layout 1 = Tree.Node({ name: String, size: Int53, below: Rec<1> | Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | None })
+entry main
+
+function describe(tree: Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | Rec<1>): Void {
+	call console.log(tree[Tree.Leaf|Tree.Node|Tree.Big].name, tree[Tree.Leaf|Tree.Node|Tree.Big].size)
+	call console.log(tree)
+}
+
+function main(): Void {
+	local leaf_data: { name: String, size: Int53 } = record("leaf", 1)
+	local leaf: Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | Rec<1> = tag(Tree.Leaf, leaf_data)
+	call describe(leaf)
+	local big_data: Rec<0> = record(3, "big", leaf)
+	local big: Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | Rec<1> = tag(Tree.Big, big_data)
+	call describe(big)
+	local node_data: { name: String, size: Int53, below: Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | Rec<1> | None } = record("node", 7, big)
+	local node: Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | Rec<1> = tag(Tree.Node, node_data)
+	call describe(node)
+	node[Tree.Leaf|Tree.Node|Tree.Big].size = 8
+	big[Tree.Leaf|Tree.Node|Tree.Big].name = "changed"
+	leaf[Tree.Leaf|Tree.Node|Tree.Big].name = "changed too"
+	call describe(node)
+	call describe(big)
+	call describe(leaf)
+	local same: Boolean = equal(node, big)
+	local itself: Boolean = equal(node, node)
+	call console.log(same, itself)
+}

@@ -10,6 +10,7 @@ use core::mem::{MaybeUninit, replace};
 
 use crate::arrays::{Array, fa_array_close, fa_array_open};
 use crate::memory::{fa_allocate, fa_release};
+use crate::recursive::apart;
 
 type Entry = *mut u8;
 
@@ -124,7 +125,7 @@ pub unsafe extern "C" fn fa_table_find(
 	let entries = table.entries();
 	let is_key = |position: usize| {
 		// SAFETY: both are keys.
-		unsafe { equal(entries[position], key) }
+		apart(|| unsafe { equal(entries[position], key) })
 	};
 	let found = (table.index.as_ref()).and_then(|index| index.find(hash, is_key));
 	found.map_or(-1, |position| position as isize)

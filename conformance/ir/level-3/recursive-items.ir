@@ -1,0 +1,19 @@
+-- prints: [1, [2, [1], 3], 4] 3 false
+-- prints: [1, [2, [1], 3], [2, [1], 3]]
+file "main.fa"
+layout 0 = Array<Int53 | Rec<0>>
+entry main
+
+function main(): Void {
+	local nest: Rec<0> = array(1)
+	local inner: Rec<0> = array(2, nest)
+	local other: Rec<0> = copy(inner)
+	call array.push(nest, move(inner))
+	call array.push(nest, 4)
+	call array.push(nest[1][as:array], 3)
+	local count: Int53 = length(nest[as:array])
+	local same: Boolean = equal(nest[1][as:array], other)
+	call console.log(nest, count, same)
+	nest[2] = copy(nest[1])
+	call console.log(nest)
+}

@@ -55,9 +55,7 @@ impl Writer<'_, '_> {
 	/// address is also that of its key.
 	fn find(&mut self, table_type: &Type, table: &Word, key: &Word) -> Result<(Word, Word)> {
 		let key_type = table_type.key().expect("a table");
-		// The index uses the low bits, where every bit of the key has to count.
-		let hash = self.hash(key_type, key)?;
-		let hash = self.compute(&runtime::HASH_PAIR, &[hash, Word::new(WORD, 0)]);
+		let hash = self.hash_key(key_type, key)?;
 		let equal = TypeFunction::Equal(Equality::Keys, key_type.clone(), key_type.clone());
 		let equal = self.type_function(equal)?;
 		let arguments = [table.clone(), key.clone(), hash.clone(), equal];

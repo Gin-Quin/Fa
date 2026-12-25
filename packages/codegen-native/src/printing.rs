@@ -125,6 +125,7 @@ impl Writer<'_, '_> {
 			Type::Array(_) | Type::Bytes | Type::Set(_) | Type::Map(_) => {
 				self.print_items(value_type, address)
 			}
+			Type::Recursive(_) => self.print_block(context, value_type, address),
 			_ => unsupported(format_args!("printing {value_type}")),
 		}
 	}

@@ -1,0 +1,27 @@
+-- prints: true false 2
+file "main.fa"
+layout 0 = { name: String, links: Map<Rec<0>, Rec<0>?> }
+entry main
+
+-- The search of a key needs a whole answer, even while the value that holds the table is compared
+-- or hashed. The order of the entries does not count.
+function main(): Void {
+	local links: Map<Rec<0>, Rec<0>?> = array()
+	local a: Rec<0> = record("a", links)
+	local to_none: (Rec<0>, Rec<0>?) = record(a, none)
+	links = array(to_none)
+	local b: Rec<0> = record("b", links)
+	local to_a: (Rec<0>, Rec<0>?) = record(b, a)
+	links = array(to_none, to_a)
+	local first: Rec<0> = record("c", links)
+	links = array(to_a, to_none)
+	local second: Rec<0> = record("c", links)
+	local same: Boolean = equal(first, second)
+	to_none[1] = b
+	links = array(to_none, to_a)
+	local third: Rec<0> = record("c", links)
+	local changed: Boolean = equal(first, third)
+	local keys: Set<Rec<0>> = array(first, second, third)
+	local count: Int53 = length(keys)
+	call console.log(same, changed, count)
+}

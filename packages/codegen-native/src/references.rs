@@ -3,13 +3,13 @@
 //! A reference holds the address of a place. A view of a string or of an array has no place, so
 //! its reference holds the value too, and its own address.
 
-use fa_ir::{LocalId, Operand, PathStep, Place, Selected, Selection, Type};
+use fa_ir::{Kind, LocalId, Operand, PathStep, Place, Selected, Selection, Type};
 
 use crate::calls::Ending;
 use crate::function::Body;
 use crate::layout::{Layout, SELECTED, VIEW_OFFSET, has_views};
 use crate::llvm::{BOOLEAN, Machine, Word};
-use crate::type_functions::Transfer;
+use crate::type_functions::{Transfer, part};
 use crate::unsupported::{Result, unsupported};
 
 #[derive(Clone)]
@@ -84,7 +84,7 @@ impl<'a> Body<'_, 'a> {
 		let declared = &self.function.local(local).value_type;
 		let source = self.stored_type(place);
 		let stored = match (source, declared.kind()) {
-			(Type::Union(_), Some(kind)) => source.alternative(kind).expect("validated alias"),
+			(Type::Union(_), Some(kind)) => part(source, kind),
 			_ => source,
 		};
 		let can_view = match place.path.last() {
@@ -245,12 +245,18 @@ impl<'a> Body<'_, 'a> {
 		(self.writer).transfer(transfer, value_type, view, value_type, target)
 	}
 
-	/// The address of a value in the type of a reference, from that of its place.
+	/// The address of a value in the type of a reference, from that of its place. A place that holds
+	/// `none` is nothing for a reference to the rest.
 	fn narrow(&mut self, address: Word, source: &Type, stored: &Type) -> Result<Word> {
-		match self.writer.alternative(&address, source, stored) {
-			Some(address) => Ok(address),
-			None => unsupported(format_args!("a reference to {stored} in {source}")),
+		let Some(place) = self.writer.alternative(&address, source, stored) else {
+			return unsupported(format_args!("a reference to {stored} in {source}"));
+		};
+		if !source.has_none() || stored.has_none() {
+			return Ok(place);
 		}
+		let is_none = self.writer.holds(source, &address, Kind::None);
+		let present = format!("select {is_none}, ptr null, {place}");
+		Ok(self.writer.result(Machine::Pointer, present))
 	}
 
 	/// Writes the selection of a place, or of nothing.

@@ -22,6 +22,15 @@ pub(crate) fn piece(bytes: &[u8]) {
 	PIECES.with(|pieces| pieces.extend_from_slice(bytes));
 }
 
+pub(crate) fn pieces_length() -> usize {
+	PIECES.with(|pieces| pieces.len())
+}
+
+/// Takes the end of the text under construction.
+pub(crate) fn cut_pieces(position: usize) -> Vec<u8> {
+	PIECES.with(|pieces| pieces.split_off(position))
+}
+
 /// The text under construction, for what formats itself.
 pub(crate) struct Pieces;
 

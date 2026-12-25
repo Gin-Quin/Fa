@@ -42,7 +42,19 @@ const fn stop(name: &'static str, parameters: &'static [Machine]) -> Function {
 pub const ARGUMENTS: Function = function("fa_arguments", None, &[POINTER]);
 pub const TEST_INDEX: Function = function("fa_test_index", Some(WORD), &[]);
 
+pub const ALLOCATE: Function = function("fa_allocate", Some(POINTER), &[WORD]);
 pub const RELEASE: Function = function("fa_release", None, &[POINTER]);
+
+pub const RECURSIVE_TRANSFER: Function =
+	function("fa_recursive_transfer", None, &[POINTER, POINTER, POINTER]);
+pub const RECURSIVE_RELEASE: Function = function("fa_recursive_release", None, &[POINTER, POINTER]);
+pub const RECURSIVE_HASH: Function = function("fa_recursive_hash", Some(WORD), &[POINTER, POINTER]);
+pub const RECURSIVE_PRINT: Function = function("fa_recursive_print", None, &[POINTER, POINTER]);
+pub const RECURSIVE_EQUAL: Function = function(
+	"fa_recursive_equal",
+	Some(BOOLEAN),
+	&[POINTER, POINTER, POINTER],
+);
 
 pub const ALLOCATE_ITEMS: Function = function("fa_allocate_items", Some(POINTER), &[WORD, WORD]);
 pub const ARRAY_OPEN: Function = function("fa_array_open", Some(POINTER), &[POINTER, WORD, WORD]);
@@ -59,6 +71,7 @@ pub const REMOVE_HOLES: Function = function("fa_remove_holes", None, &[WORD]);
 pub const IS_HOLE: Function = function("fa_is_hole", Some(BOOLEAN), &[POINTER, POINTER]);
 
 pub const HASH_PAIR: Function = function("fa_hash_pair", Some(WORD), &[WORD, WORD]);
+pub const HASH_KEY: Function = function("fa_hash_key", Some(WORD), &[POINTER, POINTER]);
 pub const HASH_TEXT: Function = function("fa_hash_text", Some(WORD), &[POINTER]);
 pub const HASH_BIG: Function = function("fa_hash_big", Some(WORD), &[POINTER]);
 pub const TABLE_FIND: Function = function(

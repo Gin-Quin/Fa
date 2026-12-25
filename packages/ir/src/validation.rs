@@ -108,7 +108,6 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 			});
 		}
 	}
-	let mut reads_modules = false;
 	let mut names = HashSet::new();
 	for (index, function) in program.functions.iter().enumerate() {
 		let mut validator = Validator {
@@ -120,7 +119,6 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 			declared: HashSet::new(),
 			exposed: HashSet::new(),
 			owners: Owners::default(),
-			reads_modules: &mut reads_modules,
 			last_declared: None,
 			depth: 0,
 			names: HashSet::new(),
@@ -161,7 +159,7 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 			validator.owners = Owners::default();
 		}
 	}
-	if errors.is_empty() && reads_modules {
+	if errors.is_empty() && !program.modules.is_empty() {
 		modules::check(program, &mut errors);
 	}
 	if errors.is_empty() {
@@ -180,7 +178,6 @@ struct Validator<'program, 'errors> {
 	declared: HashSet<LocalId>,
 	exposed: HashSet<ModuleId>,
 	owners: Owners,
-	reads_modules: &'errors mut bool,
 	/// The local of the last `local` statement met: the next one comes after it in the table.
 	last_declared: Option<LocalId>,
 	/// The number of blocks around the current statement, the body not counted.

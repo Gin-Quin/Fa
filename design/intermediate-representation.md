@@ -723,7 +723,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `validate_for_evaluation(&program)` | Checks a parameterless entry returning a value for compile-time evaluation. |
 | `validate(&program)` | Checks the [rules of validity](#4-validity) and gives every broken rule. It never panics, whatever the program. |
 
-**[Module validation](../packages/ir/src/validation/modules.rs)** starts with an empty set of exposed bindings for each entry. As the entry exposes locals the set grows. The validator follows direct calls and closure targets at their first possible use. Even a closure created before a binding is exposed must be safe to run at creation time.
+**[Module validation](../packages/ir/src/validation/modules.rs)** starts with an empty set of exposed bindings for each entry. As the entry exposes locals the set grows. The validator follows direct calls and closure targets at their first possible use. Even a closure created before a binding is exposed must be safe to run at creation time. Nothing [calls an entry](../packages/ir/tests/invalid/ValidFunction/called-entry-exposes.ir) that exposes module values, so each one has a single owner.
 
 **The parser resolves the names.** A use above the declaration in the text is accepted by the parser and reported by the validator (`UsedInScope`). A name absent from the function’s declarations, a callee that no function of the text has and an entry that names no function are errors of the parser.
 

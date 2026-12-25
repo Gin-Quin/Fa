@@ -64,7 +64,14 @@ impl<'tree> Checker<'tree> {
 		}
 		// A generic argument need not appear in a stored field. Its
 		// specialization still distinguishes two requirements.
-		if [a,b].into_iter().any(|ty|matches!(ty,Type::Object(id) if self.types.object_owner(id).is_some_and(|owner|self.is_specialization(owner)))) {return false;}
+		let specialized = |ty| {
+			let Type::Object(id) = ty else { return false };
+			let owner = self.types.object_owner(id);
+			owner.is_some_and(|owner| self.is_specialization(owner))
+		};
+		if specialized(a) || specialized(b) {
+			return false;
+		}
 		self.types.accepts(a, b) && self.types.accepts(b, a)
 	}
 
@@ -323,7 +330,11 @@ impl<'tree> Checker<'tree> {
 			local
 		} else {
 			let name = self.type_name(ty);
-			self.error(codes::MISSING_REQUIREMENT,format!("This call requires `{name}`. Supply it with `provide` in this block or declare it with `requires`"),span);
+			self.error(
+				codes::MISSING_REQUIREMENT,
+				format!("This call requires `{name}`. Supply it with `provide` in this block or declare it with `requires`"),
+				span,
+			);
 			return None;
 		};
 		Some(local)

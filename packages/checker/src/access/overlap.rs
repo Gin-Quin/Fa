@@ -224,7 +224,11 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn exclusive_error(&mut self, span: SourceSpan) {
-		self.error(codes::ARGUMENT_ALIAS, "The call can also reach this mutable argument through a module or callback. Pass an independent value", span);
+		self.error(
+			codes::ARGUMENT_ALIAS,
+			"The call can also reach this mutable argument through a module or callback. Pass an independent value",
+			span,
+		);
 	}
 
 	pub(crate) fn check_exclusive_calls(&mut self) {

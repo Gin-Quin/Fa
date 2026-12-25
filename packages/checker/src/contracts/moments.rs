@@ -201,7 +201,11 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let Some(mut field) = self.observation(body, argument) else {
-			self.error(codes::INVALID_CLAUSE,"Name a single observation the declared effects can change, such as a field or a collection length",span);
+			self.error(
+				codes::INVALID_CLAUSE,
+				"Name a single observation the declared effects can change, such as a field or a collection length",
+				span,
+			);
 			return None;
 		};
 		field.exit = exit;

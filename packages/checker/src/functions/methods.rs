@@ -133,10 +133,18 @@ impl<'tree> Checker<'tree> {
 			);
 			return;
 		}
-		let valid = !predicate && syntax::function_generics(self.tree, member).is_empty()
-			&& syntax::specialized_signature(self.tree,member).is_ok_and(|s| {
-				matches!(s.parameters, [p] if matches!(syntax::parameter(self.tree,*p),syntax::Parameter::Untyped(n) if self.text(n)=="self"))
-					&& s.errors.is_none() && s.requirements.is_empty()
+		let is_self = |parameter| {
+			matches!(
+				syntax::parameter(self.tree, parameter),
+				syntax::Parameter::Untyped(name) if self.text(name) == "self"
+			)
+		};
+		let valid = !predicate
+			&& syntax::function_generics(self.tree, member).is_empty()
+			&& syntax::specialized_signature(self.tree, member).is_ok_and(|signature| {
+				matches!(signature.parameters, &[parameter] if is_self(parameter))
+					&& signature.errors.is_none()
+					&& signature.requirements.is_empty()
 			});
 		if !valid {
 			self.bad_destructor(name.span());
@@ -156,7 +164,11 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(super) fn bad_destructor(&mut self, span: SourceSpan) {
-		self.error(codes::DESTRUCTOR_SIGNATURE,"Write `function destroy = (self) => { … }`. It takes only `self`, returns `Void` and cannot throw",span);
+		self.error(
+			codes::DESTRUCTOR_SIGNATURE,
+			"Write `function destroy = (self) => { … }`. It takes only `self`, returns `Void` and cannot throw",
+			span,
+		);
 	}
 
 	pub fn owned_function(&self, owner: usize, name: &str) -> Option<FunctionId> {
@@ -293,7 +305,14 @@ impl<'tree> Checker<'tree> {
 					&& (variadic != signature.variadic
 						|| !declared.clone().eq(parameters[1..].iter().copied())))
 			{
-				self.error(codes::NEEDS_NARROWING, format!("The parameters of `{text}` on {} differ from the other alternatives. Narrow the receiver before the call", self.describe(member)), name.span());
+				let member = self.describe(member);
+				self.error(
+					codes::NEEDS_NARROWING,
+					format!(
+						"The parameters of `{text}` on {member} differ from the other alternatives. Narrow the receiver before the call"
+					),
+					name.span(),
+				);
 				return None;
 			}
 			if methods.is_empty() {

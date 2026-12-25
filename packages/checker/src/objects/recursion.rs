@@ -18,7 +18,11 @@ impl Checker<'_> {
 	}
 
 	fn impossible_cycle(&mut self, span: SourceSpan) {
-		self.error(codes::INFINITE_TYPE,"This type has no finite value. End the recursion with an optional, a collection or a union member without a recursive child",span);
+		self.error(
+			codes::INFINITE_TYPE,
+			"This type has no finite value. End the recursion with an optional, a collection or a union member without a recursive child",
+			span,
+		);
 	}
 
 	pub(super) fn recursive_slot(&mut self, mut index: usize, span: SourceSpan) -> Option<Type> {

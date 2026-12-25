@@ -35,7 +35,7 @@ impl Builder<'_> {
 		};
 		let position = arguments
 			.iter()
-			.position(|arg| matches!(arg.kind,ExpressionKind::Local(id) if id==local))?;
+			.position(|arg| matches!(arg.kind, ExpressionKind::Local(id) if id == local))?;
 		if self.context.functions[id.0 as usize].body.locals[position].writes_through
 			|| order::depends_on(receiver, &|id| {
 				self.block_writes(block, &self.same_root(id))

@@ -400,7 +400,11 @@ impl<'tree> Checker<'tree> {
 			Proof::Always => return Some(()),
 			Proof::Unknown if body.cover.is_none() && bindings.context != Context::Parameter => {
 				let unit = if count == 1 { "item" } else { "items" };
-				self.error(codes::UNHANDLED_ERROR, format!("This pattern needs at least {count} {unit}. Test the length first or prefix the declaration with `try` to propagate `IndexError`"), span);
+				self.error(
+					codes::UNHANDLED_ERROR,
+					format!("This pattern needs at least {count} {unit}. Test the length first or prefix the declaration with `try` to propagate `IndexError`"),
+					span,
+				);
 				return None;
 			}
 			_ => {}

@@ -1167,7 +1167,20 @@ pub fn refused_in_contract<'signature>(
 	let expression = |index| node(tree, ungrouped(tree, index));
 	let parameter_type = |name| body.local(body.lookup(tree.name(name))?)?.value_type;
 	let optional = |name| parameter_type(name).is_some_and(Type::is_optional);
-	let marker = |index| matches!(expression(index), Node::FunctionCall{function,parameters} if parameters.len()==1 && matches!(expression(*function),Node::Identifier{name} if matches!(tree.name(*name),"old"|"new")));
+	let marker = |index| {
+		let Node::FunctionCall {
+			function,
+			parameters,
+		} = expression(index)
+		else {
+			return false;
+		};
+		parameters.len() == 1
+			&& matches!(
+				expression(*function),
+				Node::Identifier { name } if matches!(tree.name(*name), "old" | "new")
+			)
+	};
 	let tests_none = |value, pattern| {
 		matches!(expression(pattern), Node::None)
 			&& (matches!(expression(value), Node::Identifier { name } if optional(*name))

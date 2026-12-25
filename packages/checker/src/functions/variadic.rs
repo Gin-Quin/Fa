@@ -77,7 +77,11 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn variadic_write(&mut self, span: SourceSpan) {
-		self.error(codes::VARIADIC_WRITE, "A variadic parameter lends its items. Change a field or pass the collection as an array parameter", span);
+		self.error(
+			codes::VARIADIC_WRITE,
+			"A variadic parameter lends its items. Change a field or pass the collection as an array parameter",
+			span,
+		);
 	}
 
 	pub(super) fn variadic_value(

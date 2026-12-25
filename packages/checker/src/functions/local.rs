@@ -120,9 +120,14 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(super) fn callback_candidate(&self, body: &Body, index: usize) -> bool {
-		syntax::lambda(self.tree, index)
-			|| matches!(syntax::view(self.tree,index),syntax::View::Name(name)
-			if body.lookup(self.text(name)).and_then(|id|body.local(id)).is_some_and(|s|s.direct_function))
+		if syntax::lambda(self.tree, index) {
+			return true;
+		}
+		let syntax::View::Name(name) = syntax::view(self.tree, index) else {
+			return false;
+		};
+		let local = body.lookup(self.text(name)).and_then(|id| body.local(id));
+		local.is_some_and(|state| state.direct_function)
 	}
 
 	/// A borrowed callback can read changes made by later arguments. A
@@ -141,9 +146,7 @@ impl<'tree> Checker<'tree> {
 		{
 			return Some(local);
 		}
-		let direct = borrowed
-			&& matches!(&value.expression.kind, ExpressionKind::Closure(_,captures)
-				if captures.iter().all(|e|matches!(e.kind,ExpressionKind::Local(_))));
+		let direct = borrowed && value.expression.is_direct_closure();
 		let ty = if borrowed && matches!(value.value_type(), Type::Function(_)) {
 			value.value_type()
 		} else {

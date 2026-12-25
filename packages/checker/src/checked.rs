@@ -971,7 +971,7 @@ impl Types {
 			match ty {
 				Type::Object(id) => pending.extend(self.fields(id).iter().map(|f| f.value_type)),
 				Type::Array(_) | Type::Table(_) => {
-					if !matches!(ty,Type::Array(id) if id.capacity().is_some()) {
+					if !matches!(ty, Type::Array(id) if id.capacity().is_some()) {
 						category = Category::Structure;
 					}
 					pending.extend(self.collection_item(ty));
@@ -1715,6 +1715,26 @@ pub struct Expression {
 }
 
 impl Expression {
+	/// The call that supplies this place can return no reference.
+	pub(crate) fn selects_optionally(&self) -> bool {
+		matches!(
+			&self.kind,
+			ExpressionKind::Index {
+				input: Some(IndexInput::Returned { selection, .. }),
+				..
+			} if selection.optional
+		)
+	}
+
+	/// A lambda that only names locals can be built where it is invoked.
+	pub(crate) fn is_direct_closure(&self) -> bool {
+		let ExpressionKind::Closure(_, captures) = &self.kind else {
+			return false;
+		};
+		let mut captures = captures.iter();
+		captures.all(|capture| matches!(capture.kind, ExpressionKind::Local(_)))
+	}
+
 	/// The receiver of a borrow whose position decides presence.
 	pub fn guarded_receiver(&self) -> Option<&Expression> {
 		match &self.kind {

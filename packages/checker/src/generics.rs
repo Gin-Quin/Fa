@@ -480,16 +480,16 @@ impl<'tree> Checker<'tree> {
 		arguments: Vec<Argument>,
 	) -> Option<Instance> {
 		let key = ((template.name, template.owner, template.scope), arguments);
-		if matches!(template.definition,Definition::Type{value} if matches!(syntax::view(self.tree,value),syntax::View::Object(_)|syntax::View::NamedUnion{..}))
-			&& self
-				.generics
-				.instances
-				.iter()
-				.any(|((decl, args), instance)| {
-					*decl == key.0
-						&& args != &key.1
-						&& matches!(instance,Instance::Type(i) if self.resolving(*i))
-				}) {
+		let has_fields = matches!(template.definition, Definition::Type { value } if matches!(
+			syntax::view(self.tree, value),
+			syntax::View::Object(_) | syntax::View::NamedUnion { .. }
+		));
+		let expanding = |((declaration, arguments), instance): (&(_, _), &Instance)| {
+			*declaration == key.0
+				&& *arguments != key.1
+				&& matches!(instance, Instance::Type(index) if self.resolving(*index))
+		};
+		if has_fields && self.generics.instances.iter().any(expanding) {
 			self.error(
 				codes::INFINITE_TYPE,
 				"A recursive type must use the same generic arguments on each recursive edge",

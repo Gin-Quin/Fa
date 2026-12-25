@@ -59,7 +59,11 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn module_reference_error(&mut self, code: &'static str, span: SourceSpan) {
-		self.error(code, "This module reference may change before the function runs. Obtain it inside the function or pass it as an argument", span);
+		self.error(
+			code,
+			"This module reference may change before the function runs. Obtain it inside the function or pass it as an argument",
+			span,
+		);
 	}
 
 	pub(super) fn connect_reference(

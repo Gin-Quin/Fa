@@ -839,10 +839,21 @@ impl Validator<'_, '_> {
 		match output {
 			Output::Exact(result) => Some(result),
 			Output::Decoded => {
-				if target.is_some_and(|ty| !matches!(ty.alternatives(),
-                    [Type::Integer(range),Type::String] if !range.wide && range.minimum<=0 && range.maximum >= (Integer::ONE << 48))) {
-                    self.report(Rule::ResultType, "decode_utf8 requires a string or byte position destination");
-                }
+				// The position of the first invalid byte, or the decoded string.
+				let holds_position = |range: &Range| {
+					!range.wide && range.minimum <= 0 && range.maximum >= (Integer::ONE << 48)
+				};
+				if target.is_some_and(|ty| {
+					!matches!(
+						ty.alternatives(),
+						[Type::Integer(range), Type::String] if holds_position(range)
+					)
+				}) {
+					self.report(
+						Rule::ResultType,
+						"decode_utf8 requires a string or byte position destination",
+					);
+				}
 				None
 			}
 			Output::ByteArray => {
@@ -887,10 +898,13 @@ impl Validator<'_, '_> {
 				None
 			}
 			Output::FlagBits(count) => {
+				let largest = (Integer::ONE << count.min(128)) - 1;
 				if let Some(target) = target
-					&& !matches!(target.numeric(), Some(Type::Integer(range))
-                        if range.minimum <= 0 && range.maximum >= (Integer::ONE << count.min(128)) - 1)
-				{
+					&& !matches!(
+						target.numeric(),
+						Some(Type::Integer(range))
+							if range.minimum <= 0 && range.maximum >= largest
+					) {
 					self.report(
 						Rule::ResultType,
 						format!("flag_bits requires an integer that can hold {count} flags"),

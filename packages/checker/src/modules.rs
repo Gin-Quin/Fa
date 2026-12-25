@@ -312,7 +312,11 @@ impl<'tree> Checker<'tree> {
 				module || matches!(self.modules.role(), Role::Application | Role::Configuration),
 			);
 			if module && self.modules.exports[file].is_none() {
-				self.error(codes::EXPORT_COUNT, "This module needs one export. Write `export = value`, `export function = …` or `export type = …`", self.span(root));
+				self.error(
+					codes::EXPORT_COUNT,
+					"This module needs one export. Write `export = value`, `export function = …` or `export type = …`",
+					self.span(root),
+				);
 			}
 		}
 		self.resolve_aliases();

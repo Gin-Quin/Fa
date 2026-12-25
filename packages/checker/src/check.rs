@@ -544,12 +544,22 @@ impl<'tree> Checker<'tree> {
 		if self.modules.refused(name) {
 			return;
 		}
-		if body.pending_parameters.iter().any(|&item| {
-            matches!(syntax::parameter(self.tree, item), syntax::Parameter::Typed { name: later, .. } if self.text(later) == name)
-        }) {
-            self.error(codes::LATER_PARAMETER, format!("A default can only use earlier parameters. Move `{name}` before this parameter or pass the argument explicitly."), span);
-            return;
-        }
+		let is_later = |&item: &usize| {
+			matches!(
+				syntax::parameter(self.tree, item),
+				syntax::Parameter::Typed { name: later, .. } if self.text(later) == name
+			)
+		};
+		if body.pending_parameters.iter().any(is_later) {
+			self.error(
+				codes::LATER_PARAMETER,
+				format!(
+					"A default can only use earlier parameters. Move `{name}` before this parameter or pass the argument explicitly."
+				),
+				span,
+			);
+			return;
+		}
 		let prelude =
 			prelude_level(name).filter(|_| name != "arguments" && self.sees_prelude(body, name));
 		match prelude {
@@ -636,7 +646,11 @@ impl<'tree> Checker<'tree> {
 				.iter()
 				.any(|field| field.required_method)
 		{
-			self.error(codes::GENERIC_CONSTRAINT_VALUE,"A required method belongs in a constraint. Give this value a type parameter with that constraint", self.span(index));
+			self.error(
+				codes::GENERIC_CONSTRAINT_VALUE,
+				"A required method belongs in a constraint. Give this value a type parameter with that constraint",
+				self.span(index),
+			);
 			return None;
 		}
 		Some(ty)
@@ -658,7 +672,11 @@ impl<'tree> Checker<'tree> {
 	fn read_type_expression(&mut self, index: usize, is_result: bool) -> Option<Type> {
 		let span = self.span(index);
 		if syntax::reference_type(self.tree, index).is_some() {
-			self.error(codes::STORED_REFERENCE, "A stored type owns its fields and elements. Use `in` on a reference binding, parameter or result", span);
+			self.error(
+				codes::STORED_REFERENCE,
+				"A stored type owns its fields and elements. Use `in` on a reference binding, parameter or result",
+				span,
+			);
 			return None;
 		}
 		if let View::Name(name) = syntax::view(self.tree, index)

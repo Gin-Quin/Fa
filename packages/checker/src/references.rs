@@ -930,7 +930,10 @@ impl<'tree> Checker<'tree> {
 					| Type::Fields(_)
 					| Type::None
 			)
-			|| matches!(ty,Type::Union(id) if self.types.alternatives(id).iter().all(|member|member.is_number()))
+			|| matches!(
+				ty,
+				Type::Union(id) if self.types.alternatives(id).iter().all(|member| member.is_number())
+			)
 	}
 
 	pub(crate) fn check_held(
@@ -946,7 +949,11 @@ impl<'tree> Checker<'tree> {
 		{
 			self.check_reference(body, local, previous.span)?;
 			if body.invalidated(&self.types, mark, local, &path, false) {
-				self.error(codes::ARGUMENT_ALIAS,"This operation changes storage still borrowed by an earlier operand. Bind an independent copy first",span);
+				self.error(
+					codes::ARGUMENT_ALIAS,
+					"This operation changes storage still borrowed by an earlier operand. Bind an independent copy first",
+					span,
+				);
 				return None;
 			}
 		}

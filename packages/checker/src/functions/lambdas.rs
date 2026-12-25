@@ -85,8 +85,7 @@ impl<'tree> Checker<'tree> {
 		});
 		outer.access.captures.bind(local, &value.expression);
 		outer.locals[local.0 as usize].local_function = Some(Box::new(public));
-		outer.locals[local.0 as usize].direct_function = matches!(&value.expression.kind,ExpressionKind::Closure(_,captures)
-			if captures.iter().all(|e|matches!(e.kind,ExpressionKind::Local(_))));
+		outer.locals[local.0 as usize].direct_function = value.expression.is_direct_closure();
 		if outer.locals[local.0 as usize].direct_function
 			&& let ExpressionKind::Closure(_, captures) = &value.expression.kind
 		{

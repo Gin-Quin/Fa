@@ -441,7 +441,11 @@ impl<'tree> Checker<'tree> {
 			&& self.types.ownership(source.result) == crate::checked::Category::Unique
 			&& self.types.ownership(target.result) != crate::checked::Category::Unique
 		{
-			self.error(codes::UNIQUE_COPY,"A function adapter cannot take data from a resource result. Select the data in the function body",span);
+			self.error(
+				codes::UNIQUE_COPY,
+				"A function adapter cannot take data from a resource result. Select the data in the function body",
+				span,
+			);
 			return None;
 		}
 		self.compatible_access(&source.contract.access, &target.contract.access, span)?;

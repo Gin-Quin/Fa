@@ -122,8 +122,16 @@ impl Validator<'_, '_> {
 		} else {
 			self.declare(local, Ownership::Borrowed)
 		};
+		let selects = |source: &Type, owner: &Type, destination: &Type| {
+			let Type::Selection(path) = source else {
+				return false;
+			};
+			path.owner == *owner
+				&& (path.read_type() == *destination
+					|| (!path.optional && destination.is_optional_of(&path.item)))
+		};
 		if let (Some(base), Some(source), Some(destination)) = (base, source, destination)
-			&& !matches!(source, Type::Selection(path) if path.owner == base && (path.read_type() == destination || (!path.optional && destination.is_optional_of(&path.item))))
+			&& !selects(&source, &base, &destination)
 		{
 			self.report(
 				Rule::Ownership,

@@ -394,8 +394,14 @@ impl<'tree> Checker<'tree> {
 				ExpressionKind::Local(local) => body.local(local)?.name.as_ref(),
 				_ => role,
 			};
-			self.error(codes::UNHANDLED_ERROR,
-				format!("{} can be {invalid}. Test it first with `if {name} {test}`, or handle `{error}` with `try` or `catch`.", self.subject(span)), span);
+			let subject = self.subject(span);
+			self.error(
+				codes::UNHANDLED_ERROR,
+				format!(
+					"{subject} can be {invalid}. Test it first with `if {name} {test}`, or handle `{error}` with `try` or `catch`."
+				),
+				span,
+			);
 			return None;
 		}
 		let mut interval = right.side().interval;

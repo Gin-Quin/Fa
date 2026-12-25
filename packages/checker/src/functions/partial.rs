@@ -155,7 +155,11 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			if source.mutates(position) {
-				self.error(codes::MUTABLE_RECEIVER,"A partial application cannot bind a parameter that the function changes. Pass its mutable place at each call",name.span());
+				self.error(
+					codes::MUTABLE_RECEIVER,
+					"A partial application cannot bind a parameter that the function changes. Pass its mutable place at each call",
+					name.span(),
+				);
 				return None;
 			}
 			if source.contract.access.binds_place(position) {

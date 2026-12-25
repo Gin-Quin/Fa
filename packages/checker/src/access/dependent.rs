@@ -217,7 +217,7 @@ impl<'tree> Checker<'tree> {
 			if writing
 				&& (given.expression.guarded_receiver().is_some()
 					|| matches!(given.expression.kind, ExpressionKind::None)
-					|| matches!(&given.expression.kind, ExpressionKind::Index {input: Some(crate::checked::IndexInput::Returned { selection, .. }), ..} if selection.optional))
+					|| given.expression.selects_optionally())
 			{
 				self.error(
 					codes::ABSENT_REFERENCE,

@@ -206,10 +206,12 @@ impl<'tree> Checker<'tree> {
 		if !Interval::of(integer).contains(range) {
 			let name = integer.name(self.target);
 			self.error(
-                codes::CONVERSION_TOO_NARROW,
-                format!("A set of {count} flags may not fit in `{name}`. Choose an integer type that holds all {count} bits."),
-                span,
-            );
+				codes::CONVERSION_TOO_NARROW,
+				format!(
+					"A set of {count} flags may not fit in `{name}`. Choose an integer type that holds all {count} bits."
+				),
+				span,
+			);
 			return None;
 		}
 		let kind = ExpressionKind::ToInteger(Box::new(value.expression));

@@ -80,7 +80,11 @@ impl Checker<'_> {
 		};
 		let branch = |block: &Block| block.result.as_deref().is_some_and(selected);
 		match &expr.kind {
-			ExpressionKind::If {then_block,else_block,..} => branch(then_block) || else_block.as_ref().is_some_and(branch),
+			ExpressionKind::If {
+				then_block,
+				else_block,
+				..
+			} => branch(then_block) || else_block.as_ref().is_some_and(branch),
 			ExpressionKind::Catch { body, handler, .. } => branch(body) || branch(handler),
 			ExpressionKind::Fallback { left, right } => selected(left) || selected(right),
 			ExpressionKind::Do(block) | ExpressionKind::Sequence(block) => branch(block),

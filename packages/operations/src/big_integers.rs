@@ -1,6 +1,6 @@
 //! Operations on integers of any size.
 
-pub use num_bigint::BigInt;
+pub use num_bigint::{BigInt, Sign};
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 

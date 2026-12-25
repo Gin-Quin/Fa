@@ -7,19 +7,16 @@ use core::cmp::Ordering;
 use core::ptr::NonNull;
 use core::slice;
 
-use crate::memory::{allocate, fa_release, size_with_header};
+use crate::memory::{Owners, allocate, give_back, share, size_with_header};
 
 /// What stands before the bytes. A constant of the program has the same form.
 #[repr(C)]
 pub struct Header {
-	/// The number of strings that share the block, or [`CONSTANT`].
-	references: isize,
+	owners: Owners,
 	bytes: usize,
 	/// The length of the string: its UTF-16 code units.
 	units: usize,
 }
-
-const CONSTANT: isize = -1;
 
 /// A string, as the program stores it. The address is null only in an empty slot.
 pub type Text = *mut Header;
@@ -67,7 +64,7 @@ pub(crate) fn join(parts: [&[u8]; 2]) -> Text {
 	// SAFETY: the block has room for the header, then for the three parts.
 	unsafe {
 		text.write(Header {
-			references: 1,
+			owners: Owners::ONE,
 			bytes: length,
 			units,
 		});
@@ -164,13 +161,8 @@ pub(crate) fn code_units(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
 /// `text` is null or the string of a live slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_copy(text: Text) -> Text {
-	// SAFETY: a string that is not null has its header.
-	if let Some(header) = unsafe { text.as_mut() }
-		&& header.references != CONSTANT
-	{
-		header.references += 1;
-	}
-	text
+	// SAFETY: the block starts with its owners.
+	unsafe { share(text) }
 }
 
 /// Forgets the string of one slot, and the block with the last of them.
@@ -179,15 +171,8 @@ pub unsafe extern "C" fn fa_text_copy(text: Text) -> Text {
 /// `text` is null or the string of a live slot, which is empty afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_release(text: Text) {
-	// SAFETY: a string that is not null has its header, and its last slot owns the block.
-	unsafe {
-		let Some(header) = text.as_mut() else { return };
-		match header.references {
-			CONSTANT => {}
-			1 => fa_release(text.cast()),
-			_ => header.references -= 1,
-		}
-	}
+	// SAFETY: the block starts with its owners.
+	unsafe { give_back(text) }
 }
 
 /// # Safety

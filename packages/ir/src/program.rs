@@ -4,6 +4,8 @@
 mod layouts;
 pub use layouts::{Layouts, Recursive};
 
+use fa_operations::integers::Operator;
+
 use crate::Integer;
 
 /// A program: its functions, and the one that runs first.
@@ -1336,6 +1338,19 @@ pub enum BinaryOperator {
 
 impl BinaryOperator {
 	/// The validator checks a constant and the interpreter checks the value read.
+	/// The operation on integers that has an exact result, when the operator is one.
+	pub fn arithmetic(self) -> Option<Operator> {
+		Some(match self {
+			Self::Add => Operator::Add,
+			Self::Subtract => Operator::Subtract,
+			Self::Multiply => Operator::Multiply,
+			Self::FloorDivide => Operator::FloorDivide,
+			Self::FloorRemainder => Operator::FloorRemainder,
+			Self::Power => Operator::Power,
+			_ => return None,
+		})
+	}
+
 	pub fn invalid_big_operand(self, value: &crate::BigInt) -> Option<&'static str> {
 		let sign = value.cmp(&crate::BigInt::ZERO);
 		self.invalid_right_operand(Integer::new(sign as i128))

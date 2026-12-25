@@ -1,0 +1,15 @@
+-- prints: -1
+-- exit: 101
+-- stderr: stop: out of memory
+file "main.fa"
+entry main
+
+function show(base: BigInt): Void {
+	local power: BigInt = power(base, 1000000000000000000001n)
+	call console.log(power)
+}
+
+function main(): Void {
+	call show(-1n)
+	call show(3n)
+}

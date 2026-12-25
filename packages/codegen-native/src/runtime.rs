@@ -103,6 +103,24 @@ pub const TEXT_CHARACTERS: Function = function("fa_text_characters", None, &[POI
 pub const TEXT_SPLIT: Function = function("fa_text_split", None, &[POINTER, POINTER, POINTER]);
 pub const TEXT_JOIN: Function = function("fa_text_join", Some(POINTER), &[POINTER, POINTER]);
 
+pub const BIG_COPY: Function = function("fa_big_copy", Some(POINTER), &[POINTER]);
+pub const BIG_RELEASE: Function = function("fa_big_release", None, &[POINTER]);
+pub const BIG_COMPUTE: Function = function(
+	"fa_big_compute",
+	Some(POINTER),
+	&[OPERATOR, POINTER, POINTER],
+);
+pub const BIG_ORDER: Function = function(
+	"fa_big_order",
+	Some(Machine::Integer(32)),
+	&[POINTER, POINTER],
+);
+pub const BIG_FROM_INTEGER: Function = function("fa_big_from_integer", Some(POINTER), &[POINTER]);
+pub const BIG_TO_INTEGER: Function = function("fa_big_to_integer", None, &[POINTER, POINTER]);
+pub const BIG_TO_FLOAT: Function = function("fa_big_to_float", Some(FLOAT), &[POINTER]);
+pub const PARSE_INTEGER: Function = function("fa_parse_integer", Some(POINTER), &[POINTER]);
+pub const PRINT_BIG: Function = function("fa_print_big", None, &[POINTER]);
+
 pub const PRINT_LITERAL: Function = function("fa_print_literal", None, &[POINTER, WORD]);
 pub const PRINT_TEXT: Function = function("fa_print_text", None, &[POINTER]);
 pub const PRINT_QUOTED_TEXT: Function = function("fa_print_quoted_text", None, &[POINTER]);

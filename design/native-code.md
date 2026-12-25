@@ -74,6 +74,10 @@ A search can match half of a character, so it reads a form in which every code u
 
 The copy of a string adds a reference. References are counted without atomic operations: a value that crosses to another thread, at level 7, is copied first.
 
+### Big integers
+
+A `BigInt` points to an immutable block shared by its copies too: the number of references, the number of digits (negative for a negative integer), then the digits of 32 bits, the lowest first. The runtime computes with `num-bigint`, as the interpreter does.
+
 ### Arrays
 
 The header of an array or of `Bytes` stands in its slot. The items stand side by side in one block, each with the size of its type.
@@ -196,6 +200,7 @@ Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed L
 
 - **LLVM IR as text, not through the LLVM library.** The compiler stays in safe Rust, links nothing and needs no second executable. A trial compiled and linked a recursive program in 20 ms. The text is also what the tests compare. The previous engine linked LLVM 18 through bindings whose address operations are `unsafe`, and needed a separate `fa-native` helper.
 - **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library a small program stays under 25 KB, of which 12 KB print the exact result of an overflow.
+- **The digits of `num-bigint` in blocks of the program.** The block of a Rust `BigInt` cannot be a constant of the program. Each operation reads its operands from their blocks and writes a new one. The library adds 65 KB to a program that uses a `BigInt` and nothing to the others.
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
 - **One width for float operations.** Each one computes in `double` and rounds once for a `Float32` destination, as the IR [defines it](intermediate-representation.md#25-values). LLVM takes the 32-bit instructions that give the same bits. A power goes through the runtime, because LLVM would replace a square by a product whose last bit can differ.

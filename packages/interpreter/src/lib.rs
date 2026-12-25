@@ -2379,15 +2379,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		if let Some(reason) = operator.invalid_big_operand(right) {
 			return Err(self.internal_error(reason));
 		}
-		let operator = match operator {
-			BinaryOperator::Add => Operator::Add,
-			BinaryOperator::Subtract => Operator::Subtract,
-			BinaryOperator::Multiply => Operator::Multiply,
-			BinaryOperator::FloorDivide => Operator::FloorDivide,
-			BinaryOperator::FloorRemainder => Operator::FloorRemainder,
-			BinaryOperator::Power => Operator::Power,
-			_ => unreachable!("validated big integer arithmetic"),
-		};
+		let operator = (operator.arithmetic()).expect("validated big integer arithmetic");
 		let bits = big_integers::largest_size(operator, left, right);
 		self.big_value(bits, || big_integers::compute(operator, left, right))
 	}

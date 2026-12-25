@@ -129,6 +129,9 @@ impl Writer<'_, '_> {
 		match types {
 			[Type::Boolean, Type::Boolean] => Ok(self.compare_words(operator, false, &sides)),
 			[Type::String, Type::String] => Ok(self.compare_texts(operator, &sides)),
+			[Type::BigInt, Type::BigInt] => {
+				Ok(self.compare_order(operator, &runtime::BIG_ORDER, &sides))
+			}
 			[left, right] => unsupported(format_args!("comparing {left} with {right}")),
 		}
 	}
@@ -150,12 +153,20 @@ impl Writer<'_, '_> {
 				let equal = self.compute(&runtime::TEXT_EQUAL, sides);
 				self.not(&equal)
 			}
-			_ => {
-				let order = self.compute(&runtime::TEXT_ORDER, sides);
-				let test = condition(operator, true);
-				self.result(BOOLEAN, format_args!("icmp {test} {order}, 0"))
-			}
+			_ => self.compare_order(operator, &runtime::TEXT_ORDER, sides),
 		}
+	}
+
+	/// A comparison from a function that gives a negative number, zero or a positive one.
+	fn compare_order(
+		&mut self,
+		operator: BinaryOperator,
+		order: &runtime::Function,
+		sides: &[Word; 2],
+	) -> Word {
+		let order = self.compute(order, sides);
+		let test = condition(operator, true);
+		self.result(BOOLEAN, format_args!("icmp {test} {order}, 0"))
 	}
 }
 

@@ -174,6 +174,7 @@ impl<'a> Body<'_, 'a> {
 				Word::float(machine, value.value())
 			}
 			(Constant::Boolean(value), Type::Boolean) => Word::boolean(*value),
+			(Constant::BigInt(value), Type::BigInt) => self.writer.module.big_integer(value),
 			(Constant::String(text), Type::String) => self.writer.module.text(text),
 			_ => return unsupported(format_args!("the constant {constant:?} in {to}")),
 		})

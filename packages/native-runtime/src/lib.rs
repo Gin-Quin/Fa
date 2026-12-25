@@ -9,6 +9,7 @@
 extern crate alloc;
 
 pub mod arrays;
+pub mod big_integers;
 pub mod bytes;
 pub mod fields;
 pub mod memory;

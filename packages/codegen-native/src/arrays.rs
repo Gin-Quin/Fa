@@ -119,7 +119,6 @@ impl<'a> Body<'_, 'a> {
 		let Some((_, item)) = array_type.and_then(Type::array) else {
 			return unsupported(format_args!("the call {:?}", change.method));
 		};
-		let size = Word::new(WORD, Layout::of(item).size);
 		// The new item can come from the array itself: it is taken before anything moves.
 		let new = (change.value)
 			.map(|operand| {
@@ -135,30 +134,32 @@ impl<'a> Body<'_, 'a> {
 			array = self.writer.offset(&array, payload_offset(array_type));
 		}
 		let writer = &mut self.writer;
-		match (change.method, indices.as_slice()) {
-			(Builtin::ArrayReverse, _) => writer.call(&runtime::ARRAY_REVERSE, &[array, size]),
-			(Builtin::ArraySort, _) => {
-				let order = writer.type_function(TypeFunction::Order(item.clone()))?;
-				writer.call(&runtime::ARRAY_SORT, &[array, size, order]);
+		match (change.method, indices.as_slice(), new) {
+			(Builtin::ArrayPush, [], Some(new)) => {
+				let end = writer.length(&array);
+				writer.insert(item, array, end, &new);
 			}
-			(Builtin::ArraySwap, [left, right]) => {
-				let arguments = [array, left.clone(), right.clone(), size];
-				writer.call(&runtime::ARRAY_SWAP, &arguments);
+			(Builtin::ArrayInsert, [index], Some(new)) => {
+				writer.insert(item, array, index.clone(), &new);
 			}
-			(Builtin::ArrayPush | Builtin::ArrayInsert, _) => {
-				let position = match indices.first() {
-					Some(index) => index.clone(),
-					None => writer.length(&array),
-				};
-				let place = writer.compute(&runtime::ARRAY_OPEN, &[array, position, size]);
-				let new = new.expect("validated change");
-				writer.copy_bytes(&new, &place, Layout::of(item).size);
+			(Builtin::ArrayDelete | Builtin::ArrayTake, [index], _) => {
+				writer.remove(item, &array, index, result)?;
 			}
-			(Builtin::ArrayPop, _) => {
+			(Builtin::ArrayPop, ..) => {
 				let (to, target) = result.expect("a used result");
 				writer.pop(item, &array, to, target)?;
 			}
-			(_, [index]) => writer.remove(item, &array, index, result)?,
+			(Builtin::ArraySwap, [left, right], _) => {
+				let arguments = [array, left.clone(), right.clone(), size(item)];
+				writer.call(&runtime::ARRAY_SWAP, &arguments);
+			}
+			(Builtin::ArrayReverse, ..) => {
+				writer.call(&runtime::ARRAY_REVERSE, &[array, size(item)]);
+			}
+			(Builtin::ArraySort, ..) => {
+				let order = writer.type_function(TypeFunction::Order(item.clone()))?;
+				writer.call(&runtime::ARRAY_SORT, &[array, size(item), order]);
+			}
 			_ => unreachable!("validated change"),
 		}
 		Ok(())
@@ -224,8 +225,7 @@ impl Writer<'_, '_> {
 
 	/// Writes a new array whose items hold anything.
 	pub fn create_items(&mut self, item: &Type, length: &Word, target: &Word) {
-		let size = Word::new(WORD, Layout::of(item).size);
-		let items = self.compute(&runtime::ALLOCATE_ITEMS, &[length.clone(), size]);
+		let items = self.compute(&runtime::ALLOCATE_ITEMS, &[length.clone(), size(item)]);
 		self.store_header(target, &items, length, length);
 	}
 
@@ -249,6 +249,12 @@ impl Writer<'_, '_> {
 		})
 	}
 
+	/// Moves the item at `new` into the array.
+	fn insert(&mut self, item: &Type, array: Word, position: Word, new: &Word) {
+		let place = self.compute(&runtime::ARRAY_OPEN, &[array, position, size(item)]);
+		self.copy_bytes(new, &place, Layout::of(item).size);
+	}
+
 	/// Takes an item out of an array: for `result`, or to release it.
 	fn remove(
 		&mut self,
@@ -262,11 +268,8 @@ impl Writer<'_, '_> {
 			self.transfer(Transfer::Move, item, &place, to, target)?;
 		}
 		self.release(item, &place)?;
-		let size = Word::new(WORD, Layout::of(item).size);
-		self.call(
-			&runtime::ARRAY_CLOSE,
-			&[array.clone(), position.clone(), size],
-		);
+		let arguments = [array.clone(), position.clone(), size(item)];
+		self.call(&runtime::ARRAY_CLOSE, &arguments);
 		Ok(())
 	}
 
@@ -375,6 +378,11 @@ impl Writer<'_, '_> {
 		self.place(&end);
 		Ok(())
 	}
+}
+
+/// The size of an item, as an argument of the runtime.
+fn size(item: &Type) -> Word {
+	Word::new(WORD, Layout::of(item).size)
 }
 
 /// The type of the items of an array or of a byte sequence.

@@ -1,0 +1,23 @@
+-- A function whose whole body is one change of a module value changes the
+-- shared value, not a snapshot of it.
+type Callback = () => Integer
+
+mutable kept: Array<Callback> = []
+mutable scores: Map<String, Integer> = []
+
+function keep = (callback: Callback) mutates kept => kept.push(callback)
+function record = (name: String, score: Integer) mutates scores => {
+	scores[name] = score
+}
+function forget = (): Callback? mutates kept => kept.pop()
+
+keep(() => 1)
+keep(() => 2)
+record("Ana", 3)
+for callback in kept {
+	console.log(callback())
+}
+-- prints: 1
+-- prints: 2
+forget()
+console.log(kept.length, scores) -- prints: 1 [("Ana", 3)]

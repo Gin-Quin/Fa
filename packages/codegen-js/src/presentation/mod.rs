@@ -57,6 +57,10 @@ impl<'program> Presenter<'program> {
 			assignments: vec![0; function.locals.len()],
 			locals: &function.locals,
 		};
+		// The name of an import stands for the shared slot. Its value is a snapshot.
+		for (local, _) in function.mutable_modules() {
+			presenter.assignments[local.index()] += 1;
+		}
 		presenter.count(body);
 		presenter
 	}

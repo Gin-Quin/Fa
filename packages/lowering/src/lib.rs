@@ -584,6 +584,21 @@ impl Builder<'_> {
 		{
 			return Some(place);
 		}
+		// Nothing can replace a place before the last use of a name for it.
+		if binding.is_binding
+			&& (binding.item_of.is_some()
+				|| !order::depends_on(value, &|subject| {
+					!self.is_fixed(subject) && self.block_writes(block, &self.same_root(subject))
+				})) {
+			let place = self.place(value);
+			// A scalar operation needs its narrowed operand type. Keep a union
+			// place for record access, as for an ordinary narrowed read.
+			if matches!(value.value_type, Type::Object(_) | Type::Tagged(_))
+				|| self.place_type(&place) == &self.value_type(value.value_type)
+			{
+				return Some(place);
+			}
+		}
 		if binding.item_of.is_some() {
 			let place = self.project(value, Projection::Place);
 			// A borrowed iteration item cannot give up its collection's
@@ -594,26 +609,14 @@ impl Builder<'_> {
 			}
 			return Some(place);
 		}
-		if binding.is_binding
-			&& !order::depends_on(value, &|subject| {
-				!self.is_fixed(subject) && self.block_writes(block, &self.same_root(subject))
-			}) {
-			let place = self.place(value);
-			// A scalar operation needs its narrowed operand type. Keep a union
-			// place for record access, as for an ordinary narrowed read.
-			if matches!(value.value_type, Type::Object(_) | Type::Tagged(_))
-				|| self.place_type(&place) == &self.value_type(value.value_type)
-			{
-				return Some(place);
-			}
-		}
 		None
 	}
 
 	/// No code of a function can write a parameter it only reads, whatever it
 	/// calls, nor a subject held for a match.
 	fn is_fixed(&self, local: checked::LocalId) -> bool {
-		self.source[local.0 as usize].is_temporary
+		let source = &self.source[local.0 as usize];
+		source.is_temporary && source.item_of.is_none()
 			|| self
 				.parameters
 				.get(local.0 as usize)

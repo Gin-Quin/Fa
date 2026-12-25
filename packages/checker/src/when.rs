@@ -7,7 +7,7 @@ use fa_parser::nodes::{WhenBranch, WhenBranchPattern};
 use crate::branches::{BranchTest, ChainEnd};
 use crate::check::Checker;
 use crate::checked::{
-	ComparisonOperator, ExpressionKind, IntegerType, Kind, LocalId, TaggedId, Type,
+	ComparisonOperator, ExpressionKind, IntegerType, Kind, LocalId, Statement, TaggedId, Type,
 };
 use crate::codes;
 use crate::integer_set::IntegerSet;
@@ -15,7 +15,7 @@ use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
 use crate::statements;
 use crate::syntax::{self, Bound, LogicOperator, Pattern};
-use crate::values::{ConditionOf, Value, Wants};
+use crate::values::{ConditionOf, Effects, Value, Wants};
 
 /// Warnings see the whole type. Only exhaustiveness restricts what remains
 /// to the interval known on entry.
@@ -256,8 +256,23 @@ impl<'tree> Checker<'tree> {
 		let save = mutable_subject(body, &subject) && branches.iter().any(|branch| {
 			matches!(branch.pattern, WhenBranchPattern::Expression(index) if syntax::pattern_may_write(self.tree, index))
 		});
-		self.capture(body, subject, span, save, |checker, body, local| {
+		let designates = !save
+			&& branches.iter().any(|branch| branch.binding.is_some())
+			&& !matches!(subject.expression.kind, ExpressionKind::Local(_))
+			&& self.matched_in_place(&subject);
+		let test = |checker: &mut Self, body: &mut Body<'tree>, local| {
 			checker.when_chain(body, local, branches, span, wants)
+		};
+		if !designates {
+			return self.capture(body, subject, span, save, test);
+		}
+		// The names of a match stand for parts of its subject, not of a copy.
+		self.holding(body, span, test, |checker, body| {
+			let (statement, effects) = checker.borrow_place(body, None, None, subject, false)?;
+			let Statement::Borrow { local, .. } = statement else {
+				unreachable!("a borrowed subject")
+			};
+			Some((local, statement, effects))
 		})
 	}
 
@@ -390,11 +405,25 @@ impl<'tree> Checker<'tree> {
 		if !force && let ExpressionKind::Local(local) = subject.expression.kind {
 			return test(self, body, local);
 		}
-		body.open_scope();
-		let result = self.nested(span, 1, |checker| {
+		self.holding(body, span, test, |checker, body| {
 			let local = body.temporary(subject.span(), subject.value_type())?;
 			let (declaration, effects) =
 				statements::initialize(checker, body, local, subject, None);
+			Some((local, declaration, effects))
+		})
+	}
+
+	/// Keep the subject in an unnamed local while its test and branches run.
+	fn holding(
+		&mut self,
+		body: &mut Body<'tree>,
+		span: SourceSpan,
+		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
+		hold: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<(LocalId, Statement, Effects)>,
+	) -> Option<Value> {
+		body.open_scope();
+		let result = self.nested(span, 1, |checker| {
+			let (local, declaration, effects) = hold(checker, body)?;
 			let mut result = test(checker, body, local)?;
 			let condition = result.condition.take();
 			let mut block = result.into_block();

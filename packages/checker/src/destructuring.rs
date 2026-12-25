@@ -249,6 +249,9 @@ impl<'tree> Checker<'tree> {
 			_ => bindings.kind,
 		};
 		let local = self.declare(body, name, kind, Some(value.value_type()))?;
+		if bindings.context == Context::Branch {
+			self.name_payload(body, local, &value);
+		}
 		if value.effects.completes {
 			bindings.initialize(self, body, local, value);
 		} else {

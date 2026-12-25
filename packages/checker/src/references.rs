@@ -10,7 +10,7 @@ use fa_parser::{Name, SourceSpan};
 
 use self::targets::Target;
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
+use crate::checked::{Category, ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
@@ -697,6 +697,33 @@ impl<'tree> Checker<'tree> {
 			},
 			value.effects.then(Effects::effect(false, true)),
 		))
+	}
+
+	/// Whether a match names this value in place. Plain data is saved instead
+	/// when its branch writes the subject.
+	pub(crate) fn matched_in_place(&self, value: &Value) -> bool {
+		self.types.ownership(value.value_type()) != Category::Ordinary
+			&& crate::iteration::place_root(&value.expression).is_some()
+	}
+
+	/// A name of a match designates its part of the subject. Another
+	/// alternative can replace that part, which ends the reference.
+	pub(super) fn name_payload(&mut self, body: &mut Body, local: LocalId, value: &Value) {
+		if !self.matched_in_place(value) {
+			return;
+		}
+		let Some((mut reference, declared, _)) = self.reference_target(body, value, true) else {
+			return;
+		};
+		if declared != value.value_type() {
+			for target in Rc::make_mut(&mut reference.targets) {
+				target.owning_edge = Some(target.path.len());
+			}
+			reference.storage = value.value_type();
+		}
+		reference.designation = Designation::Present;
+		body.locals[local.0 as usize].item_of = Some(reference.root);
+		body.facts.references.0.insert(local, reference);
 	}
 
 	pub(super) fn borrow_place(

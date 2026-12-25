@@ -1,0 +1,54 @@
+type Shape = Union { Many = { items: Array<Integer>, name: String }, One = Integer }
+function cleared = (shapes: Array<Shape>): Integer throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Many as many => {
+			shapes.clear()
+			many.items.length -- error: REF001
+		}
+		else => 0
+	}
+}
+function captured = (shapes: Array<Shape>): Integer throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Many as many => {
+			function read = (): Integer => many.items.length
+			shapes.clear()
+			read() -- error: REF001
+		}
+		else => 0
+	}
+}
+function part = (shapes: Array<Shape>): Integer throws IndexError mutates shapes => {
+	when try shapes[0] is {
+		Shape.Many as { items, name } => {
+			try shapes[0] = Shape.One(name.length)
+			console.log(name)
+			items.length -- error: REF001
+		}
+		else => 0
+	}
+}
+function item = (shapes: Array<Shape>, flag: Boolean) mutates shapes => {
+	for shape in shapes {
+		when shape is {
+			Shape.Many as many => {
+				if flag { shapes[0] = Shape.One(1) }
+				console.log(many.items) -- error: REF002
+			}
+			else => {}
+		}
+	}
+}
+function whole = (start: Array<Integer> | String) => {
+	mutable value = copy start
+	when value is {
+		Array<Integer> as list => {
+			value = "x"
+			console.log(list) -- error: REF001
+		}
+		String as text => {
+			value = "y"
+			console.log(text)
+		}
+	}
+}

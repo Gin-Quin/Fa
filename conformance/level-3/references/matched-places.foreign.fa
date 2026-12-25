@@ -1,0 +1,58 @@
+-- A name of a match stands for its part of the subject, never for a copy of a
+-- structure or a resource. Plain data is saved before the subject changes.
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+type Slot = Union {
+	Open = { file: File, uses: Integer }
+	Closed = String
+}
+type Holder = { slot: Slot }
+function show = (holders: Array<Holder>) throws IndexError => {
+	when try holders[0].slot is {
+		Slot.Open as { file, uses } => {
+			function read = (): String => file.name
+			console.log(read(), uses)
+		}
+		Slot.Closed as name => console.log("closed", name)
+	}
+}
+function close = (holders: Array<Holder>) throws IndexError mutates holders => {
+	when try holders[0].slot is {
+		Slot.Open as { file, uses } => {
+			let name = file.name
+			try holders[0].slot = Slot.Closed(name)
+			console.log("replaced", name, uses)
+		}
+		Slot.Closed => console.log("already closed")
+	}
+}
+do {
+	mutable holders = [Holder { slot = Slot.Open { file = File { name = "a" }, uses = 2 } }]
+	try show(holders) -- prints: a 2
+	try close(holders)
+	-- prints: close a
+	-- prints: replaced a 2
+	try show(holders) -- prints: closed a
+	try close(holders) -- prints: already closed
+}
+
+type Shape = Union { Many = { items: Array<Integer>, count: Integer }, One = Integer }
+function live = (shape: Shape): Integer => {
+	mutable current = copy shape
+	when current is {
+		Shape.Many as many => {
+			current.items.push(1)
+			current.count = 9
+			console.log(many.items, many.count)
+			let length = many.items.length
+			current = Shape.One(length)
+			length
+		}
+		Shape.One as one => one
+	}
+}
+console.log(live(Shape.Many { items = [3], count = 1 }))
+-- prints: [3, 1] 9
+-- prints: 2

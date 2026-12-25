@@ -58,6 +58,18 @@ impl<'a> Body<'_, 'a> {
 		}
 	}
 
+	/// The address of an operand that is only read, with its own type. A constant gets a slot.
+	pub fn lend(&mut self, operand: &Operand) -> Result<Word> {
+		if let Operand::Constant(constant) = operand {
+			let value_type = constant.value_type();
+			let slot = self.writer.temporary(&value_type);
+			self.store_constant(constant, &value_type, &slot)?;
+			return Ok(slot);
+		}
+		let place = operand.place().expect("a list is only an argument");
+		Ok(self.locate(place)?.0)
+	}
+
 	/// The value of a scalar operand, which its place still owns.
 	pub fn read(&mut self, operand: &Operand, to: &Type) -> Result<Word> {
 		match operand {

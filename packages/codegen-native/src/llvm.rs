@@ -93,6 +93,10 @@ impl Code {
 		result
 	}
 
+	pub fn not(&mut self, condition: &Word) -> Word {
+		self.result(BOOLEAN, format_args!("xor {condition}, true"))
+	}
+
 	/// A slot of the frame, which holds anything until the first write.
 	pub fn slot(&mut self, name: &str, value_type: &str, alignment: u64) -> Word {
 		let slot = Word::pointer(quoted("%", name));

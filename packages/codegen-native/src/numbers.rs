@@ -123,7 +123,7 @@ impl Writer<'_, '_> {
 			|position: u32| format!("extractvalue {{ {machine}, i1 }} {}, {position}", pair.name);
 		let result = self.result(machine, part(0));
 		let overflows = self.result(BOOLEAN, part(1));
-		let fits = self.result(BOOLEAN, format_args!("xor {overflows}, true"));
+		let fits = self.not(&overflows);
 		self.require(fits, |writer| stop(writer, sides.each_ref()));
 		result
 	}

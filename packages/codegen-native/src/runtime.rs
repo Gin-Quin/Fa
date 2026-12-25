@@ -49,11 +49,13 @@ pub const TEXT_ORDER: Function = function(
 
 pub const PRINT_LITERAL: Function = function("fa_print_literal", None, &[POINTER, WORD]);
 pub const PRINT_TEXT: Function = function("fa_print_text", None, &[POINTER]);
+pub const PRINT_QUOTED_TEXT: Function = function("fa_print_quoted_text", None, &[POINTER]);
 pub const PRINT_INTEGER: Function = function("fa_print_integer", None, &[WORD]);
 pub const PRINTED_TEXT: Function = function("fa_printed_text", Some(POINTER), &[]);
 pub const WRITE_LINE: Function = function("fa_write_line", None, &[BOOLEAN]);
 
 pub const STOP: Function = stop("fa_stop", &[POINTER, POINTER]);
+pub const STOP_PRINTED: Function = stop("fa_stop_printed", &[POINTER]);
 pub const STOP_OVERFLOW: Function = stop("fa_stop_overflow", &[WORD, WORD, POINTER, POINTER]);
 
 /// The C interface extends a Boolean to a whole register, on both sides of a call.

@@ -39,6 +39,31 @@ pub unsafe extern "C" fn fa_print_text(text: Text) {
 	piece(unsafe { bytes(text) });
 }
 
+/// A string inside another value.
+///
+/// # Safety
+/// `text` is the string of a live slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_print_quoted_text(text: Text) {
+	// SAFETY: the caller lends the string.
+	print_quoted(unsafe { bytes(text) });
+}
+
+/// The escaped characters are ASCII, so the bytes between them are whole characters.
+fn print_quoted(bytes: &[u8]) {
+	piece(b"\"");
+	let mut start = 0;
+	for (index, &byte) in bytes.iter().enumerate() {
+		if let Some(escaped) = fa_operations::escape(byte.into()) {
+			piece(&bytes[start..index]);
+			piece(escaped.as_bytes());
+			start = index + 1;
+		}
+	}
+	piece(&bytes[start..]);
+	piece(b"\"");
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_print_integer(value: i64) {
 	print_digits(value.unsigned_abs().into(), value < 0);
@@ -189,6 +214,14 @@ mod tests {
 				assert_eq!(bytes(text), std::format!("{value}").as_bytes());
 				crate::text::fa_text_release(text);
 			}
+		}
+		print_quoted("a \\ \"é\"\n\r\t\0😀".as_bytes());
+		let text = fa_printed_text();
+		// SAFETY: a new string, read before its release.
+		unsafe {
+			let expected = r#""a \\ \"é\"\n\r\t\0😀""#;
+			assert_eq!(bytes(text), expected.as_bytes());
+			crate::text::fa_text_release(text);
 		}
 		print_digits(u128::MAX, false);
 		print_digits(1 << 127, true);

@@ -49,6 +49,13 @@ pub extern "C" fn fa_stop(reason: &Literal, location: &Location) -> ! {
 	stop_at(location)
 }
 
+/// Ends the program with the text that it printed since the last line, such as the values of an
+/// assertion.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_stop_printed(location: &Location) -> ! {
+	stop_at(location)
+}
+
 /// The exact result comes in two words, the lower one first.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_stop_overflow(

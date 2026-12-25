@@ -1,0 +1,14 @@
+-- A string takes quotes inside another value only. The text between two values is one constant.
+-- prints: Ada { name = "Ada", point = (1, none) }
+-- prints: Named.Label("Ada")
+file "printing.fa"
+entry main
+
+function main(): Void {
+	local name: String = "Ada"
+	local point: (Int8, None) = record(1, none)
+	local record: { name: String, point: (Int8, None) } = record(name, point)
+	call console.log(name, record)
+	local label: Named.Label(String) = tag(Named.Label, name)
+	call console.log(label)
+}

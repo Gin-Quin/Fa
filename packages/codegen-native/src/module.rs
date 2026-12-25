@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use fa_ir::{Location, Program, Type};
 
 use crate::layout::Layout;
-use crate::llvm::{Code, Word, escaped, list};
+use crate::llvm::{Code, Machine, Word, escaped, list};
 use crate::runtime::{self, extension};
 use crate::type_functions::TypeFunction;
 use crate::unsupported::Result;
@@ -181,13 +181,28 @@ impl<'module, 'a> Writer<'module, 'a> {
 		function: TypeFunction,
 		arguments: &[&Word],
 	) -> Result<()> {
-		if !self.is_closed() {
-			self.code
-				.emit(format_args!("call void {function}({})", list(arguments)));
-			// A recursive type calls the function while it is being written.
-			if self.module.type_functions.insert(function.clone()) {
-				function.write(self.module)?;
-			}
+		let call = format!("call void {function}({})", list(arguments));
+		self.code.emit(call);
+		self.write_type_function(function)
+	}
+
+	/// Calls the function of a type for its result.
+	pub fn compute_type_function(
+		&mut self,
+		function: TypeFunction,
+		result: Machine,
+		arguments: &[&Word],
+	) -> Result<Word> {
+		let call = format!("call {result} {function}({})", list(arguments));
+		let answer = self.code.result(result, call);
+		self.write_type_function(function)?;
+		Ok(answer)
+	}
+
+	fn write_type_function(&mut self, function: TypeFunction) -> Result<()> {
+		// A recursive type calls the function while it is being written.
+		if !self.is_closed() && self.module.type_functions.insert(function.clone()) {
+			function.write(self.module)?;
 		}
 		Ok(())
 	}

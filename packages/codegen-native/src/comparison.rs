@@ -1,0 +1,181 @@
+//! Comparing two values. Their types can differ: the shared alternatives and fields decide.
+
+use fa_ir::{BinaryOperator, Range, Type};
+
+use crate::layout::{Layout, Number, field_offset};
+use crate::llvm::{BOOLEAN, Word};
+use crate::module::Writer;
+use crate::runtime;
+use crate::type_functions::TypeFunction;
+use crate::unsupported::{Result, unsupported};
+
+impl Writer<'_, '_> {
+	/// Whether the values at two addresses are equal.
+	pub fn equal(
+		&mut self,
+		(left, first): (&Type, &Word),
+		(right, second): (&Type, &Word),
+	) -> Result<Word> {
+		let machines = (Layout::of(left).scalar, Layout::of(right).scalar);
+		if let (Some(one), Some(other)) = machines {
+			let sides = [self.load(one, first), self.load(other, second)];
+			return self.compare(BinaryOperator::Equal, [left, right], sides);
+		}
+		let function = TypeFunction::Equal(left.clone(), right.clone());
+		self.compute_type_function(function, BOOLEAN, &[first, second])
+	}
+
+	/// Returns whether two values are equal, from the function of their types.
+	pub fn return_equal(
+		&mut self,
+		(left, first): (&Type, &Word),
+		(right, second): (&Type, &Word),
+	) -> Result<()> {
+		match (left, right) {
+			(Type::Union(_), _) | (_, Type::Union(_)) => {
+				self.return_equal_alternatives((left, first), (right, second))
+			}
+			(Type::Record(_) | Type::Tagged(_), Type::Record(_) | Type::Tagged(_)) => {
+				// The type that accepts the other one names the fields to compare.
+				if left.accepts_for_equality(right) {
+					self.return_equal_fields((left, first), (right, second))
+				} else {
+					self.return_equal_fields((right, second), (left, first))
+				}
+			}
+			(Type::None, _) | (_, Type::None) => {
+				self.close(format_args!("ret i1 {}", left == right));
+				Ok(())
+			}
+			_ => unsupported(format_args!("comparing {left} with {right}")),
+		}
+	}
+
+	/// One test for each pair of alternatives that can be equal.
+	fn return_equal_alternatives(
+		&mut self,
+		(left, first): (&Type, &Word),
+		(right, second): (&Type, &Word),
+	) -> Result<()> {
+		for (one, other) in comparable(left, right) {
+			let held = self.holds_alternative(left, first, one);
+			let other_held = self.holds_alternative(right, second, other);
+			let both = self.result(BOOLEAN, format_args!("and {held}, {}", other_held.name));
+			let [pair, next] = [(); 2].map(|()| self.label());
+			self.branch(&both, &pair, &next);
+			self.place(&pair);
+			let sides = [self.payload(left, first), self.payload(right, second)];
+			let same = self.equal((one, &sides[0]), (other, &sides[1]))?;
+			self.close(format_args!("ret {same}"));
+			self.place(&next);
+		}
+		self.close("ret i1 false");
+		Ok(())
+	}
+
+	fn return_equal_fields(
+		&mut self,
+		(expected, first): (&Type, &Word),
+		(given, second): (&Type, &Word),
+	) -> Result<()> {
+		let expected = expected.fields().expect("a record or a member");
+		let given = given.fields().expect("a record or a member");
+		let different = self.label();
+		for (index, field) in expected.iter().enumerate() {
+			if field.is_private() {
+				continue;
+			}
+			let position = field.position_in(given, index).expect("validated equality");
+			let one = self.offset(first, field_offset(expected, index));
+			let other = self.offset(second, field_offset(given, position));
+			let peer = &given[position];
+			let same = self.equal((&field.value_type, &one), (&peer.value_type, &other))?;
+			let next = self.label();
+			self.branch(&same, &next, &different);
+			self.place(&next);
+		}
+		self.close("ret i1 true");
+		self.place(&different);
+		self.close("ret i1 false");
+		Ok(())
+	}
+
+	/// Compares two scalars.
+	pub fn compare(
+		&mut self,
+		operator: BinaryOperator,
+		types: [&Type; 2],
+		sides: [Word; 2],
+	) -> Result<Word> {
+		match types {
+			[Type::Integer(left), Type::Integer(right)] => {
+				let minimum = left.minimum.min(right.minimum);
+				let maximum = left.maximum.max(right.maximum);
+				let common = Number::of(Range::wide(minimum, maximum));
+				let [first, second] = sides;
+				let sides = [
+					self.resize(first, Number::of(*left), common),
+					self.resize(second, Number::of(*right), common),
+				];
+				Ok(self.compare_words(operator, common.signed, &sides))
+			}
+			[Type::Boolean, Type::Boolean] => Ok(self.compare_words(operator, false, &sides)),
+			[Type::String, Type::String] => Ok(self.compare_texts(operator, &sides)),
+			[left, right] => unsupported(format_args!("comparing {left} with {right}")),
+		}
+	}
+
+	fn compare_words(
+		&mut self,
+		operator: BinaryOperator,
+		signed: bool,
+		[left, right]: &[Word; 2],
+	) -> Word {
+		let test = condition(operator, signed);
+		self.result(BOOLEAN, format_args!("icmp {test} {left}, {}", right.name))
+	}
+
+	fn compare_texts(&mut self, operator: BinaryOperator, sides: &[Word; 2]) -> Word {
+		match operator {
+			BinaryOperator::Equal => self.compute(&runtime::TEXT_EQUAL, sides),
+			BinaryOperator::NotEqual => {
+				let equal = self.compute(&runtime::TEXT_EQUAL, sides);
+				self.not(&equal)
+			}
+			_ => {
+				let order = self.compute(&runtime::TEXT_ORDER, sides);
+				let test = condition(operator, true);
+				self.result(BOOLEAN, format_args!("icmp {test} {order}, 0"))
+			}
+		}
+	}
+}
+
+/// The alternatives of two types whose values can be equal. An integer also equals one of the
+/// other storage kind.
+fn comparable<'a>(left: &'a Type, right: &'a Type) -> impl Iterator<Item = (&'a Type, &'a Type)> {
+	(left.alternatives().iter())
+		.flat_map(|one| right.alternatives().iter().map(move |other| (one, other)))
+		.filter(|&pair| {
+			matches!(pair, (Type::Integer(_), Type::Integer(_)))
+				|| left.shared(right).any(|shared| shared == pair)
+		})
+}
+
+/// The test of LLVM for a comparison of integers.
+fn condition(operator: BinaryOperator, signed: bool) -> &'static str {
+	use BinaryOperator::*;
+	match (operator, signed) {
+		(Equal, _) => "eq",
+		(NotEqual, _) => "ne",
+		(Less, true) => "slt",
+		(Less, false) => "ult",
+		(LessOrEqual, true) => "sle",
+		(LessOrEqual, false) => "ule",
+		(Greater, true) => "sgt",
+		(Greater, false) => "ugt",
+		(GreaterOrEqual, true) => "sge",
+		(GreaterOrEqual, false) => "uge",
+		_ => unreachable!("a comparison"),
+	}
+}

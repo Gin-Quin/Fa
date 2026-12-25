@@ -1,11 +1,12 @@
 //! The operations of the IR: the right side of a declaration or of an assignment.
 
-use fa_ir::{BinaryOperator, Constant, Operand, Overflow, Range, Type, UnaryOperator, Value};
+use fa_ir::{BinaryOperator, Constant, Operand, Overflow, Type, UnaryOperator, Value};
 
 use crate::function::Body;
-use crate::layout::{Layout, Number, field_offset, payload_offset};
-use crate::llvm::{BOOLEAN, Word};
+use crate::layout::{Layout, field_offset, payload_offset};
+use crate::llvm::Word;
 use crate::numbers::Bounded;
+use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
@@ -75,13 +76,10 @@ impl Body<'_, '_> {
 			} => match operator {
 				UnaryOperator::Not => {
 					let value = self.read(operand, &Type::Boolean)?;
-					let result = self
-						.writer
-						.result(BOOLEAN, format_args!("xor {value}, true"));
-					Ok((result, Type::Boolean))
+					Ok((self.writer.not(&value), Type::Boolean))
 				}
 				UnaryOperator::ToText => {
-					self.print(operand)?;
+					self.print(Context::Alone, operand)?;
 					Ok((
 						self.writer.compute(&runtime::PRINTED_TEXT, &[]),
 						Type::String,
@@ -165,85 +163,32 @@ impl Body<'_, '_> {
 		left: &Operand,
 		right: &Operand,
 	) -> Result<Word> {
-		let (sides, signed) = if let (Some(left), Some(right)) =
-			(self.integer(left)?, self.integer(right)?)
+		let types = [left, right].map(|operand| self.operand_type(operand));
+		let [one, other] = types.each_ref();
+		if [one, other]
+			.map(Layout::of)
+			.iter()
+			.all(|layout| layout.scalar.is_some())
 		{
-			let minimum = left.range.minimum.min(right.range.minimum);
-			let maximum = left.range.maximum.max(right.range.maximum);
-			let common = Number::of(Range::wide(minimum, maximum));
-			let sides = [left, right].map(|side| {
-				self.writer
-					.resize(side.word, Number::of(side.range), common)
-			});
-			(sides, common.signed)
-		} else {
-			match (self.operand_type(left), self.operand_type(right)) {
-				(Type::String, Type::String) => {
-					let sides = [
-						self.read(left, &Type::String)?,
-						self.read(right, &Type::String)?,
-					];
-					return Ok(self.compare_texts(operator, &sides));
-				}
-				(Type::Boolean, Type::Boolean) => {
-					let sides = [
-						self.read(left, &Type::Boolean)?,
-						self.read(right, &Type::Boolean)?,
-					];
-					(sides, false)
-				}
-				(left, right) => return unsupported(format_args!("comparing {left} with {right}")),
-			}
-		};
-		let test = condition(operator, signed);
-		let [left, right] = sides;
-		Ok((self.writer).result(BOOLEAN, format_args!("icmp {test} {left}, {}", right.name)))
-	}
-
-	fn compare_texts(&mut self, operator: BinaryOperator, sides: &[Word; 2]) -> Word {
-		match operator {
-			BinaryOperator::Equal => self.writer.compute(&runtime::TEXT_EQUAL, sides),
-			BinaryOperator::NotEqual => {
-				let equal = self.writer.compute(&runtime::TEXT_EQUAL, sides);
-				(self.writer).result(BOOLEAN, format_args!("xor {equal}, true"))
-			}
-			_ => {
-				let order = self.writer.compute(&runtime::TEXT_ORDER, sides);
-				let test = condition(operator, true);
-				(self.writer).result(BOOLEAN, format_args!("icmp {test} {order}, 0"))
-			}
+			let sides = [self.read(left, one)?, self.read(right, other)?];
+			return self.writer.compare(operator, [one, other], sides);
 		}
+		let sides = [self.lend(left)?, self.lend(right)?];
+		let equal = self.writer.equal((one, &sides[0]), (other, &sides[1]))?;
+		Ok(match operator {
+			BinaryOperator::Equal => equal,
+			_ => self.writer.not(&equal),
+		})
 	}
 
 	/// Adds the text of an operand to the text under construction.
-	pub fn print(&mut self, operand: &Operand) -> Result<()> {
-		if let Operand::Constant(Constant::String(text)) = operand {
-			self.writer.print_literal(text);
-			return Ok(());
-		}
+	pub fn print(&mut self, context: Context, operand: &Operand) -> Result<()> {
 		let value_type = self.operand_type(operand);
-		if Layout::of(&value_type).scalar.is_none() {
-			return unsupported(format_args!("printing {value_type}"));
+		if Layout::of(&value_type).scalar.is_some() {
+			let value = self.read(operand, &value_type)?;
+			return self.writer.print_scalar(context, &value_type, value);
 		}
-		let value = self.read(operand, &value_type)?;
-		self.writer.print(value, &value_type)
-	}
-}
-
-/// The test of LLVM for a comparison of integers.
-fn condition(operator: BinaryOperator, signed: bool) -> &'static str {
-	use BinaryOperator::*;
-	match (operator, signed) {
-		(Equal, _) => "eq",
-		(NotEqual, _) => "ne",
-		(Less, true) => "slt",
-		(Less, false) => "ult",
-		(LessOrEqual, true) => "sle",
-		(LessOrEqual, false) => "ule",
-		(Greater, true) => "sgt",
-		(Greater, false) => "ugt",
-		(GreaterOrEqual, true) => "sge",
-		(GreaterOrEqual, false) => "uge",
-		_ => unreachable!("a comparison"),
+		let address = self.lend(operand)?;
+		self.writer.print(context, &value_type, &address)
 	}
 }

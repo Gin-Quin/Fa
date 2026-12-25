@@ -1,6 +1,7 @@
 //! The native engine of Fa. `design/native-code.md` specifies its output.
 
 mod calls;
+mod comparison;
 mod convention;
 mod function;
 mod layout;
@@ -8,6 +9,7 @@ mod llvm;
 mod module;
 mod numbers;
 mod places;
+mod printing;
 mod runtime;
 mod toolchain;
 mod type_functions;

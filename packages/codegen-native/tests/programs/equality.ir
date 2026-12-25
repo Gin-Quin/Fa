@@ -1,0 +1,14 @@
+-- One function compares two types: their shared alternatives, then the fields of the smaller record.
+-- prints: true false true
+file "equality.fa"
+entry main
+
+function main(): Void {
+	local small: { name: String }? = record("Ada")
+	local large: { age: Int8, name: String } = record(36, "Ada")
+	local same: Boolean = equal(small, large)
+	local different: Boolean = not_equal(small, large)
+	small = none
+	local absent: Boolean = equal(small, none)
+	call console.log(same, different, absent)
+}

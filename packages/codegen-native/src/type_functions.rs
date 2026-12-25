@@ -8,8 +8,9 @@ use std::fmt::{self, Display, Formatter};
 use fa_ir::{Kind, Type};
 
 use crate::layout::{Layout, Number, TAG, field_offset, payload_offset};
-use crate::llvm::{Machine, Word, quoted};
+use crate::llvm::{BOOLEAN, Word, quoted};
 use crate::module::{Module, Writer};
+use crate::printing::Context;
 use crate::runtime;
 use crate::unsupported::{Result, unsupported};
 
@@ -20,6 +21,10 @@ pub enum TypeFunction {
 	Transfer(Transfer, Type, Type),
 	/// Gives back the blocks of a value. The place still holds the bits. `void (ptr value)`.
 	Release(Type),
+	/// Whether two values are equal. `i1 (ptr left, ptr right)`.
+	Equal(Type, Type),
+	/// Adds the text of a value to the text under construction. `void (ptr value)`.
+	Print(Context, Type),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +42,9 @@ impl Display for TypeFunction {
 			Self::Transfer(Transfer::Copy, from, to) => format!("copy {from} to {to}"),
 			Self::Transfer(Transfer::Move, from, to) => format!("move {from} to {to}"),
 			Self::Release(value_type) => format!("release {value_type}"),
+			Self::Equal(left, right) => format!("equal {left} and {right}"),
+			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
+			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
 		};
 		output.write_str(&quoted("@", &name))
 	}
@@ -46,6 +54,7 @@ impl TypeFunction {
 	pub fn write(&self, module: &mut Module<'_>) -> Result<()> {
 		let mut writer = module.writer();
 		let [first, second] = ["%.first", "%.second"].map(Word::pointer);
+		let mut answer = "void";
 		let parameters = match self {
 			Self::Transfer(transfer, from, to) => {
 				writer.transfer_parts(*transfer, from, &first, to, &second)?;
@@ -55,9 +64,18 @@ impl TypeFunction {
 				writer.release_parts(value_type, &first)?;
 				first.to_string()
 			}
+			Self::Equal(left, right) => {
+				answer = "i1";
+				writer.return_equal((left, &first), (right, &second))?;
+				format!("{first}, {second}")
+			}
+			Self::Print(context, value_type) => {
+				writer.print_parts(*context, value_type, &first)?;
+				first.to_string()
+			}
 		};
 		writer.close("ret void");
-		writer.finish(format_args!("internal void {self}({parameters})"));
+		writer.finish(format_args!("internal {answer} {self}({parameters})"));
 		Ok(())
 	}
 }
@@ -260,43 +278,24 @@ impl Writer<'_, '_> {
 	pub fn holds(&mut self, union: &Type, address: &Word, kind: Kind<'_>) -> Word {
 		let tag = self.load(TAG, address);
 		let expected = tag_of(union, kind).expect("validated alternative");
-		self.result(
-			crate::llvm::BOOLEAN,
-			format_args!("icmp eq {tag}, {expected}"),
-		)
+		self.result(BOOLEAN, format_args!("icmp eq {tag}, {expected}"))
 	}
 
-	/// Adds the text of a value to the text under construction.
-	pub fn print(&mut self, value: Word, value_type: &Type) -> Result<()> {
+	/// Whether a value is one of the alternatives of its type. A type that is not a union is its
+	/// own alternative.
+	pub fn holds_alternative(&mut self, value_type: &Type, address: &Word, part: &Type) -> Word {
 		match value_type {
-			Type::String => self.call(&runtime::PRINT_TEXT, &[value]),
-			Type::Integer(range) if Layout::of(value_type).size <= 8 => {
-				let number = Number::of(*range);
-				let word = Number {
-					bits: 64,
-					signed: true,
-				};
-				if number.bits == 64 && !number.signed {
-					return unsupported(format_args!("printing {value_type}"));
-				}
-				let value = self.resize(value, number, word);
-				self.call(&runtime::PRINT_INTEGER, &[value]);
-			}
-			Type::Boolean => {
-				let [yes, no] = ["true", "false"].map(|text| self.module.text(text));
-				let choice = format!("select {value}, {yes}, {no}");
-				let text = self.result(Machine::Pointer, choice);
-				self.call(&runtime::PRINT_TEXT, &[text]);
-			}
-			_ => return unsupported(format_args!("printing {value_type}")),
+			Type::Union(_) => self.holds(value_type, address, part.kind().expect("a value")),
+			_ => Word::boolean(true),
 		}
-		Ok(())
 	}
 
-	pub fn print_literal(&mut self, text: &str) {
-		let bytes = self.module.bytes(text);
-		let length = Word::new(Machine::Integer(64), text.len());
-		self.call(&runtime::PRINT_LITERAL, &[bytes, length]);
+	/// The address of the alternative that a value holds.
+	pub fn payload(&mut self, value_type: &Type, address: &Word) -> Word {
+		match value_type {
+			Type::Union(_) => self.offset(address, payload_offset(value_type)),
+			_ => address.clone(),
+		}
 	}
 }
 

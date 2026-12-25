@@ -151,6 +151,9 @@ dependencies = [
 [[package]]
 name = "fa-operations"
 version = "0.1.0"
+dependencies = [
+ "ethnum",
+]
 
 [[package]]
 name = "fa-parser"

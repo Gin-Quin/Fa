@@ -2,7 +2,10 @@
 //! engines cannot disagree. They know nothing of either.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
+pub mod fields;
+pub mod integers;
 mod text;
 
 pub use text::escape;

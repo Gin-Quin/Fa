@@ -16,7 +16,8 @@ use fa_ir::{
 	Function, Integer, Kind, Label, LocalId, Location, Operand, Overflow, PathStep, Place, Program,
 	Range, Statement, Type, UnaryOperator, Value,
 };
-
+use fa_operations::fields;
+use fa_operations::integers::{self, Operator};
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
 
@@ -584,44 +585,7 @@ impl TextLength {
 }
 
 fn selected_flags(bits: u128, paths: &[String]) -> impl Iterator<Item = &str> {
-	paths
-		.iter()
-		.enumerate()
-		.filter_map(move |(bit, path)| (bits & (1 << bit) != 0).then_some(path.as_str()))
-}
-
-/// Consecutive paths share their open groups. Close the ones that ended
-/// before this path and write only the names that changed.
-fn print_flags(bits: u128, paths: &[String], output: &mut dyn Printer) -> fmt::Result {
-	if bits == 0 {
-		return output.write_str("{}");
-	}
-	output.write_str("{ ")?;
-	let mut previous = "";
-	for path in selected_flags(bits, paths) {
-		let common = previous
-			.split('.')
-			.zip(path.split('.'))
-			.take_while(|(a, b)| a == b)
-			.count();
-		if !previous.is_empty() {
-			for _ in previous.matches('.').skip(common) {
-				output.write_str(" }")?;
-			}
-			output.write_str(", ")?;
-		}
-		let mut parts = path.split('.');
-		let leaf = parts.next_back().expect("a flag name");
-		for group in parts.skip(common) {
-			write!(output, "{group} {{ ")?;
-		}
-		output.write_str(leaf)?;
-		previous = path;
-	}
-	for _ in previous.split('.') {
-		output.write_str(" }")?;
-	}
-	Ok(())
+	fields::selected(bits, paths.iter().map(String::as_str))
 }
 
 impl Datum<'_> {
@@ -675,7 +639,7 @@ impl Datum<'_> {
 	fn print(&self, output: &mut dyn Printer) -> fmt::Result {
 		let value = self.displayed();
 		match value {
-			Self::Flags(bits, paths) => print_flags(*bits, paths, output),
+			Self::Flags(bits, paths) => fields::print(selected_flags(*bits, paths), output),
 			Self::Integer(number, Some(ty)) if let Some(member) = ty.member(*number) => {
 				output.write_str(&member.name)
 			}
@@ -2591,9 +2555,12 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		overflow: &Overflow,
 	) -> Result<Integer, i32> {
 		use BinaryOperator::*;
+		let exact = |operator: Operator| {
+			(operator.exact(left, right)).map_err(|beyond| self.overflow(beyond, overflow))
+		};
 		Ok(match operator {
-			Add => left + right,
-			Subtract => left - right,
+			Add => exact(Operator::Add)?,
+			Subtract => exact(Operator::Subtract)?,
 			BitAnd => word(left & right, range),
 			BitOr => word(left | right, range),
 			BitXor => word(left ^ right, range),
@@ -2608,32 +2575,24 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 					word(left, range) >> right.as_u32()
 				}
 			}
-			Multiply | Power if *overflow == Overflow::Wrap => {
-				modular_product(operator, left, right, range.maximum - range.minimum + 1)
+			Multiply if *overflow == Overflow::Wrap => {
+				integers::modular_product(left, right, range.maximum - range.minimum + 1)
+			}
+			Power if *overflow == Overflow::Wrap => {
+				integers::modular_power(left, right, range.maximum - range.minimum + 1)
 			}
 			// For a clamp or an optional result, the side of any overflow
 			// beyond all supported ranges is enough to decide the result.
 			Multiply if matches!(overflow, Overflow::Saturate | Overflow::None) => {
 				left.saturating_mul(right)
 			}
-			// The product of two UInt128s can use all 256 unsigned bits.
-			Multiply => left.checked_mul(right).ok_or_else(|| {
-				self.overflow(left.unsigned_abs() * right.unsigned_abs(), overflow)
-			})?,
-			FloorDivide => floor_divide(left, right),
-			FloorRemainder => left - floor_divide(left, right) * right,
-			Power => {
-				// From 128 on only 0 and ±1 can fit, and only parity matters.
-				let bounded = right.min(128 + right % 2).as_u32();
-				if matches!(overflow, Overflow::Saturate | Overflow::None) {
-					return Ok(left.saturating_pow(bounded));
-				}
-				left.checked_pow(bounded)
-					.filter(|power| {
-						Range::INT128.contains(*power) || Range::UINT128.contains(*power)
-					})
-					.ok_or_else(|| self.overflow(format_args!("{left} ** {right}"), overflow))?
+			Power if matches!(overflow, Overflow::Saturate | Overflow::None) => {
+				integers::saturating_power(left, right)
 			}
+			Multiply => exact(Operator::Multiply)?,
+			FloorDivide => exact(Operator::FloorDivide)?,
+			FloorRemainder => exact(Operator::FloorRemainder)?,
+			Power => exact(Operator::Power)?,
 			_ => unreachable!("validated integer arithmetic"),
 		})
 	}
@@ -2725,44 +2684,6 @@ fn rounded_integer(number: f64) -> Integer {
 	}
 }
 
-/// At most 128 squarings. A product fits 256 bits for each ordinary
-/// width, even UInt128. A hull that spans Int128 and UInt128 can be
-/// wider, so double and add residues if the product would overflow.
-fn modular_product(
-	operator: BinaryOperator,
-	left: Integer,
-	mut right: Integer,
-	width: Integer,
-) -> Integer {
-	let mut base = left.rem_euclid(width);
-	let multiply = |mut a: Integer, mut b: Integer| {
-		if let Some(product) = a.as_u256().checked_mul(b.as_u256()) {
-			return (product % width.as_u256()).as_i256();
-		}
-		let mut result = Integer::ZERO;
-		while b > 0 {
-			if b % 2 == 1 {
-				result = (result + a) % width;
-			}
-			a = (a + a) % width;
-			b >>= 1;
-		}
-		result
-	};
-	if operator == BinaryOperator::Multiply {
-		return multiply(base, right.rem_euclid(width));
-	}
-	let mut result = Integer::ONE;
-	while right > 0 {
-		if right % 2 == 1 {
-			result = multiply(result, base);
-		}
-		right /= 2;
-		base = multiply(base, base);
-	}
-	result
-}
-
 /// Interpret the low bits using the signedness and width of the receiver.
 fn word(value: Integer, range: Range) -> Integer {
 	let modulus = Integer::ONE << range.bit_width().expect("validated bit operation");
@@ -2812,23 +2733,13 @@ fn wide_operation(operator: BinaryOperator, left: Integer, right: Integer) -> f6
 				magnitude
 			}
 		}
-		FloorDivide => floor_divide(left, right).as_f64(),
-		FloorRemainder => (left - floor_divide(left, right) * right).as_f64(),
+		FloorDivide => integers::floor_divide(left, right).as_f64(),
+		FloorRemainder => (left - integers::floor_divide(left, right) * right).as_f64(),
 		Power => {
 			let exponent = right.min(1024 + right % 2);
 			number_operation(operator, left.as_f64(), exponent.as_f64())
 		}
 		_ => unreachable!("integer arithmetic"),
-	}
-}
-
-// Euclidean division rounds down for a positive divisor. Negating
-// both operands keeps the quotient.
-fn floor_divide(number: Integer, divisor: Integer) -> Integer {
-	if divisor < 0 {
-		(-number).div_euclid(-divisor)
-	} else {
-		number.div_euclid(divisor)
 	}
 }
 

@@ -37,7 +37,7 @@ Fa is designed for AI agents as much as for humans: code reads almost naturally,
 | `raise NotFound()` | `throw LoadError.NotFound` |
 | `try:` / `except E as e:` | `try call()` to propagate, `call() catch error => ...` to handle |
 | `assert x == y` | `assert x == y` |
-| `from m import f` | nothing — or `use { f } = m` |
+| `from m import f` | `folder.m.f` or `use { f } = folder.m` |
 
 Indentation is not significant in Fa: blocks use braces. Newlines separate statements, and there are no semicolons.
 
@@ -267,9 +267,9 @@ let total = numbers
 
 Like a list comprehension, each step runs over the whole collection. When the callbacks are pure, the compiler fuses the chain into a single pass, so it is as fast as a hand-written loop. The equivalent of a generator is an iterator, asked for with `values()`: `numbers.values().filter(…).firstValues(3)` runs element by element and stops early.
 
-## No imports
+## Module paths
 
-Files in a package see their siblings and the entries at the root of their directory (`library/` or `application/`) automatically. Each file exports exactly one thing, named after the file. To shorten a long path, create aliases with `use { formatDate } = utils`. See [modules](/architecture/modules).
+Each module exports one thing, named after its file. Use `folder.m` for a neighboring `m.fa`, `root.utils` for utilities at the source root and `deps.ui` for a dependency. An alias like `use { formatDate } = root.utils` gives a member a local name. See [modules](/architecture/modules).
 
 ## What you gain
 
@@ -293,6 +293,6 @@ Files in a package see their siblings and the entries at the root of their direc
 | `d[key]` raising `KeyError` | `throws KeyNotFound` unless the key is proven; `.get(key)` returns `V?` |
 | `xs[i]` raising `IndexError` | `throws IndexError` unless provably in bounds; `.get(i)` returns `T?` |
 | `try` / `except` around a block | `try` or `catch` on each call that can fail, errors declared with `throws` |
-| `from m import f as g` | `use { f as g } = m`; `as` only renames, it never converts |
+| `from m import f as g` | `use { f as g } = folder.m` |
 | Mutable default arguments | a default is evaluated again at each call that omits it, like in JavaScript |
 | `self` as the first parameter | `self`, but only in methods declared inside a type, and never annotated |

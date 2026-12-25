@@ -1,3 +1,5 @@
+use { records, standings } = folder
+
 use { winner } = records
 use { above, best } = standings
 

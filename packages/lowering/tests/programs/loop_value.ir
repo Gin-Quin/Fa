@@ -1,7 +1,7 @@
 file "loop_value.fa"
 entry %entry
 
-function root(target: Int53): Int53 {
+function squareRoot(target: Int53): Int53 {
 	local candidate: Int53 = 1
 	local found: Int53
 	loop @0 {
@@ -32,7 +32,7 @@ function steps(limit: Int53): Int53 {
 }
 
 function %entry(): Void {
-	local %0: Int53 = call root(50)
+	local %0: Int53 = call squareRoot(50)
 	local %1: Int53 = call steps(3)
 	call console.log(%0, %1)
 }

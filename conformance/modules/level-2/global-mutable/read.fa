@@ -1,1 +1,1 @@
-export function = (): Integer => count
+export function = (): Integer => folder.count

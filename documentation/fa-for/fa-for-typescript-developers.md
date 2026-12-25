@@ -32,7 +32,7 @@ Fa is designed for AI agents as much as for humans: types are 100% safe — if t
 | `throw new Error()` | `throw ApiError.Network { message = "..." }` |
 | `try { ... } catch (e) { ... }` | `try call()` to propagate, `call() catch error => ...` to handle |
 | `Promise.all([a, b])` | `Task.all([a, b])` |
-| `import { a } from "./b"` | nothing — or `use { a } = b` |
+| `import { a } from "./b"` | `folder.b.a` or `use { a } = folder.b` |
 | `export const a = 1` | `export = 1` |
 | `export const items: Item[] = []`, then `items.push(item)` | `export mutable: Array<Item> = []`, then `items.push(item)` |
 
@@ -185,16 +185,13 @@ let scaled = Float(count) * ratio
 
 `/` always returns a `Float`, and `//` is floor division, which returns an `Integer`. The range is checked at compile time, and lets the compiler remove bounds and division-by-zero checks. See [numbers](/values/numbers).
 
-## No imports
+## Module paths
 
-Files see their siblings and the files and folders at the root of their directory (`library/` or `application/`) automatically. Folders are namespaces.
+In Fa, folders are namespaces. Use `folder` for neighbors, `root` for the current source tree and `deps` for package dependencies. You can use a path directly or give an export a local name.
 
 ```fa
--- no import needed
-console.log(myOtherFile.doSomething())
-
--- create aliases of names from a namespace
-use { formatDate } = utils
+use { formatDate } = root.utils
+console.log(formatDate(folder.today()))
 ```
 
 Each file exports exactly one thing, named after the file. See [modules](/architecture/modules).

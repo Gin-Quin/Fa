@@ -1,4 +1,4 @@
-use { Score } = records
+use { Score } = folder.records
 
 function load = (): Map<String, Integer> => {
 	console.log("load")

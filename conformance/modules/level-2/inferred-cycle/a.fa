@@ -1,2 +1,2 @@
 export = double() + 1 -- error: MOD007
-function double = () => b * 2
+function double = () => folder.b * 2

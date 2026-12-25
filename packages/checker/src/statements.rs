@@ -382,7 +382,11 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			is_predicate: false,
 		} => checker.local_function(body, index, name),
 		View::Later(construct, Some(name)) => {
-			checker.later(construct, span);
+			if !syntax::alias(checker.tree, index)
+				.is_some_and(|(_, source)| checker.unknown_alias_source(Some(body), source))
+			{
+				checker.later(construct, span);
+			}
 			let _ = checker.declare(body, name, LocalKind::Let, None);
 			None
 		}

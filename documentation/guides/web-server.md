@@ -46,8 +46,9 @@ export = {
 
 Types are the schema. `Json.parse`, from `std.json`, reads the type you expect from the context, and either returns a value of that type or throws a `JsonError`. The body of a request is [`Bytes`](/values/bytes#input-and-output), which `Json.parse` reads directly (`request.text()` decodes it into a `String`):
 
-```fa
+```fa planned
 -- application/handleCreateUser.fa
+use { createUser, toResponse } = folder
 use { Request, Response } = std.http
 use { Json } = std.json
 
@@ -68,8 +69,8 @@ export function = (request: Request): Response => {
 }
 ```
 
-```fa
-server.post("/users", handleCreateUser)
+```fa planned
+server.post("/users", folder.handleCreateUser)
 ```
 
 The range on `age` is enforced by the parser: a payload with `"age": 200` is rejected before your handler runs, with no validation code of your own.
@@ -270,8 +271,11 @@ static publicFiles = @readDirectory("public")
 
 Handlers are ordinary functions, so they test without a running server:
 
-```fa
+```fa planned
 -- application/handleCreateUser.test.fa
+use handleCreateUser = folder.handleCreateUser
+use { Request } = std.http
+
 test "rejects a malformed body" {
 	let response = handleCreateUser(Request { body = "{{ not json".toUtf8() })
 

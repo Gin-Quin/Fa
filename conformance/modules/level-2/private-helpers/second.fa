@@ -1,2 +1,2 @@
 function helper = () => 2
-export function = () => 10 * helper() + first()
+export function = () => 10 * helper() + folder.first()

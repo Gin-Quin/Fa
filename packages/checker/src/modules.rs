@@ -3,13 +3,12 @@
 //! the one declaration whose name is supplied by the file.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root, SourceFile};
+use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root, ScanDiagnostic, SourceFile};
 use fa_parser::{Name, SourceSpan, TypedSyntaxTree};
 
-use crate::check::{Checker, is_test_file};
+use crate::check::Checker;
 use crate::codes;
 use crate::destructuring;
 use crate::entry::Role;
@@ -38,8 +37,7 @@ struct Scope<'tree> {
 	/// the same source spans. An alias still resolves to its original site.
 	block: Option<Box<Block>>,
 	names: HashMap<&'tree str, Symbol>,
-	/// Reserve the names of aliases before their targets are known. A
-	/// provisional lookup must not request an unrelated file of the same name.
+	/// A forward alias hides an outer declaration until its target is known.
 	alias_names: HashMap<&'tree str, usize>,
 }
 
@@ -48,13 +46,21 @@ struct Block {
 	bindings: Bindings,
 }
 
+/// If neither entry of a collision was loaded, point at the first file
+/// to use their namespace. Other programs can have unrelated name tables.
+#[derive(Default)]
+struct Conflicts<'tree> {
+	first_user: Cell<Option<usize>>,
+	issues: Vec<&'tree ScanDiagnostic>,
+}
+
 pub struct Modules<'tree> {
-	codebase: Option<&'tree Codebase>,
-	single: &'tree str,
+	codebase: &'tree Codebase,
 	/// Sorted codebase indices of parsed sources. A namespace can expose a
 	/// dependency file before the driver has read it.
 	loaded: &'tree [usize],
 	requested: &'tree [Cell<bool>],
+	conflicts: BTreeMap<FolderId, Conflicts<'tree>>,
 	exports: Vec<Option<Name>>,
 	scopes: Vec<Scope<'tree>>,
 	owners: HashMap<Name, usize>,
@@ -68,14 +74,23 @@ pub struct Modules<'tree> {
 }
 
 impl<'tree> Modules<'tree> {
-	pub fn single(file: &'tree str) -> Self {
+	pub fn project(
+		codebase: &'tree Codebase,
+		loaded: &'tree [usize],
+		requested: &'tree [Cell<bool>],
+	) -> Self {
 		Self {
-			codebase: None,
-			single: file,
-			loaded: &[],
-			requested: &[],
-			exports: vec![None],
-			scopes: vec![Scope::default()],
+			codebase,
+			loaded,
+			requested,
+			conflicts: BTreeMap::new(),
+			exports: vec![None; loaded.len()],
+			scopes: (0..loaded.len())
+				.map(|file| Scope {
+					file,
+					..Scope::default()
+				})
+				.collect(),
 			owners: HashMap::new(),
 			current: 0,
 			namespaces: HashMap::new(),
@@ -85,53 +100,24 @@ impl<'tree> Modules<'tree> {
 		}
 	}
 
-	pub fn project(
-		codebase: &'tree Codebase,
-		loaded: &'tree [usize],
-		requested: &'tree [Cell<bool>],
-	) -> Self {
-		Self {
-			codebase: Some(codebase),
-			loaded,
-			requested,
-			exports: vec![None; loaded.len()],
-			scopes: (0..loaded.len())
-				.map(|file| Scope {
-					file,
-					..Scope::default()
-				})
-				.collect(),
-			..Self::single("")
-		}
-	}
-
 	pub fn name(&self, tree: &'tree TypedSyntaxTree, name: Name) -> &'tree str {
 		let file = tree.source_map.file_index(name.start as usize);
 		if self.exports[file] != Some(name) {
 			return tree.name(name);
 		}
-		if let Some(codebase) = self.codebase {
-			return &codebase.files[self.loaded[file]].name;
-		}
-		Path::new(self.single)
-			.file_stem()
-			.and_then(|name| name.to_str())
-			.unwrap_or("main")
+		&self.codebase.files[self.loaded[file]].name
 	}
 
-	fn source(&self) -> Option<&SourceFile> {
-		Some(&self.codebase?.files[self.loaded[self.file()]])
+	fn source(&self) -> &SourceFile {
+		&self.codebase.files[self.loaded[self.file()]]
 	}
 
 	pub fn in_configuration(&self) -> bool {
-		self.source()
-			.is_some_and(|file| matches!(file.root, Root::Package | Root::Workspace))
+		matches!(self.source().root, Root::Package | Root::Workspace)
 	}
 
 	pub fn role(&self) -> Role {
-		let Some(file) = self.source() else {
-			return Role::Standalone;
-		};
+		let file = self.source();
 		match file.kind {
 			FileKind::Program if file.root == Root::Application => Role::Application,
 			FileKind::Program => Role::Standalone,
@@ -145,10 +131,7 @@ impl<'tree> Modules<'tree> {
 	}
 
 	pub fn is_test(&self) -> bool {
-		match self.source() {
-			Some(file) => file.kind == FileKind::Test,
-			None => is_test_file(self.single),
-		}
+		self.source().kind == FileKind::Test
 	}
 
 	pub fn scope_of(&self, name: Name) -> usize {
@@ -168,8 +151,7 @@ impl<'tree> Modules<'tree> {
 		self.current
 	}
 
-	/// Inspect forward references within this scope without requesting a file
-	/// for every identifier in a statement.
+	/// Inspect forward references within this scope.
 	pub fn own_declaration(&self, text: &str) -> Option<Name> {
 		match self.scopes[self.current].names.get(text)? {
 			Symbol::Declaration(name) if self.owns(*name) => Some(*name),
@@ -185,6 +167,14 @@ impl<'tree> Modules<'tree> {
 		self.scopes[self.current].file
 	}
 
+	fn visit_folder(&self, folder: FolderId) {
+		if let Some(conflicts) = self.conflicts.get(&folder)
+			&& conflicts.first_user.get().is_none()
+		{
+			conflicts.first_user.set(Some(self.file()));
+		}
+	}
+
 	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {
 		match entry {
 			Entry::File(file) => {
@@ -194,7 +184,10 @@ impl<'tree> Modules<'tree> {
 				};
 				self.exports[index].map(Symbol::Declaration)
 			}
-			Entry::Folder(folder) => Some(Symbol::Folder(folder)),
+			Entry::Folder(folder) => {
+				self.visit_folder(folder);
+				Some(Symbol::Folder(folder))
+			}
 		}
 	}
 
@@ -215,7 +208,12 @@ impl<'tree> Modules<'tree> {
 			}
 			scope = self.scopes[index].parent;
 		}
-		self.entry_symbol(self.codebase?.lookup(self.loaded[self.file()], name)?)
+		self.entry_symbol(self.codebase.lookup(self.loaded[self.file()], name)?)
+	}
+
+	/// A spelling offered in a diagnostic must never request the file.
+	pub fn suggested_path(&self, name: &str) -> Option<String> {
+		self.codebase.suggested_path(self.loaded[self.file()], name)
 	}
 
 	pub fn has_binding(&self, name: &str) -> bool {
@@ -270,31 +268,39 @@ impl<'tree> Modules<'tree> {
 impl<'tree> Checker<'tree> {
 	pub fn declare_modules(&mut self, roots: &[usize], entry: usize) {
 		let project = self.modules.codebase;
-		if let Some(project) = project {
-			for diagnostic in &project.diagnostics {
-				let Ok(index) = self.modules.loaded.binary_search(&diagnostic.file) else {
-					continue;
-				};
-				if index == entry
-					&& diagnostic.code == "MOD001"
-					&& project.files[diagnostic.file].kind == FileKind::Program
+		for diagnostic in &project.diagnostics {
+			let loaded = self.modules.loaded;
+			let Ok(index) = loaded.binary_search(&diagnostic.file) else {
+				if let Some((folder, other)) = diagnostic.conflict
+					&& diagnostic.file < other
+					&& loaded.binary_search(&other).is_err()
 				{
-					continue;
+					self.modules
+						.conflicts
+						.entry(folder)
+						.or_default()
+						.issues
+						.push(diagnostic);
 				}
-				self.error(
-					diagnostic.code,
-					&diagnostic.message,
-					self.span(roots[index]),
-				);
+				continue;
+			};
+			if index == entry
+				&& diagnostic.code == "MOD001"
+				&& project.files[diagnostic.file].kind == FileKind::Program
+			{
+				continue;
 			}
+			self.error(
+				diagnostic.code,
+				&diagnostic.message,
+				self.span(roots[index]),
+			);
 		}
 		for (file, &root) in roots.iter().enumerate() {
 			self.modules.current = file;
+			self.modules.visit_folder(self.modules.source().folder);
 			let statements = syntax::module(self.tree, root);
-			let module = self
-				.modules
-				.source()
-				.is_some_and(|source| source.kind == FileKind::Module);
+			let module = self.modules.source().kind == FileKind::Module;
 			self.declare_scope(
 				statements,
 				module || matches!(self.modules.role(), Role::Application | Role::Configuration),
@@ -306,6 +312,16 @@ impl<'tree> Checker<'tree> {
 		self.resolve_aliases();
 		self.declare_adapters();
 		self.modules.current = entry;
+	}
+
+	pub fn report_folder_conflicts(&mut self, roots: &[usize]) {
+		for conflicts in std::mem::take(&mut self.modules.conflicts).into_values() {
+			if let Some(file) = conflicts.first_user.get() {
+				for issue in conflicts.issues {
+					self.error(issue.code, &issue.message, self.span(roots[file]));
+				}
+			}
+		}
 	}
 
 	fn declare_scope(&mut self, statements: &'tree [usize], module: bool) {
@@ -406,7 +422,7 @@ impl<'tree> Checker<'tree> {
 
 	fn bind_declaration(&mut self, name: Name) {
 		let text = self.text(name);
-		self.warn_shadow(name);
+		self.check_binding(name);
 		let scope = &self.modules.scopes[self.modules.current];
 		if let Some(&Symbol::Declaration(previous)) = scope.names.get(text) {
 			let export = self.modules.exported();

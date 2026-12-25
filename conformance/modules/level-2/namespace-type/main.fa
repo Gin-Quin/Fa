@@ -1,3 +1,5 @@
+use model = folder.model
+
 let p = model.Point { x = 7 }
 let reply: model.Reply = model.Reply.Echo("ok")
 console.log(p.get(), model.Point.get(p), model.Mode.Fast, reply)

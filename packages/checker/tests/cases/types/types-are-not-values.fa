@@ -9,9 +9,9 @@ let e = Math -- error: TY008
 function plain = (n: Integer) => n
 type Wrong = plain -- error: TY008
 type WrongValue = x -- error: TY008
-namespace library = {
+namespace models = {
 	type Point = { x: Integer }
 	let value = 42
 }
-let unbuilt = library.Point -- error: TY008
-type WrongPath = library.value -- error: TY008
+let unbuilt = models.Point -- error: TY008
+type WrongPath = models.value -- error: TY008

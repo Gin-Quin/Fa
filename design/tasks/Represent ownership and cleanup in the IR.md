@@ -6,7 +6,7 @@ area: Compiler
 tags: [compiler, level-3, ir, ownership, interpreter, javascript]
 ids: []
 depends-on:
-  - "[[Define incremental compilation boundaries]]"
+  - "[[Require explicit module paths]]"
 ---
 
 # Represent ownership and cleanup in the IR

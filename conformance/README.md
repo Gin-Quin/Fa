@@ -17,6 +17,8 @@ The [compiler architecture](../design/compiler-architecture.md#language-levels) 
 
 Start with the [scoreboard](modules/level-2/scoreboard/main.fa). Its [records](modules/level-2/scoreboard/records.fa) file exports a generic type and a partially applied function. Its [standings](modules/level-2/scoreboard/standings.fa) file loads a map once, filters it and finds a winner. Run it from the repository root with `cargo run -p fa -- run conformance/modules/level-2/scoreboard/main.fa`.
 
+The [explicit paths case](modules/level-2/explicit-paths/main.fa) selects a local function, a neighboring value and a root value with the same name. The [bare neighbor](modules/level-2/bare-neighbor/main.fa) and [missing folder member](modules/level-2/missing-folder-member/tools/read.fa) cases each require `E-DECL-1`. The [command tests](../packages/cli/tests/command/module_paths.rs) also add and remove files between runs.
+
 Keep the output, standard error and exit status in `main.fa`. Put each diagnostic on the line that produces it in the file that owns that line. A [stop location](modules/level-2/field-location/main.fa) uses a path relative to the case directory. A [refusal](modules/level-2/pattern-error/first.fa) can come entirely from a neighboring file.
 
 The [corpus check](../packages/conformance/tests/levels.rs) reads the files and verifies that the case announces an expectation. The [driver](../packages/driver/tests/conformance.rs) compares diagnostics by file, line, severity and code. For each accepted project it reads back the IR text for both target layouts and runs the JavaScript-target program in the reference interpreter and on Bun with direct and presented output. Use `cargo test -p fa-driver --test conformance` for both single-file and multi-file cases.

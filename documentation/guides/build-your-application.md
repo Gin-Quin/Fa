@@ -2,6 +2,8 @@
 
 Build a command-line tool that reports the average, highest and lowest scores. Give it one record per argument, such as `"Ana,90" "Bao,70"`. The library parses a string, so tests can also supply several lines at once. The project runs on Bun with the [level 2 compiler](/getting-started/installation).
 
+Inside the library, `use` gives neighboring modules local names. The [path `folder`](/architecture/modules#import-rules) starts in the current folder. The application reaches the same modules through `library`.
+
 ## Scaffold
 
 Create the directories and work from `scores/`. Each Fa block below names its file on the first line.
@@ -50,6 +52,8 @@ export type = Errors {
 
 ```fa
 -- library/parseScores.fa
+use { Score, ScoreError } = folder
+
 export function = (contents: String): Array<Score>
 	throws ScoreError.MalformedLine | ScoreError.OutOfRange
 => {
@@ -109,6 +113,8 @@ The summary is its own type, in its own file:
 
 ```fa
 -- library/Summary.fa
+use Score = folder.Score
+
 export type = {
 	count: Integer
 	average: Float
@@ -119,6 +125,8 @@ export type = {
 
 ```fa
 -- library/summarise.fa
+use { Score, Summary } = folder
+
 export function = (scores: Array<Score>): Summary? => {
 	if scores.length == 0 {
 		return none
@@ -184,6 +192,8 @@ The entry returns exit code `0` on success. If an error escapes through `try`, F
 
 ```fa
 -- library/parseScores.test.fa
+use { parseScores, ScoreError } = folder
+
 test "parses well-formed input" {
 	let scores = try parseScores("Ana, 90\nBao, 70")
 

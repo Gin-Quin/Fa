@@ -10,7 +10,7 @@ Each level is a superset of the one before it. Start with a file, grow into a pa
 
 | Level | Marker file | Contains |
 | --- | --- | --- |
-| Standalone file | none | one `.fa` file, and the files and folders next to it |
+| Standalone file | none | one entry file and the modules it references under its directory |
 | Package | `package.fa` | `dependencies.fa`, `library/`, `application/`, `scripts/` |
 | Workspace | `workspace.fa` | `dependencies.fa`, `packages/` |
 
@@ -29,12 +29,12 @@ fa build myFile.fa  # <-- write build/bun/myFile.js
 
 `fa run` compiles the file for the `bun` target and runs it with [Bun](https://bun.sh), available separately from the [Fa compiler](/getting-started/installation).
 
-In a standalone file, the folder of the file acts as its root: sibling files and sibling folders are implicitly available, like in a package (see [modules](/architecture/modules)).
+The entry file's directory is the program's `root`. In the entry file, `folder` and `root` refer to the same directory. In a nested module, `folder` follows that module's logical folder. See [module paths](/architecture/modules#import-rules).
 
 ```fa
--- mySiblingFile.fa and the folder utils/ are next to this file
-console.log(mySiblingFile)
-console.log(utils.format("Hello"))
+-- mySiblingFile.fa and utils/ are next to this file
+console.log(folder.mySiblingFile)
+console.log(root.utils.format("Hello"))
 ```
 
 The file given to `fa run` is the program. Its top-level statements run in source order after initialization of the module values they use. A statement can use `try`. An error that escapes ends the program with exit code `1`, as for an [entry function](/architecture/modules#the-entry-point). Level 5 adds `await`.
@@ -45,7 +45,7 @@ Arguments are decoded as UTF-8, replacing each maximal invalid subpart with one 
 
 The other files are modules: they contain only declarations, like the files of a package (see [module-level values and initialization](/architecture/modules#module-level-values-and-initialization)).
 
-Files in parent directories are not accessible. To organize code across several folders, create a [package](#packages).
+Files above the entry file's directory are inaccessible. To organize code across several folders, create a [package](#packages).
 
 Support for remote modules through `@import` is planned. Their versions and hashes will be locked in a `dependencies.lock` file next to the standalone file. See [dependencies](/architecture/dependencies).
 

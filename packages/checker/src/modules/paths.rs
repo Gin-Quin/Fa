@@ -18,7 +18,7 @@ pub(crate) enum Reference {
 }
 
 /// A forward alias can hide a prelude name. Exhaust local declarations
-/// and files before using fallback names or reporting missing declarations.
+/// and explicit paths before using the prelude or reporting missing declarations.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AliasPass {
 	Declarations,
@@ -70,7 +70,7 @@ impl Modules<'_> {
 				};
 				Some(Symbol::Later(syntax::later(feature, 7)))
 			}
-			Symbol::Folder(folder) => self.entry_symbol(self.codebase?.member(folder, name)?),
+			Symbol::Folder(folder) => self.entry_symbol(self.codebase.member(folder, name)?),
 			Symbol::Declaration(namespace) => {
 				let scope = *self.namespaces.get(&namespace)?;
 				if name.starts_with('#') && !self.inside(scope) {
@@ -150,11 +150,39 @@ impl<'tree> Checker<'tree> {
 		self.error(code, message, name.span());
 	}
 
-	pub(crate) fn later_namespace(&mut self, body: Option<&Body>, operands: &[usize]) -> bool {
-		let Ok(Some((Symbol::Later(feature), len))) = self.path(body, operands, None) else {
+	/// A missing first component can suggest a path, but must never cause a
+	/// module to be loaded. A preceding local may still supply a block alias.
+	fn unbound_root(&self, body: Option<&Body>, index: usize) -> Option<Name> {
+		let name = match syntax::view(self.tree, index) {
+			View::Access(operands) => syntax::identifier(self.tree, *operands.first()?)?,
+			View::Name(name) => name,
+			_ => return None,
+		};
+		let text = self.text(name);
+		(!body.is_some_and(|body| body.lookup(text).is_some())
+			&& !self.modules.has_binding(text)
+			&& crate::check::prelude_level(text).is_none()
+			&& self.bound_type(text).is_none())
+		.then_some(name)
+	}
+
+	pub(crate) fn suggest_type_path(&mut self, index: usize) -> bool {
+		self.unbound_root(None, index)
+			.is_some_and(|name| self.suggest_module(self.text(name), name.span()))
+	}
+
+	pub(crate) fn unknown_alias_source(&mut self, body: Option<&Body>, index: usize) -> bool {
+		let Some(name) = self.unbound_root(body, index) else {
 			return false;
 		};
-		self.refuse_path(feature, operands, len);
+		let text = self.text(name);
+		if !self.suggest_module(text, name.span()) {
+			self.error(
+				codes::UNDECLARED,
+				format!("`{text}` is not declared"),
+				name.span(),
+			);
+		}
 		true
 	}
 
@@ -295,7 +323,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Declare aliases only after file exports and namespace tables exist.
-	/// A right-hand name can refer to a sibling with the same spelling.
+	/// The right-hand side can refer to an outer name with the same spelling.
 	pub(super) fn resolve_aliases(&mut self) {
 		let pending = std::mem::take(&mut self.modules.aliases);
 		self.aliases_in(pending, None);
@@ -359,26 +387,16 @@ impl<'tree> Checker<'tree> {
 				self.modules.resolved_aliases.insert(index);
 				return true;
 			}
-			Ok(None)
-				if report
-					&& body.is_none()
-					&& let Some(name) = operands
-						.first()
-						.and_then(|&node| syntax::identifier(self.tree, node))
-					&& !self.modules.has_binding(self.text(name))
-					&& crate::check::prelude_level(self.text(name)).is_none() =>
-			{
-				self.error(
-					codes::UNDECLARED,
-					format!("`{}` is not declared", self.text(name)),
-					name.span(),
-				);
+			// Block locals are available only when we reach the statement.
+			Ok(None) if report && body.is_none() && self.unknown_alias_source(None, right) => {
+				self.refused_alias(alias);
 				self.modules.resolved_aliases.insert(index);
 				return true;
 			}
 			Ok(Some((symbol, len))) if len == operands.len() => symbol,
 			Err(name) if report => {
 				self.missing_member(name);
+				self.refused_alias(alias);
 				self.modules.resolved_aliases.insert(index);
 				return true;
 			}
@@ -433,7 +451,7 @@ impl<'tree> Checker<'tree> {
 			self.modules.owners.insert(name, owner);
 		}
 		self.valid_name(name);
-		self.warn_shadow(name);
+		self.check_binding(name);
 		let text = self.text(name);
 		let scope = &mut self.modules.scopes[self.modules.current];
 		if scope.names.insert(text, symbol).is_some() {
@@ -469,12 +487,13 @@ impl<'tree> Checker<'tree> {
 		};
 		for field in fields {
 			let text = self.text(field.name);
-			let Some(member) = self.modules.member(symbol, text) else {
-				if !report {
-					return false;
+			let member = match self.modules.member(symbol, text) {
+				Some(member) => member,
+				None if !report => return false,
+				None => {
+					self.missing_member(field.name);
+					Symbol::Refused
 				}
-				self.missing_member(field.name);
-				continue;
 			};
 			if !report
 				&& (matches!(member, Symbol::Later(_) | Symbol::Refused) || field.default.is_some())

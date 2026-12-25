@@ -34,7 +34,7 @@ Fa is designed for AI agents as much as for humans: everything a function does â
 | `chan T` | `Channel<T>` |
 | `make(chan T, 10)` | `Channel<T> { capacity = 10 }` |
 | `interface{ Read() []byte }` | a structural constraint: `{ read: () => Bytes }` |
-| `import "fmt"` | nothing â€” files see their siblings |
+| `import "fmt"` | `console` is in the prelude |
 
 ## Errors, without the ceremony
 
@@ -201,13 +201,13 @@ See [concurrency](/advanced/concurrency).
 
 ## Modules
 
-Go's package system is close to Fa's, minus the import block. Files see their siblings and the entries at the root of their directory (`library/` or `application/`) automatically, folders are namespaces, and each file exports exactly one thing:
+Folders are namespaces. Even within one folder, references between files are explicit. If `increment.fa` exports the following function, a neighbor calls `folder.increment(2)`.
 
 ```fa
 export function = (x: Integer): Integer => x + 1
 ```
 
-A `#` prefix is Fa's lowercase: `#helper` is private to its namespace. To shorten a long path, create aliases: `use { formatDate } = utils`. See [modules](/architecture/modules).
+A `#` prefix is Fa's lowercase: `#helper` is private to its namespace. An alias like `use { formatDate } = root.utils` shortens a path from the source root. See [modules](/architecture/modules).
 
 ## What you gain
 

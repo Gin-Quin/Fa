@@ -21,6 +21,8 @@ The compiler is being rebuilt from a clean base, one language level at a time. E
 
 [Level 0](design/tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md), [level 1](design/tasks/Implement%20language%20level%201.md) and [level 2](design/tasks/Implement%20language%20level%202.md) run on the reference interpreter and on Bun. Level 2 includes multi-file modules, packages, generics, methods, function values, destructuring, maps and sets. The documentation also covers features planned for later levels.
 
+Use [explicit paths](documentation/architecture/modules.md#import-rules) to reach another file. For example, call `folder.greet("Ada")` or declare `use greet = folder.greet`. The path `root.greet` always starts at the source root. Package dependencies live under `deps`.
+
 Run the [scoreboard](conformance/modules/level-2/scoreboard/main.fa) to try a program split across three files.
 
 ```sh

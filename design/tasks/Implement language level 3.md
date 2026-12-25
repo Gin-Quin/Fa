@@ -6,7 +6,7 @@ area: Compiler
 tags: [compiler, levels, level-3, ownership, references, effects]
 ids: []
 depends-on:
-  - "[[Define incremental compilation boundaries]]"
+  - "[[Require explicit module paths]]"
   - "[[Represent ownership and cleanup in the IR]]"
   - "[[Resolve places and borrowed references]]"
   - "[[Lower references with their owners]]"
@@ -23,7 +23,7 @@ depends-on:
 
 Analyze ownership in the [IR](../intermediate-representation.md#6-what-the-later-levels-add). Cover copies, moves, references, destructors and effects.
 
-The [architecture step](Define%20incremental%20compilation%20boundaries.md) is complete. Use the [module interface](../incremental-compilation.md#what-crosses-a-module-boundary) for facts a caller needs. The driver continues to build from scratch through level 4.
+The [incremental design](Define%20incremental%20compilation%20boundaries.md) and [migration to explicit module paths](Require%20explicit%20module%20paths.md) are complete. Use the [module interface](../incremental-compilation.md#what-crosses-a-module-boundary) for facts a caller needs. The driver continues to build from scratch through level 4.
 
 ## Work by area
 

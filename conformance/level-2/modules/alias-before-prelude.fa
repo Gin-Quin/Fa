@@ -1,7 +1,7 @@
-use { build as options } = std
-use std = defaults -- warning: W-DECL-1
+use { build as options } = Math
+use Math = defaults -- warning: W-DECL-1
 namespace defaults = {
 	namespace build = { let target = "local" }
 }
-console.log(options.target, std.build.target)
+console.log(options.target, Math.build.target)
 -- prints: local local

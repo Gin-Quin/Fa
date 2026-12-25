@@ -1,0 +1,7 @@
+use reports = root.reports
+use { count as nearby, read } = reports
+
+-- prints: init
+console.log(read(), nearby, folder.count) -- prints: 15 4 10
+nearby += 1
+console.log(read(), reports.count, root.count) -- prints: 16 5 10

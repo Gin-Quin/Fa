@@ -144,7 +144,7 @@ use { increment as inc, constants { step } } = math
 console.log(inc(step), math.increment(4)) -- 3 5
 ```
 
-The same syntax works inside a block. See [modules](/architecture/modules) for namespaces created from files and folders.
+The same syntax works inside a block. If `math` comes from a neighboring `math.fa`, use `folder.math` on the right. See [module aliases](/architecture/modules#shortening-paths-with-destructuring).
 
 ## Loops
 

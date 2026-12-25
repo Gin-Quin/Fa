@@ -1,3 +1,5 @@
+use errors = folder.errors
+
 use { Issue } = errors
 function describe = (e: Error): String => when e is {
 	Issue<Integer>.Invalid as { value } => "number {value}"

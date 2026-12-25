@@ -92,7 +92,7 @@ export function = () => {
 }
 ```
 
-There is no import statement. `greet.fa` lives in `library/`, and the application reaches the library through the `library` namespace, so `library.greet` is in scope. See [modules](/architecture/modules).
+The path `library.greet` selects `library/greet.fa` from the application. You can call it directly or give it a local name with `use greet = library.greet`. See [modules](/architecture/modules).
 
 Check the complete package, then run it from `hello/`.
 
@@ -103,16 +103,16 @@ fa run
 
 ## Adding a test
 
-Tests live next to the code they test, in files ending in `.test.fa`:
+Tests live next to the code they test, in files ending in `.test.fa`. Use `folder.greet` to call the greeting in the same folder.
 
 ```fa
 -- library/greet.test.fa
 test "greets by name" {
-	assert greet("Ada") == "Hello, Ada!"
+	assert folder.greet("Ada") == "Hello, Ada!"
 }
 ```
 
-`greet.test.fa` sits next to `greet.fa`, so `greet` is in scope.
+You can also write `use greet = folder.greet` above the test and call `greet("Ada")`. See [import rules](/architecture/modules#import-rules).
 
 ```bash
 fa test

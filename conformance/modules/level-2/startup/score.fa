@@ -1,4 +1,4 @@
-export = add(right, left)
+export = add(folder.right, folder.left)
 function add = (a: Integer, b: Integer): Integer => {
 	console.log("score")
 	a + b

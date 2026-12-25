@@ -24,7 +24,7 @@ farm/
         └── harvester.fa
 ```
 
-The namespaces consumers see are exactly the ones your own files see. There is no separate export list to maintain. See [modules](/architecture/modules#building-a-library).
+Your library can use `root.machines.tractor`. A consumer that names the dependency `farm` uses `deps.farm.machines.tractor`. There is no separate export list to maintain. See [modules](/architecture/modules#building-a-library).
 
 ## Prepare the package
 
@@ -80,8 +80,10 @@ The signature of a function also lists its effects: the errors it `throws`, the 
 
 Use `#` to keep something out of the public surface:
 
-```fa
+```fa planned
 -- library/parser.fa
+use Ast = folder.Ast
+
 export namespace = {
 	function parse = (input: String): Ast throws ParseError => {
 		try #parseInternal(input, 0)
@@ -108,24 +110,24 @@ That is the whole publishing process.
 
 In the consuming package, declare the dependency in `dependencies.fa`. Like `package.fa`, it is a regular Fa file that exports an object:
 
-```fa
+```fa planned
 -- dependencies.fa
 export = {
 	farm = "github:farmers/farm@4"
 }
 ```
 
-The library is then available as the `farm` namespace in every file of the package. Destructure it with `use` to create short aliases:
+Use `deps.farm` in the consuming package. Destructure this namespace to create short aliases.
 
-```fa
-use { cows, pigs } = farm
+```fa planned
+use { cows, pigs } = deps.farm
 
 cows.milk()
 ```
 
-The key of the dependency is the name of the namespace. To use the library under a different name, pick another key:
+Changing the key to `farming` makes the library available as `deps.farming`.
 
-```fa
+```fa planned
 -- dependencies.fa
 export = {
 	farming = "github:farmers/farm@4"

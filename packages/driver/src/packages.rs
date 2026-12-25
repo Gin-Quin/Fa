@@ -103,7 +103,7 @@ impl Package {
 		{
 			return Err(nested(&directory.join("package.fa")));
 		}
-		let libraries = Libraries::load(&directory, &codebase)?;
+		let libraries = Libraries::load(&directory)?;
 		Ok(Self {
 			libraries,
 			directory,

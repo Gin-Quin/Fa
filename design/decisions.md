@@ -16,6 +16,14 @@ Decisions about the internals of the previous implementation were removed on 202
 
 ## Language and evaluation
 
+### Make references between modules explicit
+
+Owner, 2026-12-24.
+
+Use [module paths](../documentation/architecture/modules.md#import-rules) directly or give them local names with `use`. Keep the file's own export name for recursion. A bare name resolves within the file and then in the prelude.
+
+Adding `reports/format.fa` must leave a call to `root.format` in `reports/summary.fa` unchanged. Even neighbors need a path. A private `format` can coexist with `folder.format`, while an alias named `format` conflicts with another declaration in the same scope. This keeps private names independent across files and makes cross-file references visible to a reader without editor tooling. Moving a file can still change its logical folder.
+
 ### Generics with angle brackets
 
 Owner, 2026-11-04. Fable and lead, 2026-11-15.
@@ -340,7 +348,7 @@ Choose the renderer by target at build time. Typed primitives have host implemen
 
 Compiler architecture, 2026-12-24.
 
-An unchanged call can become invalid when a predicate in another file changes. Adding a sibling can redirect a name that used to resolve at the root. Record the facts a compilation actually reads, including unsuccessful lookups. Keep declaration identity independent of source offsets and allocation order so that an edit in one file preserves the identities in another.
+An unchanged call can become invalid when a predicate in another file changes. Adding a missing module can make a previously invalid path resolve. Record the facts a compilation actually reads, including unsuccessful lookups. Keep declaration identity independent of source offsets and allocation order so that an edit in one file preserves the identities in another.
 
 The driver owns reuse across revisions. Keep the [stages](compiler-architecture.md#pipeline) independent of session state and use a fresh build as the reference for diagnostics and execution. [Module interfaces](incremental-compilation.md#what-crosses-a-module-boundary) include ownership and effects from level 3. Cache implementation follows the native engine.
 

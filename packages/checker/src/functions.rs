@@ -605,7 +605,7 @@ impl<'tree> Checker<'tree> {
 		if text != "arguments"
 			|| self.modules.exported() != Some(self.functions[function].declaration)
 		{
-			self.warn_shadow(name);
+			self.check_binding(name);
 		}
 		if !self.valid_name(name) {
 			return None;

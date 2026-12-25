@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use fa_codebase_parser::{Codebase, FileKind, Root, discover, find_workspace};
+use fa_codebase_parser::{Codebase, FileKind, discover, find_workspace};
 
 use crate::configuration;
 
@@ -91,8 +91,7 @@ pub(crate) fn check(directory: &Path) -> Result<(), String> {
 		return Err(format!("cannot read {}", file.display()));
 	}
 	if directory.join("package.fa").is_file() {
-		let codebase = Codebase::scan_package(directory).map_err(|error| error.to_string())?;
-		Libraries::load(directory, &codebase)?;
+		Libraries::load(directory)?;
 	} else {
 		let workspace = find_workspace(directory);
 		for (name, source) in read(directory, None)? {
@@ -103,7 +102,7 @@ pub(crate) fn check(directory: &Path) -> Result<(), String> {
 }
 
 impl Libraries {
-	pub fn load(directory: &Path, package: &Codebase) -> Result<Self, String> {
+	pub fn load(directory: &Path) -> Result<Self, String> {
 		let directory = directory
 			.canonicalize()
 			.map_err(|error| error.to_string())?;
@@ -122,11 +121,8 @@ impl Libraries {
 			let index = libraries.aliases.len();
 			let directory = &libraries.directories[index];
 			let local = read(directory, workspace)?;
-			let library;
-			let codebase = if index == 0 {
-				package
-			} else {
-				library = scan_library(directory, workspace)?;
+			if index != 0 {
+				let library = scan_library(directory, workspace)?;
 				libraries.modules.push(
 					library
 						.files
@@ -135,16 +131,14 @@ impl Libraries {
 						.map(|file| file.path.clone())
 						.collect(),
 				);
-				&library
-			};
-			libraries.add_aliases(codebase, workspace, &local, &shared)?;
+			}
+			libraries.add_aliases(workspace, &local, &shared)?;
 		}
 		Ok(libraries)
 	}
 
 	fn add_aliases(
 		&mut self,
-		codebase: &Codebase,
 		workspace: Option<&Path>,
 		local: &Manifest,
 		shared: &Manifest,
@@ -152,17 +146,6 @@ impl Libraries {
 		let mut aliases = BTreeMap::new();
 		let inherited = shared.iter().filter(|(name, _)| !local.contains_key(*name));
 		for (name, source) in local.iter().chain(inherited) {
-			if name == "library"
-				|| [Root::Library, Root::Application, Root::Scripts]
-					.into_iter()
-					.any(|root| {
-						codebase
-							.root_folder(root)
-							.and_then(|folder| codebase.member(folder, name))
-							.is_some()
-					}) {
-				return Err(source.error(name, "DEP005", "conflicts with a package root entry"));
-			}
 			let path = source.resolve(name, workspace)?;
 			let id = self
 				.directories

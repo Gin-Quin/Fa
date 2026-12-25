@@ -166,6 +166,7 @@ impl<'tree> Checker<'tree> {
 				);
 				continue;
 			};
+			self.check_binding(parameter);
 			let text = self.text(parameter);
 			if names.contains(&text) {
 				self.error(

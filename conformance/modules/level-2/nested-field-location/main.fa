@@ -1,4 +1,4 @@
-function open = () => Envelope {}
+function open = () => folder.Envelope {}
 console.log(open().box.value)
 -- exit: 101
 -- stderr: stop: assertion failed: n < 20

@@ -1,3 +1,5 @@
+use { first, second } = folder
+
 function run = (flag: Boolean): Integer throws first.Failure | second.Failure => {
 	if flag { return try first.fail() }
 	try second.fail()

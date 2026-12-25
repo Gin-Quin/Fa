@@ -64,13 +64,15 @@ type Town = {
 
 or a [module-level value](/values/declaring-values#module-level-values), here exported by its own file:
 
-```fa
+```fa planned
 -- in "people.fa"
+use Person = folder.Person
 export mutable: Pool<Person> = []
 ```
 
-```fa
+```fa planned
 -- in "Person.fa"
+use people = folder.people
 export type = {
 	name: String
 	bestFriend: (Person in people)?
@@ -575,9 +577,9 @@ type Tree = {
 	}
 }
 mutable tree: Tree = {}
-use root = tree.build(21, 12345)
+use rootNode = tree.build(21, 12345)
 mutable total = 0
-for pass in 0..8 { total += tree.sum(root, pass) }
+for pass in 0..8 { total += tree.sum(rootNode, pass) }
 console.log(tree.nodes.size)
 console.log(total)
 ```
@@ -693,7 +695,7 @@ type Scene = {
 }
 
 mutable scene: Scene = {}
-use root = try scene.build(12, 12345)
+use rootNode = try scene.build(12, 12345)
 mutable total = 0
 for frame in 0..16 {
 	let step = Float32(frame %% 5)
@@ -703,7 +705,7 @@ for frame in 0..16 {
 			node.local.translation.z = 8.0 - step
 		}
 	}
-	try scene.update(root, identity)
+	try scene.update(rootNode, identity)
 	for node in scene.nodes {
 		let t = node.world.translation
 		total += try Integer.truncate(t.x + t.y + t.z)

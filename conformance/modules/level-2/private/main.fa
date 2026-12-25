@@ -1,3 +1,5 @@
+use numbers = folder.numbers
+
 console.log(numbers.#hidden) -- error: MOD009
 numbers.#read()              -- error: MOD009
 console.log(numbers.missing) -- error: E-DECL-1

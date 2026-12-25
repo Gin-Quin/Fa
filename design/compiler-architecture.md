@@ -69,6 +69,7 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | 1 | Numbers, ranges, objects, tuples, unions, enumerations, `Fields`, `when`, optionals, errors, contracts, arrays, strings, bytes, `for`, tests | [Runs on both engines](tasks/Implement%20language%20level%201.md) |
 | 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Runs on both engines](tasks/Implement%20language%20level%202.md) |
 | Before 3 | [Incremental compilation](incremental-compilation.md) · Stable identities, module interfaces and invalidation rules | [Design complete](tasks/Define%20incremental%20compilation%20boundaries.md) |
+| Before 3 | [Explicit module paths](../documentation/architecture/modules.md#import-rules) · Resolve each name in its selected namespace | [Migration complete](tasks/Require%20explicit%20module%20paths.md) |
 | 3 | Ownership, references, destructors and effects across module boundaries | [Ready to start](tasks/Implement%20language%20level%203.md) |
 | 4 | Native engine for levels 1 to 3 with independently generated units | [Backlog](tasks/Implement%20language%20level%204.md) |
 | After 4 | First incremental builds and cache, checked against clean builds | [Requires level 4](tasks/Reuse%20compilation%20results%20across%20edits.md) |

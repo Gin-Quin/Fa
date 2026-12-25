@@ -37,7 +37,7 @@ Fa is designed for AI agents as much as for humans: like Rust, if the code compi
 | `Box<T>` | nothing — recursion through a union is stored on the heap automatically |
 | `impl Trait for T` | structural types; no traits |
 | `assert_eq!(x, y)` | `assert x == y` |
-| `use std::collections::HashMap;` | nothing — files see their siblings |
+| `use std::collections::HashMap;` | `Map` is in the prelude. See [module aliases](/architecture/modules#shortening-paths-with-destructuring). |
 
 ## No borrow checker
 

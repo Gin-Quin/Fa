@@ -1,5 +1,7 @@
 # Codebase Parser
 
-The files of a Fa codebase and the name tables of its folders (advanced brief §15.2): `Codebase::scan_package` and `Codebase::scan_standalone` read the `.fa` files of a package or of the folder of a standalone file, `Codebase::from_paths` builds the same from relative paths. Each folder gets a table of its entries (files by their name, folders as namespaces, the contents of `(group)` folders merged), and `Codebase::lookup` resolves a name from a file: its siblings, then its root's entries, then the `library` namespace from `application/` and `scripts/`. Invalid names (`MOD001`), names that differ only by case (`MOD002`) and two entries with the same name (`MOD003`) are reported on the entries.
+`Codebase::scan_package` and `Codebase::scan_standalone` scan source files. `Codebase::from_paths` builds the same tables from relative paths. Each folder has a table of files and subfolders, with the contents of `(group)` folders merged into their parent. The scanner reports invalid names (`MOD001`), names that differ only by case (`MOD002`) and duplicate entries (`MOD003`).
 
-Nothing is parsed here: the analyzer reads the files through its `ModuleResolver` (`fa_analyzer::CodebaseResolver`).
+The [checker](../checker/src/modules.rs) resolves bare names in lexical scopes and the prelude. [`Codebase::lookup`](src/codebase.rs) selects a namespace available in the current file. `Codebase::member` follows one component of an [explicit path](../../documentation/architecture/modules.md#name-lookup) in that table. For example, a missing `folder.count` is an error even when `root.count` exists.
+
+`Codebase::from_packages` builds a `deps` table for each package. Each key points at the corresponding library root. Several keys can share one library. `Codebase::suggested_path` consults the tables without requesting any source files from the driver.

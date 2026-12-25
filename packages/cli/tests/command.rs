@@ -926,7 +926,10 @@ fn a_runtime_stop_names_the_file_that_contains_the_operation() {
 				"increment.fa",
 				"-- another file\nexport function = (n: Integer): Integer => n + 1\n",
 			),
-			("main.fa", "console.log(increment(Integer.maxValue))\n"),
+			(
+				"main.fa",
+				"console.log(folder.increment(Integer.maxValue))\n",
+			),
 		],
 	);
 	for arguments in [
@@ -952,14 +955,14 @@ fn standalone_names_respect_functions_parameters_and_local_values() {
 				r#"function explicit = (...values: Integer): Integer => values.sum()
 let callbacks = [explicit(1, 2)]
 function read = (values: Array<Integer>) => values.length
-console.log(callbacks, read(callbacks), tools.message)
+console.log(callbacks, read(callbacks), folder.tools.message)
 "#,
 			),
 			("callbacks.fa", "let broken =\n"),
 			("explicit.fa", "console.log(99)\n"),
 			("read.fa", "console.log(false)\n"),
 			("values.fa", "console.log(1)\n"),
-			("tools/message.fa", "export = hello\n"),
+			("tools/message.fa", "export = root.hello\n"),
 			("tools/other.fa", "let invalid =\n"),
 			("(greetings)/hello.fa", "export = \"Hello\"\n"),
 		],
@@ -973,18 +976,18 @@ console.log(callbacks, read(callbacks), tools.message)
 }
 
 #[test]
-fn a_script_does_not_import_another_script_shadowed_by_a_local() {
+fn a_script_can_use_local_names_shared_with_other_scripts() {
 	let directory = folder(
 		"script-local-names",
 		&[
 			("package.fa", "export = { name = \"tool\" }\n"),
 			(
 				"scripts/main.fa",
-				"function display = (label: String) => console.log(label, tools.id)\ndisplay(\"item\")\n",
+				"function display = (label: String) => console.log(label, folder.tools.id)\ndisplay(\"item\")\n",
 			),
 			("scripts/display.fa", "console.log(\"own entry\")\n"),
 			("scripts/label.fa", "console.log(2)\n"),
-			("scripts/tools/id.fa", "export = answer\n"),
+			("scripts/tools/id.fa", "export = root.answer\n"),
 			("scripts/tools/other.fa", "console.log(true)\n"),
 			("scripts/answer.fa", "export = 42\n"),
 		],
@@ -997,22 +1000,22 @@ fn a_script_does_not_import_another_script_shadowed_by_a_local() {
 }
 
 #[test]
-fn an_alias_hides_a_sibling_while_its_target_is_loading() {
+fn a_forward_alias_does_not_load_neighbors_of_the_same_name() {
 	let directory = folder(
 		"alias-neighbors",
 		&[
 			(
 				"main.fa",
 				r#"use display = show
-use { show, Row } = tools
-use label = tools.label
+use { show, Row } = folder.tools
+use label = folder.tools.label
 let row: Row = { value = label }
-console.log(display(row), other)
+console.log(display(row), folder.other)
 "#,
 			),
 			(
 				"tools/show.fa",
-				"export function = (row: Row) => row.value\n",
+				"export function = (row: folder.Row) => row.value\n",
 			),
 			("tools/Row.fa", "export type = { value: String }\n"),
 			("tools/label.fa", "export = \"ready\"\n"),
@@ -1033,10 +1036,13 @@ fn standalone_names_include_groups_and_ignore_unrelated_files() {
 	let folder = folder(
 		"standalone-groups",
 		&[
-			("main.fa", "console.log(greet(), \"unused\") -- broken\n"),
+			(
+				"main.fa",
+				"console.log(folder.greet(), \"unused\") -- broken\n",
+			),
 			(
 				"(helpers)/(nested)/greet.fa",
-				"export function = (): String => message\n",
+				"export function = (): String => folder.message\n",
 			),
 			("(helpers)/message.fa", "export = \"Hello\"\n"),
 			("unused.fa", "not valid\n"),
@@ -1106,7 +1112,7 @@ fn each_test_reinitializes_neighbouring_values_after_failure() {
 			),
 			(
 				"a.test.fa",
-				"test \"first\" { assert sample == 2 }\ntest \"second\" { assert sample == 5 }\n",
+				"test \"first\" { assert folder.sample == 2 }\ntest \"second\" { assert folder.sample == 5 }\n",
 			),
 		],
 	);
@@ -1147,7 +1153,7 @@ fn package_entries_and_scripts_run_in_their_own_roots() {
 			),
 			(
 				"library/greet.test.fa",
-				"test \"greeting\" { assert greet(\"Bo\") == \"Hi Bo\" }\n",
+				"test \"greeting\" { assert folder.greet(\"Bo\") == \"Hi Bo\" }\n",
 			),
 		],
 	);
@@ -1195,7 +1201,7 @@ fn workspace_commands_select_packages_and_tests_by_configuration() {
 			),
 			(
 				"packages/tools/demo/library/nested/double.test.fa",
-				"test \"works\" { assert double(2) == 4 }\n",
+				"test \"works\" { assert folder.double(2) == 4 }\n",
 			),
 			(
 				"packages/shared/package.fa",
@@ -1263,7 +1269,7 @@ fn package_test_helpers_see_neighbouring_values_from_their_namespace() {
 			(
 				"library/nested/suite.test.fa",
 				r#"namespace numbers = {
-	function add = (n: Integer) => start + n
+	function add = (n: Integer) => folder.start + n
 	test "first" { assert add(2) == 4 }
 	test "second" { assert add(2) == 5 }
 }
@@ -1293,7 +1299,7 @@ fn a_nested_script_sees_siblings_and_the_scripts_root() {
 			("package.fa", "export = { name = \"tool\" }\n"),
 			(
 				"scripts/nested/hello.fa",
-				"console.log(message, punctuation)\n",
+				"console.log(folder.message, root.punctuation)\n",
 			),
 			("scripts/nested/message.fa", "export = \"Hello\"\n"),
 			("scripts/punctuation.fa", "export = \"!\"\n"),
@@ -1571,11 +1577,11 @@ fn workspace_dependencies_expose_only_the_library_of_each_declared_member() {
 			),
 			(
 				"packages/tools/api/dependencies.fa",
-				"export = { shared = relative }\n",
+				"export = { shared = folder.relative }\n",
 			),
 			(
 				"packages/tools/api/library/(logic)/welcome.fa",
-				"export function = (name: String): String => { let user: shared.models.User = { name }\nshared.text.greet(user) }\n",
+				"export function = (name: String): String => { let user: deps.shared.models.User = { name }\ndeps.shared.text.greet(user) }\n",
 			),
 			(
 				"packages/tools/api/application/main.fa",
@@ -1583,11 +1589,11 @@ fn workspace_dependencies_expose_only_the_library_of_each_declared_member() {
 			),
 			(
 				"packages/tools/api/scripts/show.fa",
-				"console.log(shared.text.greet({ name = \"Bea\" }))\n",
+				"console.log(deps.shared.text.greet({ name = \"Bea\" }))\n",
 			),
 			(
 				"packages/tools/api/application/main.test.fa",
-				"test \"works\" { assert library.welcome(\"Ada\") == shared.text.greet({ name = \"Ada\" }) }\n",
+				"test \"works\" { assert library.welcome(\"Ada\") == deps.shared.text.greet({ name = \"Ada\" }) }\n",
 			),
 			(
 				"packages/domain/package.fa",
@@ -1603,7 +1609,7 @@ fn workspace_dependencies_expose_only_the_library_of_each_declared_member() {
 			),
 			(
 				"packages/domain/library/text/greet.fa",
-				"export function = (user: models.User): String => tools.hello(user.name)\n",
+				"export function = (user: root.models.User): String => deps.tools.hello(user.name)\n",
 			),
 			("packages/domain/library/broken.test.fa", SYNTAX_ERROR),
 			("packages/domain/application/main.fa", TYPE_ERROR),
@@ -1645,7 +1651,7 @@ fn workspace_dependencies_expose_only_the_library_of_each_declared_member() {
 	assert!(!root.join("dependencies.lock").exists());
 	fs::write(
 		api.join("scripts/show.fa"),
-		"console.log(tools.hello(\"Bea\"))\n",
+		"console.log(deps.tools.hello(\"Bea\"))\n",
 	)
 	.unwrap();
 	let hidden = fa(&api, &["check"]);
@@ -1674,14 +1680,14 @@ fn workspace_library_aliases_share_one_instance_and_keep_their_own_roots() {
 			),
 			(
 				"packages/app/application/main.fa",
-				"export function = () => { console.log(left.total, right.total, defaults.total) }\n",
+				"export function = () => { console.log(deps.left.total, deps.right.total, deps.defaults.total) }\n",
 			),
 			("packages/app/library/local.fa", "export = 100\n"),
 			("packages/base/package.fa", "export = { name = \"base\" }\n"),
 			("packages/base/library/local.fa", "export = 3\n"),
 			(
 				"packages/base/library/total.fa",
-				"export = do { console.log(\"init\")\nlocal }\n",
+				"export = do { console.log(\"init\")\nfolder.local }\n",
 			),
 			(
 				"packages/other/package.fa",
@@ -1689,7 +1695,7 @@ fn workspace_library_aliases_share_one_instance_and_keep_their_own_roots() {
 			),
 			(
 				"packages/other/library/total.fa",
-				"export = defaults.total + 1\n",
+				"export = deps.defaults.total + 1\n",
 			),
 		],
 	);
@@ -1719,11 +1725,6 @@ fn dependency_manifest_errors_name_the_key_and_the_path() {
 			"export = { other = \"github:owner/project@4\" }\n",
 			"E-LEVEL-1",
 			"other",
-		),
-		(
-			"export = { example = \"../shared\" }\n",
-			"DEP005",
-			"example",
 		),
 	] {
 		fs::write(package.join("dependencies.fa"), source).unwrap();
@@ -1803,7 +1804,7 @@ fn tests_only_see_their_library_dependency_when_referenced() {
 			),
 			(
 				"packages/tool/application/main.test.fa",
-				"test \"start\" { assert shared.start == 42 }\n",
+				"test \"start\" { assert deps.shared.start == 42 }\n",
 			),
 		],
 	);
@@ -1819,9 +1820,10 @@ fn tests_only_see_their_library_dependency_when_referenced() {
 
 #[test]
 fn application_library_is_reserved_and_grouped_scripts_share_one_scope() {
-	for (key, files) in [
+	for (key, code, files) in [
 		(
 			"reserved",
+			"MOD019",
 			[
 				("application/(tools)/library.fa", "export = 3\n"),
 				("application/main.fa", "export function = () => {}\n"),
@@ -1829,6 +1831,7 @@ fn application_library_is_reserved_and_grouped_scripts_share_one_scope() {
 		),
 		(
 			"scripts",
+			"MOD003",
 			[
 				("scripts/demo.fa", HELLO),
 				("scripts/(other)/demo.fa", HELLO),
@@ -1840,7 +1843,7 @@ fn application_library_is_reserved_and_grouped_scripts_share_one_scope() {
 		let root = folder(&format!("reserved-{key}"), &sources);
 		let checked = fa(&root, &["check"]);
 		assert!(
-			checked.status == 1 && checked.errors.contains("MOD003"),
+			checked.status == 1 && checked.errors.contains(code),
 			"{key} {checked:?}"
 		);
 	}
@@ -1913,7 +1916,7 @@ fn checking_a_consumer_loads_only_dependencies_its_modules_actually_use() {
 			("packages/tools/library/math/broken.fa", TYPE_ERROR),
 			(
 				"packages/tools/library/math/(operations)/twice.fa",
-				"export function = (x: Integer): Integer => times(x, factor)\n",
+				"export function = (x: Integer): Integer => folder.times(x, root.factor)\n",
 			),
 			("packages/tools/library/factor.fa", "export = 2\n"),
 			(
@@ -1932,11 +1935,11 @@ fn checking_a_consumer_loads_only_dependencies_its_modules_actually_use() {
 			),
 			(
 				"packages/app/library/twice.fa",
-				"use { twice as double } = tools.math\nexport function = (value: Integer): Integer => double(value)\n",
+				"use { twice as double } = deps.tools.math\nexport function = (value: Integer): Integer => double(value)\n",
 			),
 			(
 				"packages/app/application/main.fa",
-				"export function = () => { let shadow = { bad = 5 }\nconsole.log(library.twice(shadow.bad), tools.math.twice(7)) }\n",
+				"export function = () => { let shadow = { bad = 5 }\nconsole.log(library.twice(shadow.bad), deps.tools.math.twice(7)) }\n",
 			),
 		],
 	);
@@ -1951,7 +1954,7 @@ fn checking_a_consumer_loads_only_dependencies_its_modules_actually_use() {
 	);
 	fs::write(
 		root.join("packages/app/application/main.fa"),
-		"export function = () => { console.log(tools.math.broken) }\n",
+		"export function = () => { console.log(deps.tools.math.broken) }\n",
 	)
 	.unwrap();
 	let bad = fa(&root, &["check", "app"]);
@@ -1982,7 +1985,7 @@ fn a_new_dependency_request_keeps_independent_diagnostics() {
 			),
 			(
 				"packages/app/application/main.fa",
-				"export function = () => { let x: String = 3\nconsole.log(tools.double(\"bad\"), x) }\n",
+				"export function = () => { let x: String = 3\nconsole.log(deps.tools.double(\"bad\"), x) }\n",
 			),
 		],
 	);
@@ -2003,3 +2006,6 @@ fn a_new_dependency_request_keeps_independent_diagnostics() {
 
 #[path = "command/guides.rs"]
 mod guides;
+
+#[path = "command/module_paths.rs"]
+mod module_paths;

@@ -4,6 +4,21 @@
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
+## 2026-12-25
+
+### Explicit module paths
+
+**Verification** · Rust formatting and Clippy passed · 896 tests passed · the optional parser stress test passed separately · all six task tests passed
+
+The [migration](tasks/Require%20explicit%20module%20paths.md) applies the [lookup decision](decisions.md#make-references-between-modules-explicit) before level 3. A bare name resolves in the file or the prelude. Each path selects one namespace. [Module aliases](../conformance/modules/level-2/explicit-paths/) share the original value and its access rights.
+
+| Check | Result |
+| --- | --- |
+| [Conformance](../conformance/README.md#programs-with-several-files) | `fa check` matched the expected diagnostics in 801 single-file cases and 48 projects. All 711 accepted programs agreed on output, errors and exit status under `fa compiler interpret`, `fa run` and the Bun output of `fa build --overflow-checks=true`. |
+| [Release settings](driver.md#arithmetic-overflow) | With overflow checks disabled, the 166 accepted level 2 programs also matched the default output of `fa build`. |
+| [Clean builds](incremental-compilation.md#clean-build-comparisons) | 26 revisions on both target layouts. Deleting `tools/count.fa` produces `E-DECL-1` at `folder.count`. Restoring it recovers `5 11`. A [root reference](../packages/cli/tests/command/module_paths.rs) keeps its original target across both edits. |
+| [Documentation](../packages/cli/tests/command/guides.rs) | Both introductory projects run. The website passed type, snippet and article checks and built successfully. |
+
 ## 2026-12-24
 
 ### Incremental compilation design before level 3

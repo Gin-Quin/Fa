@@ -220,13 +220,13 @@ A `break` can supply the result of a `loop`. Its type is the union of the break 
 ```fa
 let target = 20
 mutable candidate = 1
-let root = loop {
+let ceilingRoot = loop {
 	if candidate * candidate >= target {
 		break candidate
 	}
 	candidate += 1
 }
-console.log(root) -- 5
+console.log(ceilingRoot) -- 5
 ```
 
 A `for` or `while` might run zero times. Both reject `break value`. In a `loop` used as a statement, a break value is discarded and gives a warning.

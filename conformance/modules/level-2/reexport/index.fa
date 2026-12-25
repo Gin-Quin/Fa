@@ -1,5 +1,5 @@
 export namespace = {
-	use User = User
-	use greet = greet
+	use User = folder.User
+	use greet = folder.greet
 	let version = 3
 }

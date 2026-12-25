@@ -3,7 +3,7 @@
 A Fa package can use code that is not on your machine: libraries hosted on Git, or files published on the web. A typical use case is to load the types of a published API.
 
 :::note
-Level 2 supports [sibling packages](#sibling-packages) in the same workspace. Use a relative path string in `dependencies.fa`. External folders, remote fetches, inline imports, source generators, version resolution, lockfiles, caching and `fa update` are planned.
+Level 2 supports [sibling packages](#sibling-packages) in the same workspace. Use a relative path string in `dependencies.fa`. Select the library by its key under `deps`, as in `deps.shared.models`. External folders, remote fetches, inline imports, source generators, version resolution, lockfiles, caching and `fa update` are planned.
 :::
 
 ## Declaring dependencies
@@ -19,17 +19,16 @@ export = {
 }
 ```
 
-Each dependency is then available as a namespace in every file of the package, in `library/`, in `application/`, in `scripts/` and in the tests:
+In the library, application, scripts and tests, select a dependency by its key under `deps`. A `use` can name the dependency itself or any of its exports.
 
 ```fa planned
-use { cows, pigs } = farm
+use { cows, pigs } = deps.farm
+use weather = deps.weather
 
-function loadForecast = (): weather.Forecast throws HttpError => {
-	try fetchForecast("Paris")
-}
+function summary = (forecast: weather.Forecast) => forecast.summary
 ```
 
-The key is the namespace under which the dependency is available. It must be a valid identifier, and must not be the name of a root entry of the package (see [name lookup](/architecture/modules#name-lookup)). You can name a dependency as you like, for example to use two major versions side by side:
+Each key must be a valid identifier. It can match a source file or folder because `deps.farm` and `root.farm` have [different paths](/architecture/modules#name-lookup). Choose distinct keys to use two major versions side by side.
 
 ```fa planned
 -- dependencies.fa
@@ -80,7 +79,7 @@ A remote folder must serve a `manifest.fa` file at its root, which exports the p
 export = ["button.fa", "card.fa", "layout/grid.fa"]
 ```
 
-The folder is then a root of its own, with the usual [module rules](/architecture/modules): `ui.button`, `ui.layout.grid`. It has no dependencies, and uses other remote code only with `@import`.
+The folder forms its own [source root](/architecture/modules). Its files use `root.layout.grid`, and the consumer uses `deps.ui.button` and `deps.ui.layout.grid`. It has no dependencies, and uses other remote code only with `@import`.
 
 ### Version ranges
 
@@ -114,9 +113,9 @@ export = {
 }
 ```
 
-A relative path starts beside the `dependencies.fa` that declares it. For the workspace manifest, use `"packages/shared"` to reach the same package. A sibling dependency exposes only its `library/` modules. Changes take effect on the next compilation without publishing or changing a version. Sibling packages need no lockfile entry.
+A relative path starts beside the `dependencies.fa` that declares it. For the workspace manifest, use `"packages/shared"` to reach the same package. A sibling dependency exposes only its `library/` modules. For example, `deps.shared.models` selects `packages/shared/library/models.fa`. Changes take effect on the next compilation without publishing or changing a version. Sibling packages need no lockfile entry.
 
-The level 2 compiler rejects a dependency name that collides with `library` or an entry of a source root (`DEP005`), a path that fails to identify a sibling package (`DEP008`), or a dependency whose targets exclude Bun (`DEP009`). It loads library source files as names are resolved. Several paths to the same package share one copy of its module values.
+Level 2 rejects a path that fails to identify a sibling package (`DEP008`) or a dependency whose targets exclude Bun (`DEP009`). It loads library source files as names are resolved. Several paths to the same package share one copy of its module values.
 
 Planned support for local packages outside a workspace includes relative paths such as `shared = "../shared"`. The lockfile will record a hash of `package.fa`, `dependencies.fa` and `library/`. Changed contents will require `fa update shared`.
 
@@ -133,12 +132,10 @@ A remote module can also be imported directly in the code, with the `@import` in
 ```fa planned
 use weather = @import("https://api.weather.com/fa/types.fa")
 
-function loadForecast = (): weather.Forecast throws HttpError => {
-	try fetchForecast("Paris")
-}
+function summary = (forecast: weather.Forecast) => forecast.summary
 ```
 
-The argument of `@import` is a string literal, written like a source of `dependencies.fa`: a Git repository, a remote file or a remote folder. `@import` is only used for non-local sources: local files are available through [implicit namespaces](/architecture/modules), and sibling packages through `dependencies.fa`.
+The argument of `@import` is a string literal naming a Git repository, a remote file or a remote folder, just like a source in `dependencies.fa`. Use `@import` only for non-local sources. Reach local modules through [`folder` or `root`](/architecture/modules#import-rules) and sibling packages through `deps`.
 
 :::tip
 Prefer `dependencies.fa` for dependencies used in several files: all the external sources of the package are then visible in one place.
@@ -204,9 +201,11 @@ export = {
 }
 ```
 
-Here, `openapi` returns `{ source = url, generate = ... }`. `fa` fetches the schema and locks it like any other source, then runs `generate` on its content, with the compile-time interpreter: the Fa source it returns becomes the module `stripe`. `generate` must be pure, so the generated code only changes when the locked schema changes.
+Here, `openapi` returns `{ source = url, generate = ... }`. `fa` fetches the schema and locks it like any other source, then runs `generate` on its content, with the compile-time interpreter. The generated source becomes the module `deps.stripe`. `generate` must be pure, so the generated code only changes when the locked schema changes.
 
 ```fa planned
+use stripe = deps.stripe
+
 function loadCustomer = (): stripe.Customer throws stripe.ApiError => {
 	try stripe.customers.retrieve("cus_123")
 }

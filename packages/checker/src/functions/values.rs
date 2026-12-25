@@ -57,6 +57,7 @@ impl<'tree> Checker<'tree> {
 						);
 						return None;
 					}
+					self.check_binding(name);
 					(self.text(name), name.span(), type_expression)
 				}
 				_ => (

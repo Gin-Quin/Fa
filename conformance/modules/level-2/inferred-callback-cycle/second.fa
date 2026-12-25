@@ -1,3 +1,3 @@
 export namespace = {
-	function run = () => first.create() -- error: EFF020
+	function run = () => folder.first.create() -- error: EFF020
 }

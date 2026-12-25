@@ -1,1 +1,1 @@
-console.log(tools.label(), tools.offset, offset) -- prints: 43 2 40
+console.log(folder.tools.label(), root.tools.offset, folder.offset) -- prints: 43 2 40

@@ -1,4 +1,4 @@
-use { Member, renamed as rename } = team
+use { Member, renamed as rename } = folder.team
 type Input = Parameters<Type<rename>>
 function wrapper = (member: Member): Type<member> => rename(member, "Kate")
 let user = { name = "Ada", id = 4 }

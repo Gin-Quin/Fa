@@ -1,3 +1,5 @@
+use data = folder.data
+
 console.log(data.name, data.read(), data.code)
 -- prints: seed
 -- prints: Ada Ada42 42

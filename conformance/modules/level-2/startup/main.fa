@@ -1,4 +1,4 @@
-console.log(score, total(), score) -- prints: left
+console.log(folder.score, folder.total(), folder.score) -- prints: left
 -- prints: right
 -- prints: score
 -- prints: 42 84 42

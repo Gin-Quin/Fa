@@ -1,1 +1,1 @@
-export function = () => base + offset
+export function = () => root.base + folder.offset

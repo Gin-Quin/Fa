@@ -6,7 +6,7 @@ area: Checker
 tags: [checker, level-3, references, ownership]
 ids: []
 depends-on:
-  - "[[Define incremental compilation boundaries]]"
+  - "[[Require explicit module paths]]"
 ---
 
 # Resolve places and borrowed references

@@ -67,10 +67,12 @@ export = {
 
 The path goes from the folder of the package to the folder of the other package, so it follows the intermediate directories: from `packages/applications/api`, the package `shared` of the example above is `"../../shared"`.
 
+The key `shared` gives the library the [path](/architecture/modules#import-rules) `deps.shared`. Use `deps.shared.models.User` to reach the type exported by its `models` namespace.
+
 ```fa
 -- packages/api/application/main.fa
 export function = () => {
-	let user: shared.models.User = { name = "Ada" }
+	let user: deps.shared.models.User = { name = "Ada" }
 	console.log("Hello {user.name}")
 }
 ```

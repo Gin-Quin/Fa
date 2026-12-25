@@ -58,7 +58,7 @@ A score is only worth something when anyone can compute it again and get the sam
 - **Punctuation.** A special character is anything that is not a letter, a digit, an underscore or a space. The text of strings and comments is not code: only their delimiters and the marks of an interpolation count. The decimal point of a number doesn't count.
 - **Operators.** A pair like `{}` or a group like `=>` is one operator. It counts once for each meaning it has in the code: braces around a block and braces around the fields of an object are two operators.
 - **Abbreviations.** Every occurrence counts. I tolerate the ones that most languages share: `const`, `int`, `bool`, `enum`, `struct`, `async`, `id`, `min` and `max`. Everything else counts, like `fn`, `func`, `str`, `Vec`, `err`, `fmt`, `f64` or `println`.
-- **No imports.** Fa has none, since a file sees its siblings. Counting the `import`, `use` and `package` lines of the other languages would only widen the gaps.
+- **Imports.** I exclude `import`, `use` and `package` lines from the comparison in every language.
 
 A [script](https://github.com/Gin-Quin/Fa/blob/main/packages/website/scripts/syntaxScore.ts) does the counting. One part is written by hand: the list of the operators of each piece of code, since a program can't tell that one character has two meanings. That list is in the script too, which refuses a list that doesn't match the special characters of its code. The same script fails when a table of this article no longer matches the code above it.
 

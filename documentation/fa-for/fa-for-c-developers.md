@@ -36,7 +36,7 @@ Fa is designed for AI agents as much as for humans: everything a function does â
 | `switch` | `when` |
 | `for (int i = 0; i < n; i++)` | `for i in 0..n` |
 | `assert(x == y)` | `assert x == y` |
-| `#include` | nothing â€” files see their siblings |
+| `#include` | `folder.math` or `use math = folder.math` |
 | `#ifdef` | `@if` |
 | `#define` | `static` and `@` |
 
@@ -205,7 +205,7 @@ Everything is type-checked, and it debugs like ordinary code. Compile-time evalu
 
 ## No headers, no build system
 
-There are no declarations to duplicate, no include guards, no link order, and no `Makefile` or `CMakeLists.txt`. Files see their siblings and the entries at the root of their directory (`library/` or `application/`), folders are namespaces, and each file exports one thing.
+There are no declarations to duplicate, no include guards, no link order, and no `Makefile` or `CMakeLists.txt`. Folders are namespaces and each module exports one thing. `folder.math` names a neighboring module and `root.math` selects one at the source root.
 
 ```bash
 fa build --target=native

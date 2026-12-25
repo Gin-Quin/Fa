@@ -294,7 +294,7 @@ function incremented = (value: Integer) => value + 1
 A function that modifies a [module-level value](/values/declaring-values#module-level-values) declares it the same way, with its full path:
 
 ```fa planned
--- `people` is exported by "people.fa" with `export mutable: Pool<Person> = []`
+use people = folder.people
 function register = (name: String) mutates people.size => {
 	people.add({ name = name })
 	people = [] -- error: only `people.size` is declared as mutated

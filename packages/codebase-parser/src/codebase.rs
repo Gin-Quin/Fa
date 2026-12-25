@@ -15,9 +15,8 @@
 //! - Invalid names (`MOD001`), names that differ only by case (`MOD002`) and
 //!   two entries with the same name (`MOD003`) are [`ScanDiagnostic`]s.
 //!
-//! [`Codebase::lookup`] resolves a name from a file: its siblings (its
-//! folder's table, groups merged), then the entries of its root, then the
-//! `library` namespace from `application/` and `scripts/`.
+//! [`Codebase::lookup`] selects a namespace available in the file's context.
+//! [`Codebase::member`] looks up one component in exactly that table.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -159,6 +158,8 @@ pub struct ScanDiagnostic {
 	/// The file the diagnostic is shown on: the file itself, or for a folder
 	/// the first file it contains.
 	pub file: usize,
+	/// For a collision, its logical namespace and the other file involved.
+	pub conflict: Option<(FolderId, usize)>,
 }
 
 /// The files of a codebase and the name tables of its folders.
@@ -174,8 +175,8 @@ pub struct Codebase {
 	pub diagnostics: Vec<ScanDiagnostic>,
 	/// The folder of each root.
 	roots: Vec<(Root, FolderId)>,
-	/// Names of the libraries directly visible from each package.
-	dependencies: Vec<BTreeMap<String, usize>>,
+	/// Each package has its own `deps` namespace of library roots.
+	dependencies: Vec<FolderId>,
 }
 
 /// Whether a name is a valid identifier: an ASCII letter or `_`, then ASCII
@@ -244,9 +245,6 @@ pub fn is_package_source(relative: &Path) -> bool {
 			.all(|folder| !folder.starts_with('.') && !SKIPPED_FOLDERS.contains(&folder.as_ref()))
 }
 
-/// The most `.fa` files a standalone scan collects (a file in a large folder).
-const STANDALONE_LIMIT: usize = 5_000;
-
 impl Codebase {
 	/// Builds the codebase of `.fa` files given by their relative paths (`/`
 	/// separators). In a package, only the configuration files and the files
@@ -289,7 +287,7 @@ impl Codebase {
 		let mut codebase = Codebase {
 			layout,
 			files: Vec::new(),
-			dependencies,
+			dependencies: Vec::new(),
 			folders: vec![Folder {
 				package: 0,
 				path: String::new(),
@@ -303,7 +301,7 @@ impl Codebase {
 		if layout == Layout::Standalone {
 			codebase.roots.push((Root::Standalone, FolderId(0)));
 		}
-		// folders by their path without groups
+		// Keep physical folders distinct. Groups contribute their entries to the parent.
 		let mut folder_ids: BTreeMap<(usize, String), FolderId> = BTreeMap::new();
 		// the entries added to each table, with the path that added them (collisions)
 		let mut added: BTreeMap<(FolderId, String), Vec<(String, Entry)>> = BTreeMap::new();
@@ -349,7 +347,6 @@ impl Codebase {
 			}
 			// the folders on the way: a package root is a root, not an entry of the top folder
 			let mut folder = FolderId(0);
-			let mut stripped = String::new();
 			let mut shown = String::new();
 			for (depth, &part) in folders.iter().enumerate() {
 				if !shown.is_empty() {
@@ -359,11 +356,7 @@ impl Codebase {
 				if is_group(part) {
 					continue;
 				}
-				if !stripped.is_empty() {
-					stripped.push('/');
-				}
-				stripped.push_str(part);
-				let key = (package, stripped.clone());
+				let key = (package, shown.clone());
 				let next = match folder_ids.get(&key) {
 					Some(&next) => next,
 					None => {
@@ -411,7 +404,50 @@ impl Codebase {
 		}
 		codebase.roots.sort_by_key(|&(root, _)| root as u8);
 		codebase.fill_tables(added);
+		if layout == Layout::Package {
+			codebase.add_dependencies(dependencies);
+		}
 		codebase
+	}
+
+	/// A dependency alias points at the original library table. Paths through
+	/// different aliases therefore select the same file and the same export.
+	fn add_dependencies(&mut self, mut packages: Vec<BTreeMap<String, usize>>) {
+		if packages.is_empty() {
+			packages.push(BTreeMap::new());
+		}
+		let mut libraries: BTreeMap<_, _> = self
+			.roots
+			.iter()
+			.filter(|(root, _)| *root == Root::Library)
+			.map(|&(_, id)| (self.folders[id.index()].package, id))
+			.collect();
+		for (package, aliases) in packages.into_iter().enumerate() {
+			let deps = self.namespace(package, "deps");
+			self.dependencies.push(deps);
+			for (name, target) in aliases {
+				// A declared key still exists when the library exports nothing.
+				// The package's configuration helpers must stay private.
+				let library = libraries
+					.entry(target)
+					.or_insert_with(|| self.namespace(target, "library"));
+				self.folders[deps.index()]
+					.entries
+					.insert(name, Entry::Folder(*library));
+			}
+		}
+	}
+
+	fn namespace(&mut self, package: usize, name: &str) -> FolderId {
+		let id = FolderId(self.folders.len() as u32);
+		self.folders.push(Folder {
+			package,
+			name: name.into(),
+			path: name.into(),
+			entries: BTreeMap::new(),
+			tests: Vec::new(),
+		});
+		id
 	}
 
 	/// Fills the name tables, reporting invalid names and collisions.
@@ -429,7 +465,6 @@ impl Codebase {
 			// lowercased name → the first name with that spelling
 			let mut spellings: BTreeMap<String, (String, String, Entry)> = BTreeMap::new();
 			for (name, path, entry) in entries {
-				let file = self.first_file(entry);
 				if !is_identifier(&name) {
 					let what = match entry {
 						Entry::File(_) => "file",
@@ -443,26 +478,19 @@ impl Codebase {
 							suggest_identifier(&name)
 						),
 						path,
-						file,
-					});
-					continue;
-				}
-				if name == "library" && Some(folder) == self.root_folder(Root::Application) {
-					self.diagnostics.push(ScanDiagnostic {
-						code: "MOD003",
-						message: "The application root already has a library namespace".into(),
-						path,
-						file,
+						file: self.first_file(entry),
+						conflict: None,
 					});
 					continue;
 				}
 				let table = &mut self.folders[folder.index()].entries;
 				if let Some(&previous) = table.get(&name) {
+					let file = self.first_file(entry);
 					let previous_path = self.entry_path(previous);
 					let previous_file = self.first_file(previous);
-					for (on, other, at) in [
-						(path.clone(), previous_path.clone(), file),
-						(previous_path.clone(), path.clone(), previous_file),
+					for (on, other, at, related) in [
+						(path.clone(), previous_path.clone(), file, previous_file),
+						(previous_path.clone(), path.clone(), previous_file, file),
 					] {
 						self.diagnostics.push(ScanDiagnostic {
 							code: "MOD003",
@@ -471,16 +499,24 @@ impl Codebase {
 							),
 							path: on,
 							file: at,
+							conflict: Some((folder, related)),
 						});
 					}
 					continue;
 				}
 				let lower = name.to_ascii_lowercase();
 				if let Some((other, other_path, other_entry)) = spellings.get(&lower) {
+					let file = self.first_file(entry);
 					let other_file = self.first_file(*other_entry);
-					for (on, at, this, that) in [
-						(path.clone(), file, name.clone(), other.clone()),
-						(other_path.clone(), other_file, other.clone(), name.clone()),
+					for (on, at, related, this, that) in [
+						(path.clone(), file, other_file, name.clone(), other.clone()),
+						(
+							other_path.clone(),
+							other_file,
+							file,
+							other.clone(),
+							name.clone(),
+						),
 					] {
 						self.diagnostics.push(ScanDiagnostic {
 							code: "MOD002",
@@ -489,6 +525,7 @@ impl Codebase {
 							),
 							path: on,
 							file: at,
+							conflict: Some((folder, related)),
 						});
 					}
 				} else {
@@ -544,7 +581,7 @@ impl Codebase {
 			} else if kind.is_dir()
 				&& matches!(name.as_str(), "library" | "application" | "scripts")
 			{
-				collect_fa_files(&entry.path(), &name, &mut paths, usize::MAX)?;
+				collect_fa_files(&entry.path(), &name, &mut paths)?;
 			}
 		}
 		Ok(Codebase::from_paths(
@@ -561,7 +598,7 @@ impl Codebase {
 		let mut paths = Vec::new();
 		let library = directory.join("library");
 		if library.is_dir() {
-			collect_fa_files(&library, "library", &mut paths, usize::MAX)?;
+			collect_fa_files(&library, "library", &mut paths)?;
 		}
 		Ok(Codebase::from_paths(
 			Layout::Package,
@@ -570,8 +607,8 @@ impl Codebase {
 		))
 	}
 
-	/// Scans the folder of a standalone file, which is its root; returns the
-	/// codebase and the index of the file.
+	/// Index names relative to the entry directory. Source text is read only
+	/// by the driver, once a path resolves to a file.
 	pub fn scan_standalone(file: &Path) -> io::Result<(Codebase, usize)> {
 		let directory = match file.parent() {
 			Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
@@ -582,80 +619,9 @@ impl Codebase {
 			.map(|name| name.to_string_lossy().to_string())
 			.unwrap_or_default();
 		let mut paths = Vec::new();
-		collect_fa_files(&directory, "", &mut paths, STANDALONE_LIMIT)?;
+		collect_fa_files(&directory, "", &mut paths)?;
 		if !paths.contains(&file_name) {
 			paths.push(file_name.clone());
-		}
-		let codebase = Codebase::from_paths(
-			Layout::Standalone,
-			paths.iter().map(String::as_str),
-			Some(&file_name),
-		);
-		let index = codebase
-			.file_by_path(&file_name)
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the file is not a .fa file"))?;
-		Ok((codebase, index))
-	}
-
-	/// Scans the part of the folder of a standalone file that the file can
-	/// reach: the files and folders of the folder whose names its files
-	/// mention, transitively (a folder mentioned: all its files). A large
-	/// folder, or one holding other projects, is not read whole.
-	pub fn scan_standalone_reached(file: &Path) -> io::Result<(Codebase, usize)> {
-		Self::scan_standalone_with(file, |text| {
-			text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-				.filter(|word| !word.is_empty())
-				.map(str::to_owned)
-				.collect()
-		})
-	}
-
-	/// A caller that has a parser can exclude comments, strings and field
-	/// names from the set of names that can reach a neighbouring file.
-	pub fn scan_standalone_with(
-		file: &Path,
-		mentions: impl Fn(&str) -> std::collections::HashSet<String>,
-	) -> io::Result<(Codebase, usize)> {
-		let directory = match file.parent() {
-			Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-			_ => PathBuf::from("."),
-		};
-		let file_name = file
-			.file_name()
-			.map(|name| name.to_string_lossy().to_string())
-			.unwrap_or_default();
-		// the entries of the folder by the name a file mentions them with
-		// (`api.foreign.fa`: `api`), not yet reached
-		let mut entries: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
-		standalone_entries(&directory, "", &file_name, &mut entries)?;
-		let mut paths = vec![file_name.clone()];
-		let mut next = 0;
-		while next < paths.len() && !entries.is_empty() && paths.len() < STANDALONE_LIMIT {
-			let text = fs::read_to_string(directory.join(&paths[next])).unwrap_or_default();
-			next += 1;
-			let words = mentions(&text);
-			let reached: Vec<String> = entries
-				.keys()
-				.filter(|key| words.contains(key.as_str()))
-				.cloned()
-				.collect();
-			for key in reached {
-				for (name, folder) in entries.remove(&key).unwrap_or_default() {
-					if folder {
-						let first = paths.len();
-						let _ = collect_fa_files(
-							&directory.join(&name),
-							&name,
-							&mut paths,
-							STANDALONE_LIMIT,
-						);
-						let names = paths.split_off(first);
-						paths.extend(names.into_iter().filter(|name| !name.ends_with(".test.fa")));
-					} else {
-						paths.push(name);
-					}
-				}
-			}
 		}
 		let codebase = Codebase::from_paths(
 			Layout::Standalone,
@@ -700,29 +666,24 @@ impl Codebase {
 			.filter(|(_, folder)| self.folders[folder.index()].package == 0)
 	}
 
-	/// Resolves a name used in a file (advanced brief §15.3, levels 2 and 3):
-	/// a sibling (an entry of its folder, groups merged), then an entry of its
-	/// root, then the `library` namespace from `application/` and `scripts/`.
-	/// Dependencies are visible only through the names of the current package.
+	/// Select the first component of an explicit module path. Lexical names,
+	/// the file's own export and the standard library belong to the checker.
 	pub fn lookup(&self, from: usize, name: &str) -> Option<Entry> {
 		let file = self.files.get(from)?;
-		if let Some(&entry) = self.folders[file.folder.index()].entries.get(name) {
-			return Some(entry);
-		}
-		if let Some(root) = self.package_root(file.package, file.root)
-			&& let Some(&entry) = self.folders[root.index()].entries.get(name)
-		{
-			return Some(entry);
-		}
-		if name == "workspace" && file.root == Root::Package {
-			return self.root_folder(Root::Workspace).map(Entry::Folder);
-		}
-		if name == "library" && matches!(file.root, Root::Application | Root::Scripts) {
-			return self.root_folder(Root::Library).map(Entry::Folder);
-		}
-		let package = self.dependencies.get(file.package)?.get(name)?;
-		self.package_root(*package, Root::Library)
-			.map(Entry::Folder)
+		let folder = match (name, file.root) {
+			("folder", _) => file.folder,
+			("workspace", Root::Package) => self.root_folder(Root::Workspace)?,
+			(_, Root::Package | Root::Workspace) => return None,
+			("root", root) => self.package_root(file.package, root)?,
+			("library", Root::Application | Root::Scripts) => {
+				self.package_root(file.package, Root::Library)?
+			}
+			("deps", Root::Library | Root::Application | Root::Scripts) => {
+				*self.dependencies.get(file.package)?
+			}
+			_ => return None,
+		};
+		Some(Entry::Folder(folder))
 	}
 
 	/// The entry named `name` of a folder namespace.
@@ -730,34 +691,26 @@ impl Codebase {
 		self.folders.get(folder.index())?.entries.get(name).copied()
 	}
 
-	/// Every name a file sees through the scan (its siblings, its root's
-	/// entries, `library`), for suggestions and completions.
+	/// Namespace roots available for completions in this file.
 	pub fn visible_names(&self, from: usize) -> Vec<String> {
-		let Some(file) = self.files.get(from) else {
-			return Vec::new();
-		};
-		let mut names: Vec<String> = self.folders[file.folder.index()]
-			.entries
-			.keys()
-			.cloned()
-			.collect();
-		if let Some(root) = self.package_root(file.package, file.root) {
-			names.extend(self.folders[root.index()].entries.keys().cloned());
+		["deps", "folder", "library", "root", "workspace"]
+			.into_iter()
+			.filter(|name| self.lookup(from, name).is_some())
+			.map(str::to_owned)
+			.collect()
+	}
+
+	/// Suggest a path for a missing bare name without requesting its source.
+	pub fn suggested_path(&self, from: usize, name: &str) -> Option<String> {
+		for prefix in ["folder", "root", "deps", "library", "workspace"] {
+			if let Some(Entry::Folder(folder)) = self.lookup(from, prefix)
+				&& let Some(entry) = self.member(folder, name)
+				&& entry != Entry::File(from)
+			{
+				return Some(format!("{prefix}.{name}"));
+			}
 		}
-		if file.root == Root::Package && self.root_folder(Root::Workspace).is_some() {
-			names.push("workspace".to_string());
-		}
-		if matches!(file.root, Root::Application | Root::Scripts)
-			&& self.root_folder(Root::Library).is_some()
-		{
-			names.push("library".to_string());
-		}
-		if let Some(dependencies) = self.dependencies.get(file.package) {
-			names.extend(dependencies.keys().cloned());
-		}
-		names.sort();
-		names.dedup();
-		names
+		None
 	}
 
 	/// The test files of the codebase.
@@ -799,55 +752,11 @@ fn suggest_identifier(name: &str) -> String {
 	out
 }
 
-/// Merge groups without visiting the contents of ordinary namespaces
-/// until a file uses their name.
-fn standalone_entries(
-	directory: &Path,
-	prefix: &str,
-	entry_file: &str,
-	entries: &mut BTreeMap<String, Vec<(String, bool)>>,
-) -> io::Result<()> {
-	for entry in fs::read_dir(directory)? {
-		let entry = entry?;
-		let name = entry.file_name().to_string_lossy().into_owned();
-		let path = format!("{prefix}{name}");
-		if name.starts_with('.') || path == entry_file {
-			continue;
-		}
-		let kind = entry.file_type()?;
-		if kind.is_dir() {
-			if is_group(&name) {
-				standalone_entries(&entry.path(), &format!("{path}/"), entry_file, entries)?;
-			} else if !SKIPPED_FOLDERS.contains(&name.as_str()) {
-				entries.entry(name).or_default().push((path, true));
-			}
-		} else if kind.is_file()
-			&& let Some((kind, key)) = classify(&name)
-			&& kind != FileKind::Test
-		{
-			entries
-				.entry(key.to_owned())
-				.or_default()
-				.push((path, false));
-		}
-	}
-	Ok(())
-}
-
 /// Collects the relative paths of the `.fa` files under a folder (skipping
-/// names that start with `.` and the output folders), at most `limit`.
-fn collect_fa_files(
-	directory: &Path,
-	prefix: &str,
-	out: &mut Vec<String>,
-	limit: usize,
-) -> io::Result<()> {
-	let mut entries: Vec<_> = fs::read_dir(directory)?.filter_map(Result::ok).collect();
-	entries.sort_by_key(|entry| entry.file_name());
-	for entry in entries {
-		if out.len() >= limit {
-			return Ok(());
-		}
+/// names that start with `.` and the output folders).
+fn collect_fa_files(directory: &Path, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
+	// The builder sorts all paths once, including entries from other roots.
+	for entry in fs::read_dir(directory)?.filter_map(Result::ok) {
 		let name = entry.file_name().to_string_lossy().to_string();
 		if name.starts_with('.') {
 			continue;
@@ -863,9 +772,9 @@ fn collect_fa_files(
 		if kind.is_dir() {
 			if !SKIPPED_FOLDERS.contains(&name.as_str()) {
 				// an unreadable folder is skipped, like a folder without `.fa` files
-				let _ = collect_fa_files(&entry.path(), &relative, out, limit);
+				let _ = collect_fa_files(&entry.path(), &relative, out);
 			}
-		} else if name.ends_with(".fa") {
+		} else if kind.is_file() && name.ends_with(".fa") {
 			out.push(relative);
 		}
 	}
@@ -913,6 +822,18 @@ mod tests {
 			.collect()
 	}
 
+	fn path(codebase: &Codebase, from: usize, path: &str) -> Option<Entry> {
+		let mut parts = path.split('.');
+		let mut entry = codebase.lookup(from, parts.next()?)?;
+		for part in parts {
+			let Entry::Folder(folder) = entry else {
+				return None;
+			};
+			entry = codebase.member(folder, part)?;
+		}
+		Some(entry)
+	}
+
 	#[test]
 	fn dependency_lookup_uses_the_package_of_the_mentioning_file() {
 		let codebase = Codebase::from_packages(
@@ -930,120 +851,146 @@ mod tests {
 			],
 		);
 		assert!(codebase.diagnostics.is_empty());
-		let Some(Entry::Folder(shared)) = codebase.lookup(0, "shared") else {
-			panic!("missing dependency")
-		};
-		assert_eq!(codebase.member(shared, "local"), Some(Entry::File(2)));
-		assert_eq!(codebase.lookup(3, "local"), Some(Entry::File(2)));
-		let Some(Entry::Folder(helpers)) = codebase.lookup(3, "helpers") else {
-			panic!("missing dependency")
-		};
-		assert_eq!(codebase.member(helpers, "local"), Some(Entry::File(4)));
-		assert_eq!(codebase.lookup(0, "helpers"), None);
-		assert_eq!(codebase.lookup(3, "shared"), None);
-		assert_eq!(codebase.visible_names(0), ["library", "main", "shared"]);
+		assert_eq!(
+			path(&codebase, 0, "deps.shared.local"),
+			Some(Entry::File(2))
+		);
+		assert_eq!(path(&codebase, 3, "root.local"), Some(Entry::File(2)));
+		assert_eq!(
+			path(&codebase, 3, "deps.helpers.local"),
+			Some(Entry::File(4))
+		);
+		assert_eq!(path(&codebase, 3, "folder.local"), None);
+		assert_eq!(path(&codebase, 3, "library"), None);
+		assert_eq!(path(&codebase, 0, "deps.helpers"), None);
+		assert_eq!(path(&codebase, 3, "deps.shared"), None);
+		assert_eq!(path(&codebase, 0, "shared"), None);
+		assert_eq!(path(&codebase, 0, "local"), None);
+		assert_eq!(
+			codebase.visible_names(0),
+			["deps", "folder", "library", "root"]
+		);
 	}
 
 	#[test]
-	fn siblings_roots_and_the_library_namespace() {
+	fn an_empty_dependency_keeps_its_key_and_exposes_no_helpers() {
+		let codebase = Codebase::from_packages(
+			[
+				(0, "application/main.fa"),
+				(0, "helper.fa"),
+				(1, "other.fa"),
+			],
+			vec![BTreeMap::from([("empty".into(), 1)]), BTreeMap::new()],
+		);
+		let Some(Entry::Folder(empty)) = path(&codebase, 0, "deps.empty") else {
+			panic!("missing dependency key");
+		};
+		assert!(codebase.folders[empty.index()].entries.is_empty());
+		assert_eq!(path(&codebase, 0, "library"), None);
+	}
+
+	#[test]
+	fn namespaces_depend_on_the_source_tree() {
 		let codebase = package(&[
 			"package.fa",
-			"library/myRootFile.fa",
-			"library/myFolder/myFile.fa",
-			"library/myFolder/myOtherFile.fa",
-			"library/myFolder/mySubFolder/mySubFile.fa",
+			"settings.fa",
+			"workspace/tools.fa",
+			"library/math.fa",
+			"scripts/nested/run.fa",
 			"application/main.fa",
+			"application/library/sub.fa",
 		]);
 		assert!(
 			codebase.diagnostics.is_empty(),
 			"{:?}",
 			codebase.diagnostics
 		);
-		let my_file = codebase.file_by_path("library/myFolder/myFile.fa").unwrap();
-		let other = codebase
-			.file_by_module("library/myFolder/myOtherFile")
-			.unwrap();
+		let file = |path| codebase.file_by_path(path).unwrap();
+		let config = file("package.fa");
+		assert_eq!(codebase.visible_names(config), ["folder", "workspace"]);
 		assert_eq!(
-			codebase.lookup(my_file, "myOtherFile"),
-			Some(Entry::File(other))
+			path(&codebase, config, "folder.settings"),
+			Some(Entry::File(file("settings.fa")))
 		);
-		let Some(Entry::Folder(sub)) = codebase.lookup(my_file, "mySubFolder") else {
-			panic!("mySubFolder is a folder");
-		};
-		let sub_file = codebase
-			.file_by_module("library/myFolder/mySubFolder/mySubFile")
-			.unwrap();
 		assert_eq!(
-			codebase.member(sub, "mySubFile"),
-			Some(Entry::File(sub_file))
+			path(&codebase, config, "workspace.tools"),
+			Some(Entry::File(file("workspace/tools.fa")))
 		);
-		let root = codebase.file_by_module("library/myRootFile").unwrap();
+		assert_eq!(path(&codebase, config, "folder.package"), None);
+		assert_eq!(path(&codebase, config, "folder.library"), None);
 		assert_eq!(
-			codebase.lookup(my_file, "myRootFile"),
-			Some(Entry::File(root))
+			codebase.visible_names(file("workspace/tools.fa")),
+			["folder"]
 		);
-		assert_eq!(codebase.lookup(my_file, "main"), None);
-		assert_eq!(codebase.lookup(my_file, "library"), None);
-		let main = codebase.file_by_module("application/main").unwrap();
-		let library = codebase.root_folder(Root::Library).unwrap();
 		assert_eq!(
-			codebase.lookup(main, "library"),
-			Some(Entry::Folder(library))
+			codebase.visible_names(file("library/math.fa")),
+			["deps", "folder", "root"]
 		);
-		assert_eq!(codebase.lookup(main, "myRootFile"), None);
-		let configuration = codebase.file_by_path("package.fa").unwrap();
+		let main = file("application/main.fa");
 		assert_eq!(
-			codebase.files[configuration].kind,
-			FileKind::Configuration(Configuration::Package)
+			path(&codebase, main, "root.library.sub"),
+			Some(Entry::File(file("application/library/sub.fa")))
 		);
-		assert_eq!(codebase.lookup(configuration, "package"), None);
+		for from in [main, file("scripts/nested/run.fa")] {
+			assert_eq!(
+				path(&codebase, from, "library.math"),
+				Some(Entry::File(file("library/math.fa")))
+			);
+			assert_eq!(path(&codebase, from, "root.math"), None);
+			assert_eq!(path(&codebase, from, "workspace"), None);
+		}
 	}
 
 	#[test]
-	fn a_sibling_shadows_a_root_entry() {
-		let codebase = package(&[
-			"library/format.fa",
-			"library/reports/format.fa",
-			"library/reports/summary.fa",
-		]);
-		let summary = codebase.file_by_module("library/reports/summary").unwrap();
-		let sibling = codebase.file_by_module("library/reports/format").unwrap();
-		assert_eq!(
-			codebase.lookup(summary, "format"),
-			Some(Entry::File(sibling))
-		);
-	}
-
-	#[test]
-	fn groups_merge_into_their_parent() {
+	fn groups_merge_into_their_parent_without_crossing_namespaces() {
 		let codebase = package(&[
 			"library/(utils)/format.fa",
 			"library/reports/(charts)/bar.fa",
 			"library/reports/summary.fa",
-			"application/main.fa",
+			"library/reports/format.fa",
 		]);
 		assert!(
 			codebase.diagnostics.is_empty(),
 			"{:?}",
 			codebase.diagnostics
 		);
-		let library = codebase.root_folder(Root::Library).unwrap();
-		let format = codebase.file_by_module("library/(utils)/format").unwrap();
+		let file = |name| codebase.file_by_path(name).unwrap();
+		let summary = file("library/reports/summary.fa");
+		let bar = file("library/reports/(charts)/bar.fa");
 		assert_eq!(
-			codebase.member(library, "format"),
-			Some(Entry::File(format))
+			path(&codebase, summary, "folder.bar"),
+			Some(Entry::File(bar))
 		);
-		let summary = codebase.file_by_module("library/reports/summary").unwrap();
-		let bar = codebase
-			.file_by_module("library/reports/(charts)/bar")
-			.unwrap();
-		assert_eq!(codebase.lookup(summary, "bar"), Some(Entry::File(bar)));
-		assert_eq!(codebase.lookup(bar, "summary"), Some(Entry::File(summary)));
-		assert_eq!(codebase.lookup(bar, "format"), Some(Entry::File(format)));
+		assert_eq!(
+			path(&codebase, bar, "folder.summary"),
+			Some(Entry::File(summary))
+		);
+		assert_eq!(
+			path(&codebase, bar, "root.reports.summary"),
+			Some(Entry::File(summary))
+		);
+		assert_eq!(path(&codebase, bar, "format"), None);
+		assert_eq!(path(&codebase, bar, "root.summary"), None);
+		assert_eq!(
+			path(&codebase, bar, "folder.format"),
+			Some(Entry::File(file("library/reports/format.fa")))
+		);
+		assert_eq!(
+			path(&codebase, bar, "root.format"),
+			Some(Entry::File(file("library/(utils)/format.fa")))
+		);
 	}
 
 	#[test]
 	fn collisions_and_invalid_names() {
+		let folders = package(&["library/(a)/report/x.fa", "library/(b)/report/y.fa"]);
+		assert_eq!(
+			codes(&folders),
+			[
+				("MOD003", "library/(a)/report".into()),
+				("MOD003", "library/(b)/report".into()),
+			]
+		);
 		let codebase = package(&["library/report.fa", "library/report/x.fa"]);
 		let found = codes(&codebase);
 		assert_eq!(found.len(), 2, "{found:?}");
@@ -1090,13 +1037,16 @@ mod tests {
 		let math = codebase.file_by_module("library/math").unwrap();
 		let test = codebase.file_by_module("library/math.test").unwrap();
 		assert_eq!(codebase.files[test].kind, FileKind::Test);
-		assert_eq!(codebase.lookup(test, "math"), Some(Entry::File(math)));
+		assert_eq!(
+			path(&codebase, test, "folder.math"),
+			Some(Entry::File(math))
+		);
 		assert!(codebase.is_test_name(math, "math"));
 		let worker = codebase
 			.file_by_module("library/MathWorker.worker")
 			.unwrap();
 		assert_eq!(
-			codebase.lookup(math, "MathWorker"),
+			path(&codebase, math, "folder.MathWorker"),
 			Some(Entry::File(worker))
 		);
 		assert_eq!(codebase.files[worker].kind, FileKind::Worker);
@@ -1129,19 +1079,25 @@ mod tests {
 		let sibling = codebase.file_by_path("mySiblingFile.fa").unwrap();
 		assert_eq!(codebase.files[sibling].kind, FileKind::Module);
 		assert_eq!(
-			codebase.lookup(hello, "mySiblingFile"),
+			path(&codebase, hello, "folder.mySiblingFile"),
 			Some(Entry::File(sibling))
 		);
-		let Some(Entry::Folder(utils)) = codebase.lookup(hello, "utils") else {
+		let Some(Entry::Folder(utils)) = path(&codebase, hello, "root.utils") else {
 			panic!("utils is a folder");
 		};
 		let format = codebase.file_by_path("utils/format.fa").unwrap();
 		assert_eq!(codebase.member(utils, "format"), Some(Entry::File(format)));
 		assert_eq!(
-			codebase.lookup(format, "mySiblingFile"),
+			path(&codebase, format, "root.mySiblingFile"),
 			Some(Entry::File(sibling)),
 			"root entries"
 		);
+		assert_eq!(codebase.visible_names(hello), ["folder", "root"]);
+		assert_eq!(
+			codebase.lookup(hello, "root"),
+			codebase.lookup(hello, "folder")
+		);
+		assert_eq!(path(&codebase, format, "folder.mySiblingFile"), None);
 		assert_eq!(codebase.files.len(), 3, "dot folders are skipped");
 	}
 
@@ -1178,30 +1134,29 @@ mod tests {
 	}
 
 	#[test]
-	fn a_standalone_file_reaches_only_the_names_it_mentions() {
-		let root = std::env::temp_dir().join(format!("fa-codebase-reached-{}", std::process::id()));
-		let _ = fs::remove_dir_all(&root);
-		for (path, text) in [
-			("main.fa", "use shapes\nlet x = math.add(1, 2)\n"),
-			("math.fa", "let add = (a, b) => a + b -- uses helper\n"),
-			("helper.fa", "let one = 1\n"),
-			("unrelated.fa", "let z = 0\n"),
-			("shapes/circle.fa", "let r = 1\n"),
-			("project/package.fa", "export = { name = \"other\" }\n"),
-			("project/library/big.fa", "let big = 1\n"),
+	fn standalone_discovery_indexes_paths_without_reading_sources() {
+		let directory = tempfile::TempDir::new().unwrap();
+		let root = directory.path();
+		for path in [
+			"main.fa",
+			"(helpers)/item.fa",
+			"shapes/circle.fa",
+			"build/ignored.fa",
+			".hidden/ignored.fa",
+			"target/ignored.fa",
+			"node_modules/ignored.fa",
 		] {
 			let path = root.join(path);
 			fs::create_dir_all(path.parent().unwrap()).unwrap();
-			fs::write(path, text).unwrap();
+			fs::write(path, [0xff]).unwrap();
 		}
-		let (codebase, index) = Codebase::scan_standalone_reached(&root.join("main.fa")).unwrap();
-		let mut paths: Vec<&str> = codebase.files.iter().map(|f| f.path.as_str()).collect();
-		paths.sort_unstable();
+		let (codebase, entry) = Codebase::scan_standalone(&root.join("main.fa")).unwrap();
+		assert_eq!(codebase.files.len(), 3);
+		assert_eq!(codebase.files[entry].path, "main.fa");
+		assert_eq!(path(&codebase, entry, "folder.item"), Some(Entry::File(0)));
 		assert_eq!(
-			paths,
-			["helper.fa", "main.fa", "math.fa", "shapes/circle.fa"]
+			path(&codebase, entry, "root.shapes.circle"),
+			Some(Entry::File(2))
 		);
-		assert_eq!(codebase.files[index].path, "main.fa");
-		let _ = fs::remove_dir_all(&root);
 	}
 }

@@ -14,11 +14,11 @@ let present = Mailbox<String>.Notice<Integer>.Sent { id = "k", value = 5 }
 console.log(sent == present)
 -- prints: true
 
-namespace library = {
+namespace catalog = {
 	type Store = {
 		type Result<Item> = Union { Good = Item, Missing }
 	}
 }
-let item = library.Store.Result.Good("tea")
-console.log(item == library.Store.Result<String>.Good("tea"))
+let item = catalog.Store.Result.Good("tea")
+console.log(item == catalog.Store.Result<String>.Good("tea"))
 -- prints: true

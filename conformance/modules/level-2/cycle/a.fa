@@ -1,1 +1,1 @@
-export = b + 1 -- error: MOD007
+export = folder.b + 1 -- error: MOD007

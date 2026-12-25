@@ -1,128 +1,109 @@
 # Modules
 
-Fa organizes code by the file system rather than by import statements. This page explains how code is imported and exported.
+Each module exports one thing. Another file can refer to it by its path, such as `folder.format` or `root.reports.format`, or give it a local name with `use`.
 
 ## Core principles
 
-1. Each module has a **single export**, which can be a value, function, predicate, type or namespace. Standalone programs and scripts can omit the export. [Test files](/architecture/testing) export nothing.
-2. **Implicit namespaces**: each folder is a namespace.
-3. **Implicit imports**: no import statement is needed for sibling files or root files.
-4. **Grouping without namespacing**: a folder written `(myFolderName)` groups files without creating a namespace.
-
-:::note
-Level 2 supports neighboring modules, package roots and [workspace dependencies](/architecture/dependencies#sibling-packages). `use` can alias a namespace or its members. References to places inside a value, asynchronous entries, compile-time code and reactive declarations are planned for later levels.
-:::
+1. **One export per module.** The filename gives the export its name. Standalone programs and scripts can omit the export. [Test files](/architecture/testing) export nothing.
+2. **Folders are namespaces.** A folder such as `(charts)` groups files without adding a level to the path.
+3. **References between modules are explicit.** A file in the same folder follows the same rule as any other module. Adding a file cannot redirect a reference in another file.
 
 ## Importing code
 
-In Fa, importing code is much simpler than in languages like JavaScript: code becomes available based on where it lives in the file structure.
-
-### Example file structure
-
-Each package has two roots: `library/` and `application/` (see [packages](/architecture/packages)). In this example, we are in the `library/` root:
+Suppose you are writing `summary.fa` in this [package](/architecture/packages).
 
 ```
 library/
-  ├── myRootFile.fa
-  └── myFolder/
-      ├── myFile.fa        <-- we are here
-      ├── myOtherFile.fa
-      └── mySubFolder/
-          └── mySubFile.fa
+├── format.fa
+└── reports/
+    ├── format.fa
+    ├── summary.fa
+    └── (charts)/
+        └── bar.fa
 ```
 
-#### Comparison with JavaScript
-
-In JavaScript, explicit imports are required:
-
-```js
-import myOtherFile from "./myOtherFile.js"
-import mySubFile from "./mySubFolder/mySubFile.js"
-import myRootFile from "../myRootFile.js"
-
-console.log(myOtherFile, mySubFile, myRootFile)
-```
-
-In Fa, you write nothing: you use the namespaces available to the file.
+Both files named `format.fa` export a function. Call either one directly, without an import statement.
 
 ```fa
-console.log(
-	myOtherFile -- sibling file: available directly
-	mySubFolder.mySubFile -- through the sibling folder's namespace
-	myRootFile -- root file: available everywhere in the same root
-)
-```
-
-Organize the root of your `library/` and `application/` directories into folders, so the global namespace stays small.
-
-### Import rules
-
-- **Sibling files**: available directly, by filename without the extension.
-- **Sibling folders**: available directly, as namespaces.
-- **Nested files**: available through the folder namespaces (`folder.file`).
-- **Root entries**: the files and folders at the root of `library/` or `application/` are available from anywhere in the same root.
-- **Library files from the application**: available through the `library` namespace (`library.myFolder.myFile`).
-- **Dependencies**: available from anywhere in the package, by the name given in `dependencies.fa` (see [dependencies](/architecture/dependencies)).
-- **The prelude**: the built-in types and values, available everywhere (see [the prelude](#prelude)).
-- **Parent directory files**: not directly accessible; reach them from the root.
-
-:::tip
-**Editor support**: ideally, the editor highlights implicitly available names with a distinct color, to tell them apart from locally declared ones.
-:::
-
-### Shortening paths with destructuring
-
-Since files and folders are available through namespaces, you never need to import them. But you can create aliases of nested values by [destructuring](/operations/destructuring) them with `use`, to avoid repeating long paths:
-
-```fa
--- Give three members of utils.text local names.
-use { formatDate, validateEmail as isEmail, slugify } = utils.text
-
-function welcome = (email: String, today: String): String => {
-	if isEmail(email) {
-		return "Welcome, {slugify(email)}! Today is {formatDate(today)}."
-	}
-	utils.dialogs.alert("Invalid email")
-	""
+-- library/reports/summary.fa
+export function = (amount: Integer): String => {
+	let short = folder.format(amount)
+	let long = root.format(amount)
+	"{short} ({long})"
 }
 ```
 
-A single value can also be aliased on its own:
+`folder.format` always selects `reports/format.fa` here. If you delete it, that reference becomes an error. `root.format` still selects `library/format.fa`.
+
+### Import rules
+
+Start a path with the namespace that owns the name. Each dot selects a member. Leave off the file extension.
+
+| Namespace | What it contains | Example |
+| --- | --- | --- |
+| `folder` | The current [logical folder](#parenthesized-folders), including subfolders as namespaces | `folder.bar` |
+| `root` | The root of the current source tree | `root.reports.format` |
+| `library` | The package's `library/` from its application or scripts | `library.reports.format` |
+| `deps` | The [dependencies](/architecture/dependencies) declared for the current package, by key | `deps.farm.cows` |
+| `std` | The standard library provided by the compiler | `std.time.now` |
+
+In a package, `root` starts at `library/`, `application/` or `scripts/`, whichever contains the file. It never starts at the directory containing `package.fa`. Use `root` to reach a parent or another branch of the same tree. A library cannot access the application. Tests use the same paths as the files they test.
+
+For a [standalone program](/architecture/overview#standalone-files), the entry file's directory is the root for the whole program. At the root, `folder` and `root` name the same namespace. Moving a file to another logical folder changes what `folder` means. Moving it within the same root keeps `root` fixed.
+
+[Configuration files](/architecture/configuration#sharing-values-between-configuration-files) have their own restricted set of helpers. A package configuration can use `folder` for adjacent helpers and `workspace` to reach workspace helpers.
+
+### Shortening paths with destructuring
+
+With [destructuring](/operations/destructuring#imports), a single `use` can name several exports, as in `use { bar, format } = folder`. You can rename an export with `as`. In `summary.fa`, these aliases select the same two functions as above.
 
 ```fa
-use Component = react.Component
+use { format as shortFormat } = folder
+use { format as longFormat } = root
+
+export function = (amount: Integer): String => {
+	let short = shortFormat(amount)
+	let long = longFormat(amount)
+	"{short} ({long})"
+}
 ```
 
-`use` never copies anything: it only gives a new name to an existing value. An alias of a file, of a member of a namespace or of a dependency is never invalidated, unlike a [reference](/values/declaring-values) to a place inside a value, such as `use first = people[0]`.
+You can also alias a single export (`use shortFormat = folder.format`) or a namespace (`use reports = root.reports`, then `reports.format`). A `use` can appear at the top level or inside a block. It introduces only the names you write.
+
+An alias of a module or namespace member keeps the original declaration's identity and access rights. It never copies or initializes a second value. Unlike a [reference](/values/declaring-values) into a value such as `use first = people[0]`, a module alias is never invalidated.
 
 ## Name lookup
 
-A name is looked up in this order, and the first match wins:
+For a bare name such as `format`, Fa searches in this order.
 
-1. the **local scopes**, from the innermost to the outermost: blocks, the function, then the module-level declarations of the file and the [file's own name](#the-files-own-name);
-2. the **siblings** of the file: the files and folders of its folder, including the contents of its `(group)` folders;
-3. the **root entries**: the files and folders at the root of `library/` or `application/` (with the contents of their `(group)` folders), and the `library` namespace in `application/`;
-4. the **dependencies** of the package;
-5. the **prelude**.
+1. The scopes inside the file, from innermost to outermost. These include parameters, declarations, `use` aliases and [the file's own name](#the-files-own-name) when it exports a value, type, function, predicate or namespace.
+2. The [prelude](#prelude), including the predefined namespaces available in this context.
 
+If neither defines the name, compilation fails. A file named `format.fa` beside the caller does not make `format` a local name. To call it, write `folder.format(amount)` or declare an alias. The same rules apply to names in types, signatures, initializers and function bodies.
+
+```fa
+-- reports/summary.fa, with two format.fa files as above
+function format = (n: Integer) => "local {n}"
+
+export function = (n: Integer): String => {
+	let local = format(n)
+	let nearby = folder.format(n)
+	let shared = root.format(n)
+	"{local}, {nearby}, {shared}"
+}
 ```
-library/
-  ├── format.fa
-  └── reports/
-      ├── format.fa
-      └── summary.fa      <-- `format` is `reports/format.fa`, a sibling
-```
 
-A sibling `format.fa` shadows a root `format.fa`, and a local declaration shadows both. Shadowing a name of the prelude produces a warning.
+A qualified path looks up each member only in the selected namespace. A dependency key can match a root entry because `deps.farm` and `root.farm` are distinct. A private function can share a name with a neighboring file. If you declare `use format = folder.format` in the same scope as `function format`, the two local declarations conflict.
 
-Standalone programs and scripts follow references from one file to the next. If a local function or alias named `read` hides a neighboring `read.fa`, calling `read` leaves the neighboring program out of the compilation. Selecting `tools.format` in the `tools` folder lets other files in that folder remain independent programs.
+The names `folder`, `root`, `library`, `deps` and `std` are reserved for namespace access. They cannot be shadowed by a local binding, a parameter, an alias or the file's own export name. They are not keywords. A field such as `tree.root` is still valid. [Ordinary shadowing](/values/declaring-values#shadowing) applies to other names, including aliases in an enclosing block. Shadowing another name of the prelude produces a warning.
 
-Two entries with the same name at the same level are a compile error, wherever the name is used:
+Standalone programs and scripts follow explicit references from one file to the next. Selecting `folder.tools.format` leaves unrelated programs in `tools/` out of the compilation.
 
-- a file `report.fa` and a folder `report/`;
-- a file and a file of a `(group)` folder in the same folder;
-- a dependency key and a root entry, or a root entry named `library` in `application/`;
-- a module-level declaration of a file and the file's own name.
+The compiler rejects duplicate names in one scope or namespace, even if neither entry is used.
+
+- `report.fa` and `report/` cannot sit side by side.
+- `report.fa` and `(group)/report.fa` both introduce `report` in the same folder.
+- A module-level declaration cannot have the same name as the file's own export.
 
 File and folder names follow these rules:
 
@@ -132,13 +113,11 @@ File and folder names follow these rules:
 - Two entries of the same folder whose names differ only by case (`User.fa` and `user.fa`) are a compile error, so a project behaves the same on every file system.
 - Files that don't end in `.fa`, and folders that contain no `.fa` file, are ignored: they can be read at compile time (`@readFile`), and their names don't have to be identifiers. Names that start with a `.` are ignored.
 
-The right-hand side of a declaration never sees the name being declared: in `use User = User`, the right-hand `User` is looked up as if the left-hand one didn't exist (see [re-exporting](#re-exporting)).
+The right-hand side of a `use` never sees the name being declared. To [re-export](#re-exporting) a neighbor under its own name, write `use User = folder.User`.
 
 ## Exporting code
 
-Every file in Fa exports exactly one entity. The exported entity is automatically named after the file itself.
-
-A file of `library/` or `application/` without an export is an error. Only a standalone file and the scripts, which are programs rather than modules, can have none.
+Each module in `library/` or `application/` must export exactly one entity. Its name comes from the file. Test files have no export.
 
 ### Exporting a value
 
@@ -146,11 +125,10 @@ A file of `library/` or `application/` without an export is an error. Only a sta
 export = 42
 ```
 
-The value is available through the filename:
+A neighbor can read the export of `answer.fa` directly.
 
 ```fa
--- if the code above is in "answer.fa"
-console.log(answer) -- 42
+console.log(folder.answer) -- 42
 ```
 
 An export can have a type annotation, like any declaration:
@@ -171,6 +149,7 @@ export mutable: Integer = 0
 
 ```fa
 -- main.fa
+use visits = folder.visits
 let before = visits
 visits += 1
 console.log(before, visits) -- 0 1
@@ -181,11 +160,14 @@ A read of `visits` sees the latest value. The earlier `let` keeps the value it r
 The following example also needs mutation effects, references and pools, planned for later levels.
 
 ```fa planned
+-- people.fa
+use Person = folder.Person
 export mutable: Pool<Person> = []
 ```
 
 ```fa planned
--- if the value above is in "people.fa"
+use people = folder.people
+
 function addAna = () mutates people => {
 	use ana = people.add({ name = "Ana" })
 	ana.name = "Anna"
@@ -205,6 +187,8 @@ export function = (x: Integer, y: Integer) => x + y
 Level 5 adds `export async function` for asynchronous functions.
 
 ```fa planned
+use { HttpError } = std.http
+
 export async function = (url: String): String throws HttpError => {
 	let response = try await std.http.get(url)
 	response.text()
@@ -224,7 +208,8 @@ export type = {
 It can then be used in type annotations:
 
 ```fa
--- User.fa exports the type above.
+use User = folder.User
+
 function describe = (user: User): String => "{user.name}, {user.age} years old"
 
 function createUser = (name: String, age: Integer) => User {
@@ -250,7 +235,7 @@ export type<First, Second> = { first: First, second: Second }
 export function = <Item>(items: Array<Item>): Item? => items.get(0)
 ```
 
-They are used like any generic: `Pair<String, Integer>`, `first([1, 2, 3])`. See [generics](/types/generics).
+A neighbor can use `folder.Pair<String, Integer>` and `folder.first([1, 2, 3])`. See [generics](/types/generics).
 
 ### Exporting a namespace
 
@@ -271,10 +256,10 @@ export namespace = {
 }
 ```
 
-Its members are accessible through the filename:
+Give the namespace exported by `numbers.fa` a local name.
 
 ```fa
--- if the namespace above is in "numbers.fa"
+use numbers = folder.numbers
 console.log(numbers.defaultValue) -- 100
 console.log(numbers.increment(5)) -- 6
 console.log(numbers.constants.pi) -- 3.14159
@@ -292,6 +277,7 @@ export namespace = {
 
 ```fa
 -- main.fa
+use counter = folder.counter
 console.log(counter.read()) -- 0
 counter.count = 10 -- error EFF013, only counter.fa can assign this member
 ```
@@ -337,6 +323,7 @@ export namespace = {
 
 ```fa
 -- main.fa
+use prices = folder.prices
 console.log(prices.total(3)) -- 12
 prices.#price() -- error MOD009, the helper is private
 ```
@@ -361,6 +348,7 @@ The same rule applies to an anonymous `export mutable` value and a type that ref
 
 ```fa planned
 -- in "people.fa"
+use Person = folder.Person
 export mutable: Pool<Person> = []
 
 function clearPeople = () mutates people => {
@@ -370,6 +358,7 @@ function clearPeople = () mutates people => {
 
 ```fa planned
 -- in "Person.fa"
+use people = folder.people
 export type = {
 	name: String
 	bestFriend: (Person in people)? -- `Person` is the export of this file
@@ -412,12 +401,12 @@ Module-level values are initialized before the program starts, once:
 
 ```fa
 -- in "a.fa"
-export = b + 1
+export = folder.b + 1
 ```
 
 ```fa
 -- in "b.fa"
-export = a + 1 -- error: the initializers of `a` and `b` depend on each other
+export = folder.a + 1 -- error MOD007, the initializers form a cycle
 ```
 
 An initializer can't propagate an error with `try`, since there is no function to propagate it to: handle it with `catch`. An initializer can't use `await`.
@@ -439,26 +428,19 @@ library/
       └── validate.fa
 ```
 
-Files in parenthesized folders are accessed directly:
+A file at the root of `library/` reaches these helpers as `folder.format` and `folder.validate`. A file anywhere in the library can use `root.format` and `root.validate`.
 
-```fa
--- no need to write utils.format
-console.log(format("Hello"))
-console.log(validate("email@example.com"))
-```
-
-A parenthesized folder can be at any level, and can contain other folders: its contents merge into its parent folder, as if they were written there. In `reports/(charts)/bar.fa`, `bar` is a sibling of the files of `reports/`, and other files reach it as `reports.bar`. A parenthesized folder at the root of `library/` adds root entries.
+A parenthesized folder merges into its parent at any depth. In the [earlier example](#importing-code), `reports/summary.fa` uses `folder.bar` for `reports/(charts)/bar.fa`. Inside `bar.fa`, `folder.format` selects `reports/format.fa`. From anywhere in the library, `root.reports.bar` selects the same export.
 
 ### Re-exporting
 
-To create an aggregated export, re-export values from other files:
+An exported namespace can give a public name to an alias. The paths in this example start in the folder containing `index.fa`.
 
 ```fa
 -- index.fa
 export namespace = {
-	-- Each right side still refers to a sibling file.
-	use User = User
-	use createUser = createUser
+	use User = folder.User
+	use createUser = folder.createUser
 	let version = "1.0.0"
 }
 ```
@@ -475,6 +457,7 @@ This table describes the full language. Tasks and cancellation arrive at level 5
 | Type constructors and functions | `Enum`, `Union`, `Errors`, `Fields`, `CStruct`, `CArray`, `Pick`, `Omit`, `Type` and the other [type functions](/types/type-functions) |
 | Values | `console` (`console.log`, and `console.error` for the error output), `Math`, `Task` (with `Task.all`, `Task.any` and `Task.settled`) |
 | Errors | `IndexError`, `CapacityError`, `KeyNotFound`, `DivisionByZero`, `ArithmeticError`, `ParseError`, `Utf8Error`, `Cancelled` |
+| Module paths | `folder` and `root` in source trees, `deps` in packages, `library` in applications and scripts with a library. See [import rules](#import-rules). |
 | Standard library | `std`, including the [static namespaces](/architecture/configuration#configuration-at-compile-time) `std.package`, `std.build`, `std.develop` and `std.test` |
 | Standalone files and scripts | `arguments`, the command-line arguments |
 
@@ -490,7 +473,7 @@ Some parts of `std` exist only on some targets: using one on a target that lacks
 
 ## Building a library
 
-When building a library, all files and folders of the `library/` directory are available to the outside world.
+A library exposes the exports of its modules under `library/`. Test files are excluded.
 
 Let's say you're building a library called `farm` that exports utilities to manage a farm:
 
@@ -510,15 +493,15 @@ farm/
           └── irrigator.fa
 ```
 
-The library offers five exports under the `farm` namespace. Suppose each file exports a string. A caller can use their full paths.
+A package that declares the dependency as `farm` reaches its five exports through `deps.farm`. Suppose each file exports a string.
 
 ```fa
 console.log(
-	farm.cows
-	farm.pigs
-	farm.machines.tractor
-	farm.machines.harvester
-	farm.machines.irrigator
+	deps.farm.cows
+	deps.farm.pigs
+	deps.farm.machines.tractor
+	deps.farm.machines.harvester
+	deps.farm.machines.irrigator
 )
 ```
 
@@ -529,11 +512,11 @@ use {
 	cows
 	pigs
 	machines { tractor, harvester, irrigator }
-} = farm
+} = deps.farm
 ```
 
 :::tip
-These are the exact same namespaces that the library's own files see: there is no separate public API to declare. Use `#` members to keep implementation details private.
+The library's `root.machines.tractor` and its consumer's `deps.farm.machines.tractor` reach the same export. Use `#` members to keep implementation details private.
 :::
 
 Libraries are shared as source. Level 2 reads them from [sibling packages](/architecture/workspaces#depending-on-a-sibling-package). The [library deployment guide](/guides/deploy-a-library) describes publication through Git.
@@ -549,7 +532,7 @@ export = {
 }
 ```
 
-The library is then available as a namespace in every file of the package: `farm.cows`, `farm.machines.tractor`...
+Use `deps.farm.cows` or `deps.farm.machines.tractor` in the package's library, application, scripts or tests.
 
 Remote sources and inline imports are planned. See [dependencies](/architecture/dependencies).
 
@@ -598,6 +581,8 @@ Level 5 will allow the entry function to use `await`.
 
 ```fa planned
 -- application/main.fa
+use { HttpError } = std.http
+
 export async function = (): Integer throws HttpError => {
 	let page = try await std.http.get("https://example.com")
 	console.log(page.text())
@@ -638,6 +623,10 @@ To work on several packages at once, group them in a [workspace](/architecture/w
 ## Implementation details
 
 ### Name resolution
+
+A bare identifier resolves in lexical scopes, then in the prelude. The [shadowing case](../../conformance/modules/level-2/shadowing/) and [explicit paths case](../../conformance/modules/level-2/explicit-paths/) exercise local names alongside `folder` and `root`. The [CLI tests](../../packages/cli/tests/command/module_paths.rs) add and remove a neighbor while checking that a root path keeps its target.
+
+A [bare name matching a neighbor](../../conformance/modules/level-2/bare-neighbor/) gets a suggestion with the qualified path and an alias. Looking up the suggestion reads only name tables. A [missing qualified member](../../conformance/modules/level-2/missing-folder-member/) fails in the selected namespace.
 
 The [codebase parser](../../packages/codebase-parser/src/) builds folder tables, merges `(group)` folders and records invalid names and collisions. The [checker](../../design/checker.md#71-files-and-startup) resolves lexical names, aliases, module paths and the prelude. It checks access at namespace and type boundaries. A [re-export](../../conformance/modules/level-2/reexport/) keeps the original declaration's identity.
 

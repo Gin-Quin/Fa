@@ -34,7 +34,7 @@ Fa is designed for AI agents as much as for humans: everything a function does â
 | `sealed interface` + `record` | `type S = Union { ... }` |
 | `interface Reader { ... }` | a structural constraint: `{ read: () => Bytes }` |
 | `assert x == y;` | `assert x == y` |
-| `import java.util.List;` | nothing â€” files see their siblings |
+| `import java.util.List;` | `Array` is in the prelude |
 
 ## No classes
 
@@ -246,7 +246,7 @@ An `async` function can also be called synchronously, so there is no `Completabl
 
 ## Modules
 
-There are no packages to declare and no imports to write. Files see their siblings and the entries at the root of their directory (`library/` or `application/`); folders are namespaces; each file exports one thing. `#` is the private modifier. See [modules](/architecture/modules).
+Folders define namespaces and each module exports one thing. Use `folder.User` for a neighboring type, `root.models.User` for a path from the source root or `use User = root.models.User` for a local alias. `#` is the private modifier. See [modules](/architecture/modules).
 
 ## What you gain
 

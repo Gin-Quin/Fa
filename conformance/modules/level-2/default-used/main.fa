@@ -1,2 +1,2 @@
-console.log(answer)
+console.log(folder.answer)
 -- prints: 42

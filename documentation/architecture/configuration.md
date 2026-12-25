@@ -16,8 +16,8 @@ Like compile-time code, they are deterministic: they can't read the clock, rando
 
 The language specifies two stages of evaluation. Level 2 currently reads package and workspace settings before dependency manifests.
 
-1. `dependencies.fa` of the workspace, then of the package: they can only use `@import`, sibling configuration files and the `workspace` namespace, never the dependencies they declare;
-2. `workspace.fa`, then `package.fa`: they can use `@import` too, but not the dependencies of the package.
+1. Evaluate the workspace `dependencies.fa`, then the package `dependencies.fa`. Each can use `@import` and `folder` for neighboring helpers. The package can also use `workspace`. Neither has access to `deps`.
+2. Evaluate `workspace.fa`, then `package.fa`. The same rules apply.
 
 ## Syntax
 
@@ -129,7 +129,9 @@ export = {
 
 ## Sharing values between configuration files
 
-Configuration files follow the same rules as code: the other `.fa` files next to them are available implicitly through their names, and the `.fa` files at the root of the workspace are available through the `workspace` namespace. The configuration files themselves (`package.fa`, `workspace.fa`, `dependencies.fa`) are never names, and the folders next to them (`library/`, `application/`, `scripts/`, `packages/`) are not visible to configuration files.
+Use `folder.shared` to read a helper named `shared.fa` beside a configuration file. A package configuration can also use `workspace.shared` for a helper at the workspace root.
+
+Only helper files are visible. Configuration files cannot name `package.fa`, `workspace.fa` or `dependencies.fa` as modules, enter neighboring directories (`library/`, `application/`, `scripts/`, `packages/`), or use `root` or `deps`.
 
 ```fa
 -- myWorkspace/shared.fa

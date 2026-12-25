@@ -1,1 +1,1 @@
-console.log(settings.version)
+console.log(folder.settings.version)

@@ -1,3 +1,5 @@
+use model = folder.model
+
 function read = (result: model.Result<String>) => when result is {
 	model.Result.Ok as item => item
 	model.Result.Empty => "empty"

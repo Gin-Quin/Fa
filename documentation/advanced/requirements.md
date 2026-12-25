@@ -247,10 +247,12 @@ function main = () throws DatabaseError | UserError => {
 }
 ```
 
-In a test, provide an in-memory implementation instead:
+To test this service, put `getUser`, `Database` and `User` in neighboring modules and export each by its filename. Supply an in-memory implementation in the test.
 
-```fa
+```fa planned
 -- getUser.test.fa
+use { getUser, Database, User } = folder
+
 test "getUser returns the user" {
 	provide Database = {
 		findUser = (id) => User { id = id, name = "Test user" }

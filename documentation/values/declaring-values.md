@@ -332,11 +332,15 @@ function reset = () mutates names => {
 A module can also export a mutable value. In the planned pool example below, the file `people.fa` supplies a stable place. Assigning an empty collection through that place destroys all the old people, as `people.clear()` would.
 
 ```fa planned
+-- people.fa
+use Person = folder.Person
 export mutable: Pool<Person> = []
 ```
 
 ```fa planned
--- In another file
+-- In a neighboring file
+use people = folder.people
+
 function restart = () mutates people => {
 	use ana = people.add({ name = "Ana" })
 	people = []
@@ -347,7 +351,7 @@ Only the top-level code of its file can read a module reference into a changing 
 
 ## Shadowing
 
-Declaring a name that already exists in an **enclosing** scope shadows it for the rest of the current scope.
+Declaring a name that already exists in an **enclosing** scope shadows it for the rest of the current scope. This applies to `use` aliases too. The [module path prefixes](/architecture/modules#name-lookup) `folder`, `root`, `library`, `deps` and `std` cannot be shadowed.
 
 ```fa
 let value = 1

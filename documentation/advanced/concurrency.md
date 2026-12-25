@@ -450,7 +450,9 @@ export type = {
 
 Creating a value of a worker type starts a new thread. From the caller's side, every method of a worker behaves like an `async` function: it can be called, awaited, or started.
 
-```fa
+```fa planned
+use MathWorker = folder.MathWorker
+
 async function main = () => {
 	-- Create worker instances: each one runs in its own thread
 	mutable worker1 = MathWorker { numbers = [1, 2, 3, 4, 5] }

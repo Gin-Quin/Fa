@@ -28,6 +28,8 @@ A test is declared with the `test` keyword, followed by its name and its body:
 
 ```fa
 -- math.test.fa
+use math = folder.math
+
 test "adds two numbers" {
 	assert math.add(2, 3) == 5
 }
@@ -42,7 +44,7 @@ Tests are written at the top level of a `*.test.fa` file, or in its namespaces (
 
 Tests can only be declared in test files. Two tests with the same name in the same namespace are a compile error.
 
-The code under test is available implicitly, by the usual [module](/architecture/modules) rules: `math.test.fa` sits next to `math.fa`, so `math` is in scope.
+Tests follow the usual [module rules](/architecture/modules). The alias above lets both tests call `math.add`. You can also write `folder.math.add` directly. The name `math.test.fa` grants no special access to `math.fa`.
 
 ## Assertions
 
@@ -73,7 +75,7 @@ A test body can propagate errors with `try`: if an error escapes the test, the t
 
 ```fa
 test "reads a valid port" {
-	let port = try readPort("8080")
+	let port = try folder.readPort("8080")
 
 	assert port == 8080
 }
@@ -82,6 +84,8 @@ test "reads a valid port" {
 To check that a function fails, handle the error with `catch`:
 
 ```fa
+use { readPort, PortError } = folder
+
 test "rejects an invalid port" {
 	let port = readPort("not a number") catch error => when error is {
 		PortError.InvalidNumber => -1
@@ -97,6 +101,8 @@ test "rejects an invalid port" {
 When the code under test has [requirements](/advanced/requirements), the test provides them with `provide`, exactly like application code does:
 
 ```fa planned
+use { Session, greeting } = folder
+
 test "greets the current user" {
 	provide Session = { user = { id = "42", name = "Ada" } }
 
@@ -107,6 +113,8 @@ test "greets the current user" {
 This is how dependencies are replaced by test doubles: a requirement whose type is a service (a type whose fields are function pointers) can be provided with a fake implementation.
 
 ```fa planned
+use { ScoreApi, loadScore } = folder
+
 test "loads the score from the API" {
 	provide ScoreApi = {
 		fetchScore = (id: String) => 42
@@ -120,7 +128,7 @@ test "loads the score from the API" {
 
 ## Grouping
 
-Nest namespaces to group related tests:
+In the same `math.test.fa`, the `math` alias also works in nested namespaces.
 
 ```fa
 namespace addition = {
@@ -153,9 +161,9 @@ A test body is an ordinary block. Each test starts with fresh module values. Set
 
 ```fa planned
 test "writes to the database" {
-	mutable database = testDatabase()
+	mutable database = folder.testDatabase()
 
-	database.insert(User { name = "Ana" })
+	database.insert(folder.User { name = "Ana" })
 
 	assert database.count() == 1
 } -- `database` is destroyed here
@@ -179,7 +187,7 @@ A test body is an asynchronous context, like the body of an `async function`: it
 
 ```fa planned
 test "fetches a profile" {
-	let profile = try await loadProfile(42)
+	let profile = try await folder.loadProfile(42)
 
 	assert profile.id == 42
 }
@@ -191,7 +199,7 @@ A test declared with `@test` runs during compilation, on the compile-time interp
 
 ```fa planned
 @test "the version parses" {
-	let version = try parseVersion("1.2.3")
+	let version = try folder.parseVersion("1.2.3")
 
 	assert version.major == 1
 }

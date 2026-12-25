@@ -202,3 +202,222 @@ fn empty_patterns_are_checked_in_their_scope_without_becoming_statements() {
 	assert_eq!(errors(&checked), ["E-DECL-1"]);
 	assert!(!checked.diagnostics[0].message.contains("default"));
 }
+
+#[test]
+fn namespace_names_are_reserved_for_bindings_but_not_for_fields() {
+	for name in ["folder", "root", "library", "deps", "std"] {
+		let path = format!("library/{name}.fa");
+		for (path, code) in [
+			(path.as_str(), "export = 3".to_owned()),
+			(
+				"library/example.fa",
+				format!("let {name} = 3\nexport = {name}"),
+			),
+			(
+				"library/example.fa",
+				format!("export function = ({name}: Integer) => {name}"),
+			),
+			(
+				"library/example.fa",
+				format!("use {name} = folder\nexport = 1"),
+			),
+			(
+				"library/example.fa",
+				format!("export function = () => {{ let {name} = 1\n{name} }}"),
+			),
+			(
+				"library/example.fa",
+				format!("export function = <{name}: Integer>() => {name}"),
+			),
+			(
+				"library/example.fa",
+				format!("let {{ {name} }} = {{ {name} = 3 }}\nexport = {name}"),
+			),
+		] {
+			let checked = package(&[(path, &code)], path);
+			assert_eq!(
+				errors(&checked),
+				["MOD019"],
+				"{path} {code} {:?}",
+				checked.diagnostics
+			);
+			assert!(
+				checked
+					.diagnostics
+					.iter()
+					.all(|d| d.code != Some("W-DECL-1"))
+			);
+		}
+		let path = "library/example.fa";
+		let source = format!("let item = {{ {name} = 1 }}\nexport = item.{name}");
+		let checked = package(&[(path, &source)], path);
+		assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+	}
+}
+
+#[test]
+fn a_package_cannot_import_bare_names_from_another_file() {
+	let path = "library/reports/summary.fa";
+	for (source, suggestion) in [
+		("export = total", "folder.total"),
+		("export = count", "root.count"),
+		("export = folder.count", "no member named"),
+		("export = root.total", "no member named"),
+	] {
+		let checked = package(
+			&[
+				("library/count.fa", "export = 1"),
+				("library/reports/total.fa", "export = 2"),
+				(path, source),
+			],
+			path,
+		);
+		assert_eq!(
+			errors(&checked),
+			["E-DECL-1"],
+			"{source} {:?}",
+			checked.diagnostics
+		);
+		assert!(
+			checked.diagnostics[0].message.contains(suggestion),
+			"{source} {:?}",
+			checked.diagnostics
+		);
+	}
+}
+
+#[test]
+fn checking_a_string_uses_the_same_paths_as_checking_a_standalone_file() {
+	let tree = fa_parser::parse(
+		"use { total } = root\nuse local = folder\nconsole.log(total, local.total)\n",
+	);
+	let checked = fa_checker::check_file(&tree, Target::JavaScript, "scripts/total.fa");
+	assert_eq!(
+		errors(&checked),
+		["E-DECL-1", "E-DECL-1"],
+		"{:?}",
+		checked.diagnostics
+	);
+	assert!(
+		checked
+			.diagnostics
+			.iter()
+			.all(|d| d.message.contains("no member named `total`"))
+	);
+	let tree = fa_parser::parse("export = 1\nconsole.log(folder.total, root.total)\n");
+	let checked = fa_checker::check_file(&tree, Target::JavaScript, "scripts/total.fa");
+	assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+}
+
+#[test]
+fn a_missing_member_in_a_pattern_is_reported_once_at_the_alias() {
+	for pattern in ["missing", "missing as value", "missing { value }"] {
+		let path = "library/read.fa";
+		let value = if pattern == "missing" {
+			"missing"
+		} else {
+			"value"
+		};
+		let code = format!("use {{ {pattern} }} = folder\nexport = {value}");
+		let checked = package(&[(path, &code)], path);
+		assert_eq!(
+			errors(&checked),
+			["E-DECL-1"],
+			"{pattern} {:?}",
+			checked.diagnostics
+		);
+		assert!(
+			checked.diagnostics[0]
+				.message
+				.contains("no member named `missing`")
+		);
+	}
+}
+
+#[test]
+fn old_type_paths_and_missing_generic_members_identify_the_unresolved_name() {
+	let path = "library/check.fa";
+	for (ty, message) in [
+		("Box<Integer>", "folder.Box"),
+		("models.Box<Integer>", "folder.models"),
+		("models.nested.Point", "folder.models"),
+		(
+			"folder.models.Missing<Integer>",
+			"no member named `Missing`",
+		),
+	] {
+		let source = format!("export function = (item: {ty}) => item");
+		let checked = package(
+			&[
+				("library/Box.fa", "export type<Item> = { value: Item }"),
+				(
+					"library/models/Box.fa",
+					"export type<Item> = { value: Item }",
+				),
+				(
+					"library/models/nested/Point.fa",
+					"export type = { x: Integer }",
+				),
+				(path, &source),
+			],
+			path,
+		);
+		assert_eq!(
+			errors(&checked),
+			["E-DECL-1"],
+			"{ty} {:?}",
+			checked.diagnostics
+		);
+		assert!(
+			checked.diagnostics[0].message.contains(message),
+			"{ty} {:?}",
+			checked.diagnostics
+		);
+	}
+}
+
+#[test]
+fn a_block_alias_distinguishes_a_missing_module_path_from_a_local_reference() {
+	let path = "library/read.fa";
+	for binding in ["use result = other", "use { result } = other"] {
+		for (local, code) in [
+			("", "E-DECL-1"),
+			("let other = { result = 1 }\n", "E-LEVEL-1"),
+		] {
+			let source =
+				format!("export function = (): Integer => {{\n{local}{binding}\nresult\n}}");
+			let checked = package(&[("library/other.fa", "export = 3"), (path, &source)], path);
+			assert_eq!(
+				errors(&checked),
+				[code],
+				"{source} {:?}",
+				checked.diagnostics
+			);
+			assert_eq!(
+				checked
+					.diagnostics
+					.iter()
+					.any(|d| d.message.contains("folder.other")),
+				local.is_empty()
+			);
+		}
+	}
+}
+
+#[test]
+fn an_alias_conflicts_with_a_local_declaration_but_an_explicit_path_does_not() {
+	let path = "library/read.fa";
+	let check = |code: &str| {
+		package(
+			&[
+				("library/count.fa", "export function = (): Integer => 4"),
+				(path, code),
+			],
+			path,
+		)
+	};
+	let valid = check("function count = () => 1\nexport = count() + folder.count()");
+	assert!(valid.diagnostics.is_empty(), "{:?}", valid.diagnostics);
+	let conflict = check("function count = () => 1\nuse count = folder.count\nexport = count()");
+	assert_eq!(errors(&conflict), ["E-DECL-2"]);
+}

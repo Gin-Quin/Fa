@@ -82,7 +82,9 @@ impl<'tree> Checker<'tree> {
 		try_span: Option<SourceSpan>,
 	) -> Option<Bindings> {
 		let Some(kind) = declaration_kind(kind) else {
-			self.later(REFERENCE_BINDING, self.span(pattern));
+			if kind != DeclarationKind::Use || !self.unknown_alias_source(Some(body), source) {
+				self.later(REFERENCE_BINDING, self.span(pattern));
+			}
 			self.recover_pattern(body, pattern);
 			return None;
 		};

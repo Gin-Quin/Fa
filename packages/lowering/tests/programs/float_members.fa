@@ -1,10 +1,10 @@
 function measure = (left: Float, right: Float, single: Float32): Boolean => {
 	let undefined = (left / right).isNaN()
 	let rounded = single.round()
-	let root: Float = single.sqrt()
+	let squareRoot: Float = single.sqrt()
 	let doubled = Float.maxValue * 2.0
 	let bounded = rounded < Float32.maxValue
-	console.log(rounded, root, doubled, bounded, Int8.minValue, Float32.epsilon)
+	console.log(rounded, squareRoot, doubled, bounded, Int8.minValue, Float32.epsilon)
 	undefined
 }
 console.log(measure(0.0, 0.0, 2.5))

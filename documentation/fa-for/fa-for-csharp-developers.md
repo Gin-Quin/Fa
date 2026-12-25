@@ -35,7 +35,7 @@ Fa is designed for AI agents as much as for humans: everything a function does �
 | `try { ... } catch { ... }` | `try call()` to propagate, `call() catch error => ...` to handle |
 | `Debug.Assert(x == y)` | `assert x == y` |
 | `using var f = ...;` | `let f = ...` — every value is released at the end of its scope |
-| `using System.Linq;` | nothing — files see their siblings |
+| `using System.Linq;` | Collection methods are built in. See [module aliases](/architecture/modules#shortening-paths-with-destructuring). |
 
 ## Records without the ceremony
 

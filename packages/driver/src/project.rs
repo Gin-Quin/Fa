@@ -2,12 +2,12 @@
 //! lookup, the parser owns locations and the checker owns name resolution.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use fa_codebase_parser::{Codebase, FileKind, Layout, Root, SourceFile};
+use fa_codebase_parser::{Codebase, FileKind, Root, SourceFile};
 
 use crate::{Compilation, InternalError, Target, finish};
 
@@ -21,7 +21,7 @@ pub struct Project {
 impl Project {
 	/// Index the possible neighbors and load the standalone entry.
 	pub fn standalone(path: &Path) -> io::Result<Self> {
-		let (codebase, entry) = Codebase::scan_standalone_with(path, mentioned_names)?;
+		let (codebase, entry) = Codebase::scan_standalone(path)?;
 		let directory = path.parent().unwrap_or(Path::new(""));
 		Self::load(directory, codebase, entry)
 	}
@@ -67,14 +67,6 @@ impl Project {
 			.map(|path| path.to_string_lossy())
 			.collect();
 		let file = paths[self.entry].as_ref();
-		if self.codebase.layout == Layout::Standalone && self.paths.len() == 1 {
-			return crate::compile_with_overflow_checks(
-				&self.sources[&self.entry],
-				file,
-				target,
-				overflow_checks,
-			);
-		}
 		let evaluating = matches!(
 			self.codebase.files[self.entry].kind,
 			FileKind::Configuration(_)
@@ -131,27 +123,4 @@ fn unreadable(path: &Path, error: io::Error) -> Compilation {
 		program: None,
 		source_map: fa_parser::SourceMap::new(""),
 	}
-}
-
-/// Names after the first component of an access are looked up on their
-/// receiver. Only the first component can name a sibling or a root.
-pub(super) fn mentioned_names(source: &str) -> HashSet<String> {
-	use fa_parser::Node;
-	let tree = fa_parser::parse(source);
-	let mut members = HashSet::new();
-	for node in &tree.nodes {
-		if let Node::Access { operands } | Node::OptionalAccess { operands } = node {
-			members.extend(operands.iter().skip(1).copied());
-		}
-	}
-	tree.nodes
-		.iter()
-		.enumerate()
-		.filter_map(|(index, node)| match node {
-			Node::Identifier { name } if !members.contains(&index) => {
-				Some(tree.name(*name).to_owned())
-			}
-			_ => None,
-		})
-		.collect()
 }

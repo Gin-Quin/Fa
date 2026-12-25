@@ -41,11 +41,11 @@ export = total
 
 - A bare `name = value` assigns an existing `mutable` value. Assigning to an undeclared name is an error.
 - A module-level value (declared at the top of a module, or as a namespace member) lives as long as the program, at a stable address. Unlike a parameter, a `mutable` one can be replaced, even if it is a primitive. A function that modifies it declares it in its effects (`mutates people.size`).
-- Shadowing a name of an enclosing scope is allowed; redeclaring a name in the same scope is an error, except for an invalidated (or maybe invalidated) `use` reference, which is declared again. A redeclaration inside an inner block only lasts until the end of that block. The right-hand side of a declaration never sees the name being declared.
+- Inner scopes can shadow outer names except the [module path prefixes](#modules). Redeclaring a name in the same scope is an error, except for an invalidated (or maybe invalidated) `use` reference, which is declared again. A redeclaration inside an inner block only lasts until the end of that block. The right-hand side of a declaration never sees the name being declared.
 - An unannotated binding has the widened type of its value (`let x = 42` is an `Integer`, `let s = "ready"` a `String`); the compiler also keeps what it knows about the value (its exact literal, its range, its narrowed member) until the place is mutated. An annotated binding has the annotated type. `static` values keep their literal type.
 - A `use` alias designates the same place for its whole life. A `mutable use` alias can be moved to another place of the same type with `reuse best = player`: `reuse` is a statement, not a declaration, and `=` still writes into the designated value. A `mutable use` is moved with `reuse` after an invalidation, instead of being declared again.
 - Every value is destroyed at the end of its scope. `use` only creates an alias: it never copies, and it does not change when the value is destroyed.
-- `use` takes a place (`use a = user.address`) or a call that returns a reference (`use p = people.add(...)`, `use s = scores.get("ana")`, an optional reference). Any other expression is an error (`use x = 5`). `use` on a place that holds a reference designates its target, not the field: `use next = node.next` is not changed by a later write to `node.next`.
+- `use` can alias a namespace or a [module path](#modules). For references into values it takes a place (`use a = user.address`) or a call that returns a reference (`use p = people.add(...)`, `use s = scores.get("ana")`, an optional reference). Any other expression is an error (`use x = 5`). `use` on a place that holds a reference designates its target, not the field: `use next = node.next` is not changed by a later write to `node.next`.
 
 See [declaring values](/values/declaring-values).
 
@@ -57,7 +57,7 @@ mutable { a } = object
 use { a } = object                               -- aliases
 let [first, second] = array
 let (number, name) = tuple
-use { Button as UIButton, Card } = ui.components  -- aliases of namespace members
+use { format as display } = utils                -- local namespace member
 ```
 
 Destructuring also works in loops (`for { name, age } in people`) and in parameters (`({ x, y }: Point)`).
@@ -716,6 +716,8 @@ See [foreign code](/advanced/foreign-code).
 
 ```fa
 -- math.test.fa
+use { add } = folder.math
+
 test "adds two numbers" {
 	assert add(2, 3) == 5
 }
@@ -728,9 +730,13 @@ namespace division = {
 
 test skip "not ready yet" { }
 test only "the one I am debugging" { }
+```
 
+Level 7 adds compile-time tests.
+
+```fa planned
 @test "runs at compile time" {
-	assert add(2, 3) == 5
+	assert folder.math.add(2, 3) == 5
 }
 ```
 
@@ -750,31 +756,36 @@ export mutable: Pool<Person> = []  -- other files can modify it
 export type = { ... }
 export function = (x: Integer): Integer => x
 export namespace = { ... }
-
-use { formatDate } = utils
-use { Button as UIButton, Card } = ui.components
-library.greet("Ada")  -- from a file of `application/`
 ```
 
-- One export per file, named after the file; inside the file, its own name designates its export. A file of `library/` or `application/` without an export is an error. An exported value is deeply immutable, unless it is exported with `export mutable`. The export forms are `export =`, `export mutable`, `export type`, `export function`, `export async function` and `export namespace`.
+```fa
+-- Inside application/main.fa
+use { User, validate } = folder
+use { formatDate } = root.utils
+use { Button as UIButton, Card } = deps.ui.components
+use greet = library.greet
+```
+
+- Each module exports one entity named after its file. The same name designates the export inside that file. Standalone programs and scripts can omit the export. Tests export nothing. An exported value is deeply immutable, unless it is exported with `export mutable`. The export forms are `export =`, `export mutable`, `export type`, `export function`, `export predicate`, `export async function` and `export namespace`.
 - A file name must be a valid identifier; names that differ only by case are an error.
-- Sibling files and folders are available with no declaration; folders are namespaces, and `(folder)` groups files without creating a namespace. Files of a parent folder are not accessible.
-- Root files and folders are available everywhere in their own root (`library/` or `application/`). `application/` sees `library/` only through the `library` namespace.
-- Names are looked up in the local scopes, then among the siblings (including the contents of `(group)` folders), then among the root entries, then in the dependencies, then in the prelude (`console` with `log` and `error`, `Task`, `Math`, the built-in types and errors, and the `std` namespace). A `use` of a module path (`use { formatDate } = utils`) aliases a name and is never invalidated. Two entries with the same name at the same level are an error.
+- A bare name resolves in the file's lexical scopes, including `use` aliases and the file's own export name, then in the [prelude](/architecture/modules#prelude). Other files require an explicit path or a `use` alias. A missing member is an error. Lookup never falls back to another namespace.
+- `folder` selects the current logical folder. `root` selects its source root (`library/`, `application/`, `scripts/` or a standalone entry's directory). Use `root` to reach another branch of the tree.
+- `library` reaches the package library from the application and scripts. `deps` selects package dependencies by key. `std` is the standard library. Tests use the paths of their source tree.
+- These five prefixes cannot be shadowed. A module alias keeps the original declaration's identity and access rights. Two entries with the same name in one namespace are an error. `root.farm` and `deps.farm` can coexist.
 - Module-level values are initialized in dependency order, and destroyed in reverse order at exit; a cycle between their initializers is an error. Statements other than declarations are only allowed at the top of standalone files and scripts.
 - `#name` members are private.
-- `*.test.fa`, `*.worker.fa` and `*.foreign.fa` files are named by the part before their suffix; test files are never names.
+- `*.worker.fa` and `*.foreign.fa` files are named by the part before their suffix. Test files (`*.test.fa`) never introduce names.
 - `application/main.fa` exports the entry function. It may be `async`, take `arguments: Array<String>` (empty on `web`; `arguments.get(0)` is the first argument) and return an exit code (`Integer`, ignored on `web`); its errors are declared with `throws`, its other effects are inferred. The top level of a standalone file or a script sees the same implicit `arguments`.
 - A `mutable` member of an exported namespace can be read by every file but written only by its own file. `state`, `derived` and `static` values can't be exported, and `state` and `derived` values can't be declared in a namespace. A generic export is written `export type<First, Second> = ...` or `export function = <Item>(...) => ...`.
 - `(group)` folders can appear at any level: their contents merge into the parent folder. See [name lookup](/architecture/modules#name-lookup) and the [prelude](/architecture/modules#prelude).
 
-See [modules](/architecture/modules).
+See [modules](/architecture/modules) for examples and the current compiler status. Standard library APIs such as `use { now } = std.time` are planned.
 
 ### Projects
 
 | Level | Contents |
 | --- | --- |
-| Standalone file | a `.fa` file; sibling files and folders are available, parent files are not |
+| Standalone file | an entry file and its referenced modules under the entry file's directory |
 | Package | `package.fa`, `dependencies.fa`, `library/`, `application/`, `scripts/` |
 | Workspace | `workspace.fa` and `packages/` (scanned recursively) |
 
@@ -801,7 +812,7 @@ export = {
 - Targets: `web`, `bun`, `node`, `native`, `wasm`. Default: `web`, `bun`, `native`.
 - The workspace configuration provides defaults that packages override field by field.
 - Versions: `@4`, `@4.2`, `@4.2.1`, matched against the semver Git tags of the repository. One version is chosen per repository and major version; the dependencies of a dependency are not visible. Resolved versions are locked in one `dependencies.lock` per workspace, package or standalone file, with SHA-256 content hashes.
-- A configuration file never uses the dependencies it declares. A dependency is a `DependencySource`: a string, or `{ source, generate }`.
+- A configuration file uses `folder` for adjacent helpers and can reach workspace helpers through `workspace` from a package. It cannot use `deps`. A `DependencySource` is either a string or `{ source, generate }`.
 
 See [packages](/architecture/packages), [workspaces](/architecture/workspaces), [configuration](/architecture/configuration), [dependencies](/architecture/dependencies).
 

@@ -1,0 +1,4 @@
+export mutable = do {
+	console.log("init")
+	4
+}

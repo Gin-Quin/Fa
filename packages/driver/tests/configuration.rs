@@ -32,7 +32,7 @@ fn computed_configuration_merges_written_fields_and_bun_overrides() {
 				"packages/tool/package.fa",
 				r#"function platform = (): String => "bun"
 export = {
-	name = label
+	name = folder.label
 	targets = [platform()]
 	entry = "application/server.fa"
 	build = { minify = false }
@@ -188,14 +188,17 @@ fn package_settings_can_use_the_workspace_namespace_and_local_helpers() {
 	let root = project(
 		"configuration-workspace-namespace",
 		&[
-			("workspace.fa", "export = { targets = shared.targets }\n"),
+			(
+				"workspace.fa",
+				"export = { targets = folder.shared.targets }\n",
+			),
 			(
 				"shared.fa",
 				"export = { targets = [\"bun\"], output = \"generated\" }\n",
 			),
 			(
 				"packages/tool/package.fa",
-				"export = { name = label, build = { output = workspace.shared.output } }\n",
+				"export = { name = folder.label, build = { output = workspace.shared.output } }\n",
 			),
 			("packages/tool/label.fa", "export = \"tool\"\n"),
 		],
@@ -281,7 +284,7 @@ export = options"#,
 				"packages/inherit/package.fa",
 				r#"let config: PackageConfiguration = {
 	name = "inherit"
-	build = settings
+	build = folder.settings
 	test = { include = ["tests/*.test.fa"] }
 }
 export = config"#,

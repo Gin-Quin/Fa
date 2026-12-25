@@ -1,3 +1,5 @@
+use numbers = folder.numbers
+
 console.log(numbers.base, numbers.nested.one, numbers.show(), numbers.nested.read())
 -- prints: 40 1 A41 41
 let read = numbers.nested.read

@@ -39,7 +39,7 @@ fa new package myPackage
 | `application/` | the runnable program; `application/main.fa` is its [entry point](/architecture/modules#the-entry-point) |
 | `scripts/` | one-off scripts, run with `fa run` (for example `fa run scripts/seed.fa`) |
 
-A script is run like a [standalone file](/architecture/overview#standalone-files): its top-level statements run in order, it receives its command-line arguments in `arguments`, and the folder `scripts/` is its root. It also sees the `library` namespace and the dependencies of the package, like the files of `application/`.
+Like a [standalone file](/architecture/overview#standalone-files), a script runs its top-level statements in order and receives its command-line arguments in `arguments`. It uses `root` for `scripts/`, `folder` for its own folder, `library` for the package library and `deps` for package dependencies.
 
 :::tip
 If you're writing a library, you can omit the `application/` folder.
@@ -59,7 +59,7 @@ A package that has both is a common and useful shape: the library holds the logi
 
 ## Library and application roots
 
-The `library/` and `application/` directories are two separate roots: the files of `application/` don't see the files of `library/` implicitly.
+The `library/` and `application/` directories are separate source roots. In `application/main.fa`, `root.math` selects `application/math.fa`. In `library/`, the same path selects `library/math.fa`.
 
 To use the library from the application, use the `library` namespace:
 
@@ -71,7 +71,7 @@ export function = () => {
 }
 ```
 
-Inside each root, files are accessed through [implicit namespaces](/architecture/modules). The dependencies of the package are available in both roots. The files of `library/` never see the files of `application/`, and a package without a `library/` directory has no `library` namespace.
+Both trees use [explicit paths](/architecture/modules#import-rules). Use `folder` for neighbors, `root` for the current tree and `deps` for package dependencies. The files of `library/` never see the files of `application/`, and a package without a `library/` directory has no `library` namespace.
 
 ## Tests
 
@@ -83,7 +83,7 @@ library/
 └── math.test.fa
 ```
 
-Test files can live in `library/` and in `application/`, and see the names of their folder like any other file. They are excluded from builds. See [testing](/architecture/testing).
+Test files in `library/` and `application/` use the same paths as other files. Here `math.test.fa` uses `folder.math`. Builds exclude test files. See [testing](/architecture/testing).
 
 ## Commands
 

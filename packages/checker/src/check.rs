@@ -3,8 +3,9 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::path::Path;
 
-use fa_codebase_parser::Codebase;
+use fa_codebase_parser::{Codebase, Layout};
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
 
 use crate::checked::{
@@ -62,7 +63,7 @@ pub struct Checker<'tree> {
 }
 
 /// The names of the prelude (`documentation/architecture/modules.md#prelude`), by the level
-/// that brings them. Lexical names have priority over every prelude name.
+/// that brings them. Module namespaces have reserved names.
 const PRELUDE: &[(u8, &str)] = &[
 	(0, "Boolean Integer String Void console"),
 	(
@@ -84,6 +85,10 @@ const PRELUDE: &[(u8, &str)] = &[
 		"CArray CStruct Columnar GrowingColumnar GrowingPool Pool Schema",
 	),
 ];
+
+fn reserved_namespace(name: &str) -> bool {
+	matches!(name, "folder" | "root" | "library" | "deps" | "std")
+}
 
 pub fn prelude_level(name: &str) -> Option<u8> {
 	PRELUDE
@@ -124,7 +129,21 @@ pub fn is_test_file(file: &str) -> bool {
 
 /// Only test files admit tests and forbid top-level statements.
 pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked {
-	check_sources(tree, || Modules::single(file), &[tree.root], 0, target)
+	// A caller supplying just the source still has a root folder containing
+	// the entry. No other file on disk belongs to this compilation.
+	let name = Path::new(file)
+		.file_name()
+		.and_then(|name| name.to_str())
+		.filter(|name| name.ends_with(".fa") && !name.starts_with('.'))
+		.unwrap_or("main.fa");
+	let codebase = Codebase::from_paths(Layout::Standalone, [name], Some(name));
+	check_sources(
+		tree,
+		|| Modules::project(&codebase, &[0], &[]),
+		&[tree.root],
+		0,
+		target,
+	)
 }
 
 /// Check independently parsed files in the order of the codebase.
@@ -188,6 +207,7 @@ fn check_sources<'tree>(
 		}
 		let candidate = checker.finish(body, tests);
 		if checker.error_types.complete() {
+			checker.report_folder_conflicts(roots);
 			return checker.validated(executable.unwrap_or(candidate));
 		}
 		// Symbolic instances used to validate unused generic declarations
@@ -372,17 +392,23 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// Resolve built-ins last, after lexical declarations, aliases and files.
+	/// Resolve built-ins after lexical declarations and aliases.
 	pub fn sees_prelude(&self, body: &Body, name: &str) -> bool {
 		body.lookup(name).is_none() && !self.modules.has_binding(name)
 	}
 
-	pub fn warn_shadow(&mut self, name: Name) {
-		self.warn_shadow_at(self.text(name), name.span());
+	pub fn check_binding(&mut self, name: Name) {
+		self.check_binding_at(self.text(name), name.span());
 	}
 
-	fn warn_shadow_at(&mut self, text: &str, span: SourceSpan) {
-		if prelude_level(text).is_some()
+	fn check_binding_at(&mut self, text: &str, span: SourceSpan) {
+		if reserved_namespace(text) {
+			self.error(
+				codes::RESERVED_NAMESPACE,
+				format!("`{text}` is reserved for namespace access. Choose another name"),
+				span,
+			);
+		} else if prelude_level(text).is_some()
 			&& (text != "arguments" || self.modules.role() == crate::entry::Role::Standalone)
 			&& !self
 				.diagnostics
@@ -456,7 +482,7 @@ impl<'tree> Checker<'tree> {
 		kind: LocalKind,
 		value_type: Option<Type>,
 	) -> Option<crate::checked::LocalId> {
-		self.warn_shadow_at(&text, span);
+		self.check_binding_at(&text, span);
 		// a module value shares its scope with the functions and the types
 		let is_function =
 			|local: &LocalState| local.is_module_value && self.duplicate_declaration(&local.name);
@@ -486,6 +512,20 @@ impl<'tree> Checker<'tree> {
 			.find(|name| self.text(*name) == text && self.modules.owns(*name))
 	}
 
+	/// A neighboring module can help explain a failed lookup without making
+	/// its name visible in the caller's scope.
+	pub fn suggest_module(&mut self, name: &str, span: SourceSpan) -> bool {
+		let Some(path) = self.modules.suggested_path(name) else {
+			return false;
+		};
+		let mut message = format!("`{name}` is not declared. Use `{path}`");
+		if !reserved_namespace(name) {
+			message.push_str(&format!(" or declare `use {name} = {path}`"));
+		}
+		self.error(codes::UNDECLARED, message, span);
+		true
+	}
+
 	/// Reports a name that is neither a local nor a function.
 	pub fn unknown_name(&mut self, body: &Body<'tree>, name: &str, span: SourceSpan) {
 		if self.modules.refused(name) {
@@ -509,6 +549,9 @@ impl<'tree> Checker<'tree> {
 			}
 			Some(_) => self.type_as_value(span),
 			None => {
+				if self.suggest_module(name, span) {
+					return;
+				}
 				let advice = if !body.pending_parameters.is_empty() {
 					"a default can read only parameters declared before it"
 				} else if body.return_rule == ReturnRule::Initializer {
@@ -673,10 +716,8 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		if let Some((target, _)) = syntax::application(self.tree, index) {
-			if let View::Access(operands) = syntax::view(self.tree, target)
-				&& self.later_namespace(None, operands)
-			{
-				return None;
+			if let View::Access(operands) = syntax::view(self.tree, target) {
+				self.qualified(None, operands)?;
 			}
 			let known = self.referenced_declaration(None, target).is_some()
 				|| syntax::identifier(self.tree, target).is_some_and(|name| {
@@ -691,7 +732,7 @@ impl<'tree> Checker<'tree> {
 					"This declaration takes no generic arguments",
 					span,
 				);
-			} else {
+			} else if !self.suggest_type_path(target) {
 				self.error(
 					codes::UNKNOWN_TYPE,
 					"This name does not identify a generic type",
@@ -726,6 +767,7 @@ impl<'tree> Checker<'tree> {
 						);
 						return None;
 					}
+					None if self.suggest_type_path(index) => return None,
 					None if operands.len() == 2 => {
 						(self.written_type(operands[0], false)?, &operands[1])
 					}
@@ -837,6 +879,9 @@ impl<'tree> Checker<'tree> {
 					return Some(Type::Tagged(id));
 				}
 				if self.later_type(name, span) {
+					return None;
+				}
+				if prelude_level(name).is_none() && self.suggest_module(name, span) {
 					return None;
 				}
 				let message = match name {

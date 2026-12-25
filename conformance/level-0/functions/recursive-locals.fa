@@ -8,8 +8,8 @@ function visit = (depth: Integer): String => {
 	label
 }
 
-let root = visit(2)
-console.log("leave", root)
+let firstLabel = visit(2)
+console.log("leave", firstLabel)
 -- prints: enter level 2
 -- prints: enter level 1
 -- prints: enter level 0

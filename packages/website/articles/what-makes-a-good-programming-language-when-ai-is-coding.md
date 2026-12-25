@@ -202,7 +202,7 @@ A human compiles when a piece of work is done. An agent compiles after almost ev
 
 It has to stay short on big projects, and this is decided by the design of the language more than by the compiler:
 
-- **A file is a module.** Each Fa file exports one thing, and there are no imports to resolve.
+- **A file is a module.** Each Fa module exports one thing. Explicit paths such as `folder.parse` and `root.parse` keep a call bound to its intended module when a neighbor is added.
 - **A module is read through its interface.** The other files only see what it exports: its types and its signatures. A signature says everything a caller needs to know, including the errors (`throws`) and the mutations (`mutates`).
 - **A change stops where the interface stops changing.** When the body of a function changes, only its file is analyzed again. When a signature changes, the files that read it are analyzed again, in parallel.
 

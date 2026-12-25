@@ -4,8 +4,8 @@ let rounded = value.round()
 let down = value.floor()
 let up = value.ceil()
 let magnitude = value.abs()
-let root = value.sqrt()
-console.log(rounded, down, up, magnitude, root)
+let squareRoot = value.sqrt()
+console.log(rounded, down, up, magnitude, squareRoot)
 -- prints: 3 2 3 2.5 1.5811388300841898
 console.log(2.5.round(), (-2.5).round(), (-2.7).truncate(), (-1.5).abs(), 2.0.sqrt())
 -- prints: 3 -3 -2 1.5 1.4142135623730951

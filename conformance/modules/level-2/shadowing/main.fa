@@ -1,2 +1,2 @@
-let result = tools.reader()
-console.log(result, count()) -- prints: 5 11
+let result = folder.tools.reader()
+console.log(result, root.count()) -- prints: 5 11

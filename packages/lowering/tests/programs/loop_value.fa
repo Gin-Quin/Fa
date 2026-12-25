@@ -1,4 +1,4 @@
-function root = (target: Integer): Integer => {
+function squareRoot = (target: Integer): Integer => {
 	mutable candidate = 1
 	let found = loop {
 		if candidate * candidate >= target {
@@ -17,4 +17,4 @@ function steps = (limit: Integer): Integer => {
 		}
 	}
 }
-console.log(root(50), steps(3))
+console.log(squareRoot(50), steps(3))

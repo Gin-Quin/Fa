@@ -1,11 +1,11 @@
 -- The condition of the `while` narrows its body, and each round searches again.
 function nextSquare = (after: Integer, limit: Integer): Integer? => {
-	mutable root = 1
-	while root * root <= limit {
-		if root * root > after {
-			return root * root
+	mutable factor = 1
+	while factor * factor <= limit {
+		if factor * factor > after {
+			return factor * factor
 		}
-		root += 1
+		factor += 1
 	}
 	none
 }

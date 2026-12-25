@@ -139,9 +139,11 @@ export predicate = <Item>(items: Array<Item>, i: Integer) =>
 	i >= 0 and i < items.length
 ```
 
-A sibling file can use the exported condition in its own signature.
+A neighboring file can select the predicate through [`folder`](/architecture/modules#import-rules) and use it in its own signature.
 
 ```fa
+use isPosition = folder.isPosition
+
 function at = (items: Array<String>, index: Integer): String
 	where isPosition(items, index)
 => items[index]

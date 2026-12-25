@@ -1,3 +1,5 @@
+use counter = folder.counter
+
 use { count as visits, history, seen } = counter
 visits += 1                                -- error: EFF013
 history.push(1)                            -- error: EFF013

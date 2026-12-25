@@ -196,7 +196,7 @@ count = 1 -- assignment
 total = 1 -- error: `total` is not declared
 ```
 
-Shadowing a name of an enclosing scope is allowed; declaring the same name twice in the same scope is an error, except for a reference invalidated by a mutation, which is declared again (see [shadowing](/values/declaring-values#shadowing)).
+An inner scope can shadow an outer name. The [module path prefixes](/architecture/modules#name-lookup) `folder`, `root`, `library`, `deps` and `std` are protected against shadowing. Declaring the same name twice in the same scope is an error, except for a reference invalidated by a mutation, which is declared again (see [shadowing](/values/declaring-values#shadowing)).
 
 A few statements look like declarations but don't follow this shape: `reuse best = player` moves a [`mutable use`](/values/declaring-values#changing-what-a-reference-designates) reference, and the export of a file is written `export = value`, `export mutable: Type = value`, `export function = ...`, `export type = ...` or `export namespace = ...`, since it is named after the file (see [modules](/architecture/modules)).
 

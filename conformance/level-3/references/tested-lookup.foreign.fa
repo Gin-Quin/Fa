@@ -1,0 +1,29 @@
+-- Testing or matching a lookup reads the element where it is.
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+
+do {
+	mutable names: Map<String, Array<String>> = [("a", ["Ana"])]
+	console.log(names.get("a") is none, names.get("b") is none) -- prints: false true
+	when names.get("a") is {
+		none => console.log("none")
+		Array<String> as list => console.log(list) -- prints: ["Ana"]
+	}
+
+	let files = [File { name = "a" }]
+	console.log(files.get(0) is not none) -- prints: true
+	when files.get(1) is {
+		none => console.log("none") -- prints: none
+		File as file => console.log(file.name)
+	}
+	when [File { name = "b" }].get(0) is {
+		none => console.log("none")
+		File as { name } => console.log(name)
+	}
+	-- prints: b
+	-- prints: close b
+	console.log("end") -- prints: end
+}
+-- prints: close a

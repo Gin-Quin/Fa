@@ -68,6 +68,7 @@ pub(super) fn classify(
 fn collect(flow: &Flow<'_>, places: &Places, uses: &mut [Use]) {
 	let mut last = vec![0; uses.len()];
 	let mut writes = vec![Vec::new(); uses.len()];
+	let mut renamed = Vec::new();
 	for (i, &statement) in flow.steps.iter().enumerate() {
 		for read in places.access(statement).reads {
 			last[read.place.local.index()] = i;
@@ -101,14 +102,25 @@ fn collect(flow: &Flow<'_>, places: &Places, uses: &mut [Use]) {
 			if let Some(place) = input.place()
 				&& place.path.is_empty()
 			{
-				let usage = &mut uses[place.local.index()];
+				let source = place.local.index();
 				if matches!(input, Operand::Copy(_)) {
-					usage.copied = true;
+					uses[source].copied = true;
+				} else if let Statement::Declare {
+					local,
+					value: Some(Value::Use(_)),
+				} = statement
+					&& uses[local.index()].eligible
+				{
+					renamed.push((source, local.index()));
 				} else {
-					usage.stored = true;
+					uses[source].stored = true;
 				}
 			}
 		}
+	}
+	// A second temporary only observes the first one, unless it is stored.
+	for (source, name) in renamed.into_iter().rev() {
+		uses[source].stored |= uses[name].stored;
 	}
 	// A forced receiver can precede an index or slice bound that writes
 	// the source. Mutations before the receiver (such as the previous

@@ -55,10 +55,10 @@ impl Convention {
 	}
 
 	/// How to call a function value, whose code is at this address.
-	pub fn of_value(code: String, signature: &FunctionType) -> Self {
+	pub fn of_value(code: impl Display, signature: &FunctionType) -> Self {
 		let parameters = signature.parameters.iter();
 		Self {
-			symbol: code,
+			symbol: code.to_string(),
 			has_environment: true,
 			result: Return::of(&signature.result, true),
 			fails: true,
@@ -102,6 +102,12 @@ impl Convention {
 	pub fn own_arguments(&self) -> impl Iterator<Item = Word> {
 		(self.parameters.iter().enumerate())
 			.map(|(position, machine)| Word::new(*machine, Self::argument(position)))
+	}
+
+	/// What the function receives, as its definition names it.
+	pub fn parameters(&self) -> String {
+		let inputs = self.inputs(Self::own_slots(), self.own_arguments());
+		list(&inputs).to_string()
 	}
 
 	/// Everything that the function receives, in order.
@@ -173,13 +179,7 @@ fn holds_function(value_type: &Type) -> bool {
 /// The function as its definition starts.
 impl Display for Convention {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
-		let answer = self.answer();
-		let inputs = self.inputs(Self::own_slots(), self.own_arguments());
-		write!(
-			output,
-			"internal {answer} {}({})",
-			self.symbol,
-			list(&inputs)
-		)
+		let (answer, parameters) = (self.answer(), self.parameters());
+		write!(output, "internal {answer} {}({parameters})", self.symbol)
 	}
 }

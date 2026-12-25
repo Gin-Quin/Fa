@@ -109,8 +109,17 @@ impl<'a> Body<'_, 'a> {
 	) -> Result<Option<Word>> {
 		let convention = &callee.convention;
 		let mut endings = Vec::new();
+		// The errors that this call receives, with their places.
+		let mut failures = Vec::new();
 		let arguments: Vec<_> = (operands.iter().zip(&callee.parameters))
-			.map(|(operand, parameter)| self.argument(operand, *parameter, &mut endings))
+			.map(|(operand, parameter)| match operand {
+				Operand::Forward(place) => {
+					let (argument, failure) = self.forward(place, parameter.1)?;
+					failures.push(failure);
+					Ok(argument)
+				}
+				_ => self.argument(operand, *parameter, &mut endings),
+			})
 			.collect::<Result<_>>()?;
 
 		// A register brings no result of a call that can fail.
@@ -118,10 +127,11 @@ impl<'a> Body<'_, 'a> {
 			.then(|| self.writer.temporary(callee.result));
 		let result = slot.or(own_slot.as_ref()).cloned();
 		let error = (callee.errors).map(|errors| (errors, self.error_place(errors)));
+		failures.extend(error.clone());
 		let slots = Slots {
 			environment: callee.environment,
 			result: result.unwrap_or_else(Word::null),
-			error: (error.as_ref()).map_or_else(Word::null, |(_, place)| place.clone()),
+			error: error.map_or_else(Word::null, |(_, place)| place),
 		};
 		let instruction = convention.call(slots, arguments);
 
@@ -129,7 +139,7 @@ impl<'a> Body<'_, 'a> {
 			_ if convention.fails => {
 				let status = self.writer.result(Machine::Pointer, instruction);
 				let crosses = convention.is_crossed && self.convention.is_crossed;
-				self.check(&status, error, crosses, &endings)?;
+				self.check(&status, &failures, crosses, &endings)?;
 				None
 			}
 			Return::Register(machine) => Some(self.writer.result(machine, instruction)),
@@ -224,7 +234,7 @@ impl<'a> Body<'_, 'a> {
 	}
 
 	/// Where a callee writes its error: directly in its final place when the types agree.
-	fn error_place(&mut self, errors: &Type) -> Word {
+	pub fn error_place(&mut self, errors: &Type) -> Word {
 		let (expected, receiver) = self.receiver();
 		if expected == errors {
 			receiver
@@ -233,17 +243,16 @@ impl<'a> Body<'_, 'a> {
 		}
 	}
 
-	/// Goes on after a call that succeeded. The failure of the callee, with its error at a place,
-	/// leaves for its handler. When another one can cross the call, it leaves the function with
-	/// its status, and the call that recognizes it stands above.
+	/// Goes on after a call that succeeded. `failures` are those that arrive here, and `crosses`
+	/// tells whether one can go further.
 	fn check(
 		&mut self,
 		status: &Word,
-		own: Option<(&Type, Word)>,
+		failures: &[(&Type, Word)],
 		crosses: bool,
 		endings: &[Ending],
 	) -> Result<()> {
-		if own.is_none() && !crosses {
+		if failures.is_empty() && !crosses {
 			return Ok(());
 		}
 		let [success, failure] = [(); 2].map(|()| self.writer.label());
@@ -251,27 +260,33 @@ impl<'a> Body<'_, 'a> {
 		self.writer.branch(&succeeded, &success, &failure);
 		self.writer.place(&failure);
 		self.end_all(endings)?;
-		match own {
-			Some((errors, place)) if crosses => {
-				let is_own = format!("icmp eq {status}, {}", place.name);
-				let is_own = self.writer.result(BOOLEAN, is_own);
-				self.choose(&is_own, |body, is_own| match is_own {
-					true => body.receive(errors, &place),
-					false => body.pass(status),
-				})?;
-			}
-			Some((errors, place)) => self.receive(errors, &place)?,
-			None => self.pass(status)?,
-		}
+		self.recognize(status, failures, crosses)?;
 		self.writer.place(&success);
 		Ok(())
 	}
 
-	/// Leaves the function with the status of a failure that a call above recognizes.
-	fn pass(&mut self, status: &Word) -> Result<()> {
-		self.leave(0)?;
-		self.writer.close(format_args!("ret {status}"));
-		Ok(())
+	/// Leaves for the handler of the failure whose error stands where the status says. An unknown
+	/// one leaves the function with its status: a call above recognizes it.
+	fn recognize(
+		&mut self,
+		status: &Word,
+		failures: &[(&Type, Word)],
+		crosses: bool,
+	) -> Result<()> {
+		let Some(((errors, place), others)) = failures.split_first() else {
+			self.leave(0)?;
+			self.writer.close(format_args!("ret {status}"));
+			return Ok(());
+		};
+		if others.is_empty() && !crosses {
+			return self.receive(errors, place);
+		}
+		let is_this = format!("icmp eq {status}, {}", place.name);
+		let is_this = self.writer.result(BOOLEAN, is_this);
+		self.choose(&is_this, |body, is_this| match is_this {
+			true => body.receive(errors, place),
+			false => body.recognize(status, others, crosses),
+		})
 	}
 
 	/// Leaves for the handler of an error, which stands at a place that a callee received.

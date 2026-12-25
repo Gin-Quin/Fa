@@ -5,7 +5,7 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use fa_ir::{FunctionId, Kind, Type};
+use fa_ir::{FunctionId, FunctionType, Kind, Type};
 
 use crate::comparison::Equality;
 use crate::integers::Bounded;
@@ -38,10 +38,12 @@ pub enum TypeFunction {
 	/// Adds the text of a value to the text under construction. `void (ptr value)`.
 	Print(Context, Type),
 	/// The entry of a function value that captured the first parameters of a function: the
-	/// convention of a [`FunctionType`](fa_ir::FunctionType) with the others.
+	/// convention of a [`FunctionType`] with the others.
 	Closure(FunctionId, usize),
 	/// Calls a destructor for the value at an address. `void (ptr value)`.
 	Destroy(FunctionId),
+	/// The entry of a forwarded callback, which has this type.
+	Forward(FunctionType),
 	/// Ends the program after an operation on two integers with these registers.
 	/// `void (i32 operator, left, right, ptr type name, ptr location)`.
 	StopOverflow([Number; 2]),
@@ -79,6 +81,9 @@ impl Display for TypeFunction {
 			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
 			Self::Destroy(destructor) => format!("destroy {}", destructor.index()),
 			Self::Closure(function, captured) => format!("closure {} with {captured}", function.0),
+			Self::Forward(signature) => {
+				format!("forward {}", Type::Function(Box::new(signature.clone())))
+			}
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
 		output.write_str(&quoted("@", &name))
@@ -87,9 +92,6 @@ impl Display for TypeFunction {
 
 impl TypeFunction {
 	pub fn write(&self, module: &mut Module<'_>) -> Result<()> {
-		if let Self::Closure(function, captured) = self {
-			return module.write_closure(*function, *captured, self.to_string());
-		}
 		let mut writer = module.writer();
 		let [first, second] = ["%.first", "%.second"].map(Word::pointer);
 		let (result, parameters) = match self {
@@ -137,7 +139,10 @@ impl TypeFunction {
 				writer.close("ret void");
 				("void", first.to_string())
 			}
-			Self::Closure(..) => unreachable!("written above"),
+			Self::Closure(function, captured) => {
+				("ptr", writer.enter_closure(self, *function, *captured))
+			}
+			Self::Forward(signature) => ("ptr", writer.enter_forward(self, signature)),
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 		};
 		writer.finish(format_args!("internal {result} {self}({parameters})"));

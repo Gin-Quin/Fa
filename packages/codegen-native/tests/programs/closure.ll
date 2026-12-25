@@ -57,7 +57,7 @@ define internal ptr @"fa.apply"(ptr %.result, ptr %.error, ptr %.argument0, i64 
 define internal ptr @"closure 0 with 2"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.2 = load ptr, ptr %.1
-	%.3 = getelementptr inbounds i8, ptr %.1, i64 8
+	%.3 = getelementptr inbounds i8, ptr %.environment, i64 24
 	%.4 = load i64, ptr %.3
 	%.5 = call i64 @"fa.lengthen"(ptr %.2, i64 %.4, i64 %.argument0)
 	store i64 %.5, ptr %.result

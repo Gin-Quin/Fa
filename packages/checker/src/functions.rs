@@ -20,6 +20,7 @@ mod composition;
 mod console;
 mod declarations;
 mod effects;
+mod environment;
 mod factories;
 mod lambdas;
 mod local;

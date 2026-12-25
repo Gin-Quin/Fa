@@ -138,13 +138,8 @@ impl<'tree> Checker<'tree> {
 				// of the parameter can lend it a module value explicitly.
 				callback.unknown |= !callback.parameters.is_empty();
 				code.include(callback);
-				for source in body
-					.access
-					.captures
-					.changed_by(&value.expression)
-					.collect::<Vec<_>>()
-				{
-					let (owner, path) = body.expand_paths(&self.types, source, &[]);
+				for write in body.access.captures.called(&value.expression) {
+					let (owner, path) = write.places(body, &self.types);
 					self.exclusive(body, owner, &path, &initial, span);
 				}
 			}

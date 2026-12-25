@@ -51,10 +51,12 @@ impl<'tree> Checker<'tree> {
 			self.variadic_write(span);
 		}
 		if let Some(source) = body.local(root)?.capture_from {
-			body.mark_read(root);
-			body.access
-				.captures
-				.record(root, source, path, change, span);
+			// An unnamed capture stands for a place that this body reaches
+			// only through another function.
+			if !body.local(root)?.name.is_empty() {
+				body.mark_read(root);
+			}
+			body.access.captures.record(source, path, change, span);
 			return Some(());
 		}
 		let declared = body.local(root)?.value_type?;

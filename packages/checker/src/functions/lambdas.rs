@@ -311,6 +311,10 @@ impl<'tree> Checker<'tree> {
 			None
 		};
 		self.enclose(&mut body, outer, index);
+		if name.is_some() || outer.access.captures.borrowed == Some(index) {
+			self.share_environment(&mut body, outer)?;
+		}
+		body.enclose();
 		let wants = match result {
 			Some(Type::Void) => Wants::Discard,
 			Some(ty) if ty.has_values() => Wants::Result(ty),
@@ -376,6 +380,15 @@ impl<'tree> Checker<'tree> {
 			self.reject_captured_writes(&writes);
 		}
 		*contract.access = body.access.interface.clone();
+		let sources: Vec<_> = body
+			.locals
+			.iter()
+			.map(|state| {
+				state
+					.capture_from
+					.filter(|_| state.kind != LocalKind::Mutable)
+			})
+			.collect();
 		let mut checked = checked_body(body, block.block)?;
 		for (i, default) in defaults.iter().enumerate() {
 			if let Some(DefaultArgument::Entry(default)) = default {
@@ -383,7 +396,10 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
-		outer.access.captures.register(function, writes);
+		outer
+			.access
+			.captures
+			.register(function, writes, |local| sources[local.0 as usize]);
 		let ty = self.types.function_type(FunctionType {
 			prints_arguments: false,
 			variadic,
@@ -507,37 +523,6 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		Some(parameters)
-	}
-
-	/// Resolve candidates in the enclosing lexical scope. Only reads in
-	/// the checked body become captures, so shadowing does not copy a value.
-	fn enclose(&self, body: &mut Body<'tree>, outer: &Body<'tree>, root: usize) {
-		let mut pending = vec![root];
-		let mut captures = Vec::new();
-		while let Some(index) = pending.pop() {
-			let node = syntax::node(self.tree, index);
-			if let Some(name) = syntax::identifier(self.tree, index) {
-				let text = self.text(name);
-				if body.lookup(text).is_none()
-					&& let Some(local) = outer.lookup(text)
-					&& let Some(state) = outer.local(local)
-					&& let Some(ty) = state.value_type
-					&& let Ok(inner) =
-						body.declare(text, name.span(), LocalKind::Parameter, Some(ty))
-				{
-					body.locals[inner.0 as usize].capture_from = Some(local);
-					if state.kind == LocalKind::Mutable {
-						body.locals[inner.0 as usize].kind = LocalKind::Mutable;
-					}
-					body.locals[inner.0 as usize].direct_function = state.direct_function;
-					body.locals[inner.0 as usize].local_function = state.local_function.clone();
-					captures.push((inner, local));
-				}
-			}
-			pending.extend(node.children());
-		}
-		self.inherit_facts(body, outer, &captures);
-		body.enclose();
 	}
 }
 

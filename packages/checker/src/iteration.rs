@@ -490,16 +490,21 @@ impl<'tree> Checker<'tree> {
 		change: crate::references::Change,
 	) -> Option<()> {
 		let (root, paths) = body.expand_paths(&self.types, local, path);
+		// The enclosing body knows this alias, and more precisely than its copy.
+		let alias = local != root && body.local(local)?.capture_from.is_some();
+		if alias {
+			self.record_change(body, local, path, &change, span)?;
+		}
 		for path in paths {
 			self.can_change(body, root, &path, span)?;
-			if let Some((parameter, suffix)) =
-				body.facts
+			body.share_write(&self.types, root, &path);
+			if !alias {
+				let (named, suffix) = body
+					.facts
 					.references
 					.dependent_path(root, &path, &body.access.interface)
-			{
-				self.record_change(body, parameter, suffix, &change, span)?;
-			} else {
-				self.record_change(body, root, &path, &change, span)?;
+					.unwrap_or((root, &path));
+				self.record_change(body, named, suffix, &change, span)?;
 			}
 			let retains_items = matches!(
 				change,

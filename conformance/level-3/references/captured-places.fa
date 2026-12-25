@@ -1,0 +1,94 @@
+-- Two captures of a closure can name one place. A write by either name is
+-- read by the other one, before and after the call.
+type Box = { count: Integer, items: Array<Integer> }
+function run = (visit: () => Void) => {
+	visit()
+	visit()
+}
+function change = (box: Box): Integer mutates box.count => {
+	box.count += 1
+	box.count
+}
+function inside = () => {
+	mutable box = Box { count = 1, items = [1] }
+	use count = box.count
+	use items = box.items
+	run(() => {
+		box.count += 1
+		box.items.push(2)
+		console.log(count, items)
+		count += 10
+		items.push(3)
+		console.log(box)
+	})
+	-- prints: 2 [1, 2]
+	-- prints: { count = 12, items = [1, 2, 3] }
+	-- prints: 13 [1, 2, 3, 2]
+	-- prints: { count = 23, items = [1, 2, 3, 2, 3] }
+	function next = () => console.log(count, change(box), count)
+	next() -- prints: 23 24 24
+}
+inside()
+
+-- A function called by the closure changes the same place through its own capture.
+function nested = () => {
+	mutable box = Box { count = 1, items = [1] }
+	use items = box.items
+	function add = () => { items.push(5) }
+	function outer = () => {
+		add()
+		console.log(box, items)
+		box.items.push(6)
+		add()
+		console.log(box, items)
+	}
+	outer()
+	-- prints: { count = 1, items = [1, 5] } [1, 5]
+	-- prints: { count = 1, items = [1, 5, 6, 5] } [1, 5, 6, 5]
+}
+nested()
+
+function both = (first: () => Void, second: () => Void) => {
+	first()
+	second()
+	first()
+}
+function siblings = () => {
+	mutable box = Box { count = 1, items = [1] }
+	use items = box.items
+	both(() => { items.push(7) }, () => { box.items.push(8) })
+	both(() => console.log(items), () => { box.items.push(9) })
+	-- prints: [1, 7, 8, 7]
+	-- prints: [1, 7, 8, 7, 9]
+}
+siblings()
+
+-- The removal of another key moves the entry, not the reference.
+function entries = () => {
+	mutable names: Map<String, Array<Integer>> = [("a", [1]), ("b", [2])]
+	use second = names["b"]
+	function change = () => {
+		names.delete("a")
+		second.push(3)
+		names["c"] = [4]
+		second.push(5)
+		console.log(names, second)
+	}
+	change() -- prints: [("b", [2, 3, 5]), ("c", [4])] [2, 3, 5]
+}
+entries()
+
+-- The function reads the module value that another one changes.
+mutable shared = Box { count = 1, items = [1] }
+function grow = () mutates shared => { shared.items.push(9) }
+function reread = () mutates shared => {
+	use items = shared.items
+	run(() => {
+		grow()
+		items.push(1)
+		console.log(items, shared.items.length)
+	})
+}
+reread()
+-- prints: [1, 9, 1] 3
+-- prints: [1, 9, 1, 9, 1] 5

@@ -1,6 +1,7 @@
 //! A local reference keeps the path selected by its initializer. Branches
 //! and loops carry validity alongside the ordinary value and length facts.
 
+mod shared;
 mod targets;
 
 use std::collections::BTreeMap;
@@ -8,6 +9,7 @@ use std::rc::Rc;
 
 use fa_parser::{Name, SourceSpan};
 
+pub(crate) use self::shared::detach;
 use self::targets::Target;
 use crate::check::Checker;
 use crate::checked::{ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
@@ -46,6 +48,14 @@ pub struct Removal {
 }
 
 impl Removal {
+	fn forget_origins(&mut self) {
+		self.first.origin = None;
+		self.written.origin = None;
+		if let Some(last) = &mut self.last {
+			last.origin = None;
+		}
+	}
+
 	pub fn contains(&self, selected: Side) -> bool {
 		use crate::access::before;
 		!before(selected, self.first) && !self.last.is_some_and(|last| before(last, selected))
@@ -73,6 +83,17 @@ impl Change {
 			written,
 			pop: false,
 		}))
+	}
+
+	/// The same change for a body which has other locals.
+	pub(crate) fn detach(&mut self, alias: LocalId) {
+		match self {
+			Self::Remove(removal) => removal.forget_origins(),
+			Self::Table { key, .. } if !crate::tables::same_literal(key, key) => {
+				key.kind = ExpressionKind::Local(alias);
+			}
+			_ => {}
+		}
 	}
 
 	fn invalidates(&self, reference: &Target, depth: usize) -> bool {
@@ -126,7 +147,7 @@ enum Designation {
 }
 
 #[derive(Clone)]
-struct Reference {
+pub(crate) struct Reference {
 	root: LocalId,
 	targets: Rc<Vec<Target>>,
 	/// While a collection has several possible targets, ownership follows
@@ -510,8 +531,7 @@ impl<'tree> Checker<'tree> {
 		let kind = match source.kind {
 			kind @ (LocalKind::Mutable | LocalKind::ReadOnlyModule(_))
 				if self.mutable_path(&steps)
-					&& self.mutable_path(&body.storage_path(&self.types, local, &steps))
-					&& source.capture_from.is_none() =>
+					&& self.mutable_path(&body.storage_path(&self.types, local, &steps)) =>
 			{
 				kind
 			}

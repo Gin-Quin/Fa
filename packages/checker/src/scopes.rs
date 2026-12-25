@@ -510,6 +510,10 @@ impl<'tree> Body<'tree> {
 		}
 	}
 
+	pub(crate) fn is_module(&self, local: LocalId) -> bool {
+		self.modules.iter().any(|&(id, _)| id == local)
+	}
+
 	pub fn mark_read(&mut self, local: LocalId) {
 		if let Some(state) = self.locals.get_mut(local.0 as usize) {
 			state.is_read = true;

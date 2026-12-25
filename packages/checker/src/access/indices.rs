@@ -4,10 +4,11 @@
 
 use super::{Base, Selection, Term};
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, Index, Integer};
+use crate::checked::{Expression, ExpressionKind, Index, Integer, LocalId};
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::Body;
+use crate::tables::same_literal;
 use crate::values::Value;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,6 +84,22 @@ impl IndexFacts {
 impl Index {
 	pub(crate) fn key(&self) -> &Expression {
 		self.facts.key.as_deref().unwrap_or(&self.operand)
+	}
+
+	pub(crate) fn detach(&mut self, alias: LocalId, names: impl Fn(LocalId) -> Option<LocalId>) {
+		self.facts.forget_origins();
+		let key = self.key();
+		if same_literal(key, key) {
+			return;
+		}
+		let name = match key.kind {
+			ExpressionKind::Local(local) => names(local),
+			_ => None,
+		};
+		self.operand.kind = ExpressionKind::Local(name.unwrap_or(alias));
+		self.facts.key = None;
+		// Without its own text, the operand gives the written index.
+		self.facts.written = name.is_none().then(Selection::every);
 	}
 
 	pub(crate) fn position(&self) -> Option<Side> {

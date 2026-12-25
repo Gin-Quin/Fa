@@ -1,0 +1,133 @@
+function run = (visit: () => Void) => visit()
+
+function owner = () => {
+	mutable rows = [[1]]
+	use first = rows[0]
+	function clear = () => {
+		rows.clear()
+		console.log(first) -- error: REF001
+	}
+	clear()
+}
+
+function inner = () => {
+	mutable rows = [[1]]
+	use first = rows[0]
+	run(() => {
+		use again = first
+		rows.clear()
+		console.log(again.length) -- error: REF001
+	})
+}
+
+function binding = () => {
+	mutable rows = [[1]]
+	for row in rows {
+		run(() => {
+			rows.clear()
+			console.log(row) -- error: REF001
+		})
+	}
+}
+
+function append = (from: Array<Integer>, to: Array<Integer>) mutates to => {
+	to.push(from.length)
+}
+function overlapping = () => {
+	mutable values = [1]
+	use same = values
+	run(() => append(values, same)) -- error: REF013
+}
+
+function facts = () => {
+	mutable values = [1]
+	use same = values
+	run(() => {
+		if values.length > 0 {
+			same.clear()
+			console.log(values[0]) -- error: CL060
+		}
+	})
+}
+
+function absent = () => {
+	mutable values = [1]
+	use found = values.get(5)
+	function replace = () => {
+		found = 4 -- error: REF022
+	}
+	replace()
+}
+
+-- The callee's changes belong to every function that calls it.
+function nested = () => {
+	mutable rows = [[1]]
+	use first = rows[0]
+	function clear = () => { rows.clear() }
+	function outer = () => { clear() }
+	outer()
+	console.log(first) -- error: REF001
+}
+
+function reads = () => {
+	mutable rows = [[1]]
+	use first = rows[0]
+	function read = () => first.length
+	function outer = () => {
+		rows.clear()
+		console.log(read()) -- error: REF001
+	}
+	outer()
+}
+
+function iterated = () => {
+	mutable values = [1]
+	function add = () => { values.push(2) }
+	function outer = () => { add() }
+	for value in values {
+		outer() -- error: E-LOOP-4
+		console.log(value)
+	}
+}
+
+function stored = () => {
+	mutable count = 0
+	function add = () => {
+		count += 1
+	}
+	function outer = () => { add() } -- error: REF021
+	let saved = outer
+	saved()
+}
+
+type Point = { x: Integer }
+function undeclared = (point: Point) => {
+	function set = () => { point.x = 2 }
+	function outer = () => { set() }
+	outer() -- error: EFF003
+}
+function declared = (point: Point) mutates point.x => {
+	function set = () => { point.x = 2 }
+	function outer = () => { set() }
+	outer()
+}
+
+-- A parameter of the inner function is not the outer one at the same position.
+function named = (index: Integer<min=0>, values: Array<Integer>) throws IndexError mutates values[index] => {
+	function set = (other: Integer<min=0>) throws IndexError => { try values[other] = index }
+	try set(3) -- error: EFF004
+}
+
+-- Other items stay, and a write through an inner name is a write to the capture.
+function separate = () => {
+	mutable rows = [[1], [2]]
+	use first = rows[0]
+	function pop = () => { rows.pop() }
+	function push = () => {
+		use same = first
+		same.push(3)
+	}
+	pop()
+	push()
+	console.log(first)
+}

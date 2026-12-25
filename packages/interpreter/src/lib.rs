@@ -1169,13 +1169,18 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				local,
 				value: Some(value),
 			} => {
-				let result = self.store(&Place::from(*local), value)?;
 				if let Value::Module(id) = value
 					&& self.function.local(*local).ownership == fa_ir::Ownership::Mutable
 				{
+					// A capture can already have given its slot to this module value.
+					if let Some(&(_, slot)) = self.exposed.iter().find(|(known, _)| known == id) {
+						let (place, keys) = (slot.into(), Vec::new());
+						self.references.insert(*local, Reference { place, keys });
+						return Ok(Flow::Completed);
+					}
 					self.exposed.push((*id, *local));
 				}
-				return Ok(result);
+				return self.store(&Place::from(*local), value);
 			}
 			Statement::Assign { place, value } => return self.store(place, value),
 			Statement::Call(call) => {

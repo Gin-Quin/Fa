@@ -43,15 +43,15 @@ define internal void @"copy Array<Int8> to Array<Int53>"(ptr %.first, ptr %.seco
 	ret void
 }
 
-define internal i1 @"equal Array<Int8> and Array<Int53>"(ptr %.first, ptr %.second) #0 {
+define internal zeroext i1 @"equal Array<Int8> and Array<Int53>"(ptr %.first, ptr %.second) #0 {
 	%".8" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
 	%.3 = getelementptr inbounds i8, ptr %.second, i64 8
 	%.4 = load i64, ptr %.3
-	%.7 = icmp eq i64 %.2, %.4
-	br i1 %.7, label %.5, label %.6
-.5:
+	%.6 = icmp eq i64 %.2, %.4
+	br i1 %.6, label %.7, label %.5
+.7:
 	store i64 0, ptr %".8"
 	br label %.9
 .9:
@@ -67,14 +67,14 @@ define internal i1 @"equal Array<Int8> and Array<Int53>"(ptr %.first, ptr %.seco
 	%.19 = load i64, ptr %.17
 	%.20 = sext i8 %.18 to i64
 	%.21 = icmp eq i64 %.20, %.19
-	br i1 %.21, label %.22, label %.6
+	br i1 %.21, label %.22, label %.5
 .22:
 	%.23 = add i64 %.12, 1
 	store i64 %.23, ptr %".8"
 	br label %.9
 .11:
 	ret i1 true
-.6:
+.5:
 	ret i1 false
 }
 
@@ -139,7 +139,7 @@ define internal void @"fa.main"() #0 {
 	%.7 = getelementptr inbounds i8, ptr %.6, i64 1
 	store i8 -2, ptr %.7
 	call void @"copy Array<Int8> to Array<Int53>"(ptr %"items", ptr %"wide")
-	%.8 = call i1 @"equal Array<Int8> and Array<Int53>"(ptr %"items", ptr %"wide")
+	%.8 = call zeroext i1 @"equal Array<Int8> and Array<Int53>"(ptr %"items", ptr %"wide")
 	store i1 %.8, ptr %"same"
 	%.9 = load i1, ptr %"same"
 	%.10 = select i1 %.9, ptr @.0, ptr @.1

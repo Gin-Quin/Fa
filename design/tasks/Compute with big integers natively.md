@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: alpha
 area: Compiler

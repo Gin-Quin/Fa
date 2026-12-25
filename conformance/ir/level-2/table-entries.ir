@@ -1,0 +1,53 @@
+-- prints: ["b", none, "a", "c"] 1 -1 3
+-- prints: ["a", "c", "b"] a b true
+-- prints: [((1, "x"), ["TWO", "deux"]), ((2, "x"), ["two", "deux", "zwei"])] ((1, "x"), ["one"])
+-- prints: true true true false
+-- prints: [((2, "x"), ["2", "deux", "zwei"]), ((1, "x"), ["TWO", "deux"])]3 [((2, "x"), ["two", "deux", "zwei"])]
+file "main.fa"
+entry main
+
+function describe(tags: Set<String?>, scores: Map<(Int53, String), Array<String>>): String {
+	local count: Int53 = length(tags)
+	local text: String = to_text(scores)
+	local numbers: String = to_text(count)
+	local both: String = concatenate(text, numbers)
+	return both
+}
+
+function main(): Void {
+	local tags: Set<String?> = array("b", none, "a", "b", none, "c")
+	local index: Int53 = key_index(tags, none)
+	local missing: Int53 = key_index(tags, "d")
+	local last: Int53 = key_index(tags, "c")
+	call console.log(tags, index, missing, last)
+	local word: String? = tags[2]
+	local gone: String? = call table.take(tags, 0)
+	local %0: String? = call table.take(tags, 0)
+	local fresh: Boolean = call table.put(tags, "b")
+	call console.log(tags, word, gone, fresh)
+	local first: (Int53, String) = record(1, "x")
+	local second: (Int53, String) = record(2, "x")
+	local one: Array<String> = array("one")
+	local two: Array<String> = array("two", "deux")
+	local entry: ((Int53, String), Array<String>) = record(first, one)
+	local other: ((Int53, String), Array<String>) = record(second, two)
+	local again: ((Int53, String), Array<String>) = record(first, two)
+	local scores: Map<(Int53, String), Array<String>> = array(entry, move(other), again)
+	call array.push(scores[1][1], "zwei")
+	scores[0][1][0] = "TWO"
+	call console.log(scores, entry)
+	local backwards: Map<(Int53, String), Array<String>> = array()
+	local moved: ((Int53, String), Array<String>) = call table.take(scores, 0)
+	local rest: ((Int53, String), Array<String>) = scores[0]
+	local added: Boolean = call table.put(backwards, rest)
+	local copy: Map<(Int53, String), Array<String>> = scores
+	local same: Boolean = equal(copy, backwards)
+	local %1: Boolean = call table.put(scores, moved)
+	local %2: Boolean = call table.put(backwards, moved)
+	local reordered: Boolean = equal(scores, backwards)
+	scores[0][1][0] = "2"
+	local changed: Boolean = equal(scores, backwards)
+	call console.log(added, same, reordered, changed)
+	local text: String = call describe(tags, scores)
+	call console.log(text, copy)
+}

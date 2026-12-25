@@ -1,0 +1,14 @@
+-- An integer has the same hash in both alternatives of its union.
+-- prints: 2 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local wide: Int64 = 3
+	local own: Int53 | Int64 = 3
+	local other: Int53 | Int64 = wide
+	local items: Set<Int53 | Int64> = array(own, other, -9223372036854775808)
+	local position: Int53 = key_index(items, wide)
+	local count: Int53 = length(items)
+	call console.log(count, position)
+}

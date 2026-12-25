@@ -34,6 +34,11 @@ impl Writer<'_, '_> {
 		(right, second): (&Type, &Word),
 	) -> Result<()> {
 		match (left, right) {
+			_ if Layout::of(left).scalar.is_some() && Layout::of(right).scalar.is_some() => {
+				let same = self.equal((left, first), (right, second))?;
+				self.close(format_args!("ret {same}"));
+				Ok(())
+			}
 			(Type::Union(_), _) | (_, Type::Union(_)) => {
 				self.return_equal_alternatives((left, first), (right, second))
 			}
@@ -47,6 +52,9 @@ impl Writer<'_, '_> {
 			}
 			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
 				self.return_equal_items((left, first), (right, second))
+			}
+			(Type::Set(_) | Type::Map(_), _) if left == right => {
+				self.return_equal_entries(left, first, second)
 			}
 			(Type::None, _) | (_, Type::None) => {
 				self.close(format_args!("ret i1 {}", left == right));
@@ -95,9 +103,7 @@ impl Writer<'_, '_> {
 			let other = self.offset(second, field_offset(given, position));
 			let peer = &given[position];
 			let same = self.equal((&field.value_type, &one), (&peer.value_type, &other))?;
-			let next = self.label();
-			self.branch(&same, &next, &different);
-			self.place(&next);
+			self.go_on_if(&same, &different);
 		}
 		self.close("ret i1 true");
 		self.place(&different);

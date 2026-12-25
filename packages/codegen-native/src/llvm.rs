@@ -177,6 +177,13 @@ impl Code {
 		));
 	}
 
+	/// Goes on when a condition holds. Otherwise jumps.
+	pub fn go_on_if(&mut self, condition: &Word, otherwise: &Label) {
+		let next = self.label();
+		self.branch(condition, &next, otherwise);
+		self.place(&next);
+	}
+
 	/// Jumps to the label of a value, or to `otherwise`.
 	pub fn switch(&mut self, value: &Word, cases: &[(usize, Label)], otherwise: &Label) {
 		let machine = value.machine;

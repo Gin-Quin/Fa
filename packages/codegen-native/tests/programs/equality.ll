@@ -9,7 +9,7 @@ declare zeroext i1 @fa_text_equal(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal i1 @"equal { name: String } and { age: Int8, name: String }"(ptr %.first, ptr %.second) #0 {
+define internal zeroext i1 @"equal { name: String } and { age: Int8, name: String }"(ptr %.first, ptr %.second) #0 {
 	%.2 = getelementptr inbounds i8, ptr %.second, i64 8
 	%.3 = load ptr, ptr %.first
 	%.4 = load ptr, ptr %.2
@@ -21,14 +21,14 @@ define internal i1 @"equal { name: String } and { age: Int8, name: String }"(ptr
 	ret i1 false
 }
 
-define internal i1 @"equal { name: String }? and { age: Int8, name: String }"(ptr %.first, ptr %.second) #0 {
+define internal zeroext i1 @"equal { name: String }? and { age: Int8, name: String }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 0
 	%.3 = and i1 %.2, true
 	br i1 %.3, label %.4, label %.5
 .4:
 	%.6 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.7 = call i1 @"equal { name: String } and { age: Int8, name: String }"(ptr %.6, ptr %.second)
+	%.7 = call zeroext i1 @"equal { name: String } and { age: Int8, name: String }"(ptr %.6, ptr %.second)
 	ret i1 %.7
 .5:
 	ret i1 false
@@ -55,18 +55,18 @@ define internal void @"release { name: String }?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal i1 @"equal None and None"(ptr %.first, ptr %.second) #0 {
+define internal zeroext i1 @"equal None and None"(ptr %.first, ptr %.second) #0 {
 	ret i1 true
 }
 
-define internal i1 @"equal { name: String }? and None"(ptr %.first, ptr %.second) #0 {
+define internal zeroext i1 @"equal { name: String }? and None"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 1
 	%.3 = and i1 %.2, true
 	br i1 %.3, label %.4, label %.5
 .4:
 	%.6 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.7 = call i1 @"equal None and None"(ptr %.6, ptr %.second)
+	%.7 = call zeroext i1 @"equal None and None"(ptr %.6, ptr %.second)
 	ret i1 %.7
 .5:
 	ret i1 false
@@ -93,15 +93,15 @@ define internal void @"fa.main"() #0 {
 	store i8 36, ptr %"large"
 	%.2 = getelementptr inbounds i8, ptr %"large", i64 8
 	store ptr @.0, ptr %.2
-	%.3 = call i1 @"equal { name: String }? and { age: Int8, name: String }"(ptr %"small", ptr %"large")
+	%.3 = call zeroext i1 @"equal { name: String }? and { age: Int8, name: String }"(ptr %"small", ptr %"large")
 	store i1 %.3, ptr %"same"
-	%.4 = call i1 @"equal { name: String }? and { age: Int8, name: String }"(ptr %"small", ptr %"large")
+	%.4 = call zeroext i1 @"equal { name: String }? and { age: Int8, name: String }"(ptr %"small", ptr %"large")
 	%.5 = xor i1 %.4, true
 	store i1 %.5, ptr %"different"
 	store i8 1, ptr %".6"
 	call void @"release { name: String }?"(ptr %"small")
 	call void @llvm.memcpy.p0.p0.i64(ptr %"small", ptr %".6", i64 16, i1 false)
-	%.8 = call i1 @"equal { name: String }? and None"(ptr %"small", ptr %".7")
+	%.8 = call zeroext i1 @"equal { name: String }? and None"(ptr %"small", ptr %".7")
 	store i1 %.8, ptr %"absent"
 	%.9 = load i1, ptr %"same"
 	%.10 = select i1 %.9, ptr @.1, ptr @.2

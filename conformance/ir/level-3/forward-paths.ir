@@ -1,0 +1,163 @@
+-- prints: a [4, 6]
+-- prints: b text 5!
+-- prints: c 5
+-- prints: d text 5
+-- prints: e own
+-- prints: f { reason = "text 5" }
+-- prints: g inner own
+-- prints: g text 5
+-- prints: h 6
+-- prints: h text 5
+-- prints: i none
+-- prints: i text 5
+file "main.fa"
+entry main
+
+function double(value: Int53): Int53 throws String {
+	local wrong: Boolean = equal(value, 5)
+	if wrong {
+		local digits: String = to_text(value)
+		local reason: String = concatenate("text ", digits)
+		throw move(reason)
+	}
+	local result: Int53 = multiply(value, 2)
+	return result
+}
+
+function refuse(value: Int53): Int53 throws Int53 {
+	local wrong: Boolean = equal(value, 5)
+	if wrong {
+		throw value
+	}
+	return value
+}
+
+function each(first: Int53, second: Int53, change: Function<(Int53): Int53>): Array<Int53> {
+	local held: String = to_text(first)
+	do {
+		local one: Int53 = call @change(first)
+		local result: Array<Int53> = array(one)
+		local two: Int53 = call @change(second)
+		call array.push(result, two)
+		return move(result)
+	} catch error: String {
+		call console.log("never", error, held)
+	}
+	local nothing: Array<Int53> = array()
+	return move(nothing)
+}
+
+function relay(first: Int53, second: Int53, change: Function<(Int53): Int53>): Array<Int53> {
+	local held: Array<String> = array("held")
+	local again: Function<(Int53): Int53> = closure apply(change)
+	local result: Array<Int53> = call each(first, second, again)
+	call array.push(held, "more")
+	return move(result)
+}
+
+function apply(change: Function<(Int53): Int53>, value: Int53): Int53 {
+	local result: Int53 = call @change(value)
+	return result
+}
+
+function both(one: Function<(Int53): Int53>, other: Function<(Int53): Int53>, value: Int53, last: Boolean): Int53 throws String {
+	if last {
+		throw "own"
+	}
+	local middle: Int53 = call @one(value)
+	local result: Int53 = call @other(middle)
+	return result
+}
+
+function pass(value: Int53): Array<Int53> throws String | { reason: String } {
+	local change: Function<(Int53): Int53 throws String> = closure double()
+	do {
+		local result: Array<Int53> = call relay(value, 1, forward(change))
+		return move(result)
+	} catch reason: String {
+		local error: { reason: String } = record(move(reason))
+		throw move(error)
+	}
+}
+
+function nested(change: Function<(Int53): Int53>): Int53 throws String {
+	local inner: Function<(Int53): Int53 throws String> = closure double()
+	do {
+		local own: Int53 = call both(change, forward(inner), 1, true)
+		return own
+	} catch error: String {
+		call console.log("g inner", error)
+	}
+	local result: Int53 = call both(change, forward(inner), 5, false)
+	return result
+}
+
+function maybe(change: Function<(Int53): Int53>?, value: Int53): Int53? {
+	local missing: Boolean = is(change, None)
+	if missing {
+		return none
+	}
+	local present: Function<(Int53): Int53> = change
+	local result: Int53 = call @present(value)
+	return result
+}
+
+function main(): Void {
+	local change: Function<(Int53): Int53 throws String> = closure double()
+	local other: Function<(Int53): Int53 throws Int53> = closure refuse()
+	do {
+		local a: Array<Int53> = call relay(2, 3, forward(change))
+		call console.log("a", a)
+		a = call relay(2, 5, forward(change))
+		call console.log("never", a)
+	} catch b: String {
+		b = concatenate(b, "!")
+		call console.log("b", b)
+	}
+	do {
+		local c1: Int53 = call both(forward(other), forward(change), 5, false)
+		call console.log("never", c1)
+	} catch c: Int53 | String {
+		call console.log("c", c)
+	}
+	do {
+		local d1: Int53 = call both(forward(change), forward(other), 5, false)
+		call console.log("never", d1)
+	} catch d: Int53 | String {
+		call console.log("d", d)
+	}
+	do {
+		local e1: Int53 = call both(forward(other), forward(change), 1, true)
+		call console.log("never", e1)
+	} catch e: Int53 | String {
+		call console.log("e", e)
+	}
+	do {
+		local f1: Array<Int53> = call pass(5)
+		call console.log("never", f1)
+	} catch f: String | { reason: String } {
+		call console.log("f", f)
+	}
+	do {
+		local g1: Int53 = call nested(forward(change))
+		call console.log("never", g1)
+	} catch g: String {
+		call console.log("g", g)
+	}
+	do {
+		local h1: Int53 = call apply(forward(change), 3)
+		call console.log("h", h1)
+		h1 = call apply(forward(change), 5)
+		call console.log("never", h1)
+	} catch h: String {
+		call console.log("h", h)
+	}
+	do {
+		local i1: Int53? = call maybe(none, 5)
+		call console.log("i", i1)
+		i1 = call maybe(forward(change), 5)
+		call console.log("never", i1)
+	} catch i: String {
+		call console.log("i", i)
+	}
+}

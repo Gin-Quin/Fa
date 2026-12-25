@@ -1,0 +1,26 @@
+-- The status is the place of the error, so each call knows whether the failure is its own.
+-- prints: 7
+file "main.fa"
+entry main
+
+function fail(): Void throws Int53 {
+	throw 7
+}
+
+function invoke(step: Function<(): Void throws Int53>, other: Function<(): Void>): Void {
+	do {
+		call @other()
+		call @step()
+	} catch error: Int53 {
+		call console.log("never", error)
+	}
+}
+
+function main(): Void {
+	local step: Function<(): Void throws Int53> = closure fail()
+	do {
+		call invoke(step, forward(step))
+	} catch error: Int53 {
+		call console.log(error)
+	}
+}

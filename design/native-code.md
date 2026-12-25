@@ -123,7 +123,7 @@ A function that can fail returns a **status**: null when it succeeds, otherwise 
 - Status equal to the slot given: the callee failed. The error goes to the innermost handler or to the error slot of the caller.
 - Another address: a [forwarded callback](intermediate-representation.md#operands) failed deeper. The caller releases its locals and returns the same status, without looking at its handlers.
 
-`forward(callback)` wraps the callback with the address of an error slot of this call. When the callback fails, its error is written there and its address travels up as a status until this call recognizes it.
+`forward(callback)` wraps the callback with the address of an error slot of this call. When the callback fails, its error is written there and its address travels up as a status until this call recognizes it. The wrapper is an environment in the frame of the caller, which nobody counts nor releases.
 
 So a function returns a status when it declares an error type or when one of its parameters can hold a function. The signature alone tells it, which keeps the rule valid between units compiled apart. A call through a function value always returns one.
 

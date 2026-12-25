@@ -804,6 +804,9 @@ fn unclosed_generic_lists() {
 	assert_short_tokens("a <b\nc > d", "a < b ¶ c gt d");
 	assert_short_tokens("a <b\n<T>(c) => c", "a < b ¶ < T > ( c ) => c");
 	assert_short_tokens("a <b\n(c > d)", "a < b ¶ ( c gt d )");
+	// so does an `else`, which never stands directly in a list
+	assert_short_tokens("a <b else c > d", "a < b else c gt d");
+	assert_short_tokens("A<(a else b)>", "A < ( a else b ) >");
 	// the tokenizer doesn't report them: the parser does, where they open
 	assert!(tokenizer_messages("a <b").is_empty());
 	assert!(tokenizer_messages("f(a <b)").is_empty());

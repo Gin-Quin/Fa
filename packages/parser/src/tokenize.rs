@@ -82,6 +82,9 @@ pub(crate) fn tokenize_range(
 		{
 			tokens.push(stop);
 			lexer.end_statement(kind);
+		} else if kind == TokenKind::Else {
+			// like in `if a<b { x } else if c > d { y }`
+			lexer.end_statement(kind);
 		}
 
 		tokens.push(token);
@@ -156,9 +159,10 @@ impl Lexer<'_> {
 		}
 	}
 
-	/// The end of a statement, before the token of `kind` just read. A generic list never holds
-	/// one (a line break doesn't separate its items), so the lists still open were a mistake,
-	/// like `a <b`, which the parser reports where they open: `>` is a comparison again.
+	/// The end of a statement or of its branch, before the token of `kind` just read. A generic
+	/// list never holds one (a line break doesn't separate its items), so the lists still open
+	/// were a mistake, like `a <b`, which the parser reports where they open: `>` is a comparison
+	/// again.
 	fn end_statement(&mut self, kind: TokenKind) {
 		// the bracket opened by the token itself belongs to the next statement
 		let opened = matches!(

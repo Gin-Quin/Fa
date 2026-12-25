@@ -258,6 +258,8 @@ fn unclosed_generic_lists_are_reported_where_they_open() {
 	// the block after the condition is read as a block, not as the fields of `b`
 	for source in [
 		"if a<b { f.g(a) } else { return }",
+		"if a<b { f.g(a) } else if c > d { f(c) }",
+		"let e = if a<b { a } else { c > d }",
 		"if a<b and c<d {\n\tlet e = a\n\tf(e)\n}",
 		"while a<b.c { f(a) }",
 		"when a<b is { true => f.g(a), false => {} }",

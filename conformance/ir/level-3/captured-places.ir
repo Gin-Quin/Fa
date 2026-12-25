@@ -1,0 +1,104 @@
+-- prints: a 1 [1]
+-- prints: a+ 2 [1, 2]
+-- prints: a++ 3 [1, 2, 3]
+-- prints: [{ id = 1, name = "x" }, { id = 2, name = "y!" }]
+-- prints: { id = 2, name = "y!" } none
+-- prints: [{ id = 1, name = "x" }, { id = 2, name = "y!?" }]
+-- prints: changed [{ id = 1, name = "x" }, { id = 2, name = "y!?" }]
+-- prints: absent
+-- prints: 170141183460469231731687303715884105727 s 9 [5, 6]
+-- prints: 4 [5, 6, 7]
+file "main.fa"
+entry main
+
+function change(mut name: String, step: String, mut count: Int53, mut items: Array<Int53>): Void {
+	name = concatenate(name, step)
+	count = add(count, 1)
+	call array.push(items, count)
+}
+
+function show(name: String, count: Int53, items: Array<Int53>): Void {
+	call console.log(name, count, items)
+}
+
+function both(first: Function<(): Void>, second: Function<(): Void>): Void {
+	call @first()
+	call @second()
+	call @first()
+	call @second()
+	call @first()
+}
+
+function rename(mut row: { id: Int53, name: String }?, text: String): Void throws String {
+	local missing: Boolean = equal(row, none)
+	if missing {
+		throw "absent"
+	}
+	row.name = concatenate(row.name, text)
+	local asked: Boolean = equal(text, "?")
+	if asked {
+		throw "changed"
+	}
+}
+
+function print(one: { id: Int53, name: String }?, other: { id: Int53, name: String }?): Void {
+	call console.log(one, other)
+}
+
+function mix(big: Int128, short: Boolean, mut last: Int53, text: String, view: Array<Int53>): Void {
+	if short {
+		call console.log(big, text, last, view)
+		last = 4
+	}
+}
+
+function nested(mut rows: Array<{ id: Int53, name: String }>): Void {
+	borrow row: { id: Int53, name: String } = rows[1]
+	local edit: Function<(String): Void throws String> = closure rename(borrow(row))
+	do {
+		call @edit("!")
+	} catch error: String {
+		call console.log("never", error)
+	}
+}
+
+function main(): Void {
+	local start: String = "a"
+	local name: String = concatenate(start, "")
+	local count: Int53 = 1
+	local items: Array<Int53> = array(1)
+	local plus: String = "+"
+	local step: Function<(): Void> = closure change(borrow(name), move(plus), borrow(count), borrow(items))
+	local print_all: Function<(): Void> = closure show(borrow(name), borrow(count), borrow(items))
+	call both(print_all, step)
+	local rows: Array<{ id: Int53, name: String }> = array()
+	local first: { id: Int53, name: String } = record(1, "x")
+	local second: { id: Int53, name: String } = record(2, "y")
+	call array.push(rows, move(first))
+	call array.push(rows, move(second))
+	call nested(borrow(rows))
+	call console.log(rows)
+	borrow found: { id: Int53, name: String }? = guarded(true, rows[1])
+	borrow missing: { id: Int53, name: String }? = guarded(false, rows[0])
+	local see: Function<(): Void> = closure print(borrow(found), borrow(missing))
+	call @see()
+	local edit: Function<(String): Void throws String> = closure rename(borrow(found))
+	do {
+		call @edit("?")
+	} catch error: String {
+		call console.log(rows)
+		call console.log(error, rows)
+	}
+	local edit_missing: Function<(String): Void throws String> = closure rename(borrow(missing))
+	do {
+		call @edit_missing("?")
+	} catch refusal: String {
+		call console.log(refusal)
+	}
+	local numbers: Array<Int53> = array(5, 6, 7)
+	local last: Int53 = 9
+	borrow part: Array<Int53> = numbers[view:0:2]
+	local mixed: Function<(): Void> = closure mix(170141183460469231731687303715884105727, true, borrow(last), "s", borrow(part))
+	call @mixed()
+	call console.log(last, numbers)
+}

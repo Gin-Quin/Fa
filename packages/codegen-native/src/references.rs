@@ -9,6 +9,7 @@ use crate::calls::Ending;
 use crate::function::Body;
 use crate::layout::{Layout, SELECTED, VIEW_OFFSET, has_views};
 use crate::llvm::{BOOLEAN, Machine, Word};
+use crate::module::Writer;
 use crate::type_functions::{Transfer, part};
 use crate::unsupported::{Result, unsupported};
 
@@ -68,14 +69,7 @@ impl<'a> Body<'_, 'a> {
 		declared: &Type,
 	) -> Result<Word> {
 		let slot = self.writer.temporary(declared);
-		let present = (self.writer).result(BOOLEAN, format_args!("icmp ne {address}, null"));
-		self.writer.choose(present, |writer, present| {
-			if present {
-				writer.transfer(Transfer::Lend, stored, address, declared, &slot)
-			} else {
-				writer.store_empty(&Type::None, declared, &slot)
-			}
-		})?;
+		(self.writer).lend_optional(stored, address, declared, &slot)?;
 		Ok(slot)
 	}
 
@@ -366,5 +360,22 @@ impl<'a> Body<'_, 'a> {
 		let is_nothing = writer.result(BOOLEAN, format_args!("icmp eq {selected}, 0"));
 		let place = format!("select {is_nothing}, {nowhere}, {place}");
 		writer.result(Machine::Pointer, place)
+	}
+}
+
+impl Writer<'_, '_> {
+	/// Lends a value whose address is null when there is nothing: the slot then holds `none`.
+	pub fn lend_optional(
+		&mut self,
+		stored: &Type,
+		address: &Word,
+		to: &Type,
+		slot: &Word,
+	) -> Result<()> {
+		let present = self.result(BOOLEAN, format_args!("icmp ne {address}, null"));
+		self.choose(present, |writer, present| match present {
+			true => writer.transfer(Transfer::Lend, stored, address, to, slot),
+			false => writer.store_empty(&Type::None, to, slot),
+		})
 	}
 }

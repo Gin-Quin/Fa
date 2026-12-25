@@ -3,8 +3,14 @@
 //! A value holds the address of an entry and an environment. The entry is a function of the
 //! module that adds what the environment holds to the arguments of the call.
 
-use fa_ir::{Field, Function, FunctionId, FunctionType, Kind, Operand, Parameter, Place, Type};
+use std::fmt::{self, Display, Formatter};
 
+use fa_ir::{
+	Field, Function, FunctionId, FunctionType, Kind, Local, Operand, Ownership, Parameter, Place,
+	Type,
+};
+
+use crate::calls::Ending;
 use crate::convention::{Convention, Return, Slots};
 use crate::function::Body;
 use crate::layout::{Layout, field_offset};
@@ -13,6 +19,7 @@ use crate::module::Writer;
 use crate::runtime::{self, WORD};
 use crate::type_functions::TypeFunction;
 use crate::unsupported::Result;
+use crate::values::moves_last;
 
 /// The offset of the environment in a function value. Its code stands before it.
 const ENVIRONMENT: u64 = 8;
@@ -26,14 +33,71 @@ const CAPTURED: u64 = 16;
 const CALLBACK: u64 = CAPTURED;
 const ERROR: u64 = CAPTURED + 8;
 
-/// The captured values stand in the environment as the fields of a record.
-fn captured_fields(function: &Function, count: usize) -> Vec<Field> {
-	(function.parameters()[..count].iter())
-		.map(|local| Field {
-			name: local.name.clone(),
-			value_type: local.value_type.clone(),
-		})
-		.collect()
+/// What an environment holds for an argument of the function.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Capture {
+	/// A value, which it owns.
+	Value,
+	/// The address of a place, where a value of this type stands.
+	Place(Type),
+}
+
+/// Its part in the name of an entry.
+impl Display for Capture {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Value => output.write_str("value"),
+			Self::Place(stored) => write!(output, "place of {stored}"),
+		}
+	}
+}
+
+/// Where the captured arguments stand in an environment.
+struct Environment {
+	/// The values, side by side as the fields of a record. The addresses follow them.
+	values: Type,
+	size: u64,
+	/// The offset of each argument.
+	offsets: Vec<u64>,
+}
+
+impl Environment {
+	fn of(function: &Function, captures: &[Capture]) -> Self {
+		let arguments = captures.iter().zip(function.parameters());
+		let fields: Vec<_> = (arguments.clone())
+			.filter(|(capture, _)| **capture == Capture::Value)
+			.map(|(_, parameter)| Field {
+				name: parameter.name.clone(),
+				value_type: parameter.value_type.clone(),
+			})
+			.collect();
+		let mut positions = 0..fields.len();
+		let values = Type::Record(fields.clone());
+		// A record without fields would take a byte.
+		let end = if fields.is_empty() {
+			0
+		} else {
+			Layout::of(&values).size
+		};
+		let mut size = end.next_multiple_of(8);
+		let offsets = (captures.iter())
+			.map(|capture| match capture {
+				Capture::Value => {
+					let position = positions.next().expect("a field for each value");
+					CAPTURED + field_offset(&fields, position)
+				}
+				Capture::Place(_) => {
+					size += 8;
+					CAPTURED + size - 8
+				}
+			})
+			.collect();
+		Self {
+			values,
+			size,
+			offsets,
+		}
+	}
 }
 
 impl<'a> Body<'_, 'a> {
@@ -41,32 +105,49 @@ impl<'a> Body<'_, 'a> {
 	pub fn create_closure(
 		&mut self,
 		id: FunctionId,
-		captures: &[Operand],
+		arguments: &[Operand],
 		target: &Word,
 	) -> Result<()> {
-		let entry = TypeFunction::Closure(id, captures.len());
-		let entry = self.writer.type_function(entry)?;
-		let environment = self.capture(id, captures)?;
+		let captures: Vec<_> = (arguments.iter())
+			.map(|argument| match argument {
+				Operand::Borrow(place) => Capture::Place(self.stored_type(place).clone()),
+				_ => Capture::Value,
+			})
+			.collect();
+		let environment = self.capture(id, arguments, &captures)?;
+		let entry = (self.writer).type_function(TypeFunction::Closure(id, captures))?;
 		self.writer.store_function([&entry, &environment], target);
 		Ok(())
 	}
 
 	/// A new environment, or null when it would hold nothing.
-	fn capture(&mut self, id: FunctionId, captures: &[Operand]) -> Result<Word> {
-		if captures.is_empty() {
+	fn capture(
+		&mut self,
+		id: FunctionId,
+		arguments: &[Operand],
+		captures: &[Capture],
+	) -> Result<Word> {
+		if arguments.is_empty() {
 			return Ok(Word::null());
 		}
-		let fields = captured_fields(self.writer.module.program.function(id), captures.len());
-		let record = Type::Record(fields.clone());
-		let layout = Layout::of(&record);
-		let release = match layout.managed {
-			true => (self.writer).type_function(TypeFunction::Release(record))?,
+		let function = self.writer.module.program.function(id);
+		let layout = Environment::of(function, captures);
+		let release = match Layout::of(&layout.values).managed {
+			true => (self.writer).type_function(TypeFunction::Release(layout.values))?,
 			false => Word::null(),
 		};
 		let size = Word::new(WORD, layout.size);
 		let environment = (self.writer).compute(&runtime::ENVIRONMENT_CREATE, &[size, release]);
-		let start = self.writer.offset(&environment, CAPTURED);
-		self.store_fields(captures, &fields, &start)?;
+		for (index, argument) in moves_last(arguments) {
+			let target = (self.writer).offset(&environment, layout.offsets[index]);
+			if let Operand::Borrow(place) = argument {
+				let (address, _) = self.designate(place)?;
+				self.writer.store(&address, &target);
+			} else {
+				let value_type = &function.parameters()[index].value_type;
+				self.store_operand(argument, value_type, &target)?;
+			}
+		}
 		Ok(environment)
 	}
 
@@ -111,11 +192,12 @@ impl Writer<'_, '_> {
 		&mut self,
 		symbol: &TypeFunction,
 		id: FunctionId,
-		captured: usize,
-	) -> String {
+		captures: &[Capture],
+	) -> Result<String> {
 		let function = self.module.program.function(id);
+		let (captured, others) = function.parameters().split_at(captures.len());
 		let signature = FunctionType {
-			parameters: (function.parameters()[captured..].iter())
+			parameters: (others.iter())
 				.map(|local| Parameter {
 					value_type: local.value_type.clone(),
 					ownership: local.ownership,
@@ -125,33 +207,50 @@ impl Writer<'_, '_> {
 			errors: function.errors.clone(),
 		};
 		let entry = Convention::of_value(symbol, &signature);
-		let fields = captured_fields(function, captured);
-		let mut arguments = Vec::new();
-		for (index, field) in fields.iter().enumerate() {
-			let offset = CAPTURED + field_offset(&fields, index);
+		let offsets = Environment::of(function, captures).offsets;
+		let (mut arguments, mut endings) = (Vec::new(), Vec::new());
+		for ((parameter, capture), offset) in captured.iter().zip(captures).zip(offsets) {
 			let place = self.offset(&Convention::environment(), offset);
-			arguments.push(match Layout::of(&field.value_type).scalar {
-				Some(machine) => self.load(machine, &place),
-				None => place,
-			});
+			arguments.push(self.captured_argument(parameter, capture, place, &mut endings)?);
 		}
 		arguments.extend(entry.own_arguments());
 
 		let callee = self.module.convention(id);
 		let call = callee.call(Convention::own_slots(), arguments);
-		match callee.result {
-			_ if callee.fails => {
-				let status = self.result(Machine::Pointer, call);
-				self.close(format_args!("ret {status}"));
-			}
+		let status = match callee.result {
+			_ if callee.fails => self.result(Machine::Pointer, call),
 			Return::Register(machine) => {
 				let result = self.result(machine, call);
 				self.store(&result, &Convention::result_slot());
+				Word::null()
 			}
-			Return::Nothing | Return::Slot => self.emit(call),
+			Return::Nothing | Return::Slot => {
+				self.emit(call);
+				Word::null()
+			}
+		};
+		(endings.iter()).try_for_each(|ending| self.end_loan(ending))?;
+		self.close(format_args!("ret {status}"));
+		Ok(entry.parameters())
+	}
+
+	/// What the function receives for an argument that stands at a place of the environment.
+	fn captured_argument<'t>(
+		&mut self,
+		parameter: &'t Local,
+		capture: &'t Capture,
+		mut place: Word,
+		endings: &mut Vec<Ending<'t>>,
+	) -> Result<Word> {
+		let (ownership, value_type) = (parameter.ownership, &parameter.value_type);
+		if let Capture::Place(stored) = capture {
+			let address = self.load(Machine::Pointer, &place);
+			place = self.lend_argument(address, stored, (ownership, value_type), endings)?;
 		}
-		self.close("ret ptr null");
-		entry.parameters()
+		Ok(match Layout::of(value_type).scalar {
+			Some(machine) if ownership != Ownership::Mutable => self.load(machine, &place),
+			_ => place,
+		})
 	}
 
 	/// Writes the entry of a forwarded callback, which calls the callback with the place that the

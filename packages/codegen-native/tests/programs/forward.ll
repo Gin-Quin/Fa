@@ -51,7 +51,7 @@ define hidden ptr @"fa.invoke"(ptr %.result, ptr %.error, ptr %.argument0, ptr %
 	ret ptr null
 }
 
-define linkonce_odr hidden ptr @"closure 0 with 0"(ptr %.environment, ptr %.result, ptr %.error) #0 {
+define linkonce_odr hidden ptr @"closure 0 of ()"(ptr %.environment, ptr %.result, ptr %.error) #0 {
 	%.1 = call ptr @"fa.fail"(ptr %.result, ptr %.error)
 	ret ptr %.1
 }
@@ -81,7 +81,7 @@ define hidden void @"fa.main"() #0 {
 	%"error" = alloca i64, align 8
 	%".4" = alloca { i64, ptr, ptr, ptr }, align 8
 	%".8" = alloca { ptr, ptr }, align 8
-	store ptr @"closure 0 with 0", ptr %"step"
+	store ptr @"closure 0 of ()", ptr %"step"
 	%.1 = getelementptr inbounds i8, ptr %"step", i64 8
 	store ptr null, ptr %.1
 	store i64 -1, ptr %".4"

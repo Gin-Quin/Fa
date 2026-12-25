@@ -7,10 +7,11 @@ use std::fmt::{self, Display, Formatter};
 
 use fa_ir::{FunctionId, FunctionType, Kind, Type};
 
+use crate::closures::Capture;
 use crate::comparison::Equality;
 use crate::integers::Bounded;
 use crate::layout::{Layout, Number, TAG, VIEW_OFFSET, field_offset, integers, payload_offset};
-use crate::llvm::{BOOLEAN, Word, quoted};
+use crate::llvm::{BOOLEAN, Word, list, quoted};
 use crate::module::{Module, SHARED, Writer};
 use crate::printing::Context;
 use crate::runtime;
@@ -39,7 +40,7 @@ pub enum TypeFunction {
 	Print(Context, Type),
 	/// The entry of a function value that captured the first parameters of a function: the
 	/// convention of a [`FunctionType`] with the others.
-	Closure(FunctionId, usize),
+	Closure(FunctionId, Vec<Capture>),
 	/// Calls a destructor for the value at an address. `void (ptr value)`.
 	Destroy(FunctionId),
 	/// The entry of a forwarded callback, which has this type.
@@ -80,7 +81,9 @@ impl Display for TypeFunction {
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
 			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
 			Self::Destroy(destructor) => format!("destroy {}", destructor.index()),
-			Self::Closure(function, captured) => format!("closure {} with {captured}", function.0),
+			Self::Closure(function, captures) => {
+				format!("closure {} of ({})", function.0, list(captures))
+			}
 			Self::Forward(signature) => {
 				format!("forward {}", Type::Function(Box::new(signature.clone())))
 			}
@@ -140,7 +143,7 @@ impl TypeFunction {
 				("void", first.to_string())
 			}
 			Self::Closure(function, captured) => {
-				("ptr", writer.enter_closure(self, *function, *captured))
+				("ptr", writer.enter_closure(self, *function, captured)?)
 			}
 			Self::Forward(signature) => ("ptr", writer.enter_forward(self, signature)),
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
@@ -299,6 +302,8 @@ impl Writer<'_, '_> {
 				// The checker proved that the value does not hold an alternative without a pair.
 				match pair(transfer, from, part, to) {
 					Some(_) => writer.transfer(transfer, part, payload, to, target),
+					// A reference to nothing lent it.
+					None if transfer == Transfer::Return && *part == Type::None => Ok(()),
 					None => {
 						writer.close("unreachable");
 						Ok(())

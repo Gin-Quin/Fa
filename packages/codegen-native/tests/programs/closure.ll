@@ -54,7 +54,14 @@ define hidden ptr @"fa.apply"(ptr %.result, ptr %.error, ptr %.argument0, i64 %.
 	ret ptr null
 }
 
-define linkonce_odr hidden ptr @"closure 0 with 2"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
+define linkonce_odr hidden void @"release { text: String, first: Int53 }"(ptr %.first) #0 {
+	%.1 = load ptr, ptr %.first
+	call void @fa_text_release(ptr %.1)
+	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
+	ret void
+}
+
+define linkonce_odr hidden ptr @"closure 0 of (value, value)"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.2 = load ptr, ptr %.1
 	%.3 = getelementptr inbounds i8, ptr %.environment, i64 24
@@ -62,13 +69,6 @@ define linkonce_odr hidden ptr @"closure 0 with 2"(ptr %.environment, ptr %.resu
 	%.5 = call i64 @"fa.lengthen"(ptr %.2, i64 %.4, i64 %.argument0)
 	store i64 %.5, ptr %.result
 	ret ptr null
-}
-
-define linkonce_odr hidden void @"release { text: String, first: Int53 }"(ptr %.first) #0 {
-	%.1 = load ptr, ptr %.first
-	call void @fa_text_release(ptr %.1)
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	ret void
 }
 
 define linkonce_odr hidden void @"copy Function<(Int53): Int53> to Function<(Int53): Int53>"(ptr %.first, ptr %.second) #0 {
@@ -98,13 +98,13 @@ define hidden void @"fa.main"() #0 {
 	%.1 = call ptr @fa_text_concatenate(ptr @.0, ptr @.1)
 	store ptr %.1, ptr %"text"
 	%.2 = call ptr @fa_environment_create(i64 16, ptr @"release { text: String, first: Int53 }")
-	%.3 = getelementptr inbounds i8, ptr %.2, i64 16
-	%.4 = getelementptr inbounds i8, ptr %.3, i64 8
-	store i64 3, ptr %.4
+	%.3 = getelementptr inbounds i8, ptr %.2, i64 24
+	store i64 3, ptr %.3
+	%.4 = getelementptr inbounds i8, ptr %.2, i64 16
 	%.5 = load ptr, ptr %"text"
 	call void @llvm.memset.p0.i64(ptr %"text", i8 0, i64 8, i1 false)
-	store ptr %.5, ptr %.3
-	store ptr @"closure 0 with 2", ptr %"step"
+	store ptr %.5, ptr %.4
+	store ptr @"closure 0 of (value, value)", ptr %"step"
 	%.6 = getelementptr inbounds i8, ptr %"step", i64 8
 	store ptr %.2, ptr %.6
 	call void @"copy Function<(Int53): Int53> to Function<(Int53): Int53>"(ptr %"step", ptr %"other")

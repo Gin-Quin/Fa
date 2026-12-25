@@ -131,7 +131,9 @@ So a function returns a status when it declares an error type or when one of its
 
 ### Closures
 
-An environment is a block with a number of references, the function that releases it and the captured operands. A capture by `borrow` holds the address of the slot. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
+An environment is a block with a number of references, the function that releases it and the captured operands. A capture by `borrow` holds the address of the place, after the captured values. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
+
+The entry lends a borrowed place as the caller lends an argument, at each call. It reads a scalar when the call starts. This is enough to [see every change](../conformance/ir/level-3/live-read.ir): the checker asks for a `mut` parameter when the place can change during the call, and refuses another argument that reaches a place the call changes (`REF013`). For the same reason a string lent to a call needs no reference of its own.
 
 ### Entries and module values
 

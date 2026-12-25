@@ -24,9 +24,11 @@ fn every_program_of_the_ir_corpus_runs_as_it_announces() {
 		.collect();
 	let results = fa_conformance::on_every_core(&programs, |path| {
 		let text = fs::read_to_string(path).unwrap();
-		match expectations_of_lines(&text).unwrap().concern(Target::Native) {
-			true => support::check(&text),
-			false => Ok(()),
+		let expectations = expectations_of_lines(&text).unwrap();
+		if expectations.concern(Target::Native) {
+			support::check(&text)
+		} else {
+			Ok(())
 		}
 	});
 

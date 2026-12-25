@@ -218,6 +218,8 @@ The [ownership pass](lowering.md#5-ownership) of the lowering writes every trans
 
 An owning parameter accepts a constant, an explicit copy or a move. One call cannot borrow and move the same owner. The [cross-file example](../conformance/ir/level-3/ownership.ir) lends an array to `show` and then moves it through a function value. A move happens before entry into the callee, even if the callee throws. A failed call leaves its destination untouched.
 
+An engine relies on three promises of the checker that the validator does not test. Until a call ends, a lent place is written only through its parameter. A `mut` parameter never receives a [reference to nothing](#local-references). A callee changes the parts of a gathered item and never replaces the whole item.
+
 ##### Local references
 
 A [local reference](../conformance/ir/level-3/borrowed-places.ir) binds a path into another local. Indices are evaluated once, inline fields keep their location when the enclosing record is replaced, and borrowing a reference saves its current location. [Reseating](../conformance/ir/level-3/reborrow.ir) changes indices along the same owner and projection. An [explicit payload type](../conformance/ir/level-3/payload.ir) can select `T` from a slot of type `T?` on a proof of presence.

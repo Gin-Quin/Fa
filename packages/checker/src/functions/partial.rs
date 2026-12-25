@@ -383,6 +383,23 @@ impl<'tree> Checker<'tree> {
 			}
 			result.push(match default.clone() {
 				Some(DefaultArgument::Entry(_)) => default.clone(),
+				Some(DefaultArgument::Place(place)) => Some(match place.bound(positions) {
+					Ok(place) => DefaultArgument::Place(place),
+					Err(literal) => {
+						let value = values[literal].clone();
+						let side = Interval::of_type(ty)
+							.map(|_| Side::within(value.saved(self, &mut body.facts, ty).interval));
+						let checked = checked_body(body.clone(), value.into_block().block)?;
+						let count = body.locals.len();
+						let function =
+							self.generated_function("partial_default", span, count, ty, checked);
+						DefaultArgument::Helper {
+							function,
+							result: side,
+							summary: Contract::default().into(),
+						}
+					}
+				}),
 				Some(DefaultArgument::Helper {
 					function,
 					result,
@@ -395,20 +412,23 @@ impl<'tree> Checker<'tree> {
 					let (summary, sides) =
 						self.partial_contract(&mut body, &original, &positions[..i], values, span)?;
 					let helper = self.functions.get(function.0 as usize)?.checked.as_ref()?;
+					let (errors, helper_result) = (helper.body.errors, helper.result);
 					let mut wrapper = body.clone();
-					wrapper.errors = helper.body.errors;
+					wrapper.errors = errors;
 					wrapper.access.interface = (*summary.access).clone();
+					self.wrapper_result(&mut wrapper, span)?;
 					let kind = ExpressionKind::Call {
 						callee: Callee::Function(function),
 						arguments: arguments.clone(),
 					};
-					let call = Value::new(kind, helper.result, span);
+					let call = Value::new(kind, helper_result, span);
+					let call = self.returned_call(&mut wrapper, &original.contract.access, call)?;
 					let checked = checked_body(wrapper, call.into_block().block)?;
 					let function = self.generated_function(
 						"partial_default",
 						span,
 						body.locals.len(),
-						helper.result,
+						helper_result,
 						checked,
 					);
 					Some(DefaultArgument::Helper {

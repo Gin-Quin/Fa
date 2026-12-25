@@ -1,0 +1,68 @@
+type Item = {
+	value: Integer
+	function change = (self, other: Item = shared) mutates self => {
+		self.value = other.value
+	}
+}
+type Pair = { left: Item, right: Item }
+mutable shared = Item { value = 1 }
+mutable pair = Pair { left = Item { value = 1 }, right = Item { value = 2 } }
+mutable items = [Item { value = 1 }]
+let fixed = [1]
+function change = (target: Item, other: Item = shared) mutates target => {
+	target.value = other.value
+}
+function half = (target: Item, other: Item = pair.right) mutates target => {
+	target.value = other.value
+}
+function item = (
+	target: Array<Item>
+	other: Item = try items[0]
+): Void throws IndexError mutates target => {
+	target.clear()
+	console.log(other)
+}
+function found = (target: Array<Item>, other: Item? = target.get(0)) mutates target => {
+	target.clear()
+	console.log(other)
+}
+function own = (target: Array<Integer>, other: Array<Integer> = target) mutates target =>
+	target.push(other.length)
+function copied = (target: Item, other: Item = copy shared) mutates target => {
+	target.value = other.value
+}
+function reset = (target: Item, other: Item = shared) mutates other => {
+	other.value = target.value
+}
+function grow = (rows: Array<Integer> = fixed) mutates rows => rows.push(1)
+change(shared) -- error: REF013
+change(other = pair.left, target = shared)
+change(pair.right)
+shared.change() -- error: REF013
+pair.left.change()
+half(pair.right) -- error: REF013
+half(pair.left)
+try item(items) -- error: REF013
+found(items)    -- error: REF013
+found(items, none)
+mutable list = [1]
+own(list) -- error: REF013
+own(list, [2])
+copied(shared)
+reset(shared) -- error: REF013
+reset(pair.left)
+grow() -- error: EFF007
+grow(list)
+function outside = () => {
+	reset(pair.left) -- error: EFF003
+}
+function inside = () mutates shared => {
+	reset(pair.left)
+}
+inside()
+outside()
+let limit = 3
+function positive = (count: Integer = limit): Integer
+	where count > 0
+=> count
+console.log(positive())

@@ -60,15 +60,7 @@ impl<'tree> Checker<'tree> {
 			return Some(());
 		}
 		let declared = body.local(root)?.value_type?;
-		let root = if (root.0 as usize) < body.access.parameters {
-			Root::Parameter(root.0 as usize)
-		} else if let Some(ty) = body.access.requirement(root) {
-			Root::Requirement(ty)
-		} else if body.return_rule != ReturnRule::TopLevel
-			&& let Some(&(_, id)) = body.modules.iter().find(|(local, _)| *local == root)
-		{
-			Root::Module(self.globals.name_of(id))
-		} else {
+		let Some(root) = self.named_root(body, root) else {
 			return Some(());
 		};
 		let mut steps = self.written_path(body, path);
@@ -109,7 +101,19 @@ impl<'tree> Checker<'tree> {
 		self.cover_effect(body, actual, span)
 	}
 
-	fn written_path(&self, body: &Body, path: &[PathStep]) -> Vec<Step> {
+	/// How a signature names the storage of a local, when the caller can reach it.
+	pub(super) fn named_root(&self, body: &Body, local: LocalId) -> Option<Root> {
+		if (local.0 as usize) < body.access.parameters {
+			return Some(Root::Parameter(local.0 as usize));
+		}
+		if let Some(ty) = body.access.requirement(local) {
+			return Some(Root::Requirement(ty));
+		}
+		let &(_, id) = body.modules.iter().find(|&&(slot, _)| slot == local)?;
+		(body.return_rule != ReturnRule::TopLevel).then(|| Root::Module(self.globals.name_of(id)))
+	}
+
+	pub(super) fn written_path(&self, body: &Body, path: &[PathStep]) -> Vec<Step> {
 		let mut steps = Vec::new();
 		for (depth, step) in path.iter().enumerate() {
 			// A map is stored as pairs. In a signature `table[key]`

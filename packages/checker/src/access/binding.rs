@@ -1,10 +1,24 @@
 //! A closure captures leading arguments. Translate every position on a
 //! remaining path, including index expressions and dependent owners.
 
-use super::returns::Projection;
+use super::returns::{NamedPlace, Projection};
 use super::{Access, Base, Root, Selection, Step, Term};
 use crate::checked::{ExpressionKind, Owner};
 use crate::values::Value;
+
+impl NamedPlace {
+	/// The same place once some parameters are bound, or the bound parameter that it names.
+	pub(crate) fn bound(&self, positions: &[Option<usize>]) -> Result<Self, usize> {
+		let mut place = self.clone();
+		if let Root::Parameter(position) = &mut place.root {
+			if let Some(value) = positions[*position] {
+				return Err(value);
+			}
+			*position -= positions[..*position].iter().flatten().count();
+		}
+		Ok(place)
+	}
+}
 
 impl Access {
 	pub(crate) fn binds_place(&self, position: usize) -> bool {

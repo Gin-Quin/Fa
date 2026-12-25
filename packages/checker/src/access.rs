@@ -29,6 +29,7 @@ mod views;
 pub(crate) use captures::Captures;
 pub(crate) use indices::{IndexFacts, before};
 pub(crate) use overlap::{Code, Exclusive};
+pub(crate) use returns::NamedPlace;
 use returns::Owner;
 pub(crate) use views::StructuralView;
 

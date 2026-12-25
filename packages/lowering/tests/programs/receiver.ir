@@ -11,13 +11,9 @@ function make(): { value: Int53 } {
 	return %0
 }
 
-function %default0(self: { value: Int53 }): Int53 {
-	return self.value
-}
-
 function %entry(): Void {
 	local %0: { value: Int53 } = call make()
-	local %1: Int53 = call %default0(%0)
+	local %1: Int53 = %0.value
 	local %2: Int53 = call plus(%0, %1)
 	call console.log(%2)
 }

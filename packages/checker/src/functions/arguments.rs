@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use fa_parser::SourceSpan;
 
+use crate::access::NamedPlace;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	Block, Body as CheckedBody, Callee, Expression, ExpressionKind, Field, Function, FunctionId,
@@ -30,6 +31,8 @@ pub(super) struct Supplied {
 
 #[derive(Clone)]
 pub(crate) enum DefaultArgument {
+	/// The caller lends this place, like the same argument written in the call.
+	Place(NamedPlace),
 	/// The result in terms of earlier parameters, for the preconditions of the call.
 	Helper {
 		function: FunctionId,
@@ -124,6 +127,12 @@ impl<'tree> Checker<'tree> {
 		self.report_unused(&body);
 		start.errors = self.types.union([start.errors, body.errors]);
 		start.access.default_changes(&body.access, self.span(index));
+		if value.effects.completes
+			&& body.access.returned.is_none()
+			&& let Some(place) = self.default_place(&mut body, &value)
+		{
+			return Some(DefaultArgument::Place(place));
+		}
 		let result = if value.effects.completes {
 			result
 		} else {
@@ -361,7 +370,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Whether a call holds the place of this argument until it runs.
-	pub(super) fn lends_place(&self, value: &Value) -> bool {
+	pub(crate) fn lends_place(&self, value: &Value) -> bool {
 		if self.types.has_places(value.value_type())
 			&& crate::iteration::place_root(&value.expression).is_some()
 		{
@@ -369,6 +378,16 @@ impl<'tree> Checker<'tree> {
 		}
 		// A lookup selects an item where it is, without a copy.
 		value.expression.guarded_receiver().is_some() && !self.loaded(value.value_type())
+	}
+
+	fn lends_argument(&self, functions: &[FunctionId], position: usize, value: &Value) -> bool {
+		self.lends_place(value)
+			|| functions.iter().any(|id| {
+				self.functions[id.0 as usize]
+					.signature
+					.as_ref()
+					.is_some_and(|s| s.contract.access.borrows(position, value))
+			})
 	}
 
 	/// Evaluate the receiver first, then the supplied arguments in source order.
@@ -382,15 +401,6 @@ impl<'tree> Checker<'tree> {
 		tail: Option<(&[usize], SourceSpan)>,
 	) -> Option<Supplied> {
 		let first = usize::from(receiver.is_some());
-		let borrow = |checker: &Self, position, value: &Value| {
-			checker.lends_place(value)
-				|| functions.iter().any(|id| {
-					checker.functions[id.0 as usize]
-						.signature
-						.as_ref()
-						.is_some_and(|s| s.contract.access.borrows(position, value))
-				})
-		};
 		let mut locals = vec![None; parameters.len()];
 		let mut statements = Vec::with_capacity(parameters.len());
 		let mut effects = Effects::NONE;
@@ -401,7 +411,7 @@ impl<'tree> Checker<'tree> {
 				held.push(value.expression.clone());
 			}
 			effects = value.effects;
-			locals[0] = Some(if borrow(self, 0, &value) {
+			locals[0] = Some(if self.lends_argument(functions, 0, &value) {
 				self.borrow_argument(body, value, &mut statements)?
 			} else {
 				self.bind_argument(body, parameters[0].1, value, &mut statements)?
@@ -425,7 +435,7 @@ impl<'tree> Checker<'tree> {
 				held.push(value.expression.clone());
 			}
 			self.check_borrowed_input(body, &value);
-			if borrow(self, position, &value) {
+			if self.lends_argument(functions, position, &value) {
 				locals[position] = Some(self.borrow_argument(body, value, &mut statements)?);
 				continue;
 			}
@@ -526,23 +536,31 @@ impl<'tree> Checker<'tree> {
 				values.push(value);
 				continue;
 			}
-			let local = match locals[position] {
-				Some(local) => local,
-				None => {
-					let (helper, result, summary) = match defaults[position].clone()? {
-						DefaultArgument::Entry(default) => {
-							target = default.implementation?;
-							// This slot gives clause checking only the declared
-							// type. Emit the omission as a real none below.
-							values.push(Value::new(ExpressionKind::None, expected, span));
-							continue;
-						}
-						DefaultArgument::Helper {
-							function,
-							result,
-							summary,
-						} => (function, result, summary),
-					};
+			let omitted = locals[position].is_none();
+			let default = defaults.get(position).filter(|_| omitted);
+			let local = match default.cloned().flatten() {
+				None => locals[position]?,
+				Some(DefaultArgument::Place(named)) => {
+					let value = self.supplied_place(body, &named, &values, span)?;
+					let value = self.typed(body, value, Wants::Type(expected), false)?;
+					if self.lends_argument(&[function], position, &value) {
+						self.borrow_argument(body, value, &mut statements)?
+					} else {
+						self.bind_argument(body, expected, value, &mut statements)?
+					}
+				}
+				Some(DefaultArgument::Entry(default)) => {
+					target = default.implementation?;
+					// This slot gives clause checking only the declared
+					// type. Emit the omission as a real none below.
+					values.push(Value::new(ExpressionKind::None, expected, span));
+					continue;
+				}
+				Some(DefaultArgument::Helper {
+					function: helper,
+					result,
+					summary,
+				}) => {
 					let supplied = values.len();
 					self.supply_requirements(body, &summary.access, &mut values, span)?;
 					let kind = ExpressionKind::Call {

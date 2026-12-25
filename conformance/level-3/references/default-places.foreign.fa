@@ -1,0 +1,73 @@
+-- A default that names a place lends it, like the same argument written in the call.
+type Item = { value: Integer }
+type Pair = { left: Array<Integer>, right: Array<Integer> }
+type Handle = {
+	id: Integer
+	function destroy = (self) => console.log("close {self.id}")
+}
+mutable shared = [1]
+mutable pair = Pair { left = [1], right = [2] }
+mutable rows = [[1], [2]]
+mutable scores: Map<String, Array<Integer>> = [("ada", [1])]
+mutable item = Item { value = 1 }
+let handle = Handle { id = 7 }
+
+function show = (values: Array<Integer> = shared): Void => console.log(values)
+show() -- prints: [1]
+shared.push(2)
+show()          -- prints: [1, 2]
+show(pair.left) -- prints: [1]
+
+-- A field, an item, and an entry that can be absent.
+function part = (n: Integer, values: Array<Integer> = pair.right): Void => console.log(n, values)
+pair.right.push(5)
+part(1) -- prints: 1 [2, 5]
+function row = (
+	n: Integer
+	values: Array<Integer> = try rows[n]
+): Void throws IndexError mutates values => {
+	values.push(n)
+}
+try row(1)
+try row(0)
+console.log(rows) -- prints: [[1, 0], [2, 1]]
+function score = (values: Array<Integer>? = scores.get("ada")): Void => console.log(values)
+score() -- prints: [1]
+scores.clear()
+score() -- prints: none
+
+-- An earlier parameter, through another default.
+function chain = (a: Array<Integer>, b: Array<Integer> = a, c: Array<Integer> = b): Void => {
+	console.log(a, b, c)
+}
+chain([1])              -- prints: [1] [1] [1]
+chain([1], [2])         -- prints: [1] [2] [2]
+chain(c = [4], a = [3]) -- prints: [3] [3] [4]
+function append = (target: Array<Integer>, source: Array<Integer> = target) mutates target => {
+	target.push(source.length)
+}
+append(shared, [1, 1, 1])
+console.log(shared) -- prints: [1, 2, 3]
+
+-- The function changes the place that its default names.
+function reset = (target: Item = item) mutates target => {
+	target.value = 0
+}
+reset()
+console.log(item.value) -- prints: 0
+
+-- A partial application keeps the place.
+function two = part with (n = 2)
+two() -- prints: 2 [2, 5]
+function optional = (n: Integer, first: Item?, second: Item? = first): Void => {
+	console.log(n, first?.value, second?.value)
+}
+function absent = optional with (first = none)
+absent(4)                     -- prints: 4 none none
+absent(4, Item { value = 3 }) -- prints: 4 none 3
+
+-- A resource keeps its owner.
+function name = (resource: Handle = handle): Void => console.log(resource.id)
+name() -- prints: 7
+name() -- prints: 7
+-- prints: close 7

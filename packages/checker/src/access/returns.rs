@@ -6,7 +6,7 @@ use fa_parser::SourceSpan;
 use super::{Access, Root, Step, Term};
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, IndexInput, LocalId, PathStep, Returned, Selection, Type,
+	Expression, ExpressionKind, IndexInput, LocalId, ObjectId, PathStep, Returned, Selection, Type,
 };
 use crate::codes;
 use crate::iteration::place;
@@ -19,6 +19,13 @@ pub(super) struct Owner {
 	pub(super) root: Root,
 	steps: Vec<Step>,
 	selection: Selection,
+}
+
+/// A parameter or a module value, or a field of one.
+#[derive(Clone, Debug)]
+pub(crate) struct NamedPlace {
+	pub(super) root: Root,
+	fields: Vec<(ObjectId, usize)>,
 }
 
 /// A path below the declared owner. A checked body can provide more
@@ -186,23 +193,7 @@ impl<'tree> Checker<'tree> {
 			let (_, paths) = body.expand_paths(&self.types, local, &path);
 			for path in paths {
 				let owner = crate::references::owner_path(&path)?;
-				let mut projection = Vec::new();
-				for step in &path[owner.len()..] {
-					projection.push(match step {
-						PathStep::View(ty, _) => Projection::View(*ty),
-						PathStep::Index(ty, index) => {
-							Projection::Index(*ty, Term::of(body, &index.operand))
-						}
-						PathStep::Field(ty, position) => Projection::Field(*ty, *position),
-						PathStep::Shared(_) | PathStep::Within => Projection::Within,
-					});
-					if projection.last() == Some(&Projection::Within) {
-						break;
-					}
-				}
-				if !body.access.interface.projections.contains(&projection) {
-					body.access.interface.projections.push(projection);
-				}
+				Self::project_result(body, &path[owner.len()..]);
 			}
 			return Some(());
 		}
@@ -212,6 +203,105 @@ impl<'tree> Checker<'tree> {
 			value.span(),
 		);
 		None
+	}
+
+	fn project_result(body: &mut Body, path: &[PathStep]) {
+		let mut projection = Vec::new();
+		for step in path {
+			projection.push(match step {
+				PathStep::View(ty, _) => Projection::View(*ty),
+				PathStep::Index(ty, index) => {
+					Projection::Index(*ty, Term::of(body, &index.operand))
+				}
+				PathStep::Field(ty, position) => Projection::Field(*ty, *position),
+				PathStep::Shared(_) | PathStep::Within => Projection::Within,
+			});
+			if projection.last() == Some(&Projection::Within) {
+				break;
+			}
+		}
+		if !body.access.interface.projections.contains(&projection) {
+			body.access.interface.projections.push(projection);
+		}
+	}
+
+	/// A default that designates a place lends it, like the same argument written in the
+	/// call. The caller can name a field. The default itself selects an item.
+	pub(crate) fn default_place(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: &Value,
+	) -> Option<NamedPlace> {
+		let mut path = Vec::new();
+		let local = place(&value.expression, Some(&mut path))?;
+		let (local, paths) = body.expand_paths(&self.types, local, &path);
+		let [path] = paths.as_slice() else {
+			return None;
+		};
+		let root = self.named_root(body, local)?;
+		if matches!(root, Root::Requirement(_)) {
+			return None;
+		}
+		let fields = path
+			.iter()
+			.map_while(|step| match step {
+				PathStep::Field(Type::Object(object), field) => Some((*object, *field)),
+				_ => None,
+			})
+			.collect::<Vec<_>>();
+		let (named, rest) = path.split_at(fields.len());
+		if rest.is_empty() {
+			return Some(NamedPlace { root, fields });
+		}
+		if !self.lends_place(value) {
+			return None;
+		}
+		let steps = self.written_path(body, named);
+		let owner = self.owner_expression(
+			(local, body.local(local)?.value_type?),
+			&steps,
+			value.span(),
+		)?;
+		let selection = Selection {
+			owner: owner.value_type,
+			item: self.without_none(value.value_type())?,
+			optional: value.value_type().may_be_none(),
+		};
+		Self::project_result(body, rest);
+		body.access.returned = Some(Box::new(Returned { owner, selection }));
+		body.access.interface.result = Some(Owner {
+			root,
+			steps,
+			selection,
+		});
+		None
+	}
+
+	/// The place that an omitted argument lends, among the arguments before it.
+	pub(crate) fn supplied_place(
+		&mut self,
+		body: &mut Body<'tree>,
+		named: &NamedPlace,
+		arguments: &[Value],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let local = match named.root {
+			Root::Requirement(_) => return None,
+			Root::Module(name) => self.module_local(body, name)?,
+			Root::Parameter(position) => {
+				let ExpressionKind::Local(local) = arguments.get(position)?.expression.kind else {
+					return None;
+				};
+				local
+			}
+		};
+		let place = self.local_value(body, local, span)?;
+		named
+			.fields
+			.iter()
+			.try_fold(place, |place, &(object, field)| {
+				self.observed_field(body, self.field_at(place, object, field, span))
+			})
 	}
 
 	/// All visible arguments have slots at this point. Only the call is

@@ -16,10 +16,6 @@ function %default0(x: Int53): Int53 {
 	return %1
 }
 
-function %default1(x: Int53, y: Int53): Int53 {
-	return y
-}
-
 function %entry(): Void {
 	local %0: Int53 = call trace(5)
 	local %1: Int53 = call trace(3)
@@ -27,6 +23,6 @@ function %entry(): Void {
 	call line(%1, %2, %0)
 	local %3: Int53 = 7
 	local %4: Int53 = 9
-	local %5: Int53 = call %default1(%3, %4)
+	local %5: Int53 = %4
 	call line(%3, %4, %5)
 }

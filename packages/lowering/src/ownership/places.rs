@@ -2,7 +2,7 @@
 //! cannot be left with a hole. Treat a read across an index as keeping the
 //! containing collection live. Follow aliases to the place they designate.
 
-use fa_ir::{Callee, Function, Local, LocalId, Operand, PathStep, Place, Statement, Value};
+use fa_ir::{Callee, Function, Kind, Local, LocalId, Operand, PathStep, Place, Statement, Value};
 
 use super::flow::Flow;
 
@@ -198,18 +198,23 @@ pub(super) fn written_name(local: &Local) -> &str {
 }
 
 pub(super) fn name(function: &Function, place: &Place) -> String {
+	const UNNAMED: &str = "this value";
 	let local = function.local(place.local);
-	let mut name = if local.name.starts_with('%') {
-		"this value".to_owned()
-	} else {
-		written_name(local).to_owned()
-	};
+	if local.name.starts_with('%') {
+		return UNNAMED.to_owned();
+	}
+	let mut name = written_name(local).to_owned();
+	let mut is_payload = false;
+	let mut is_entry = false;
 	let mut ty = &local.value_type;
 	for step in &place.path {
 		let Some((record, next)) = step.resolve(ty) else {
 			break;
 		};
+		// A narrowed union gives the fields of its payload directly.
+		is_payload = matches!(record.kind(), Kind::Tagged(_));
 		match step {
+			PathStep::Position(_) if is_payload || is_entry => {}
 			PathStep::Position(i) => {
 				let field = &record.fields[i - record.offset].name;
 				if field.parse::<usize>().is_ok() {
@@ -222,7 +227,11 @@ pub(super) fn name(function: &Function, place: &Place) -> String {
 			PathStep::Shared { name: field, .. } => name.push_str(&format!(".{field}")),
 			_ => {}
 		}
+		is_entry = matches!(record.kind(), Kind::Map);
 		ty = next;
+	}
+	if is_payload {
+		return UNNAMED.to_owned();
 	}
 	name
 }

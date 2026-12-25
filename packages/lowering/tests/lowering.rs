@@ -184,20 +184,27 @@ fn a_template_without_parts_is_the_empty_string() {
 }
 
 #[test]
-fn an_ownership_error_names_a_local_as_written() {
-	let source = "\
-do { let list = [0] }
-do {
-	mutable list = [0]
-	let second = list
-	list.push(1)
-}
-";
-	let tree = parse(source);
-	let program = check(&tree, Target::JavaScript).program.unwrap();
-	let errors = fa_lowering::lower(&program, "names.fa", &tree.source_map).unwrap_err();
-	assert!(
-		errors[0].message.contains("Write `copy list` "),
-		"{errors:?}"
-	);
+fn an_ownership_error_names_a_place_as_written() {
+	let cases = [
+		(
+			"do { let list = [0] }\ndo {\n\tmutable list = [0]\n\tlet second = list\n\tlist.push(1)\n}",
+			"`copy list`",
+		),
+		(
+			"type Choice = Union {\n\tMany = { items: Array<Integer> }\n\tEmpty\n}\n\
+			function read = (choice: Choice): Array<Integer> =>\n\
+			\tif choice is Choice.Many { choice.items } else { [] }",
+			"`copy choice.items`",
+		),
+		(
+			"function read = (table: Map<String, Array<Integer>>): Array<Integer> => table.get(\"a\") ?? []",
+			"`copy table[…]`",
+		),
+	];
+	for (source, name) in cases {
+		let tree = parse(source);
+		let program = check(&tree, Target::JavaScript).program.unwrap();
+		let errors = fa_lowering::lower(&program, "names.fa", &tree.source_map).unwrap_err();
+		assert!(errors[0].message.contains(name), "{errors:?}");
+	}
 }

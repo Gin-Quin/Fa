@@ -211,7 +211,10 @@ impl<'program> Printer<'program> {
 		self.tree_function(
 			"$treeNode($pair, $node, $treeCopy)",
 			|printer| &printer.tree_copies,
-			|printer, target| printer.copy_members(&ITEM.into(), &target).0,
+			|printer, target| {
+				let copy = Self::copy_record;
+				printer.members(&ITEM.into(), &target, copy).0
+			},
 		)
 	}
 
@@ -240,7 +243,10 @@ impl<'program> Printer<'program> {
 		self.tree_function(
 			"$treeView($pair, $node)",
 			|printer| &printer.tree_views,
-			|printer, target| printer.view_members(&ITEM.into(), &target, "$node".into()),
+			|printer, target| {
+				let view = Self::view_record;
+				printer.members(&ITEM.into(), &target, view).0
+			},
 		)
 	}
 
@@ -1232,10 +1238,9 @@ impl<'program> Printer<'program> {
 				}
 			}
 			Expression::Loan { place, target } => {
-				let source = self.place(place);
 				let destination =
 					format!("{}{}", self.access(place.local, true), self.path(place, 0));
-				let view = self.writable_view(place, target, source);
+				let (view, _) = self.writable_view(place, target);
 				// A slice has a fixed extent: only its elements are written.
 				if self.is_slice(place) {
 					return format!("{{ get value() {{ return {view}; }} }}");
@@ -1662,42 +1667,57 @@ impl<'program> Printer<'program> {
 
 	/// A structural view exposes exactly the promised fields. A setter
 	/// changes their original slots even when control leaves by throwing.
-	fn writable_view(&mut self, place: &Place, target: &Type, source: String) -> String {
+	fn writable_view(&mut self, place: &Place, target: &Type) -> (String, u8) {
 		let from = self.place_type(place);
-		if from == target {
-			return source;
+		if !(crate::translate::converts_number(from, target)
+			|| crate::translate::converts_fields(from, target))
+		{
+			return (self.place(place), PRIMARY);
 		}
 		if from.recursive_member() && target.recursive_member() {
-			if !crate::translate::converts_fields(from, target) {
-				return source;
-			}
 			let pair = tree_pair(&mut self.tree_views, from, target.clone());
-			return format!("$treeView({pair}, {source})");
+			return (format!("$treeView({pair}, {})", self.place(place)), PRIMARY);
 		}
-		self.view_members(place, target, source)
+		self.members(place, target, Self::view_record)
 	}
 
-	fn view_members(&mut self, place: &Place, target: &Type, source: String) -> String {
-		let from = self.place_type(place);
-		let Some((given, expected)) = crate::tree::copied_records(from, target)
-			.find(|(given, _)| given.value_type.kind() == Some(Kind::Object))
-		else {
-			// The callee can read a number of another type, never write it.
-			if crate::translate::converts_number(from, target) {
-				return self.copy(place, target).0;
-			}
-			if let (Type::Array(given, _), Type::Array(expected, _)) = (from, target)
-				&& crate::translate::converts_fields(given, expected)
-			{
-				let item = self.parameter("item");
-				self.callbacks.push(vec![(item.clone(), given)]);
-				let view = self.writable_view(&ITEM.into(), expected, item.clone());
-				self.callbacks.pop();
-				return format!("{source}.map({item} => ({view}))");
-			}
-			return source;
+	fn view_record(
+		&mut self,
+		place: &Place,
+		given: fa_ir::Record,
+		expected: fa_ir::Record,
+	) -> String {
+		if !crate::translate::converts_fields(given.value_type, expected.value_type) {
+			return self.place(place);
+		}
+		let Type::Array(target, _) = expected.value_type else {
+			return self.view_fields(place, given, expected);
 		};
+		let mut array = place.clone();
+		array.path.push(fa_ir::PathStep::AsArray);
+		let (_, source) = self.place_type(&array).sequence().expect("viewed array");
+		let item = self.parameter("item");
+		self.callbacks.push(vec![(item.clone(), source)]);
+		let (view, _) = self.writable_view(&ITEM.into(), target);
+		self.callbacks.pop();
+		format!("{}.map({item} => ({view}))", self.place(place))
+	}
+
+	fn view_fields(
+		&mut self,
+		place: &Place,
+		given: fa_ir::Record,
+		expected: fa_ir::Record,
+	) -> String {
+		let tag = given.value_type.kind();
+		let [from_inline, to_inline] =
+			[given, expected].map(|record| inline_data(record.value_type));
+		let (place, given, expected) = data_records(place, given, expected);
 		let mut entries = Vec::new();
+		if let Some(Kind::Tagged(name)) = tag {
+			entries.push(format!("$t: {}", self.names.tag(name)));
+		}
+		let tuple = is_tuple(field_names(expected.fields));
 		for (index, field) in expected.fields.iter().enumerate() {
 			let position = field
 				.position_in(given.fields, index)
@@ -1705,17 +1725,24 @@ impl<'program> Printer<'program> {
 			let mut part = place.clone();
 			part.push_field(given.offset + position);
 			let access = self.place(&part);
-			let read = self.writable_view(&part, &field.value_type, access.clone());
+			let (view, _) = if from_inline && !to_inline {
+				// Data that leaves its object must not take the tag along.
+				self.members(&part, &field.value_type, Self::view_fields)
+			} else {
+				self.writable_view(&part, &field.value_type)
+			};
 			let key = quoted(&field.name);
-			entries.push(format!(
-				"get [{key}]() {{ return {read}; }}, set [{key}]($v) {{ {access} = $v; }}"
-			));
+			entries.push(if tuple {
+				format!("{key}: {{ get: () => ({view}), set: $v => {{ {access} = $v; }} }}")
+			} else {
+				format!("get [{key}]() {{ return {view}; }}, set [{key}]($v) {{ {access} = $v; }}")
+			});
 		}
-		let result = format!("{{ {} }}", entries.join(", "));
-		if from.has_none() {
-			format!("{source} === undefined ? undefined : {result}")
+		let entries = entries.join(", ");
+		if tuple {
+			format!("Object.defineProperties([], {{ {entries} }})")
 		} else {
-			result
+			format!("{{ {entries} }}")
 		}
 	}
 
@@ -1723,10 +1750,16 @@ impl<'program> Printer<'program> {
 		if target.recursive_member() && self.place_type(place).recursive_member() {
 			return (self.copy_tree(place, target), PRIMARY);
 		}
-		self.copy_members(place, target)
+		self.members(place, target, Self::copy_record)
 	}
 
-	fn copy_members(&mut self, place: &Place, target: &Type) -> (String, u8) {
+	/// Give a value to a receiver of another type, with `record` for each record that it can hold.
+	fn members(
+		&mut self,
+		place: &Place,
+		target: &Type,
+		record: fn(&mut Self, &Place, fa_ir::Record, fa_ir::Record) -> String,
+	) -> (String, u8) {
 		let source_type = self.place_type(place);
 		let source = self.place(place);
 		let mut scalar = source_type
@@ -1744,15 +1777,15 @@ impl<'program> Printer<'program> {
 			(self.expression(&scalar, PRIMARY), PRIMARY)
 		});
 		for (given, expected) in crate::tree::copied_records(source_type, target) {
-			let copy = self.copy_record(place, given, expected);
+			let converted = record(self, place, given, expected);
 			result = Some(match result {
-				None => (copy, PRIMARY),
-				Some((_, PRIMARY)) if only_none => (format!("{source} && {copy}"), AND),
-				Some((other, precedence)) if other == copy => (other, precedence),
+				None => (converted, PRIMARY),
+				Some((other, precedence)) if other == converted => (other, precedence),
+				Some((_, PRIMARY)) if only_none => (format!("{source} && {converted}"), AND),
 				Some((other, _)) => {
 					let test = crate::translate::test_kind(place, source_type, given.kind());
 					let condition = self.expression(&test, OR);
-					(format!("{condition} ? {copy} : {other}"), CONDITIONAL)
+					(format!("{condition} ? {converted} : {other}"), CONDITIONAL)
 				}
 			});
 		}
@@ -1801,21 +1834,11 @@ impl<'program> Printer<'program> {
 			}
 			return copy;
 		}
-		let mut data;
 		let tag = given.value_type.kind();
 		let [from_inline, to_inline] =
 			[given, expected].map(|record| inline_data(record.value_type));
-		let (place, given, expected) = if to_inline {
-			data = place.clone();
-			data.push_field(given.offset);
-			let types = [given, expected].map(|record| &record.fields[0].value_type);
-			let records = crate::tree::copied_records(types[0], types[1]).next();
-			let (given, expected) = records.expect("accepted data");
-			(&data, given, expected)
-		} else {
-			(place, given, expected)
-		};
-		let source = self.place(place);
+		let (place, given, expected) = data_records(place, given, expected);
+		let source = self.place(&place);
 		let fields = expected.fields;
 		let source_fields = given.fields;
 		let tuple = is_tuple(field_names(fields));
@@ -1860,6 +1883,23 @@ impl<'program> Printer<'program> {
 			format!("{{{entries}}}")
 		}
 	}
+}
+
+/// The records whose fields a receiver holds. The object of a member holds those of its data.
+fn data_records<'a>(
+	place: &Place,
+	given: fa_ir::Record<'a>,
+	expected: fa_ir::Record<'a>,
+) -> (Place, fa_ir::Record<'a>, fa_ir::Record<'a>) {
+	let mut place = place.clone();
+	if !inline_data(expected.value_type) {
+		return (place, given, expected);
+	}
+	place.push_field(given.offset);
+	let [source, target] = [given, expected].map(|record| &record.fields[0].value_type);
+	let mut records = crate::tree::copied_records(source, target);
+	let (given, expected) = records.next().expect("accepted data");
+	(place, given, expected)
 }
 
 /// The position of a pair of recursive types, which the generated functions share.

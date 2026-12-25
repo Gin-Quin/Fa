@@ -1,0 +1,24 @@
+-- A function reads each number of a borrowed value with its own type and changes the original.
+type Narrow = { name: String, size: Int32 }
+type Wide = { name: String, size: Int64 }
+type Small = { name: String, pair: Tuple<Int32, Narrow>, value: Narrow | Int32 }
+type Big = { name: String, pair: Tuple<Int64, Wide>, value: Wide | Int64 }
+
+function describe = (big: Big) mutates big.name => {
+	console.log(big.pair[0] + big.pair[1].size + 9_007_199_254_740_991)
+	if big.value is Int64 { console.log(big.value + 9_007_199_254_740_991) }
+	if big.value is Wide { console.log(big.value.size + 9_007_199_254_740_991) }
+	big.name = "changed"
+	console.log(big)
+}
+
+mutable small = Small { name = "small", pair = (1, { name = "pair", size = 2 }), value = 3 }
+describe(small) -- prints: 9007199254740994
+-- prints: 9007199254740994
+-- prints: { name = "changed", pair = (1, { name = "pair", size = 2 }), value = 3 }
+small.value = { name = "value", size = 4 }
+small.name = "small"
+describe(small) -- prints: 9007199254740994
+-- prints: 9007199254740995
+-- prints: { name = "changed", pair = (1, { name = "pair", size = 2 }), value = { name = "value", size = 4 } }
+console.log(small.name) -- prints: changed

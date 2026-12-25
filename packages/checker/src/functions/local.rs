@@ -1,6 +1,6 @@
-//! A local declaration checks its defaults inside its own environment.
-//! Direct calls may omit arguments. A stored reference supplies all of
-//! them through a wrapper with the written signature.
+//! A local function runs a default that names no place inside its own
+//! environment. Direct calls may omit arguments. A stored reference
+//! supplies all of them through a wrapper with the written signature.
 
 use fa_parser::SourceSpan;
 
@@ -57,8 +57,13 @@ impl LocalFunction {
 		self.defaults.iter().any(Option::is_some)
 	}
 
+	/// Whether the function itself runs a default, for an input that it receives as absent.
+	fn runs_defaults(&self) -> bool {
+		(self.defaults.iter()).any(|default| matches!(default, Some(DefaultArgument::Entry(_))))
+	}
+
 	pub(super) fn implementation_type(&self, checker: &mut Checker) -> Type {
-		if !self.has_defaults() {
+		if !self.runs_defaults() {
 			return self.public;
 		}
 		let mut signature = checker.types.function(self.interface()).clone();
@@ -195,6 +200,16 @@ impl<'tree> Checker<'tree> {
 				})
 			})?
 		};
+		self.lent_callback(body, value, wants)
+	}
+
+	/// A callback that the call only runs or lends can do more than its parameter declares.
+	pub(super) fn lent_callback(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: Value,
+		wants: Wants,
+	) -> Option<Value> {
 		let value = if let Wants::Type(Type::Function(expected)) = wants
 			&& self.types.function(expected).requirements().is_empty()
 		{
@@ -305,7 +320,7 @@ impl<'tree> Checker<'tree> {
 		value: Value,
 		declaration: &LocalFunction,
 	) -> Option<Value> {
-		if !declaration.has_defaults() {
+		if !declaration.runs_defaults() {
 			return Some(value);
 		}
 		let span = value.span();
@@ -391,12 +406,20 @@ impl<'tree> Checker<'tree> {
 		let target = CallTarget::Local(&function, declaration);
 		let Supplied {
 			gathered,
-			locals,
+			mut locals,
 			mut statements,
 			effects,
 		} = self.bind_written(body, target, (name, span), arguments, &parameters, None)?;
 		if !effects.completes {
 			return Some(Value::stopped(statements, effects, span));
+		}
+		for (position, default) in declaration.defaults.iter().enumerate() {
+			if let Some(DefaultArgument::Place(named)) = default
+				&& locals[position].is_none()
+			{
+				let default = (position, parameters[position].1, named);
+				self.lend_default(body, target, default, &mut locals, &mut statements, span)?;
+			}
 		}
 		let types = self.bound_types(body, &locals);
 		let (function, declaration, interface) =

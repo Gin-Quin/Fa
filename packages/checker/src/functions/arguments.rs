@@ -1,6 +1,6 @@
 //! Direct calls bind the written arguments in source order. The caller then
 //! evaluates omitted defaults in parameter order. After a binding pattern,
-//! defaults run at entry because they can read its names.
+//! a default that names no place runs at entry because it can read its names.
 
 use std::rc::Rc;
 
@@ -69,6 +69,19 @@ impl DefaultArgument {
 		}
 	}
 
+	/// A function that stores a parameter also stores the callback that its default lends.
+	pub(super) fn store_callbacks(defaults: &[Option<Self>], body: &mut Body) {
+		for (position, default) in defaults.iter().enumerate().rev() {
+			if let Some(Self::Place(named)) = default
+				&& let Some(source) = named.parameter()
+				&& body.locals[source].direct_function
+				&& !body.locals[position].direct_function
+			{
+				body.store_function(LocalId(source as u32));
+			}
+		}
+	}
+
 	pub(super) fn redirect(defaults: &mut [Option<Self>], target: FunctionId) {
 		for default in defaults.iter_mut().flatten() {
 			if let Self::Entry(default) = default {
@@ -128,18 +141,22 @@ impl<'tree> Checker<'tree> {
 		let value = self.once(Some(owner), |checker| {
 			checker.value(&mut body, index, wants)
 		})?;
+		let returned = body.access.returned.is_some();
+		let place = if value.effects.completes && !returned {
+			self.default_place(&mut body, &value)
+		} else {
+			None
+		};
 		for (parameter, read) in start.locals.iter_mut().zip(&mut body.locals) {
 			parameter.is_read |= read.is_read;
-			parameter.direct_function &= read.direct_function;
+			// The call lends a named callback. The body tells whether it is stored.
+			parameter.direct_function &= read.direct_function || place.is_some();
 			read.is_read = true;
 		}
 		self.report_unused(&body);
 		start.errors = self.types.union([start.errors, body.errors]);
 		start.access.default_changes(&body.access, self.span(index));
-		if value.effects.completes
-			&& body.access.returned.is_none()
-			&& let Some(place) = self.default_place(&mut body, &value)
-		{
+		if let Some(place) = place {
 			return Some(DefaultArgument::Place(place));
 		}
 		let result = if value.effects.completes {
@@ -161,6 +178,66 @@ impl<'tree> Checker<'tree> {
 			result: side,
 			summary: Rc::new(summary),
 		})
+	}
+
+	/// The place that a default names, when the caller can lend it like a written argument: an
+	/// earlier parameter, a module value or a field of one. The function runs any other default
+	/// of a local function or after a pattern, whose names only its body knows.
+	pub(super) fn named_default(
+		&mut self,
+		start: &mut Body<'tree>,
+		defaults: &[Option<DefaultArgument>],
+		pending: &'tree [usize],
+		index: usize,
+		ty: Type,
+	) -> Option<DefaultArgument> {
+		if !matches!(
+			syntax::view(self.tree, index),
+			syntax::View::Name(_) | syntax::View::Access(_)
+		) {
+			return None;
+		}
+		let position = defaults.len();
+		let mut body = start.clone();
+		body.return_rule = ReturnRule::FieldDefault;
+		body.access.parameters = position;
+		body.hidden_parameters = position..position + pending.len();
+		body.pending_parameters = pending;
+		let value = self.rehearse(|checker| checker.value(&mut body, index, Wants::Type(ty)))?;
+		let named = self.default_place(&mut body, &value)?;
+		if let Some(source) = named.parameter() {
+			if let Some(DefaultArgument::Entry(_)) = defaults[source] {
+				return None;
+			}
+			start.mark_read(LocalId(source as u32));
+		}
+		Some(DefaultArgument::Place(named))
+	}
+
+	/// Lend the place that a default names, in the slot of the omitted argument.
+	pub(super) fn lend_default(
+		&mut self,
+		body: &mut Body<'tree>,
+		target: CallTarget,
+		(position, expected, named): (usize, Type, &NamedPlace),
+		locals: &mut [Option<LocalId>],
+		statements: &mut Vec<Statement>,
+		span: SourceSpan,
+	) -> Option<LocalId> {
+		let value = self.supplied_place(body, named, locals, span)?;
+		let borrowed = self.types.is_callback(expected) && self.borrows_callback(target, position);
+		let value = if borrowed {
+			self.lent_callback(body, value, Wants::Type(expected))?
+		} else {
+			self.typed(body, value, Wants::Type(expected), false)?
+		};
+		let local = if self.lends_argument(target, position, &value) {
+			self.borrow_argument(body, value, statements)?
+		} else {
+			self.call_input(body, expected, value, statements, borrowed)?
+		};
+		locals[position] = Some(local);
+		Some(local)
 	}
 
 	/// The parameter position and value expression of each supplied argument.
@@ -592,7 +669,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let Supplied {
 			mut gathered,
-			locals,
+			mut locals,
 			mut statements,
 			mut effects,
 		} = supplied;
@@ -633,15 +710,14 @@ impl<'tree> Checker<'tree> {
 			let default = defaults.get(position).filter(|_| omitted);
 			let local = match default.cloned().flatten() {
 				None => locals[position]?,
-				Some(DefaultArgument::Place(named)) => {
-					let value = self.supplied_place(body, &named, &values, span)?;
-					let value = self.typed(body, value, Wants::Type(expected), false)?;
-					if self.lends_argument(CallTarget::Functions(&[function]), position, &value) {
-						self.borrow_argument(body, value, &mut statements)?
-					} else {
-						self.bind_argument(body, expected, value, &mut statements)?
-					}
-				}
+				Some(DefaultArgument::Place(named)) => self.lend_default(
+					body,
+					CallTarget::Functions(&[function]),
+					(position, expected, &named),
+					&mut locals,
+					&mut statements,
+					span,
+				)?,
 				Some(DefaultArgument::Entry(default)) => {
 					target = default.implementation?;
 					// This slot gives clause checking only the declared
@@ -705,6 +781,7 @@ impl<'tree> Checker<'tree> {
 					}
 				}
 			};
+			locals[position] = Some(local);
 			// Preserve the caller's spelling when a clause refers to this
 			// argument after the temporaries have been reordered.
 			let value = self.whole_argument(body, local, expected, body.local(local)?.name_span)?;
@@ -865,13 +942,13 @@ impl<'tree> Checker<'tree> {
 	pub(super) fn entry_default(
 		&mut self,
 		entry: &mut Option<FunctionId>,
-		expression: usize,
+		parameter: usize,
 		ty: Type,
-	) -> DefaultArgument {
+	) -> Option<DefaultArgument> {
 		let implementation = *entry.get_or_insert_with(|| {
 			self.generated_function(
 				"pattern",
-				self.span(expression),
+				self.span(parameter),
 				0,
 				Type::Void,
 				CheckedBody {
@@ -885,25 +962,41 @@ impl<'tree> Checker<'tree> {
 				},
 			)
 		});
-		self.optional_input(Some(implementation), expression, ty)
+		self.optional_input(Some(implementation), parameter, ty)
 	}
 
 	pub(super) fn optional_input(
 		&mut self,
 		implementation: Option<FunctionId>,
-		expression: usize,
+		parameter: usize,
 		ty: Type,
-	) -> DefaultArgument {
+	) -> Option<DefaultArgument> {
+		let syntax::Parameter::Typed {
+			type_expression,
+			default: Some(expression),
+			..
+		} = syntax::parameter(self.tree, parameter)
+		else {
+			return None;
+		};
+		if self.dependent_type(type_expression).is_some() {
+			self.error(
+				codes::DEPENDENT_ARGUMENT,
+				"This default can't designate a place. Give this reference in each call",
+				self.span(expression),
+			);
+			return None;
+		}
 		let provided = Type::Object(
 			self.types
 				.add_object(vec![Field::new("value".to_owned(), ty)]),
 		);
-		DefaultArgument::Entry(EntryDefault {
+		Some(DefaultArgument::Entry(EntryDefault {
 			implementation,
 			expression,
 			provided,
 			incoming: self.optional(provided),
-		})
+		}))
 	}
 
 	/// A written argument skips its default. Bind the resulting value to the

@@ -175,32 +175,13 @@ impl<'tree> Checker<'tree> {
 			self.lambda_parameters(&mut body, signature.parameters, expected, span)?;
 		// An instance of a declared function has callbacks with more effects.
 		let instance = expected.filter(|_| name.is_some());
+		let types = instance.map_or(&parameters, |instance| &instance.parameters);
+		let defaults = self.local_defaults(&mut body, outer, signature.parameters, name, types)?;
 		if let Some(instance) = instance {
 			parameters.clone_from(&instance.parameters);
 			for (state, &ty) in body.locals.iter_mut().zip(&parameters) {
 				state.value_type = Some(ty);
 			}
-		}
-		let mut defaults = Vec::new();
-		for (i, &index) in signature.parameters.iter().enumerate() {
-			let default = if let Parameter::Typed {
-				default: Some(expression),
-				..
-			} = syntax::parameter(self.tree, index)
-			{
-				if name.is_none() {
-					self.error(
-						codes::FUNCTION_TYPE_DEFAULT,
-						"Only a named function declaration can give a parameter a default",
-						self.span(expression),
-					);
-					return None;
-				}
-				Some(self.optional_input(None, expression, parameters[i]))
-			} else {
-				None
-			};
-			defaults.push(default);
 		}
 		body.access.parameters = parameters.len();
 		if variadic {
@@ -390,6 +371,7 @@ impl<'tree> Checker<'tree> {
 				self.check_reference(outer, local, span)?;
 			}
 		}
+		DefaultArgument::store_callbacks(&defaults, &mut body);
 		let borrowed = body.locals[..parameters.len()]
 			.iter()
 			.map(|state| state.direct_function)
@@ -466,6 +448,56 @@ impl<'tree> Checker<'tree> {
 			ty,
 			span,
 		))
+	}
+
+	/// The caller lends a place that a default names. The function runs any other default.
+	fn local_defaults(
+		&mut self,
+		body: &mut Body<'tree>,
+		outer: &Body<'tree>,
+		parameters: &'tree [usize],
+		name: Option<Name>,
+		types: &[Type],
+	) -> Option<Vec<Option<DefaultArgument>>> {
+		let mut defaults = Vec::with_capacity(parameters.len());
+		for (position, &index) in parameters.iter().enumerate() {
+			let Parameter::Typed {
+				default: Some(expression),
+				..
+			} = syntax::parameter(self.tree, index)
+			else {
+				defaults.push(None);
+				continue;
+			};
+			if name.is_none() {
+				self.error(
+					codes::FUNCTION_TYPE_DEFAULT,
+					"Only a named function declaration can give a parameter a default",
+					self.span(expression),
+				);
+				return None;
+			}
+			let captures = self.names(expression).into_iter().any(|name| {
+				let text = self.text(name);
+				let parameter = body
+					.lookup(text)
+					.filter(|&local| (local.0 as usize) < position);
+				let around = outer.lookup(text).filter(|&local| !outer.is_module(local));
+				parameter.is_none() && around.is_some()
+			});
+			let pending = &parameters[position..];
+			let named = if captures {
+				None
+			} else {
+				let written = body.local(LocalId(position as u32))?.value_type?;
+				self.named_default(body, &defaults, pending, expression, written)
+			};
+			defaults.push(Some(match named {
+				Some(place) => place,
+				None => self.optional_input(None, index, types[position])?,
+			}));
+		}
+		Some(defaults)
 	}
 
 	fn lambda_parameters(

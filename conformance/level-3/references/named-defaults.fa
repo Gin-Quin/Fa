@@ -1,0 +1,85 @@
+-- A default that names a place lends it also in a local function and after a
+-- pattern, like the same argument written in the call.
+type Pair = { left: Array<Integer>, right: Array<Integer> }
+type Size = { count: Integer }
+mutable shared = [1]
+mutable pair = Pair { left = [1], right = [2] }
+
+function patterned = ({ count }: Size, rows: Array<Integer> = shared, total: Integer = count) => {
+	console.log(count, rows, total)
+}
+patterned({ count = 1 }) -- prints: 1 [1] 1
+shared.push(2)
+patterned({ count = 2 }, total = 5) -- prints: 2 [1, 2] 5
+
+function local = () mutates shared => {
+	function show = (pair: Pair, rows: Array<Integer> = pair.right) => console.log(rows)
+	function grow = (rows: Array<Integer> = shared) mutates rows => { rows.push(rows.length) }
+	show(pair)      -- prints: [2]
+	show(pair, [7]) -- prints: [7]
+	mutable own = [0]
+	grow()
+	grow(own)
+	function nested = () mutates shared => grow()
+	nested()
+	console.log(shared, own) -- prints: [1, 2, 2, 3] [0, 1]
+	mutable stored: Array<(pair: Pair, rows: Array<Integer>) => Void> = []
+	stored.push(show)
+	for action in stored { action(pair, [8]) } -- prints: [8]
+	function same = <T>(rows: Array<T>, other: Array<T> = rows) => console.log(rows, other)
+	same(["a"])    -- prints: ["a"] ["a"]
+	same([1], own) -- prints: [1] [0, 1]
+	function sum = (first: Integer = 1 + 1, second: Integer = first, third: Integer = second) => {
+		console.log(first, second, third)
+	}
+	sum()          -- prints: 2 2 2
+	sum(5)         -- prints: 5 5 5
+	sum(third = 9) -- prints: 2 2 9
+}
+local()
+
+-- An omitted callback has the changes of the one that its default names.
+function run = (
+	first: (rows: Array<Integer>) => Void
+	rows: Array<Integer>
+	second: (rows: Array<Integer>) => Void = first
+) => {
+	first(rows)
+	second(rows)
+}
+function callbacks = () => {
+	mutable rows = [0]
+	mutable count = 0
+	run((rows) => { rows.push(1) }, rows)
+	run((rows) => { rows.push(2) }, rows, (rows) => { count += rows.length })
+	console.log(rows, count) -- prints: [0, 1, 1, 2] 4
+	function twice = (
+		first: () => Void
+		second: () => Void = first
+		third: () => Void = second
+	) => {
+		first()
+		second()
+		third()
+	}
+	twice(() => { count += 1 })
+	twice(() => { count += 1 }, () => { count += 10 })
+	twice(() => { count += 1 }, third = () => { count += 100 })
+	console.log(count) -- prints: 130
+}
+callbacks()
+
+-- A parameter that the function stores stores the callback that its default names.
+function stored = () => {
+	mutable count = 1
+	function keep = (first: () => Void, second: () => Void = first): Array<() => Void> => {
+		first()
+		[second]
+	}
+	let actions = keep(() => console.log(count))
+	count = 2
+	for action in actions { action() }
+	-- prints: 1
+	-- prints: 1
+}
+stored()

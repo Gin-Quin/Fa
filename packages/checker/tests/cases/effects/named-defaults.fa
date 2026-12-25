@@ -1,0 +1,30 @@
+type Item = { value: Integer }
+type Size = { count: Integer }
+mutable shared = [1]
+function patterned = (target: Item, { count }: Size, other: Item = target) mutates target => {
+	target.value += count
+	console.log(other)
+}
+function keep = (first: () => Void, second: () => Void = first): Array<() => Void> => [second]
+function test = () => {
+	mutable item = Item { value = 1 }
+	patterned(item, { count = 1 }) -- error: REF013
+	patterned(item, { count = 1 }, { value = 2 })
+	function change = (target: Item, other: Item = target) mutates target => {
+		target.value += 1
+		console.log(other)
+	}
+	change(item) -- error: REF013
+	change(item, { value = 2 })
+	function grow = (rows: Array<Integer> = shared) mutates rows => { rows.push(1) }
+	grow()                                        -- error: EFF003
+	let actions = keep(() => { item.value += 1 }) -- error: REF021
+	console.log(actions.length)
+	function typed = (rows: Array<String> = shared) => console.log(rows) -- error: E-TYPE-1
+	typed()
+	-- The function runs any other default, so it can't lend a place.
+	function select = (all: Array<Integer>, item: (Integer in all)? = none) => { -- error: REF020
+		console.log(all, item)
+	}
+}
+test()

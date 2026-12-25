@@ -277,23 +277,18 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
-	/// The place that an omitted argument lends, among the arguments before it.
+	/// The place that an omitted argument lends, among the `locals` of the arguments before it.
 	pub(crate) fn supplied_place(
 		&mut self,
 		body: &mut Body<'tree>,
 		named: &NamedPlace,
-		arguments: &[Value],
+		locals: &[Option<LocalId>],
 		span: SourceSpan,
 	) -> Option<Value> {
 		let local = match named.root {
 			Root::Requirement(_) => return None,
 			Root::Module(name) => self.module_local(body, name)?,
-			Root::Parameter(position) => {
-				let ExpressionKind::Local(local) = arguments.get(position)?.expression.kind else {
-					return None;
-				};
-				local
-			}
+			Root::Parameter(position) => locals[position]?,
 		};
 		let place = self.local_value(body, local, span)?;
 		named

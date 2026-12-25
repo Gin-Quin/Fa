@@ -377,17 +377,16 @@ impl<'tree> Checker<'tree> {
 		let mut is_refused = false;
 		for position in 0..signature.parameters.len() {
 			let owner = self.functions[function].owner.filter(|_| position == 0);
-			match self.parameter(
+			let default = self.parameter(
 				function,
 				owner,
 				signature.parameters,
-				position,
+				&defaults,
 				&mut start,
 				&mut entry,
-			) {
-				Some(default) => defaults.push(default),
-				None => is_refused = true,
-			}
+			);
+			is_refused |= default.is_none();
+			defaults.push(default.flatten());
 		}
 		start.access.parameters = defaults.len();
 		if variadic {
@@ -602,10 +601,11 @@ impl<'tree> Checker<'tree> {
 		function: usize,
 		owner: Option<usize>,
 		parameters: &'tree [usize],
-		position: usize,
+		defaults: &[Option<DefaultArgument>],
 		body: &mut Body<'tree>,
 		entry: &mut Option<FunctionId>,
 	) -> Option<Option<DefaultArgument>> {
+		let position = defaults.len();
 		let index = parameters[position];
 		let (name, type_expression, default) = match self
 			.definition_parameter(index, owner.is_some())?
@@ -665,8 +665,12 @@ impl<'tree> Checker<'tree> {
 		}
 		let value_type = self.formal_type(index, value_type?);
 		let default = match default {
-			Some(index) if body.locals.iter().any(|local| local.name.is_empty()) => {
-				Some(self.entry_default(entry, index, value_type))
+			Some(expression) if body.locals.iter().any(|local| local.name.is_empty()) => {
+				let pending = &parameters[position..];
+				match self.named_default(body, defaults, pending, expression, value_type) {
+					Some(place) => Some(place),
+					None => Some(self.entry_default(entry, index, value_type)?),
+				}
 			}
 			Some(index) => {
 				let parameter = parameters.split_at(position);
@@ -774,6 +778,7 @@ impl<'tree> Checker<'tree> {
 			self.finish_access(function, &body);
 		}
 		let checked = block.zip(result).and_then(|(block, result)| {
+			DefaultArgument::store_callbacks(&defaults, &mut body);
 			let body = checked_body(body, block.block)?;
 			let function = Function {
 				span,

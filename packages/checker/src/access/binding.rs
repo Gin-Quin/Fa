@@ -7,6 +7,14 @@ use crate::checked::{ExpressionKind, Owner};
 use crate::values::Value;
 
 impl NamedPlace {
+	/// The position of the parameter that holds this place.
+	pub(crate) fn parameter(&self) -> Option<usize> {
+		match self.root {
+			Root::Parameter(position) => Some(position),
+			_ => None,
+		}
+	}
+
 	/// The same place once some parameters are bound, or the bound parameter that it names.
 	pub(crate) fn bound(&self, positions: &[Option<usize>]) -> Result<Self, usize> {
 		let mut place = self.clone();

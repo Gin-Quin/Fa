@@ -220,7 +220,7 @@ Lead, 2026-11-17 and 2026-11-25.
 
 Level 1 implementation, 2026-12-21.
 
-Floating-point comparisons leave NaN unordered. To give [a stable sort](../conformance/level-1/array-methods/order.fa) the same result on both engines, order every number before every NaN. All NaNs tie. Positive and negative zero also tie, so their input order is preserved. Ordinary comparisons keep their IEEE behavior.
+Floating-point comparisons leave NaN unordered. To give [a stable sort](../conformance/level-1/array-methods/order.fa) the same result on every engine, order every number before every NaN. All NaNs tie. Positive and negative zero also tie, so their input order is preserved. Ordinary comparisons keep their IEEE behavior.
 
 ### Reservation is a storage hint
 

@@ -53,10 +53,10 @@ views:
       note.ids: 105
   - type: table
     rowHeight: medium
-    name: Level 4
+    name: Incremental
     filters:
       and:
-        - tags.contains("level-4")
+        - tags.contains("incremental")
         - status != "done"
         - status != "abandoned"
     groupBy:

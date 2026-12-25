@@ -255,7 +255,7 @@ function $quote(text) {
 
 **A float keeps its sign of zero.** Float arithmetic and comparisons use the JavaScript operators directly. A negative operand of unary minus takes parentheses, as in `-(-0.0)`.
 
-**A float floor quotient comes from the remainder.** `$floorDivide` runs the same binary64 operations as the interpreter ([float arithmetic](intermediate-representation.md#25-values)), so both engines give the same bits. `$floorRemainder` serves both kinds as it is, since it already adds zero to a zero remainder. The integer quotient keeps its inline `Math.floor(a / b) + 0`, which is exact for integers and wrong for floats: `1.0 / 0.1` rounds up to `10`, while `0.1` goes 9 times into `1.0`.
+**A float floor quotient comes from the remainder.** `$floorDivide` runs the same binary64 operations as the interpreter ([float arithmetic](intermediate-representation.md#25-values)), so every engine gives the same bits. `$floorRemainder` serves both kinds as it is, since it already adds zero to a zero remainder. The integer quotient keeps its inline `Math.floor(a / b) + 0`, which is exact for integers and wrong for floats: `1.0 / 0.1` rounds up to `10`, while `0.1` goes 9 times into `1.0`.
 
 ```js
 function $floorDivide(left, right) {

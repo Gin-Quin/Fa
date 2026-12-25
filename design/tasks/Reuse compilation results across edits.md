@@ -1,6 +1,6 @@
 ---
-status: blocked
-priority: Non classée
+status: todo
+priority: P1
 milestone: alpha
 area: Compiler
 tags: [compiler, incremental, driver, tests]
@@ -10,7 +10,7 @@ depends-on: ["[[Implement language level 4]]"]
 
 # Reuse compilation results across edits
 
-Start after [native execution covers levels 1 to 3](../compiler-architecture.md#rules-of-the-rebuild). Keep the clean compilation path available.
+[Native execution covers levels 1 to 3](Implement%20language%20level%204.md). Keep the clean compilation path available.
 
 ## Acceptance
 

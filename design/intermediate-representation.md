@@ -611,7 +611,7 @@ stop: integer overflow: 9007199254740992 doesn't fit in Integer
   at main.fa:5:6
 ```
 
-The first line holds the exact mathematical result and the type name of the operation. The second holds the file, line and column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it. For a power outside signed 128 bits, both engines print the exact expression with the values of the operands, such as `2 ** 9007199254740991`. Its decimal expansion could exceed the memory of the engine.
+The first line holds the exact mathematical result and the type name of the operation. The second holds the file, line and column of the operation. An engine that computes with rounded numbers computes this result again exactly to print it. For a power outside signed 128 bits, every engine prints the exact expression with the values of the operands, such as `2 ** 9007199254740991`. Its decimal expansion could exceed the memory of the engine.
 
 A `stop` statement writes its reason as it is, then its place:
 
@@ -783,7 +783,7 @@ Decided by Fable on 2026-12-20.
 - **One float type for now.** `Float64` has the same precision on every target.
 - **Constants compare by bits.** One NaN and two zeros make the text form round-trip exactly.
 - **Operand types select arithmetic.** Only `divide` and `to_float` need new operations. The existing arithmetic, comparison and text operations follow [the table](#25-values), `floor_divide`, `floor_remainder` and `power` included: on floats they take no `or stop` and their right operand has no condition.
-- **Float floor division follows the integers.** The quotient comes from the remainder by [one sequence of binary64 operations](#25-values) that both engines run, so they give the same bits.
+- **Float floor division follows the integers.** The quotient comes from the remainder by [one sequence of binary64 operations](#25-values) that every engine runs, so all give the same bits.
 - **Power comes from the platform.** It follows ECMAScript, and the rounding of an inexact power may differ between engines, as for every elementary function.
 - **One printed form.** The console and `to_text` use the decimal that JavaScript gives.
 - **A JavaScript float is a number.** Its sign of zero survives every operation according to IEEE 754. See [JavaScript output](javascript-output.md#floats).
@@ -843,7 +843,7 @@ Decided by Fable on 2026-12-20.
 - **An object supplies every expected field by name.** The [rule of types](#23-types) applies recursively at every store, argument and result. A tuple keeps its length and its positions. A literal still gives `record` exactly one operand per destination field.
 - **The interpreter projects and verifies in one walk.** Equal field lists already have the right positions and verified values, so the record stays shared. Otherwise the interpreter selects the retained values by name in destination order and checks their ranges and presence. A path can keep using positions. The same projection serves as a parameter view while writes through parameters remain forbidden.
 - **Equality uses the accepting record for each shared record kind.** The interpreter reads the corresponding fields by name without projecting either operand into a store. The direction cannot change from one field to the next.
-- **Printing follows the operand type.** The same narrowed value prints the same fields in the same order in both engines, even when [JavaScript shares a wider object](javascript-output.md#structural-records).
+- **Printing follows the operand type.** The same narrowed value prints the same fields in the same order in every engine, even when [JavaScript shares a wider object](javascript-output.md#structural-records).
 
 ### Unions
 

@@ -19,7 +19,7 @@ function loadScore = (): Integer throws ApiError requires session: Session => {
 
 The compiler is being rebuilt from a clean base, one language level at a time. Each step lands with its tests before the next one starts. The [compiler architecture](design/compiler-architecture.md) describes the pipeline and where the rebuild stands.
 
-[Level 0](design/tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md), [level 1](design/tasks/Implement%20language%20level%201.md), [level 2](design/tasks/Implement%20language%20level%202.md) and [level 3](design/tasks/Implement%20language%20level%203.md) run on the reference interpreter and on Bun. Level 2 includes multi-file modules, packages, generics, methods, function values, destructuring, maps and sets. Level 3 adds [references](conformance/level-3/references/), [moves](conformance/level-3/moves/), [effects](conformance/level-3/effects/), [requirements](conformance/level-3/requirements/), recursive types and [destructors](conformance/level-3/destroy/). The [native engine](design/tasks/Implement%20language%20level%204.md) is in progress. The documentation also covers planned features.
+[Level 0](design/tasks/Run%20the%20conformance%20programs%20of%20level%200%20on%20every%20engine.md), [level 1](design/tasks/Implement%20language%20level%201.md), [level 2](design/tasks/Implement%20language%20level%202.md) and [level 3](design/tasks/Implement%20language%20level%203.md) run on the reference interpreter, on Bun and in [native code](design/tasks/Implement%20language%20level%204.md). Level 2 includes multi-file modules, packages, generics, methods, function values, destructuring, maps and sets. Level 3 adds [references](conformance/level-3/references/), [moves](conformance/level-3/moves/), [effects](conformance/level-3/effects/), [requirements](conformance/level-3/requirements/), recursive types and [destructors](conformance/level-3/destroy/). The documentation also covers planned features.
 
 Use [explicit paths](documentation/architecture/modules.md#import-rules) to reach another file. For example, call `folder.greet("Ada")` or declare `use greet = folder.greet`. The path `root.greet` always starts at the source root. Package dependencies live under `deps`.
 
@@ -167,17 +167,16 @@ just test
 
 ## Browsing tasks
 
-The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 3 is complete and level 4, the native engine, is in progress. The [incremental compilation design](design/incremental-compilation.md) describes its module boundaries. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
+The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 4, the native engine, is complete. [Incremental builds](design/tasks/Reuse%20compilation%20results%20across%20edits.md) come next. The [incremental compilation design](design/incremental-compilation.md) describes its module boundaries. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
 
 | Find | Command |
 | --- | --- |
 | Ready work in priority order | `just tasks list --status todo` |
 | Completed integrations and review cases | `just tasks read --tag integration --status done` |
-| Open level 4 work | `just tasks list --tag level-4 --status todo --status blocked --status backlog` |
 | Incremental compilation | `just tasks list --tag incremental` |
 | Every task | `just tasks list` |
 
-In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Level 4** groups open tasks by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
+In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Incremental** groups the open tasks of the next step by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
 
 Use the [frontmatter and CLI conventions](AGENTS.md#task-notes) when editing notes. Reserve `todo` for ready work. Keep unscheduled work in `backlog` and use `blocked` for an identified obstacle. When a change reaches `main`, record the result and verification in the [journal](design/journal.md), mark the task `done` and review its dependents.
 

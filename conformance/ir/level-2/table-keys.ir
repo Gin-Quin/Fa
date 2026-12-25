@@ -1,4 +1,5 @@
 -- prints: [18446744073709551616, 36893488147419103232, 0] 1
+-- prints: [1180591620717411303424, -1180591620717411303424, 1, 0] 1 true
 -- prints: [green, false, none, true]
 -- prints: 1 1
 -- prints: [Shape.Line(1), Shape.Point] true true false
@@ -13,6 +14,15 @@ function numbers(): Void {
 	local prefixes: Set<UInt128> = array(18446744073709551616, 36893488147419103232, 0, 18446744073709551616)
 	local second: Int53 = key_index(prefixes, 36893488147419103232)
 	call console.log(prefixes, second)
+	local base: BigInt = power(2n, 70n)
+	local twice: BigInt = multiply(base, 2n)
+	local half: BigInt = floor_divide(twice, 2n)
+	local opposite: BigInt = negate(base)
+	local large: Set<Int53 | BigInt> = array(base, half, opposite, 1, 0n)
+	local third: Int53 = key_index(large, opposite)
+	local copy: Set<Int53 | BigInt> = large
+	local same: Boolean = equal(copy, large)
+	call console.log(large, third, same)
 	local color: Enum { red, green } = 1
 	local colors: Set<Enum { red, green } | Boolean | None> = array(color, false, none, true, color)
 	call console.log(colors)

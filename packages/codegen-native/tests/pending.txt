@@ -1,6 +1,5 @@
 level-1/release-arithmetic.ir
 level-2/closures.ir
-level-2/table-lookup.ir
 level-3/children.ir
 level-3/forward.ir
 level-3/live-read.ir

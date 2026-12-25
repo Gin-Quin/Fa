@@ -8,6 +8,7 @@ use core::slice;
 use fa_operations::big_integers::{self, BigInt, Sign};
 use fa_operations::integers::{Integer, Operator};
 
+use crate::hashes::fa_hash_pair;
 use crate::memory::{
 	Owners, allocate, fa_allocate, fa_release, give_back, share, size_with_header,
 };
@@ -112,6 +113,16 @@ pub unsafe extern "C" fn fa_big_order(left: Number, right: Number) -> i32 {
 	unsafe { read(left).cmp(&read(right)) as i32 }
 }
 
+/// # Safety
+/// `number` is the integer of a live slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_hash_big(number: Number) -> u64 {
+	// SAFETY: the caller lends the integer.
+	let value = unsafe { read(number) };
+	let sign = u64::from(value.sign() == Sign::Minus);
+	(value.iter_u64_digits()).fold(sign, |hash, digit| fa_hash_pair(hash, digit))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_big_from_integer(value: &Integer) -> Number {
 	write(&big_integers::from_integer(*value))
@@ -178,6 +189,23 @@ mod tests {
 		for value in [BigInt::ZERO, 1.into(), (-1).into(), large.clone(), -large] {
 			assert_eq!(take(write(&value)), value);
 		}
+	}
+
+	#[test]
+	fn equal_integers_have_equal_hashes() {
+		let hash = |value: BigInt| {
+			let number = write(&value);
+			// SAFETY: the number is new and released once.
+			unsafe {
+				let hash = fa_hash_big(number);
+				fa_big_release(number);
+				hash
+			}
+		};
+		let large = BigInt::from(u128::MAX);
+		assert_eq!(hash(large.clone() * 2 - &large), hash(large.clone()));
+		assert_ne!(hash(-large.clone()), hash(large.clone()));
+		assert_ne!(hash(large.clone() + 1), hash(large));
 	}
 
 	#[test]

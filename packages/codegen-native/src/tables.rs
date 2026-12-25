@@ -5,6 +5,7 @@
 use fa_ir::{Operand, Type};
 
 use crate::arrays::{POSITION, item_type, size};
+use crate::comparison::Equality;
 use crate::function::Body;
 use crate::layout::{Layout, field_offset};
 use crate::llvm::{BOOLEAN, Machine, Word};
@@ -57,7 +58,7 @@ impl Writer<'_, '_> {
 		// The index uses the low bits, where every bit of the key has to count.
 		let hash = self.hash(key_type, key)?;
 		let hash = self.compute(&runtime::HASH_PAIR, &[hash, Word::new(WORD, 0)]);
-		let equal = TypeFunction::Equal(key_type.clone(), key_type.clone());
+		let equal = TypeFunction::Equal(Equality::Keys, key_type.clone(), key_type.clone());
 		let equal = self.type_function(equal)?;
 		let arguments = [table.clone(), key.clone(), hash.clone(), equal];
 		let position = self.compute(&runtime::TABLE_FIND, &arguments);
@@ -108,6 +109,7 @@ impl Writer<'_, '_> {
 	/// Returns whether two tables have the same keys, in any order, and equal values.
 	pub fn return_equal_entries(
 		&mut self,
+		equality: Equality,
 		table_type: &Type,
 		first: &Word,
 		second: &Word,
@@ -128,7 +130,7 @@ impl Writer<'_, '_> {
 				let offset = field_offset(fields, 1);
 				let [one, other] = [one, other].map(|entry| writer.offset(&entry, offset));
 				let value = &fields[1].value_type;
-				let same = writer.equal((value, &one), (value, &other))?;
+				let same = writer.equal(equality, (value, &one), (value, &other))?;
 				writer.go_on_if(&same, &different);
 			}
 			Ok(())

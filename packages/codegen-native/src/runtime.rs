@@ -60,6 +60,7 @@ pub const IS_HOLE: Function = function("fa_is_hole", Some(BOOLEAN), &[POINTER, P
 
 pub const HASH_PAIR: Function = function("fa_hash_pair", Some(WORD), &[WORD, WORD]);
 pub const HASH_TEXT: Function = function("fa_hash_text", Some(WORD), &[POINTER]);
+pub const HASH_BIG: Function = function("fa_hash_big", Some(WORD), &[POINTER]);
 pub const TABLE_FIND: Function = function(
 	"fa_table_find",
 	Some(WORD),

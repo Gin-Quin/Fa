@@ -1,0 +1,30 @@
+-- prints: ["one", "more"] 7 b
+-- prints: [("b", (7, ["one", "more"])), ("c", (3, [])), ("d", (4, [])), ("e", (5, [])), ("f", (6, []))]
+file "table-references.fa"
+entry main
+
+function add(mut scores: Map<String, (Int53, Array<String>)>, key: String, count: Int53): Void {
+	local words: Array<String> = array()
+	local value: (Int53, Array<String>) = record(count, move(words))
+	local entry: (String, (Int53, Array<String>)) = record(key, move(value))
+	local fresh: Boolean = call table.put(scores, move(entry))
+}
+
+function main(): Void {
+	local scores: Map<String, (Int53, Array<String>)> = array()
+	call add(borrow(scores), "a", 1)
+	call add(borrow(scores), "b", 2)
+	borrow key: String = scores[1][0]
+	borrow count: Int53 = scores[1][1][0]
+	borrow words: Array<String> = scores[1][1][1]
+	call add(borrow(scores), "c", 3)
+	call array.push(words, "one")
+	call add(borrow(scores), "d", 4)
+	call add(borrow(scores), "e", 5)
+	local first: (String, (Int53, Array<String>)) = call table.take(scores, 0)
+	call add(borrow(scores), "f", 6)
+	call array.push(words, "more")
+	count = 7
+	call console.log(words, count, key)
+	call console.log(scores)
+}

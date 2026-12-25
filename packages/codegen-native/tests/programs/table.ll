@@ -31,7 +31,7 @@ define internal void @"copy (String, Int53) to (String, Int53)"(ptr %.first, ptr
 	ret void
 }
 
-define internal zeroext i1 @"equal String and String"(ptr %.first, ptr %.second) #0 {
+define internal zeroext i1 @"same key String and String"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
 	%.3 = call zeroext i1 @fa_text_equal(ptr %.1, ptr %.2)
@@ -49,7 +49,7 @@ define internal zeroext i1 @"put Map<String, Int53>"(ptr %.first, ptr %.second) 
 	%.1 = load ptr, ptr %.second
 	%.2 = call i64 @fa_hash_text(ptr %.1)
 	%.3 = call i64 @fa_hash_pair(i64 %.2, i64 0)
-	%.4 = call i64 @fa_table_find(ptr %.first, ptr %.second, i64 %.3, ptr @"equal String and String")
+	%.4 = call i64 @fa_table_find(ptr %.first, ptr %.second, i64 %.3, ptr @"same key String and String")
 	%.5 = icmp slt i64 %.4, 0
 	br i1 %.5, label %.6, label %.7
 .6:
@@ -175,7 +175,7 @@ define internal void @"fa.main"() #0 {
 	%.20 = load ptr, ptr %".19"
 	%.21 = call i64 @fa_hash_text(ptr %.20)
 	%.22 = call i64 @fa_hash_pair(i64 %.21, i64 0)
-	%.23 = call i64 @fa_table_find(ptr %"scores", ptr %".19", i64 %.22, ptr @"equal String and String")
+	%.23 = call i64 @fa_table_find(ptr %"scores", ptr %".19", i64 %.22, ptr @"same key String and String")
 	%.24 = load ptr, ptr %".19"
 	call void @fa_text_release(ptr %.24)
 	store i64 %.23, ptr %"position"

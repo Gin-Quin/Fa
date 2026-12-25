@@ -1,0 +1,39 @@
+-- prints: [0, NaN, 0.5, Infinity] 0 -1
+-- prints: [(0, "negative")] -Infinity
+-- prints: [0.25, NaN, 0]
+-- prints: [50%, "50%", 25%]
+-- prints: false [[("a", NaN), ("b", 0)]] true
+file "main.fa"
+entry main
+
+function equalities(): Void {
+	local first: (String, Float64) = record("a", NaN)
+	local second: (String, Float64) = record("b", 0.0)
+	local third: (String, Float64) = record("b", -0.0)
+	local one: Map<String, Float64> = array(first, second)
+	local other: Map<String, Float64> = array(third, first)
+	local same: Boolean = equal(one, other)
+	local maps: Set<Map<String, Float64>> = array(one, other)
+	local copy: Set<Map<String, Float64>> = maps
+	local same_sets: Boolean = equal(maps, copy)
+	call console.log(same, maps, same_sets)
+}
+
+function main(): Void {
+	local zero: Set<Float64> = array(0.0, NaN, -0.0, 0.5, NaN, Infinity)
+	local position: Int53 = key_index(zero, -0.0)
+	local missing: Int53 = key_index(zero, -Infinity)
+	call console.log(zero, position, missing)
+	local positive: (Float64, String) = record(0.0, "positive")
+	local negative: (Float64, String) = record(-0.0, "negative")
+	local signs: Map<Float64, String> = array(positive, negative)
+	local sign: Float64 = divide(1.0, signs[0][0])
+	call console.log(signs, sign)
+	local small: Set<Float32> = array(0.25, NaN, 0.25, 0.0, -0.0, NaN)
+	call console.log(small)
+	local half: Percentage = to_percentage(50)
+	local quarter: Percentage = to_percentage(25)
+	local shares: Set<Percentage | String> = array(half, "50%", quarter, half)
+	call console.log(shares)
+	call equalities()
+}

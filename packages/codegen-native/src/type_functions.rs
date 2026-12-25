@@ -7,6 +7,7 @@ use std::fmt::{self, Display, Formatter};
 
 use fa_ir::{FunctionId, Kind, Type};
 
+use crate::comparison::Equality;
 use crate::integers::Bounded;
 use crate::layout::{Layout, Number, TAG, VIEW_OFFSET, field_offset, integers, payload_offset};
 use crate::llvm::{BOOLEAN, Word, quoted};
@@ -29,7 +30,7 @@ pub enum TypeFunction {
 	/// array. `i32 (ptr left, ptr right)`.
 	Order(Type),
 	/// Whether two values are equal. `i1 (ptr left, ptr right)`.
-	Equal(Type, Type),
+	Equal(Equality, Type, Type),
 	/// The hash of a key. `i64 (ptr key)`.
 	Hash(Type),
 	/// Gives an entry to a set or a map. Whether its key is new. `i1 (ptr table, ptr entry)`.
@@ -67,7 +68,8 @@ impl Display for TypeFunction {
 			Self::Release(value_type) => format!("release {value_type}"),
 			Self::ReleaseLent(from, to) => format!("release {from} lent as {to}"),
 			Self::Order(value_type) => format!("order {value_type}"),
-			Self::Equal(left, right) => format!("equal {left} and {right}"),
+			Self::Equal(Equality::Values, left, right) => format!("equal {left} and {right}"),
+			Self::Equal(Equality::Keys, left, right) => format!("same key {left} and {right}"),
 			Self::Hash(value_type) => format!("hash {value_type}"),
 			Self::Put(value_type) => format!("put {value_type}"),
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
@@ -104,8 +106,8 @@ impl TypeFunction {
 				writer.close(format_args!("ret {order}"));
 				("i32", format!("{first}, {second}"))
 			}
-			Self::Equal(left, right) => {
-				writer.return_equal((left, &first), (right, &second))?;
+			Self::Equal(equality, left, right) => {
+				writer.return_equal(*equality, (left, &first), (right, &second))?;
 				("zeroext i1", format!("{first}, {second}"))
 			}
 			Self::Hash(value_type) => {

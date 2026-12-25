@@ -1,0 +1,101 @@
+-- Reading through `?.` designates a place when every receiver is there: a test
+-- or a match borrows it, a store takes it from its owner.
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+type Inner = { file: File?, title: String, sizes: Array<Integer> }
+type Holder = { inner: Inner?, other: File }
+type Keep = { file: File? }
+function filled = (name: String): Holder => Holder {
+	inner = Inner { file = File { name }, title = "title {name}", sizes = [1, 2] }
+	other = File { name = "other {name}" }
+}
+function make = (name: String): Holder? => if name == "" { none } else { filled(name) }
+function show = (file: File?, text: String = "default") => console.log("show", file?.name, text)
+
+function match = (holders: Array<Holder>, index: Integer) throws IndexError mutates holders => {
+	if holders.get(index)?.inner?.file is File { console.log("file") }
+	if holders.get(index)?.inner?.file == none { console.log("no file") }
+	when holders.get(index)?.inner?.sizes is {
+		Array<Integer> as sizes => {
+			for holder in holders {
+				if holder.inner != none { holder.inner.sizes.push(3) }
+			}
+			console.log(sizes)
+		}
+		none => console.log("no sizes")
+	}
+	when holders.get(index)?.inner?.title is {
+		String as title => console.log(title)
+		none => console.log("no title")
+	}
+	when holders.get(index)?.inner?.file is {
+		File as file => {
+			console.log("found", file.name)
+			try holders[index].inner = none
+		}
+		none => console.log("none")
+	}
+}
+do {
+	mutable holders = [filled("a")]
+	try match(holders, 0)
+	-- prints: file
+	-- prints: [1, 2, 3]
+	-- prints: title a
+	-- prints: found a
+	-- prints: close a
+	try match(holders, 0)
+	-- prints: no file
+	-- prints: no sizes
+	-- prints: no title
+	-- prints: none
+}
+-- prints: close other a
+
+function live = (start: Holder?) => {
+	when start?.inner?.sizes is {
+		Array<Integer> as sizes => console.log(sizes.length, start?.other.name)
+		none => console.log("nothing", start?.other.name)
+	}
+}
+live(make("b"))
+-- prints: 2 other b
+-- prints: close b
+-- prints: close other b
+live(none) -- prints: nothing none
+
+function store = (name: String) => {
+	let kept = make(name)?.inner?.file
+	console.log("kept", kept?.name)
+	let record = Keep { file = make(name)?.inner?.file }
+	console.log("record", record.file?.name)
+	show(make(name)?.inner?.file)
+	show(text = "named", file = make(name)?.inner?.file)
+	let either = make(name)?.inner?.file ?? File { name = "spare" }
+	console.log(either.name)
+}
+store("c")
+-- prints: close other c
+-- prints: kept c
+-- prints: close other c
+-- prints: record c
+-- prints: show c default
+-- prints: close c
+-- prints: close other c
+-- prints: show c named
+-- prints: close c
+-- prints: close other c
+-- prints: close other c
+-- prints: c
+-- prints: close c
+-- prints: close c
+-- prints: close c
+store("")
+-- prints: kept none
+-- prints: record none
+-- prints: show none default
+-- prints: show none named
+-- prints: spare
+-- prints: close spare

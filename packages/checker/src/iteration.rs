@@ -686,6 +686,24 @@ pub(super) fn place(mut value: &Expression, mut path: Option<&mut FieldPath>) ->
 	}
 }
 
+/// The place that fields read through `?.` select when every receiver is there.
+pub(super) fn optional_place(value: &Expression) -> Option<(LocalId, FieldPath)> {
+	let mut path = Vec::new();
+	let ExpressionKind::OptionalField {
+		receiver,
+		local,
+		field,
+		..
+	} = &value.kind
+	else {
+		return Some((place(value, Some(&mut path))?, path));
+	};
+	let (root, mut path) = optional_place(receiver)?;
+	let (present, fields) = optional_place(field)?;
+	path.extend(fields);
+	(present == *local).then_some((root, path))
+}
+
 fn same_place(value: &Expression, root: LocalId, path: &[PathStep]) -> bool {
 	match (&value.kind, path.split_last()) {
 		(ExpressionKind::Local(local), None) => *local == root,

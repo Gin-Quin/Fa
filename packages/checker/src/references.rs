@@ -14,7 +14,7 @@ use crate::checked::{ExpressionKind, FieldPath, LocalId, PathStep, Statement, Ty
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
-use crate::iteration::{overlaps, place, unclear};
+use crate::iteration::{optional_place, overlaps, place, unclear};
 use crate::scopes::{Body, LocalKind};
 use crate::statements;
 use crate::syntax;
@@ -481,8 +481,9 @@ impl<'tree> Checker<'tree> {
 		value: &Value,
 		held: bool,
 	) -> Option<(Reference, Type, LocalKind)> {
-		let mut steps = Vec::new();
-		let Some(local) = place(&value.expression, Some(&mut steps)) else {
+		let optional = matches!(value.expression.kind, ExpressionKind::OptionalField { .. });
+		let selected = optional_place(&value.expression).filter(|_| held || !optional);
+		let Some((local, steps)) = selected else {
 			self.error(
 				codes::EXPECTED_PLACE,
 				"`use` needs a variable, field or element. Use `let` to keep a computed value",
@@ -491,7 +492,8 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let source = body.local(local)?;
-		let declared = if value.expression.guarded_receiver().is_some()
+		let declared = if optional
+			|| value.expression.guarded_receiver().is_some()
 			|| matches!(
 				value.expression.kind,
 				ExpressionKind::Index {
@@ -550,6 +552,11 @@ impl<'tree> Checker<'tree> {
 				ty => self.types.array_item(ty)?,
 			};
 			(storage, Designation::Maybe)
+		} else if optional {
+			(
+				self.field_type(&steps).unwrap_or(declared),
+				Designation::Maybe,
+			)
 		} else if steps.is_empty()
 			&& let Some(source) = inherited
 		{
@@ -702,8 +709,7 @@ impl<'tree> Checker<'tree> {
 	/// Whether a match names this value in place. A value with nothing below it
 	/// is loaded instead.
 	pub(crate) fn matched_in_place(&self, value: &Value) -> bool {
-		!self.loaded(value.value_type())
-			&& crate::iteration::place_root(&value.expression).is_some()
+		!self.loaded(value.value_type()) && optional_place(&value.expression).is_some()
 	}
 
 	/// A name of a match designates its part of the subject. Another
@@ -806,8 +812,7 @@ impl<'tree> Checker<'tree> {
 			reference.storage
 		};
 		if declared != read {
-			let mut steps = Vec::new();
-			let source = place(&value.expression, Some(&mut steps))?;
+			let (source, steps) = optional_place(&value.expression)?;
 			let input = body
 				.view_input(&self.types, source, &steps)
 				.unwrap_or(input);
@@ -976,9 +981,8 @@ impl<'tree> Checker<'tree> {
 		mark: usize,
 		span: SourceSpan,
 	) -> Option<()> {
-		let mut path = Vec::new();
 		if !self.loaded(previous.value_type)
-			&& let Some(local) = place(previous, Some(&mut path))
+			&& let Some((local, path)) = optional_place(previous)
 		{
 			self.check_reference(body, local, previous.span)?;
 			if body.invalidated(&self.types, mark, local, &path, false) {

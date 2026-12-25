@@ -550,7 +550,7 @@ impl Builder<'_> {
 		for statement in &block.statements {
 			let start = self.block.statements.len();
 			if let checked::Statement::Declare { local, value } = statement
-				&& let Some(place) = self.bound_place(block, *local, value, sequence)
+				&& let Some(place) = self.bound_place(block, *local, value)
 			{
 				self.bindings.insert(*local, place);
 			} else {
@@ -575,15 +575,8 @@ impl Builder<'_> {
 		block: &checked::Block,
 		local: checked::LocalId,
 		value: &Expression,
-		sequence: bool,
 	) -> Option<Place> {
 		let binding = &self.source[local.0 as usize];
-		if sequence
-			&& binding.is_temporary
-			&& let Some(place) = self.optional_input(block, local, value)
-		{
-			return Some(place);
-		}
 		// Nothing can replace a place before the last use of a name for it.
 		if binding.is_binding
 			&& (binding.item_of.is_some()
@@ -701,7 +694,10 @@ impl Builder<'_> {
 				if self.project_reference(*local, value, false) {
 					return;
 				}
-				let (place, guard) = self.reference(value);
+				let (place, guard) = match self.optional_place(value) {
+					Some(place) => (place, None),
+					None => self.reference(value),
+				};
 				self.borrow(*local, value.value_type, place, guard);
 			}
 			Declare { local, value } => {
@@ -1373,6 +1369,13 @@ impl Builder<'_> {
 				absent,
 				field,
 			} => {
+				if self.context.types.ownership(expression.value_type)
+					!= checked::Category::Ordinary
+					&& let Some(place) = self.optional_place(expression)
+				{
+					self.notes.lookups.push(place.local);
+					return self.read(place, expression.value_type, destination);
+				}
 				let receiver = self.operand(receiver);
 				self.bindings
 					.insert(*local, receiver.place().expect("optional owner").clone());
@@ -2056,9 +2059,6 @@ impl Builder<'_> {
 				// A later lookup selects a place below this exact owner. Its
 				// callback must not cause a snapshot of the collection.
 				Operand::Place(self.project(argument, Projection::SaveIndices))
-			} else if let Some(value) = self.optional_argument(argument, &arguments[position + 1..])
-			{
-				value
 			} else {
 				self.before(argument, &arguments[position + 1..])
 			};

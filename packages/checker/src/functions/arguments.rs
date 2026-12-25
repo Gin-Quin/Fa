@@ -424,7 +424,7 @@ impl<'tree> Checker<'tree> {
 				break;
 			}
 			if !self.loaded(value.value_type())
-				&& crate::iteration::place_root(&value.expression).is_some()
+				&& crate::iteration::optional_place(&value.expression).is_some()
 			{
 				held.push(value.expression.clone());
 			}

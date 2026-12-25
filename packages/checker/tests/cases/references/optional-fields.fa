@@ -1,0 +1,38 @@
+-- A match or an operand read through `?.` borrows the place it selects.
+type Inner = { list: Array<Integer>, title: String }
+type Holder = { inner: Inner? }
+function cleared = (holders: Array<Holder>) mutates holders => {
+	when holders.get(0)?.inner?.list is {
+		Array<Integer> as list => {
+			holders.clear()
+			console.log(list) -- error: REF001
+		}
+		none => {}
+	}
+}
+function replaced = (holder: Holder) mutates holder => {
+	when holder.inner?.title is {
+		String as title => {
+			holder.inner = none
+			console.log(title) -- error: REF001
+		}
+		none => {}
+	}
+	when holder.inner?.list is {
+		Array<Integer> as list => {
+			if list.length > 1 { holder.inner = none }
+			console.log(list) -- error: REF002
+		}
+		none => {}
+	}
+}
+function reset = (holder: Holder): Integer mutates holder => {
+	holder.inner = none
+	1
+}
+function show = (list: Array<Integer>?, count: Integer) => console.log(list, count)
+mutable holder = Holder { inner = none }
+show(holder.inner?.list, reset(holder)) -- error: REF013
+show(count = 1, list = holder.inner?.list)
+console.log(holder.inner?.list, reset(holder)) -- error: REF013
+use list = holder.inner?.list -- error: REF004

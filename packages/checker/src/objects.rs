@@ -1421,10 +1421,12 @@ impl<'tree> Checker<'tree> {
 				};
 				Some(Value::new(kind, value_type, span).with(None, effects))
 			};
-			if !matches!(left.expression.kind, ExpressionKind::Local(_))
-				&& checker.types.ownership(left.value_type()) != crate::checked::Category::Ordinary
+			if checker.types.ownership(left.value_type()) != crate::checked::Category::Ordinary
 				&& steps.iter().all(|(_, step)| matches!(step, Step::Field(_)))
 			{
+				if let ExpressionKind::Local(local) = left.expression.kind {
+					return test_receiver(checker, body, local, Some(left.expression));
+				}
 				body.open_scope();
 				let result = checker.nested(span, 1, |checker| {
 					let local = body.temporary(left_span, left.value_type())?;

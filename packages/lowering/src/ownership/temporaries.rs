@@ -2,6 +2,8 @@
 //! operand. Observing that name is not an owned store. Save a snapshot
 //! only when its source can change before the observation.
 
+use std::collections::HashMap;
+
 use fa_checker::checked::{Category, Types};
 use fa_ir::{
 	Block, Constant, Local, LocalId, Operand, Ownership, Place, Program, Statement, Type, Value,
@@ -274,16 +276,23 @@ fn observe(
 /// On a miss, the result stays `none`. The usual move analysis checks
 /// both paths, including further uses of the same collection.
 fn expand_lookups(block: &mut Block, locals: &mut [Local], uses: &[Use]) {
+	let mut aliases = HashMap::new();
 	for statement in std::mem::take(&mut block.statements) {
 		let Statement::Borrow {
 			local,
-			place,
+			mut place,
 			guard: Some(condition),
 		} = statement
 		else {
 			block.statements.push(statement);
 			continue;
 		};
+		// Each `?.` of a chain names its receiver. Only its owner can give a part.
+		if let Some(Place { local, path }) = aliases.get(&place.local) {
+			place.local = *local;
+			place.path.splice(0..0, path.iter().cloned());
+		}
+		aliases.insert(local, place.clone());
 		if !uses[local.index()].lookup {
 			block.statements.push(Statement::Borrow {
 				local,

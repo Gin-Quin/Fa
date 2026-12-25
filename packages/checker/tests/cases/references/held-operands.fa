@@ -73,3 +73,16 @@ function blocks = (rows: Array<Array<Integer>>, pairs: Array<Pair>) throws Index
 		0
 	})
 }
+type Holder = { scores: Map<String, Integer> }
+function grow = (scores: Map<String, Integer>): String mutates scores => {
+	scores["a"] = 1
+	"b"
+}
+function reset = (holder: Holder): String mutates holder => {
+	holder.scores = []
+	"b"
+}
+function entries = (holder: Holder) mutates holder => {
+	holder.scores[grow(holder.scores)] = 2
+	holder.scores[reset(holder)] = 3 -- error: EFF001
+}

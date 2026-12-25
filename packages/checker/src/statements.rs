@@ -15,7 +15,7 @@ use crate::destructuring::Bindings;
 use crate::facts::{Bound, Condition, Facts, Side};
 use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
-use crate::iteration::{Count, Counter, Source};
+use crate::iteration::{Count, Counter, Source, optional_place};
 use crate::modules::Reference;
 use crate::references::Change;
 use crate::scopes::{Body, BreakValue, Cover, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
@@ -1301,7 +1301,14 @@ fn assignment_read<'tree>(
 			&& let Type::Table(id) = value.value_type()
 			&& let Some((key, _)) = checker.types.map_pair(id)
 		{
+			let mark = body.written();
 			let key = checker.value(body, index, Wants::Type(key))?;
+			if let Some((local, path)) = optional_place(&value.expression)
+				&& body.invalidated(&checker.types, mark, local, &path, false)
+			{
+				checker.changing_index(checker.span(index));
+				return None;
+			}
 			return Some((value, Some(key)));
 		}
 		Some((checker.item_of(body, value, index, span, true)?, None))

@@ -13,7 +13,19 @@ Fa programs with their expected behavior. Every engine must run an admitted prog
 
 The [compiler architecture](../design/compiler-architecture.md#language-levels) lists the levels. A level folder appears when work on its level begins.
 
-At level 3, compare [explicit copies](level-3/ownership/) and [local references](level-3/references/). The [IR programs](ir/level-3/) also exercise ownership transfers and conditional destruction before the compiler inserts them automatically.
+At level 3, each folder covers one part of the ownership rules:
+
+| Folder | Behavior |
+| --- | --- |
+| [`ownership`](level-3/ownership/), [`moves`](level-3/moves/) | Explicit copies, last uses and partial moves |
+| [`references`](level-3/references/) | Local, returned and dependent references, and views |
+| [`effects`](level-3/effects/) | Changes through parameters, captures, module values and callbacks |
+| [`requirements`](level-3/requirements/) | Values supplied by the scope of a caller |
+| [`contracts`](level-3/contracts/) | Guarantees about the state before and after a call |
+| [`recursive`](level-3/recursive/) | Types that contain themselves, including deep values |
+| [`destroy`](level-3/destroy/) | Destruction on each exit, in `.foreign.fa` files because only these can declare a destructor |
+
+The [IR programs](ir/level-3/) exercise the same instructions without the checker.
 
 ## Programs with several files
 

@@ -2,14 +2,14 @@
 
 The intermediate representation (IR) is the only thing an engine reads. The [lowering](compiler-architecture.md#pipeline) writes into it every answer about the meaning of a program, so that the interpreter, the JavaScript generator and the native engine cannot answer differently.
 
-This page specifies the IR through [level 2](compiler-architecture.md#language-levels) and the [ownership instructions of level 3](#ownership-and-cleanup). Section 6 lists the work still to come. The [crate](../packages/ir/) is `fa-ir`.
+This page specifies the IR through [level 3](compiler-architecture.md#language-levels). Section 6 lists the work still to come. The [crate](../packages/ir/) is `fa-ir`.
 
 ## 1. Principles
 
 1. **A program is a list of functions, a function is a list of statements.** A statement does one operation. Its operands are constants and places, never other operations. The order of the statements is the order of evaluation.
 2. **Every intermediate value has a name and a type.** The result of an operation goes to a local or a place below it. No value is hidden inside an expression.
 3. **Control flow is structured.** A function body is a tree of blocks: `if`, `loop`, `break`, `continue`, `return`. The generated JavaScript keeps this shape.
-4. **A block is a scope.** A local is declared in a block and lives until that block ends. Level 3 destroys the values of a scope at each of its exits.
+4. **A block is a scope.** A local is declared in a block and lives until that block ends. The [cleanup](#cleanup) registered in a block runs at each of its exits.
 5. **Nothing is implied.** A runtime check, a conversion, the target of a `break` are written. An engine never infers one from the types or from the position of a statement.
 6. **The IR depends on the target.** The lowering knows the target. The bounds of an `Integer` are those of the target, written in the types.
 
@@ -72,9 +72,9 @@ A function has a name, a file, parameters, a result type, locals and a body. The
 
 A function that may fail also has an **error type**, written `throws` and a type with values after its result type: `function load(path: String): Int53 throws { path: String, code: Int8 } {`. It is the type of the errors that [leave the function](#34-failures). A function that cannot fail writes nothing. The IR asks nothing of this type but to have values: that an error is a member of an `Errors` type is the business of the checker.
 
-A **local** has a name, a type and an ownership mode. Ordinary declarations and handler bindings own their values. A `borrow` declaration names storage owned elsewhere. Source names gain `.1`, `.2` and so on when repeated in one function. Temporaries use `%0`, `%1` and so on. Each name is unique in its function.
+A **local** has a name, a type and an [ownership mode](#ownership-modes). Ordinary declarations and handler bindings own their values. Source names gain `.1`, `.2` and so on when repeated in one function. Temporaries use `%0`, `%1` and so on. Each name is unique in its function.
 
-Parameters borrow by default. Write `own values: Array<Int53>` for a parameter that takes ownership. An [indirect call](../conformance/ir/level-3/owned-argument.ir) carries the same mode in its signature, as in `Function<(own Array<Int53>): Void>`. The modes of the remaining parameters survive partial application. The [module interface](incremental-compilation.md#what-crosses-a-module-boundary) exposes these modes to callers. The choice of transfer at a particular call and the cleanup needed on each path belong to the calling body.
+Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter whose storage the call can change, and `own values: Array<Int53>` for one that takes ownership. An [indirect call](../conformance/ir/level-3/owned-argument.ir) carries the same mode in its signature, as in `Function<(own Array<Int53>): Void>`. The modes of the remaining parameters survive partial application. The [module interface](incremental-compilation.md#what-crosses-a-module-boundary) exposes these modes to callers. The choice of transfer at a particular call and the cleanup needed on each path belong to the calling body.
 
 ### 2.3 Types
 
@@ -99,6 +99,8 @@ Parameters borrow by default. Write `own values: Array<Int53>` for a parameter t
 | Tagged | `Shape.Point`, `Shape.Labelled(String)`, `Shape.Circle({ radius: Float64 })` | One named union member, with its data if any |
 | Transparent tag | `Greeting.Hello(= String)` | A distinct alternative whose printed form is its data |
 | Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
+| Recursive | `Rec<0>` | The values of an entry of the [layout table](#recursive-types) |
+| Selection | `Selection<Array<Int53>, Int53>`, `OptionalSelection<Array<Int53>, Int53>` | A [path below an owner](#references-returned-by-a-function), or its absence for the optional form |
 | Void | `Void` | None: only the result type of a function that returns nothing |
 | Never | `Never` | None: only the result type of a function that never returns. A call of it ends its path, as `return` and `stop` do. |
 
@@ -151,6 +153,18 @@ Both numeric kinds can coexist, as in [`Int53 | BigInt` and `Float64 | UInt64`](
 
 Each alternative has values and is itself a single type. `Type::union` flattens nested unions, orders the alternatives and returns a sole alternative directly. Repeated kinds stay visible for validation. The printer writes a pair ending in `None` as `T?` and every other union with ` | ` between alternatives. For example, `String | Int53?` prints as `Int53 | String | None`.
 
+#### Recursive types
+
+A type is a finite tree. A type that contains itself names an entry of the [layout table](../packages/ir/src/program/layouts.rs), written before the entry point.
+
+```
+layout 0 = { item: Int53, next: Rec<0>? }
+```
+
+`Rec<0>` stands for the record on the right wherever a type is expected. A path step reveals one level of it, and its fields point back to the table. An entry is a record, a tagged member or an array. Every entry must have a value of finite size (`ValidLayout`): each field of a record is needed, one alternative of a union is enough and an empty collection is finite. The [recursive program](../conformance/ir/level-3/recursive.ir) builds, copies and changes a list.
+
+#### Union values
+
 **A union value is the value of its alternative.** No operation wraps or extracts it. A store is valid when some source alternative can go to some destination alternative, counting a plain type as its own sole alternative. This applies to every store described above, including the fields of a record. A constant must fit exactly. For example, neither `none` nor `10` can enter `Integer<0, 9> | String`.
 
 When a destination is narrower, the checker proved which alternative the value holds. The validator and generated code trust that proof. The interpreter verifies the actual value at each store, argument, result and path step, alongside the range checks. A broken proof gives status 70 and a message such as `internal error: "text" is outside Int53 (function main of main.fa)`.
@@ -171,23 +185,57 @@ When a union contains several indexed collections, [`[as:array]`, `[as:set]` and
 
 An ordinary index can also select a byte. A path through a union of bytes and an array or tuple can specify the byte alternative with `data[byte:index]` (`PathStep::Byte`). Both forms require the same bounds proof.
 
+A **view step** `data[view:start:end]` selects the items or the text from `start` up to but excluding `end`, without a copy. Both bounds are saved when the [place is borrowed](../conformance/ir/level-3/view.ir), and a later step counts from the start of the view. An item can be written through a view of an array or bytes. The view itself cannot be replaced and its length cannot change.
+
 An ordinary store from a place has value semantics, including nested records, arrays and tables. After `local second: { count: Int53 } = first`, assigning `second.count` leaves `first.count` unchanged. A plain argument to a borrowed parameter supplies a read-only view. A store from the parameter still produces an independent value.
 
 #### Ownership and cleanup
 
+The [ownership pass](lowering.md#5-ownership) of the lowering writes every transfer and every destruction. An engine never decides one.
+
+##### Ownership modes
+
+| Mode | Parameter | Local | Contract |
+| --- | --- | --- | --- |
+| Owned | `own x: T` | `local x: T` | Holds the only claim to its value. It can be moved, and [cleanup](#cleanup) can be registered on it. |
+| Borrowed | `x: T` | `borrow x: T = place` | Reads storage owned elsewhere. A local borrow also writes through to its owner when that owner can be written. |
+| Mutable | `mut x: T` | `mut x: T = module initial()` | Shares the storage of a caller's argument or of an [exposed module value](../conformance/ir/level-3/mutable-module.ir). Every write is visible to its owner, also when the call fails. |
+| View | | `view x: T = place` | A read-only observation in another type, such as [a record with fewer fields](../conformance/ir/level-3/project.ir). The source keeps its obligations, hidden fields included. |
+
+##### Operands
+
 | Operand | Contract |
 | --- | --- |
 | `copy(source)` | Store or pass an independent value. The source stays live. |
-| `move(source)` | Transfer an owned local to storage, a result, a thrown error or an owning parameter. Reinitializing the local makes it readable again. Earlier references still need a new binding. |
-| `borrow(source)` | Lend a place to a borrowing parameter for one call. A stored capture needs its own value. |
+| `move(source)` | Transfer a value to storage, a result, a thrown error or an owning parameter. The source is a whole owned local, [one of its fields](../conformance/ir/level-3/partial.ir) or an item. Moving a field leaves its siblings readable, and the whole again once the field is assigned. Moving an item consumes its whole collection. References into what moved are dead. |
+| `borrow(source)` | Lend a place for one call. A `mut` parameter requires it. In a `closure`, lend the place to [each call of that closure](../conformance/ir/level-3/mutable-capture.ir), which the checker keeps within the lifetime of the place. |
+| `forward(source)` | Lend a callback to a parameter whose type does not declare its errors. A [failure of the callback](../conformance/ir/level-3/forward.ir) crosses the functions in between, with their handlers, and arrives at this call. |
+| `gather(a, spread(more))` | Lend [separate places](../conformance/ir/level-3/variadic.ir) as the items of one array parameter. `spread` lends each item of a collection. |
 
 An owning parameter accepts a constant, an explicit copy or a move. One call cannot borrow and move the same owner. The [cross-file example](../conformance/ir/level-3/ownership.ir) lends an array to `show` and then moves it through a function value. A move happens before entry into the callee, even if the callee throws. A failed call leaves its destination untouched.
+
+##### Local references
 
 A [local reference](../conformance/ir/level-3/borrowed-places.ir) binds a path into another local. Indices are evaluated once, inline fields keep their location when the enclosing record is replaced, and borrowing a reference saves its current location. [Reseating](../conformance/ir/level-3/reborrow.ir) changes indices along the same owner and projection. An [explicit payload type](../conformance/ir/level-3/payload.ir) can select `T` from a slot of type `T?` on a proof of presence.
 
 A [guarded borrow](../conformance/ir/level-3/optional-place.ir) evaluates its Boolean guard at binding time. On a miss it designates no place and reads as `none`. The bounds promise applies only on a hit. A write requires a proof of presence and obeys the stored type. A slot of type `T?` holding `none` still has a location.
 
-A [conditional drop](../conformance/ir/level-3/conditional-cleanup.ir) tests whether the local owns a live value. A live `none` is still a value. A destructor takes a single borrowing parameter of the exact type, returns `Void` and cannot throw. Destruction consumes the local. The IR already expresses these operations. The [ownership pass](tasks/Analyze%20copies%20and%20moves%20in%20the%20IR.md) and [cleanup insertion](tasks/Run%20destructors%20on%20each%20scope%20exit.md) will choose them for source programs.
+##### References returned by a function
+
+A function cannot return a borrow: its result is a value. It returns a **selection**, the path from an owner that both sides know. `select(owner, place)` builds it in the callee, where `place` lies below `owner`. `absent()` is the empty optional selection. `resolve item: T = owner from path` binds a borrow in the caller by applying the path to the caller's own place, and `reselect` does so for an existing reference. The [example](../conformance/ir/level-3/selection.ir) writes an item of the caller's array through the result of `pick`.
+
+A selection is made of indices and keys, so it stays valid only as long as the checker says. It is never printed, compared or stored in a union.
+
+##### Cleanup
+
+| Statement | When the destructor runs |
+| --- | --- |
+| `defer_drop(x, f)` | At each exit of the block that holds the statement, when `x` still owns a value. The registrations of a block run in reverse order. |
+| `drop(x, f)`, `drop_if_live(x, f)` | Now, which consumes `x`. The conditional form does nothing when no value is left. It [ends early](../conformance/ir/level-3/defer.ir) the lifetime of a local with a registration. |
+| `finalize(place, f)` | Now, on the previous content of a field, an item or a local that [the next statement replaces](../conformance/ir/level-3/replace.ir). The slot itself survives, with the references to it. |
+| `defer_child(place, f)` | After the current destructor, last scheduled first. The engines keep a [list of pending children](../conformance/ir/level-3/children.ir) instead of calling deeper, so a chain of any length can be destroyed. |
+
+A destructor takes a single borrowing parameter of the exact type, returns `Void` and cannot throw. A value moved away on one path only needs no flag in the IR: `defer_drop` asks whether the local still owns a value. A live `none` is still a value.
 
 #### Constants
 
@@ -210,6 +258,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 
 | Value | Text form | Operands | Result |
 | --- | --- | --- | --- |
+| Selection | `select(items, items[i])`, `select(items, guarded(found, items[i]))`, `absent()` | An owner and a place below it | The [path between them](#references-returned-by-a-function) |
 | Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
 | Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
 | Arguments | `arguments()` | None | `Array<String>` of the arguments after the program name, empty in tests |
@@ -395,7 +444,10 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Guarded borrow | `borrow item: Int53? = guarded(found, items[i])` | Bind the place only when `found` holds. |
 | Reborrow | `reborrow item = items[j]`, `reborrow item = guarded(found, items[j])` | Select a new location for this alias. Earlier aliases keep their location. |
 | Clear reference | `reborrow item = none` | Remove the designation of an optional reference. Its owner stays unchanged. |
+| Resolve | `resolve item: Int53 = items from path`, `reselect item = items from path` | Declare or reseat an alias by applying a [selection](#references-returned-by-a-function) to an owner. |
 | Drop | `drop(x)`, `drop(x, finish)`, `drop_if_live(x, finish)` | Optionally call a destructor and consume the value. The conditional form skips an uninitialized or consumed local. |
+| Register cleanup | `defer_drop(x, finish)`, `defer_child(node.next, finish)` | Destroy a local at the exits of its block, or a child after the current destructor. See [cleanup](#cleanup). |
+| Finalize | `finalize(data.item, finish)` | Destroy a content whose slot survives. |
 | Assign | `x = value`, `line.start.x = value` | Evaluate the value, then replace only the designated place. A field or item assignment requires a local that already holds a value. |
 | Call | `call name(a, b)`, `call @op(a, b)` | Call a function returning `Void` or `Never`. A call returning `Never` ends the path. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
@@ -423,6 +475,7 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | Array delete | `call array.delete(items, index)` | An array place and an integer index below the length and at least zero | Removes the item, shifting later items down, and returns `Void` |
 | Array take | `call array.take(items, index)` | As for `delete` | Removes the item as `delete` does and returns it with the item type |
 | Array pop | `call array.pop(items)` | An array place | Removes and returns the last item, or gives `none` when empty. The result adds `None` to the item type unless already present. |
+| Array exchange | `call array.swap(items, i, j)` | An array place and two valid indices | Exchanges two items, which may be the same, without a copy and returns `Void` |
 | Array reversal | `call array.reverse(items)` | An array place | Reverses the initialized items and returns `Void` |
 | Array sort | `call array.sort(items)` | An array place with ordered items | Stably sorts the initialized items and returns `Void` |
 
@@ -433,16 +486,20 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 The text form is the language of the tests, of the dumps and of the bug reports. Printing a program then parsing the text gives the same program.
 
 ```
-program    = { "file" string | "entry" function_name | test | function }
+program    = { "layout" number "=" type } { "file" string | "entry" function_name | test | function }
 test       = "test" [ "only" | "skip" ] string function_name location
 function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
-parameter  = [ "own" ] name ":" type
+parameter  = [ mode ] name ":" type
+mode       = "own" | "mut"
 block      = "{" { statement } "}"
 statement  = "expose" name "as" function_name
-           | "local" name ":" type [ "=" value ]
+           | ( "local" | "mut" | "view" ) name ":" type [ "=" value ]
            | "borrow" name ":" type "=" reference
            | "reborrow" name "=" ( reference | "none" )
+           | ( "resolve" name ":" type | "reselect" name ) "=" place "from" operand
            | ( "drop" | "drop_if_live" ) "(" name [ "," function_name ] ")"
+           | "defer_drop" "(" name "," function_name ")"
+           | ( "defer_child" | "finalize" ) "(" place "," function_name ")"
            | place "=" value
            | "call" callee "(" [ operand { "," operand } ] ")"
            | "if" operand block [ "else" block ]
@@ -457,6 +514,7 @@ value      = operand
            | "arguments" "(" ")"
            | "module" function_name "(" ")"
            | "closure" function_name "(" [ operand { "," operand } ] ")"
+           | "select" "(" place "," reference ")" | "absent" "(" ")"
            | "key_index" "(" operand "," operand ")"
            | "is" "(" operand "," type ")"
            | "tag" "(" tag [ "," operand ] ")"
@@ -469,16 +527,22 @@ value      = operand
 overflow   = "or" ( "stop" string location | "wrap" | "saturate" | "none" | "round" )
 location   = "at" [ string ] number ":" number
 place      = name { "." field_name | "[" ( index | "byte:" index | tag ) "]" | shared
+                  | "[view:" index ":" index "]"
                   | "[as:array]" | "[as:set]" | "[as:map]" }
 index      = integer | [ "@" ] name
 shared     = "[" tag "|" tag { "|" tag } "]." field_name
 reference  = place | "guarded" "(" operand "," place ")"
-operand    = ( "copy" | "move" | "borrow" ) "(" place ")"
+operand    = ( "copy" | "move" | "borrow" | "forward" ) "(" place ")"
+           | "gather" "(" [ item { "," item } ] ")"
            | [ "@" ] place | integer [ "n" ] | float | "true" | "false" | "none" | string
+item       = place | "spread" "(" place ")"
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
-alternative = ( named_type | enumeration | flags | array_type | table_type | function_type | record_type | tuple_type | tagged ) { "?" }
+alternative = ( named_type | enumeration | flags | array_type | table_type | function_type | record_type | tuple_type | tagged
+              | recursive | selection ) { "?" }
+recursive  = "Rec" "<" number ">"
+selection  = ( "Selection" | "OptionalSelection" ) "<" type "," type ">"
 tagged     = tag [ "(" [ "=" ] type ")" ]
 tag        = "." identifier | [ "%" number "." ] identifier "." identifier { "." identifier }
 enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned } ] "}"
@@ -488,7 +552,7 @@ flag_path  = identifier { "." identifier }
 array_type = "Array" "<" type ">"
 table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
 function_type = "Function" "<" "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
-input_type = [ "own" ] type
+input_type = [ mode ] type
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = field_name ":" type
@@ -501,7 +565,7 @@ label      = "@" number
 callee     = function_name | "@" name | "console.log" | "console.error"
            | "table.put" | "table.take"
            | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
-           | "array.reverse" | "array.sort"
+           | "array.reverse" | "array.sort" | "array.swap"
 ```
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
@@ -622,15 +686,16 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidEnumeration` | gives an enumeration at least one member, distinct source identifiers and distinct integer values from 0 through 2^63 − 1. |
 | `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidTag` | uses a root member such as `.IndexError` or a qualified tag, with an optional generated declaration number on a qualified tag. Any data type must have values. |
+| `ValidLayout` | gives each entry of the [layout table](#recursive-types) a value of finite size, and names only entries of the table. |
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct identifiers with an optional `#` prefix, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
 | `ValidArray` | gives an array or table an item type with values. A map entry must be a two-item tuple. Set items and map keys must support equality. |
 | `ValidFunction` | gives each function type valid parameter and error types with values and a valid result type. Each module initializer takes no arguments, returns a value and cannot fail. An entry can expose a binding once at its outer level, before any reachable read. |
 | `ValidPath` | Each step selects a field, tuple item, collection alternative or item, byte or member data. A write through a table preserves its keys. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
-| `ReadOnlyParameterFields` | never assigns below a borrowing parameter or changes its collection, including through a local alias. |
-| `Ownership` | gives each declaration its matching mode and each call its promised transfers. Only a whole, owned, unexposed local can be moved or dropped. A reference keeps its owner and projection. Each destructor matches the consumed local. |
+| `ReadOnlyParameterFields` | never assigns below a borrowing parameter or changes its collection, including through a local alias. A `mut` or `own` parameter can be changed. |
+| `Ownership` | gives each declaration its matching [mode](#ownership-modes) and each call its promised transfers. Only an owned, unexposed local, its fields or its items can move. Only a whole one can be dropped, and it has at most one registration. A reference keeps its owner and projection, a selection belongs to its declared owner and a view is never written. A finalized local is replaced by the next statement. Each destructor matches the value it consumes. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
-| `AssignedBeforeRead` | reads a local only when it holds a value on every incoming path. A move or drop consumes a binding and any references into it. A handler retains only entry assignments still live at every failure. Loop entries include back edges and `continue` paths until no further assignment is lost. |
+| `AssignedBeforeRead` | reads a local only when it holds a value on every incoming path. A move or drop consumes a binding and any references into it. A field moved on one path is missing after the paths meet, and its siblings stay readable. A handler retains only entry assignments still live at every failure. Loop entries include back edges and `continue` paths until no further assignment is lost. |
 | `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor do `Float32` and `Float64`. A float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array, byte sequence or string. `length` also accepts a table. `key_index` requires a table and a compatible key. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, tables, functions, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
 | `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array, byte sequence or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires a single array or table alternative and checks each argument against its item type. An exposed local must have the exact result type of its initializer. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
 | `OverflowOnArithmeticOnly` | writes `or stop`, `or wrap`, `or saturate`, `or none` or `or round` only on the integer arithmetic operations of [section 2.5](#25-values). |
@@ -681,7 +746,6 @@ The IR grows by addition. These four properties of level 0 never change, because
 
 | Level | Addition |
 | --- | --- |
-| 3 | [Ownership and cleanup](#ownership-and-cleanup) are represented. The remaining work includes reference results with exported owner paths, partial moves and insertion of cleanup on every exit. |
 | 4 | [Independent native units](incremental-compilation.md#what-crosses-a-module-boundary) identify imported and exported declarations by stable symbols. Each unit carries the signatures and layouts its calls require. |
 | 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
 | 6 | The read and the write of an observed place as statements. `watch` and `derived` as closures. |
@@ -748,7 +812,7 @@ Decided by Fable on 2026-12-20.
 - **One place for reads and assignments.** `Operand::Place` and `Statement::Assign` use a local and a path of field positions. An empty path selects the local itself. Only a record admits a field step, optional or not. The place supplies the destination type, including the bounds for `or stop`.
 - **Ordinary records have value semantics.** The interpreter shares storage with `Rc` and uses `Rc::make_mut` along the written path. It counts the field slots of each allocation once. JavaScript [copies at the stores](javascript-output.md#record-copies) where a change could be seen, and [shares](javascript-output.md#record-sharing) elsewhere.
 - **A path can cross a union.** A copy before each step would give a read a second name and an assignment a copy in and a copy back.
-- **Parameters borrow by default.** An `own` parameter permits writes to its value. Writing through a borrowed parameter awaits mutation effects. Rebinding the parameter itself changes only that local.
+- **Parameters borrow by default.** An `own` parameter permits writes to its value, and a `mut` parameter writes the storage of its argument. Rebinding a borrowed parameter itself changes only that local.
 
 ### Record equality and printing
 

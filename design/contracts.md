@@ -134,7 +134,7 @@ The closed graph defines the intended answer. The checker [stores sparse edges](
 
 ### A call in evaluation order
 
-At level 2 the checker binds arguments, proves preconditions and learns guarantees on success. The full sequence below includes effects and observations needed at level 3.
+The checker follows this sequence, with the [effects and observations](checker.md#contracts-over-changes) of level 3.
 
 1. Evaluate receiver, arguments and defaults in Fa order. Record evaluated values and borrowed places. For a loaded scalar, a later argument writing its source cannot change what was passed. For a borrower, respect the lifetime and read rules of [evaluated operands](../documentation/advanced/reference-checking.md#evaluated-before-used-after).
 2. At body entry, use the final binding, check preconditions and resolve effect paths. Record the entry observations mentioned by `old`. If binding fails, only effects already incurred apply. There is no body exit.
@@ -147,9 +147,9 @@ An omitted argument runs its default before `old` is bound. Publish the binding 
 
 ### A mutation, step by step
 
-This example needs the effect and reference checks of level 3.
+This [conformance program](../conformance/level-3/contracts/stock.fa) uses the effect and reference checks of level 3.
 
-```fa planned
+```fa
 function takeOne = (stock: Stock) mutates stock.available
 	where stock.available > 0
 	ensures new(stock.available) == old(stock.available) - 1
@@ -178,7 +178,7 @@ A separate package interface will need typed conditions over parameter positions
 
 ## Integration and acceptance
 
-The [level 1 tests](tasks/Implement%20language%20level%201.md) cover the single-file examples. Level 2 adds [multi-file programs](../conformance/modules/level-2/) and [checker refusals](../packages/checker/tests/cases/function_values/contracts.fa). Level 3 needs ownership and write effects before it can prove changes through references.
+The [level 1 tests](tasks/Implement%20language%20level%201.md) cover the single-file examples. Level 2 adds [multi-file programs](../conformance/modules/level-2/) and [checker refusals](../packages/checker/tests/cases/function_values/contracts.fa). Level 3 adds [changes through references](../conformance/level-3/contracts/) and [their refusals](../packages/checker/tests/cases/contracts/mutation.fa).
 
 | Earliest dependency | Acceptance test |
 | --- | --- |

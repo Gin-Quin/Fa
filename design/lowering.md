@@ -341,11 +341,45 @@ A [borrow](../packages/lowering/tests/programs/borrowed_places.ir) retains the o
 
 The checked [array lookup](../conformance/level-3/references/optional-lookup.fa) supplies a position, with −1 for a miss. An [array search](../conformance/level-3/references/find-nested.fa) reads the same receiver as its borrow. Its callback traversal records the first matching position and stops. Lowering tests for a nonnegative position and emits a [guarded borrow](intermediate-representation.md#ownership-and-cleanup). A miss reads as `none` and the item is never loaded. An optional item that exists retains its complete storage type.
 
-## 5. Tests
+A [function that returns a reference](../conformance/level-3/references/returned.fa) returns a [selection](intermediate-representation.md#references-returned-by-a-function) relative to the owner that its interface names. Each branch assigns its own selection, and the caller resolves the result against the argument it already bound. A [dependent parameter](../conformance/level-3/references/dependent.fa) makes the opposite trip: the caller selects and the callee resolves on entry. A `reuse` that changes the projection goes through the same representation.
+
+## 5. Ownership
+
+The [ownership pass](../packages/lowering/src/ownership/mod.rs) runs last, on the complete IR of the program. Expression order, joins, loops and handlers are explicit there, so one analysis serves every construct. It decides each transfer and each destruction, and reports the errors that depend on them (`MEM002` to `MEM004`, `REF001`). The [rules for the user](../documentation/advanced/memory-management.md) say what a store means. This section says how the compiler finds it.
+
+The representation forgets distinctions that ownership needs, such as the destructor of an object. The builder keeps the checked type and the location of each operand in [notes](../packages/lowering/src/ownership/notes.rs) beside the statements.
+
+**Flow.** The [graph](../packages/lowering/src/ownership/flow.rs) gives each statement a success edge and a failure edge. An assignment takes effect on the success edge only, so a failed call leaves its destination as it was.
+
+**Places.** Each read and write [resolves its aliases](../packages/lowering/src/ownership/places.rs) to a place of the owner. Fields are independent. An item stands for its whole collection, which cannot be left with a hole.
+
+**Decisions.** Each stored operand is one of three categories:
+
+| Category | Store |
+| --- | --- |
+| Ordinary, such as a number or text | A plain read |
+| Structure, such as an array | A move if no path reads the place before replacing it. Otherwise the source must say `copy`. |
+| Unique, a resource with a destructor | A move. Any later use is an error. |
+
+A later read counts through an alias, and through a [closure that borrowed the place](../packages/lowering/src/ownership/captures.rs) and runs later. A closure borrows its captures when it is only called or lent. It owns them once it is stored, returned or thrown.
+
+**Temporaries.** A name that the lowering introduced to order operands is [not a store](../packages/lowering/src/ownership/temporaries.rs). It becomes a borrow, a view of fewer fields, or a copy when the source can change before the name is read. A stored lookup such as `const last = items.last()` transfers the item on a hit and leaves `none` on a miss.
+
+**Projections.** A store in a type with fewer fields can drop a resource that the destination does not see. The pass [records what is omitted](../packages/lowering/src/ownership/projection.rs), and the cleanup destroys it at the store.
+
+**Cleanup.** Once every transfer is known, the pass [inserts the destruction](../packages/lowering/src/ownership/cleanup.rs):
+
+- `defer_drop` after the declaration of a local that owns a resource, unless the value always leaves before the first possible exit
+- `drop_if_live` at the end of a temporary's source statement or of a scope that the lowering flattened
+- `finalize` before a store that replaces a resource
+
+A type that contains resources gets one generated destructor, `%cleanupN`, which calls the destructor of the type and then those of its fields in order. An insertion in a table of resources calls a generated `%putN`, which also destroys the row that the table does not keep. A recursive type schedules its children with `defer_child`, so the depth of a value never uses the stack of the engine.
+
+## 6. Tests
 
 A test is a Fa program and the IR text expected for it, for one target. The program reports no diagnostic but the ones it announces, like `-- warning: W-DO-2` on a statement never reached. The harness also checks that every result passes the validator, on every program the checker accepts in its own cases and in the [conformance programs](../conformance/README.md).
 
-## 6. Decisions
+## 7. Decisions
 
 Decided by Fable on 2026-12-20.
 

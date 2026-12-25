@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P1
 milestone: alpha
 area: Checker
@@ -17,9 +17,13 @@ depends-on:
 - Check `mutable use`, `reuse`, optional references, iteration and destructuring. Cover [returned references](../../documentation/advanced/owned-references.md#returning-a-reference), owner paths and attempts to outlive the owner.
 - Express an exported owner path relative to the receiver, a parameter position or a [module declaration](../incremental-compilation.md#identity-across-edits). Preserve it through a re-export and substitute the caller's place.
 
-## Progress
+## Result
 
-- [x] Resolve local places, fields, array indices, optional payloads and patterns separately from namespace aliases. Preserve the selected indices and the owner's write permission.
-- [x] Track local `mutable use` and `reuse` along a fixed owner path through branches and loops. Snapshot earlier aliases. Check [typed array lookups](../../conformance/level-3/references/typed-lookup.fa) with `get` and `find`, clearing a reference, invalidation and redeclaration. See the [programs](../../conformance/level-3/references/) and [diagnostic cases](../../packages/checker/tests/cases/references/).
-- [ ] Complete the other designations, including slices, table lookups, changes of projection and references across scopes. Finish index and key identity and full invalidation rules with the [effects work](Check%20mutation%20and%20invalidation%20effects.md).
-- [ ] Check borrowed parameters and returned references. Follow the receiver, parameter or declaration as owner through re-exports, stored functions, generic applications and temporary lifetimes.
+The [checker](../checker.md#8-level-3) follows each reference through fields, items, table keys, slices, optional payloads and narrower types.
+
+| Acceptance | Programs |
+| --- | --- |
+| Places and paths | [Payload](../../conformance/level-3/references/payload.fa) · [map value](../../conformance/level-3/references/map.fa) · [views](../../conformance/level-3/references/views.fa) · [namespace pattern](../../conformance/level-3/references/namespace-pattern.fa) |
+| `mutable use` and `reuse` | [Loop](../../conformance/level-3/references/reuse-loop.fa) · [change of projection](../../conformance/level-3/references/projections.fa) · [optional reference](../../conformance/level-3/references/optional-reuse.fa) · [patterns](../../conformance/level-3/references/array-pattern.fa) |
+| Returned references | [Forwarded](../../conformance/level-3/references/forwarded.fa) · [owner in a field](../../conformance/level-3/references/returned-field.fa) · [lifetime of a temporary](../../packages/checker/tests/cases/references/returned-lifetime.fa) |
+| Owners across files | [Re-exported function](../../conformance/modules/level-3/owner/main.fa) · [changed owner path](../../packages/driver/tests/ownership.rs) |

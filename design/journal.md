@@ -21,7 +21,7 @@ The [checker](checker.md#8-level-3) and [lowering](lowering.md#local-references)
 | [Robustness](../packages/checker/tests/robustness.rs) | The historical corpus passed. The chain of 1,500 functions returns `E-LIMIT-1` on the standard stack and with 7,200 KiB. |
 | [Documentation](../documentation/collections/arrays.md#common-methods) | Eight examples checked with `fa`. The website passed type, snippet and article checks and built with no unresolved internal links. |
 
-[Reference checking](tasks/Resolve%20places%20and%20borrowed%20references.md#progress) continues with the remaining collection operations, borrowed parameters and owner paths across calls. [Automatic moves](tasks/Analyze%20copies%20and%20moves%20in%20the%20IR.md) and [cleanup insertion](tasks/Run%20destructors%20on%20each%20scope%20exit.md) are still ahead.
+The remaining collection operations, borrowed parameters, owner paths across calls, automatic moves and cleanup follow in [the rest of the level](tasks/Implement%20language%20level%203.md).
 
 ### Explicit module paths
 

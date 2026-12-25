@@ -37,7 +37,7 @@ The checker reports a construct outside the current [language level](compiler-ar
 
 [Section 7](#7-level-2) describes the additional scopes, generic declarations, methods, function values, patterns, maps and sets. The level tables describe successive additions. A restriction that a later section lifts applies only to the earlier subset.
 
-A `use` alias can select a namespace or a declaration. [Section 8](#8-level-3) covers local references, `mutable use` and `copy`. Recursive ownership, destructors and effect declarations remain on the level 3 plan. Tasks, `await` and `start` require level 5. Reactive constructs require level 6. Pools, foreign declarations, `static` and general compile-time calls with `@` require level 7.
+A `use` alias can select a namespace or a declaration. [Section 8](#8-level-3) covers references, effects, requirements and recursive types. Tasks, `await` and `start` require level 5. Reactive constructs require level 6. Pools, foreign declarations, `static` and general compile-time calls with `@` require level 7.
 
 ### 2.3 Range analysis
 
@@ -72,7 +72,7 @@ The following decisions describe the original subset on 2026-12-20. The notes in
 
 ### 2.5 Reference rules
 
-The documentation forbids assigning a value while an expression still holds it: `x = if ready { x = 1; 2 } else { 3 }`, or a string read on the left of a `+` whose right side assigns it. These are rules of [reference checking](../documentation/advanced/reference-checking.md), which arrives at level 3. Until then, the checker accepts these programs, and the [lowering](lowering.md) gives them one meaning: operands are evaluated from left to right, and a value read before an assignment keeps what it read.
+The documentation forbids assigning a value while an expression still holds it: `x = if ready { x = 1; 2 } else { 3 }`, or a string read on the left of a `+` whose right side assigns it. These are rules of [reference checking](../documentation/advanced/reference-checking.md), which [section 8](#8-level-3) implements. A loaded scalar is not a reference: operands are evaluated from left to right, and a value read before an assignment keeps what it read.
 
 ## 3. Structure
 
@@ -577,7 +577,7 @@ With `maximum` of the documentation, `let count: Integer<min = 0> = maximum(0, i
 - **The messages mirror `E-CONTRACT-1`.** “This return does not prove `ensures result >= 0`, which `natural` guarantees: test it first or `assert` it”, and “This return breaks …: it is always false here”. The end of a body without value points at its closing brace.
 - **A call that guarantees nothing makes no value**, and a call of a function whose result is inferred learns its guarantees about the arguments only: it has no `result`.
 
-**Proof limits.** Forwarding `ensures result == a or result == b` uses the recorded order of the alternatives. A stored function carries its guarantees with its signature. `old`, `new` and `mutates` follow at level 3.
+**Proof limits.** Forwarding `ensures result == a or result == b` uses the recorded order of the alternatives. A stored function carries its guarantees with its signature. [Section 8](#contracts-over-changes) covers `old`, `new` and `mutates`.
 
 ### 5.8 `predicate`
 
@@ -696,7 +696,7 @@ The documentation is [`do`](../documentation/control-flow/do.md), [`loop` as an 
 - **Every `break` checked counts in the type of the loop**, one that is never reached included, as every branch of an `if` does. A join that fails reports at the first `break` value of the join and keeps the type joined before.
 - **A `loop` used as a statement keeps its nesting**: it is checked as a statement, one level for its block, as before this slice. A loop value nests one level more, as any expression.
 
-**Later levels.** `provide` belongs to level 3 and `start do` to level 5.
+**Other uses of `do`.** A `do` is a scope for [`provide`](#requirements). `start do` requires level 5.
 
 ### 5.12 Integer division, remainder and power
 
@@ -1079,7 +1079,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 | `{ ...defaults, port = 8080 }` | The spread gives every field of its source by name, a copy as any store makes. The source is any expression of an object type, evaluated once at its place in the written order; an optional is `E-OPT-1` until the facts prove it present, any other value, a tuple included, `E-TYPE-1`. A field written after it, or a later spread, replaces what it gives; a field written before a spread that gives it again is `E-OBJ-8`. With an expected type, each field it gives must be a field of that type (`E-OBJ-1`) and goes there as any value does (`E-TYPE-1`); the others take their default, `none`, or `E-OBJ-2`. Without one, the literal has the fields in the order each first appears, and a value or a spread that replaces a field goes where its type is expected and keeps it. |
 | `settings .= { port = 8080, secure = true }` | On the place that `settings.port = …` accepts: a `mutable` local or a path below one, of an object type that is not a tuple (`E-TYPE-1`), never through a `readonly` field (`E-OBJ-10`), present by the facts (`E-OPT-1`); a `let` or a parameter is `E-DECL-4`. The right side is a literal written in place, the shorthand included: each field of the target (`E-OBJ-1`), once (`E-OBJ-3`), not `readonly` (`E-OBJ-10`), with a value that goes into it; another right side is `E-OBJ-13` from the parser, a spread `E-OBJ-13`. Every value is evaluated first, then the fields are assigned in the written order, so `point .= { x = point.y, y = point.x }` swaps. `{}` does nothing. An update is a statement. |
 
-**Extensions.** [Level 2](#7-level-2) adds generic, nested and block-local types, methods, private fields and type spreads. Using a type as a value gives `TY008`. Recursive declarations wait for level 3. A clause can read [stable public fields](contracts.md).
+**Extensions.** [Level 2](#7-level-2) adds generic, nested and block-local types, methods, private fields and type spreads. Using a type as a value gives `TY008`. [Level 3](#recursive-types) adds recursive declarations. A clause can read [stable public fields](contracts.md).
 
 **Refused.** A missing or incompatible field in an existing value gives `E-TYPE-1`. A literal with an extra field gives `E-OBJ-1`, and `readonly` in a value literal gives `E-OBJ-10`. Equality requires one type to accept the other. An incompatible comparison gives `E-CMP-1`. Ordering objects gives `E-CMP-2`. A join can keep distinguishable [object alternatives](#520-unions).
 
@@ -1097,7 +1097,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 
 **Decided by Fable on 2026-12-20.**
 
-- **`type Name = T` names `T`.** Types, functions and values share a scope. A duplicate gives `E-DECL-2`. A declaration can hide a prelude name with `W-DECL-1`. A type that holds itself requires level 3.
+- **`type Name = T` names `T`.** Types, functions and values share a scope. A duplicate gives `E-DECL-2`. A declaration can hide a prelude name with `W-DECL-1`. [Section 8](#recursive-types) covers a type that holds itself.
 - **An object type is its fields in the written order.** `Type` stays `Copy`: its fields live in the store, which holds each list once, so `Human` and `Animal` are one type. Messages name it by its fields.
 - **Literals** give exactly the fields of their type (`E-OBJ-1`, `E-OBJ-2`, `E-OBJ-3`). Each value goes into its field as an argument into its parameter. Without a type, a literal has the types of its values. The values run in the written order. The type written twice is `W-OBJ-1`, a call of the type `E-OBJ-6`.
 - **A field is read with `.`**, at any depth, through an optional only once a test proves it present. A method keeps its refusal.
@@ -1141,7 +1141,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **`==` and `!=` require one direction for the whole comparison.** Either operand's type can accept the other. The direction cannot change between fields.
 - **Two ways take the expected type when supplied.** Otherwise use the accepting object type, preferring the first in a tie. The same join serves `if`, `loop` and `??`.
 - **Name a missing field** in `E-TYPE-1`, for example “Expected a `{ name: String, age: Integer }` here, but this `{ name: String }` has no `age`”.
-- **Object alternatives** use [union rules](#520-unions). [Section 7](#7-level-2) covers constraints and methods. Storage references require level 3.
+- **Object alternatives** use [union rules](#520-unions). [Section 7](#7-level-2) covers constraints and methods, and [section 8](#8-level-3) references to storage.
 
 **Spreads and updates (10b). Decided by Fable on 2026-12-20.**
 
@@ -1166,7 +1166,7 @@ The documentation is [objects](../documentation/values/objects.md) (the top, "An
 - **Unnamed locals never clash**: `Body::declare` checks a name already declared in the scope only for a named local, so that an update holds several values in one scope.
 - **A source that a later value of the literal assigns is copied once**, whole, into a temporary, by the rule that copies any operand that a later operand assigns.
 
-**Writes.** A [replacement](../packages/checker/tests/cases/field-facts/writes.fa) changes the identity of the field and forgets the facts of its descendants. Siblings and copies keep theirs. A write through an index can also invalidate the affected fields of a loop binding that may designate the same item. It gives no new fact to that binding. Replacing an ancestor during a store gives `EFF001`. Explicit references and user-declared effects follow at [level 3](tasks/Implement%20language%20level%203.md).
+**Writes.** A [replacement](../packages/checker/tests/cases/field-facts/writes.fa) changes the identity of the field and forgets the facts of its descendants. Siblings and copies keep theirs. A write through an index can also invalidate the affected fields of a loop binding that may designate the same item. It gives no new fact to that binding. Replacing an ancestor during a store gives `EFF001`. [Section 8](#8-level-3) covers explicit references and declared effects.
 
 ### 5.19 Tuples
 
@@ -1377,7 +1377,7 @@ The documentation covers [named unions](../documentation/types/unions.md#named-u
 10. **Equality requires one type to accept the other.** Projection to an object is a store, so a member cannot compare with its data. A member without data or with a literal definition has one value, so equality tests its position exactly by the rule of [section 5.20](#520-unions). A pattern tests the tag directly. This avoids constructing a value for the comparison. Members have no order.
 11. **A field of a narrowed mutable member is writable** under the same rules as an object field, including `readonly`.
 12. **The [lowering](lowering.md#3-expressions)** writes the qualified tag, tests the tagged alternative and selects its data in place. Printing keeps the full tag except for literal members.
-13. **Common fields** follow [section 5.20](#520-unions). Generics, user methods and destructuring retain the identity of each alternative. Recursive types require level 3. Testing a member in a clause or predicate gives `E-CONTRACT-2`.
+13. **Common fields** follow [section 5.20](#520-unions). Generics, user methods and destructuring retain the identity of each alternative. Testing a member in a clause or predicate gives `E-CONTRACT-2`.
 
 **Decided while building it.** An empty or anonymous definition gives `E-TYPE-1`. Except for a literal, construction needs the qualified member name even for a single alternative. Object aliases take braces like inline objects. Tuples take parentheses. An exact tagged alternative wins over a possible object projection. A spread keeps a path per supplied field so that the field can itself supply its data. A branch binding uses the matched place directly unless the branch can write the subject. In that case the usual declaration saves its initial value. A failed store to a union local leaves every position possible. Otherwise the first pass of `shape = when shape is { … }` in a loop could reject the later rounds' members and keep the starting position forever. Every pass uses the same rule.
 
@@ -1420,7 +1420,7 @@ String search methods take a single string argument. `includes`, `startsWith` an
 
 **[Array iteration](../documentation/control-flow/loops.md#loop-variables-are-references).** A `for` reads its array once and uses the counter of [section 5.10](#510-for-over-a-range) from zero to the length, exclusive. An optional second name binds the immutable counter. The body can index the source with that name even when its length is unknown. A call or literal goes into an unnamed local. A place keeps its root, fields and indices, with computed and mutable indices saved before the loop.
 
-The first name binds the indexed place. Writes require a mutable source with no readonly field along the path. Writing an item through its index invalidates any facts about a binding that may name that item. Each loop protects the collection and its ancestors against replacement, including through an outer loop binding. Distinct fields and distinct constant indices are disjoint. Potentially equal indices overlap. Effects through other reference aliases and functions follow at level 3.
+The first name binds the indexed place. Writes require a mutable source with no readonly field along the path. Writing an item through its index invalidates any facts about a binding that may name that item. Each loop protects the collection and its ancestors against replacement, including through an outer loop binding. Distinct fields and distinct constant indices are disjoint. Potentially equal indices overlap. A write through an [alias or a call](#effects) follows the same comparison.
 
 **Checking an index (18b3, 2026-12-21).** The original integer must be at least the negated length and strictly below the length. An empty array has no valid item. [Bounds](../packages/checker/src/indices.rs) compares only the endpoints the facts leave uncertain. A known miss gives `CL060`, an uncertain miss needs `try` or `catch` (`E-ERR-3`). [The error](../conformance/level-1/arrays/checked-indices.fa) retains the original index, including its sign, and the length. `get` returns the item or `none` for the same bounds, including a known miss.
 
@@ -1446,7 +1446,7 @@ On success, `push` and `insert` add one to the length, `delete` and `take` subtr
 
 **[Construction](../packages/checker/src/construction.rs).** `Array.from` and `GrowingArray.from` take a copy of the active items of an array, including an inline or growing array, into the requested storage. An explicit item type in `Array<T>.from` checks the items like a typed store. `Wants::ArraySource` carries it through branches and blocks to list literals while letting an existing inline array keep its capacity until the copy. A list literal also accepts its item type from the destination. With no explicit type or capacity the wrapper around such a contextual literal earns `WCL001`. `String.from` copies a string. Both constructors bind the source before evaluating the optional named `capacity`. This preserves the source's length facts and value even when computing the nonnegative hint modifies the original. The hint has no effect on length and its errors propagate normally.
 
-**[Growing arrays](../conformance/level-1/growing-arrays/).** A growing array supports indexed writes and append. Removing, shifting or reordering existing items in place gives `CL040`. A copy may be ordered independently. The engines use ordinary array operations on initialized items. The lifetime of a reference to an item belongs to [level 3](tasks/Implement%20language%20level%203.md).
+**[Growing arrays](../conformance/level-1/growing-arrays/).** A growing array supports indexed writes and append. Removing, shifting or reordering existing items in place gives `CL040`. A copy may be ordered independently. The engines use ordinary array operations on initialized items. A reference to an item [survives an append](#effects).
 
 **[Byte sequences](../documentation/values/bytes.md).** `Byte` is an alias of `UInt8`. `Bytes` is fixed in length. It shares bounds, writable indices, iteration and slices with arrays, and keeps its own kind in a [union](../conformance/level-1/bytes/union.fa). `Bytes.from`, `Bytes.filled` and `toArray` produce independent values. The empty list can supply the items of `Bytes.from([])`. A list never becomes bytes by an implicit store.
 
@@ -1758,7 +1758,7 @@ Each slice is one task and lands green. The relations between two places arrive 
 | Contracts | Section 6.7 for the functions of a file, on integers and Booleans. |
 | Remembered tests | The end of section 6.1: a saved test narrows where it is tested, and an outcome that is a join keeps its condition as written. |
 
-Conditions in a body can read [fields](#518-types-and-objects), [array lengths](#524-arrays), string lengths and table sizes. The [contract checker](contracts.md) publishes these observations for parameters and stable public paths. `is none` tests the position of a union alternative ([section 5.16](#516-narrowing-and-)). `mutates`, `old` and `new` require level 3.
+Conditions in a body can read [fields](#518-types-and-objects), [array lengths](#524-arrays), string lengths and table sizes. The [contract checker](contracts.md) publishes these observations for parameters and stable public paths. `is none` tests the position of a union alternative ([section 5.16](#516-narrowing-and-)). [Section 8](#contracts-over-changes) covers `mutates`, `old` and `new`.
 
 ## 7. Level 2
 
@@ -1847,9 +1847,65 @@ A reference records its owner, the path from that owner, the stored type, the la
 
 An [optional slot](../conformance/level-3/references/payload.fa) keeps its declared layout across a narrowing. An explicit non-optional type borrows the present payload. Replacing the enclosing optional invalidates the payload and its descendants. A [lookup](../conformance/level-3/references/optional-lookup.fa) or [search](../conformance/level-3/references/find.fa) may designate nothing. A [typed reference](../conformance/level-3/references/typed-lookup.fa) can name the owner inside an optional. Reading it then gives `none`. Writing requires a presence proof, and a [new designation](../conformance/level-3/references/optional-reuse.fa) discards the old proof.
 
-### Flow and diagnostics
+### Flow of a reference
 
-The [reference facts](../packages/checker/src/references.rs) travel with ordinary flow facts. A replacement keeps inline fields and invalidates paths through owned storage below it. Each index carries its [normalized range at selection time](../conformance/level-3/references/known-indices.fa), even if a later index changes the variable. A [suffix removal](../conformance/level-3/references/preserved-items.fa) preserves indices strictly before the first possible removal. A write through an alias updates facts for the root and forgets affected projections. A branch join keeps possible invalidations and combines possible index ranges. The [loop rehearsals](#65-loops) propagate those changes over back edges as well. A direct local function rechecks the aliases it reads at the call.
+The [reference facts](../packages/checker/src/references.rs) travel with ordinary flow facts. A replacement keeps inline fields and invalidates paths through owned storage below it. Each index carries its [normalized range at selection time](../conformance/level-3/references/known-indices.fa), even if a later index changes the variable. A [suffix removal](../conformance/level-3/references/preserved-items.fa) preserves indices strictly before the first possible removal. A write through an alias updates facts for the root and forgets affected projections. A branch join keeps possible invalidations and combines possible index ranges. The [loop rehearsals](#65-loops) propagate those changes over back edges as well.
+
+A `mutable use` can designate different fields, keys or slices on different paths. Its [targets](../packages/checker/src/references/targets.rs) are a set, and each operation must be valid for all of them. A new alias [freezes](../conformance/level-3/references/frozen-path.fa) the set.
+
+A [structural reference](../conformance/level-3/references/structural.fa) shows fewer fields than its owner has. The [view](../packages/checker/src/access/views.rs) changes the names the body can use. Facts, effects and invalidations keep the positions of the original layout, so a write through the view reaches the facts of the owner.
+
+### The interface of a function
+
+A caller never reads the body of a function. Each signature holds an [access interface](../packages/checker/src/access.rs), in terms of parameter positions, field names and declared module values:
+
+| Part | Content |
+| --- | --- |
+| Changes | Paths that a call may write or invalidate |
+| Result owner | The [owner of a returned reference](../conformance/level-3/references/returned.fa), with the path a checked body proves below it |
+| Dependent parameters | The [parameters that designate a place](../conformance/level-3/references/dependent.fa) inside another one |
+| Requirements | The types the function needs from its caller's scope |
+| Loans | The module values it lends to a callback |
+
+The interface travels with a function type, a generic application, an [adapter](../packages/checker/src/access/binding.rs) and an [export](incremental-compilation.md#what-crosses-a-module-boundary). A conversion between function types [compares it](../packages/checker/tests/cases/effects/stored.fa): the destination must declare every change and requirement of the source, and the same owners.
+
+### Effects
+
+An effect is a root, a path and whether the place can disappear. A step selects a field, the count or the capacity of a collection, or a selection of items. A selection keeps symbolic indices such as a parameter or a length plus a constant, so `mutates items[index]` [leaves its neighbours alone](../conformance/level-3/effects/index.fa).
+
+1. **In a body**, each write on a parameter, a provider or a module value becomes an [effect in the public vocabulary](../packages/checker/src/access/changes.rs). A function with a block and no expression body checks it against its `mutates` and `invalidates`. A private expression body adds it to its inferred interface. Recursive groups repeat until no interface grows.
+2. **At a call**, the [paths are resolved](../packages/checker/src/access/calls.rs) against the arguments before the first write. Every change then applies to the caller's facts and references, on the failure edge as well.
+3. **Each part of a variadic argument** is a separate place. An effect on `values[2]` is [translated](../conformance/level-3/effects/variadic-index.fa) to the argument or spread that supplied that item.
+
+An append keeps the items of a growing collection where they are, so it changes only the count. A map write [names its key](../conformance/level-3/effects/map-value.fa), and a removal invalidates only what that key designates.
+
+### Arguments that alias
+
+A changed argument is exclusive during its call. The [overlap check](../packages/checker/src/access/overlap.rs) refuses another argument, a captured local or a provider that reaches the same place (`REF013`). A callee can also reach a module value through the functions it calls, so this part runs once all bodies are known.
+
+### Closures and callbacks
+
+A closure that is called or lent [borrows its environment](../packages/checker/src/access/captures.rs). It can write a mutable local, and each call replays those writes on the facts of the enclosing body. A closure that is stored, returned or thrown owns copies, and a write to a capture is then `REF021`.
+
+A callback may change more than its parameter type declares, as in `items.each((item) => { total += item })`. The checker [checks the receiver again](../packages/checker/src/functions/effects.rs) with the changes of that callback. The body is safe for the actual effects, and callers see them. One instance serves every callback with the same changes. A recursive call that would need such an instance inside its own group must declare the changes (`EFF021`).
+
+### Requirements
+
+A `provide` is a [lexical binding](../packages/checker/src/access/requirements.rs) found by type. A function receives its requirements as trailing borrowed parameters, sorted by the shape of the type. The call sites supply them, including through functions that only pass them on. The interpreter and JavaScript therefore see ordinary arguments. A private function without `requires` infers them. The entry must provide everything that remains (`REQ002`).
+
+### Contracts over changes
+
+An observation such as `stock.available` has one position at the entry of a call and one at its exit. `old` and `new` [select the position](../packages/checker/src/contracts/moments.rs) in an `ensures`. They exist only in the proof. A clause must use one of them for any place that a declared effect covers, and an unmarked operand is stable. At a call, the checker reads the entry facts, applies the changes, then [learns the guarantee](../conformance/level-3/contracts/stock.fa) about the exit. A [failure](../conformance/level-3/contracts/joins.fa) applies the changes and learns nothing. A default argument gives a summary of its own changes and results to the call that omits it.
+
+### Recursive types
+
+A declaration that reaches itself reserves its identity, completes it, and must have [a value of finite size](../packages/checker/src/objects/recursion.rs) (`MEM001`). An optional, another alternative or an empty collection ends the recursion. Printed names and diagnostics stop at the declared name instead of expanding it. The [lowering](intermediate-representation.md#recursive-types) gives each recursive type an entry in the layout table.
+
+### Categories of ownership
+
+`Types::ownership` classifies a type once for the checker and the lowering. A type with a [destructor](../conformance/level-3/destroy/signature.foreign.fa) anywhere inside is unique. A collection, a recursive type and an open error are structures. Everything else is ordinary. The checker refuses what the type alone decides, such as a generic body that copies a unique `T` or an error that carries one (`MEM005`). The [ownership pass](lowering.md#5-ownership) decides moves and required copies, because they depend on the last use.
+
+### Diagnostics of level 3
 
 | Code | Cause |
 | --- | --- |
@@ -1858,9 +1914,25 @@ The [reference facts](../packages/checker/src/references.rs) travel with ordinar
 | `REF004` | A computed value has no place to borrow. |
 | `REF005` | Only a `mutable use` can be redirected. |
 | `REF006` | The type, storage layout, owner or write permission does not match. |
+| `REF008`, `REF009` | A returned reference has no declared owner, or comes from another one. |
+| `REF010` | A stored type declares a borrowed field or item with `in`. |
 | `REF011` | A closure captures a `mutable use`. |
-| `REF014`, `REF015` | A write targets a read-only element or another read-only alias. |
+| `REF013` | Another argument, capture or provider reaches a place that the call changes. |
+| `REF014`, `REF015`, `REF016` | A write targets a read-only element, another read-only alias or a view of text. |
+| `REF020` | A dependent argument does not designate a place in the argument its type names. |
+| `REF021` | A stored closure would write its own copy of a capture. |
 | `REF022` | A write may have no destination. |
+| `REF023` | A module value cannot keep a reference that a later call could invalidate. |
 | `EFF001` | Evaluation would replace or redirect a selected place before the operation finishes. |
-
-[Remaining reference work](tasks/Resolve%20places%20and%20borrowed%20references.md) includes exported owner paths, reference results and the full set of collection lookups. The [ownership pass](tasks/Analyze%20copies%20and%20moves%20in%20the%20IR.md) will enforce last uses and required copies.
+| `EFF002`, `EFF003`, `EFF004` | An invalidation or a mutation is not declared, or the declared paths do not cover it. |
+| `EFF005`, `EFF006` | An effect names a scalar parameter, or a body assigns a parameter. |
+| `EFF007` | A changed argument is not writable. |
+| `EFF008`, `EFF009`, `EFF011` | An effect names no place, invalidates its whole owner or covers no change of the body. |
+| `EFF016` | A body replaces an item of a variadic parameter or changes its collection. |
+| `EFF021` | A recursive call lends a mutable module value to a callback without declaring its changes. |
+| `REQ001`, `REQ002` | A call or the entry needs a value that no scope provides. |
+| `REQ004` | The requirement is changed and its provider is immutable. |
+| `REQ007` | A function type omits a requirement of the stored function. |
+| `MEM001` | A recursive type has no finite value. |
+| `MEM002`, `MEM003`, `MEM004` | A value is used after its move, a unique value would be copied, or a structure needs an explicit `copy`. |
+| `MEM005` | An error carries a unique value. |

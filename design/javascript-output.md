@@ -207,7 +207,13 @@ match receiver {
 
 **Local references.** The printer substitutes the [direct path](../packages/codegen-js/tests/programs/borrowed-places.js) at each use. A dynamic index is captured once. A [reborrow](../packages/codegen-js/tests/programs/reborrow.js) changes the saved indices of just that binding. An [optional reference](../packages/codegen-js/tests/programs/optional-place.js) remembers presence separately from the value in the slot. The checker has established presence before a write, so the destination stays a direct assignment. Presentation keeps the bindings needed by the path.
 
-**Conditional destruction.** Only a local with `drop_if_live` needs a [liveness flag](../packages/codegen-js/tests/programs/conditional-cleanup.js). A move clears the flag before entering a call that might throw. A successful store sets it after the right side completes. A drop calls the named destructor if supplied, releases the value and clears the flag.
+**References returned by a call.** A [selection](../packages/codegen-js/tests/programs/selection.js) is the array of keys below its owner, or `undefined` when it designates nothing. `$parent` follows all keys but the last, so each use of the reference stays an ordinary assignable access. A table key is found again at each use because a row can move. Pushing or replacing an inline object above the item therefore needs no update of the reference.
+
+**Views.** `$view` returns a slice of a string, a `subarray` of bytes, and a proxy of an array that forwards its items. The checker has already excluded a change of length.
+
+**Loans.** A `mut` parameter that receives a whole local gets an [accessor object](../packages/codegen-js/tests/programs/mutable-capture.js) with a `value` that reads and writes this local. A field or an item passes an accessor of its place in the same way. An array or an object that the callee only changes inside passes directly. An exposed module value has one accessor in `$modules`. `$forward` calls a function whose callback can throw errors that the function does not declare. It marks them so that handlers in between let them pass.
+
+**Destruction.** Only a local with a registration or a `drop_if_live` needs a [liveness flag](../packages/codegen-js/tests/programs/conditional-cleanup.js). A move clears the flag before entering a call that might throw. A successful store sets it after the right side completes. A drop calls the named destructor if supplied, releases the value and clears the flag. The [registrations of a block](../packages/codegen-js/tests/programs/defer.js) share one `try … finally`. A counter tells which were reached when there are several. A destructor of a recursive type takes a [list of pending children](../packages/codegen-js/tests/programs/children.js), which `$drain` empties in a loop.
 
 **A copy follows the receiver's type.** With the same record fields and types in the same order, a spread copies the scalar fields. With different record types the copy lists the receiver's fields by name in its order. Each nested record follows the same rule, as in `{start: {x: line.start.x}, end: {...line.end}}`. The [sharing rule](#record-sharing) also applies across types. Paths, comparisons and printed text use only the fields of the declared type, so the extra fields of a shared value stay invisible.
 
@@ -534,7 +540,7 @@ Copying at every store protected nothing in most programs: `const address = user
 - **A store into a field always copies**, since it changes the local that receives it. An operand of `record` follows the local that receives the record.
 - **A fold keeps the copy around a place.** Once a temporary can share, `const $0 = point; const line = {start: {...$0}};` must become `{start: {...point}}`, never `{start: point}`. The copy disappears only around a value that is new.
 - **The `&&` of a copy follows its receiver.** The same store decides whether to copy and whether the copy keeps `none`, so both questions are answered at one place: the copy node holds the type of its receiver.
-- **What it leaves.** The rule looks at locals, not at the uses of each value: `local edited = base` copies when `edited` is changed, even if `base` is never read again, and `local line = record(point); return line` copies `point`, even though `point` dies with the call. The moves of level 3 decide these cases.
+- **What it leaves.** The rule looks at locals, not at the uses of each value: `local edited = base` copies when `edited` is changed, even if `base` is never read again, and `local line = record(point); return line` copies `point`, even though `point` dies with the call. When the [ownership pass](lowering.md#5-ownership) writes `move(point)`, the value transfers without a copy.
 
 ### Record equality and printing
 

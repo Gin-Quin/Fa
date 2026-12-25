@@ -21,7 +21,7 @@ source ──parse──▶ syntax tree ──check──▶ checked program ─
 | Parse | Source text | Syntax tree, syntax errors | The structure of the text |
 | Check | Syntax tree | Types, resolved names, diagnostics | Whether the program is valid, and the type of every expression |
 | Lower | Checked program | [Intermediate representation](intermediate-representation.md) (IR) | The order of evaluation, every temporary, every conversion and every runtime check |
-| Analyze ownership (level 3) | IR | IR with copies, moves and destructions | Who owns each value, and where it is destroyed on every exit |
+| Analyze ownership | IR | IR with copies, moves and destructions | Who owns each value, and where it is destroyed on every exit |
 | Engines | IR | Output, JavaScript, native code | Only the representation of values and the shape of the generated code |
 
 A stage is a function from its input to its output. It keeps no state between two calls, and it never changes its input.
@@ -38,14 +38,14 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-formatter` | `packages/formatter` | `fa format` | Kept |
 | `fa-codebase-parser` | `packages/codebase-parser` | The files and folders of a package or a workspace | Kept |
 | `fa-native-api` | `packages/native-api` | Targets and options shared with the native helper | Kept |
-| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 3 in progress |
-| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 3 in progress |
-| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 3 in progress |
-| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 3 in progress |
-| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 3 in progress |
-| `fa-driver` | `packages/driver` | Loads reachable files, chains the stages and runs the conformance programs | Level 2 |
-| `fa-conformance` | `packages/conformance` | Discovers single-file and multi-file cases and compares runs with their expectations | Level 2 |
-| `fa` | `packages/cli` | The `fa` command, workspace selection, build output and test discovery | Level 2 |
+| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 3 |
+| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 3 |
+| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 3 |
+| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 3 |
+| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 3 |
+| `fa-driver` | `packages/driver` | Loads reachable files, chains the stages and runs the conformance programs | Level 3 |
+| `fa-conformance` | `packages/conformance` | Discovers single-file and multi-file cases and compares runs with their expectations | Level 3 |
+| `fa` | `packages/cli` | The `fa` command, workspace selection, build output and test discovery | Level 3 |
 | `website` | `packages/website` | The documentation site | Kept |
 
 An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read the syntax tree, so it cannot decide the meaning of a program again. The dependencies between crates enforce it.
@@ -70,7 +70,7 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Runs on both engines](tasks/Implement%20language%20level%202.md) |
 | Before 3 | [Incremental compilation](incremental-compilation.md) · Stable identities, module interfaces and invalidation rules | [Design complete](tasks/Define%20incremental%20compilation%20boundaries.md) |
 | Before 3 | [Explicit module paths](../documentation/architecture/modules.md#import-rules) · Resolve each name in its selected namespace | [Migration complete](tasks/Require%20explicit%20module%20paths.md) |
-| 3 | Ownership, references, destructors and effects across module boundaries | [In progress](tasks/Implement%20language%20level%203.md) |
+| 3 | Ownership, references, destructors and effects across module boundaries | [Runs on both engines](tasks/Implement%20language%20level%203.md) |
 | 4 | Native engine for levels 1 to 3 with independently generated units | [Backlog](tasks/Implement%20language%20level%204.md) |
 | After 4 | First incremental builds and cache, checked against clean builds | [Requires level 4](tasks/Reuse%20compilation%20results%20across%20edits.md) |
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
@@ -78,11 +78,9 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | 7 | Pools, relations, columnars, foreign code, workers, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
 | After 7 | Parallel compilation, peak memory, throughput and generated code optimizations | Planned |
 
-[Level 3](tasks/Implement%20language%20level%203.md) starts with [ownership and cleanup in the IR](intermediate-representation.md#ownership-and-cleanup). Both engines run these instructions. The [checker](checker.md#8-level-3) and [lowering](lowering.md#local-references) already handle explicit copies and local aliases. The analysis that chooses moves and inserts cleanup runs later in this level.
-
 The [journal](journal.md) records integrated work and dated checks. The [task views](tasks.base) track individual changes and their prerequisites.
 
-The [level 1 review](tasks/Review%20the%20level%201%20implementation%20notes.md) covers single-file programs. The [level 2 review](tasks/Review%20level%202%20diagnostics%20and%20implementation%20notes.md) covers modules, generics, function values, patterns, collections and project commands. [Later implementation notes](tasks/Revise%20the%20implementation%20notes%20of%20the%20documentation.md) are reviewed as each level opens.
+The [level 1 review](tasks/Review%20the%20level%201%20implementation%20notes.md) covers single-file programs. The [level 2 review](tasks/Review%20level%202%20diagnostics%20and%20implementation%20notes.md) covers modules, generics, function values, patterns, collections and project commands. The [level 3 review](tasks/Review%20level%203%20diagnostics%20and%20implementation%20notes.md) covers ownership, references, effects and destruction. [Later implementation notes](tasks/Revise%20the%20implementation%20notes%20of%20the%20documentation.md) are reviewed as each level opens.
 
 ## Requirements kept for later
 
@@ -106,7 +104,7 @@ Run these from the repository root.
 | The lowering | `cargo test -p fa-lowering`. An example is a program of `packages/lowering/tests/programs/` beside the IR text expected for it (`UPDATE_GOLDEN=1` rewrites the texts: read every change). Every program the checker accepts must also lower to valid IR. |
 | The interpreter | `cargo test -p fa-interpreter` runs every program of `conformance/ir/level-*/` and compares its output, its exit status and its standard error with what the program announces. |
 | The JavaScript generator | `cargo test -p fa-codegen-js` needs Bun. An example is an IR program of `packages/codegen-js/tests/programs/` beside the JavaScript expected for it (`UPDATE_GOLDEN=1` rewrites the files: read every change). Every program of `conformance/ir/level-*/` is also generated in both styles and run. |
-| The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun. It checks [single-file programs](../conformance/level-2/) and [projects](../conformance/modules/level-2/), including the source file of each project diagnostic. Each accepted case runs on the interpreter and on Bun in both JavaScript styles. |
+| The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun. It checks [single-file programs](../conformance/level-3/) and [projects](../conformance/modules/level-3/), including the source file of each project diagnostic. Each accepted case runs on the interpreter and on Bun in both JavaScript styles. |
 | The command line | `cargo test -p fa` needs Bun. Each test runs the built `fa` on files, packages or workspaces and compares its output, exit status and written files. The [guides](../packages/cli/tests/command/guides.rs) supply two of the test projects. |
 | The conformance programs or their expectations | `cargo test -p fa-conformance` verifies that every case in `conformance/level-*/` and `conformance/modules/level-*/` parses and [announces its expectations](../conformance/README.md#expectations). |
 | Anything | `just test` runs every test of the workspace. |

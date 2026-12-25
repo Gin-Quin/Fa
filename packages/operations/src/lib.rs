@@ -2,7 +2,10 @@
 //! engines cannot disagree. They know nothing of either.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 
+pub mod fields;
+pub mod integers;
 pub mod text;

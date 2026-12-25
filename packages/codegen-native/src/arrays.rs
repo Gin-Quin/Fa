@@ -2,13 +2,14 @@
 //!
 //! The runtime moves items as bytes. What depends on their type is written here.
 
-use fa_ir::{ArrayChange, Builtin, Kind, Operand, Range, Type};
+use fa_ir::{ArrayChange, BinaryOperator, Builtin, Kind, Operand, Range, Type};
 
 use crate::function::Body;
-use crate::layout::{Layout, Number, payload_offset};
+use crate::integers::hull;
+use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
-use crate::numbers::hull;
+use crate::printing::Context;
 use crate::runtime::{self, WORD};
 use crate::type_functions::{Transfer, TypeFunction};
 use crate::unsupported::{Result, unsupported};
@@ -129,11 +130,9 @@ impl<'a> Body<'_, 'a> {
 		let indices: Vec<_> = (change.indices.iter())
 			.map(|index| self.index(index))
 			.collect::<Result<_>>()?;
-		let (mut array, array_type) = self.locate(change.place)?;
-		if let Type::Union(_) = array_type {
-			array = self.writer.offset(&array, payload_offset(array_type));
-		}
+		let (address, array_type) = self.locate(change.place)?;
 		let writer = &mut self.writer;
+		let array = writer.payload(array_type, &address);
 		match (change.method, indices.as_slice(), new) {
 			(Builtin::ArrayPush, [], Some(new)) => {
 				let end = writer.length(&array);
@@ -309,8 +308,8 @@ impl Writer<'_, '_> {
 		let left = self.load_as(item, left, &number)?;
 		let right = self.load_as(item, right, &number)?;
 		let [greater, less] = [
-			self.is_before(&number, &right, &left),
-			self.is_before(&number, &left, &right),
+			self.is_before(&number, &right, &left)?,
+			self.is_before(&number, &left, &right)?,
 		]
 		.map(|test| self.result(Machine::Integer(32), format_args!("zext {test} to i32")));
 		Ok(self.result(
@@ -327,17 +326,59 @@ impl Writer<'_, '_> {
 	}
 
 	/// Whether a number comes before another one. NaN comes after every other float.
-	fn is_before(&mut self, number: &Type, left: &Word, right: &Word) -> Word {
-		let Type::Integer(range) = number else {
-			let is_number = self.result(BOOLEAN, format_args!("fcmp ord {left}, {}", left.name));
-			let less = self.result(BOOLEAN, format_args!("fcmp ult {left}, {}", right.name));
-			return self.result(BOOLEAN, format_args!("and {is_number}, {}", less.name));
-		};
-		let sign = if Number::of(*range).signed { 's' } else { 'u' };
-		self.result(
-			BOOLEAN,
-			format_args!("icmp {sign}lt {left}, {}", right.name),
-		)
+	fn is_before(&mut self, number: &Type, left: &Word, right: &Word) -> Result<Word> {
+		if let Type::Integer(_) = number {
+			let sides = [left.clone(), right.clone()];
+			return self.compare(BinaryOperator::Less, [number; 2], sides);
+		}
+		let is_number = self.result(BOOLEAN, format_args!("fcmp ord {left}, {}", left.name));
+		let less = self.result(BOOLEAN, format_args!("fcmp ult {left}, {}", right.name));
+		Ok(self.result(BOOLEAN, format_args!("and {is_number}, {}", less.name)))
+	}
+
+	/// Returns whether two arrays have the same length and equal items.
+	pub fn return_equal_items(
+		&mut self,
+		(left, first): (&Type, &Word),
+		(right, second): (&Type, &Word),
+	) -> Result<()> {
+		let [length, other_length] = [first, second].map(|array| self.length(array));
+		let [same_length, different] = [(); 2].map(|()| self.label());
+		let test = format!("icmp eq {length}, {}", other_length.name);
+		let same = self.result(BOOLEAN, test);
+		self.branch(&same, &same_length, &different);
+		self.place(&same_length);
+		self.each_position(&length, |writer, position| {
+			let one = writer.item(first, item_type(left), position);
+			let other = writer.item(second, item_type(right), position);
+			let same = writer.equal((item_type(left), &one), (item_type(right), &other))?;
+			let next = writer.label();
+			writer.branch(&same, &next, &different);
+			writer.place(&next);
+			Ok(())
+		})?;
+		self.close("ret i1 true");
+		self.place(&different);
+		self.close("ret i1 false");
+		Ok(())
+	}
+
+	pub fn print_items(&mut self, value_type: &Type, array: &Word) -> Result<()> {
+		let item = item_type(value_type);
+		self.print_literal("[");
+		let length = self.length(array);
+		self.each_position(&length, |writer, position| {
+			let [separate, print] = [(); 2].map(|()| writer.label());
+			let first = writer.result(BOOLEAN, format_args!("icmp eq {position}, 0"));
+			writer.branch(&first, &print, &separate);
+			writer.place(&separate);
+			writer.print_literal(", ");
+			writer.place(&print);
+			let place = writer.item(array, item, position);
+			writer.print(Context::Inside, item, &place)
+		})?;
+		self.print_literal("]");
+		Ok(())
 	}
 
 	pub fn release_items(&mut self, value_type: &Type, array: &Word) -> Result<()> {

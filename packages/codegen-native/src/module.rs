@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Display, Formatter, Write};
 use std::ops::{Deref, DerefMut};
 
-use fa_ir::{Location, Program, Type};
+use fa_ir::{Location, ModuleId, Program, Type};
 
 use crate::layout::Layout;
-use crate::llvm::{Code, Machine, Word, escaped, list};
+use crate::llvm::{Code, Machine, Word, escaped, list, quoted};
 use crate::runtime::{self, extension};
 use crate::type_functions::TypeFunction;
 use crate::unsupported::Result;
@@ -16,7 +16,7 @@ pub struct Module<'a> {
 	pub program: &'a Program,
 	/// Each constant once, by its definition.
 	constants: HashMap<String, Word>,
-	/// The constants, then the functions, as they are written.
+	/// The module values and the constants, then the functions, as they are written.
 	globals: String,
 	functions: String,
 	declarations: BTreeMap<&'static str, String>,
@@ -25,10 +25,19 @@ pub struct Module<'a> {
 
 impl<'a> Module<'a> {
 	pub fn new(program: &'a Program) -> Self {
+		let mut globals = String::new();
+		for (index, value_type) in program.modules.iter().enumerate() {
+			let Layout {
+				text, alignment, ..
+			} = Layout::of(value_type);
+			let name = module_value(ModuleId(index as u32)).name;
+			let definition = format!("internal global {text} zeroinitializer, align {alignment}");
+			writeln!(globals, "{name} = {definition}").expect("text grows");
+		}
 		Self {
 			program,
 			constants: HashMap::new(),
-			globals: String::new(),
+			globals,
 			functions: String::new(),
 			declarations: BTreeMap::new(),
 			type_functions: HashSet::new(),
@@ -97,6 +106,12 @@ impl<'a> Module<'a> {
 			escaped(text.as_bytes())
 		))
 	}
+
+	/// The strings of several names, side by side.
+	pub fn names(&mut self, names: &[String]) -> Word {
+		let texts: Vec<_> = names.iter().map(|name| self.text(name)).collect();
+		self.constant(format!("[{} x ptr] [{}]", texts.len(), list(&texts)))
+	}
 }
 
 impl Display for Module<'_> {
@@ -116,6 +131,11 @@ impl Display for Module<'_> {
 			self.functions
 		)
 	}
+}
+
+/// The place of a module value, which the entry fills.
+pub fn module_value(id: ModuleId) -> Word {
+	Word::pointer(quoted("@", &format!("module {}", id.0)))
 }
 
 /// Writes one function of a module.

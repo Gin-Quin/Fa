@@ -20,15 +20,19 @@ pub struct Array {
 }
 
 impl Array {
-	/// A new array, which owns what the items own.
-	pub(crate) fn of<T: Copy>(items: &[T]) -> Self {
-		let block = fa_allocate_items(items.len(), size_of::<T>());
+	/// A new array that owns the bits of some items.
+	pub(crate) fn of<T: Copy>(values: &[T]) -> Self {
+		let items = fa_allocate_items(values.len(), size_of::<T>());
 		// SAFETY: the new block has room for the items. A null one receives none.
-		unsafe { block.copy_from_nonoverlapping(items.as_ptr().cast(), size_of_val(items)) };
+		unsafe {
+			items
+				.cast::<T>()
+				.copy_from_nonoverlapping(values.as_ptr(), values.len())
+		};
 		Self {
-			items: block,
-			length: items.len(),
-			capacity: items.len(),
+			items,
+			length: values.len(),
+			capacity: values.len(),
 		}
 	}
 

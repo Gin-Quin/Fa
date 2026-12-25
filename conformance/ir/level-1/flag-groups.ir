@@ -1,0 +1,27 @@
+-- prints: {} 0 {} false true
+-- prints: { b { c, d { e } } } 6 { b { c, d { e } } } true true
+-- prints: { a, b { c, d { f } }, g { d { e } } } 27 { a, b { c, d { f } }, g { d { e } } } false false
+-- prints: { b { c }, g { d { e } } } 18 { b { c }, g { d { e } } } false false
+file "main.fa"
+entry main
+
+function show(set: Fields { a, b.c, b.d.e, b.d.f, g.d.e }): Void {
+	local bits: Int53 = flag_bits(set)
+	local text: String = to_text(set)
+	local other: Fields { a, b.c, b.d.e, b.d.f, g.d.e } = 6
+	local same: Boolean = equal(set, other)
+	local inside: Boolean = flag_subset(set, other)
+	call console.log(set, bits, text, same, inside)
+}
+
+function main(): Void {
+	local empty: Fields { a, b.c, b.d.e, b.d.f, g.d.e } = 0
+	call show(empty)
+	call show(6)
+	local left: Fields { a, b.c, b.d.e, b.d.f, g.d.e } = 19
+	local right: Fields { a, b.c, b.d.e, b.d.f, g.d.e } = 9
+	local union: Fields { a, b.c, b.d.e, b.d.f, g.d.e } = flag_union(left, right)
+	call show(union)
+	local difference: Fields { a, b.c, b.d.e, b.d.f, g.d.e } = flag_difference(left, right)
+	call show(difference)
+}

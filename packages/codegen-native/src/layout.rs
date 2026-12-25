@@ -1,5 +1,7 @@
 //! How a value of each type is stored: `design/native-code.md`, section 3.
 
+use std::fmt::{self, Display, Formatter};
+
 use fa_ir::{Field, Integer, Range, Type};
 
 use crate::llvm::{BOOLEAN, Machine, list};
@@ -28,13 +30,10 @@ const FUNCTION: &str = "{ ptr, ptr }";
 impl Layout {
 	pub fn of(value_type: &Type) -> Self {
 		match value_type {
-			Type::Integer(range) => Self::scalar(Number::of(*range).machine()),
-			Type::Enumeration(members) => {
-				let largest = members.iter().map(|member| member.value).max();
-				let range = Range::new(0, largest.expect("an enumeration has members"));
+			Type::Integer(_) | Type::Enumeration(_) | Type::Fields(_) => {
+				let range = integers(value_type).expect("stored as an integer");
 				Self::scalar(Number::of(range).machine())
 			}
-			Type::Fields(paths) => Self::scalar(Machine::Integer(width(paths.len() as u32))),
 			Type::Float32 => Self::scalar(Machine::Float),
 			Type::Float64 | Type::Percentage => Self::scalar(Machine::Double),
 			Type::Boolean => Self::scalar(BOOLEAN),
@@ -133,8 +132,21 @@ pub fn payload_offset(union: &Type) -> u64 {
 	Layout::of(union).alignment
 }
 
+/// The integers that a type stores: its values, those of its members or its sets of bits.
+pub fn integers(value_type: &Type) -> Option<Range> {
+	Some(match value_type {
+		Type::Integer(range) => *range,
+		Type::Enumeration(members) => {
+			let largest = members.iter().map(|member| member.value).max();
+			Range::new(0, largest.expect("an enumeration has members"))
+		}
+		Type::Fields(paths) => Range::new(0, (Integer::ONE << paths.len()) - 1),
+		_ => return None,
+	})
+}
+
 /// The machine integer that holds a range.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Number {
 	pub bits: u32,
 	pub signed: bool,
@@ -158,15 +170,27 @@ impl Number {
 		Machine::Integer(self.bits)
 	}
 
-	/// The integers of the machine type.
+	/// The integers of a machine type of up to 128 bits, or of the signed one of 256.
 	pub fn range(self) -> Range {
-		let (minimum, maximum) = if self.signed {
-			let half = Integer::ONE << (self.bits - 1);
-			(-half, half - 1)
+		let unused = Integer::BITS - self.bits;
+		if self.signed {
+			Range::wide(Integer::MIN >> unused, Integer::MAX >> unused)
 		} else {
-			(Integer::ZERO, (Integer::ONE << self.bits) - 1)
-		};
-		Range::wide(minimum, maximum)
+			Range::wide(Integer::ZERO, Integer::MAX >> (unused - 1))
+		}
+	}
+
+	/// Whether every value of the machine type is in a range.
+	pub fn is_filled_by(self, range: Range) -> bool {
+		range.includes(self.range())
+	}
+}
+
+/// As in the name of a function: `i64`, `u8`.
+impl Display for Number {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		let sign = if self.signed { 'i' } else { 'u' };
+		write!(output, "{sign}{}", self.bits)
 	}
 }
 

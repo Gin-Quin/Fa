@@ -4,8 +4,8 @@
 use fa_ir::{BinaryOperator, Operand, Range, StringOperation, Type};
 
 use crate::function::Body;
+use crate::integers::hull;
 use crate::llvm::{BOOLEAN, Word};
-use crate::numbers::hull;
 use crate::runtime::{self, Function, WORD};
 use crate::unsupported::{Result, unsupported};
 

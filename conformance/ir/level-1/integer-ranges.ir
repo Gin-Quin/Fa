@@ -1,0 +1,51 @@
+-- prints: 0 9223372036854775808 -9223372036854775808 9223372036854775807
+-- prints: 1 18446744073709551612 -4 -4
+-- prints: 103 100 -9 3
+-- prints: 170141183460469231731687303715884105727 340282366920938463463374607431768211455 -170141183460469231731687303715884105565 -1 -2
+-- prints: 2424548685 -2147483648 -3
+-- prints: 1 1 1
+-- prints: 0 -2147483648 -2
+file "main.fa"
+entry main
+
+function divide(a: Int64, b: Int64): Void {
+	local remainder: Int64 = floor_remainder(a, b)
+	local exact: UInt64 = floor_divide(a, b) or wrap
+	local wrapped: Int64 = floor_divide(a, b) or wrap
+	local nearest: Int64 = floor_divide(a, b) or saturate
+	call console.log(remainder, exact, wrapped, nearest)
+}
+
+function outside(a: Int53, b: Int32): Void {
+	local wrapped: Integer<100, 109> = multiply(a, b) or wrap
+	local lowest: Integer<100, 109> = add(a, b) or saturate
+	local highest: Integer<-9, -5> = add(a, b) or saturate
+	local only: Integer<3, 3> = add(a, b) or wrap
+	call console.log(wrapped, lowest, highest, only)
+}
+
+function mixed(low: Int128, high: UInt128): Void {
+	local sum: WideInteger<-170141183460469231731687303715884105728, 340282366920938463463374607431768211455> = add(low, high)
+	local difference: UInt128 = subtract(high, low) or saturate
+	local product: WideInteger<-170141183460469231731687303715884105728, 5> = multiply(high, high) or wrap
+	local rest: Int128 = floor_remainder(high, low)
+	local quotient: Int128 = floor_divide(high, low)
+	call console.log(sum, difference, product, rest, quotient)
+}
+
+function powers(a: Int32, b: UInt8): Void {
+	local wrapped: UInt32 = power(a, b) or wrap
+	local nearest: Int32 = power(a, b) or saturate
+	local short: Integer<-7, 7> = power(a, b) or wrap
+	call console.log(wrapped, nearest, short)
+}
+
+function main(): Void {
+	call divide(-9223372036854775808, -1)
+	call divide(-7, 2)
+	call outside(-9007199254740991, 2147483647)
+	call mixed(-170141183460469231731687303715884105728, 340282366920938463463374607431768211455)
+	call powers(-3, 21)
+	call powers(-3, 0)
+	call powers(-2147483648, 255)
+}

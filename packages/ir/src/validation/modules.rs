@@ -1,5 +1,6 @@
 //! An entry can only add bindings, at its outer level. Check a called body
-//! with the bindings available at the first possible call from that entry.
+//! with the bindings available at the first possible call from that entry. An entry with bindings
+//! runs once, so nothing calls it.
 
 use std::collections::HashSet;
 
@@ -24,6 +25,13 @@ pub(super) fn check(program: &Program, errors: &mut Vec<ValidationError>) {
 				if !visited.insert(function) {
 					continue;
 				}
+				if exposes(program, function) {
+					errors.push(ValidationError {
+						rule: Rule::ValidFunction,
+						function: Some(function),
+						message: "an entry that exposes module values is called".into(),
+					});
+				}
 				for step in walk(&program.function(function).body) {
 					if let Step::Statement(statement) = step {
 						inspect(function, statement, &available, &mut pending, errors);
@@ -32,6 +40,11 @@ pub(super) fn check(program: &Program, errors: &mut Vec<ValidationError>) {
 			}
 		}
 	}
+}
+
+fn exposes(program: &Program, function: FunctionId) -> bool {
+	let statements = &program.function(function).body.statements;
+	(statements.iter()).any(|statement| matches!(statement, Statement::Expose { .. }))
 }
 
 fn inspect(

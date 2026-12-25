@@ -1,0 +1,17 @@
+-- The value decides which of two integer alternatives receives it, and the tag which one is read.
+-- prints: true 5
+-- prints: false 2147483648
+file "integer-alternatives.fa"
+entry main
+
+function show(value: Int53): Void {
+	local either: Int32 | Int64 = value
+	local small: Boolean = is(either, Int32)
+	local exact: Int53 = either
+	call console.log(small, exact)
+}
+
+function main(): Void {
+	call show(5)
+	call show(2147483648)
+}

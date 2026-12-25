@@ -1,6 +1,7 @@
 //! What the program writes: the text under construction, then the two streams.
 
 use alloc::vec::Vec;
+use core::fmt::{self, Display, Write};
 use core::slice;
 
 use crate::Global;
@@ -19,6 +20,20 @@ pub(crate) const ERRORS: i32 = 2;
 
 pub(crate) fn piece(bytes: &[u8]) {
 	PIECES.with(|pieces| pieces.extend_from_slice(bytes));
+}
+
+/// The text under construction, for what formats itself.
+pub(crate) struct Pieces;
+
+impl Write for Pieces {
+	fn write_str(&mut self, text: &str) -> fmt::Result {
+		piece(text.as_bytes());
+		Ok(())
+	}
+}
+
+pub(crate) fn print(value: impl Display) {
+	write!(Pieces, "{value}").expect("text grows");
 }
 
 /// Text that the generator wrote in the program, such as the name of a field.

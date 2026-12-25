@@ -7,7 +7,8 @@ use std::fmt::{self, Display, Formatter};
 
 use fa_ir::{Kind, Type};
 
-use crate::layout::{Layout, Number, TAG, field_offset, payload_offset};
+use crate::integers::Bounded;
+use crate::layout::{Layout, Number, TAG, field_offset, integers, payload_offset};
 use crate::llvm::{BOOLEAN, Word, quoted};
 use crate::module::{Module, Writer};
 use crate::printing::Context;
@@ -28,6 +29,9 @@ pub enum TypeFunction {
 	Equal(Type, Type),
 	/// Adds the text of a value to the text under construction. `void (ptr value)`.
 	Print(Context, Type),
+	/// Ends the program after an operation on two integers with these registers.
+	/// `void (i32 operator, left, right, ptr type name, ptr location)`.
+	StopOverflow([Number; 2]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -49,6 +53,7 @@ impl Display for TypeFunction {
 			Self::Equal(left, right) => format!("equal {left} and {right}"),
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
 			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
+			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
 		output.write_str(&quoted("@", &name))
 	}
@@ -83,6 +88,7 @@ impl TypeFunction {
 				writer.close("ret void");
 				("void", first.to_string())
 			}
+			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 		};
 		writer.finish(format_args!("internal {result} {self}({parameters})"));
 		Ok(())
@@ -153,17 +159,15 @@ impl Writer<'_, '_> {
 		to: &Type,
 		target: &Word,
 	) -> Result<()> {
-		let (before, after) = (Layout::of(from), Layout::of(to));
-		if let (Some(machine), Some(_)) = (before.scalar, after.scalar) {
+		let before = Layout::of(from);
+		if let Some(machine) = before.scalar {
 			let mut value = self.load(machine, source);
 			match transfer {
 				Transfer::Copy => value = self.copy(value, from)?,
 				Transfer::Move if before.managed => self.clear(source, before.size),
 				Transfer::Move => {}
 			}
-			let value = self.convert(value, from, to)?;
-			self.store(&value, target);
-			return Ok(());
+			return self.store_as(value, from, to, target);
 		}
 		if from == to && (transfer == Transfer::Move || !before.managed) {
 			self.copy_bytes(source, target, before.size);
@@ -246,17 +250,45 @@ impl Writer<'_, '_> {
 
 	/// Writes a scalar, which the target then owns, as a value of `to`.
 	pub fn store_as(&mut self, value: Word, from: &Type, to: &Type, target: &Word) -> Result<()> {
-		if let Type::Union(alternatives) = to {
-			let Some(tag) = pair(from, from, to) else {
-				return unsupported(format_args!("storing {from} in {to}"));
+		let Type::Union(alternatives) = to else {
+			let value = self.convert(value, from, to)?;
+			self.store(&value, target);
+			return Ok(());
+		};
+		let Some(tag) = pair(from, from, to) else {
+			return unsupported(format_args!("storing {from} in {to}"));
+		};
+		// The value decides between two integer alternatives.
+		if to.both_integer_kinds()
+			&& let (Type::Integer(given), Type::Integer(range)) = (from, &alternatives[tag])
+			&& !range.includes(*given)
+		{
+			let other = (alternatives.iter().enumerate())
+				.position(|(other, part)| other != tag && matches!(part, Type::Integer(_)));
+			let bounded = Bounded {
+				word: value.clone(),
+				range: *given,
 			};
-			self.store(&Word::new(TAG, tag), target);
-			let payload = self.offset(target, payload_offset(to));
-			return self.store_as(value, from, &alternatives[tag], &payload);
+			let fits = self.is_in(&bounded, *range);
+			return self.choose(fits, |writer, fits| {
+				let tag = if fits { tag } else { other.expect("two kinds") };
+				writer.store_alternative(value.clone(), from, to, tag, target)
+			});
 		}
-		let value = self.convert(value, from, to)?;
-		self.store(&value, target);
-		Ok(())
+		self.store_alternative(value, from, to, tag, target)
+	}
+
+	fn store_alternative(
+		&mut self,
+		value: Word,
+		from: &Type,
+		to: &Type,
+		tag: usize,
+		target: &Word,
+	) -> Result<()> {
+		self.store(&Word::new(TAG, tag), target);
+		let payload = self.offset(target, payload_offset(to));
+		self.store_as(value, from, &to.alternatives()[tag], &payload)
 	}
 
 	/// Runs `write` for a condition that holds and for one that does not.
@@ -280,10 +312,10 @@ impl Writer<'_, '_> {
 	pub fn convert(&mut self, value: Word, from: &Type, to: &Type) -> Result<Word> {
 		match (from, to) {
 			_ if from == to => Ok(value),
-			(Type::Integer(from), Type::Integer(to)) => {
-				Ok(self.resize(value, Number::of(*from), Number::of(*to)))
-			}
-			_ => unsupported(format_args!("storing {from} in {to}")),
+			_ => match [from, to].map(|side| integers(side).map(Number::of)) {
+				[Some(from), Some(to)] => Ok(self.resize(&value, from, to)),
+				_ => unsupported(format_args!("storing {from} in {to}")),
+			},
 		}
 	}
 

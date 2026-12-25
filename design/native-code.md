@@ -92,7 +92,7 @@ Generated code finds, copies, moves, releases and compares the items. The runtim
 
 ### Unions
 
-A store between two unions finds the alternative by its tag, converts the payload and writes the tag of the destination. A narrowing trusts the proof of the checker and reads the payload directly.
+A store between two unions finds the alternative by its tag, converts the payload and writes the tag of the destination. An integer that enters a union with an ordinary and a [wide](intermediate-representation.md#23-types) integer goes to the alternative of its own kind, or to the other one when it is outside its range. A narrowing trusts the proof of the checker and reads the payload directly.
 
 ## 4. Functions
 
@@ -120,6 +120,12 @@ So a function returns a status when it declares an error type or when one of its
 
 An environment is a block with a number of references, the function that releases it and the captured operands. A capture by `borrow` holds the address of the slot. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
 
+### Entries and module values
+
+The runtime calls one generated function, which runs the entry and gives the status. In a [test file](driver.md) it runs the test whose position is the first argument, so each test has a process of its own and none has arguments. A failed assertion then exits with 1 instead of 101.
+
+A module value is a global place. The local that the entry [exposes](intermediate-representation.md#26-statements) has its slot there from its declaration, so a read of the module value is a plain read. The entry releases it like its other locals.
+
 ## 5. Ownership
 
 The [ownership pass](lowering.md#5-ownership) writes every copy, move and destructor call. What is left to the engine is memory.
@@ -142,7 +148,7 @@ A chain of recursive values must not use the stack. The release of a `Rec<n>` bl
 
 ## 6. Stops and limits
 
-A stop calls a runtime function that never returns: it writes what the program printed so far, then the [message](intermediate-representation.md#33-stops), and exits with 101. A checked operation uses the overflow instruction of LLVM when the range is a whole machine type. Otherwise it computes in a wider type and compares. The exact value of the message is computed again in the runtime.
+A stop calls a runtime function that never returns: it writes what the program printed so far, then the [message](intermediate-representation.md#33-stops), and exits with 101. A checked operation uses the overflow instruction of LLVM when the range is a whole machine type. Otherwise it computes in a wider type and compares: up to `i512`, for the product of two integers beyond 128 bits. The runtime computes the exact value of the message again from the operands.
 
 | Limit | How it is reached |
 | --- | --- |
@@ -185,7 +191,7 @@ A program that needs a construct not generated yet is refused with a message tha
 Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed LLVM.
 
 - **LLVM IR as text, not through the LLVM library.** The compiler stays in safe Rust, links nothing and needs no second executable. A trial compiled and linked a recursive program in 20 ms. The text is also what the tests compare. The previous engine linked LLVM 18 through bindings whose address operations are `unsafe`, and needed a separate `fa-native` helper.
-- **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library a small program stays under 15 KB.
+- **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library a small program stays under 25 KB, of which 12 KB print the exact result of an overflow.
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
 - **Reference counts only for what never changes**: text, big integers and the environments of closures. Everything else can change in place, so a copy of it is a real copy.

@@ -1,0 +1,39 @@
+-- prints: ["ab", "ab", "ab", "c"] ["ab", "ab", "ab"]
+-- prints: ["d", "ab", "ab", "ab"] ["ab", "d"]
+-- prints: [["ab", "d", "ab"], ["ab", "d"]] ["c", "ab", "d"]
+-- prints: { name = "ab" } [{ name = "ab" }, { name = "e" }]
+-- prints: [{ id = 1, name = "ab" }]
+-- prints: [none, "ab"] ["ab", none]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = concatenate("a", "b")
+	local items: Array<String> = array(text, "c")
+	call array.push(items, items[0])
+	call array.insert(items, 1, items[2])
+	call array.sort(items)
+	local first: Array<String> = slice(items, 0, 3)
+	call console.log(items, first)
+	call array.swap(items, 0, 3)
+	items[0] = "d"
+	local pair: Array<String> = array(first[0], items[0])
+	call console.log(items, pair)
+	local grid: Array<Array<String>> = array(pair)
+	call array.push(grid, grid[0])
+	call array.push(grid[0], grid[1][0])
+	call array.insert(pair, 0, "c")
+	call console.log(grid, pair)
+	local user: { id: Int53, name: String } = record(1, text)
+	local users: Array<{ id: Int53, name: String }> = array(user, user, user)
+	local taken: { name: String } = call array.take(users, 0)
+	local names: Array<{ name: String }>? = users
+	names[1].name = "e"
+	call array.delete(users, 1)
+	call console.log(taken, names)
+	call console.log(users)
+	local optional: Array<String?> = array(text, none)
+	local reversed: Array<String?> = optional
+	call array.reverse(reversed)
+	call console.log(reversed, optional)
+}

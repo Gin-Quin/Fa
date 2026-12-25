@@ -1,4 +1,4 @@
-//! A test file is compiled once. Every body starts at its own entry, in either engine
+//! A test file is compiled once. Every body starts at its own entry, in every engine
 //! and either style of JavaScript. The CLI decides which entries to request.
 
 use std::fs;
@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use fa_codegen_js::Style;
+use fa_codegen_native::Options;
 use fa_driver::{Target, bun, compile, interpret_test};
 
 #[test]
@@ -114,25 +115,28 @@ fn check_entries(file: &str, program: &fa_ir::Program, expected: &[(&str, i32, &
 	for style in [Style::Direct, Style::Presented] {
 		let javascript = fa_codegen_js::generate(program, style).unwrap();
 		fs::write(&module, &javascript).unwrap();
-		for (index, (_, status, output, errors)) in expected.iter().enumerate() {
-			let run = Command::new(bun().unwrap())
-				.arg(&module)
-				.arg(index.to_string())
-				.env_remove("FORCE_COLOR")
-				.output()
-				.unwrap();
-			assert_eq!(
-				String::from_utf8_lossy(&run.stderr),
-				*errors,
-				"{javascript}"
-			);
-			assert_eq!(
-				String::from_utf8_lossy(&run.stdout),
-				*output,
-				"{javascript}"
-			);
-			assert_eq!(run.status.code(), Some(*status));
-		}
+		let command = || {
+			let mut command = Command::new(bun().unwrap());
+			command.arg(&module).env_remove("FORCE_COLOR");
+			command
+		};
+		run_entries(command, &javascript, expected);
+	}
+	let executable = module.with_extension("native");
+	let options = Options {
+		checked: true,
+		..Options::default()
+	};
+	fa_codegen_native::build(program, options, &executable).unwrap();
+	run_entries(|| Command::new(&executable), "native", expected);
+}
+
+fn run_entries(command: impl Fn() -> Command, name: &str, expected: &[(&str, i32, &str, &str)]) {
+	for (index, (_, status, output, errors)) in expected.iter().enumerate() {
+		let run = command().arg(index.to_string()).output().unwrap();
+		assert_eq!(String::from_utf8_lossy(&run.stderr), *errors, "{name}");
+		assert_eq!(String::from_utf8_lossy(&run.stdout), *output, "{name}");
+		assert_eq!(run.status.code(), Some(*status), "{name}");
 	}
 }
 

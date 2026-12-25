@@ -8,15 +8,26 @@
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
-declare void @fa_stop_overflow(i64, i64, ptr, ptr) nounwind noreturn cold
+declare void @fa_stop_overflow(i32, ptr, ptr, ptr, ptr) nounwind noreturn cold
 declare void @fa_write_line(i1 zeroext) nounwind
+
+define internal void @"stop overflow i32 i64"(i32 %.operator, i32 %.left, i64 %.right, ptr %.type, ptr %.location) #0 {
+	%".2" = alloca i256, align 16
+	%".4" = alloca i256, align 16
+	%.1 = sext i32 %.left to i256
+	store i256 %.1, ptr %".2"
+	%.3 = sext i64 %.right to i256
+	store i256 %.3, ptr %".4"
+	call void @fa_stop_overflow(i32 %.operator, ptr %".2", ptr %".4", ptr %.type, ptr %.location)
+	unreachable
+}
 
 define internal void @"fa.main"() #0 {
 	%"index" = alloca i64, align 8
 	%"total" = alloca i32, align 4
 	%"%0" = alloca i1, align 1
 	%".10" = alloca i32, align 4
-	%".25" = alloca i64, align 8
+	%".21" = alloca i64, align 8
 	store i64 0, ptr %"index"
 	store i32 0, ptr %"total"
 	br label %.1
@@ -39,30 +50,26 @@ define internal void @"fa.main"() #0 {
 	%.15 = icmp sge i64 %.14, -2147483648
 	%.16 = icmp sle i64 %.14, 2147483647
 	%.17 = and i1 %.15, %.16
-	br i1 %.17, label %.18, label %.19
-.19:
-	%.20 = sext i64 %.14 to i128
-	%.21 = trunc i128 %.20 to i64
-	%.22 = lshr i128 %.20, 64
-	%.23 = trunc i128 %.22 to i64
-	call void @fa_stop_overflow(i64 %.21, i64 %.23, ptr @.1, ptr @.3)
+	%.18 = trunc i64 %.14 to i32
+	br i1 %.17, label %.19, label %.20
+.20:
+	call void @"stop overflow i32 i64"(i32 0, i32 %.11, i64 %.12, ptr @.1, ptr @.3)
 	unreachable
-.18:
-	%.24 = trunc i64 %.14 to i32
-	store i32 %.24, ptr %".10"
+.19:
+	store i32 %.18, ptr %".10"
 	call void @llvm.memcpy.p0.p0.i64(ptr %"total", ptr %".10", i64 4, i1 false)
-	%.26 = load i64, ptr %"index"
-	%.27 = zext i8 1 to i64
-	%.28 = add i64 %.26, %.27
-	store i64 %.28, ptr %".25"
-	call void @llvm.memcpy.p0.p0.i64(ptr %"index", ptr %".25", i64 8, i1 false)
+	%.22 = load i64, ptr %"index"
+	%.23 = zext i8 1 to i64
+	%.24 = add i64 %.22, %.23
+	store i64 %.24, ptr %".21"
+	call void @llvm.memcpy.p0.p0.i64(ptr %"index", ptr %".21", i64 8, i1 false)
 	br label %.1
 .2:
 	call void @fa_print_text(ptr @.4)
 	call void @fa_print_literal(ptr @.5, i64 1)
-	%.29 = load i32, ptr %"total"
-	%.30 = sext i32 %.29 to i64
-	call void @fa_print_integer(i64 %.30)
+	%.25 = load i32, ptr %"total"
+	%.26 = sext i32 %.25 to i64
+	call void @fa_print_integer(i64 %.26)
 	call void @fa_write_line(i1 zeroext false)
 	ret void
 }

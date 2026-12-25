@@ -76,6 +76,7 @@ version = "0.1.0"
 dependencies = [
  "fa-conformance",
  "fa-ir",
+ "fa-operations",
  "tempfile",
 ]
 
@@ -151,6 +152,7 @@ dependencies = [
 name = "fa-operations"
 version = "0.1.0"
 dependencies = [
+ "ethnum",
  "unicode-segmentation",
 ]
 

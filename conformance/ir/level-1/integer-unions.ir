@@ -1,0 +1,37 @@
+-- prints: true 100
+-- prints: false 100
+-- prints: true -1
+-- prints: false -1
+-- prints: false 2147483648
+-- prints: false -9223372036854775808
+-- prints: false 5
+-- prints: true
+file "main.fa"
+entry main
+
+function show(value: Int32 | Int64): Void {
+	local small: Boolean = is(value, Int32)
+	local exact: Int128 = value
+	call console.log(small, exact)
+}
+
+function enter(value: Int53): Void {
+	local either: Int32 | Int64 = value
+	call show(either)
+	local other: Int8 | Int128 | None = either
+	local wide: Boolean = is(other, Int128)
+	local back: Int53 = other
+	call console.log(wide, back)
+}
+
+function main(): Void {
+	call enter(100)
+	call enter(-1)
+	call show(2147483648)
+	call show(-9223372036854775808)
+	local long: Int64 = 5
+	call show(long)
+	local either: Int8 | UInt64 | None = -1
+	local negative: Boolean = is(either, Int8)
+	call console.log(negative)
+}

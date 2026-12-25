@@ -1,0 +1,18 @@
+-- A view is a header of the frame whose items belong to another array. A slice is a copy of one.
+-- prints: ["b", "c"] 2
+-- prints: ["d", "c"] ["a", "d", "c"]
+file "view.fa"
+entry main
+
+function show(items: Array<String>): Void {
+	local count: Int53 = length(items)
+	call console.log(items, count)
+}
+
+function main(): Void {
+	local items: Array<String> = array("a", "b", "c")
+	call show(items[view:1:3])
+	items[view:1:3][0] = "d"
+	local part: Array<String> = slice(items, 1, 3)
+	call console.log(part, items)
+}

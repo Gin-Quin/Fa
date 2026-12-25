@@ -1,0 +1,11 @@
+-- Equality and printing walk the items. Two arrays can store the same numbers in different widths.
+-- prints: true [1, -2]
+file "array-items.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int8> = array(1, -2)
+	local wide: Array<Int53> = items
+	local same: Boolean = equal(items, wide)
+	call console.log(same, wide)
+}

@@ -1,8 +1,9 @@
 //! Comparing two values. Their types can differ: the shared alternatives and fields decide.
 
-use fa_ir::{BinaryOperator, Range, Type};
+use fa_ir::{BinaryOperator, Type};
 
-use crate::layout::{Layout, Number, field_offset};
+use crate::integers::hull;
+use crate::layout::{Layout, Number, field_offset, integers};
 use crate::llvm::{BOOLEAN, Word};
 use crate::module::Writer;
 use crate::runtime;
@@ -42,6 +43,9 @@ impl Writer<'_, '_> {
 				} else {
 					self.return_equal_fields((right, second), (left, first))
 				}
+			}
+			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
+				self.return_equal_items((left, first), (right, second))
 			}
 			(Type::None, _) | (_, Type::None) => {
 				self.close(format_args!("ret i1 {}", left == right));
@@ -107,18 +111,15 @@ impl Writer<'_, '_> {
 		types: [&Type; 2],
 		sides: [Word; 2],
 	) -> Result<Word> {
+		if let [Some(left), Some(right)] = types.map(integers) {
+			let common = Number::of(hull([left, right]));
+			let sides = [
+				self.resize(&sides[0], Number::of(left), common),
+				self.resize(&sides[1], Number::of(right), common),
+			];
+			return Ok(self.compare_words(operator, common.signed, &sides));
+		}
 		match types {
-			[Type::Integer(left), Type::Integer(right)] => {
-				let minimum = left.minimum.min(right.minimum);
-				let maximum = left.maximum.max(right.maximum);
-				let common = Number::of(Range::wide(minimum, maximum));
-				let [first, second] = sides;
-				let sides = [
-					self.resize(first, Number::of(*left), common),
-					self.resize(second, Number::of(*right), common),
-				];
-				Ok(self.compare_words(operator, common.signed, &sides))
-			}
 			[Type::Boolean, Type::Boolean] => Ok(self.compare_words(operator, false, &sides)),
 			[Type::String, Type::String] => Ok(self.compare_texts(operator, &sides)),
 			[left, right] => unsupported(format_args!("comparing {left} with {right}")),

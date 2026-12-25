@@ -1,0 +1,21 @@
+type Lists = { values: Array<Integer> }
+mutable total: Array<Integer> = [1, 2]
+function invalidated = () throws IndexError mutates total => {
+	function run = (action: () => Void) => { action() }
+	use first = try total[0]
+	run(() => { total.clear() })
+	console.log(first) -- error: REF001
+}
+function undeclared = () => {
+	function run = (action: () => Void) => { action() }
+	run(() => { total.clear() }) -- error: EFF003
+}
+function lent = () => {
+	mutable lists = Lists { values = [1] }
+	function apply = (action: (lists: Lists) => Void) => { action(lists) }
+	apply((lists) => { lists.values.clear() }) -- error: EFF003
+	function change = (action: (lists: Lists) => Void mutates lists) => { action(lists) }
+	use first = lists.values[0]
+	change((lists) => { lists.values.clear() })
+	console.log(first) -- error: REF001
+}

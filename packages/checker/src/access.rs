@@ -196,6 +196,21 @@ impl Access {
 		self.changes.len() != before
 	}
 
+	/// Add what a callback changes in modules beyond its declared type. The
+	/// result is false if it also changes a value that its caller lends.
+	pub(crate) fn include_shared(&mut self, declared: &Self, actual: &Self) -> bool {
+		for effect in &actual.changes {
+			if declared.changes.iter().any(|known| known.covers(effect)) {
+				continue;
+			}
+			if matches!(effect.root, Root::Parameter(_)) {
+				return false;
+			}
+			self.changes.push(effect.clone());
+		}
+		true
+	}
+
 	pub(crate) fn changes_observation(
 		&self,
 		parameter: usize,

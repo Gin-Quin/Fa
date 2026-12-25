@@ -6,7 +6,10 @@ use fa_parser::SourceSpan;
 
 use super::DefaultArgument;
 use crate::check::{Checker, checked_body};
-use crate::checked::{Expression, ExpressionKind, FunctionId, LocalId, Statement, Type};
+use crate::checked::{
+	Expression, ExpressionKind, FunctionId, FunctionType, LocalId, Statement, Type,
+};
+use crate::codes;
 use crate::contracts::Contract;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
@@ -206,6 +209,33 @@ impl<'tree> Checker<'tree> {
 		self.typed(body, value, target, false)
 	}
 
+	/// A local function is checked once, with the types it declares. A call
+	/// has the changes its callback makes to a module. A change to what the
+	/// function lends must be part of the declared type.
+	fn add_callback_changes(
+		&mut self,
+		interface: &mut FunctionType,
+		position: usize,
+		callback: &Value,
+	) -> Option<()> {
+		let (Type::Function(expected), Type::Function(actual)) =
+			(interface.parameters[position], callback.value_type())
+		else {
+			return Some(());
+		};
+		let declared = &self.types.function(expected).contract.access;
+		let actual = &self.types.function(actual).contract.access;
+		if !interface.contract.access.include_shared(declared, actual) {
+			self.error(
+				codes::MUTATION_NOT_DECLARED,
+				"This callback changes its parameter. Declare it with `mutates` in the callback type of the local function",
+				callback.span(),
+			);
+			return None;
+		}
+		Some(())
+	}
+
 	/// An error absent from the borrowed callback type belongs to its
 	/// caller. Only errors explicitly offered to a receiver can be caught there.
 	pub(super) fn forwarded_errors(
@@ -330,7 +360,7 @@ impl<'tree> Checker<'tree> {
 		let Type::Function(id) = declaration.public else {
 			return None;
 		};
-		let interface = self.types.function(id).clone();
+		let mut interface = self.types.function(id).clone();
 		let fixed = interface.parameters.len() - usize::from(interface.variadic);
 		let names: Vec<_> = interface
 			.parameters
@@ -374,16 +404,22 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				return Some(Value::stopped(statements, effects, span));
 			}
+			let borrowed = declaration.borrowed.get(position) == Some(&true);
+			if borrowed {
+				self.add_callback_changes(&mut interface, position, &value)?;
+			}
+			let access = &interface.contract.access;
+			if access.mutates(position)
+				|| access.binds_place(position)
+					&& crate::iteration::place_root(&value.expression).is_some()
+			{
+				slots[position] = Some(self.borrow_argument(body, value, &mut statements)?);
+				continue;
+			}
 			interface
 				.contract
 				.snapshot(self, body, position, &mut value);
-			slots[position] = Some(self.call_input(
-				body,
-				ty,
-				value,
-				&mut statements,
-				declaration.borrowed.get(position) == Some(&true),
-			)?);
+			slots[position] = Some(self.call_input(body, ty, value, &mut statements, borrowed)?);
 		}
 		let mut values = Vec::new();
 		for (i, &slot) in slots.iter().enumerate() {

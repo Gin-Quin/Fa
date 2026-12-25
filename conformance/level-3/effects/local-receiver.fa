@@ -1,0 +1,27 @@
+-- A local function called with a callback, a default or a named argument still
+-- changes the caller's places, and a callback's change of a module is seen.
+type Lists = { values: Array<Integer> }
+mutable log: Array<String> = []
+function outer = () mutates log => {
+	mutable lists = Lists { values = [2] }
+	function add = (items: Array<Integer>, value: Integer = 9) mutates items => {
+		items.push(value)
+	}
+	add(lists.values)
+	add(value = 4, items = lists.values)
+	function each = (lists: Lists, action: (Integer) => Void) mutates lists.values => {
+		lists.values.push(1)
+		for value in lists.values { action(value) }
+	}
+	mutable sum = 0
+	each(lists, (value) => {
+		sum += value
+		log.push("{value}")
+	})
+	console.log(lists, sum) -- prints: { values = [2, 9, 4, 1] } 16
+	function change = (action: (lists: Lists) => Void mutates lists) => { action(lists) }
+	change((lists) => { lists.values.clear() })
+	console.log(lists) -- prints: { values = [] }
+}
+outer()
+console.log(log) -- prints: ["2", "9", "4", "1"]

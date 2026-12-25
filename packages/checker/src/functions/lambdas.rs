@@ -68,7 +68,13 @@ impl<'tree> Checker<'tree> {
 				}
 				Some(value)
 			} else {
-				checker.with_declaration(outer, index, None, false, &mut declaration)
+				let value =
+					checker.with_declaration(outer, index, None, false, &mut declaration)?;
+				let declaration = declaration.as_mut()?;
+				if declaration.borrowed.contains(&true) {
+					declaration.instances = Some(checker.reserve_local(outer, index, name));
+				}
+				Some(value)
 			}
 		});
 		let local = self.declare(
@@ -84,6 +90,7 @@ impl<'tree> Checker<'tree> {
 			defaults: Vec::new(),
 			borrowed: Vec::new(),
 			unfinished: false,
+			instances: None,
 		});
 		bind_function(outer, local, public, &value.expression)?;
 		Some(statements::initialize(self, outer, local, value, None))
@@ -148,7 +155,16 @@ impl<'tree> Checker<'tree> {
 		let mut body = Body::new(ReturnRule::NotWritten);
 		body.facts = outer.facts.enclosed();
 		let variadic = self.check_variadic(signature.parameters)?;
-		let parameters = self.lambda_parameters(&mut body, signature.parameters, expected, span)?;
+		let mut parameters =
+			self.lambda_parameters(&mut body, signature.parameters, expected, span)?;
+		// An instance of a declared function has callbacks with more effects.
+		let instance = expected.filter(|_| name.is_some());
+		if let Some(instance) = instance {
+			parameters.clone_from(&instance.parameters);
+			for (state, &ty) in body.locals.iter_mut().zip(&parameters) {
+				state.value_type = Some(ty);
+			}
+		}
 		let mut defaults = Vec::new();
 		for (i, &index) in signature.parameters.iter().enumerate() {
 			let default = if let Parameter::Typed {
@@ -214,10 +230,11 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 		} else {
-			let infer = !matches!(
-				syntax::view(self.tree, signature.body),
-				syntax::View::Block(_)
-			) && signature.postconditions.is_empty();
+			let infer = instance.is_some()
+				|| !matches!(
+					syntax::view(self.tree, signature.body),
+					syntax::View::Block(_)
+				) && signature.postconditions.is_empty();
 			self.declare_access(
 				&mut body,
 				parameters.len(),
@@ -227,6 +244,7 @@ impl<'tree> Checker<'tree> {
 			)?;
 		}
 		let mut contract = if let Some(expected) = expected
+			&& name.is_none()
 			&& signature.preconditions.is_empty()
 			&& signature.postconditions.is_empty()
 			&& parameters == expected.parameters
@@ -270,6 +288,7 @@ impl<'tree> Checker<'tree> {
 					.map(|ty| matches!(ty, Type::Function(_)))
 					.collect(),
 				unfinished: true,
+				instances: None,
 			});
 			let ty = public.as_ref().map(|local| local.implementation_type(self));
 			let id = body
@@ -372,6 +391,7 @@ impl<'tree> Checker<'tree> {
 				public: ty,
 				borrowed,
 				unfinished: false,
+				instances: None,
 				defaults,
 			};
 			let ty = local.implementation_type(self);

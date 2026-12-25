@@ -20,6 +20,8 @@ use crate::values::{Value, Wants};
 
 mod locals;
 
+pub(crate) use locals::Instances;
+
 impl<'tree> Checker<'tree> {
 	pub(crate) fn generic_storage(&mut self, index: usize) {
 		self.error(
@@ -315,6 +317,9 @@ impl<'tree> Checker<'tree> {
 		for id in tables {
 			let callback = &self.generics.callbacks[&id];
 			let (formal, span) = (callback.formal, callback.span);
+			if formal.parameters.is_empty() {
+				continue;
+			}
 			self.in_context(callback.receiver.clone(), |checker| {
 				let first = checker.generics.active.0.len();
 				let Some(choices) = checker.abstract_bindings(formal.parameters) else {

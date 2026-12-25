@@ -1,0 +1,33 @@
+-- A callback of a local function changes what the function lends it, like a
+-- callback of a module function.
+type Lists = { values: Array<Integer> }
+
+function main = () => {
+	mutable lists = Lists { values = [1] }
+	function apply = (lists: Lists, change: (lists: Lists) => Void) => { change(lists) }
+	apply(lists, (lists) => { lists.values.clear() })
+	console.log(lists)                                        -- prints: { values = [] }
+	apply(lists, (lists) => console.log(lists.values.length)) -- prints: 0
+	for i in 1..=2 {
+		apply(lists, (lists) => { lists.values.push(i) })
+	}
+	console.log(lists) -- prints: { values = [1, 2] }
+
+	-- The instance shares the captures of the function.
+	mutable calls = 0
+	function count = (change: (lists: Lists) => Void) => {
+		calls += 1
+		change(lists)
+	}
+	count((lists) => { lists.values.push(calls) })
+	count((lists) => { lists.values.push(calls) })
+	console.log(lists, calls) -- prints: { values = [1, 2, 1, 2] } 2
+
+	function named = <T>(value: T, lists: Lists, change: (lists: Lists) => Void) => {
+		change(lists)
+		console.log(value, lists.values.length)
+	}
+	named("push", lists, (lists) => { lists.values.push(3) }) -- prints: push 5
+	named(true, lists, (lists) => { lists.values.clear() })   -- prints: true 0
+}
+main()

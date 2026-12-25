@@ -8,19 +8,27 @@ use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Captures, Context, Definition, Entry, Source, Template};
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, ObjectId, Statement, Type};
-use crate::functions::bind_function;
+use crate::checked::{ExpressionKind, FunctionType, LocalId, ObjectId, Statement, Type};
+use crate::functions::{LocalFunction, bind_function};
 use crate::scopes::{Body, LocalKind};
 use crate::syntax;
 use crate::values::{Effects, Value};
 
+/// The table of a local function, and the generic arguments of this instance.
+#[derive(Clone)]
+pub(crate) struct Instances {
+	table: ObjectId,
+	arguments: Vec<Argument>,
+}
+
 impl<'tree> Checker<'tree> {
-	pub(crate) fn generic_local(
+	/// A later call can check the function again in the environment of its declaration.
+	pub(crate) fn reserve_local(
 		&mut self,
-		body: &mut Body<'tree>,
+		body: &Body<'tree>,
 		statement: usize,
 		name: Name,
-	) -> Option<(Statement, Effects)> {
+	) -> Instances {
 		let formal = Template {
 			scope: self.modules.current,
 			name,
@@ -32,7 +40,19 @@ impl<'tree> Checker<'tree> {
 			},
 		};
 		let source = Source::Local(Rc::new(body.clone()));
-		let id = self.reserve_callback(formal, source, Context::capture(self), name.span());
+		Instances {
+			table: self.reserve_callback(formal, source, Context::capture(self), name.span()),
+			arguments: Vec::new(),
+		}
+	}
+
+	pub(crate) fn generic_local(
+		&mut self,
+		body: &mut Body<'tree>,
+		statement: usize,
+		name: Name,
+	) -> Option<(Statement, Effects)> {
+		let id = self.reserve_local(body, statement, name).table;
 		let local = self.declare(body, name, LocalKind::Let, Some(Type::Object(id)))?;
 		let value = Value::new(
 			ExpressionKind::Object(Vec::new()),
@@ -64,14 +84,22 @@ impl<'tree> Checker<'tree> {
 		if body.local(source)?.capture_from.is_some() {
 			return self.store_selection(selected);
 		}
-		let entry = &mut self.generics.callbacks.get_mut(&id)?.entries[selected.position];
-		let span = selected.value.span();
-		let key = (id, selected.position);
-		let local = if let Some(&local) = body.direct_instances.get(&key) {
+		selected.value = self.direct_instance(body, (id, selected.position), selected.value.span())?;
+		Some(())
+	}
+
+	fn direct_instance(
+		&mut self,
+		body: &mut Body<'tree>,
+		slot: (ObjectId, usize),
+		span: SourceSpan,
+	) -> Option<Value> {
+		let entry = &mut self.generics.callbacks.get_mut(&slot.0)?.entries[slot.1];
+		let local = if let Some(&local) = body.direct_instances.get(&slot) {
 			local
 		} else {
-			let local = body.temporary(span, selected.value.value_type())?;
-			body.direct_instances.insert(key, local);
+			let local = body.temporary(span, entry.value.value_type)?;
+			body.direct_instances.insert(slot, local);
 			bind_function(body, local, entry.declaration.clone()?, &entry.value)?;
 			body.access.captures.share(local, entry.writes.clone());
 			local
@@ -79,8 +107,25 @@ impl<'tree> Checker<'tree> {
 		if self.loops.rehearsing.is_none() {
 			entry.direct = Some(local);
 		}
-		selected.value = self.local_value(body, local, span)?;
-		Some(())
+		self.local_value(body, local, span)
+	}
+
+	/// The instance of a local function whose parameters are those of `interface`.
+	pub(crate) fn local_instance(
+		&mut self,
+		body: &mut Body<'tree>,
+		instances: &Instances,
+		interface: FunctionType,
+		span: SourceSpan,
+	) -> Option<(Value, LocalFunction)> {
+		let mut arguments = instances.arguments.clone();
+		arguments.push(Argument::Type(self.types.function_type(interface)));
+		let (position, _) = self.nested(span, 1, |checker| {
+			checker.callback_slot(instances.table, arguments, span)
+		})?;
+		let value = self.direct_instance(body, (instances.table, position), span)?;
+		let entry = &self.generics.callbacks.get(&instances.table)?.entries[position];
+		Some((value, entry.declaration.clone()?))
 	}
 
 	/// The table keeps copies of the captures, so its functions cannot change them.
@@ -157,9 +202,47 @@ impl<'tree> Checker<'tree> {
 				}
 				*value = self.callback_argument(body, id, index)?.expression;
 			}
+			let declared = match &statement {
+				Statement::Declare { local, .. } => Some(*local),
+				_ => None,
+			};
 			statements.push(statement);
+			if let Some(local) = declared {
+				self.declare_instances(body, local, statements);
+			}
 		}
 		Some(())
+	}
+
+	/// The instances of a local function take their captures where it takes its own.
+	fn declare_instances(
+		&self,
+		body: &mut Body<'tree>,
+		function: LocalId,
+		statements: &mut Vec<Statement>,
+	) {
+		let state = &body.locals[function.0 as usize];
+		let stored = !state.direct_function;
+		let Some(callback) = state
+			.local_function
+			.as_ref()
+			.and_then(|declaration| declaration.instances.as_ref())
+			.and_then(|instances| self.generics.callbacks.get(&instances.table))
+		else {
+			return;
+		};
+		for entry in &callback.entries {
+			let Some(local) = entry.direct else {
+				continue;
+			};
+			if stored {
+				body.store_function(local);
+			}
+			statements.push(Statement::Declare {
+				local,
+				value: entry.value.clone(),
+			});
+		}
 	}
 
 	pub(super) fn local_slot(
@@ -174,21 +257,35 @@ impl<'tree> Checker<'tree> {
 		let mut captures = Captures::default();
 		let mut declaration = None;
 		let mut writes = Vec::new();
+		let parameters = syntax::function_generics(self.tree, statement);
+		let (generic, interface) = arguments.split_at(parameters.len());
+		let expected = match interface {
+			[Argument::Type(Type::Function(id))] => Some(self.types.function(*id).clone()),
+			_ => None,
+		};
 		let value = self.in_context(context, |checker| {
-			let parameters = syntax::function_generics(checker.tree, statement);
-			let slots = arguments
+			let slots = generic
 				.iter()
 				.cloned()
 				.map(|value| Some((value, span)))
 				.collect();
 			checker.bind_generic_arguments(parameters, slots, span)?;
 			captures.check(&scope, |scope| {
+				let expected = expected.as_ref();
 				let value =
-					checker.with_declaration(scope, statement, None, false, &mut declaration)?;
+					checker.with_declaration(scope, statement, expected, false, &mut declaration)?;
 				writes = scope.access.captures.called(&value.expression);
 				Some(value)
 			})
 		})?;
+		if interface.is_empty()
+			&& let Some(declaration) = &mut declaration
+		{
+			declaration.instances = Some(Instances {
+				table: id,
+				arguments: arguments.clone(),
+			});
+		}
 		let ty = value.value_type();
 		let position = self.types.callback_slot(id, ty);
 		let callback = self.generics.callbacks.get_mut(&id)?;

@@ -13,7 +13,12 @@ function undeclared = () => {
 function lent = () => {
 	mutable lists = Lists { values = [1] }
 	function apply = (action: (lists: Lists) => Void) => { action(lists) }
-	apply((lists) => { lists.values.clear() }) -- error: EFF003
+	use first = lists.values[0]
+	apply((lists) => { lists.values.clear() })
+	console.log(first) -- error: REF001
+}
+function declared = () => {
+	mutable lists = Lists { values = [1] }
 	function change = (action: (lists: Lists) => Void mutates lists) => { action(lists) }
 	use first = lists.values[0]
 	change((lists) => { lists.values.clear() })

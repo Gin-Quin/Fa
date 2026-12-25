@@ -11,6 +11,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::contracts::Contract;
+use crate::generics::Instances;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
@@ -26,6 +27,8 @@ pub(crate) struct LocalFunction {
 	/// While its own body is checked, a callback is known to be borrowed only
 	/// when a recursive call forwards the parameter in its own position.
 	pub unfinished: bool,
+	/// The function again, for callbacks that change what it lends them.
+	pub instances: Option<Instances>,
 }
 
 impl LocalFunction {
@@ -225,31 +228,51 @@ impl<'tree> Checker<'tree> {
 		self.typed(body, value, target, false)
 	}
 
-	/// A local function is checked once, with the types it declares. A call
-	/// has the changes its callback makes to a module. A change to what the
-	/// function lends must be part of the declared type.
+	/// A call has the changes its callback makes to a module. To change what the
+	/// function lends, the callback needs an instance with this parameter type.
 	fn add_callback_changes(
 		&mut self,
 		interface: &mut FunctionType,
 		position: usize,
 		callback: &Value,
-	) -> Option<()> {
+	) -> Option<Type> {
 		let (Type::Function(expected), Type::Function(actual)) =
 			(interface.parameters[position], callback.value_type())
 		else {
-			return Some(());
+			return None;
 		};
 		let declared = &self.types.function(expected).contract.access;
 		let actual = &self.types.function(actual).contract.access;
-		if !interface.contract.access.include_shared(declared, actual) {
-			self.error(
-				codes::MUTATION_NOT_DECLARED,
-				"This callback changes its parameter. Declare it with `mutates` in the callback type of the local function",
-				callback.span(),
-			);
+		if interface.contract.access.include_shared(declared, actual) {
 			return None;
 		}
-		Some(())
+		let mut signature = self.types.function(expected).clone();
+		signature.contract.access.include_changes(actual);
+		Some(self.types.function_type(signature))
+	}
+
+	/// A module function is checked again for the effects of a callback. A local function
+	/// needs its environment too, which only the body that declares it can give.
+	fn callback_instance_of(
+		&mut self,
+		body: &mut Body<'tree>,
+		function: &Expression,
+		declaration: &LocalFunction,
+		interface: FunctionType,
+		span: SourceSpan,
+	) -> Option<(Value, LocalFunction)> {
+		if let ExpressionKind::Local(local) = function.kind
+			&& body.local(local)?.capture_from.is_none()
+			&& let Some(instances) = &declaration.instances
+		{
+			return self.local_instance(body, instances, interface, function.span);
+		}
+		self.error(
+			codes::MUTATION_NOT_DECLARED,
+			"This callback changes its parameter. Declare it with `mutates` in the callback type of the local function",
+			span,
+		);
+		None
 	}
 
 	/// An error absent from the borrowed callback type belongs to its
@@ -376,6 +399,7 @@ impl<'tree> Checker<'tree> {
 		let Type::Function(id) = declaration.public else {
 			return None;
 		};
+		let mut specialized = None;
 		let mut interface = self.types.function(id).clone();
 		let fixed = interface.parameters.len() - usize::from(interface.variadic);
 		let names: Vec<_> = interface
@@ -420,8 +444,12 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				return Some(Value::stopped(statements, effects, span));
 			}
-			if borrowed {
-				self.add_callback_changes(&mut interface, position, &value)?;
+			if borrowed
+				&& let Some(ty) = self.add_callback_changes(&mut interface, position, &value)
+			{
+				let (wanted, _) = specialized
+					.get_or_insert_with(|| (self.types.function(id).clone(), value.span()));
+				wanted.parameters[position] = ty;
 			}
 			if !self.loaded(value.value_type()) {
 				held.push(value.expression.clone());
@@ -435,6 +463,19 @@ impl<'tree> Checker<'tree> {
 				self.call_input(body, ty, value, &mut statements, borrowed)?
 			});
 		}
+		let instance;
+		let (function, declaration) = if let Some((wanted, at)) = specialized {
+			let (value, found) =
+				self.callback_instance_of(body, &function.expression, declaration, wanted, at)?;
+			let Type::Function(id) = found.public else {
+				return None;
+			};
+			interface = self.types.function(id).clone();
+			instance = found;
+			(value, &instance)
+		} else {
+			(function, declaration)
+		};
 		let mut values = Vec::new();
 		for (i, &slot) in slots.iter().enumerate() {
 			values.push(if let Some(local) = slot {

@@ -7,3 +7,13 @@ function looped = (count: Integer) => {
 	}
 	console.log(values)
 }
+
+function reached = () => {
+	mutable rows = [[1], [2], [3], [4]]
+	mutable use row = rows[0]
+	for i in 0..3 { reuse row = rows[i] }
+	rows.delete(3)
+	console.log(row)
+	rows.delete(2)
+	console.log(row) -- error: REF001
+}

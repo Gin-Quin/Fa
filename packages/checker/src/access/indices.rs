@@ -37,19 +37,14 @@ impl IndexFacts {
 	}
 
 	/// The same index in the next iteration can have a new symbolic value.
-	/// Keep stable endpoints and stop depending on any weakened bound.
+	/// Its range settles with the facts of the loop that it comes from.
 	pub(crate) fn widen(&mut self, other: &Self) {
-		let stable = |a: Side, b: Side| {
-			if a.interval.hull(b.interval) != a.interval {
-				None
-			} else if a.origin == b.origin {
-				Some(a)
-			} else {
-				Some(Side::within(a.interval))
-			}
+		let join = |a: Side, b: Side| Side {
+			interval: a.interval.hull(b.interval),
+			origin: a.origin.filter(|_| a.origin == b.origin),
 		};
-		self.first = self.first.zip(other.first).and_then(|(a, b)| stable(a, b));
-		self.last = self.last.zip(other.last).and_then(|(a, b)| stable(a, b));
+		self.first = self.first.zip(other.first).map(|(a, b)| join(a, b));
+		self.last = self.last.zip(other.last).map(|(a, b)| join(a, b));
 		if self.written != other.written {
 			self.written = Some(Selection::every());
 		}

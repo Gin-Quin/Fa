@@ -15,3 +15,17 @@ for player in players {
 best.score += 10
 console.log(previous.name, previous.score, best.name, best.score) -- prints: Ana 3 Bao 17
 console.log(players[1].score)                                     -- prints: 17
+
+function selected = () => {
+	mutable rows = [[1], [2], [3], [4], [5]]
+	mutable use row = rows[0]
+	for i in 0..2 {
+		for j in 0..2 {
+			reuse row = rows[i + j]
+			row.push(j)
+		}
+	}
+	rows.delete(3) -- the loops only reach the first three rows
+	console.log(row, rows)
+}
+selected() -- prints: [3, 1] [[1, 0], [2, 1, 0], [3, 1], [5]]

@@ -1,0 +1,23 @@
+-- A closure that can escape cannot call a function that changes a capture.
+function main = () => {
+	mutable total = 0
+	mutable actions: Array<() => Void> = []
+	function add = (n: Integer): Void => { total += n } -- error: REF021
+	actions.push(() => { add(1) })
+	function repeat = (depth: Integer): Void => {
+		total += 1 -- error: REF021
+		if depth > 0 { actions.push(() => { repeat(depth - 1) }) } -- error: REF021
+	}
+	repeat(2)
+	function borrowed = (n: Integer): Void => { total += n }
+	console.log(
+		[1, 2].map(
+			(n) => do {
+				borrowed(n)
+				n
+			}
+		)
+	)
+	console.log(total, actions.length)
+}
+main()

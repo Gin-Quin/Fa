@@ -364,6 +364,9 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
+				if escapes {
+					self.reject_captured_writes(&outer.access.captures.changes(local));
+				}
 				self.check_reference(outer, local, span)?;
 			}
 		}

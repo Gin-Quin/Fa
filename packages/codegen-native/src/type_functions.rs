@@ -27,6 +27,10 @@ pub enum TypeFunction {
 	Order(Type),
 	/// Whether two values are equal. `i1 (ptr left, ptr right)`.
 	Equal(Type, Type),
+	/// The hash of a key. `i64 (ptr key)`.
+	Hash(Type),
+	/// Gives an entry to a set or a map. Whether its key is new. `i1 (ptr table, ptr entry)`.
+	Put(Type),
 	/// Adds the text of a value to the text under construction. `void (ptr value)`.
 	Print(Context, Type),
 	/// Ends the program after an operation on two integers with these registers.
@@ -51,6 +55,8 @@ impl Display for TypeFunction {
 			Self::Release(value_type) => format!("release {value_type}"),
 			Self::Order(value_type) => format!("order {value_type}"),
 			Self::Equal(left, right) => format!("equal {left} and {right}"),
+			Self::Hash(value_type) => format!("hash {value_type}"),
+			Self::Put(value_type) => format!("put {value_type}"),
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
 			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
@@ -81,7 +87,17 @@ impl TypeFunction {
 			}
 			Self::Equal(left, right) => {
 				writer.return_equal((left, &first), (right, &second))?;
-				("i1", format!("{first}, {second}"))
+				("zeroext i1", format!("{first}, {second}"))
+			}
+			Self::Hash(value_type) => {
+				let hash = writer.hash_parts(value_type, &first)?;
+				writer.close(format_args!("ret {hash}"));
+				("i64", first.to_string())
+			}
+			Self::Put(value_type) => {
+				let is_new = writer.put_entry(value_type, &first, &second)?;
+				writer.close(format_args!("ret {is_new}"));
+				("zeroext i1", format!("{first}, {second}"))
 			}
 			Self::Print(context, value_type) => {
 				writer.print_parts(*context, value_type, &first)?;
@@ -145,7 +161,9 @@ impl Writer<'_, '_> {
 			Type::Tagged(member) => {
 				(member.data().into_iter()).try_for_each(|data| self.release(data, address))
 			}
-			Type::Array(_) | Type::Bytes => self.release_items(value_type, address),
+			Type::Array(_) | Type::Bytes | Type::Set(_) | Type::Map(_) => {
+				self.release_items(value_type, address)
+			}
 			_ => unsupported(format_args!("the release of {value_type}")),
 		}
 	}
@@ -222,6 +240,7 @@ impl Writer<'_, '_> {
 			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
 				self.transfer_items(transfer, from, source, to, target)
 			}
+			(Type::Set(_) | Type::Map(_), _) if from == to => self.copy_table(from, source, target),
 			_ => unsupported(format_args!("storing {from} in {to}")),
 		}
 	}

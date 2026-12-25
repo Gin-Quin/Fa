@@ -28,10 +28,13 @@ impl<'a> Body<'_, 'a> {
 					let index = position - record.offset;
 					self.writer.offset(&address, field_offset(fields, index))
 				}
-				(PathStep::Position(_) | PathStep::AsArray, _) => address,
-				(PathStep::Index(index) | PathStep::Byte(index), Type::Array(_) | Type::Bytes) => {
+				(
+					PathStep::Position(_) | PathStep::AsArray | PathStep::AsSet | PathStep::AsMap,
+					_,
+				) => address,
+				(PathStep::Index(index) | PathStep::Byte(index), collection) => {
 					let index = self.index(index)?;
-					self.writer.item(&address, selected, &index)
+					self.writer.item(collection, &address, &index)
 				}
 				(PathStep::View(bounds), Type::Array(_) | Type::Bytes) => {
 					self.view(&address, selected, bounds.each_ref())?

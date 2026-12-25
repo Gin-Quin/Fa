@@ -92,7 +92,9 @@ Generated code finds, copies, moves, releases and compares the items. The runtim
 
 ### Sets and maps
 
-Each entry has a block of its own, which never moves: a [reference to a value](../documentation/collections/maps.md) survives the insertion and the removal of other keys. The table keeps the addresses of its entries in insertion order, as an array does, so a position finds an entry directly and a removal shifts addresses only. An index gives the position of a key from its hash. The hash and the equality of a key are type functions.
+Each entry has a block of its own, which never moves: a [reference to a value](../documentation/collections/maps.md) survives the insertion and the removal of other keys. The table keeps the addresses of its entries in insertion order, as an array does, so a position finds an entry directly and a removal shifts addresses only. The hash and the equality of a key are type functions.
+
+The index belongs to the runtime. Its slots, at most half of them used, each hold a hash and the position of its entry. A hash takes the first free slot from the one that its low bits give, so a lookup compares few keys. A removal goes through the whole index to lower the positions after its own.
 
 ### Unions
 

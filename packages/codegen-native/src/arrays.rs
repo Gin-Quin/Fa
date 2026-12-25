@@ -2,6 +2,8 @@
 //!
 //! The runtime moves items as bytes. What depends on their type is written here.
 
+use std::slice;
+
 use fa_ir::{ArrayChange, BinaryOperator, Builtin, Kind, Operand, Range, Type};
 
 use crate::function::Body;
@@ -20,7 +22,7 @@ const LENGTH: u64 = 8;
 const CAPACITY: u64 = 16;
 
 /// How the generated code holds a position and a length.
-static POSITION: Type = Type::Integer(Range::NATIVE_INTEGER);
+pub static POSITION: Type = Type::Integer(Range::NATIVE_INTEGER);
 
 impl<'a> Body<'_, 'a> {
 	/// A proven position in an array.
@@ -36,7 +38,7 @@ impl<'a> Body<'_, 'a> {
 		[start, end]: [&Operand; 2],
 	) -> Result<Word> {
 		let [start, end] = [self.index(start)?, self.index(end)?];
-		let items = self.writer.item(array, item_type(value_type), &start);
+		let items = self.writer.item(value_type, array, &start);
 		let length = (self.writer).result(WORD, format_args!("sub {end}, {}", start.name));
 		let view = self.writer.temporary(value_type);
 		let capacity = Word::new(WORD, 0);
@@ -44,11 +46,11 @@ impl<'a> Body<'_, 'a> {
 		Ok(view)
 	}
 
-	/// The header of an operand, which is an array or bytes.
+	/// The header of an operand, which is a collection.
 	pub fn sequence(&mut self, operand: &Operand) -> Result<(Word, &'a Type)> {
 		if let Some(place) = operand.place() {
 			let (address, value_type) = self.locate(place)?;
-			if let Type::Array(_) | Type::Bytes = value_type {
+			if let Type::Array(_) | Type::Bytes | Type::Set(_) | Type::Map(_) = value_type {
 				return Ok((address, value_type));
 			}
 		}
@@ -103,23 +105,24 @@ impl<'a> Body<'_, 'a> {
 		let target = self.writer.select(to, Kind::Bytes, target);
 		self.writer.create_items(item, &count, &target);
 		self.writer.each_position(&count, |writer, position| {
-			let place = writer.item(&target, item, position);
+			let place = writer.item(&Type::Bytes, &target, position);
 			writer.store(&byte, &place);
 			Ok(())
 		})
 	}
 
-	/// Changes an array in place. The item taken out, if any, goes to `result`, whose type can be
-	/// another one.
+	/// Changes an array, a set or a map in place. The answer, such as an item taken out, goes to
+	/// `result`, whose type can be another one.
 	pub fn change_array(
 		&mut self,
 		change: &ArrayChange,
 		result: Option<(&Type, &Word)>,
 	) -> Result<()> {
 		let array_type = change.place.value_type(self.function);
-		let Some((_, item)) = array_type.and_then(Type::array) else {
-			return unsupported(format_args!("the call {:?}", change.method));
-		};
+		let (record, item) = array_type
+			.and_then(Type::sequence)
+			.expect("validated change");
+		let collection = record.value_type;
 		// The new item can come from the array itself: it is taken before anything moves.
 		let new = (change.value)
 			.map(|operand| {
@@ -142,12 +145,18 @@ impl<'a> Body<'_, 'a> {
 				let place = writer.insert(item, &array, index);
 				writer.copy_bytes(&new, &place, Layout::of(item).size);
 			}
-			(Builtin::ArrayDelete | Builtin::ArrayTake, [index], _) => {
-				writer.remove(item, &array, index, result)?;
+			(Builtin::ArrayDelete | Builtin::ArrayTake | Builtin::TableTake, [index], _) => {
+				writer.remove(collection, &array, index, result)?;
+			}
+			(Builtin::TablePut, [], Some(new)) => {
+				let is_new = writer.put(collection, &array, &new)?;
+				if let Some((to, target)) = result {
+					writer.store_as(is_new, &Type::Boolean, to, target)?;
+				}
 			}
 			(Builtin::ArrayPop, ..) => {
 				let (to, target) = result.expect("a used result");
-				writer.pop(item, &array, to, target)?;
+				writer.pop(collection, &array, to, target)?;
 			}
 			(Builtin::ArraySwap, [left, right], _) => {
 				let arguments = [array, left.clone(), right.clone(), size(item)];
@@ -214,11 +223,17 @@ impl<'a> Body<'_, 'a> {
 		})
 	}
 
-	pub fn create_array(&mut self, item: &Type, operands: &[Operand], target: &Word) -> Result<()> {
+	pub fn create_array(
+		&mut self,
+		array: &Type,
+		operands: &[Operand],
+		target: &Word,
+	) -> Result<()> {
+		let item = item_type(array);
 		let length = Word::new(WORD, operands.len());
 		self.writer.create_items(item, &length, target);
 		moves_last(operands).try_for_each(|(position, operand)| {
-			let place = (self.writer).item(target, item, &Word::new(WORD, position));
+			let place = (self.writer).item(array, target, &Word::new(WORD, position));
 			self.store_operand(operand, item, &place)
 		})
 	}
@@ -230,12 +245,20 @@ impl Writer<'_, '_> {
 		self.load(WORD, &place)
 	}
 
-	/// The address of an item.
-	pub fn item(&mut self, array: &Word, item: &Type, position: &Word) -> Word {
-		let items = self.load(Machine::Pointer, array);
-		let item = Layout::of(item).text;
+	/// The address of an item. A table holds the addresses of its entries.
+	pub fn item(&mut self, collection: &Type, address: &Word, position: &Word) -> Word {
+		let items = self.load(Machine::Pointer, address);
+		let is_table = collection.key().is_some();
+		let item = match is_table {
+			true => Machine::Pointer.to_string(),
+			false => Layout::of(item_type(collection)).text,
+		};
 		let place = format!("getelementptr inbounds {item}, {items}, {position}");
-		self.result(Machine::Pointer, place)
+		let place = self.result(Machine::Pointer, place);
+		match is_table {
+			true => self.load(Machine::Pointer, &place),
+			false => place,
+		}
 	}
 
 	fn store_header(&mut self, target: &Word, items: &Word, length: &Word, capacity: &Word) {
@@ -266,8 +289,8 @@ impl Writer<'_, '_> {
 		let length = self.length(source);
 		self.create_items(item, &length, target);
 		self.each_position(&length, |writer, position| {
-			let source = writer.item(source, given, position);
-			let target = writer.item(target, item, position);
+			let source = writer.item(from, source, position);
+			let target = writer.item(to, target, position);
 			writer.transfer(transfer, given, &source, item, &target)
 		})
 	}
@@ -284,37 +307,41 @@ impl Writer<'_, '_> {
 		self.compute(&runtime::ARRAY_OPEN, &arguments)
 	}
 
-	/// Takes an item out of an array: for `result`, or to release it.
+	/// Takes an item out of a collection: for `result`, or to release it.
 	fn remove(
 		&mut self,
-		item: &Type,
+		collection: &Type,
 		array: &Word,
 		position: &Word,
 		result: Option<(&Type, &Word)>,
 	) -> Result<()> {
-		let place = self.item(array, item, position);
+		let item = item_type(collection);
+		let place = self.item(collection, array, position);
 		if let Some((to, target)) = result {
 			self.transfer(Transfer::Move, item, &place, to, target)?;
 		}
 		self.release(item, &place)?;
-		let arguments = [array.clone(), position.clone(), size(item)];
-		self.call(&runtime::ARRAY_CLOSE, &arguments);
+		let [array, position] = [array, position].map(Word::clone);
+		match collection {
+			Type::Array(_) => self.call(&runtime::ARRAY_CLOSE, &[array, position, size(item)]),
+			_ => self.call(&runtime::TABLE_REMOVE, &[array, position]),
+		}
 		Ok(())
 	}
 
 	/// Takes the last item out, or gives `none`. A type without `none` proves that there is one.
-	fn pop(&mut self, item: &Type, array: &Word, to: &Type, target: &Word) -> Result<()> {
+	fn pop(&mut self, array_type: &Type, array: &Word, to: &Type, target: &Word) -> Result<()> {
 		let length = self.length(array);
 		let last = self.result(WORD, format_args!("sub {length}, 1"));
 		if !to.has_none() {
-			return self.remove(item, array, &last, Some((to, target)));
+			return self.remove(array_type, array, &last, Some((to, target)));
 		}
 		let is_empty = self.result(BOOLEAN, format_args!("icmp eq {length}, 0"));
 		self.choose(is_empty, |writer, is_empty| {
 			if is_empty {
 				writer.store_empty(&Type::None, to, target)
 			} else {
-				writer.remove(item, array, &last, Some((to, target)))
+				writer.remove(array_type, array, &last, Some((to, target)))
 			}
 		})
 	}
@@ -372,18 +399,15 @@ impl Writer<'_, '_> {
 		(right, second): (&Type, &Word),
 	) -> Result<()> {
 		let [length, other_length] = [first, second].map(|array| self.length(array));
-		let [same_length, different] = [(); 2].map(|()| self.label());
+		let different = self.label();
 		let test = format!("icmp eq {length}, {}", other_length.name);
 		let same = self.result(BOOLEAN, test);
-		self.branch(&same, &same_length, &different);
-		self.place(&same_length);
+		self.go_on_if(&same, &different);
 		self.each_position(&length, |writer, position| {
-			let one = writer.item(first, item_type(left), position);
-			let other = writer.item(second, item_type(right), position);
+			let one = writer.item(left, first, position);
+			let other = writer.item(right, second, position);
 			let same = writer.equal((item_type(left), &one), (item_type(right), &other))?;
-			let next = writer.label();
-			writer.branch(&same, &next, &different);
-			writer.place(&next);
+			writer.go_on_if(&same, &different);
 			Ok(())
 		})?;
 		self.close("ret i1 true");
@@ -404,7 +428,7 @@ impl Writer<'_, '_> {
 				}
 				Ok(())
 			})?;
-			let place = writer.item(array, item, position);
+			let place = writer.item(value_type, array, position);
 			writer.print(Context::Inside, item, &place)
 		})?;
 		self.print_literal("]");
@@ -416,17 +440,21 @@ impl Writer<'_, '_> {
 		if Layout::of(item).managed {
 			let length = self.length(array);
 			self.each_position(&length, |writer, position| {
-				let place = writer.item(array, item, position);
+				let place = writer.item(value_type, array, position);
 				writer.release(item, &place)
 			})?;
 		}
-		let items = self.load(Machine::Pointer, array);
-		self.call(&runtime::RELEASE, &[items]);
+		if value_type.key().is_some() {
+			self.call(&runtime::TABLE_RELEASE, slice::from_ref(array));
+		} else {
+			let items = self.load(Machine::Pointer, array);
+			self.call(&runtime::RELEASE, &[items]);
+		}
 		Ok(())
 	}
 
 	/// Repeats what `write` writes for each position from zero up to `length`.
-	fn each_position(
+	pub fn each_position(
 		&mut self,
 		length: &Word,
 		write: impl FnOnce(&mut Self, &Word) -> Result<()>,
@@ -452,12 +480,12 @@ impl Writer<'_, '_> {
 }
 
 /// The size of an item, as an argument of the runtime.
-fn size(item: &Type) -> Word {
+pub fn size(item: &Type) -> Word {
 	Word::new(WORD, Layout::of(item).size)
 }
 
-/// The type of the items of an array or of a byte sequence.
-fn item_type(value_type: &Type) -> &Type {
-	let sequence = value_type.array().or_else(|| value_type.bytes());
-	sequence.expect("an array or bytes").1
+/// The type of the items of a collection.
+pub fn item_type(value_type: &Type) -> &Type {
+	let sequence = value_type.sequence().or_else(|| value_type.bytes());
+	sequence.expect("a collection").1
 }

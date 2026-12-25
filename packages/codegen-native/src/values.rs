@@ -26,8 +26,8 @@ impl Body<'_, '_> {
 				}),
 				Type::Tagged(member) => (operands.iter().zip(member.data()))
 					.try_for_each(|(operand, data)| self.store_operand(operand, data, &start)),
-				Type::Array(item) => self.create_array(item, operands, &start),
-				other => unsupported(format_args!("a new {other}")),
+				Type::Array(_) => self.create_array(record.value_type, operands, &start),
+				table => self.create_table(table, operands, &start),
 			};
 		}
 		match value {
@@ -246,6 +246,7 @@ impl Body<'_, '_> {
 					Type::String,
 				))
 			}
+			KeyIndex => self.key_index(left, right),
 			Equal | NotEqual | Less | LessOrEqual | Greater | GreaterOrEqual => {
 				Ok((self.compare(operator, left, right)?, Type::Boolean))
 			}

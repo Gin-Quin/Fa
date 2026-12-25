@@ -51,6 +51,18 @@ pub const ARRAY_SWAP: Function = function("fa_array_swap", None, &[POINTER, WORD
 pub const ARRAY_REVERSE: Function = function("fa_array_reverse", None, &[POINTER, WORD]);
 pub const ARRAY_SORT: Function = function("fa_array_sort", None, &[POINTER, WORD, POINTER]);
 
+pub const HASH_PAIR: Function = function("fa_hash_pair", Some(WORD), &[WORD, WORD]);
+pub const HASH_TEXT: Function = function("fa_hash_text", Some(WORD), &[POINTER]);
+pub const TABLE_FIND: Function = function(
+	"fa_table_find",
+	Some(WORD),
+	&[POINTER, POINTER, WORD, POINTER],
+);
+pub const TABLE_PUSH: Function = function("fa_table_push", Some(POINTER), &[POINTER, WORD, WORD]);
+pub const TABLE_REMOVE: Function = function("fa_table_remove", None, &[POINTER, WORD]);
+pub const TABLE_COPY: Function = function("fa_table_copy", None, &[POINTER, POINTER, WORD]);
+pub const TABLE_RELEASE: Function = function("fa_table_release", None, &[POINTER]);
+
 pub const ENCODE_UTF8: Function = function("fa_encode_utf8", None, &[POINTER, POINTER]);
 pub const DECODE_UTF8: Function = function("fa_decode_utf8", Some(POINTER), &[POINTER, POINTER]);
 pub const DECODE_UTF8_LOSSY: Function = function("fa_decode_utf8_lossy", Some(POINTER), &[POINTER]);

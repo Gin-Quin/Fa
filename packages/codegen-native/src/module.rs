@@ -226,7 +226,8 @@ impl<'module, 'a> Writer<'module, 'a> {
 		arguments: &[&Word],
 	) -> Result<Word> {
 		let address = self.type_function(function)?.name;
-		let call = format!("call {result} {address}({})", list(arguments));
+		let arguments = list(arguments);
+		let call = format!("call {}{result} {address}({arguments})", extension(result));
 		Ok(self.code.result(result, call))
 	}
 }

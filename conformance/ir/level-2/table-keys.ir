@@ -1,0 +1,65 @@
+-- prints: [18446744073709551616, 36893488147419103232, 0] 1
+-- prints: [green, false, none, true]
+-- prints: 1 1
+-- prints: [Shape.Line(1), Shape.Point] true true false
+-- prints: [[1, 1], []]
+-- prints: [[1, 2, 3], [1, 2]] 0
+-- prints: [[("a", 1), ("b", 2)], [("a", 1), ("b", 3)]]
+-- prints: [["ab", "c"], ["a", "bc"]]
+file "main.fa"
+entry main
+
+function numbers(): Void {
+	local prefixes: Set<UInt128> = array(18446744073709551616, 36893488147419103232, 0, 18446744073709551616)
+	local second: Int53 = key_index(prefixes, 36893488147419103232)
+	call console.log(prefixes, second)
+	local color: Enum { red, green } = 1
+	local colors: Set<Enum { red, green } | Boolean | None> = array(color, false, none, true, color)
+	call console.log(colors)
+}
+
+function records(): Void {
+	local first: { #cache: Int53, name: String } = record(1, "a")
+	local second: { #cache: Int53, name: String } = record(2, "a")
+	local items: Set<{ #cache: Int53, name: String }> = array(first, second)
+	local count: Int53 = length(items)
+	call console.log(count, items[0].#cache)
+	local lines: Set<Shape.Line(Int53) | Shape.Point> = array()
+	local line: Shape.Line(Int53) = tag(Shape.Line, 1)
+	local point: Shape.Point = tag(Shape.Point)
+	local %0: Boolean = call table.put(lines, line)
+	local %1: Boolean = call table.put(lines, point)
+	local %2: Boolean = call table.put(lines, line)
+	call console.log(lines, %0, %1, %2)
+}
+
+function collections(): Void {
+	local ones: Bytes = filled_bytes(2, 1)
+	local empty: Bytes = filled_bytes(0, 1)
+	local data: Set<Bytes> = array(ones, empty, ones)
+	call console.log(data)
+	local up: Set<Int53> = array(1, 2, 3)
+	local down: Set<Int53> = array(3, 2, 1)
+	local two: Set<Int53> = array(1, 2)
+	local sets: Set<Set<Int53>> = array(up, down, two)
+	local place: Int53 = key_index(sets, down)
+	call console.log(sets, place)
+	local a: (String, Int53) = record("a", 1)
+	local b: (String, Int53) = record("b", 2)
+	local c: (String, Int53) = record("b", 3)
+	local left: Map<String, Int53> = array(a, b)
+	local right: Map<String, Int53> = array(b, a)
+	local third: Map<String, Int53> = array(a, c)
+	local maps: Set<Map<String, Int53>> = array(left, right, third)
+	call console.log(maps)
+	local words: Array<String> = array("ab", "c")
+	local others: Array<String> = array("a", "bc")
+	local lists: Set<Array<String>> = array(words, others, words)
+	call console.log(lists)
+}
+
+function main(): Void {
+	call numbers()
+	call records()
+	call collections()
+}

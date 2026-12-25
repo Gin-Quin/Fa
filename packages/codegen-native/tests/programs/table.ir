@@ -1,0 +1,12 @@
+-- A key gives a hash, which finds a position. Each entry has its own block.
+-- prints: [("a", 2)]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local entry: (String, Int53) = record("a", 1)
+	local scores: Map<String, Int53> = array(entry)
+	local position: Int53 = key_index(scores, "a")
+	scores[position][1] = 2
+	call console.log(scores)
+}

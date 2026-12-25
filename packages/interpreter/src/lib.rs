@@ -120,7 +120,7 @@ fn execute<T: Send>(
 					locals: vec![None; program.function(function).locals.len()],
 					references: HashMap::new(),
 					captures: RefCell::default(),
-					lenders: Vec::new(),
+					lent: Vec::new(),
 					scope: 0,
 					exposed: Vec::new(),
 					modules: HashMap::new(),
@@ -847,6 +847,14 @@ enum Lender {
 	Module(fa_ir::ModuleId),
 }
 
+/// The slot that an activation keeps for a lender.
+struct Lent<'run> {
+	lender: Lender,
+	value_type: &'run Type,
+	/// Whether one of the captures below it can write.
+	writes: bool,
+}
+
 /// A borrowed capture designates a place of its lender. An activation keeps one
 /// slot for each lender, where all the captures below it meet.
 struct Loan<'run> {
@@ -869,9 +877,8 @@ struct Reference<'run> {
 struct Frame<'run, 'writer> {
 	children: Vec<Metered<'run, (fa_ir::FunctionId, Datum<'run>)>>,
 	captures: RefCell<HashMap<SlotId, Captured<'run>>>,
-	/// The lenders of the captures, with the types of their slots. These slots
-	/// follow the locals of the function. The flag tells that a capture can write.
-	lenders: Vec<(Lender, &'run Type, bool)>,
+	/// The slots of the captures follow the locals of the function.
+	lent: Vec<Lent<'run>>,
 	scope: usize,
 	exposed: Vec<(fa_ir::ModuleId, fa_ir::LocalId)>,
 	modules: HashMap<fa_ir::ModuleId, Datum<'run>>,
@@ -906,12 +913,12 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				slot.value = value.clone();
 			}
 		}
-		let lent = self.locals.iter().skip(self.function.locals.len());
-		for (&(lender, _, writes), value) in self.lenders.iter().zip(lent) {
-			if let Lender::Slot(id) = lender
-				&& writes
+		let values = self.locals.iter().skip(self.function.locals.len());
+		for (lent, value) in self.lent.iter().zip(values) {
+			if let Lender::Slot(id) = &lent.lender
+				&& lent.writes
 			{
-				let slot = self.captures.get_mut().get_mut(&id).expect("live capture");
+				let slot = self.captures.get_mut().get_mut(id).expect("live capture");
 				slot.value = value.clone().expect("borrowed capture");
 				slot.changed = true;
 			}
@@ -930,10 +937,10 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				slot.changed = false;
 			}
 		}
-		let lent = self.locals.iter_mut().skip(self.function.locals.len());
-		for (&(lender, ..), local) in self.lenders.iter().zip(lent) {
-			if let Lender::Slot(id) = lender {
-				*local = Some(self.captures.get_mut()[&id].value.clone());
+		let locals = self.locals.iter_mut().skip(self.function.locals.len());
+		for (lent, local) in self.lent.iter().zip(locals) {
+			if let Lender::Slot(id) = &lent.lender {
+				*local = Some(self.captures.get_mut()[id].value.clone());
 			}
 		}
 		for &(id, slot) in &self.exposed {
@@ -946,7 +953,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	fn slot_type(&self, slot: LocalId) -> &'run Type {
 		let locals = &self.function.locals;
 		locals.get(slot.index()).map_or_else(
-			|| self.lenders[slot.index() - locals.len()].1,
+			|| self.lent[slot.index() - locals.len()].value_type,
 			|local| &local.value_type,
 		)
 	}
@@ -961,7 +968,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		let lender = if let Some((id, _)) = self.exposed.iter().find(|(_, local)| *local == slot) {
 			Lender::Module(*id)
 		} else if let Some(index) = slot.index().checked_sub(self.function.locals.len()) {
-			self.lenders[index].0
+			self.lent[index].lender
 		} else {
 			let id = (self.scope, slot);
 			let captured = Captured {
@@ -979,8 +986,8 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	}
 
 	fn accept(&mut self, parameter: LocalId, loan: &Loan<'run>, writes: bool) {
-		let known = self.lenders.iter().position(|(l, ..)| *l == loan.lender);
-		let index = known.unwrap_or(self.lenders.len());
+		let known = self.lent.iter().position(|lent| lent.lender == loan.lender);
+		let index = known.unwrap_or(self.lent.len());
 		let slot = LocalId((self.function.locals.len() + index) as u32);
 		if known.is_none() {
 			let value = match loan.lender {
@@ -990,10 +997,14 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 					self.modules[&id].clone()
 				}
 			};
-			self.lenders.push((loan.lender, loan.value_type, false));
+			self.lent.push(Lent {
+				lender: loan.lender,
+				value_type: loan.value_type,
+				writes: false,
+			});
 			self.locals.push(Some(value));
 		}
-		self.lenders[index].2 |= writes;
+		self.lent[index].writes |= writes;
 		let mut reference = loan.reference.clone();
 		reference.place.local = slot;
 		self.references.insert(parameter, reference);
@@ -1900,7 +1911,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			references: HashMap::new(),
 			children: Vec::new(),
 			captures: std::mem::take(&mut self.captures),
-			lenders: Vec::new(),
+			lent: Vec::new(),
 			scope: self.scope + 1,
 			exposed: Vec::new(),
 			modules: std::mem::take(&mut self.modules),

@@ -35,7 +35,19 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				};
-				let reference = matches!(root, Root::Parameter(i) if start.access.interface.dependent(i).is_some());
+				let reference = match root {
+					Root::Parameter(position) => start.access.interface.dependent(position),
+					_ => None,
+				};
+				if reference.is_some_and(|dependent| dependent.is_read_only(&self.types)) {
+					self.error(
+						codes::READ_ONLY_ELEMENT,
+						"Set elements and map keys are read-only",
+						span,
+					);
+					return None;
+				}
+				let reference = reference.is_some();
 				if invalidates && steps.is_empty() && !reference {
 					self.error(
 						codes::INVALIDATE_OWNER,
@@ -68,7 +80,7 @@ impl<'tree> Checker<'tree> {
 			self.cover_effect(start, effect, span)?;
 		}
 		for (position, state) in start.locals.iter_mut().take(parameters).enumerate() {
-			if infer || start.access.interface.may_change(position) {
+			if infer || start.access.interface.may_change(&self.types, position) {
 				state.kind = LocalKind::Mutable;
 			}
 		}

@@ -7,7 +7,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	self, ArithmeticOperator, Expression, ExpressionKind, Integer, LocalId, Type,
+	self, ArithmeticOperator, Expression, ExpressionKind, Integer, LocalId, Type, Types,
 };
 use crate::codes;
 use crate::scopes::Body;
@@ -256,8 +256,11 @@ impl Access {
 
 	/// Whether a declared change can reach this parameter, by its own name or
 	/// through the collection that owns it.
-	fn may_change(&self, position: usize) -> bool {
-		let owner = self.dependent(position).map(|dependent| dependent.owner);
+	fn may_change(&self, types: &Types, position: usize) -> bool {
+		let owner = self
+			.dependent(position)
+			.filter(|dependent| dependent.changes_with_owner(types))
+			.map(|dependent| dependent.owner);
 		self.changes
 			.iter()
 			.any(|change| match (change.root, owner) {
@@ -337,9 +340,9 @@ impl AccessState {
 			&& !self.interface.mutates(position)
 	}
 
-	pub(crate) fn missing_mutation(&self, local: LocalId) -> bool {
+	pub(crate) fn missing_mutation(&self, types: &Types, local: LocalId) -> bool {
 		let position = local.0 as usize;
-		position < self.parameters && !self.infer && !self.interface.may_change(position)
+		position < self.parameters && !self.infer && !self.interface.may_change(types, position)
 	}
 
 	pub(crate) fn default_changes(&mut self, source: &AccessState, span: SourceSpan) {

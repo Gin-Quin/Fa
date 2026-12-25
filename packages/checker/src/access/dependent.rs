@@ -1,10 +1,12 @@
 //! A dependent argument designates a place in another argument. It does
 //! not transfer a copy of the slot, even for an integer.
 
+use std::collections::HashSet;
+
 use super::{Access, Root, Step};
 use crate::check::Checker;
 use crate::checked::{
-	Dependent, Expression, ExpressionKind, LocalId, Owner, PathStep, Selection, Type,
+	Dependent, Expression, ExpressionKind, LocalId, Owner, PathStep, Selection, Type, Types,
 };
 use crate::codes;
 use crate::iteration::place;
@@ -31,6 +33,65 @@ impl Access {
 			Root::Module(_) => matches!(owner(other), Some(Owner::Module(_))),
 			Root::Requirement(_) => false,
 		}
+	}
+}
+
+/// The places that an argument `item in owner` may designate, as far as the types tell.
+#[derive(Default)]
+struct Places {
+	writable: bool,
+	/// An element of a set, a key, a read-only field, or a place with a narrower type.
+	restricted: bool,
+}
+
+impl Places {
+	fn of(types: &Types, selection: Selection) -> Self {
+		let mut pending = match selection.owner {
+			Type::Array(id) => vec![(types.item_type(id), true)],
+			Type::Table(id) => match types.map_pair(id) {
+				Some((key, value)) => vec![(key, false), (value, true)],
+				None => vec![(types.table_item(id), false)],
+			},
+			_ => Vec::new(),
+		};
+		let mut places = Self::default();
+		let mut seen = HashSet::new();
+		while let Some((place, writable)) = pending.pop() {
+			if !seen.insert((place, writable)) {
+				continue;
+			}
+			for &held in types.members(&place) {
+				if types.accepts(selection.item, held) {
+					places.writable |= writable;
+					places.restricted |= !writable || ![place, held].contains(&selection.item);
+				}
+				match held {
+					Type::Object(id) => pending.extend(
+						(types.fields(id).iter()).map(|f| (f.value_type, writable && !f.readonly)),
+					),
+					Type::Tagged(id) => {
+						pending.extend(types.tagged(id).data().map(|data| (data, writable)));
+					}
+					_ => {}
+				}
+			}
+		}
+		places
+	}
+}
+
+impl Dependent {
+	/// Whether the item is always an element of a set or a key of a map.
+	pub(super) fn is_read_only(&self, types: &Types) -> bool {
+		matches!(self.selection.owner, Type::Table(_))
+			&& !Places::of(types, self.selection).writable
+	}
+
+	/// A caller checks the places a function names. One that only names the owner must be able to
+	/// write the item wherever it is.
+	pub(super) fn changes_with_owner(&self, types: &Types) -> bool {
+		let places = Places::of(types, self.selection);
+		places.writable && !places.restricted
 	}
 }
 

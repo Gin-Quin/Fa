@@ -1,0 +1,46 @@
+type Row = { total: Integer }
+type Fixed = { readonly code: Integer, total: Integer }
+
+-- No argument can be written, so the declaration itself is wrong.
+function element = (rows: Set<Row>, item: Row in rows) mutates item => { -- error: REF014
+	item.total = 1
+}
+function part = (rows: Set<Row>, item: Integer in rows) mutates item => { -- error: REF014
+	item = 1
+}
+function key = (rows: Map<Row, String>, item: Row in rows) mutates item.total => { -- error: REF014
+	item.total = 1
+}
+function pair = (rows: Map<Row, Row>, item: Tuple<Row, Row> in rows) mutates item[1] => { -- error: REF014
+	item[1].total = 1
+}
+
+-- The owner does not cover a place that the caller may not write.
+function through = (rows: Set<Row>, item: Row in rows) mutates rows => {
+	item.total = 1 -- error: EFF003
+}
+function either = (rows: Map<Row, Row>, item: Row in rows) mutates rows => {
+	item.total = 1 -- error: EFF003
+}
+function field = (rows: Array<Fixed>, item: Integer in rows) mutates rows => {
+	item = 1 -- error: E-DECL-3
+}
+
+-- A value of the map or a field of it can be written. The caller answers for the key.
+function value = (rows: Map<String, Row>, item: Row in rows) mutates rows => { item.total = 1 }
+function named = (rows: Map<Integer, Row>, item: Integer in rows) mutates item => { item = 1 }
+mutable rows: Map<Integer, Row> = [(1, { total = 2 })]
+for (code, row) in rows {
+	named(rows, row.total)
+	named(rows, code) -- error: EFF007
+}
+for (code, row) in rows {
+	use alias = code
+	alias = 2 -- error: REF014
+	row.total = 2
+}
+type Picker = (rows: Array<Set<Integer>>) => Integer in rows throws IndexError
+function picked = (rows: Array<Set<Integer>>, pick: Picker) throws IndexError => {
+	use code = try pick(rows)
+	code = 9 -- error: EFF003
+}

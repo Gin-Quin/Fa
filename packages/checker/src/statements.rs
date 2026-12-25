@@ -1384,7 +1384,8 @@ fn assigned_place<'tree>(
 		);
 		return None;
 	}
-	if is_field && value_type != Type::String && body.access.missing_mutation(local) {
+	if is_field && value_type != Type::String && body.access.missing_mutation(&checker.types, local)
+	{
 		checker.error(
 			codes::MUTATION_NOT_DECLARED,
 			format!("Declare the write to `{name}` with `mutates`"),

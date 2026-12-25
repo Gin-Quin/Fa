@@ -158,7 +158,9 @@ impl<'tree> Checker<'tree> {
 		let Root::Parameter(position) = effect.root else {
 			return None;
 		};
-		let dependent = access.dependent(position)?;
+		let dependent = access
+			.dependent(position)
+			.filter(|dependent| dependent.changes_with_owner(&self.types))?;
 		let fields = dependent.fields.iter().filter_map(|&(ty, field)| {
 			let Type::Object(object) = ty else {
 				return None;

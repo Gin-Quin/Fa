@@ -50,7 +50,11 @@ pub(crate) unsafe fn is_ascii(text: Text) -> bool {
 
 /// A new string holding these parts, one after the other.
 pub(crate) fn join(parts: [&[u8]; 2]) -> Text {
-	let [left, right] = parts;
+	join_counted(parts, parts.map(units).iter().sum())
+}
+
+/// The same for parts whose code units are counted. Two halves that meet are still two of them.
+fn join_counted([left, right]: [&[u8]; 2], units: usize) -> Text {
 	let halves = surrogate_halves(left, right);
 	let joined = halves.map(|(high, low)| encode_pair(high, low));
 	let (left, middle, right) = match &joined {
@@ -60,7 +64,6 @@ pub(crate) fn join(parts: [&[u8]; 2]) -> Text {
 	let length = size_with_header(left.len(), middle.len() + right.len());
 	let block = allocate(size_with_header(size_of::<Header>(), length));
 	let text: NonNull<Header> = block.cast();
-	let units = units(left) + units(middle) + units(right);
 	// SAFETY: the block has room for the header, then for the three parts.
 	unsafe {
 		text.write(Header {
@@ -180,7 +183,7 @@ pub unsafe extern "C" fn fa_text_release(text: Text) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_text_concatenate(left: Text, right: Text) -> Text {
 	// SAFETY: the caller lends both strings.
-	join(unsafe { [bytes(left), bytes(right)] })
+	unsafe { join_counted([bytes(left), bytes(right)], length(left) + length(right)) }
 }
 
 /// # Safety

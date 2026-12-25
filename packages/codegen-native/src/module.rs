@@ -97,6 +97,12 @@ impl<'a> Module<'a> {
 			escaped(text.as_bytes())
 		))
 	}
+
+	/// The strings of several names, side by side.
+	pub fn names(&mut self, names: &[String]) -> Word {
+		let texts: Vec<_> = names.iter().map(|name| self.text(name)).collect();
+		self.constant(format!("[{} x ptr] [{}]", texts.len(), list(&texts)))
+	}
 }
 
 impl Display for Module<'_> {

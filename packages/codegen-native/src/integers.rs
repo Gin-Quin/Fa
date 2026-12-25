@@ -256,6 +256,22 @@ impl Writer<'_, '_> {
 		}
 	}
 
+	/// An operation on two sets of bits of one type.
+	pub fn sets(&mut self, operator: BinaryOperator, [left, right]: [Word; 2]) -> Word {
+		match operator {
+			BinaryOperator::FlagUnion => self.combine("or", &left, &right),
+			BinaryOperator::FlagDifference => {
+				let ones = Word::new(right.machine, -1);
+				let others = self.combine("xor", &right, &ones);
+				self.combine("and", &left, &others)
+			}
+			_ => {
+				let common = self.combine("and", &left, &right);
+				self.result(BOOLEAN, format_args!("icmp eq {common}, {}", left.name))
+			}
+		}
+	}
+
 	/// An instruction on two registers of one type.
 	fn combine(&mut self, instruction: &str, left: &Word, right: &Word) -> Word {
 		let text = format_args!("{instruction} {left}, {}", right.name);

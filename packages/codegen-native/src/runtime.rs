@@ -67,6 +67,7 @@ pub const PRINT_TEXT: Function = function("fa_print_text", None, &[POINTER]);
 pub const PRINT_QUOTED_TEXT: Function = function("fa_print_quoted_text", None, &[POINTER]);
 pub const PRINT_INTEGER: Function = function("fa_print_integer", None, &[WORD]);
 pub const PRINT_WIDE_INTEGER: Function = function("fa_print_wide_integer", None, &[POINTER]);
+pub const PRINT_FIELDS: Function = function("fa_print_fields", None, &[POINTER, POINTER, WORD]);
 pub const PRINTED_TEXT: Function = function("fa_printed_text", Some(POINTER), &[]);
 pub const WRITE_LINE: Function = function("fa_write_line", None, &[BOOLEAN]);
 

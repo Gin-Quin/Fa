@@ -189,6 +189,16 @@ impl Body<'_, '_> {
 			Equal | NotEqual | Less | LessOrEqual | Greater | GreaterOrEqual => {
 				Ok((self.compare(operator, left, right)?, Type::Boolean))
 			}
+			FlagUnion | FlagDifference | FlagSubset => {
+				let set = self.operand_type(left);
+				let sides = [self.read(left, &set)?, self.read(right, &set)?];
+				let result = self.writer.sets(operator, sides);
+				let value_type = match operator {
+					FlagSubset => Type::Boolean,
+					_ => set,
+				};
+				Ok((result, value_type))
+			}
 			BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => {
 				let sides = [self.integer(left)?, self.integer(right)?];
 				self.bits(operator, sides, to, overflow)

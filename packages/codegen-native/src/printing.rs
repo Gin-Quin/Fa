@@ -3,7 +3,7 @@
 use fa_ir::{Field, Kind, Member, Range, Record, Type, field_names, is_tuple, tag_label};
 
 use crate::integers::Bounded;
-use crate::layout::{Layout, Number, field_offset};
+use crate::layout::{Layout, Number, field_offset, integers};
 use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
 use crate::runtime;
@@ -47,6 +47,13 @@ impl Writer<'_, '_> {
 			}
 			Type::Boolean => self.print_choice(&value, "true", "false"),
 			Type::Enumeration(members) => self.print_member(members, &value),
+			Type::Fields(paths) => {
+				let range = integers(value_type).expect("stored as an integer");
+				let bits = self.lend(&Bounded { word: value, range });
+				let names = self.module.names(paths);
+				let count = Word::new(Machine::Integer(64), paths.len());
+				self.call(&runtime::PRINT_FIELDS, &[bits, names, count]);
+			}
 			_ => return unsupported(format_args!("printing {value_type}")),
 		}
 		Ok(())

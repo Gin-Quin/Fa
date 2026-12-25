@@ -215,7 +215,7 @@ penalize(player) -- error (-5 is outside the range of player.score)
 
 The same rule prevents writing a `String` into a `"ready" | "done"` field or a `Human` into a `SuperHuman` field.
 
-Only the places named by `mutates` count, down to the fields actually written. A function that writes `player.name` can accept a `Player` with a narrower `score`. A function that writes `contact.address.city` needs an exact match for `city` alone. A `readonly` field cannot be written from outside its type.
+Only the places named by `mutates` count, down to the fields actually written. A function that writes `player.name` can accept a `Player` with a narrower `score`. A function that writes `contact.address.city` needs an exact match for `city` alone. A `readonly` field cannot be written from outside its type. The order of the fields is part of a type here: a function that adds a `{ name: String, count: Integer }` to an array cannot receive an array of `{ count: Integer, name: String }`.
 
 ## Structural constraints
 

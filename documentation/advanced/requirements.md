@@ -195,7 +195,7 @@ A provided temporary is immutable: to provide a mutable value, declare it with `
 
 A function calling `addBreadcrumb` without providing `Trace` itself must declare both `requires trace: Trace` and `mutates trace`.
 
-A call that mutates a requirement has the same consequences as a call that mutates an argument: it invalidates the local references into the provided value (`use first = trace.breadcrumbs[0]` must be declared again after `addBreadcrumb`), and the place passed to a `mutates` parameter of the call can't overlap a requirement the callee uses.
+A call that mutates a requirement has the same consequences as a call that mutates an argument: it invalidates the local references into the provided value (`use first = trace.breadcrumbs[0]` must be declared again after `addBreadcrumb`), and the place passed to a `mutates` parameter of the call can't overlap a requirement the callee uses. A lambda follows the same rule (`REF013`): it cannot use a place directly and change it through a requirement.
 
 ## Requirements and function values
 

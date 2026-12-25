@@ -82,7 +82,8 @@ impl<'tree> Checker<'tree> {
 			}
 			parameters.push(parameter);
 		}
-		let written = signature.result_type?;
+		// The parser reads the function type of a union member as a lambda.
+		let written = signature.result_type.unwrap_or(signature.body);
 		start.access.parameters = parameters.len();
 		self.dependent_parameters(&mut start, signature.parameters)?;
 		self.declare_requirements(&mut start, &signature.requirements)?;

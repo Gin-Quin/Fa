@@ -3,7 +3,7 @@
 
 use fa_parser::SourceSpan;
 
-use super::{Access, AccessState, Root};
+use super::{Access, AccessState, Code, Root};
 use crate::check::{Checker, checked_body};
 use crate::checked::{ExpressionKind, IndexInput, LocalId, Statement, Type};
 use crate::codes;
@@ -23,9 +23,10 @@ impl Access {
 		self.result = None;
 	}
 
-	fn only_requirements(&mut self) {
+	fn without_parameters(&mut self) {
 		self.changes
-			.retain(|e| matches!(e.root, Root::Requirement(_)));
+			.retain(|e| !matches!(e.root, Root::Parameter(_)));
+		self.loans.clear();
 		self.dependencies.clear();
 		self.result = None;
 	}
@@ -270,9 +271,14 @@ impl<'tree> Checker<'tree> {
 		let span = function.span();
 		let mut providers = Vec::new();
 		let mut hidden = signature.contract.access.clone();
-		hidden.only_requirements();
+		hidden.without_parameters();
 		self.supply_requirements(body, &hidden, &mut providers, span)?;
-		self.check_dependencies(body, &hidden, &providers)?;
+		// The callback can reach a provider by another name, like the callee of a call here.
+		let mut call = body.clone();
+		self.capture_effects(&mut call, &function, &providers, span)?;
+		self.apply_access(&mut call, &hidden, &providers, span)?;
+		let code = Code::of(body, &self.types, &function.expression);
+		self.exclusive_call(body, &hidden, &providers, code, span);
 		let writes = self.provided_writes(body, &function, &hidden, &providers, span)?;
 
 		signature.contract.access.remove_requirements();

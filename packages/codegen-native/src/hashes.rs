@@ -5,7 +5,7 @@ use fa_ir::{Range, Type};
 use crate::arrays::{POSITION, item_type};
 use crate::floats::is_float;
 use crate::integers::hull;
-use crate::layout::{Layout, Number, TAG, field_offset, integers};
+use crate::layout::{Layout, Number, field_offset, integers, tag_type};
 use crate::llvm::{Machine, Word};
 use crate::module::Writer;
 use crate::runtime::{self, WORD};
@@ -88,7 +88,7 @@ impl Writer<'_, '_> {
 		self.store(&Word::new(WORD, 0), &total);
 		match value_type {
 			Type::Union(alternatives) => {
-				let tag = self.load(TAG, address);
+				let tag = self.load(tag_type(alternatives), address);
 				let tag = self.result(WORD, format_args!("zext {tag} to {WORD}"));
 				self.each_alternative(value_type, address, |writer, part, payload| {
 					// Integers of the two kinds can be equal.

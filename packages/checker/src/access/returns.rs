@@ -402,6 +402,19 @@ impl<'tree> Checker<'tree> {
 			}
 		};
 		let owner = self.owner_expression((local, ty), &result.steps, span)?;
+		let designated = result.selection.owner;
+		if !self.types.same_storage(owner.value_type, designated) {
+			self.error(
+				codes::REFERENCE_TYPE,
+				format!(
+					"The result refers to a place in {}, but the argument holds {}",
+					self.describe(designated),
+					self.describe(owner.value_type)
+				),
+				span,
+			);
+			return None;
+		}
 		let argument = |i: usize| {
 			let mut expr = &call.expression;
 			while let ExpressionKind::Sequence(block) = &expr.kind {

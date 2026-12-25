@@ -1,0 +1,39 @@
+-- A callback reaches a place directly or through a requirement, never both ways when it changes it.
+type Store = { items: Array<String>, reads: Integer }
+type Trace = { lines: Array<String> }
+function count = () requires store: Store mutates store.reads => { store.reads += 1 }
+function show = () requires store: Store => console.log(store.items)
+function log = (text: String) requires trace: Trace mutates trace.lines => trace.lines.push(text)
+function run = (action: () => Void) => { action() }
+
+mutable shared = Store { items = [], reads = 0 }
+function local = () mutates shared => {
+	mutable own = Store { items = ["a"], reads = 0 }
+	mutable trace = Trace { lines = [] }
+	provide Store = own
+	provide Trace = trace
+	run(count)
+	run(() => {
+		count()
+		log("counted")
+		show()
+	})
+	run(() => {
+		show()
+		console.log(own.items)
+	})
+	run(() => { -- error: REF013
+		own.items.push("b")
+		show()
+	})
+	run(() => { -- error: REF013
+		count()
+		console.log(own.reads)
+	})
+	provide Store = shared
+	run(() => { -- error: REF013
+		count()
+		shared.items.push("c")
+	})
+}
+local()

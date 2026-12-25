@@ -54,6 +54,41 @@ impl Types {
 		active.pop();
 		changed
 	}
+
+	/// Whether a place of one type can be written as the other. The engines hold both in the
+	/// same form: a record keeps the order of its fields, a recursive type and an object
+	/// alternative keep their declaration.
+	pub(crate) fn same_storage(&self, left: Type, right: Type) -> bool {
+		if left == right {
+			return true;
+		}
+		if [left, right]
+			.iter()
+			.any(|&ty| self.recursive_name(ty).is_some() || self.has_object_choice(ty))
+		{
+			return false;
+		}
+		match (left, right) {
+			(Type::Object(a), Type::Object(b)) => {
+				let (a, b) = (self.fields(a), self.fields(b));
+				a.len() == b.len()
+					&& a.iter().zip(b).all(|(a, b)| {
+						a.name == b.name && self.same_storage(a.value_type, b.value_type)
+					})
+			}
+			(Type::Array(a), Type::Array(b)) => {
+				a.storage == b.storage && self.same_storage(self.item_type(a), self.item_type(b))
+			}
+			(Type::Table(a), Type::Table(b)) => {
+				a.kind == b.kind && self.same_storage(self.table_item(a), self.table_item(b))
+			}
+			(Type::Union(_), Type::Union(_)) => {
+				let (a, b) = (self.members(&left), self.members(&right));
+				a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| self.same_storage(a, b))
+			}
+			_ => self.accepts(left, right) && self.accepts(right, left),
+		}
+	}
 }
 
 impl<'tree> Checker<'tree> {

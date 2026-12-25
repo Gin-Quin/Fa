@@ -10,7 +10,9 @@ use fa_ir::{FunctionId, FunctionType, Kind, Type};
 use crate::closures::Capture;
 use crate::comparison::Equality;
 use crate::integers::Bounded;
-use crate::layout::{Layout, Number, TAG, VIEW_OFFSET, field_offset, integers, payload_offset};
+use crate::layout::{
+	Layout, Number, VIEW_OFFSET, field_offset, integers, payload_offset, tag_type,
+};
 use crate::llvm::{BOOLEAN, Word, list, quoted};
 use crate::module::{Module, SHARED, Writer};
 use crate::printing::Context;
@@ -314,7 +316,7 @@ impl Writer<'_, '_> {
 				let Some(tag) = pair(transfer, from, from, to) else {
 					return unsupported(format_args!("storing {from} in {to}"));
 				};
-				self.store(&Word::new(TAG, tag), target);
+				self.store(&Word::new(tag_type(alternatives), tag), target);
 				let payload = self.offset(target, payload_offset(to));
 				self.transfer(transfer, from, source, &alternatives[tag], &payload)
 			}
@@ -373,7 +375,7 @@ impl Writer<'_, '_> {
 
 	pub fn store_tag(&mut self, union: &Type, kind: Kind<'_>, target: &Word) {
 		let tag = tag_of(union, kind);
-		self.store(&Word::new(TAG, tag), target);
+		self.store(&Word::new(tag_type(union.alternatives()), tag), target);
 	}
 
 	/// Writes a value without bytes, such as `none`, as a value of `to`.
@@ -422,9 +424,10 @@ impl Writer<'_, '_> {
 		tag: usize,
 		target: &Word,
 	) -> Result<()> {
-		self.store(&Word::new(TAG, tag), target);
+		let alternatives = to.alternatives();
+		self.store(&Word::new(tag_type(alternatives), tag), target);
 		let payload = self.offset(target, payload_offset(to));
-		self.store_as(value, from, &to.alternatives()[tag], &payload)
+		self.store_as(value, from, &alternatives[tag], &payload)
 	}
 
 	/// Runs `write` for a condition that holds and for one that does not.
@@ -463,7 +466,7 @@ impl Writer<'_, '_> {
 		address: &Word,
 		mut write: impl FnMut(&mut Self, &Type, &Word) -> Result<()>,
 	) -> Result<()> {
-		let tag = self.load(TAG, address);
+		let tag = self.load(tag_type(union.alternatives()), address);
 		let payload = self.offset(address, payload_offset(union));
 		let end = self.label();
 		let cases: Vec<_> = (0..union.alternatives().len())
@@ -484,7 +487,7 @@ impl Writer<'_, '_> {
 
 	/// Whether a union holds the alternative of a kind.
 	pub fn holds(&mut self, union: &Type, address: &Word, kind: Kind<'_>) -> Word {
-		let tag = self.load(TAG, address);
+		let tag = self.load(tag_type(union.alternatives()), address);
 		let expected = tag_of(union, kind);
 		self.result(BOOLEAN, format_args!("icmp eq {tag}, {expected}"))
 	}

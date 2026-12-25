@@ -1,0 +1,30 @@
+type Point = { x: Integer }
+type Circle = { radius: Integer }
+type Line = { points: Array<Point> }
+function shift = (points: Array<Point>): Point mutates points[..].x => {
+	for point in points { point.x += 1 }
+	Point { x = 0 }
+}
+function add = (points: Array<Point>): Point mutates points => {
+	points.push(Point { x = 9 })
+	Point { x = 0 }
+}
+function show = (...points: Point) => console.log(points)
+mutable points = [Point { x = 1 }, Point { x = 2 }]
+
+-- The call reads each argument after the last one has run, a spread one too.
+show(points[1], shift(points)) -- prints: [{ x = 3 }, { x = 0 }]
+show(...points, shift(points)) -- prints: [{ x = 3 }, { x = 4 }, { x = 0 }]
+let stored = show
+stored(points[1], shift(points)) -- prints: [{ x = 5 }, { x = 0 }]
+show(...points, add(points))     -- prints: [{ x = 4 }, { x = 5 }, { x = 9 }, { x = 0 }]
+
+-- A spread collection of another layout is converted for the parameter.
+function count = (...shapes: Circle | Line): Integer => {
+	mutable circles = 0
+	for shape in shapes { if shape is Circle { circles += shape.radius } }
+	circles + shapes.length
+}
+let lines = [Line { points = [] }]
+let circles = [Circle { radius = 5 }]
+console.log(count(Circle { radius = 7 }, ...lines, ...circles)) -- prints: 15

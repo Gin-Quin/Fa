@@ -94,12 +94,12 @@ impl<'tree> Checker<'tree> {
 		mut bindings: Option<&mut Vec<Statement>>,
 	) -> Option<Value> {
 		let item = self.types.array_item(array)?;
-		if !mutable && self.types.ownership(item) == Category::Ordinary {
+		if !mutable && !self.types.may_have_places(item) {
 			return self.array_literal(body, tail, span, Wants::Type(array));
 		}
 		let mut values = Vec::<VariadicItem>::new();
+		let mut sources = Vec::new();
 		let mut effects = Effects::NONE;
-		let mut length = Interval::exact(0);
 		for &index in tail {
 			let spread = syntax::spread(self.tree, index);
 			let expected = if spread.is_some() { array } else { item };
@@ -110,9 +110,9 @@ impl<'tree> Checker<'tree> {
 			} else {
 				Wants::Type(expected)
 			};
-			let value = self.after_arguments(
+			let mut value = self.after_arguments(
 				body,
-				values.iter().map(|item| &item.value),
+				sources.iter().map(|source: &Value| &source.expression),
 				|checker, body| checker.value(body, spread.unwrap_or(index), wants),
 			)?;
 			self.check_borrowed_input(body, &value);
@@ -124,14 +124,9 @@ impl<'tree> Checker<'tree> {
 					.chain([value.expression]);
 				return Some(Value::stopped_operands(prefix, effects, span));
 			}
-			let ty = value.value_type();
-			let start = length;
 			if spread.is_some() {
-				if !self
-					.types
-					.collection_item(ty)
-					.is_some_and(|element| self.types.accepts(item, element))
-				{
+				let element = self.spread_type(&value)?;
+				if !self.types.accepts(item, element) {
 					self.error(
 						codes::TYPE_MISMATCH,
 						"Spread a collection with compatible elements",
@@ -147,12 +142,11 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
-				let range = value.side().interval;
-				length.minimum += range.minimum;
-				length.maximum += range.maximum;
-			} else {
-				length = length.plus(1);
+				if self.types.changes_records(element, item) {
+					value = self.collect_items(body, value, array)?;
+				}
 			}
+			sources.push(value.clone());
 			if mutable
 				&& crate::iteration::place_root(&value.expression).is_none()
 				&& !self.fresh_input(body, &value.expression)
@@ -170,7 +164,7 @@ impl<'tree> Checker<'tree> {
 				{
 					self.borrow_argument(body, value, statements)?
 				} else {
-					self.bind_argument(body, ty, value, statements)?
+					self.bind_argument(body, value.value_type(), value, statements)?
 				};
 				self.local_value(body, local, span)?.expression
 			} else {
@@ -179,9 +173,23 @@ impl<'tree> Checker<'tree> {
 			values.push(VariadicItem {
 				value: expression,
 				spread: spread.is_some(),
-				start,
-				end: length,
+				start: Interval::exact(0),
+				end: Interval::exact(0),
 			});
+		}
+		// The call reads each collection after the last argument has run.
+		let mut length = Interval::exact(0);
+		for (part, mut source) in values.iter_mut().zip(sources) {
+			part.start = length;
+			if part.spread {
+				self.measure(body, &mut source);
+				let range = source.side().interval;
+				length.minimum += range.minimum;
+				length.maximum += range.maximum;
+			} else {
+				length = length.plus(1);
+			}
+			part.end = length;
 		}
 		Some(Value::new(ExpressionKind::Gather(values), array, span).with(Some(length), effects))
 	}

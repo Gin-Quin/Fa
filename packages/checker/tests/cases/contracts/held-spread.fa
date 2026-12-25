@@ -1,0 +1,11 @@
+-- The call reads a spread collection after its last argument has run.
+function second = (...rows: Array<Integer>): Integer
+	where rows.length > 1
+=> rows[1].length
+function dropped = () => {
+	mutable rows = [[1], [2]]
+	second(...rows, do { -- error: E-CONTRACT-1
+		rows.clear()
+		[3]
+	})
+}

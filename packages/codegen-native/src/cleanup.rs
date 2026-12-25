@@ -150,8 +150,9 @@ impl<'a> Body<'_, 'a> {
 
 	/// The statement `drop`: the memory goes back at once.
 	pub fn drop_local(&mut self, local: LocalId, destructor: Option<FunctionId>) -> Result<()> {
-		if let Some(destructor) = destructor {
-			self.destroy_local(local, destructor)?;
+		match destructor {
+			Some(destructor) => self.destroy_local(local, destructor)?,
+			None => self.set_live(local, false),
 		}
 		let value_type = &self.function.local(local).value_type;
 		let layout = Layout::of(value_type);

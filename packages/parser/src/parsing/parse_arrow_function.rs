@@ -152,7 +152,7 @@ fn parse_arrow_body(context: &mut Context<'_>, is_type: bool, stop_at: &[TokenKi
 	} else {
 		parse_expression(
 			context,
-			Priority::None,
+			Priority::Comma,
 			ExpressionContext::expression(),
 			stop_at,
 		)

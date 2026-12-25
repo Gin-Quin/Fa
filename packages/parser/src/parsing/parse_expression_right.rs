@@ -647,7 +647,8 @@ fn parse_operand(context: &mut Context<'_>, priority: Priority, stop_at: &[Token
 }
 
 /// `expression catch error => handler`, the handler being a block or an expression that
-/// extends as far as possible, like a lambda body.
+/// extends as far as possible, like a lambda body. A comma ends both: it separates the items
+/// around them.
 fn parse_catch(context: &mut Context<'_>, left: usize, stop_at: &[TokenKind]) -> usize {
 	let catch_token = context.token();
 	context.go_to_next_token();
@@ -684,7 +685,7 @@ fn parse_catch(context: &mut Context<'_>, left: usize, stop_at: &[TokenKind]) ->
 	let handler = if context.kind() == TokenKind::BracesOpen {
 		parse_block(context, "catch")
 	} else {
-		parse_operand(context, Priority::None, stop_at)
+		parse_operand(context, Priority::Comma, stop_at)
 	};
 
 	let start = context.span(left).start;

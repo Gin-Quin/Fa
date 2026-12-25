@@ -220,6 +220,16 @@ fn catch_handler_extends_to_the_right() {
 }
 
 #[test]
+fn a_comma_ends_a_handler_and_a_lambda_body() {
+	assert_statement("(a() catch _ => 1, 2)", "(((a() catch _ => 1), 2))");
+	assert_statement(
+		"(1, a() catch _ => 2 + 3, 4)",
+		"((1, (a() catch _ => (2 + 3)), 4))",
+	);
+	assert_statement("(1, (x) => x, 2)", "((1, (x) => x, 2))");
+}
+
+#[test]
 fn try_and_catch_on_the_same_expression_is_an_error() {
 	assert_has_error("try a // b catch error => 0");
 }

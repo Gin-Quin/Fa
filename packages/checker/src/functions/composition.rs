@@ -4,6 +4,7 @@
 use fa_parser::SourceSpan;
 
 use super::DefaultArgument;
+use crate::access::Access;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	Body as CheckedBody, Callee, ExpressionKind, FunctionId, FunctionType, IntegerBase, LocalId,
@@ -302,7 +303,7 @@ impl<'tree> Checker<'tree> {
 		Some(signatures)
 	}
 
-	fn chain_access(&self, signatures: &[FunctionType]) -> Box<crate::access::Access> {
+	fn chain_access(&self, signatures: &[FunctionType]) -> Box<Access> {
 		let mut access = signatures[0].contract.access.clone();
 		for step in &signatures[1..] {
 			access.then(&step.contract.access);

@@ -13,7 +13,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::functions::LocalFunction;
-use crate::scopes::Body;
+use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, Parameter, View};
 use crate::values::{Value, Wants};
 
@@ -753,7 +753,7 @@ impl<'tree> Checker<'tree> {
 				})
 			})?,
 		};
-		let mut scope = Body::new(crate::scopes::ReturnRule::NotWritten);
+		let mut scope = Body::new(ReturnRule::NotWritten);
 		let value = self.typed(&mut scope, value, Wants::Type(ty), false)?;
 		let callback = self.generics.callbacks.get_mut(&id)?;
 		let position = self.types.callback_slot(id, ty);

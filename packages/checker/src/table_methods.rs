@@ -5,8 +5,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Index, Integer, LocalId,
-	ObjectPart, PathStep, Statement, TableId, TableKind, Type,
+	Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Index, IndexInput, Integer,
+	LocalId, ObjectPart, PathStep, Statement, TableId, TableKind, Type,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -158,7 +158,7 @@ impl<'tree> Checker<'tree> {
 			position.block.statements.splice(..0, prefix);
 			let index = position.into_value(span);
 			let optional = name == "get";
-			let input = Some(crate::checked::IndexInput::MapSlot {
+			let input = Some(IndexInput::MapSlot {
 				table: source,
 				key: key?,
 				optional,

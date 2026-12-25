@@ -316,9 +316,7 @@ impl<'tree> Checker<'tree> {
 			(codes::CERTAIN_OVERFLOW, "")
 		};
 		let destination = self.describe(Type::Integer(destination));
-		let message = if interval.minimum == crate::checked::Integer::MIN
-			|| interval.maximum == crate::checked::Integer::MAX
-		{
+		let message = if interval.minimum == Integer::MIN || interval.maximum == Integer::MAX {
 			format!("This result is always outside {destination}{note}")
 		} else if interval.minimum == interval.maximum {
 			format!("{} doesn't fit in {destination}{note}", interval.minimum)

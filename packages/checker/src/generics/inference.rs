@@ -10,7 +10,7 @@ use crate::checked::{ArrayStorage, Field, FunctionType, Type};
 use crate::codes;
 use crate::scopes::{Body, Rehearsal};
 use crate::syntax::{self, Member, Parameter, View};
-use crate::values::Wants;
+use crate::values::{Value, Wants};
 
 pub enum Usage<'body, 'tree> {
 	Type,
@@ -271,7 +271,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		node: usize,
 		contextual: bool,
-		check: impl FnOnce(&mut Self) -> Option<crate::values::Value>,
+		check: impl FnOnce(&mut Self) -> Option<Value>,
 	) -> Option<Type> {
 		let key = (self.caller, node);
 		// A callback may now have input types that were missing on a previous probe.

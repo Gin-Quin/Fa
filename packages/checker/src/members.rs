@@ -10,12 +10,13 @@ use crate::array_methods::Change;
 use crate::callbacks::Traversal;
 use crate::check::{Checker, conversion_type};
 use crate::checked::{
-	ArrayStorage, BitOperator, ComparisonOperator, ExpressionKind, FloatFunction, Integer,
+	ArrayStorage, BitOperator, ComparisonOperator, ExpressionKind, Field, FloatFunction, Integer,
 	IntegerBase, StringOperation, StringSearch, TemplatePart, Type,
 };
 use crate::codes;
 use crate::functions::MethodCall;
 use crate::integer_methods::IntegerMethod;
+use crate::intervals::Interval;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Value, Wants};
@@ -297,8 +298,7 @@ impl<'tree> Checker<'tree> {
 			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
 				match (value.value_type(), self.text(*name)) {
 					(Type::Object(id), field)
-						if let Some((position, _)) =
-							crate::checked::Field::find(self.types.fields(id), field) =>
+						if let Some((position, _)) = Field::find(self.types.fields(id), field) =>
 					{
 						self.field_access(value.value_type(), *name)?;
 						let field_span = SourceSpan::new(value.span().start, name.span().end);
@@ -383,11 +383,8 @@ impl<'tree> Checker<'tree> {
 					}
 					(Type::Table(id), "includes") => {
 						let argument = self.single_argument("includes", span, arguments, "key")?;
-						let key = self.value(
-							body,
-							argument,
-							crate::values::Wants::Type(self.types.table_key(id)),
-						)?;
+						let key =
+							self.value(body, argument, Wants::Type(self.types.table_key(id)))?;
 						return self.table_membership(
 							body,
 							value.as_ref().clone(),
@@ -659,10 +656,10 @@ impl<'tree> Checker<'tree> {
 					&& let Some(capacity) = id.capacity()
 				{
 					let kind = ExpressionKind::Capacity(Box::new(array.expression), capacity);
-					return Some(Value::new(kind, Type::Integer(self.integer()), span).with(
-						Some(crate::intervals::Interval::exact(capacity)),
-						array.effects,
-					));
+					return Some(
+						Value::new(kind, Type::Integer(self.integer()), span)
+							.with(Some(Interval::exact(capacity)), array.effects),
+					);
 				}
 				// Both engines observe the length. Portable facts only guarantee
 				// nonnegative capacity and room for the initialized items.

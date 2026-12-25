@@ -4,16 +4,17 @@
 use fa_parser::{Name, SourceSpan};
 
 use super::{FunctionEntry, ResultState};
+use crate::access::Code;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	Block, ExpressionKind, Function, FunctionId, FunctionType, FunctionTypeId, Kind, LocalId,
-	Statement, Type,
+	Block, Category, ExpressionKind, Function, FunctionId, FunctionType, FunctionTypeId, Kind,
+	LocalId, Statement, Type,
 };
 use crate::codes;
 use crate::contracts::{Contract, Failure};
 use crate::facts::Side;
 use crate::intervals::Interval;
-use crate::scopes::{Body, LocalKind, LocalState, ReturnRule};
+use crate::scopes::{Body, LocalKind, LocalState, Rehearsal, ReturnRule};
 use crate::syntax::{self, Parameter};
 use crate::values::{CallFact, ConditionOf, Effects, Value};
 
@@ -328,7 +329,7 @@ impl<'tree> Checker<'tree> {
 				body,
 				&signature.contract.access,
 				&values,
-				crate::access::Code::of(body, &function.expression),
+				Code::of(body, &function.expression),
 				span,
 			);
 		}
@@ -443,8 +444,8 @@ impl<'tree> Checker<'tree> {
 		}
 		let span = value.span();
 		if target.result != Type::Void
-			&& self.types.ownership(source.result) == crate::checked::Category::Unique
-			&& self.types.ownership(target.result) != crate::checked::Category::Unique
+			&& self.types.ownership(source.result) == Category::Unique
+			&& self.types.ownership(target.result) != Category::Unique
 		{
 			self.error(
 				codes::UNIQUE_COPY,
@@ -576,7 +577,7 @@ impl<'tree> Checker<'tree> {
 	) -> FunctionId {
 		// The body of a loop rehearsal is discarded together with its closures.
 		// Their captures still need identifiers that no function shares.
-		if self.loops.rehearsing == Some(crate::scopes::Rehearsal::Loop) {
+		if self.loops.rehearsing == Some(Rehearsal::Loop) {
 			self.discarded_closures += 1;
 			return FunctionId(u32::MAX - self.discarded_closures);
 		}

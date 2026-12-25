@@ -7,6 +7,7 @@ use super::{Access, AccessState, Root};
 use crate::check::{Checker, checked_body};
 use crate::checked::{ExpressionKind, IndexInput, LocalId, Statement, Type};
 use crate::codes;
+use crate::facts::Side;
 use crate::iteration::place_root;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::statements;
@@ -115,7 +116,7 @@ impl<'tree> Checker<'tree> {
 			body.facts.declare(
 				local,
 				range,
-				crate::facts::Side::within(range),
+				Side::within(range),
 				matches!(ty, Type::Union(_)),
 			);
 		}

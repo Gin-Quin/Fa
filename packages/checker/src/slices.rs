@@ -5,8 +5,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, ComparisonOperator, ExpressionKind, Integer, Overflow, Statement,
-	StringRead, Type,
+	ArithmeticOperator, ComparisonOperator, ExpressionKind, Index, IndexInput, Integer, Overflow,
+	Statement, StringRead, Type,
 };
 use crate::codes;
 use crate::indices::Bounds;
@@ -54,8 +54,8 @@ impl Value {
 		}
 		self.expression.kind = ExpressionKind::Index {
 			array: Box::new(source),
-			index: crate::checked::Index::plain(index),
-			input: Some(crate::checked::IndexInput::View(saved)),
+			index: Index::plain(index),
+			input: Some(IndexInput::View(saved)),
 		};
 	}
 }

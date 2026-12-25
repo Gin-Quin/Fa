@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::nodes::{Name, Node};
 use crate::parsing::parse::{parse, parse_shared};
+use crate::source::SourceSpan;
 
 #[test]
 fn children_lists_every_child() {
@@ -132,7 +133,7 @@ fn node_is_small() {
 #[test]
 fn record_sizes() {
 	let node = std::mem::size_of::<Node>();
-	let span = std::mem::size_of::<crate::source::SourceSpan>();
+	let span = std::mem::size_of::<SourceSpan>();
 	println!("parser record sizes: Node={node} SourceSpan={span}");
 	assert_eq!(node, 64);
 	assert_eq!(span, 16);

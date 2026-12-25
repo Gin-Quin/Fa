@@ -9,19 +9,24 @@ use std::path::Path;
 use fa_codebase_parser::{Codebase, Layout};
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
 
+use crate::access::Exclusive;
 use crate::checked::{
-	ArrayStorage, Body as CheckedBody, Executable, IntegerBase, IntegerType, Kind, Local,
-	MAXIMUM_DEPTH, Program, Target, Type, Types, UnionSource,
+	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, Executable, IntegerBase,
+	IntegerType, Kind, Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type,
+	Types, UnionSource,
 };
 use crate::codes;
 use crate::constants::ConstantError;
+use crate::entry::Role;
 use crate::errors::ErrorTypes;
-use crate::functions::FunctionEntry;
+use crate::functions::{Callbacks, FunctionEntry};
+use crate::generics::Generics;
 use crate::intervals::Interval;
 use crate::modules::Modules;
 use crate::modules::Reference;
 use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
+use crate::startup::Globals;
 use crate::syntax::{self, Later, View};
 use crate::{Checked, statements};
 
@@ -29,7 +34,7 @@ pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
 	pub modules: Modules<'tree>,
 	pub target: Target,
-	pub generics: crate::generics::Generics<'tree>,
+	pub generics: Generics<'tree>,
 	/// The definitions of compound and nominal types.
 	pub types: Types,
 	pub error_types: ErrorTypes,
@@ -45,9 +50,9 @@ pub struct Checker<'tree> {
 	pub discarded_closures: u32,
 	/// Type declaration containing the field type or default being read.
 	pub type_scope: Option<usize>,
-	pub globals: crate::startup::Globals,
-	pub exclusive: Vec<crate::access::Exclusive>,
-	pub callbacks: crate::functions::Callbacks,
+	pub globals: Globals,
+	pub exclusive: Vec<Exclusive>,
+	pub callbacks: Callbacks,
 	/// Typed field defaults wait until their owning type is known.
 	pub field_defaults: Vec<(Name, usize, Type, Option<usize>)>,
 	/// Names introduced by top-level declarations, including destructuring.
@@ -203,7 +208,7 @@ fn check_sources<'tree>(
 	// added members to Error, check again with their positions reserved up front.
 	let mut expected = Vec::new();
 	let mut executable = None;
-	let mut callbacks = crate::functions::Callbacks::default();
+	let mut callbacks = Callbacks::default();
 	let mut early = HashSet::new();
 	for _ in 0..MAXIMUM_DEPTH {
 		let mut checker = Checker::new(tree, modules(), target, ErrorTypes::new(expected));
@@ -288,7 +293,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		roots: &[usize],
 		entry: usize,
-	) -> (Option<CheckedBody>, Vec<crate::checked::Test>, Executable) {
+	) -> (Option<CheckedBody>, Vec<Test>, Executable) {
 		let tree = self.tree;
 		self.declare_modules(roots, entry);
 		if self.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
@@ -434,7 +439,7 @@ impl<'tree> Checker<'tree> {
 				span,
 			);
 		} else if prelude_level(text).is_some()
-			&& (text != "arguments" || self.modules.role() == crate::entry::Role::Standalone)
+			&& (text != "arguments" || self.modules.role() == Role::Standalone)
 			&& !self
 				.diagnostics
 				.iter()
@@ -491,7 +496,7 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 		kind: LocalKind,
 		value_type: Option<Type>,
-	) -> Option<crate::checked::LocalId> {
+	) -> Option<LocalId> {
 		let valid = self.valid_name(name);
 		let value_type = value_type.filter(|_| valid);
 		let local =
@@ -506,7 +511,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		kind: LocalKind,
 		value_type: Option<Type>,
-	) -> Option<crate::checked::LocalId> {
+	) -> Option<LocalId> {
 		self.check_binding_at(&text, span);
 		// a module value shares its scope with the functions and the types
 		let is_function =
@@ -737,7 +742,7 @@ impl<'tree> Checker<'tree> {
 					checker.collection_type_function(name, arguments, span)
 				});
 			}
-			if let Some(kind) = crate::checked::TableKind::named(name) {
+			if let Some(kind) = TableKind::named(name) {
 				return self.nested(span, 1, |checker| checker.table_type(kind, arguments, span));
 			}
 			if name == "InlineArray" {
@@ -833,7 +838,7 @@ impl<'tree> Checker<'tree> {
 			View::Optional(inner) => return self.written_optional(inner, span),
 			View::Union(operands) => return self.written_union(operands, span),
 			View::Arithmetic {
-				operator: crate::checked::ArithmeticOperator::Subtract,
+				operator: ArithmeticOperator::Subtract,
 				operands,
 			} => return self.type_difference(operands),
 			View::Object(members) => {
@@ -906,9 +911,7 @@ impl<'tree> Checker<'tree> {
 			return Some(value_type);
 		}
 		match name {
-			_ if let Some(kind) = crate::checked::TableKind::named(name) => {
-				self.table_type(kind, &[], span)
-			}
+			_ if let Some(kind) = TableKind::named(name) => self.table_type(kind, &[], span),
 			"Boolean" => Some(Type::Boolean),
 			"String" => Some(Type::String),
 			"Bytes" => Some(self.bytes()),
@@ -1146,7 +1149,7 @@ impl<'tree> Checker<'tree> {
 	fn finish(
 		&mut self,
 		mut entry: Option<CheckedBody>,
-		mut tests: Vec<crate::checked::Test>,
+		mut tests: Vec<Test>,
 		executable: Executable,
 	) -> Checked {
 		let mut functions: Option<Vec<_>> = self
@@ -1194,7 +1197,7 @@ impl<'tree> Checker<'tree> {
 }
 
 /// The checked body, when every local has a type.
-pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<CheckedBody> {
+pub fn checked_body(body: Body<'_>, block: Block) -> Option<CheckedBody> {
 	let errors = body.errors;
 	let locals = body
 		.locals
@@ -1220,7 +1223,7 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 					projection: body
 						.access
 						.projections
-						.get(&crate::checked::LocalId(position as u32))
+						.get(&LocalId(position as u32))
 						.copied()
 						.map(Box::new),
 					dependent: body
@@ -1232,12 +1235,9 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 					writes_through: body.access.interface.mutates(position)
 						|| body
 							.access
-							.requirement(crate::checked::LocalId(position as u32))
+							.requirement(LocalId(position as u32))
 							.is_some_and(|ty| body.access.interface.writes_requirement(ty))
-						|| body
-							.access
-							.captures
-							.writes(crate::checked::LocalId(position as u32))
+						|| body.access.captures.writes(LocalId(position as u32))
 						|| (matches!(kind, LocalKind::Mutable | LocalKind::ReadOnlyModule(_))
 							&& body.modules.iter().any(|(id, _)| id.0 as usize == position)),
 					name: name.to_string(),
@@ -1248,7 +1248,7 @@ pub fn checked_body(body: Body<'_>, block: crate::checked::Block) -> Option<Chec
 					value_type: body
 						.access
 						.views
-						.get(&crate::checked::LocalId(position as u32))
+						.get(&LocalId(position as u32))
 						.map(|view| view.storage)
 						.unwrap_or(value_type?),
 				})

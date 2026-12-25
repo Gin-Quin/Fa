@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Kind, Statement, Type, UnionSource};
+use crate::checked::{Block, ExpressionKind, Kind, Statement, Type, UnionSource};
 use crate::codes;
 use crate::facts::Facts;
 use crate::intervals::Interval;
@@ -56,11 +56,7 @@ impl BlockValue {
 		self.finish(span, ExpressionKind::Sequence)
 	}
 
-	fn finish(
-		self,
-		span: SourceSpan,
-		expression: impl FnOnce(crate::checked::Block) -> ExpressionKind,
-	) -> Value {
+	fn finish(self, span: SourceSpan, expression: impl FnOnce(Block) -> ExpressionKind) -> Value {
 		// like an `if`, a `do` that drops its value is a statement, whose own code warns
 		let effects = Effects::effect(self.effects.breaks, self.effects.completes);
 		let kind = expression(self.block);

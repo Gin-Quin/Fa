@@ -6,6 +6,7 @@
 
 use fa_parser::{SourceSpan, TypedSyntaxTree};
 
+use crate::access::Access;
 use crate::check::Checker;
 use crate::checked::{ExpressionKind, Integer, LocalId, Type};
 use crate::codes;
@@ -21,7 +22,7 @@ pub(crate) use moments::Moments;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {
-	pub(crate) access: Box<crate::access::Access>,
+	pub(crate) access: Box<Access>,
 	pub(crate) fields: Vec<FieldInput>,
 	pub preconditions: Vec<Clause>,
 	pub guarantees: Vec<Clause>,

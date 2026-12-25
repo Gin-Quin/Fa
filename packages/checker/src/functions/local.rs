@@ -21,7 +21,7 @@ use crate::values::{Effects, Value, Wants};
 pub(crate) struct LocalFunction {
 	/// A local alias of a module declaration uses its ordinary direct call
 	/// binder, which owns its defaults and tracks borrowed parameters.
-	pub alias: Option<crate::checked::FunctionId>,
+	pub alias: Option<FunctionId>,
 	pub public: Type,
 	pub defaults: Vec<Option<DefaultArgument>>,
 	pub borrowed: Vec<bool>,

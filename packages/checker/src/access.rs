@@ -7,9 +7,11 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	self, ArithmeticOperator, Expression, ExpressionKind, FieldPath, Integer, LocalId, Type, Types,
+	self, ArithmeticOperator, Dependent, Expression, ExpressionKind, FieldPath, Integer, LocalId,
+	Returned, Type, Types,
 };
 use crate::codes;
+use crate::contracts::Moments;
 use crate::scopes::Body;
 use crate::values::Value;
 
@@ -38,7 +40,7 @@ pub(crate) struct Access {
 	pub(crate) requirements: Vec<Type>,
 	result: Option<Owner>,
 	projections: Vec<Vec<returns::Projection>>,
-	dependencies: Vec<(usize, crate::checked::Dependent)>,
+	dependencies: Vec<(usize, Dependent)>,
 	changes: Vec<Effect>,
 	/// A module value the receiver lends to a callback for writing.
 	/// Check that callback's other accesses once its code is known.
@@ -372,12 +374,12 @@ pub(crate) struct AccessState {
 	pub(crate) runs_unknown: bool,
 	pub(crate) requirements: Vec<(Type, LocalId)>,
 	pub(crate) captures: Captures,
-	pub(crate) observations: crate::contracts::Moments,
+	pub(crate) observations: Moments,
 	pub(crate) projections: BTreeMap<LocalId, crate::checked::Selection>,
 	saved: BTreeMap<LocalId, Term>,
 	/// The place whose value a temporary argument holds until its call.
 	pub(crate) supplied: BTreeMap<LocalId, (LocalId, Vec<FieldPath>)>,
-	pub(crate) returned: Option<Box<crate::checked::Returned>>,
+	pub(crate) returned: Option<Box<Returned>>,
 	pub(crate) interface: Access,
 	pub(crate) parameters: usize,
 	pub(crate) infer: bool,

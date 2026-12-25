@@ -12,6 +12,7 @@ use crate::checked::{FunctionId, LocalId, Module, ModuleId, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
+use crate::references::ModuleReference;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::Wants;
@@ -23,7 +24,7 @@ mod references;
 #[derive(Default)]
 pub struct Globals {
 	values: HashMap<Name, Declaration>,
-	references: HashMap<Name, crate::references::ModuleReference>,
+	references: HashMap<Name, ModuleReference>,
 	names: Vec<Name>,
 	modules: Vec<Stored>,
 	/// Values of the entry that something needs before their statement. Each

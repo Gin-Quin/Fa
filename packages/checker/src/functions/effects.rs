@@ -12,6 +12,7 @@ use super::cycles::Cycles;
 use super::{DefaultArgument, FunctionEntry, Signature};
 use crate::check::Checker;
 use crate::checked::{FunctionId, Type};
+use crate::codes::RECURSIVE_CALLBACK;
 use crate::values::Value;
 
 /// A call can forward its own callback through an unfinished body. Start
@@ -151,7 +152,7 @@ impl Checker<'_> {
 			return Some(function);
 		}
 		if self.callbacks.rejected.contains(&(span.start, span.end)) {
-			self.error(crate::codes::RECURSIVE_CALLBACK,
+			self.error(RECURSIVE_CALLBACK,
 				"This recursive call can give a mutable module value to the callback. Declare its changes in the callback parameter type", span);
 			return None;
 		}

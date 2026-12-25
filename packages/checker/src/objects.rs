@@ -5,12 +5,14 @@ mod recursion;
 
 use fa_parser::{Name, SourceSpan};
 
+use crate::access::{AccessState, IndexFacts};
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, Field, FieldDefault, FieldPath, Kind, MAXIMUM_DEPTH, ObjectId,
-	ObjectPart, PathStep, Statement, Type,
+	Expression, ExpressionKind, Field, FieldDefault, FieldPath, IndexInput, Kind, LocalId,
+	MAXIMUM_DEPTH, ObjectId, ObjectPart, PathStep, Statement, Type,
 };
 use crate::codes;
+use crate::generics::{Definition, MemberInput};
 use crate::members::{MethodTarget, Receiver};
 use crate::modules::Reference;
 use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
@@ -111,12 +113,7 @@ impl<'tree> Checker<'tree> {
 			return;
 		}
 		if !parameters.is_empty() && state == Resolution::Pending {
-			self.register_generic(
-				name,
-				parent,
-				parameters,
-				crate::generics::Definition::Type { value },
-			);
+			self.register_generic(name, parent, parameters, Definition::Type { value });
 			return;
 		}
 		self.declared_types.push(DeclaredType {
@@ -564,12 +561,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let written = match written {
 			Some(index)
-				if let Some(id) = self.inferred_member(
-					body,
-					index,
-					crate::generics::MemberInput::Fields(members),
-					wants,
-				)? =>
+				if let Some(id) =
+					self.inferred_member(body, index, MemberInput::Fields(members), wants)? =>
 			{
 				Some(Type::Tagged(id))
 			}
@@ -1079,8 +1072,7 @@ impl<'tree> Checker<'tree> {
 				// index or the value of the assignment has a chance to run.
 				if let Some(input) = input.take() {
 					let (local, value) = match input {
-						crate::checked::IndexInput::View(_)
-						| crate::checked::IndexInput::Returned { .. } => {
+						IndexInput::View(_) | IndexInput::Returned { .. } => {
 							self.error(
 								codes::EXPECTED_PLACE,
 								"Name the reference with `use` before writing through it",
@@ -1088,7 +1080,7 @@ impl<'tree> Checker<'tree> {
 							);
 							return None;
 						}
-						crate::checked::IndexInput::Length(local) => (
+						IndexInput::Length(local) => (
 							local,
 							Expression {
 								kind: ExpressionKind::Length(array.clone()),
@@ -1096,12 +1088,13 @@ impl<'tree> Checker<'tree> {
 								span: array.span,
 							},
 						),
-						crate::checked::IndexInput::MapSlot { table, key, .. } => {
-							index.facts = crate::access::IndexFacts::map_key(body, *key);
+						IndexInput::MapSlot { table, key, .. } => {
+							index.facts = IndexFacts::map_key(body, *key);
 							(table, (**array).clone())
 						}
-						crate::checked::IndexInput::Within(local)
-						| crate::checked::IndexInput::Find(local) => (local, (**array).clone()),
+						IndexInput::Within(local) | IndexInput::Find(local) => {
+							(local, (**array).clone())
+						}
 					};
 					declarations.push(Statement::Declare { local, value });
 				}
@@ -1119,7 +1112,7 @@ impl<'tree> Checker<'tree> {
 						..*operand
 					};
 					let value = std::mem::replace(operand, held);
-					crate::access::AccessState::remember(body, local, &value);
+					AccessState::remember(body, local, &value);
 					declarations.push(Statement::Declare { local, value });
 				}
 				path.push(PathStep::Index(array.value_type, index.clone()));
@@ -1318,7 +1311,7 @@ impl<'tree> Checker<'tree> {
 		subject: Value,
 		span: SourceSpan,
 		calls: bool,
-		test: impl FnOnce(&mut Self, &mut Body<'tree>, crate::checked::LocalId) -> Option<Value>,
+		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
 	) -> Option<Value> {
 		if let ExpressionKind::Local(local) = subject.expression.kind {
 			return test(self, body, local);

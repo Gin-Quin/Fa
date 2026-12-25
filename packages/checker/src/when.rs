@@ -7,11 +7,14 @@ use fa_parser::nodes::{WhenBranch, WhenBranchPattern};
 use crate::branches::{BranchTest, ChainEnd};
 use crate::check::Checker;
 use crate::checked::{
-	ComparisonOperator, ExpressionKind, IntegerType, Kind, LocalId, Statement, TaggedId, Type,
+	ComparisonOperator, ExpressionKind, Integer, IntegerType, Kind, LocalId, Statement, TaggedId,
+	Type,
 };
 use crate::codes;
+use crate::generics::MemberInput;
 use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
+use crate::modules::Reference;
 use crate::scopes::{Body, LocalKind};
 use crate::statements;
 use crate::syntax::{self, Bound, LogicOperator, Pattern};
@@ -738,7 +741,7 @@ impl<'tree> Checker<'tree> {
 				if let Some(id) = self.inferred_member(
 					body,
 					index,
-					crate::generics::MemberInput::Bare,
+					MemberInput::Bare,
 					Wants::Type(patterns.subject_type),
 				)? {
 					patterns.member = Some(id);
@@ -748,13 +751,11 @@ impl<'tree> Checker<'tree> {
 					return None;
 				};
 				let qualifier = match self.qualified(Some(body), operands)? {
-					Some((crate::modules::Reference::Type(owner), len))
-						if len == operands.len() =>
-					{
+					Some((Reference::Type(owner), len)) if len == operands.len() => {
 						let ty = self.resolved(owner, span)?;
 						return self.type_pattern(body, patterns, ty, span);
 					}
-					Some((crate::modules::Reference::Type(owner), _)) => self.resolved(owner, span),
+					Some((Reference::Type(owner), _)) => self.resolved(owner, span),
 					_ => self.type_qualifier(body, first),
 				};
 				let Some(qualifier) = qualifier else {
@@ -1265,7 +1266,7 @@ impl<'tree> Checker<'tree> {
 	}
 }
 
-fn integer_literal(value: &Value) -> Option<crate::checked::Integer> {
+fn integer_literal(value: &Value) -> Option<Integer> {
 	match value.expression.kind {
 		ExpressionKind::Integer(number) => Some(number),
 		_ => None,

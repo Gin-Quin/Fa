@@ -12,6 +12,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::contracts::Contract;
+use crate::generics::Usage;
 use crate::scopes::Body;
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
@@ -365,7 +366,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let value = if let Some((local, _, _)) = self.callback_at(body, index) {
-			let usage = crate::generics::Usage::Callback(&parameters, result);
+			let usage = Usage::Callback(&parameters, result);
 			let value = self.callback_instance(body, index, usage)?;
 			body.mark_read(local);
 			value
@@ -376,7 +377,7 @@ impl<'tree> Checker<'tree> {
 				template,
 				explicit.unwrap_or_default(),
 				span,
-				crate::generics::Usage::Callback(&parameters, result),
+				Usage::Callback(&parameters, result),
 			)?;
 			self.function_value(function, span)?
 		} else if syntax::lambda(self.tree, index) {

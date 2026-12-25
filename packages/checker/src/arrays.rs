@@ -2,14 +2,17 @@
 
 use fa_parser::SourceSpan;
 
+use crate::access::IndexFacts;
 use crate::array_methods::Change;
+use crate::callbacks::Traversal;
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, ArrayStorage, Block, ExpressionKind, IndexInput, IntegerBase, LocalId, Statement,
-	TableKind, Type,
+	ArrayId, ArrayStorage, Block, ExpressionKind, Index, IndexInput, IntegerBase, LocalId,
+	Statement, TableKind, Type,
 };
 use crate::codes;
 use crate::constants::ConstantError;
+use crate::facts::Proof;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
 use crate::iteration::place;
@@ -311,7 +314,7 @@ impl<'tree> Checker<'tree> {
 			length.expression.kind = ExpressionKind::Local(local);
 			length.effects = Effects::NONE;
 		}
-		let facts = crate::access::IndexFacts::selected(body, &index, array.side());
+		let facts = IndexFacts::selected(body, &index, array.side());
 		let position = self.checked_position(body, length, index, bounds, "[]")?;
 		let mut item = Value::array_read(array, local, position, self.types.item_type(id), span);
 		item.index_facts(facts);
@@ -359,7 +362,7 @@ impl<'tree> Checker<'tree> {
 		index: Value,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let facts = crate::access::IndexFacts::selected(body, &index, array.side());
+		let facts = IndexFacts::selected(body, &index, array.side());
 		let index_span = index.span();
 		let (source, length) = self.found_length(body, &array)?;
 		let position = self.held(body, index, span, |checker, body, local| {
@@ -402,13 +405,8 @@ impl<'tree> Checker<'tree> {
 			collection.value_type(),
 			collection.span(),
 		);
-		let position = self.traverse_collection(
-			body,
-			saved,
-			crate::callbacks::Traversal::FindIndex,
-			arguments,
-			span,
-		)?;
+		let position =
+			self.traverse_collection(body, saved, Traversal::FindIndex, arguments, span)?;
 		let result = self.optional(self.types.collection_item(collection.value_type())?);
 		Some(collection.indexed(Some(IndexInput::Find(source)), position, result, span))
 	}
@@ -428,7 +426,7 @@ impl<'tree> Checker<'tree> {
 		let index = self.value(body, argument, Wants::Type(integer))?;
 		self.measure(body, &mut array);
 		let bounds = Bounds::new(body, array.side(), index.side(), false);
-		let facts = crate::access::IndexFacts::selected(body, &index, array.side());
+		let facts = IndexFacts::selected(body, &index, array.side());
 		let (source, length) = self.found_length(body, &array)?;
 		let offset = self.held(body, index, span, |checker, body, input| {
 			let index = checker.local_value(body, input, span)?;
@@ -436,11 +434,9 @@ impl<'tree> Checker<'tree> {
 			let position = checker.normalized(length, index)?;
 			let missing = Value::integer((-1).into(), integer, span);
 			Some(match bounds.proof() {
-				crate::facts::Proof::Always => position,
-				crate::facts::Proof::Never => missing,
-				crate::facts::Proof::Unknown => {
-					Value::choice(valid, position, missing, integer, span)
-				}
+				Proof::Always => position,
+				Proof::Never => missing,
+				Proof::Unknown => Value::choice(valid, position, missing, integer, span),
 			})
 		})?;
 		let result = self.optional(self.types.item_type(id));
@@ -483,7 +479,7 @@ impl Value {
 		array.indexed(length.map(IndexInput::Length), index, item, span)
 	}
 
-	fn index_facts(&mut self, facts: crate::access::IndexFacts) {
+	fn index_facts(&mut self, facts: IndexFacts) {
 		let ExpressionKind::Index { index, .. } = &mut self.expression.kind else {
 			unreachable!()
 		};
@@ -497,12 +493,12 @@ impl Value {
 		item: Type,
 		span: SourceSpan,
 	) -> Self {
-		let facts = crate::access::IndexFacts::at(index.side());
+		let facts = IndexFacts::at(index.side());
 		let effects = self.effects.then(index.effects);
 		let kind = ExpressionKind::Index {
 			array: Box::new(self.expression),
 			input,
-			index: Box::new(crate::checked::Index {
+			index: Box::new(Index {
 				operand: index.expression,
 				facts,
 			}),

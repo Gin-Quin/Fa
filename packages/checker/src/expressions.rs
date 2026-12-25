@@ -10,6 +10,8 @@ use crate::checked::{
 	Target, TemplatePart, Type, UnionId,
 };
 use crate::codes;
+use crate::entry::Role;
+use crate::generics::{MemberInput, Usage};
 use crate::intervals::Interval;
 use crate::scopes::{Body, OffsetRule, ReturnRule};
 use crate::statements;
@@ -562,14 +564,12 @@ impl<'tree> Checker<'tree> {
 			return self.callback_argument(body, id, index);
 		}
 		if let Some((local, _, _)) = self.callback_at(body, index) {
-			let usage = crate::generics::Usage::Reference(wants);
+			let usage = Usage::Reference(wants);
 			let value = self.callback_instance(body, index, usage)?;
 			body.mark_read(local);
 			return Some(value);
 		}
-		if let Some(id) =
-			self.inferred_member(body, index, crate::generics::MemberInput::Bare, wants)?
-		{
+		if let Some(id) = self.inferred_member(body, index, MemberInput::Bare, wants)? {
 			return self.bare_member(id, span);
 		}
 		if let Some((template, explicit)) = self.generic_at(Some(body), index) {
@@ -581,7 +581,7 @@ impl<'tree> Checker<'tree> {
 				template,
 				explicit.unwrap_or_default(),
 				span,
-				crate::generics::Usage::Reference(wants),
+				Usage::Reference(wants),
 			)?;
 			return self.function_value(id, span);
 		}
@@ -1129,8 +1129,8 @@ impl<'tree> Checker<'tree> {
 				return self.read_module(body, declaration, span);
 			}
 			if text == "arguments"
-				&& body.return_rule == crate::scopes::ReturnRule::TopLevel
-				&& self.modules.role() == crate::entry::Role::Standalone
+				&& body.return_rule == ReturnRule::TopLevel
+				&& self.modules.role() == Role::Standalone
 			{
 				return Some(self.program_arguments(span));
 			}

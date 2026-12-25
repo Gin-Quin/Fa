@@ -3,7 +3,10 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, Index, ObjectPart, TableId, TableKind, Type};
+use crate::checked::{
+	Expression, ExpressionKind, Index, IndexInput, ObjectPart, TableId, TableKind, TemplatePart,
+	Type,
+};
 use crate::codes;
 use crate::facts::{Condition, Origin, Side};
 use crate::intervals::Interval;
@@ -248,12 +251,12 @@ impl<'tree> Checker<'tree> {
 		};
 		let kind = ExpressionKind::Index {
 			array: Box::new(map.expression),
-			input: Some(crate::checked::IndexInput::MapSlot {
+			input: Some(IndexInput::MapSlot {
 				table: source,
 				key: identity,
 				optional: false,
 			}),
-			index: crate::checked::Index::plain(position.expression),
+			index: Index::plain(position.expression),
 		};
 		let item = Value::new(kind, self.types.table_item(id), span)
 			.with(None, map.effects.then(position.effects));
@@ -273,10 +276,7 @@ impl<'tree> Checker<'tree> {
 			checker.held(body, position, span, |checker, body, local| {
 				let position = checker.local_value(body, local, span)?;
 				let present = checker.key_found(position.clone(), span)?;
-				let text =
-					ExpressionKind::Template(vec![crate::checked::TemplatePart::Expression(
-						key.expression,
-					)]);
+				let text = ExpressionKind::Template(vec![TemplatePart::Expression(key.expression)]);
 				let field = Value::new(text, Type::String, span);
 				let failure =
 					checker.operation_failure(body, "[]", "KeyNotFound", vec![field], span)?;

@@ -11,13 +11,17 @@ use fa_parser::{Name, SourceSpan};
 
 pub(crate) use self::shared::detach;
 use self::targets::Target;
+use crate::access::{Access, StructuralView};
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
+use crate::checked::{
+	Expression, ExpressionKind, FieldPath, Index, IndexInput, Integer, LocalId, PathStep,
+	Selection, Statement, Type, Types,
+};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::iteration::{optional_place, overlaps, place, unclear};
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::statements;
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
@@ -35,7 +39,7 @@ pub enum Change {
 	RetainItems,
 	Capacity,
 	Table {
-		key: Box<crate::checked::Index>,
+		key: Box<Index>,
 		removed: bool,
 	},
 }
@@ -161,7 +165,7 @@ pub(crate) struct Reference {
 pub(crate) struct ModuleReference {
 	pub owner: Name,
 	reference: Reference,
-	view: Option<crate::access::StructuralView>,
+	view: Option<StructuralView>,
 }
 
 impl ModuleReference {
@@ -251,13 +255,9 @@ impl References {
 		self.0.get(&local).map(|reference| reference.root)
 	}
 
-	pub(crate) fn selection(
-		&self,
-		alias: LocalId,
-		owner: Type,
-	) -> Option<crate::checked::Selection> {
+	pub(crate) fn selection(&self, alias: LocalId, owner: Type) -> Option<Selection> {
 		let reference = self.0.get(&alias)?;
-		Some(crate::checked::Selection {
+		Some(Selection {
 			owner,
 			item: reference.storage,
 			optional: reference.designation != Designation::Present,
@@ -291,7 +291,7 @@ impl References {
 		&self,
 		root: LocalId,
 		path: &'a [PathStep],
-		access: &crate::access::Access,
+		access: &Access,
 	) -> Option<(LocalId, &'a [PathStep])> {
 		for (&id, reference) in &self.0 {
 			if access.dependent(id.0 as usize).is_some()
@@ -516,7 +516,7 @@ impl<'tree> Checker<'tree> {
 			|| matches!(
 				value.expression.kind,
 				ExpressionKind::Index {
-					input: Some(crate::checked::IndexInput::Returned { .. }),
+					input: Some(IndexInput::Returned { .. }),
 					..
 				}
 			) {
@@ -538,12 +538,11 @@ impl<'tree> Checker<'tree> {
 		// Indices belonging to a previous binding have already been evaluated.
 		let inherited = body.facts.references.0.get(&local);
 		let (storage, designation) = if let ExpressionKind::Index {
-			input:
-				Some(crate::checked::IndexInput::Returned {
-					selection,
-					temporary,
-					..
-				}),
+			input: Some(IndexInput::Returned {
+				selection,
+				temporary,
+				..
+			}),
 			..
 		} = &value.expression.kind
 		{
@@ -695,7 +694,7 @@ impl<'tree> Checker<'tree> {
 				let owner = body.local(next.root)?.value_type?;
 				body.access.projections.insert(
 					local,
-					crate::checked::Selection {
+					Selection {
 						owner,
 						item: next.storage,
 						optional: declared.may_be_none() && next.storage != declared,
@@ -841,7 +840,7 @@ impl<'tree> Checker<'tree> {
 			};
 			body.access.views.insert(
 				alias,
-				crate::access::StructuralView {
+				StructuralView {
 					storage: read,
 					input,
 				},
@@ -854,7 +853,7 @@ impl<'tree> Checker<'tree> {
 			let owner = body.local(reference.root)?.value_type?;
 			body.access.projections.insert(
 				alias,
-				crate::checked::Selection {
+				Selection {
 					owner,
 					item: reference.storage,
 					optional: reference.storage != read,
@@ -875,7 +874,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		annotation: usize,
-		source: &crate::checked::Expression,
+		source: &Expression,
 	) -> Option<Type> {
 		let (inner, optional) = match syntax::view(self.tree, annotation) {
 			syntax::View::Optional(inner) => (inner, true),
@@ -993,7 +992,7 @@ impl<'tree> Checker<'tree> {
 	pub(crate) fn check_held(
 		&mut self,
 		body: &Body,
-		previous: &crate::checked::Expression,
+		previous: &Expression,
 		mark: usize,
 		span: SourceSpan,
 	) -> Option<()> {
@@ -1028,7 +1027,7 @@ impl<'tree> Checker<'tree> {
 	fn check_validity(&mut self, body: &Body, local: LocalId, span: SourceSpan) -> Option<()> {
 		if !matches!(
 			body.return_rule,
-			crate::scopes::ReturnRule::TopLevel | crate::scopes::ReturnRule::Initializer
+			ReturnRule::TopLevel | ReturnRule::Initializer
 		) && let Some(code) = body.facts.references.module_risk(body, local)
 		{
 			self.module_reference_error(code, span);
@@ -1209,9 +1208,7 @@ pub(crate) fn owner_path(path: &[PathStep]) -> Option<&[PathStep]> {
 	Some(&path[..last_index(path)?])
 }
 
-fn view_extent(
-	mut value: &crate::checked::Expression,
-) -> Option<(crate::checked::Integer, crate::checked::Integer)> {
+fn view_extent(mut value: &Expression) -> Option<(Integer, Integer)> {
 	while let ExpressionKind::Sequence(block) = &value.kind {
 		value = block.result.as_deref()?;
 	}
@@ -1241,7 +1238,7 @@ impl Body<'_> {
 	/// refer to the very same choice, not two independent branch outcomes.
 	pub(crate) fn proves_owner(
 		&self,
-		types: &crate::checked::Types,
+		types: &Types,
 		owner: LocalId,
 		prefix: &[PathStep],
 		local: LocalId,
@@ -1295,11 +1292,11 @@ fn same_owner(first: &Reference, next: &Reference) -> bool {
 		.all(|target| same(&first.targets[0], target))
 }
 
-fn returns_selection(mut value: &crate::checked::Expression) -> bool {
+fn returns_selection(mut value: &Expression) -> bool {
 	loop {
 		match &value.kind {
 			ExpressionKind::Index {
-				input: Some(crate::checked::IndexInput::Returned { .. }),
+				input: Some(IndexInput::Returned { .. }),
 				..
 			} => return true,
 			ExpressionKind::Field { object, .. } | ExpressionKind::Index { array: object, .. } => {

@@ -9,7 +9,8 @@ use fa_parser::SourceSpan;
 use super::{Access, AccessState, Root};
 use crate::check::Checker;
 use crate::checked::{
-	Callee, Expression, ExpressionKind, FunctionId, LocalId, ModuleId, Statement, Type, Visit,
+	Callee, Expression, ExpressionKind, FieldPath, FunctionId, LocalId, ModuleId, Statement, Type,
+	Visit,
 };
 use crate::codes;
 use crate::iteration::{overlaps, place};
@@ -276,7 +277,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body,
 		root: LocalId,
-		paths: &[crate::checked::FieldPath],
+		paths: &[FieldPath],
 		code: &Code,
 		span: SourceSpan,
 	) -> bool {

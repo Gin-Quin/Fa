@@ -8,7 +8,7 @@ use fa_parser::SourceSpan;
 use super::{Access, Root, Step, StructuralView};
 use crate::check::Checker;
 use crate::checked::{
-	Dependent, Expression, ExpressionKind, LocalId, Owner, PathStep, Selection, Type, Types,
+	Dependent, Expression, ExpressionKind, Index, LocalId, Owner, PathStep, Selection, Type, Types,
 };
 use crate::codes;
 use crate::iteration::place;
@@ -219,10 +219,7 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|&(ty, field)| PathStep::Field(ty, field))
 			.collect::<Vec<_>>();
-		path.push(PathStep::Index(
-			selection.owner,
-			crate::checked::Index::plain(key),
-		));
+		path.push(PathStep::Index(selection.owner, Index::plain(key)));
 		path.extend(self.types.entry_steps(selection));
 		body.mark_read(root);
 		body.facts

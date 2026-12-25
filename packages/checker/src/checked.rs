@@ -9,6 +9,9 @@ use std::collections::HashSet;
 pub use ethnum::I256 as Integer;
 use fa_parser::SourceSpan;
 
+use crate::access::IndexFacts;
+use crate::configuration::Initial;
+use crate::contracts::Contract;
 use crate::intervals::Interval;
 
 mod cleanup;
@@ -430,7 +433,7 @@ impl ObjectId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FieldDefault {
 	Expression { node: usize, owner: Option<usize> },
-	Configuration(crate::configuration::Initial),
+	Configuration(Initial),
 }
 
 /// A field of an object type: a name and a type that has values.
@@ -481,7 +484,7 @@ pub struct FunctionType {
 	pub parameters: Vec<Type>,
 	pub result: Type,
 	pub errors: Type,
-	pub(crate) contract: crate::contracts::Contract,
+	pub(crate) contract: Contract,
 }
 
 impl FunctionType {
@@ -1611,7 +1614,7 @@ pub struct FieldChoice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Index {
 	pub operand: Expression,
-	pub(crate) facts: crate::access::IndexFacts,
+	pub(crate) facts: IndexFacts,
 }
 
 impl Index {

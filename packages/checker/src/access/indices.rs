@@ -4,7 +4,7 @@
 
 use super::{Base, Selection, Term};
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, Index, Integer, LocalId, Type};
+use crate::checked::{Expression, ExpressionKind, Index, Integer, LocalId, Type, VariadicItem};
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::Body;
@@ -229,7 +229,7 @@ impl Selection {
 		body: &Body,
 		values: &[Value],
 		length: Side,
-		input: &crate::checked::VariadicItem,
+		input: &VariadicItem,
 	) -> Option<Selection> {
 		let facts = self.at_call(body, values, Some(length));
 		let first = facts.first.map(|p| p.interval.minimum);

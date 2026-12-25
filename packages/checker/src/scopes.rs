@@ -6,14 +6,19 @@ use std::collections::HashMap;
 
 use fa_parser::{Name, SourceSpan};
 
+use crate::access::AccessState;
 use crate::checked::{FieldPath, LocalId, ModuleId, ObjectId, Type};
+use crate::contracts::Contract;
 use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
 use crate::field_facts::Observation;
+use crate::functions::LocalFunction;
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
 use crate::literal_parts::LiteralParts;
 use crate::membership::LiteralTest;
 use crate::object_unions::Discriminant;
+use crate::references::Change;
+use crate::tables::MapTest;
 use crate::values::{Wants, Way};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +55,7 @@ pub struct LocalState<'tree> {
 	pub capture_from: Option<LocalId>,
 	/// A local function used only as a callee can read its captures at each call.
 	pub direct_function: bool,
-	pub local_function: Option<Box<crate::functions::LocalFunction>>,
+	pub local_function: Option<Box<LocalFunction>>,
 }
 
 impl<'tree> LocalState<'tree> {
@@ -168,7 +173,7 @@ struct LexicalScope<'tree> {
 
 #[derive(Clone)]
 pub struct Body<'tree> {
-	pub(crate) access: Box<crate::access::AccessState>,
+	pub(crate) access: Box<AccessState>,
 	pub locals: Vec<LocalState<'tree>>,
 	/// The body reads a shared value through one local for the duration of a call.
 	pub modules: Vec<(LocalId, ModuleId)>,
@@ -191,7 +196,7 @@ pub struct Body<'tree> {
 	pub literal_parts: LiteralParts,
 	/// Tests follow the observed value through the temporary of a match.
 	pub literal_tests: Vec<LiteralTest>,
-	pub map_tests: Vec<crate::tables::MapTest>,
+	pub map_tests: Vec<MapTest>,
 	pub integer_payloads: HashMap<(Origin, Interval), Side>,
 	pub offsets: OffsetRule,
 	pub return_rule: ReturnRule,
@@ -200,7 +205,7 @@ pub struct Body<'tree> {
 	/// Array places whose structure must stay fixed until their loops end.
 	pub iterations: Vec<Iteration>,
 	/// Writes while evaluating a destination, its indices and the following operands.
-	pub selections: Option<Vec<(LocalId, FieldPath, crate::references::Change)>>,
+	pub selections: Option<Vec<(LocalId, FieldPath, Change)>>,
 	/// The final field being assigned. Earlier steps through the place are reads.
 	pub assigned_field: Option<SourceSpan>,
 	/// The first `return` without a value, for a function whose result is inferred.
@@ -213,7 +218,7 @@ pub struct Body<'tree> {
 	/// What covers a failure at the point reached.
 	pub cover: Option<Cover>,
 	/// A nested body proves its own guarantees, including those from an expected type.
-	pub lambda: Option<Box<(usize, crate::contracts::Contract)>>,
+	pub lambda: Option<Box<(usize, Contract)>>,
 }
 
 /// What covers a failing call or a `throw`.

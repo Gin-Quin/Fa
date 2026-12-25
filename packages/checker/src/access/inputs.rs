@@ -3,7 +3,9 @@
 //! take an existing resource from a place to create that temporary.
 
 use crate::check::Checker;
-use crate::checked::{Block, Callee, Category, Cleanup, Expression, ExpressionKind, Type};
+use crate::checked::{
+	Block, Callee, Category, Cleanup, Expression, ExpressionKind, PathStep, Type,
+};
 use crate::codes;
 use crate::iteration::place_root;
 use crate::scopes::Body;
@@ -26,9 +28,7 @@ impl Checker<'_> {
 			}
 			| ExpressionKind::IndirectCall { .. } => true,
 			ExpressionKind::Field { object, field } => {
-				fresh(object)
-					&& self
-						.mutable_path(&[crate::checked::PathStep::Field(object.value_type, *field)])
+				fresh(object) && self.mutable_path(&[PathStep::Field(object.value_type, *field)])
 			}
 			ExpressionKind::Index { array, .. }
 				if matches!(array.value_type, Type::Array(_))

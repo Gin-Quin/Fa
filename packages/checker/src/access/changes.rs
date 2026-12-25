@@ -8,7 +8,7 @@ use crate::check::Checker;
 use crate::checked::{Integer, LocalId, Owner, PathStep, Type};
 use crate::codes;
 use crate::facts::Side;
-use crate::references::Change;
+use crate::references::{Change, Removal};
 use crate::scopes::{Body, ReturnRule};
 
 impl<'tree> Checker<'tree> {
@@ -234,7 +234,7 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Selection {
-	fn removed(body: &Body, root: Root, bounds: &crate::references::Removal) -> Self {
+	fn removed(body: &Body, root: Root, bounds: &Removal) -> Self {
 		if bounds.pop
 			&& let Root::Parameter(position) = root
 		{

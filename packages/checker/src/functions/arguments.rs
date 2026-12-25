@@ -6,11 +6,11 @@ use std::rc::Rc;
 
 use fa_parser::SourceSpan;
 
-use crate::access::NamedPlace;
+use crate::access::{AccessState, NamedPlace};
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	Block, Body as CheckedBody, Callee, Expression, ExpressionKind, Field, Function, FunctionId,
-	LocalId, ObjectPart, Statement, Type,
+	Block, Body as CheckedBody, Callee, Category, Expression, ExpressionKind, Field, Function,
+	FunctionId, LocalId, ObjectPart, Statement, Type,
 };
 use crate::codes;
 use crate::contracts::Contract;
@@ -510,7 +510,7 @@ impl<'tree> Checker<'tree> {
 		for (position, local) in locals.iter().enumerate() {
 			if local.is_none()
 				&& signature.contract.access.returns_from(position)
-				&& self.types.ownership(parameters[position].1) == crate::checked::Category::Unique
+				&& self.types.ownership(parameters[position].1) == Category::Unique
 			{
 				self.error(
 					codes::EXPECTED_PLACE,
@@ -656,7 +656,7 @@ impl<'tree> Checker<'tree> {
 			arguments,
 		};
 		let mut call = Value::new(kind, result, span).called(fact, effects);
-		let mut block = crate::checked::Block {
+		let mut block = Block {
 			statements,
 			result: None,
 		};
@@ -667,7 +667,7 @@ impl<'tree> Checker<'tree> {
 				.statements
 				.push(Statement::Expression(call.expression));
 		}
-		call.expression = crate::checked::Expression {
+		call.expression = Expression {
 			kind: ExpressionKind::Sequence(block),
 			value_type: result,
 			span,
@@ -747,7 +747,7 @@ impl<'tree> Checker<'tree> {
 		statements: &mut Vec<Statement>,
 	) -> Option<LocalId> {
 		let local = body.temporary(value.span(), expected)?;
-		crate::access::AccessState::remember(body, local, &value.expression);
+		AccessState::remember(body, local, &value.expression);
 		body.access.captures.bind(local, &value.expression);
 		let mut path = Vec::new();
 		if !self.loaded(value.value_type())

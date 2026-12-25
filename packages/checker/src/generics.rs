@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{FieldsId, FunctionId, Type};
+use crate::checked::{FieldsId, FunctionId, ObjectId, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
@@ -120,7 +120,7 @@ pub struct Generics<'tree> {
 	pub active: Bindings,
 	pub(crate) effect_instances: HashMap<(FunctionId, Vec<(usize, Type)>), FunctionId>,
 	pub(crate) type_calls: Vec<usize>,
-	callbacks: HashMap<crate::checked::ObjectId, callables::Callback<'tree>>,
+	callbacks: HashMap<ObjectId, callables::Callback<'tree>>,
 	pub(crate) probing: bool,
 	probes: HashMap<(Option<usize>, usize), Option<Type>>,
 	abstract_parameters: HashMap<Type, Name>,

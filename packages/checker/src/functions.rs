@@ -3,12 +3,17 @@
 
 use fa_parser::{Name, SourceSpan};
 
+use crate::access::Code;
 use crate::check::{Checker, checked_body};
-use crate::checked::{Builtin, Callee, Executable, ExpressionKind, Function, FunctionId, Type};
+use crate::checked::{
+	Builtin, Callee, Executable, Expression, ExpressionKind, Function, FunctionId, LocalId, Type,
+};
 use crate::codes;
 use crate::contracts::Contract;
 use crate::facts::{Condition, Side};
+use crate::generics::{Definition, MemberInput, Usage};
 use crate::intervals::Interval;
+use crate::members::MethodTarget;
 use crate::modules::Reference;
 use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, Rehearsal, ReturnRule};
 use crate::statements;
@@ -260,7 +265,7 @@ impl<'tree> Checker<'tree> {
 				name,
 				owner,
 				parameters,
-				crate::generics::Definition::Function {
+				Definition::Function {
 					statement,
 					is_predicate,
 				},
@@ -385,9 +390,7 @@ impl<'tree> Checker<'tree> {
 		}
 		start.access.parameters = defaults.len();
 		if variadic {
-			start.access.variadic = Some(crate::checked::LocalId(
-				(signature.parameters.len() - 1) as u32,
-			));
+			start.access.variadic = Some(LocalId((signature.parameters.len() - 1) as u32));
 		}
 		if !is_refused {
 			self.dependent_parameters(&mut start, signature.parameters)?;
@@ -919,12 +922,9 @@ impl<'tree> Checker<'tree> {
 		if self.callback_at(body, callee).is_some() {
 			return self.call_callback_instance(body, callee, arguments, wants, span);
 		}
-		if let Some(id) = self.inferred_member(
-			body,
-			callee,
-			crate::generics::MemberInput::Arguments(arguments),
-			wants,
-		)? {
+		if let Some(id) =
+			self.inferred_member(body, callee, MemberInput::Arguments(arguments), wants)?
+		{
 			return self.conversion(body, Type::Tagged(id), arguments, span);
 		}
 		if let Some((template, explicit)) = self.generic_at(Some(body), callee) {
@@ -933,7 +933,7 @@ impl<'tree> Checker<'tree> {
 					template,
 					explicit.unwrap_or_default(),
 					span,
-					crate::generics::Usage::Call(body, arguments, 0, wants),
+					Usage::Call(body, arguments, 0, wants),
 				)?;
 				return self.user_call(body, function, None, arguments, span);
 			}
@@ -1029,7 +1029,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(operands) = self.method(body, target) {
 			return self.method_call(
 				body,
-				crate::members::MethodTarget::Path(operands),
+				MethodTarget::Path(operands),
 				explicit,
 				arguments,
 				wants,
@@ -1182,7 +1182,7 @@ impl<'tree> Checker<'tree> {
 	pub(crate) fn after_arguments<'a>(
 		&mut self,
 		body: &mut Body<'tree>,
-		held: impl IntoIterator<Item = &'a crate::checked::Expression>,
+		held: impl IntoIterator<Item = &'a Expression>,
 		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> Option<Value>,
 	) -> Option<Value> {
 		body.selecting(|body, mark| {
@@ -1620,13 +1620,7 @@ impl<'tree> Checker<'tree> {
 		self.report_call(outcome, name, span)?;
 		if ordinary {
 			self.apply_access(body, &contract.access, values, span)?;
-			self.exclusive_call(
-				body,
-				&contract.access,
-				values,
-				crate::access::Code::direct(function),
-				span,
-			);
+			self.exclusive_call(body, &contract.access, values, Code::direct(function), span);
 			if values
 				.iter()
 				.any(|v| matches!(v.value_type(), Type::Function(_)))

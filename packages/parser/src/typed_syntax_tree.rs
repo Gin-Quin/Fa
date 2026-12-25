@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::diagnostic::Diagnostic;
-use crate::nodes::{Name, Node, StringPart, WhenBranchPattern};
+use crate::nodes::{FunctionSignature, Name, Node, StringPart, TestModifier, WhenBranchPattern};
 use crate::source::{SourceMap, SourceSpan};
 
 /// The result of parsing: the nodes, stored by index, with the span of each node in the source.
@@ -274,8 +274,8 @@ impl TypedSyntaxTree {
 			} => {
 				let keyword = if *is_compile_time { "@test" } else { "test" };
 				let modifier_str = match modifier {
-					Some(crate::nodes::TestModifier::Skip) => " skip",
-					Some(crate::nodes::TestModifier::Only) => " only",
+					Some(TestModifier::Skip) => " skip",
+					Some(TestModifier::Only) => " only",
 					None => "",
 				};
 				let name_str = self.node_to_string(*name);
@@ -728,7 +728,7 @@ impl TypedSyntaxTree {
 				format!("{} {}", kind.keyword(), self.node_to_string(*condition))
 			}
 			Node::ArrowFunction { signature, body } => {
-				let crate::nodes::FunctionSignature {
+				let FunctionSignature {
 					is_async,
 					generics,
 					parameters,

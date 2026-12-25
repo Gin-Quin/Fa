@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, IntegerType, LocalId, ObjectId, Payload, TaggedId, Type,
+	Category, Expression, ExpressionKind, IntegerType, LocalId, ObjectId, Payload, TaggedId, Type,
 };
 use crate::codes;
 use crate::errors::ErrorMember;
@@ -93,7 +93,7 @@ impl Checker<'_> {
 			};
 			if are_errors
 				&& let Some(data) = &payload
-				&& self.types.ownership(data.data()) == crate::checked::Category::Unique
+				&& self.types.ownership(data.data()) == Category::Unique
 			{
 				self.error(
 					codes::UNIQUE_ERROR,

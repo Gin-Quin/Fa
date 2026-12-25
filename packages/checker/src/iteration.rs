@@ -5,8 +5,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, FieldPath, LocalId, PathStep, Range, Statement, StringRead, Type,
-	Types,
+	Expression, ExpressionKind, FieldPath, Index, IndexInput, LocalId, PathStep, Range, Statement,
+	StringRead, Type, Types,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -317,7 +317,7 @@ impl<'tree> Checker<'tree> {
 			let read = ExpressionKind::Index {
 				input: None,
 				array: Box::new(collection.expression),
-				index: crate::checked::Index::plain(index),
+				index: Index::plain(index),
 			};
 			let item = Value::new(read, item_type, self.span(pattern));
 			let bindings = self.iteration_bindings(body, pattern, item)?;
@@ -515,8 +515,8 @@ impl<'tree> Checker<'tree> {
 			{
 				for (item, bound) in &iteration.bindings {
 					let ty = body.local(*item)?.value_type;
-					let keeps = matches!(change, crate::references::Change::Payload)
-						&& matches!(ty, Some(Type::Union(_)));
+					let keeps =
+						matches!(change, Change::Payload) && matches!(ty, Some(Type::Union(_)));
 					if *item != local
 						&& bound.iter().any(|bound| {
 							reaches(&path, bound) && !(keeps && bound.len() == path.len())
@@ -674,16 +674,14 @@ pub(super) fn place(mut value: &Expression, mut path: Option<&mut FieldPath>) ->
 			} => {
 				if let Some(path) = &mut path {
 					match input {
-						Some(crate::checked::IndexInput::View(_)) => path.push(PathStep::View(
+						Some(IndexInput::View(_)) => path.push(PathStep::View(
 							array.value_type,
 							Box::new(index.operand.clone()),
 						)),
-						Some(crate::checked::IndexInput::Returned { path: suffix, .. })
-							if !suffix.is_empty() =>
-						{
+						Some(IndexInput::Returned { path: suffix, .. }) if !suffix.is_empty() => {
 							path.extend(suffix.iter().rev().cloned())
 						}
-						Some(crate::checked::IndexInput::MapSlot { key, .. }) => {
+						Some(IndexInput::MapSlot { key, .. }) => {
 							path.push(PathStep::Index(array.value_type, key.clone()))
 						}
 						_ => path.push(PathStep::Index(array.value_type, index.clone())),

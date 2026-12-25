@@ -1,4 +1,5 @@
 use super::helpers::{assert_has_error, assert_statement};
+use crate::nodes::Node;
 
 #[test]
 fn single_member_declarations() {
@@ -330,6 +331,6 @@ fn contextual_link_fields() {
 	assert!(
 		tree.nodes
 			.iter()
-			.any(|node| matches!(node, crate::nodes::Node::Link { .. }))
+			.any(|node| matches!(node, Node::Link { .. }))
 	);
 }

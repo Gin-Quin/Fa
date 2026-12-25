@@ -4,18 +4,20 @@
 use fa_parser::nodes::CompoundOperator;
 use fa_parser::{Name, SourceSpan};
 
+use crate::access::Code;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, FieldPath, Index,
-	LocalId, PathStep, Statement, TaggedId, Type,
+	LocalId, PathStep, Range, Statement, TaggedId, Type,
 };
 use crate::codes;
 use crate::destructuring::Bindings;
 use crate::facts::{Bound, Condition, Facts, Side};
 use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
-use crate::iteration::{Counter, Source};
+use crate::iteration::{Count, Counter, Source};
 use crate::modules::Reference;
+use crate::references::Change;
 use crate::scopes::{Body, BreakValue, Cover, Jumps, LocalKind, Rehearsal, ReturnRule, gather};
 use crate::syntax::{self, View};
 use crate::values::{BlockValue, ConditionOf, Effects, Value, Wants, Way};
@@ -499,18 +501,13 @@ fn for_statement<'tree>(
 	result
 }
 
-fn finish_count(
-	count: Box<crate::iteration::Count>,
-	mut block: BlockValue,
-) -> (Statement, Effects) {
+fn finish_count(count: Box<Count>, mut block: BlockValue) -> (Statement, Effects) {
 	let counter = count.counter;
 	let mut prefix = count.prefix;
 	block.block.statements.splice(..0, count.bindings);
 	// Like a `loop`, a range without an end completes only through a `break`.
-	let completes = !matches!(
-		*counter.range,
-		crate::checked::Range::Direct { end: None, .. }
-	) || block.effects.breaks;
+	let completes =
+		!matches!(*counter.range, Range::Direct { end: None, .. }) || block.effects.breaks;
 	let span = counter.range.span();
 	let statement = Statement::For {
 		local: counter.local,
@@ -672,7 +669,7 @@ impl Repetition<'_> {
 					exit,
 				)
 			}
-			Self::For(counter) if matches!(*counter.range, crate::checked::Range::Stored(_)) => {
+			Self::For(counter) if matches!(*counter.range, Range::Stored(_)) => {
 				return Some((None, body.facts.clone()));
 			}
 			Self::For(Counter {
@@ -709,7 +706,7 @@ impl Repetition<'_> {
 		else {
 			return Some(());
 		};
-		if matches!(**range, crate::checked::Range::Stored(_)) {
+		if matches!(**range, Range::Stored(_)) {
 			// A stored range may finish after any round, including the first.
 			exit.join(facts.clone());
 		}
@@ -870,7 +867,7 @@ pub fn initialize(
 	value: Value,
 	written: Option<Type>,
 ) -> (Statement, Effects) {
-	crate::access::Code::bind(body, local, &value.expression);
+	Code::bind(body, local, &value.expression);
 	if body
 		.local(local)
 		.is_some_and(|state| state.kind == LocalKind::Let)
@@ -978,7 +975,7 @@ fn assignment<'tree>(
 			if root == variadic
 				&& paths
 					.iter()
-					.any(|path| matches!(path.as_slice(), [crate::checked::PathStep::Index(..)]))
+					.any(|path| matches!(path.as_slice(), [PathStep::Index(..)]))
 			{
 				checker.variadic_write(checker.span(target));
 			}
@@ -1115,7 +1112,7 @@ fn assign_value<'tree>(
 			&path,
 			map.value_type(),
 			span,
-			crate::references::Change::Table {
+			Change::Table {
 				key: Index::keyed(&key),
 				removed: false,
 			},

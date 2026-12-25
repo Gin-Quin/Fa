@@ -7,6 +7,7 @@ use super::{Modules, Symbol};
 use crate::check::Checker;
 use crate::checked::FunctionId;
 use crate::codes;
+use crate::entry::Role;
 use crate::scopes::Body;
 use crate::syntax::{self, Alias, BindingPattern, View};
 
@@ -370,7 +371,7 @@ impl<'tree> Checker<'tree> {
 					return true;
 				}
 				let required = self.modules.scopes[scope].parent.is_some()
-					|| self.modules.role() != crate::entry::Role::Standalone;
+					|| self.modules.role() != Role::Standalone;
 				self.register_reference(index, self.alias_names(alias), required);
 				false
 			});
@@ -382,7 +383,7 @@ impl<'tree> Checker<'tree> {
 				&& let Some((alias, _)) = syntax::alias(self.tree, index)
 			{
 				let required = self.modules.scopes[scope].parent.is_some()
-					|| self.modules.role() != crate::entry::Role::Standalone;
+					|| self.modules.role() != Role::Standalone;
 				self.register_reference(index, self.alias_names(alias), required);
 			}
 		}

@@ -13,6 +13,7 @@ use crate::codes;
 use crate::destructuring;
 use crate::entry::Role;
 use crate::generics::Bindings;
+use crate::scopes::LocalKind;
 use crate::syntax::{self, View};
 
 mod paths;
@@ -435,8 +436,7 @@ impl<'tree> Checker<'tree> {
 			}
 			scope.alias_names.insert(text, index);
 			self.bind_declaration(name);
-			self.globals
-				.register(name, index, crate::scopes::LocalKind::Let, required);
+			self.globals.register(name, index, LocalKind::Let, required);
 			declared.push(name);
 		}
 		if matches!(syntax::view(self.tree, index), View::Destructuring { .. }) {

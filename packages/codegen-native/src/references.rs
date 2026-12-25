@@ -69,7 +69,7 @@ impl<'a> Body<'_, 'a> {
 		declared: &Type,
 	) -> Result<Word> {
 		let slot = self.writer.temporary(declared);
-		(self.writer).lend_optional(stored, address, declared, &slot)?;
+		(self.writer).lend_value(stored, address, declared, &slot)?;
 		Ok(slot)
 	}
 
@@ -364,14 +364,18 @@ impl<'a> Body<'_, 'a> {
 }
 
 impl Writer<'_, '_> {
-	/// Lends a value whose address is null when there is nothing: the slot then holds `none`.
-	pub fn lend_optional(
+	/// Lends the value at an address in a slot of another type. The address of an optional value
+	/// can be null, for a reference to nothing: the slot then holds `none`.
+	pub fn lend_value(
 		&mut self,
 		stored: &Type,
 		address: &Word,
 		to: &Type,
 		slot: &Word,
 	) -> Result<()> {
+		if stored.has_none() || !to.has_none() {
+			return self.transfer(Transfer::Lend, stored, address, to, slot);
+		}
 		let present = self.result(BOOLEAN, format_args!("icmp ne {address}, null"));
 		self.choose(present, |writer, present| match present {
 			true => writer.transfer(Transfer::Lend, stored, address, to, slot),

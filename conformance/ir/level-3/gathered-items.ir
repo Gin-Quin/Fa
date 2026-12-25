@@ -1,0 +1,117 @@
+-- prints: 0 []
+-- prints: 7 ["bc", "x", "y", "b", "s", "t", "bc"]
+-- prints: all [{ name = "p" }, none, { name = "q" }, { name = "r" }, { name = "r" }]
+-- prints: [{ name = "p" }, none, { name = "q" }, { name = "r" }, { name = "r" }]
+-- prints: 109
+-- prints: { id = 1, name = "p!", tags = ["k", "!"] } [{ id = 2, name = "q!", tags = ["!"] }, { id = 3, name = "r!", tags = ["m", "n", "!"] }]
+-- prints: failed { id = 1, name = "p!?", tags = ["k", "!", "?"] } [{ id = 2, name = "q!", tags = ["!"] }, { id = 3, name = "r!?", tags = ["m", "n", "!", "?"] }]
+-- prints: r!?0 q!1
+-- prints: [("one", 11), ("two", 12)]
+file "main.fa"
+entry main
+
+function show(texts: Array<String>): Void {
+	local count: Int53 = length(texts)
+	call console.log(count, texts)
+}
+
+function names(rows: Array<{ name: String }?>, before: String): Void {
+	call console.log(before, rows)
+	local kept: Array<{ name: String }?> = rows
+	call console.log(kept)
+}
+
+function sum(numbers: Array<Int53 | String>): Int53 {
+	local total: Int53 = 0
+	local index: Int53 = 0
+	loop @0 {
+		local count: Int53 = length(numbers)
+		local done: Boolean = equal(index, count)
+		if done {
+			break @0
+		}
+		local text: Boolean = is(numbers[index], String)
+		if text {
+			total = add(total, 100)
+		} else {
+			local value: Int53 = numbers[index]
+			total = add(total, value)
+		}
+		index = add(index, 1)
+	}
+	return total
+}
+
+function mark(suffix: String, mut rows: Array<{ name: String, tags: Array<String> }>): Void throws String {
+	local index: Int53 = 0
+	loop @0 {
+		local count: Int53 = length(rows)
+		local done: Boolean = equal(index, count)
+		if done {
+			break @0
+		}
+		rows[index].name = concatenate(rows[index].name, suffix)
+		local tags: Array<String> = rows[index].tags
+		call array.push(tags, suffix)
+		rows[index].tags = move(tags)
+		index = add(index, 1)
+	}
+	local asked: Boolean = equal(suffix, "?")
+	if asked {
+		throw "failed"
+	}
+}
+
+function touch(mut rows: Array<{ name: String }?>): Void {
+	local present: Boolean = not_equal(rows[0], none)
+	if present {
+		rows[0].name = concatenate(rows[0].name, "0")
+	}
+	local other: Boolean = not_equal(rows[1], none)
+	if other {
+		rows[1].name = concatenate(rows[1].name, "1")
+	}
+}
+
+function raise(mut entries: Array<(String, Int53)>): Void {
+	entries[0][1] = add(entries[0][1], 10)
+	entries[1][1] = add(entries[1][1], 10)
+}
+
+function main(): Void {
+	call show(gather())
+	local start: String = "b"
+	local word: String = concatenate(start, "c")
+	local words: Array<String> = array("x", "y")
+	local empty: Array<String> = array()
+	local set: Set<String> = array("s", "t")
+	call show(gather(word, spread(empty), spread(words), start, spread(set), word))
+	local one_tag: Array<String> = array("k")
+	local two_tags: Array<String> = array("m", "n")
+	local p: { id: Int53, name: String, tags: Array<String> } = record(1, "p", move(one_tag))
+	local q: { id: Int53, name: String, tags: Array<String> } = record(2, "q", empty)
+	local r: { id: Int53, name: String, tags: Array<String> } = record(3, "r", move(two_tags))
+	local rows: Array<{ id: Int53, name: String, tags: Array<String> }> = array(move(q), move(r))
+	borrow nothing: { id: Int53, name: String, tags: Array<String> }? = guarded(false, rows[0])
+	borrow something: { id: Int53, name: String, tags: Array<String> }? = guarded(true, rows[1])
+	call names(gather(p, nothing, spread(rows), something), "all")
+	local numbers: Array<Int8> = array(1, 2, 3)
+	local total: Int53 = call sum(gather(spread(numbers), numbers[2], word))
+	call console.log(total)
+	local edit: Function<(String, mut Array<{ name: String, tags: Array<String> }>): Void throws String> = closure mark()
+	do {
+		call mark("!", gather(p, spread(rows)))
+		call console.log(p, rows)
+		call @edit("?", gather(rows[1], p))
+	} catch error: String {
+		call console.log(error, p, rows)
+	}
+	borrow part: Array<{ id: Int53, name: String, tags: Array<String> }> = rows[view:0:1]
+	call touch(gather(something, spread(part)))
+	call console.log(rows[1].name, rows[0].name)
+	local first: (String, Int53) = record("one", 1)
+	local second: (String, Int53) = record("two", 2)
+	local scores: Map<String, Int53> = array(first, second)
+	call raise(gather(spread(scores)))
+	call console.log(scores)
+}

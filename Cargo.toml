@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "packages/parser",
     "packages/codebase-parser",
-    "packages/native-api",
+    "packages/native-runtime",
     "packages/formatter",
     "packages/ir",
     "packages/checker",
@@ -17,3 +17,10 @@ members = [
 
 [profile.dev]
 debug = "line-tables-only"
+
+# The runtime of the programs that `fa-codegen-native` links.
+[profile.native-runtime]
+inherits = "release"
+panic = "abort"
+lto = "fat"
+codegen-units = 1

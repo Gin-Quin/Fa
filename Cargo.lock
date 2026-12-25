@@ -128,8 +128,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "fa-native-api"
+name = "fa-native-runtime"
 version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "fa-parser"

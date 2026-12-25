@@ -1,0 +1,13 @@
+[package]
+name = "fa-native-runtime"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# What only a linked program has: `main`, the allocator and the panic handler.
+program = []
+# Counts the live blocks and overwrites the released ones, for the tests.
+checked = []
+
+[dependencies]
+libc = { version = "0.2", default-features = false }

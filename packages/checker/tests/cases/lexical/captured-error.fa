@@ -1,0 +1,11 @@
+-- A name whose declaration has an error is known in the functions that capture it.
+function run = () => {
+	mutable people: Unknown = 3 -- error: TY007
+	console.log(people)
+	function show = () => console.log(people)
+	function change = () => { people = 4 }
+	show()
+	change()
+	console.log([1].map((_x) => people))
+}
+run()

@@ -163,7 +163,7 @@ fn capture<'tree>(
 ) -> Option<LocalId> {
 	let state = outer.local(source)?;
 	let local = body
-		.declare(name, span, LocalKind::Parameter, Some(state.value_type?))
+		.declare(name, span, LocalKind::Parameter, state.value_type)
 		.ok()?;
 	let inner = &mut body.locals[local.0 as usize];
 	inner.capture_from = Some(source);

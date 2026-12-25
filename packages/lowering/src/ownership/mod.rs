@@ -324,7 +324,10 @@ impl Analysis<'_> {
 					&& self.category(p, self.notes.statements[here].input(i)) != Category::Ordinary)
 		});
 		let receiving = step.call().and_then(|call| call.array_change());
-		if stored_again || receiving.is_some_and(|c| overlap(c.place, &unit)) {
+		if stored_again
+			|| receiving.is_some_and(|c| overlap(c.place, &unit))
+			|| self.enters_itself(here, &unit)
+		{
 			return Err(self.cannot_take(place, span, unique));
 		}
 		if let Some((point, read, alias)) = self.next_use(here, &unit) {
@@ -336,6 +339,17 @@ impl Analysis<'_> {
 			});
 		}
 		Ok(())
+	}
+
+	/// An owner cannot move into one of its own parts.
+	fn enters_itself(&self, here: Point, owner: &Place) -> bool {
+		let Statement::Assign { place, .. } = self.flow.steps[here] else {
+			return false;
+		};
+		match &self.accesses[here].writes {
+			Some(written) => written != owner && contains(owner, written),
+			None => contains(owner, &self.places.resolve(place)),
+		}
 	}
 
 	/// Report at the later use, with the move beside it.

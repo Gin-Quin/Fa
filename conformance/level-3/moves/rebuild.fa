@@ -1,0 +1,13 @@
+-- A new root can take the old one, a part can replace its owner, and a copy can enter it.
+type List = { value: Integer, tail: List? }
+type Tree = { value: Integer, kids: Array<Tree> }
+
+mutable list: List = { value = 1, tail = none }
+list.tail = copy list
+list = { value = 2, tail = list }
+console.log(list)
+-- prints: { value = 2, tail = { value = 1, tail = { value = 1, tail = none } } }
+
+mutable tree: Tree = { value = 1, kids = [{ value = 2, kids = [{ value = 3, kids = [] }] }] }
+tree.kids = tree.kids[0].kids
+console.log(tree) -- prints: { value = 1, kids = [{ value = 3, kids = [] }] }

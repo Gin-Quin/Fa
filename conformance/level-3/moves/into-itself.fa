@@ -1,0 +1,29 @@
+-- An owner cannot move into one of its own parts.
+type List = { value: Integer, tail: List? }
+type Tree = { value: Integer, kids: Array<Tree> }
+
+function field = () => {
+	mutable list: List = { value = 1, tail = none }
+	list.tail = list -- error: MEM004
+}
+
+function nested = () => {
+	mutable list: List = { value = 1, tail = none }
+	list.tail = { value = 2, tail = list } -- error: MEM004
+}
+
+function alias = () => {
+	mutable list: List = { value = 1, tail = none }
+	use same = list
+	same.tail = list -- error: MEM004
+}
+
+function item = () => {
+	mutable rows = [[1], [2]]
+	rows[0] = rows[1] -- error: MEM004
+}
+
+function kid = () => {
+	mutable tree: Tree = { value = 1, kids = [{ value = 2, kids = [] }] }
+	tree.kids[0].kids = tree.kids -- error: MEM004
+}

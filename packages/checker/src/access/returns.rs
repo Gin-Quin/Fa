@@ -79,7 +79,7 @@ impl<'tree> Checker<'tree> {
 			Root::Parameter(i) => LocalId(i as u32),
 			Root::Module(name) => self.module_local(body, name)?,
 		};
-		let owner = self.owner_expression(body, local, &steps, span)?;
+		let owner = self.owner_expression((local, body.local(local)?.value_type?), &steps, span)?;
 		if !matches!(
 			owner.value_type,
 			Type::Array(_) | Type::Table(_) | Type::String
@@ -119,7 +119,8 @@ impl<'tree> Checker<'tree> {
 			Root::Parameter(i) => LocalId(i as u32),
 			Root::Module(name) => self.module_local(body, name)?,
 		};
-		let owner = self.owner_expression(body, local, &result.steps, span)?;
+		let ty = body.local(local)?.value_type?;
+		let owner = self.owner_expression((local, ty), &result.steps, span)?;
 		body.access.returned = Some(Box::new(Returned {
 			owner,
 			selection: result.selection,
@@ -129,14 +130,13 @@ impl<'tree> Checker<'tree> {
 
 	fn owner_expression(
 		&mut self,
-		body: &Body,
-		local: LocalId,
+		(local, value_type): (LocalId, Type),
 		steps: &[Step],
 		span: SourceSpan,
 	) -> Option<Expression> {
 		let mut owner = Expression {
 			kind: ExpressionKind::Local(local),
-			value_type: body.local(local)?.value_type?,
+			value_type,
 			span,
 		};
 		for step in steps {
@@ -223,9 +223,12 @@ impl<'tree> Checker<'tree> {
 			return Some(call);
 		};
 		let span = call.span();
-		let (local, temporary) = match result.root {
+		let (local, ty, temporary) = match result.root {
 			Root::Requirement(_) => return None,
-			Root::Module(name) => (self.module_local(body, name)?, false),
+			Root::Module(name) => {
+				let local = self.module_local(body, name)?;
+				(local, body.local(local)?.value_type?, false)
+			}
 			Root::Parameter(position) => {
 				let mut inner = &call.expression;
 				while let ExpressionKind::Sequence(block) = &inner.kind {
@@ -248,10 +251,11 @@ impl<'tree> Checker<'tree> {
 				let temporary = body.local(local)?.name.is_empty()
 					&& !body.facts.references.contains(local)
 					&& !body.modules.iter().any(|&(slot, _)| slot == local);
-				(local, temporary)
+				// A test can leave one alternative of a union in this place.
+				(local, arg.value_type, temporary)
 			}
 		};
-		let owner = self.owner_expression(body, local, &result.steps, span)?;
+		let owner = self.owner_expression((local, ty), &result.steps, span)?;
 		let argument = |i: usize| {
 			let mut expr = &call.expression;
 			while let ExpressionKind::Sequence(block) = &expr.kind {

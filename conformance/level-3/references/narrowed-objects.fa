@@ -1,0 +1,47 @@
+-- A test leaves one object of a union. Its place still stores the union: a method changes the
+-- object there, a reference stays inside it, and a function can receive the whole union again.
+type Person = {
+	name: String
+	tags: Array<String>
+	function rename = (self, name: String) mutates self => { self.name = name }
+	function label = (self): String in self.name => self.name[..]
+}
+type Greeting = { text: String }
+type Holder = { subject: Person | Greeting }
+
+function direct = (value: Person | Greeting): String mutates value => {
+	if value is Person {
+		value.rename("Direct")
+		value.label()
+	} else { "none" }
+}
+function aliased = (value: Person | Greeting): String mutates value => {
+	if value is Person {
+		use person = value
+		person.rename("Aliased")
+		person.tags.push("alias")
+		person.label()
+	} else { "none" }
+}
+function replace = (holder: Holder) mutates holder => {
+	holder.subject = Greeting { text = "replaced" }
+}
+
+mutable subject: Person | Greeting = Greeting { text = "hi" }
+console.log(direct(subject), aliased(subject)) -- prints: none none
+subject = Person { name = "Ana", tags = [] }
+console.log(direct(subject)) -- prints: Direct
+console.log(subject) -- prints: { name = "Direct", tags = [] }
+if subject is Person { console.log(aliased(subject)) } -- prints: Aliased
+console.log(subject) -- prints: { name = "Aliased", tags = ["alias"] }
+
+mutable holder: Holder = { subject = Person { name = "Bob", tags = [] } }
+use inner = holder.subject
+if inner is Person {
+	inner.rename("Inner")
+	console.log(inner.label()) -- prints: Inner
+	console.log(direct(inner)) -- prints: Direct
+}
+console.log(holder) -- prints: { subject = { name = "Direct", tags = [] } }
+replace(holder)
+console.log(holder) -- prints: { subject = { text = "replaced" } }

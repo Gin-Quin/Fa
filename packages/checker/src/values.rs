@@ -228,6 +228,19 @@ impl Value {
 		}
 	}
 
+	/// A read of the whole union in a place where a test left fewer alternatives.
+	pub(crate) fn widened(self, checker: &Checker, union: UnionId) -> Self {
+		let side = match self.narrowed_from.as_deref() {
+			Some(&(original, side)) if original == union => side,
+			_ => self.position_in(checker, union),
+		};
+		let span = self.span();
+		let mut whole = Self::new(self.expression.kind, Type::Union(union), span)
+			.with(Some(side.interval), self.effects);
+		whole.origin = side.origin;
+		whole
+	}
+
 	/// Widening can leave every position unchanged, so a test of the original
 	/// still narrows the copy. Otherwise only the interval carries over.
 	fn position_in(&self, checker: &Checker, union: UnionId) -> Side {

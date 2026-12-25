@@ -291,12 +291,8 @@ impl<'tree> Checker<'tree> {
 		if body.access.views.contains_key(&local) {
 			self.writable_fields(&body.storage_path(&self.types, local, path), span)?;
 		}
-		let whole = if path.is_empty() {
-			body.local(local)?.value_type
-		} else {
-			self.field_type(path)
-		};
-		let passed = whole
+		let passed = self
+			.place_type(body, local, path)
 			.filter(|&whole| whole == effect.declared)
 			.unwrap_or(value.value_type());
 		let actual = body.storage(&self.types, local, path).unwrap_or(passed);

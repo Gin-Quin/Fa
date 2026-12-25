@@ -1594,8 +1594,7 @@ impl Builder<'_> {
 	/// structural view must expose just its own fields, even if a test
 	/// already established the presence of the wider record.
 	fn read(&mut self, mut place: Place, value_type: Type, destination: Destination) -> Operand {
-		self.object_data(&mut place, value_type);
-		self.sequence_storage(&mut place, value_type);
+		self.narrow(&mut place, value_type);
 		// An empty array gets its item type from the enclosing destination.
 		let destination = if matches!(destination, Destination::Operand)
 			&& !self.context.types.needs_item_type(value_type)
@@ -1723,6 +1722,12 @@ impl Builder<'_> {
 			return None;
 		};
 		self.place_type(place).tagged(&id.ir_tag())
+	}
+
+	/// The place of the only alternative that a test left of a union.
+	fn narrow(&self, place: &mut Place, value_type: Type) {
+		self.object_data(place, value_type);
+		self.sequence_storage(place, value_type);
 	}
 
 	/// A narrowed read projects the record in place. A write through it
@@ -1919,7 +1924,7 @@ impl Builder<'_> {
 				_ => unreachable!("an object must have a place"),
 			},
 		};
-		self.sequence_storage(&mut result, expression.value_type);
+		self.narrow(&mut result, expression.value_type);
 		result
 	}
 

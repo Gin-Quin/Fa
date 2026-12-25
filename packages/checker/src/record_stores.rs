@@ -4,6 +4,7 @@
 
 use crate::check::Checker;
 use crate::checked::{Block, Expression, ExpressionKind, Field, ObjectId, ObjectPart, Type, Types};
+use crate::iteration::place;
 use crate::scopes::Body;
 use crate::values::Value;
 
@@ -83,6 +84,7 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
+	/// A place that a test narrowed still stores its whole union, which needs no conversion.
 	pub fn record_store(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -101,6 +103,14 @@ impl<'tree> Checker<'tree> {
 			return Some(value);
 		}
 		let span = value.span();
+		let mut path = Vec::new();
+		if let Type::Union(union) = target
+			&& let Some(local) = place(&value.expression, Some(&mut path))
+			&& body.storage(&self.types, local, &path).is_none()
+			&& self.place_type(body, local, &path) == Some(target)
+		{
+			return Some(value.widened(self, union));
+		}
 		if !self.check_object_choice(target, source, span) {
 			return None;
 		}

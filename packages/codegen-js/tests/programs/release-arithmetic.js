@@ -10,10 +10,6 @@ const power = Number($wrap($wrapPower(high, high, 256n), 0n, 255n));
 const square = $wrap($wrapPower(high, 2n, 340282366920938463463374607431768211456n), 0n, 340282366920938463463374607431768211455n);
 const large = $wrap($wrapPower(2n, high, 18446744073709551616n), -9223372036854775808n, 9223372036854775807n);
 console.log(String(product), power, String(square), String(large));
-const a = $integer(9007199254740991 + 1);
-const b = $integer(a + 1);
-const c = $integer(a - b);
-console.log(a, b, c);
 
 function $bigDivide(left, right) {
 	const quotient = left / right;
@@ -36,12 +32,4 @@ function $wrapPower(base, exponent, width) {
 		base = base * base % width;
 	}
 	return result;
-}
-
-function $integer(value, minimum = -Infinity, maximum = Infinity) {
-	if (typeof value === "number" && (!Number.isFinite(value) || value < minimum || value > maximum)) {
-		console.error("stop: Integer outside the proven range");
-		process.exit(101);
-	}
-	return value;
 }

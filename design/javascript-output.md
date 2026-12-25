@@ -383,7 +383,7 @@ Explicit 64- and 128-bit integers use JavaScript `BigInt`. A literal gets the ap
 
 [`or saturate` and `or none`](../packages/codegen-js/tests/programs/integer-policies.js) compute in `BigInt` and compare against both endpoints. A narrow `or none` uses `$toNumber` to keep `undefined` intact when no integer fits. `$boundedPower` limits the exponent while preserving its parity. A result beyond every supported width selects the same endpoint or missing value as the full power.
 
-`or round` uses binary64 arithmetic. The helper `$integer` allows finite results beyond the safe interval, checking bounds when a subsequent store or proof requires them. The generator adds these guards only in modules that can produce rounded integers. The [release arithmetic example](../packages/codegen-js/tests/programs/release-arithmetic.js) shows both operations.
+`or round` uses binary64 arithmetic. The helper `$integer` allows finite results beyond the safe interval, checking bounds when a subsequent store or proof requires them. The generator adds these guards only in modules that can produce rounded integers. See the examples that [round](../packages/codegen-js/tests/programs/rounded-arithmetic.js) and that [wrap](../packages/codegen-js/tests/programs/release-arithmetic.js).
 
 ### 3.6 Failures
 

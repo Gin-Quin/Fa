@@ -39,6 +39,7 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"bits",
 		"bit-overflow",
 		"release-arithmetic",
+		"rounded-arithmetic",
 		"to-integer",
 		"arbitrary-integers",
 		"integer-policies",

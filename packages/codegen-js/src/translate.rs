@@ -1641,6 +1641,10 @@ impl<'program> Translator<'program> {
 			Receiver::Caller => {
 				source.index() >= self.function.parameter_count
 					&& !self.function.is_reference(source)
+					&& !self
+						.function
+						.mutable_modules()
+						.any(|(module, _)| module == source)
 			}
 		}
 	}

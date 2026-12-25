@@ -1,0 +1,46 @@
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+type Child = { number: Integer }
+type Box = { child: Child? }
+
+-- A function given to a local function reads what that function changes.
+do {
+	mutable values = [1, 2, 3]
+	function clear = (read: () => Void) => {
+		values.clear()
+		read()
+	}
+	clear(() => console.log(values.length)) -- prints: 0
+}
+
+function replace = (box: Box) mutates box => {
+	use slot = box.child
+	function change = (child: Child?, read: () => Void) => {
+		box.child = child
+		read()
+	}
+	function show = () => console.log(slot?.number ?? -1)
+	change(Child { number = 23 }, show) -- prints: 23
+	change(none, () => show()) -- prints: -1
+}
+mutable box = Box { child = Child { number = 7 } }
+replace(box)
+
+-- It borrows a resource too.
+do {
+	mutable count = 0
+	let file = File { name = "a" }
+	function twice = (action: () => Void) => {
+		count += 1
+		action()
+		action()
+	}
+	twice(() => console.log(file.name, count))
+	console.log("end", file.name)
+}
+-- prints: a 1
+-- prints: a 1
+-- prints: end a
+-- prints: close a

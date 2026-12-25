@@ -1984,8 +1984,16 @@ impl Builder<'_> {
 				.collect();
 			let ty = self.source[local.0 as usize].value_type;
 			let function = *function;
+			let types = captures
+				.iter()
+				.map(|id| self.source[id.0 as usize].value_type);
+			let previous = self.notes.enter_captures(types);
 			let value = self.closure(function, values);
 			let result = self.write(Destination::Temporary, ty, value);
+			self.notes.leave(previous);
+			self.notes
+				.direct
+				.extend(result.place().map(|place| place.local));
 			built.insert(local, result);
 		}
 		built.remove(&root).expect("a direct function")

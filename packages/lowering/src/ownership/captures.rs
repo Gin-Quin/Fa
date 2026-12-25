@@ -45,8 +45,9 @@ pub(super) fn escaping(flow: &Flow<'_>, notes: &Notes, callbacks: &[Vec<bool>]) 
 			}
 			let input = place.local.index();
 			if let Some(call) = step.call() {
-				if let Callee::Function(id) = call.callee
-					&& callbacks[id.index()].get(position) == Some(&true)
+				if notes.direct.contains(&place.local)
+					|| matches!(call.callee, Callee::Function(id)
+						if callbacks[id.index()].get(position) == Some(&true))
 				{
 					continue;
 				}

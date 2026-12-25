@@ -109,6 +109,9 @@ pub(crate) struct Notes {
 	pub(crate) item_sources: Vec<LocalId>,
 	/// Anonymous guarded reads. An explicit `use` always stays a borrow.
 	pub(crate) lookups: Vec<LocalId>,
+	/// The closures of local functions. The checker proved that a call
+	/// given one of them does not store it.
+	pub(crate) direct: Vec<LocalId>,
 	/// Generated declarations with no checked binding last one statement.
 	short: Vec<bool>,
 	ends: Vec<Option<usize>>,
@@ -148,6 +151,14 @@ impl Notes {
 	}
 	pub(crate) fn enter(&mut self, types: &Types, value: &Expression) -> Site {
 		std::mem::replace(&mut self.current, Site::at(value, types))
+	}
+
+	/// A name used as a function stands for its captures.
+	pub(crate) fn enter_captures(&mut self, types: impl Iterator<Item = Type>) -> Site {
+		let span = self.current.span();
+		let mut site = self.current.clone();
+		site.inputs = types.map(|ty| Source { span, ty }).collect();
+		std::mem::replace(&mut self.current, site)
 	}
 
 	pub(crate) fn leave(&mut self, previous: Site) {

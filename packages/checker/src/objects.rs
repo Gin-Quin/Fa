@@ -1292,8 +1292,8 @@ impl<'tree> Checker<'tree> {
 		} else {
 			Wants::Operand
 		};
-		let left = self.value(body, left, wants)?;
-		self.check_borrowed_input(body, &left);
+		let mut left = self.value(body, left, wants)?;
+		self.borrow_input(body, &mut left)?;
 		Some(self.safe_read(body, left, steps)?.at(span))
 	}
 
@@ -1449,8 +1449,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// One step of a path on a value: the field that a name reads, or an item.
-	fn step(&mut self, body: &mut Body<'tree>, value: Value, step: Step) -> Option<Value> {
-		self.check_borrowed_input(body, &value);
+	fn step(&mut self, body: &mut Body<'tree>, mut value: Value, step: Step) -> Option<Value> {
+		self.borrow_input(body, &mut value)?;
 		if !value.effects.completes {
 			return Some(value);
 		}

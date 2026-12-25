@@ -1,0 +1,95 @@
+-- A branch can give a resource where fewer fields are read. Its complete
+-- owner lives as long as the borrow, like a temporary outside a branch.
+
+type Label = {
+	text: String
+	function shout = (self) => console.log("{self.text}!")
+}
+type Item = {
+	text: String
+	id: Integer
+	function destroy = (self) => console.log("drop", self.id)
+}
+type Failure = Errors { Zero }
+type Box = { item: Item, function destroy = (self) => console.log("drop box") }
+
+function make = (id: Integer): Item => Item { text = "item {id}", id }
+function attempt = (id: Integer): Item throws Failure => {
+	if id == 0 { throw Failure.Zero }
+	make(id)
+}
+function box = (id: Integer): Box => Box { item = make(id) }
+function plain = (): Label => Label { text = "plain" }
+function show = (first: Label, second: Label) => console.log(first.text, "-", second.text)
+function provided = () requires label: Label => console.log("provided", label.text)
+
+function lend = (flag: Boolean, id: Integer) => {
+	do {
+		provide Label = if flag { if id == 0 { plain() } else { make(id) } } else { box(9).item }
+		provided()
+		do {
+			provide Label = attempt(id) catch error => plain()
+			provided()
+		}
+		console.log("end")
+	}
+	for i in 0..2 {
+		provide Label = if i == 1 { make(20 + i) } else { plain() }
+		provided()
+	}
+}
+lend(true, 1)
+-- prints: provided item 1
+-- prints: provided item 1
+-- prints: drop 1
+-- prints: end
+-- prints: drop 1
+-- prints: provided plain
+-- prints: provided item 21
+-- prints: drop 21
+lend(false, 0)
+-- prints: provided item 9
+-- prints: provided plain
+-- prints: end
+-- prints: drop box
+-- prints: drop 9
+-- prints: provided plain
+-- prints: provided item 21
+-- prints: drop 21
+
+function read = (flag: Boolean) => {
+	show(if flag { make(1) } else { plain() }, if flag { plain() } else { make(2) })
+	console.log((if flag { make(3) } else { plain() }).text)
+	console.log("{(if flag { make(4) } else { plain() }).text}")
+	when (if flag { make(5) } else { plain() }) is {
+		Label as label => label.shout()
+	}
+	mutable count = 0
+	while (if count < 2 { make(6 + count) } else { plain() }).text != "plain" {
+		console.log("round", count)
+		count += 1
+	}
+}
+read(true)
+-- prints: item 1 - plain
+-- prints: drop 1
+-- prints: item 3
+-- prints: drop 3
+-- prints: item 4
+-- prints: drop 4
+-- prints: item 5!
+-- prints: drop 5
+-- prints: round 0
+-- prints: drop 6
+-- prints: round 1
+-- prints: drop 7
+read(false)
+-- prints: plain - item 2
+-- prints: drop 2
+-- prints: plain
+-- prints: plain
+-- prints: plain!
+-- prints: round 0
+-- prints: drop 6
+-- prints: round 1
+-- prints: drop 7

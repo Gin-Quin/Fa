@@ -179,7 +179,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 	) -> Option<(Statement, Effects)> {
 		let ty = self.written_in(body, written, false)?;
-		let value = self.value(body, index, Wants::Type(ty))?;
+		let mut value = self.value(body, index, Wants::Type(ty))?;
 		if !value.effects.completes {
 			return Some(value.into_statement());
 		}
@@ -227,7 +227,9 @@ impl<'tree> Checker<'tree> {
 			body.provide(ty, local);
 			Some((binding, effects))
 		} else {
-			self.check_borrowed_input(body, &value);
+			for owner in self.borrow_input(body, &mut value)? {
+				body.locals[owner.0 as usize].is_provider = true;
+			}
 			// A structural view borrows the complete object for the block,
 			// including fields that the requirement cannot see.
 			let storage = value.value_type();

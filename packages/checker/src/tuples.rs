@@ -122,8 +122,8 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let value = self.value(body, target, Wants::Operand)?;
-		self.check_borrowed_input(body, &value);
+		let mut value = self.value(body, target, Wants::Operand)?;
+		self.borrow_input(body, &mut value)?;
 		self.item_of(body, value, index, span, false)
 	}
 

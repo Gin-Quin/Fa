@@ -163,16 +163,16 @@ impl<'tree> Checker<'tree> {
 			return self.math(body, self.text(name), arguments, span);
 		}
 		body.selecting(|body, mark| {
-			let receiver = match evaluated {
+			let mut receiver = match evaluated {
 				Some(value) => Some(Receiver::Value(value)),
 				None => self.receiver(body, receiver, span),
 			};
 			let member = syntax::view(self.tree, member);
-			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
+			if let (Some(Receiver::Value(value)), View::Name(name)) = (&mut receiver, &member) {
 				if !value.effects.completes {
 					return Some(value.as_ref().clone().at(span));
 				}
-				self.check_borrowed_input(body, value);
+				self.borrow_input(body, value)?;
 				let call = MethodCall {
 					explicit,
 					arguments,

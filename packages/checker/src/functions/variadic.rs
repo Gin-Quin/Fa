@@ -110,12 +110,12 @@ impl<'tree> Checker<'tree> {
 			} else {
 				Wants::Type(expected)
 			};
-			let value = self.after_arguments(
+			let mut value = self.after_arguments(
 				body,
 				values.iter().map(|item| &item.value),
 				|checker, body| checker.value(body, spread.unwrap_or(index), wants),
 			)?;
-			self.check_borrowed_input(body, &value);
+			self.borrow_input(body, &mut value)?;
 			effects = effects.then(value.effects);
 			if !effects.completes {
 				let prefix = values

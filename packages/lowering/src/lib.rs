@@ -675,6 +675,10 @@ impl Builder<'_> {
 	fn statement(&mut self, statement: &checked::Statement) {
 		use checked::Statement::*;
 		match statement {
+			Reserve(local) => {
+				let destination = self.named(*local);
+				self.result(destination, self.source[local.0 as usize].value_type);
+			}
 			Reuse { local, value } => {
 				if !matches!(value.kind, ExpressionKind::None)
 					&& self.project_reference(*local, value, true)

@@ -138,7 +138,7 @@ impl Block {
 					While {
 						condition, body, ..
 					} => condition.any(visit) || body.any(visit),
-					Break(None) | Continue | Return(None) => false,
+					Reserve(_) | Break(None) | Continue | Return(None) => false,
 				}
 		}) || self.result.as_ref().is_some_and(|value| value.any(visit))
 	}

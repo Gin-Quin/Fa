@@ -11,6 +11,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::contracts::Contract;
+use crate::iteration::place_root;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
@@ -396,45 +397,46 @@ impl<'tree> Checker<'tree> {
 		let mut slots = vec![None; interface.parameters.len()];
 		let mut statements = Vec::new();
 		let mut effects = Effects::NONE;
+		let mut held = Vec::new();
 		for (position, index) in positions
 			.into_iter()
 			.map(|(p, i)| (p, Some(i)))
 			.chain(interface.variadic.then_some((fixed, None)))
 		{
 			let ty = interface.parameters[position];
-			let mut value = match index {
-				Some(index) if declaration.borrowed.get(position) == Some(&true) => {
-					self.borrowed_argument(body, index, Wants::Type(ty))?
-				}
-				Some(index) => self.value(body, index, Wants::Type(ty))?,
-				None => self.array_literal(body, tail, span, Wants::Type(ty))?,
-			};
+			let borrowed = declaration.borrowed.get(position) == Some(&true);
+			let mut value = self.after_arguments(body, &held, |checker, body| match index {
+				Some(index) if borrowed => checker.borrowed_argument(body, index, Wants::Type(ty)),
+				Some(index) => checker.value(body, index, Wants::Type(ty)),
+				None => checker.array_literal(body, tail, span, Wants::Type(ty)),
+			})?;
 			effects = effects.then(value.effects);
 			if !effects.completes {
 				statements.push(Statement::Expression(value.expression));
 				return Some(Value::stopped(statements, effects, span));
 			}
-			let borrowed = declaration.borrowed.get(position) == Some(&true);
 			if borrowed {
 				self.add_callback_changes(&mut interface, position, &value)?;
 			}
-			let access = &interface.contract.access;
-			if access.mutates(position)
-				|| access.binds_place(position)
-					&& crate::iteration::place_root(&value.expression).is_some()
-			{
-				slots[position] = Some(self.borrow_argument(body, value, &mut statements)?);
-				continue;
+			if !self.loaded(value.value_type()) && place_root(&value.expression).is_some() {
+				held.push(value.expression.clone());
 			}
+			self.check_borrowed_input(body, &value);
 			interface
 				.contract
 				.snapshot(self, body, position, &mut value);
-			slots[position] = Some(self.call_input(body, ty, value, &mut statements, borrowed)?);
+			let borrows = self.lends_place(&names, &value)
+				|| interface.contract.access.borrows(position, &value);
+			slots[position] = Some(if borrows {
+				self.borrow_argument(body, value, &mut statements)?
+			} else {
+				self.call_input(body, ty, value, &mut statements, borrowed)?
+			});
 		}
 		let mut values = Vec::new();
 		for (i, &slot) in slots.iter().enumerate() {
 			values.push(if let Some(local) = slot {
-				self.local_value(body, local, span)?
+				self.local_value(body, local, body.local(local)?.name_span)?
 			} else {
 				// An omitted argument may have any value of its declared type.
 				Value::new(ExpressionKind::None, interface.parameters[i], span)

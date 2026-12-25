@@ -1,0 +1,45 @@
+-- A local function reaches the places given to it, also when the call names an
+-- argument, omits one or gives a callback.
+type Person = { name: String, age: Integer }
+
+function change = () => {
+	mutable numbers = [1]
+	mutable total = 0
+	function add = (values: Array<Integer>, action: (n: Integer) => Integer, item: Integer = 7) mutates values => {
+		values.push(item)
+		values.push(action(values.length))
+	}
+	add(numbers, (n) => {
+		total += n
+		return total
+	})
+	add(item = 9, action = (n) => n * 10, values = numbers)
+	console.log(numbers, total)
+
+	mutable people = [Person { name = "Ana", age = 1 }, Person { name = "Bao", age = 2 }]
+	function update = (person: Person, age: (person: Person) => Integer) mutates person => {
+		person.age = age(person)
+		person.name = person.name + "!"
+	}
+	update(people[1], (person) => person.age + 10)
+	console.log(people)
+}
+change()
+-- prints: [1, 7, 2, 9, 40] 2
+-- prints: [{ name = "Ana", age = 1 }, { name = "Bao!", age = 12 }]
+
+function repeat = () => {
+	mutable numbers: Array<Integer> = []
+	function walk = (values: Array<Integer>, depth: Integer, step: Integer = 1): Void mutates values => {
+		if depth <= 0 {
+			return
+		}
+		values.push(depth)
+		walk(values, depth - step)
+	}
+	walk(numbers, 3)
+	walk(numbers, 4, 2)
+	console.log(numbers)
+}
+repeat()
+-- prints: [3, 2, 1, 4, 2, 1]

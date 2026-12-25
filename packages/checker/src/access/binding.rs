@@ -16,6 +16,13 @@ impl Access {
 				.any(|(_, d)| d.owner == Owner::Parameter(position))
 	}
 
+	/// Whether the call reaches the place of this argument, not only its value.
+	pub(crate) fn borrows(&self, position: usize, value: &Value) -> bool {
+		self.mutates(position)
+			|| (self.binds_place(position)
+				&& crate::iteration::place_root(&value.expression).is_some())
+	}
+
 	pub(crate) fn bound(
 		&self,
 		positions: &[Option<usize>],

@@ -1,0 +1,29 @@
+-- The arguments of a local function follow the rules of any call.
+function checks = () => {
+	mutable numbers = [[1], [2]]
+	mutable values = [1]
+	let fixed = [1]
+	function replace = (): Integer => {
+		numbers = [[9]]
+		return 1
+	}
+	function show = (row: Array<Integer>, n: Integer, extra: Integer = 1) => console.log(row, n + extra)
+	show(numbers[0], replace()) -- error: REF013
+	show(n = replace(), row = values)
+
+	function add = (row: Array<Integer>, other: Array<Integer>, n: Integer = 1) mutates row => {
+		row.push(other.length + n)
+	}
+	add(values, values) -- error: REF013
+	add(other = values, row = values) -- error: REF013
+	add(values, fixed)
+	add(fixed, values) -- error: EFF007
+
+	function run = (row: Array<Integer>, action: () => Void) mutates row => {
+		row.push(1)
+		action()
+	}
+	run(values, () => { console.log(values.length) }) -- error: REF013
+	run(values, () => { console.log(numbers.length) })
+}
+checks()

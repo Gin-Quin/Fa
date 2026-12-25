@@ -360,6 +360,22 @@ impl<'tree> Checker<'tree> {
 		self.complete_call(body, function, span, parameters, supplied)
 	}
 
+	/// Whether this argument names its place in any call with these parameters.
+	pub(super) fn lends_place(&self, parameters: &[(&str, Type)], value: &Value) -> bool {
+		// A later callback can add writes to an earlier parameter.
+		let callback = parameters
+			.iter()
+			.any(|(_, ty)| matches!(ty, Type::Function(_)));
+		if callback
+			&& self.has_places(value.value_type())
+			&& crate::iteration::place_root(&value.expression).is_some()
+		{
+			return true;
+		}
+		// A lookup selects an item where it is, without a copy.
+		value.expression.guarded_receiver().is_some() && !self.loaded(value.value_type())
+	}
+
 	/// Evaluate the receiver first, then the supplied arguments in source order.
 	pub(super) fn bind_supplied(
 		&mut self,
@@ -371,32 +387,14 @@ impl<'tree> Checker<'tree> {
 		tail: Option<(&[usize], SourceSpan)>,
 	) -> Option<Supplied> {
 		let first = usize::from(receiver.is_some());
-		let has_callback = parameters
-			.iter()
-			.any(|(_, ty)| matches!(ty, Type::Function(_)));
 		let borrow = |checker: &Self, position, value: &Value| {
-			// A later callback can add writes to an earlier parameter.
-			if has_callback
-				&& checker.has_places(value.value_type())
-				&& crate::iteration::place_root(&value.expression).is_some()
-			{
-				return true;
-			}
-			// A lookup selects an item where it is, without a copy.
-			if value.expression.guarded_receiver().is_some() && !checker.loaded(value.value_type())
-			{
-				return true;
-			}
-			functions.iter().any(|id| {
-				checker.functions[id.0 as usize]
-					.signature
-					.as_ref()
-					.is_some_and(|s| {
-						s.contract.access.mutates(position)
-							|| (s.contract.access.binds_place(position)
-								&& crate::iteration::place_root(&value.expression).is_some())
-					})
-			})
+			checker.lends_place(parameters, value)
+				|| functions.iter().any(|id| {
+					checker.functions[id.0 as usize]
+						.signature
+						.as_ref()
+						.is_some_and(|s| s.contract.access.borrows(position, value))
+				})
 		};
 		let mut locals = vec![None; parameters.len()];
 		let mut statements = Vec::with_capacity(parameters.len());

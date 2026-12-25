@@ -1,0 +1,23 @@
+-- A call that can fail gives null or the address of its error.
+-- prints: 7
+-- prints: missing
+file "failure.fa"
+entry main
+
+function find(present: Boolean): Int53 throws String {
+	if present {
+		return 7
+	}
+	throw "missing"
+}
+
+function main(): Void {
+	do {
+		local %0: Int53 = call find(true)
+		call console.log(%0)
+		local %1: Int53 = call find(false)
+		call console.log(%1)
+	} catch error: String {
+		call console.log(error)
+	}
+}

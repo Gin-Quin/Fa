@@ -1,0 +1,23 @@
+-- A text is copied for each owner, released at each exit, and a constant is never counted.
+-- prints: ab
+file "text.fa"
+entry main
+
+function main(): Void {
+	local text: String = "a"
+	local kept: String = text
+	loop @0 {
+		local longer: String = concatenate(text, "b")
+		local %0: Boolean = equal(kept, "a")
+		if %0 {
+			kept = move(longer)
+			continue @0
+		}
+		break @0
+	}
+	call show(kept)
+}
+
+function show(text: String): Void {
+	call console.log(text)
+}

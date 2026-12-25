@@ -153,7 +153,7 @@ The full documentation lives in [`documentation/`](documentation) and is publish
 
 ## Building and testing
 
-Install [Rust](https://rustup.rs), [Bun](https://bun.sh) and [just](https://just.systems).
+Install [Rust](https://rustup.rs), [Bun](https://bun.sh) and [just](https://just.systems). The [native engine](design/native-code.md) also needs a C compiler and the LLVM tools of Rust: `rustup component add llvm-tools`.
 
 ```bash
 cargo build --workspace

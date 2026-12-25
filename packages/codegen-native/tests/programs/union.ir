@@ -1,0 +1,14 @@
+-- A union holds a tag before its payload, and a store between two unions pairs their members.
+-- prints: 3
+file "union.fa"
+entry main
+
+function main(): Void {
+	local value: Int8 | String = 3
+	local wider: Int53 | String | None = value
+	local %0: Boolean = is(wider, Int53)
+	if %0 {
+		local %1: Int53 = wider
+		call console.log(%1)
+	}
+}

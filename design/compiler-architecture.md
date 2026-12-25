@@ -37,12 +37,13 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-parser` | `packages/parser` | Tokenizer, parser, syntax tree, syntax errors | Kept |
 | `fa-formatter` | `packages/formatter` | `fa format` | Kept |
 | `fa-codebase-parser` | `packages/codebase-parser` | The files and folders of a package or a workspace | Kept |
-| `fa-native-api` | `packages/native-api` | Targets and options shared with the native helper | Kept |
+| `fa-native-runtime` | `packages/native-runtime` | The runtime linked into each [native program](native-code.md#7-the-runtime) | In progress |
 | `fa-ir` | `packages/ir` | IR types, text format and validation | Level 3 |
 | `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 3 |
 | `fa-lowering` | `packages/lowering` | Checked program to IR | Level 3 |
 | `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 3 |
 | `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 3 |
+| `fa-codegen-native` | `packages/codegen-native` | IR to [native code](native-code.md) through LLVM | In progress |
 | `fa-driver` | `packages/driver` | Loads reachable files, chains the stages and runs the conformance programs | Level 3 |
 | `fa-conformance` | `packages/conformance` | Discovers single-file and multi-file cases and compares runs with their expectations | Level 3 |
 | `fa` | `packages/cli` | The `fa` command, workspace selection, build output and test discovery | Level 3 |
@@ -71,7 +72,7 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | Before 3 | [Incremental compilation](incremental-compilation.md) · Stable identities, module interfaces and invalidation rules | [Design complete](tasks/Define%20incremental%20compilation%20boundaries.md) |
 | Before 3 | [Explicit module paths](../documentation/architecture/modules.md#import-rules) · Resolve each name in its selected namespace | [Migration complete](tasks/Require%20explicit%20module%20paths.md) |
 | 3 | Ownership, references, destructors and effects across module boundaries | [Runs on both engines](tasks/Implement%20language%20level%203.md) |
-| 4 | Native engine for levels 1 to 3 with independently generated units | [Backlog](tasks/Implement%20language%20level%204.md) |
+| 4 | Native engine for levels 1 to 3 with independently generated units | [In progress](tasks/Implement%20language%20level%204.md) |
 | After 4 | First incremental builds and cache, checked against clean builds | [Requires level 4](tasks/Reuse%20compilation%20results%20across%20edits.md) |
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity and components | [Backlog](tasks/Implement%20language%20level%206.md) |
@@ -104,6 +105,7 @@ Run these from the repository root.
 | The lowering | `cargo test -p fa-lowering`. An example is a program of `packages/lowering/tests/programs/` beside the IR text expected for it (`UPDATE_GOLDEN=1` rewrites the texts: read every change). Every program the checker accepts must also lower to valid IR. |
 | The interpreter | `cargo test -p fa-interpreter` runs every program of `conformance/ir/level-*/` and compares its output, its exit status and its standard error with what the program announces. |
 | The JavaScript generator | `cargo test -p fa-codegen-js` needs Bun. An example is an IR program of `packages/codegen-js/tests/programs/` beside the JavaScript expected for it (`UPDATE_GOLDEN=1` rewrites the files: read every change). Every program of `conformance/ir/level-*/` is also generated in both styles and run. |
+| The native generator or its runtime | `cargo test -p fa-codegen-native -p fa-native-runtime` needs the LLVM tools of `rustc` (`rustup component add llvm-tools`) and `cc`. An example is an IR program of `packages/codegen-native/tests/programs/` beside its LLVM IR (`UPDATE_GOLDEN=1`). Every program of `conformance/ir/level-*/` runs without and with optimization, the first time with a runtime that finds leaks. `tests/pending.txt` lists those still refused (`UPDATE_PENDING=1`). |
 | The driver, or any stage of the chain | `cargo test -p fa-driver` needs Bun. It checks [single-file programs](../conformance/level-3/) and [projects](../conformance/modules/level-3/), including the source file of each project diagnostic. Each accepted case runs on the interpreter and on Bun in both JavaScript styles. |
 | The command line | `cargo test -p fa` needs Bun. Each test runs the built `fa` on files, packages or workspaces and compares its output, exit status and written files. The [guides](../packages/cli/tests/command/guides.rs) supply two of the test projects. |
 | The conformance programs or their expectations | `cargo test -p fa-conformance` verifies that every case in `conformance/level-*/` and `conformance/modules/level-*/` parses and [announces its expectations](../conformance/README.md#expectations). |

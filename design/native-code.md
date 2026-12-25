@@ -1,0 +1,173 @@
+# Native code
+
+The native engine turns the [IR](intermediate-representation.md) into an executable. Like the other engines it reads only the IR and decides nothing about the language. This page specifies how values are stored, how functions call each other and who releases memory.
+
+The engine opens with [level 4](tasks/Implement%20language%20level%204.md) and covers the programs of levels 0 to 3. Its crates are `fa-codegen-native` (`packages/codegen-native`), which writes the code, and `fa-native-runtime` (`packages/native-runtime`), which is linked into each program.
+
+## 1. Principles
+
+1. **One general form first.** Every value of a type has one layout, and every operation one translation. The representations that save memory or time come [after the engine is complete](compiler-architecture.md#rules-of-the-rebuild), one at a time, behind the same functions.
+2. **LLVM does the optimizing.** The generated code is direct and repetitive. A local is a slot in the frame, and LLVM keeps it in a register.
+3. **The runtime holds what LLVM has no instruction for**: allocation, text, arbitrary precision, output and stops. The generated code holds what depends on the types of the program: layouts, copies, releases, comparisons and printing.
+4. **All zeros means empty.** A slot filled with zeros owns nothing, whatever its type. Releasing it does nothing. This one rule replaces most flags about moved values.
+
+## 2. From the IR to a program
+
+```
+IR ──generate──▶ LLVM IR text ──opt──▶ bitcode ──llc──▶ object ──cc──▶ executable
+                                                          runtime archive ──┘
+```
+
+| Step | Tool | Decides |
+| --- | --- | --- |
+| Generate | [`generate`](../packages/codegen-native/src/lib.rs) | Layouts, calls and releases |
+| Optimize | `opt` | Nothing observable. Skipped in development builds. |
+| Assemble | `llc` | Instructions for the target |
+| Link | `cc` with `ld.lld` | Nothing. Removes the unused runtime functions. |
+
+The target triple gives LLVM the alignments that the [layouts](#3-layouts) rely on. Every function has the `probe-stack` attribute, so that a large frame cannot step over the [guard of the stack](#6-stops-and-limits).
+
+The generator writes LLVM IR as text and runs the LLVM tools as separate processes. `rustup component add llvm-tools` installs `opt` and `llc` in the version of LLVM that `rustc` uses. A distributed `fa` carries them beside Bun in `libexec`.
+
+The generated text never reaches the user, except with `fa compiler llvm <file.fa>`.
+
+## 3. Layouts
+
+[`layout.rs`](../packages/codegen-native/src/layout.rs) gives each type its LLVM type, size and alignment.
+
+| IR type | Stored as |
+| --- | --- |
+| Integer range | The narrowest of `i8`, `i16`, `i32`, `i64`, `i128` that holds the range, unsigned when the range has no negative value. A hull beyond both 128-bit types takes `i256`. |
+| Enumeration | The narrowest unsigned integer that holds its largest value |
+| Fields | The narrowest unsigned integer with one bit per path |
+| `Float64`, `Percentage`, `Float32` | `double`, `double`, `float` |
+| `Boolean` | `i1`, one byte in memory |
+| `None`, member without data | `{}`, no byte |
+| `String` | A pointer to a [text block](#text) |
+| `BigInt` | A pointer to a block of digits |
+| Record, tuple | A structure with the fields in declared order |
+| Member with data | Its data |
+| Union | `{ tag, payload }`. The tag is an `i8`, the position of the alternative in [kind order](intermediate-representation.md#23-types). The payload has the size and alignment of the largest alternative. |
+| Array, `Bytes` | `{ items, length, capacity }`, with the items side by side |
+| Set, map | An array of entries in insertion order and its index of hashes |
+| Function | `{ code, environment }` |
+| `Rec<n>` | A pointer to a heap block that holds the entry `n` of the layout table |
+
+A **scalar** is a number, a Boolean, a string, a `BigInt` or a `Rec<n>`: a value that one register holds. Every other value is an **aggregate** and is always handled through its address.
+
+A type is **managed** when a value of it can own a block: strings, big integers, collections, functions, recursive types and everything that contains one. The others are copied bit by bit and never released.
+
+### Text
+
+A string points to an immutable block shared by its copies.
+
+| Offset | Content |
+| --- | --- |
+| 0 | Number of references, or −1 for a constant of the program |
+| 8 | Length in bytes |
+| 16 | Length in UTF-16 code units |
+| 24 | The bytes |
+
+The bytes are UTF-8, in which a lone surrogate takes the three bytes that UTF-8 would give it (WTF-8). Two halves that meet are always joined into the four bytes of their character, so equal strings have equal bytes. A text whose two lengths agree is ASCII, and its positions are byte offsets. Another text is scanned to find a position. This follows the [storage decision](decisions.md#strings-utf-16-semantics-utf-8-storage).
+
+The copy of a string adds a reference. References are counted without atomic operations: a value that crosses to another thread, at level 7, is copied first.
+
+### Unions
+
+A store between two unions finds the alternative by its tag, converts the payload and writes the tag of the destination. A narrowing trusts the proof of the checker and reads the payload directly.
+
+## 4. Functions
+
+A borrowed scalar is passed by value. A borrowed aggregate, and every `mut` parameter, is passed by address. An owned aggregate is passed by address too, and the callee takes its contents.
+
+| Function | LLVM signature |
+| --- | --- |
+| Cannot fail, scalar result | `iN @f(arguments)` |
+| Cannot fail, aggregate result | `void @f(ptr result, arguments)` |
+| Can fail | `ptr @f(ptr result, ptr error, arguments)` |
+| Through a function value | `ptr @f(ptr environment, ptr result, ptr error, arguments)` |
+
+### Failures
+
+A function that can fail returns a **status**: null when it succeeds, otherwise the address where the error was written. The caller gives the address of its own error slot, so the status also says whose failure it is.
+
+- Status equal to the slot given: the callee failed. The error goes to the innermost handler or to the error slot of the caller.
+- Another address: a [forwarded callback](intermediate-representation.md#operands) failed deeper. The caller releases its locals and returns the same status, without looking at its handlers.
+
+`forward(callback)` wraps the callback with the address of an error slot of this call. When the callback fails, its error is written there and its address travels up as a status until this call recognizes it.
+
+So a function returns a status when it declares an error type or when one of its parameters can hold a function. The signature alone tells it, which keeps the rule valid between units compiled apart. A call through a function value always returns one.
+
+### Closures
+
+An environment is a block with a number of references, the function that releases it and the captured operands. A capture by `borrow` holds the address of the slot. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
+
+## 5. Ownership
+
+The [ownership pass](lowering.md#5-ownership) writes every copy, move and destructor call. What is left to the engine is memory.
+
+- **Copy.** A plain read of a stored value and `copy` give an independent value. An unmanaged value is copied bit by bit.
+- **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item.
+- **Borrow and view.** The address is passed when both sides have the same type. Another type gets a temporary with a copy of the value, released when the call ends.
+- **Parameter given another value.** A borrowed parameter that the body [assigns as a whole](../conformance/ir/level-0/parameters-are-copies.ir) starts as a copy that the function owns.
+- **Release.** At each exit of a block, each owned managed local declared so far is released, last first. An assignment releases the previous value after it has computed the new one.
+
+A `mut` parameter of a narrower type receives a temporary too. Its fields are written back when the call ends, whether it succeeds or fails. The [exclusive access](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12) of the argument makes this copy invisible.
+
+A local with a registered destructor also has a flag, since a destructor must run on a value that owns no memory. `defer_drop` and `drop_if_live` test it. A move or a drop clears it.
+
+### Type functions
+
+Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy and a move take two types, that of the source and that of the destination, so they also convert.
+
+A chain of recursive values must not use the stack. The release of a `Rec<n>` block goes through the runtime, which keeps the blocks still to visit in a list. A copy does the same. The children registered by `defer_child` wait in another list, which the outermost destructor empties.
+
+## 6. Stops and limits
+
+A stop calls a runtime function that never returns: it writes what the program printed so far, then the [message](intermediate-representation.md#33-stops), and exits with 101. A checked operation uses the overflow instruction of LLVM when the range is a whole machine type. Otherwise it computes in a wider type and compares. The exact value of the message is computed again in the runtime.
+
+| Limit | How it is reached |
+| --- | --- |
+| Stack | The guard page of the system. A signal handler on its own stack recognizes the address and reports `stop: stack overflow`. |
+| Memory | An allocation that the system refuses. The runtime limits its data to the physical memory at the start, so that the system refuses before it has to kill. |
+
+Standard output goes through a buffer, emptied when it is full, before a write to standard error and at the end. A terminal also receives each line as it ends.
+
+## 7. The runtime
+
+`fa-native-runtime` is Rust without its standard library, over a few functions of the C library. It is built once with the compiler, as an archive that `fa-codegen-native` contains. The linker keeps the functions that a program calls.
+
+It is the only crate that uses `unsafe`: it receives addresses from generated code. Each exported function turns them into slices or values at its first lines and calls safe code. The algorithms it shares with the interpreter, such as the shortest digits of a float, live in `fa-operations` (`packages/operations`), so the two engines cannot disagree.
+
+In tests a second build of the runtime counts the live blocks and overwrites what it frees. A program that ends normally with a live block fails its test.
+
+## 8. Units
+
+A unit is a file, or the files of an import cycle, with the [generic instances it owns](incremental-compilation.md#identity-across-edits). Each one gives an object, generated without reading the body of another.
+
+- A function or a module value has the same symbol in every unit: the file, then its name in the IR.
+- A function of another unit is declared from its signature. Its parameter modes and its types give the whole calling convention.
+- A type function or a constant can be generated by several units. Its symbol comes from the text of the type, and the linker keeps one.
+
+Until the units are separate, the whole program is one unit.
+
+## 9. Tests
+
+| Test | Checks |
+| --- | --- |
+| [Shared programs](../conformance/ir/) | Output, error stream, status and released memory, without and with optimization |
+| Golden files | `packages/codegen-native/tests/programs/`: an IR program beside its LLVM IR (`UPDATE_GOLDEN=1` rewrites it: read every change) |
+| Runtime | Its functions, called from Rust |
+| Fa programs | Every accepted program of the [conformance folders](../conformance/README.md), compiled for the native layout |
+
+A program that needs a construct not generated yet is refused with a message that names it, never compiled wrongly. `packages/codegen-native/tests/pending.txt` lists these programs until level 4 is complete. A listed program that works fails the test, so the list only shrinks.
+
+## 10. Decisions
+
+Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed LLVM.
+
+- **LLVM IR as text, not through the LLVM library.** The compiler stays in safe Rust, links nothing and needs no second executable. A trial compiled and linked a recursive program in 20 ms. The text is also what the tests compare. The previous engine linked LLVM 18 through bindings whose address operations are `unsafe`, and needed a separate `fa-native` helper.
+- **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library a small program stays under 15 KB.
+- **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
+- **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
+- **Reference counts only for what never changes**: text, big integers and the environments of closures. Everything else can change in place, so a copy of it is a real copy.

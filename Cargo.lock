@@ -71,6 +71,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fa-codegen-native"
+version = "0.1.0"
+dependencies = [
+ "fa-conformance",
+ "fa-ir",
+ "tempfile",
+]
+
+[[package]]
 name = "fa-conformance"
 version = "0.1.0"
 dependencies = [

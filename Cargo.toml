@@ -11,6 +11,7 @@ members = [
     "packages/lowering",
     "packages/interpreter",
     "packages/codegen-js",
+    "packages/codegen-native",
     "packages/driver",
     "packages/cli",
 ]

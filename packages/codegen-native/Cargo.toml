@@ -1,0 +1,11 @@
+[package]
+name = "fa-codegen-native"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fa-ir = { path = "../ir" }
+tempfile = "3"
+
+[dev-dependencies]
+fa-conformance = { path = "../conformance" }

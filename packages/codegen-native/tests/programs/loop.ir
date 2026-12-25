@@ -1,0 +1,18 @@
+-- An operation on a whole machine type uses its overflow flag. Another range is compared.
+-- prints: total 4950
+file "loop.fa"
+entry main
+
+function main(): Void {
+	local index: Int53 = 0
+	local total: Int32 = 0
+	loop @0 {
+		local %0: Boolean = equal(index, 100)
+		if %0 {
+			break @0
+		}
+		total = add(total, index) or stop "Int32" at 5:11
+		index = add(index, 1)
+	}
+	call console.log("total", total)
+}

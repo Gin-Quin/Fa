@@ -1,0 +1,83 @@
+//! The functions of `fa-native-runtime` that generated code calls. Their signatures repeat those
+//! of the Rust source: the two change together.
+
+use std::fmt::{self, Display, Formatter};
+
+use crate::llvm::{BOOLEAN, Machine, list};
+
+pub struct Function {
+	pub name: &'static str,
+	pub result: Option<Machine>,
+	parameters: &'static [Machine],
+	/// Whether the function ends the program.
+	stops: bool,
+}
+
+const WORD: Machine = Machine::Integer(64);
+const POINTER: Machine = Machine::Pointer;
+
+const fn function(
+	name: &'static str,
+	result: Option<Machine>,
+	parameters: &'static [Machine],
+) -> Function {
+	Function {
+		name,
+		result,
+		parameters,
+		stops: false,
+	}
+}
+
+const fn stop(name: &'static str, parameters: &'static [Machine]) -> Function {
+	Function {
+		stops: true,
+		..function(name, None, parameters)
+	}
+}
+
+pub const TEXT_COPY: Function = function("fa_text_copy", Some(POINTER), &[POINTER]);
+pub const TEXT_RELEASE: Function = function("fa_text_release", None, &[POINTER]);
+pub const TEXT_CONCATENATE: Function =
+	function("fa_text_concatenate", Some(POINTER), &[POINTER, POINTER]);
+pub const TEXT_EQUAL: Function = function("fa_text_equal", Some(BOOLEAN), &[POINTER, POINTER]);
+pub const TEXT_ORDER: Function = function(
+	"fa_text_order",
+	Some(Machine::Integer(32)),
+	&[POINTER, POINTER],
+);
+
+pub const PRINT_LITERAL: Function = function("fa_print_literal", None, &[POINTER, WORD]);
+pub const PRINT_TEXT: Function = function("fa_print_text", None, &[POINTER]);
+pub const PRINT_INTEGER: Function = function("fa_print_integer", None, &[WORD]);
+pub const PRINTED_TEXT: Function = function("fa_printed_text", Some(POINTER), &[]);
+pub const WRITE_LINE: Function = function("fa_write_line", None, &[BOOLEAN]);
+
+pub const STOP: Function = stop("fa_stop", &[POINTER, POINTER]);
+pub const STOP_OVERFLOW: Function = stop("fa_stop_overflow", &[WORD, WORD, POINTER, POINTER]);
+
+/// The C interface extends a Boolean to a whole register, on both sides of a call.
+pub fn extension(machine: Machine) -> &'static str {
+	if machine == BOOLEAN { "zeroext " } else { "" }
+}
+
+/// The declaration of the function in a module.
+impl Display for Function {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		let parameters = self.parameters.iter().map(|&machine| {
+			let extension = extension(machine).trim_end();
+			let separator = if extension.is_empty() { "" } else { " " };
+			format!("{machine}{separator}{extension}")
+		});
+		output.write_str("declare ")?;
+		match self.result {
+			Some(machine) => write!(output, "{}{machine}", extension(machine))?,
+			None => output.write_str("void")?,
+		}
+		write!(output, " @{}({}) nounwind", self.name, list(parameters))?;
+		if self.stops {
+			output.write_str(" noreturn cold")?;
+		}
+		Ok(())
+	}
+}

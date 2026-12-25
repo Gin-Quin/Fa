@@ -1,0 +1,122 @@
+//! The places and the operands of the IR: finding a value, reading it and giving it to a new
+//! owner.
+
+use fa_ir::{Constant, Operand, PathStep, Place, Type};
+
+use crate::function::Body;
+use crate::layout::{Layout, Number, field_offset, payload_offset};
+use crate::llvm::Word;
+use crate::type_functions::Transfer;
+use crate::unsupported::{Result, unsupported};
+
+impl<'a> Body<'_, 'a> {
+	/// The address of a place and the type of what it holds.
+	pub fn locate(&mut self, place: &Place) -> Result<(Word, &'a Type)> {
+		let mut address = self.address(place.local);
+		let mut current = &self.function.local(place.local).value_type;
+		for step in &place.path {
+			let PathStep::Position(position) = step else {
+				return unsupported(format_args!("the step {step:?}"));
+			};
+			let (record, index) = current.field_step(*position).expect("validated place");
+			if matches!(current, Type::Union(_)) {
+				address = self.writer.offset(&address, payload_offset(current));
+			}
+			if matches!(record.value_type, Type::Record(_)) {
+				address = (self.writer).offset(&address, field_offset(record.fields, index));
+			}
+			current = &record.fields[index].value_type;
+		}
+		Ok((address, current))
+	}
+
+	/// The scalar of type `to` that a place holds. The place still owns it.
+	pub fn load(&mut self, address: &Word, from: &Type, to: &Type) -> Result<Word> {
+		if let Type::Union(_) = from {
+			let Some((part, _)) = from.shared(to).next() else {
+				return unsupported(format_args!("reading {to} in {from}"));
+			};
+			let payload = self.writer.offset(address, payload_offset(from));
+			return self.load(&payload, part, to);
+		}
+		let Some(machine) = Layout::of(from).scalar else {
+			return unsupported(format_args!("reading {to} in {from}"));
+		};
+		let value = self.writer.load(machine, address);
+		self.writer.convert(value, from, to)
+	}
+
+	/// The type of an operand by itself.
+	pub fn operand_type(&self, operand: &Operand) -> Type {
+		match operand {
+			Operand::Constant(constant) => constant.value_type(),
+			_ => {
+				let place = operand.place().expect("a list is only an argument");
+				let found = place.value_type(self.function);
+				found.expect("validated place").clone()
+			}
+		}
+	}
+
+	/// The value of a scalar operand, which its place still owns.
+	pub fn read(&mut self, operand: &Operand, to: &Type) -> Result<Word> {
+		match operand {
+			Operand::Constant(constant) => self.constant(constant, to),
+			Operand::Place(place) | Operand::Copy(place) | Operand::Move(place) => {
+				let (address, from) = self.locate(place)?;
+				self.load(&address, from, to)
+			}
+			_ => unsupported(format_args!("the operand {operand:?}")),
+		}
+	}
+
+	/// The value of a scalar operand for a new owner.
+	pub fn take(&mut self, operand: &Operand, to: &Type) -> Result<Word> {
+		let value = self.read(operand, to)?;
+		match operand {
+			Operand::Constant(_) => Ok(value),
+			Operand::Move(place) => {
+				let (address, from) = self.locate(place)?;
+				let layout = Layout::of(from);
+				if layout.managed {
+					self.writer.clear(&address, layout.size);
+				}
+				Ok(value)
+			}
+			_ => self.writer.copy(value, to),
+		}
+	}
+
+	/// Writes an operand, for a new owner, in a place that owns nothing yet.
+	pub fn store_operand(&mut self, operand: &Operand, to: &Type, target: &Word) -> Result<()> {
+		let (transfer, place) = match operand {
+			Operand::Constant(constant) => return self.store_constant(constant, to, target),
+			Operand::Place(place) | Operand::Copy(place) => (Transfer::Copy, place),
+			Operand::Move(place) => (Transfer::Move, place),
+			_ => return unsupported(format_args!("the operand {operand:?}")),
+		};
+		let (source, from) = self.locate(place)?;
+		self.writer.transfer(transfer, from, &source, to, target)
+	}
+
+	fn store_constant(&mut self, constant: &Constant, to: &Type, target: &Word) -> Result<()> {
+		let from = constant.value_type();
+		let (_, part) = from.shared(to).next().expect("validated constant");
+		if Layout::of(part).scalar.is_none() {
+			return self.writer.store_empty(part, to, target);
+		}
+		let value = self.constant(constant, part)?;
+		self.writer.store_as(value, part, to, target)
+	}
+
+	fn constant(&mut self, constant: &Constant, to: &Type) -> Result<Word> {
+		Ok(match (constant, to) {
+			(Constant::Integer(value), Type::Integer(range)) => {
+				Word::new(Number::of(*range).machine(), value)
+			}
+			(Constant::Boolean(value), Type::Boolean) => Word::boolean(*value),
+			(Constant::String(text), Type::String) => self.writer.module.text(text),
+			_ => return unsupported(format_args!("the constant {constant:?} in {to}")),
+		})
+	}
+}

@@ -1,0 +1,206 @@
+//! What the functions of a program share: constants, runtime functions and type functions.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::{self, Display, Formatter, Write};
+use std::ops::{Deref, DerefMut};
+
+use fa_ir::{Location, Program, Type};
+
+use crate::layout::Layout;
+use crate::llvm::{Code, Word, escaped, list};
+use crate::runtime::{self, extension};
+use crate::type_functions::TypeFunction;
+use crate::unsupported::Result;
+
+pub struct Module<'a> {
+	pub program: &'a Program,
+	/// Each constant once, by its definition.
+	constants: HashMap<String, Word>,
+	/// The constants, then the functions, as they are written.
+	globals: String,
+	functions: String,
+	declarations: BTreeMap<&'static str, String>,
+	type_functions: HashSet<TypeFunction>,
+}
+
+impl<'a> Module<'a> {
+	pub fn new(program: &'a Program) -> Self {
+		Self {
+			program,
+			constants: HashMap::new(),
+			globals: String::new(),
+			functions: String::new(),
+			declarations: BTreeMap::new(),
+			type_functions: HashSet::new(),
+		}
+	}
+
+	pub fn writer(&mut self) -> Writer<'_, 'a> {
+		Writer {
+			module: self,
+			code: Code::default(),
+		}
+	}
+
+	pub fn add_function(&mut self, header: impl Display, code: &Code) {
+		writeln!(self.functions, "\ndefine {header} #0 {{\n{code}}}").expect("text grows");
+	}
+
+	fn constant(&mut self, definition: String) -> Word {
+		if let Some(known) = self.constants.get(&definition) {
+			return known.clone();
+		}
+		let address = Word::pointer(format_args!("@.{}", self.constants.len()));
+		writeln!(
+			self.globals,
+			"{} = private unnamed_addr constant {definition}",
+			address.name
+		)
+		.expect("text grows");
+		self.constants.insert(definition, address.clone());
+		address
+	}
+
+	/// The bytes of a text that only the runtime reads, such as the name of a file.
+	pub fn bytes(&mut self, text: &str) -> Word {
+		self.constant(format!(
+			"[{} x i8] c\"{}\"",
+			text.len(),
+			escaped(text.as_bytes())
+		))
+	}
+
+	/// A text with its length, `Literal` in the runtime.
+	pub fn literal(&mut self, text: &str) -> Word {
+		let bytes = self.bytes(text);
+		self.constant(format!("{{ ptr, i64 }} {{ {bytes}, i64 {} }}", text.len()))
+	}
+
+	/// The place of an operation in the source, `Location` in the runtime.
+	pub fn location(&mut self, location: &Location, file: &str) -> Word {
+		let file = location.file.as_deref().unwrap_or(file);
+		let bytes = self.bytes(file);
+		self.constant(format!(
+			"{{ ptr, i64, i32, i32 }} {{ {bytes}, i64 {}, i32 {}, i32 {} }}",
+			file.len(),
+			location.line,
+			location.column
+		))
+	}
+
+	/// A string of the program: a block that no copy counts and that nobody releases.
+	pub fn text(&mut self, text: &str) -> Word {
+		let length = text.len();
+		self.constant(format!(
+			"{{ i64, i64, i64, [{length} x i8] }} {{ i64 -1, i64 {length}, i64 {}, [{length} x i8] c\"{}\" }}",
+			text.encode_utf16().count(),
+			escaped(text.as_bytes())
+		))
+	}
+}
+
+impl Display for Module<'_> {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		write!(output, "{}", self.globals)?;
+		if !self.globals.is_empty() {
+			output.write_str("\n")?;
+		}
+		for declaration in self.declarations.values() {
+			writeln!(output, "{declaration}")?;
+		}
+		// A large frame touches each of its pages, so that it cannot step over the guard.
+		let attributes = r#"nounwind "probe-stack"="inline-asm""#;
+		writeln!(
+			output,
+			"{}\nattributes #0 = {{ {attributes} }}",
+			self.functions
+		)
+	}
+}
+
+/// Writes one function of a module.
+pub struct Writer<'module, 'a> {
+	pub module: &'module mut Module<'a>,
+	code: Code,
+}
+
+impl Deref for Writer<'_, '_> {
+	type Target = Code;
+
+	fn deref(&self) -> &Code {
+		&self.code
+	}
+}
+
+impl DerefMut for Writer<'_, '_> {
+	fn deref_mut(&mut self) -> &mut Code {
+		&mut self.code
+	}
+}
+
+impl<'module, 'a> Writer<'module, 'a> {
+	pub fn finish(self, header: impl Display) {
+		self.module.add_function(header, &self.code);
+	}
+
+	/// Calls a runtime function that gives nothing.
+	pub fn call(&mut self, function: &runtime::Function, arguments: &[Word]) {
+		self.declare(function);
+		let call = call_text(function, arguments);
+		self.code.emit(call);
+	}
+
+	/// Calls a runtime function for its result.
+	pub fn compute(&mut self, function: &runtime::Function, arguments: &[Word]) -> Word {
+		self.declare(function);
+		let result = function.result.expect("a function with a result");
+		self.code.result(result, call_text(function, arguments))
+	}
+
+	fn declare(&mut self, function: &runtime::Function) {
+		(self.module.declarations)
+			.entry(function.name)
+			.or_insert_with(|| function.to_string());
+	}
+
+	/// A slot of the frame for a value of a type.
+	pub fn slot(&mut self, name: &str, value_type: &Type) -> Word {
+		let layout = Layout::of(value_type);
+		self.code.slot(name, &layout.text, layout.alignment)
+	}
+
+	/// A slot for a value that the source does not name.
+	pub fn temporary(&mut self, value_type: &Type) -> Word {
+		let layout = Layout::of(value_type);
+		self.code.temporary(&layout.text, layout.alignment)
+	}
+
+	/// Calls the function of a type, written on its first use.
+	pub fn call_type_function(
+		&mut self,
+		function: TypeFunction,
+		arguments: &[&Word],
+	) -> Result<()> {
+		if !self.is_closed() {
+			self.code
+				.emit(format_args!("call void {function}({})", list(arguments)));
+			// A recursive type calls the function while it is being written.
+			if self.module.type_functions.insert(function.clone()) {
+				function.write(self.module)?;
+			}
+		}
+		Ok(())
+	}
+}
+
+fn call_text(function: &runtime::Function, arguments: &[Word]) -> String {
+	let result = match function.result {
+		Some(machine) => format!("{}{machine}", extension(machine)),
+		None => "void".into(),
+	};
+	let arguments = arguments.iter().map(|word| {
+		let machine = word.machine;
+		format!("{machine} {}{}", extension(machine), word.name)
+	});
+	format!("call {result} @{}({})", function.name, list(arguments))
+}

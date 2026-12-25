@@ -1,0 +1,314 @@
+//! The operations that walk a value by its type: `design/native-code.md`, section 5.
+//!
+//! An operation on a scalar is written in place. On an aggregate it is a call of a function that
+//! the module writes once for the type.
+
+use std::fmt::{self, Display, Formatter};
+
+use fa_ir::{Kind, Type};
+
+use crate::layout::{Layout, Number, TAG, field_offset, payload_offset};
+use crate::llvm::{Machine, Word, quoted};
+use crate::module::{Module, Writer};
+use crate::runtime;
+use crate::unsupported::{Result, unsupported};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TypeFunction {
+	/// Writes a value of the first type as a value of the second one, in a place that owns
+	/// nothing. `void (ptr source, ptr target)`.
+	Transfer(Transfer, Type, Type),
+	/// Gives back the blocks of a value. The place still holds the bits. `void (ptr value)`.
+	Release(Type),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Transfer {
+	/// The source keeps its value and the target has an independent one.
+	Copy,
+	/// The target takes what it needs from the source, where zeros replace it.
+	Move,
+}
+
+/// The name of the function in the module.
+impl Display for TypeFunction {
+	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
+		let name = match self {
+			Self::Transfer(Transfer::Copy, from, to) => format!("copy {from} to {to}"),
+			Self::Transfer(Transfer::Move, from, to) => format!("move {from} to {to}"),
+			Self::Release(value_type) => format!("release {value_type}"),
+		};
+		output.write_str(&quoted("@", &name))
+	}
+}
+
+impl TypeFunction {
+	pub fn write(&self, module: &mut Module<'_>) -> Result<()> {
+		let mut writer = module.writer();
+		let [first, second] = ["%.first", "%.second"].map(Word::pointer);
+		let parameters = match self {
+			Self::Transfer(transfer, from, to) => {
+				writer.transfer_parts(*transfer, from, &first, to, &second)?;
+				format!("{first}, {second}")
+			}
+			Self::Release(value_type) => {
+				writer.release_parts(value_type, &first)?;
+				first.to_string()
+			}
+		};
+		writer.close("ret void");
+		writer.finish(format_args!("internal void {self}({parameters})"));
+		Ok(())
+	}
+}
+
+impl Writer<'_, '_> {
+	/// Another owner of a scalar.
+	pub fn copy(&mut self, value: Word, value_type: &Type) -> Result<Word> {
+		match value_type {
+			Type::String => Ok(self.compute(&runtime::TEXT_COPY, &[value])),
+			_ if Layout::of(value_type).managed => {
+				unsupported(format_args!("a copy of {value_type}"))
+			}
+			_ => Ok(value),
+		}
+	}
+
+	/// Gives back the blocks of the value at an address.
+	pub fn release(&mut self, value_type: &Type, address: &Word) -> Result<()> {
+		let layout = Layout::of(value_type);
+		match layout.scalar {
+			_ if !layout.managed => Ok(()),
+			Some(machine) => {
+				let value = self.load(machine, address);
+				self.release_scalar(value, value_type)
+			}
+			None => self.call_type_function(TypeFunction::Release(value_type.clone()), &[address]),
+		}
+	}
+
+	pub fn release_scalar(&mut self, value: Word, value_type: &Type) -> Result<()> {
+		match value_type {
+			Type::String => self.call(&runtime::TEXT_RELEASE, &[value]),
+			_ if Layout::of(value_type).managed => {
+				return unsupported(format_args!("the release of {value_type}"));
+			}
+			_ => {}
+		}
+		Ok(())
+	}
+
+	fn release_parts(&mut self, value_type: &Type, address: &Word) -> Result<()> {
+		match value_type {
+			Type::Union(_) => {
+				self.each_alternative(value_type, address, |writer, part, payload| {
+					writer.release(part, payload)
+				})
+			}
+			Type::Record(fields) => (fields.iter().enumerate()).try_for_each(|(index, field)| {
+				let part = self.offset(address, field_offset(fields, index));
+				self.release(&field.value_type, &part)
+			}),
+			Type::Tagged(member) => {
+				(member.data().into_iter()).try_for_each(|data| self.release(data, address))
+			}
+			_ => unsupported(format_args!("the release of {value_type}")),
+		}
+	}
+
+	/// Writes the value at `source` as a value of `to` at `target`, which owns nothing yet.
+	pub fn transfer(
+		&mut self,
+		transfer: Transfer,
+		from: &Type,
+		source: &Word,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		let (before, after) = (Layout::of(from), Layout::of(to));
+		if let (Some(machine), Some(_)) = (before.scalar, after.scalar) {
+			let mut value = self.load(machine, source);
+			match transfer {
+				Transfer::Copy => value = self.copy(value, from)?,
+				Transfer::Move if before.managed => self.clear(source, before.size),
+				Transfer::Move => {}
+			}
+			let value = self.convert(value, from, to)?;
+			self.store(&value, target);
+			return Ok(());
+		}
+		if from == to && (transfer == Transfer::Move || !before.managed) {
+			self.copy_bytes(source, target, before.size);
+			if before.managed {
+				self.clear(source, before.size);
+			}
+			return Ok(());
+		}
+		let function = TypeFunction::Transfer(transfer, from.clone(), to.clone());
+		self.call_type_function(function, &[source, target])
+	}
+
+	fn transfer_parts(
+		&mut self,
+		transfer: Transfer,
+		from: &Type,
+		source: &Word,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		match (from, to) {
+			(Type::Union(_), _) => self.each_alternative(from, source, |writer, part, payload| {
+				// The checker proved that the value does not hold an alternative without a pair.
+				match pair(from, part, to) {
+					Some(_) => writer.transfer(transfer, part, payload, to, target),
+					None => {
+						writer.close("unreachable");
+						Ok(())
+					}
+				}
+			}),
+			(_, Type::Union(alternatives)) => {
+				let Some(tag) = pair(from, from, to) else {
+					return unsupported(format_args!("storing {from} in {to}"));
+				};
+				self.store(&Word::new(TAG, tag), target);
+				let payload = self.offset(target, payload_offset(to));
+				self.transfer(transfer, from, source, &alternatives[tag], &payload)
+			}
+			(Type::Record(given), Type::Record(fields)) => (fields.iter().enumerate())
+				.try_for_each(|(index, field)| {
+					let position = field.position_in(given, index).expect("validated store");
+					let source = self.offset(source, field_offset(given, position));
+					let target = self.offset(target, field_offset(fields, index));
+					let given = &given[position].value_type;
+					self.transfer(transfer, given, &source, &field.value_type, &target)
+				}),
+			(Type::Tagged(given), Type::Tagged(member)) => match (given.data(), member.data()) {
+				(Some(given), Some(data)) => self.transfer(transfer, given, source, data, target),
+				_ => Ok(()),
+			},
+			_ => unsupported(format_args!("storing {from} in {to}")),
+		}
+	}
+
+	pub fn store_tag(&mut self, union: &Type, kind: Kind<'_>, target: &Word) {
+		let tag = tag_of(union, kind).expect("validated alternative");
+		self.store(&Word::new(TAG, tag), target);
+	}
+
+	/// Writes a value without bytes, such as `none`, as a value of `to`.
+	pub fn store_empty(&mut self, part: &Type, to: &Type, target: &Word) -> Result<()> {
+		if let Type::Union(_) = to {
+			self.store_tag(to, part.kind().expect("a value"), target);
+		}
+		Ok(())
+	}
+
+	/// Writes a scalar, which the target then owns, as a value of `to`.
+	pub fn store_as(&mut self, value: Word, from: &Type, to: &Type, target: &Word) -> Result<()> {
+		if let Type::Union(alternatives) = to {
+			let Some(tag) = pair(from, from, to) else {
+				return unsupported(format_args!("storing {from} in {to}"));
+			};
+			self.store(&Word::new(TAG, tag), target);
+			let payload = self.offset(target, payload_offset(to));
+			return self.store_as(value, from, &alternatives[tag], &payload);
+		}
+		let value = self.convert(value, from, to)?;
+		self.store(&value, target);
+		Ok(())
+	}
+
+	/// The same value in the scalar layout of another type, which the checker proved to hold it.
+	pub fn convert(&mut self, value: Word, from: &Type, to: &Type) -> Result<Word> {
+		match (from, to) {
+			_ if from == to => Ok(value),
+			(Type::Integer(from), Type::Integer(to)) => {
+				Ok(self.resize(value, Number::of(*from), Number::of(*to)))
+			}
+			_ => unsupported(format_args!("storing {from} in {to}")),
+		}
+	}
+
+	/// Runs `write` for the alternative that a union holds, with the address of its payload.
+	pub fn each_alternative(
+		&mut self,
+		union: &Type,
+		address: &Word,
+		mut write: impl FnMut(&mut Self, &Type, &Word) -> Result<()>,
+	) -> Result<()> {
+		let tag = self.load(TAG, address);
+		let payload = self.offset(address, payload_offset(union));
+		let end = self.label();
+		let cases: Vec<_> = (0..union.alternatives().len())
+			.map(|tag| (tag, self.label()))
+			.collect();
+		let broken = self.label();
+		self.switch(&tag, &cases, &broken);
+		self.place(&broken);
+		self.close("unreachable");
+		for ((_, label), alternative) in cases.iter().zip(union.alternatives()) {
+			self.place(label);
+			write(self, alternative, &payload)?;
+			self.jump(&end);
+		}
+		self.place(&end);
+		Ok(())
+	}
+
+	/// Whether a union holds the alternative of a kind.
+	pub fn holds(&mut self, union: &Type, address: &Word, kind: Kind<'_>) -> Word {
+		let tag = self.load(TAG, address);
+		let expected = tag_of(union, kind).expect("validated alternative");
+		self.result(
+			crate::llvm::BOOLEAN,
+			format_args!("icmp eq {tag}, {expected}"),
+		)
+	}
+
+	/// Adds the text of a value to the text under construction.
+	pub fn print(&mut self, value: Word, value_type: &Type) -> Result<()> {
+		match value_type {
+			Type::String => self.call(&runtime::PRINT_TEXT, &[value]),
+			Type::Integer(range) if Layout::of(value_type).size <= 8 => {
+				let number = Number::of(*range);
+				let word = Number {
+					bits: 64,
+					signed: true,
+				};
+				if number.bits == 64 && !number.signed {
+					return unsupported(format_args!("printing {value_type}"));
+				}
+				let value = self.resize(value, number, word);
+				self.call(&runtime::PRINT_INTEGER, &[value]);
+			}
+			Type::Boolean => {
+				let [yes, no] = ["true", "false"].map(|text| self.module.text(text));
+				let choice = format!("select {value}, {yes}, {no}");
+				let text = self.result(Machine::Pointer, choice);
+				self.call(&runtime::PRINT_TEXT, &[text]);
+			}
+			_ => return unsupported(format_args!("printing {value_type}")),
+		}
+		Ok(())
+	}
+
+	pub fn print_literal(&mut self, text: &str) {
+		let bytes = self.module.bytes(text);
+		let length = Word::new(Machine::Integer(64), text.len());
+		self.call(&runtime::PRINT_LITERAL, &[bytes, length]);
+	}
+}
+
+/// The tag of the alternative of a kind.
+fn tag_of(union: &Type, kind: Kind<'_>) -> Option<usize> {
+	(union.alternatives().iter()).position(|alternative| alternative.kind() == Some(kind))
+}
+
+/// The tag in `to` of what an alternative of `from` becomes.
+fn pair(from: &Type, alternative: &Type, to: &Type) -> Option<usize> {
+	let (_, paired) = (from.shared(to)).find(|(given, _)| *given == alternative)?;
+	let accepted = paired.accepts(alternative);
+	let tag = (to.alternatives().iter()).position(|candidate| candidate == paired);
+	tag.filter(|_| accepted)
+}

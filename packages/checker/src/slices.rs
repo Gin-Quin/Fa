@@ -97,7 +97,7 @@ impl<'tree> Checker<'tree> {
 			if !value.effects.completes {
 				return Some(value.after(sequence).at(span));
 			}
-			let changed = writing && self.measure_again(body, mark, &mut sequence);
+			let changed = self.measure_again(body, mark, &mut sequence);
 			if !self.is_range(value.value_type()) {
 				let wants = Wants::Type(Type::Integer(self.integer()));
 				let index = self.typed(body, value, wants, false)?;
@@ -146,7 +146,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let source = sequence.span();
 		let force = effects.has_effect;
-		self.capture(body, sequence, span, force, |checker, body, local| {
+		self.held_operand(body, sequence, span, force, |checker, body, local| {
 			let held = checker.local_value(body, local, source)?;
 			let held = checker.present(held, "[…]")?;
 			let length = checker.length(held.clone(), source);

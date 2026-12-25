@@ -1759,10 +1759,10 @@ pub enum IndexInput {
 		path: Box<[PathStep]>,
 	},
 	Length(LocalId),
-	/// A checked lookup for a borrow. A miss produces the position -1.
-	Lookup(LocalId),
-	/// A search reads the selected collection through this binding.
-	/// As for `Lookup`, its position is -1 when there is no match.
+	/// The index reads the collection through this binding, in which it can
+	/// change the length first.
+	Within(LocalId),
+	/// As for `Within`, but the position is -1 when no item matches.
 	Find(LocalId),
 	MapSlot {
 		table: LocalId,
@@ -1820,7 +1820,7 @@ impl Expression {
 			} => Some(array),
 			ExpressionKind::Index {
 				array,
-				input: Some(IndexInput::Lookup(_) | IndexInput::Find(_)),
+				input: Some(IndexInput::Find(_)),
 				..
 			} => Some(array),
 			_ => None,

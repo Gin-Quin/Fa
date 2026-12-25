@@ -1974,13 +1974,12 @@ impl Builder<'_> {
 					}
 					Some(
 						checked::IndexInput::MapSlot { table: local, .. }
+						| checked::IndexInput::Within(local)
 						| checked::IndexInput::Find(local),
 					) => {
 						self.bindings.insert(*local, place.clone());
 					}
-					Some(
-						checked::IndexInput::Length(local) | checked::IndexInput::Lookup(local),
-					) => {
+					Some(checked::IndexInput::Length(local)) => {
 						let length = unary(UnaryOperator::Length, Operand::Place(place.clone()));
 						let destination = self.named(*local);
 						self.write(

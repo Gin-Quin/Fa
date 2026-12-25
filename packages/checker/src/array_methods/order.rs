@@ -15,6 +15,7 @@ use crate::scopes::Body;
 use crate::values::{Effects, Value};
 
 impl<'tree> Checker<'tree> {
+	/// The receiver is copied once the argument has run.
 	pub fn sorted_by(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -22,32 +23,31 @@ impl<'tree> Checker<'tree> {
 		order: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let length = array.side();
-		let mut sorted = self.capture(
-			body,
-			array.stored_collection(&self.types),
-			span,
-			true,
-			|checker, body, local| {
-				let source = checker.local_value(body, local, span)?;
-				let action = checker.sort_by(body, source.clone(), order, span)?;
-				if !action.effects.completes {
-					return Some(action);
-				}
-				let ty = source.value_type();
-				let block = Block {
-					statements: vec![Statement::Expression(action.expression)],
-					result: Some(Box::new(source.expression)),
-				};
-				Some(
-					Value::new(ExpressionKind::Sequence(block), ty, span)
-						.with(None, action.effects),
-				)
-			},
-		)?;
-		sorted.interval = Some(length.interval);
-		sorted.origin = length.origin;
-		Some(sorted)
+		self.held_operand(body, array, span, true, |checker, body, source| {
+			let array = checker.local_value(body, source, span)?;
+			let (order, item) = checker.order_function(body, &array, order)?;
+			checker.capture(body, order, span, true, |checker, body, order| {
+				let array = checker.local_value(body, source, span)?;
+				let length = array.side();
+				let array = array.stored_collection(&checker.types);
+				let mut sorted =
+					checker.capture(body, array, span, true, |checker, body, copy| {
+						let order = checker.local_value(body, order, span)?;
+						let copy = checker.local_value(body, copy, span)?;
+						let sort = checker.insertion_sort(body, copy.clone(), order, item, span)?;
+						let ty = copy.value_type();
+						let block = Block {
+							statements: vec![Statement::Expression(sort.expression)],
+							result: Some(Box::new(copy.expression)),
+						};
+						let kind = ExpressionKind::Sequence(block);
+						Some(Value::new(kind, ty, span).with(None, sort.effects))
+					})?;
+				sorted.interval = Some(length.interval);
+				sorted.origin = length.origin;
+				Some(sorted)
+			})
+		})
 	}
 
 	pub(super) fn sort_by(
@@ -57,19 +57,29 @@ impl<'tree> Checker<'tree> {
 		order: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		self.inferred_type(array.value_type(), array.span())?;
-		let item = self
-			.types
-			.item_type(self.types.array_id(array.value_type())?);
-		let callback = self.callback(body, Some(&array), order, vec![item, item], None)?;
-		self.exclusive_receiver(body, &array, &callback)?;
+		let (order, item) = self.order_function(body, &array, order)?;
+		self.exclusive_receiver(body, &array, &order)?;
 		let effects = array.effects;
-		let mut sorted = self.capture(body, callback, span, true, |checker, body, local| {
+		let mut sorted = self.capture(body, order, span, true, |checker, body, local| {
 			let order = checker.local_value(body, local, span)?;
 			checker.insertion_sort(body, array, order, item, span)
 		})?;
 		sorted.effects = effects.then(sorted.effects);
 		Some(sorted)
+	}
+
+	fn order_function(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: &Value,
+		order: usize,
+	) -> Option<(Value, Type)> {
+		self.inferred_type(array.value_type(), array.span())?;
+		let item = self
+			.types
+			.item_type(self.types.array_id(array.value_type())?);
+		let order = self.callback(body, Some(array), order, vec![item, item], None)?;
+		Some((order, item))
 	}
 
 	fn insertion_sort(

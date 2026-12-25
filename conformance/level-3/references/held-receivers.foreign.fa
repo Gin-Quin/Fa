@@ -1,0 +1,108 @@
+type Handle = {
+	id: Integer
+	function destroy = (self) => console.log("close", self.id)
+}
+type Zero = Integer<min = 0, max = 0>
+function grow = (items: Array<Integer>): Integer mutates items => {
+	items.push(9)
+	items.length
+}
+function shrink = (items: Array<Integer>): Integer mutates items => {
+	items.pop()
+	items.length
+}
+function clear = (items: Array<Integer>): Zero mutates items => {
+	items.clear()
+	0
+}
+function addRow = (rows: Array<Array<Integer>>): Integer mutates rows => {
+	rows.push([7, 8])
+	-1
+}
+function dropRows = (rows: Array<Array<Integer>>): Zero mutates rows => {
+	rows.clear()
+	0
+}
+function double = (items: Array<Integer>): ((Integer) => Integer) mutates items => {
+	items.push(5)
+	(number) => number * 2
+}
+function descending = (items: Array<Integer>): ((Integer, Integer) => Integer) mutates items => {
+	items.push(6)
+	(a, b) => b - a
+}
+function rank = (scores: Map<String, Integer>): String mutates scores => {
+	scores["bao"] = 2
+	"bao"
+}
+function next = (): Zero => {
+	console.log("next")
+	0
+}
+function add = (handles: Array<Handle>): Handle mutates handles => {
+	handles.push(Handle { id = 2 })
+	Handle { id = 3 }
+}
+function main = (): Void throws IndexError | KeyNotFound => {
+	-- An item and a slice are found once their positions are computed.
+	mutable items = [1, 2, 3]
+	console.log(try items[grow(items) - 1]) -- prints: 9
+	console.log(try items[..shrink(items)]) -- prints: [1, 2, 3]
+	do {
+		console.log(items[shrink(items)])
+	} catch error => console.log(error)  -- prints: IndexError { index = 2, length = 2 }
+	console.log(items.get(clear(items))) -- prints: none
+	mutable rows = [[1], [2]]
+	console.log(try rows[addRow(rows)]) -- prints: [7, 8]
+	use last = rows.get(addRow(rows))
+	console.log(last, rows.length)             -- prints: [7, 8] 4
+	console.log(rows.get(dropRows(rows)))      -- prints: none
+	console.log(items.map(double(items)))      -- prints: [10]
+	console.log(items.sort(descending(items))) -- prints: [6, 5]
+	mutable scores: Map<String, Integer> = []
+	console.log(try scores[rank(scores)]) -- prints: 2
+
+	-- The place of the array is found first, and once.
+	rows = [[1], [2]]
+	mutable index = 0
+	console.log(
+		try rows[index][do {
+			index = 1
+			grow(rows[0]) - 1
+		}]
+	) -- prints: 9
+	console.log(try rows[next()][grow(rows[0]) - 1])
+	-- prints: next
+	-- prints: 9
+
+	-- A change finds its position after its arguments.
+	items = [1]
+	items.push(grow(items))
+	console.log(items) -- prints: [1, 9, 2]
+	try items.insert(shrink(items), 7)
+	console.log(items) -- prints: [1, 9, 7]
+	items.insert(item = shrink(items), index = 0)
+	console.log(items) -- prints: [2, 1, 9]
+	do {
+		items.delete(shrink(items))
+	} catch error => console.log(error)                                                      -- prints: IndexError { index = 2, length = 2 }
+	console.log(scores.getOrInsert(rank(scores), 5), scores.take(rank(scores)), scores.size) -- prints: 2 2 0
+	mutable numbers: Set<Integer> = [1]
+	numbers.add(do {
+		numbers.clear()
+		4
+	})
+	console.log(numbers) -- prints: [4]
+	mutable handles = [Handle { id = 1 }]
+	handles.push(add(handles))
+	for handle in handles {
+		console.log(handle.id)
+	}
+	-- prints: 1
+	-- prints: 2
+	-- prints: 3
+}
+try main()
+-- prints: close 1
+-- prints: close 2
+-- prints: close 3

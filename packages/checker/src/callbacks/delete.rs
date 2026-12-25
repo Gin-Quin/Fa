@@ -19,7 +19,6 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		mut collection: Value,
-		mark: usize,
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
@@ -54,14 +53,6 @@ impl<'tree> Checker<'tree> {
 		if !effects.completes {
 			statements.push(Statement::Expression(predicate.expression));
 			return Some(Value::stopped(statements, effects, span));
-		}
-		if body.invalidated(&self.types, mark, root, &path, true) {
-			self.error(
-				codes::CONFLICTING_CHANGE,
-				"An argument changes the receiving collection",
-				span,
-			);
-			return None;
 		}
 		self.collection_write(body, root, &path, ty, span)?;
 		self.exclusive_receiver(body, &collection, &predicate)?;

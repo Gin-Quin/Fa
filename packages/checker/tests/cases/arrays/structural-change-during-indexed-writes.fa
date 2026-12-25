@@ -3,7 +3,7 @@ try matrix[0][0] = do { -- error: EFF001
 	matrix[0].clear()
 	3
 }
-matrix[1].push(do { -- error: EFF001
+matrix[1].push(do { -- error: REF013
 	matrix.clear()
 	3
 })

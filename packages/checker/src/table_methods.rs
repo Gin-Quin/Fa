@@ -80,7 +80,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		mut table: Value,
-		(name, mark, by_ref): (&str, usize, bool),
+		(name, by_ref): (&str, bool),
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
@@ -91,12 +91,11 @@ impl<'tree> Checker<'tree> {
 		let parameters = self.table_parameters(id, name, span)?;
 		let positions = self.positions(name, span, arguments, &parameters, |_| false)?;
 		let mut prefix = Vec::new();
-		let mut effects = table.effects;
 		let by_ref = by_ref && matches!(name, "get" | "getOrInsert");
 		let destination = if name == "get" && by_ref {
 			None
 		} else if name == "get" {
-			let receiver = self.bind_argument(body, ty, table, &mut prefix)?;
+			let receiver = self.lend_argument(body, ty, table, &mut prefix)?;
 			table = Value::new(ExpressionKind::Local(receiver), ty, span);
 			None
 		} else {
@@ -118,35 +117,15 @@ impl<'tree> Checker<'tree> {
 			};
 			Some((root, path))
 		};
-		let mut key = None;
-		let mut values = vec![None; parameters.len()];
-		for (position, index) in positions {
-			let expected = parameters[position].1;
-			let argument = self.value(body, index, Wants::Type(expected))?;
-			if position == 0 {
-				key = Some(Index::keyed(&argument));
-			}
-			if destination.is_some() {
-				self.check_alias(body, &table.expression, &argument.expression, name)?;
-			}
-			effects = effects.then(argument.effects);
-			if !effects.completes {
-				prefix.push(Statement::Expression(argument.expression));
-				return Some(Value::stopped(prefix, effects, span));
-			}
-			let local = self.bind_argument(body, expected, argument, &mut prefix)?;
-			values[position] = Some(Value::new(ExpressionKind::Local(local), expected, span));
+		let receiver = destination.is_some().then_some(&table.expression);
+		let (mut values, ran) =
+			self.change_arguments(body, receiver, name, &parameters, positions, &mut prefix)?;
+		let mut effects = table.effects.then(ran);
+		if !effects.completes {
+			return Some(Value::stopped(prefix, effects, span));
 		}
-		let mut values = values.into_iter().collect::<Option<Vec<_>>>()?;
+		let key = values.first().map(Index::keyed);
 		if let Some((root, path)) = destination {
-			if body.invalidated(&self.types, mark, root, &path, true) {
-				self.error(
-					codes::CONFLICTING_CHANGE,
-					"An argument changes the receiving table",
-					span,
-				);
-				return None;
-			}
 			let change = match name {
 				// A regular set can rehash on any structural operation.
 				_ if id.kind == TableKind::Set => Change::Payload,
@@ -154,7 +133,7 @@ impl<'tree> Checker<'tree> {
 				"getOrInsert" | "add" => Change::RetainItems,
 				"clear" => Change::Payload,
 				_ => Change::Table {
-					key: key.take()?,
+					key: key.clone()?,
 					removed: true,
 				},
 			};
@@ -373,7 +352,7 @@ impl<'tree> Checker<'tree> {
 			return Some(second.after(first).at(span));
 		}
 		let effects = first.effects.then(second.effects);
-		let mut result = self.capture(
+		let mut result = self.held_operand(
 			body,
 			first,
 			span,

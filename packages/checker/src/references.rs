@@ -990,20 +990,28 @@ impl<'tree> Checker<'tree> {
 			)
 	}
 
+	/// A block copies an ordinary value, but gives the place of any other one.
+	pub(crate) fn given<'a>(
+		&self,
+		mut value: &'a crate::checked::Expression,
+	) -> &'a crate::checked::Expression {
+		while let ExpressionKind::Do(block) | ExpressionKind::Sequence(block) = &value.kind
+			&& self.types.ownership(value.value_type) != Category::Ordinary
+			&& let Some(result) = &block.result
+		{
+			value = result;
+		}
+		value
+	}
+
 	pub(crate) fn check_held(
 		&mut self,
 		body: &Body,
-		mut previous: &crate::checked::Expression,
+		previous: &crate::checked::Expression,
 		mark: usize,
 		span: SourceSpan,
 	) -> Option<()> {
-		// A block copies an ordinary value, but gives the place of any other one.
-		while let ExpressionKind::Do(block) | ExpressionKind::Sequence(block) = &previous.kind
-			&& self.types.ownership(previous.value_type) != Category::Ordinary
-			&& let Some(result) = &block.result
-		{
-			previous = result;
-		}
+		let previous = self.given(previous);
 		if !self.loaded(previous.value_type)
 			&& let Some((local, path)) = optional_place(previous)
 		{

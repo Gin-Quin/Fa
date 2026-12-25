@@ -11,3 +11,35 @@ show(y = 2, x = b[0])
 show(x = b[0], y = consume(b)) -- error: REF013
 mutable c: Array<Data> = [{ count = 2 }]
 console.log(c[0] == { count = consume(c) }) -- error: REF013
+type Zero = Integer<min = 0, max = 0>
+function clear = (rows: Array<Array<Integer>>): Zero mutates rows => {
+	rows.clear()
+	0
+}
+function sizes = (rows: Array<Array<Integer>>): ((Array<Integer>) => Integer) mutates rows => {
+	rows.clear()
+	(row) => row.length
+}
+function receivers = (rows: Array<Array<Integer>>) throws IndexError mutates rows => {
+	if 1 < rows.length { console.log(rows[1], rows[clear(rows)]) } -- error: E-ERR-3
+	console.log(try rows[0][clear(rows)])                          -- error: EFF001
+	try rows[0].push(clear(rows))                                  -- error: REF013
+	console.log(try do { try rows[1] }[clear(rows)])               -- error: EFF001
+	rows.sortInPlace((a, b) => {                                   -- error: REF013
+		rows.clear()
+		a.length - b.length
+	})
+	if 0 < rows.length {
+		let lengths = rows.map(sizes(rows))
+		console.log(lengths[0]) -- error: E-ERR-3
+	}
+	if 0 < rows.length {
+		let lengths = do { rows }.map(sizes(rows))
+		console.log(lengths[0]) -- error: E-ERR-3
+	}
+	mutable items = [1]
+	items.push(do { -- error: REF013
+		items = [5]
+		2
+	})
+}

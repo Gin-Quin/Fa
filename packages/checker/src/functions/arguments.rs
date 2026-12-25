@@ -663,6 +663,21 @@ impl<'tree> Checker<'tree> {
 		self.returned_call(body, &access, call)
 	}
 
+	/// Hold a value until the call: a compound value is lent where it is.
+	pub(crate) fn lend_argument(
+		&mut self,
+		body: &mut Body<'tree>,
+		expected: Type,
+		value: Value,
+		statements: &mut Vec<Statement>,
+	) -> Option<LocalId> {
+		if self.lends_place(&value) {
+			self.borrow_argument(body, value, statements)
+		} else {
+			self.bind_argument(body, expected, value, statements)
+		}
+	}
+
 	pub(crate) fn borrow_argument(
 		&mut self,
 		body: &mut Body<'tree>,

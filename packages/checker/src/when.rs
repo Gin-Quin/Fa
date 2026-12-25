@@ -273,13 +273,7 @@ impl<'tree> Checker<'tree> {
 			return self.capture(body, subject, span, save, test);
 		}
 		// The names of a match stand for parts of its subject, not of a copy.
-		self.holding(body, span, test, |checker, body| {
-			let (statement, effects) = checker.borrow_place(body, None, None, subject, false)?;
-			let Statement::Borrow { local, .. } = statement else {
-				unreachable!("a borrowed subject")
-			};
-			Some((local, statement, effects))
-		})
+		self.holding_place(body, subject, span, test)
 	}
 
 	/// `value is pattern`, and its negation `value is not pattern`. A pattern that the type of
@@ -395,6 +389,44 @@ impl<'tree> Checker<'tree> {
 		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
 	) -> Option<Value> {
 		self.capture(body, subject, span, false, test)
+	}
+
+	/// Hold an operand until its operation, which runs after the code of a later operand:
+	/// a compound value as the place that it is, any other value as it is now.
+	pub fn held_operand(
+		&mut self,
+		body: &mut Body<'tree>,
+		operand: Value,
+		span: SourceSpan,
+		later: bool,
+		operation: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
+	) -> Option<Value> {
+		let is_place = self.types.has_places(operand.value_type())
+			&& crate::iteration::place_root(&operand.expression).is_some();
+		if later
+			&& is_place
+			&& operand.effects.completes
+			&& !matches!(operand.expression.kind, ExpressionKind::Local(_))
+		{
+			return self.holding_place(body, operand, span, operation);
+		}
+		self.capture(body, operand, span, later && !is_place, operation)
+	}
+
+	fn holding_place(
+		&mut self,
+		body: &mut Body<'tree>,
+		place: Value,
+		span: SourceSpan,
+		test: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
+	) -> Option<Value> {
+		self.holding(body, span, test, |checker, body| {
+			let (statement, effects) = checker.borrow_place(body, None, None, place, false)?;
+			let Statement::Borrow { local, .. } = statement else {
+				unreachable!("a borrowed place")
+			};
+			Some((local, statement, effects))
+		})
 	}
 
 	/// Capture a value before a later operand that could reassign its place.

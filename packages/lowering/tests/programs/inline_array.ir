@@ -3,14 +3,13 @@ entry %entry
 
 function filled(source: Array<Int53>): Array<Int53> throws CapacityError.InlineFull {
 	local items: Array<Int53> = source
-	local %0: Int53 = 3
-	local %1: Int53 = length(items)
-	local %2: Boolean = less(%1, 2)
-	if %2 {
-		call array.push(items, %0)
+	local %0: Int53 = length(items)
+	local %1: Boolean = less(%0, 2)
+	if %1 {
+		call array.push(items, 3)
 	} else {
-		local %3: CapacityError.InlineFull = tag(CapacityError.InlineFull)
-		throw %3
+		local %2: CapacityError.InlineFull = tag(CapacityError.InlineFull)
+		throw %2
 	}
 	return items
 }

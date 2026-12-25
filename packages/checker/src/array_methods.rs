@@ -7,8 +7,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, ArrayId, Block, Builtin, Callee, ComparisonOperator, ExpressionKind,
-	Integer, LocalId, Range, Statement, Type,
+	ArithmeticOperator, ArrayId, ArrayStorage, Block, Builtin, Callee, ComparisonOperator,
+	Expression, ExpressionKind, Integer, IntegerType, LocalId, Range, Statement, Type,
 };
 use crate::codes;
 use crate::facts::{Bound, Proof, Side};
@@ -48,13 +48,20 @@ impl Change {
 		})
 	}
 
-	fn parameters(self) -> &'static [&'static str] {
+	fn parameters(self, item: Type, integer: IntegerType) -> Vec<(&'static str, Type)> {
+		let index = ("index", Type::Integer(integer));
 		match self {
-			Self::Push => &["item"],
-			Self::Insert => &["index", "item"],
-			Self::Delete | Self::Take => &["index"],
-			Self::Reserve => &["additional"],
-			Self::Pop | Self::Clear | Self::Sort | Self::Reverse => &[],
+			Self::Push => vec![("item", item)],
+			Self::Insert => vec![index, ("item", item)],
+			Self::Delete | Self::Take => vec![index],
+			Self::Reserve => {
+				let minimum = Integer::ZERO;
+				vec![(
+					"additional",
+					Type::Integer(IntegerType { minimum, ..integer }),
+				)]
+			}
+			Self::Pop | Self::Clear | Self::Sort | Self::Reverse => vec![],
 		}
 	}
 
@@ -295,8 +302,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		mut array: Value,
-		(method, mark): (Change, usize),
-		name: &str,
+		(method, name): (Change, &str),
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
@@ -311,86 +317,80 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let custom_order = method == Change::Sort && !arguments.is_empty();
-		let parameters = if custom_order {
-			&["order"][..]
-		} else {
-			method.parameters()
-		};
-		let arguments =
-			self.builtin_arguments(name, span, arguments, parameters.iter().copied())?;
 		let mut statements = Vec::new();
 		let local = self.mutable_receiver(body, &mut array, name, &mut statements)?;
 		let path = self.writable_path(body, &mut array.expression, &mut statements)?;
+		let ty = array.value_type();
 		let mut effects = array.effects;
-		let value_type = array.value_type();
+		let mut values = Vec::new();
+		let custom_order = method == Change::Sort && !arguments.is_empty();
+		if !custom_order {
+			let item = self.types.array_item(ty).unwrap_or(Type::Never);
+			let parameters = method.parameters(item, self.integer());
+			let positions = self.positions(name, span, arguments, &parameters, |_| false)?;
+			let ran;
+			(values, ran) = self.change_arguments(
+				body,
+				Some(&array.expression),
+				name,
+				&parameters,
+				positions,
+				&mut statements,
+			)?;
+			effects = effects.then(ran);
+			if !effects.completes {
+				return Some(Value::stopped(statements, effects, span));
+			}
+			self.measure(body, &mut array);
+		}
 		let length = array.side();
-		let stable = matches!(value_type, Type::Array(id)
-			if id.storage == crate::checked::ArrayStorage::Growing || id.capacity().is_some());
+		let stable = matches!(ty, Type::Array(id)
+			if id.storage == ArrayStorage::Growing || id.capacity().is_some());
 		let mut change = match method {
 			Change::Reserve if stable => ReferenceChange::Capacity,
 			Change::Push if stable => ReferenceChange::RetainItems,
 			Change::Pop => ReferenceChange::pop(length),
 			_ => ReferenceChange::Payload,
 		};
-
-		let result = if method == Change::Reserve {
-			let mut size = self.integer();
-			size.minimum = Integer::ZERO;
-			let hint =
-				self.array_argument(body, &array, name, arguments[0].1, Type::Integer(size))?;
-			// The active engines ignore a storage hint but always evaluate its argument.
-			effects = effects.then(hint.effects);
-			statements.push(Statement::Expression(hint.expression));
-			if !effects.completes {
-				return Some(Value::stopped(statements, effects, span));
-			}
-			None
-		} else if method == Change::Clear {
-			let empty = Value::new(ExpressionKind::Array(Vec::new()), value_type, span);
-			statements.push(Statement::Assign {
-				local,
-				path: path.clone(),
-				value: empty.expression,
-			});
-			None
-		} else {
-			let Type::Array(id) = value_type else {
-				unreachable!("array operation")
-			};
-			let call = if matches!(method, Change::Delete | Change::Take) {
-				let (position, written) =
-					self.array_position(body, &array, method, name, arguments[0].1)?;
+		if matches!(method, Change::Insert | Change::Delete | Change::Take) {
+			let written = values[0].side();
+			let length = self.length(array.clone(), array.span());
+			let bounds = Bounds::new(body, length.side(), written, method == Change::Insert);
+			let position = self.checked_position(body, length, values.remove(0), bounds, name)?;
+			if method != Change::Insert {
 				change = ReferenceChange::remove_from(written, position.side());
-				let result = if method == Change::Take {
-					self.types.item_type(id)
-				} else {
-					Type::Void
-				};
-				method.call(vec![array, position], result, span)
-			} else if custom_order {
-				self.sort_by(body, array, arguments[0].1, span)?
-			} else {
-				self.array_call(body, array, id, (method, name), &arguments, span)?
-			};
-			if !call.effects.completes {
-				statements.push(Statement::Expression(call.expression));
-				return Some(Value::stopped(statements, call.effects, span));
 			}
-			Some(call)
+			values.insert(0, position);
+		}
+		let result = match (method, ty) {
+			// The active engines ignore a storage hint, once its argument has run.
+			(Change::Reserve, _) => None,
+			(Change::Clear, _) => {
+				let empty = Value::new(ExpressionKind::Array(Vec::new()), ty, span);
+				statements.push(Statement::Assign {
+					local,
+					path: path.clone(),
+					value: empty.expression,
+				});
+				None
+			}
+			(Change::Sort, _) if custom_order => {
+				let order = self.single_argument(name, span, arguments, "order")?;
+				Some(self.sort_by(body, array, order, span)?)
+			}
+			(_, Type::Array(id)) => Some(self.array_call(body, array, id, method, values, span)?),
+			_ => unreachable!("array operation"),
 		};
-		if body.invalidated(&self.types, mark, local, &path, true) {
-			self.error(
-				codes::CONFLICTING_CHANGE,
-				"An argument changes the receiving collection: evaluate it before the method call",
-				span,
-			);
-			return None;
+		if let Some(call) = &result
+			&& !call.effects.completes
+		{
+			statements.push(Statement::Expression(call.expression.clone()));
+			return Some(Value::stopped(statements, call.effects, span));
 		}
 		self.check_change(body, local, &path, span, change)?;
 		if !matches!(method, Change::Reserve | Change::Sort | Change::Reverse) {
 			self.change_fields(body, local, &path, FieldChange::Contents, span);
-			if let Some(slot) = self.length_slot(body, local, &path, value_type, span) {
+			if let Some(slot) = self.length_slot(body, local, &path, ty, span) {
 				method.update_length(body, slot, length);
 				self.sync_aliases(body, slot, None);
 			}
@@ -407,40 +407,38 @@ impl<'tree> Checker<'tree> {
 		Some(block.into_value(span))
 	}
 
-	/// Check the place before converting an index or checking the receiving capacity.
-	fn array_argument(
+	/// Evaluate the arguments in the order written. The operation then finds
+	/// its place in the receiver as they leave it.
+	pub(super) fn change_arguments(
 		&mut self,
 		body: &mut Body<'tree>,
-		array: &Value,
+		changed: Option<&Expression>,
 		name: &str,
-		index: usize,
-		expected: Type,
-	) -> Option<Value> {
-		let argument = self.value(body, index, Wants::Type(expected))?;
-		self.check_alias(body, &array.expression, &argument.expression, name)?;
-		Some(argument)
-	}
-
-	fn array_position(
-		&mut self,
-		body: &mut Body<'tree>,
-		array: &Value,
-		method: Change,
-		name: &str,
-		argument: usize,
-	) -> Option<(Value, Side)> {
-		let index =
-			self.array_argument(body, array, name, argument, Type::Integer(self.integer()))?;
-		if !index.effects.completes {
-			return Some((index, Side::within(Interval::exact(0))));
+		parameters: &[(&str, Type)],
+		positions: Vec<(usize, usize)>,
+		statements: &mut Vec<Statement>,
+	) -> Option<(Vec<Value>, Effects)> {
+		let mut values = vec![None; parameters.len()];
+		let mut effects = Effects::NONE;
+		for (position, index) in positions {
+			let expected = parameters[position].1;
+			let mut value = self.value(body, index, Wants::Type(expected))?;
+			if let Some(receiver) = changed {
+				self.check_alias(body, receiver, &value.expression, name)?;
+			}
+			effects = effects.then(value.effects);
+			if !effects.completes {
+				statements.push(Statement::Expression(value.expression));
+				return Some((Vec::new(), effects));
+			}
+			if !is_constant(&value.expression) {
+				let span = value.span();
+				let local = self.bind_argument(body, expected, value, statements)?;
+				value = self.local_value(body, local, span)?;
+			}
+			values[position] = Some(value);
 		}
-		let length = self.length(array.clone(), array.span());
-		let bounds = Bounds::new(body, length.side(), index.side(), method == Change::Insert);
-		let written = index.side();
-		Some((
-			self.checked_position(body, length, index, bounds, name)?,
-			written,
-		))
+		Some((values.into_iter().collect::<Option<_>>()?, effects))
 	}
 
 	fn array_call(
@@ -448,56 +446,24 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		array: Value,
 		id: ArrayId,
-		(method, name): (Change, &str),
-		arguments: &[(usize, usize)],
+		method: Change,
+		mut values: Vec<Value>,
 		span: SourceSpan,
 	) -> Option<Value> {
 		self.check_order(method, id, span)?;
 		let item = self.types.item_type(id);
-		// insert(item = ..., index = ...) evaluates the item before the index.
-		let early_item = match *arguments {
-			[(1, index), (0, _)] => Some(self.array_argument(body, &array, name, index, item)?),
-			_ => None,
-		};
-		let apply = |checker: &mut Self, body: &mut Body<'tree>, early_item: Option<Value>| {
-			let mut args = Vec::new();
-			if method == Change::Insert {
-				let argument = arguments[usize::from(early_item.is_some())].1;
-				let (position, _) = checker.array_position(body, &array, method, name, argument)?;
-				if !position.effects.completes {
-					return Some(position.after(array).at(span));
-				}
-				args.push(position);
-			}
-			if matches!(method, Change::Push | Change::Insert) {
-				let value = match early_item {
-					Some(value) => value,
-					None => {
-						checker.array_argument(body, &array, name, arguments.last()?.1, item)?
-					}
-				};
-				if value.effects.completes
-					&& let Some(capacity) = id.capacity()
-				{
-					return checker.inline_push(body, array, capacity, value, span);
-				}
-				args.push(value);
-			}
-			args.insert(0, array);
-			let result = match method {
-				Change::Pop => checker.optional(item),
-				_ => Type::Void,
-			};
-			Some(method.call(args, result, span))
-		};
-		if let Some(value) = early_item {
-			self.capture(body, value, span, true, |checker, body, local| {
-				let value = checker.local_value(body, local, span)?;
-				apply(checker, body, Some(value))
-			})
-		} else {
-			apply(self, body, None)
+		if method == Change::Push
+			&& let Some(capacity) = id.capacity()
+		{
+			return self.inline_push(body, array, capacity, values.remove(0), span);
 		}
+		let result = match method {
+			Change::Take => item,
+			Change::Pop => self.optional(item),
+			_ => Type::Void,
+		};
+		values.insert(0, array);
+		Some(method.call(values, result, span))
 	}
 
 	fn inline_push(
@@ -527,21 +493,27 @@ impl<'tree> Checker<'tree> {
 			}
 			Proof::Unknown => {}
 		}
-		// Construct the argument before entering the method, even on failure.
 		// The handler sees the previous length. Only the successful path learns room.
-		let source = item.span();
-		self.capture(body, item, span, true, |checker, body, local| {
-			let item = checker.local_value(body, local, source)?;
-			let limit = Value::integer(capacity.into(), Type::Integer(checker.integer()), span);
-			let length = checker.length(array.clone(), array.span());
-			let fits = checker.compared(vec![length, limit], &[ComparisonOperator::Less], span)?;
-			let failure =
-				checker.operation_failure(body, "push", "CapacityError", Vec::new(), span)?;
-			body.facts.learn(room);
-			let push = Change::Push.call(vec![array, item], Type::Void, span);
-			Some(Value::choice(fits, push, failure, Type::Void, span))
-		})
+		let limit = Value::integer(capacity.into(), Type::Integer(self.integer()), span);
+		let length = self.length(array.clone(), array.span());
+		let fits = self.compared(vec![length, limit], &[ComparisonOperator::Less], span)?;
+		let failure = self.operation_failure(body, "push", "CapacityError", Vec::new(), span)?;
+		body.facts.learn(room);
+		let push = Change::Push.call(vec![array, item], Type::Void, span);
+		Some(Value::choice(fits, push, failure, Type::Void, span))
 	}
+}
+
+fn is_constant(expression: &Expression) -> bool {
+	matches!(
+		expression.kind,
+		ExpressionKind::Integer(_)
+			| ExpressionKind::BigInt(_)
+			| ExpressionKind::Float(_)
+			| ExpressionKind::Boolean(_)
+			| ExpressionKind::String(_)
+			| ExpressionKind::None
+	)
 }
 
 fn void_block(statements: Vec<Statement>, effects: Effects, span: SourceSpan) -> Value {

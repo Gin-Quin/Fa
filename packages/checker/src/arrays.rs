@@ -318,31 +318,32 @@ impl<'tree> Checker<'tree> {
 		Some(item)
 	}
 
-	/// An index can grow or shrink the array in which it then selects an item
-	/// to write. Whether it did, with the new length in the value.
+	/// Whether an index grew or shrank the array in which it then selects an
+	/// item. The value takes the new length.
 	pub(crate) fn measure_again(&self, body: &mut Body, mark: usize, array: &mut Value) -> bool {
 		let mut path = Vec::new();
-		let Some(local) = place(&array.expression, Some(&mut path)) else {
-			return false;
-		};
-		if !body.invalidated(&self.types, mark, local, &path, true)
-			|| body.invalidated(&self.types, mark, local, &path, false)
-		{
-			return false;
+		let changed = place(&array.expression, Some(&mut path)).is_some_and(|local| {
+			body.invalidated(&self.types, mark, local, &path, true)
+				&& !body.invalidated(&self.types, mark, local, &path, false)
+		});
+		if changed {
+			self.measure(body, array);
 		}
-		self.measure(body, array);
-		true
+		changed
 	}
 
 	/// The length that a held collection has now, after code that may have changed it.
 	pub(crate) fn measure(&self, body: &mut Body, collection: &mut Value) {
+		let given = self.given(&collection.expression);
 		let mut path = Vec::new();
 		let ty = collection.value_type();
 		if matches!(ty, Type::Array(_) | Type::Table(_))
-			&& let Some(local) = place(&collection.expression, Some(&mut path))
+			&& let Some(local) = place(given, Some(&mut path))
 		{
-			let side = self
-				.length_slot(body, local, &path, ty, collection.span())
+			let direct = std::ptr::eq(given, &collection.expression);
+			let side = direct
+				.then(|| self.length_slot(body, local, &path, ty, collection.span()))
+				.flatten()
 				.and_then(|slot| body.facts.read(slot));
 			collection.interval = side.map(|side| side.interval);
 			collection.origin = side.and_then(|side| side.origin);
@@ -360,16 +361,30 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let facts = crate::access::IndexFacts::selected(body, &index, array.side());
 		let index_span = index.span();
+		let (source, length) = self.found_length(body, &array)?;
 		let position = self.held(body, index, span, |checker, body, local| {
 			let index = checker.local_value(body, local, index_span)?;
 			let bounds = Bounds::new(body, array.side(), index.side(), false);
-			let mut length = checker.length(array.clone(), array.span());
-			length.effects = Effects::NONE;
 			checker.checked_position(body, length, index, bounds, "[]")
 		})?;
-		let mut item = Value::array_read(array, None, position, self.types.item_type(id), span);
+		let input = Some(IndexInput::Within(source));
+		let mut item = array.indexed(input, position, self.types.item_type(id), span);
 		item.index_facts(facts);
 		Some(item)
+	}
+
+	/// The length of an array when its index has run. The array itself is found
+	/// once, before the index, and named by the local.
+	fn found_length(&self, body: &mut Body, array: &Value) -> Option<(LocalId, Value)> {
+		let source = body.temporary(array.span(), array.value_type())?;
+		let mut found = Value::new(
+			ExpressionKind::Local(source),
+			array.value_type(),
+			array.span(),
+		);
+		found.interval = array.interval;
+		found.origin = array.origin;
+		Some((source, self.length(found, array.span())))
 	}
 
 	/// Reuse the callback traversal, recording the first matching position.
@@ -403,7 +418,7 @@ impl<'tree> Checker<'tree> {
 	pub fn array_lookup(
 		&mut self,
 		body: &mut Body<'tree>,
-		array: Value,
+		mut array: Value,
 		id: ArrayId,
 		arguments: &[usize],
 		span: SourceSpan,
@@ -411,12 +426,10 @@ impl<'tree> Checker<'tree> {
 		let argument = self.single_argument("get", span, arguments, "index")?;
 		let integer = Type::Integer(self.integer());
 		let index = self.value(body, argument, Wants::Type(integer))?;
+		self.measure(body, &mut array);
 		let bounds = Bounds::new(body, array.side(), index.side(), false);
-		let local = body.temporary(span, integer)?;
-		let mut length = self.length(array.clone(), array.span());
-		length.expression.kind = ExpressionKind::Local(local);
-		length.effects = Effects::NONE;
 		let facts = crate::access::IndexFacts::selected(body, &index, array.side());
+		let (source, length) = self.found_length(body, &array)?;
 		let offset = self.held(body, index, span, |checker, body, input| {
 			let index = checker.local_value(body, input, span)?;
 			let valid = bounds.test(checker, index.clone(), length.clone())?;
@@ -431,7 +444,7 @@ impl<'tree> Checker<'tree> {
 			})
 		})?;
 		let result = self.optional(self.types.item_type(id));
-		let mut item = array.indexed(Some(IndexInput::Lookup(local)), offset, result, span);
+		let mut item = array.indexed(Some(IndexInput::Find(source)), offset, result, span);
 		item.index_facts(facts);
 		Some(item)
 	}

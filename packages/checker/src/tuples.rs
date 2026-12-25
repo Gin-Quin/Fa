@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, IntegerBase, Kind, ObjectPart, PathStep, Type};
+use crate::checked::{ExpressionKind, Field, IntegerBase, Kind, ObjectPart, Type};
 use crate::codes;
 use crate::constants::ConstantError;
 use crate::iteration::place;
@@ -144,22 +144,27 @@ impl<'tree> Checker<'tree> {
 		let container = value.expression.clone();
 		body.selecting(|body, mark| {
 			let item = self.selected_item(body, value, index, span, writing)?;
+			let given = self.given(&container);
 			let mut path = Vec::new();
-			if let Some(local) = place(&container, Some(&mut path)) {
+			if let Some(local) = place(given, Some(&mut path)) {
 				self.check_reference(body, local, container.span)?;
-				// A write can find its item after the index has changed the length.
-				let measured = writing && path.iter().all(|p| matches!(p, PathStep::Field(..)));
+				// The length of a place is read again once the index has changed it.
+				let measured = std::ptr::eq(given, &container);
 				if body.invalidated(&self.types, mark, local, &path, !measured) {
-					self.error(
-						codes::CONFLICTING_CHANGE,
-						"This index changes the place that it selects from. Compute it first with `let`",
-						self.span(index),
-					);
+					self.changing_index(self.span(index));
 					return None;
 				}
 			}
 			Some(item)
 		})
+	}
+
+	pub(crate) fn changing_index(&mut self, span: SourceSpan) {
+		self.error(
+			codes::CONFLICTING_CHANGE,
+			"This index changes the place that it selects from. Compute it first with `let`",
+			span,
+		);
 	}
 
 	fn selected_item(

@@ -211,7 +211,7 @@ impl<'tree> Checker<'tree> {
 	pub fn read_at(
 		&mut self,
 		body: &mut Body<'tree>,
-		sequence: Value,
+		mut sequence: Value,
 		index: Value,
 		operation: Option<&str>,
 		span: SourceSpan,
@@ -220,13 +220,13 @@ impl<'tree> Checker<'tree> {
 		if !index.effects.completes {
 			return Some(index.after(sequence).at(span));
 		}
-		let length = self.length(sequence.clone(), sequence.span());
-		let bounds = Bounds::new(body, length.side(), index.side(), false);
+		self.measure(body, &mut sequence);
+		let bounds = Bounds::new(body, sequence.side(), index.side(), false);
 		if operation.is_some() && !bounds.needs_length(&index) {
 			return Some(read(self, sequence, index, span));
 		}
 		let source_span = sequence.span();
-		self.capture(
+		self.held_operand(
 			body,
 			sequence,
 			span,

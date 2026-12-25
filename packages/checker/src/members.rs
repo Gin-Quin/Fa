@@ -194,7 +194,7 @@ impl<'tree> Checker<'tree> {
 			wants,
 			span,
 		} = call;
-		body.selecting(|body, mark| {
+		body.selecting(|body, _| {
 			let member = syntax::view(self.tree, member);
 			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
 				if !value.effects.completes {
@@ -370,7 +370,6 @@ impl<'tree> Checker<'tree> {
 							value.as_ref().clone(),
 							(
 								name,
-								mark,
 								wants == Wants::Reference
 									|| name == "get"
 										&& self
@@ -427,13 +426,7 @@ impl<'tree> Checker<'tree> {
 						return None;
 					}
 					(Type::Array(_) | Type::Table(_), "deleteWhere") => {
-						return self.delete_where(
-							body,
-							value.as_ref().clone(),
-							mark,
-							arguments,
-							span,
-						);
+						return self.delete_where(body, value.as_ref().clone(), arguments, span);
 					}
 					(Type::Array(_) | Type::Table(_), name)
 						if let Some(method) = Traversal::named(name) =>
@@ -509,8 +502,7 @@ impl<'tree> Checker<'tree> {
 						return self.change_array(
 							body,
 							value.as_ref().clone(),
-							(method, mark),
-							name,
+							(method, name),
 							arguments,
 							span,
 						);

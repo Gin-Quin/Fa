@@ -1088,8 +1088,7 @@ impl<'tree> Checker<'tree> {
 							);
 							return None;
 						}
-						crate::checked::IndexInput::Length(local)
-						| crate::checked::IndexInput::Lookup(local) => (
+						crate::checked::IndexInput::Length(local) => (
 							local,
 							Expression {
 								kind: ExpressionKind::Length(array.clone()),
@@ -1101,7 +1100,8 @@ impl<'tree> Checker<'tree> {
 							index.facts = crate::access::IndexFacts::map_key(body, *key);
 							(table, (**array).clone())
 						}
-						crate::checked::IndexInput::Find(local) => (local, (**array).clone()),
+						crate::checked::IndexInput::Within(local)
+						| crate::checked::IndexInput::Find(local) => (local, (**array).clone()),
 					};
 					declarations.push(Statement::Declare { local, value });
 				}

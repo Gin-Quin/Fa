@@ -1362,15 +1362,18 @@ fn assigned_place<'tree>(
 	}
 	let value_type = checker.reference_destination(body, local, span)?;
 	let state = body.local(local)?;
+	// An alias of the whole parameter replaces it too.
+	let (root, paths) = body.expand_paths(&checker.types, local, &[]);
 	if !is_field
-		&& ((local.0 as usize) < body.access.parameters || body.access.requirement(local).is_some())
-		&& body.access.interface.dependent(local.0 as usize).is_none()
+		&& paths.iter().any(Vec::is_empty)
+		&& ((root.0 as usize) < body.access.parameters || body.access.requirement(root).is_some())
+		&& body.access.interface.dependent(root.0 as usize).is_none()
 	{
-		checker.error(
-			codes::PARAMETER_ASSIGNMENT,
-			format!("`{name}` is a parameter. Assign its fields or declare a local mutable value"),
-			span,
+		let message = format!(
+			"`{}` is a parameter. Assign its fields or declare a local mutable value",
+			body.local(root)?.name
 		);
+		checker.error(codes::PARAMETER_ASSIGNMENT, message, span);
 		return None;
 	}
 	if state.capture_from.is_some() && state.kind != LocalKind::Mutable {

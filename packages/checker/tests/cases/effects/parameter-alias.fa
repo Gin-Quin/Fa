@@ -1,0 +1,17 @@
+type Point = { x: Integer, tags: Array<String> }
+type Box = { point: Point }
+function replace = (point: Point) mutates point => {
+	use alias = point
+	use again = alias
+	alias.x = 1
+	alias.tags = []
+	again = { x = 9, tags = ["new"] } -- error: EFF006
+}
+function inside = (box: Box) mutates box => {
+	use alias = box.point
+	alias = { x = 9, tags = ["new"] }
+}
+function dependent = (points: Array<Point>, point: Point in points) mutates point => {
+	use alias = point
+	alias = { x = 9, tags = ["new"] }
+}

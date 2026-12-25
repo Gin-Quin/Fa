@@ -70,6 +70,8 @@ A string points to an immutable block shared by its copies.
 
 The bytes are UTF-8, in which a lone surrogate takes the three bytes that UTF-8 would give it (WTF-8). Two halves that meet are always joined into the four bytes of their character, so equal strings have equal bytes. A text whose two lengths agree is ASCII, and its positions are byte offsets. Another text is scanned to find a position. This follows the [storage decision](decisions.md#strings-utf-16-semantics-utf-8-storage).
 
+A search can match half of a character, so it reads a form in which every code unit has its own bytes: each half of a pair takes three. Only a text that holds a character of four bytes has to be rewritten for it. The result of a replacement or of a split is joined again.
+
 The copy of a string adds a reference. References are counted without atomic operations: a value that crosses to another thread, at level 7, is copied first.
 
 ### Arrays

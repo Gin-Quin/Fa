@@ -12,6 +12,7 @@ mod numbers;
 mod places;
 mod printing;
 mod runtime;
+mod strings;
 mod toolchain;
 mod type_functions;
 mod unsupported;

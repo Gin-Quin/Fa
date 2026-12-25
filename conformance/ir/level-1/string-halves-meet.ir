@@ -1,0 +1,49 @@
+-- Two halves of a character that meet are the character again, and an operation can cut one.
+-- prints: 😀-😀 5 true
+-- prints: 2 😀😀 6 false
+-- prints: 😀x 4 false 8 true
+-- prints: a😀 A� σς
+-- prints: 1 none 1
+file "main.fa"
+entry main
+
+function main(): Void {
+	local pair: String = "😀"
+	local high: String = unit_at(pair, 0)
+	local low: String = unit_at(pair, 1)
+	local around: String = concatenate(high, "x")
+	local apart: String = concatenate(around, low)
+	local closed: String = replace(apart, "x", "")
+	local dashed: String = concatenate(closed, "-")
+	local both: String = concatenate(dashed, closed)
+	local size: Int53 = length(both)
+	local good: Boolean = well_formed(both)
+	call console.log(both, size, good)
+	local turned: String = concatenate(low, high)
+	local repeated: String = repeat(turned, 3)
+	local inside: String = slice(repeated, 1, 5)
+	local units: Int53 = length(repeated)
+	local whole: Boolean = well_formed(repeated)
+	local bytes: Int53 = utf8_length(closed)
+	local halved: Int53 = subtract(bytes, 2)
+	call console.log(halved, inside, units, whole)
+	local filled: String = pad_start("x", 4, pair)
+	local cut: Int53 = length(filled)
+	local broken: Boolean = well_formed(filled)
+	local ended: String = pad_end(high, 8, turned)
+	local long: Int53 = length(ended)
+	local joined: Boolean = well_formed(ended)
+	local started: String = slice(filled, 0, 2)
+	local shown: String = concatenate(started, "x")
+	call console.log(shown, cut, broken, long, joined)
+	local spaced: String = concatenate(" a", pair)
+	local trimmed: String = trim(spaced)
+	local small: String = concatenate("a", high)
+	local upper: String = upper_case(small)
+	local sigma: String = lower_case("ΣΣ")
+	call console.log(trimmed, upper, sigma)
+	local first: Int53? = index_of(pair, low)
+	local missing: Int53? = index_of("é", high)
+	local last: Int53? = last_index_of(repeated, "😀😀")
+	call console.log(first, missing, last)
+}

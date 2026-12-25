@@ -259,6 +259,23 @@ impl Writer<'_, '_> {
 		Ok(())
 	}
 
+	/// Runs `write` for a condition that holds and for one that does not.
+	pub fn choose(
+		&mut self,
+		condition: Word,
+		mut write: impl FnMut(&mut Self, bool) -> Result<()>,
+	) -> Result<()> {
+		let [holds, fails, end] = [(); 3].map(|()| self.label());
+		self.branch(&condition, &holds, &fails);
+		for (label, answer) in [(holds, true), (fails, false)] {
+			self.place(&label);
+			write(self, answer)?;
+			self.jump(&end);
+		}
+		self.place(&end);
+		Ok(())
+	}
+
 	/// The same value in the scalar layout of another type, which the checker proved to hold it.
 	pub fn convert(&mut self, value: Word, from: &Type, to: &Type) -> Result<Word> {
 		match (from, to) {

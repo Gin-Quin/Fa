@@ -1,0 +1,26 @@
+-- A length is a load. The runtime does the rest, and a size that it receives is never negative.
+-- prints: 3 b 98 2 none
+-- prints: ababab  aé
+file "strings.fa"
+entry main
+
+function main(): Void {
+	call read("abé")
+	call resize("ab", 3, -9223372036854775809)
+}
+
+function read(text: String): Void {
+	local units: Int53 = length(text)
+	local unit: String = unit_at(text, 1)
+	local code: UInt16 = code_unit_at(text, 1)
+	local found: Int53? = index_of(text, "é")
+	local missing: Int53? = index_of(text, "c")
+	call console.log(units, unit, code, found, missing)
+}
+
+function resize(text: String, count: UInt64, width: Int128): Void {
+	local repeated: String = repeat(text, count)
+	local padded: String = pad_start("aé", width, "é")
+	local spaced: String = concatenate(" ", padded)
+	call console.log(repeated, spaced)
+}

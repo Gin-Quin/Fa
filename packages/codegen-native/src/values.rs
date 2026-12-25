@@ -46,7 +46,15 @@ impl Body<'_, '_> {
 					self.writer.release(from, &result)
 				}
 			}
-			Value::Slice(operands) => self.slice(operands, to, target),
+			Value::Slice(operands) if !self.is_text(&operands[0]) => {
+				self.slice(operands, to, target)
+			}
+			Value::Binary {
+				operator: operator @ (BinaryOperator::IndexOf | BinaryOperator::LastIndexOf),
+				left,
+				right,
+				..
+			} => self.find_text(*operator, [left, right], to, target),
 			Value::Unary {
 				operator: UnaryOperator::ToBytes | UnaryOperator::BytesToArray,
 				operand,
@@ -104,6 +112,7 @@ impl Body<'_, '_> {
 						Type::String,
 					))
 				}
+				UnaryOperator::Length if self.is_text(operand) => self.text_length(operand),
 				UnaryOperator::Length => self.length(operand),
 				UnaryOperator::DecodeUtf8Lossy => {
 					let (bytes, _) = self.sequence(operand)?;
@@ -122,6 +131,8 @@ impl Body<'_, '_> {
 				right,
 				overflow,
 			} => self.binary(to, *operator, left, right, overflow),
+			Value::Slice(operands) => self.text_slice(operands),
+			Value::Transform(operation, operands) => self.transform(*operation, operands),
 			_ => unsupported(format_args!("the value {value:?}")),
 		}
 	}
@@ -149,6 +160,8 @@ impl Body<'_, '_> {
 			Equal | NotEqual | Less | LessOrEqual | Greater | GreaterOrEqual => {
 				Ok((self.compare(operator, left, right)?, Type::Boolean))
 			}
+			UnitAt | CodeUnitAt | CodePointAt => self.text_at(operator, left, right),
+			Includes | StartsWith | EndsWith => self.text_holds(operator, left, right),
 			_ => self.arithmetic(to, operator, left, right, overflow),
 		}
 	}

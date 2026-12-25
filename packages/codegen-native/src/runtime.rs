@@ -60,6 +60,38 @@ pub const TEXT_ORDER: Function = function(
 	&[POINTER, POINTER],
 );
 
+pub const TEXT_POSITION: Function =
+	function("fa_text_position", Some(WORD), &[POINTER, POINTER, BOOLEAN]);
+pub const TEXT_STARTS_WITH: Function =
+	function("fa_text_starts_with", Some(BOOLEAN), &[POINTER, POINTER]);
+pub const TEXT_ENDS_WITH: Function =
+	function("fa_text_ends_with", Some(BOOLEAN), &[POINTER, POINTER]);
+pub const TEXT_SLICE: Function = function("fa_text_slice", Some(POINTER), &[POINTER, WORD, WORD]);
+pub const TEXT_CODE_UNIT_AT: Function = function(
+	"fa_text_code_unit_at",
+	Some(Machine::Integer(32)),
+	&[POINTER, WORD],
+);
+pub const TEXT_CODE_POINT_AT: Function =
+	function("fa_text_code_point_at", Some(POINTER), &[POINTER, WORD]);
+pub const TEXT_IS_WELL_FORMED: Function =
+	function("fa_text_is_well_formed", Some(BOOLEAN), &[POINTER]);
+pub const TEXT_CHANGE_CASE: Function =
+	function("fa_text_change_case", Some(POINTER), &[POINTER, BOOLEAN]);
+pub const TEXT_TRIM: Function =
+	function("fa_text_trim", Some(POINTER), &[POINTER, BOOLEAN, BOOLEAN]);
+pub const TEXT_REPLACE: Function = function(
+	"fa_text_replace",
+	Some(POINTER),
+	&[POINTER, POINTER, POINTER, BOOLEAN],
+);
+pub const TEXT_REPEAT: Function = function("fa_text_repeat", Some(POINTER), &[POINTER, WORD]);
+pub const TEXT_PAD: Function = function(
+	"fa_text_pad",
+	Some(POINTER),
+	&[POINTER, WORD, POINTER, BOOLEAN],
+);
+
 pub const PRINT_LITERAL: Function = function("fa_print_literal", None, &[POINTER, WORD]);
 pub const PRINT_TEXT: Function = function("fa_print_text", None, &[POINTER]);
 pub const PRINT_QUOTED_TEXT: Function = function("fa_print_quoted_text", None, &[POINTER]);

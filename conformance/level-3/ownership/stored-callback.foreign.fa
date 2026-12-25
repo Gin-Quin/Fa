@@ -1,0 +1,42 @@
+-- A callback is stored with the closure that uses it, however deep it is.
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+type Action = () => Void
+
+function direct = (action: () => Void): Action => () => action()
+function nested = (action: () => Void): Action => {
+	function step = () => action()
+	function again = () => step()
+	() => again()
+}
+function named = (action: () => Void) => {
+	function step = () => action()
+	step()
+	let actions: Array<Action> = [step]
+	console.log(actions.length)
+}
+function generic = (action: () => Void): Action => {
+	function after = <T>(value: T): T => {
+		action()
+		value
+	}
+	() => { after(1) }
+}
+function defaulted = (action: () => Void, other: Action = () => action()): Action => other
+function bound = (action: () => Void): Action => {
+	let holder: { read: Action? } = { read = none }
+	let { read = () => action() } = holder
+	read
+}
+
+do {
+	let file = File { name = "a" }
+	direct(() => console.log(file.name))() -- error: MEM003
+	nested(() => console.log(file.name))() -- error: MEM003
+	named(() => console.log(file.name)) -- error: MEM003
+	generic(() => console.log(file.name))() -- error: MEM003
+	defaulted(() => console.log(file.name))() -- error: MEM003
+	bound(() => console.log(file.name))() -- error: MEM003
+}

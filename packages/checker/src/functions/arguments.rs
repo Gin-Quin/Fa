@@ -117,6 +117,7 @@ impl<'tree> Checker<'tree> {
 		})?;
 		for (parameter, read) in start.locals.iter_mut().zip(&mut body.locals) {
 			parameter.is_read |= read.is_read;
+			parameter.direct_function &= read.direct_function;
 			read.is_read = true;
 		}
 		self.report_unused(&body);

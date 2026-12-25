@@ -35,7 +35,7 @@ impl<'tree> Checker<'tree> {
 					// A rename stores the closure as declared. Adapt it to
 					// its public type only when the alias is used as a value.
 					declaration = Some((**original).clone());
-					outer.locals[local.0 as usize].direct_function = false;
+					outer.store_function(local);
 					return checker.local_value(outer, local, source.span());
 				}
 				let wants = match annotation {
@@ -86,6 +86,19 @@ impl<'tree> Checker<'tree> {
 		outer.access.captures.bind(local, &value.expression);
 		outer.locals[local.0 as usize].local_function = Some(Box::new(public));
 		outer.locals[local.0 as usize].direct_function = value.expression.is_direct_closure();
+		if let ExpressionKind::Closure(_, captures) = &value.expression.kind {
+			let functions = captures.iter().filter_map(|capture| match capture.kind {
+				ExpressionKind::Local(source) => Some(source),
+				_ => None,
+			});
+			let functions = functions
+				.filter(|&source| outer.locals[source.0 as usize].direct_function)
+				.collect();
+			outer.captured_functions.insert(local, functions);
+		}
+		if !outer.locals[local.0 as usize].direct_function {
+			outer.store_captures(local);
+		}
 		if outer.locals[local.0 as usize].direct_function
 			&& let ExpressionKind::Closure(_, captures) = &value.expression.kind
 		{
@@ -328,7 +341,8 @@ impl<'tree> Checker<'tree> {
 		let label = name.map(|n| self.text(n)).unwrap_or("lambda");
 		let errors = self.exact_errors(label, &body, signature.errors)?;
 		self.report_unused(&body);
-		let captures = captures(&body, outer, span);
+		let borrowed = name.is_some() || outer.access.captures.borrowed == Some(index);
+		let captures = captures(&body, outer, borrowed, span);
 		for capture in &captures {
 			if let ExpressionKind::Local(local) = capture.kind {
 				if outer.facts.references.movable(local) {
@@ -524,17 +538,20 @@ impl<'tree> Checker<'tree> {
 	}
 }
 
-fn captures(body: &Body, outer: &mut Body, span: SourceSpan) -> Vec<Expression> {
+/// The environment of a function. What it calls stays borrowed until the
+/// function itself is stored.
+fn captures(body: &Body, outer: &mut Body, borrowed: bool, span: SourceSpan) -> Vec<Expression> {
 	body.locals
 		.iter()
 		.filter(|local| local.is_read)
 		.filter_map(|local| {
 			let source = local.capture_from?;
 			outer.mark_read(source);
-			let state = &mut outer.locals[source.0 as usize];
-			// A captured function parameter may outlive this call. A direct
-			// local declaration is instead rebuilt in the new environment.
-			state.direct_function &= local.direct_function && state.local_function.is_some();
+			if !local.direct_function {
+				outer.store_function(source);
+			} else if !borrowed {
+				outer.store_capture(source);
+			}
 			Some(Value::new(ExpressionKind::Local(source), local.value_type?, span).expression)
 		})
 		.collect()

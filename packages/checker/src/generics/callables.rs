@@ -74,8 +74,55 @@ pub(super) struct Callback<'tree> {
 	source: Source<'tree>,
 	context: Context,
 	entries: Vec<Entry>,
-	reads: Vec<LocalId>,
+	captures: Captures,
 	escapes: bool,
+}
+
+/// What the closures of a table use from the function around them.
+#[derive(Default)]
+struct Captures {
+	reads: Vec<LocalId>,
+	stored: Vec<LocalId>,
+}
+
+impl Captures {
+	/// Check a closure in a copy of its body, and note what it uses there.
+	fn check<'tree, T>(
+		&mut self,
+		body: &Body<'tree>,
+		check: impl FnOnce(&mut Body<'tree>) -> Option<T>,
+	) -> Option<T> {
+		let mut scope = body.clone();
+		for state in &mut scope.locals {
+			state.is_read = false;
+		}
+		let value = check(&mut scope)?;
+		for (i, (state, before)) in scope.locals.iter().zip(&body.locals).enumerate() {
+			let local = LocalId(i as u32);
+			if state.is_read {
+				self.reads.push(local);
+			}
+			if before.direct_function && !state.direct_function {
+				self.stored.push(local);
+			}
+		}
+		Some(value)
+	}
+
+	/// Checking a recursive closure can add to the same table.
+	fn add(&mut self, other: Self) {
+		self.reads.extend(other.reads);
+		self.stored.extend(other.stored);
+	}
+
+	fn apply(&self, body: &mut Body) {
+		for &local in &self.reads {
+			body.mark_read(local);
+		}
+		for &local in &self.stored {
+			body.store_function(local);
+		}
+	}
 }
 
 struct Entry {
@@ -405,7 +452,7 @@ impl<'tree> Checker<'tree> {
 				source,
 				context,
 				entries: Vec::new(),
-				reads: Vec::new(),
+				captures: Captures::default(),
 				escapes: false,
 			},
 		);
@@ -482,8 +529,9 @@ impl<'tree> Checker<'tree> {
 			return self.local_value(body, local, self.span(index));
 		}
 		let callback = self.generics.callbacks.get(&id)?;
-		for &local in &callback.reads {
-			body.mark_read(local);
+		callback.captures.apply(body);
+		for &local in &callback.captures.reads {
+			body.store_capture(local);
 		}
 		let parts = callback
 			.entries
@@ -655,7 +703,7 @@ impl<'tree> Checker<'tree> {
 				.map(|value| Some((value, span)))
 				.collect::<Vec<_>>()
 		};
-		let mut reads = Vec::new();
+		let mut captures = Captures::default();
 		let value = match source {
 			Source::Abstract => {
 				let position = self
@@ -682,7 +730,7 @@ impl<'tree> Checker<'tree> {
 				checker.function_value(FunctionId(index as u32), span)
 			})?,
 			Source::Forward(local, upstream) => {
-				reads.push(local);
+				captures.reads.push(local);
 				self.in_context(context, |checker| {
 					let selected = checker.select_instance(local, upstream, slots(), span)?;
 					checker.public_selection(selected)
@@ -693,22 +741,9 @@ impl<'tree> Checker<'tree> {
 				if !parameters.is_empty() {
 					checker.bind_generic_arguments(parameters, slots(), span)?;
 				}
-				let mut scope = (*body).clone();
-				let value = checker.with_declaration(
-					&mut scope,
-					index,
-					Some(&expected),
-					false,
-					&mut None,
-				)?;
-				reads.extend(
-					scope
-						.locals
-						.iter()
-						.enumerate()
-						.filter_map(|(i, state)| state.is_read.then_some(LocalId(i as u32))),
-				);
-				Some(value)
+				captures.check(&body, |scope| {
+					checker.with_declaration(scope, index, Some(&expected), false, &mut None)
+				})
 			})?,
 		};
 		let mut scope = Body::new(crate::scopes::ReturnRule::NotWritten);
@@ -721,7 +756,7 @@ impl<'tree> Checker<'tree> {
 			value: value.expression,
 			declaration: None,
 		});
-		callback.reads.extend(reads);
+		callback.captures.add(captures);
 		Some((position, ty))
 	}
 }

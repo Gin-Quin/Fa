@@ -186,6 +186,8 @@ pub struct Body<'tree> {
 	pub observations: Vec<Observation>,
 	/// A non-escaping local function reads these aliases at each call.
 	pub borrowed_captures: HashMap<LocalId, Vec<LocalId>>,
+	/// The functions captured by each local function.
+	pub captured_functions: HashMap<LocalId, Vec<LocalId>>,
 	pub literal_parts: LiteralParts,
 	/// Tests follow the observed value through the temporary of a match.
 	pub literal_tests: Vec<LiteralTest>,
@@ -240,6 +242,7 @@ impl<'tree> Body<'tree> {
 			facts: Facts::new(),
 			observations: Vec::new(),
 			borrowed_captures: HashMap::new(),
+			captured_functions: HashMap::new(),
 			literal_parts: LiteralParts::default(),
 			literal_tests: Vec::new(),
 			map_tests: Vec::new(),
@@ -480,6 +483,31 @@ impl<'tree> Body<'tree> {
 
 	pub fn local(&self, local: LocalId) -> Option<&LocalState<'tree>> {
 		self.locals.get(local.0 as usize)
+	}
+
+	/// A function used as a value has an immutable environment, which can
+	/// outlive the call.
+	pub fn store_function(&mut self, local: LocalId) {
+		self.locals[local.0 as usize].direct_function = false;
+		self.store_captures(local);
+	}
+
+	/// A stored function also stores the parameters it calls, including
+	/// through other local functions. These are rebuilt in its environment.
+	pub fn store_capture(&mut self, local: LocalId) {
+		let state = &mut self.locals[local.0 as usize];
+		state.direct_function &= state.local_function.is_some();
+		self.store_captures(local);
+	}
+
+	pub fn store_captures(&mut self, function: LocalId) {
+		for captured in self
+			.captured_functions
+			.remove(&function)
+			.unwrap_or_default()
+		{
+			self.store_capture(captured);
+		}
 	}
 
 	pub fn mark_read(&mut self, local: LocalId) {

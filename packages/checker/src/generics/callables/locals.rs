@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use fa_parser::{Name, SourceSpan};
 
-use super::{Argument, Context, Definition, Entry, Source, Template};
+use super::{Argument, Captures, Context, Definition, Entry, Source, Template};
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, LocalId, ObjectId, Statement, Type};
+use crate::checked::{ExpressionKind, ObjectId, Statement, Type};
 use crate::scopes::{Body, LocalKind};
 use crate::syntax;
 use crate::values::{Effects, Value};
@@ -138,9 +138,7 @@ impl<'tree> Checker<'tree> {
 					}
 				}
 				if callback.entries.iter().all(|entry| entry.direct.is_some()) {
-					for &source in &callback.reads {
-						body.mark_read(source);
-					}
+					callback.captures.apply(body);
 					continue;
 				}
 				*value = self.callback_argument(body, id, index)?.expression;
@@ -159,7 +157,7 @@ impl<'tree> Checker<'tree> {
 		context: Context,
 		span: SourceSpan,
 	) -> Option<(usize, Type)> {
-		let mut scope = (*scope).clone();
+		let mut captures = Captures::default();
 		let mut declaration = None;
 		let value = self.in_context(context, |checker| {
 			let parameters = syntax::function_generics(checker.tree, statement);
@@ -169,7 +167,9 @@ impl<'tree> Checker<'tree> {
 				.map(|value| Some((value, span)))
 				.collect();
 			checker.bind_generic_arguments(parameters, slots, span)?;
-			checker.with_declaration(&mut scope, statement, None, false, &mut declaration)
+			captures.check(&scope, |scope| {
+				checker.with_declaration(scope, statement, None, false, &mut declaration)
+			})
 		})?;
 		let ty = value.value_type();
 		let position = self.types.callback_slot(id, ty);
@@ -180,13 +180,7 @@ impl<'tree> Checker<'tree> {
 			value: value.expression,
 			declaration,
 		});
-		callback.reads.extend(
-			scope
-				.locals
-				.iter()
-				.enumerate()
-				.filter_map(|(i, state)| state.is_read.then_some(LocalId(i as u32))),
-		);
+		callback.captures.add(captures);
 		Some((position, ty))
 	}
 }

@@ -208,19 +208,12 @@ const TREE_COPY: &str = r#"function $treeCopy(pair, value) {
 }
 "#;
 
-// Compare the copies of two nodes without their children, then their children in order.
-const TREE_EQUAL: &str = r#"function $treeEqual(left, right) {
-	const pending = [[left, right]];
+// A generated case compares two nodes with the types of its pair. Its children wait for their
+// turn, without a stack frame per recursive child.
+const TREE_EQUAL: &str = r#"function $treeEqual(pair, left, right) {
+	const pending = [[pair, left, right]];
 	while (pending.length) {
-		const [[first, a], [second, b]] = pending.pop();
-		const left = [];
-		const right = [];
-		const same = $tableEqual(
-			$treeNode(first, a, (...child) => { left.push(child); }),
-			$treeNode(second, b, (...child) => { right.push(child); })
-		);
-		if (!same || left.length !== right.length) return false;
-		left.forEach((child, i) => pending.push([child, right[i]]));
+		if (!$treeSame(...pending.pop(), (...child) => pending.push(child))) return false;
 	}
 	return true;
 }

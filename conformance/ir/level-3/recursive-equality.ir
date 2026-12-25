@@ -1,0 +1,28 @@
+-- prints: false false true false
+-- prints: true false
+-- The two unions share an alternative and each has one of its own.
+file "main.fa"
+layout 0 = { size: Int53, next: Rec<0>? }
+layout 1 = { next: String | Rec<1> | None, #cache: Int53, size: Int64 }
+entry main
+
+function unions(left: String | Rec<0>, right: Int53 | Rec<0>): Boolean {
+	local same: Boolean = equal(left, right)
+	return same
+}
+
+function main(): Void {
+	local last: Rec<0> = record(1, none)
+	local first: Boolean = call unions(last, 5)
+	local second: Boolean = call unions("", last)
+	local third: Boolean = call unions(last, last)
+	local fourth: Boolean = call unions("", 5)
+	call console.log(first, second, third, fourth)
+	local list: Rec<0> = record(2, last)
+	local other_last: Rec<1> = record(none, 7, 1)
+	local other: Rec<1> = record(other_last, 8, 2)
+	first = equal(list, other)
+	other.next.next = "end"
+	second = equal(other, list)
+	call console.log(first, second)
+}

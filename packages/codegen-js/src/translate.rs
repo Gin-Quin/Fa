@@ -323,7 +323,7 @@ enum Receiver {
 
 /// Record, in the same walk, what decides the shape of the entry (calls, `return`) and whether it
 /// needs the `try` (calls, loops, string growth).
-struct Translator<'program> {
+pub struct Translator<'program> {
 	rounds_integers: bool,
 	program: &'program Program,
 	testing: bool,
@@ -1239,21 +1239,23 @@ impl<'program> Translator<'program> {
 		(right_place, right_type): (&Place, &Type),
 	) -> Expression {
 		if left_type.recursive_member() && right_type.recursive_member() {
-			// Both sides give the fields to compare, with the same representation of a number.
-			let target = if left_type.accepts_for_equality(right_type) {
-				left_type
-			} else {
-				right_type
-			};
-			let side = |place: &Place| tree::copied(Expression::Place(place.clone()), target, true);
-			let sides = vec![side(left_place), side(right_place)];
-			let same = helper_call(Helper::TreeEqual, sides, false);
+			let sides = [left_place, right_place].map(|place| Expression::Place(place.clone()));
+			let same = helper_call(Helper::TreeEqual, sides.into(), false);
 			return if operator == Operator::Equal {
 				same
 			} else {
 				same.negated()
 			};
 		}
+		Self::compare_members(operator, (left_place, left_type), (right_place, right_type))
+	}
+
+	/// The children of two recursive values are compared by `$treeEqual`.
+	pub fn compare_members(
+		operator: Operator,
+		(left_place, left_type): (&Place, &Type),
+		(right_place, right_type): (&Place, &Type),
+	) -> Expression {
 		let scalar = left_type
 			.shared(right_type)
 			.any(|(member, _)| member.fields().is_none());

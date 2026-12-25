@@ -1,4 +1,3 @@
--- target: bun
 mutable growing: GrowingArray<Integer> = [10, 20]
 use start = growing[0]
 growing.push(30)

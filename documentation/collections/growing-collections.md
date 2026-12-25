@@ -199,7 +199,11 @@ The [checker](../../packages/checker/src/tables.rs) keeps the growing kinds dist
 
 [Effects on capacity and length](../../conformance/level-3/references/growing-items.fa) remain distinct through a stored function. Reserving space keeps the item references and the length proof. A push can change the length while preserving existing references. The [checker](../../packages/checker/tests/cases/effects/capacity.fa) rejects a push in a function that declares only a capacity change.
 
+### Native target at level 4
+
+A growing array keeps its items in [segments](../../design/native-code.md#growing-arrays) that never move. The [programs](../../conformance/ir/level-3/growing-references.ir) hold references and views across a `push`. An entry of a table has a block of its own, so growing maps and sets need nothing more.
+
 ### Later work
 
-The [native design](../../design/decisions.md#growingarray-keeps-stable-segments) uses fixed segments so growth never moves an existing item. Resetting the array must release live items while preserving reusable storage when possible. A growing map or set can rebuild its index independently of the stored entries. A stored link must retain its owner and a representable target ordinal across growth.
+Resetting the array must release live items while preserving reusable storage when possible. A growing map or set can rebuild its index independently of the stored entries. A stored link must retain its owner and a representable target ordinal across growth.
 :::

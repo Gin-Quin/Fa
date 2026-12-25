@@ -85,6 +85,9 @@ pub const TABLE_REMOVE: Function = function("fa_table_remove", None, &[POINTER, 
 pub const TABLE_COPY: Function = function("fa_table_copy", None, &[POINTER, POINTER, WORD]);
 pub const TABLE_RELEASE: Function = function("fa_table_release", None, &[POINTER]);
 
+pub const GROWING_EXTEND: Function = function("fa_growing_extend", None, &[POINTER, WORD, WORD]);
+pub const GROWING_RELEASE: Function = function("fa_growing_release", None, &[POINTER]);
+
 pub const ENCODE_UTF8: Function = function("fa_encode_utf8", None, &[POINTER, POINTER]);
 pub const DECODE_UTF8: Function = function("fa_decode_utf8", Some(POINTER), &[POINTER, POINTER]);
 pub const DECODE_UTF8_LOSSY: Function = function("fa_decode_utf8_lossy", Some(POINTER), &[POINTER]);

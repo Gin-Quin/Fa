@@ -125,11 +125,17 @@ impl Body<'_, '_> {
 			return self.writer.store_as(bytes, &from, to, target);
 		}
 		let from = operation.result();
+		if operation == StringOperation::Join {
+			let separator = self.text(&operands[1])?;
+			let text = self.with_adjacent_items(&operands[0], |body, texts| {
+				(body.writer).compute(&runtime::TEXT_JOIN, &[texts, separator])
+			})?;
+			return self.writer.store_as(text, &from, to, target);
+		}
 		let (function, flags) = runtime_function(operation);
 		let mut arguments = (operands.iter())
 			.map(|operand| match self.operand_type(operand) {
 				Type::String => self.text(operand),
-				Type::Array(..) => Ok(self.sequence(operand)?.0),
 				_ => self.size(operand),
 			})
 			.collect::<Result<Vec<_>>>()?;
@@ -183,7 +189,6 @@ fn runtime_function(operation: StringOperation) -> (&'static Function, &'static 
 		CodePoints => (&runtime::TEXT_CODE_POINTS, &[]),
 		Characters => (&runtime::TEXT_CHARACTERS, &[]),
 		Split => (&runtime::TEXT_SPLIT, &[]),
-		Join => (&runtime::TEXT_JOIN, &[]),
-		Utf8Length => unreachable!("the header holds it"),
+		Join | Utf8Length => unreachable!("written apart"),
 	}
 }

@@ -172,7 +172,7 @@ pub unsafe extern "C" fn fa_array_sort(
 }
 
 /// The size of a block of items, or a stop when no address can reach its end.
-fn size_of_items(length: usize, item_size: usize) -> usize {
+pub(crate) fn size_of_items(length: usize, item_size: usize) -> usize {
 	match length.checked_mul(item_size) {
 		Some(size) if size <= isize::MAX as usize => size,
 		_ => crate::stop::out_of_memory(),

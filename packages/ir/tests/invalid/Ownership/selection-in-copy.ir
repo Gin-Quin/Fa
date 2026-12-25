@@ -1,0 +1,15 @@
+file "references.fa"
+module 0: Array<Int53>
+entry main
+
+function first(): Selection<Array<Int53>, Int53> {
+	local items: Array<Int53> = module 0
+	local selected: Selection<Array<Int53>, Int53> = select(items, items[0])
+	return selected
+}
+
+function main(): Void {
+	local items: Array<Int53> = array(1)
+	expose items as module 0
+	local selected: Selection<Array<Int53>, Int53> = call first()
+}

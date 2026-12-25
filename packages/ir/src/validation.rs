@@ -558,6 +558,9 @@ impl<'program> Validator<'program, '_> {
 					}
 					Ownership::Mutable
 				} else {
+					if let Some(Value::Module(_)) = value {
+						self.owners.copies.insert(*local);
+					}
 					Ownership::Owned
 				};
 				let target = self.declare(*local, mode);

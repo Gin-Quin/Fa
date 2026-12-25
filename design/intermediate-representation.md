@@ -224,7 +224,7 @@ A [guarded borrow](../conformance/ir/level-3/optional-place.ir) evaluates its Bo
 
 A function cannot return a borrow: its result is a value. It returns a **selection**, the path from an owner that both sides know. `select(owner, place)` builds it in the callee, where `place` lies below `owner`. `absent()` is the empty optional selection. `resolve item: T = owner from path` binds a borrow in the caller by applying the path to the caller's own place, and `reselect` does so for an existing reference. The [example](../conformance/ir/level-3/selection.ir) writes an item of the caller's array through the result of `pick`.
 
-A selection is made of indices and keys, so it stays valid only as long as the checker says. It is never printed, compared or stored in a union.
+The owner of `select` and that of `resolve` are the same storage: an argument lent to the callee, or a module value that both share through `mut x = module 0`. A [copy of a module value](../packages/ir/tests/invalid/Ownership/selection-in-copy.ir) cannot be an owner. An engine can therefore represent a selection by indices and keys or by an address. It stays valid only as long as the checker says and is never printed, compared or stored in a union.
 
 ##### Cleanup
 

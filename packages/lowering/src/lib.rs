@@ -233,7 +233,7 @@ impl Context<'_> {
 			} else {
 				let name = builder.named(id);
 				let local = builder.local(name, binding.value_type);
-				if !root && binding.writes_through {
+				if !root {
 					builder.locals[local.index()].ownership = fa_ir::Ownership::Mutable;
 				}
 				builder.emit(Statement::Declare {

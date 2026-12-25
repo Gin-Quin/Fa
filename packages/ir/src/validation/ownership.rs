@@ -16,6 +16,9 @@ pub(super) struct Owners {
 	/// A dynamic projection keeps the owner for permissions, and the
 	/// promised slot type for writes through a guarded selection.
 	pub(super) selected: HashMap<LocalId, Type>,
+	/// The locals that hold a copy of a module value. Nothing can be selected in the storage of a
+	/// copy, which ends before the selection is resolved.
+	pub(super) copies: HashSet<LocalId>,
 	exposed: HashSet<LocalId>,
 	deferred: HashSet<LocalId>,
 }
@@ -73,7 +76,7 @@ impl Validator<'_, '_> {
 			}
 			return;
 		};
-		let owner = self.place(&source.owner, false);
+		let owner = self.selection_owner(&source.owner);
 		let item = self.borrow_source(&source.place, source.guard.as_ref());
 		let base = self.owners.resolve(&source.owner);
 		let place = self.owners.resolve(&source.place);
@@ -101,7 +104,7 @@ impl Validator<'_, '_> {
 		selection: &Operand,
 		rebind: bool,
 	) {
-		let base = self.place(owner, false);
+		let base = self.selection_owner(owner);
 		let source = self.operand(selection);
 		if let Some(Type::Selection(path)) = &source {
 			self.owners.selected.insert(local, path.item.clone());
@@ -141,6 +144,16 @@ impl Validator<'_, '_> {
 		let owner = self.owners.resolve(owner).into_owned();
 		self.owners.references.insert(local, owner);
 		self.flow.assign(local);
+	}
+
+	fn selection_owner(&mut self, owner: &Place) -> Option<Type> {
+		if self.owners.copies.contains(&self.owners.root(owner.local)) {
+			self.report(
+				Rule::Ownership,
+				"a selection needs the module value of its owner, not a copy",
+			);
+		}
+		self.place(owner, false)
 	}
 
 	fn borrow_source(&mut self, place: &Place, guard: Option<&Operand>) -> Option<Type> {

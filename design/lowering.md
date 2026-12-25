@@ -18,7 +18,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | A function, method or specialization | A function at the same position in the checked table. The checker gives repeated or generated functions unique IR names. |
 | A [test declaration](../packages/lowering/tests/programs/tests.test.ir) | A parameterless function `%test0`, `%test1`, … in source order. The IR also records its mode, qualified name and declaration location. |
 | The top-level statements and any source entry call | The function `%entry`, last, with the result of its checked block |
-| A [module binding](../packages/lowering/tests/programs/module_values.ir) | A local that the entry declares, then exposes. A function using it initializes its own local with `module 0`. |
+| A [module binding](../packages/lowering/tests/programs/module_values.ir) | A local that the entry declares, then exposes. A function using it shares its storage with `mut count = module 0`. |
 | A function parameter or local of type `(Integer) => String` | `Function<(Int53): String>` for JavaScript, with `throws` when the checked type has errors |
 | `Set<T>`, `Map<K, V>` and their growing forms | `Set<T>` with item type `T` or `Map<K, V>` with item type `(K, V)` |
 | A parameter, a `let`, a `mutable` | A local of the same name and of the type of its declaration. When the function already has a local of this name, the next ones are `name.1`, `name.2`, … in the order of their declaration. |
@@ -43,7 +43,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | Multiple object alternatives | One transparent tag per alternative, with the corresponding record as its data. |
 | An object type, and a name given by `type` | The record of its fields, in their order, read from the store: `{ x: Int53, y: Int53 }`. A name is the type it names. A tuple type is an object type whose fields are named by their positions, so the same code writes the tuple of the IR: `Tuple<Integer, String>` is `(Int53, String)`. |
 
-**Modules and entries.** The checker resolves imports and aliases and supplies the initialization order. Each [entry](../conformance/level-2/modules/entry.fa) calls its initializers in order and emits `expose count as module 0` immediately after declaring the local. A [top-level value](../conformance/level-3/references/module-statements.fa) without an initializer is exposed after its own statement. Other functions read their required module values at function entry. Calling the same function again after an assignment reads the new value. Each test has its own initialization.
+**Modules and entries.** The checker resolves imports and aliases and supplies the initialization order. Each [entry](../conformance/level-2/modules/entry.fa) calls its initializers in order and emits `expose count as module 0` immediately after declaring the local. A [top-level value](../conformance/level-3/references/module-statements.fa) without an initializer is exposed after its own statement. Other functions share the storage of their module values from their first statement, so that a read sees the last assignment and copies nothing. Each test has its own initialization.
 
 The checked top-level statements precede a source entry call. The operation `arguments()` supplies an `Array<String>` when needed. The generated `%entry` itself takes no parameters and returns `Void` or the integer status.
 

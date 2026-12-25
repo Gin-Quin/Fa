@@ -1,4 +1,3 @@
-level-1/release-arithmetic.ir
 level-3/live-read.ir
 level-3/mutable-capture.ir
 level-3/variadic.ir

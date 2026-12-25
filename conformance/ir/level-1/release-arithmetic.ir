@@ -1,6 +1,5 @@
 -- prints: -128 255 3 -128 -128
 -- prints: 1 255 1 0
--- prints: 9007199254740992 9007199254740992 0
 file "main.fa"
 entry main
 
@@ -17,8 +16,4 @@ function main(): Void {
 	local square: UInt128 = power(high, 2) or wrap
 	local large: Int64 = power(2, high) or wrap
 	call console.log(product, power, square, large)
-	local a: Int53 = add(9007199254740991, 1) or round
-	local b: Int53 = add(a, 1) or round
-	local c: Int53 = subtract(a, b) or round
-	call console.log(a, b, c)
 }

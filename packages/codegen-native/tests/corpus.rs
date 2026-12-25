@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use fa_codegen_native::{Failure, Options, generate_units, link};
-use fa_conformance::{expectations_of_lines, run_executable};
+use fa_conformance::{Target, expectations_of_lines, run_executable};
 use fa_ir::{Block, Program};
 
 #[test]
@@ -23,7 +23,11 @@ fn every_program_of_the_ir_corpus_runs_as_it_announces() {
 		.flat_map(|level| support::programs(level))
 		.collect();
 	let results = fa_conformance::on_every_core(&programs, |path| {
-		support::check(&fs::read_to_string(path).unwrap())
+		let text = fs::read_to_string(path).unwrap();
+		match expectations_of_lines(&text).unwrap().concern(Target::Native) {
+			true => support::check(&text),
+			false => Ok(()),
+		}
 	});
 
 	let mut refused = BTreeSet::new();

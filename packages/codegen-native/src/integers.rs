@@ -137,8 +137,9 @@ impl Writer<'_, '_> {
 			}
 			Overflow::Wrap => self.wrap(operation, target),
 			Overflow::Saturate => self.clamp(operation, target),
+			// `or none` has an optional destination, and only a JavaScript number rounds.
 			Overflow::None | Overflow::Round => {
-				return unsupported(format_args!("the overflow policy {overflow:?}"));
+				return unsupported(format_args!("integer arithmetic with {overflow:?}"));
 			}
 		})
 	}

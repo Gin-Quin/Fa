@@ -1,0 +1,11 @@
+-- target: bun
+-- prints: 9007199254740992 9007199254740992 0
+file "main.fa"
+entry main
+
+function main(): Void {
+	local a: Int53 = add(9007199254740991, 1) or round
+	local b: Int53 = add(a, 1) or round
+	local c: Int53 = subtract(a, b) or round
+	call console.log(a, b, c)
+}

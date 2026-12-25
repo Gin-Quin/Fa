@@ -1,0 +1,48 @@
+type Node = { value: Integer, next: Node? }
+type Scores = { first: Integer, second: Integer? }
+type Tree = { value: Integer, left: Tree?, right: Tree? }
+function append = (list: Node, value: Integer) mutates list => {
+	mutable use current = list
+	while current.next is not none { reuse current = current.next }
+	current.next = Node { value, next = none }
+}
+function insert = (tree: Tree, value: Integer) mutates tree => {
+	mutable use current = tree
+	loop {
+		if value < current.value {
+			if current.left is none {
+				current.left = Tree { value, left = none, right = none }
+				return
+			}
+			reuse current = current.left
+		} else {
+			if current.right is none {
+				current.right = Tree { value, left = none, right = none }
+				return
+			}
+			reuse current = current.right
+		}
+	}
+}
+function sum = (tree: Tree?): Integer => if tree is none { 0 } else { sum(tree.left) + tree.value + sum(tree.right) }
+
+mutable list = Node { value = 1, next = none }
+append(list, 2)
+append(list, 3)
+console.log(list)
+-- prints: { value = 1, next = { value = 2, next = { value = 3, next = none } } }
+
+mutable tree = Tree { value = 5, left = none, right = none }
+for value in [3, 8, 4] { insert(tree, value) }
+console.log(tree.left?.value, tree.left?.right?.value, tree.right?.value, sum(tree))
+-- prints: 3 4 8 20
+
+mutable scores = Scores { first = 1, second = 2 }
+mutable use score = scores.first
+use before = score
+if scores.second is not none {
+	reuse score = scores.second
+	score += 10
+}
+console.log(before, score, scores)
+-- prints: 1 12 { first = 1, second = 12 }

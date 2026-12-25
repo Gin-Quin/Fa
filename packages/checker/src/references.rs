@@ -195,6 +195,16 @@ impl ModuleReference {
 }
 
 impl Reference {
+	/// Designate the proven payload of an optional slot, not the slot.
+	fn select_payload(&mut self, payload: Type) {
+		for target in Rc::make_mut(&mut self.targets) {
+			// This edge leads into the payload.
+			target.owning_edge = Some(target.path.len());
+		}
+		self.storage = payload;
+		self.designation = Designation::Present;
+	}
+
 	fn merge(&mut self, other: &Self, back_edge: bool) -> bool {
 		let mut changed = self.join_targets(other, back_edge);
 		if self.owner_choice.is_some()
@@ -652,7 +662,14 @@ impl<'tree> Checker<'tree> {
 				..previous
 			}
 		} else {
-			let (mut next, read, kind) = self.reference_target(body, &value, false)?;
+			let (mut next, mut read, kind) = self.reference_target(body, &value, false)?;
+			if next.storage != declared
+				&& value.value_type() == declared
+				&& self.without_none(next.storage) == Some(declared)
+			{
+				next.select_payload(declared);
+				read = declared;
+			}
 			// A cursor can start on the root and then follow optional children.
 			// Its write type must still fit the original non-optional slot.
 			if next.storage == declared && self.without_none(declared) == Some(previous.storage) {
@@ -768,12 +785,7 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
-				// This edge leads into the proven payload of the final slot.
-				for target in Rc::make_mut(&mut reference.targets) {
-					target.owning_edge = Some(target.path.len());
-				}
-				reference.storage = written;
-				reference.designation = Designation::Present;
+				reference.select_payload(written);
 				declared = written;
 			}
 		}

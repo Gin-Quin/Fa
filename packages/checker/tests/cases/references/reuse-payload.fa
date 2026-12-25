@@ -1,0 +1,21 @@
+type Node = { value: Integer, next: Node? }
+function truncated = () => {
+	mutable list = Node { value = 1, next = Node { value = 2, next = none } }
+	mutable use current = list
+	reuse current = list.next -- error: REF006
+	while current.next is not none { reuse current = current.next }
+	use last = current
+	list.next = none
+	current.value = 5 -- error: REF001
+	console.log(last) -- error: REF001
+	reuse current = list
+	current.value = 6
+}
+function replaced = (list: Node) mutates list => {
+	mutable use current: Node = list
+	if list.next is not none {
+		reuse current = list.next
+		list.next = Node { value = 3, next = none }
+	}
+	console.log(current) -- error: REF002
+}

@@ -44,7 +44,7 @@ function recover(change: Function<(Int53): Int53 throws String>, value: Int53, o
 	do {
 		local result: Int53 = call @change(value)
 		return result
-	} catch error: String | Int53 {
+	} catch error: Int53 | String {
 		call console.log("caught", error)
 	}
 	return other

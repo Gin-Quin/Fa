@@ -16,6 +16,8 @@ pub enum FieldChange<'a> {
 	/// The right side can be missing after a diagnostic. In that case the
 	/// next pass of a loop cannot rely on anything about the old value.
 	Store(Option<&'a Value>),
+	/// A write through a narrowed place. The union there keeps its alternative.
+	Payload,
 	Contents,
 }
 
@@ -313,10 +315,14 @@ impl<'tree> Checker<'tree> {
 				if Some(field.slot) == stored {
 					continue;
 				}
+				let keeps = matches!(change, FieldChange::Payload)
+					&& matches!(field.declared, Type::Union(_));
+				let below = |prefix: &[String]| {
+					field.fields.starts_with(prefix)
+						&& !(keeps && field.fields.len() == prefix.len())
+				};
 				let affected = if field.root == local {
-					names
-						.as_ref()
-						.is_some_and(|prefix| field.fields.starts_with(prefix))
+					names.as_deref().is_some_and(below)
 				} else {
 					// An indexed write can replace a loop item or a possible
 					// target of a reference selected in a branch.
@@ -327,13 +333,11 @@ impl<'tree> Checker<'tree> {
 							overlaps(changed, item)
 								&& (unclear(changed, item).is_some()
 									|| tail.contains(&PathStep::Within)
-									|| self
-										.field_names(tail)
-										.is_some_and(|prefix| field.fields.starts_with(&prefix)))
+									|| self.field_names(tail).is_some_and(|prefix| below(&prefix)))
 						})
 				};
 				if affected
-					&& (matches!(change, FieldChange::Store(_))
+					&& (matches!(change, FieldChange::Store(_) | FieldChange::Payload)
 						|| matches!(
 							field.declared,
 							Type::Array(_) | Type::String | Type::Table(_)

@@ -219,7 +219,14 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let (ty, change) = self.effect_path(body, (local, ty), effect, values, &mut path, span)?;
+		let (ty, mut change) =
+			self.effect_path(body, (local, ty), effect, values, &mut path, span)?;
+		let mut fields = FieldChange::Store(None);
+		// The callee can only write what the narrowed argument holds.
+		if effect.path.is_empty() && !matches!(ty, Type::Union(_)) {
+			change = Change::Payload;
+			fields = FieldChange::Payload;
+		}
 		let (owner, selected) = body.expand_paths(&self.types, local, &path);
 		// Forwarding a spread retains the callee's item-only contract.
 		// An ordinary array parameter could replace the selected slot.
@@ -237,7 +244,7 @@ impl<'tree> Checker<'tree> {
 			return self.check_change(body, local, &path, span, change);
 		}
 		self.check_change(body, local, &path, span, change)?;
-		self.change_fields(body, local, &path, FieldChange::Store(None), span);
+		self.change_fields(body, local, &path, fields, span);
 		if let Some(range) = self.fact_range(ty)
 			&& let Some(slot) = self.length_slot(body, local, &path, ty, span)
 		{

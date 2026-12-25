@@ -512,12 +512,14 @@ impl<'tree> Checker<'tree> {
 				.filter(|iteration| root == iteration.root)
 			{
 				for (item, bound) in &iteration.bindings {
+					let ty = body.local(*item)?.value_type;
+					let keeps = matches!(change, crate::references::Change::Payload)
+						&& matches!(ty, Some(Type::Union(_)));
 					if *item != local
-						&& bound.iter().any(|bound| reaches(&path, bound))
-						&& let Some(range) = body
-							.local(*item)?
-							.value_type
-							.and_then(|ty| self.fact_range(ty))
+						&& bound.iter().any(|bound| {
+							reaches(&path, bound) && !(keeps && bound.len() == path.len())
+						})
+						&& let Some(range) = ty.and_then(|ty| self.fact_range(ty))
 					{
 						body.facts.assign(*item, Side::within(range));
 					}

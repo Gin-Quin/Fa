@@ -1,0 +1,47 @@
+type Row = { cells: Array<Integer>, more: Array<Integer>?, name: String? }
+function touch = (row: Row) mutates row => {
+	row.cells = [1]
+	row.more = none
+	row.name = none
+}
+function grow = (cells: Array<Integer>) mutates cells => { cells.push(4) }
+function make = (): Row => ({ cells = [1, 2, 3], more = [1, 2, 3], name = "a" })
+do {
+	mutable row: Row? = make()
+	if row is not none and row.name is not none and row.more is not none {
+		touch(row)
+		console.log(row.cells)
+		console.log(row.name.length) -- error: E-OPT-1
+		console.log(row.more.length) -- error: E-OPT-1
+	}
+}
+do {
+	mutable rows: Array<Row?> = [make()]
+	for row in rows {
+		if row is not none and row.name is not none {
+			touch(row)
+			console.log(row.cells)
+			console.log(row.name.length) -- error: E-OPT-1
+		}
+	}
+}
+do {
+	mutable either: Integer | String | Row = make()
+	use same = either
+	if either is Row {
+		touch(either)
+		console.log(same.cells)
+		either = 3
+		console.log(same.cells) -- error: E-OBJ-5
+	}
+}
+function slice = (rows: Array<Array<Integer>>) throws IndexError mutates rows => {
+	use part = try rows[0][0..2]
+	grow(try rows[0])
+	console.log(part) -- error: REF001
+}
+function item = (rows: Array<Array<Integer>>) throws IndexError mutates rows => {
+	use one = try rows[0][1]
+	grow(try rows[0])
+	console.log(one) -- error: REF001
+}

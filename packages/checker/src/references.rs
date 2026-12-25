@@ -24,6 +24,8 @@ use crate::values::{Effects, Value, Wants};
 #[derive(Clone)]
 pub enum Change {
 	Replace,
+	/// A write through a narrowed place. The union there keeps its alternative.
+	Payload,
 	Remove(Box<Removal>),
 	RetainItems,
 	Capacity,
@@ -101,7 +103,9 @@ impl Change {
 					.position()
 					.is_none_or(|position| removal.contains(position))
 			}
-			Self::Replace => reference.owning_edge.is_some_and(|step| step >= depth),
+			Self::Replace | Self::Payload => {
+				reference.owning_edge.is_some_and(|step| step >= depth)
+			}
 		}
 	}
 }
@@ -1051,13 +1055,14 @@ impl<'tree> Checker<'tree> {
 		if matches!(change, Change::Capacity) {
 			return;
 		}
-		let payload = body.facts.references.0.get(&local).is_some_and(|binding| {
-			binding.targets.iter().any(|target| {
-				target.path.len() == path.len()
-					&& target.owning_edge == Some(path.len())
-					&& overlaps(&target.path, path)
-			})
-		});
+		let payload = matches!(change, Change::Payload)
+			|| body.facts.references.0.get(&local).is_some_and(|binding| {
+				binding.targets.iter().any(|target| {
+					target.path.len() == path.len()
+						&& target.owning_edge == Some(path.len())
+						&& overlaps(&target.path, path)
+				})
+			});
 		let flat = self.field_type(path).is_some_and(|ty| self.loaded(ty));
 		let mut forgotten = Vec::new();
 		for (&alias, reference) in &mut body.facts.references.0 {
@@ -1067,11 +1072,17 @@ impl<'tree> Checker<'tree> {
 			{
 				continue;
 			}
+			let is_union = matches!(
+				body.locals[alias.0 as usize].value_type,
+				Some(Type::Union(_))
+			);
 			let mut forget = false;
 			for target in reference.targets.iter() {
 				if !overlaps(path, &target.path) {
 					continue;
 				}
+				let forgets =
+					alias != local && !(payload && is_union && target.path.len() == path.len());
 				if let Some(depth) = unclear(path, &target.path) {
 					if !flat && target.owning_edge.is_some_and(|edge| edge >= depth) {
 						reference.invalid = Some(Invalidation {
@@ -1080,7 +1091,7 @@ impl<'tree> Checker<'tree> {
 						});
 						break;
 					}
-					forget |= alias != local;
+					forget |= forgets;
 					continue;
 				}
 				if path.len() > target.path.len() && !target.descendants {
@@ -1096,12 +1107,15 @@ impl<'tree> Checker<'tree> {
 				// A store through the payload leaves the enclosing optional in place.
 				let keeps_payload = payload
 					&& target.owning_edge == Some(path.len())
-					&& !matches!(remaining.first(), Some(PathStep::Index(..)));
+					&& !matches!(
+						remaining.first(),
+						Some(PathStep::Index(..) | PathStep::View(..))
+					);
 				if !keeps_payload
 					&& (change.invalidates(target, path.len())
 						|| target.descendants
 							&& alias != local
-							&& matches!(change, Change::Replace))
+							&& matches!(change, Change::Replace | Change::Payload))
 				{
 					reference.invalid = Some(Invalidation {
 						operation: span,
@@ -1109,8 +1123,9 @@ impl<'tree> Checker<'tree> {
 					});
 					break;
 				}
-				forget |=
-					alias != local && (remaining.is_empty() || matches!(change, Change::Replace));
+				forget |= forgets
+					&& (remaining.is_empty()
+						|| matches!(change, Change::Replace | Change::Payload));
 			}
 			if forget {
 				forgotten.push(alias);

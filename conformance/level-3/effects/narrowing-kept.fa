@@ -1,0 +1,50 @@
+-- A call that changes the narrowed value itself can't make it another member.
+-- The narrowing stays for its place, its aliases and a loop item.
+type Counter = {
+	count: Integer
+	function add = (self, amount: Integer) mutates self => {
+		self.count += amount
+	}
+}
+type Box = { inner: Counter? }
+function bump = (counter: Counter) mutates counter => {
+	counter.count += 10
+}
+
+mutable either: Counter | String = Counter { count = 0 }
+if either is Counter {
+	either.add(2)
+	bump(either)
+	console.log(either.count)
+}
+-- prints: 12
+
+mutable box: Box = { inner = Counter { count = 1 } }
+use inner = box.inner
+if inner is not none {
+	bump(box.inner)
+	bump(box.inner)
+	inner.add(1)
+	console.log(inner.count, box.inner.count)
+}
+-- prints: 22 22
+
+mutable counters: Map<String, Counter> = [("a", Counter { count = 1 })]
+use found = counters.get("a")
+if found is not none {
+	found.count += 1
+	found.add(2)
+	bump(found)
+	console.log(found.count)
+}
+-- prints: 14
+
+mutable slots: Array<Counter?> = [Counter { count = 1 }, none]
+for slot in slots {
+	if slot is not none {
+		slot.add(1)
+		bump(slot)
+		console.log(slot.count)
+	}
+}
+-- prints: 12

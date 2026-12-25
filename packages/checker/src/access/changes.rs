@@ -3,9 +3,9 @@
 
 use fa_parser::SourceSpan;
 
-use super::{Base, Effect, Root, Selection, Step, Term};
+use super::{Access, Base, Effect, Root, Selection, Step, Term};
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Integer, LocalId, PathStep, Type};
+use crate::checked::{ExpressionKind, Integer, LocalId, Owner, PathStep, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::references::Change;
@@ -152,6 +152,32 @@ impl<'tree> Checker<'tree> {
 		effect
 	}
 
+	/// A reference parameter designates an element of its owner. The same change,
+	/// named from this owner.
+	pub(super) fn owner_effect(&self, access: &Access, effect: &Effect) -> Option<Effect> {
+		let Root::Parameter(position) = effect.root else {
+			return None;
+		};
+		let dependent = access.dependent(position)?;
+		let fields = dependent.fields.iter().filter_map(|&(ty, field)| {
+			let Type::Object(object) = ty else {
+				return None;
+			};
+			Some(Step::Field(self.types.fields(object)[field].name.clone()))
+		});
+		Some(Effect {
+			root: match dependent.owner {
+				Owner::Parameter(owner) => Root::Parameter(owner),
+				Owner::Module(id) => Root::Module(self.globals.name_of(id)?),
+			},
+			path: fields
+				.chain([Step::Item(Selection::every())])
+				.chain(effect.path.iter().cloned())
+				.collect(),
+			..effect.clone()
+		})
+	}
+
 	pub(super) fn cover_effect(
 		&mut self,
 		body: &mut Body,
@@ -159,9 +185,10 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		let root = actual.root;
+		let above = self.owner_effect(&body.access.interface, &actual);
 		let mut covered = false;
 		for (index, effect) in body.access.interface.changes.iter().enumerate() {
-			if effect.covers(&actual) {
+			if effect.covers(&actual) || above.as_ref().is_some_and(|above| effect.covers(above)) {
 				if let Some((_, used)) = body.access.declarations.get_mut(index) {
 					*used = true;
 				}
@@ -181,13 +208,12 @@ impl<'tree> Checker<'tree> {
 				codes::INVALIDATION_NOT_COVERED,
 				"Declare the elements this operation can invalidate with `invalidates`",
 			)
-		} else if body
-			.access
-			.interface
-			.changes
-			.iter()
-			.any(|effect| effect.root == root)
-		{
+		} else if body.access.interface.changes.iter().any(|effect| {
+			effect.root == root
+				|| above
+					.as_ref()
+					.is_some_and(|above| effect.root == above.root)
+		}) {
 			(
 				codes::MUTATION_NOT_COVERED,
 				"This write is outside the declared mutation path",

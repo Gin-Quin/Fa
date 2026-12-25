@@ -21,14 +21,16 @@ impl Access {
 	}
 
 	pub(super) fn declares_alias(&self, root: Root, other: usize) -> bool {
-		let Root::Parameter(position) = root else {
-			return false;
-		};
-		self.dependent(position)
-			.is_some_and(|d| d.owner == Owner::Parameter(other))
-			|| self
-				.dependent(other)
-				.is_some_and(|d| d.owner == Owner::Parameter(position))
+		let owner = |position| self.dependent(position).map(|d| d.owner);
+		match root {
+			Root::Parameter(position) => {
+				owner(position) == Some(Owner::Parameter(other))
+					|| owner(other) == Some(Owner::Parameter(position))
+			}
+			// The argument is already known to come from its own module value.
+			Root::Module(_) => matches!(owner(other), Some(Owner::Module(_))),
+			Root::Requirement(_) => false,
+		}
 	}
 }
 

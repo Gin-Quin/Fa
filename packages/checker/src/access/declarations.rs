@@ -68,14 +68,7 @@ impl<'tree> Checker<'tree> {
 			self.cover_effect(start, effect, span)?;
 		}
 		for (position, state) in start.locals.iter_mut().take(parameters).enumerate() {
-			if infer
-				|| start
-					.access
-					.interface
-					.changes
-					.iter()
-					.any(|c| c.root == Root::Parameter(position))
-			{
+			if infer || start.access.interface.may_change(position) {
 				state.kind = LocalKind::Mutable;
 			}
 		}

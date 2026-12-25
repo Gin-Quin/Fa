@@ -1,0 +1,40 @@
+-- A change of a reference parameter needs a declared path of the parameter or of
+-- the collection that owns it.
+type Row = { value: Integer, other: Integer }
+type Pair = { left: Array<Row>, right: Array<Row> }
+function whole = (rows: Array<Row>, item: Row in rows) mutates rows => {
+	item.value = 2
+}
+function every = (rows: Array<Row>, item: Row in rows) mutates rows[..].value => { item.value = 2 }
+function wrongField = (rows: Array<Row>, item: Row in rows) mutates rows[..].value => {
+	item.value = 1
+	item.other = 2 -- error: EFF004
+}
+function oneRow = (rows: Array<Row>, item: Row in rows) mutates rows[0] => {
+	rows[0] = { value = 1, other = 2 } -- error: E-ERR-3
+	item.value = 2 -- error: EFF004
+}
+function undeclared = (rows: Array<Row>, item: Row in rows) => {
+	item.value = 2 -- error: EFF003
+}
+function other = (rows: Array<Row>, item: Row in rows, others: Array<Row>) mutates others => {
+	others.clear()
+	item.value = 2 -- error: EFF003
+}
+function sibling = (pair: Pair, item: Row in pair.left) mutates pair.right => {
+	pair.right.clear()
+	item.value = 2 -- error: EFF004
+}
+function unused = (rows: Array<Row>, item: Row in rows) mutates rows => { -- error: EFF011
+	console.log(item.value)
+}
+type Setter = (rows: Array<Row>, item: Row in rows) => Void mutates rows
+type Reader = (rows: Array<Row>, item: Row in rows) => Void
+function setter = (): Setter => whole
+function reader = (): Reader => whole -- error: EFF004
+mutable rows = [Row { value = 1, other = 2 }]
+use first = rows[0]
+use field = rows[0].value
+whole(rows, first)
+console.log(field) -- error: REF001
+console.log(first) -- error: REF001

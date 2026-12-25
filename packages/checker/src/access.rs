@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{ArithmeticOperator, Expression, ExpressionKind, Integer, LocalId, Type};
+use crate::checked::{
+	self, ArithmeticOperator, Expression, ExpressionKind, Integer, LocalId, Type,
+};
 use crate::codes;
 use crate::scopes::Body;
 use crate::values::Value;
@@ -252,6 +254,22 @@ impl Access {
 		self.loans.iter().any(|&(i, _)| i == position)
 	}
 
+	/// Whether a declared change can reach this parameter, by its own name or
+	/// through the collection that owns it.
+	fn may_change(&self, position: usize) -> bool {
+		let owner = self.dependent(position).map(|dependent| dependent.owner);
+		self.changes
+			.iter()
+			.any(|change| match (change.root, owner) {
+				(Root::Parameter(changed), Some(checked::Owner::Parameter(owner))) => {
+					changed == position || changed == owner
+				}
+				(Root::Parameter(changed), _) => changed == position,
+				(Root::Module(_), Some(checked::Owner::Module(_))) => true,
+				_ => false,
+			})
+	}
+
 	pub(crate) fn mutates(&self, position: usize) -> bool {
 		if self.dependent(position).is_some() {
 			return false;
@@ -263,7 +281,7 @@ impl Access {
 			changed == position
 				|| self
 					.dependent(changed)
-					.is_some_and(|slot| slot.owner == crate::checked::Owner::Parameter(position))
+					.is_some_and(|slot| slot.owner == checked::Owner::Parameter(position))
 		})
 	}
 }
@@ -321,13 +339,7 @@ impl AccessState {
 
 	pub(crate) fn missing_mutation(&self, local: LocalId) -> bool {
 		let position = local.0 as usize;
-		position < self.parameters
-			&& !self.infer
-			&& !self
-				.interface
-				.changes
-				.iter()
-				.any(|e| e.root == Root::Parameter(position))
+		position < self.parameters && !self.infer && !self.interface.may_change(position)
 	}
 
 	pub(crate) fn default_changes(&mut self, source: &AccessState, span: SourceSpan) {
@@ -372,10 +384,11 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		if source.changes.iter().any(|change| {
-			!target
-				.changes
-				.iter()
-				.any(|expected| expected.covers(change))
+			let above = self.owner_effect(target, change);
+			!target.changes.iter().any(|expected| {
+				expected.covers(change)
+					|| above.as_ref().is_some_and(|above| expected.covers(above))
+			})
 		}) {
 			self.error(
 				codes::MUTATION_NOT_COVERED,

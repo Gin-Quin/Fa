@@ -231,7 +231,6 @@ impl<'tree> Checker<'tree> {
 		Some(names)
 	}
 
-	/// A narrowed read does not change the type of the destination of a store.
 	/// The declared type of a place, whatever the tests before it.
 	pub(crate) fn place_type(
 		&self,
@@ -246,6 +245,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// A narrowed read does not change the type of the destination of a store.
 	pub fn field_type(&self, path: &[PathStep]) -> Option<Type> {
 		match path.last()? {
 			PathStep::Field(Type::Object(id), field) => {

@@ -364,8 +364,10 @@ impl Analysis<'_> {
 		let name = places::name(self.function, place);
 		let position = self.map.line_col(moved.start);
 		let line = position.map_or(0, |(line, _)| line + 1);
+		let alias = alias
+			.map(|alias| places::written_name(self.function.local(alias)))
+			.filter(|alias| !alias.starts_with('%'));
 		let (code, message) = if let Some(alias) = alias {
-			let alias = places::written_name(self.function.local(alias));
 			(
 				codes::INVALIDATED_REFERENCE,
 				format!(

@@ -1,0 +1,15 @@
+-- An array of resources gives one item at a time: a pattern can't divide it.
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+function divided = () => {
+	let files = [File { name = "a" }, File { name = "b" }]
+	let [first, ...rest] = files -- error: MEM002, MEM003
+	console.log(first.name, rest.length)
+}
+function taken = () => {
+	mutable files = [File { name = "a" }, File { name = "b" }]
+	let first = files.take(0)
+	console.log(first.name, files.length)
+}

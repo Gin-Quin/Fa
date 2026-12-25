@@ -1,0 +1,42 @@
+-- The data of a member can enter a wider type, or leave it, with its member.
+-- prints: { name = 1 } A.Z { name = 1 }
+-- prints: { name = 1 } A.Z { name = 1 }
+-- prints: [{ name = 1 }] { item = A.Z { name = 1 } }
+-- prints: 2 A.Z("x") A.Z { name = 1 }
+-- prints: true false
+-- prints: A.Z { name = 1 } A.Z { name = 5 }
+-- prints: { name = 1 } true
+file "main.fa"
+entry main
+
+function main(): Void {
+	local data: { name: Int53 } = record(1)
+	local small: A.Y(= { name: Int53 }) = tag(A.Y, data)
+	local named: A.Z({ name: Int53 }) = tag(A.Z, data)
+	call console.log(small, named)
+	local wide: A.Y(= Int53 | { name: Int53 }) = small
+	local text: A.Z(String | { name: Int53 }) = named
+	call console.log(wide, text)
+	local items: Array<A.Y(= { name: Int53 })> = array(small)
+	local many: Array<A.Y(= Int53 | { name: Int53 })> = items
+	local holder: { item: A.Z({ name: Int53 }) } = record(named)
+	local held: { item: A.Z(String | { name: Int53 }) } = holder
+	call console.log(many, held)
+	wide = tag(A.Y, 2)
+	local back: A.Z({ name: Int53 }) = text
+	text = tag(A.Z, "x")
+	call console.log(wide, text, back)
+	local first: Boolean = equal(held, holder)
+	local second: Boolean = equal(small, wide)
+	call console.log(first, second)
+	call change(named)
+	local either: A.Y(= { name: Int53 } | B.X({ size: Int53 })) = small
+	local plain: Boolean = is(either[A.Y], { name: Int53 })
+	call console.log(either, plain)
+}
+
+function change(value: A.Z({ name: Int53 })): Void {
+	local copy: A.Z(String | { name: Int53 }) = value
+	copy[A.Z].name = 5
+	call console.log(value, copy)
+}

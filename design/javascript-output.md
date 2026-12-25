@@ -171,7 +171,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 
 **A named union member carries its tag.** The generator collects full tags from every function result and local type, including parameters and nested types. Sorted distinct names receive integers starting at zero. The [examples above](#33-statements-and-values) assume only the three `Shape` members occur.
 
-The property `$t` cannot collide with a source field. A member with object data has the object's fields beside `$t`. A member without data has only `$t`. Every other data type occupies `value`, including a tuple, a nested member and a union that can hold an object.
+The property `$t` cannot collide with a source field. A member with object data has the object's fields beside `$t`. A member without data has only `$t`. Every other data type occupies `value`, including a tuple, a nested member and a union that can hold an object. A store between the two forms, such as `A.Y({ name: Int53 })` into `A.Y(Int53 | { name: Int53 })`, [makes a new object](../conformance/ir/level-1/tagged-widening.ir).
 
 A tagged alternative tests its number. Optional chaining protects the read on `undefined`. A scalar's `$t` is `undefined`, so it never matches a number. When a union contains tagged alternatives, an ordinary object requires an absent tag. A possible scalar or `None` adds a preceding `typeof` test. A possible tuple adds `!Array.isArray(value)`, and the tuple itself uses `Array.isArray(value)`.
 

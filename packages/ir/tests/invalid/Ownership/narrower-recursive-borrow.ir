@@ -1,0 +1,9 @@
+file "main.fa"
+layout 0 = { name: String, next: Rec<0>? }
+layout 1 = { id: Int53, name: String, next: Rec<1>? }
+entry main
+
+function main(): Void {
+	local node: Rec<1> = record(1, "a", none)
+	borrow view: Rec<0> = node
+}

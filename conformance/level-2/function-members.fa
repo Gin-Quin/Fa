@@ -1,0 +1,18 @@
+-- The data of a union member can be a function, with its type written in place.
+type Lazy = Union { Done = Integer, More = () => Lazy }
+
+function countdown = (left: Integer): Lazy =>
+	if left == 0 { Lazy.Done(7) } else { Lazy.More(() => countdown(left - 1)) }
+
+function finish = (first: Lazy): Integer => {
+	mutable state = copy first
+	mutable turns = 0
+	loop {
+		turns += 1
+		state = when state is {
+			Lazy.Done as value => return value * 100 + turns
+			Lazy.More as more => more()
+		}
+	}
+}
+console.log(finish(countdown(5)), finish(Lazy.Done(1))) -- prints: 706 101

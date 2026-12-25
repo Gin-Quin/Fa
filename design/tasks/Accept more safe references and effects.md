@@ -1,0 +1,21 @@
+---
+status: backlog
+priority: P4
+milestone: beta
+area: Checker
+tags: [checker, level-3, references, effects]
+ids: []
+depends-on: ["[[Implement language level 3]]"]
+---
+
+# Accept more safe references and effects
+
+The checker refuses these programs although they are safe. Each one has a short rewrite that works today, so none of them blocks a program. Accept one only when a general rule covers it, without a new case in the checker.
+
+| Program | Refused with | Write today |
+| --- | --- | --- |
+| `if scores.size > 0 { scores["a"] = 1; first(scores) }`, where `first` asks for `scores.size > 0`. A write of an entry never makes a map smaller, but the size counts as unknown after it. | `E-CONTRACT-1` | Test the size again after the write. |
+| `let limits = { low, high = low + 1 }`, then a call that asks for `limits.low <= limits.high`. A field keeps its own range, not its relation with another field. | `E-CONTRACT-1` | Test or `assert` the relation on the record. |
+| `if rows[0].length > 0 { rows[0][0] }`. A fact names a local and its fields, not an item selected by an index. | `E-ERR-3` | `use row = rows[0]`, then test `row.length`. |
+| `holder.act(named)`, where `holder` is a parameter and `named` a module value. The stored function could change `named` through the module, and a caller does not check the functions inside its arguments again. | `REF013` | Take the function itself as the parameter: each caller is then checked with its own function. |
+| `let given: Map<String, Handle?> = handles`, where `Handle` has a destructor. Another value type rebuilds the map entry by entry, and a resource cannot leave an entry that way. | `MEM003` | Declare the map with the wider type. |

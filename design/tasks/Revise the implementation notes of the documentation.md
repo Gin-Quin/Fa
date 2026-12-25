@@ -15,7 +15,7 @@ Review each `:::implementation` section as its [language level](../compiler-arch
 
 - [Level 1](Review%20the%20level%201%20implementation%20notes.md) covers single-file programs and the two active engines.
 - [Level 2](Review%20level%202%20diagnostics%20and%20implementation%20notes.md) covers modules, generics, methods, function values, patterns, collections and project commands.
-- [Level 3](Review%20level%203%20diagnostics%20and%20implementation%20notes.md) will cover ownership, reference paths, effects and destruction.
+- [Level 3](Review%20level%203%20diagnostics%20and%20implementation%20notes.md) covers ownership, references, effects, requirements, destruction and recursive types.
 
 ## Acceptance
 

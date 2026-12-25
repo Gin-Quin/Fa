@@ -47,7 +47,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | `BigInt` | A pointer to a block of digits |
 | Record, tuple | A structure with the fields in declared order. One without data takes a byte, so that two of them never share an address. |
 | Member with data | Its data |
-| Union | `{ tag, payload }`. The tag is an `i8`, the position of the alternative in [kind order](intermediate-representation.md#23-types). The payload has the size and alignment of the largest alternative. |
+| Union | `{ tag, payload }`. The tag is the position of the alternative in [kind order](intermediate-representation.md#23-types), in the narrowest unsigned integer. The payload has the size and alignment of the largest alternative. |
 | Array, `Bytes` | `{ items, length, capacity }`, with the items side by side |
 | Growing array | `{ segments, length, start }`, with the items in [segments](#growing-arrays) |
 | Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |

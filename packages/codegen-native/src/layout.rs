@@ -18,9 +18,6 @@ pub struct Layout {
 	pub managed: bool,
 }
 
-/// The type of the tag of a union: the position of the alternative that the value holds.
-pub const TAG: Machine = Machine::Integer(8);
-
 /// Where the place of a selection stands: see `references.rs`.
 pub const SELECTED: Machine = Machine::Integer(64);
 /// The offset of the view in a selection.
@@ -59,7 +56,7 @@ impl Layout {
 		}
 	}
 
-	fn scalar(machine: Machine) -> Self {
+	pub fn scalar(machine: Machine) -> Self {
 		let size = match machine {
 			Machine::Integer(bits) => u64::from(bits.div_ceil(8)),
 			Machine::Float => 4,
@@ -133,13 +130,15 @@ impl Layout {
 	/// room before and after it. Each access gives the type of the alternative.
 	fn union(alternatives: &[Type]) -> Self {
 		let layouts: Vec<_> = alternatives.iter().map(Self::of).collect();
-		let alignment = layouts.iter().map(|layout| layout.alignment).max();
-		let alignment = alignment.expect("a union has alternatives");
+		let tag = Self::scalar(tag_type(alternatives));
+		let alignment = layouts.iter().map(|layout| layout.alignment);
+		let alignment = alignment.fold(tag.alignment, u64::max);
 		let payload = layouts.iter().map(|layout| layout.size).max();
 		let payload = payload.unwrap_or(0).next_multiple_of(alignment);
 		Self {
 			text: format!(
-				"{{ {TAG}, [{} x i{}] }}",
+				"{{ {}, [{} x i{}] }}",
+				tag.text,
 				payload / alignment,
 				alignment * 8
 			),
@@ -165,6 +164,12 @@ pub fn field_offset(fields: &[Field], index: usize) -> u64 {
 		end.next_multiple_of(field.alignment) + field.size
 	});
 	end.next_multiple_of(Layout::of(&fields[index].value_type).alignment)
+}
+
+/// The type of the tag of a union: the position of the alternative that the value holds.
+pub fn tag_type(alternatives: &[Type]) -> Machine {
+	let last = alternatives.len() - 1;
+	Number::of(Range::new(0, last as i64)).machine()
 }
 
 /// The offset of the payload of a union. The tag stands before it.

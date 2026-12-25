@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use fa_ir::{BigInt, Function, FunctionId, Location, ModuleId, Program, Type};
 
 use crate::convention::Convention;
-use crate::layout::{Layout, TAG};
+use crate::layout::{Layout, tag_type};
 use crate::llvm::{Code, Machine, Word, escaped, list, quoted};
 use crate::runtime::{self, extension};
 use crate::type_functions::TypeFunction;
@@ -132,12 +132,13 @@ impl<'a> Module<'a> {
 	/// The place of a `none` that nobody writes, for a reference to nothing.
 	pub fn none(&mut self, value_type: &Type) -> Word {
 		let layout = Layout::of(value_type);
-		let tag = (value_type.alternatives().iter()).position(|part| *part == Type::None);
-		let tag = tag.expect("an optional type");
-		let rest = layout.size.saturating_sub(1);
+		let alternatives = value_type.alternatives();
+		let position = alternatives.iter().position(|part| *part == Type::None);
+		let tag = Word::new(tag_type(alternatives), position.expect("an optional type"));
+		let rest = (layout.size).saturating_sub(Layout::scalar(tag.machine).size);
 		self.constant(format!(
-			"<{{ {TAG}, [{rest} x i8] }}> <{{ {TAG} {tag}, [{rest} x i8] zeroinitializer }}>, align {}",
-			layout.alignment
+			"<{{ {}, [{rest} x i8] }}> <{{ {tag}, [{rest} x i8] zeroinitializer }}>, align {}",
+			tag.machine, layout.alignment
 		))
 	}
 

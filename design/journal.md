@@ -1,8 +1,37 @@
 # Compiler journal
 
-[Level 3 results](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
+[Level 4 results](tasks/Implement%20language%20level%204.md) · [Level 3 results](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
+
+## 2026-12-26
+
+### Level 4 complete
+
+**Checkpoint** `634aedfbd` · Rust formatting and Clippy passed · 973 tests passed · the optional parser stress test passed separately · all six task tests passed
+
+The [level 4 record](tasks/Implement%20language%20level%204.md) groups the work by feature. The [native engine](native-code.md) reads the same IR as the interpreter and the JavaScript generator, and runs every program that they run. `fa run`, `fa build` and `fa test` accept `--target=native`.
+
+| Suite | Verified at this checkpoint |
+| --- | --- |
+| [Fa conformance](../conformance/README.md) | Levels 0 to 3 hold 1,168 single-file programs and 55 projects. The accepted ones run on the interpreter, on Bun in both JavaScript styles and in native code, without and with optimization. 15 of them hold [for Bun only](../conformance/README.md#expectations) and 5 for native code only. This level adds 23 programs. |
+| [IR conformance](../conformance/ir/) | The 44 new programs bring the total to 287. One holds for JavaScript numbers only. Each of the others also runs with a [runtime that finds leaks](native-code.md#7-the-runtime). |
+| Generated programs | 22,499 accepted programs of the [level 3 generators](#level-3-complete) give the same output and status on the interpreter and in native code. They cover references and effects, resources and destruction, and map entries. 3,204 random IR programs also agree on the interpreter, on JavaScript and in native code, without and with optimization. Other generators compared numbers, strings, arrays and tables. |
+| [Legacy review](../conformance/README.md#admitting-a-legacy-program) | 1,320 of the 5,014 files compile for the native target, and 1,314 give the same result as the interpreter. The other 6 exceed the time, stack or memory limit of the interpreter. |
+| [Documentation](native-code.md) | The implementation notes describe the native target. The website passed type, snippet and article checks and built. No internal link of the repository is missing its destination. |
+
+Comparing three engines found defects in each part of the compiler. Each one has a program that fails without its correction.
+
+| Area | Corrected |
+| --- | --- |
+| Native code | An object parameter that receives another value [stays out of its caller](../conformance/ir/level-0/parameters-are-copies.ir). A union can have [more than 256 members](../conformance/level-1/named-unions/more-members-than-a-byte-counts.fa). Joining strings no longer counts them again. |
+| JavaScript | [Recursive values](../conformance/ir/level-3/) are compared by the types of both sides. A borrowed place with narrower numbers is [read with the types of the function](../conformance/level-3/references/wider-numbers.fa), and the data of a member is [lent without its tag](../conformance/level-3/references/member-data.fa). The keys `5` and `5n` of [`Integer \| Int64`](../conformance/level-2/tables/two-integer-kinds.fa) are equal. |
+| IR | An array has [one of three storages](native-code.md#growing-arrays). An [array call on a view](intermediate-representation.md) is refused. The page states what the engines rely on during a call. |
+| Checker | A loop can [write the items of the view](../conformance/level-3/references/view-iteration.fa) that it iterates over. A `reuse` of [the reference that a loop reads through](../conformance/level-3/references/reuse-beside-loop.fa) is refused, and so is [a write through another field order](../conformance/level-3/effects/another-layout-refused.fa). A lambda cannot reach a place [both directly and through a requirement](../conformance/level-3/requirements/callback-overlap.fa) that it changes. An alias can come [before the recursive type that holds it](../conformance/level-3/recursive/aliases.fa). |
+
+An optimized native build can turn a recursion into a loop, which [never overflows the stack](native-code.md#6-stops-and-limits).
+
+[Incremental builds](tasks/Reuse%20compilation%20results%20across%20edits.md) can start.
 
 ## 2026-12-25
 

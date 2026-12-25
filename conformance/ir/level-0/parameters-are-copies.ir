@@ -1,18 +1,20 @@
--- prints: ab 1003
--- prints: a 3
+-- prints: ab 1003 { x = 5, y = 6 }
+-- prints: a 3 { x = 1, y = 2 }
 file "main.fa"
 entry main
 
 function main(): Void {
 	local text: String = "a"
 	local number: Int53 = 3
-	call change(text, number)
-	call console.log(text, number)
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	call change(text, number, point)
+	call console.log(text, number, point)
 }
 
-function change(text: String, number: Int53): Void {
+function change(text: String, number: Int53, point: { x: Int53, y: Int53 }): Void {
 	text = concatenate(text, "b")
 	number = add(number, 1000)
-	call console.log(text, number)
+	point = record(5, 6)
+	call console.log(text, number, point)
 	return
 }

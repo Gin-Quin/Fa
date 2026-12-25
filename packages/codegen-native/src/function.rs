@@ -93,8 +93,9 @@ impl<'a> Body<'_, 'a> {
 				slot = self.reserve(local);
 				self.writer.store(&Word::new(machine, argument), &slot);
 			}
+			let lent = layout.managed || layout.scalar.is_none();
 			let rebound = parameter.ownership == Ownership::Borrowed
-				&& layout.managed
+				&& lent
 				&& rebinds(&self.function.body, local);
 			if rebound {
 				let copy = self.writer.temporary(value_type);

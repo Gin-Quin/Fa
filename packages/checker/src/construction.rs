@@ -193,6 +193,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let mut statements = Vec::new();
 		let mut effects = source.effects;
+		let held = source.expression.clone();
 		let saved = self.bind_argument(
 			body,
 			result,
@@ -202,7 +203,9 @@ impl<'tree> Checker<'tree> {
 		if let Some(index) = capacity {
 			let mut size = self.integer();
 			size.minimum = Integer::ZERO;
-			let hint = self.value(body, index, Wants::Type(Type::Integer(size)))?;
+			let hint = self.after_arguments(body, [&held], |checker, body| {
+				checker.value(body, index, Wants::Type(Type::Integer(size)))
+			})?;
 			effects = effects.then(hint.effects);
 			statements.push(Statement::Expression(hint.expression));
 			if !effects.completes {

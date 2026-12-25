@@ -54,3 +54,13 @@ function assigned = () => {
 		3
 	}
 }
+function built = (rows: Array<Array<Integer>>) throws IndexError mutates rows => {
+	console.log(Array<Integer>.from(try rows[0], capacity = do { -- error: REF013
+		rows.clear()
+		4
+	}))
+	console.log(Array<Integer>.from([1], capacity = do {
+		rows.clear()
+		4
+	}))
+}

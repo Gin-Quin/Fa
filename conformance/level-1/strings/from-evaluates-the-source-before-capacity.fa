@@ -12,10 +12,8 @@ console.log(copied, copied.capacity, copied.length)
 -- prints: hint
 -- prints: a😀 3 3
 mutable before = "abc"
-let after = String.from(before, capacity = do {
-	before = ""
-	10
-})
+let after = String.from(before, capacity = 10)
+before = ""
 console.log(after, before.length, after[1])
 -- prints: abc 0 b
 type Failure = Errors { Bad }

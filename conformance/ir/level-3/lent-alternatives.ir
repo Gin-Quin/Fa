@@ -1,0 +1,33 @@
+-- prints: ["a", "b"] T.Empty
+-- prints: T.Empty
+-- prints: { size = 2, name = "first" }
+-- A function can give another alternative to the place that it borrows.
+file "main.fa"
+entry main
+
+function fill(mut place: Set<String> | T.Empty): Void {
+	local items: Set<String> = array("a", "b")
+	place = move(items)
+}
+
+function clear(mut place: Set<String> | T.Empty): Void {
+	local empty: T.Empty = tag(T.Empty)
+	place = move(empty)
+}
+
+function grow(mut place: { size: Int53 } | T.Empty): Void {
+	place.size = 2
+}
+
+function main(): Void {
+	local tagged: T.Empty = tag(T.Empty)
+	local place: Set<String> | T.Empty = tagged
+	call fill(borrow(place))
+	call console.log(place, tagged)
+	call clear(borrow(place))
+	call console.log(place)
+	local data: { size: Int53, name: String } = record(1, "first")
+	local wide: { size: Int53, name: String } | T.Empty = move(data)
+	call grow(borrow(wide))
+	call console.log(wide)
+}

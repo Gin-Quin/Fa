@@ -248,7 +248,7 @@ pub(crate) fn check_statements<'tree>(
 		is_valid &= end_with(checker, body, last, wants, &mut result);
 	}
 	if is_valid {
-		checker.finish_generic_locals(body, &mut result.block.statements)?;
+		checker.declare_instances(body, &mut result.block.statements)?;
 	}
 	is_valid.then_some(result)
 }

@@ -9,7 +9,6 @@ use crate::checked::{Integer, LocalId};
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
-use crate::syntax;
 
 impl<'tree> Checker<'tree> {
 	/// Resolve candidates in the enclosing lexical scope. Only reads in
@@ -21,37 +20,33 @@ impl<'tree> Checker<'tree> {
 		root: usize,
 		escapes: bool,
 	) {
-		let mut pending = vec![root];
-		while let Some(index) = pending.pop() {
-			let node = syntax::node(self.tree, index);
-			if let Some(name) = syntax::identifier(self.tree, index) {
-				let text = self.text(name);
-				if body.lookup(text).is_some() {
-					continue;
-				}
-				// The body reads a shared value itself, even when it is stored.
-				let captured = outer.lookup(text).filter(|&local| !outer.is_module(local));
-				if let Some(local) = captured {
-					capture(body, outer, local, text, name.span(), escapes);
-				} else if let Some(local) = self.connected_module(outer, text)
-					&& outer.keeps(local)
-					&& let Some(inner) = self.environment(body, outer, local)
-				{
-					adopt(body, outer, inner, local);
-				}
+		for name in self.names(root) {
+			let text = self.text(name);
+			if body.lookup(text).is_some() {
+				continue;
 			}
-			pending.extend(node.children());
+			// The body reads a shared value itself, even when it is stored.
+			let captured = outer.lookup(text).filter(|&local| !outer.is_module(local));
+			if let Some(local) = captured {
+				capture(body, outer, local, text, name.span(), escapes);
+			} else if let Some(local) = self.connected_module(outer, text)
+				&& outer.keeps(local)
+				&& let Some(inner) = self.environment(body, outer, local)
+			{
+				adopt(body, outer, inner, local);
+			}
 		}
 	}
 
 	/// Two captures can name one place, and a captured function can change
-	/// another capture. Give the body the same knowledge as its environment.
-	pub(super) fn share_environment(
+	/// another capture. Give the body the same knowledge as its environment
+	/// about its locals from `position`.
+	pub(crate) fn share_environment(
 		&mut self,
 		body: &mut Body<'tree>,
 		outer: &Body<'tree>,
+		mut position: usize,
 	) -> Option<()> {
-		let mut position = 0;
 		while let Some(state) = body.locals.get(position) {
 			let local = LocalId(position as u32);
 			position += 1;
@@ -100,9 +95,7 @@ impl<'tree> Checker<'tree> {
 			.map(LocalId)
 			.filter(|local| body.locals[local.0 as usize].capture_from.is_some())
 			.collect();
-		let references = captures.iter().copied();
-		let references = references.filter(|&local| body.facts.references.contains(local));
-		body.borrowed_captures.insert(own, references.collect());
+		body.borrowed_captures.insert(own, captures.clone());
 		body.access.recurses(own, captures);
 		let known = body.local(own)?.local_function.as_ref();
 		let writes = known.map_or_else(Vec::new, |known| known.writes.clone());

@@ -12,6 +12,7 @@ use crate::contracts::Contract;
 use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
 use crate::field_facts::Observation;
 use crate::functions::LocalFunction;
+use crate::generics::Slot;
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
 use crate::literal_parts::LiteralParts;
@@ -177,8 +178,10 @@ pub struct Body<'tree> {
 	pub locals: Vec<LocalState<'tree>>,
 	/// The body reads a shared value through one local for the duration of a call.
 	pub modules: Vec<(LocalId, ModuleId)>,
-	/// Direct generic function slots allocated in this body's current pass.
-	pub direct_instances: HashMap<(ObjectId, usize), LocalId>,
+	/// The body around this one, while the code of a function inside it is checked.
+	pub outer: Option<Box<Body<'tree>>>,
+	/// The hidden locals that hold the instances of local functions.
+	pub instances: HashMap<Slot, LocalId>,
 	scopes: Vec<LexicalScope<'tree>>,
 	/// Number of defaults expanded inside one omitted field, including nested literals.
 	pub expanded_defaults: usize,
@@ -189,7 +192,7 @@ pub struct Body<'tree> {
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub observations: Vec<Observation>,
-	/// A non-escaping local function reads these aliases at each call.
+	/// A non-escaping local function reads these captures at each call.
 	pub borrowed_captures: HashMap<LocalId, Vec<LocalId>>,
 	/// The functions captured by each local function.
 	pub captured_functions: HashMap<LocalId, Vec<LocalId>>,
@@ -239,7 +242,8 @@ impl<'tree> Body<'tree> {
 			access: Box::default(),
 			locals: Vec::new(),
 			modules: Vec::new(),
-			direct_instances: HashMap::new(),
+			outer: None,
+			instances: HashMap::new(),
 			scopes: vec![LexicalScope::default()],
 			expanded_defaults: 0,
 			pending_parameters: &[],
@@ -264,6 +268,11 @@ impl<'tree> Body<'tree> {
 			cover: None,
 			lambda: None,
 		}
+	}
+
+	/// How many bodies are around this one.
+	pub fn depth(&self) -> usize {
+		self.outer.as_ref().map_or(0, |outer| outer.depth() + 1)
 	}
 
 	/// A default sees none of the surrounding names. Its locals belong to this body,
@@ -393,6 +402,19 @@ impl<'tree> Body<'tree> {
 			.declare("", span, LocalKind::Let, Some(value_type))
 			.ok()?;
 		self.mark_read(local);
+		Some(local)
+	}
+
+	/// A local with the name of a function, which still designates the function itself.
+	pub(crate) fn hidden(
+		&mut self,
+		name: &'tree str,
+		span: SourceSpan,
+		value_type: Type,
+	) -> Option<LocalId> {
+		let local = self.temporary(span, value_type)?;
+		self.locals[local.0 as usize].name = name.into();
+		self.scopes.last_mut()?.locals.pop();
 		Some(local)
 	}
 

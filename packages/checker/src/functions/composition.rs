@@ -121,10 +121,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		if let Some(inputs) = inputs {
 			let usage = Usage::Step(inputs);
-			if let Some((local, _, _)) = self.callback_at(body, index) {
-				let value = self.callback_instance(body, index, usage)?;
-				body.mark_read(local);
-				return Some(value);
+			if self.callback_at(body, index).is_some() {
+				return self.callback_instance(body, index, usage);
 			}
 			if let Some((template, explicit)) = self.generic_at(Some(body), index)
 				&& template.is_function()

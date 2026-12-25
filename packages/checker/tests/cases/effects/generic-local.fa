@@ -39,12 +39,46 @@ function stored = () => {
 }
 function nested = () => {
 	mutable values = [1, 2]
+	use first = values[0]
+	function read = <T>(value: T) => console.log(value, first)
 	function clear = <T>(value: T) => {
-		values.clear() -- error: REF021
+		values.clear()
+		console.log(value)
+	}
+	function overlaps = <T>(value: T, items: Array<Integer>) => {
+		values.clear()
+		console.log(value, items)
+	}
+	function both = (early: Boolean) => {
+		if early { read("a") }
+		clear("a")
+		read("b")              -- error: REF001
+		console.log(values[1]) -- error: E-ERR-3
+		overlaps(1, values)    -- error: REF013
+	}
+	both(true)
+}
+function called = () => {
+	mutable values = [1, 2]
+	use first = values[0]
+	function clear = <T>(value: T) => {
+		values.clear()
 		console.log(value)
 	}
 	function both = () => clear("a")
 	both()
+	console.log(first)     -- error: REF001
+	console.log(values[1]) -- error: E-ERR-3
+}
+function escaping = () => {
+	mutable values = [1, 2]
+	function clear = <T>(value: T) => {
+		values.clear() -- error: REF021
+		console.log(value)
+	}
+	mutable actions: Array<() => Void> = []
+	actions.push(() => clear("a")) -- error: REF021
+	console.log(actions.length)
 }
 function forward = (action: <T>(value: T) => T) => action(2)
 function forwarded = () => {
@@ -59,4 +93,6 @@ direct()
 borrowed()
 stored()
 nested()
+called()
+escaping()
 forwarded()

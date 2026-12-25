@@ -1887,7 +1887,9 @@ A changed argument is exclusive during its call. The [overlap check](../packages
 
 A closure that is called or lent [borrows its environment](../packages/checker/src/access/captures.rs). It can write a mutable local, and each call replays those writes on the facts of the enclosing body. A closure that is stored, returned or thrown owns copies, and a write to a capture is then `REF021`.
 
-A callback may change more than its parameter type declares, as in `items.each((item) => { total += item })`. The checker [checks the receiver again](../packages/checker/src/functions/effects.rs) with the changes of that callback. The body is safe for the actual effects, and callers see them. One instance serves every callback with the same changes. A local function is [checked again](../conformance/level-3/effects/local-callback-effects.fa) in the environment of its declaration. A recursive call that would need such an instance inside its own group must declare the changes (`EFF021`).
+A callback may change more than its parameter type declares, as in `items.each((item) => { total += item })`. The checker [checks the receiver again](../packages/checker/src/functions/effects.rs) with the changes of that callback. The body is safe for the actual effects, and callers see them. One instance serves every callback with the same changes. A local function is [checked again](../conformance/level-3/effects/local-callback-effects.fa) in the environment of its declaration, also for a recursive call that gives another callback. A recursive call that would need such an instance inside its own group must declare the changes (`EFF021`).
+
+An instance of a local function, for type arguments or for the changes of a callback, is a [hidden local](../packages/checker/src/generics/callables/locals.rs) of the body that declares the function. The bodies inside it capture this local like the function itself. Every instance so reads the [current captures](../conformance/level-3/references/generic-local-captures.fa), and a stored function takes its copies for all its instances at its declaration.
 
 ### Requirements
 

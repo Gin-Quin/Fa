@@ -1,16 +1,19 @@
-//! Reserve a local function's table at its declaration. Once this block
-//! has been checked we know the required slots, so their closures can take
-//! their copies at the original declaration, including inside a loop.
+//! An instance of a local function is a hidden local of the body that declares the function.
+//! The bodies inside it capture this local like the function itself.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use fa_parser::{Name, SourceSpan};
 
-use super::{Argument, Captures, Context, Definition, Entry, Source, Template};
+use super::{Argument, Captures, Context, Definition, Selection, Slot, Source, Template};
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, FunctionType, LocalId, ObjectId, Statement, Type};
-use crate::functions::{LocalFunction, bind_function};
+use crate::checked::{
+	Expression, ExpressionKind, FunctionType, LocalId, ObjectId, Statement, Type,
+};
+use crate::functions::{LocalDeclaration, LocalFunction, bind_function};
 use crate::scopes::{Body, LocalKind};
+use crate::statements::initialize;
 use crate::syntax;
 use crate::values::{Effects, Value};
 
@@ -46,6 +49,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// The declared local only names the table: its instances hold the closures.
 	pub(crate) fn generic_local(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -53,61 +57,98 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 	) -> Option<(Statement, Effects)> {
 		let id = self.reserve_local(body, statement, name).table;
-		let local = self.declare(body, name, LocalKind::Let, Some(Type::Object(id)))?;
-		let value = Value::new(
-			ExpressionKind::Object(Vec::new()),
-			Type::Object(id),
-			name.span(),
-		);
-		Some((
-			Statement::Declare {
-				local,
-				value: value.expression,
-			},
-			Effects::NONE,
-		))
+		let mut borrowed: Vec<_> = (self.names(statement).into_iter())
+			.filter_map(|name| body.lookup(self.text(name)))
+			.filter(|&local| !body.is_module(local))
+			.collect();
+		borrowed.sort_unstable();
+		borrowed.dedup();
+		let ty = Type::Object(id);
+		let local = self.declare(body, name, LocalKind::Let, Some(ty))?;
+		body.borrowed_captures.insert(local, borrowed);
+		let value = Value::new(ExpressionKind::Object(Vec::new()), ty, name.span());
+		let value = value.expression;
+		Some((Statement::Declare { local, value }, Effects::NONE))
 	}
 
-	/// A direct call through the declaring frame can share the same live
-	/// closure binding as a non-generic local function. A use as a value
-	/// makes every specialization take its copies at declaration instead.
-	pub(super) fn borrow_selection(
+	/// A call reads the current captures of a local function. Any other use stores it, so
+	/// all its instances take their copies at its declaration.
+	pub(super) fn use_selection(
 		&mut self,
 		body: &mut Body<'tree>,
-		index: usize,
-		selected: &mut super::Selection,
-	) -> Option<()> {
+		mut selected: Selection,
+		borrowed: bool,
+	) -> Option<Selection> {
 		if selected.declaration.is_none() {
-			return Some(());
+			body.mark_read(selected.source);
+			return Some(selected);
 		}
-		let (source, id, _) = self.callback_at(body, index)?;
-		if body.local(source)?.capture_from.is_some() {
-			return self.store_selection(selected);
+		let local = self.instance(body, selected.slot)?;
+		if !borrowed {
+			self.generics
+				.callbacks
+				.get_mut(&selected.slot.table)?
+				.escapes = true;
+			body.store_function(local);
 		}
-		selected.value =
-			self.direct_instance(body, (id, selected.position), selected.value.span())?;
-		Some(())
+		selected.value = self.local_value(body, local, selected.value.span())?;
+		Some(selected)
 	}
 
-	fn direct_instance(
-		&mut self,
-		body: &mut Body<'tree>,
-		slot: (ObjectId, usize),
-		span: SourceSpan,
-	) -> Option<Value> {
-		let entry = &mut self.generics.callbacks.get_mut(&slot.0)?.entries[slot.1];
-		let local = if let Some(&local) = body.direct_instances.get(&slot) {
-			local
+	/// The local that holds this instance in `body`.
+	fn instance(&mut self, body: &mut Body<'tree>, slot: Slot) -> Option<LocalId> {
+		if let Some(&local) = body.instances.get(&slot) {
+			return Some(local);
+		}
+		let Source::Local(declaring) = &self.generics.callbacks.get(&slot.table)?.source else {
+			return None;
+		};
+		let local = if body.depth() > declaring.depth() {
+			let mut outer = body.outer.take()?;
+			let local = self.instance(&mut outer, slot).and_then(|source| {
+				let first = body.locals.len();
+				let local = self.environment(body, &outer, source)?;
+				self.share_environment(body, &outer, first)?;
+				Some(local)
+			});
+			body.outer = Some(outer);
+			local?
 		} else {
-			let local = body.temporary(span, entry.value.value_type)?;
-			body.direct_instances.insert(slot, local);
-			bind_function(body, local, entry.declaration.clone()?, &entry.value)?;
+			let value = self.instance_value(body, slot)?;
+			let callback = self.generics.callbacks.get(&slot.table)?;
+			let declaration = callback.entries[slot.position].declaration.clone()?;
+			let name = callback.formal.name;
+			let mut declared = body.locals.iter_mut();
+			if let Some(function) = declared.find(|state| state.name_span == name.span()) {
+				function.is_read = true;
+			}
+			let local = body.hidden(self.text(name), name.span(), value.value_type)?;
+			bind_function(body, local, declaration, &value)?;
+			let value = Value::new(value.kind, value.value_type, value.span);
+			initialize(self, body, local, value, None);
 			local
 		};
-		if self.loops.rehearsing.is_none() {
-			entry.direct = Some(local);
+		body.instances.insert(slot, local);
+		Some(local)
+	}
+
+	/// The closure of an instance was checked in a copy of the body around it. The instances
+	/// that it calls have other locals in `body`.
+	pub(super) fn instance_value(
+		&mut self,
+		body: &mut Body<'tree>,
+		slot: Slot,
+	) -> Option<Expression> {
+		let entry = &self.generics.callbacks.get(&slot.table)?.entries[slot.position];
+		let mut value = entry.value.clone();
+		let mut locals = HashMap::new();
+		for (copied, slot) in entry.instances.clone() {
+			let local = self.instance(body, slot)?;
+			body.mark_read(local);
+			locals.insert(copied, local);
 		}
-		self.local_value(body, local, span)
+		rename(&mut value, &locals);
+		Some(value)
 	}
 
 	/// The instance of a local function whose parameters are those of `interface`.
@@ -120,27 +161,18 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Value, LocalFunction)> {
 		let mut arguments = instances.arguments.clone();
 		arguments.push(Argument::Type(self.types.function_type(interface)));
+		let table = instances.table;
 		let (position, _) = self.nested(span, 1, |checker| {
-			checker.callback_slot(instances.table, arguments, span)
+			checker.callback_slot(table, arguments, span)
 		})?;
-		let value = self.direct_instance(body, (instances.table, position), span)?;
-		let entry = &self.generics.callbacks.get(&instances.table)?.entries[position];
-		Some((value, entry.declaration.clone()?))
+		let local = self.instance(body, Slot { table, position })?;
+		let value = self.local_value(body, local, span)?;
+		let declaration = body.local(local)?.local_function.clone()?;
+		Some((value, *declaration))
 	}
 
-	/// The table keeps copies of the captures, so its functions cannot change them.
-	pub(super) fn store_selection(&mut self, selected: &super::Selection) -> Option<()> {
-		let table = self.generics.callbacks.get_mut(&selected.table)?;
-		table.escapes = true;
-		// The callback of an abstract check has a type but no closure.
-		let entry = table.entries.get(selected.position);
-		if let Some(declaration) = entry.and_then(|entry| entry.declaration.clone()) {
-			self.reject_captured_writes(&declaration.writes);
-		}
-		Some(())
-	}
-
-	pub(crate) fn finish_generic_locals(
+	/// The instances of a local function take their captures where it takes its own.
+	pub(crate) fn declare_instances(
 		&mut self,
 		body: &mut Body<'tree>,
 		statements: &mut Vec<Statement>,
@@ -148,101 +180,53 @@ impl<'tree> Checker<'tree> {
 		if self.generics.callbacks.is_empty() {
 			return Some(());
 		}
-		for mut statement in std::mem::take(statements) {
-			if let Statement::Declare {
-				local: table,
-				value,
-			} = &mut statement
-				&& let Type::Object(id) = value.value_type
-				&& let Some(callback) = self.generics.callbacks.get(&id)
-				&& matches!(callback.source, Source::Local(_))
-				&& let Definition::Function {
-					statement: index, ..
-				} = callback.formal.definition
-			{
-				if callback.escapes {
-					for local in callback.entries.iter().filter_map(|entry| entry.direct) {
-						body.store_function(local);
-					}
-					// Even a direct call reads the snapshot taken at the
-					// declaration. Construct each specialization just once.
-					let bindings = callback
-						.entries
-						.iter()
-						.enumerate()
-						.filter_map(|(i, entry)| {
-							let local = entry.direct?;
-							let source = Value::new(
-								ExpressionKind::Local(*table),
-								Type::Object(id),
-								entry.value.span,
-							);
-							Some(Statement::Declare {
-								local,
-								value: source.field(i, entry.value.value_type).expression,
-							})
-						})
-						.collect::<Vec<_>>();
-					*value = self.callback_argument(body, id, index)?.expression;
-					statements.push(statement);
-					statements.extend(bindings);
-					continue;
-				}
-				for entry in &callback.entries {
-					if let Some(local) = entry.direct {
-						statements.push(Statement::Declare {
-							local,
-							value: entry.value.clone(),
-						});
-					}
-				}
-				if callback.entries.iter().all(|entry| entry.direct.is_some()) {
-					callback.captures.apply(body);
-					continue;
-				}
-				*value = self.callback_argument(body, id, index)?.expression;
-			}
-			let declared = match &statement {
-				Statement::Declare { local, .. } => Some(*local),
+		for statement in std::mem::take(statements) {
+			let declared = match statement {
+				Statement::Declare { local, .. } => self.declared_table(body, local),
 				_ => None,
 			};
-			statements.push(statement);
-			if let Some(local) = declared {
-				self.declare_instances(body, local, statements);
+			let Some((table, function)) = declared else {
+				statements.push(statement);
+				continue;
+			};
+			let callback = &self.generics.callbacks[&table];
+			let entries = callback.entries.len();
+			let stored = match function {
+				Some(function) => !body.local(function)?.direct_function,
+				None => callback.escapes,
+			};
+			callback.captures.apply(body);
+			for position in 0..entries {
+				let slot = Slot { table, position };
+				let Some(&local) = body.instances.get(&slot) else {
+					continue;
+				};
+				if stored {
+					body.store_function(local);
+				}
+				let value = self.instance_value(body, slot)?;
+				statements.push(Statement::Declare { local, value });
+			}
+			if function.is_some() {
+				statements.push(statement);
 			}
 		}
 		Some(())
 	}
 
-	/// The instances of a local function take their captures where it takes its own.
-	fn declare_instances(
-		&self,
-		body: &mut Body<'tree>,
-		function: LocalId,
-		statements: &mut Vec<Statement>,
-	) {
-		let state = &body.locals[function.0 as usize];
-		let stored = !state.direct_function;
-		let Some(callback) = state
-			.local_function
-			.as_ref()
-			.and_then(|declaration| declaration.instances.as_ref())
-			.and_then(|instances| self.generics.callbacks.get(&instances.table))
-		else {
-			return;
+	/// The table of the function that this local declares, with the local if it also holds
+	/// the function. An alias names the same table.
+	fn declared_table(&self, body: &Body, local: LocalId) -> Option<(ObjectId, Option<LocalId>)> {
+		let state = body.local(local)?;
+		let (table, function) = match (state.value_type, &state.local_function) {
+			(Some(Type::Object(id)), _) => (id, None),
+			(_, Some(function)) => (function.instances.as_ref()?.table, Some(local)),
+			_ => return None,
 		};
-		for entry in &callback.entries {
-			let Some(local) = entry.direct else {
-				continue;
-			};
-			if stored {
-				body.store_function(local);
-			}
-			statements.push(Statement::Declare {
-				local,
-				value: entry.value.clone(),
-			});
-		}
+		let callback = self.generics.callbacks.get(&table)?;
+		let declares = matches!(callback.source, Source::Local(_))
+			&& callback.formal.name.span() == state.name_span;
+		declares.then_some((table, function))
 	}
 
 	pub(super) fn local_slot(
@@ -250,14 +234,20 @@ impl<'tree> Checker<'tree> {
 		id: ObjectId,
 		arguments: Vec<Argument>,
 		statement: usize,
-		scope: Rc<Body<'tree>>,
+		scope: &Body<'tree>,
 		context: Context,
 		span: SourceSpan,
 	) -> Option<(usize, Type)> {
 		let mut captures = Captures::default();
-		let mut declaration = None;
 		let parameters = syntax::function_generics(self.tree, statement);
 		let (generic, interface) = arguments.split_at(parameters.len());
+		let mut declaration = LocalDeclaration {
+			instances: Some(Instances {
+				table: id,
+				arguments: generic.to_vec(),
+			}),
+			function: None,
+		};
 		let expected = match interface {
 			[Argument::Type(Type::Function(id))] => Some(self.types.function(*id).clone()),
 			_ => None,
@@ -269,29 +259,24 @@ impl<'tree> Checker<'tree> {
 				.map(|value| Some((value, span)))
 				.collect();
 			checker.bind_generic_arguments(parameters, slots, span)?;
-			captures.check(&scope, |scope| {
+			captures.check(scope, |scope| {
 				let expected = expected.as_ref();
 				checker.with_declaration(scope, statement, expected, false, &mut declaration)
 			})
 		})?;
-		if interface.is_empty()
-			&& let Some(declaration) = &mut declaration
-		{
-			declaration.instances = Some(Instances {
-				table: id,
-				arguments: arguments.clone(),
-			});
+		self.add_slot(id, arguments, value, declaration.function, captures)
+	}
+}
+
+/// Name the locals of another body, also inside the adapters of a function.
+fn rename(value: &mut Expression, locals: &HashMap<LocalId, LocalId>) {
+	match &mut value.kind {
+		ExpressionKind::Local(local) => *local = *locals.get(local).unwrap_or(local),
+		ExpressionKind::Closure(_, captures) => {
+			for capture in captures {
+				rename(capture, locals);
+			}
 		}
-		let ty = value.value_type();
-		let position = self.types.callback_slot(id, ty);
-		let callback = self.generics.callbacks.get_mut(&id)?;
-		callback.entries.push(Entry {
-			direct: None,
-			arguments,
-			value: value.expression,
-			declaration,
-		});
-		callback.captures.add(captures);
-		Some((position, ty))
+		_ => {}
 	}
 }

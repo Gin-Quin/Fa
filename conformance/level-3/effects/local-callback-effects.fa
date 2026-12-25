@@ -29,5 +29,25 @@ function main = () => {
 	}
 	named("push", lists, (lists) => { lists.values.push(3) }) -- prints: push 5
 	named(true, lists, (lists) => { lists.values.clear() })   -- prints: true 0
+
+	-- Another local function can need the instance, or forward its own callback.
+	function other = () => apply(lists, (lists) => { lists.values.push(calls) })
+	function forward = (change: (lists: Lists) => Void) => { count(change) }
+	other()
+	forward((lists) => { lists.values.push(calls) })
+	console.log(lists, calls) -- prints: { values = [2, 3] } 3
+
+	-- A recursive call gives another callback than the first call.
+	function walk = (
+		step: Integer
+		lists: Lists
+		change: (lists: Lists) => Void
+	): Void mutates lists => {
+		calls += 1
+		change(lists)
+		if step > 0 { walk(step - 1, lists, (lists) => { lists.values.push(step) }) }
+	}
+	walk(2, lists, (lists) => console.log(lists)) -- prints: { values = [2, 3] }
+	console.log(lists, calls)                     -- prints: { values = [2, 3, 2, 1] } 6
 }
 main()

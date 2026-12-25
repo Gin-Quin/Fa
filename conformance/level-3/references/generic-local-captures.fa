@@ -1,0 +1,95 @@
+-- A generic local function reads its captures when it runs, also when another
+-- local function calls it.
+function live = () => {
+	mutable count = 1
+	mutable items = [1]
+	function show = <T>(value: T) => console.log(value, count, items)
+	function twice = <T>(value: T) => {
+		show(value)
+		show([value])
+	}
+	function nested = () => {
+		function deeper = () => twice("deeper")
+		show("nested")
+		deeper()
+	}
+	show("first") -- prints: first 1 [1]
+	count = 2
+	items.push(2)
+	show("second") -- prints: second 2 [1, 2]
+	nested()
+	-- prints: nested 2 [1, 2]
+	-- prints: deeper 2 [1, 2]
+	-- prints: ["deeper"] 2 [1, 2]
+	do {
+		let count = 50
+		function shadowed = () => show(count)
+		shadowed() -- prints: 50 2 [1, 2]
+	}
+}
+live()
+
+function changed = () => {
+	mutable log = [0]
+	function add = <T>(value: T) => {
+		log.push(log.length)
+		console.log(value)
+	}
+	function both = () => {
+		add("a")
+		add(1)
+	}
+	both()
+	-- prints: a
+	-- prints: 1
+	let items = [1, 2].map((item) => {
+		add(item > 1)
+		item
+	})
+	console.log(items, log)
+	-- prints: false
+	-- prints: true
+	-- prints: [1, 2] [0, 1, 2, 3, 4]
+}
+changed()
+
+-- A stored closure takes its copies when it is written, and a stored function
+-- when it is declared, for every type.
+function stored = () => {
+	mutable count = 1
+	function show = <T>(value: T) => console.log(value, count)
+	mutable actions: Array<() => Void> = []
+	count = 2
+	actions.push(() => show("stored"))
+	count = 3
+	for action in actions { action() } -- prints: stored 2
+	show("live")                       -- prints: live 3
+
+	function copied = <T>(value: T) => console.log(value, count)
+	let action: (value: String) => Void = copied
+	count = 4
+	action("a") -- prints: a 3
+	copied("b") -- prints: b 3
+	copied(1)   -- prints: 1 3
+}
+stored()
+
+function repeated = () => {
+	mutable total = 0
+	for i in 0..2 {
+		mutable own = i
+		function add = <T>(value: T) => {
+			own += 1
+			total += own
+			console.log(value, own, total)
+		}
+		function nested = () => add("nested")
+		nested()
+		add(true)
+	}
+	-- prints: nested 1 1
+	-- prints: true 2 3
+	-- prints: nested 2 5
+	-- prints: true 3 8
+}
+repeated()

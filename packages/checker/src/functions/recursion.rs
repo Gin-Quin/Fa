@@ -1,7 +1,9 @@
 //! Only the end of a body tells all that the function changes, but a recursive call needs it
 //! before. Rehearse the body until a pass finds no more than its recursive calls assumed.
 
-use super::LocalFunction;
+use fa_parser::Name;
+
+use super::LocalDeclaration;
 use crate::access::Write;
 use crate::check::Checker;
 use crate::checked::{FunctionType, Type};
@@ -18,21 +20,15 @@ impl<'tree> Checker<'tree> {
 		outer: &Body<'tree>,
 		index: usize,
 		expected: Option<&FunctionType>,
-		declaration: &mut Option<LocalFunction>,
+		declaration: &mut LocalDeclaration,
 	) {
-		let syntax::View::Function { name, .. } = syntax::view(self.tree, index) else {
-			return;
-		};
-		if !self.mentions(index, self.text(name)) {
-			return;
-		}
 		for pass in 0.. {
-			let known = declaration.clone();
+			let known = declaration.function.clone();
 			self.rehearse(|checker| {
 				checker.lambda_body(&mut outer.clone(), index, expected, false, declaration)
 			});
-			let Some(found) = declaration else {
-				*declaration = known;
+			let Some(found) = &mut declaration.function else {
+				declaration.function = known;
 				return;
 			};
 			let Some(mut known) = known else {
@@ -71,13 +67,18 @@ impl<'tree> Checker<'tree> {
 
 	/// Any use of the name can be a call, also as a member.
 	pub(super) fn mentions(&self, index: usize, name: &str) -> bool {
+		let mut names = self.names(index).into_iter();
+		names.any(|found| self.text(found) == name)
+	}
+
+	/// The names that some code writes, whatever they designate.
+	pub(crate) fn names(&self, index: usize) -> Vec<Name> {
+		let mut names = Vec::new();
 		let mut pending = vec![index];
 		while let Some(index) = pending.pop() {
-			if syntax::identifier(self.tree, index).is_some_and(|found| self.text(found) == name) {
-				return true;
-			}
+			names.extend(syntax::identifier(self.tree, index));
 			pending.extend(syntax::node(self.tree, index).children());
 		}
-		false
+		names
 	}
 }

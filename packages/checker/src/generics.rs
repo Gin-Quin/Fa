@@ -22,7 +22,7 @@ mod inference;
 mod methods;
 mod returned;
 
-pub(crate) use callables::Instances;
+pub(crate) use callables::{Instances, Slot};
 pub use constructors::MemberInput;
 pub use inference::Usage;
 

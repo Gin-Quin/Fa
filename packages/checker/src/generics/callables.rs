@@ -12,7 +12,7 @@ use crate::checked::{
 	Type,
 };
 use crate::codes;
-use crate::functions::LocalFunction;
+use crate::functions::{LocalDeclaration, LocalFunction};
 use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, Parameter, View};
 use crate::values::{Value, Wants};
@@ -59,7 +59,13 @@ impl<'tree> Checker<'tree> {
 		let value = self
 			.bind_generic_arguments(parameters, slots, span)
 			.and_then(|_| {
-				self.with_declaration(body, index, Some(expected), infer_result, &mut None)
+				self.with_declaration(
+					body,
+					index,
+					Some(expected),
+					infer_result,
+					&mut LocalDeclaration::default(),
+				)
 			});
 		self.generics.active.0.truncate(old);
 		value
@@ -85,6 +91,8 @@ pub(super) struct Callback<'tree> {
 struct Captures {
 	reads: Vec<LocalId>,
 	stored: Vec<LocalId>,
+	/// The hidden locals that only the copy of the body has.
+	instances: Vec<(LocalId, Slot)>,
 }
 
 impl Captures {
@@ -108,6 +116,10 @@ impl Captures {
 				self.stored.push(local);
 			}
 		}
+		let added = scope.instances.iter();
+		let added = added.filter(|(slot, _)| !body.instances.contains_key(slot));
+		self.instances = added.map(|(&slot, &local)| (local, slot)).collect();
+		self.instances.sort_unstable_by_key(|&(local, _)| local);
 		Some(value)
 	}
 
@@ -127,16 +139,25 @@ impl Captures {
 	}
 }
 
+/// One closure of a table.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Slot {
+	table: ObjectId,
+	position: usize,
+}
+
 struct Entry {
-	direct: Option<LocalId>,
 	arguments: Vec<Argument>,
 	value: Expression,
+	/// The instances that the value names by locals of a copied body.
+	instances: Vec<(LocalId, Slot)>,
 	declaration: Option<LocalFunction>,
 }
 
 struct Selection {
-	table: ObjectId,
-	position: usize,
+	/// The name that designates the table.
+	source: LocalId,
+	slot: Slot,
 	value: Value,
 	declaration: Option<LocalFunction>,
 }
@@ -534,16 +555,22 @@ impl<'tree> Checker<'tree> {
 			return self.local_value(body, local, self.span(index));
 		}
 		let callback = self.generics.callbacks.get(&id)?;
+		let entries = callback.entries.len();
 		callback.captures.apply(body);
 		for &local in &callback.captures.reads {
 			body.store_capture(local);
 		}
-		let parts = callback
-			.entries
-			.iter()
-			.enumerate()
-			.map(|(i, entry)| ObjectPart::Value(i, entry.value.clone()))
-			.collect();
+		let mut parts = Vec::with_capacity(entries);
+		for position in 0..entries {
+			let slot = Slot {
+				table: id,
+				position,
+			};
+			parts.push(ObjectPart::Value(
+				position,
+				self.instance_value(body, slot)?,
+			));
+		}
 		Some(Value::new(
 			ExpressionKind::Object(parts),
 			Type::Object(id),
@@ -559,12 +586,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let borrowed =
 			matches!(usage, Usage::Callback(..)) || body.access.captures.borrowed == Some(index);
-		let mut selected = self.select_callback(body, index, usage)?;
-		if borrowed {
-			self.borrow_selection(body, index, &mut selected)?;
-		} else {
-			self.store_selection(&selected)?;
-		}
+		let selected = self.select_callback(body, index, usage)?;
+		let selected = self.use_selection(body, selected, borrowed)?;
 		self.public_selection(selected)
 	}
 
@@ -583,12 +606,10 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let (local, _, _) = self.callback_at(body, index)?;
-		body.mark_read(local);
-		let name = body.local(local)?.name.clone();
-		let mut selected =
-			self.select_callback(body, index, Usage::Call(body, arguments, 0, wants))?;
-		self.borrow_selection(body, index, &mut selected)?;
+		let usage = Usage::Call(body, arguments, 0, wants);
+		let selected = self.select_callback(body, index, usage)?;
+		let name = body.local(selected.source)?.name.clone();
+		let selected = self.use_selection(body, selected, true)?;
 		match selected.declaration {
 			Some(declaration) => {
 				self.call_local_value(body, &name, &declaration, selected.value, arguments, span)
@@ -635,7 +656,7 @@ impl<'tree> Checker<'tree> {
 				.and_then(|arguments| checker.callback_slot(id, arguments, span));
 			checker.generics.active.0.truncate(old);
 			let (position, ty) = result?;
-			let table = Value::new(ExpressionKind::Local(local), Type::Object(id), span);
+			let value = Value::new(ExpressionKind::Local(local), Type::Object(id), span);
 			let declaration = checker
 				.generics
 				.callbacks
@@ -644,9 +665,12 @@ impl<'tree> Checker<'tree> {
 				.get(position)
 				.and_then(|entry| entry.declaration.clone());
 			Some(Selection {
-				table: id,
-				position,
-				value: table.field(position, ty),
+				source: local,
+				slot: Slot {
+					table: id,
+					position,
+				},
+				value: value.field(position, ty),
 				declaration,
 			})
 		})
@@ -682,7 +706,7 @@ impl<'tree> Checker<'tree> {
 		let context = callback.context.clone();
 		let source = callback.source.clone();
 		if let Source::Local(body) = source {
-			return self.local_slot(id, arguments, statement, body, context, span);
+			return self.local_slot(id, arguments, statement, &body, context, span);
 		}
 		// A generic function type does not promise a borrow. Its caller
 		// must be safe with every conforming implementation, even if the
@@ -735,33 +759,54 @@ impl<'tree> Checker<'tree> {
 				};
 				checker.function_value(FunctionId(index as u32), span)
 			})?,
-			Source::Forward(local, upstream) => {
-				captures.reads.push(local);
-				self.in_context(context, |checker| {
-					let selected = checker.select_instance(local, upstream, slots(), span)?;
-					checker.store_selection(&selected)?;
-					checker.public_selection(selected)
-				})?
-			}
+			Source::Forward(local, upstream) => self.in_context(context, |checker| {
+				let mut selected = checker.select_instance(local, upstream, slots(), span)?;
+				if selected.declaration.is_some() {
+					// The body that forwards the function finds its own local.
+					captures.instances.push((local, selected.slot));
+					selected.value.expression.kind = ExpressionKind::Local(local);
+				} else {
+					captures.reads.push(local);
+				}
+				checker.public_selection(selected)
+			})?,
 			Source::Lambda { index, body } => self.in_context(context, |checker| {
 				let parameters = syntax::function_generics(checker.tree, index);
 				if !parameters.is_empty() {
 					checker.bind_generic_arguments(parameters, slots(), span)?;
 				}
 				captures.check(&body, |scope| {
-					checker.with_declaration(scope, index, Some(&expected), false, &mut None)
+					checker.with_declaration(
+						scope,
+						index,
+						Some(&expected),
+						false,
+						&mut LocalDeclaration::default(),
+					)
 				})
 			})?,
 		};
 		let mut scope = Body::new(ReturnRule::NotWritten);
 		let value = self.typed(&mut scope, value, Wants::Type(ty), false)?;
-		let callback = self.generics.callbacks.get_mut(&id)?;
+		self.add_slot(id, arguments, value, None, captures)
+	}
+
+	fn add_slot(
+		&mut self,
+		id: ObjectId,
+		arguments: Vec<Argument>,
+		value: Value,
+		declaration: Option<LocalFunction>,
+		mut captures: Captures,
+	) -> Option<(usize, Type)> {
+		let ty = value.value_type();
 		let position = self.types.callback_slot(id, ty);
+		let callback = self.generics.callbacks.get_mut(&id)?;
 		callback.entries.push(Entry {
-			direct: None,
 			arguments,
 			value: value.expression,
-			declaration: None,
+			instances: std::mem::take(&mut captures.instances),
+			declaration,
 		});
 		callback.captures.add(captures);
 		Some((position, ty))

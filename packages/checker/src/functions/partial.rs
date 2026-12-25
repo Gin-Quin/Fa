@@ -59,11 +59,9 @@ impl<'tree> Checker<'tree> {
 		let span = self.span(index);
 		let callee = if let Some(first) = first {
 			self.function_value(first, self.span(function))?
-		} else if let Some((local, _, _)) = self.callback_at(body, function) {
+		} else if self.callback_at(body, function).is_some() {
 			let usage = Usage::Partial(&body.clone(), arguments, wants);
-			let value = self.callback_instance(body, function, usage)?;
-			body.mark_read(local);
-			value
+			self.callback_instance(body, function, usage)?
 		} else if let Some((template, explicit)) = self.generic_at(Some(body), function)
 			&& template.is_function()
 		{

@@ -566,11 +566,8 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.callback_argument(body, id, index);
 		}
-		if let Some((local, _, _)) = self.callback_at(body, index) {
-			let usage = Usage::Reference(wants);
-			let value = self.callback_instance(body, index, usage)?;
-			body.mark_read(local);
-			return Some(value);
+		if self.callback_at(body, index).is_some() {
+			return self.callback_instance(body, index, Usage::Reference(wants));
 		}
 		if let Some(id) = self.inferred_member(body, index, MemberInput::Bare, wants)? {
 			return self.bare_member(id, span);

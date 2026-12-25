@@ -31,6 +31,14 @@ pub(crate) struct LocalFunction {
 	pub instances: Option<Instances>,
 }
 
+/// A local function while its code is checked, once or more.
+#[derive(Default)]
+pub(crate) struct LocalDeclaration {
+	/// Known before the function, since its own code can need an instance.
+	pub instances: Option<Instances>,
+	pub function: Option<LocalFunction>,
+}
+
 impl LocalFunction {
 	fn has_defaults(&self) -> bool {
 		self.defaults.iter().any(Option::is_some)
@@ -242,10 +250,7 @@ impl<'tree> Checker<'tree> {
 		interface: FunctionType,
 		span: SourceSpan,
 	) -> Option<(Value, LocalFunction)> {
-		if let ExpressionKind::Local(local) = function.kind
-			&& body.local(local)?.capture_from.is_none()
-			&& let Some(instances) = &declaration.instances
-		{
+		if let Some(instances) = &declaration.instances {
 			return self.local_instance(body, instances, interface, function.span);
 		}
 		self.error(

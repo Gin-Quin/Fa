@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 use std::mem;
 
-use fa_checker::checked::{Category, Cleanup, Type, Types};
+use fa_checker::checked::{Category, Cleanup, Field, ObjectId, Type, Types};
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, Function, FunctionId, Label, Layouts, Local,
-	LocalId, Operand, Ownership, PathStep, Place, Program, Range, Statement, UnaryOperator, Value,
+	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, FunctionId, Label, Layouts,
+	Local, LocalId, Operand, Ownership, PathStep, Place, Program, Range, Statement, UnaryOperator,
+	Value,
 };
 
 use super::notes::{Notes, Site};
@@ -161,27 +162,7 @@ impl Plans<'_> {
 					out.push(invoke(place.clone(), destructor));
 				}
 			}
-			if let Statement::Declare {
-				value: Some(Value::Call(call)),
-				..
-			}
-			| Statement::Assign {
-				value: Value::Call(call),
-				..
-			} = &mut statement
-				&& call.callee == Callee::Builtin(fa_ir::Builtin::TablePut)
-				&& let Some(table) = site.put.or_else(|| site.input(0).map(|s| s.ty))
-				&& matches!(table, Type::Table(_))
-				&& self.types.ownership(table) == Category::Unique
-			{
-				let helper = *self.puts.entry(table).or_insert_with(|| {
-					let id = FunctionId((self.base + self.pending.len()) as u32);
-					self.pending.push(Helper::Put(table));
-					id
-				});
-				call.callee = Callee::Function(helper);
-				call.arguments[0] = Operand::Borrow(call.arguments[0].place().unwrap().clone());
-			}
+			self.insertion(&mut statement, site);
 			if let Statement::Assign { place, .. } = &statement
 				&& let Some(ty) = site.replaced
 				&& let Some(destructor) = self.destructor(ty)
@@ -211,6 +192,38 @@ impl Plans<'_> {
 				}
 			}
 		}
+	}
+
+	/// An insertion in a table of resources also destroys the row that
+	/// does not stay. A helper holds both steps.
+	fn insertion(&mut self, statement: &mut Statement, site: &Site) {
+		let (Statement::Declare {
+			value: Some(Value::Call(call)),
+			..
+		}
+		| Statement::Assign {
+			value: Value::Call(call),
+			..
+		}) = statement
+		else {
+			return;
+		};
+		if call.callee != Callee::Builtin(Builtin::TablePut) {
+			return;
+		}
+		let Some(table @ Type::Table(_)) = site.put.or_else(|| site.input(0).map(|s| s.ty)) else {
+			return;
+		};
+		if self.types.ownership(table) != Category::Unique {
+			return;
+		}
+		let helper = *self.puts.entry(table).or_insert_with(|| {
+			let id = FunctionId((self.base + self.pending.len()) as u32);
+			self.pending.push(Helper::Put(table));
+			id
+		});
+		call.callee = Callee::Function(helper);
+		call.arguments[0] = Operand::Borrow(call.arguments[0].place().unwrap().clone());
 	}
 
 	fn storage(&self, ty: Type) -> fa_ir::Type {
@@ -250,7 +263,7 @@ impl Plans<'_> {
 			Statement::Return(Some(Operand::Constant(Constant::Boolean(false))))
 		};
 		let call = Call {
-			callee: Callee::Builtin(fa_ir::Builtin::TablePut),
+			callee: Callee::Builtin(Builtin::TablePut),
 			arguments: vec![read(table), Operand::Move(entry.into())],
 		};
 		let body = Block {
@@ -325,25 +338,11 @@ impl Plans<'_> {
 		}
 		match ty {
 			Type::Object(id) => {
-				let start = out.len();
-				for (index, field) in self.types.fields(id).iter().enumerate() {
-					let retained = kept.and_then(|target| {
-						let Type::Object(object) = target else {
-							return None;
-						};
-						self.types
-							.fields(object)
-							.iter()
-							.find(|f| f.name == field.name)
-							.map(|f| f.value_type)
-					});
-					if let Some(destructor) = self.remainder(field.value_type, retained) {
-						out.push(field_drop(index, destructor, recursive));
-					}
-				}
+				let mut fields = self.field_drops(id, kept, recursive);
 				if recursive {
-					out[start..].reverse()
+					fields.reverse();
 				}
+				out.append(&mut fields);
 			}
 			Type::Tagged(id) => {
 				let data = self.types.tagged(id).data().unwrap();
@@ -359,41 +358,9 @@ impl Plans<'_> {
 				for &member in self.types.alternatives(id) {
 					let retained =
 						kept.and_then(|target| self.types.alternative_for(target, member));
-					let Some(destructor) = self.remainder(member, retained) else {
-						continue;
-					};
-					let (test, action) = if let Type::Object(id) = member
-						&& let Some(record) = shape.tagged(&id.ir_tag())
-					{
-						(
-							record.value_type.clone(),
-							field_drop(record.offset, destructor, recursive),
-						)
-					} else {
-						(
-							self.storage(member),
-							if recursive {
-								Statement::DeferChild {
-									place: root.clone(),
-									destructor,
-								}
-							} else {
-								invoke(root.clone(), destructor)
-							},
-						)
-					};
-					let local = add(&mut function.locals, fa_ir::Type::Boolean);
-					out.push(Statement::Declare {
-						local,
-						value: Some(Value::Is(Operand::Place(root.clone()), test)),
-					});
-					out.push(Statement::If {
-						condition: read(local),
-						then_block: Block {
-							statements: vec![action],
-						},
-						else_block: Block::default(),
-					});
+					if let Some(destructor) = self.remainder(member, retained) {
+						self.member_drop(&mut function, member, destructor, recursive);
+					}
 				}
 			}
 			Type::Table(_) | Type::Array(_) => {
@@ -406,6 +373,70 @@ impl Plans<'_> {
 			_ => unreachable!("only records, members and collections own resources"),
 		}
 		function
+	}
+
+	fn field_drops(
+		&mut self,
+		object: ObjectId,
+		kept: Option<Type>,
+		recursive: bool,
+	) -> Vec<Statement> {
+		let types = self.types;
+		let kept: &[Field] = match kept {
+			Some(Type::Object(target)) => types.fields(target),
+			_ => &[],
+		};
+		let mut drops = Vec::new();
+		for (index, field) in types.fields(object).iter().enumerate() {
+			let retained = kept.iter().find(|other| other.name == field.name);
+			let retained = retained.map(|other| other.value_type);
+			if let Some(destructor) = self.remainder(field.value_type, retained) {
+				drops.push(field_drop(index, destructor, recursive));
+			}
+		}
+		drops
+	}
+
+	/// Test the member first. A tagged one keeps its data in a field.
+	fn member_drop(
+		&self,
+		function: &mut Function,
+		member: Type,
+		destructor: FunctionId,
+		recursive: bool,
+	) {
+		let root = Place::from(LocalId(0));
+		let shape = &function.locals[0].value_type;
+		let (test, action) = if let Type::Object(id) = member
+			&& let Some(record) = shape.tagged(&id.ir_tag())
+		{
+			(
+				record.value_type.clone(),
+				field_drop(record.offset, destructor, recursive),
+			)
+		} else if recursive {
+			let place = root.clone();
+			(
+				self.storage(member),
+				Statement::DeferChild { place, destructor },
+			)
+		} else {
+			(self.storage(member), invoke(root.clone(), destructor))
+		};
+		let local = add(&mut function.locals, fa_ir::Type::Boolean);
+		function.body.statements.extend([
+			Statement::Declare {
+				local,
+				value: Some(Value::Is(Operand::Place(root), test)),
+			},
+			Statement::If {
+				condition: read(local),
+				then_block: Block {
+					statements: vec![action],
+				},
+				else_block: Block::default(),
+			},
+		]);
 	}
 }
 

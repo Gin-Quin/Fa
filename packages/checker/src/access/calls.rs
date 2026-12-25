@@ -6,13 +6,14 @@ use fa_parser::SourceSpan;
 use super::{Access, Effect, Root, Selection, Step};
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, FieldPath, LocalId, PathStep, Type, VariadicItem,
+	Expression, ExpressionKind, FieldPath, Index, LocalId, PathStep, Type, VariadicItem,
 };
 use crate::codes;
 use crate::facts::Side;
 use crate::field_facts::FieldChange;
+use crate::intervals::Interval;
 use crate::iteration::{overlaps, place};
-use crate::references::Change;
+use crate::references::{Change, Removal};
 use crate::scopes::{Body, LocalKind};
 use crate::values::Value;
 
@@ -197,36 +198,9 @@ impl<'tree> Checker<'tree> {
 			Root::Parameter(position) => {
 				let value = values.get(position)?;
 				let Some(local) = place(&value.expression, Some(&mut path)) else {
-					if self.fresh_input(body, &value.expression) {
-						return self.check_effect_type(effect, value.value_type(), value.span());
-					}
-					self.error(
-						codes::MUTABLE_RECEIVER,
-						"Pass a mutable place for this argument",
-						value.span(),
-					);
-					return None;
+					return self.change_temporary(body, effect, value);
 				};
-				self.check_designation(body, local, value.span())?;
-				if body.local(local)?.kind != LocalKind::Mutable {
-					self.error(
-						codes::MUTABLE_RECEIVER,
-						"This argument is read-only, but the function changes it",
-						value.span(),
-					);
-					return None;
-				}
-				self.writable_fields(&path, value.span())?;
-				if body.access.views.contains_key(&local) {
-					self.writable_fields(
-						&body.storage_path(&self.types, local, &path),
-						value.span(),
-					)?;
-				}
-				let actual = body
-					.storage(&self.types, local, &path)
-					.unwrap_or(value.value_type());
-				self.check_effect_type(effect, actual, value.span())?;
+				self.check_changed_argument(body, effect, value, local, &path)?;
 				(local, value.value_type())
 			}
 			Root::Module(name) => {
@@ -273,6 +247,47 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
+	/// The change of a value built for this call is lost with it.
+	fn change_temporary(&mut self, body: &Body, effect: &Effect, value: &Value) -> Option<()> {
+		if self.fresh_input(body, &value.expression) {
+			return self.check_effect_type(effect, value.value_type(), value.span());
+		}
+		self.error(
+			codes::MUTABLE_RECEIVER,
+			"Pass a mutable place for this argument",
+			value.span(),
+		);
+		None
+	}
+
+	fn check_changed_argument(
+		&mut self,
+		body: &mut Body<'tree>,
+		effect: &Effect,
+		value: &Value,
+		local: LocalId,
+		path: &FieldPath,
+	) -> Option<()> {
+		let span = value.span();
+		self.check_designation(body, local, span)?;
+		if body.local(local)?.kind != LocalKind::Mutable {
+			self.error(
+				codes::MUTABLE_RECEIVER,
+				"This argument is read-only, but the function changes it",
+				span,
+			);
+			return None;
+		}
+		self.writable_fields(path, span)?;
+		if body.access.views.contains_key(&local) {
+			self.writable_fields(&body.storage_path(&self.types, local, path), span)?;
+		}
+		let actual = body
+			.storage(&self.types, local, path)
+			.unwrap_or(value.value_type());
+		self.check_effect_type(effect, actual, span)
+	}
+
 	/// Change paths use names and written indices. Actual places use
 	/// positions in the caller's records and the pre-call index facts.
 	fn effect_path(
@@ -303,14 +318,10 @@ impl<'tree> Checker<'tree> {
 					break;
 				}
 				(Type::Table(id), Step::Item(selection)) => {
-					let kind = match selection {
-						Selection::One(term) => {
-							term.instantiate(body, |i| Some(values.get(i)?.expression.kind.clone()))
-						}
-						_ => None,
-					};
 					let key = Box::new(Expression {
-						kind: kind.unwrap_or(ExpressionKind::Local(local)),
+						kind: selection
+							.key(body, values)
+							.unwrap_or(ExpressionKind::Local(local)),
 						value_type: self.types.table_key(id),
 						span,
 					});
@@ -318,7 +329,7 @@ impl<'tree> Checker<'tree> {
 						change = Change::Table { key, removed: true };
 						break;
 					}
-					path.push(PathStep::Index(ty, crate::checked::Index::plain(*key)));
+					path.push(PathStep::Index(ty, Index::plain(*key)));
 					if id.is_map() {
 						path.push(PathStep::Field(self.types.table_item(id), 1));
 					}
@@ -331,8 +342,8 @@ impl<'tree> Checker<'tree> {
 					if remove {
 						let first = facts
 							.first
-							.unwrap_or_else(|| Side::within(crate::intervals::Interval::exact(0)));
-						change = Change::Remove(Box::new(crate::references::Removal {
+							.unwrap_or_else(|| Side::within(Interval::exact(0)));
+						change = Change::Remove(Box::new(Removal {
 							first,
 							last: facts.last,
 							written: selection.written_start(values).unwrap_or(first),
@@ -345,10 +356,7 @@ impl<'tree> Checker<'tree> {
 						value_type: Type::Integer(self.integer()),
 						span,
 					};
-					path.push(PathStep::Index(
-						ty,
-						Box::new(crate::checked::Index { operand, facts }),
-					));
+					path.push(PathStep::Index(ty, Box::new(Index { operand, facts })));
 				}
 				_ => return None,
 			}

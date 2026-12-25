@@ -9,6 +9,7 @@ use crate::check::Checker;
 use crate::checked::{ArithmeticOperator, Expression, ExpressionKind, Integer, LocalId, Type};
 use crate::codes;
 use crate::scopes::Body;
+use crate::values::Value;
 
 mod binding;
 mod calls;
@@ -167,6 +168,12 @@ impl Term {
 }
 
 impl Selection {
+	/// The key a call gives to a table effect, when it names a single one.
+	fn key(&self, body: &Body, values: &[Value]) -> Option<ExpressionKind> {
+		let Self::One(term) = self else { return None };
+		term.instantiate(body, |i| Some(values.get(i)?.expression.kind.clone()))
+	}
+
 	fn every() -> Self {
 		Self::Range {
 			start: None,

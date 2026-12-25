@@ -192,51 +192,57 @@ impl Analysis<'_> {
 			let mut decision = Decisions::default();
 			for (index, input) in step.inputs().iter().enumerate() {
 				let Some(place) = input.place() else { continue };
-				if !self.stores(step, index) {
-					if matches!(value(step), Some(Value::Closure(..)))
-						&& matches!(input, Operand::Place(_))
-						&& place.path.is_empty()
-					{
-						decision.borrows.push(index);
-					}
-					continue;
-				}
-				let site = &self.notes.statements[here];
-				let source = site.input(index);
-				let span = source.map_or_else(|| site.span(), |s| s.span);
-				let mut category = self.category(place, source);
-				if let (Some(source), Some(target)) =
-					(self.source(place, source), self.destination(here, index))
+				if self.stores(step, index) {
+					let stored = self.store(here, index, input, place, &mut decision);
+					diagnostics.extend(stored.err());
+				} else if matches!(value(step), Some(Value::Closure(..)))
+					&& matches!(input, Operand::Place(_))
+					&& place.path.is_empty()
 				{
-					match self.projected(source, target, place, input, &mut decision.omitted) {
-						Ok(result) => category = result,
-						Err(reason) => {
-							diagnostics.push(if reason == Category::Unique {
-								self.unique_copy(place, span)
-							} else {
-								self.cannot_take(place, span, false)
-							});
-							continue;
-						}
-					}
-				}
-				if matches!(input, Operand::Copy(_)) {
-					if category == Category::Unique {
-						diagnostics.push(self.unique_copy(place, span));
-					}
-					continue;
-				}
-				if category == Category::Ordinary || !matches!(input, Operand::Place(_)) {
-					continue;
-				}
-				match self.transfer(here, index, place, span, category) {
-					Ok(()) => decision.moves.push(index),
-					Err(d) => diagnostics.push(d),
+					decision.borrows.push(index);
 				}
 			}
 			decisions.push(decision);
 		}
 		decisions
+	}
+
+	/// The category that arrives decides: an ordinary value is read, any
+	/// other one moves unless the source asks for a copy.
+	fn store(
+		&self,
+		here: Point,
+		index: usize,
+		input: &Operand,
+		place: &Place,
+		decision: &mut Decisions,
+	) -> Result<(), Diagnostic> {
+		let site = &self.notes.statements[here];
+		let source = site.input(index);
+		let span = source.map_or_else(|| site.span(), |s| s.span);
+		let mut category = self.category(place, source);
+		if let (Some(source), Some(target)) =
+			(self.source(place, source), self.destination(here, index))
+		{
+			category = self
+				.projected(source, target, place, input, &mut decision.omitted)
+				.map_err(|reason| {
+					if reason == Category::Unique {
+						self.unique_copy(place, span)
+					} else {
+						self.cannot_take(place, span, false)
+					}
+				})?;
+		}
+		match input {
+			Operand::Copy(_) if category == Category::Unique => Err(self.unique_copy(place, span)),
+			Operand::Place(_) if category != Category::Ordinary => {
+				self.transfer(here, index, place, span, category)?;
+				decision.moves.push(index);
+				Ok(())
+			}
+			_ => Ok(()),
+		}
 	}
 
 	fn category(&self, place: &Place, source: Option<notes::Source>) -> Category {
@@ -323,39 +329,49 @@ impl Analysis<'_> {
 		}
 		if let Some((point, read, alias)) = self.next_use(here, &unit) {
 			let whole = unit.path.len() > read.path.len() && contains(read, &unit);
-			if unique || whole {
-				let name = places::name(self.function, place);
-				let line = self
-					.map
-					.line_col(span.start)
-					.map_or(0, |(line, _)| line + 1);
-				let site = self.notes.statements[point].span();
-				let (code, message) = if let Some(alias) = alias {
-					let alias = &self.function.local(alias).name;
-					(
-						codes::INVALIDATED_REFERENCE,
-						format!(
-							"`{alias}` refers to `{name}` moved on line {line}. Use the reference before the move"
-						),
-					)
-				} else {
-					let fix = if unique {
-						"Use its new owner or replace the moved value"
-					} else {
-						"Copy the field at the move or assign it again before this use"
-					};
-					(
-						codes::MOVED_VALUE,
-						format!("`{name}` may have moved on line {line}. {fix}"),
-					)
-				};
-				return Err(Diagnostic::error(message, site)
-					.with_code(code)
-					.with_related(span, format!("`{name}` moves here")));
-			}
-			return Err(self.cannot_take(place, span, false));
+			return Err(if unique || whole {
+				self.used_after_move(place, span, unique, point, alias)
+			} else {
+				self.cannot_take(place, span, false)
+			});
 		}
 		Ok(())
+	}
+
+	/// Report at the later use, with the move beside it.
+	fn used_after_move(
+		&self,
+		place: &Place,
+		moved: SourceSpan,
+		unique: bool,
+		reader: Point,
+		alias: Option<LocalId>,
+	) -> Diagnostic {
+		let name = places::name(self.function, place);
+		let position = self.map.line_col(moved.start);
+		let line = position.map_or(0, |(line, _)| line + 1);
+		let (code, message) = if let Some(alias) = alias {
+			let alias = &self.function.local(alias).name;
+			(
+				codes::INVALIDATED_REFERENCE,
+				format!(
+					"`{alias}` refers to `{name}` moved on line {line}. Use the reference before the move"
+				),
+			)
+		} else {
+			let fix = if unique {
+				"Use its new owner or replace the moved value"
+			} else {
+				"Copy the field at the move or assign it again before this use"
+			};
+			(
+				codes::MOVED_VALUE,
+				format!("`{name}` may have moved on line {line}. {fix}"),
+			)
+		};
+		Diagnostic::error(message, self.notes.statements[reader].span())
+			.with_code(code)
+			.with_related(moved, format!("`{name}` moves here"))
 	}
 
 	fn cannot_take(&self, place: &Place, span: SourceSpan, unique: bool) -> Diagnostic {

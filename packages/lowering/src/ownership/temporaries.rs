@@ -3,7 +3,9 @@
 //! only when its source can change before the observation.
 
 use fa_checker::checked::{Category, Types};
-use fa_ir::{Block, Constant, Local, Operand, Ownership, Place, Program, Statement, Value};
+use fa_ir::{
+	Block, Constant, Local, LocalId, Operand, Ownership, Place, Program, Statement, Type, Value,
+};
 
 use super::{Flow, Places, has_data, places::overlap, value};
 
@@ -154,32 +156,16 @@ fn prepare(block: &mut Block, locals: &mut [Local], uses: &[Use], sources: &mut 
 			Statement::Borrow { local, .. } if uses[local.index()].lookup => expand = true,
 			_ => {}
 		}
-		// Destructuring saves its input once before selecting fields.
-		// Recover an unchanged place so a field can move independently
-		// of its siblings. Explicit references never enter this table.
-		for input in statement.inputs_mut() {
-			if let Operand::Place(place) = input
-				&& !place.path.is_empty()
-				&& let Some(source) = &sources[place.local.index()]
-				&& place
-					.resolve_from(&locals[place.local.index()].value_type, |_, _| {})
-					.is_some_and(has_data)
-			{
-				let mut field = source.clone();
-				field.path.append(&mut place.path);
-				*place = field;
-			}
-		}
+		recover_fields(statement, locals, sources);
 		let target = match statement {
 			Statement::Declare { local, .. } => *local,
 			Statement::Assign { place, .. } if place.path.is_empty() => place.local,
 			_ => continue,
 		};
-		let local = &locals[target.index()];
-		if !uses[target.index()].eligible || !has_data(&local.value_type) {
+		let usage = uses[target.index()];
+		if !usage.eligible || !has_data(&locals[target.index()].value_type) {
 			continue;
 		}
-		let usage = uses[target.index()];
 		if usage.copied
 			&& matches!(
 				value(statement),
@@ -192,47 +178,84 @@ fn prepare(block: &mut Block, locals: &mut [Local], uses: &[Use], sources: &mut 
 				}
 			}
 		}
-		if !usage.stored
-			&& let Statement::Declare {
-				value: Some(Value::Use(Operand::Place(place))),
-				..
-			} = statement
-		{
-			let ty = &locals[place.local.index()].value_type;
-			let source = place.resolve_from(ty, |_, _| {});
-			if usage.snapshot
-				|| source.is_some_and(|ty| {
-					ty != &local.value_type && matches!(local.value_type, fa_ir::Type::Tagged(_))
-				}) {
-				let copied = Operand::Copy(place.clone());
-				statement.inputs_mut()[0] = copied;
-			} else if source.is_some_and(|ty| {
-				local
-					.value_type
-					.alternatives()
-					.iter()
-					.all(|member| ty.alternatives().contains(member))
-			}) {
-				if source == Some(&local.value_type) && place.indices().next().is_none() {
-					sources[target.index()] = Some(place.clone());
-				}
-				locals[target.index()].ownership = Ownership::Borrowed;
-				*statement = Statement::Borrow {
-					local: target,
-					place: place.clone(),
-					guard: None,
-				};
-			} else if source.is_some() {
-				// Observing a narrower layout needs a read-only projection.
-				// The owner, including its hidden fields, stays in place.
-				locals[target.index()].ownership = Ownership::View;
-			}
+		if !usage.stored {
+			observe(statement, target, usage.snapshot, locals, sources);
 		}
 	}
 
 	if expand {
 		expand_lookups(block, locals, uses);
 	}
+}
+
+/// Destructuring saves its input once before selecting fields. Recover an
+/// unchanged place so a field can move independently of its siblings.
+/// Explicit references never enter this table.
+fn recover_fields(statement: &mut Statement, locals: &[Local], sources: &[Option<Place>]) {
+	for input in statement.inputs_mut() {
+		if let Operand::Place(place) = input
+			&& !place.path.is_empty()
+			&& let Some(source) = &sources[place.local.index()]
+			&& place
+				.resolve_from(&locals[place.local.index()].value_type, |_, _| {})
+				.is_some_and(has_data)
+		{
+			let mut field = source.clone();
+			field.path.append(&mut place.path);
+			*place = field;
+		}
+	}
+}
+
+/// A name that is only read needs no storage of its own. Choose between
+/// a snapshot, a borrow and a read-only view of fewer fields.
+fn observe(
+	statement: &mut Statement,
+	target: LocalId,
+	snapshot: bool,
+	locals: &mut [Local],
+	sources: &mut [Option<Place>],
+) {
+	let Statement::Declare {
+		value: Some(Value::Use(Operand::Place(place))),
+		..
+	} = statement
+	else {
+		return;
+	};
+	let place = place.clone();
+	let observed = &locals[target.index()].value_type;
+	let Some(source) = place.resolve_from(&locals[place.local.index()].value_type, |_, _| {})
+	else {
+		if snapshot {
+			statement.inputs_mut()[0] = Operand::Copy(place);
+		}
+		return;
+	};
+	let loses_tag = source != observed && matches!(observed, Type::Tagged(_));
+	if snapshot || loses_tag {
+		statement.inputs_mut()[0] = Operand::Copy(place);
+		return;
+	}
+	let stored = source.alternatives();
+	let same_layout = observed
+		.alternatives()
+		.iter()
+		.all(|member| stored.contains(member));
+	if !same_layout {
+		// The owner, including its hidden fields, stays in place.
+		locals[target.index()].ownership = Ownership::View;
+		return;
+	}
+	if source == observed && place.indices().next().is_none() {
+		sources[target.index()] = Some(place.clone());
+	}
+	locals[target.index()].ownership = Ownership::Borrowed;
+	*statement = Statement::Borrow {
+		local: target,
+		place,
+		guard: None,
+	};
 }
 
 /// A stored lookup transfers from the actual owner on the success edge.

@@ -1,0 +1,24 @@
+-- An `Integer` and an `Int64` with the same value are equal, also as the keys
+-- and the values of a table.
+type Number = Integer | Int64
+let small: Integer = 5
+let large: Int64 = 5
+let a: Number = small
+let b: Number = large
+let items: Set<Number> = [a, b]
+console.log(a == b, items.size, items)
+let names: Map<Number, String> = [(a, "small"), (b, "large")]
+console.log(names.size, names)
+let one: Map<String, Number> = [("a", a)]
+let other: Map<String, Number> = [("a", b)]
+console.log(one == other)
+type Box = { value: Number, rate: Float | Int64 }
+let boxes: Set<Box> = [{ value = a, rate = 5.0 }, { value = b, rate = 5.0 }, { value = b, rate = large }]
+console.log(boxes.size)
+let list: Array<Number> = [a]
+console.log(list.includes(b), list.indexOf(b))
+-- prints: true 1 [5]
+-- prints: 1 [(5, "large")]
+-- prints: true
+-- prints: 2
+-- prints: true 0

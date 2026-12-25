@@ -1,0 +1,75 @@
+-- prints: [5] 0
+-- prints: true
+-- prints: true [{ count = 5, rate = NaN, other = 5 }, { count = 5, rate = NaN, other = 5 }]
+-- prints: false 0
+-- prints: 2 0 true
+-- prints: true
+-- prints: 2 0 false
+-- prints: false
+file "main.fa"
+layout 0 = { value: Int53 | Int64, rate: Float64, marks: Set<Int53 | Int64>, next: Rec<0>? }
+entry main
+
+function node(value: Int53 | Int64, rate: Float64, mark: Int53 | Int64, next: Rec<0>?): Rec<0> {
+	local marks: Set<Int53 | Int64> = array(mark, 1)
+	local result: Rec<0> = record(value, rate, move(marks), next)
+	return move(result)
+}
+
+function scalars(small: Int53 | Int64, large: Int53 | Int64): Void {
+	local set: Set<Int53 | Int64> = array(small, large)
+	local index: Int53 = key_index(set, large)
+	call console.log(set, index)
+	local first: (String, Int53 | Int64) = record("a", small)
+	local second: (String, Int53 | Int64) = record("a", large)
+	local one: Map<String, Int53 | Int64> = array(first)
+	local other: Map<String, Int53 | Int64> = array(second)
+	local same: Boolean = equal(one, other)
+	call console.log(same)
+}
+
+function records(small: Int53 | Int64, large: Int53 | Int64): Void {
+	local first: { count: Int53 | Int64, rate: Float64, other: Float64 | Int64 } = record(small, NaN, 5.0)
+	local second: { count: Int53 | Int64, rate: Float64, other: Float64 | Int64 } = record(large, NaN, 5.0)
+	local whole: Int64 = 5
+	local third: { count: Int53 | Int64, rate: Float64, other: Float64 | Int64 } = record(large, NaN, whole)
+	local set: Set<{ count: Int53 | Int64, rate: Float64, other: Float64 | Int64 }> = array(first, second)
+	local added: Boolean = call table.put(set, third)
+	call console.log(added, set)
+	local inner: Map<String, Int53 | Int64> = array()
+	local entry: (String, Int53 | Int64) = record("b", small)
+	local fresh: Boolean = call table.put(inner, move(entry))
+	local keys: Set<Map<String, Int53 | Int64>> = array(inner)
+	entry = record("b", large)
+	fresh = call table.put(inner, move(entry))
+	local index: Int53 = key_index(keys, inner)
+	call console.log(fresh, index)
+}
+
+function trees(rate: Float64, small: Int53 | Int64, large: Int53 | Int64): Void {
+	local end: Rec<0> = call node(small, rate, 3, none)
+	local first: Rec<0> = call node(1, rate, small, end)
+	end = call node(large, rate, 3, none)
+	local second: Rec<0> = call node(1, rate, large, end)
+	end = call node(large, rate, 4, none)
+	local third: Rec<0> = call node(1, rate, large, end)
+	local set: Set<Rec<0>> = array(first, second, third)
+	local count: Int53 = length(set)
+	local index: Int53 = key_index(set, second)
+	local same: Boolean = equal(first, second)
+	call console.log(count, index, same)
+	local entry: (String, Rec<0>) = record("a", first)
+	local one: Map<String, Rec<0>> = array(entry)
+	local copied: Map<String, Rec<0>> = copy(one)
+	local unit: Int64 = 1
+	copied[0][1].value = unit
+	local alike: Boolean = equal(one, copied)
+	call console.log(alike)
+}
+
+function main(): Void {
+	call scalars(5, 5)
+	call records(5, 5)
+	call trees(0.5, 5, 5)
+	call trees(NaN, 5, 5)
+}

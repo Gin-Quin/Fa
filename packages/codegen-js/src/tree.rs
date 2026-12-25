@@ -343,6 +343,7 @@ pub enum Helper {
 	Replacement,
 	FilledBytes,
 	EqualBytes,
+	SameFloat,
 	Table,
 	TablePut,
 	ArraySwap,
@@ -396,6 +397,7 @@ impl Helper {
 				| Self::Replacement
 				| Self::FilledBytes
 				| Self::EqualBytes
+				| Self::SameFloat
 				| Self::Table
 				| Self::TablePut
 				| Self::ArraySwap

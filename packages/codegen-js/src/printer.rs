@@ -38,8 +38,11 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	let layouts = (0..program.layouts.definitions().len())
 		.map(|i| program.layouts.reference(i))
 		.collect::<Vec<_>>();
+	let tables = typed_tables(program);
+	let tree_equalities = tables.iter().copied().flat_map(table_comparisons).collect();
 	let mut printer = Printer {
 		layouts: &layouts,
+		tables: &tables,
 		fragments: false,
 		rounds_integers: module.rounds_integers,
 		program,
@@ -66,7 +69,8 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		callbacks: Vec::new(),
 		tree_copies: Vec::new(),
 		tree_views: Vec::new(),
-		tree_equalities: Vec::new(),
+		tree_equalities,
+		child_equality: helpers::name(Helper::TreeEqual),
 		exact_copies: false,
 	};
 	let mut sections = Vec::new();
@@ -154,6 +158,8 @@ struct Reference {
 
 struct Printer<'program> {
 	layouts: &'program [Type],
+	/// The tables that compare their items by type. Their comparisons start `tree_equalities`.
+	tables: &'program [&'program Type],
 	fragments: bool,
 	rounds_integers: bool,
 	program: &'program Program,
@@ -185,7 +191,8 @@ struct Printer<'program> {
 	/// and of its equalities.
 	tree_copies: Vec<(&'program Type, Type)>,
 	tree_views: Vec<(&'program Type, Type)>,
-	tree_equalities: Vec<(&'program Type, &'program Type)>,
+	tree_equalities: Vec<(&'program Type, (&'program Type, bool))>,
+	child_equality: &'static str,
 	/// A generic helper reads every field of these copies: they leave the hidden ones behind.
 	exact_copies: bool,
 }
@@ -227,18 +234,20 @@ impl<'program> Printer<'program> {
 		)
 	}
 
-	/// The comparison of two nodes for each pair. The children wait as those of a copy do.
+	/// The comparison of two nodes for each pair. The children wait for the loop of `$treeEqual`,
+	/// but the keys of a table give their answer at once.
 	fn tree_equality_function(&mut self) -> String {
+		self.child_equality = "$child";
 		self.tree_function(
-			"$treeSame($pair, $node, $peer, $treeEqual)",
+			"$treeSame($pair, $node, $peer, $child)",
 			|printer| &printer.tree_equalities,
-			|printer, target| {
+			|printer, (target, keys)| {
 				let bindings = printer.callbacks.last_mut().expect("bound node");
 				bindings.push(("$peer".into(), target));
 				let [node, peer] = [ITEM.into(), PEER.into()];
 				let source = printer.place_type(&node);
 				let same = crate::translate::Translator::compare_members(
-					Operator::Equal,
+					(Operator::Equal, keys),
 					(&node, source),
 					(&peer, target),
 				);
@@ -289,16 +298,32 @@ impl<'program> Printer<'program> {
 	}
 
 	fn equal_trees(&mut self, sides: &[Expression]) -> String {
-		let [Expression::Place(left), Expression::Place(right)] = sides else {
+		let [
+			Expression::Place(left),
+			Expression::Place(right),
+			Expression::Boolean(keys),
+		] = sides
+		else {
 			unreachable!("two compared places");
 		};
 		let types = [left, right].map(|place| self.place_type(place));
-		let pair = tree_pair(&mut self.tree_equalities, types[0], types[1]);
+		let pair = tree_pair(&mut self.tree_equalities, types[0], (types[1], *keys));
 		format!(
-			"$treeEqual({pair}, {}, {})",
+			"{}({pair}, {}, {})",
+			self.child_equality,
 			self.place(left),
 			self.place(right)
 		)
+	}
+
+	/// What compares two items of a table by their types, when they need it.
+	fn same_items(&mut self, table: &Type) -> Option<String> {
+		let index = self.tables.iter().position(|typed| *typed == table)?;
+		self.helpers.entry(Helper::TreeEqual).or_default();
+		let first = index * COMPARISONS;
+		Some(format!(
+			"(part, left, right) => $treeEqual({first} + part, left, right)"
+		))
 	}
 
 	fn entries(&mut self, module: &Module) {
@@ -1318,7 +1343,9 @@ impl<'program> Printer<'program> {
 				if shape.key().is_some() {
 					self.helpers.entry(Helper::Table).or_default();
 					let map = matches!(shape, Type::Map(_));
-					return format!("$table({array}, {map})");
+					let same = self.same_items(shape);
+					let same = same.map(|same| format!(", {same}")).unwrap_or_default();
+					return format!("$table({array}, {map}{same})");
 				}
 				(array, PRIMARY)
 			}
@@ -1870,7 +1897,11 @@ impl<'program> Printer<'program> {
 			let copy = self.copy_array(&selected, None, target);
 			if expected.value_type.key().is_some() {
 				let map = matches!(expected.value_type, Type::Map(_));
-				return format!("Object.assign({copy}, {{ $map: {map} }})");
+				let same = self.same_items(expected.value_type);
+				let same = same
+					.map(|same| format!(", $same: {same}"))
+					.unwrap_or_default();
+				return format!("Object.assign({copy}, {{ $map: {map}{same} }})");
 			}
 			return copy;
 		}
@@ -1938,6 +1969,56 @@ fn data_records<'a>(
 	let mut records = crate::tree::copied_records(source, target);
 	let (given, expected) = records.next().expect("accepted data");
 	(place, given, expected)
+}
+
+/// The tables whose items have an integer that can be a number or a bigint. The integers `5` and
+/// `5n` are equal in `Integer | Int64` and differ in `Integer | BigInt`: only the type tells.
+fn typed_tables(program: &Program) -> Vec<&Type> {
+	let mut tables = Vec::new();
+	crate::names::visit_program_records(program, &mut |record| {
+		let table = record.value_type;
+		if table.key().is_some()
+			&& !tables.contains(&table)
+			&& has_two_integers(table, &mut Vec::new())
+		{
+			tables.push(table);
+		}
+	});
+	tables
+}
+
+fn has_two_integers<'a>(value_type: &'a Type, recursive: &mut Vec<&'a Type>) -> bool {
+	if value_type.both_integer_kinds() {
+		return true;
+	}
+	value_type.alternatives().iter().any(|member| {
+		if matches!(member, Type::Recursive(_)) {
+			if recursive.contains(&member) {
+				return false;
+			}
+			recursive.push(member);
+		}
+		member
+			.records()
+			.flat_map(|record| record.slots(1))
+			.any(|(_, part)| has_two_integers(part, recursive))
+	})
+}
+
+const COMPARISONS: usize = 3;
+
+/// Two keys, two values, and two values inside a key. A set has no value to compare.
+fn table_comparisons(table: &Type) -> [(&Type, (&Type, bool)); COMPARISONS] {
+	let key = table.key().expect("table");
+	let value = match table {
+		Type::Map(entry) => &entry.fields().expect("map entry")[1].value_type,
+		_ => key,
+	};
+	[
+		(key, (key, true)),
+		(value, (value, false)),
+		(value, (value, true)),
+	]
 }
 
 /// The position of a pair of recursive types, which the generated functions share.

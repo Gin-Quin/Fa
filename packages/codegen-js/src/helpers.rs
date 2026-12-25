@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 59] = [
+pub const NAMES: [&str; 60] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -47,6 +47,7 @@ pub const NAMES: [&str; 59] = [
 	"$replacement",
 	"$filledBytes",
 	"$equalBytes",
+	"$sameFloat",
 	"$table",
 	"$tablePut",
 	"$arraySwap",
@@ -113,9 +114,18 @@ const FILLED_BYTES: &str = r#"function $filledBytes(length, value) {
 }
 "#;
 
-const TABLE: &str = r#"function $table(items, map) {
+/// The equality of two keys: NaN is the same key as itself.
+const SAME_FLOAT: &str = r#"function $sameFloat(left, right) {
+	return left === right || left !== left && right !== right;
+}
+"#;
+
+// `same` compares two items by their types, when an integer of a key or a value can be a number or
+// a bigint: 0 for two keys, 1 for two values, 2 for two values inside a key.
+const TABLE: &str = r#"function $table(items, map, same) {
 	const entries = [];
 	entries.$map = map;
+	entries.$same = same;
 	for (const item of items) $tablePut(entries, item);
 	return entries;
 }
@@ -238,7 +248,10 @@ const TREE_TEXT: &str = r#"function $treeText(layout, value) {
 "#;
 
 const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
-	return entries.findIndex(item => $tableEqual(entries.$map ? item[0] : item, key, true));
+	return entries.findIndex(item => {
+		const own = entries.$map ? item[0] : item;
+		return entries.$same ? entries.$same(0, own, key) : $tableEqual(own, key, true);
+	});
 }
 "#;
 
@@ -261,7 +274,9 @@ const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
 			for (const item of a) {
 				const index = $keyIndex(b, a.$map ? item[0] : item);
 				if (index < 0) return false;
-				if (a.$map) pending.push([item[1], b[index][1]]);
+				if (!a.$map) continue;
+				if (!a.$same) pending.push([item[1], b[index][1]]);
+				else if (!a.$same(key ? 2 : 1, item[1], b[index][1])) return false;
 			}
 			continue;
 		}
@@ -611,6 +626,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Utf8Length => return UTF8_LENGTH.to_string(),
 		Helper::Replacement => return REPLACEMENT.to_string(),
 		Helper::FilledBytes => return FILLED_BYTES.to_string(),
+		Helper::SameFloat => return SAME_FLOAT.to_string(),
 		Helper::Table => return TABLE.to_string(),
 		Helper::TablePut => return TABLE_PUT.to_string(),
 		Helper::ArraySwap => return ARRAY_SWAP.to_string(),

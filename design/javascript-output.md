@@ -183,6 +183,8 @@ A tagged alternative tests its number. Optional chaining protects the read on `u
 
 `$tableEqual` compares tables independently of insertion order. It uses SameValueZero recursively for keys, so both zeros agree and `NaN` matches itself. Ordinary map values keep IEEE comparison unless the entire map is part of a key. A shared object can have more fields than its type, so the stored keys and both sides of a comparison are [exact copies](../conformance/level-2/tables/hidden-fields.fa). The searched key can stay shared, since only the fields of the stored key are read. [Private fields](../conformance/ir/level-2/private-field.ir) retain their `#` prefix in storage and copies. Equality and printing omit them.
 
+The integers `5` and `5n` are equal in `Integer | Int64` and differ in `Float | Int64`, which `$tableEqual` cannot know. A table whose key or value holds an integer with [both representations](../conformance/ir/level-3/two-integer-kinds.ir) carries a function `$same`, which compares its items by their types with a case of `$treeSame`.
+
 **A tuple is an array**, since the IR writes it as a record whose fields are named by their positions (`fa_ir::is_tuple`): the literal lists the items in order, a step is the [path of the IR](intermediate-representation.md#24-operands-and-constants) `pair[0]`, and every rule below on records holds for tuples as it is.
 
 **A record literal lists every field in order.** An absent optional field stays in the object with the value `undefined`. A computed key `["__proto__"]` defines an ordinary field where a bare key would set the prototype. Assigning a field alone leaves the local binding `const`.

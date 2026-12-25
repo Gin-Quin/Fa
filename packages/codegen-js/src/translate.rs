@@ -1244,32 +1244,39 @@ impl<'program> Translator<'program> {
 			return Expression::binary(operator, left, right);
 		};
 		Self::compare(
-			operator,
+			(operator, false),
 			(left_place, self.place_type(left_place)),
 			(right_place, self.place_type(right_place)),
 		)
 	}
 
+	/// The flag tells that the values belong to two keys, where NaN is the same as itself.
 	fn compare(
-		operator: Operator,
+		(operator, keys): (Operator, bool),
 		(left_place, left_type): (&Place, &Type),
 		(right_place, right_type): (&Place, &Type),
 	) -> Expression {
 		if left_type.recursive_member() && right_type.recursive_member() {
 			let sides = [left_place, right_place].map(|place| Expression::Place(place.clone()));
-			let same = helper_call(Helper::TreeEqual, sides.into(), false);
+			let [left, right] = sides;
+			let sides = vec![left, right, Expression::Boolean(keys)];
+			let same = helper_call(Helper::TreeEqual, sides, false);
 			return if operator == Operator::Equal {
 				same
 			} else {
 				same.negated()
 			};
 		}
-		Self::compare_members(operator, (left_place, left_type), (right_place, right_type))
+		Self::compare_members(
+			(operator, keys),
+			(left_place, left_type),
+			(right_place, right_type),
+		)
 	}
 
 	/// The children of two recursive values are compared by `$treeEqual`.
 	pub fn compare_members(
-		operator: Operator,
+		(operator, keys): (Operator, bool),
 		(left_place, left_type): (&Place, &Type),
 		(right_place, right_type): (&Place, &Type),
 	) -> Expression {
@@ -1277,11 +1284,12 @@ impl<'program> Translator<'program> {
 			.shared(right_type)
 			.any(|(member, _)| member.fields().is_none());
 		let direct = || {
-			scalar_equality(
-				operator,
-				(Expression::Place(left_place.clone()), left_type),
-				(Expression::Place(right_place.clone()), right_type),
-			)
+			let [left, right] =
+				[left_place, right_place].map(|place| Expression::Place(place.clone()));
+			if keys && left_type.float().is_some() && right_type.float().is_some() {
+				return helper_call(Helper::SameFloat, vec![left, right], false);
+			}
+			scalar_equality(operator, (left, left_type), (right, right_type))
 		};
 		let mut result = scalar.then(direct);
 		for (first, second) in left_type.shared_records(right_type) {
@@ -1292,14 +1300,14 @@ impl<'program> Translator<'program> {
 			} else {
 				(right, left)
 			};
-			result = Some(Self::record_equality(operator, left, right, result));
+			result = Some(Self::record_equality((operator, keys), left, right, result));
 		}
 		result.unwrap_or_else(direct)
 	}
 
 	/// Read the accepting record's fields only after both kind tests succeed.
 	fn record_equality(
-		operator: Operator,
+		(operator, keys): (Operator, bool),
 		(left, left_type, first): (&Place, &Type, fa_ir::Record),
 		(right, right_type, second): (&Place, &Type, fa_ir::Record),
 		otherwise: Option<Expression>,
@@ -1323,15 +1331,16 @@ impl<'program> Translator<'program> {
 					tree::copied(place, first.value_type, true)
 				}
 			};
-			let test = helper_call(
-				if is_bytes {
-					Helper::EqualBytes
-				} else {
-					Helper::TableEqual
-				},
-				vec![side(left), side(right)],
-				false,
-			);
+			let mut sides = vec![side(left), side(right)];
+			let helper = if is_bytes {
+				Helper::EqualBytes
+			} else {
+				if keys {
+					sides.push(Expression::Boolean(true));
+				}
+				Helper::TableEqual
+			};
+			let test = helper_call(helper, sides, false);
 			tests.push(if equal { test } else { test.negated() });
 		}
 		if let (Type::Array(left_item, _), Type::Array(right_item, _)) =
@@ -1343,7 +1352,7 @@ impl<'program> Translator<'program> {
 				Expression::Length(Box::new(Expression::Place(right.clone()))),
 			));
 			let body = Self::compare(
-				operator,
+				(operator, keys),
 				(&tree::ITEM.into(), left_item),
 				(&tree::PEER.into(), right_item),
 			);
@@ -1367,7 +1376,7 @@ impl<'program> Translator<'program> {
 				.position_in(second.fields, index)
 				.expect("validated field");
 			let test = Self::compare(
-				operator,
+				(operator, keys),
 				(&field_place(left, first.offset + index), &member.value_type),
 				(
 					&field_place(right, second.offset + position),

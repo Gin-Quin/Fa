@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use fa_ir::{FunctionId, Kind, LocalId, Program, Type};
+use fa_ir::{FunctionId, Kind, LocalId, Program, Record, Type};
 
 use crate::helpers;
 
@@ -82,18 +82,29 @@ const GLOBALS: [&str; 15] = [
 	"Intl",
 ];
 
-fn collect_tags(value_type: &Type, tags: &mut BTreeSet<String>) {
+/// Visit each record that a value of this type can hold, down to the recursive members.
+fn visit_records<'a>(value_type: &'a Type, visit: &mut impl FnMut(Record<'a>)) {
 	for record in value_type
 		.alternatives()
 		.iter()
 		.filter(|ty| !matches!(ty, Type::Recursive(_)))
 		.flat_map(Type::records)
 	{
-		if let Kind::Tagged(tag) = record.kind() {
-			tags.insert(tag.into());
-		}
+		visit(record);
 		for (_, value_type) in record.slots(1) {
-			collect_tags(value_type, tags);
+			visit_records(value_type, visit);
+		}
+	}
+}
+
+pub fn visit_program_records<'a>(program: &'a Program, visit: &mut impl FnMut(Record<'a>)) {
+	for definition in program.layouts.definitions() {
+		visit_records(definition, visit);
+	}
+	for function in &program.functions {
+		visit_records(&function.result, visit);
+		for local in &function.locals {
+			visit_records(&local.value_type, visit);
 		}
 	}
 }
@@ -131,15 +142,11 @@ impl Names {
 			})
 			.collect();
 		let mut tags = BTreeSet::new();
-		for definition in program.layouts.definitions() {
-			collect_tags(definition, &mut tags);
-		}
-		for function in &program.functions {
-			collect_tags(&function.result, &mut tags);
-			for local in &function.locals {
-				collect_tags(&local.value_type, &mut tags);
+		visit_program_records(program, &mut |record| {
+			if let Kind::Tagged(tag) = record.kind() {
+				tags.insert(tag.into());
 			}
-		}
+		});
 		Names {
 			functions,
 			locals,

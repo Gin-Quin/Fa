@@ -1834,7 +1834,8 @@ fn exact_key(table: &Type, item: &Type, value: Expression) -> Expression {
 	}
 }
 
-/// A record may be shared only when all of its numeric fields keep their representation.
+/// A record may be shared only when its numeric fields and the data of its members keep their
+/// representation.
 pub fn converts_fields(source: &Type, target: &Type) -> bool {
 	converts_pair(source, target, &mut Vec::new())
 }
@@ -1851,6 +1852,9 @@ fn converts_pair<'a>(
 		recursive.push((source, target));
 	}
 	tree::copied_records(source, target).any(|(given, expected)| {
+		if tree::inline_data(given.value_type) != tree::inline_data(expected.value_type) {
+			return true;
+		}
 		if let (Type::Array(given), Type::Array(expected)) = (given.value_type, expected.value_type)
 		{
 			return converts_number(given, expected) || converts_pair(given, expected, recursive);

@@ -1,8 +1,8 @@
 //! The JavaScript the generator writes, as a tree: only what the output uses.
 
 use fa_ir::{
-	Builtin, Float64, FloatFunction, FunctionId, Label, LocalId, Member, ModuleId, Place, Record,
-	Type,
+	Builtin, Float64, FloatFunction, FunctionId, Kind, Label, LocalId, Member, ModuleId, Place,
+	Record, Type,
 };
 
 /// A function of the program, or the statements of the entry written at the top level.
@@ -437,6 +437,11 @@ pub fn copied_records<'a>(
 	source
 		.shared_records(target)
 		.filter(|(given, expected)| expected.value_type.accepts(given.value_type))
+}
+
+/// Object data shares its enclosing object's fields. All other data uses the field `value`.
+pub fn inline_data(shape: &Type) -> bool {
+	matches!(shape, Type::Tagged(member) if member.data().and_then(Type::kind) == Some(Kind::Object))
 }
 
 /// The value, copied for a receiver of the type `target` around each place it may give. An

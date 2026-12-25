@@ -12,7 +12,7 @@ use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
 use crate::tree::{
 	Callee, Expression, Function, Helper, ITEM, Iteration, Module, Operator, Read, Source,
-	Statement, TemplatePart,
+	Statement, TemplatePart, inline_data,
 };
 
 const TREE_COPY: (&str, &str) = ("$treeCopy(", ")");
@@ -1779,14 +1779,15 @@ impl<'program> Printer<'program> {
 		}
 		let mut data;
 		let tag = given.value_type.kind();
-		let (place, given, expected) = if inline_data(given.value_type) {
+		let [from_inline, to_inline] =
+			[given, expected].map(|record| inline_data(record.value_type));
+		let (place, given, expected) = if to_inline {
 			data = place.clone();
 			data.push_field(given.offset);
-			(
-				&data,
-				given.fields[0].value_type.record().unwrap(),
-				expected.fields[0].value_type.record().unwrap(),
-			)
+			let types = [given, expected].map(|record| &record.fields[0].value_type);
+			let records = crate::tree::copied_records(types[0], types[1]).next();
+			let (given, expected) = records.expect("accepted data");
+			(&data, given, expected)
 		} else {
 			(place, given, expected)
 		};
@@ -1799,11 +1800,18 @@ impl<'program> Printer<'program> {
 			&& !self.exact_copies
 			&& !(tuple && fields.iter().any(is_record));
 		let mut entries = Vec::new();
-		if spread {
-			entries.push(format!("...{source}"));
-		} else if let Some(Kind::Tagged(name)) = tag {
+		// Data taken out of `value` has no tag to spread.
+		if let Some(Kind::Tagged(name)) = tag
+			&& !(spread && (from_inline || !to_inline))
+		{
 			entries.push(format!("$t: {}", self.names.tag(name)));
 		}
+		if spread {
+			entries.push(format!("...{source}"));
+		}
+		// Data that leaves its object must not take the tag along.
+		let outer = self.exact_copies;
+		self.exact_copies |= from_inline && !to_inline;
 		for (index, field) in fields.iter().enumerate() {
 			if spread && !is_record(field) {
 				continue;
@@ -1820,6 +1828,7 @@ impl<'program> Printer<'program> {
 				property(&field.name, value)
 			});
 		}
+		self.exact_copies = outer;
 		let entries = entries.join(", ");
 		if tuple {
 			format!("[{entries}]")
@@ -1840,11 +1849,6 @@ fn tree_pair<'program>(
 		pairs.push((source, target.clone()));
 		pairs.len() - 1
 	})
-}
-
-/// Object data shares its enclosing object's fields. All other data uses the field `value`.
-fn inline_data(shape: &Type) -> bool {
-	matches!(shape, Type::Tagged(member) if member.data().and_then(Type::kind) == Some(Kind::Object))
 }
 
 fn property(name: &str, value: String) -> String {

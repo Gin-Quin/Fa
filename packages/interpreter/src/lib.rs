@@ -321,13 +321,15 @@ enum Datum<'run> {
 	None,
 }
 
-impl PartialEq for Datum<'_> {
-	fn eq(&self, other: &Self) -> bool {
-		self.equal(other, false)
-	}
+/// Two values to compare, and whether an enumeration equals the integer of its member.
+type Pair<'a, 'run> = (&'a Datum<'run>, &'a Datum<'run>, bool);
+
+/// A type that holds both numeric kinds keeps an enumeration and an integer apart.
+fn compares_members(left: &Type, right: &Type) -> bool {
+	!left.both_numeric_kinds() && !right.both_numeric_kinds()
 }
 
-impl Datum<'_> {
+impl<'run> Datum<'run> {
 	fn pair(&self) -> (&Self, &Self) {
 		let Self::Record(_, fields) = self else {
 			unreachable!("validated map entry")
@@ -344,18 +346,15 @@ impl Datum<'_> {
 	}
 
 	fn key_index(&self, shape: &Type, entries: &[Self]) -> Option<usize> {
-		entries
-			.iter()
-			.position(|entry| self.equal(entry.key(shape), true))
+		(entries.iter()).position(|entry| Self::equal((self, entry.key(shape), false), true))
 	}
 
 	/// Set items and map keys compare by SameValueZero at every depth.
 	/// A map value inherits the mode of the enclosing comparison.
-	fn equal(&self, other: &Self, key: bool) -> bool {
+	fn equal<'a>(mut pair: Pair<'a, 'run>, key: bool) -> bool {
 		let mut pending = Vec::new();
-		let mut pair = (self, other);
 		loop {
-			if !pair.0.equal_node(pair.1, key, &mut pending) {
+			if !Self::equal_node(pair, key, &mut pending) {
 				return false;
 			}
 			let Some(next) = pending.pop() else {
@@ -366,21 +365,16 @@ impl Datum<'_> {
 	}
 
 	fn equal_node<'a>(
-		&'a self,
-		other: &'a Self,
+		(one, other, members): Pair<'a, 'run>,
 		key: bool,
-		pending: &mut Vec<(&'a Self, &'a Self)>,
+		pending: &mut Vec<Pair<'a, 'run>>,
 	) -> bool {
-		match (self, other) {
-			(
-				Self::Integer(_, Some(Type::Enumeration(_))),
-				Self::Integer(_, Some(Type::Integer(_))),
-			)
-			| (
-				Self::Integer(_, Some(Type::Integer(_))),
-				Self::Integer(_, Some(Type::Enumeration(_))),
-			) => false,
-			(Self::Integer(left, _), Self::Integer(right, _)) => left == right,
+		match (one, other) {
+			(Self::Integer(left, a), Self::Integer(right, b)) => {
+				let [named, other_named] =
+					[a, b].map(|storage| matches!(storage, Some(Type::Enumeration(_))));
+				left == right && (members || named == other_named)
+			}
 			(Self::Flags(left, a), Self::Flags(right, b)) => a == b && left == right,
 			(Self::Big(left), Self::Big(right)) => left.value == right.value,
 			(Self::Rounded(left), Self::Rounded(right)) => left == right,
@@ -393,13 +387,18 @@ impl Datum<'_> {
 			(Self::Text(left), Self::Text(right)) => left.value == right.value,
 			(Self::None, Self::None) => true,
 			(Self::Record(left, first), Self::Record(right, second))
-				if self.kind() == other.kind() =>
+				if one.kind() == other.kind() =>
 			{
 				if matches!(left, Type::Array(_) | Type::Bytes) {
 					if first.value.len() != second.value.len() {
 						return false;
 					}
-					pending.extend(first.value.iter().zip(second.value.iter()).rev());
+					// A byte is always an integer.
+					let [item, other_item] =
+						[left, right].map(|shape| shape.sequence_item().unwrap_or(shape));
+					let members = compares_members(item, other_item);
+					let pairs = first.value.iter().zip(second.value.iter()).rev();
+					pending.extend(pairs.map(|(item, other)| (item, other, members)));
 					return true;
 				}
 				if left.key().is_some() {
@@ -411,6 +410,7 @@ impl Datum<'_> {
 										pending.push((
 											entry.pair().1,
 											second.value[position].pair().1,
+											false,
 										));
 									}
 									true
@@ -428,7 +428,11 @@ impl Datum<'_> {
 				for (index, field) in fields.iter().enumerate().rev() {
 					if !field.is_private() {
 						let position = field.position_in(given, index).expect("validated field");
-						pending.push((&first.value[index], &second.value[position]));
+						pending.push((
+							&first.value[index],
+							&second.value[position],
+							compares_members(&field.value_type, &given[position].value_type),
+						));
 					}
 				}
 				true
@@ -2241,6 +2245,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 						.map_or(-1, |i| i as i128);
 					return self.integer_result(target, position.into(), overflow);
 				}
+				let operands = [left, right];
 				let (left, right) = (self.read(left)?, self.read(right)?);
 				match (operator, left, right) {
 					(FlagUnion, Flags(left, paths), Flags(right, _)) => Flags(left | right, paths),
@@ -2248,8 +2253,12 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 						Flags(left & !right, paths)
 					}
 					(FlagSubset, Flags(left, _), Flags(right, _)) => Boolean(left & right == left),
-					(Equal, left, right) => Boolean(left == right),
-					(NotEqual, left, right) => Boolean(left != right),
+					(Equal | NotEqual, left, right) => {
+						let members =
+							!(operands.iter()).any(|side| self.has_both_numeric_kinds(side));
+						let equal = Datum::equal((&left, &right, members), false);
+						Boolean(equal == (*operator == Equal))
+					}
 					(Less, left, right) => Boolean(left.compare(&right, Ordering::is_lt)),
 					(LessOrEqual, left, right) => Boolean(left.compare(&right, Ordering::is_le)),
 					(Greater, left, right) => Boolean(left.compare(&right, Ordering::is_gt)),
@@ -2382,6 +2391,12 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		let operator = (operator.arithmetic()).expect("validated big integer arithmetic");
 		let bits = big_integers::largest_size(operator, left, right);
 		self.big_value(bits, || big_integers::compute(operator, left, right))
+	}
+
+	fn has_both_numeric_kinds(&self, operand: &Operand) -> bool {
+		let place = operand.place();
+		let value_type = place.and_then(|place| place.value_type(self.function));
+		value_type.is_some_and(Type::both_numeric_kinds)
 	}
 
 	fn wide(&self, operand: &Operand) -> bool {

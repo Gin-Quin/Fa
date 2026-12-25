@@ -6,6 +6,7 @@ use crate::convention::{Convention, Return, Slots};
 use crate::function::Body;
 use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Machine, Word};
+use crate::module::Writer;
 use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
@@ -171,26 +172,10 @@ impl<'a> Body<'_, 'a> {
 		match (ownership, operand) {
 			(Ownership::Borrowed, _) if scalar => self.read(operand, value_type),
 			(Ownership::Owned, _) if scalar => self.take(operand, value_type),
-			(Ownership::Mutable, Operand::Borrow(place)) => {
+			(Ownership::Mutable, Operand::Borrow(place))
+			| (Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place)) => {
 				let (address, stored) = self.designate(place)?;
-				if let Some(address) = self.writer.alternative(&address, stored, value_type) {
-					return Ok(address);
-				}
-				let slot = self.lend_as(&address, stored, value_type)?;
-				endings.push(Ending::Return {
-					lent: (value_type, slot.clone()),
-					owner: (stored, address),
-				});
-				Ok(slot)
-			}
-			(Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place)) => {
-				let (address, stored) = self.locate(place)?;
-				if let Some(address) = self.writer.alternative(&address, stored, value_type) {
-					return Ok(address);
-				}
-				let slot = self.lend_as(&address, stored, value_type)?;
-				endings.push(Ending::ReleaseLent(stored, value_type, slot.clone()));
-				Ok(slot)
+				(self.writer).lend_argument(address, stored, (ownership, value_type), endings)
 			}
 			(ownership, _) => {
 				let slot = self.writer.temporary(value_type);
@@ -203,13 +188,6 @@ impl<'a> Body<'_, 'a> {
 		}
 	}
 
-	/// Lends a value in a slot of another type.
-	fn lend_as(&mut self, address: &Word, stored: &Type, value_type: &Type) -> Result<Word> {
-		let slot = self.writer.temporary(value_type);
-		(self.writer).transfer(Transfer::Lend, stored, address, value_type, &slot)?;
-		Ok(slot)
-	}
-
 	fn end_all(&mut self, endings: &[Ending]) -> Result<()> {
 		(endings.iter()).try_for_each(|ending| self.end(ending))
 	}
@@ -217,18 +195,13 @@ impl<'a> Body<'_, 'a> {
 	/// Does what the end of a call or of a block asks for a value.
 	pub fn end(&mut self, ending: &Ending) -> Result<()> {
 		match ending {
-			Ending::Release(value_type, slot) => self.writer.release(value_type, slot),
-			Ending::ReleaseLent(from, to, slot) => self.writer.release_lent(from, to, slot),
-			Ending::Return { lent, owner } => {
-				let ((from, slot), (to, address)) = (lent, owner);
-				(self.writer).transfer(Transfer::Return, from, slot, to, address)
-			}
 			Ending::Destroy(local, destructor) => self.destroy_local(*local, *destructor),
 			Ending::DestroyChildren(waiting) => {
 				let waiting = std::slice::from_ref(waiting);
 				self.writer.call(&runtime::CLOSE_DESTRUCTOR, waiting);
 				Ok(())
 			}
+			_ => self.writer.end_loan(ending),
 		}
 	}
 
@@ -296,5 +269,50 @@ impl<'a> Body<'_, 'a> {
 			self.writer.release(errors, place)?;
 		}
 		self.fail()
+	}
+}
+
+impl Writer<'_, '_> {
+	/// What a parameter receives for the value at an address, which is null for a reference to
+	/// nothing. A value of another type is lent in a slot.
+	pub fn lend_argument<'t>(
+		&mut self,
+		address: Word,
+		stored: &'t Type,
+		(ownership, value_type): (Ownership, &'t Type),
+		endings: &mut Vec<Ending<'t>>,
+	) -> Result<Word> {
+		if let Some(address) = self.alternative(&address, stored, value_type) {
+			return Ok(address);
+		}
+		let slot = self.temporary(value_type);
+		if value_type.has_none() && !stored.has_none() {
+			self.lend_optional(stored, &address, value_type, &slot)?;
+		} else {
+			self.transfer(Transfer::Lend, stored, &address, value_type, &slot)?;
+		}
+		endings.push(match ownership {
+			Ownership::Mutable => Ending::Return {
+				lent: (value_type, slot.clone()),
+				owner: (stored, address),
+			},
+			_ => Ending::ReleaseLent(stored, value_type, slot.clone()),
+		});
+		Ok(slot)
+	}
+
+	/// Ends what a call lent.
+	pub fn end_loan(&mut self, ending: &Ending) -> Result<()> {
+		match ending {
+			Ending::Release(value_type, slot) => self.release(value_type, slot),
+			Ending::ReleaseLent(from, to, slot) => self.release_lent(from, to, slot),
+			Ending::Return { lent, owner } => {
+				let ((from, slot), (to, address)) = (lent, owner);
+				self.transfer(Transfer::Return, from, slot, to, address)
+			}
+			Ending::Destroy(..) | Ending::DestroyChildren(_) => {
+				unreachable!("only a body destroys")
+			}
+		}
 	}
 }

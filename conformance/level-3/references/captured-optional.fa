@@ -1,0 +1,24 @@
+type Row = { id: Integer, name: String }
+function twice = (step: () => Void) => {
+	step()
+	step()
+}
+function mark = (id: Integer) => {
+	mutable rows = [Row { id = 1, name = "a" }, Row { id = 2, name = "b" }]
+	use found = rows.find((row) => row.id == id)
+	twice(() => {
+		if found != none { found.name += "!" } else { console.log("absent") }
+	})
+	twice(() => console.log(found))
+	console.log(rows)
+}
+mark(2)
+-- prints: { id = 2, name = "b!!" }
+-- prints: { id = 2, name = "b!!" }
+-- prints: [{ id = 1, name = "a" }, { id = 2, name = "b!!" }]
+mark(3)
+-- prints: absent
+-- prints: absent
+-- prints: none
+-- prints: none
+-- prints: [{ id = 1, name = "a" }, { id = 2, name = "b" }]

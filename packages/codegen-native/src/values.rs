@@ -7,6 +7,7 @@ use crate::function::Body;
 use crate::integers::{Bounded, Operation};
 use crate::layout::{Layout, field_offset, integers};
 use crate::llvm::Word;
+use crate::module::module_value;
 use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
@@ -46,6 +47,22 @@ impl Body<'_, '_> {
 					(self.writer).transfer(Transfer::Move, from, &result, to, target)?;
 					self.writer.release(from, &result)
 				}
+			}
+			Value::Module(id) => {
+				let from = &self.writer.module.program.modules[id.index()];
+				(self.writer).transfer(Transfer::Copy, from, &module_value(*id), to, target)
+			}
+			Value::Arguments => {
+				let (array, _) = to.array().expect("validated destination");
+				let arguments = self.writer.select(to, array.kind(), target);
+				// The argument of a test program selects the test.
+				if self.writer.module.program.tests.is_empty() {
+					self.writer.call(&runtime::ARGUMENTS, &[arguments]);
+				} else {
+					let size = Layout::of(array.value_type).size;
+					self.writer.clear(&arguments, size);
+				}
+				Ok(())
 			}
 			Value::Slice(operands) => self.slice(operands, to, target),
 			Value::Unary {

@@ -38,6 +38,9 @@ const fn stop(name: &'static str, parameters: &'static [Machine]) -> Function {
 	}
 }
 
+pub const ARGUMENTS: Function = function("fa_arguments", None, &[POINTER]);
+pub const TEST_INDEX: Function = function("fa_test_index", Some(WORD), &[]);
+
 pub const RELEASE: Function = function("fa_release", None, &[POINTER]);
 
 pub const ALLOCATE_ITEMS: Function = function("fa_allocate_items", Some(POINTER), &[WORD, WORD]);
@@ -75,7 +78,7 @@ pub const POWER: Function = function("fa_power", None, &[POINTER; 3]);
 pub const POWER_MODULO: Function = function("fa_power_modulo", None, &[POINTER; 4]);
 
 pub const STOP: Function = stop("fa_stop", &[POINTER, POINTER]);
-pub const STOP_PRINTED: Function = stop("fa_stop_printed", &[POINTER]);
+pub const ASSERTION_FAILED: Function = stop("fa_assertion_failed", &[POINTER, BOOLEAN]);
 pub const STOP_OVERFLOW: Function = stop(
 	"fa_stop_overflow",
 	&[OPERATOR, POINTER, POINTER, POINTER, POINTER],

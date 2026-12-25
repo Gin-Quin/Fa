@@ -18,7 +18,7 @@ pub unsafe extern "C" fn fa_encode_utf8(text: Text, target: &mut MaybeUninit<Arr
 	// SAFETY: the caller lends the string.
 	let mut encoded = unsafe { bytes(text) }.to_vec();
 	replace_surrogates(&mut encoded);
-	target.write(Array::of_bytes(&encoded));
+	target.write(Array::of(&encoded));
 }
 
 /// The text of bytes in UTF-8. Otherwise writes the position of the first byte that is not, and
@@ -75,7 +75,7 @@ mod tests {
 
 	/// The text of the bytes, or the position of the first invalid one, then the lossy text.
 	fn decoded(data: &[u8]) -> (Result<Vec<u8>, usize>, Vec<u8>) {
-		let array = Array::of_bytes(data);
+		let array = Array::of(data);
 		let mut position = MaybeUninit::uninit();
 		// SAFETY: the array and the strings are new, each released once.
 		unsafe {

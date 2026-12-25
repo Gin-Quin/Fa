@@ -1,14 +1,14 @@
 //! One function of the program: its frame, its blocks and what each exit releases.
 
 use fa_ir::{
-	Assertion, Block, Function, FunctionId, Label as LoopLabel, LocalId, Operand, Ownership,
-	Statement, Type, Value,
+	Assertion, Block, Function, FunctionId, Label as LoopLabel, LocalId, ModuleId, Operand,
+	Ownership, Statement, Type, Value,
 };
 
 use crate::convention::{Convention, Return};
 use crate::layout::Layout;
-use crate::llvm::{BOOLEAN, Label, Machine, Word};
-use crate::module::{Module, Writer};
+use crate::llvm::{Label, Word};
+use crate::module::{Module, Writer, module_value};
 use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
@@ -20,6 +20,8 @@ pub struct Body<'module, 'a> {
 	convention: Convention,
 	/// The address of each local declared so far.
 	slots: Vec<Option<Word>>,
+	/// The locals that other functions reach as module values.
+	exposed: Vec<(LocalId, ModuleId)>,
 	/// The blocks that hold the current statement, from the body of the function.
 	scopes: Vec<Scope>,
 }
@@ -51,6 +53,7 @@ pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 		function,
 		convention: Convention::of(function),
 		slots: vec![None; function.locals.len()],
+		exposed: exposed(&function.body),
 		scopes: vec![Scope::default()],
 	};
 	body.receive_parameters()?;
@@ -61,46 +64,6 @@ pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	}
 	let header = body.convention.to_string();
 	body.writer.finish(header);
-	Ok(())
-}
-
-/// Writes the function that the runtime calls, which gives the status of the program.
-pub fn write_entry(module: &mut Module<'_>) -> Result<()> {
-	let entry = module.program.function(module.program.entry);
-	let convention = Convention::of(entry);
-	let symbol = &convention.symbol;
-	let mut writer = module.writer();
-	let status = match (&entry.errors, convention.result) {
-		(Some(errors), result) => {
-			let error = writer.temporary(errors);
-			let slot = writer.temporary(&entry.result);
-			let call = format!("call ptr {symbol}({slot}, {error})");
-			let failure = writer.result(Machine::Pointer, call);
-			let [success, failed] = [(); 2].map(|()| writer.label());
-			let succeeded = writer.result(BOOLEAN, format_args!("icmp eq {failure}, null"));
-			writer.branch(&succeeded, &success, &failed);
-			writer.place(&failed);
-			writer.print_literal("error: ");
-			writer.print(Context::Alone, errors, &error)?;
-			writer.call(&runtime::WRITE_LINE, &[Word::boolean(true)]);
-			writer.close("ret i32 1");
-			writer.place(&success);
-			(result == Return::Slot).then(|| writer.load(Machine::Integer(64), &slot))
-		}
-		(None, Return::Register(machine)) => {
-			Some(writer.result(machine, format_args!("call {machine} {symbol}()")))
-		}
-		(None, _) => {
-			writer.emit(format_args!("call void {symbol}()"));
-			None
-		}
-	};
-	let status = match status {
-		Some(status) => writer.result(Machine::Integer(32), format_args!("trunc {status} to i32")),
-		None => Word::new(Machine::Integer(32), 0),
-	};
-	writer.close(format_args!("ret {status}"));
-	writer.finish("i32 @fa_entry()");
 	Ok(())
 }
 
@@ -143,9 +106,14 @@ impl<'a> Body<'_, 'a> {
 		}
 	}
 
+	/// The place of a local. That of an exposed one is the module value itself.
 	fn reserve(&mut self, local: LocalId) -> Word {
 		let declared = self.function.local(local);
-		let slot = self.writer.slot(&declared.name, &declared.value_type);
+		let exposed = self.exposed.iter().find(|(owner, _)| *owner == local);
+		let slot = match exposed {
+			Some((_, module)) => module_value(*module),
+			None => (self.writer).slot(&declared.name, &declared.value_type),
+		};
 		self.slots[local.index()] = Some(slot.clone());
 		slot
 	}
@@ -230,6 +198,8 @@ impl<'a> Body<'_, 'a> {
 				Ok(())
 			}
 			Statement::AssertionFailed(assertion) => self.assertion_failed(assertion),
+			// The local has had the place of the module value since its declaration.
+			Statement::Expose { .. } => Ok(()),
 			_ => unsupported(format_args!("the statement {statement:?}")),
 		}
 	}
@@ -243,13 +213,19 @@ impl<'a> Body<'_, 'a> {
 		}
 		let file = &self.function.file;
 		let location = self.writer.module.location(&assertion.location, file);
-		self.writer.call(&runtime::STOP_PRINTED, &[location]);
+		let testing = !self.writer.module.program.tests.is_empty();
+		let failed_test = Word::boolean(testing);
+		(self.writer).call(&runtime::ASSERTION_FAILED, &[location, failed_test]);
 		self.writer.close("unreachable");
 		Ok(())
 	}
 
 	fn declare(&mut self, local: LocalId, value: Option<&Value>) -> Result<()> {
 		let declared = self.function.local(local);
+		if let (Ownership::Mutable, Some(Value::Module(module))) = (declared.ownership, value) {
+			self.slots[local.index()] = Some(module_value(*module));
+			return Ok(());
+		}
 		if declared.ownership != Ownership::Owned {
 			return unsupported("a local that borrows");
 		}
@@ -412,6 +388,16 @@ impl Scope {
 			..Self::default()
 		}
 	}
+}
+
+/// The locals that an entry exposes, all at its outer level.
+fn exposed(body: &Block) -> Vec<(LocalId, ModuleId)> {
+	(body.statements.iter())
+		.filter_map(|statement| match statement {
+			Statement::Expose { local, module } => Some((*local, *module)),
+			_ => None,
+		})
+		.collect()
 }
 
 /// Whether a block gives a whole local another value.

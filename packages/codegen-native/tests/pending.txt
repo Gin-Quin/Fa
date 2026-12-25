@@ -60,7 +60,6 @@ level-1/wide-indices.ir
 level-1/wide-integers.ir
 level-2/arguments.ir
 level-2/closures.ir
-level-2/module-values.ir
 level-2/table-lookup.ir
 level-2/table-union.ir
 level-2/table-update.ir
@@ -74,7 +73,6 @@ level-3/finalize.ir
 level-3/forward.ir
 level-3/live-read.ir
 level-3/mutable-capture.ir
-level-3/mutable-module.ir
 level-3/mutable-parameter.ir
 level-3/optional-place.ir
 level-3/owned-argument.ir

@@ -1,10 +1,15 @@
 //! The start of a linked program, and what a Rust program without its standard library needs.
 
-use core::ffi::{c_char, c_int, c_void};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::MaybeUninit;
-use core::ptr::null_mut;
+use core::ptr::{null, null_mut};
+use core::slice;
 
+use crate::arrays::Array;
 use crate::memory::Blocks;
+use crate::text::join;
 use crate::{Global, output, stop};
 
 #[global_allocator]
@@ -26,7 +31,8 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn main(_arguments: c_int, _values: *const *const c_char) -> c_int {
+extern "C" fn main(count: c_int, values: *const *const c_char) -> c_int {
+	ARGUMENTS.with(|arguments| *arguments = (count as usize, values));
 	// SAFETY: called once, before anything else runs.
 	unsafe {
 		// A closed pipe is a failed write, not a signal.
@@ -39,6 +45,34 @@ extern "C" fn main(_arguments: c_int, _values: *const *const c_char) -> c_int {
 	report_leaks(status);
 	output::flush();
 	status & 0xff
+}
+
+/// What the system gave to `main`.
+static ARGUMENTS: Global<(usize, *const *const c_char)> = Global::new((0, null()));
+
+/// The arguments after the name of the program, as they are.
+fn arguments() -> impl Iterator<Item = &'static CStr> {
+	let (count, values) = ARGUMENTS.with(|arguments| *arguments);
+	// SAFETY: the system gives as many texts as it says, for the whole run.
+	let values = unsafe { slice::from_raw_parts(values, count) };
+	(values.iter().skip(1)).map(|&value| unsafe { CStr::from_ptr(value) })
+}
+
+/// Writes the arguments as a new array of strings. U+FFFD replaces what is not UTF-8.
+#[unsafe(no_mangle)]
+extern "C" fn fa_arguments(target: &mut MaybeUninit<Array>) {
+	let texts: Vec<_> = arguments()
+		.map(|argument| String::from_utf8_lossy(argument.to_bytes()))
+		.map(|argument| join([argument.as_bytes(), &[]]))
+		.collect();
+	target.write(Array::of(&texts));
+}
+
+/// The position of the test to run, which `fa test` gives as the first argument.
+#[unsafe(no_mangle)]
+extern "C" fn fa_test_index() -> usize {
+	let index = arguments().next().and_then(|index| index.to_str().ok());
+	(index.and_then(|index| index.parse().ok())).unwrap_or(usize::MAX)
 }
 
 /// Refuses an allocation beyond the memory of the machine, before the system has to choose a

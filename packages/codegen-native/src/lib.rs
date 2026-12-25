@@ -4,6 +4,7 @@ mod arrays;
 mod calls;
 mod comparison;
 mod convention;
+mod entry;
 mod function;
 mod integers;
 mod layout;
@@ -26,14 +27,11 @@ pub use unsupported::Unsupported;
 
 /// Generates the LLVM IR of a program that passed `fa_ir::validate`.
 pub fn generate(program: &Program) -> Result<String, Unsupported> {
-	if !program.tests.is_empty() || !program.modules.is_empty() {
-		return Err(Unsupported("tests and module values".into()));
-	}
 	let mut module = module::Module::new(program);
 	for index in 0..program.functions.len() {
 		function::write(&mut module, FunctionId(index as u32))?;
 	}
-	function::write_entry(&mut module)?;
+	entry::write(&mut module)?;
 	Ok(module.to_string())
 }
 

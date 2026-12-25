@@ -118,6 +118,12 @@ So a function returns a status when it declares an error type or when one of its
 
 An environment is a block with a number of references, the function that releases it and the captured operands. A capture by `borrow` holds the address of the slot. Each function used as a value gets a small entry that reads the environment, then calls the function directly.
 
+### Entries and module values
+
+The runtime calls one generated function, which runs the entry and gives the status. In a [test file](driver.md) it runs the test whose position is the first argument, so each test has a process of its own and none has arguments. A failed assertion then exits with 1 instead of 101.
+
+A module value is a global place. The local that the entry [exposes](intermediate-representation.md#26-statements) has its slot there from its declaration, so a read of the module value is a plain read. The entry releases it like its other locals.
+
 ## 5. Ownership
 
 The [ownership pass](lowering.md#5-ownership) writes every copy, move and destructor call. What is left to the engine is memory.

@@ -7,6 +7,7 @@ use fa_operations::integers::{Integer, Operator};
 use crate::output::{self, piece, print, print_digits};
 
 const STOPPED: i32 = 101;
+const FAILED_TEST: i32 = 1;
 const FAILED_COMPILER: i32 = 70;
 
 /// A text of the program itself.
@@ -32,7 +33,7 @@ pub struct Location {
 }
 
 /// Ends the program with the text under construction, then the place in the source.
-fn stop_at(location: &Location) -> ! {
+fn stop_at(location: &Location, status: i32) -> ! {
 	piece(b"\n  at ");
 	location.file.print();
 	for number in [location.line, location.column] {
@@ -41,24 +42,23 @@ fn stop_at(location: &Location) -> ! {
 	}
 	piece(b"\n");
 	output::write_pieces_to_errors();
-	exit(STOPPED)
+	exit(status)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_stop(reason: &Literal, location: &Location) -> ! {
 	piece(b"stop: ");
 	reason.print();
-	stop_at(location)
+	stop_at(location, STOPPED)
 }
 
-/// Ends the program with the text that it printed since the last line, such as the values of an
-/// assertion.
+/// Ends the program with the condition and the values of an assertion, which it has just printed.
+/// A failed test lets the next ones run.
 #[unsafe(no_mangle)]
-pub extern "C" fn fa_stop_printed(location: &Location) -> ! {
-	stop_at(location)
+pub extern "C" fn fa_assertion_failed(location: &Location, testing: bool) -> ! {
+	stop_at(location, if testing { FAILED_TEST } else { STOPPED })
 }
 
-/// The exact result comes in two words, the lower one first.
 /// Computes the exact result again, for the message.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_stop_overflow(
@@ -75,7 +75,7 @@ pub extern "C" fn fa_stop_overflow(
 	}
 	piece(b" doesn't fit in ");
 	type_name.print();
-	stop_at(location)
+	stop_at(location, STOPPED)
 }
 
 /// Ends without allocating: there may be no memory, or no stack.

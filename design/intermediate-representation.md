@@ -286,8 +286,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Floating-point extrema | `minimum(a, b)`, `maximum(a, b)` | Two floats of one type or two percentages | Their type. NaN propagates and −0 precedes +0. |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats of one type | As for `add` |
 | Power | `power(a, b)` | Two integers with `b >= 0`, or two floats of one type | As for `add` |
-| Bits | `bit_and(a, b)`, `bit_or(a, b)`, `bit_xor(a, b)`, `bit_not(a)` | Fixed-width integers | The full integer type of the destination |
-| Shift | `shift_left(a, b)`, `shift_right(a, b)` | Two fixed-width integers with `0 <= b < width` | The full integer type of the destination |
+| Bits | `bit_and(a, b)`, `bit_or(a, b)`, `bit_xor(a, b)`, `bit_not(a)` | Fixed-width integers whose values fit the destination | The full integer type of the destination |
+| Shift | `shift_left(a, b)`, `shift_right(a, b)` | Two fixed-width integers, `a` fitting the destination and `0 <= b < width` | The full integer type of the destination |
 | Negate | `negate(a)` | An integer, a float or a percentage | The type of a float or percentage, the kind of an integer |
 | Flag union and difference | `flag_union(a, b)`, `flag_difference(a, b)` | Two sets of the same Fields type | The same type, with the bits of `b` set or cleared in `a` |
 | Flag membership | `flag_subset(a, b)` | Two sets of the same Fields type | Boolean, true when every bit in `a` is set in `b` |

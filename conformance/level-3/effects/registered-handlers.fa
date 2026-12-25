@@ -1,0 +1,29 @@
+-- A function can store callbacks in a list of the module, even one that reads this list.
+type Handler = () => Integer
+mutable handlers: Array<Handler> = []
+function register = <Item>(into: Array<Item>, value: Item) mutates into => {
+	into.push(value)
+}
+function registerAll = (into: Array<Handler>, more: Array<Handler>) mutates into => {
+	for handler in more { into.push(copy handler) }
+}
+function setup = (first: Integer) mutates handlers => {
+	register(handlers, () => first)
+	register(handlers, () => handlers.length)
+}
+setup(4)
+mutable others: Array<Handler> = [() => 7]
+registerAll(handlers, others)
+for handler in handlers {
+	console.log(handler())
+}
+-- prints: 4
+-- prints: 3
+-- prints: 7
+
+function runAll = (scores: Array<Integer>, actions: Array<Handler>) mutates scores => {
+	for action in actions { scores.push(action()) }
+}
+mutable scores: Array<Integer> = []
+runAll(scores, [() => 1, () => 2])
+console.log(scores) -- prints: [1, 2]

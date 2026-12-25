@@ -11,7 +11,7 @@ use crate::access::{Access, AccessState, NamedPlace};
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	Block, Body as CheckedBody, Callee, Category, Expression, ExpressionKind, Field, Function,
-	FunctionId, LocalId, ObjectPart, Statement, Type,
+	FunctionId, LocalId, ObjectPart, Statement, StoredCode, Type,
 };
 use crate::codes;
 use crate::contracts::Contract;
@@ -955,7 +955,7 @@ impl<'tree> Checker<'tree> {
 					requirements: Vec::new(),
 					returned: None,
 					modules: Vec::new(),
-					runs_unknown: false,
+					stored_code: StoredCode::default(),
 					locals: Vec::new(),
 					block: Block::default(),
 					errors: Type::Never,
@@ -1081,7 +1081,7 @@ impl<'tree> Checker<'tree> {
 			requirements: Vec::new(),
 			returned: None,
 			modules: Vec::new(),
-			runs_unknown: false,
+			stored_code: StoredCode::default(),
 			locals,
 			block: value.into_block().block,
 			errors: function.body.errors,

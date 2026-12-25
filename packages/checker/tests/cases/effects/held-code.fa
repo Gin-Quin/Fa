@@ -1,0 +1,46 @@
+-- The functions that a list or record holds count only where the call can run them.
+type Action = () => Void
+type Merge = (into: Array<Action>, more: Array<Action>) => Void mutates into
+mutable handlers: Array<Action> = []
+mutable others: Array<Action> = [() => console.log("a")]
+let known: Array<Action> = [() => console.log(handlers.length)]
+function addAll = (into: Array<Action>, more: Array<Action>) mutates into => {
+	for action in more { into.push(action) }
+}
+addAll(handlers, others)
+addAll(handlers, known)
+addAll(handlers, [() => console.log(handlers.length)])
+
+function runAll = (into: Array<Action>, more: Array<Action>) mutates into => {
+	for action in more { action() }
+	into.clear()
+}
+runAll(handlers, others) -- error: REF013
+runAll(handlers, known) -- error: REF013
+runAll(handlers, [() => console.log(0)])
+
+function relay = (actions: Array<Action>) => {
+	for action in actions { action() }
+}
+function runRelayed = (into: Array<Action>, more: Array<Action>) mutates into => {
+	relay(more)
+	into.clear()
+}
+runRelayed(handlers, others) -- error: REF013
+runRelayed(handlers, [() => console.log(0)])
+
+function runSelf = (into: Array<Action>) mutates into => {
+	for action in into { action() }
+	into.clear()
+}
+runSelf(handlers) -- error: REF013
+function relaySelf = (into: Array<Action>) mutates into => {
+	relay(into)
+	into.clear()
+}
+relaySelf(handlers) -- error: REF013
+
+function lend = (merge: Merge, more: Array<Action>) mutates handlers => {
+	merge(handlers, more) -- error: REF013
+}
+lend(addAll, others)

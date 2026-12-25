@@ -127,11 +127,21 @@ pub struct Body {
 	/// Entry points initialize and expose these bindings in order. Other bodies
 	/// read each value from the entry point when called.
 	pub modules: Vec<(LocalId, ModuleId)>,
-	/// A call here runs a function read from storage, which can use any module value.
-	pub runs_unknown: bool,
+	pub stored_code: StoredCode,
 	pub block: Block,
 	/// The errors that leave the body, `Never` when it cannot fail. A function declares them.
 	pub errors: Type,
+}
+
+/// What a body does with the functions that it reads from storage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StoredCode {
+	/// It calls one that can use any module value.
+	pub runs_unknown: bool,
+	/// It calls one that a parameter gives.
+	pub runs_argument: bool,
+	/// It gives a call one that can use any module value.
+	pub passes_unknown: bool,
 }
 
 /// A parameter, a declaration or a loop counter (empty name for an omitted binding).

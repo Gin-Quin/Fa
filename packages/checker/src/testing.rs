@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use fa_parser::{Diagnostic, SourceSpan};
 
 use crate::check::{Checker, checked_body};
-use crate::checked::{Block, Body as CheckedBody, Test, Type};
+use crate::checked::{Block, Body as CheckedBody, StoredCode, Test, Type};
 use crate::codes;
 use crate::scopes::{Body, ReturnRule};
 use crate::statements;
@@ -48,7 +48,7 @@ pub fn check<'tree>(
 		returned: None,
 		locals: vec![],
 		modules: vec![],
-		runs_unknown: false,
+		stored_code: StoredCode::default(),
 		block: Block::default(),
 		errors: Type::Never,
 	})

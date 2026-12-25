@@ -1264,7 +1264,7 @@ pub fn checked_body(body: Body<'_>, block: Block) -> Option<CheckedBody> {
 			.collect(),
 		returned: body.access.returned,
 		modules: body.modules,
-		runs_unknown: body.access.runs_unknown,
+		stored_code: body.access.stored_code,
 		locals,
 		block,
 		errors,

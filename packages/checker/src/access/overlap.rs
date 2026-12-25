@@ -9,8 +9,8 @@ use fa_parser::SourceSpan;
 use super::{Access, AccessState, Root};
 use crate::check::Checker;
 use crate::checked::{
-	Callee, Expression, ExpressionKind, FieldPath, FunctionId, LocalId, ModuleId, Statement, Type,
-	Types, Visit,
+	Callee, Expression, ExpressionKind, FieldPath, FunctionId, LocalId, ModuleId, Statement,
+	StoredCode, Types, Visit,
 };
 use crate::codes;
 use crate::iteration::{overlaps, place};
@@ -152,6 +152,8 @@ pub(crate) struct Exclusive {
 	/// The module value, when another function reads it.
 	owner: Option<ModuleId>,
 	functions: BTreeSet<FunctionId>,
+	/// The functions that the arguments give, which only some callees run.
+	held: Code,
 	span: SourceSpan,
 }
 
@@ -187,27 +189,37 @@ impl<'tree> Checker<'tree> {
 		if self.loops.rehearsing.is_some() {
 			return;
 		}
-		body.access.runs_unknown |= code.unknown;
+		self.runs(body, &code);
 		let mut separate = true;
 		for &(position, name) in &access.loans {
 			if let Some(argument) = values.get(position)
 				&& let Some(owner) = self.module_local(body, name)
 			{
 				let callback = Code::of(body, &self.types, &argument.expression);
-				separate &= self.exclusive(body, owner, &[Vec::new()], &callback, span);
+				let held = Code::default();
+				separate &= self.exclusive(body, owner, &[Vec::new()], (&callback, held), span);
 			}
 		}
 		let initial = code.clone();
-		for value in values {
+		let mut held = Code::default();
+		for (position, value) in values.iter().enumerate() {
 			let mut callback = Code::of(body, &self.types, &value.expression);
+			body.access.stored_code.passes_unknown |= callback.unknown;
+			if self.types.is_callback(value.value_type()) {
+				code.captures.extend(&callback.captures);
+			}
 			// A callback passed beside a changed argument can still
 			// reach shared state by another name. Only a direct call
 			// of the parameter can lend it a module value explicitly.
-			callback.unknown |= !callback.parameters.is_empty();
-			code.include(callback);
+			callback.unknown |= !callback.parameters.is_empty() || callback.enclosing;
+			// The callee itself counts what it can put in a value that it changes.
+			if !access.mutates(position) {
+				held.include(callback);
+			}
 			for write in body.access.captures.called(&value.expression) {
 				let (owner, path) = write.places(body, &self.types);
-				separate &= self.exclusive(body, owner, &path, &initial, span);
+				let held = Code::default();
+				separate &= self.exclusive(body, owner, &path, (&initial, held), span);
 			}
 		}
 		for effect in &access.changes {
@@ -232,7 +244,7 @@ impl<'tree> Checker<'tree> {
 				let mut path = Vec::new();
 				if let Some(local) = place(expression, Some(&mut path)) {
 					let (root, path) = body.expand_paths(&self.types, local, &path);
-					separate &= self.exclusive(body, root, &path, &code, span);
+					separate &= self.exclusive(body, root, &path, (&code, held.clone()), span);
 				}
 			};
 			if let ExpressionKind::Gather(parts) = &value.expression.kind {
@@ -245,7 +257,7 @@ impl<'tree> Checker<'tree> {
 		}
 		if separate {
 			for value in values {
-				self.check_repeated(body, value, span);
+				self.check_captures(body, value, span);
 			}
 		}
 	}
@@ -264,15 +276,15 @@ impl<'tree> Checker<'tree> {
 		{
 			let (root, paths) = body.expand_paths(&self.types, local, &path);
 			let code = Code::of(body, &self.types, &callback.expression);
-			if !self.exclusive(body, root, &paths, &code, callback.span()) {
+			let held = Code::default();
+			if !self.exclusive(body, root, &paths, (&code, held), callback.span()) {
 				return None;
 			}
 		}
 		Some(())
 	}
 
-	/// A call can run a callback again after the changes the callback made,
-	/// so the references it captures must still be valid.
+	/// A built-in operation runs its callback, once or more.
 	pub(crate) fn check_repeated(
 		&mut self,
 		body: &mut Body,
@@ -280,11 +292,31 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		let code = Code::of(body, &self.types, &callback.expression);
-		body.access.runs_unknown |= code.unknown;
-		for source in code.captures {
-			self.check_reference(body, source, span)?;
+		self.runs(body, &code);
+		self.check_captures(body, callback, span)
+	}
+
+	/// A call can run a callback again after the changes the callback made,
+	/// so the references it captures must still be valid.
+	fn check_captures(
+		&mut self,
+		body: &mut Body,
+		callback: &Value,
+		span: SourceSpan,
+	) -> Option<()> {
+		if self.types.is_callback(callback.value_type()) {
+			for source in Code::of(body, &self.types, &callback.expression).captures {
+				self.check_reference(body, source, span)?;
+			}
 		}
 		Some(())
+	}
+
+	/// Note what the callers must know of the code that this body runs.
+	fn runs(&self, body: &mut Body, code: &Code) {
+		let stored = &mut body.access.stored_code;
+		stored.runs_unknown |= code.unknown;
+		stored.runs_argument |= code.enclosing || !code.parameters.is_empty();
 	}
 
 	/// Whether the code cannot be seen to use one of the paths. A use found
@@ -294,7 +326,7 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body,
 		root: LocalId,
 		paths: &[FieldPath],
-		code: &Code,
+		(code, held): (&Code, Code),
 		span: SourceSpan,
 	) -> bool {
 		let module = body.modules.iter().find(|(id, _)| *id == root).copied();
@@ -304,9 +336,16 @@ impl<'tree> Checker<'tree> {
 				.is_some_and(|s| s.is_module_value && !s.name.is_empty());
 		// Callers learn of a loan only to a parameter that is itself a function.
 		let stored = code.parameters.iter().any(|&parameter| {
-			!matches!(body.locals[parameter].value_type, Some(Type::Function(_)))
+			(body.locals[parameter].value_type).is_some_and(|ty| !self.types.is_callback(ty))
 		});
-		if shared && (code.unknown || code.enclosing || stored)
+		let unknown = code.unknown || code.enclosing || stored;
+		// Nothing tells whether a parameter runs what the arguments hold.
+		let mut functions = code.functions.clone();
+		let runs_argument = !code.parameters.is_empty();
+		if runs_argument {
+			functions.extend(&held.functions);
+		}
+		if shared && (unknown || runs_argument && held.unknown)
 			|| code.captures.iter().any(|&id| {
 				let (other, selection) = body.expand_paths(&self.types, id, &[]);
 				other == root
@@ -329,7 +368,8 @@ impl<'tree> Checker<'tree> {
 		if shared {
 			self.exclusive.push(Exclusive {
 				owner: module.map(|(_, owner)| owner),
-				functions: code.functions.clone(),
+				functions,
+				held,
 				span,
 			});
 		}
@@ -356,10 +396,10 @@ impl<'tree> Checker<'tree> {
 				.map(|entry| {
 					let mut calls = Vec::new();
 					let mut reads = BTreeSet::new();
-					let mut unknown = false;
+					let mut stored = StoredCode::default();
 					if let Some(function) = &entry.checked {
 						let body = &function.body;
-						unknown = body.runs_unknown;
+						stored = body.stored_code;
 						body.block.any(&mut |visit| {
 							let local = match visit {
 								Visit::Expression(expr) => match &expr.kind {
@@ -388,29 +428,38 @@ impl<'tree> Checker<'tree> {
 									if self.types.holds_function(ty) {
 										let code = self.globals.code(*module);
 										calls.extend(&code.functions);
-										unknown |= code.unknown;
+										stored.runs_unknown |= code.unknown;
 									}
 								}
 							}
 							false
 						});
 					}
-					(calls, reads, unknown)
+					(calls, reads, stored)
 				})
 				.collect();
 		for check in std::mem::take(&mut self.exclusive) {
 			let mut pending = check.functions;
 			let mut seen = BTreeSet::new();
+			let mut unknown = false;
+			let mut runs_argument = false;
+			let mut holds_unknown = check.held.unknown;
 			while let Some(id) = pending.pop_first() {
 				if seen.insert(id)
-					&& let Some((calls, reads, unknown)) = edges.get(id.0 as usize)
+					&& let Some((calls, reads, stored)) = edges.get(id.0 as usize)
 				{
-					if *unknown || check.owner.is_some_and(|owner| reads.contains(&owner)) {
-						self.exclusive_error(check.span);
-						break;
-					}
+					unknown |= stored.runs_unknown
+						|| check.owner.is_some_and(|owner| reads.contains(&owner));
+					holds_unknown |= stored.passes_unknown;
 					pending.extend(calls);
+					if stored.runs_argument {
+						runs_argument = true;
+						pending.extend(&check.held.functions);
+					}
 				}
+			}
+			if unknown || runs_argument && holds_unknown {
+				self.exclusive_error(check.span);
 			}
 		}
 	}

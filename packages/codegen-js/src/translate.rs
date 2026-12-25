@@ -29,6 +29,7 @@ pub fn module(program: &Program) -> tree::Module {
 			changed,
 			returned,
 			tracked,
+			hidden_tags,
 			..
 		} = Marks::of(function);
 		let mut translator = Translator {
@@ -39,6 +40,7 @@ pub fn module(program: &Program) -> tree::Module {
 			changed,
 			returned,
 			tracked,
+			hidden_tags,
 			calls: Vec::new(),
 			returns: false,
 			loops: false,
@@ -219,24 +221,27 @@ fn has_cycle(calls: &[Vec<usize>], mut incoming: Vec<usize>) -> bool {
 }
 
 /// Indexed by local, wherever the statement stands.
-struct Marks {
+pub struct Marks {
 	/// The function writes through the local.
 	changed: Vec<bool>,
 	/// The local is at the root of a place that a `return` gives.
 	returned: Vec<bool>,
 	tracked: Vec<bool>,
-	/// Each reference with the local that owns its place.
-	references: Vec<(LocalId, LocalId)>,
+	/// The references whose object can have a tag: see [`tree::has_hidden_tag`].
+	pub hidden_tags: Vec<bool>,
+	/// Each reference with the local that owns its place, and whether it can give the whole local.
+	references: Vec<(LocalId, LocalId, bool)>,
 }
 
 impl Marks {
-	fn of(function: &fa_ir::Function) -> Self {
+	pub fn of(function: &fa_ir::Function) -> Self {
 		let count = function.locals.len();
 		let is_mutable = |local: &fa_ir::Local| local.ownership == fa_ir::Ownership::Mutable;
 		let mut marks = Self {
 			changed: function.locals.iter().map(is_mutable).collect(),
 			returned: vec![false; count],
 			tracked: vec![false; count],
+			hidden_tags: vec![false; count],
 			references: Vec::new(),
 		};
 		marks.block(function, &function.body);
@@ -244,10 +249,17 @@ impl Marks {
 		let mut settled = false;
 		while !settled {
 			settled = true;
-			for &(reference, owner) in &marks.references {
+			for &(reference, owner, whole) in &marks.references {
 				if marks.changed[reference.index()] != marks.changed[owner.index()] {
 					marks.changed[reference.index()] = true;
 					marks.changed[owner.index()] = true;
+					settled = false;
+				}
+				if whole
+					&& marks.hidden_tags[owner.index()]
+					&& !marks.hidden_tags[reference.index()]
+				{
+					marks.hidden_tags[reference.index()] = true;
 					settled = false;
 				}
 			}
@@ -273,14 +285,18 @@ impl Marks {
 			}
 			match statement {
 				Statement::Expose { local, .. } => self.changed[local.index()] = true,
-				Statement::Resolve {
-					local,
-					owner: place,
-					..
+				Statement::Resolve { local, owner, .. } => {
+					let object = is_object(&function.local(*local).value_type);
+					self.references.push((*local, owner.local, object));
+					let owner = &function.local(owner.local).value_type;
+					self.hidden_tags[local.index()] |= object && holds_member_data(owner);
 				}
-				| Statement::Borrow { local, place, .. }
+				Statement::Borrow { local, place, .. }
 				| Statement::Reborrow { local, place, .. } => {
-					self.references.push((*local, place.local));
+					self.references
+						.push((*local, place.local, place.path.is_empty()));
+					let owner = &function.local(place.local).value_type;
+					self.hidden_tags[local.index()] |= tree::has_hidden_tag(place, owner, false);
 				}
 				Statement::Defer { local, .. }
 				| Statement::Drop {
@@ -333,6 +349,7 @@ pub struct Translator<'program> {
 	returned: Vec<bool>,
 	/// Only a conditional drop needs a flag, even when the value can be `none`.
 	tracked: Vec<bool>,
+	hidden_tags: Vec<bool>,
 	calls: Vec<usize>,
 	returns: bool,
 	loops: bool,
@@ -1428,21 +1445,7 @@ impl<'program> Translator<'program> {
 					.iter()
 					.zip(parameters)
 					.map(|(operand, parameter)| {
-						if let Operand::Gather(parts) = operand {
-							Expression::Gather(
-								parts.clone(),
-								parameter.ownership == fa_ir::Ownership::Mutable,
-							)
-						} else if let Operand::Forward(place) = operand {
-							Expression::Forward(place.clone())
-						} else if parameter.ownership == fa_ir::Ownership::Mutable {
-							Expression::Loan {
-								place: operand.place().expect("mutable place").clone(),
-								target: parameter.value_type.clone(),
-							}
-						} else {
-							self.argument(operand, &parameter.value_type)
-						}
+						self.passed(operand, &parameter.value_type, parameter.ownership)
 					})
 					.collect();
 				(tree::Callee::Indirect(local), arguments)
@@ -1453,21 +1456,7 @@ impl<'program> Translator<'program> {
 					.iter()
 					.zip(&self.program.function(function).locals)
 					.map(|(operand, parameter)| {
-						if let Operand::Gather(parts) = operand {
-							Expression::Gather(
-								parts.clone(),
-								parameter.ownership == fa_ir::Ownership::Mutable,
-							)
-						} else if let Operand::Forward(place) = operand {
-							Expression::Forward(place.clone())
-						} else if parameter.ownership == fa_ir::Ownership::Mutable {
-							Expression::Loan {
-								place: operand.place().expect("mutable place").clone(),
-								target: parameter.value_type.clone(),
-							}
-						} else {
-							self.argument(operand, &parameter.value_type)
-						}
+						self.passed(operand, &parameter.value_type, parameter.ownership)
 					})
 					.collect();
 				(tree::Callee::Function(function), arguments)
@@ -1542,6 +1531,23 @@ impl<'program> Translator<'program> {
 		}
 	}
 
+	fn passed(&self, operand: &Operand, target: &Type, ownership: fa_ir::Ownership) -> Expression {
+		let mutable = ownership == fa_ir::Ownership::Mutable;
+		match operand {
+			Operand::Gather(parts) => Expression::Gather {
+				parts: parts.clone(),
+				item: target.sequence_item().expect("variadic items").clone(),
+				mutable,
+			},
+			Operand::Forward(place) => Expression::Forward(place.clone()),
+			_ if mutable => Expression::Loan {
+				place: operand.place().expect("mutable place").clone(),
+				target: target.clone(),
+			},
+			_ => self.argument(operand, target),
+		}
+	}
+
 	fn argument(&self, operand: &Operand, target: &Type) -> Expression {
 		let value = self.convert(operand, target);
 		if let Operand::Copy(place) = operand
@@ -1564,6 +1570,11 @@ impl<'program> Translator<'program> {
 		}
 	}
 
+	fn has_hidden_tag(&self, place: &Place) -> bool {
+		let root = &self.function.local(place.local).value_type;
+		tree::has_hidden_tag(place, root, self.hidden_tags[place.local.index()])
+	}
+
 	/// Reading the object itself drops the enclosing tag, even for a borrowed argument.
 	fn convert(&self, operand: &Operand, target: &Type) -> Expression {
 		if let Some(place) = self.partial_move(operand) {
@@ -1580,12 +1591,17 @@ impl<'program> Translator<'program> {
 			};
 		}
 		if let Some(place) = operand.place()
-			&& let Some(data) = place.data_type(self.function)
-			&& data.kind() == Some(Kind::Object)
+			&& self.has_hidden_tag(place)
 		{
-			let fields = data.fields().expect("object fields");
+			let object = self.place_type(place);
+			let Some(fields) = object.fields() else {
+				return Expression::View {
+					place: place.clone(),
+					target: target.clone(),
+				};
+			};
 			return Expression::Object(
-				data.clone(),
+				object.clone(),
 				(0..fields.len()).map(|index| field(place, index)).collect(),
 			);
 		}
@@ -2112,6 +2128,30 @@ fn combine(mut tests: Vec<Expression>, equal: bool) -> Expression {
 			Expression::binary(operator, combine(tests, equal), combine(right, equal))
 		}
 	}
+}
+
+/// Whether the value is an object, or `none`.
+fn is_object(value_type: &Type) -> bool {
+	let mut records = value_type.records();
+	records
+		.next()
+		.is_some_and(|record| record.kind() == Kind::Object)
+		&& records.next().is_none()
+}
+
+fn holds_member_data(value_type: &Type) -> bool {
+	value_type.alternatives().iter().any(|member| match member {
+		Type::Recursive(_) => true,
+		Type::Array(item, _) | Type::Set(item) | Type::Map(item) => holds_member_data(item),
+		_ => {
+			tree::inline_data(member)
+				|| member.fields().is_some_and(|fields| {
+					fields
+						.iter()
+						.any(|field| holds_member_data(&field.value_type))
+				})
+		}
+	})
 }
 
 fn contains_string(value_type: &Type) -> bool {

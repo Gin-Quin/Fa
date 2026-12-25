@@ -1,0 +1,24 @@
+-- A function that changes the data of a member does not see the member: the
+-- same data can be passed on as an alternative beside this member.
+type Data = { x: Integer }
+type Shape = Union {
+	Empty
+	Wrapped = Data
+}
+function show = (value: Data | Shape) => { console.log(value is Shape, value) }
+function change = (value: Data) mutates value => {
+	show(value)
+	value.x += 1
+}
+function changeAll = (...values: Data) mutates values => {
+	for value in values { change(value) }
+}
+mutable shape: Shape = Shape.Wrapped({ x = 9 })
+if shape is Shape.Wrapped {
+	change(shape)
+	changeAll(shape)
+}
+show(shape)
+-- prints: false { x = 9 }
+-- prints: false { x = 10 }
+-- prints: true Shape.Wrapped { x = 11 }

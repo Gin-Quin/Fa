@@ -158,8 +158,19 @@ pub enum Expression {
 	TagIdentifier(String),
 	/// A writable argument, possibly seen through fewer fields.
 	Forward(Place),
-	Gather(Vec<fa_ir::VariadicItem>, bool),
+	/// The array of a variadic parameter. Each place lends its value to an item.
+	Gather {
+		parts: Vec<fa_ir::VariadicItem>,
+		item: Type,
+		mutable: bool,
+	},
 	Take(Box<Expression>, Vec<Place>),
+	/// The value itself, or an object that reads and writes each of its fields when the receiver
+	/// sees them in another representation.
+	View {
+		place: Place,
+		target: Type,
+	},
 	/// The argument of a closure that borrows it, which each of its calls reads.
 	Lent(Box<Expression>),
 	Loan {
@@ -446,12 +457,22 @@ pub fn inline_data(shape: &Type) -> bool {
 	matches!(shape, Type::Tagged(member) if member.data().and_then(Type::kind) == Some(Kind::Object))
 }
 
+/// Whether the object of a place also has the tag of a member, because the place is the data of
+/// this member. `reference` tells it for a whole local.
+pub fn has_hidden_tag(place: &Place, root: &Type, reference: bool) -> bool {
+	let mut hidden = reference && place.path.is_empty();
+	place.resolve_from(root, |record, _| hidden = inline_data(record.value_type));
+	hidden
+}
+
 /// The value, copied for a receiver of the type `target` around each place it may give. An
 /// object is new, but a record that it holds may be a place: each is copied for its field. The
 /// left side of `??` keeps `none`, which tells `??` to give its right side.
 pub fn copied(value: Expression, target: &Type, exact: bool) -> Expression {
 	match value {
-		Expression::Place(place) | Expression::Copy { place, .. } => Expression::Copy {
+		Expression::Place(place)
+		| Expression::View { place, .. }
+		| Expression::Copy { place, .. } => Expression::Copy {
 			place,
 			target: target.clone(),
 			exact,
@@ -609,9 +630,10 @@ impl Expression {
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
-			| Expression::Gather(..)
+			| Expression::Gather { .. }
 			| Expression::Forward(_)
 			| Expression::Loan { .. }
+			| Expression::View { .. }
 			| Expression::Select(_)
 			| Expression::Integer(_)
 			| Expression::BigInt(_)
@@ -659,9 +681,10 @@ impl Expression {
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
 			| Expression::Copy { .. }
-			| Expression::Gather(..)
+			| Expression::Gather { .. }
 			| Expression::Forward(_)
 			| Expression::Loan { .. }
+			| Expression::View { .. }
 			| Expression::Select(_)
 			| Expression::Integer(_)
 			| Expression::BigInt(_)
@@ -710,6 +733,7 @@ impl Expression {
 			| Expression::Tag { place, .. }
 			| Expression::Forward(place)
 			| Expression::Loan { place, .. }
+			| Expression::View { place, .. }
 			| Expression::Copy { place, .. } => Some(place),
 			_ => None,
 		}
@@ -728,7 +752,7 @@ impl Expression {
 			found.push(place.local);
 			read_indices(place, found);
 		}
-		if let Expression::Gather(parts, _) = self {
+		if let Expression::Gather { parts, .. } = self {
 			for part in parts {
 				found.push(part.place.local);
 				read_indices(&part.place, found);
@@ -828,9 +852,10 @@ impl Expression {
 			Self::Caught
 			| Self::Place(_)
 			| Self::Copy { .. }
-			| Self::Gather(..)
+			| Self::Gather { .. }
 			| Self::Forward(_)
 			| Self::Loan { .. }
+			| Self::View { .. }
 			| Self::Select(_)
 			| Self::TagIdentifier(_)
 			| Self::Integer(_)

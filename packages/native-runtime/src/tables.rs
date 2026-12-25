@@ -89,8 +89,14 @@ impl Index {
 
 	/// Forgets an entry. Those after it move down.
 	fn remove(&mut self, position: usize) {
-		let removed = (self.slots.iter()).position(|slot| slot.position == position);
-		let mut place = removed.expect("a position of the table");
+		let mut place = 0;
+		for (other, slot) in self.slots.iter_mut().enumerate() {
+			if slot.position == position {
+				place = other;
+			}
+			let moves = slot.position > position && !slot.is_free();
+			slot.position -= usize::from(moves);
+		}
 		self.slots[place] = FREE;
 		// A search ends at a free slot, so what follows this one takes its place again.
 		loop {
@@ -100,11 +106,6 @@ impl Index {
 				break;
 			}
 			self.insert(slot);
-		}
-		for slot in &mut self.slots {
-			if !slot.is_free() && slot.position > position {
-				slot.position -= 1;
-			}
 		}
 	}
 }

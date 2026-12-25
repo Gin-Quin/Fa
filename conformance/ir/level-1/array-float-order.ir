@@ -1,0 +1,27 @@
+-- prints: [-Infinity, -1, 0, 0, 0, 0, 2.5, Infinity, NaN, NaN]
+-- prints: -Infinity Infinity Infinity -Infinity
+-- prints: [-2, 0, 0, 0.5, NaN]
+-- prints: [10%, 50%]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Float64> = array(NaN, 2.5, -0.0, Infinity, 0.0, NaN, -Infinity, -1.0, 0.0, -0.0)
+	call array.sort(items)
+	call console.log(items)
+	local %0: Float64 = divide(1.0, items[2])
+	local %1: Float64 = divide(1.0, items[3])
+	local %2: Float64 = divide(1.0, items[4])
+	local %3: Float64 = divide(1.0, items[5])
+	call console.log(%0, %1, %2, %3)
+	local narrow: Array<Float32> = array(NaN, 0.5, 0.0, -0.0, -2.0)
+	call array.sort(narrow)
+	call console.log(narrow)
+	local parts: Array<Percentage> = array()
+	local half: Percentage = to_percentage(50)
+	local tenth: Percentage = to_percentage(10)
+	call array.push(parts, half)
+	call array.push(parts, tenth)
+	call array.sort(parts)
+	call console.log(parts)
+}

@@ -1,18 +1,7 @@
 level-1/arbitrary-integers.ir
-level-1/array-copies.ir
 level-1/array-equality.ir
-level-1/array-loop.ir
-level-1/array-mutations.ir
-level-1/array-optional-stack.ir
-level-1/array-order.ir
-level-1/array-positions.ir
-level-1/array-printing.ir
-level-1/array-reordering.ir
-level-1/array-slices.ir
-level-1/array-stack.ir
-level-1/array-views.ir
+level-1/array-float-order.ir
 level-1/boolean-conditionals.ir
-level-1/bytes.ir
 level-1/flags.ir
 level-1/float-arithmetic.ir
 level-1/float-comparisons.ir
@@ -57,7 +46,6 @@ level-1/union-scalars.ir
 level-1/union-views.ir
 level-1/utf8.ir
 level-1/wide-indices.ir
-level-1/wide-integers.ir
 level-2/arguments.ir
 level-2/closures.ir
 level-2/table-lookup.ir
@@ -68,7 +56,6 @@ level-3/children.ir
 level-3/cleanup-paths.ir
 level-3/conditional-cleanup.ir
 level-3/defer.ir
-level-3/exchange.ir
 level-3/finalize.ir
 level-3/forward.ir
 level-3/live-read.ir
@@ -77,7 +64,6 @@ level-3/mutable-parameter.ir
 level-3/optional-place.ir
 level-3/owned-argument.ir
 level-3/ownership.ir
-level-3/partial.ir
 level-3/payload.ir
 level-3/project.ir
 level-3/reborrow.ir

@@ -44,6 +44,9 @@ impl Writer<'_, '_> {
 					self.return_equal_fields((right, second), (left, first))
 				}
 			}
+			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
+				self.return_equal_items((left, first), (right, second))
+			}
 			(Type::None, _) | (_, Type::None) => {
 				self.close(format_args!("ret i1 {}", left == right));
 				Ok(())

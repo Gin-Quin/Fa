@@ -111,6 +111,7 @@ impl Writer<'_, '_> {
 					data.map_or(Ok(()), |data| self.print_data(data, address))
 				}
 			},
+			Type::Array(_) | Type::Bytes => self.print_items(value_type, address),
 			_ => unsupported(format_args!("printing {value_type}")),
 		}
 	}

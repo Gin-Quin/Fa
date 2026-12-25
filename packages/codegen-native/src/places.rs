@@ -21,9 +21,7 @@ impl<'a> Body<'_, 'a> {
 				continue;
 			}
 			let (record, selected) = step.resolve(current).expect("validated place");
-			if matches!(current, Type::Union(_)) {
-				address = self.writer.offset(&address, payload_offset(current));
-			}
+			address = self.writer.payload(current, &address);
 			address = match (step, record.value_type) {
 				(PathStep::Position(position), Type::Record(fields)) => {
 					let index = position - record.offset;

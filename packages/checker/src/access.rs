@@ -176,6 +176,40 @@ impl Selection {
 		term.instantiate(body, |i| Some(values.get(i)?.expression.kind.clone()))
 	}
 
+	/// A negative index counts from the end, where it can only be compared
+	/// with the whole collection.
+	fn covers(&self, other: &Self) -> bool {
+		match (self.bounds(), other.bounds()) {
+			(Some((Integer::ZERO, None)), _) => true,
+			(Some((first, end)), Some((start, stop))) => {
+				first <= start && end.is_none_or(|end| stop.is_some_and(|stop| stop <= end))
+			}
+			_ => self == other,
+		}
+	}
+
+	/// The first index and the one after the last, when both are written.
+	fn bounds(&self) -> Option<(Integer, Option<Integer>)> {
+		let number = |term: &Term| {
+			(term.base == Base::Zero && term.offset >= Integer::ZERO).then_some(term.offset)
+		};
+		match self {
+			Self::One(term) => number(term).map(|index| (index, Some(index + Integer::ONE))),
+			Self::Range {
+				start,
+				end,
+				inclusive,
+			} => {
+				let first = start.as_ref().map_or(Some(Integer::ZERO), number)?;
+				let end = match end {
+					Some(term) => Some(number(term)? + Integer::from(i64::from(*inclusive))),
+					None => None,
+				};
+				Some((first, end))
+			}
+		}
+	}
+
 	fn every() -> Self {
 		Self::Range {
 			start: None,
@@ -318,7 +352,7 @@ impl Effect {
 				expected == step
 					|| matches!((expected, step), (Step::Count, Step::Capacity))
 					|| matches!((expected, step),
-					(Step::Item(all), Step::Item(_)) if *all == Selection::every())
+					(Step::Item(declared), Step::Item(item)) if declared.covers(item))
 			})
 	}
 }

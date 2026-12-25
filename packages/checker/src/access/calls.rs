@@ -12,7 +12,7 @@ use crate::codes;
 use crate::facts::Side;
 use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
-use crate::iteration::{overlaps, place};
+use crate::iteration::place;
 use crate::references::{Change, Removal};
 use crate::scopes::{Body, LocalKind};
 use crate::values::Value;
@@ -422,24 +422,13 @@ impl<'tree> Checker<'tree> {
 			if changed == Root::Parameter(other) || access.declares_alias(changed, other) {
 				continue;
 			}
-			let mut steps = Vec::new();
-			if let Some(id) = place(&argument.expression, Some(&mut steps)) {
-				let (base, steps) = match body.access.supplied.get(&id) {
-					Some(source) => source.clone(),
-					None => body.expand_paths(&self.types, id, &steps),
-				};
-				if base == owner
-					&& selected
-						.iter()
-						.any(|target| steps.iter().any(|other| overlaps(other, target)))
-				{
-					self.error(
-						codes::ARGUMENT_ALIAS,
-						"This argument overlaps a place the call can change. Pass a separate value",
-						argument.span(),
-					);
-					return None;
-				}
+			if body.supplies(&self.types, argument, owner, selected) {
+				self.error(
+					codes::ARGUMENT_ALIAS,
+					"This argument overlaps a place the call can change. Pass a separate value",
+					argument.span(),
+				);
+				return None;
 			}
 		}
 		Some(())

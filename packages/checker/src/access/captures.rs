@@ -213,17 +213,13 @@ impl Checker<'_> {
 		for write in body.access.captures.called(&value.expression) {
 			let (root, path) = write.places(body, &self.types);
 			for argument in arguments {
-				let mut steps = Vec::new();
-				if let Some(local) = place(&argument.expression, Some(&mut steps)) {
-					let (other, steps) = body.expand_paths(&self.types, local, &steps);
-					if root == other && path.iter().any(|p| steps.iter().any(|s| overlaps(p, s))) {
-						self.error(
-							codes::ARGUMENT_ALIAS,
-							"This argument overlaps a capture the callback can change",
-							argument.span(),
-						);
-						return None;
-					}
+				if body.supplies(&self.types, argument, root, &path) {
+					self.error(
+						codes::ARGUMENT_ALIAS,
+						"This argument overlaps a capture the callback can change",
+						argument.span(),
+					);
+					return None;
 				}
 			}
 			self.check_reference(body, write.source, span)?;
@@ -251,6 +247,28 @@ impl Checker<'_> {
 }
 
 impl Body<'_> {
+	/// Whether an argument, borrowed or copied, comes from one of these places.
+	pub(super) fn supplies(
+		&self,
+		types: &Types,
+		argument: &Value,
+		owner: LocalId,
+		places: &[FieldPath],
+	) -> bool {
+		let mut steps = Vec::new();
+		let Some(local) = place(&argument.expression, Some(&mut steps)) else {
+			return false;
+		};
+		let (root, paths) = match self.access.supplied.get(&local) {
+			Some(source) => source.clone(),
+			None => self.expand_paths(types, local, &steps),
+		};
+		root == owner
+			&& places
+				.iter()
+				.any(|place| paths.iter().any(|path| overlaps(place, path)))
+	}
+
 	/// The capture of an outer local whose value both bodies agree on.
 	pub(crate) fn capture_of(&self, source: LocalId) -> Option<LocalId> {
 		let mut captures = self.access.captures.stable.iter().copied();

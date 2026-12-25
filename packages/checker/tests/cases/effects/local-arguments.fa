@@ -25,5 +25,17 @@ function checks = () => {
 	}
 	run(values, () => { console.log(values.length) }) -- error: REF013
 	run(values, () => { console.log(numbers.length) })
+
+	function clearNumbers = (row: Array<Integer>, first: Integer, n: Integer = 1) => {
+		numbers = [[n]]
+		console.log(row, first)
+	}
+	if 0 < numbers.length {
+		use item = numbers[0]
+		clearNumbers(item, 1) -- error: REF013
+		clearNumbers(first = 1, row = item) -- error: REF013
+		clearNumbers(numbers[0], 1) -- error: REF013
+		clearNumbers(values, numbers[0].length)
+	}
 }
 checks()

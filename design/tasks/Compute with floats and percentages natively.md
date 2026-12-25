@@ -1,12 +1,10 @@
 ---
-status: blocked
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
 tags: [compiler, level-4, native, numbers]
 ids: []
-depends-on:
-  - "[[Compute with integers natively]]"
 ---
 
 # Compute with floats and percentages natively

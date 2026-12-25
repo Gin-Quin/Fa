@@ -1,12 +1,10 @@
 ---
-status: backlog
+status: todo
 priority: P1
 milestone: alpha
 area: Compiler
 tags: [compiler, level-4, native, functions]
 ids: []
-depends-on:
-  - "[[Store arrays and bytes natively]]"
 ---
 
 # Call function values natively

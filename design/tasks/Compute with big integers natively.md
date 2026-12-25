@@ -1,12 +1,10 @@
 ---
-status: blocked
+status: todo
 priority: P2
 milestone: alpha
 area: Compiler
 tags: [compiler, level-4, native, numbers]
 ids: []
-depends-on:
-  - "[[Compute with floats and percentages natively]]"
 ---
 
 # Compute with big integers natively

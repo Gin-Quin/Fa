@@ -1,12 +1,10 @@
 ---
-status: blocked
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
 tags: [compiler, level-4, native, strings]
 ids: []
-depends-on:
-  - "[[Compare and print every value natively]]"
 ---
 
 # Run the string operations natively

@@ -1,0 +1,66 @@
+type Team = { members: Array<Integer>, tags: Set<String>, scores: Map<String, Integer> }
+
+mutable teams = [
+	Team { members = [1, 2], tags = ["x"], scores = [("m", 1)] }
+	Team { members = [3], tags = [], scores = [] }
+]
+mutable use team = teams[0]
+mutable use other = teams[1]
+for member, index in team.members {
+	reuse team = teams[1] -- error: E-LOOP-4
+	reuse other = teams[0]
+	console.log(member, index, other)
+}
+for tag in team.tags {
+	reuse team = teams[1] -- error: E-LOOP-4
+	console.log(tag)
+}
+for (name, score) in team.scores {
+	reuse team = teams[1] -- error: E-LOOP-4
+	console.log(name, score)
+}
+for 0..2 { reuse team = teams[1] }
+for each in teams { reuse team = each }
+for member in copy team.members {
+	reuse team = teams[1]
+	console.log(member)
+}
+use same = team
+for member in same.members {
+	reuse team = teams[1]
+	console.log(member)
+}
+
+mutable rows = [[1], [2, 3], [4]]
+mutable use part = rows[1..]
+mutable use cells = rows[0]
+for row in part {
+	reuse part = rows[..1] -- error: E-LOOP-4
+	for cell in row {
+		reuse part = rows[..1] -- error: E-LOOP-4
+		reuse cells = rows[1]
+		console.log(cell)
+	}
+	for cell in cells {
+		reuse cells = rows[1] -- error: E-LOOP-4
+		console.log(cell)
+	}
+	reuse cells = rows[2]
+}
+for cell in part[0] {
+	do {
+		reuse part = rows[1..] -- error: E-LOOP-4
+	}
+	console.log(cell)
+	break
+}
+reuse part = rows[..2]
+
+-- No function can move the reference of an enclosing block.
+function run = (call: () => Void) => call()
+for row in part {
+	run(() => {
+		reuse part = rows[..1] -- error: E-DECL-1
+	})
+	console.log(row)
+}

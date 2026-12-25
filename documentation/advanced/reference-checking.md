@@ -245,6 +245,7 @@ While a `for` loop iterates over a collection place `L`, its body can't:
 
 - mutate `L`, or a place above `L`: `mutates P` where `L` may designate `P` or a place below `P`;
 - mutate `L.length` or `L.size`;
+- move with `reuse` the reference that `L` starts from;
 - invalidate a place that may designate an element of `L`.
 
 A loop inside a closure follows the same rules for collections the closure captures. Writing the elements, or places inside them, is allowed: `player.score += 1`, `scores[index] = 0`. Implied effects count (see [relations](#relations)). The same rules hold while an iterator into `L` is used. When `L` is a `derived` value, changing an input invalidates the iterator.

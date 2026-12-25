@@ -108,7 +108,7 @@ for score in scores {
 console.log(scores) -- [2, 3, 4]
 ```
 
-Replacing the collection, changing its size or order, or adding or deleting items during iteration is a compile error. For example, a loop over `scores` cannot call `scores.push(0)` or `scores.delete(index)`. Updating an item through the loop binding or by index keeps it in place. Use `deleteWhere` to remove matching items.
+Replacing the collection, changing its size or order, or adding or deleting items during iteration is a compile error. For example, a loop over `scores` cannot call `scores.push(0)` or `scores.delete(index)`. Nor can the body move the reference that the loop reads its collection through: `reuse team = …` is an error in a loop over `team.members`. Updating an item through the loop binding or by index keeps it in place. Use `deleteWhere` to remove matching items.
 
 ```fa
 mutable players = [{ name = "Ana", score = 0 }, { name = "Bo", score = 4 }]

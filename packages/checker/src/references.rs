@@ -645,6 +645,14 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		};
+		if (body.iterations.iter()).any(|iteration| iteration.name == local) {
+			self.error(
+				codes::ITERATION_WRITE,
+				"Cannot move the reference that a loop iterates over. Give the loop another `use` of the place",
+				name.span(),
+			);
+			return None;
+		}
 		let value = self.reference_value(body, source)?;
 		let mut next = if matches!(value.expression.kind, ExpressionKind::None) {
 			if !declared.is_optional() {

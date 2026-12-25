@@ -1,0 +1,31 @@
+-- A loop stays on its collection while the body moves a reference that the loop does not use.
+type Team = { name: String, members: Array<Integer> }
+mutable teams = [Team { name = "a", members = [1, 2] }, Team { name = "b", members = [3] }]
+mutable use team = teams[0]
+mutable use other = teams[1]
+use same = team
+for member in same.members {
+	reuse team = teams[1]
+	reuse other = teams[0]
+	member += 10
+	console.log(member, team.name, other.name)
+}
+-- prints: 11 b a
+-- prints: 12 b a
+for member in copy team.members {
+	reuse team = teams[0]
+	console.log(member, team.name) -- prints: 3 a
+}
+for member in team.members { member += 1 }
+reuse team = teams[1]
+for member in team.members { member += 1 }
+console.log(teams) -- prints: [{ name = "a", members = [12, 13] }, { name = "b", members = [4] }]
+
+mutable words = ["one", "two"]
+mutable use word = words[0]
+mutable sizes: Map<String, Array<Integer>> = [("one", [1, 2]), ("two", [3])]
+for size in sizes.getOrInsert(word, []) {
+	reuse word = words[1]
+	size += 5
+}
+console.log(sizes, word) -- prints: [("one", [6, 7]), ("two", [3])] two

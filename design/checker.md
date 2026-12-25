@@ -206,7 +206,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-LOOP-1` | `for` over a value that cannot be iterated. | Documented |
 | `E-LOOP-2` | An iteration uses an array pattern. | Level 2 |
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
-| `E-LOOP-4` | A write can change the structure of the array being iterated. | Documented |
+| `E-LOOP-4` | A write can change the structure of the array being iterated, or a `reuse` moves the reference to it. | Documented |
 | `E-LOOP-6` | A `for` or a `while` used as a value. | Documented |
 | `E-LOOP-7` | `break` with a value in a `for` or a `while`. | Documented |
 | `E-LOOP-10` | `while let` on a source whose type excludes either a present value or `none`. | Documented |
@@ -1420,7 +1420,7 @@ String search methods take a single string argument. `includes`, `startsWith` an
 
 **[Array iteration](../documentation/control-flow/loops.md#loop-variables-are-references).** A `for` reads its array once and uses the counter of [section 5.10](#510-for-over-a-range) from zero to the length, exclusive. An optional second name binds the immutable counter. The body can index the source with that name even when its length is unknown. A call or literal goes into an unnamed local. A place keeps its root, fields and indices, with computed and mutable indices saved before the loop.
 
-The first name binds the indexed place. Writes require a mutable source with no readonly field along the path. Writing an item through its index invalidates any facts about a binding that may name that item. Each loop protects the collection and its ancestors against replacement, including through an outer loop binding. Distinct fields and distinct constant indices are disjoint. Potentially equal indices overlap. A write through an [alias or a call](#effects) follows the same comparison.
+The first name binds the indexed place. Writes require a mutable source with no readonly field along the path. Writing an item through its index invalidates any facts about a binding that may name that item. Each loop protects the collection and its ancestors against replacement, including through an outer loop binding. It also refuses a `reuse` of the reference that the collection is read through, because each round reads it again. Distinct fields and distinct constant indices are disjoint. Potentially equal indices overlap. A write through an [alias or a call](#effects) follows the same comparison.
 
 **Checking an index (18b3, 2026-12-21).** The original integer must be at least the negated length and strictly below the length. An empty array has no valid item. [Bounds](../packages/checker/src/indices.rs) compares only the endpoints the facts leave uncertain. A known miss gives `CL060`, an uncertain miss needs `try` or `catch` (`E-ERR-3`). [The error](../conformance/level-1/arrays/checked-indices.fa) retains the original index, including its sign, and the length. `get` returns the item or `none` for the same bounds, including a known miss.
 

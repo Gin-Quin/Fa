@@ -40,6 +40,8 @@ pub struct Count {
 
 #[derive(Clone)]
 pub struct Iteration {
+	/// The name that the loop reads the collection through at each round.
+	pub name: LocalId,
 	root: LocalId,
 	paths: Vec<FieldPath>,
 	length: Side,
@@ -310,6 +312,7 @@ impl<'tree> Checker<'tree> {
 			span,
 		};
 		let mut iteration = Iteration {
+			name: place_root(&collection.expression)?,
 			root,
 			paths,
 			length,

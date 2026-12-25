@@ -1,0 +1,20 @@
+-- A copy to another representation reads its source, which keeps its data and its destructor.
+type Handle = {
+	id: Integer
+	marks: Array<Integer>
+	rows: Array<Map<String, Array<Integer>>>
+	function destroy = (self) => console.log("drop", self.id)
+}
+type Marks = { marks: Array<Integer?>, rows: Array<Map<String, Array<Integer?>>> }
+function run = () => {
+	mutable handle = Handle { id = 1, marks = [1], rows = [[("a", [1])]] }
+	mutable marks: Marks = copy handle
+	marks.marks.push(none)
+	if marks.rows.length > 0 { marks.rows[0]["a"] = [none] }
+	console.log(marks) -- prints: { marks = [1, none], rows = [[("a", [none])]] }
+	let maybe: Marks? = copy handle
+	console.log(maybe) -- prints: { marks = [1], rows = [[("a", [1])]] }
+	handle.marks.push(2)
+	console.log(handle.id, handle.marks, handle.rows) -- prints: 1 [1, 2] [[("a", [1])]]
+}
+run() -- prints: drop 1

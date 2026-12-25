@@ -25,7 +25,7 @@ Both styles start with validated IR and use the same translator, name allocation
 
 ### 3.1 Module
 
-The generator writes one ECMAScript module for the whole program, including [imported files](../conformance/level-2/modules/entry.fa). It declares `const $modules = []` if any entry exposes a value, then writes the functions in IR order, the entry statements and the helpers used by the program. The IR already contains the chosen function instances and the order of initialization.
+The generator writes one ECMAScript module for the whole program, including [imported files](../conformance/level-2/modules/entry.fa). It declares `const $modules = []` if the program has module values, then writes the functions in IR order, the entry statements and the helpers used by the program. The IR already contains the chosen function instances and the order of initialization.
 
 An entry with a `return` or an incoming call or function reference stays a function. The module calls `$entry()` for a `Void` result or `process.exit($entry() & 255)` for an [integer status](../conformance/ir/level-2/arguments.ir). Other ordinary entries run at the top level. `arguments()` reads `process.argv.slice(2)`.
 
@@ -72,7 +72,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `local x: T = value` | `const x = value;` or `let x = value;` when the function assigns `x` again |
 | `local x: T` | `let x;` |
 | `x = value` | `x = value;` |
-| `expose count as initial`, `module initial()` for function 0 | `$modules[0] = () => (count);`, `$modules[0]()` |
+| `expose count as module 0`, `module 0` | `$modules[0] = () => (count);`, `$modules[0]()` |
 | `closure step()`, `closure step(n)` | `step`, `step.bind(undefined, n)` |
 | `call @op(x)` | `op(x)` |
 | `record(1, none)` for `{ x: Int53, label: String? }` | `{x: 1, label: undefined}` |
@@ -163,7 +163,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `console.log`, `console.error` | `console.log(a, b)`, `console.error(a, b)`, or one template: see below |
 | An integer, a Boolean, a string constant | `42`, `-7`, `true`, `"text"` with the escapes of JavaScript. A null character before a digit is `\x00`, because strict code reads `\01` as an octal escape. |
 
-**A [module read](../conformance/ir/level-2/module-values.ir) calls a getter.** `expose` installs it at the initializer's function index. Each invocation reads the entry local again and copies the result according to its declared type. Subsequent assignments are visible to later reads. Earlier results keep their values. Reading never reruns the initializer.
+**A [module read](../conformance/ir/level-2/module-values.ir) calls a getter.** `expose` installs it at the position of the module value. Each invocation reads the entry local again and copies the result according to its declared type. Subsequent assignments are visible to later reads. Earlier results keep their values.
 
 **A [closure](../conformance/ir/level-2/closures.ir) binds the leading parameters.** The generator converts captures to the parameter types and copies aggregates at creation. With no captures the function itself suffices. An indirect call converts arguments according to the local's function type and uses the ordinary [failure handler](#36-failures). A function alternative tests `typeof value === "function"`.
 
@@ -462,7 +462,7 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 - The initializer makes no change through a place. A removal must run before even the first plain read in the following statement.
 - The expression that results nests at most 128 deep (`MAXIMUM_EXPRESSION_DEPTH`).
 
-Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. A local read moves only across folded temporaries, never across an assignment. The local called indirectly and the local named by `expose` both count as reads. Binding a function runs no user code. The order checks still apply to its captures, to indirect calls, module reads and table updates.
+Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. A local read moves only across folded temporaries, never across an assignment. A call never moves before the read of [a place that it could change](../conformance/level-3/references/replaced-operands.fa). The local called indirectly and the local named by `expose` both count as reads. Binding a function runs no user code. The order checks still apply to its captures, to indirect calls, module reads and table updates.
 
 **Only a constant can cross another statement.** The count of reads records the position of the reader from the end of its block. For a single-use temporary initialized with a number, string, Boolean or `undefined`, the same fold tries that statement directly in the remaining block. It still has to find the whole local there. The literal reads nothing, calls nothing and cannot fail. An update can therefore write `point.y = 8` after writing `point.x`. A read of `point.x` for a swap must see its old value, and a call can print or fail. Both keep the ordinary order rules.
 

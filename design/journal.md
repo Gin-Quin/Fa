@@ -209,7 +209,7 @@ The full run exposed a nonterminating check of a legacy program that changes an 
 
 ### Signed indices and optional reads
 
-`ee4e0f1f4` adds [checked indices](checker.md#524-arrays) to reads and assignments. A failed write of `grid[i][j]` stops before its right operand. The original signed index and the length reach the handler. A [receiver changed by the index](../conformance/level-1/arrays/receiver-before-index.fa) retains its old contents for the read. A known miss through `get` revealed a constant `none` entering the present branch of `??`. Lowering now emits the fallback directly in that case.
+`ee4e0f1f4` adds [checked indices](checker.md#524-arrays) to reads and assignments. A failed write of `grid[i][j]` stops before its right operand. The original signed index and the length reach the handler. A receiver replaced by the index retained its old contents for the read, which level 3 [refuses](checker.md#25-reference-rules). A known miss through `get` revealed a constant `none` entering the present branch of `??`. Lowering now emits the fallback directly in that case.
 
 ### Integration and language features
 

@@ -199,7 +199,7 @@ The [ownership pass](lowering.md#5-ownership) of the lowering writes every trans
 | --- | --- | --- | --- |
 | Owned | `own x: T` | `local x: T` | Holds the only claim to its value. It can be moved, and [cleanup](#cleanup) can be registered on it. |
 | Borrowed | `x: T` | `borrow x: T = place` | Reads storage owned elsewhere. A local borrow also writes through to its owner when that owner can be written. |
-| Mutable | `mut x: T` | `mut x: T = module initial()` | Shares the storage of a caller's argument or of an [exposed module value](../conformance/ir/level-3/mutable-module.ir). Every write is visible to its owner, also when the call fails. |
+| Mutable | `mut x: T` | `mut x: T = module 0` | Shares the storage of a caller's argument or of an [exposed module value](../conformance/ir/level-3/mutable-module.ir). Every write is visible to its owner, also when the call fails. |
 | View | | `view x: T = place` | A read-only observation in another type, such as [a record with fewer fields](../conformance/ir/level-3/project.ir). The source keeps its obligations, hidden fields included. |
 
 ##### Operands
@@ -262,7 +262,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Use | `x`, `42` | Any type but `Void` and `Never` | The same type |
 | Record | `record(a, b)` | One operand per field of the destination record, in order | A new record |
 | Arguments | `arguments()` | None | `Array<String>` of the arguments after the program name, empty in tests |
-| Module read | `module initial()` | An initializer identifier | The current value of the exposed local |
+| Module read | `module 0` | A position in the module table | The current value of the exposed local |
 | Closure | `closure plus(base)` | A function identifier and the operands for a prefix of its parameters | The function with those values bound |
 | Array or table | `array(a, b)`, `array()` | Zero or more operands fitting the destination item type | A new array, set or map |
 | Key lookup | `key_index(scores, name)` | A set or map and a key | The zero-based position or `-1` if absent |
@@ -438,7 +438,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 
 | Statement | Text form | Meaning |
 | --- | --- | --- |
-| Expose | `expose count as initial` | Associate the entry local with this initializer identifier for subsequent module reads. |
+| Expose | `expose count as module 0` | Associate the entry local with this module value for subsequent reads. |
 | Declare | `local x: Type = value`, `local x: Type` | The local starts to exist in the current block, with a value or without one. |
 | Borrow | `borrow item: Int53 = items[i]` | Declare an alias and capture the indices of its owner path. |
 | Guarded borrow | `borrow item: Int53? = guarded(found, items[i])` | Bind the place only when `found` holds. |
@@ -486,13 +486,13 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 The text form is the language of the tests, of the dumps and of the bug reports. Printing a program then parsing the text gives the same program.
 
 ```
-program    = { "layout" number "=" type } { "file" string | "entry" function_name | test | function }
+program    = { "layout" number "=" type | "module" number ":" type } { "file" string | "entry" function_name | test | function }
 test       = "test" [ "only" | "skip" ] string function_name location
 function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
 parameter  = [ mode ] name ":" type
 mode       = "own" | "mut"
 block      = "{" { statement } "}"
-statement  = "expose" name "as" function_name
+statement  = "expose" name "as" "module" number
            | ( "local" | "mut" | "view" ) name ":" type [ "=" value ]
            | "borrow" name ":" type "=" reference
            | "reborrow" name "=" ( reference | "none" )
@@ -588,7 +588,7 @@ The statements of a block run in order. A local declared without a value has no 
 
 **[Closures](../conformance/ir/level-2/closures.ir)** bind their operands once using the corresponding parameter types. Calling `@op` retrieves the target and supplies the saved values before the written arguments. A function reference is a closure with an empty capture list. Returns, failures and calls returning `Never` follow the same rules as direct calls.
 
-**[Module values](../conformance/ir/level-2/module-values.ir)** belong to one run of an entry. The entry calls an initializer and exposes the initialized local under that function's identifier. Each `module initial()` reads the local at that moment. Later assignments are visible to later reads. A previously read copy keeps its value. Reading the binding never reruns the initializer.
+**[Module values](../conformance/ir/level-2/module-values.ir)** belong to one run of an entry. The header declares each one with its type, as in `module 0: Int53`. The entry gives a value to an ordinary local, then exposes it. Each `module 0` reads the local at that moment. Later assignments are visible to later reads. A previously read copy keeps its value.
 
 ### 3.2 Output
 
@@ -689,7 +689,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidLayout` | gives each entry of the [layout table](#recursive-types) a value of finite size, and names only entries of the table. |
 | `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct identifiers with an optional `#` prefix, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
 | `ValidArray` | gives an array or table an item type with values. A map entry must be a two-item tuple. Set items and map keys must support equality. |
-| `ValidFunction` | gives each function type valid parameter and error types with values and a valid result type. Each module initializer takes no arguments, returns a value and cannot fail. An entry can expose a binding once at its outer level, before any reachable read. |
+| `ValidFunction` | gives each function type valid parameter and error types with values and a valid result type. An entry can expose a module value once at its outer level, before any reachable read. |
 | `ValidPath` | Each step selects a field, tuple item, collection alternative or item, byte or member data. A write through a table preserves its keys. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
 | `ReadOnlyParameterFields` | never assigns below a borrowing parameter or changes its collection, including through a local alias. A `mut` or `own` parameter can be changed. |
 | `Ownership` | gives each declaration its matching [mode](#ownership-modes) and each call its promised transfers. Only an owned, unexposed local, its fields or its items can move. Only a whole one can be dropped, and it has at most one registration. A reference keeps its owner and projection, a selection belongs to its declared owner and a view is never written. A finalized local is replaced by the next statement. Each destructor matches the value it consumes. |
@@ -697,7 +697,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
 | `AssignedBeforeRead` | reads a local only when it holds a value on every incoming path. A move or drop consumes a binding and any references into it. A field moved on one path is missing after the paths meet, and its siblings stay readable. A handler retains only entry assignments still live at every failure. Loop entries include back edges and `continue` paths until no further assignment is lost. |
 | `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor do `Float32` and `Float64`. A float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array, byte sequence or string. `length` also accepts a table. `key_index` requires a table and a compatible key. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, tables, functions, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
-| `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array, byte sequence or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires a single array or table alternative and checks each argument against its item type. An exposed local must have the exact result type of its initializer. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
+| `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array, byte sequence or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires a single array or table alternative and checks each argument against its item type. An exposed local must have the exact type of its module value. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
 | `OverflowOnArithmeticOnly` | writes `or stop`, `or wrap`, `or saturate`, `or none` or `or round` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | names existing functions for direct calls, closures and module bindings. An indirect call requires a local of plain function type. |

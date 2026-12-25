@@ -123,6 +123,8 @@ function slice = (
 console.log(try slice("hello", start = 2)) -- llo
 ```
 
+A default that names a place, such as an earlier parameter, a module value or an item of one, lends it like the same argument written in the call. Nothing is copied.
+
 A default value runs during call binding, before the body. For `start`, binding happens when the task is created, with the written arguments in source order; only the body waits for the task's first turn. Its effects, including errors, belong to that call and are declared in the function's signature when the body is a block. A failing started default fails the `start` expression and releases previously evaluated owned arguments.
 
 The parameters and the top-level declarations of the body share one scope: declaring a value with the name of a parameter is an error.

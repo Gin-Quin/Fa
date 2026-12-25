@@ -72,6 +72,22 @@ The bytes are UTF-8, in which a lone surrogate takes the three bytes that UTF-8 
 
 The copy of a string adds a reference. References are counted without atomic operations: a value that crosses to another thread, at level 7, is copied first.
 
+### Arrays
+
+The header of an array or of `Bytes` stands in its slot. The items stand side by side in one block, each with the size of its type.
+
+| Offset | Content |
+| --- | --- |
+| 0 | Address of the first item, null without a block |
+| 8 | Length |
+| 16 | Capacity, the number of items that the block can hold |
+
+A new empty array has no block. Another new array and a copy take a block of their exact length, and an insertion into a full block doubles it.
+
+A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity of zero. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
+
+Generated code finds, copies, moves, releases and compares the items. The runtime moves them as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
+
 ### Unions
 
 A store between two unions finds the alternative by its tag, converts the payload and writes the tag of the destination. A narrowing trusts the proof of the checker and reads the payload directly.
@@ -107,7 +123,7 @@ An environment is a block with a number of references, the function that release
 The [ownership pass](lowering.md#5-ownership) writes every copy, move and destructor call. What is left to the engine is memory.
 
 - **Copy.** A plain read of a stored value and `copy` give an independent value. An unmanaged value is copied bit by bit.
-- **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item.
+- **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item. A constructor [reads its other operands first](../conformance/ir/level-3/move-beside-read.ir). An array that changes its item type gets a new block, and the source keeps the old one until its release.
 - **Borrow and view.** The address is passed when both sides have the same type. Another type gets a temporary with a copy of the value, released when the call ends.
 - **Parameter given another value.** A borrowed parameter that the body [assigns as a whole](../conformance/ir/level-0/parameters-are-copies.ir) starts as a copy that the function owns.
 - **Release.** At each exit of a block, each owned managed local declared so far is released, last first. An assignment releases the previous value after it has computed the new one.
@@ -139,7 +155,7 @@ Standard output goes through a buffer, emptied when it is full, before a write t
 
 It is the only crate that uses `unsafe`: it receives addresses from generated code. Each exported function turns them into slices or values at its first lines and calls safe code. The algorithms it shares with the interpreter, such as the shortest digits of a float, live in `fa-operations` (`packages/operations`), so the two engines cannot disagree.
 
-In tests a second build of the runtime counts the live blocks and overwrites what it frees. A program that ends normally with a live block fails its test.
+In tests a second build of the runtime counts the live blocks and overwrites what it frees. It gives a new address to each block that changes size. A program that ends normally with a live block fails its test.
 
 ## 8. Units
 

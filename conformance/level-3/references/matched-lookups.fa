@@ -1,0 +1,86 @@
+-- A lookup and a field read through `?.` give a match a place, for plain data too.
+type Point = { x: Integer, name: String }
+type Holder = { point: Point?, name: String, count: Integer }
+function filled = (count: Integer): Holder => Holder {
+	point = Point { x = count, name = "p" }
+	name = "n{count}"
+	count
+}
+function make = (count: Integer): Holder? => if count == 0 { none } else { filled(count) }
+
+function lookups = (holders: Array<Holder>, table: Map<String, Holder>) mutates holders, table => {
+	when holders.get(0) is {
+		Holder as holder => {
+			for item in holders { item.name = "written" }
+			console.log(holder.name) -- prints: written
+		}
+		none => {}
+	}
+	when holders.find((holder) => holder.count == 1) is {
+		Holder as holder => {
+			let kept = holder
+			for item in holders { item.name = "again" }
+			console.log(holder.name, kept.name) -- prints: again written
+		}
+		none => {}
+	}
+	when table.get("a") is {
+		Holder as { name, count } => {
+			for (key, value) in table {
+				value.name = "entry {key}"
+				value.count = 0
+			}
+			console.log(name, count) -- prints: entry a 4
+		}
+		none => {}
+	}
+}
+
+function fields = (holders: Array<Holder>, start: Holder) mutates holders => {
+	when holders.get(0)?.point is {
+		Point as point => {
+			for item in holders {
+				if item.point != none { item.point.x = 5 }
+			}
+			console.log(point) -- prints: { x = 5, name = "p" }
+		}
+		none => {}
+	}
+	mutable holder = start
+	when holder.point?.name is {
+		String as name => {
+			if holder.point != none { holder.point.name = "renamed" }
+			console.log(name) -- prints: renamed
+		}
+		none => {}
+	}
+	when holders.get(0)?.count is {
+		Integer as count => {
+			holders.clear()
+			console.log(count, holders) -- prints: 1 []
+		}
+		none => {}
+	}
+}
+
+function temporaries = (count: Integer) => {
+	when make(count)?.point?.name is {
+		String as name => console.log(name, count)
+		none => console.log("none", count)
+	}
+	when [filled(count)].get(0)?.point is {
+		Point as { x } => console.log(x)
+		none => {}
+	}
+}
+
+mutable holders = [filled(1)]
+mutable table: Map<String, Holder> = [("a", filled(4))]
+lookups(holders, table)
+fields(holders, filled(2))
+temporaries(0)
+-- prints: none 0
+-- prints: 0
+temporaries(1)
+-- prints: p 1
+-- prints: 1

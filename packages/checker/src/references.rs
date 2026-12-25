@@ -718,10 +718,10 @@ impl<'tree> Checker<'tree> {
 		if !self.matched_in_place(value) {
 			return;
 		}
-		let Some((mut reference, declared, _)) = self.reference_target(body, value, true) else {
+		let Some((mut reference, ..)) = self.reference_target(body, value, true) else {
 			return;
 		};
-		if declared != value.value_type() {
+		if reference.storage != value.value_type() {
 			for target in Rc::make_mut(&mut reference.targets) {
 				target.owning_edge = Some(target.path.len());
 			}

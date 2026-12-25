@@ -19,37 +19,35 @@ function %entry(): Void {
 	if %0 {
 		city = none
 	} else {
-		local %1: { city: String }? = user.address
-		local %2: Boolean = equal(%1, none)
-		local %3: String?
-		if %2 {
-			%3 = none
+		local %1: Boolean = equal(user.address, none)
+		local %2: String?
+		if %1 {
+			%2 = none
 		} else {
-			%3 = %1.city
+			%2 = user.address.city
 		}
-		city = %3
+		city = %2
 	}
-	local %4: Boolean = equal(user, none)
-	local %5: String?
-	if %4 {
-		%5 = none
+	local %3: Boolean = equal(user, none)
+	local %4: String?
+	if %3 {
+		%4 = none
 	} else {
-		local %6: { city: String }? = user.address
-		local %7: Boolean = equal(%6, none)
-		local %8: String?
-		if %7 {
-			%8 = none
+		local %5: Boolean = equal(user.address, none)
+		local %6: String?
+		if %5 {
+			%6 = none
 		} else {
-			%8 = %6.city
+			%6 = user.address.city
 		}
-		%5 = %8
+		%4 = %6
 	}
-	local %9: Boolean = equal(%5, none)
+	local %7: Boolean = equal(%4, none)
 	local known: String
-	if %9 {
+	if %7 {
 		known = "unknown"
 	} else {
-		known = %5
+		known = %4
 	}
 	call console.log(city, known)
 }

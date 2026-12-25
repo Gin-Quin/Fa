@@ -252,12 +252,18 @@ impl<'tree> Checker<'tree> {
 		if self.parser_reported(span) {
 			return None;
 		}
-		let subject = self.subject_value(body, subject, "a `when`")?;
+		let is_named = branches.iter().any(|branch| branch.binding.is_some());
+		let source = if is_named {
+			Wants::Reference
+		} else {
+			Wants::Value
+		};
+		let subject = self.subject_value(body, subject, source, "a `when`")?;
 		let save = mutable_subject(body, &subject) && branches.iter().any(|branch| {
 			matches!(branch.pattern, WhenBranchPattern::Expression(index) if syntax::pattern_may_write(self.tree, index))
 		});
 		let designates = !save
-			&& branches.iter().any(|branch| branch.binding.is_some())
+			&& is_named
 			&& !matches!(subject.expression.kind, ExpressionKind::Local(_))
 			&& self.matched_in_place(&subject);
 		let test = |checker: &mut Self, body: &mut Body<'tree>, local| {
@@ -288,7 +294,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let value_span = self.span(value);
-		let subject = self.subject_value(body, value, "`is`")?;
+		let subject = self.subject_value(body, value, Wants::Value, "`is`")?;
 		let save = mutable_subject(body, &subject) && syntax::pattern_may_write(self.tree, pattern);
 		self.capture(body, subject, span, save, |checker, body, local| {
 			let subject = checker.local_value(body, local, span)?;
@@ -366,9 +372,10 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		subject: usize,
+		wants: Wants,
 		construct: &str,
 	) -> Option<Value> {
-		let subject = self.value(body, subject, Wants::Value)?;
+		let subject = self.value(body, subject, wants)?;
 		self.check_borrowed_input(body, &subject);
 		if subject.value_type() == Type::Void {
 			let message = format!("The subject of {construct} must give a value");

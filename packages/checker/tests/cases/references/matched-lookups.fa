@@ -1,0 +1,63 @@
+-- A match names an item found by a lookup, or a field read through `?.`, in place.
+type Point = { x: Integer, name: String }
+type Holder = { point: Point?, name: String, count: Integer }
+function found = (holders: Array<Holder>, table: Map<String, Holder>) mutates holders, table => {
+	when holders.get(0) is {
+		Holder as holder => {
+			holders.clear()
+			console.log(holder) -- error: REF001
+		}
+		none => {}
+	}
+	when table.get("a")?.name is {
+		String as name => {
+			table.clear()
+			console.log(name) -- error: REF001
+		}
+		none => {}
+	}
+	when holders.get(0)?.count is {
+		Integer as count => {
+			holders.clear()
+			console.log(count)
+		}
+		none => {}
+	}
+}
+function replaced = (holders: Array<Holder>, other: Holder, start: Holder) mutates holders => {
+	when holders.get(0) is {
+		Holder as holder => {
+			if holders.length > 0 { holders[0] = other }
+			console.log(holder)
+		}
+		none => {}
+	}
+	mutable holder = start
+	when holder.point?.name is {
+		String as name => {
+			if holder.point != none { holder.point.name = "x" }
+			console.log(name)
+			holder.point = none
+			console.log(name) -- error: REF001
+		}
+		none => {}
+	}
+}
+function optional = (values: Array<String?>) mutates values => {
+	when values.get(0) is {
+		String as value => {
+			if values.length > 0 { values[0] = none }
+			console.log(value) -- error: REF002
+		}
+		none => {}
+	}
+}
+function reset = (holder: Holder): Integer mutates holder => {
+	holder.point = none
+	1
+}
+function operand = (start: Holder) => {
+	mutable holder = start
+	console.log(holder.point?.name, reset(holder)) -- error: REF013
+	console.log(holder.point?.x, reset(holder)) -- error: REF013
+}

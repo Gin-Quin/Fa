@@ -1284,10 +1284,12 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		left: usize,
 		steps: &[(bool, Step)],
+		wants: Wants,
 		span: SourceSpan,
 	) -> Option<Value> {
 		// A method can change the element that a lookup finds.
-		let wants = if steps.iter().any(|(_, step)| matches!(step, Step::Call(_))) {
+		let calls = steps.iter().any(|(_, step)| matches!(step, Step::Call(_)));
+		let wants = if calls || wants == Wants::Reference {
 			Wants::Reference
 		} else {
 			Wants::Operand
@@ -1421,9 +1423,7 @@ impl<'tree> Checker<'tree> {
 				};
 				Some(Value::new(kind, value_type, span).with(None, effects))
 			};
-			if checker.types.ownership(left.value_type()) != crate::checked::Category::Ordinary
-				&& steps.iter().all(|(_, step)| matches!(step, Step::Field(_)))
-			{
+			if steps.iter().all(|(_, step)| matches!(step, Step::Field(_))) {
 				if let ExpressionKind::Local(local) = left.expression.kind {
 					return test_receiver(checker, body, local, Some(left.expression));
 				}

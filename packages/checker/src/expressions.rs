@@ -676,7 +676,7 @@ impl<'tree> Checker<'tree> {
 			} => self.tuple_literal(body, items, span, wants),
 			View::Tuple { items, .. } => self.tuple_without_parentheses(items, span),
 			View::Index { target, index } => self.item(body, target, index, span),
-			View::SafeAccess { left, steps } => self.safe_access(body, left, &steps, span),
+			View::SafeAccess { left, steps } => self.safe_access(body, left, &steps, wants, span),
 			View::If { .. } => self.if_expression(body, index, wants),
 			View::When { subject, branches } => {
 				self.when_expression(body, subject, branches, span, wants)

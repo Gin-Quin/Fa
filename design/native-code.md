@@ -224,6 +224,8 @@ A stop calls a runtime function that never returns: it writes what the program p
 | Stack | The guard page of the system. A signal handler on its own stack recognizes the address and reports `stop: stack overflow`. |
 | Memory | An allocation that the system refuses. The runtime limits its data to the physical memory at the start, so that the system refuses before it has to kill. |
 
+An optimized build can turn a recursion into a loop, as LLVM does in every language. `deep(depth + 1) + 1` then needs no stack, and [a call without end](../conformance/level-0/stops/stack-overflow.fa) runs forever once the overflow checks are off.
+
 Standard output goes through a buffer, emptied when it is full, before a write to standard error and at the end. A terminal also receives each line as it ends.
 
 ## 7. The runtime

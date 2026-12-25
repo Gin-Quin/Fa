@@ -345,7 +345,7 @@ stop: integer overflow: 300 doesn't fit in UInt8
   at main.fa:12:7
 ```
 
-When the call stack overflows or memory runs out, the reason is `stack overflow` or `out of memory`. These failures have no source location because they depend on the limits of the engine running the program.
+When the call stack overflows or memory runs out, the reason is `stack overflow` or `out of memory`. These failures have no source location because they depend on the limits of the engine running the program. An optimized native build can turn a recursive call into a loop, which never overflows the stack.
 
 A stop ends the program with exit code `101`. Fa code cannot catch, throw or declare a stop. In a test, a stop fails the test and the runner goes on with the next test file.
 

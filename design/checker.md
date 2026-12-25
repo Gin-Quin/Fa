@@ -1935,6 +1935,7 @@ A conditional can give a resource of which its reader sees only some fields. The
 | `REQ001`, `REQ002` | A call or the entry needs a value that no scope provides. |
 | `REQ004` | The requirement is changed and its provider is immutable. |
 | `REQ007` | A function type omits a requirement of the stored function. |
+| `FN092` | A step after the first in a `then` chain declares an effect on its argument. |
 | `MEM001` | A recursive type has no finite value. |
 | `MEM002`, `MEM003`, `MEM004` | A value is used after its move, a unique value would be copied, or a structure needs an explicit `copy`. |
 | `MEM005` | An error carries a unique value. |

@@ -1,0 +1,12 @@
+-- The place of a result belongs to the argument, so both hold the same type.
+type Named = { name: String }
+type Person = { name: String, age: Integer }
+function pick = (items: Array<Named>, index: Integer): (Named in items)? => items.get(index)
+function first = (items: Array<Integer>): (Integer in items)? => items.get(0)
+function generic = <Item>(items: Array<Item>): (Item in items)? => items.get(0)
+
+let people = [Person { name = "Ada", age = 36 }]
+console.log(pick(people, 0)) -- error: REF006
+let digits: Array<Integer<min = 0, max = 9>> = [4, 2]
+use digit = first(digits) -- error: REF006
+console.log(digit, generic(people), generic(digits))

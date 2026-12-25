@@ -1,0 +1,8 @@
+-- A new order moves the items, so it is an ordinary array.
+let growing: GrowingArray<Integer> = [3, 1, 2]
+let backwards: Array<Integer> = growing.reverse()
+mutable sorted: Array<Integer> = growing.sort()
+let descending: Array<Integer> = growing.sort((a, b) => b - a)
+sorted.delete(0)
+console.log(backwards, sorted, descending, growing)
+-- prints: [2, 1, 3] [2, 3] [3, 2, 1] [3, 1, 2]

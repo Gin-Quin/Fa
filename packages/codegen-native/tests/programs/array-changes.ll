@@ -4,7 +4,7 @@
 
 declare ptr @fa_allocate_items(i64, i64) nounwind
 declare void @fa_array_close(ptr, i64, i64) nounwind
-declare ptr @fa_array_open(ptr, i64, i64) nounwind
+declare ptr @fa_array_open(ptr, i64, i64, i64) nounwind
 declare void @fa_array_sort(ptr, i64, ptr) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
@@ -102,10 +102,10 @@ define internal void @"fa.main"() #0 {
 	store ptr %.10, ptr %".6"
 	%.11 = getelementptr inbounds i8, ptr %"items", i64 8
 	%.12 = load i64, ptr %.11
-	%.13 = call ptr @fa_array_open(ptr %"items", i64 %.12, i64 8)
+	%.13 = call ptr @fa_array_open(ptr %"items", i64 %.12, i64 8, i64 4)
 	call void @llvm.memcpy.p0.p0.i64(ptr %.13, ptr %".6", i64 8, i1 false)
 	store ptr @.1, ptr %".14"
-	%.15 = call ptr @fa_array_open(ptr %"items", i64 0, i64 8)
+	%.15 = call ptr @fa_array_open(ptr %"items", i64 0, i64 8, i64 4)
 	call void @llvm.memcpy.p0.p0.i64(ptr %.15, ptr %".14", i64 8, i1 false)
 	%.16 = load ptr, ptr %"items"
 	%.17 = getelementptr inbounds ptr, ptr %.16, i64 1

@@ -148,5 +148,9 @@ The [checker](../../packages/checker/src/array_methods.rs) distinguishes a stabl
 
 ### Native target at level 4
 
+The first item takes a block for the whole capacity, so no `push` moves an item. The [programs](../../conformance/ir/level-3/inline-references.ir) hold references across them.
+
+### Later work
+
 Reserve the slots inside the aggregate and use the smallest unsigned length that can represent the capacity. Only the prefix below that length holds live items. Copying, moving and error cleanup must respect this boundary. A recursive item needs indirection to keep its layout finite.
 :::

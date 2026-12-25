@@ -30,7 +30,7 @@ They are created like any other collection, from a list literal typed by the con
 
 Growing collections omit methods that remove or relocate items. Calls to `delete`, `take`, `deleteWhere`, `pop` or `clear` are errors. `GrowingArray` also prohibits `insert`, `sortInPlace` and `reverseInPlace`.
 
-The [callback methods](/collections/arrays#callback-arguments) `map` and `filter` construct ordinary collections. Filtering a growing array, map or set produces an `Array`, `Map` or `Set` respectively. Mapping a growing map preserves its keys in a `Map`. Mapping a growing array or set produces an `Array`.
+The [callback methods](/collections/arrays#callback-arguments) `map` and `filter` construct ordinary collections. Filtering a growing array, map or set produces an `Array`, `Map` or `Set` respectively. Mapping a growing map preserves its keys in a `Map`. Mapping a growing array or set produces an `Array`. So do `sort` and `reverse` on a growing array.
 
 ```fa
 let scores: GrowingMap<String, Integer> = [("ana", 5), ("bao", 9)]

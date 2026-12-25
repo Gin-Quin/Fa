@@ -122,7 +122,7 @@ impl Writer<'_, '_> {
 				self.print_literal("<function>");
 				Ok(())
 			}
-			Type::Array(_) | Type::Bytes | Type::Set(_) | Type::Map(_) => {
+			Type::Array(..) | Type::Bytes | Type::Set(_) | Type::Map(_) => {
 				self.print_items(value_type, address)
 			}
 			Type::Recursive(_) => self.print_block(context, value_type, address),

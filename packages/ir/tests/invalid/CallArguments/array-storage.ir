@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: GrowingArray<Int53> = array(1)
+	call read(items)
+}
+
+function read(items: Array<Int53>): Void {
+}

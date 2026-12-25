@@ -376,7 +376,7 @@ impl<'text> Parser<'text> {
 					errors,
 				})))
 			}
-			"Array" | "Set" | "Map" => {
+			"Array" | "GrowingArray" | "InlineArray" | "Set" | "Map" => {
 				self.require("<")?;
 				let item = self.value_type()?;
 				let sequence = match token.text {
@@ -395,7 +395,12 @@ impl<'text> Parser<'text> {
 							},
 						])))
 					}
-					_ => Type::Array(Box::new(item)),
+					"GrowingArray" => Type::Array(Box::new(item), ArrayStorage::Growing),
+					"InlineArray" => {
+						self.require(",")?;
+						Type::Array(Box::new(item), ArrayStorage::Inline(self.number()?))
+					}
+					_ => Type::dynamic_array(item),
 				};
 				self.require(">")?;
 				Ok(sequence)

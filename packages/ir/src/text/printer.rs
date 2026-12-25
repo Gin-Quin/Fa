@@ -39,7 +39,11 @@ impl Display for Type {
 				}
 				output.write_str(">")
 			}
-			Type::Array(item) => write!(output, "Array<{item}>"),
+			Type::Array(item, storage) => match storage {
+				ArrayStorage::Dynamic => write!(output, "Array<{item}>"),
+				ArrayStorage::Growing => write!(output, "GrowingArray<{item}>"),
+				ArrayStorage::Inline(capacity) => write!(output, "InlineArray<{item}, {capacity}>"),
+			},
 			Type::Set(item) => write!(output, "Set<{item}>"),
 			Type::Map(item) => match item.fields() {
 				Some([key, value]) => {

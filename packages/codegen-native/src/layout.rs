@@ -48,7 +48,7 @@ impl Layout {
 			},
 			// It stays in memory, since most of what happens to it depends on its contents.
 			Type::Recursive(_) => Self::header("ptr", 8),
-			Type::Array(_) | Type::Bytes => Self::header(ARRAY, 24),
+			Type::Array(..) | Type::Bytes => Self::header(ARRAY, 24),
 			Type::Set(_) | Type::Map(_) => Self::header(TABLE, 32),
 			Type::Function(_) => Self::header(FUNCTION, 16),
 			Type::Selection(selection) => Self::selection(&selection.item),
@@ -153,7 +153,7 @@ impl Layout {
 
 /// Whether a reference to a value of this type can designate a part of a string or of an array.
 pub fn has_views(value_type: &Type) -> bool {
-	matches!(value_type, Type::String | Type::Array(_) | Type::Bytes)
+	matches!(value_type, Type::String | Type::Array(..) | Type::Bytes)
 }
 
 /// The offset of a field from the start of its record.
@@ -297,7 +297,7 @@ mod tests {
 	fn only_types_with_blocks_are_managed() {
 		let pair = |value_type: Type| Layout::of(&Type::union([value_type, Type::None])).managed;
 		assert!(pair(Type::String));
-		assert!(pair(Type::Array(Box::new(Type::Boolean))));
+		assert!(pair(Type::dynamic_array(Type::Boolean)));
 		assert!(!pair(Type::Float64));
 	}
 }

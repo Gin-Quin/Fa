@@ -169,7 +169,7 @@ fn holds_function(value_type: &Type) -> bool {
 			Type::Record(fields) => (fields.iter()).any(|field| search(&field.value_type, entered)),
 			Type::Tagged(member) => member.data().is_some_and(|data| search(data, entered)),
 			Type::Union(parts) => parts.iter().any(|part| search(part, entered)),
-			Type::Array(item) | Type::Set(item) | Type::Map(item) => search(item, entered),
+			Type::Array(item, _) | Type::Set(item) | Type::Map(item) => search(item, entered),
 			_ => false,
 		}
 	}

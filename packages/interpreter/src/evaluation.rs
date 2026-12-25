@@ -43,7 +43,7 @@ impl<'a> Evaluated<'a> {
 	}
 
 	pub fn items(self) -> Option<impl Iterator<Item = Self>> {
-		let Datum::Record(Type::Array(_), items) = self.0 else {
+		let Datum::Record(Type::Array(..), items) = self.0 else {
 			return None;
 		};
 		Some(items.value.iter().map(Self))

@@ -1345,6 +1345,17 @@ impl Types {
 		self.array_with_storage(item, ArrayStorage::Dynamic)
 	}
 
+	/// The array that `sort` and `reverse` give. A growing array never moves its items, so a new
+	/// order of them is an ordinary array.
+	pub(crate) fn ordered_array(&mut self, array: Type) -> Type {
+		match array {
+			Type::Array(id) if id.storage == ArrayStorage::Growing => {
+				self.array(self.item_type(id))
+			}
+			_ => array,
+		}
+	}
+
 	pub fn array_with_storage(&mut self, item: Type, storage: ArrayStorage) -> Type {
 		Type::Array(ArrayId {
 			item: position_of(&mut self.arrays, item),

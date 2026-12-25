@@ -50,7 +50,7 @@ impl<'a> Body<'_, 'a> {
 					let index = self.index(index)?;
 					self.writer.item(collection, &address, &index)
 				}
-				(PathStep::View(bounds), Type::Array(_) | Type::Bytes) => {
+				(PathStep::View(bounds), Type::Array(..) | Type::Bytes) => {
 					self.view(&address, selected, bounds.each_ref())?
 				}
 				_ => return unsupported(format_args!("the step {step:?} in {current}")),

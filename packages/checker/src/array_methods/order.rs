@@ -29,7 +29,8 @@ impl<'tree> Checker<'tree> {
 			checker.capture(body, order, span, true, |checker, body, order| {
 				let array = checker.local_value(body, source, span)?;
 				let length = array.side();
-				let array = array.stored_collection(&checker.types);
+				let mut array = array.stored_collection(&checker.types);
+				array.expression.value_type = checker.types.ordered_array(array.value_type());
 				let mut sorted =
 					checker.capture(body, array, span, true, |checker, body, copy| {
 						let order = checker.local_value(body, order, span)?;

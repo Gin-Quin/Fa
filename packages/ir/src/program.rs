@@ -274,6 +274,25 @@ pub struct FunctionType {
 	pub errors: Option<Type>,
 }
 
+/// How an engine keeps the items of an array, and so which changes leave them in their places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ArrayStorage {
+	Dynamic,
+	/// No item ever moves, and none leaves before the whole array.
+	Growing,
+	/// Room for this many items at most. A new last item moves no other one.
+	Inline(u32),
+}
+
+/// What two types have to agree on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Agreement {
+	Store,
+	/// The value is read or changed where it stands, so its arrays keep their storage.
+	Loan,
+	Equality,
+}
+
 /// A finite type tree. Recursive edges name entries in the program's layout table.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
@@ -293,7 +312,7 @@ pub enum Type {
 	Bytes,
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
 	Record(Vec<Field>),
-	Array(Box<Type>),
+	Array(Box<Type>, ArrayStorage),
 	Set(Box<Type>),
 	/// A map item is a pair of its key and its value.
 	Map(Box<Type>),
@@ -367,7 +386,7 @@ impl<'a> Record<'a> {
 			self.fields.len()
 		};
 		(0..length).map(move |index| match self.value_type {
-			Type::Array(item) | Type::Set(item) | Type::Map(item) => ("item", item.as_ref()),
+			Type::Array(item, _) | Type::Set(item) | Type::Map(item) => ("item", item.as_ref()),
 			_ => {
 				let field = &self.fields[index];
 				(field.name.as_str(), &field.value_type)
@@ -388,6 +407,10 @@ impl<'a> Record<'a> {
 }
 
 impl Type {
+	pub fn dynamic_array(item: Type) -> Self {
+		Self::Array(Box::new(item), ArrayStorage::Dynamic)
+	}
+
 	pub fn kind(&self) -> Option<Kind<'_>> {
 		Some(match self {
 			Type::Recursive(r) => return r.kind(),
@@ -403,7 +426,7 @@ impl Type {
 			Type::Boolean => Kind::Boolean,
 			Type::String => Kind::String,
 			Type::Bytes => Kind::Bytes,
-			Type::Array(_) => Kind::Tuple,
+			Type::Array(..) => Kind::Tuple,
 			Type::Set(_) => Kind::Set,
 			Type::Map(_) => Kind::Map,
 			Type::Function(_) => Kind::Function,
@@ -529,7 +552,7 @@ impl Type {
 	pub fn fields(&self) -> Option<&[Field]> {
 		match self.unfold() {
 			Type::Record(fields) => Some(fields),
-			Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes => Some(&[]),
+			Type::Array(..) | Type::Set(_) | Type::Map(_) | Type::Bytes => Some(&[]),
 			Type::Tagged(member) => Some(member.data.as_deref().map_or(&[], std::slice::from_ref)),
 			_ => None,
 		}
@@ -544,7 +567,7 @@ impl Type {
 
 	pub fn sequence_item(&self) -> Option<&Type> {
 		match self.unfold() {
-			Type::Array(item) | Type::Set(item) | Type::Map(item) => Some(item),
+			Type::Array(item, _) | Type::Set(item) | Type::Map(item) => Some(item),
 			_ => None,
 		}
 	}
@@ -567,7 +590,7 @@ impl Type {
 
 	pub fn array(&self) -> Option<(Record<'_>, &Type)> {
 		self.records().find_map(|record| match record.value_type {
-			Type::Array(item) => Some((record, item.as_ref())),
+			Type::Array(item, _) => Some((record, item.as_ref())),
 			_ => None,
 		})
 	}
@@ -663,15 +686,21 @@ impl Type {
 	/// A store can narrow to any compatible alternative on the checker's proof. A `Float32` goes
 	/// into a `Float64` as it is, as an integer goes into a wider range; equality never mixes them.
 	pub fn accepts(&self, source: &Type) -> bool {
-		self.accepts_pair(source, false, &mut Vec::new())
+		self.accepts_pair(source, Agreement::Store, &mut Vec::new())
+	}
+
+	/// Whether a call can borrow a value of the given type as one of this type.
+	pub(crate) fn accepts_loan(&self, source: &Type) -> bool {
+		self.accepts_pair(source, Agreement::Loan, &mut Vec::new())
 	}
 
 	fn accepts_pair(
 		&self,
 		source: &Type,
-		equality: bool,
+		agreement: Agreement,
 		active: &mut Vec<(usize, usize)>,
 	) -> bool {
+		let equality = agreement == Agreement::Equality;
 		if !equality && self == source {
 			return true;
 		}
@@ -694,10 +723,15 @@ impl Type {
 			let fits = match (target, actual) {
 				(Type::Function(_) | Type::Selection(_), _) if equality => false,
 				(Type::Map(item) | Type::Set(item), _) if equality => {
-					target == actual && item.accepts_pair(item, true, active)
+					target == actual && item.accepts_pair(item, agreement, active)
 				}
 				(Type::Float64, Type::Float32) if !equality => true,
-				_ => target.compatible(actual, |a, b| a.accepts_pair(b, equality, active)),
+				(Type::Array(_, target), Type::Array(_, actual))
+					if agreement == Agreement::Loan && target != actual =>
+				{
+					false
+				}
+				_ => target.compatible(actual, |a, b| a.accepts_pair(b, agreement, active)),
 			};
 			if edge {
 				active.pop();
@@ -720,7 +754,7 @@ impl Type {
 
 	/// A record comparison follows one direction through all of its fields.
 	pub fn accepts_for_equality(&self, other: &Type) -> bool {
-		self.accepts_pair(other, true, &mut Vec::new())
+		self.accepts_pair(other, Agreement::Equality, &mut Vec::new())
 	}
 
 	fn compare_alternatives(&self, other: &Type, compare: fn(&Type, &Type) -> bool) -> bool {
@@ -739,8 +773,8 @@ impl Type {
 			{
 				false
 			}
-			(Type::Array(left), Type::Array(right)) => accepts(left, right),
-			(Type::Array(_), _) | (_, Type::Array(_)) => false,
+			(Type::Array(left, _), Type::Array(right, _)) => accepts(left, right),
+			(Type::Array(..), _) | (_, Type::Array(..)) => false,
 			(Type::Map(_) | Type::Set(_), _) | (_, Type::Map(_) | Type::Set(_)) => self == other,
 			(Type::Integer(_), Type::Integer(_) | Type::Enumeration(_))
 			| (Type::Enumeration(_), Type::Integer(_)) => true,
@@ -874,7 +908,7 @@ pub enum PathStep {
 impl PathStep {
 	pub fn for_sequence(ty: &Type) -> Option<Self> {
 		Some(match ty {
-			Type::Array(_) => Self::AsArray,
+			Type::Array(..) => Self::AsArray,
 			Type::Set(_) => Self::AsSet,
 			Type::Map(_) => Self::AsMap,
 			_ => return None,
@@ -917,7 +951,7 @@ impl PathStep {
 				let value_type = current
 					.alternatives()
 					.iter()
-					.find(|ty| matches!(ty, Type::Array(_) | Type::Bytes | Type::String))?;
+					.find(|ty| matches!(ty, Type::Array(..) | Type::Bytes | Type::String))?;
 				Some((
 					Record {
 						value_type,
@@ -1238,8 +1272,8 @@ impl StringOperation {
 		match self {
 			Self::Utf8Length => Type::Integer(Range::new(0, 3_i64 << 48)),
 			Self::WellFormed => Type::Boolean,
-			Self::Split | Self::Characters => Type::Array(Box::new(Type::String)),
-			Self::CodePoints => Type::Array(Box::new(Type::Integer(Range::UINT32))),
+			Self::Split | Self::Characters => Type::dynamic_array(Type::String),
+			Self::CodePoints => Type::dynamic_array(Type::Integer(Range::UINT32)),
 			_ => Type::String,
 		}
 	}

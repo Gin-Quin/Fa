@@ -1,7 +1,7 @@
 //! Compile source types to finite layouts. Recursive occurrences are
 //! references on the first pass, and bound to the table on the second.
 
-use fa_checker::checked::{self, Type};
+use fa_checker::checked::{self, ArrayStorage, Type};
 use fa_ir::{Field, Layouts, Range};
 
 use super::Builder;
@@ -203,13 +203,18 @@ impl Shapes<'_> {
 						.then(|| self.value_type(signature.errors)),
 				}))
 			}
-			Type::Array(id) if id.is_bytes() => fa_ir::Type::Bytes,
 			Type::Array(id) => {
 				let item = match self.types.item_type(id) {
 					Type::Never => self.empty.clone(),
 					item => self.value_type(item),
 				};
-				fa_ir::Type::Array(Box::new(item))
+				let storage = match id.storage {
+					ArrayStorage::Dynamic => fa_ir::ArrayStorage::Dynamic,
+					ArrayStorage::Growing => fa_ir::ArrayStorage::Growing,
+					ArrayStorage::Inline(capacity) => fa_ir::ArrayStorage::Inline(capacity),
+					ArrayStorage::Bytes => return fa_ir::Type::Bytes,
+				};
+				fa_ir::Type::Array(Box::new(item), storage)
 			}
 			Type::Object(object) => {
 				let fields = self.types.fields(object).iter();

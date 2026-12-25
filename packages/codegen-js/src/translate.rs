@@ -1315,7 +1315,7 @@ impl<'program> Translator<'program> {
 			);
 			tests.push(if equal { test } else { test.negated() });
 		}
-		if let (Type::Array(left_item), Type::Array(right_item)) =
+		if let (Type::Array(left_item, _), Type::Array(right_item, _)) =
 			(first.value_type, second.value_type)
 		{
 			tests.push(Expression::binary(
@@ -1855,7 +1855,8 @@ fn converts_pair<'a>(
 		if tree::inline_data(given.value_type) != tree::inline_data(expected.value_type) {
 			return true;
 		}
-		if let (Type::Array(given), Type::Array(expected)) = (given.value_type, expected.value_type)
+		if let (Type::Array(given, _), Type::Array(expected, _)) =
+			(given.value_type, expected.value_type)
 		{
 			return converts_number(given, expected) || converts_pair(given, expected, recursive);
 		}
@@ -1954,7 +1955,7 @@ fn to_text(value: Expression) -> Expression {
 
 fn flag_names(value: Expression, paths: &[String]) -> Expression {
 	let names = Expression::Object(
-		Type::Array(Box::new(Type::String)),
+		Type::dynamic_array(Type::String),
 		paths.iter().cloned().map(Expression::String).collect(),
 	);
 	helper_call(Helper::FlagNames, vec![value, names], false)
@@ -2114,7 +2115,7 @@ fn combine(mut tests: Vec<Expression>, equal: bool) -> Expression {
 fn contains_string(value_type: &Type) -> bool {
 	value_type.alternatives().iter().any(|member| match member {
 		Type::String | Type::Recursive(_) => true,
-		Type::Array(item) | Type::Set(item) | Type::Map(item) => contains_string(item),
+		Type::Array(item, _) | Type::Set(item) | Type::Map(item) => contains_string(item),
 		_ if let Some(fields) = member.fields() => fields
 			.iter()
 			.any(|field| contains_string(&field.value_type)),

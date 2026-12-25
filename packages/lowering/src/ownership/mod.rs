@@ -467,7 +467,7 @@ fn has_data(ty: &Type) -> bool {
 
 fn structure(ty: &Type) -> bool {
 	ty.alternatives().iter().any(|t| match t {
-		Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes | Type::Recursive(_) => true,
+		Type::Array(..) | Type::Set(_) | Type::Map(_) | Type::Bytes | Type::Recursive(_) => true,
 		_ => t
 			.fields()
 			.is_some_and(|fields| fields.iter().any(|f| structure(&f.value_type))),

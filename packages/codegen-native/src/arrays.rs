@@ -4,7 +4,7 @@
 
 use std::slice;
 
-use fa_ir::{ArrayChange, BinaryOperator, Builtin, Kind, Operand, Range, Type};
+use fa_ir::{ArrayChange, ArrayStorage, BinaryOperator, Builtin, Kind, Operand, Range, Type};
 
 use crate::comparison::Equality;
 use crate::function::Body;
@@ -21,6 +21,9 @@ use crate::values::moves_last;
 /// The parts of a header, which starts with the address of the items.
 const LENGTH: u64 = 8;
 const CAPACITY: u64 = 16;
+
+/// The least number of items that the new block of a full array can hold.
+const LEAST_CAPACITY: u32 = 4;
 
 /// How the generated code holds a position and a length.
 pub static POSITION: Type = Type::Integer(Range::NATIVE_INTEGER);
@@ -51,7 +54,7 @@ impl<'a> Body<'_, 'a> {
 	pub fn sequence(&mut self, operand: &Operand) -> Result<(Word, &'a Type)> {
 		if let Some(place) = operand.place() {
 			let (address, value_type) = self.locate(place)?;
-			if let Type::Array(_) | Type::Bytes | Type::Set(_) | Type::Map(_) = value_type {
+			if let Type::Array(..) | Type::Bytes | Type::Set(_) | Type::Map(_) = value_type {
 				return Ok((address, value_type));
 			}
 		}
@@ -104,7 +107,7 @@ impl<'a> Body<'_, 'a> {
 		let count = self.index(count)?;
 		let byte = self.read(byte, item)?;
 		let target = self.writer.select(to, Kind::Bytes, target);
-		self.writer.create_items(item, &count, &target);
+		self.writer.create_items(&Type::Bytes, &count, &target);
 		self.writer.each_position(&count, |writer, position| {
 			let place = writer.item(&Type::Bytes, &target, position);
 			writer.store(&byte, &place);
@@ -139,11 +142,11 @@ impl<'a> Body<'_, 'a> {
 		let array = writer.contents(array_type, record.kind(), &address);
 		match (change.method, indices.as_slice(), new) {
 			(Builtin::ArrayPush, [], Some(new)) => {
-				let place = writer.push(item, &array);
+				let place = writer.push(collection, &array);
 				writer.copy_bytes(&new, &place, Layout::of(item).size);
 			}
 			(Builtin::ArrayInsert, [index], Some(new)) => {
-				let place = writer.insert(item, &array, index);
+				let place = writer.insert(collection, &array, index);
 				writer.copy_bytes(&new, &place, Layout::of(item).size);
 			}
 			(Builtin::ArrayDelete | Builtin::ArrayTake | Builtin::TableTake, [index], _) => {
@@ -189,17 +192,17 @@ impl<'a> Body<'_, 'a> {
 			unreachable!("validated flags")
 		};
 		let flags = self.read(operand, &value_type)?;
-		let texts = Type::Array(Box::new(Type::String));
+		let texts = Type::dynamic_array(Type::String);
 		self.store_new(&texts, to, target, |body, array| {
 			let writer = &mut body.writer;
-			writer.create_items(&Type::String, &Word::new(WORD, 0), array);
+			writer.create_items(&texts, &Word::new(WORD, 0), array);
 			(names.iter().enumerate()).try_for_each(|(bit, name)| {
 				let shifted = writer.result(flags.machine, format_args!("lshr {flags}, {bit}"));
 				let is_set = writer.result(BOOLEAN, format_args!("trunc {shifted} to i1"));
 				writer.choose(is_set, |writer, is_set| {
 					if is_set {
 						let text = writer.module.text(name);
-						let place = writer.push(&Type::String, array);
+						let place = writer.push(&texts, array);
 						writer.store(&text, &place);
 					}
 					Ok(())
@@ -232,7 +235,7 @@ impl<'a> Body<'_, 'a> {
 	) -> Result<()> {
 		let item = item_type(array);
 		let length = Word::new(WORD, operands.len());
-		self.writer.create_items(item, &length, target);
+		self.writer.create_items(array, &length, target);
 		moves_last(operands).try_for_each(|(position, operand)| {
 			let place = (self.writer).item(array, target, &Word::new(WORD, position));
 			self.store_operand(operand, item, &place)
@@ -271,9 +274,21 @@ impl Writer<'_, '_> {
 	}
 
 	/// Writes a new array whose items hold anything.
-	pub fn create_items(&mut self, item: &Type, length: &Word, target: &Word) {
-		let items = self.compute(&runtime::ALLOCATE_ITEMS, &[length.clone(), size(item)]);
-		self.store_header(target, &items, length, length);
+	pub fn create_items(&mut self, array: &Type, length: &Word, target: &Word) {
+		let capacity = match array {
+			// An empty array takes its block with its first item.
+			Type::Array(_, ArrayStorage::Inline(capacity)) => {
+				let is_empty = self.result(BOOLEAN, format_args!("icmp eq {length}, 0"));
+				self.result(
+					WORD,
+					format_args!("select {is_empty}, i64 0, i64 {capacity}"),
+				)
+			}
+			_ => length.clone(),
+		};
+		let arguments = [capacity.clone(), size(item_type(array))];
+		let items = self.compute(&runtime::ALLOCATE_ITEMS, &arguments);
+		self.store_header(target, &items, length, &capacity);
 	}
 
 	/// Gives the items to a new array. After a move, the source still owns its block and what the
@@ -291,7 +306,7 @@ impl Writer<'_, '_> {
 		}
 		let (given, item) = (item_type(from), item_type(to));
 		let length = self.length(source);
-		self.create_items(item, &length, target);
+		self.create_items(to, &length, target);
 		self.each_position(&length, |writer, position| {
 			let source = writer.item(from, source, position);
 			let target = writer.item(to, target, position);
@@ -311,14 +326,20 @@ impl Writer<'_, '_> {
 	}
 
 	/// The place of a new last item, which holds anything.
-	fn push(&mut self, item: &Type, array: &Word) -> Word {
+	fn push(&mut self, array_type: &Type, array: &Word) -> Word {
 		let end = self.length(array);
-		self.insert(item, array, &end)
+		self.insert(array_type, array, &end)
 	}
 
 	/// The place of a new item before the one at a position. It holds anything.
-	fn insert(&mut self, item: &Type, array: &Word, position: &Word) -> Word {
-		let arguments = [array.clone(), position.clone(), size(item)];
+	fn insert(&mut self, array_type: &Type, array: &Word, position: &Word) -> Word {
+		let least_capacity = match array_type {
+			Type::Array(_, ArrayStorage::Inline(capacity)) => *capacity,
+			_ => LEAST_CAPACITY,
+		};
+		let item = size(item_type(array_type));
+		let least_capacity = Word::new(WORD, least_capacity);
+		let arguments = [array.clone(), position.clone(), item, least_capacity];
 		self.compute(&runtime::ARRAY_OPEN, &arguments)
 	}
 
@@ -338,7 +359,7 @@ impl Writer<'_, '_> {
 		self.release(item, &place)?;
 		let [array, position] = [array, position].map(Word::clone);
 		match collection {
-			Type::Array(_) => self.call(&runtime::ARRAY_CLOSE, &[array, position, size(item)]),
+			Type::Array(..) => self.call(&runtime::ARRAY_CLOSE, &[array, position, size(item)]),
 			_ => self.call(&runtime::TABLE_REMOVE, &[array, position]),
 		}
 		Ok(())

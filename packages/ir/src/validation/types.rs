@@ -158,7 +158,7 @@ impl Validator<'_, '_> {
 			self.index(index, Rule::CallArguments);
 		}
 		let table = matches!(method, TablePut | TableTake);
-		let Some((_, item)) = array
+		let Some((shape, item)) = array
 			.as_ref()
 			.and_then(Type::sequence)
 			.filter(|(shape, _)| shape.value_type.key().is_some() == table)
@@ -177,6 +177,13 @@ impl Validator<'_, '_> {
 			}
 			return None;
 		};
+		if matches!(shape.value_type, Type::Array(_, ArrayStorage::Growing)) && method != ArrayPush
+		{
+			self.report(
+				Rule::CallArguments,
+				format!("{method} would move or remove the items of a growing array"),
+			);
+		}
 		if method == ArraySort
 			&& !matches!(
 				item,
@@ -191,7 +198,13 @@ impl Validator<'_, '_> {
 		}
 		if let Some(value) = change.value {
 			let given = self.stored(value);
-			self.argument(value, given, Some(("item", item)), Rule::CallArguments);
+			self.argument(
+				value,
+				given,
+				Some(("item", item)),
+				false,
+				Rule::CallArguments,
+			);
 		}
 		Some(match method {
 			ArrayPop if !item.has_none() => Type::union([item.clone(), Type::None]),
@@ -296,7 +309,12 @@ impl Validator<'_, '_> {
 				}
 				_ => self.stored(argument),
 			};
-			self.argument(argument, given, expected.next(), rule);
+			let is_lent = match argument {
+				Operand::Place(_) => matches!(input, Input::Parameter),
+				Operand::Borrow(_) => true,
+				_ => false,
+			};
+			self.argument(argument, given, expected.next(), is_lent, rule);
 		}
 		if matches!(input, Input::Field) {
 			for argument in arguments {
@@ -313,10 +331,12 @@ impl Validator<'_, '_> {
 		argument: &Operand,
 		given: Option<Type>,
 		expected: Option<(&str, &Type)>,
+		is_lent: bool,
 		rule: Rule,
 	) {
 		if let (Some(given), Some((name, value_type))) = (given, expected)
-			&& !fits(value_type, &given, Some(argument))
+			&& (!fits(value_type, &given, Some(argument))
+				|| (is_lent && !value_type.accepts_loan(&given)))
 		{
 			self.report(
 				rule,
@@ -345,7 +365,7 @@ impl Validator<'_, '_> {
 				continue;
 			};
 			let valid = match (operation, position) {
-				(Join, 0) => matches!(&given, Type::Array(item) if **item == Type::String),
+				(Join, 0) => matches!(&given, Type::Array(item, _) if **item == Type::String),
 				(Repeat | PadStart | PadEnd, 1) => integer(&given),
 				_ => given == Type::String,
 			};
@@ -457,7 +477,7 @@ impl Validator<'_, '_> {
 				self.select(source.as_deref(), target.as_ref());
 				return;
 			}
-			Value::Arguments => Some(Type::Array(Box::new(Type::String))),
+			Value::Arguments => Some(Type::dynamic_array(Type::String)),
 			Value::Module(id) => self.module_type(*id),
 			Value::Closure(id, captures) => self.closure(*id, captures),
 			Value::Use(operand) => {
@@ -477,7 +497,7 @@ impl Validator<'_, '_> {
 				self.index(start, Rule::OperandTypes);
 				self.index(end, Rule::OperandTypes);
 				match given {
-					Some(Type::Array(_) | Type::Bytes | Type::String) | None => given,
+					Some(Type::Array(..) | Type::Bytes | Type::String) | None => given,
 					Some(_) => {
 						self.report(
 							Rule::OperandTypes,
@@ -578,7 +598,7 @@ impl Validator<'_, '_> {
 			),
 			UnaryOperator::ToBytes => (
 				given.is_none_or(
-					|given| matches!(given, Type::Array(item) if **item == Type::Integer(Range::UINT8)),
+					|given| matches!(given, Type::Array(item, _) if **item == Type::Integer(Range::UINT8)),
 				),
 				Output::Exact(Type::Bytes),
 			),
@@ -590,7 +610,7 @@ impl Validator<'_, '_> {
 				given.is_none_or(|given| {
 					matches!(
 						given,
-						Type::Array(_) | Type::Map(_) | Type::Set(_) | Type::Bytes | Type::String
+						Type::Array(..) | Type::Map(_) | Type::Set(_) | Type::Bytes | Type::String
 					)
 				}),
 				Output::Exact(Type::Integer(Range::new(0, 1_i64 << 48))),
@@ -623,7 +643,7 @@ impl Validator<'_, '_> {
 			),
 			UnaryOperator::FlagNames => (
 				given.is_none_or(|t| matches!(t, Type::Fields(_))),
-				Output::Exact(Type::Array(Box::new(Type::String))),
+				Output::Exact(Type::dynamic_array(Type::String)),
 			),
 			UnaryOperator::FlagBits => match given {
 				Some(Type::Fields(paths)) => (true, Output::FlagBits(paths.len())),
@@ -700,7 +720,8 @@ impl Validator<'_, '_> {
 				self.report(Rule::OperandTypes, "key_index requires a set or map");
 			}
 			let given = self.operand(right);
-			self.argument(right, given, key.map(|ty| ("key", ty)), Rule::OperandTypes);
+			let key = key.map(|ty| ("key", ty));
+			self.argument(right, given, key, false, Rule::OperandTypes);
 			return Output::Exact(Type::Integer(Range::new(-1, 1_i64 << 48)));
 		}
 		if operator == FilledBytes

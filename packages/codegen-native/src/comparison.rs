@@ -70,7 +70,7 @@ impl Writer<'_, '_> {
 					self.return_equal_fields(equality, (right, second), (left, first))
 				}
 			}
-			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
+			(Type::Array(..) | Type::Bytes, Type::Array(..) | Type::Bytes) => {
 				self.return_equal_items(equality, (left, first), (right, second))
 			}
 			(Type::Set(_) | Type::Map(_), _) if left == right => {

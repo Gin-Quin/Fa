@@ -1,8 +1,8 @@
 file "inline_array.fa"
 entry %entry
 
-function filled(source: Array<Int53>): Array<Int53> throws CapacityError.InlineFull {
-	local items: Array<Int53> = source
+function filled(source: InlineArray<Int53, 2>): InlineArray<Int53, 2> throws CapacityError.InlineFull {
+	local items: InlineArray<Int53, 2> = source
 	local %0: Int53 = length(items)
 	local %1: Boolean = less(%0, 2)
 	if %1 {
@@ -15,8 +15,8 @@ function filled(source: Array<Int53>): Array<Int53> throws CapacityError.InlineF
 }
 
 function %entry(): Void throws CapacityError.InlineFull {
-	local items: Array<Int53> = array()
+	local items: InlineArray<Int53, 2> = array()
 	call array.push(items, 1)
-	local %0: Array<Int53> = call filled(items)
+	local %0: InlineArray<Int53, 2> = call filled(items)
 	call console.log(%0, 2)
 }

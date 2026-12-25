@@ -202,7 +202,7 @@ impl Writer<'_, '_> {
 			Type::Tagged(member) => {
 				(member.data().into_iter()).try_for_each(|data| self.release(data, address))
 			}
-			Type::Array(_) | Type::Bytes | Type::Set(_) | Type::Map(_) => {
+			Type::Array(..) | Type::Bytes | Type::Set(_) | Type::Map(_) => {
 				self.release_items(value_type, address)
 			}
 			Type::Function(_) => {
@@ -329,7 +329,7 @@ impl Writer<'_, '_> {
 				(Some(given), Some(data)) => self.transfer(transfer, given, source, data, target),
 				_ => Ok(()),
 			},
-			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
+			(Type::Array(..) | Type::Bytes, Type::Array(..) | Type::Bytes) => {
 				self.transfer_items(transfer, from, source, to, target)
 			}
 			(Type::Function(_), _) if from == to => {
@@ -548,7 +548,7 @@ fn lends_in_new_blocks(from: &Type, to: &Type) -> bool {
 		return false;
 	}
 	(from.shared(to)).any(|(given, part)| match (given, part) {
-		(Type::Array(_) | Type::Bytes, _) | (_, Type::Recursive(_)) => given != part,
+		(Type::Array(..) | Type::Bytes, _) | (_, Type::Recursive(_)) => given != part,
 		(Type::Recursive(_), _) => lends_in_new_blocks(given.unfold(), part),
 		(Type::Record(given), Type::Record(fields)) => {
 			(fields.iter().enumerate()).any(|(index, field)| {

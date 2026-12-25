@@ -1,0 +1,18 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local growing: GrowingArray<Int53> = array(1)
+	borrow first: Int53 = growing[0]
+	call array.push(growing, 2)
+	first = 3
+	local plain: Array<Int53> = copy(growing)
+	local inline: InlineArray<Int53, 4> = slice(plain, 0, 1)
+	local rows: Array<InlineArray<Int53, 4>> = array(inline)
+	local choice: String | GrowingArray<Int53> = plain
+	local same: Boolean = equal(choice, growing)
+	call read(growing, copy(inline))
+}
+
+function read(growing: GrowingArray<Int53>, own plain: Array<Int53>): Void {
+}

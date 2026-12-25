@@ -91,6 +91,8 @@ The header of an array or of `Bytes` stands in its slot. The items stand side by
 
 A new empty array has no block. Another new array and a copy take a block of their exact length, and an insertion into a full block doubles it.
 
+An **inline array** has the same header. Its block takes the whole capacity with the first item, so it never moves and a reference to an item survives a `push`.
+
 A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity of zero. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
 
 Generated code finds, copies, moves, releases and compares the items. The runtime moves them as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.

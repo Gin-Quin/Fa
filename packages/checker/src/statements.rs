@@ -1366,10 +1366,11 @@ fn assigned_place<'tree>(
 			}
 		}
 	}
-	let Some(local) = body
-		.lookup(name)
-		.or_else(|| checker.module_local(body, global?))
-	else {
+	let local = if let Some(local) = body.lookup(name) {
+		local
+	} else if let Some(global) = global {
+		checker.module_place(body, global, span)?
+	} else {
 		if checker.function_named(name).is_some() {
 			checker.error(
 				codes::NOT_MUTABLE,

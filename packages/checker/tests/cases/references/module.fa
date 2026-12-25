@@ -5,3 +5,7 @@ mutable use cursor = numbers[1]
 function later = (): Integer => item     -- error: REF023
 function delayed = (): Integer => cursor -- error: REF011
 console.log(item, cursor)
+function replaced = (): Integer mutates numbers => {
+	cursor = 7 -- error: REF011
+	0
+}

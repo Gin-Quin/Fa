@@ -15,15 +15,25 @@ use crate::syntax::{self, View};
 use crate::values::Value;
 
 impl<'tree> Checker<'tree> {
-	/// A standalone reference is normally checked at its statement, where
-	/// earlier assignments and index proofs are available. Do not lift it
-	/// into an initializer for a read which is already forbidden.
 	pub(crate) fn read_module(
 		&mut self,
 		body: &mut Body<'tree>,
 		name: Name,
 		span: SourceSpan,
 	) -> Option<Value> {
+		let local = self.module_place(body, name, span)?;
+		self.local_value(body, local, span)
+	}
+
+	/// A standalone reference is normally checked at its statement, where
+	/// earlier assignments and index proofs are available. Do not lift it
+	/// into an initializer for a use which is already forbidden.
+	pub(crate) fn module_place(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: Name,
+		span: SourceSpan,
+	) -> Option<LocalId> {
 		let value = self.globals.values.get(&name)?;
 		if let State::Risky(code) = value.state {
 			self.module_reference_error(code, span);
@@ -59,8 +69,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 		}
-		let local = self.module_local(body, name)?;
-		self.local_value(body, local, span)
+		self.module_local(body, name)
 	}
 
 	pub(crate) fn module_reference_error(&mut self, code: &'static str, span: SourceSpan) {

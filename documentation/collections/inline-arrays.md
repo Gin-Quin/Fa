@@ -125,7 +125,7 @@ An inline array propagates the structure or unique [ownership category](/advance
 
 [Type reflection](/types/types-at-runtime) describes an inline array as `Schema.InlineArray { item, capacity }`. `TypeFromSchema` preserves both parts of its type and validates the capacity against the same 0…4,294,967,295 range as a written type.
 
-Level 2 requires owned items. Bounded lists of links require the separately declared link-field contract.
+Items must be owned. Bounded lists of links require the separately declared link-field contract.
 
 Equality compares the length and corresponding initialized items in order. Unused slots do not participate. Printing uses the usual array form, such as `[10, 30]`. JSON writes an ordinary JSON array. Reading JSON into an inline-array type checks both its items and the capacity and reports `JsonError` if they do not fit.
 

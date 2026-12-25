@@ -1,7 +1,7 @@
 # Introduction
 
 :::caution
-Fa is in active development. The [current compiler](/getting-started/installation) runs level 2 programs on Bun, including projects with several files. This introduction describes the full language design. Ownership, effects, native compilation, tasks and reactivity are planned for later levels.
+Fa is in active development. The [current compiler](/getting-started/installation) runs level 3 programs on Bun, including projects with several files. It enforces ownership, references, effects and requirements. This introduction describes the full language design. Native compilation, tasks, reactivity and compile-time evaluation are planned for later levels.
 :::
 
 Fa is a programming language designed for **both AI agents and humans**.
@@ -84,7 +84,7 @@ The rise of frontend development has led to many frameworks trying to solve the 
 
 **This is because programming languages were not designed for user interfaces.** In Fa, reactivity is part of the type system:
 
-```fa
+```fa planned
 state count = 0
 derived doubled = count * 2
 
@@ -97,7 +97,7 @@ Read more in [reactivity](/advanced/reactivity).
 
 Fa evaluates Fa at compile time, with the same syntax you write at runtime. No macro language, no code generator:
 
-```fa
+```fa planned
 static routes = @readDirectory("routes")
 let result = @add(2, 4) -- compiled to `let result = 6`
 ```

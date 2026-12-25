@@ -23,7 +23,7 @@ myPackage/
     └── seed.fa
 ```
 
-At level 2, create `package.fa` and the folders you need by hand. Scaffolding with `fa new` is planned.
+For now, create `package.fa` and the folders you need by hand. Scaffolding with `fa new` is planned.
 
 ```bash
 fa new package myPackage
@@ -118,7 +118,7 @@ See [configuration](/architecture/configuration) for every available field.
 ## Targets
 
 :::note
-The level 2 CLI produces JavaScript for Bun. It checks the names in `targets` and requires Bun support from dependencies. Multiple outputs, other runtimes and cross-compilation are planned.
+The current CLI produces JavaScript for Bun. It checks the names in `targets` and requires Bun support from dependencies. Multiple outputs, other runtimes and cross-compilation are planned.
 :::
 
 The target list specifies which outputs an application can request.

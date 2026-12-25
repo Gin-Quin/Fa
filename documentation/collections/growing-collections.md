@@ -3,7 +3,7 @@
 A growing collection accepts new items and keeps every existing item until the whole collection is replaced or destroyed. Updates can change a stored value.
 
 :::note
-Level 2 supports `GrowingArray`, `GrowingMap` and `GrowingSet`. Level 3 adds references and ownership effects. Pools, columnars and stored links are planned for level 7.
+`GrowingArray`, `GrowingMap` and `GrowingSet` work today, with their references and ownership effects. Pools, columnars and stored links are planned for level 7.
 :::
 
 A growing collection guarantees that **any reference to an item stays valid for the lifetime of the collection**. Replacing the item invalidates references into memory the old item owned, such as a slice of a string. See [mutations](/advanced/owned-references#mutations).
@@ -40,7 +40,7 @@ let lengths: Array<Integer> = names.map((name) => name.length)
 console.log(high.get("bao"), lengths.sum()) -- 9 6
 ```
 
-Under the level 3 reference rules, none of the remaining methods declares `invalidates`. Adding an item only changes the length or size.
+Under the [reference rules](/advanced/reference-checking), none of the remaining methods declares `invalidates`. Adding an item only changes the length or size.
 
 | Collection | Operation | Effect |
 | --- | --- | --- |

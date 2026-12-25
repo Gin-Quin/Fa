@@ -1,6 +1,6 @@
 # Build your application
 
-Build a command-line tool that reports the average, highest and lowest scores. Give it one record per argument, such as `"Ana,90" "Bao,70"`. The library parses a string, so tests can also supply several lines at once. The project runs on Bun with the [level 2 compiler](/getting-started/installation).
+Build a command-line tool that reports the average, highest and lowest scores. Give it one record per argument, such as `"Ana,90" "Bao,70"`. The library parses a string, so tests can also supply several lines at once. The project runs on Bun with the [current compiler](/getting-started/installation).
 
 Inside the library, `use` gives neighboring modules local names. The [path `folder`](/architecture/modules#import-rules) starts in the current folder. The application reaches the same modules through `library`.
 

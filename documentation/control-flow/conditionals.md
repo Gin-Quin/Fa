@@ -478,7 +478,7 @@ let grade = when score is {
 
 The [field tests](../../conformance/level-1/field-facts/) cover optional fields, constant tuple positions and numeric bounds. A write replaces the facts of the destination and clears those below it. Changing the contents of a present array preserves the proof of presence and updates its length.
 
-The [pattern checker](../../packages/checker/src/when.rs) checks coverage and narrows a saved subject for each branch. It tracks integer intervals, literal alternatives and members of an enumeration or a named union. A binding can select the matched value or its data. It survives later writes to the subject.
+The [pattern checker](../../packages/checker/src/when.rs) checks coverage and narrows a saved subject for each branch. It tracks integer intervals, literal alternatives and members of an enumeration or a named union. A binding names the matched value or its data in place, under the [reference rules](/advanced/reference-checking#evaluated-before-used-after). A number or another flat value is loaded when the pattern matches.
 
 The [lowering](../../design/lowering.md#3-expressions) evaluates the subject once, tests alternatives in order and writes the result only on a path that completes. The interpreter and both JavaScript styles consume the same branches. See the [match programs](../../conformance/level-1/when/). Compile-time patterns wait for level 7.
 :::

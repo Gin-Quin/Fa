@@ -112,7 +112,7 @@ for (name, score) in scores {
 console.log(scores.get("ana"), scores.get("bao")) -- 15 20
 ```
 
-Iteration order is unspecified. Adding or removing keys during iteration is a compile error. To iterate over keys or values separately, use `keys()` or `values()`. At level 2 these methods return arrays.
+Iteration order is unspecified. Adding or removing keys during iteration is a compile error. To iterate over keys or values separately, use `keys()` or `values()`. For now, these methods return arrays.
 
 ```fa
 let users: Map<Integer, String> = [(1, "Ana"), (2, "Bao")]
@@ -183,7 +183,7 @@ let byPoint: Map<Tuple<Integer, Integer>, String> = [
 
 ## Stable references
 
-The level 3 reference rules give every value a stable slot. Adding a key leaves other values in place. Writing `map[key] = value` declares `mutates self[key], self.size` because it can add a key. The read before `+=` or `.=` ensures those operations only need `mutates self[key]`. Replacement invalidates references into memory owned by the old value. Flat items such as integers own no such memory. `getOrInsert` only adds a key and declares `mutates self.size`.
+The [reference rules](/advanced/reference-checking) give every value a stable slot. Adding a key leaves other values in place. Writing `map[key] = value` declares `mutates self[key], self.size` because it can add a key. The read before `+=` or `.=` ensures those operations only need `mutates self[key]`. Replacement invalidates references into memory owned by the old value. Flat items such as integers own no such memory. `getOrInsert` only adds a key and declares `mutates self.size`.
 
 A reference bound with `use` survives an insertion.
 

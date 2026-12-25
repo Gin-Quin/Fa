@@ -179,7 +179,7 @@ The declaration keywords are:
 | `derived` | a read-only value computed from reactive values |
 | `export` | the single exported entity of a file |
 
-```fa
+```fa planned
 let answer: Integer = 42
 mutable count = 0
 use street = user.address.street

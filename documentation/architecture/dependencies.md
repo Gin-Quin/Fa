@@ -3,7 +3,7 @@
 A Fa package can use code that is not on your machine: libraries hosted on Git, or files published on the web. A typical use case is to load the types of a published API.
 
 :::note
-Level 2 supports [sibling packages](#sibling-packages) in the same workspace. Use a relative path string in `dependencies.fa`. Select the library by its key under `deps`, as in `deps.shared.models`. External folders, remote fetches, inline imports, source generators, version resolution, lockfiles, caching and `fa update` are planned.
+The compiler supports [sibling packages](#sibling-packages) in the same workspace. Use a relative path string in `dependencies.fa`. Select the library by its key under `deps`, as in `deps.shared.models`. External folders, remote fetches, inline imports, source generators, version resolution, lockfiles, caching and `fa update` are planned.
 :::
 
 ## Declaring dependencies
@@ -115,7 +115,7 @@ export = {
 
 A relative path starts beside the `dependencies.fa` that declares it. For the workspace manifest, use `"packages/shared"` to reach the same package. A sibling dependency exposes only its `library/` modules. For example, `deps.shared.models` selects `packages/shared/library/models.fa`. Changes take effect on the next compilation without publishing or changing a version. Sibling packages need no lockfile entry.
 
-Level 2 rejects a path that fails to identify a sibling package (`DEP008`) or a dependency whose targets exclude Bun (`DEP009`). It loads library source files as names are resolved. Several paths to the same package share one copy of its module values.
+The compiler rejects a path that fails to identify a sibling package (`DEP008`) or a dependency whose targets exclude Bun (`DEP009`). It loads library source files as names are resolved. Several paths to the same package share one copy of its module values.
 
 Planned support for local packages outside a workspace includes relative paths such as `shared = "../shared"`. The lockfile will record a hash of `package.fa`, `dependencies.fa` and `library/`. Changed contents will require `fa update shared`.
 

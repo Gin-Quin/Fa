@@ -1,7 +1,7 @@
 # Implementing a web server
 
 :::caution
-The server in this guide requires planned features, including HTTP and asynchronous tasks. The `std.http` standard library API shown here is **provisional** and will change. The level 2 compiler already supports [function composition](/functions/function-composition) and [typed errors](/values/errors).
+The server in this guide requires planned features, including HTTP and asynchronous tasks. The `std.http` standard library API shown here is **provisional** and will change. The current compiler already supports [function composition](/functions/function-composition) and [typed errors](/values/errors).
 :::
 
 This guide builds a small JSON API, and shows how Fa's features fit together in a server.

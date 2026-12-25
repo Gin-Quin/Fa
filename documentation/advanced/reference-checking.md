@@ -110,7 +110,7 @@ The identity is taken when the reference is created: a later change of a `mutabl
 Two places **may designate** the same place unless the checker proves them distinct with one of these rules, applied at the first step where their paths differ:
 
 1. Different fields, or different roots: two local values, two parameters, a parameter and a module-level value. Parameters are distinct because of the rule on [arguments that alias](#arguments-that-alias), except a parameter typed `T in p`, which is inside `p`.
-2. Two exact values that differ, two integer ranges that don't intersect, or the same symbol with different offsets. Against a range path (`[a..]`, `[a..b]`), an index is distinct when the same comparisons prove it below the start or above the end.
+2. Two exact values that differ, two integer ranges that don't intersect, or the same symbol with different offsets. Against a range path (`[a..]`, `[a..b]`), an index is distinct when the same comparisons prove it below the start or above the end. Two range paths of one collection are never proved distinct: `items[0..2]` and `items[2..4]` may overlap.
 3. One of them is fresh, and the other existed before the call that created it: a fresh reference is distinct from every reference live before its call, and from every later fresh reference.
 4. Their owners are distinct by rules 1 to 3 (`towns[0].people` and `towns[1].people`).
 
@@ -179,6 +179,7 @@ The type of a reference is `T in path`: `T` is the type of the designated value,
 - `use x = place` makes `x` an alias of the place. When the place holds a relation reference (a direct side, a one-to-one reverse side, an owner field), `x` designates the **target**, not the field: after `use next = node.next`, a write to `node.next` doesn't change `next`.
 - `use x = call(...)` binds the reference the call returns: `pool.add(...)`, `scores.get(key)` (an optional reference), `people.find(...)`, or a function whose return type says `in`. A `try` before the call or the place doesn't change this.
 - Any other expression after `use` is an error: `use x = 5`, `use x = makePerson()`, `use x = if ready { a } else { b }`. Use `let` to copy a value, or `mutable use` and `reuse` to choose between places.
+- `use x = owner.child?.name` is an error too, since `?.` computes an optional value. Test `owner.child` first, then declare `use x = owner.child.name`.
 - `let x = reference` copies the designated value.
 - `use { name, age } = person` declares one alias per field.
 - A `mutable use` can be declared on an immutable collection: it designates read-only places, and can be moved with `reuse`. `reuse x = ...` takes the same forms as `use`, and must give the declared type, with the same owner: `none` if the type is optional.
@@ -281,7 +282,7 @@ Deleting a user of `blog.users` writes `blog.posts[..].author`: `blog` must be `
 
 ## Arguments that alias
 
-A place that a call mutates or invalidates must not overlap any other argument of the same call, any `requires` value the callee uses, any module-level value the callee reads or mutates, or anything a function given to the call uses from outside itself. Two places overlap when one may designate the other or a place below it. "May overlap" is an error. The places a call mutates are the paths of its declared effects, with the argument paths substituted, and their implied effects.
+A place that a call mutates or invalidates must not overlap any other argument of the same call. When the call changes it through an argument, it must not overlap either any `requires` value the callee uses, any module-level value the callee reads or mutates, or anything a function given to the call uses from outside itself. Two places overlap when one may designate the other or a place below it. "May overlap" is an error. The places a call mutates are the paths of its declared effects, with the argument paths substituted, and their implied effects.
 
 ```fa
 mutable numbers = [1, 2, 3]
@@ -299,7 +300,7 @@ Two overlaps are allowed, because the callee's signature declares them, so the c
 
 The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
 
-A local function can also change a value it captures. If it clears `values`, it cannot borrow `values` as an argument in the same call. A callback given to that call can read `values`, but it must account for the change. For example, it must handle a missing element even if the index was in range before the call.
+A function can also change a value by its own name, when it captures it or finds it in the module. If it clears `values`, it cannot borrow `values` as an argument in the same call. A callback given to that call can read `values`, because both use the same name. The callback must account for the change. For example, it must handle a missing element even if the index was in range before the call.
 
 A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument nor a module-level value the callee uses: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
 
@@ -454,7 +455,7 @@ function example = (
 
 ### A reference found before an `add`
 
-```fa
+```fa planned
 mutable pool: Pool<Person> = []
 pool.add(Person { name = "Ana" })
 
@@ -492,7 +493,7 @@ console.log(chosen.name) -- error, `delete` may have moved `chosen`
 
 ### A callback that reads a reference into the mutated collection
 
-```fa
+```fa planned
 mutable people: Pool<Person> = []
 use ana = people.add(Person { name = "Ana", age = 31 })
 
@@ -520,7 +521,7 @@ In `LinkedList.remove` (see [relations](/advanced/relations#example-a-linked-lis
 
 ### Invalidated in one branch only
 
-```fa
+```fa planned
 mutable people: Pool<Person> = []
 use ana = people.add(Person { name = "Ana" })
 

@@ -2,7 +2,7 @@
 
 Fa calls C libraries, [Rust code](#using-rust-code) and any code that exposes a C interface. It exposes Fa libraries to C, Python, Rust or any language that speaks the C ABI. A call between Fa and C is a direct call, with the C calling convention: it costs the same as a call between two C functions.
 
-Foreign calls and C types are planned for level 7. A `*.foreign.fa` file can already declare a [destructor](#releasing-c-resources) with a Fa body. The interpreter and Bun both apply the [level 3 lifetime rules](/advanced/memory-management#lifetimes-and-destruction).
+Foreign calls and C types are planned for level 7. A `*.foreign.fa` file can already declare a [destructor](#releasing-c-resources) with a Fa body. The interpreter and Bun both apply the [lifetime rules](/advanced/memory-management#lifetimes-and-destruction).
 
 The compiler can't check C code. So everything that touches C lives in **foreign files**, the only place where the compiler trusts declarations instead of proving them. A foreign file binds a library and exports a safe interface; the rest of the program uses that interface, and keeps every guarantee of Fa.
 

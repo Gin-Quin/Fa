@@ -2,7 +2,7 @@
 
 Fa manages memory without a garbage collector on native and WebAssembly targets. Objects live inline, collections own their storage, and references name the places they designate. JavaScript has the same observable rules.
 
-The interpreter and Bun enforce the same [copy](#explicit-copy), [move](#last-uses-and-moves), [borrowing](#aliases) and [destruction](#lifetimes-and-destruction) rules. At level 3 you can define a resource with a Fa `destroy` method in a [foreign file](/advanced/foreign-code#releasing-c-resources). Tasks, synchronization handles and C calls come later.
+The interpreter and Bun enforce the same [copy](#explicit-copy), [move](#last-uses-and-moves), [borrowing](#aliases) and [destruction](#lifetimes-and-destruction) rules. You can define a resource with a Fa `destroy` method in a [foreign file](/advanced/foreign-code#releasing-c-resources). Tasks, synchronization handles and C calls come later.
 
 ## Copies, moves, unique values and shared handles
 
@@ -220,7 +220,7 @@ Any further built-in lifetime owner, including a library server resource with cl
 
 To make a unique handle available to several users, put its one owner behind a common Mutex or communicate through a Channel to the task that owns it. Copying the handle itself cannot create another owner.
 
-```fa
+```fa planned
 let task = start do { 42 }
 let owner = task -- transfers the task
 console.log(await owner)
@@ -261,7 +261,7 @@ An implicit function adapter cannot copy a resource result into a plain data res
 
 `Mutex`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An object, tuple, optional or union containing only ordinary values and these handles has ordinary value semantics: its data copies as values and its handles keep their identity. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Sharing a handle does not authorize an unprotected borrow of its payload.
 
-```fa
+```fa planned
 use { Mutex } = std.concurrency
 mutable mutex = Mutex { value = 1 }
 mutable same = mutex
@@ -374,7 +374,7 @@ Storing a borrowed structure is different from passing it: write `copy`. Destruc
 
 ## Lifetimes and destruction
 
-Owned values are destroyed in reverse order of declaration at scope exit, including error and cancellation paths. A moved source is no longer an owner and is not destroyed a second time. Replacing a mutable place destroys its previous value. A resource's exact written `destroy`, bound with its owner and generic capabilities at construction, runs once before its fields are destroyed. It is never selected by searching for an equal structural type.
+Owned values are destroyed in reverse order of declaration at scope exit, including error and cancellation paths. A moved source is no longer an owner and is not destroyed a second time. Replacing a mutable place destroys its previous value. A resource's exact written `destroy`, bound with its owner and generic capabilities at construction, runs once before its fields are destroyed. The fields of an object or a tuple follow the same reverse order. A collection destroys its items from the first to the last. A `destroy` method is never selected by searching for an equal structural type.
 
 A temporary (what a call returns, a literal, an array a `map` makes) is destroyed at the end of its statement, after a `for` loop over it. A value an iterator's `map` makes is destroyed at the end of its round: after the body of a `for` loop, or once a later `filter`, `map`, `some`, `every` or `reduce` has read it, also when a callback fails; `toArray` takes the values that reach it, and destroys them if a callback fails before it ends.
 

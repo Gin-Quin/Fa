@@ -1,7 +1,7 @@
 # Installation
 
 :::caution
-Fa is experimental. The level 2 compiler runs standalone programs, packages and tests on Bun. The language reference also describes features planned for later levels.
+Fa is experimental. The level 3 compiler runs standalone programs, packages and tests on Bun. The language reference also describes features planned for later levels.
 :::
 
 ## Building from source

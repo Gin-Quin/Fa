@@ -1,7 +1,7 @@
 # Columnars
 
 :::note
-Columnars, ordered columnars and growing columnars are planned for level 7. This page describes their intended semantics and costs. For an indexed collection available at level 2, use an [array](/collections/arrays).
+Columnars, ordered columnars and growing columnars are planned for level 7. This page describes their intended semantics and costs. For an indexed collection available today, use an [array](/collections/arrays).
 :::
 
 Like every collection, this type moves at a proven last use. Keeping both owners requires `copy value`. Storing its elements follows their own ownership category, and borrowing an element never copies it. See [structures](/advanced/memory-management#structures).

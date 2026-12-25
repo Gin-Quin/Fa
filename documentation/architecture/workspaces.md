@@ -29,7 +29,7 @@ myWorkspace/
             └── main.fa
 ```
 
-At level 2, create `workspace.fa` and `packages/` by hand. Scaffolding with `fa new` is planned.
+For now, create `workspace.fa` and `packages/` by hand. Scaffolding with `fa new` is planned.
 
 ```bash
 fa new workspace
@@ -92,7 +92,7 @@ export = {
 
 A package can still declare its own dependencies: a key of the package replaces the same key of the workspace, so a package can use a different version of a shared dependency. See [dependencies](/architecture/dependencies).
 
-Level 2 accepts relative paths to workspace packages. A shared path starts at the workspace root. Remote sources and the single workspace lockfile, `dependencies.lock`, are planned.
+The compiler accepts relative paths to workspace packages. A shared path starts at the workspace root. Remote sources and the single workspace lockfile, `dependencies.lock`, are planned.
 
 ## Workspace configuration
 

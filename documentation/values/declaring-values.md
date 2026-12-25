@@ -86,7 +86,7 @@ let items = [10, 20, 30]
 let last = items[2] -- the array has three elements
 ```
 
-Facts help check assignments, exhaustiveness, indices and divisors. Level 3 also uses them for [reference invalidation](/advanced/owned-references). They last while the observations they depend on stay unchanged. An assignment supplies the facts of the new value. A [contract](/functions/contracts) can supply new facts after a successful call. See [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing).
+Facts help check assignments, exhaustiveness, indices and divisors. They also prove that a reference survives an [invalidation](/advanced/owned-references). They last while the observations they depend on stay unchanged. An assignment supplies the facts of the new value. A [contract](/functions/contracts) can supply new facts after a successful call. See [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing).
 
 Without an expected type, `if` and `when` join the widened types of their branches. A literal first adapts to another branch when it fits. With `level: Int8`, the expression `if valid { level } else { 0 }` has type `Int8`. A branch that leaves with `return` or `throw` contributes no value. The union must be valid. Two overlapping integer ranges that remain after union normalization make the union ambiguous and are rejected. Mixing integer and float literals as in `if fast { 1 } else { 2.5 }` requires an annotation or a float literal such as `1.0`.
 
@@ -407,7 +407,7 @@ The [checker](../../design/checker.md) resolves each name to its declaration and
 
 [Lowering](../../design/lowering.md) evaluates each step of an assignment target before the right side. It saves the earlier value of an operand when a later expression could change it. An indexed write checks its index before evaluating the value. The interpreter uses copy-on-write aggregates and JavaScript uses the [sharing rule](../../design/javascript-output.md#record-sharing) to preserve independent values.
 
-At level 2, [module lookup](../../packages/checker/src/modules/paths.rs) resolves namespaces and lexical aliases. [Startup](../../packages/checker/src/startup.rs) checks dependencies, diagnoses initialization cycles and supplies the same module storage to functions and the entry point. A [module pattern](../../conformance/level-2/modules/pattern-values.fa) initializes once, then exposes each binding separately. [Shared reads](../../conformance/level-2/modules/live.fa) observe later writes.
+[Module lookup](../../packages/checker/src/modules/paths.rs) resolves namespaces and lexical aliases. [Startup](../../packages/checker/src/startup.rs) checks dependencies, diagnoses initialization cycles and supplies the same module storage to functions and the entry point. A [module pattern](../../conformance/level-2/modules/pattern-values.fa) initializes once, then exposes each binding separately. [Shared reads](../../conformance/level-2/modules/live.fa) observe later writes.
 
 The [reference checker](../../design/checker.md#8-level-3) tracks the owner, path and presence of local aliases. [Lowering](../../design/lowering.md#local-references) retains the original owner while saving any earlier indices that a later step can change. See [the target evaluation decision](../../design/decisions.md#evaluate-the-target-before-the-value).
 :::

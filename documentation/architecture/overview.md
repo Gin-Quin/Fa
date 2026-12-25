@@ -15,7 +15,7 @@ Each level is a superset of the one before it. Start with a file, grow into a pa
 | Workspace | `workspace.fa` | `dependencies.fa`, `packages/` |
 
 :::note
-The level 2 compiler supports standalone files, packages and workspaces. Use `fa check`, `fa run`, `fa build`, `fa test` and `fa format`. The current target is Bun. Dependencies must be [local workspace packages](/architecture/dependencies#sibling-packages).
+The current compiler supports standalone files, packages and workspaces. Use `fa check`, `fa run`, `fa build`, `fa test` and `fa format`. The current target is Bun. Dependencies must be [local workspace packages](/architecture/dependencies#sibling-packages).
 :::
 
 ## Standalone files
@@ -116,7 +116,7 @@ fa build myPackage  # <-- compile the application of myPackage
 
 Project commands look for the closest `package.fa`, then for the closest `workspace.fa`. Without a selector, a command inside a package uses that package. At the workspace root, name a package or let the command select all applicable members. `fa run` requires a single selected package with an application. To pass arguments, include the package name or directory, as in `fa run myPackage -- --verbose`.
 
-The table specifies the full command line, including planned features. In level 2, `fa run`, `fa test` and `fa build` accept `--target=bun` and `--overflow-checks=true` or `--overflow-checks=false`. Put options before the file or package with `fa run`. The compiler also provides `fa help` and `fa version`.
+The table specifies the full command line, including planned features. For now, `fa run`, `fa test` and `fa build` accept `--target=bun` and `--overflow-checks=true` or `--overflow-checks=false`. Put options before the file or package with `fa run`. The compiler also provides `fa help` and `fa version`.
 
 Scaffolding, development and preview commands, dependency updates, binding generation, watch mode, coverage, automatic fixes, JSON diagnostics and help for individual commands are pending.
 

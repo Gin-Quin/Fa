@@ -390,7 +390,7 @@ Types, effects and the following clauses form one [contract](/functions/contract
 | --- | --- |
 | `where condition` | The caller proves the condition after binding arguments. The body assumes it. |
 | `ensures condition` | The body proves the condition on every successful exit. The caller learns it there. `result` names a returned value. |
-| `old(path)`, `new(path)` | Planned with mutation effects. These observe the entry and successful exit values of a mutable path in `ensures`. |
+| `old(path)`, `new(path)` | The values of a mutable path at the entry and at a successful exit. Only `ensures` accepts them. |
 | `predicate name = (parameters) => condition` | A Boolean function whose condition narrows both branches of a direct test. |
 
 Clauses repeat in order after the effects and generate no code. With modules, a predicate can be exported with `export predicate = (parameters) => condition`. Predicate calls in executable code run normally. [Function values](/functions/contracts#passing-functions) must preserve obligations.
@@ -496,7 +496,7 @@ See [requirements](/advanced/requirements).
 
 There is no garbage collector and no borrow checker.
 
-```fa
+```fa planned
 mutable people: Pool<Person> = []
 
 use ada = people.add(Person { name = "Ada" })  -- a reference: `Person in people`
@@ -539,7 +539,7 @@ After branches, a reference invalidated in any branch is invalidated; loops are 
 
 A stored reference is always one side of a relation, and the other side is always declared: a direct side (a reference field) and a reverse side `collection->field`, read as "the elements of `collection` whose `field` points at me". The collection is a field of the containing type or a module-level value. Both sides are elements of stable-address collections (`Pool`, `Columnar`, `GrowingPool`, `GrowingColumnar`; never `Array`, `Set`, `Map`). A direct side is optional or a `Pool`.
 
-```fa
+```fa planned
 type Town = {
 	people: Pool<Person> = []
 
@@ -573,7 +573,7 @@ See [memory management](/advanced/memory-management), [owned references](/advanc
 
 ## Reactivity
 
-```fa
+```fa planned
 state count = 0
 derived doubled = count * 2
 
@@ -620,7 +620,7 @@ See [components](/advanced/components).
 
 ## Concurrency
 
-```fa
+```fa planned
 async function fetchUser = (id: String): User throws HttpError => {
 	let response = try await std.http.get("/users/{id}")
 	...
@@ -657,7 +657,7 @@ See [concurrency](/advanced/concurrency).
 
 `@` marks compile-time operations only. Compile-time values are declared with `static`, and used plainly.
 
-```fa
+```fa planned
 static version = @readFile("version.txt")
 static configuration = @parseJson(@readFile("config.json"))
 static routes = @readDirectory("routes")
@@ -689,7 +689,7 @@ See [metaprogramming](/advanced/metaprogramming).
 
 ## Foreign code
 
-```fa
+```fa planned
 -- sqlite3.foreign.fa
 use c = std.c
 

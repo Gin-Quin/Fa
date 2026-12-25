@@ -89,7 +89,7 @@ In native storage, capacity counts the items that fit before further allocation,
 
 The interpreter and JavaScript ignore the storage hint and report the active `length` or `size` as capacity. Compile-time evaluation follows the same rule. Reading capacity takes constant time. The portable guarantee is `capacity >= length` or `capacity >= size`. In the example, native storage would hold at least 1500 items. For a portable limit, compare `length` or `size` with a bound of your own.
 
-`reserve` requires a mutable receiver on every target. The level 3 reference rules distinguish two cases.
+`reserve` requires a mutable receiver on every target. The [reference rules](/advanced/reference-checking) distinguish two cases.
 
 - `Array`, `Set` and `OrderedColumnar` declare `mutates self`. Reallocation can move every item, so existing references are invalidated even if a particular reservation fits.
 - `Map`, `Pool`, `Columnar` and growing collections declare `mutates self.capacity`. References into existing items and into `size` or `length` remain valid.
@@ -111,7 +111,7 @@ users.clear() -- []
 
 `insert`, `delete` and `take` use the same [bounds checks](#smart-bound-checks) as indexing. `insert` also accepts `length` to append. `take` removes and returns the indexed item. `pop` removes and returns the last item or gives `none` for an empty array. The compiler knows the length at each step above, so no `try` is needed.
 
-Adding or removing items requires a mutable array. At level 3 the effects specify which references become invalid. Declare an invalidated reference again with `use` before reading it. See [owned references](/advanced/owned-references#after-invalidation).
+Adding or removing items requires a mutable array. The effects specify which references become invalid. Declare an invalidated reference again with `use` before reading it. See [owned references](/advanced/owned-references#after-invalidation).
 
 - `push` and `insert` can move all items when reallocating. They declare `mutates self`.
 - `delete(index)` shifts subsequent items. It declares `invalidates self[index..]`, preserving earlier references.
@@ -206,7 +206,7 @@ console.log(middle, middle == same, tail) -- [2, 3, 4] true [4, 5]
 
 A start equal to `length` gives an empty slice. Reversed normalized bounds also give an empty slice, and `[..]` succeeds on an empty array. Bounds must stay within `-length` and `length`. An inclusive end must designate an existing item. To include every item, write `data[0..data.length]`. The compiler rejects `data[0..=data.length]`. Unproven bounds can throw `IndexError`. The same rules apply to strings and `Bytes`.
 
-The [level 3 ownership rules](/advanced/memory-management) move an existing array at its last use. Write `let duplicate = copy original` to keep both. Indexing, `get` and iteration borrow items. Storing a borrowed structure requires `copy`. A stored structure must move from a last-use owner or be explicitly copied (`MEM004`). Unique items cannot be duplicated (`MEM003`). Callback parameters are borrowed, so `nested.some((item) => item.length > 0)` copies nothing.
+The [ownership rules](/advanced/memory-management) move an existing array at its last use. Write `let duplicate = copy original` to keep both. Indexing, `get` and iteration borrow items. Storing a borrowed structure requires `copy`. A stored structure must move from a last-use owner or be explicitly copied (`MEM004`). Unique items cannot be duplicated (`MEM003`). Callback parameters are borrowed, so `nested.some((item) => item.length > 0)` copies nothing.
 
 ### Construction with structure items
 
@@ -233,7 +233,7 @@ let collected = (copy matrix).values().toArray()
 
 Without those copies, retaining `matrix` while storing its nested arrays is `MEM004`. `matrix.some((row) => row.length > 0)` still borrows and needs no copy. The same item rule applies to set algebra (`union`, `intersection`, `difference` and the planned `symmetricDifference`), non-in-place `sort`/`reverse`, map keys and values, and constructors building other collection kinds.
 
-At level 3, `mutable use part = items[0..2]` keeps a view of those items. Write individual items or reseat the view with `reuse part = items[2..4]`. Assigning the whole view, even to another array of equal length, is an error. An ordinary mutable slice copy remains assignable.
+`mutable use part = items[0..2]` keeps a view of those items. Write individual items or reseat the view with `reuse part = items[2..4]`. Assigning the whole view, even to another array of equal length, is an error. An ordinary mutable slice copy remains assignable.
 
 A view prohibits structural operations, including `push`, `clear`, `reserve`, insertion, deletion, taking, popping and `deleteWhere`. Change the owner and then `reuse` the view.
 
@@ -323,7 +323,7 @@ The compiler currently evaluates chained method calls separately. Fusing [pure](
 
 ### Effects of the methods
 
-The [effects](/functions/defining-functions) below describe the level 3 reference rules.
+The [effects](/functions/defining-functions) below describe the [reference rules](/advanced/reference-checking).
 
 | Method | Effect |
 | --- | --- |

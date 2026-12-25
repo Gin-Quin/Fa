@@ -5,7 +5,7 @@ Packages and workspaces are configured with Fa files: `package.fa`, `workspace.f
 Configuration files are **regular Fa files**. There is no separate configuration language to learn: you can use values, functions and libraries. Since the type of the configuration is known, the compiler and the editor check it: a typo in a field name or an invalid value is an error, with autocompletion.
 
 :::note
-Level 2 evaluates configuration files and local helpers. Use `fa check package.fa`, `fa check workspace.fa` or `fa check dependencies.fa` to check a configuration directly. The CLI uses the package name, `entry`, `build.output`, `build.overflowChecks`, `test.include`, `test.timeout` and their applicable Bun overrides. It checks dependency support for Bun against `targets`. Other output options and development settings are validated but have no effect yet. `@readFile`, `@import` and the static configuration namespaces in `std` are planned.
+The compiler evaluates configuration files and local helpers. Use `fa check package.fa`, `fa check workspace.fa` or `fa check dependencies.fa` to check a configuration directly. The CLI uses the package name, `entry`, `build.output`, `build.overflowChecks`, `test.include`, `test.timeout` and their applicable Bun overrides. It checks dependency support for Bun against `targets`. Other output options and development settings are validated but have no effect yet. `@readFile`, `@import` and the static configuration namespaces in `std` are planned.
 :::
 
 ## How configuration files are executed
@@ -14,7 +14,7 @@ Configuration files are executed before the package is compiled, by the same int
 
 Like compile-time code, they are deterministic: they can't read the clock, random numbers or the environment variables, and they can't reach the network. They can read the files of the package or of the workspace with `@readFile`, and these files become inputs of the build. The only remote code they can use comes from `@import`, which goes through the [lockfile](/architecture/dependencies#lockfile), like every dependency.
 
-The language specifies two stages of evaluation. Level 2 currently reads package and workspace settings before dependency manifests.
+The language specifies two stages of evaluation. The compiler currently reads package and workspace settings before dependency manifests.
 
 1. Evaluate the workspace `dependencies.fa`, then the package `dependencies.fa`. Each can use `@import` and `folder` for neighboring helpers. The package can also use `workspace`. Neither has access to `deps`.
 2. Evaluate `workspace.fa`, then `package.fa`. The same rules apply.

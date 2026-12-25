@@ -2,7 +2,7 @@
 
 `Json`, from `std.json`, parses JSON into the expected Fa type and serializes values as JSON text.
 
-```fa
+```fa planned
 use { Json } = std.json
 
 let person: { name: String, age: Integer } = try Json.parse("{{\"name\":\"Ada\",\"age\":36}}")

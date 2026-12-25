@@ -148,6 +148,22 @@ From evaluation to use, a later operand cannot invalidate a held reference or re
 
 A changed argument must be reachable by the callee only through the parameter, including through callbacks and module values. Treat an unknown function from storage as potentially using any place that the compiler cannot prove local. A possibly absent lookup needs a presence check before a write, whether passed directly or bound by `use`. A module reference that can be invalidated stays within the declaring file's tracked top-level flow. See [reference checking](../documentation/advanced/reference-checking.md).
 
+### Every name of a place follows the reference rules
+
+Lead, 2026-12-25.
+
+A `when … as` binding names the matched value in place, like a loop item or a `use`. An earlier version saved the value when the branch could change the subject. That hidden copy made the cost of a match depend on a write further down, and it duplicated structures without a `copy`. A flat value is still loaded, so a number stays what the pattern saw.
+
+`?.` gives no place to alias. A reference that sometimes names nothing already exists for lookups. Testing the optional first costs one line and keeps the second case out of the checker. See [`use`](../documentation/advanced/reference-checking.md#use-and-mutable-use).
+
+A callback can read a value that the callee changes by the same name, because every engine then reads the same storage. It cannot read one that the callee changes through an argument, which an engine may keep in a register or a copy. See [arguments that alias](../documentation/advanced/reference-checking.md#arguments-that-alias).
+
+### Destroy the parts of a value in reverse order
+
+Lead, 2026-12-25.
+
+The fields of an object or a tuple follow the order of locals: the last declared goes first. A later field can depend on an earlier one, as a later local can. Items of a collection have no such dependency, so they go from the first to the last, in the order of their storage. See [destruction](../documentation/advanced/memory-management.md#lifetimes-and-destruction).
+
 ### Reference results carry their owner contract
 
 Lead and reference review, 2026-11-16.

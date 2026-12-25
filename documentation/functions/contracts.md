@@ -3,7 +3,7 @@
 A **contract** tells you what you must establish before a call, what the call may change and what you learn when it succeeds. Parameter types, ranges and effects already do part of this work. `where` and `ensures` let you describe relations between values.
 
 :::tip
-The compiler checks `where`, `ensures` and named predicates across files, on generic calls and through function values. The rules for [changes to mutable values](#changes-to-mutable-values) describe a later level.
+The compiler checks `where`, `ensures` and named predicates across files, on generic calls and through function values. It also checks guarantees about [changes to mutable values](#changes-to-mutable-values).
 :::
 
 ## Extracting a check

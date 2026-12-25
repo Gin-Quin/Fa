@@ -86,7 +86,7 @@ for tag in tags {
 }
 ```
 
-A callback receives the item. `reduce` passes the accumulator first. `filter` returns a new `Set`, including for a `GrowingSet`. `map` returns an array and keeps duplicate results. Use `Set.from` to merge them. `values()` also produces an array at level 2.
+A callback receives the item. `reduce` passes the accumulator first. `filter` returns a new `Set`, including for a `GrowingSet`. `map` returns an array and keeps duplicate results. Use `Set.from` to merge them. `values()` also produces an array for now.
 
 ```fa
 let tags: Set<String> = ["fa", "js", "docs"]
@@ -176,7 +176,7 @@ let item: Picked = { foo = "a", nested = { baz = 1 } }
 console.log(item.nested.baz) -- 1
 ```
 
-A generic function can take a key set as a compile-time parameter. At level 2 it can use the selection in the result type and in the call to `pick`.
+A generic function can take a key set as a compile-time parameter. It can use the selection in the result type and in the call to `pick`.
 
 ```fa
 type User = { name: String, email: String, password: String }

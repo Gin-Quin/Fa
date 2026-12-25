@@ -3,7 +3,7 @@
 Use `for` to visit elements, `while` to repeat while a condition holds, and `loop` to repeat until an explicit exit. Both `for` and `while` are statements. `loop` can also be an [expression](#loop-as-an-expression).
 
 :::note
-Level 2 supports collection loops, object and tuple patterns, writes through loop variables and eager callback methods. Explicit references, lazy iterators, compile-time loops and parallel loops are planned for later work.
+Collection loops, object and tuple patterns, writes through loop variables, references and eager callback methods work today. Lazy iterators, compile-time loops and parallel loops are planned for later levels.
 :::
 
 ## `for`
@@ -78,7 +78,7 @@ An array pattern in the loop header gives `E-LOOP-2`. Check the item's length an
 
 ### Loop variables are references
 
-A collection loop binds each element in place. If the collection is immutable, its elements are read-only. Over a mutable place, writing through a loop variable changes the collection. This works at level 2 without an explicit `use` declaration.
+A collection loop binds each element in place. If the collection is immutable, its elements are read-only. Over a mutable place, writing through a loop variable changes the collection. This needs no `use` declaration.
 
 | Source | Loop bindings |
 | --- | --- |
@@ -116,7 +116,7 @@ players.deleteWhere((player) => player.score == 0)
 console.log(players.length) -- 1
 ```
 
-Under the level 3 reference rules, a mutable place also includes a parameter declared with `mutates` or an alias of a mutable place. Writing through a loop binding into a parameter requires an effect such as `mutates players` or `mutates players[..].score`. See [mutating parameters](/functions/defining-functions#mutating-parameters).
+Under the [reference rules](/advanced/reference-checking), a mutable place also includes a parameter declared with `mutates` or an alias of a mutable place. Writing through a loop binding into a parameter requires an effect such as `mutates players` or `mutates players[..].score`. See [mutating parameters](/functions/defining-functions#mutating-parameters).
 
 The [iteration rule](/advanced/reference-checking#iteration) covers all effects of the body, including calls and writes through aliases. For instance, a loop over `people` cannot call a function declaring `mutates people.size`. The rule also covers effects implied by [relations](/advanced/relations), since deletion writes the fields that point to the deleted item. During iteration over a [derived value](/advanced/reactivity#derived-values), changing one of its dependencies counts as changing the collection. Bind its current value with `let` before the loop to walk a snapshot.
 
@@ -310,7 +310,7 @@ console.log(doubled) -- [4]
 
 ### Element by element with `values()`
 
-At level 2, `values()` on a map or set materializes an array. Map `keys()` does the same for keys. These calls use the eager rules above.
+For now, `values()` on a map or set materializes an array. Map `keys()` does the same for keys. These calls use the eager rules above.
 
 The planned iterator interface gives every collection a lazy `values()`. Each element goes through the whole chain before the next one is read. Computation starts when `toArray()`, `reduce`, `find` or a `for` loop consumes the iterator.
 

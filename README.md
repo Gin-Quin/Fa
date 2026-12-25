@@ -167,17 +167,17 @@ just test
 
 ## Browsing tasks
 
-Start with the [level 3 plan](design/tasks/Implement%20language%20level%203.md). The [incremental compilation design](design/incremental-compilation.md) describes the module boundaries for levels 3 and 4. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
+The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 3 is complete and level 4 comes next. The [incremental compilation design](design/incremental-compilation.md) describes its module boundaries. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
 
 | Find | Command |
 | --- | --- |
 | Ready work in priority order | `just tasks list --status todo` |
 | Completed integrations and review cases | `just tasks read --tag integration --status done` |
-| Open level 3 work | `just tasks list --tag level-3 --status todo --status blocked --status backlog` |
+| Open level 4 work | `just tasks list --tag level-4 --status todo --status blocked --status backlog` |
 | Incremental compilation | `just tasks list --tag incremental` |
 | Every task | `just tasks list` |
 
-In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Level 3** groups open tasks by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
+In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Level 4** groups open tasks by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
 
 Use the [frontmatter and CLI conventions](AGENTS.md#task-notes) when editing notes. Reserve `todo` for ready work. Keep unscheduled work in `backlog` and use `blocked` for an identified obstacle. When a change reaches `main`, record the result and verification in the [journal](design/journal.md), mark the task `done` and review its dependents.
 

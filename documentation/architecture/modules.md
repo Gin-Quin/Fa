@@ -282,7 +282,7 @@ console.log(counter.read()) -- 0
 counter.count = 10 -- error EFF013, only counter.fa can assign this member
 ```
 
-At level 2, a standalone file or a test can update its own namespace members directly. The next read observes the new value.
+A standalone file or a test can update its own namespace members directly. The next read observes the new value.
 
 ```fa
 namespace counter = {
@@ -394,7 +394,7 @@ Later levels add `state`, `derived`, `watch`, `static`, `@if` around declaration
 
 Module-level values are initialized before the program starts, once:
 
-- Level 2 uses the same initialization order for constants and computed values. A later compiler can emit constant data directly for initializers it can evaluate at compile time.
+- The compiler uses the same initialization order for constants and computed values. A later compiler can emit constant data directly for initializers it can evaluate at compile time.
 - The other values are initialized in **dependency order**: a value is initialized after every module-level value its initializer reads, directly or through the functions it calls. Values that don't depend on each other are initialized in declaration order within a file, and files in the alphabetical order of their paths.
 - Only the values the program uses are initialized: the ones reachable from the entry function, from the top-level statements of a standalone file or a script, or from the tests being run.
 - A cycle between initializers is a compile error (`MOD007`). Functions can call one another recursively. A [recursive type](/advanced/memory-management#recursive-types) must have a finite construction.
@@ -519,7 +519,7 @@ use {
 The library's `root.machines.tractor` and its consumer's `deps.farm.machines.tractor` reach the same export. Use `#` members to keep implementation details private.
 :::
 
-Libraries are shared as source. Level 2 reads them from [sibling packages](/architecture/workspaces#depending-on-a-sibling-package). The [library deployment guide](/guides/deploy-a-library) describes publication through Git.
+Libraries are shared as source. The compiler reads them from [sibling packages](/architecture/workspaces#depending-on-a-sibling-package). The [library deployment guide](/guides/deploy-a-library) describes publication through Git.
 
 ## Importing a library
 
@@ -636,7 +636,7 @@ The [driver](../../packages/driver/src/project.rs) supplies dependency paths in 
 
 The [entry role](../../packages/checker/src/entry.rs) distinguishes applications, standalone programs, modules and configuration files. The [startup check](../../packages/checker/src/startup.rs) follows the reads of each initializer, including calls and defaults. It reports cycles and retains the values needed by each entry or test. The IR records the order and which bindings are shared. Both engines observe [writes to the same exported value](../../conformance/modules/level-2/global-mutable/).
 
-Level 3 carries the resolved declaration through imports and aliases. The [owner example](../../conformance/modules/level-3/owner/) follows a reference result through a re-export. The [cleanup example](../../conformance/modules/level-3/cleanup/) replaces an exported resource and checks reverse destruction order. The [interface tests](../../packages/driver/tests/ownership.rs) change an exported effect or returned owner path and check the diagnostic in the unchanged caller after each build.
+The checker carries the resolved declaration through imports and aliases. The [owner example](../../conformance/modules/level-3/owner/) follows a reference result through a re-export. The [cleanup example](../../conformance/modules/level-3/cleanup/) replaces an exported resource and checks reverse destruction order. The [interface tests](../../packages/driver/tests/ownership.rs) change an exported effect or returned owner path and check the diagnostic in the unchanged caller after each build.
 
 ### Native (planned)
 
@@ -648,7 +648,7 @@ The planned `Json.parse` implementation checks a parsed tree against the expecte
 
 ### JavaScript
 
-- Level 2 generates a single JavaScript module for the entry and the modules it uses. Reads and writes share the program's module-level storage.
+- The compiler generates a single JavaScript module for the entry and the modules it uses. Reads and writes share the program's module-level storage.
 - The planned separate-module design gives each source file a JavaScript module and uses an explicit initialization function for the program.
 - In that design, an `export mutable` value is exported as an ES module live binding (`export let x`) with a generated accessor (`export const x$ref = { get v() { … }, set v(value) { … } }`). Other files read the binding directly and write through the accessor (`x$ref.v = …`).
 :::

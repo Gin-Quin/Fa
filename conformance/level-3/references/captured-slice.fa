@@ -1,0 +1,25 @@
+function run = () => {
+	mutable values = [1, 2, 3]
+	use tail = values[1..]
+	function first = (value: Integer) => {
+		if tail.length > 0 { tail[0] = value }
+	}
+	first(9)
+	console.log(values, tail) -- prints: [1, 9, 3] [9, 3]
+	function both = () => {
+		first(7)
+		console.log(values, tail)
+		if values.length > 1 { values[1] = 6 }
+		console.log(values, tail)
+	}
+	both()
+	-- prints: [1, 7, 3] [7, 3]
+	-- prints: [1, 6, 3] [6, 3]
+	use last = tail[1..]
+	function inner = () => {
+		if last.length > 0 { last[0] = 5 }
+		console.log(values, tail, last)
+	}
+	inner() -- prints: [1, 6, 5] [6, 5] [5]
+}
+run()

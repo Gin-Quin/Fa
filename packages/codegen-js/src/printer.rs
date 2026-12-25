@@ -388,6 +388,14 @@ impl<'program> Printer<'program> {
 		self.root(local).0.into()
 	}
 
+	fn is_slice(&self, place: &Place) -> bool {
+		let last = place.path.last().or_else(|| {
+			let reference = self.references[place.local.index()].as_ref()?;
+			reference.place.path.last()
+		});
+		matches!(last, Some(fa_ir::PathStep::View(_)))
+	}
+
 	fn place(&self, place: &Place) -> String {
 		format!("{}{}", self.binding(place.local), self.path(place, 0))
 	}
@@ -1207,6 +1215,10 @@ impl<'program> Printer<'program> {
 				let destination =
 					format!("{}{}", self.access(place.local, true), self.path(place, 0));
 				let view = self.writable_view(place, target, source);
+				// A slice has a fixed extent: only its elements are written.
+				if self.is_slice(place) {
+					return format!("{{ get value() {{ return {view}; }} }}");
+				}
 				(
 					format!(
 						"{{ get value() {{ return {view}; }}, set value($v) {{ {destination} = $v; }} }}"

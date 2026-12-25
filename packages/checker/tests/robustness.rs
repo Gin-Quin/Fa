@@ -3,7 +3,8 @@
 
 use std::fs;
 use std::panic;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::thread;
 
 use fa_checker::{Target, check_file};
 
@@ -16,8 +17,29 @@ fn the_checker_handles_each_legacy_program_or_reports_an_error() {
 		"no program under {}",
 		folder.display()
 	);
+	let workers = thread::available_parallelism().map_or(1, usize::from);
+	let failures: Vec<String> = thread::scope(|scope| {
+		let workers: Vec<_> = programs
+			.chunks(programs.len().div_ceil(workers))
+			.map(|programs| scope.spawn(|| failures(programs)))
+			.collect();
+		workers
+			.into_iter()
+			.flat_map(|worker| worker.join().expect("a worker reports its failures"))
+			.collect()
+	});
+	assert!(
+		failures.is_empty(),
+		"the checker failed on:\n{}",
+		failures.join("\n")
+	);
+}
+
+/// The programs on which the checker panics, or returns neither a program
+/// nor an error.
+fn failures(programs: &[PathBuf]) -> Vec<String> {
 	let mut failures = Vec::new();
-	for path in &programs {
+	for path in programs {
 		let source =
 			fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
 		let result = panic::catch_unwind(|| {
@@ -33,9 +55,5 @@ fn the_checker_handles_each_legacy_program_or_reports_an_error() {
 			failures.push(path.display().to_string());
 		}
 	}
-	assert!(
-		failures.is_empty(),
-		"the checker failed on:\n{}",
-		failures.join("\n")
-	);
+	failures
 }

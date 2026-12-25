@@ -1,0 +1,32 @@
+type User = { name: String, email: String? }
+function call = (read: () => Integer): Integer => read()
+function parameter = (user: User) mutates user => {
+	if user.email is not none {
+		console.log(call(() => user.email.length)) -- error: E-OPT-1
+	}
+}
+function item = (users: Array<User>) mutates users => {
+	for user in users {
+		if user.email is none { continue }
+		console.log(call(() => user.email.length)) -- error: E-OPT-1
+	}
+}
+function dependent = (users: Array<User>, user: User in users) mutates users => {
+	if user.email is not none {
+		console.log(call(() => user.email.length)) -- error: E-OPT-1
+	}
+}
+mutable shared: User = { name = "a", email = "b" }
+use alias = shared
+if alias.email is not none {
+	function read = () => alias.email.length -- error: E-OPT-1
+	shared.email = none
+	console.log(read())
+}
+mutable other: User = { name = "a", email = "b" }
+use email = other.email
+if email is not none {
+	function read = () => email.length -- error: E-OPT-1
+	other.email = none
+	console.log(read())
+}

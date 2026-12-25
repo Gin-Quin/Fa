@@ -1,0 +1,36 @@
+-- A closure uses what is known of an immutable capture: no write can change it before a call.
+type Address = { city: String? }
+type User = { name: String, address: Address, tags: Array<String> }
+
+function call = (read: () => Integer): Integer => read()
+
+function describe = (user: User, bonus: Integer?, divisor: Integer) => {
+	if user.address.city is none or bonus is none or divisor == 0 { return }
+	console.log(call(() => user.address.city.length + bonus))
+	console.log([10, 20].map((value) => value // divisor + bonus))
+	for tag, index in user.tags {
+		console.log(call(() => tag.length + user.tags[index].length))
+	}
+}
+
+function cities = (users: Array<User>): Integer => {
+	mutable total = 0
+	for user in users {
+		if user.address.city is none { continue }
+		function size = () => user.address.city.length
+		total += size() + call(size)
+	}
+	total
+}
+
+let ada = User { name = "Ada", address = { city = "Paris" }, tags = ["x", "yz"] }
+let bao = User { name = "Bao", address = { city = none }, tags = [] }
+describe(ada, 1, 5)
+describe(bao, 1, 5)
+console.log(cities([copy ada, copy bao]))
+
+-- prints: 6
+-- prints: [3, 5]
+-- prints: 2
+-- prints: 4
+-- prints: 10

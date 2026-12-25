@@ -46,6 +46,13 @@ impl Origin {
 			..self
 		}
 	}
+
+	fn renumbered(self, base: ValueId) -> Self {
+		Self {
+			value: self.value + base,
+			..self
+		}
+	}
 }
 
 /// One side of a bound: a value plus a constant, when the expression is one, and the interval
@@ -72,6 +79,14 @@ impl Side {
 		Side {
 			interval: argument.interval.plus(parameter.offset),
 			origin: argument.origin.map(|origin| origin.plus(parameter.offset)),
+		}
+	}
+
+	/// The same side among the facts that inherited it: see `Facts::inherit`.
+	pub fn renumbered(self, base: ValueId) -> Self {
+		Self {
+			origin: self.origin.map(|origin| origin.renumbered(base)),
+			..self
 		}
 	}
 
@@ -166,13 +181,13 @@ impl Condition {
 	/// or Boolean parameter number `n` is the value `n` of its facts: `arguments` follows that
 	/// order.
 	pub fn substitute(&self, arguments: &[Side]) -> Self {
-		let replace = |condition: &Condition| Box::new(condition.substitute(arguments));
+		self.with_sides(&|side| side.substitute(arguments))
+	}
+
+	fn with_sides(&self, side: &impl Fn(Side) -> Side) -> Self {
+		let replace = |condition: &Condition| Box::new(condition.with_sides(side));
 		match self {
-			Self::Bound(bound) => Self::at_most(
-				bound.left.substitute(arguments),
-				bound.right.substitute(arguments),
-				bound.maximum,
-			),
+			Self::Bound(bound) => Self::at_most(side(bound.left), side(bound.right), bound.maximum),
 			Self::Not(condition) => Self::Not(replace(condition)),
 			Self::And(left, right) => Self::And(replace(left), replace(right)),
 			Self::Or(left, right) => Self::Or(replace(left), replace(right)),
@@ -222,6 +237,12 @@ struct Edges {
 }
 
 impl Edges {
+	fn inherit(&mut self, outer: &Edges, base: ValueId) {
+		let edges = outer.weights.iter();
+		self.weights
+			.extend(edges.map(|(&(from, to), &weight)| ((from + base, to + base), weight)));
+	}
+
 	fn from(&self, source: ValueId) -> impl Iterator<Item = (ValueId, Integer)> {
 		self.weights
 			.range((source, 0)..=(source, ValueId::MAX))
@@ -329,6 +350,35 @@ impl Facts {
 			interval,
 			origin: Some(self.fresh(interval)),
 		}
+	}
+
+	/// Adds what is known outside a closure, and gives the number to add to the values there: a
+	/// signature numbers its own parameters from zero. The places stay outside: a write can
+	/// change them before a call, but never the values that they had.
+	pub fn inherit(&mut self, outer: &Facts) -> ValueId {
+		let base = self.next.get();
+		self.next.set(base + outer.next.get());
+		let intervals = outer.intervals.iter();
+		self.intervals
+			.extend(intervals.map(|(value, &interval)| (value + base, interval)));
+		self.forward.inherit(&outer.forward, base);
+		self.backward.inherit(&outer.backward, base);
+		let tests = Rc::make_mut(&mut self.tests);
+		for (condition, value) in &outer.tests.by_condition {
+			let condition = condition.with_sides(&|side| side.renumbered(base));
+			tests.by_condition.insert(Rc::new(condition), value + base);
+		}
+		for (value, test) in &outer.tests.by_value {
+			let test = Test {
+				condition: test.condition.with_sides(&|side| side.renumbered(base)),
+				weight: test.weight,
+			};
+			tests.by_value.insert(value + base, Rc::new(test));
+		}
+		let members = outer.member_values.iter();
+		Rc::make_mut(&mut self.member_values)
+			.extend(members.map(|(origin, values)| (origin.renumbered(base), values.clone())));
+		base
 	}
 
 	/// A payload first read in a short-circuited operand belongs to its

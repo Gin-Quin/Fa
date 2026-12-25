@@ -295,6 +295,15 @@ impl AccessState {
 		}
 	}
 
+	/// Whether the signature lets nothing change this parameter, not even through an element of it.
+	pub(crate) fn is_read_only(&self, local: LocalId) -> bool {
+		let position = local.0 as usize;
+		position < self.parameters
+			&& !self.infer
+			&& self.interface.dependent(position).is_none()
+			&& !self.interface.mutates(position)
+	}
+
 	pub(crate) fn missing_mutation(&self, local: LocalId) -> bool {
 		let position = local.0 as usize;
 		position < self.parameters

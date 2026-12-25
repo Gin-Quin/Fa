@@ -513,6 +513,7 @@ impl<'tree> Checker<'tree> {
 	/// the checked body become captures, so shadowing does not copy a value.
 	fn enclose(&self, body: &mut Body<'tree>, outer: &Body<'tree>, root: usize) {
 		let mut pending = vec![root];
+		let mut captures = Vec::new();
 		while let Some(index) = pending.pop() {
 			let node = syntax::node(self.tree, index);
 			if let Some(name) = syntax::identifier(self.tree, index) {
@@ -530,10 +531,12 @@ impl<'tree> Checker<'tree> {
 					}
 					body.locals[inner.0 as usize].direct_function = state.direct_function;
 					body.locals[inner.0 as usize].local_function = state.local_function.clone();
+					captures.push((inner, local));
 				}
 			}
 			pending.extend(node.children());
 		}
+		self.inherit_facts(body, outer, &captures);
 		body.enclose();
 	}
 }

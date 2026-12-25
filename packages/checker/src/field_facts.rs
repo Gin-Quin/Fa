@@ -8,7 +8,7 @@ use crate::checked::{Expression, ExpressionKind, LocalId, ObjectPart, PathStep, 
 use crate::facts::{Facts, Side};
 use crate::intervals::Interval;
 use crate::iteration::{overlaps, place, unclear};
-use crate::scopes::Body;
+use crate::scopes::{Body, LocalKind};
 use crate::values::Value;
 
 #[derive(Clone, Copy)]
@@ -63,6 +63,14 @@ impl Body<'_> {
 			});
 		let value = self.observe(root, fields, alternative, span)?;
 		self.facts.read(value)
+	}
+
+	/// Whether no code can change this local while it is in scope.
+	fn is_fixed(&self, local: LocalId) -> bool {
+		self.access.is_read_only(local)
+			|| self
+				.local(local)
+				.is_some_and(|state| matches!(state.kind, LocalKind::Parameter | LocalKind::Let))
 	}
 
 	/// Allocate the fact slot lazily. Neither a declaration nor a copy is
@@ -134,6 +142,38 @@ impl<'tree> Checker<'tree> {
 			(root, prefix)
 		} else {
 			(local, fields)
+		}
+	}
+
+	/// Nothing changes an immutable place between the creation of a closure and any of its calls,
+	/// so the closure starts with what is known of the place that it captures. The pairs are the
+	/// captures with their places outside.
+	pub(crate) fn inherit_facts(
+		&self,
+		body: &mut Body<'tree>,
+		outer: &Body<'tree>,
+		captures: &[(LocalId, LocalId)],
+	) {
+		let mut inherited = None;
+		for &(local, source) in captures {
+			let (owner, _) = outer.expand_paths(&self.types, source, &[]);
+			if !outer.is_fixed(owner) || outer.facts.references.movable(source) {
+				continue;
+			}
+			let base = *inherited.get_or_insert_with(|| body.facts.inherit(&outer.facts));
+			if let Some(side) = outer.facts.read(source) {
+				body.facts.assign(local, side.renumbered(base));
+			}
+			let span = body.locals[local.0 as usize].name_span;
+			let (root, prefix) = self.observation_path(outer, source, Vec::new());
+			for known in outer.observations.iter().filter(|known| known.root == root) {
+				if let Some(fields) = known.fields.strip_prefix(prefix.as_slice())
+					&& let Some(side) = outer.facts.read(known.slot)
+					&& let Some(slot) = body.observe(local, fields.to_vec(), known.declared, span)
+				{
+					body.facts.assign(slot, side.renumbered(base));
+				}
+			}
 		}
 	}
 

@@ -1,0 +1,29 @@
+-- A closure keeps the binding of one alternative as a place inside the union.
+-- The data of that alternative does not come first among those of the union.
+type Side = { side: Integer }
+function second = (shape: Tuple<Integer, Integer> | Side): Integer => {
+	when shape is {
+		Side as square => {
+			function read = (): Integer => square.side + 1
+			return read()
+		}
+		Tuple<Integer, Integer> as pair => pair[1]
+	}
+}
+console.log(second({ side = 8 }), second((1, 2))) -- prints: 9 2
+
+type Shape = Union { Circle = { label: String }, Square = { side: Integer, name: String } }
+function nested = (shape: Shape): String => {
+	when shape is {
+		Shape.Square as square => {
+			function outer = (): String => {
+				function inner = (): String => square.name
+				"{inner()} {square.side}"
+			}
+			return outer()
+		}
+		Shape.Circle as { label } => label
+	}
+}
+console.log(nested(Shape.Square { side = 7, name = "x" })) -- prints: x 7
+console.log(nested(Shape.Circle { label = "a" })) -- prints: a

@@ -1380,7 +1380,8 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	}
 
 	fn frozen(&self, place: &Place) -> Result<Place, i32> {
-		let mut owner = if let Some(reference) = self.references.get(&place.local) {
+		let reference = self.references.get(&place.local);
+		let mut owner = if let Some(reference) = reference {
 			let mut owner = reference.place.clone();
 			for (i, key) in &reference.keys {
 				let prefix = Place {
@@ -1401,7 +1402,13 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		} else {
 			place.local.into()
 		};
-		for mut step in place.path.iter().cloned() {
+		for (i, mut step) in place.path.iter().cloned().enumerate() {
+			if let PathStep::Position(position) = &mut step
+				&& i == 0
+				&& reference.is_some()
+			{
+				*position = self.owner_position(place.local, &owner, *position);
+			}
 			if let PathStep::View(bounds) = &mut step {
 				for index in bounds.iter_mut() {
 					*index = Operand::Constant(Constant::Integer(self.read(index)?.integer()));
@@ -1429,6 +1436,23 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		let reference = self.designate(owner)?;
 		self.references.insert(local, reference);
 		Ok(())
+	}
+
+	/// A reference can have the type of one alternative of its place. That
+	/// alternative starts at another position among those of the place.
+	fn owner_position(&self, reference: LocalId, owner: &Place, position: usize) -> usize {
+		let (selected, field) = self
+			.slot_type(reference)
+			.field_step(position)
+			.expect("validated path");
+		owner
+			.resolve_from(self.slot_type(owner.local), |_, _| {})
+			.expect("validated path")
+			.records()
+			.find(|record| record.value_type.kind() == selected.value_type.kind())
+			.expect("validated alternative")
+			.offset
+			+ field
 	}
 
 	/// Remember the keys on the way: the position of an entry can change.
@@ -1557,6 +1581,9 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		let mut value_type = self.slot_type(LocalId(local as u32));
 		let prefix = owner.map_or(&[][..], |place| place.path.as_slice());
 		for (i, step) in prefix.iter().chain(&place.path).enumerate() {
+			if i == prefix.len() {
+				value_type = self.slot_type(place.local);
+			}
 			let (shape, selected) = step.resolve(value_type).expect("validated path");
 			let (record, index) = match step {
 				PathStep::Shared { tags, name } => {

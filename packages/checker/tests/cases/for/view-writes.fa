@@ -1,0 +1,22 @@
+mutable items = [1, 2, 3]
+mutable use rest = items[1..]
+for item in rest {
+	item += 1
+	items[0] += 1
+	items.push(4) -- error: E-LOOP-4
+	items = [] -- error: E-LOOP-4
+}
+
+mutable rows = [[1], [2, 3]]
+mutable use last = rows[1..]
+for row in last {
+	for cell in row {
+		cell += 1
+		row.push(4) -- error: E-LOOP-4
+		row = [] -- error: E-LOOP-4
+		rows[0] = [] -- error: E-LOOP-4
+	}
+	row.push(4)
+	row = []
+	rows.pop() -- error: E-LOOP-4
+}

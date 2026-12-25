@@ -1,0 +1,44 @@
+mutable items = [1, 2, 3]
+mutable use rest = items[1..]
+for item in rest {
+	item += 90
+	items[0] += item
+}
+console.log(items, rest) -- prints: [186, 92, 93] [92, 93]
+for item in rest {
+	item = 3
+	items[1] = 9
+	if item == 3 { console.log("three") } else { console.log(item) }
+}
+-- prints: 9
+-- prints: three
+console.log(items) -- prints: [186, 9, 3]
+
+mutable rows = [[1], [2, 3], [4]]
+mutable use last = rows[1..]
+for row, index in last {
+	for cell in row { cell += 10 }
+	row.push(index)
+	if index == 1 { row = [] }
+	rows[0].push(index)
+}
+console.log(rows, last) -- prints: [[1, 0, 1], [12, 13, 0], []] [[12, 13, 0], []]
+
+type Player = { name: String, score: Integer }
+mutable players = [Player { name = "a", score = 1 }, Player { name = "b", score = 2 }]
+mutable use others = players[1..]
+for player in others {
+	player.score += 1
+	players[0].score += player.score
+	player = Player { name = "c", score = player.score }
+}
+console.log(players) -- prints: [{ name = "a", score = 4 }, { name = "c", score = 3 }]
+
+mutable bytes = "abcd".toUtf8()
+mutable use part = bytes[2..]
+for byte in part {
+	byte += 1
+	bytes[0] = 66
+	bytes[1] = 67
+}
+console.log(bytes) -- prints: [66, 67, 100, 101]

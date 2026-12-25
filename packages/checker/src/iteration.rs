@@ -482,7 +482,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		if body.iterations.iter().any(|iteration| {
-			root == iteration.root && iteration.paths.iter().any(|source| reaches(path, source))
+			root == iteration.root
+				&& (iteration.paths.iter())
+					.any(|source| reaches(path, source) && !enters_view(path, source))
 		}) {
 			self.error(
 				codes::ITERATION_WRITE,
@@ -814,6 +816,11 @@ pub(super) fn unclear(left: &[PathStep], right: &[PathStep]) -> Option<usize> {
 			let within = *a == PathStep::Within || *b == PathStep::Within;
 			(within && left[..=depth] != right[..=depth]).then_some(depth)
 		})
+}
+
+/// Whether a path goes through an item where another one shows a part of the same collection.
+fn enters_view(path: &[PathStep], view: &[PathStep]) -> bool {
+	(path.iter().zip(view)).any(|steps| matches!(steps, (PathStep::Index(..), PathStep::View(..))))
 }
 
 /// Whether a path can name another one or a place above it.

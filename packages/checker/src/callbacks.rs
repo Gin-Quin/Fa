@@ -224,6 +224,7 @@ impl<'tree> Checker<'tree> {
 			_ => collection,
 		};
 		let copy = method != Traversal::FindIndex;
+		let receiver = collection.clone();
 		let mut result = self.capture(body, collection, span, copy, |checker, body, source| {
 			let collection = checker.local_value(body, source, span)?;
 			let apply = |checker: &mut Self, body: &mut Body<'tree>, early_seed: Option<Value>| {
@@ -266,9 +267,9 @@ impl<'tree> Checker<'tree> {
 				let expected =
 					method.callback_result(seed.as_ref().filter(|v| v.effects.completes));
 				let callback = if let Some(value) = supplied {
-					checker.adapt_callback(body, value, parameters, expected)?
+					checker.adapt_callback(body, Some(&receiver), value, parameters, expected)?
 				} else {
-					checker.callback(body, callback, parameters, expected)?
+					checker.callback(body, Some(&receiver), callback, parameters, expected)?
 				};
 				checker.capture(body, callback, span, true, |checker, body, function| {
 					let function = checker.local_value(body, function, span)?;
@@ -347,6 +348,7 @@ impl<'tree> Checker<'tree> {
 	pub fn callback(
 		&mut self,
 		body: &mut Body<'tree>,
+		receiver: Option<&Value>,
 		index: usize,
 		parameters: Vec<Type>,
 		result: Option<Type>,
@@ -377,22 +379,21 @@ impl<'tree> Checker<'tree> {
 				errors: Type::Never,
 				contract: Contract::default(),
 			};
-			let previous = body.access.captures.borrowed.replace(index);
-			let value = self.nested(span, 1, |checker| {
-				checker.lambda(body, index, Some(&expected), result.is_none())
-			});
-			body.access.captures.borrowed = previous;
-			value?
+			self.lending(body, index, |checker, body| {
+				checker.nested(span, 1, |checker| {
+					checker.lambda(body, index, Some(&expected), result.is_none())
+				})
+			})?
 		} else {
 			self.callback_expression(body, index)?
 		};
-		self.capture_effects(body, &value, &[], span)?;
-		self.adapt_callback(body, value, parameters, result)
+		self.adapt_callback(body, receiver, value, parameters, result)
 	}
 
 	fn adapt_callback(
 		&mut self,
 		body: &mut Body<'tree>,
+		receiver: Option<&Value>,
 		value: Value,
 		mut parameters: Vec<Type>,
 		result: Option<Type>,
@@ -424,6 +425,12 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		let mut access = source.contract.access.clone();
+		access.only_modules();
+		let contract = Contract {
+			access,
+			..Contract::default()
+		};
 		let target = self.types.function_type(FunctionType {
 			prints_arguments: false,
 			variadic: false,
@@ -431,9 +438,14 @@ impl<'tree> Checker<'tree> {
 			parameters,
 			result,
 			errors: source.errors,
-			contract: Contract::default(),
+			contract: contract.clone(),
 		});
-		self.typed(body, value, Wants::Type(target), false)
+		let value = self.typed(body, value, Wants::Type(target), false)?;
+		// The call holds its receiver while the callback runs.
+		let values: Vec<_> = receiver.into_iter().chain([&value]).cloned().collect();
+		self.apply_access(body, &contract.access, &values, span)?;
+		self.check_repeated(body, &value, span)?;
+		Some(value)
 	}
 }
 

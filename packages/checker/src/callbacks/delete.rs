@@ -43,18 +43,18 @@ impl<'tree> Checker<'tree> {
 			Inputs::Array(item, _) | Inputs::Set(item) => vec![item],
 			Inputs::Map(key, value) => vec![key, value],
 		};
-		let predicate = self.callback(body, argument, parameters, Some(Type::Boolean))?;
+		let predicate = self.callback(
+			body,
+			Some(&collection),
+			argument,
+			parameters,
+			Some(Type::Boolean),
+		)?;
 		let effects = collection.effects.then(predicate.effects);
 		if !effects.completes {
 			statements.push(Statement::Expression(predicate.expression));
 			return Some(Value::stopped(statements, effects, span));
 		}
-		self.check_alias(
-			body,
-			&collection.expression,
-			&predicate.expression,
-			"deleteWhere",
-		)?;
 		if body.invalidated(&self.types, mark, root, &path, true) {
 			self.error(
 				codes::CONFLICTING_CHANGE,
@@ -64,6 +64,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		self.collection_write(body, root, &path, ty, span)?;
+		self.exclusive_receiver(body, &collection, &predicate)?;
 		let Type::Function(id) = predicate.value_type() else {
 			unreachable!("predicate")
 		};

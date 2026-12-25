@@ -1055,6 +1055,10 @@ impl<'tree> Checker<'tree> {
 			.source
 			.get(change.operation.start..change.operation.end)
 			.unwrap_or("a write");
+		let operation = match operation.split_once('\n') {
+			Some((first, _)) => format!("{first} …"),
+			None => operation.to_string(),
+		};
 		let (_, line, _) = self
 			.tree
 			.source_map

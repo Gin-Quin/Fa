@@ -1,0 +1,41 @@
+-- The changes of a callback belong to the call of the method that runs it.
+type Log = { lines: Array<String> }
+mutable total = 0
+mutable seen = [0]
+
+function add = (value: Integer): Integer mutates total, seen => {
+	total += value
+	seen.push(value)
+	total
+}
+function each = (values: Array<Integer>, visit: (Integer) => Integer) => values.map(visit)
+function sum = (values: Array<Integer>) mutates total, seen => {
+	console.log(values.map(add))
+	console.log(values.map((value) => add(value) + total))
+	console.log(values.filter((value) => {
+		total += 1
+		value < total
+	}))
+	console.log(each(values, add))
+	console.log(values.reduce((sum, value) => sum + add(value), seen.length))
+}
+sum([1, 2])
+-- prints: [1, 3]
+-- prints: [8, 12]
+-- prints: [1, 2]
+-- prints: [9, 11]
+-- prints: 33
+console.log(total, seen) -- prints: 14 [0, 1, 2, 1, 2, 1, 2, 1, 2]
+
+function note = (line: String): Integer requires log: Log mutates log => {
+	log.lines.push(line)
+	log.lines.length
+}
+function provided = () => {
+	mutable log = Log { lines = ["a"] }
+	provide Log = log
+	console.log(["b", "c"].map(note), log.lines) -- prints: [2, 3] ["a", "b", "c"]
+	console.log(log.lines.map((line) => line + "!").map(note)) -- prints: [4, 5, 6]
+	console.log(log.lines.length) -- prints: 6
+}
+provided()

@@ -351,7 +351,7 @@ impl Inference<'_> {
 			for (pattern, expr) in pending {
 				let ty = checker.probe(expr, true, |checker| {
 					let parameters = self.callback_inputs(checker, template, pattern)?;
-					checker.callback(&mut body.clone(), expr, parameters, None)
+					checker.callback(&mut body.clone(), None, expr, parameters, None)
 				});
 				if let Some(ty) = ty {
 					self.match_type(checker, pattern, ty, checker.span(expr))?;

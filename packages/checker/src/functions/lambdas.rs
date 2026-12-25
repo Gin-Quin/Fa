@@ -232,8 +232,8 @@ impl<'tree> Checker<'tree> {
 			&& expected.is_some()
 			&& name.is_none()
 		{
-			body.access.infer = outer.access.borrowed_argument == Some(index);
-			body.access.infer_requirements = outer.access.captures.borrowed == Some(index)
+			body.access.infer = outer.access.captures.borrowed == Some(index);
+			body.access.infer_requirements = body.access.infer
 				|| !matches!(
 					syntax::view(self.tree, signature.body),
 					syntax::View::Block(_)

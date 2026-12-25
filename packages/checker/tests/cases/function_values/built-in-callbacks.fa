@@ -1,0 +1,104 @@
+-- A method holds its receiver while it runs its callback.
+type Person = { name: String, age: Integer }
+type Log = { lines: Array<String> }
+
+function captured = (values: Array<Integer>) mutates values => {
+	console.log(values.map((value) => { -- error: REF013
+		values.push(value)
+		value
+	}))
+	function clear = (value: Integer): Boolean => {
+		values.clear()
+		value > 0
+	}
+	console.log(values.some(clear)) -- error: REF013
+	console.log(values.map((value) => value).filter(clear))
+}
+
+mutable shared = [1, 2]
+function grow = (value: Integer): Integer mutates shared => {
+	shared.push(value)
+	value
+}
+function effects = () mutates shared => {
+	console.log([1, 2].map(grow))
+	console.log(shared.map(grow))                  -- error: REF013
+	console.log(shared.map((value) => grow(value))) -- error: REF013
+}
+function undeclared = () => {
+	console.log([1, 2].map(grow))                  -- error: EFF003
+	console.log([1, 2].map((value) => grow(value))) -- error: EFF003
+}
+function invalidating = () mutates shared => {
+	use same = shared
+	shared.push(1)
+	console.log([1].map((value) => {
+		same.push(value)
+		value
+	}))
+	mutable rows = [[1]]
+	use first = rows[0]
+	console.log([1].map((value) => {
+		rows.clear()
+		value
+	}))
+	console.log(first) -- error: REF001
+}
+
+-- A callback runs again after its own changes.
+function repeated = () => {
+	mutable rows = [[1]]
+	use first = rows[0]
+	console.log([1, 2].map(() => { -- error: REF001
+		let count = first.length
+		rows.clear()
+		count
+	}))
+}
+function both = (read: () => Integer, change: () => Void) => {
+	change()
+	console.log(read())
+}
+function siblings = () => {
+	mutable rows = [[1]]
+	use first = rows[0]
+	both(() => first.length, () => rows.clear()) -- error: REF001
+}
+
+-- A method that moves items lends the callback only those it passes.
+function moved = () => {
+	mutable people = [Person { name = "Ana", age = 1 }, Person { name = "Bao", age = 2 }]
+	use ana = people[1]
+	people.deleteWhere((person) => person.age < ana.age) -- error: REF013
+	people.deleteWhere((person) => person.age < people.length) -- error: REF013
+	mutable values = [3, 1]
+	values.sortInPlace((a, b) => (a - b) * values.length) -- error: REF013
+	console.log(values.sort((a, b) => (a - b) * values.length))
+	let limit = values.length
+	values.deleteWhere((value) => value < limit)
+}
+function isKnown = (value: Integer) => shared.some((other) => other == value)
+function reached = () mutates shared => {
+	shared.deleteWhere(isKnown) -- error: REF013
+}
+
+-- A provided value is changed like a captured one.
+function note = (line: String): Integer requires log: Log mutates log => {
+	log.lines.push(line)
+	line.length
+}
+function provided = () => {
+	mutable log = Log { lines = ["a"] }
+	provide Log = log
+	console.log(["b"].map(note))
+	console.log(log.lines.map(note)) -- error: REF013
+}
+function visit = (lines: Array<String>, each: (String) => Integer) => {
+	for line in lines { console.log(each(line)) }
+}
+function providedArgument = () => {
+	mutable log = Log { lines = ["a"] }
+	provide Log = log
+	visit(["b"], note)
+	visit(log.lines, note) -- error: REF013
+}

@@ -322,7 +322,7 @@ impl<'tree> Checker<'tree> {
 
 	/// Change paths use names and written indices. Actual places use
 	/// positions in the caller's records and the pre-call index facts.
-	fn effect_path(
+	pub(super) fn effect_path(
 		&mut self,
 		body: &mut Body,
 		(local, mut ty): (LocalId, Type),

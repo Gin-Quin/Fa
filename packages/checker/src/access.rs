@@ -303,7 +303,6 @@ pub(crate) struct AccessState {
 	pub(crate) interface: Access,
 	pub(crate) parameters: usize,
 	pub(crate) infer: bool,
-	pub(crate) borrowed_argument: Option<usize>,
 	pub(crate) infer_requirements: bool,
 	default_needs: Vec<(Type, SourceSpan)>,
 	declarations: Vec<(SourceSpan, bool)>,

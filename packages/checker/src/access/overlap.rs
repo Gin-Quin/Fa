@@ -121,12 +121,13 @@ impl<'tree> Checker<'tree> {
 		if self.loops.rehearsing.is_some() {
 			return;
 		}
+		let mut separate = true;
 		for &(position, name) in &access.loans {
 			if let Some(argument) = values.get(position)
 				&& let Some(owner) = self.module_local(body, name)
 			{
 				let callback = Code::of(body, &argument.expression);
-				self.exclusive(body, owner, &[Vec::new()], &callback, span);
+				separate &= self.exclusive(body, owner, &[Vec::new()], &callback, span);
 			}
 		}
 		let initial = code.clone();
@@ -140,7 +141,7 @@ impl<'tree> Checker<'tree> {
 				code.include(callback);
 				for write in body.access.captures.called(&value.expression) {
 					let (owner, path) = write.places(body, &self.types);
-					self.exclusive(body, owner, &path, &initial, span);
+					separate &= self.exclusive(body, owner, &path, &initial, span);
 				}
 			}
 		}
@@ -166,7 +167,7 @@ impl<'tree> Checker<'tree> {
 				let mut path = Vec::new();
 				if let Some(local) = place(expression, Some(&mut path)) {
 					let (root, path) = body.expand_paths(&self.types, local, &path);
-					self.exclusive(body, root, &path, &code, span);
+					separate &= self.exclusive(body, root, &path, &code, span);
 				}
 			};
 			if let ExpressionKind::Gather(parts) = &value.expression.kind {
@@ -177,8 +178,52 @@ impl<'tree> Checker<'tree> {
 				check(&value.expression);
 			}
 		}
+		if separate {
+			for value in values {
+				self.check_repeated(body, value, span);
+			}
+		}
 	}
 
+	/// A method that moves or removes the items of its receiver while its
+	/// callback runs lends the callback only the items it passes.
+	pub(crate) fn exclusive_receiver(
+		&mut self,
+		body: &mut Body,
+		receiver: &Value,
+		callback: &Value,
+	) -> Option<()> {
+		let mut path = Vec::new();
+		if self.loops.rehearsing.is_none()
+			&& let Some(local) = place(&receiver.expression, Some(&mut path))
+		{
+			let (root, paths) = body.expand_paths(&self.types, local, &path);
+			let code = Code::of(body, &callback.expression);
+			if !self.exclusive(body, root, &paths, &code, callback.span()) {
+				return None;
+			}
+		}
+		Some(())
+	}
+
+	/// A call can run a callback again after the changes the callback made,
+	/// so the references it captures must still be valid.
+	pub(crate) fn check_repeated(
+		&mut self,
+		body: &Body,
+		callback: &Value,
+		span: SourceSpan,
+	) -> Option<()> {
+		if matches!(callback.value_type(), Type::Function(_)) {
+			for source in Code::of(body, &callback.expression).captures {
+				self.check_reference(body, source, span)?;
+			}
+		}
+		Some(())
+	}
+
+	/// Whether the code cannot be seen to use one of the paths. A use found
+	/// through other functions is reported once all bodies are checked.
 	fn exclusive(
 		&mut self,
 		body: &mut Body,
@@ -186,7 +231,7 @@ impl<'tree> Checker<'tree> {
 		paths: &[crate::checked::FieldPath],
 		code: &Code,
 		span: SourceSpan,
-	) {
+	) -> bool {
 		let module = body.modules.iter().find(|(id, _)| *id == root).copied();
 		let shared = module.is_some()
 			|| body
@@ -201,7 +246,9 @@ impl<'tree> Checker<'tree> {
 						.any(|p| selection.iter().any(|s| overlaps(p, s)))
 			}) {
 			self.exclusive_error(span);
-		} else if let Some((_, owner)) = module {
+			return false;
+		}
+		if let Some((_, owner)) = module {
 			if let Some(name) = self.globals.name_of(owner) {
 				for &parameter in &code.parameters {
 					let loan = (parameter, name);
@@ -216,6 +263,7 @@ impl<'tree> Checker<'tree> {
 				span,
 			});
 		}
+		true
 	}
 
 	fn exclusive_error(&mut self, span: SourceSpan) {

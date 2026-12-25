@@ -14,6 +14,14 @@ use crate::syntax::{self, Parameter};
 use crate::values::{Effects, Value, Wants};
 
 impl Access {
+	/// The function of a call reaches module values by itself. Its other
+	/// effects name parameters that only the callee supplies.
+	pub(crate) fn only_modules(&mut self) {
+		self.changes.retain(|e| matches!(e.root, Root::Module(_)));
+		self.dependencies.clear();
+		self.result = None;
+	}
+
 	fn only_requirements(&mut self) {
 		self.changes
 			.retain(|e| matches!(e.root, Root::Requirement(_)));
@@ -263,7 +271,8 @@ impl<'tree> Checker<'tree> {
 		let mut hidden = signature.contract.access.clone();
 		hidden.only_requirements();
 		self.supply_requirements(body, &hidden, &mut providers, span)?;
-		self.apply_access(body, &hidden, &providers, span)?;
+		self.check_dependencies(body, &hidden, &providers)?;
+		let writes = self.provided_writes(body, &function, &hidden, &providers, span)?;
 
 		signature.contract.access.remove_requirements();
 		let mut wrapper = Body::new(ReturnRule::Written(signature.result));
@@ -304,6 +313,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let function_id =
 			self.generated_function("provided", span, count, signature.result, checked);
+		body.access.captures.provide(function_id, writes);
 		let ty = self.types.function_type(signature);
 		Some(
 			Value::new(ExpressionKind::Closure(function_id, captures), ty, span)

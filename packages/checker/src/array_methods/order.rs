@@ -61,7 +61,8 @@ impl<'tree> Checker<'tree> {
 		let item = self
 			.types
 			.item_type(self.types.array_id(array.value_type())?);
-		let callback = self.callback(body, order, vec![item, item], None)?;
+		let callback = self.callback(body, Some(&array), order, vec![item, item], None)?;
+		self.exclusive_receiver(body, &array, &callback)?;
 		let effects = array.effects;
 		let mut sorted = self.capture(body, callback, span, true, |checker, body, local| {
 			let order = checker.local_value(body, local, span)?;

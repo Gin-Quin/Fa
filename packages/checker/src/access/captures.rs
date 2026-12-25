@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fa_parser::SourceSpan;
 
+use super::{Access, Root};
 use crate::check::Checker;
 use crate::checked::{
 	Expression, ExpressionKind, FieldPath, FunctionId, LocalId, PathStep, Type, Types,
@@ -83,6 +84,10 @@ impl Captures {
 		}
 	}
 
+	pub(super) fn provide(&mut self, function: FunctionId, writes: Vec<Write>) {
+		self.functions.insert(function, writes);
+	}
+
 	pub(crate) fn bind(&mut self, local: LocalId, expression: &Expression) {
 		let writes = self.called(expression);
 		if !writes.is_empty() {
@@ -144,6 +149,35 @@ impl Checker<'_> {
 				}
 			}
 		}
+	}
+
+	/// A bound callback changes a provider as if it had captured it.
+	pub(super) fn provided_writes(
+		&mut self,
+		body: &mut Body,
+		function: &Value,
+		access: &Access,
+		providers: &[Value],
+		span: SourceSpan,
+	) -> Option<Vec<Write>> {
+		let mut writes = body.access.captures.called(&function.expression);
+		for effect in &access.with_providers(0).changes {
+			let Root::Parameter(position) = effect.root else {
+				continue;
+			};
+			let provider = &providers[position];
+			let mut path = Vec::new();
+			let source = place(&provider.expression, Some(&mut path))?;
+			let owner = (source, provider.value_type());
+			let (_, change) = self.effect_path(body, owner, effect, providers, &mut path, span)?;
+			writes.push(Write {
+				source,
+				path,
+				change,
+				span,
+			});
+		}
+		Some(writes)
 	}
 
 	/// The caller can know the length, and so the item that `pop` removes.

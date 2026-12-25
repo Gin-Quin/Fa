@@ -160,6 +160,19 @@ impl<'tree> Checker<'tree> {
 		Some(local)
 	}
 
+	/// The call that receives this argument runs it before it returns.
+	pub(crate) fn lending<T>(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		check: impl FnOnce(&mut Self, &mut Body<'tree>) -> T,
+	) -> T {
+		let previous = body.access.captures.borrowed.replace(index);
+		let value = check(self, body);
+		body.access.captures.borrowed = previous;
+		value
+	}
+
 	fn borrowed_argument(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -172,14 +185,11 @@ impl<'tree> Checker<'tree> {
 		{
 			self.local_reference(body, local, self.span(index))?
 		} else {
-			let previous = body.access.captures.borrowed.replace(index);
-			let argument = body.access.borrowed_argument.replace(index);
-			let value = self.nested(self.span(index), 1, |checker| {
-				checker.expression(body, index, wants)
-			});
-			body.access.captures.borrowed = previous;
-			body.access.borrowed_argument = argument;
-			value?
+			self.lending(body, index, |checker, body| {
+				checker.nested(checker.span(index), 1, |checker| {
+					checker.expression(body, index, wants)
+				})
+			})?
 		};
 		let value = if let Wants::Type(Type::Function(expected)) = wants
 			&& self.types.function(expected).requirements().is_empty()

@@ -7,7 +7,7 @@ use crate::check::Checker;
 use crate::checked::{Expression, ExpressionKind, LocalId, ObjectPart, PathStep, Type};
 use crate::facts::{Facts, Side};
 use crate::intervals::Interval;
-use crate::iteration::{overlaps, place};
+use crate::iteration::{overlaps, place, unclear};
 use crate::scopes::Body;
 use crate::values::Value;
 
@@ -283,10 +283,13 @@ impl<'tree> Checker<'tree> {
 					let (owner, items) = body.expand_paths(&self.types, field.root, &[]);
 					owner == root
 						&& items.iter().any(|item| {
+							let tail = changed.get(item.len()..).unwrap_or_default();
 							overlaps(changed, item)
-								&& self
-									.field_names(changed.get(item.len()..).unwrap_or_default())
-									.is_some_and(|prefix| field.fields.starts_with(&prefix))
+								&& (unclear(changed, item).is_some()
+									|| tail.contains(&PathStep::Within)
+									|| self
+										.field_names(tail)
+										.is_some_and(|prefix| field.fields.starts_with(&prefix)))
 						})
 				};
 				if affected

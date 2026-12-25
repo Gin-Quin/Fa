@@ -1,0 +1,46 @@
+-- `Row in outers` can be any `Row` of an element. Nothing says where it is, so
+-- each named place of the elements may be the same one.
+type Row = { other: Integer, slot: Integer?, items: Array<Integer> }
+type Outer = { label: String, deep: { inner: Row } }
+type Choose = (outers: Array<Outer>, flag: Boolean) => Row in outers
+
+function reference = (outers: Array<Outer>, row: Row in outers) throws IndexError mutates row => {
+	use first = try outers[0].deep.inner.items[0]
+	row.items = []
+	console.log(first) -- error: REF002
+}
+function named = (outers: Array<Outer>, row: Row in outers) throws IndexError mutates row, outers => {
+	use item = try row.items[0]
+	try outers[0].deep.inner.items = []
+	console.log(item) -- error: REF002
+}
+function fact = (outers: Array<Outer>, row: Row in outers, next: Integer?): Integer throws IndexError mutates row.slot => {
+	use first = try outers[0]
+	assert first.deep.inner.slot is not none
+	row.slot = next
+	first.deep.inner.slot + 1 -- error: E-OPT-1
+}
+function iterated = (outers: Array<Outer>, row: Row in outers) mutates row => {
+	for outer in outers {
+		for item in outer.deep.inner.items { row.items.push(item) } -- error: E-LOOP-4
+	}
+}
+function entries = (outers: Map<String, Outer>, row: Row in outers) mutates row => {
+	for (_, outer) in outers {
+		for item in outer.deep.inner.items { row.items.push(item) } -- error: E-LOOP-4
+	}
+}
+function selected = (outers: Array<Outer>, choose: Choose) throws IndexError mutates outers => {
+	use first = try outers[0].deep.inner.items[0]
+	use row = choose(outers, true)
+	row.items = []
+	console.log(first) -- error: REF002
+}
+
+-- A number holds nothing below it, and the parameter still names one place.
+function allowed = (outers: Array<Outer>, row: Row in outers) mutates row => {
+	use items = row.items
+	row.other = 1
+	for item in items { row.other += item }
+	for outer in outers { console.log(outer.label, row.items.length) }
+}

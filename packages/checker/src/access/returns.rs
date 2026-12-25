@@ -28,6 +28,8 @@ pub(super) enum Projection {
 	Index(Type, Option<Term>),
 	View(Type),
 	Field(Type, usize),
+	/// The rest of the path has no name that a caller could compare.
+	Within,
 }
 
 impl Access {
@@ -181,19 +183,20 @@ impl<'tree> Checker<'tree> {
 			let (_, paths) = body.expand_paths(&self.types, local, &path);
 			for path in paths {
 				let owner = crate::references::owner_path(&path)?;
-				let projection = path[owner.len()..]
-					.iter()
-					.map_while(|step| {
-						Some(match step {
-							PathStep::View(ty, _) => Projection::View(*ty),
-							PathStep::Index(ty, index) => {
-								Projection::Index(*ty, Term::of(body, &index.operand))
-							}
-							PathStep::Field(ty, position) => Projection::Field(*ty, *position),
-							_ => return None,
-						})
-					})
-					.collect::<Vec<_>>();
+				let mut projection = Vec::new();
+				for step in &path[owner.len()..] {
+					projection.push(match step {
+						PathStep::View(ty, _) => Projection::View(*ty),
+						PathStep::Index(ty, index) => {
+							Projection::Index(*ty, Term::of(body, &index.operand))
+						}
+						PathStep::Field(ty, position) => Projection::Field(*ty, *position),
+						PathStep::Shared(_) | PathStep::Within => Projection::Within,
+					});
+					if projection.last() == Some(&Projection::Within) {
+						break;
+					}
+				}
 				if !body.access.interface.projections.contains(&projection) {
 					body.access.interface.projections.push(projection);
 				}
@@ -286,11 +289,27 @@ impl<'tree> Checker<'tree> {
 							.unwrap_or(ExpressionKind::Local(local));
 						PathStep::Index(*ty, crate::checked::Index::plain(*key(kind)))
 					}
-					_ => break,
+					_ => PathStep::Within,
 				});
+				if path.last() == Some(&PathStep::Within) {
+					break;
+				}
+			}
+			if path.len() == first.len()
+				&& path.last() != Some(&PathStep::Within)
+				&& access
+					.projections
+					.iter()
+					.any(|other| other.len() > first.len())
+			{
+				path.push(PathStep::Within);
 			}
 		} else if result.selection.owner == result.selection.item {
 			path.push(PathStep::View(owner.value_type, Box::new(owner.clone())));
+		} else {
+			let entry = crate::checked::Index::plain(call.expression.clone());
+			path.push(PathStep::Index(owner.value_type, entry));
+			path.extend(self.types.entry_steps(result.selection));
 		}
 		let value_type = call.value_type();
 		call.expression = Expression {

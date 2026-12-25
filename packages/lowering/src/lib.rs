@@ -1657,7 +1657,9 @@ impl Builder<'_> {
 				let choice = field.choices[0];
 				types.fields(choice.object)[choice.field].value_type
 			}
-			Some(checked::PathStep::View(..)) => unreachable!("a view cannot be replaced"),
+			Some(checked::PathStep::View(..) | checked::PathStep::Within) => {
+				unreachable!("an alias is named before a write replaces it")
+			}
 		}
 	}
 
@@ -1665,7 +1667,9 @@ impl Builder<'_> {
 		for step in path {
 			match step {
 				checked::PathStep::Field(object, field) => self.select(&mut place, *object, *field),
-				checked::PathStep::View(..) => unreachable!("a view is named before writing"),
+				checked::PathStep::View(..) | checked::PathStep::Within => {
+					unreachable!("a view is named before writing")
+				}
 				checked::PathStep::Index(sequence, index) => {
 					self.index(&mut place, *sequence, &index.operand, false)
 				}

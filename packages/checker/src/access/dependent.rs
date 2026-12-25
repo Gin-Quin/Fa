@@ -84,6 +84,7 @@ impl<'tree> Checker<'tree> {
 			selection.owner,
 			crate::checked::Index::plain(key),
 		));
+		path.extend(self.types.entry_steps(selection));
 		body.mark_read(root);
 		body.facts
 			.references

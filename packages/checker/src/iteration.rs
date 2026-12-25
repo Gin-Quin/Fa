@@ -452,11 +452,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		if body.iterations.iter().any(|iteration| {
-			root == iteration.root
-				&& iteration
-					.paths
-					.iter()
-					.any(|source| path.len() <= source.len() && overlaps(path, source))
+			root == iteration.root && iteration.paths.iter().any(|source| reaches(path, source))
 		}) {
 			self.error(
 				codes::ITERATION_WRITE,
@@ -517,9 +513,7 @@ impl<'tree> Checker<'tree> {
 			{
 				for (item, bound) in &iteration.bindings {
 					if *item != local
-						&& bound
-							.iter()
-							.any(|bound| path.len() <= bound.len() && overlaps(&path, bound))
+						&& bound.iter().any(|bound| reaches(&path, bound))
 						&& let Some(range) = body
 							.local(*item)?
 							.value_type
@@ -568,9 +562,11 @@ impl Body<'_> {
 					(*changed == local && local != root)
 						|| (*changed == root
 							&& paths.iter().any(|path| {
-								prefix.len() <= path.len()
-									&& overlaps(prefix, path)
-									&& (receiver || (!retains_items && prefix.len() < path.len()))
+								reaches(prefix, path)
+									&& (receiver
+										|| !retains_items
+											&& (prefix.len() < path.len()
+												|| unclear(prefix, path).is_some()))
 							}))
 				})
 		})
@@ -708,7 +704,9 @@ fn same_place(value: &Expression, root: LocalId, path: &[PathStep]) -> bool {
 
 /// Two indices may select the same element unless they are distinct constants.
 pub(super) fn overlaps(left: &[PathStep], right: &[PathStep]) -> bool {
-	left.iter()
+	let known = unclear(left, right).unwrap_or(left.len());
+	left[..known]
+		.iter()
 		.zip(right)
 		.all(|(left, right)| match (left, right) {
 			(PathStep::View(..), PathStep::View(..) | PathStep::Index(..))
@@ -723,6 +721,24 @@ pub(super) fn overlaps(left: &[PathStep], right: &[PathStep]) -> bool {
 				!crate::tables::different_keys(a.key(), b.key())
 			}
 			(PathStep::Index(_, a), PathStep::Index(_, b)) => a.overlaps(b),
+			(PathStep::Within, PathStep::Within) => true,
 			_ => false,
 		})
+}
+
+/// The step from which two paths can no longer be compared, because only one of
+/// them names its position inside the element.
+pub(super) fn unclear(left: &[PathStep], right: &[PathStep]) -> Option<usize> {
+	left.iter()
+		.zip(right)
+		.enumerate()
+		.find_map(|(depth, (a, b))| {
+			let within = *a == PathStep::Within || *b == PathStep::Within;
+			(within && left[..=depth] != right[..=depth]).then_some(depth)
+		})
+}
+
+/// Whether a path can name another one or a place above it.
+fn reaches(path: &[PathStep], other: &[PathStep]) -> bool {
+	overlaps(path, other) && (path.len() <= other.len() || unclear(path, other).is_some())
 }

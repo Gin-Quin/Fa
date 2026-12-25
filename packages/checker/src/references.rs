@@ -14,7 +14,7 @@ use crate::checked::{ExpressionKind, FieldPath, LocalId, PathStep, Statement, Ty
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
-use crate::iteration::{overlaps, place};
+use crate::iteration::{overlaps, place, unclear};
 use crate::scopes::{Body, LocalKind};
 use crate::statements;
 use crate::syntax;
@@ -276,12 +276,14 @@ impl References {
 		storage: Type,
 		optional: bool,
 	) {
-		let owning_edge = path.len() - 1;
+		let owning_edge = path
+			.iter()
+			.rposition(|step| matches!(step, PathStep::Index(..) | PathStep::Within));
 		self.0.insert(
 			local,
 			Reference {
 				root,
-				targets: Rc::new(vec![Target::new(path, Some(owning_edge))]),
+				targets: Rc::new(vec![Target::new(path, owning_edge)]),
 				owner_choice: None,
 				storage,
 				designation: if optional {
@@ -1056,6 +1058,7 @@ impl<'tree> Checker<'tree> {
 					&& overlaps(&target.path, path)
 			})
 		});
+		let flat = self.field_type(path).is_some_and(|ty| self.loaded(ty));
 		let mut forgotten = Vec::new();
 		for (&alias, reference) in &mut body.facts.references.0 {
 			if reference.invalid.is_some()
@@ -1067,6 +1070,17 @@ impl<'tree> Checker<'tree> {
 			let mut forget = false;
 			for target in reference.targets.iter() {
 				if !overlaps(path, &target.path) {
+					continue;
+				}
+				if let Some(depth) = unclear(path, &target.path) {
+					if !flat && target.owning_edge.is_some_and(|edge| edge >= depth) {
+						reference.invalid = Some(Invalidation {
+							operation: span,
+							possible: true,
+						});
+						break;
+					}
+					forget |= alias != local;
 					continue;
 				}
 				if path.len() > target.path.len() && !target.descendants {

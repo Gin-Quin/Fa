@@ -113,7 +113,7 @@ impl Block {
 						path.iter().any(|step| match step {
 							PathStep::Index(_, index) => index.operand.any(visit),
 							PathStep::View(_, index) => index.any(visit),
-							PathStep::Field(..) | PathStep::Shared(_) => false,
+							PathStep::Field(..) | PathStep::Shared(_) | PathStep::Within => false,
 						}) || value.any(visit)
 					}
 					Borrow { value, .. }

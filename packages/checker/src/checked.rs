@@ -1229,6 +1229,25 @@ impl Types {
 		}
 	}
 
+	/// The steps from an entry of the owner to the item that a type
+	/// `T in owner` designates, when only this type is known.
+	pub(crate) fn entry_steps(&self, selection: Selection) -> Vec<PathStep> {
+		let Some(entry) = self.collection_item(selection.owner) else {
+			return Vec::new();
+		};
+		if let Type::Table(id) = selection.owner
+			&& let Some((_, value)) = self.map_pair(id)
+			&& value == selection.item
+		{
+			return vec![PathStep::Field(entry, 1)];
+		}
+		if entry == selection.item {
+			Vec::new()
+		} else {
+			vec![PathStep::Within]
+		}
+	}
+
 	pub fn table_item(&self, id: TableId) -> Type {
 		self.arrays[id.item as usize]
 	}
@@ -1557,6 +1576,9 @@ pub enum PathStep {
 	Field(Type, usize),
 	Shared(SharedField),
 	Index(Type, Box<Index>),
+	/// An unnamed place inside the element before it, which has another type
+	/// than the parameter that designates this place.
+	Within,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

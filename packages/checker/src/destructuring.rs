@@ -189,7 +189,10 @@ impl<'tree> Checker<'tree> {
 		self.inferred_type(value.value_type(), span)?;
 		let start = bindings.statements.len();
 		let before = bindings.stored_structures;
-		let source = if matches!(bindings.context, Context::Iteration | Context::Reference) {
+		// Only a declaration stores its parts. The others name them in place.
+		let source = if bindings.context != Context::Declaration
+			&& crate::iteration::place_root(&value.expression).is_some()
+		{
 			value
 		} else {
 			let local = body.temporary(span, value.value_type())?;
@@ -234,12 +237,18 @@ impl<'tree> Checker<'tree> {
 			bindings.push(self.borrow_place(body, Some(name), None, value, false)?);
 			return Some(());
 		}
-		if bindings.context == Context::Declaration
-			&& self.types.ownership(value.value_type()) == Category::Structure
-		{
+		let category = self.types.ownership(value.value_type());
+		if bindings.context == Context::Declaration && category == Category::Structure {
 			bindings.stored_structures += 1;
 		}
-		let local = self.declare(body, name, bindings.kind, Some(value.value_type()))?;
+		// The parts of a parameter or a match stay in their owner.
+		let kind = match bindings.context {
+			Context::Parameter | Context::Branch if category != Category::Ordinary => {
+				LocalKind::Binding
+			}
+			_ => bindings.kind,
+		};
+		let local = self.declare(body, name, kind, Some(value.value_type()))?;
 		if value.effects.completes {
 			bindings.initialize(self, body, local, value);
 		} else {

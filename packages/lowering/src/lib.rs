@@ -149,6 +149,7 @@ impl Context<'_> {
 			notes: ownership::Notes::new(body.returned.is_none().then_some(result)),
 			context: &Context { file, ..*self },
 			source: &body.locals,
+			parameters: &body.locals[..parameter_count],
 			modules: &body.modules,
 			returned: body.returned.as_deref(),
 			names: HashMap::new(),
@@ -250,6 +251,7 @@ struct Builder<'source> {
 	notes: ownership::Notes,
 	context: &'source Context<'source>,
 	source: &'source [checked::Local],
+	parameters: &'source [checked::Local],
 	modules: &'source [(checked::LocalId, checked::FunctionId)],
 	returned: Option<&'source checked::Returned>,
 	names: HashMap<&'source str, usize>,
@@ -594,7 +596,7 @@ impl Builder<'_> {
 		}
 		if binding.is_binding
 			&& !order::depends_on(value, &|subject| {
-				self.block_writes(block, &self.same_root(subject))
+				!self.is_fixed(subject) && self.block_writes(block, &self.same_root(subject))
 			}) {
 			let place = self.place(value);
 			// A scalar operation needs its narrowed operand type. Keep a union
@@ -606,6 +608,16 @@ impl Builder<'_> {
 			}
 		}
 		None
+	}
+
+	/// No code of a function can write a parameter it only reads, whatever it
+	/// calls, nor a subject held for a match.
+	fn is_fixed(&self, local: checked::LocalId) -> bool {
+		self.source[local.0 as usize].is_temporary
+			|| self
+				.parameters
+				.get(local.0 as usize)
+				.is_some_and(|parameter| !parameter.writes_through)
 	}
 
 	/// The checked position is already normalized. A miss is -1, so a

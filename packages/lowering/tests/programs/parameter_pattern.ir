@@ -2,16 +2,15 @@ file "parameter_pattern.fa"
 entry %entry
 
 function sum(start: Int53, %0: { count: Int53? }): Int53 {
-	local %1: { count: Int53? } = %0
-	local %2: Boolean = equal(%1.count, none)
+	local %1: Boolean = equal(%0.count, none)
 	local count: Int53
-	if %2 {
+	if %1 {
 		count = start
 	} else {
-		count = %1.count
+		count = %0.count
 	}
-	local %3: Int53 = add(start, count) or stop "Integer" at 2:73
-	return %3
+	local %2: Int53 = add(start, count) or stop "Integer" at 2:73
+	return %2
 }
 
 function %entry(): Void {

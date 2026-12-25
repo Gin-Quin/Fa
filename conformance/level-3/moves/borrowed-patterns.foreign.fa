@@ -1,0 +1,45 @@
+-- A pattern on a parameter or a matched value borrows the parts it names.
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+type Part = { file: File, tags: Array<String> }
+type Tree = Union {
+	Pair = { left: Tree, right: Tree }
+	Leaf = Part
+	Empty
+}
+
+function show = ({ file { name }, tags as labels }: Part) => console.log(name, labels)
+function run = (action: () => Void) => action()
+function count = (tree: Tree): Integer => when tree is {
+	Tree.Pair as { left, right } => count(left) + count(right)
+	Tree.Leaf as { tags } => {
+		mutable total = 0
+		run(() => {
+			total += tags.length
+		})
+		total
+	}
+	Tree.Empty => 1
+}
+function part = (name: String): Part => Part { file = File { name }, tags = [name, "tag"] }
+
+do {
+	let tree = Tree.Pair { left = Tree.Leaf(part("a")), right = Tree.Empty }
+	console.log(count(tree), count(tree)) -- prints: 3 3
+	show(part("c"))
+	-- prints: c ["c", "tag"]
+	-- prints: close c
+
+	-- The parts of an owned value can still move out of the pattern.
+	mutable files: Array<File> = []
+	let leaf: Tree = if count(tree) > 2 { Tree.Leaf(part("d")) } else { Tree.Empty }
+	when leaf is {
+		Tree.Leaf as { file } => files.push(file)
+		else => {}
+	}
+	console.log(files.length) -- prints: 1
+}
+-- prints: close d
+-- prints: close a

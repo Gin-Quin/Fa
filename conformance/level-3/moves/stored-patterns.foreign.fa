@@ -1,0 +1,18 @@
+-- A borrowed part cannot be stored without a copy, and a resource cannot at all.
+type File = {
+	name: String
+	function destroy = (self) => console.log("close", self.name)
+}
+type Part = { file: File, tags: Array<String> }
+type Choice = Union {
+	Full = Part
+	Empty
+}
+
+function tags = ({ tags }: Part): Array<String> => tags -- error: MEM004
+function file = ({ file }: Part): File => file -- error: MEM002
+function branch = (choice: Choice): Array<String> => when choice is {
+	Choice.Full as { tags } => tags -- error: MEM004
+	Choice.Empty => []
+}
+function independent = ({ tags }: Part): Array<String> => copy tags

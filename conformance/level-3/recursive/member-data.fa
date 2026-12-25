@@ -1,0 +1,9 @@
+type Folder = { name: String, inside: Place }
+type Place = Union { Root, Child = Folder }
+let first = Folder { name = "first", inside = Place.Root }
+let child = Folder { name = "child", inside = Place.Child { ...first } }
+mutable other = copy child
+console.log(other == child) -- prints: true
+other.name = "other"
+console.log(child) -- prints: { name = "child", inside = Place.Child { name = "first", inside = Place.Root } }
+console.log(other == child, other.inside == child.inside) -- prints: false true

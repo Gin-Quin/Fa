@@ -1,0 +1,15 @@
+-- prints: { name = "b", link = T.Next { name = "a", link = none } } { name = "b", link = T.Next { name = "c", link = none } } false
+-- The data of a member can be the recursive value itself.
+file "main.fa"
+layout 0 = { name: String, link: T.Next(Rec<0>)? }
+entry main
+
+function main(): Void {
+	local a: Rec<0> = record("a", none)
+	local next: T.Next(Rec<0>) = tag(T.Next, a)
+	local b: Rec<0> = record("b", next)
+	local c: Rec<0> = copy(b)
+	c.link[T.Next].name = "c"
+	local same: Boolean = equal(b, c)
+	call console.log(b, c, same)
+}

@@ -117,10 +117,13 @@ impl Recursive {
 }
 
 impl Type {
+	/// Whether an alternative is recursive, by itself or as the data of a tagged member.
 	pub fn recursive_member(&self) -> bool {
-		self.alternatives()
-			.iter()
-			.any(|ty| matches!(ty, Type::Recursive(_)))
+		self.alternatives().iter().any(|ty| match ty {
+			Type::Recursive(_) => true,
+			Type::Tagged(member) => member.data().is_some_and(Type::recursive_member),
+			_ => false,
+		})
 	}
 
 	pub fn unfold(&self) -> &Type {

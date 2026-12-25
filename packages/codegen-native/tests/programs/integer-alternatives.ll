@@ -7,7 +7,7 @@ declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"copy Int32 | Int64 to Int53"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Int32 | Int64 to Int53"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -26,7 +26,7 @@ define internal void @"copy Int32 | Int64 to Int53"(ptr %.first, ptr %.second) #
 	ret void
 }
 
-define internal void @"fa.show"(i64 %.argument0) #0 {
+define hidden void @"fa.show"(i64 %.argument0) #0 {
 	%"value" = alloca i64, align 8
 	%"either" = alloca { i8, [1 x i64] }, align 8
 	%"small" = alloca i1, align 1
@@ -63,7 +63,7 @@ define internal void @"fa.show"(i64 %.argument0) #0 {
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	call void @"fa.show"(i64 5)
 	call void @"fa.show"(i64 2147483648)
 	ret void

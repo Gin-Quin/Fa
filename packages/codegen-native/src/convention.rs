@@ -176,10 +176,10 @@ fn holds_function(value_type: &Type) -> bool {
 	search(value_type, &mut Vec::new())
 }
 
-/// The function as its definition starts.
+/// The function as its definition starts, after its linkage.
 impl Display for Convention {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		let (answer, parameters) = (self.answer(), self.parameters());
-		write!(output, "internal {answer} {}({parameters})", self.symbol)
+		write!(output, "{answer} {}({parameters})", self.symbol)
 	}
 }

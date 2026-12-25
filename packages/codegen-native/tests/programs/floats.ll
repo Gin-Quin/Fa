@@ -13,12 +13,12 @@ declare void @fa_print_single(double) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"print None"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print None"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.4, i64 4)
 	ret void
 }
 
-define internal void @"print Float64?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Float64?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -35,7 +35,7 @@ define internal void @"print Float64?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.compute"(double %.argument0, double %.argument1, float %.argument2) #0 {
+define hidden void @"fa.compute"(double %.argument0, double %.argument1, float %.argument2) #0 {
 	%"left" = alloca double, align 8
 	%"right" = alloca double, align 8
 	%"single" = alloca float, align 4
@@ -110,7 +110,7 @@ define internal void @"fa.compute"(double %.argument0, double %.argument1, float
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	call void @"fa.compute"(double 0x3FC999999999999A, double 0x3FB999999999999A, float 0x3FF0000000000000)
 	ret void
 }

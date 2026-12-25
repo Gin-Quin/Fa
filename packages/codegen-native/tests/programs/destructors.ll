@@ -11,7 +11,7 @@ declare void @fa_print_text(ptr) nounwind
 declare void @fa_remove_holes(i64) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"fa.end"(ptr %.argument0) #0 {
+define hidden void @"fa.end"(ptr %.argument0) #0 {
 	call void @fa_print_text(ptr @.0)
 	call void @fa_print_literal(ptr @.1, i64 1)
 	%.1 = load i64, ptr %.argument0
@@ -20,12 +20,12 @@ define internal void @"fa.end"(ptr %.argument0) #0 {
 	ret void
 }
 
-define internal void @"destroy 0"(ptr %.first) #0 {
+define linkonce_odr hidden void @"destroy 0"(ptr %.first) #0 {
 	call void @"fa.end"(ptr %.first)
 	ret void
 }
 
-define internal void @"fa.endPair"(ptr %.argument0) #0 {
+define hidden void @"fa.endPair"(ptr %.argument0) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.argument0, i64 8
 	%.2 = call zeroext i1 @fa_is_hole(ptr %.1, ptr @.3)
 	br i1 %.2, label %.3, label %.4
@@ -46,12 +46,12 @@ define internal void @"fa.endPair"(ptr %.argument0) #0 {
 	ret void
 }
 
-define internal void @"destroy 1"(ptr %.first) #0 {
+define linkonce_odr hidden void @"destroy 1"(ptr %.first) #0 {
 	call void @"fa.endPair"(ptr %.first)
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"pair is live" = alloca i1, align 1
 	%"taken is live" = alloca i1, align 1
 	%"hole 0" = alloca ptr, align 8

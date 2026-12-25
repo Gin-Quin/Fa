@@ -9,7 +9,6 @@ use crate::function::Body;
 use crate::integers::{Bounded, Operation};
 use crate::layout::{Layout, field_offset, integers};
 use crate::llvm::Word;
-use crate::module::module_value;
 use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
@@ -50,7 +49,8 @@ impl Body<'_, '_> {
 			Value::Select(selected) => self.select(selected.as_deref(), to, target),
 			Value::Module(id) => {
 				let from = &self.writer.module.program.modules[id.index()];
-				(self.writer).transfer(Transfer::Copy, from, &module_value(*id), to, target)
+				let place = self.writer.module.module_value(*id);
+				(self.writer).transfer(Transfer::Copy, from, &place, to, target)
 			}
 			Value::Arguments => {
 				let (array, _) = to.array().expect("validated destination");

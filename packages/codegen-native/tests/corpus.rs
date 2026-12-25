@@ -7,10 +7,12 @@
 mod support;
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use fa_codegen_native::Failure;
+use fa_codegen_native::{Failure, Options, generate_units, link};
+use fa_conformance::{expectations_of_lines, run_executable};
+use fa_ir::{Block, Program};
 
 #[test]
 fn every_program_of_the_ir_corpus_runs_as_it_announces() {
@@ -53,4 +55,62 @@ fn every_program_of_the_ir_corpus_runs_as_it_announces() {
 		failures.extend(working.map(|name| format!("{name}: runs, remove it from `pending.txt`")));
 	}
 	assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+/// The programs with several files, their text and their units.
+fn programs_of_several_files() -> Vec<(PathBuf, String, Program, Vec<String>)> {
+	let paths =
+		(fa_conformance::ir_levels().into_iter()).flat_map(|level| support::programs(&level));
+	let programs: Vec<_> = paths
+		.filter_map(|path| {
+			let text = fs::read_to_string(&path).unwrap();
+			let program = support::parse(&text);
+			let units = generate_units(&program).ok()?;
+			(units.len() > 1).then_some((path, text, program, units))
+		})
+		.collect();
+	assert!(programs.len() > 10);
+	programs
+}
+
+#[test]
+fn a_unit_needs_only_the_signatures_of_the_others() {
+	for (path, _, program, units) in programs_of_several_files() {
+		let mut files: Vec<_> = program
+			.functions
+			.iter()
+			.map(|function| &function.file)
+			.collect();
+		files.dedup();
+		for (index, file) in files.into_iter().enumerate() {
+			let mut signatures = program.clone();
+			for function in &mut signatures.functions {
+				if function.file != *file {
+					function.locals.truncate(function.parameter_count);
+					function.body = Block::default();
+				}
+			}
+			let alone = &generate_units(&signatures).unwrap()[index];
+			assert_eq!(*alone, units[index], "{}: {file}", path.display());
+		}
+	}
+}
+
+#[test]
+fn units_link_in_any_order() {
+	let programs = programs_of_several_files();
+	let results = fa_conformance::on_every_core(&programs, |(_, text, _, units)| {
+		let folder = tempfile::tempdir().unwrap();
+		let executable = folder.path().join("program");
+		let units: Vec<_> = units.iter().rev().cloned().collect();
+		let options = Options {
+			optimize: false,
+			checked: true,
+		};
+		link(&units, options, &executable).unwrap_or_else(|failure| panic!("{failure}"));
+		(expectations_of_lines(text).unwrap()).compare(&run_executable(&executable))
+	});
+	for ((path, ..), result) in programs.iter().zip(results) {
+		result.unwrap_or_else(|difference| panic!("{}: {difference}", path.display()));
+	}
 }

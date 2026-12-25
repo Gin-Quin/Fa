@@ -21,7 +21,7 @@ declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"print Array<BigInt>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Array<BigInt>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	call void @fa_print_literal(ptr @.3, i64 1)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -53,12 +53,12 @@ define internal void @"print Array<BigInt>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"print None"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print None"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.8, i64 4)
 	ret void
 }
 
-define internal void @"print BigInt?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print BigInt?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -75,7 +75,7 @@ define internal void @"print BigInt?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release BigInt?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release BigInt?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -91,7 +91,7 @@ define internal void @"release BigInt?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release Array<BigInt>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Array<BigInt>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -115,7 +115,7 @@ define internal void @"release Array<BigInt>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
+define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	%"value" = alloca ptr, align 8
 	%"small" = alloca i64, align 8
 	%"difference" = alloca ptr, align 8
@@ -172,7 +172,7 @@ define internal void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	call void @"fa.compute"(ptr @.9, i64 7)
 	ret void
 }

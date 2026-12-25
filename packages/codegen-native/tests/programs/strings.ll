@@ -19,18 +19,18 @@ declare ptr @fa_text_repeat(ptr, i64) nounwind
 declare ptr @fa_text_slice(ptr, i64, i64) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	call void @"fa.read"(ptr @.0)
 	call void @"fa.resize"(ptr @.1, i64 3, i128 -9223372036854775809)
 	ret void
 }
 
-define internal void @"print None"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print None"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.5, i64 4)
 	ret void
 }
 
-define internal void @"print Int53?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Int53?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -47,7 +47,7 @@ define internal void @"print Int53?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.read"(ptr %.argument0) #0 {
+define hidden void @"fa.read"(ptr %.argument0) #0 {
 	%"text" = alloca ptr, align 8
 	%"units" = alloca i64, align 8
 	%"unit" = alloca ptr, align 8
@@ -112,7 +112,7 @@ define internal void @"fa.read"(ptr %.argument0) #0 {
 	ret void
 }
 
-define internal void @"fa.resize"(ptr %.argument0, i64 %.argument1, i128 %.argument2) #0 {
+define hidden void @"fa.resize"(ptr %.argument0, i64 %.argument1, i128 %.argument2) #0 {
 	%"text" = alloca ptr, align 8
 	%"count" = alloca i64, align 8
 	%"width" = alloca i128, align 16

@@ -10,7 +10,7 @@ declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal i64 @"fa.last"(ptr %.argument0, i64 %.argument1) #0 {
+define hidden i64 @"fa.last"(ptr %.argument0, i64 %.argument1) #0 {
 	%"index" = alloca i64, align 8
 	%"selected" = alloca i64, align 8
 	store i64 %.argument1, ptr %"index"
@@ -29,12 +29,12 @@ define internal i64 @"fa.last"(ptr %.argument0, i64 %.argument1) #0 {
 	ret i64 %.10
 }
 
-define internal void @"print None"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print None"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.0, i64 4)
 	ret void
 }
 
-define internal void @"print Int53?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Int53?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -51,7 +51,7 @@ define internal void @"print Int53?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"print Array<Int53>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Array<Int53>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	call void @fa_print_literal(ptr @.2, i64 1)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -83,13 +83,13 @@ define internal void @"print Array<Int53>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release Array<Int53>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Array<Int53>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_release(ptr %.1)
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"items" = alloca { ptr, i64, i64 }, align 8
 	%"found" = alloca i1, align 1
 	%"missing" = alloca ptr, align 8

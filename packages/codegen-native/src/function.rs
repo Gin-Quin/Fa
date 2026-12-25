@@ -12,7 +12,7 @@ use crate::cleanup::Lives;
 use crate::convention::{Convention, Return};
 use crate::layout::Layout;
 use crate::llvm::{Label, Word};
-use crate::module::{Module, Writer, module_value};
+use crate::module::{HIDDEN, Module, Writer};
 use crate::printing::Context;
 use crate::references::Reference;
 use crate::runtime;
@@ -73,7 +73,7 @@ pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	if body.convention.result == Return::Nothing {
 		body.close_success();
 	}
-	let header = body.convention.to_string();
+	let header = format!("{HIDDEN} {}", body.convention);
 	body.writer.finish(header);
 	Ok(())
 }
@@ -129,7 +129,7 @@ impl<'a> Body<'_, 'a> {
 		let declared = self.function.local(local);
 		let exposed = self.exposed.iter().find(|(owner, _)| *owner == local);
 		let slot = match exposed {
-			Some((_, module)) => module_value(*module),
+			Some((_, module)) => self.writer.module.module_value(*module),
 			None => (self.writer).slot(&declared.name, &declared.value_type),
 		};
 		self.slots[local.index()] = Some(slot.clone());
@@ -273,7 +273,7 @@ impl<'a> Body<'_, 'a> {
 	fn declare(&mut self, local: LocalId, value: Option<&Value>) -> Result<()> {
 		let declared = self.function.local(local);
 		if let (Ownership::Mutable, Some(Value::Module(module))) = (declared.ownership, value) {
-			self.slots[local.index()] = Some(module_value(*module));
+			self.slots[local.index()] = Some(self.writer.module.module_value(*module));
 			return Ok(());
 		}
 		let slot = self.reserve(local);

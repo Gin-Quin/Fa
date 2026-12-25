@@ -11,7 +11,7 @@ use crate::comparison::Equality;
 use crate::integers::Bounded;
 use crate::layout::{Layout, Number, TAG, VIEW_OFFSET, field_offset, integers, payload_offset};
 use crate::llvm::{BOOLEAN, Word, quoted};
-use crate::module::{Module, Writer};
+use crate::module::{Module, SHARED, Writer};
 use crate::printing::Context;
 use crate::runtime;
 use crate::unsupported::{Result, unsupported};
@@ -145,7 +145,7 @@ impl TypeFunction {
 			Self::Forward(signature) => ("ptr", writer.enter_forward(self, signature)),
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 		};
-		writer.finish(format_args!("internal {result} {self}({parameters})"));
+		writer.finish(format_args!("{SHARED} {result} {self}({parameters})"));
 		Ok(())
 	}
 }

@@ -9,7 +9,7 @@ declare zeroext i1 @fa_text_equal(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal zeroext i1 @"equal { name: String } and { age: Int8, name: String }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal { name: String } and { age: Int8, name: String }"(ptr %.first, ptr %.second) #0 {
 	%.2 = getelementptr inbounds i8, ptr %.second, i64 8
 	%.3 = load ptr, ptr %.first
 	%.4 = load ptr, ptr %.2
@@ -21,7 +21,7 @@ define internal zeroext i1 @"equal { name: String } and { age: Int8, name: Strin
 	ret i1 false
 }
 
-define internal zeroext i1 @"equal { name: String }? and { age: Int8, name: String }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal { name: String }? and { age: Int8, name: String }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 0
 	%.3 = and i1 %.2, true
@@ -34,13 +34,13 @@ define internal zeroext i1 @"equal { name: String }? and { age: Int8, name: Stri
 	ret i1 false
 }
 
-define internal void @"release { name: String }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release { name: String }"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_text_release(ptr %.1)
 	ret void
 }
 
-define internal void @"release { name: String }?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release { name: String }?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -55,11 +55,11 @@ define internal void @"release { name: String }?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal zeroext i1 @"equal None and None"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal None and None"(ptr %.first, ptr %.second) #0 {
 	ret i1 true
 }
 
-define internal zeroext i1 @"equal { name: String }? and None"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal { name: String }? and None"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 1
 	%.3 = and i1 %.2, true
@@ -72,14 +72,14 @@ define internal zeroext i1 @"equal { name: String }? and None"(ptr %.first, ptr 
 	ret i1 false
 }
 
-define internal void @"release { age: Int8, name: String }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release { age: Int8, name: String }"(ptr %.first) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load ptr, ptr %.1
 	call void @fa_text_release(ptr %.2)
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"small" = alloca { i8, [1 x i64] }, align 8
 	%"large" = alloca { i8, ptr }, align 8
 	%"same" = alloca i1, align 1

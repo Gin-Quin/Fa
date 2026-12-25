@@ -9,7 +9,7 @@ declare ptr @fa_text_concatenate(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal i64 @"fa.lengthen"(ptr %.argument0, i64 %.argument1, i64 %.argument2) #0 {
+define hidden i64 @"fa.lengthen"(ptr %.argument0, i64 %.argument1, i64 %.argument2) #0 {
 	%"text" = alloca ptr, align 8
 	%"first" = alloca i64, align 8
 	%"second" = alloca i64, align 8
@@ -35,7 +35,7 @@ define internal i64 @"fa.lengthen"(ptr %.argument0, i64 %.argument1, i64 %.argum
 	ret i64 %.10
 }
 
-define internal ptr @"fa.apply"(ptr %.result, ptr %.error, ptr %.argument0, i64 %.argument1) #0 {
+define hidden ptr @"fa.apply"(ptr %.result, ptr %.error, ptr %.argument0, i64 %.argument1) #0 {
 	%"value" = alloca i64, align 8
 	%"result" = alloca i64, align 8
 	store i64 %.argument1, ptr %"value"
@@ -54,7 +54,7 @@ define internal ptr @"fa.apply"(ptr %.result, ptr %.error, ptr %.argument0, i64 
 	ret ptr null
 }
 
-define internal ptr @"closure 0 with 2"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
+define linkonce_odr hidden ptr @"closure 0 with 2"(ptr %.environment, ptr %.result, ptr %.error, i64 %.argument0) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.2 = load ptr, ptr %.1
 	%.3 = getelementptr inbounds i8, ptr %.environment, i64 24
@@ -64,14 +64,14 @@ define internal ptr @"closure 0 with 2"(ptr %.environment, ptr %.result, ptr %.e
 	ret ptr null
 }
 
-define internal void @"release { text: String, first: Int53 }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release { text: String, first: Int53 }"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_text_release(ptr %.1)
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	ret void
 }
 
-define internal void @"copy Function<(Int53): Int53> to Function<(Int53): Int53>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Function<(Int53): Int53> to Function<(Int53): Int53>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.3 = load ptr, ptr %.2
@@ -82,7 +82,7 @@ define internal void @"copy Function<(Int53): Int53> to Function<(Int53): Int53>
 	ret void
 }
 
-define internal void @"release Function<(Int53): Int53>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Function<(Int53): Int53>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.3 = load ptr, ptr %.2
@@ -90,7 +90,7 @@ define internal void @"release Function<(Int53): Int53>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"text" = alloca ptr, align 8
 	%"step" = alloca { ptr, ptr }, align 8
 	%"other" = alloca { ptr, ptr }, align 8

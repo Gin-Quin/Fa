@@ -14,14 +14,14 @@ declare i32 @fa_text_order(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal i32 @"order String"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden i32 @"order String"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
 	%.3 = call i32 @fa_text_order(ptr %.1, ptr %.2)
 	ret i32 %.3
 }
 
-define internal void @"copy String? to String"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy String? to String"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -38,7 +38,7 @@ define internal void @"copy String? to String"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal void @"release String?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release String?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -54,7 +54,7 @@ define internal void @"release String?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release Array<String>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Array<String>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -78,7 +78,7 @@ define internal void @"release Array<String>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"items" = alloca { ptr, i64, i64 }, align 8
 	%".6" = alloca ptr, align 8
 	%".14" = alloca ptr, align 8

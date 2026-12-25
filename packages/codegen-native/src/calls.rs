@@ -52,7 +52,7 @@ impl<'a> Body<'_, 'a> {
 				let callee = self.writer.module.program.function(id);
 				let parameters = callee.parameters().iter();
 				Target {
-					convention: Convention::of(callee),
+					convention: self.writer.module.convention(id),
 					environment: Word::null(),
 					parameters: parameters
 						.map(|local| (local.ownership, &local.value_type))

@@ -11,7 +11,7 @@ declare ptr @fa_table_push(ptr, i64, i64) nounwind
 declare void @fa_table_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal i64 @"hash Int53 | Int64"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash Int53 | Int64"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load i8, ptr %.first
@@ -36,7 +36,7 @@ define internal i64 @"hash Int53 | Int64"(ptr %.first) #0 {
 	ret i64 %.14
 }
 
-define internal zeroext i1 @"same key Int53 | Int64 and Int53 | Int64"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key Int53 | Int64 and Int53 | Int64"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 0
 	%.3 = load i8, ptr %.second
@@ -96,7 +96,7 @@ define internal zeroext i1 @"same key Int53 | Int64 and Int53 | Int64"(ptr %.fir
 	ret i1 false
 }
 
-define internal zeroext i1 @"put Set<Int53 | Int64>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"put Set<Int53 | Int64>"(ptr %.first, ptr %.second) #0 {
 	%.1 = call i64 @fa_hash_key(ptr %.second, ptr @"hash Int53 | Int64")
 	%.2 = call i64 @fa_hash_pair(i64 %.1, i64 0)
 	%.3 = call i64 @fa_table_find(ptr %.first, ptr %.second, i64 %.2, ptr @"same key Int53 | Int64 and Int53 | Int64")
@@ -112,12 +112,12 @@ define internal zeroext i1 @"put Set<Int53 | Int64>"(ptr %.first, ptr %.second) 
 	ret i1 %.4
 }
 
-define internal void @"release Set<Int53 | Int64>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Set<Int53 | Int64>"(ptr %.first) #0 {
 	call void @fa_table_release(ptr %.first)
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"wide" = alloca i64, align 8
 	%"own" = alloca { i8, [1 x i64] }, align 8
 	%"other" = alloca { i8, [1 x i64] }, align 8

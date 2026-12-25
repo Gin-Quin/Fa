@@ -3,7 +3,7 @@ declare ptr @fa_text_copy(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"copy Int8 | String to Int53 | String | None"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Int8 | String to Int53 | String | None"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -27,7 +27,7 @@ define internal void @"copy Int8 | String to Int53 | String | None"(ptr %.first,
 	ret void
 }
 
-define internal void @"copy Int53 | String | None to Int53"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Int53 | String | None to Int53"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.7 [ i8 0, label %.4 i8 1, label %.5 i8 2, label %.6 ]
@@ -45,7 +45,7 @@ define internal void @"copy Int53 | String | None to Int53"(ptr %.first, ptr %.s
 	ret void
 }
 
-define internal void @"release Int53 | String | None"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Int53 | String | None"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.7 [ i8 0, label %.4 i8 1, label %.5 i8 2, label %.6 ]
@@ -63,7 +63,7 @@ define internal void @"release Int53 | String | None"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release Int8 | String"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Int8 | String"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -79,7 +79,7 @@ define internal void @"release Int8 | String"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"value" = alloca { i8, [1 x i64] }, align 8
 	%"wider" = alloca { i8, [1 x i64] }, align 8
 	%"%0" = alloca i1, align 1

@@ -3,7 +3,7 @@
 
 use fa_ir::FunctionId;
 
-use crate::convention::{Convention, Return};
+use crate::convention::Return;
 use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::{Module, Writer};
 use crate::printing::Context;
@@ -45,8 +45,8 @@ impl Writer<'_, '_> {
 
 	/// Calls an entry and returns its status.
 	fn enter(&mut self, entry: FunctionId) -> Result<()> {
+		let convention = self.module.convention(entry);
 		let entry = self.module.program.function(entry);
-		let convention = Convention::of(entry);
 		let symbol = &convention.symbol;
 		let status = match (&entry.errors, convention.result) {
 			(Some(errors), result) => {

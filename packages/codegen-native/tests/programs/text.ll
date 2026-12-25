@@ -8,7 +8,7 @@ declare zeroext i1 @fa_text_equal(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"text" = alloca ptr, align 8
 	%"kept" = alloca ptr, align 8
 	%"longer" = alloca ptr, align 8
@@ -54,7 +54,7 @@ define internal void @"fa.main"() #0 {
 	ret void
 }
 
-define internal void @"fa.show"(ptr %.argument0) #0 {
+define hidden void @"fa.show"(ptr %.argument0) #0 {
 	%"text" = alloca ptr, align 8
 	store ptr %.argument0, ptr %"text"
 	%.1 = load ptr, ptr %"text"

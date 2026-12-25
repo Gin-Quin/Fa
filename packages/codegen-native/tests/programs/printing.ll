@@ -17,12 +17,12 @@ declare ptr @fa_text_copy(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"print inside None"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print inside None"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.6, i64 4)
 	ret void
 }
 
-define internal void @"print inside (Int8, None)"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print inside (Int8, None)"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.4, i64 1)
 	%.1 = load i8, ptr %.first
 	%.2 = sext i8 %.1 to i64
@@ -34,7 +34,7 @@ define internal void @"print inside (Int8, None)"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"print { name: String, point: (Int8, None) }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print { name: String, point: (Int8, None) }"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.2, i64 9)
 	%.1 = load ptr, ptr %.first
 	call void @fa_print_quoted_text(ptr %.1)
@@ -45,7 +45,7 @@ define internal void @"print { name: String, point: (Int8, None) }"(ptr %.first)
 	ret void
 }
 
-define internal void @"print Named.Label(String)"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Named.Label(String)"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.9, i64 11)
 	call void @fa_print_literal(ptr @.4, i64 1)
 	%.1 = load ptr, ptr %.first
@@ -54,20 +54,20 @@ define internal void @"print Named.Label(String)"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release Named.Label(String)"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Named.Label(String)"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_text_release(ptr %.1)
 	ret void
 }
 
-define internal void @"release { name: String, point: (Int8, None) }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release { name: String, point: (Int8, None) }"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_text_release(ptr %.1)
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"name" = alloca ptr, align 8
 	%"point" = alloca { i8, {  } }, align 1
 	%"record" = alloca { ptr, { i8, {  } } }, align 8

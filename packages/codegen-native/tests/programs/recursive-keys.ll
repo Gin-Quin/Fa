@@ -27,14 +27,14 @@ declare zeroext i1 @fa_text_equal(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal i64 @"hash None"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash None"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load i64, ptr %".1"
 	ret i64 %.2
 }
 
-define internal i64 @"hash Rec<0>?"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash Rec<0>?"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load i8, ptr %.first
@@ -59,7 +59,7 @@ define internal i64 @"hash Rec<0>?"(ptr %.first) #0 {
 	ret i64 %.14
 }
 
-define internal i64 @"hash (Rec<0>, Rec<0>?)"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash (Rec<0>, Rec<0>?)"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = call i64 @"hash Rec<0>"(ptr %.first)
@@ -75,7 +75,7 @@ define internal i64 @"hash (Rec<0>, Rec<0>?)"(ptr %.first) #0 {
 	ret i64 %.9
 }
 
-define internal i64 @"hash Map<Rec<0>, Rec<0>?>"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash Map<Rec<0>, Rec<0>?>"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	%".4" = alloca i64, align 8
 	store i64 0, ptr %".1"
@@ -104,7 +104,7 @@ define internal i64 @"hash Map<Rec<0>, Rec<0>?>"(ptr %.first) #0 {
 	ret i64 %.18
 }
 
-define internal i64 @"hash { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load ptr, ptr %.first
@@ -121,7 +121,7 @@ define internal i64 @"hash { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.
 	ret i64 %.10
 }
 
-define internal i64 @"hash Rec<0>"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash Rec<0>"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load ptr, ptr %.first
@@ -131,11 +131,11 @@ define internal i64 @"hash Rec<0>"(ptr %.first) #0 {
 	ret i64 %.4
 }
 
-define internal zeroext i1 @"same key None and None"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key None and None"(ptr %.first, ptr %.second) #0 {
 	ret i1 true
 }
 
-define internal zeroext i1 @"same key Rec<0>? and Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key Rec<0>? and Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 0
 	%.3 = load i8, ptr %.second
@@ -163,7 +163,7 @@ define internal zeroext i1 @"same key Rec<0>? and Rec<0>?"(ptr %.first, ptr %.se
 	ret i1 false
 }
 
-define internal zeroext i1 @"same key Map<Rec<0>, Rec<0>?> and Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key Map<Rec<0>, Rec<0>?> and Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
 	%".8" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -205,7 +205,7 @@ define internal zeroext i1 @"same key Map<Rec<0>, Rec<0>?> and Map<Rec<0>, Rec<0
 	ret i1 false
 }
 
-define internal zeroext i1 @"same key { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first, ptr %.second) #0 {
 	%.2 = load ptr, ptr %.first
 	%.3 = load ptr, ptr %.second
 	%.4 = call zeroext i1 @fa_text_equal(ptr %.2, ptr %.3)
@@ -221,14 +221,14 @@ define internal zeroext i1 @"same key { name: String, links: Map<Rec<0>, Rec<0>?
 	ret i1 false
 }
 
-define internal zeroext i1 @"same key Rec<0> and Rec<0>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key Rec<0> and Rec<0>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
 	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"same key { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }")
 	ret i1 %.3
 }
 
-define internal void @"release Map<Rec<0>, Rec<0>?>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Map<Rec<0>, Rec<0>?>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -251,7 +251,7 @@ define internal void @"release Map<Rec<0>, Rec<0>?>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_text_release(ptr %.1)
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -259,13 +259,13 @@ define internal void @"release { name: String, links: Map<Rec<0>, Rec<0>?> }"(pt
 	ret void
 }
 
-define internal void @"release Rec<0>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Rec<0>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_recursive_release(ptr %.1, ptr @"release { name: String, links: Map<Rec<0>, Rec<0>?> }")
 	ret void
 }
 
-define internal void @"release Rec<0>?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Rec<0>?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -280,14 +280,14 @@ define internal void @"release Rec<0>?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release (Rec<0>, Rec<0>?)"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release (Rec<0>, Rec<0>?)"(ptr %.first) #0 {
 	call void @"release Rec<0>"(ptr %.first)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	call void @"release Rec<0>?"(ptr %.1)
 	ret void
 }
 
-define internal zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
 	%.1 = call i64 @fa_hash_key(ptr %.second, ptr @"hash Rec<0>")
 	%.2 = call i64 @fa_hash_pair(i64 %.1, i64 0)
 	%.3 = call i64 @fa_table_find(ptr %.first, ptr %.second, i64 %.2, ptr @"same key Rec<0> and Rec<0>")
@@ -308,7 +308,7 @@ define internal zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second
 	ret i1 %.4
 }
 
-define internal void @"copy { name: String, links: Map<Rec<0>, Rec<0>?> } to { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy { name: String, links: Map<Rec<0>, Rec<0>?> } to { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = call ptr @fa_text_copy(ptr %.1)
 	store ptr %.2, ptr %.second
@@ -318,7 +318,7 @@ define internal void @"copy { name: String, links: Map<Rec<0>, Rec<0>?> } to { n
 	ret void
 }
 
-define internal void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = call ptr @fa_allocate(i64 40)
 	store ptr %.2, ptr %.second
@@ -326,20 +326,20 @@ define internal void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal void @"copy Rec<0> to Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0> to Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	store i8 0, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	call void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.1)
 	ret void
 }
 
-define internal void @"copy None to Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy None to Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	store i8 1, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	ret void
 }
 
-define internal void @"copy Rec<0>? to Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0>? to Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -355,7 +355,7 @@ define internal void @"copy Rec<0>? to Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %.first, ptr %.second) #0 {
 	call void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.second)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = getelementptr inbounds i8, ptr %.second, i64 8
@@ -363,7 +363,7 @@ define internal void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %.first,
 	ret void
 }
 
-define internal void @"copy Map<Rec<0>, Rec<0>?> to Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Map<Rec<0>, Rec<0>?> to Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
 	%".3" = alloca i64, align 8
 	call void @fa_table_copy(ptr %.first, ptr %.second, i64 24)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -389,11 +389,11 @@ define internal void @"copy Map<Rec<0>, Rec<0>?> to Map<Rec<0>, Rec<0>?>"(ptr %.
 	ret void
 }
 
-define internal zeroext i1 @"equal None and None"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal None and None"(ptr %.first, ptr %.second) #0 {
 	ret i1 true
 }
 
-define internal zeroext i1 @"equal Rec<0>? and Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal Rec<0>? and Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 0
 	%.3 = load i8, ptr %.second
@@ -421,7 +421,7 @@ define internal zeroext i1 @"equal Rec<0>? and Rec<0>?"(ptr %.first, ptr %.secon
 	ret i1 false
 }
 
-define internal zeroext i1 @"equal Map<Rec<0>, Rec<0>?> and Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal Map<Rec<0>, Rec<0>?> and Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
 	%".8" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -463,7 +463,7 @@ define internal zeroext i1 @"equal Map<Rec<0>, Rec<0>?> and Map<Rec<0>, Rec<0>?>
 	ret i1 false
 }
 
-define internal zeroext i1 @"equal { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }"(ptr %.first, ptr %.second) #0 {
 	%.2 = load ptr, ptr %.first
 	%.3 = load ptr, ptr %.second
 	%.4 = call zeroext i1 @fa_text_equal(ptr %.2, ptr %.3)
@@ -479,14 +479,14 @@ define internal zeroext i1 @"equal { name: String, links: Map<Rec<0>, Rec<0>?> }
 	ret i1 false
 }
 
-define internal zeroext i1 @"equal Rec<0> and Rec<0>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal Rec<0> and Rec<0>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
 	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"equal { name: String, links: Map<Rec<0>, Rec<0>?> } and { name: String, links: Map<Rec<0>, Rec<0>?> }")
 	ret i1 %.3
 }
 
-define internal zeroext i1 @"put Set<Rec<0>>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"put Set<Rec<0>>"(ptr %.first, ptr %.second) #0 {
 	%.1 = call i64 @fa_hash_key(ptr %.second, ptr @"hash Rec<0>")
 	%.2 = call i64 @fa_hash_pair(i64 %.1, i64 0)
 	%.3 = call i64 @fa_table_find(ptr %.first, ptr %.second, i64 %.2, ptr @"same key Rec<0> and Rec<0>")
@@ -503,7 +503,7 @@ define internal zeroext i1 @"put Set<Rec<0>>"(ptr %.first, ptr %.second) #0 {
 	ret i1 %.4
 }
 
-define internal void @"release Set<Rec<0>>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Set<Rec<0>>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -526,7 +526,7 @@ define internal void @"release Set<Rec<0>>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"links" = alloca { ptr, i64, i64, ptr }, align 8
 	%".1" = alloca { ptr, i64, i64 }, align 8
 	%".5" = alloca i64, align 8

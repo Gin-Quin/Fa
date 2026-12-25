@@ -7,12 +7,12 @@ declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal ptr @"fa.fail"(ptr %.result, ptr %.error) #0 {
+define hidden ptr @"fa.fail"(ptr %.result, ptr %.error) #0 {
 	store i64 7, ptr %.error
 	ret ptr %.error
 }
 
-define internal ptr @"fa.invoke"(ptr %.result, ptr %.error, ptr %.argument0, ptr %.argument1) #0 {
+define hidden ptr @"fa.invoke"(ptr %.result, ptr %.error, ptr %.argument0, ptr %.argument1) #0 {
 	%"error" = alloca i64, align 8
 	%.3 = load ptr, ptr %.argument1
 	%.4 = getelementptr inbounds i8, ptr %.argument1, i64 8
@@ -51,12 +51,12 @@ define internal ptr @"fa.invoke"(ptr %.result, ptr %.error, ptr %.argument0, ptr
 	ret ptr null
 }
 
-define internal ptr @"closure 0 with 0"(ptr %.environment, ptr %.result, ptr %.error) #0 {
+define linkonce_odr hidden ptr @"closure 0 with 0"(ptr %.environment, ptr %.result, ptr %.error) #0 {
 	%.1 = call ptr @"fa.fail"(ptr %.result, ptr %.error)
 	ret ptr %.1
 }
 
-define internal ptr @"forward Function<(): Void throws Int53>"(ptr %.environment, ptr %.result, ptr %.error) #0 {
+define linkonce_odr hidden ptr @"forward Function<(): Void throws Int53>"(ptr %.environment, ptr %.result, ptr %.error) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.environment, i64 16
 	%.2 = load ptr, ptr %.1
 	%.3 = getelementptr inbounds i8, ptr %.environment, i64 24
@@ -68,7 +68,7 @@ define internal ptr @"forward Function<(): Void throws Int53>"(ptr %.environment
 	ret ptr %.8
 }
 
-define internal void @"release Function<(): Void throws Int53>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Function<(): Void throws Int53>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.3 = load ptr, ptr %.2
@@ -76,7 +76,7 @@ define internal void @"release Function<(): Void throws Int53>"(ptr %.first) #0 
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"step" = alloca { ptr, ptr }, align 8
 	%"error" = alloca i64, align 8
 	%".4" = alloca { i64, ptr, ptr, ptr }, align 8

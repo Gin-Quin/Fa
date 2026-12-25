@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use fa_ir::{Function, FunctionId, Kind, LocalId, Operand, Ownership, Place, Statement, Type};
 
 use crate::calls::Ending;
-use crate::convention::{Convention, Slots};
+use crate::convention::Slots;
 use crate::function::Body;
 use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Machine, Word};
@@ -214,7 +214,7 @@ impl Writer<'_, '_> {
 	/// The body of `TypeFunction::Destroy`: calls the destructor for the value at an address.
 	pub fn destroy_parts(&mut self, destructor: FunctionId, address: &Word) {
 		let function = self.module.program.function(destructor);
-		let convention = Convention::of(function);
+		let convention = self.module.convention(destructor);
 		let argument = match Layout::of(&function.locals[0].value_type).scalar {
 			Some(machine) => self.load(machine, address),
 			None => address.clone(),

@@ -20,7 +20,7 @@ declare zeroext i1 @fa_text_equal(ptr, ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"copy (String, Int53) to (String, Int53)"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy (String, Int53) to (String, Int53)"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = call ptr @fa_text_copy(ptr %.1)
 	store ptr %.2, ptr %.second
@@ -31,21 +31,21 @@ define internal void @"copy (String, Int53) to (String, Int53)"(ptr %.first, ptr
 	ret void
 }
 
-define internal zeroext i1 @"same key String and String"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key String and String"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
 	%.3 = call zeroext i1 @fa_text_equal(ptr %.1, ptr %.2)
 	ret i1 %.3
 }
 
-define internal void @"release (String, Int53)"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release (String, Int53)"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_text_release(ptr %.1)
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	ret void
 }
 
-define internal zeroext i1 @"put Map<String, Int53>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"put Map<String, Int53>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.second
 	%.2 = call i64 @fa_hash_text(ptr %.1)
 	%.3 = call i64 @fa_hash_pair(i64 %.2, i64 0)
@@ -67,7 +67,7 @@ define internal zeroext i1 @"put Map<String, Int53>"(ptr %.first, ptr %.second) 
 	ret i1 %.5
 }
 
-define internal void @"print inside (String, Int53)"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print inside (String, Int53)"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.3, i64 1)
 	%.1 = load ptr, ptr %.first
 	call void @fa_print_quoted_text(ptr %.1)
@@ -79,7 +79,7 @@ define internal void @"print inside (String, Int53)"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"print Map<String, Int53>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Map<String, Int53>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	call void @fa_print_literal(ptr @.1, i64 1)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -111,7 +111,7 @@ define internal void @"print Map<String, Int53>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release Map<String, Int53>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Map<String, Int53>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -134,7 +134,7 @@ define internal void @"release Map<String, Int53>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"entry" = alloca { ptr, i64 }, align 8
 	%"scores" = alloca { ptr, i64, i64, ptr }, align 8
 	%".2" = alloca { ptr, i64, i64 }, align 8

@@ -4,44 +4,76 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Display, Formatter, Write};
 use std::ops::{Deref, DerefMut};
 
-use fa_ir::{BigInt, Location, ModuleId, Program, Type};
+use fa_ir::{BigInt, Function, FunctionId, Location, ModuleId, Program, Type};
 
+use crate::convention::Convention;
 use crate::layout::{Layout, TAG};
 use crate::llvm::{Code, Machine, Word, escaped, list, quoted};
 use crate::runtime::{self, extension};
 use crate::type_functions::TypeFunction;
 use crate::unsupported::Result;
 
+/// The linkage of a function that one unit contains and that the others call.
+pub const HIDDEN: &str = "hidden";
+/// The linkage of what each unit contains when it needs it. The linker keeps one of them.
+pub const SHARED: &str = "linkonce_odr hidden";
+
+/// The functions of one unit, with what they share: `design/native-code.md`, section 8.
 pub struct Module<'a> {
 	pub program: &'a Program,
+	/// The file whose functions this unit contains. Without a file, it contains all of them.
+	file: Option<&'a str>,
 	/// Each constant once, by its definition.
 	constants: HashMap<String, Word>,
 	/// The module values and the constants, then the functions, as they are written.
 	globals: String,
 	functions: String,
-	declarations: BTreeMap<&'static str, String>,
+	/// The functions that stand elsewhere, by their symbols.
+	declarations: BTreeMap<String, String>,
 	type_functions: HashSet<TypeFunction>,
+	module_values: HashSet<ModuleId>,
 }
 
 impl<'a> Module<'a> {
-	pub fn new(program: &'a Program) -> Self {
-		let mut globals = String::new();
-		for (index, value_type) in program.modules.iter().enumerate() {
-			let Layout {
-				text, alignment, ..
-			} = Layout::of(value_type);
-			let name = module_value(ModuleId(index as u32)).name;
-			let definition = format!("internal global {text} zeroinitializer, align {alignment}");
-			writeln!(globals, "{name} = {definition}").expect("text grows");
-		}
+	pub fn new(program: &'a Program, file: Option<&'a str>) -> Self {
 		Self {
 			program,
+			file,
 			constants: HashMap::new(),
-			globals,
+			globals: String::new(),
 			functions: String::new(),
 			declarations: BTreeMap::new(),
 			type_functions: HashSet::new(),
+			module_values: HashSet::new(),
 		}
+	}
+
+	pub fn contains(&self, function: &Function) -> bool {
+		self.file.is_none_or(|file| file == function.file)
+	}
+
+	/// How to call a function of the program, which another unit can contain.
+	pub fn convention(&mut self, function: FunctionId) -> Convention {
+		let function = self.program.function(function);
+		let convention = Convention::of(function);
+		if !self.contains(function) {
+			let declaration = || format!("declare {HIDDEN} {convention}");
+			let symbol = convention.symbol.clone();
+			self.declarations.entry(symbol).or_insert_with(declaration);
+		}
+		convention
+	}
+
+	/// The place of a module value, which the entry fills.
+	pub fn module_value(&mut self, id: ModuleId) -> Word {
+		let address = Word::pointer(quoted("@", &format!("module {}", id.0)));
+		if self.module_values.insert(id) {
+			let layout = Layout::of(&self.program.modules[id.index()]);
+			let (text, alignment) = (layout.text, layout.alignment);
+			let definition = format!("global {text} zeroinitializer, align {alignment}");
+			writeln!(self.globals, "{} = {SHARED} {definition}", address.name).expect("text grows");
+		}
+		address
 	}
 
 	pub fn writer(&mut self) -> Writer<'_, 'a> {
@@ -158,11 +190,6 @@ impl Display for Module<'_> {
 	}
 }
 
-/// The place of a module value, which the entry fills.
-pub fn module_value(id: ModuleId) -> Word {
-	Word::pointer(quoted("@", &format!("module {}", id.0)))
-}
-
 /// Writes one function of a module.
 pub struct Writer<'module, 'a> {
 	pub module: &'module mut Module<'a>,
@@ -204,7 +231,7 @@ impl<'module, 'a> Writer<'module, 'a> {
 
 	fn declare(&mut self, function: &runtime::Function) {
 		(self.module.declarations)
-			.entry(function.name)
+			.entry(function.name.into())
 			.or_insert_with(|| function.to_string());
 	}
 

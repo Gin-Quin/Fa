@@ -2,9 +2,11 @@
 
 use std::ffi::OsStr;
 use std::fmt::{self, Display, Formatter};
+use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, fs, io};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::{env, fs, io, thread};
 
 use crate::unsupported::Unsupported;
 
@@ -49,14 +51,12 @@ impl Display for Failure {
 static RUNTIME: &[u8] = include_bytes!(env!("FA_RUNTIME"));
 static CHECKED_RUNTIME: &[u8] = include_bytes!(env!("FA_CHECKED_RUNTIME"));
 
-/// Compiles the text of a module and links it with the runtime.
-pub fn link(module: &str, options: Options, executable: &Path) -> Result<(), Failure> {
+/// Compiles the units of a program and links them with the runtime, in this order.
+pub fn link(units: &[String], options: Options, executable: &Path) -> Result<(), Failure> {
 	let folder = tempfile::tempdir()?;
-	let [text, bitcode, object, runtime] =
-		["program.ll", "program.bc", "program.o", "runtime.a"].map(|name| folder.path().join(name));
-	// The target gives the alignments that the layouts rely on.
-	let target = env!("FA_TARGET");
-	fs::write(&text, format!("target triple = \"{target}\"\n{module}"))?;
+	let tools = llvm_tools();
+	let objects = compile_all(units, options, &tools, folder.path())?;
+	let runtime = folder.path().join("runtime.a");
 	fs::write(
 		&runtime,
 		if options.checked {
@@ -65,11 +65,73 @@ pub fn link(module: &str, options: Options, executable: &Path) -> Result<(), Fai
 			RUNTIME
 		},
 	)?;
-	let tools = llvm_tools();
+	let mut linker = Command::new("cc");
+	let lld = tools.join("gcc-ld");
+	if lld.is_dir() {
+		linker.arg(prefixed("-B", &lld)).arg("-fuse-ld=lld");
+	}
+	if options.optimize {
+		linker.arg("-s");
+	}
+	run(linker
+		.args(objects)
+		.arg(runtime)
+		.args(["-lm", "-Wl,--gc-sections", "-o"])
+		.arg(executable))
+}
+
+/// Compiles units, as many at the same time as the machine has cores, and gives their objects.
+fn compile_all(
+	units: &[String],
+	options: Options,
+	tools: &Path,
+	folder: &Path,
+) -> Result<Vec<PathBuf>, Failure> {
+	let next = AtomicUsize::new(0);
+	let compile_next = || {
+		let mut objects = Vec::new();
+		while let index = next.fetch_add(1, Relaxed)
+			&& let Some(unit) = units.get(index)
+		{
+			objects.push((index, compile(unit, index, options, tools, folder)?));
+		}
+		Ok(objects)
+	};
+	let cores = thread::available_parallelism().map_or(1, NonZero::get);
+	let compiled: Result<Vec<_>, Failure> = thread::scope(|scope| {
+		let threads: Vec<_> = (0..cores.min(units.len()))
+			.map(|_| scope.spawn(compile_next))
+			.collect();
+		(threads.into_iter())
+			.map(|thread| thread.join().expect("a compilation reports its failure"))
+			.collect()
+	});
+	let mut objects: Vec<_> = compiled?.into_iter().flatten().collect();
+	objects.sort();
+	Ok(objects.into_iter().map(|(_, object)| object).collect())
+}
+
+/// Compiles the text of a unit.
+fn compile(
+	unit: &str,
+	index: usize,
+	options: Options,
+	tools: &Path,
+	folder: &Path,
+) -> Result<PathBuf, Failure> {
+	let [text, bitcode, object] =
+		["ll", "bc", "o"].map(|extension| folder.join(format!("{index}.{extension}")));
+	// The target gives the alignments that the layouts rely on.
+	let target = env!("FA_TARGET");
+	fs::write(&text, format!("target triple = \"{target}\"\n{unit}"))?;
 	let mut input = &text;
 	if options.optimize {
+		// The program is complete, so only the runtime calls it from outside.
 		run(Command::new(tools.join("opt"))
-			.args(["-passes=default<O2>", "-o"])
+			.args([
+				"-passes=internalize<preserve-gv=fa_entry>,default<O2>",
+				"-o",
+			])
 			.args([&bitcode, input]))?;
 		input = &bitcode;
 	}
@@ -82,15 +144,7 @@ pub fn link(module: &str, options: Options, executable: &Path) -> Result<(), Fai
 			"-o",
 		])
 		.args([&object, input]))?;
-	let mut linker = Command::new("cc");
-	let lld = tools.join("gcc-ld");
-	if lld.is_dir() {
-		linker.arg(prefixed("-B", &lld)).arg("-fuse-ld=lld");
-	}
-	run(linker
-		.args([&object, &runtime])
-		.args(["-lm", "-Wl,--gc-sections", "-o"])
-		.arg(executable))
+	Ok(object)
 }
 
 fn prefixed(option: &str, path: &Path) -> std::ffi::OsString {

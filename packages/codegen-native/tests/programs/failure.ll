@@ -5,7 +5,7 @@ declare void @fa_print_text(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal ptr @"fa.find"(ptr %.result, ptr %.error, i1 %.argument0) #0 {
+define hidden ptr @"fa.find"(ptr %.result, ptr %.error, i1 %.argument0) #0 {
 	%"present" = alloca i1, align 1
 	store i1 %.argument0, ptr %"present"
 	%.1 = load i1, ptr %"present"
@@ -20,7 +20,7 @@ define internal ptr @"fa.find"(ptr %.result, ptr %.error, i1 %.argument0) #0 {
 	ret ptr %.error
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"error" = alloca ptr, align 8
 	%"%0" = alloca i64, align 8
 	%"%1" = alloca i64, align 8

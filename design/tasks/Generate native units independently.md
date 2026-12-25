@@ -1,5 +1,5 @@
 ---
-status: backlog
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
@@ -11,4 +11,4 @@ depends-on:
 
 # Generate native units independently
 
-Generate one [unit](../native-code.md#8-units) per file or import cycle without reading the bodies of the others. Link the units in several orders and compare the results.
+Generate one [unit](../native-code.md#8-units) per file without reading the bodies of the others. Link the units in several orders and compare the results.

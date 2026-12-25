@@ -11,7 +11,7 @@ declare void @fa_print_text(ptr) nounwind
 declare void @fa_stop_overflow(i32, ptr, ptr, ptr, ptr) nounwind noreturn cold
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"stop overflow i32 i64"(i32 %.operator, i32 %.left, i64 %.right, ptr %.type, ptr %.location) #0 {
+define linkonce_odr hidden void @"stop overflow i32 i64"(i32 %.operator, i32 %.left, i64 %.right, ptr %.type, ptr %.location) #0 {
 	%".2" = alloca i256, align 16
 	%".4" = alloca i256, align 16
 	%.1 = sext i32 %.left to i256
@@ -22,7 +22,7 @@ define internal void @"stop overflow i32 i64"(i32 %.operator, i32 %.left, i64 %.
 	unreachable
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"index" = alloca i64, align 8
 	%"total" = alloca i32, align 4
 	%"%0" = alloca i1, align 1

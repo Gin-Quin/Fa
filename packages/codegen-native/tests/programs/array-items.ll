@@ -12,7 +12,7 @@ declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"copy Array<Int8> to Array<Int53>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Array<Int8> to Array<Int53>"(ptr %.first, ptr %.second) #0 {
 	%".6" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -43,7 +43,7 @@ define internal void @"copy Array<Int8> to Array<Int53>"(ptr %.first, ptr %.seco
 	ret void
 }
 
-define internal zeroext i1 @"equal Array<Int8> and Array<Int53>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal Array<Int8> and Array<Int53>"(ptr %.first, ptr %.second) #0 {
 	%".8" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -78,7 +78,7 @@ define internal zeroext i1 @"equal Array<Int8> and Array<Int53>"(ptr %.first, pt
 	ret i1 false
 }
 
-define internal void @"print Array<Int53>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Array<Int53>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	call void @fa_print_literal(ptr @.3, i64 1)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -110,19 +110,19 @@ define internal void @"print Array<Int53>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"release Array<Int53>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Array<Int53>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_release(ptr %.1)
 	ret void
 }
 
-define internal void @"release Array<Int8>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Array<Int8>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_release(ptr %.1)
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"items" = alloca { ptr, i64, i64 }, align 8
 	%"wide" = alloca { ptr, i64, i64 }, align 8
 	%"same" = alloca i1, align 1

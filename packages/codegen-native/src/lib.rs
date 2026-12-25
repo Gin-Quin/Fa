@@ -31,21 +31,48 @@ use std::path::Path;
 
 use fa_ir::{FunctionId, Program};
 
-pub use toolchain::{Failure, Options};
+use module::Module;
+pub use toolchain::{Failure, Options, link};
 pub use unsupported::Unsupported;
 
 /// Generates the LLVM IR of a program that passed `fa_ir::validate`.
 pub fn generate(program: &Program) -> Result<String, Unsupported> {
-	let mut module = module::Module::new(program);
-	for index in 0..program.functions.len() {
-		function::write(&mut module, FunctionId(index as u32))?;
+	write(program, None)
+}
+
+/// Generates the unit of each file of a program, from the signatures of the functions of the
+/// others.
+pub fn generate_units(program: &Program) -> Result<Vec<String>, Unsupported> {
+	let mut files: Vec<&str> = Vec::new();
+	for function in &program.functions {
+		if !files.contains(&function.file.as_str()) {
+			files.push(&function.file);
+		}
 	}
-	entry::write(&mut module)?;
+	let units = files.into_iter().map(|file| write(program, Some(file)));
+	units.collect()
+}
+
+fn write(program: &Program, file: Option<&str>) -> Result<String, Unsupported> {
+	let mut module = Module::new(program, file);
+	for (index, function) in program.functions.iter().enumerate() {
+		if module.contains(function) {
+			function::write(&mut module, FunctionId(index as u32))?;
+		}
+	}
+	if module.contains(program.function(program.entry)) {
+		entry::write(&mut module)?;
+	}
 	Ok(module.to_string())
 }
 
-/// Compiles and links a program.
+/// Compiles and links a program. A development build compiles its units at the same time, and
+/// LLVM optimizes a program as a whole.
 pub fn build(program: &Program, options: Options, executable: &Path) -> Result<(), Failure> {
-	let module = generate(program).map_err(Failure::Unsupported)?;
-	toolchain::link(&module, options, executable)
+	let units = if options.optimize {
+		generate(program).map(|program| vec![program])
+	} else {
+		generate_units(program)
+	};
+	link(&units.map_err(Failure::Unsupported)?, options, executable)
 }

@@ -26,19 +26,19 @@ declare void @fa_table_release(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"release { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	call void @"release Rec<0>?"(ptr %.1)
 	ret void
 }
 
-define internal void @"release Rec<0>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Rec<0>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_recursive_release(ptr %.1, ptr @"release { item: Int53, next: Rec<0>? }")
 	ret void
 }
 
-define internal void @"release Rec<0>?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Rec<0>?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -53,7 +53,7 @@ define internal void @"release Rec<0>?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"copy { item: Int53, next: Rec<0>? } to { item: Int53, next: Rec<0>? }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy { item: Int53, next: Rec<0>? } to { item: Int53, next: Rec<0>? }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i64, ptr %.first
 	store i64 %.1, ptr %.second
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -62,7 +62,7 @@ define internal void @"copy { item: Int53, next: Rec<0>? } to { item: Int53, nex
 	ret void
 }
 
-define internal void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = call ptr @fa_allocate(i64 24)
 	store ptr %.2, ptr %.second
@@ -70,20 +70,20 @@ define internal void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal void @"copy Rec<0> to Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0> to Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	store i8 0, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	call void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.1)
 	ret void
 }
 
-define internal void @"copy None to Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy None to Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	store i8 1, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	ret void
 }
 
-define internal void @"copy Rec<0>? to Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0>? to Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -99,7 +99,7 @@ define internal void @"copy Rec<0>? to Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal zeroext i1 @"equal { item: Int53, next: Rec<0>? } and { item: Int53, next: Rec<0>? }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal { item: Int53, next: Rec<0>? } and { item: Int53, next: Rec<0>? }"(ptr %.first, ptr %.second) #0 {
 	%.2 = load i64, ptr %.first
 	%.3 = load i64, ptr %.second
 	%.4 = icmp eq i64 %.2, %.3
@@ -115,18 +115,18 @@ define internal zeroext i1 @"equal { item: Int53, next: Rec<0>? } and { item: In
 	ret i1 false
 }
 
-define internal zeroext i1 @"equal Rec<0> and Rec<0>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal Rec<0> and Rec<0>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
 	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"equal { item: Int53, next: Rec<0>? } and { item: Int53, next: Rec<0>? }")
 	ret i1 %.3
 }
 
-define internal zeroext i1 @"equal None and None"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal None and None"(ptr %.first, ptr %.second) #0 {
 	ret i1 true
 }
 
-define internal zeroext i1 @"equal Rec<0>? and Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal Rec<0>? and Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 0
 	%.3 = load i8, ptr %.second
@@ -154,7 +154,7 @@ define internal zeroext i1 @"equal Rec<0>? and Rec<0>?"(ptr %.first, ptr %.secon
 	ret i1 false
 }
 
-define internal void @"print inside { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print inside { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.0, i64 9)
 	%.1 = load i64, ptr %.first
 	call void @fa_print_integer(i64 %.1)
@@ -165,18 +165,18 @@ define internal void @"print inside { item: Int53, next: Rec<0>? }"(ptr %.first)
 	ret void
 }
 
-define internal void @"print inside Rec<0>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print inside Rec<0>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_recursive_print(ptr %.1, ptr @"print inside { item: Int53, next: Rec<0>? }")
 	ret void
 }
 
-define internal void @"print inside None"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print inside None"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.3, i64 4)
 	ret void
 }
 
-define internal void @"print inside Rec<0>?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print inside Rec<0>?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -192,7 +192,7 @@ define internal void @"print inside Rec<0>?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"print { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.0, i64 9)
 	%.1 = load i64, ptr %.first
 	call void @fa_print_integer(i64 %.1)
@@ -203,18 +203,18 @@ define internal void @"print { item: Int53, next: Rec<0>? }"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"print Rec<0>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Rec<0>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_recursive_print(ptr %.1, ptr @"print { item: Int53, next: Rec<0>? }")
 	ret void
 }
 
-define internal void @"print None"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print None"(ptr %.first) #0 {
 	call void @fa_print_literal(ptr @.3, i64 4)
 	ret void
 }
 
-define internal void @"print Rec<0>?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"print Rec<0>?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -230,7 +230,7 @@ define internal void @"print Rec<0>?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"copy { item: Int53, next: Rec<0>? } to { item: Int64, next: Rec<1>? }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy { item: Int53, next: Rec<0>? } to { item: Int64, next: Rec<1>? }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i64, ptr %.first
 	store i64 %.1, ptr %.second
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -239,7 +239,7 @@ define internal void @"copy { item: Int53, next: Rec<0>? } to { item: Int64, nex
 	ret void
 }
 
-define internal void @"copy Rec<0> to Rec<1>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0> to Rec<1>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = call ptr @fa_allocate(i64 24)
 	store ptr %.2, ptr %.second
@@ -247,20 +247,20 @@ define internal void @"copy Rec<0> to Rec<1>"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal void @"copy Rec<0> to Rec<1>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0> to Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	store i8 0, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	call void @"copy Rec<0> to Rec<1>"(ptr %.first, ptr %.1)
 	ret void
 }
 
-define internal void @"copy None to Rec<1>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy None to Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	store i8 1, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	ret void
 }
 
-define internal void @"copy Rec<0>? to Rec<1>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<0>? to Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -276,7 +276,7 @@ define internal void @"copy Rec<0>? to Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal zeroext i1 @"equal { item: Int53, next: Rec<0>? } and { item: Int64, next: Rec<1>? }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal { item: Int53, next: Rec<0>? } and { item: Int64, next: Rec<1>? }"(ptr %.first, ptr %.second) #0 {
 	%.2 = load i64, ptr %.first
 	%.3 = load i64, ptr %.second
 	%.4 = icmp eq i64 %.2, %.3
@@ -292,14 +292,14 @@ define internal zeroext i1 @"equal { item: Int53, next: Rec<0>? } and { item: In
 	ret i1 false
 }
 
-define internal zeroext i1 @"equal Rec<0> and Rec<1>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal Rec<0> and Rec<1>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
 	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"equal { item: Int53, next: Rec<0>? } and { item: Int64, next: Rec<1>? }")
 	ret i1 %.3
 }
 
-define internal zeroext i1 @"equal Rec<0>? and Rec<1>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"equal Rec<0>? and Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 0
 	%.3 = load i8, ptr %.second
@@ -327,7 +327,7 @@ define internal zeroext i1 @"equal Rec<0>? and Rec<1>?"(ptr %.first, ptr %.secon
 	ret i1 false
 }
 
-define internal void @"copy { item: Int64, next: Rec<1>? } to { item: Int64, next: Rec<1>? }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy { item: Int64, next: Rec<1>? } to { item: Int64, next: Rec<1>? }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i64, ptr %.first
 	store i64 %.1, ptr %.second
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -336,7 +336,7 @@ define internal void @"copy { item: Int64, next: Rec<1>? } to { item: Int64, nex
 	ret void
 }
 
-define internal void @"copy Rec<1> to Rec<1>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<1> to Rec<1>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = call ptr @fa_allocate(i64 24)
 	store ptr %.2, ptr %.second
@@ -344,14 +344,14 @@ define internal void @"copy Rec<1> to Rec<1>"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal void @"copy Rec<1> to Rec<1>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<1> to Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	store i8 0, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	call void @"copy Rec<1> to Rec<1>"(ptr %.first, ptr %.1)
 	ret void
 }
 
-define internal void @"copy Rec<1>? to Rec<1>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"copy Rec<1>? to Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -367,7 +367,7 @@ define internal void @"copy Rec<1>? to Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	ret void
 }
 
-define internal i64 @"hash { item: Int64, next: Rec<1>? }"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash { item: Int64, next: Rec<1>? }"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load i64, ptr %.first
@@ -384,7 +384,7 @@ define internal i64 @"hash { item: Int64, next: Rec<1>? }"(ptr %.first) #0 {
 	ret i64 %.10
 }
 
-define internal i64 @"hash Rec<1>"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash Rec<1>"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load ptr, ptr %.first
@@ -394,14 +394,14 @@ define internal i64 @"hash Rec<1>"(ptr %.first) #0 {
 	ret i64 %.4
 }
 
-define internal i64 @"hash None"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash None"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load i64, ptr %".1"
 	ret i64 %.2
 }
 
-define internal i64 @"hash Rec<1>?"(ptr %.first) #0 {
+define linkonce_odr hidden i64 @"hash Rec<1>?"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
 	%.2 = load i8, ptr %.first
@@ -426,7 +426,7 @@ define internal i64 @"hash Rec<1>?"(ptr %.first) #0 {
 	ret i64 %.14
 }
 
-define internal zeroext i1 @"same key { item: Int64, next: Rec<1>? } and { item: Int64, next: Rec<1>? }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key { item: Int64, next: Rec<1>? } and { item: Int64, next: Rec<1>? }"(ptr %.first, ptr %.second) #0 {
 	%.2 = load i64, ptr %.first
 	%.3 = load i64, ptr %.second
 	%.4 = icmp eq i64 %.2, %.3
@@ -442,18 +442,18 @@ define internal zeroext i1 @"same key { item: Int64, next: Rec<1>? } and { item:
 	ret i1 false
 }
 
-define internal zeroext i1 @"same key Rec<1> and Rec<1>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key Rec<1> and Rec<1>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	%.2 = load ptr, ptr %.second
 	%.3 = call zeroext i1 @fa_recursive_equal(ptr %.1, ptr %.2, ptr @"same key { item: Int64, next: Rec<1>? } and { item: Int64, next: Rec<1>? }")
 	ret i1 %.3
 }
 
-define internal zeroext i1 @"same key None and None"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key None and None"(ptr %.first, ptr %.second) #0 {
 	ret i1 true
 }
 
-define internal zeroext i1 @"same key Rec<1>? and Rec<1>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"same key Rec<1>? and Rec<1>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = icmp eq i8 %.1, 0
 	%.3 = load i8, ptr %.second
@@ -481,19 +481,19 @@ define internal zeroext i1 @"same key Rec<1>? and Rec<1>?"(ptr %.first, ptr %.se
 	ret i1 false
 }
 
-define internal void @"release { item: Int64, next: Rec<1>? }"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release { item: Int64, next: Rec<1>? }"(ptr %.first) #0 {
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	call void @"release Rec<1>?"(ptr %.1)
 	ret void
 }
 
-define internal void @"release Rec<1>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Rec<1>"(ptr %.first) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @fa_recursive_release(ptr %.1, ptr @"release { item: Int64, next: Rec<1>? }")
 	ret void
 }
 
-define internal void @"release Rec<1>?"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Rec<1>?"(ptr %.first) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -508,7 +508,7 @@ define internal void @"release Rec<1>?"(ptr %.first) #0 {
 	ret void
 }
 
-define internal zeroext i1 @"put Set<Rec<1>?>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden zeroext i1 @"put Set<Rec<1>?>"(ptr %.first, ptr %.second) #0 {
 	%.1 = call i64 @fa_hash_key(ptr %.second, ptr @"hash Rec<1>?")
 	%.2 = call i64 @fa_hash_pair(i64 %.1, i64 0)
 	%.3 = call i64 @fa_table_find(ptr %.first, ptr %.second, i64 %.2, ptr @"same key Rec<1>? and Rec<1>?")
@@ -525,32 +525,32 @@ define internal zeroext i1 @"put Set<Rec<1>?>"(ptr %.first, ptr %.second) #0 {
 	ret i1 %.4
 }
 
-define internal void @"lend { item: Int53, next: Rec<0>? } as { item: Int53 }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"lend { item: Int53, next: Rec<0>? } as { item: Int53 }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i64, ptr %.first
 	store i64 %.1, ptr %.second
 	ret void
 }
 
-define internal void @"lend Rec<0> as { item: Int53 }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"lend Rec<0> as { item: Int53 }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.first
 	call void @"lend { item: Int53, next: Rec<0>? } as { item: Int53 }"(ptr %.1, ptr %.second)
 	ret void
 }
 
-define internal void @"lend Rec<0> as { item: Int53 }?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"lend Rec<0> as { item: Int53 }?"(ptr %.first, ptr %.second) #0 {
 	store i8 0, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	call void @"lend Rec<0> as { item: Int53 }"(ptr %.first, ptr %.1)
 	ret void
 }
 
-define internal void @"lend None as { item: Int53 }?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"lend None as { item: Int53 }?"(ptr %.first, ptr %.second) #0 {
 	store i8 1, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	ret void
 }
 
-define internal void @"lend Rec<0>? as { item: Int53 }?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"lend Rec<0>? as { item: Int53 }?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -566,32 +566,32 @@ define internal void @"lend Rec<0>? as { item: Int53 }?"(ptr %.first, ptr %.seco
 	ret void
 }
 
-define internal void @"return { item: Int53 } as { item: Int53, next: Rec<0>? }"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"return { item: Int53 } as { item: Int53, next: Rec<0>? }"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i64, ptr %.first
 	store i64 %.1, ptr %.second
 	ret void
 }
 
-define internal void @"return { item: Int53 } as Rec<0>"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"return { item: Int53 } as Rec<0>"(ptr %.first, ptr %.second) #0 {
 	%.1 = load ptr, ptr %.second
 	call void @fa_recursive_transfer(ptr %.first, ptr %.1, ptr @"return { item: Int53 } as { item: Int53, next: Rec<0>? }")
 	ret void
 }
 
-define internal void @"return { item: Int53 } as Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"return { item: Int53 } as Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	store i8 0, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	call void @"return { item: Int53 } as Rec<0>"(ptr %.first, ptr %.1)
 	ret void
 }
 
-define internal void @"return None as Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"return None as Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	store i8 1, ptr %.second
 	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
 	ret void
 }
 
-define internal void @"return { item: Int53 }? as Rec<0>?"(ptr %.first, ptr %.second) #0 {
+define linkonce_odr hidden void @"return { item: Int53 }? as Rec<0>?"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
 	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
@@ -607,7 +607,7 @@ define internal void @"return { item: Int53 }? as Rec<0>?"(ptr %.first, ptr %.se
 	ret void
 }
 
-define internal void @"release Set<Rec<1>?>"(ptr %.first) #0 {
+define linkonce_odr hidden void @"release Set<Rec<1>?>"(ptr %.first) #0 {
 	%".3" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
@@ -630,7 +630,7 @@ define internal void @"release Set<Rec<1>?>"(ptr %.first) #0 {
 	ret void
 }
 
-define internal void @"fa.main"() #0 {
+define hidden void @"fa.main"() #0 {
 	%"list" = alloca { i8, [1 x i64] }, align 8
 	%"count" = alloca i64, align 8
 	%"more" = alloca i1, align 1
@@ -782,7 +782,7 @@ define internal void @"fa.main"() #0 {
 	ret void
 }
 
-define internal void @"fa.change"(ptr %.argument0) #0 {
+define hidden void @"fa.change"(ptr %.argument0) #0 {
 	%".1" = alloca i64, align 8
 	store i64 6, ptr %".1"
 	%.2 = getelementptr inbounds i8, ptr %.argument0, i64 8

@@ -137,7 +137,7 @@ impl Writer<'_, '_> {
 		}
 		arguments.extend(entry.own_arguments());
 
-		let callee = Convention::of(function);
+		let callee = self.module.convention(id);
 		let call = callee.call(Convention::own_slots(), arguments);
 		match callee.result {
 			_ if callee.fails => {

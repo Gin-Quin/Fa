@@ -32,3 +32,10 @@ function replace = (other: Array<Integer>) => {
 		values = other
 	}
 }
+function ofItem = (rows: Array<Array<Integer>>) => {
+	if rows.length > 0 and rows[0].length > 0 {
+		console.log(rows[0][0]) -- error: E-ERR-3
+		use items = rows[0]
+		if items.length > 0 { console.log(items[0]) }
+	}
+}

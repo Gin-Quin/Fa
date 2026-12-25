@@ -171,6 +171,17 @@ impl<'tree> Checker<'tree> {
 				.get(source.start..source.end)
 				.filter(|text| !text.contains('\n'))
 				.unwrap_or("items");
+			// The length of an item or of a computed list has no storage of its own, so a
+			// test of it proves nothing at the next read. A name gives it one.
+			let unnamed = length.origin.is_none();
+			let (naming, items) = if unnamed {
+				(
+					format!("Give `{items}` a name, like `items`, then test"),
+					"items",
+				)
+			} else {
+				("Test".to_owned(), items)
+			};
 			let upper = if bounds.end_allowed { "<=" } else { "<" };
 			let guard = match (bounds.lower, bounds.upper) {
 				(Proof::Always, _) => format!("{name} {upper} {items}.length"),
@@ -178,7 +189,7 @@ impl<'tree> Checker<'tree> {
 				_ => format!("-{items}.length <= {name} {upper} {items}.length"),
 			};
 			self.error(codes::UNHANDLED_ERROR,
-				format!("`{operation}` can fail with `IndexError`. Test the index with `if {guard}`, or use `try` or `catch`."), span);
+				format!("`{operation}` can fail with `IndexError`. {naming} the index with `if {guard}`, or use `try` or `catch`."), span);
 			return None;
 		}
 		self.held(body, index, span, |checker, body, local| {

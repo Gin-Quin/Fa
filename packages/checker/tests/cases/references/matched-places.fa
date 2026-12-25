@@ -22,7 +22,7 @@ function part = (shapes: Array<Shape>): Integer throws IndexError mutates shapes
 	when try shapes[0] is {
 		Shape.Many as { items, name } => {
 			try shapes[0] = Shape.One(name.length)
-			console.log(name)
+			console.log(name) -- error: REF001
 			items.length -- error: REF001
 		}
 		else => 0
@@ -48,7 +48,36 @@ function whole = (start: Array<Integer> | String) => {
 		}
 		String as text => {
 			value = "y"
-			console.log(text)
+			console.log(text) -- error: REF001
 		}
+	}
+}
+type Point = { x: Integer, name: String }
+type Robot = { model: String }
+type Holder = { value: Point | Robot }
+function records = (start: Holder) => {
+	mutable holder = copy start
+	when holder.value is {
+		Point as point => {
+			holder.value.x = 2
+			console.log(point)
+			holder.value = Robot { model = point.name }
+			console.log(point) -- error: REF001
+		}
+		Robot as { model } => {
+			let saved = model
+			holder.value = Point { x = 1, name = saved }
+			console.log(saved, model) -- error: REF001
+		}
+	}
+}
+function loaded = (start: String | Integer) => {
+	mutable value = start
+	when value is {
+		Integer as number => {
+			value = "x"
+			console.log(number)
+		}
+		String => {}
 	}
 }

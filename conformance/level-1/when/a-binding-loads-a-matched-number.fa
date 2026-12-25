@@ -6,8 +6,9 @@ function change = (original: Integer | String) => {
 			console.log(number + 1, item.length)
 		}
 		String as text => {
+			let length = text.length
 			item = 5
-			console.log(text.length, item + 1)
+			console.log(length, item + 1)
 		}
 	}
 }

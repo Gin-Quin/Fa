@@ -1,0 +1,111 @@
+-- A name of a match designates its part of the subject, for plain data too:
+-- it shows the later writes. A number or a Boolean is loaded at the match.
+type Point = { x: Integer, name: String }
+type Robot = { model: String, year: Integer }
+type Holder = { value: Point | Robot }
+type Shape = Union {
+	Circle = { radius: Float, center: Point }
+	Labelled = String
+	Pair = Tuple<String, Integer>
+	Empty
+}
+type Size = Enum { Small, Large }
+function fields = (start: Holder) => {
+	mutable holder = copy start
+	when holder.value is {
+		Point as point => {
+			holder.value.x = 12
+			console.log(point)
+			let saved = point
+			holder.value = Robot { model = "r", year = 1 }
+			console.log(saved, holder)
+		}
+		Robot as robot => {
+			let model = robot.model
+			holder.value = Point { x = 1, name = model }
+			console.log(model, holder)
+		}
+	}
+}
+fields(Holder { value = Point { x = 1, name = "p" } })
+fields(Holder { value = Robot { model = "m", year = 1 } })
+function shapes = (start: Shape) => {
+	mutable shape = copy start
+	when shape is {
+		Shape.Circle as { radius, center } => {
+			shape.center.x = 5
+			shape.radius = 9
+			console.log(radius, center, shape)
+		}
+		Shape.Labelled as text => {
+			console.log(text)
+			shape = Shape.Empty
+		}
+		Shape.Pair as (name, count) => {
+			let kept = name
+			shape = Shape.Labelled("z")
+			console.log(kept, count, shape)
+		}
+		Shape.Empty => {}
+	}
+}
+shapes(Shape.Circle { radius = 1, center = Point { x = 0, name = "c" } })
+shapes(Shape.Labelled("north"))
+shapes(Shape.Pair(("a", 2)))
+function items = (values: Array<String | Integer | Boolean>) mutates values => {
+	for i in 0..values.length {
+		when values[i] is {
+			String as text => {
+				console.log("text", text)
+				values[i] = text.length
+				console.log(values)
+			}
+			Integer as number => {
+				values[i] = "n"
+				console.log(number, values)
+			}
+			Boolean as size => {
+				values[i] = 7
+				console.log(size, values)
+			}
+		}
+	}
+}
+mutable values: Array<String | Integer | Boolean> = ["one", 3, true]
+items(values)
+for value in values {
+	when value is {
+		String as text => {
+			function read = () => console.log(text)
+			read()
+		}
+		else => {}
+	}
+}
+function optional = (start: String?) => {
+	mutable text = start
+	when text is {
+		String as present => {
+			console.log(present, text)
+			text = "{present}!"
+			console.log(text)
+		}
+		none => console.log("none")
+	}
+}
+optional("x")
+optional(none)
+-- prints: { x = 12, name = "p" }
+-- prints: { x = 12, name = "p" } { value = { model = "r", year = 1 } }
+-- prints: m { value = { x = 1, name = "m" } }
+-- prints: 1 { x = 5, name = "c" } Shape.Circle { radius = 9, center = { x = 5, name = "c" } }
+-- prints: north
+-- prints: a 2 Shape.Labelled("z")
+-- prints: text one
+-- prints: [3, 3, true]
+-- prints: 3 [3, "n", true]
+-- prints: true [3, "n", 7]
+-- prints: n
+-- prints: x x
+-- prints: x!
+-- prints: none

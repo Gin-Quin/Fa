@@ -1,5 +1,5 @@
 -- A name of a match stands for its part of the subject, never for a copy of a
--- structure or a resource. Plain data is saved before the subject changes.
+-- structure or a resource. A number is loaded before the subject changes.
 type File = {
 	name: String
 	function destroy = (self) => console.log("close", self.name)

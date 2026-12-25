@@ -7,13 +7,14 @@ function show = (initial: Shape) => {
 			console.log(circle, shape)
 		}
 		Shape.Labelled as text => {
+			let saved = text
 			shape = Shape.Point
-			console.log(text, shape)
+			console.log(saved, shape)
 		}
 		Shape.Point => {}
 	}
 }
 show(Shape.Circle { radius = 3 })
 show(Shape.Labelled("north"))
--- prints: Shape.Circle { radius = 3 } Shape.Circle { radius = 8 }
+-- prints: Shape.Circle { radius = 8 } Shape.Circle { radius = 8 }
 -- prints: north Shape.Point

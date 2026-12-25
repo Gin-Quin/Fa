@@ -243,9 +243,8 @@ impl<'tree> Checker<'tree> {
 		}
 		// The parts of a parameter or a match stay in their owner.
 		let kind = match bindings.context {
-			Context::Parameter | Context::Branch if category != Category::Ordinary => {
-				LocalKind::Binding
-			}
+			Context::Parameter if category != Category::Ordinary => LocalKind::Binding,
+			Context::Branch if self.matched_in_place(&value) => LocalKind::Binding,
 			_ => bindings.kind,
 		};
 		let local = self.declare(body, name, kind, Some(value.value_type()))?;

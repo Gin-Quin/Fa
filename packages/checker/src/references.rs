@@ -10,7 +10,7 @@ use fa_parser::{Name, SourceSpan};
 
 use self::targets::Target;
 use crate::check::Checker;
-use crate::checked::{Category, ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
+use crate::checked::{ExpressionKind, FieldPath, LocalId, PathStep, Statement, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
@@ -699,10 +699,10 @@ impl<'tree> Checker<'tree> {
 		))
 	}
 
-	/// Whether a match names this value in place. Plain data is saved instead
-	/// when its branch writes the subject.
+	/// Whether a match names this value in place. A value with nothing below it
+	/// is loaded instead.
 	pub(crate) fn matched_in_place(&self, value: &Value) -> bool {
-		self.types.ownership(value.value_type()) != Category::Ordinary
+		!self.loaded(value.value_type())
 			&& crate::iteration::place_root(&value.expression).is_some()
 	}
 

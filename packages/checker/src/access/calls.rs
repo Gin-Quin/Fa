@@ -200,8 +200,8 @@ impl<'tree> Checker<'tree> {
 				let Some(local) = place(&value.expression, Some(&mut path)) else {
 					return self.change_temporary(body, effect, value);
 				};
-				self.check_changed_argument(body, effect, value, local, &path)?;
-				(local, value.value_type())
+				let passed = self.check_changed_argument(body, effect, value, local, &path)?;
+				(local, passed)
 			}
 			Root::Module(name) => {
 				let local = self.module_local(body, name)?;
@@ -267,6 +267,8 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
+	/// The type the callee sees. A parameter with the type of the whole place
+	/// can change it to another alternative, which ends the narrowing.
 	fn check_changed_argument(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -274,7 +276,7 @@ impl<'tree> Checker<'tree> {
 		value: &Value,
 		local: LocalId,
 		path: &FieldPath,
-	) -> Option<()> {
+	) -> Option<Type> {
 		let span = value.span();
 		self.check_designation(body, local, span)?;
 		if body.local(local)?.kind != LocalKind::Mutable {
@@ -289,10 +291,17 @@ impl<'tree> Checker<'tree> {
 		if body.access.views.contains_key(&local) {
 			self.writable_fields(&body.storage_path(&self.types, local, path), span)?;
 		}
-		let actual = body
-			.storage(&self.types, local, path)
+		let whole = if path.is_empty() {
+			body.local(local)?.value_type
+		} else {
+			self.field_type(path)
+		};
+		let passed = whole
+			.filter(|&whole| whole == effect.declared)
 			.unwrap_or(value.value_type());
-		self.check_effect_type(effect, actual, span)
+		let actual = body.storage(&self.types, local, path).unwrap_or(passed);
+		self.check_effect_type(effect, actual, span)?;
+		Some(passed)
 	}
 
 	/// Change paths use names and written indices. Actual places use

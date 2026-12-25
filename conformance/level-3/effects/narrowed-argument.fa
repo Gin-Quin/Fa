@@ -1,0 +1,37 @@
+-- A parameter can have the type of the whole place, although the argument is
+-- known to hold one alternative. The call ends that narrowing.
+type Shape = Union { Circle = { radius: Integer }, Square = { side: Integer } }
+function change = (shape: Shape) mutates shape => {
+	when shape is {
+		Shape.Square => shape.side += 10
+		Shape.Circle => shape.radius *= 2
+	}
+}
+mutable shape = Shape.Square { side = 1 }
+change(shape)
+console.log(shape) -- prints: Shape.Square { side = 11 }
+shape = Shape.Circle { radius = 4 }
+change(shape)
+console.log(shape) -- prints: Shape.Circle { radius = 8 }
+
+function append = (items: Array<Integer>?) mutates items => {
+	if items is not none { items.push(9) }
+}
+mutable items: Array<Integer>? = [1]
+if items is not none and items.length > 0 {
+	append(items)
+	console.log(items?.length) -- prints: 2
+}
+
+function replace = (
+	values: Array<Integer?>
+	target: Integer? in values
+	value: Integer?
+) mutates target => {
+	target = value
+}
+mutable counts: Array<Integer?> = [41, none]
+use slot = counts.get(0)
+if slot == 41 { replace(counts, slot, 7) }
+if slot is not none { replace(counts, slot, none) }
+console.log(counts, slot) -- prints: [none, none] none

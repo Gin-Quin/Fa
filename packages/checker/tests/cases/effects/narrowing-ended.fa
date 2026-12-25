@@ -1,0 +1,43 @@
+type Shape = Union { Circle = { radius: Integer }, Square = { side: Integer, names: Array<String> } }
+type Box = { shape: Shape, more: Array<Integer>? }
+function change = (shape: Shape) mutates shape => {
+	if shape is Shape.Square { shape.side = 11 }
+}
+function replace = (shapes: Array<Shape>, shape: Shape in shapes) mutates shape => {
+	shape = Shape.Circle { radius = 1 }
+}
+function clear = (items: Array<Integer>?) mutates items => {
+	if items is not none { items.clear() }
+}
+do {
+	mutable shape = Shape.Square { side = 1, names = ["a"] }
+	use names = shape.names
+	change(shape)
+	console.log(names)      -- error: REF001
+	console.log(shape.side) -- error: E-NAR-1
+}
+do {
+	mutable box: Box = { shape = Shape.Square { side = 1, names = [] }, more = [1, 2] }
+	if box.shape is Shape.Square and box.more is not none {
+		change(box.shape)
+		console.log(box.more.length)
+		console.log(box.shape.side) -- error: E-NAR-1
+		clear(box.more)
+		console.log(box.more.length) -- error: E-OPT-1
+	}
+}
+do {
+	mutable shapes: Array<Shape> = [Shape.Square { side = 1, names = [] }]
+	for shape in shapes {
+		use same = shape
+		if shape is Shape.Square {
+			replace(shapes, shape)
+			console.log(shape.side) -- error: E-NAR-1
+			console.log(same.side)  -- error: E-NAR-1
+		}
+	}
+}
+do {
+	mutable square: Shape.Square = Shape.Square { side = 1, names = [] }
+	change(square) -- error: EF004
+}

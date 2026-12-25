@@ -1,0 +1,10 @@
+-- A function that sees fewer fields can write one of them in a recursive value.
+type Node = { name: String, next: Node? }
+type NumberedNode = { id: Integer, name: String, next: NumberedNode? }
+function rename = (node: Node): String mutates node.name => {
+	node.name = "z"
+	if node.next is not none { node.next.name } else { "none" }
+}
+mutable node: NumberedNode = { id = 1, name = "a", next = { id = 2, name = "b", next = none } }
+console.log(rename(node)) -- prints: b
+console.log(node) -- prints: { id = 1, name = "z", next = { id = 2, name = "b", next = none } }

@@ -1,0 +1,28 @@
+-- A function that writes one field reads the numbers beside it in its own type, whatever the integer
+-- type the caller stores.
+type Player = { name: String, score: Int64, best: Int64? }
+type StoredPlayer = { name: String, score: Int32, best: Int32?, id: Integer }
+function reset = (player: Player): Int64 mutates player.name => {
+	player.name = "reset"
+	console.log(player.best ?? 0)
+	player.score + 1
+}
+mutable player: StoredPlayer = { name = "a", score = 3, best = 5, id = 1 }
+console.log(reset(player))
+-- prints: 5
+-- prints: 4
+console.log(player) -- prints: { name = "reset", score = 3, best = 5, id = 1 }
+
+type Team = { players: Array<Player> }
+type StoredTeam = { id: Integer, players: Array<StoredPlayer> }
+function rename = (team: Team, name: String): Int64 mutates team.players[..].name => {
+	mutable total: Int64 = 0
+	for player in team.players {
+		player.name = name
+		total += player.score
+	}
+	total
+}
+mutable team: StoredTeam = { id = 1, players = [player, { name = "b", score = 4, best = none, id = 2 }] }
+console.log(rename(team, "all")) -- prints: 7
+console.log(team) -- prints: { id = 1, players = [{ name = "all", score = 3, best = 5, id = 1 }, { name = "all", score = 4, best = none, id = 2 }] }

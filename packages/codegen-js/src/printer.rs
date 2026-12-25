@@ -1534,14 +1534,27 @@ impl<'program> Printer<'program> {
 
 	/// A structural view exposes exactly the promised fields. A setter
 	/// changes their original slots even when control leaves by throwing.
-	fn writable_view(&self, place: &Place, target: &Type, source: String) -> String {
+	fn writable_view(&mut self, place: &Place, target: &Type, source: String) -> String {
 		let from = self.place_type(place);
-		if from == target {
+		if from == target || from.recursive_member() && target.recursive_member() {
 			return source;
 		}
 		let Some((given, expected)) = crate::tree::copied_records(from, target)
 			.find(|(given, _)| given.value_type.kind() == Some(Kind::Object))
 		else {
+			// The callee can read a number of another type, never write it.
+			if crate::translate::converts_number(from, target) {
+				return self.copy(place, target).0;
+			}
+			if let (Type::Array(given), Type::Array(expected)) = (from, target)
+				&& crate::translate::converts_fields(given, expected)
+			{
+				let item = self.parameter("item");
+				self.callbacks.push(vec![(item.clone(), given)]);
+				let view = self.writable_view(&crate::tree::ITEM.into(), expected, item.clone());
+				self.callbacks.pop();
+				return format!("{source}.map({item} => ({view}))");
+			}
 			return source;
 		};
 		let mut entries = Vec::new();

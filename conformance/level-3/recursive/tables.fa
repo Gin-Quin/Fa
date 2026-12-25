@@ -1,0 +1,22 @@
+type Folder = { name: String, shared: Set<Folder>, sizes: Map<Folder, Integer> }
+
+let photos = Folder { name = "photos", shared = [], sizes = [] }
+let music = Folder { name = "music", shared = [], sizes = [] }
+let first = Folder {
+	name = "home"
+	shared = [copy photos, copy music]
+	sizes = [(copy photos, 1), (copy music, 2)]
+}
+let second = Folder {
+	name = "home"
+	shared = [copy music, copy photos]
+	sizes = [(copy music, 2), (copy photos, 1)]
+}
+let third = Folder {
+	name = "home"
+	shared = [copy music, copy photos]
+	sizes = [(copy music, 1), (copy photos, 2)]
+}
+console.log(first == second, first == third) -- prints: true false
+let folders = Set.from([copy first, copy second, copy third])
+console.log(folders.size, second is in folders, music is in folders) -- prints: 2 true false

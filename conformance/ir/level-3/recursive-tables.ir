@@ -1,0 +1,53 @@
+-- prints: true false 2
+-- prints: true false 2
+-- The search of a key needs a whole answer, even while the value that holds the table is compared
+-- or hashed. The order of the entries does not count.
+file "main.fa"
+layout 0 = { name: String, shared: Set<Rec<0>> }
+layout 1 = { scores: Map<Rec<0>, Rec<1>?> }
+entry main
+
+function sets(): Void {
+	local shared: Set<Rec<0>> = array()
+	local a: Rec<0> = record("a", shared)
+	shared = array(a)
+	local b: Rec<0> = record("b", shared)
+	shared = array(a, b)
+	local first: Rec<0> = record("c", shared)
+	shared = array(b, a)
+	local second: Rec<0> = record("c", shared)
+	local same: Boolean = equal(first, second)
+	shared = array(b)
+	local third: Rec<0> = record("c", shared)
+	local other: Boolean = equal(first, third)
+	local all: Set<Rec<0>> = array(first, second, third)
+	local count: Int53 = length(all)
+	call console.log(same, other, count)
+}
+
+function maps(): Void {
+	local shared: Set<Rec<0>> = array()
+	local a: Rec<0> = record("a", shared)
+	local b: Rec<0> = record("b", shared)
+	local a_to_none: (Rec<0>, Rec<1>?) = record(a, none)
+	local scores: Map<Rec<0>, Rec<1>?> = array(a_to_none)
+	local leaf: Rec<1> = record(scores)
+	local b_to_leaf: (Rec<0>, Rec<1>?) = record(b, leaf)
+	scores = array(a_to_none, b_to_leaf)
+	local first: Rec<1> = record(scores)
+	scores = array(b_to_leaf, a_to_none)
+	local second: Rec<1> = record(scores)
+	local same: Boolean = equal(first, second)
+	a_to_none[1] = leaf
+	scores = array(a_to_none, b_to_leaf)
+	local third: Rec<1> = record(scores)
+	local other: Boolean = equal(first, third)
+	local all: Set<Rec<1>> = array(first, second, third)
+	local count: Int53 = length(all)
+	call console.log(same, other, count)
+}
+
+function main(): Void {
+	call sets()
+	call maps()
+}

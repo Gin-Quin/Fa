@@ -11,11 +11,9 @@ use fa_ir::{
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
 use crate::tree::{
-	Callee, Expression, Function, Helper, ITEM, Iteration, Module, Operator, Read, Source,
+	Callee, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read, Source,
 	Statement, TemplatePart, inline_data,
 };
-
-const TREE_COPY: (&str, &str) = ("$treeCopy(", ")");
 
 /// The precedence levels of the operators the output uses, from the loosest.
 const CONDITIONAL: u8 = 1;
@@ -65,7 +63,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		callbacks: Vec::new(),
 		tree_copies: Vec::new(),
 		tree_views: Vec::new(),
-		tree_call: TREE_COPY,
+		tree_equalities: Vec::new(),
 		exact_copies: false,
 	};
 	let mut sections = Vec::new();
@@ -96,6 +94,10 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	if !printer.tree_views.is_empty() {
 		sections.push(printer.tree_view_function());
 	}
+	// Comparing the tables of a node copies them.
+	if !printer.tree_equalities.is_empty() {
+		sections.push(printer.tree_equality_function());
+	}
 	if !printer.tree_copies.is_empty() {
 		sections.push(printer.tree_copy_function());
 	}
@@ -107,11 +109,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	if printer.helpers.keys().any(|helper| {
 		matches!(
 			helper,
-			Helper::Table
-				| Helper::TablePut
-				| Helper::TableEqual
-				| Helper::KeyIndex
-				| Helper::TreeEqual
+			Helper::Table | Helper::TablePut | Helper::TableEqual | Helper::KeyIndex
 		)
 	}) {
 		if printer.helpers.contains_key(&Helper::Table) {
@@ -174,12 +172,11 @@ struct Printer<'program> {
 	depth: usize,
 	/// Callback parameters replace the local scope while printing an array operation.
 	callbacks: Vec<Vec<(String, &'program Type)>>,
-	/// The recursive types that the copies of the program read and give, then those of its views.
+	/// The recursive types that the copies of the program read and give, then those of its views
+	/// and of its equalities.
 	tree_copies: Vec<(&'program Type, Type)>,
 	tree_views: Vec<(&'program Type, Type)>,
-	/// What surrounds the pair and the value of a recursive copy. A child waits for the loop of
-	/// `$treeCopy`, and an equality walks both values itself.
-	tree_call: (&'static str, &'static str),
+	tree_equalities: Vec<(&'program Type, &'program Type)>,
 	/// A generic helper reads every field of these copies: they leave the hidden ones behind.
 	exact_copies: bool,
 }
@@ -207,14 +204,34 @@ impl<'program> Printer<'program> {
 		std::mem::take(&mut self.output)
 	}
 
-	/// The copy of one node for each pair of recursive types.
+	/// The copy of one node for each pair of recursive types. The last parameter hides the helper
+	/// of the same name: a child waits for its loop.
 	fn tree_copy_function(&mut self) -> String {
-		self.tree_call = ("$child(", ")");
 		self.exact_copies = true;
 		self.tree_function(
-			"$treeNode($pair, $node, $child)",
+			"$treeNode($pair, $node, $treeCopy)",
 			|printer| &printer.tree_copies,
-			|printer, target| printer.copy_members(&ITEM.into(), target).0,
+			|printer, target| printer.copy_members(&ITEM.into(), &target).0,
+		)
+	}
+
+	/// The comparison of two nodes for each pair. The children wait as those of a copy do.
+	fn tree_equality_function(&mut self) -> String {
+		self.tree_function(
+			"$treeSame($pair, $node, $peer, $treeEqual)",
+			|printer| &printer.tree_equalities,
+			|printer, target| {
+				let bindings = printer.callbacks.last_mut().expect("bound node");
+				bindings.push(("$peer".into(), target));
+				let [node, peer] = [ITEM.into(), PEER.into()];
+				let source = printer.place_type(&node);
+				let same = crate::translate::Translator::compare_members(
+					Operator::Equal,
+					(&node, source),
+					(&peer, target),
+				);
+				printer.expression(&same, 0)
+			},
 		)
 	}
 
@@ -223,23 +240,23 @@ impl<'program> Printer<'program> {
 		self.tree_function(
 			"$treeView($pair, $node)",
 			|printer| &printer.tree_views,
-			|printer, target| printer.view_members(&ITEM.into(), target, "$node".into()),
+			|printer, target| printer.view_members(&ITEM.into(), &target, "$node".into()),
 		)
 	}
 
 	/// Printing a pair can add the pairs of its children to the same list.
-	fn tree_function(
+	fn tree_function<Target: Clone>(
 		&mut self,
 		signature: &str,
-		pairs: fn(&Self) -> &Vec<(&'program Type, Type)>,
-		print: fn(&mut Self, &Type) -> String,
+		pairs: fn(&Self) -> &Vec<(&'program Type, Target)>,
+		print: fn(&mut Self, Target) -> String,
 	) -> String {
 		self.line(&format!("function {signature} {{"));
 		self.line("\tswitch ($pair) {");
 		let mut index = 0;
 		while let Some((source, target)) = pairs(self).get(index).cloned() {
 			self.callbacks.push(vec![("$node".into(), source)]);
-			let value = print(self, &target);
+			let value = print(self, target);
 			self.callbacks.pop();
 			self.line(&format!("\t\tcase {index}: return {value};"));
 			index += 1;
@@ -251,13 +268,22 @@ impl<'program> Printer<'program> {
 
 	fn copy_tree(&mut self, place: &Place, target: &Type) -> String {
 		let source = self.place_type(place);
-		let pair = tree_pair(&mut self.tree_copies, source, target);
-		let value = self.place(place);
-		if self.tree_call == TREE_COPY {
-			self.helpers.entry(Helper::TreeCopy).or_default();
-		}
-		let (open, close) = self.tree_call;
-		format!("{open}{pair}, {value}{close}")
+		let pair = tree_pair(&mut self.tree_copies, source, target.clone());
+		self.helpers.entry(Helper::TreeCopy).or_default();
+		format!("$treeCopy({pair}, {})", self.place(place))
+	}
+
+	fn equal_trees(&mut self, sides: &[Expression]) -> String {
+		let [Expression::Place(left), Expression::Place(right)] = sides else {
+			unreachable!("two compared places");
+		};
+		let types = [left, right].map(|place| self.place_type(place));
+		let pair = tree_pair(&mut self.tree_equalities, types[0], types[1]);
+		format!(
+			"$treeEqual({pair}, {}, {})",
+			self.place(left),
+			self.place(right)
+		)
 	}
 
 	fn entries(&mut self, module: &Module) {
@@ -1548,15 +1574,13 @@ impl<'program> Printer<'program> {
 			.filter(|(_, arg)| matches!(arg, Expression::Forward(_)))
 			.map(|(i, _)| i.to_string())
 			.collect::<Vec<_>>();
-		let tree_call = self.tree_call;
 		if callee == helpers::name(Helper::TreeEqual) {
-			self.tree_call = ("[", "]");
+			return self.equal_trees(arguments);
 		}
 		let arguments: Vec<String> = arguments
 			.iter()
 			.map(|argument| self.expression(argument, CONDITIONAL))
 			.collect();
-		self.tree_call = tree_call;
 		if !positions.is_empty() {
 			self.helpers.entry(Helper::Forward).or_default();
 			return format!(
@@ -1647,7 +1671,7 @@ impl<'program> Printer<'program> {
 			if !crate::translate::converts_fields(from, target) {
 				return source;
 			}
-			let pair = tree_pair(&mut self.tree_views, from, target);
+			let pair = tree_pair(&mut self.tree_views, from, target.clone());
 			return format!("$treeView({pair}, {source})");
 		}
 		self.view_members(place, target, source)
@@ -1839,14 +1863,15 @@ impl<'program> Printer<'program> {
 }
 
 /// The position of a pair of recursive types, which the generated functions share.
-fn tree_pair<'program>(
-	pairs: &mut Vec<(&'program Type, Type)>,
+fn tree_pair<'program, Target: PartialEq>(
+	pairs: &mut Vec<(&'program Type, Target)>,
 	source: &'program Type,
-	target: &Type,
+	target: Target,
 ) -> usize {
-	let known = |pair: &(&Type, Type)| pair.0 == source && pair.1 == *target;
-	pairs.iter().position(known).unwrap_or_else(|| {
-		pairs.push((source, target.clone()));
+	let pair = (source, target);
+	let known = pairs.iter().position(|known| *known == pair);
+	known.unwrap_or_else(|| {
+		pairs.push(pair);
 		pairs.len() - 1
 	})
 }

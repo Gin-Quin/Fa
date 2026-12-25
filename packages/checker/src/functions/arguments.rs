@@ -412,7 +412,7 @@ impl<'tree> Checker<'tree> {
 		for (position, index) in positions {
 			let position = first + position;
 			let expected = parameters[position].1;
-			let Some(mut value) = self.after_arguments(body, &held, |checker, body| {
+			let Some(value) = self.after_arguments(body, &held, |checker, body| {
 				checker.supplied_value(body, index, Wants::Type(expected), functions, position)
 			}) else {
 				valid = false;
@@ -428,7 +428,7 @@ impl<'tree> Checker<'tree> {
 			{
 				held.push(value.expression.clone());
 			}
-			self.borrow_input(body, &mut value)?;
+			self.check_borrowed_input(body, &value);
 			if borrow(self, position, &value) {
 				locals[position] = Some(self.borrow_argument(body, value, &mut statements)?);
 				continue;

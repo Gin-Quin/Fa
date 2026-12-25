@@ -1,0 +1,27 @@
+-- A borrowed branch can't leave behind resources that the borrow does not see.
+type Item = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Pair = { first: Item, second: Item }
+type Single = { first: Item }
+type Number = { id: Integer }
+function make = (id: Integer): Item => Item { id }
+function pair = (id: Integer): Pair => Pair { first = make(id), second = make(id + 1) }
+function single = (id: Integer): Single => Single { first = make(id) }
+function show = (single: Single) => console.log(single.first.id)
+function number = (number: Number) => console.log(number.id)
+
+function calls = (flag: Boolean) => {
+	show(pair(1))
+	show(if flag { single(1) } else { single(2) })
+	show(if flag { pair(1) } else { single(3) }) -- error: MEM003
+	show([pair(1)].get(0) ?? single(3)) -- error: MEM003
+	show(loop {
+		let inner = loop { break pair(5) }
+		break single(inner.first.id)
+	})
+	let first: Single = if flag { pair(1) } else { single(3) }
+	show(first)
+	number(if flag { pair(1).first } else { make(3) })
+	number(if flag { make(1) } else { Number { id = 3 } })
+	provide Single = if flag { pair(1) } else { single(3) } -- error: MEM003
+}
+calls(true)

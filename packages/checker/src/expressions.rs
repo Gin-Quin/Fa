@@ -1097,9 +1097,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn interpolated(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
-		let mut value = self.value(body, index, Wants::Operand)?;
+		let value = self.value(body, index, Wants::Operand)?;
 		self.printable(&value)?;
-		self.borrow_input(body, &mut value)?;
+		self.check_borrowed_input(body, &value);
 		if value.value_type() == Type::Void {
 			self.error(
 				codes::INTERPOLATE_VOID,

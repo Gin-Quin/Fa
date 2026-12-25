@@ -43,6 +43,10 @@ pub(super) fn classify(
 	let flow = Flow::new(program, function);
 	let places = Places::new(function, &flow);
 	collect(&flow, &places, &mut uses);
+	// A copy of a resource only takes the fields of a narrower type.
+	for (used, &ty) in uses.iter_mut().zip(&notes.locals) {
+		used.copied &= types.ownership(ty) != Category::Unique;
+	}
 	for &alias in &notes.lookups {
 		let usage = &mut uses[alias.index()];
 		usage.lookup = usage.stored && usage.eligible;

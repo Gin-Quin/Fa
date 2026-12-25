@@ -51,8 +51,8 @@ impl<'tree> Checker<'tree> {
 		if let Some(range) = syntax::range(self.tree, source.iterable) {
 			return self.range_count(body, source, range);
 		}
-		let mut value = self.value(body, source.iterable, Wants::Value)?;
-		self.borrow_input(body, &mut value)?;
+		let value = self.value(body, source.iterable, Wants::Value)?;
+		self.check_borrowed_input(body, &value);
 		if !value.effects.completes {
 			return Some(Source::Leaves(Box::new(value)));
 		}

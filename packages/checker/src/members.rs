@@ -172,7 +172,7 @@ impl<'tree> Checker<'tree> {
 				if !value.effects.completes {
 					return Some(value.as_ref().clone().at(span));
 				}
-				self.borrow_input(body, value)?;
+				self.check_borrowed_input(body, value);
 				let call = MethodCall {
 					explicit,
 					arguments,

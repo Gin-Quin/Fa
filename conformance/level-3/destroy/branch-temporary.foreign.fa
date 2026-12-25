@@ -1,0 +1,131 @@
+-- A temporary of a branch lives to the end of the statement, like a temporary
+-- outside a branch. A provided value keeps the temporary that it shows.
+
+type Label = { text: String }
+type Item = {
+	text: String
+	id: Integer
+	function destroy = (self) => console.log("drop", self.id)
+}
+
+function make = (id: Integer): Item => Item { text = "item {id}", id }
+function plain = (): Label => Label { text = "plain" }
+function relabel = (label: Label): Label => Label { text = "<{label.text}>" }
+function show = (label: Label) => console.log("show", label.text)
+function list = (labels: Array<Label>) => console.log(labels)
+function every = (...labels: Label) => console.log(labels)
+function number = (id: Integer) => console.log("number", id)
+function provided = () requires label: Label => console.log("provided", label.text)
+
+function pass = (flag: Boolean) => {
+	show([make(1), make(2)].get(if flag { 0 } else { 5 }) ?? plain())
+	list(if flag { [make(3), make(4)] } else { [plain()] })
+	every(if flag { make(5) } else { plain() }, plain())
+	number(if flag { make(6).id } else { 0 })
+	show(if flag { relabel(make(7)) } else { plain() })
+	show(do {
+		let inner = make(8)
+		if flag { make(inner.id + 1) } else { plain() }
+	})
+	let labels: Array<Label> = [if flag { make(10) } else { plain() }]
+	console.log(labels)
+}
+pass(true)
+-- prints: show item 1
+-- prints: drop 1
+-- prints: drop 2
+-- prints: [{ text = "item 3" }, { text = "item 4" }]
+-- prints: drop 4
+-- prints: drop 3
+-- prints: [{ text = "item 5" }, { text = "plain" }]
+-- prints: drop 5
+-- prints: number 6
+-- prints: drop 6
+-- prints: show <item 7>
+-- prints: drop 7
+-- prints: drop 8
+-- prints: show item 9
+-- prints: drop 9
+-- prints: drop 10
+-- prints: [{ text = "item 10" }]
+pass(false)
+-- prints: show plain
+-- prints: drop 1
+-- prints: drop 2
+-- prints: [{ text = "plain" }]
+-- prints: [{ text = "plain" }, { text = "plain" }]
+-- prints: number 0
+-- prints: show plain
+-- prints: drop 8
+-- prints: show plain
+-- prints: [{ text = "plain" }]
+
+function leave = (id: Integer) => {
+	show(loop {
+		if id == 0 { break plain() }
+		if id == 1 { break make(20) }
+		break relabel(make(21))
+	})
+	mutable round = 0
+	show(loop {
+		round += 1
+		break [make(30 + round), if round < 3 { continue } else { make(40) }][0]
+	})
+}
+leave(0)
+-- prints: show plain
+-- prints: drop 31
+-- prints: drop 32
+-- prints: show item 33
+-- prints: drop 33
+-- prints: drop 40
+leave(1)
+-- prints: show item 20
+-- prints: drop 20
+-- prints: drop 31
+-- prints: drop 32
+-- prints: show item 33
+-- prints: drop 33
+-- prints: drop 40
+leave(2)
+-- prints: show <item 21>
+-- prints: drop 21
+-- prints: drop 31
+-- prints: drop 32
+-- prints: show item 33
+-- prints: drop 33
+-- prints: drop 40
+
+function lend = (flag: Boolean) => {
+	do {
+		provide Label = [make(50), make(51)].get(if flag { 0 } else { 5 }) ?? plain()
+		provided()
+		provide Label = if flag { relabel(make(52)) } else { plain() }
+		provided()
+		provide Label = loop {
+			if flag { break make(53) }
+			break plain()
+		}
+		provided()
+		console.log("end")
+	}
+	console.log("after")
+}
+lend(true)
+-- prints: provided item 50
+-- prints: drop 52
+-- prints: provided <item 52>
+-- prints: provided item 53
+-- prints: end
+-- prints: drop 53
+-- prints: drop 50
+-- prints: drop 51
+-- prints: after
+lend(false)
+-- prints: provided plain
+-- prints: provided plain
+-- prints: provided plain
+-- prints: end
+-- prints: drop 50
+-- prints: drop 51
+-- prints: after

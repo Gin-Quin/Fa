@@ -14,7 +14,25 @@ impl Expression {
 		if visit(Visit::Expression(self)) {
 			return true;
 		}
-		let mut changes = |value: &Expression| value.any(visit);
+		match &self.kind {
+			If {
+				condition,
+				then_block,
+				else_block,
+			} => {
+				condition.any(visit)
+					|| then_block.any(visit)
+					|| else_block.as_ref().is_some_and(|block| block.any(visit))
+			}
+			Catch { body, handler, .. } => body.any(visit) || handler.any(visit),
+			Do(block) | Sequence(block) | Loop { body: block } => block.any(visit),
+			_ => self.any_operand(&mut |operand| operand.any(visit)),
+		}
+	}
+
+	/// The direct operands, without the condition and the blocks of a conditional or a loop.
+	pub fn any_operand(&self, changes: &mut dyn FnMut(&Expression) -> bool) -> bool {
+		use ExpressionKind::*;
 		match &self.kind {
 			Arguments
 			| Flags(_)
@@ -25,7 +43,12 @@ impl Expression {
 			| String(_)
 			| None
 			| Local(_)
-			| Is { .. } => false,
+			| Is { .. }
+			| If { .. }
+			| Catch { .. }
+			| Do(_)
+			| Sequence(_)
+			| Loop { .. } => false,
 			ReadView { value: operand, .. }
 			| Negate { operand, .. }
 			| ObjectAlternative(_, operand)
@@ -89,21 +112,34 @@ impl Expression {
 				field,
 				..
 			} => changes(receiver) || changes(absent) || changes(field),
-			If {
-				condition,
-				then_block,
-				else_block,
-			} => {
-				changes(condition)
-					|| then_block.any(visit)
-					|| else_block.as_ref().is_some_and(|block| block.any(visit))
-			}
-			Catch { body, handler, .. } => body.any(visit) || handler.any(visit),
-			Do(block) | Sequence(block) | Loop { body: block } => block.any(visit),
 		}
 	}
 }
+
 impl Block {
+	/// Visit the values that the `break`s of this loop give, without those of the loops inside.
+	pub fn any_break(&self, visit: &mut dyn FnMut(&Expression) -> bool) -> bool {
+		let mut inner = 0;
+		self.any(&mut |visited| {
+			match visited {
+				Visit::Expression(Expression {
+					kind: ExpressionKind::Loop { body },
+					..
+				}) if inner == 0 => {
+					body.any(&mut |nested| {
+						let gives = matches!(nested, Visit::Statement(Statement::Break(Some(_))));
+						inner += usize::from(gives);
+						false
+					});
+				}
+				Visit::Statement(Statement::Break(Some(_))) if inner > 0 => inner -= 1,
+				Visit::Statement(Statement::Break(Some(value))) => return visit(value),
+				_ => {}
+			}
+			false
+		})
+	}
+
 	pub fn any(&self, visit: &mut dyn FnMut(Visit) -> bool) -> bool {
 		use Statement::*;
 		self.statements.iter().any(|statement| {
@@ -138,7 +174,7 @@ impl Block {
 					While {
 						condition, body, ..
 					} => condition.any(visit) || body.any(visit),
-					Reserve(_) | Break(None) | Continue | Return(None) => false,
+					Break(None) | Continue | Return(None) => false,
 				}
 		}) || self.result.as_ref().is_some_and(|value| value.any(visit))
 	}

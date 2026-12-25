@@ -16,6 +16,7 @@ use fa_ir::{
 };
 
 mod borrows;
+mod branches;
 mod order;
 mod ownership;
 mod ranges;
@@ -164,6 +165,7 @@ impl Context<'_> {
 				counter: None,
 				result: None,
 			},
+			reserved: HashMap::new(),
 			block: Block::default(),
 		};
 		for (index, local) in body.locals.iter().enumerate() {
@@ -264,6 +266,8 @@ struct Builder<'source> {
 	temporary_count: usize,
 	label_count: u32,
 	enclosing: Enclosing,
+	/// The temporaries of the branches of the current expressions.
+	reserved: HashMap<*const Expression, branches::Reserved>,
 	block: Block,
 }
 
@@ -372,6 +376,9 @@ impl Builder<'_> {
 			_ => (self.temporary_name(), value_type),
 		};
 		self.notes.local(local, value_type, temporary, short);
+		if !temporary && name.starts_with('%') {
+			self.notes.providers.push(local);
+		}
 		let value_type = self.storage_type(value_type);
 		self.locals.push(Local {
 			name,
@@ -668,10 +675,6 @@ impl Builder<'_> {
 	fn statement(&mut self, statement: &checked::Statement) {
 		use checked::Statement::*;
 		match statement {
-			Reserve(local) => {
-				let destination = self.named(*local);
-				self.result(destination, self.source[local.0 as usize].value_type);
-			}
 			Reuse { local, value } => {
 				if !matches!(value.kind, ExpressionKind::None)
 					&& self.project_reference(*local, value, true)
@@ -717,6 +720,14 @@ impl Builder<'_> {
 						.insert(*local, (FunctionId(function.0), captures));
 					return;
 				}
+				let source = &self.source[local.0 as usize];
+				if source.is_temporary
+					&& source.value_type == value.value_type
+					&& let Some(place) = self.reserved_temporary(value)
+				{
+					self.bindings.insert(*local, place);
+					return;
+				}
 				let destination = self.named(*local);
 				self.expression(value, destination);
 			}
@@ -724,16 +735,7 @@ impl Builder<'_> {
 				let ty = self.slot_type(self.source[local.0 as usize].value_type, path);
 				let place = self.path(self.binding(*local), path);
 				if self.context.types.ownership(ty) == checked::Category::Unique {
-					// The old value survives a failing right side, including
-					// one that reads the place before replacing it.
-					let previous = self.notes.enter(self.context.types, value);
-					let value = self.expression(value, Destination::Temporary);
-					self.emit(Statement::Assign {
-						place,
-						value: Value::Use(value),
-					});
-					self.notes.replacement(ty);
-					self.notes.leave(previous);
+					self.store_resource(place, value, Some(ty));
 				} else {
 					self.expression(value, Destination::Assign(place));
 				}
@@ -1062,6 +1064,16 @@ impl Builder<'_> {
 	}
 
 	fn expression(&mut self, expression: &Expression, destination: Destination) -> Operand {
+		if let Some(place) = self.reserved_temporary(expression) {
+			let read = match destination {
+				Destination::Operand | Destination::Temporary => return Operand::Place(place),
+				Destination::Declare(..) => Operand::Place(place),
+				// A narrower result that takes the storage would destroy the rest too early.
+				Destination::Assign(_) => Operand::Copy(place),
+			};
+			return self.write(destination, expression.value_type, Value::Use(read));
+		}
+		self.reserve_temporaries(expression);
 		let old = self.notes.enter(self.context.types, expression);
 		let value = self.expression_at(expression, destination);
 		self.notes.leave(old);

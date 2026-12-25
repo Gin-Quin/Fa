@@ -4,7 +4,7 @@
 
 use fa_checker::SourceSpan;
 use fa_checker::checked::{Category, Expression, ExpressionKind, ObjectPart, Type, Types};
-use fa_ir::{LocalId, Statement};
+use fa_ir::{LocalId, Operand, Place, Statement, Value};
 
 #[derive(Clone, Copy)]
 pub(super) struct Source {
@@ -115,6 +115,8 @@ pub(crate) struct Notes {
 	/// Generated declarations with no checked binding last one statement.
 	short: Vec<bool>,
 	ends: Vec<Option<usize>>,
+	/// Anonymous values that a block keeps to its end, with the temporaries they show.
+	pub(crate) providers: Vec<LocalId>,
 	current: Site,
 }
 
@@ -250,12 +252,39 @@ impl Notes {
 					.map(|(a, b)| a.max(b));
 			}
 		}
+		self.keep_provided(types, flow, places);
 		for statement in flow.steps.iter().rev() {
 			if let Statement::Declare { local, .. } = statement
 				&& let Some(end) = self.ends[local.index()]
 				&& types.ownership(self.ty(*local)) == Category::Unique
 			{
 				self.statements[end].ends.push(*local);
+			}
+		}
+	}
+
+	/// A branch gives a copy of the fields that the block needs, not an alias of their owner.
+	fn keep_provided(&mut self, types: &Types, flow: &super::Flow, places: &super::Places) {
+		let mut kept = std::mem::take(&mut self.providers);
+		for statement in flow.steps.iter().rev() {
+			let (Statement::Assign {
+				place: Place { local, .. },
+				value: Value::Use(Operand::Place(source) | Operand::Copy(source)),
+			}
+			| Statement::Declare {
+				local,
+				value: Some(Value::Use(Operand::Place(source) | Operand::Copy(source))),
+			}) = statement
+			else {
+				continue;
+			};
+			let owner = places.resolve(source).local;
+			if kept.contains(local)
+				&& self.temporary[owner.index()]
+				&& types.ownership(self.ty(*local)) != Category::Unique
+			{
+				self.ends[owner.index()] = self.ends[local.index()];
+				kept.push(owner);
 			}
 		}
 	}

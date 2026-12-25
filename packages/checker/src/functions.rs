@@ -1219,7 +1219,7 @@ impl<'tree> Checker<'tree> {
 			};
 			match (value, &mut values) {
 				(Some(mut value), Some(values)) => {
-					self.borrow_input(body, &mut value);
+					self.check_borrowed_input(body, &value);
 					if let Some(contract) = contract {
 						contract.snapshot(self, body, position, &mut value);
 					}

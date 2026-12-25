@@ -368,8 +368,8 @@ impl<'tree> Checker<'tree> {
 		subject: usize,
 		construct: &str,
 	) -> Option<Value> {
-		let mut subject = self.value(body, subject, Wants::Value)?;
-		self.borrow_input(body, &mut subject)?;
+		let subject = self.value(body, subject, Wants::Value)?;
+		self.check_borrowed_input(body, &subject);
 		if subject.value_type() == Type::Void {
 			let message = format!("The subject of {construct} must give a value");
 			self.error(codes::VOID_VALUE, message, subject.span());

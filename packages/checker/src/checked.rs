@@ -1588,8 +1588,6 @@ pub enum Statement {
 		local: LocalId,
 		value: Expression,
 	},
-	/// The local starts to exist without a value: a branch assigns it.
-	Reserve(LocalId),
 	/// Bind an alias of an existing local, field or indexed place.
 	Borrow {
 		local: LocalId,

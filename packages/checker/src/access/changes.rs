@@ -95,7 +95,7 @@ impl<'tree> Checker<'tree> {
 			Change::Remove(bounds) => {
 				steps.push(Step::Item(Selection::removed(body, root, bounds)))
 			}
-			Change::Replace | Change::Payload => {}
+			Change::Assign | Change::Replace | Change::Payload => {}
 		}
 		let actual = Effect {
 			declared,

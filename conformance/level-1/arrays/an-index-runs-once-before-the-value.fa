@@ -25,7 +25,7 @@ console.log(items, [give()][-1])
 -- prints: value
 -- prints: [3, 2] 4
 console.log(items[do {
-	items = []
+	index = 5
 	-1
-}])
--- prints: 2
+}], index)
+-- prints: 2 5

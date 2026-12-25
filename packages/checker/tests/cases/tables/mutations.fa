@@ -13,7 +13,7 @@ map["hello"] = true -- error: E-TYPE-1
 map[1] = 4 -- error: E-TYPE-1
 map.reserve(-3) -- error: E-NUM-6
 mutable numbers: Map<String, Integer> = []
-numbers["a"] = do { -- error: EFF001
+numbers["a"] = do {
 	numbers.clear()
 	2
 }

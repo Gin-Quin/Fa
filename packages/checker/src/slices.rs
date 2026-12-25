@@ -92,14 +92,19 @@ impl<'tree> Checker<'tree> {
 		let selection = if let Some(range) = syntax::range(self.tree, index) {
 			Selection::Written(Box::new(self.range_bounds(body, &range)?), range.inclusive)
 		} else {
+			let mark = body.written();
 			let value = self.value(body, index, Wants::Operand)?;
 			if !value.effects.completes {
 				return Some(value.after(sequence).at(span));
 			}
+			let changed = writing && self.measure_again(body, mark, &mut sequence);
 			if !self.is_range(value.value_type()) {
 				let wants = Wants::Type(Type::Integer(self.integer()));
 				let index = self.typed(body, value, wants, false)?;
 				return match sequence.value_type() {
+					Type::Array(id) if changed => {
+						self.changed_array_item(body, sequence, id, index, span)
+					}
 					Type::Array(id) => self.array_item(body, sequence, id, index, span),
 					Type::String => self.read_at(
 						body,

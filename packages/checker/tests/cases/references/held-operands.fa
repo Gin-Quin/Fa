@@ -1,0 +1,56 @@
+type Team = { members: Array<Integer>, name: String }
+type Pair = { first: Integer, second: Integer }
+function show = (row: Array<Integer>, index: Integer) => console.log(row, index)
+function clear = (rows: Array<Array<Integer>>): Integer mutates rows => {
+	rows.clear()
+	0
+}
+function renew = (team: Team): Integer mutates team => {
+	team.members = []
+	0
+}
+function operators = (rows: Array<Array<Integer>>, more: Array<Array<Integer>>) throws IndexError mutates rows => {
+	console.log(try rows[0] == [clear(rows)]) -- error: REF013
+	console.log(try rows[0] is in [[clear(rows)]]) -- error: REF013
+	console.log([...try rows[0], clear(rows)]) -- error: REF013
+	console.log(try rows[0][clear(rows)]) -- error: EFF001
+	console.log(try copy rows[0] == [clear(rows)])
+	console.log([try rows[0], [clear(rows)]])
+	console.log(try more[0] == [clear(rows)])
+}
+function objects = (pairs: Array<Pair>, team: Team) throws IndexError mutates pairs, team => {
+	let pair = Pair { ...try pairs[0], second = do { -- error: REF013
+		pairs.clear()
+		0
+	} }
+	console.log(pair)
+	try team.members[renew(team)] = 7 -- error: EFF001
+	show(team.members, renew(team)) -- error: REF013
+}
+function calls = (actions: Array<(value: Integer) => Integer>) throws IndexError mutates actions => {
+	console.log((try actions[0])(do { -- error: REF013
+		actions.clear()
+		5
+	}))
+}
+function assigned = () => {
+	mutable items = [1, 2]
+	show(items, do { -- error: REF013
+		items = [8]
+		0
+	})
+	mutable text = "a"
+	console.log(text + do { -- error: REF013
+		text = "b"
+		"c"
+	})
+	text += do { -- error: EFF001
+		text = "c"
+		"d"
+	}
+	mutable scores: Map<String, Integer> = []
+	scores["bao"] = do { -- error: EFF001
+		scores = [("ana", 1)]
+		3
+	}
+}

@@ -1,0 +1,60 @@
+type Team = { members: Array<Integer>, count: Integer, scores: Map<String, Integer> }
+function grow = (items: Array<Integer>): Integer mutates items => {
+	items.push(items.length)
+	items.length - 1
+}
+function shrink = (items: Array<Integer>): Integer mutates items => {
+	items.pop()
+	items.length
+}
+function rank = (scores: Map<String, Integer>): Integer mutates scores => {
+	scores.clear()
+	for number in 0..20 { scores["k{number}"] = number }
+	scores.size
+}
+function recount = (team: Team): Integer mutates team.count => {
+	team.count += 1
+	0
+}
+function main = (): Void throws IndexError => {
+	-- The element is found after its index, in the array as it is then.
+	mutable items = [7]
+	try items[grow(items)] = 9
+	console.log(items) -- prints: [7, 9]
+	items[do {
+		items.push(5)
+		-1
+	}] += 1
+	console.log(items) -- prints: [7, 9, 6]
+	do {
+		items[shrink(items)] = 1
+	} catch error => console.log(error) -- prints: IndexError { index = 2, length = 2 }
+
+	-- A map target written with `=` holds the map, not the entry.
+	mutable team = Team { members = [1, 2], count = 0, scores = [("ana", 1)] }
+	team.scores["ana"] = rank(team.scores)
+	console.log(team.scores.size, team.scores.get("ana"), team.scores.get("k19")) -- prints: 21 20 19
+
+	-- Another field can change, and a number holds nothing.
+	try team.members[recount(team)] = 8
+	console.log(team.members, team.count) -- prints: [8, 2] 1
+	mutable number = 1
+	number += do {
+		number = 10
+		5
+	}
+	console.log(number) -- prints: 6
+
+	-- A copy and a part of a template hold nothing either.
+	mutable rows = [[1], [2]]
+	console.log(copy rows[0] == [do {
+		rows.clear()
+		1
+	}]) -- prints: true
+	mutable text = "old"
+	console.log("{text} {do {
+		text = "new"
+		text
+	}}") -- prints: old new
+}
+try main()

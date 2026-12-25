@@ -1,6 +1,3 @@
 mutable text = "é😀"
-let index = text.indexOf(do {
-	text = ""
-	"😀"
-})
+let index = text.indexOf("😀")
 console.log(index, text.includes("a"), text.startsWith("b"), text.endsWith("c"), text.lastIndexOf(""))

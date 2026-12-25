@@ -12,6 +12,7 @@ use crate::codes;
 use crate::constants::ConstantError;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
+use crate::iteration::place;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, Way};
@@ -96,7 +97,7 @@ impl<'tree> Checker<'tree> {
 		let mut effects = Effects::NONE;
 		for &index in items {
 			let spread = syntax::spread(self.tree, index);
-			let value = match spread {
+			let (index, wants) = match spread {
 				Some(index) => {
 					let source = match expected {
 						Some(ty) if matches!(syntax::view(self.tree, index), View::List(_)) => {
@@ -104,10 +105,16 @@ impl<'tree> Checker<'tree> {
 						}
 						_ => Wants::Value,
 					};
-					self.value(body, index, source)?
+					(index, source)
 				}
-				None => self.value(body, index, wants)?,
+				None => (index, wants),
 			};
+			// An item is stored at once, but a spread value is read with the list.
+			let held = values.iter().filter(|(spread, _)| *spread);
+			let held = held.map(|(_, value): &(bool, Value)| &value.expression);
+			let value = self.after_arguments(body, held, |checker, body| {
+				checker.value(body, index, wants)
+			})?;
 			effects = effects.then(value.effects);
 			if !effects.completes {
 				values.push((false, value));
@@ -307,6 +314,49 @@ impl<'tree> Checker<'tree> {
 		let facts = crate::access::IndexFacts::selected(body, &index, array.side());
 		let position = self.checked_position(body, length, index, bounds, "[]")?;
 		let mut item = Value::array_read(array, local, position, self.types.item_type(id), span);
+		item.index_facts(facts);
+		Some(item)
+	}
+
+	/// An index can grow or shrink the array in which it then selects an item
+	/// to write. Whether it did, with the new length in the value.
+	pub(crate) fn measure_again(&self, body: &mut Body, mark: usize, array: &mut Value) -> bool {
+		let mut path = Vec::new();
+		let Some(local) = place(&array.expression, Some(&mut path)) else {
+			return false;
+		};
+		if !body.invalidated(&self.types, mark, local, &path, true)
+			|| body.invalidated(&self.types, mark, local, &path, false)
+		{
+			return false;
+		}
+		let side = self
+			.length_slot(body, local, &path, array.value_type(), array.span())
+			.and_then(|slot| body.facts.read(slot));
+		array.interval = side.map(|side| side.interval);
+		array.origin = side.and_then(|side| side.origin);
+		true
+	}
+
+	/// Find the item after its index has run, in the array as it is then.
+	pub(crate) fn changed_array_item(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: Value,
+		id: ArrayId,
+		index: Value,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let facts = crate::access::IndexFacts::selected(body, &index, array.side());
+		let index_span = index.span();
+		let position = self.held(body, index, span, |checker, body, local| {
+			let index = checker.local_value(body, local, index_span)?;
+			let bounds = Bounds::new(body, array.side(), index.side(), false);
+			let mut length = checker.length(array.clone(), array.span());
+			length.effects = Effects::NONE;
+			checker.checked_position(body, length, index, bounds, "[]")
+		})?;
+		let mut item = Value::array_read(array, None, position, self.types.item_type(id), span);
 		item.index_facts(facts);
 		Some(item)
 	}

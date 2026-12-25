@@ -25,6 +25,9 @@ use crate::values::{Effects, Value, Wants};
 /// Which descendants can lose their storage on a successful write.
 #[derive(Clone)]
 pub enum Change {
+	/// The place gets another value.
+	Assign,
+	/// Everything in the value can change, but the place keeps it.
 	Replace,
 	/// A write through a narrowed place. The union there keeps its alternative.
 	Payload,
@@ -117,7 +120,7 @@ impl Change {
 					.position()
 					.is_none_or(|position| removal.contains(position))
 			}
-			Self::Replace | Self::Payload => {
+			Self::Assign | Self::Replace | Self::Payload => {
 				reference.owning_edge.is_some_and(|step| step >= depth)
 			}
 		}
@@ -445,30 +448,17 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		source: usize,
 	) -> Option<Value> {
-		body.selecting(|body, mark| {
-			let mut target = source;
-			while let syntax::View::Try(covered) = syntax::view(self.tree, target) {
-				target = covered;
-			}
-			let wants = match syntax::view(self.tree, target) {
-				syntax::View::Call { .. } => Wants::Reference,
-				_ => Wants::Value,
-			};
-			let mut value = self.value(body, source, wants)?;
-			value.borrow_view();
-			let mut path = Vec::new();
-			if let Some(local) = place(&value.expression, Some(&mut path))
-				&& body.invalidated(&self.types, mark, local, &path, false)
-			{
-				self.error(
-					codes::CONFLICTING_CHANGE,
-					"An index changes the selected place. Compute the index before borrowing",
-					value.span(),
-				);
-				return None;
-			}
-			Some(value)
-		})
+		let mut target = source;
+		while let syntax::View::Try(covered) = syntax::view(self.tree, target) {
+			target = covered;
+		}
+		let wants = match syntax::view(self.tree, target) {
+			syntax::View::Call { .. } => Wants::Reference,
+			_ => Wants::Value,
+		};
+		let mut value = self.value(body, source, wants)?;
+		value.borrow_view();
+		Some(value)
 	}
 
 	/// A narrowed expression records the active alternative. Recover the
@@ -698,7 +688,7 @@ impl<'tree> Checker<'tree> {
 			next
 		};
 		if let Some(writes) = &mut body.selections {
-			writes.push((local, Vec::new(), false));
+			writes.push((local, Vec::new(), Change::Assign));
 		}
 		for observation in body.observations.iter().filter(|o| o.root == local) {
 			if let Some(range) = self.fact_range(observation.declared) {
@@ -1112,6 +1102,7 @@ impl<'tree> Checker<'tree> {
 						&& overlaps(&target.path, path)
 				})
 			});
+		let replaces = matches!(change, Change::Assign | Change::Replace | Change::Payload);
 		let flat = self.field_type(path).is_some_and(|ty| self.loaded(ty));
 		let mut forgotten = Vec::new();
 		for (&alias, reference) in &mut body.facts.references.0 {
@@ -1162,9 +1153,7 @@ impl<'tree> Checker<'tree> {
 					);
 				if !keeps_payload
 					&& (change.invalidates(target, path.len())
-						|| target.descendants
-							&& alias != local
-							&& matches!(change, Change::Replace | Change::Payload))
+						|| target.descendants && alias != local && replaces)
 				{
 					reference.invalid = Some(Invalidation {
 						operation: span,
@@ -1172,9 +1161,7 @@ impl<'tree> Checker<'tree> {
 					});
 					break;
 				}
-				forget |= forgets
-					&& (remaining.is_empty()
-						|| matches!(change, Change::Replace | Change::Payload));
+				forget |= forgets && (remaining.is_empty() || replaces);
 			}
 			if forget {
 				forgotten.push(alias);

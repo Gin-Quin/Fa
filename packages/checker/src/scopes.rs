@@ -200,7 +200,7 @@ pub struct Body<'tree> {
 	/// Array places whose structure must stay fixed until their loops end.
 	pub iterations: Vec<Iteration>,
 	/// Writes while evaluating a destination, its indices and the following operands.
-	pub selections: Option<Vec<(LocalId, FieldPath, bool)>>,
+	pub selections: Option<Vec<(LocalId, FieldPath, crate::references::Change)>>,
 	/// The final field being assigned. Earlier steps through the place are reads.
 	pub assigned_field: Option<SourceSpan>,
 	/// The first `return` without a value, for a function whose result is inferred.

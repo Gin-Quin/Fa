@@ -162,23 +162,45 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.math(body, self.text(name), arguments, span);
 		}
-		body.selecting(|body, mark| {
-			let mut receiver = match evaluated {
-				Some(value) => Some(Receiver::Value(value)),
-				None => self.receiver(body, receiver, span),
+		let receiver = match evaluated {
+			Some(value) => Some(Receiver::Value(value)),
+			None => self.receiver(body, receiver, span),
+		};
+		let held = match &receiver {
+			Some(Receiver::Value(value)) => Some(value.expression.clone()),
+			_ => None,
+		};
+		self.after_arguments(body, &held, |checker, body| {
+			let call = MethodCall {
+				explicit,
+				arguments,
+				wants,
+				span,
 			};
+			checker.receiver_call(body, receiver, member, call)
+		})
+	}
+
+	fn receiver_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		receiver: Option<Receiver>,
+		member: usize,
+		call: MethodCall,
+	) -> Option<Value> {
+		let MethodCall {
+			explicit,
+			arguments,
+			wants,
+			span,
+		} = call;
+		body.selecting(|body, mark| {
 			let member = syntax::view(self.tree, member);
-			if let (Some(Receiver::Value(value)), View::Name(name)) = (&mut receiver, &member) {
+			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
 				if !value.effects.completes {
 					return Some(value.as_ref().clone().at(span));
 				}
 				self.check_borrowed_input(body, value);
-				let call = MethodCall {
-					explicit,
-					arguments,
-					wants,
-					span,
-				};
 				if let Some(method) = self.value_method(value.value_type(), self.text(*name)) {
 					let function = method.function(self, body, call)?;
 					return self.user_call(

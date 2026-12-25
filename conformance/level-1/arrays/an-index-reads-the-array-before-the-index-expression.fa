@@ -8,8 +8,8 @@ console.log(pair)
 -- prints: [10, 20]
 console.log(numbers[do {
 	console.log("index")
-	numbers = [30]
+	index = 0
 	1
-}], numbers)
+}], numbers[index])
 -- prints: index
--- prints: 20 [30]
+-- prints: 20 10

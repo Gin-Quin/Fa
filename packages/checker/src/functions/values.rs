@@ -219,27 +219,45 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let signature = self.types.function(id).clone();
-		if signature.prints_arguments {
-			let (values, effects) = self.console_arguments(body, arguments, None, span);
-			let values = values?;
-			let effects = function.effects.then(effects);
-			if !effects.completes {
+		// The place of the function is read before the arguments run.
+		let (values, effects) = body.selecting(|body, mark| {
+			let (values, effects) = self.indirect_arguments(body, &signature, arguments, span)?;
+			let last = values.last().map_or(span, Value::span);
+			self.check_held(body, &function.expression, mark, last)?;
+			Some((values, effects))
+		})?;
+		let effects = function.effects.then(effects);
+		if !effects.completes {
+			if signature.prints_arguments {
 				// No line will be formatted, but earlier arguments must still be printable.
 				for value in &values {
 					self.console_item(value)?;
 				}
-				let prefix = std::iter::once(function.expression)
-					.chain(values.into_iter().map(|value| value.expression));
-				return Some(Value::stopped_operands(prefix, effects, span));
 			}
-			return self.invoke(
-				body,
-				&signature,
-				(function, Some("function value")),
-				values,
-				effects,
-				span,
-			);
+			let prefix = std::iter::once(function.expression)
+				.chain(values.into_iter().map(|value| value.expression));
+			return Some(Value::stopped_operands(prefix, effects, span));
+		}
+		self.invoke(
+			body,
+			&signature,
+			(function, Some("function value")),
+			values,
+			effects,
+			span,
+		)
+	}
+
+	fn indirect_arguments(
+		&mut self,
+		body: &mut Body<'tree>,
+		signature: &FunctionType,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<(Vec<Value>, Effects)> {
+		if signature.prints_arguments {
+			let (values, effects) = self.console_arguments(body, arguments, None, span);
+			return Some((values?, effects));
 		}
 		let parameters: Vec<_> = signature
 			.parameters
@@ -284,20 +302,7 @@ impl<'tree> Checker<'tree> {
 			effects = effects.then(array.effects);
 			values.push(array);
 		}
-		let effects = function.effects.then(effects);
-		if !effects.completes {
-			let prefix = std::iter::once(function.expression)
-				.chain(values.into_iter().map(|value| value.expression));
-			return Some(Value::stopped_operands(prefix, effects, span));
-		}
-		self.invoke(
-			body,
-			&signature,
-			(function, Some("function value")),
-			values,
-			effects,
-			span,
-		)
+		Some((values, effects))
 	}
 
 	pub(super) fn invoke(

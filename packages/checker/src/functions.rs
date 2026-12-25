@@ -1171,7 +1171,7 @@ impl<'tree> Checker<'tree> {
 
 	/// An argument can invalidate an earlier compound operand. Keep the
 	/// selection open across all the inputs, including a variadic tail.
-	fn after_arguments<'a>(
+	pub(crate) fn after_arguments<'a>(
 		&mut self,
 		body: &mut Body<'tree>,
 		held: impl IntoIterator<Item = &'a crate::checked::Expression>,

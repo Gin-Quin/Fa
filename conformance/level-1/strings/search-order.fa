@@ -1,10 +1,6 @@
-mutable text = "abc"
-let before = text.indexOf(do {
-	text = "cba"
-	"c"
-})
-console.log(before, text.indexOf("c"), text.indexOf("d") ?? -1)
--- prints: 2 0 -1
+let text = "abc"
+console.log(text.indexOf("c"), text.indexOf("d") ?? -1)
+-- prints: 2 -1
 function select = (value: String | Integer) => {
 	if value is String {
 		console.log(value.startsWith("s"), value.lastIndexOf("e"))

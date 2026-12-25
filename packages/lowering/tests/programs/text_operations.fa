@@ -1,7 +1,4 @@
 function text = (value: String): String => value
-mutable original = "a"
-let result = original.replaceAll(do {
-	original = "ab"
-	"a"
-}, text("$&"))
+let original = "ab"
+let result = original.replaceAll("a", text("$&"))
 console.log(result, original.trim().padStart(5).split("b").join("/"))

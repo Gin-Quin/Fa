@@ -609,22 +609,32 @@ impl<'tree> Checker<'tree> {
 		let fields = expected.map(|object| self.types.fields(object).to_vec());
 		let mut literal = Literal::new(expected, fields, members.len());
 		for &member in members {
-			let given = match syntax::member(self.tree, member) {
-				_ if matches!(syntax::view(self.tree, member), View::Function { .. }) => {
-					self.error(
-						codes::ANONYMOUS_METHOD,
-						"Declare this method inside a named type",
-						self.span(member),
-					);
-					None
+			let earlier = literal.given.as_ref().map_or(0, Vec::len);
+			let given = body.selecting(|body, mark| {
+				let given = match syntax::member(self.tree, member) {
+					_ if matches!(syntax::view(self.tree, member), View::Function { .. }) => {
+						self.error(
+							codes::ANONYMOUS_METHOD,
+							"Declare this method inside a named type",
+							self.span(member),
+						);
+						None
+					}
+					Member::Spread(source) => {
+						self.spread(body, source, self.span(member), &mut literal)
+					}
+					_ => self
+						.given_field(body, member, &mut literal)
+						.map(|(position, value)| literal.give_value(position, value)),
+				};
+				// A field is stored at once, but a spread value is read with the object.
+				for part in literal.given.iter().flatten().take(earlier) {
+					if let ObjectPart::Spread { source, .. } = part {
+						self.check_held(body, source, mark, self.span(member))?;
+					}
 				}
-				Member::Spread(source) => {
-					self.spread(body, source, self.span(member), &mut literal)
-				}
-				_ => self
-					.given_field(body, member, &mut literal)
-					.map(|(position, value)| literal.give_value(position, value)),
-			};
+				given
+			});
 			if !literal.effects.completes {
 				return Some(Value::stopped_object(literal.given?, literal.effects, span));
 			}

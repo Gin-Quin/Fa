@@ -7,7 +7,7 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, FieldPath, Index,
-	LocalId, Statement, TaggedId, Type,
+	LocalId, PathStep, Statement, TaggedId, Type,
 };
 use crate::codes;
 use crate::destructuring::Bindings;
@@ -961,20 +961,25 @@ fn assignment<'tree>(
 	value: usize,
 	prefix: Option<SourceSpan>,
 ) -> Checked {
-	body.selecting(|body, mark| {
+	body.selecting(|body, _| {
 		let is_update = operator == Some(CompoundOperator::Update);
 		let mut declarations = Vec::new();
 		let place = assigned_place(checker, body, target, operator, &mut declarations);
-		if let Some(destination) = &place && let Some(variadic) = body.access.variadic {
-			let (root, paths) = body.expand_paths(&checker.types, destination.local, &destination.path);
-			if root == variadic && paths.iter().any(|path| matches!(path.as_slice(), [crate::checked::PathStep::Index(..)])) {
+		if let Some(destination) = &place
+			&& let Some(variadic) = body.access.variadic
+		{
+			let (root, paths) =
+				body.expand_paths(&checker.types, destination.local, &destination.path);
+			if root == variadic
+				&& paths
+					.iter()
+					.any(|path| matches!(path.as_slice(), [crate::checked::PathStep::Index(..)]))
+			{
 				checker.variadic_write(checker.span(target));
 			}
 		}
-		let selected = place
-			.as_ref()
-			.filter(|place| !place.path.is_empty() || body.facts.references.contains(place.local))
-			.map(|place| (place.local, place.path.clone()));
+		// Each index has already checked the place that it selects from.
+		let mark = body.written();
 		let effects = place
 			.as_ref()
 			.and_then(|place| place.read.as_ref())
@@ -992,21 +997,18 @@ fn assignment<'tree>(
 			return None;
 		}
 		let (statement, assigned) = if is_update {
-			update(checker, body, place?, value, span)?
+			update(checker, body, place?, value, (span, mark))?
 		} else {
-			assign_value(checker, body, place, (target, mark), operator, value, needs_failure)?
+			assign_value(
+				checker,
+				body,
+				place,
+				(target, mark),
+				operator,
+				value,
+				needs_failure,
+			)?
 		};
-		// A proof belongs to the place read before the rest of the assignment.
-		if let Some((local, path)) = selected
-			&& body.invalidated(&checker.types, mark, local, &path, false)
-		{
-			checker.error(
-				codes::CONFLICTING_CHANGE,
-				"This assignment replaces part of the target before the store. Evaluate the changing expression first",
-				span,
-			);
-			return None;
-		}
 		let effects = effects.then(assigned);
 		if declarations.is_empty() {
 			return Some((statement, effects));
@@ -1014,6 +1016,25 @@ fn assignment<'tree>(
 		declarations.push(statement);
 		Some((statement_block(declarations, span), effects))
 	})
+}
+
+/// A proof belongs to the place read before the rest of the assignment.
+fn check_target(
+	checker: &mut Checker,
+	body: &Body,
+	(local, path): (LocalId, &[PathStep]),
+	mark: usize,
+	span: SourceSpan,
+) -> Option<()> {
+	if body.invalidated(&checker.types, mark, local, path, false) {
+		checker.error(
+			codes::CONFLICTING_CHANGE,
+			"This assignment replaces part of the target before the store. Evaluate the changing expression first",
+			span,
+		);
+		return None;
+	}
+	Some(())
 }
 
 fn statement_block(statements: Vec<Statement>, span: SourceSpan) -> Statement {
@@ -1071,18 +1092,18 @@ fn assign_value<'tree>(
 		read,
 		map_key,
 	} = place?;
+	if map_key.is_some()
+		|| !path.is_empty()
+		|| body.facts.references.contains(local)
+		// `text += value` holds the text, but a number is already loaded.
+		|| operator.is_some() && !checker.loaded(body.local(local)?.value_type?)
+	{
+		check_target(checker, body, (local, &path), mark, checker.span(target))?;
+	}
 	if let Some(key) = map_key {
 		let map = read?;
 		let span = checker.span(target);
 		checker.check_view_write(body, local, &path, span)?;
-		if body.invalidated(&checker.types, mark, local, &path, true) {
-			checker.error(
-				codes::CONFLICTING_CHANGE,
-				"An operand changes the receiving map",
-				span,
-			);
-			return None;
-		}
 		checker.table_write(
 			body,
 			local,
@@ -1143,7 +1164,7 @@ fn update<'tree>(
 	body: &mut Body<'tree>,
 	place: AssignedPlace,
 	value: usize,
-	span: SourceSpan,
+	(span, mark): (SourceSpan, usize),
 ) -> Checked {
 	// the parser refuses any other right side
 	let View::Object(members) = syntax::view(checker.tree, value) else {
@@ -1154,6 +1175,9 @@ fn update<'tree>(
 	};
 	checker.nested(span, 1, |checker| {
 		let fields = checker.updated_fields(body, object, members)?;
+		if !place.path.is_empty() || body.facts.references.contains(place.local) {
+			check_target(checker, body, (place.local, &place.path), mark, span)?;
+		}
 		if fields
 			.last()
 			.is_some_and(|(_, value)| !value.effects.completes)

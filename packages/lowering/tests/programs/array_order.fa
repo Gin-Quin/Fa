@@ -6,6 +6,6 @@ let pair = [numbers[index], do {
 }]
 let position = { value: Integer<min = 0, max = 1> = 0 }
 console.log(numbers[position.value], numbers[do {
-	numbers = [30]
+	index = 0
 	0
 }], pair)

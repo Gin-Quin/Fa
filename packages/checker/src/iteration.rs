@@ -11,6 +11,7 @@ use crate::checked::{
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
+use crate::references::Change;
 use crate::scopes::{Body, LocalKind};
 use crate::statements::initialize;
 use crate::syntax;
@@ -478,7 +479,7 @@ impl<'tree> Checker<'tree> {
 		if !path.is_empty() {
 			self.check_view_write(body, local, path, span)?;
 		}
-		self.check_change(body, local, path, span, crate::references::Change::Replace)
+		self.check_change(body, local, path, span, Change::Assign)
 	}
 
 	pub(super) fn check_change(
@@ -487,7 +488,7 @@ impl<'tree> Checker<'tree> {
 		local: LocalId,
 		path: &[PathStep],
 		span: SourceSpan,
-		change: crate::references::Change,
+		change: Change,
 	) -> Option<()> {
 		let (root, paths) = body.expand_paths(&self.types, local, path);
 		// The enclosing body knows this alias, and more precisely than its copy.
@@ -506,10 +507,6 @@ impl<'tree> Checker<'tree> {
 					.unwrap_or((root, &path));
 				self.record_change(body, named, suffix, &change, span)?;
 			}
-			let retains_items = matches!(
-				change,
-				crate::references::Change::RetainItems | crate::references::Change::Capacity
-			);
 			self.change_references(body, local, root, &path, span, &change);
 			for iteration in body
 				.iterations
@@ -531,7 +528,7 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 			if let Some(writes) = &mut body.selections {
-				writes.push((root, path, retains_items));
+				writes.push((root, path, change.clone()));
 			}
 		}
 		Some(())
@@ -539,6 +536,11 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Body<'_> {
+	/// How many writes the log holds: those that follow are later operands.
+	pub(crate) fn written(&self) -> usize {
+		self.selections.as_ref().map_or(0, Vec::len)
+	}
+
 	/// Keep a log only until the outermost destination has been checked.
 	pub fn selecting<T>(&mut self, check: impl FnOnce(&mut Self, usize) -> T) -> T {
 		let outer = self.selections.is_none();
@@ -562,20 +564,23 @@ impl Body<'_> {
 	) -> bool {
 		let (root, paths) = self.expand_paths(types, local, path);
 		self.selections.as_ref().is_some_and(|writes| {
-			writes[mark..]
-				.iter()
-				.any(|(changed, prefix, retains_items)| {
-					// `reuse` moves the binding without writing through it.
-					(*changed == local && local != root)
-						|| (*changed == root
-							&& paths.iter().any(|path| {
-								reaches(prefix, path)
-									&& (receiver
-										|| !retains_items
-											&& (prefix.len() < path.len()
-												|| unclear(prefix, path).is_some()))
-							}))
-				})
+			writes[mark..].iter().any(|(changed, prefix, change)| {
+				// `reuse` moves the binding without writing through it.
+				(*changed == local && local != root)
+					|| (*changed == root
+						&& paths.iter().any(|path| {
+							reaches(prefix, path)
+								&& (receiver
+									|| match change {
+										Change::RetainItems | Change::Capacity => false,
+										Change::Assign => true,
+										_ => {
+											prefix.len() < path.len()
+												|| unclear(prefix, path).is_some()
+										}
+									})
+						}))
+			})
 		})
 	}
 

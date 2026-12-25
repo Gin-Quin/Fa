@@ -6,14 +6,12 @@ function text(value: String): String {
 }
 
 function %entry(): Void {
-	local original: String = "a"
-	local %0: String = original
-	original = "ab"
-	local %1: String = call text("$&")
-	local result: String = replace_all(%0, "a", %1)
-	local %2: String = trim(original)
-	local %3: String = pad_start(%2, 5, " ")
-	local %4: Array<String> = split(%3, "b")
-	local %5: String = join(%4, "/")
-	call console.log(result, %5)
+	local original: String = "ab"
+	local %0: String = call text("$&")
+	local result: String = replace_all(original, "a", %0)
+	local %1: String = trim(original)
+	local %2: String = pad_start(%1, 5, " ")
+	local %3: Array<String> = split(%2, "b")
+	local %4: String = join(%3, "/")
+	call console.log(result, %4)
 }

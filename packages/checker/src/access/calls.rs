@@ -331,7 +331,13 @@ impl<'tree> Checker<'tree> {
 		path: &mut FieldPath,
 		span: SourceSpan,
 	) -> Option<(Type, Change)> {
-		let mut change = Change::Replace;
+		// A function can store another value in every place that its effects
+		// name, except in the variable that gives a parameter its value.
+		let mut change = if effect.path.is_empty() && !matches!(effect.root, Root::Module(_)) {
+			Change::Replace
+		} else {
+			Change::Assign
+		};
 		for (depth, step) in effect.path.iter().enumerate() {
 			if let Type::Tagged(id) = ty {
 				path.push(PathStep::Field(ty, 0));

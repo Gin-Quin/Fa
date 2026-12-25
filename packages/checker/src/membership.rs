@@ -61,7 +61,10 @@ impl<'tree> Checker<'tree> {
 			}
 			let wants =
 				self.key_set_wants(collection, Wants::Type(item.value_type()), Wants::Value);
-			(item, self.value(body, collection, wants)?)
+			let values = self.after_arguments(body, [&item.expression], |checker, body| {
+				checker.value(body, collection, wants)
+			})?;
+			(item, values)
 		};
 		if !values.effects.completes {
 			return Some(values.after(item).at(span));

@@ -4,9 +4,10 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Field, IntegerBase, Kind, ObjectPart, Type};
+use crate::checked::{ExpressionKind, Field, IntegerBase, Kind, ObjectPart, PathStep, Type};
 use crate::codes;
 use crate::constants::ConstantError;
+use crate::iteration::place;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants};
@@ -140,6 +141,35 @@ impl<'tree> Checker<'tree> {
 			return Some(value.at(span));
 		}
 		let value = self.present(value, "[…]")?;
+		let container = value.expression.clone();
+		body.selecting(|body, mark| {
+			let item = self.selected_item(body, value, index, span, writing)?;
+			let mut path = Vec::new();
+			if let Some(local) = place(&container, Some(&mut path)) {
+				self.check_reference(body, local, container.span)?;
+				// A write can find its item after the index has changed the length.
+				let measured = writing && path.iter().all(|p| matches!(p, PathStep::Field(..)));
+				if body.invalidated(&self.types, mark, local, &path, !measured) {
+					self.error(
+						codes::CONFLICTING_CHANGE,
+						"This index changes the place that it selects from. Compute it first with `let`",
+						self.span(index),
+					);
+					return None;
+				}
+			}
+			Some(item)
+		})
+	}
+
+	fn selected_item(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: Value,
+		index: usize,
+		span: SourceSpan,
+		writing: bool,
+	) -> Option<Value> {
 		let id = match value.value_type() {
 			Type::Function(_) if !writing => {
 				return Some(self.composition_slice(value, index, span)?.0);

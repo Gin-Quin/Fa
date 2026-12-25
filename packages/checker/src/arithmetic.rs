@@ -103,7 +103,10 @@ impl<'tree> Checker<'tree> {
 					.as_ref()
 					.map_or(wants, |left| Wants::Type(left.value_type()));
 				let expected = checker.key_set_wants(operand, other, intermediate);
-				let right = checker.value(body, operand, expected);
+				let held = value.as_ref().map(|left| left.expression.clone());
+				let right = checker.after_arguments(body, held.as_ref(), |checker, body| {
+					checker.value(body, operand, expected)
+				});
 				let destination = if position + 1 == operands.len() {
 					wants
 				} else {

@@ -1,0 +1,38 @@
+-- A call of the method common to every alternative has the effects of all of them.
+type Person = {
+	name: String
+	tags: Array<String>
+	function rename = (self, name: String) mutates self => {
+		self.name = name
+		self.tags.clear()
+	}
+}
+type Robot = {
+	id: Integer
+	tags: Array<String>
+	function rename = (self, name: String) => console.log(self.id, name)
+}
+function undeclared = (value: Person | Robot) => {
+	value.rename("a") -- error: EFF003
+}
+let fixed: Person | Robot = Robot { id = 1, tags = [] }
+fixed.rename("a") -- error: EFF007
+function change = (value: Person | Robot) mutates value => { value.rename("a") }
+mutable value: Person | Robot = Person { name = "Ana", tags = ["a"] }
+if value is Person {
+	value.tags = ["b"]
+	use tag = value.tags[0]
+	value.rename("b")
+}
+if value.tags.length > 0 {
+	use tag = value.tags[0]
+	value.rename("b")
+	console.log(tag) -- error: REF002
+}
+if value is Person {
+	change(value)
+	-- The function could have replaced the person.
+	console.log(value.name) -- error: E-NAR-1
+}
+mutable person = Person { name = "Ana", tags = [] }
+change(person) -- error: EFF007

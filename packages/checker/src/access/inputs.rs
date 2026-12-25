@@ -45,6 +45,7 @@ impl Checker<'_> {
 			} => branch(then_block) && else_block.as_ref().is_none_or(branch),
 			ExpressionKind::Catch { body, handler, .. } => branch(body) && branch(handler),
 			ExpressionKind::Fallback { left, right } => fresh(left) && fresh(right),
+			ExpressionKind::ObjectAlternative(_, value) => fresh(value),
 			ExpressionKind::Do(block) | ExpressionKind::Sequence(block) => branch(block),
 			ExpressionKind::Loop { body } => !body.any(
 				&mut |visit| matches!(visit, Visit::Statement(Statement::Break(Some(value))) if !fresh(value)),

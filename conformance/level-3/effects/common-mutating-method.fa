@@ -1,0 +1,62 @@
+-- A mutating method that every alternative of a union declares changes the value itself, through the
+-- method of its actual alternative.
+type Person = {
+	name: String
+	tags: Array<String>
+	function rename = (self, name: String): Integer mutates self => {
+		self.name = name
+		self.tags.push("person")
+		self.tags.length
+	}
+	function tag = (self): String in self.tags throws IndexError => try self.tags[0]
+}
+type Greeting = {
+	text: String
+	tags: Array<String>
+	function rename = (self, name: String): Integer mutates self.text => {
+		self.text = "Hello " + name
+		0
+	}
+	function tag = (self): String in self.tags throws IndexError => try self.tags[0]
+}
+type Wrapped = Union { First = Person, Second = Greeting }
+
+function first = (value: Person | Greeting): String => {
+	let found = value.tag() catch _ => return "none"
+	found
+}
+function change = (value: Person | Greeting, name: String) mutates value => {
+	console.log(value.rename(name))
+}
+mutable subject: Person | Greeting = Person { name = "Ana", tags = ["first"] }
+change(subject, "Zoe") -- prints: 2
+console.log(subject) -- prints: { name = "Zoe", tags = ["first", "person"] }
+console.log(subject.rename("Max")) -- prints: 3
+if subject is Person {
+	-- The place still stores the whole union.
+	change(subject, "Ivy") -- prints: 4
+}
+console.log(subject) -- prints: { name = "Ivy", tags = ["first", "person", "person", "person"] }
+subject = Greeting { text = "", tags = [] }
+change(subject, "Zoe") -- prints: 0
+console.log(subject) -- prints: { text = "Hello Zoe", tags = [] }
+
+mutable subjects: Array<Person | Greeting> = []
+subjects.push(Greeting { text = "", tags = ["g"] })
+subjects.push(Person { name = "Bob", tags = ["p"] })
+for item in subjects { item.rename("Lea") }
+console.log(subjects) -- prints: [{ text = "Hello Lea", tags = ["g"] }, { name = "Lea", tags = ["p", "person"] }]
+console.log(first(subjects[1]), first(subject)) -- prints: p none
+
+type Holder = { subject: Person | Greeting }
+function build = (): Holder => Holder { subject = Person { name = "Bob", tags = [] } }
+console.log(build().subject.rename("Ned")) -- prints: 1
+function greet = (): Greeting => Greeting { text = "", tags = [] }
+change(greet(), "Ned") -- prints: 0
+mutable holder: Holder = { subject = Person { name = "Bob", tags = [] } }
+holder.subject.rename("Eve")
+console.log(holder) -- prints: { subject = { name = "Eve", tags = ["person"] } }
+
+mutable wrapped: Wrapped = Wrapped.Second { text = "", tags = [] }
+wrapped.rename("Kim")
+console.log(wrapped) -- prints: Wrapped.Second { text = "Hello Kim", tags = [] }

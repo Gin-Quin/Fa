@@ -355,6 +355,8 @@ impl<'tree> Checker<'tree> {
 		let mut result = None;
 		for (member, method, function) in methods {
 			body.facts = before.clone();
+			let test = self.alternative_test(body, local, member, span)?;
+			body.facts = before.outcomes(&test.condition()).0;
 			let mut branch = Supplied {
 				gathered: supplied.gathered.clone(),
 				locals: supplied.locals.clone(),
@@ -363,8 +365,8 @@ impl<'tree> Checker<'tree> {
 			};
 			let value = method.receiver(Value::new(ExpressionKind::Local(local), member, span));
 			parameters[0].1 = self.functions[function.0 as usize].parameters()[0].value_type?;
-			branch.locals[0] =
-				Some(self.bind_argument(body, parameters[0].1, value, &mut branch.statements)?);
+			// The method can change its receiver, or return a place inside it.
+			branch.locals[0] = Some(self.borrow_argument(body, value, &mut branch.statements)?);
 			let call = self.complete_call(body, function, span, &parameters, branch)?;
 			body.rejoin(exits);
 			exits = Some(body.facts.clone());
@@ -376,9 +378,12 @@ impl<'tree> Checker<'tree> {
 			calls.push((member, call));
 		}
 		let result = result?.value_type.unwrap_or(Type::Never);
+		// The alternative is known before any of these calls changes it.
+		let after = std::mem::replace(&mut body.facts, before);
 		let mut block = self
 			.select_alternative(body, local, calls, result, span)?
 			.into_block();
+		body.facts = after;
 		block.block.statements.splice(..0, supplied.statements);
 		block.effects = supplied.effects.then(block.effects);
 		Some(block.into_value(span))

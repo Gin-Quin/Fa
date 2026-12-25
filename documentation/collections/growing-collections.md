@@ -197,7 +197,7 @@ The [checker](../../packages/checker/src/tables.rs) keeps the growing kinds dist
 
 ### Level 3
 
-[Effects on capacity and length](../../conformance/level-3/effects/capacity.fa) remain distinct through a stored function. Reserving space keeps the item references and the length proof. A push can change the length while preserving existing references. The [checker](../../packages/checker/tests/cases/effects/capacity.fa) rejects a push in a function that declares only a capacity change.
+[Effects on capacity and length](../../conformance/level-3/references/growing-items.fa) remain distinct through a stored function. Reserving space keeps the item references and the length proof. A push can change the length while preserving existing references. The [checker](../../packages/checker/tests/cases/effects/capacity.fa) rejects a push in a function that declares only a capacity change.
 
 ### Later work
 

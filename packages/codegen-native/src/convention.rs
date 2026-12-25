@@ -2,17 +2,30 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use fa_ir::{Function, Ownership, Type};
+use fa_ir::{Function, FunctionType, Ownership, Type};
 
 use crate::layout::Layout;
 use crate::llvm::{Machine, Word, list, quoted};
 
 pub struct Convention {
+	/// The symbol of the function, or the register that holds its address.
 	pub symbol: String,
+	/// Whether the function comes from a function value, with its environment.
+	has_environment: bool,
 	pub result: Return,
 	/// Whether the function gives the status of the call. Its result then goes to a slot.
 	pub fails: bool,
+	/// Whether a failure of another call can cross this one: the function can receive a callback
+	/// that brings it.
+	pub is_crossed: bool,
 	parameters: Vec<Machine>,
+}
+
+/// The addresses that a function receives before its arguments, when it needs them.
+pub struct Slots {
+	pub environment: Word,
+	pub result: Word,
+	pub error: Word,
 }
 
 /// Where the result of a call goes.
@@ -26,14 +39,32 @@ pub enum Return {
 
 impl Convention {
 	pub fn of(function: &Function) -> Self {
-		let fails = function.errors.is_some();
 		let parameters = function.parameters().iter();
+		let is_crossed = (parameters.clone()).any(|local| holds_function(&local.value_type));
+		let fails = is_crossed || function.errors.is_some();
 		Self {
 			symbol: quoted("@", &format!("fa.{}", function.name)),
+			has_environment: false,
 			result: Return::of(&function.result, fails),
 			fails,
+			is_crossed,
 			parameters: parameters
 				.map(|local| parameter(local.ownership, &local.value_type))
+				.collect(),
+		}
+	}
+
+	/// How to call a function value, whose code is at this address.
+	pub fn of_value(code: String, signature: &FunctionType) -> Self {
+		let parameters = signature.parameters.iter();
+		Self {
+			symbol: code,
+			has_environment: true,
+			result: Return::of(&signature.result, true),
+			fails: true,
+			is_crossed: true,
+			parameters: parameters
+				.map(|given| parameter(given.ownership, &given.value_type))
 				.collect(),
 		}
 	}
@@ -51,6 +82,42 @@ impl Convention {
 	/// The address where the function writes the error that leaves it.
 	pub fn error_slot() -> Word {
 		Word::pointer("%.error")
+	}
+
+	/// The address of what a function value captured.
+	pub fn environment() -> Word {
+		Word::pointer("%.environment")
+	}
+
+	/// The slots as the function receives them.
+	pub fn own_slots() -> Slots {
+		Slots {
+			environment: Self::environment(),
+			result: Self::result_slot(),
+			error: Self::error_slot(),
+		}
+	}
+
+	/// The arguments as the function receives them.
+	pub fn own_arguments(&self) -> impl Iterator<Item = Word> {
+		(self.parameters.iter().enumerate())
+			.map(|(position, machine)| Word::new(*machine, Self::argument(position)))
+	}
+
+	/// Everything that the function receives, in order.
+	fn inputs(&self, slots: Slots, arguments: impl IntoIterator<Item = Word>) -> Vec<Word> {
+		let slots = [
+			self.has_environment.then_some(slots.environment),
+			(self.fails || self.result == Return::Slot).then_some(slots.result),
+			self.fails.then_some(slots.error),
+		];
+		slots.into_iter().flatten().chain(arguments).collect()
+	}
+
+	/// A call of the function.
+	pub fn call(&self, slots: Slots, arguments: impl IntoIterator<Item = Word>) -> String {
+		let inputs = self.inputs(slots, arguments);
+		format!("call {} {}({})", self.answer(), self.symbol, list(&inputs))
 	}
 
 	/// What LLVM calls the result.
@@ -83,22 +150,36 @@ fn parameter(ownership: Ownership, value_type: &Type) -> Machine {
 	}
 }
 
+/// Whether a value can hold a function, in the parts that it owns.
+fn holds_function(value_type: &Type) -> bool {
+	fn search(value_type: &Type, entered: &mut Vec<usize>) -> bool {
+		match value_type {
+			Type::Function(_) => true,
+			Type::Recursive(entry) if entered.contains(&entry.index()) => false,
+			Type::Recursive(entry) => {
+				entered.push(entry.index());
+				search(value_type.unfold(), entered)
+			}
+			Type::Record(fields) => (fields.iter()).any(|field| search(&field.value_type, entered)),
+			Type::Tagged(member) => member.data().is_some_and(|data| search(data, entered)),
+			Type::Union(parts) => parts.iter().any(|part| search(part, entered)),
+			Type::Array(item) | Type::Set(item) | Type::Map(item) => search(item, entered),
+			_ => false,
+		}
+	}
+	search(value_type, &mut Vec::new())
+}
+
 /// The function as its definition starts.
 impl Display for Convention {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
-		let slots = [
-			(self.fails || self.result == Return::Slot).then(Self::result_slot),
-			self.fails.then(Self::error_slot),
-		];
-		let parameters = (self.parameters.iter().enumerate())
-			.map(|(position, machine)| Word::new(*machine, Self::argument(position)));
-		let parameters: Vec<_> = slots.into_iter().flatten().chain(parameters).collect();
 		let answer = self.answer();
+		let inputs = self.inputs(Self::own_slots(), self.own_arguments());
 		write!(
 			output,
 			"internal {answer} {}({})",
 			self.symbol,
-			list(&parameters)
+			list(&inputs)
 		)
 	}
 }

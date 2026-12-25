@@ -1,11 +1,7 @@
 level-1/release-arithmetic.ir
-level-2/closures.ir
 level-3/children.ir
 level-3/forward.ir
 level-3/live-read.ir
 level-3/mutable-capture.ir
-level-3/mutable-parameter.ir
-level-3/owned-argument.ir
-level-3/ownership.ir
 level-3/recursive.ir
 level-3/variadic.ir

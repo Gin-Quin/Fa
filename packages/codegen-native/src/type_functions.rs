@@ -37,10 +37,13 @@ pub enum TypeFunction {
 	Put(Type),
 	/// Adds the text of a value to the text under construction. `void (ptr value)`.
 	Print(Context, Type),
-	/// Ends the program after an operation on two integers with these registers.
-	/// `void (i32 operator, left, right, ptr type name, ptr location)`.
+	/// The entry of a function value that captured the first parameters of a function: the
+	/// convention of a [`FunctionType`](fa_ir::FunctionType) with the others.
+	Closure(FunctionId, usize),
 	/// Calls a destructor for the value at an address. `void (ptr value)`.
 	Destroy(FunctionId),
+	/// Ends the program after an operation on two integers with these registers.
+	/// `void (i32 operator, left, right, ptr type name, ptr location)`.
 	StopOverflow([Number; 2]),
 }
 
@@ -75,6 +78,7 @@ impl Display for TypeFunction {
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
 			Self::Print(Context::Inside, value_type) => format!("print inside {value_type}"),
 			Self::Destroy(destructor) => format!("destroy {}", destructor.index()),
+			Self::Closure(function, captured) => format!("closure {} with {captured}", function.0),
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
 		output.write_str(&quoted("@", &name))
@@ -83,6 +87,9 @@ impl Display for TypeFunction {
 
 impl TypeFunction {
 	pub fn write(&self, module: &mut Module<'_>) -> Result<()> {
+		if let Self::Closure(function, captured) = self {
+			return module.write_closure(*function, *captured, self.to_string());
+		}
 		let mut writer = module.writer();
 		let [first, second] = ["%.first", "%.second"].map(Word::pointer);
 		let (result, parameters) = match self {
@@ -130,6 +137,7 @@ impl TypeFunction {
 				writer.close("ret void");
 				("void", first.to_string())
 			}
+			Self::Closure(..) => unreachable!("written above"),
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 		};
 		writer.finish(format_args!("internal {result} {self}({parameters})"));
@@ -191,6 +199,10 @@ impl Writer<'_, '_> {
 			}
 			Type::Array(_) | Type::Bytes | Type::Set(_) | Type::Map(_) => {
 				self.release_items(value_type, address)
+			}
+			Type::Function(_) => {
+				self.release_function(address);
+				Ok(())
 			}
 			Type::Selection(selection) => {
 				let view = self.offset(address, VIEW_OFFSET);
@@ -308,6 +320,10 @@ impl Writer<'_, '_> {
 			},
 			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
 				self.transfer_items(transfer, from, source, to, target)
+			}
+			(Type::Function(_), _) if from == to => {
+				self.copy_function(source, target);
+				Ok(())
 			}
 			(Type::Selection(selection), Type::Selection(_)) => {
 				self.copy_bytes(source, target, VIEW_OFFSET);

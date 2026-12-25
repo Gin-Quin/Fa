@@ -75,7 +75,7 @@ impl Writer<'_, '_> {
 
 	fn print_member(&mut self, members: &[Member], value: &Word) {
 		// The value is one of the members, so the null address never remains.
-		let mut text = Word::pointer("null");
+		let mut text = Word::null();
 		for member in members {
 			let name = self.module.text(&member.name);
 			let is = self.result(BOOLEAN, format_args!("icmp eq {value}, {}", member.value));
@@ -118,6 +118,10 @@ impl Writer<'_, '_> {
 					data.map_or(Ok(()), |data| self.print_data(data, address))
 				}
 			},
+			Type::Function(_) => {
+				self.print_literal("<function>");
+				Ok(())
+			}
 			Type::Array(_) | Type::Bytes | Type::Set(_) | Type::Map(_) => {
 				self.print_items(value_type, address)
 			}

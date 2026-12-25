@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use fa_ir::{Function, FunctionId, Kind, LocalId, Operand, Ownership, Place, Statement, Type};
 
 use crate::calls::Ending;
-use crate::convention::Convention;
+use crate::convention::{Convention, Slots};
 use crate::function::Body;
 use crate::layout::Layout;
-use crate::llvm::{BOOLEAN, Machine, Word, list};
+use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
 use crate::runtime::{self, WORD};
 use crate::type_functions::TypeFunction;
@@ -79,7 +79,7 @@ impl<'a> Body<'_, 'a> {
 			self.set_live(place.local, true);
 		}
 		for (_, slot) in self.holes(place) {
-			self.writer.store(&Word::pointer("null"), &slot);
+			self.writer.store(&Word::null(), &slot);
 		}
 	}
 
@@ -219,16 +219,13 @@ impl Writer<'_, '_> {
 			Some(machine) => self.load(machine, address),
 			None => address.clone(),
 		};
-		let nowhere = convention
-			.fails
-			.then(|| [(); 2].map(|()| Word::pointer("null")));
-		let arguments: Vec<_> = (nowhere.into_iter().flatten()).chain([argument]).collect();
-		self.emit(format_args!(
-			"call {} {}({})",
-			convention.answer(),
-			convention.symbol,
-			list(&arguments)
-		));
+		// It gives nothing and cannot fail.
+		let slots = Slots {
+			environment: Word::null(),
+			result: Word::null(),
+			error: Word::null(),
+		};
+		self.emit(convention.call(slots, [argument]));
 	}
 }
 

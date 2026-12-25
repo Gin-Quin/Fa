@@ -152,7 +152,7 @@ impl<'a> Body<'_, 'a> {
 		if stored.has_none() {
 			self.writer.module.none(stored)
 		} else {
-			Word::pointer("null")
+			Word::null()
 		}
 	}
 

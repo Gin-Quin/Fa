@@ -4,3 +4,27 @@ use start = growing[0]
 growing.push(30)
 start = 11
 console.log(growing, start) -- prints: [11, 20, 30] 11
+
+function reserveRows = (rows: GrowingArray<Integer>) mutates rows.capacity => {
+	rows.reserve(10)
+}
+function grow = (rows: GrowingArray<Integer>) mutates rows.length => {
+	reserveRows(rows)
+	rows.push(3)
+}
+mutable rows: GrowingArray<Integer> = [2]
+use first = rows[0]
+let reserveMore = reserveRows
+reserveMore(rows)
+console.log(first, rows[0])
+grow(rows)
+console.log(first, rows)
+-- prints: 2 2
+-- prints: 2 [2, 3]
+
+mutable slots: InlineArray<Integer, 4> = [1]
+use slot = slots[0]
+slots.push(2)
+slot += 3
+console.log(slot, slots)
+-- prints: 4 [4, 2]

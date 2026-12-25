@@ -1,6 +1,6 @@
 //! The operations of the IR: the right side of a declaration or of an assignment.
 
-use fa_ir::{BinaryOperator, Integer, Operand, Overflow, Type, UnaryOperator, Value};
+use fa_ir::{BinaryOperator, Field, Integer, Kind, Operand, Overflow, Type, UnaryOperator, Value};
 use fa_operations::integers::Operator;
 
 use crate::comparison::Equality;
@@ -21,10 +21,7 @@ impl Body<'_, '_> {
 		if let Some((record, operands)) = value.constructor(to) {
 			let start = self.writer.select(to, record.kind(), target);
 			return match record.value_type {
-				Type::Record(fields) => moves_last(operands).try_for_each(|(index, operand)| {
-					let place = self.writer.offset(&start, field_offset(fields, index));
-					self.store_operand(operand, &fields[index].value_type, &place)
-				}),
+				Type::Record(fields) => self.store_fields(operands, fields, &start),
 				Type::Tagged(member) => (operands.iter().zip(member.data()))
 					.try_for_each(|(operand, data)| self.store_operand(operand, data, &start)),
 				Type::Array(_) => self.create_array(record.value_type, operands, &start),
@@ -45,6 +42,10 @@ impl Body<'_, '_> {
 				self.store_new(from, to, target, |body, place| {
 					body.call(call, Some(place)).map(|_| ())
 				})
+			}
+			Value::Closure(id, captures) => {
+				let function = self.writer.select(to, Kind::Function, target);
+				self.create_closure(*id, captures, &function)
 			}
 			Value::Select(selected) => self.select(selected.as_deref(), to, target),
 			Value::Module(id) => {
@@ -133,6 +134,19 @@ impl Body<'_, '_> {
 				self.writer.store_as(result, &from, to, target)
 			}
 		}
+	}
+
+	/// Writes the fields of a new record.
+	pub fn store_fields(
+		&mut self,
+		operands: &[Operand],
+		fields: &[Field],
+		record: &Word,
+	) -> Result<()> {
+		moves_last(operands).try_for_each(|(index, operand)| {
+			let place = self.writer.offset(record, field_offset(fields, index));
+			self.store_operand(operand, &fields[index].value_type, &place)
+		})
 	}
 
 	/// The result of an operation, or `none` when it does not fit.

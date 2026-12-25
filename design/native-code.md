@@ -90,7 +90,7 @@ Generated code finds, copies, moves, releases and compares the items. The runtim
 
 ### Unions
 
-A store between two unions finds the alternative by its tag, converts the payload and writes the tag of the destination. A narrowing trusts the proof of the checker and reads the payload directly.
+A store between two unions finds the alternative by its tag, converts the payload and writes the tag of the destination. An integer that enters a union with an ordinary and a [wide](intermediate-representation.md#23-types) integer goes to the alternative of its own kind, or to the other one when it is outside its range. A narrowing trusts the proof of the checker and reads the payload directly.
 
 ## 4. Functions
 

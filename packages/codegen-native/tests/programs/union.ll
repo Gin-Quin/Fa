@@ -3,24 +3,6 @@ declare ptr @fa_text_copy(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
-define internal void @"copy Int8 to Int53 | String | None"(ptr %.first, ptr %.second) #0 {
-	store i8 0, ptr %.second
-	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
-	%.2 = load i8, ptr %.first
-	%.3 = sext i8 %.2 to i64
-	store i64 %.3, ptr %.1
-	ret void
-}
-
-define internal void @"copy String to Int53 | String | None"(ptr %.first, ptr %.second) #0 {
-	store i8 1, ptr %.second
-	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
-	%.2 = load ptr, ptr %.first
-	%.3 = call ptr @fa_text_copy(ptr %.2)
-	store ptr %.3, ptr %.1
-	ret void
-}
-
 define internal void @"copy Int8 | String to Int53 | String | None"(ptr %.first, ptr %.second) #0 {
 	%.1 = load i8, ptr %.first
 	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
@@ -28,10 +10,18 @@ define internal void @"copy Int8 | String to Int53 | String | None"(ptr %.first,
 .6:
 	unreachable
 .4:
-	call void @"copy Int8 to Int53 | String | None"(ptr %.2, ptr %.second)
+	%.7 = load i8, ptr %.2
+	store i8 0, ptr %.second
+	%.8 = getelementptr inbounds i8, ptr %.second, i64 8
+	%.9 = sext i8 %.7 to i64
+	store i64 %.9, ptr %.8
 	br label %.3
 .5:
-	call void @"copy String to Int53 | String | None"(ptr %.2, ptr %.second)
+	%.10 = load ptr, ptr %.2
+	%.11 = call ptr @fa_text_copy(ptr %.10)
+	store i8 1, ptr %.second
+	%.12 = getelementptr inbounds i8, ptr %.second, i64 8
+	store ptr %.11, ptr %.12
 	br label %.3
 .3:
 	ret void

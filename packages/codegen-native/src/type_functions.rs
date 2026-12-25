@@ -7,6 +7,7 @@ use std::fmt::{self, Display, Formatter};
 
 use fa_ir::{Kind, Type};
 
+use crate::integers::Bounded;
 use crate::layout::{Layout, Number, TAG, field_offset, integers, payload_offset};
 use crate::llvm::{BOOLEAN, Word, quoted};
 use crate::module::{Module, Writer};
@@ -158,17 +159,15 @@ impl Writer<'_, '_> {
 		to: &Type,
 		target: &Word,
 	) -> Result<()> {
-		let (before, after) = (Layout::of(from), Layout::of(to));
-		if let (Some(machine), Some(_)) = (before.scalar, after.scalar) {
+		let before = Layout::of(from);
+		if let Some(machine) = before.scalar {
 			let mut value = self.load(machine, source);
 			match transfer {
 				Transfer::Copy => value = self.copy(value, from)?,
 				Transfer::Move if before.managed => self.clear(source, before.size),
 				Transfer::Move => {}
 			}
-			let value = self.convert(value, from, to)?;
-			self.store(&value, target);
-			return Ok(());
+			return self.store_as(value, from, to, target);
 		}
 		if from == to && (transfer == Transfer::Move || !before.managed) {
 			self.copy_bytes(source, target, before.size);
@@ -251,16 +250,61 @@ impl Writer<'_, '_> {
 
 	/// Writes a scalar, which the target then owns, as a value of `to`.
 	pub fn store_as(&mut self, value: Word, from: &Type, to: &Type, target: &Word) -> Result<()> {
-		if let Type::Union(alternatives) = to {
-			let Some(tag) = pair(from, from, to) else {
-				return unsupported(format_args!("storing {from} in {to}"));
+		let Type::Union(alternatives) = to else {
+			let value = self.convert(value, from, to)?;
+			self.store(&value, target);
+			return Ok(());
+		};
+		let Some(tag) = pair(from, from, to) else {
+			return unsupported(format_args!("storing {from} in {to}"));
+		};
+		// The value decides between two integer alternatives.
+		if to.both_integer_kinds()
+			&& let (Type::Integer(given), Type::Integer(range)) = (from, &alternatives[tag])
+			&& !range.includes(*given)
+		{
+			let other = (alternatives.iter().enumerate())
+				.position(|(other, part)| other != tag && matches!(part, Type::Integer(_)));
+			let bounded = Bounded {
+				word: value.clone(),
+				range: *given,
 			};
-			self.store(&Word::new(TAG, tag), target);
-			let payload = self.offset(target, payload_offset(to));
-			return self.store_as(value, from, &alternatives[tag], &payload);
+			let fits = self.is_in(&bounded, *range);
+			return self.choose(fits, |writer, fits| {
+				let tag = if fits { tag } else { other.expect("two kinds") };
+				writer.store_alternative(value.clone(), from, to, tag, target)
+			});
 		}
-		let value = self.convert(value, from, to)?;
-		self.store(&value, target);
+		self.store_alternative(value, from, to, tag, target)
+	}
+
+	fn store_alternative(
+		&mut self,
+		value: Word,
+		from: &Type,
+		to: &Type,
+		tag: usize,
+		target: &Word,
+	) -> Result<()> {
+		self.store(&Word::new(TAG, tag), target);
+		let payload = self.offset(target, payload_offset(to));
+		self.store_as(value, from, &to.alternatives()[tag], &payload)
+	}
+
+	/// Runs `write` for a condition that holds and for one that does not.
+	pub fn choose(
+		&mut self,
+		condition: Word,
+		mut write: impl FnMut(&mut Self, bool) -> Result<()>,
+	) -> Result<()> {
+		let [holds, fails, end] = [(); 3].map(|()| self.label());
+		self.branch(&condition, &holds, &fails);
+		for (label, answer) in [(holds, true), (fails, false)] {
+			self.place(&label);
+			write(self, answer)?;
+			self.jump(&end);
+		}
+		self.place(&end);
 		Ok(())
 	}
 

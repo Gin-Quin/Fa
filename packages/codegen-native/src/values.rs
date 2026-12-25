@@ -97,15 +97,13 @@ impl Body<'_, '_> {
 	fn store_tested(&mut self, operation: &Operation, to: &Type, target: &Word) -> Result<()> {
 		let range = to.integer_range().expect("validated destination");
 		let (result, fits) = self.writer.tested(operation, range);
-		let [exact, overflow, end] = [(); 3].map(|()| self.writer.label());
-		self.writer.branch(&fits, &exact, &overflow);
-		self.writer.place(&exact);
-		(self.writer).store_as(result, &Type::Integer(range), to, target)?;
-		self.writer.jump(&end);
-		self.writer.place(&overflow);
-		self.writer.store_empty(&Type::None, to, target)?;
-		self.writer.place(&end);
-		Ok(())
+		self.writer.choose(fits, |writer, fits| {
+			if fits {
+				writer.store_as(result.clone(), &Type::Integer(range), to, target)
+			} else {
+				writer.store_empty(&Type::None, to, target)
+			}
+		})
 	}
 
 	fn call_into(&mut self, call: &fa_ir::Call, target: &Word) -> Result<()> {

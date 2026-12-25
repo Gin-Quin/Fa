@@ -72,6 +72,11 @@ impl<'a> Body<'_, 'a> {
 
 	/// The scalar of type `to` that a place holds. The place still owns it.
 	pub fn load(&mut self, address: &Word, from: &Type, to: &Type) -> Result<Word> {
+		if from.both_integer_kinds() {
+			let slot = self.writer.temporary(to);
+			(self.writer).transfer(Transfer::Copy, from, address, to, &slot)?;
+			return self.load(&slot, to, to);
+		}
 		if let Type::Union(_) = from {
 			let Some((part, _)) = from.shared(to).next() else {
 				return unsupported(format_args!("reading {to} in {from}"));
@@ -152,8 +157,7 @@ impl<'a> Body<'_, 'a> {
 	}
 
 	fn store_constant(&mut self, constant: &Constant, to: &Type, target: &Word) -> Result<()> {
-		let from = constant.value_type();
-		let (_, part) = from.shared(to).next().expect("validated constant");
+		let part = receiver(constant, to);
 		if Layout::of(part).scalar.is_none() {
 			return self.writer.store_empty(part, to, target);
 		}
@@ -170,5 +174,23 @@ impl<'a> Body<'_, 'a> {
 			(Constant::String(text), Type::String) => self.writer.module.text(text),
 			_ => return unsupported(format_args!("the constant {constant:?} in {to}")),
 		})
+	}
+}
+
+/// The alternative of `to` that a constant enters.
+fn receiver<'t>(constant: &Constant, to: &'t Type) -> &'t Type {
+	let given = constant.value_type();
+	let kind = given.kind().expect("a value");
+	let part = to.alternative(kind).or_else(|| to.numeric());
+	let part = part.expect("validated constant");
+	let holds = |part: &&Type| match (constant, part) {
+		(Constant::Integer(value), Type::Integer(range)) => range.contains(*value),
+		_ => false,
+	};
+	// Its value decides between two integer alternatives.
+	let other = to.alternatives().iter().find(holds);
+	match other {
+		Some(other) if to.both_integer_kinds() && !holds(&part) => other,
+		_ => part,
 	}
 }

@@ -13,9 +13,6 @@ level-1/array-stack.ir
 level-1/array-views.ir
 level-1/boolean-conditionals.ir
 level-1/bytes.ir
-level-1/enumeration-printing.ir
-level-1/enumeration-union.ir
-level-1/enumeration-values.ir
 level-1/flags.ir
 level-1/float-arithmetic.ir
 level-1/float-comparisons.ir
@@ -49,7 +46,6 @@ level-1/string-search.ir
 level-1/string-slices.ir
 level-1/string-surrogate-halves.ir
 level-1/string-units-rejoined.ir
-level-1/tagged-data.ir
 level-1/tagged-mixed.ir
 level-1/tagged-objects.ir
 level-1/tagged-shapes.ir

@@ -270,6 +270,15 @@ impl Writer<'_, '_> {
 		self.resize(value, Number { bits, signed: true }, to)
 	}
 
+	pub fn is_in(&mut self, value: &Bounded, target: Range) -> Word {
+		let room = room([value.range, target]);
+		let exact = Exact {
+			word: self.resize(&value.word, value.number(), room),
+			range: value.range,
+		};
+		self.within(&exact, target)
+	}
+
 	fn within(&mut self, exact: &Exact, target: Range) -> Word {
 		let mut within = Word::boolean(true);
 		for (possible, test, end) in [

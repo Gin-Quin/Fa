@@ -1,6 +1,6 @@
 //! Printing: each value adds its text to the one under construction.
 
-use fa_ir::{Field, Kind, Range, Record, Type, field_names, is_tuple, tag_label};
+use fa_ir::{Field, Kind, Member, Range, Record, Type, field_names, is_tuple, tag_label};
 
 use crate::integers::Bounded;
 use crate::layout::{Layout, Number, field_offset};
@@ -46,6 +46,7 @@ impl Writer<'_, '_> {
 				self.call(&runtime::PRINT_WIDE_INTEGER, &[value]);
 			}
 			Type::Boolean => self.print_choice(&value, "true", "false"),
+			Type::Enumeration(members) => self.print_member(members, &value),
 			_ => return unsupported(format_args!("printing {value_type}")),
 		}
 		Ok(())
@@ -55,6 +56,18 @@ impl Writer<'_, '_> {
 		let [yes, no] = [yes, no].map(|text| self.module.text(text));
 		let choice = format!("select {condition}, {yes}, {no}");
 		let text = self.result(Machine::Pointer, choice);
+		self.call(&runtime::PRINT_TEXT, &[text]);
+	}
+
+	fn print_member(&mut self, members: &[Member], value: &Word) {
+		// The value is one of the members, so the null address never remains.
+		let mut text = Word::pointer("null");
+		for member in members {
+			let name = self.module.text(&member.name);
+			let is = self.result(BOOLEAN, format_args!("icmp eq {value}, {}", member.value));
+			let choice = format!("select {is}, {name}, {text}");
+			text = self.result(Machine::Pointer, choice);
+		}
 		self.call(&runtime::PRINT_TEXT, &[text]);
 	}
 

@@ -1,10 +1,39 @@
 # Compiler journal
 
-[Level 3 progress](tasks/Implement%20language%20level%203.md#progress) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
+[Level 3 results](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
 ## 2026-12-25
+
+### Level 3 complete
+
+**Checkpoint** `64a1634b9` · Rust formatting and Clippy passed · 908 tests passed · 297 passed in release mode across the six compiler components · the optional parser stress test passed separately
+
+The [level 3 record](tasks/Implement%20language%20level%203.md) groups the completed work by feature. The [cleanup project](../conformance/modules/level-3/cleanup/main.fa) starts two resources in dependency order, replaces one from another file and closes the rest at the end of the program, through `fa compiler interpret`, `fa run` and the output of `fa build` on Bun.
+
+| Suite | Verified at this checkpoint |
+| --- | --- |
+| [Fa conformance](../conformance/README.md) | Level 3 adds 342 single-file programs and 7 projects. Of these, 302 run on the interpreter and both JavaScript styles on Bun. The other 47 check errors at the expected file and line. Every accepted program gives the same output with overflow checks disabled. |
+| [IR conformance](../conformance/ir/level-3/) | The 26 new programs bring the total to 243. |
+| Generated programs | 22,359 accepted programs printed what a Python model of the same program prints, on the interpreter and on Bun. They cover references and effects, resources and destruction, and map entries. |
+| [Documentation](tasks/Review%20level%203%20diagnostics%20and%20implementation%20notes.md) | The website passed type, snippet and article checks and built. No internal link of the repository is missing its destination. |
+| [Legacy review](../conformance/README.md#admitting-a-legacy-program) | `fa check` completed on all 5,014 files and accepted 1,139. The interpreter and `fa run` agree on 1,133. The other 6 exceed the time, stack or memory limit of one engine. |
+
+Two audits and the generated programs looked for wrong answers after the features were complete. Each defect has a case that fails without its correction.
+
+| Area | Corrected |
+| --- | --- |
+| Operands held by an operation | A [module value](../conformance/level-3/references/held-receivers.foreign.fa) assigned by a later argument, and the map of an assignment while its key runs, are refused. A spread copies its fields where it is written. |
+| Places selected by a call | A method can change [the entry or the reference](../conformance/level-3/references/selected-receivers.fa) that a call returns. An operation that holds a map entry accepts [a write of another key](../conformance/level-3/references/held-entries.fa). |
+| Local functions | They bind their arguments and [defaults](../conformance/level-3/references/structure-defaults.fa) like functions of a file. Each instance of a generic one reads the current captures. |
+| Callbacks | A built-in method checks its callback like any call. A function that [only stores its callback](../conformance/level-3/effects/registered-handlers.fa) does not run it. |
+| Copies | `copy` to [another representation](../conformance/level-3/moves/converted-collections.fa) leaves its source usable. |
+| Termination | The check of a loop that calls a function with an error always ends. |
+
+The programs that remain refused although they are safe are in [a separate task](tasks/Accept%20more%20safe%20references%20and%20effects.md), each with the form to write today.
+
+[Level 4](tasks/Implement%20language%20level%204.md) can start with native code from the same IR. The CLI target remains Bun.
 
 ### Level 3 ownership and local references
 

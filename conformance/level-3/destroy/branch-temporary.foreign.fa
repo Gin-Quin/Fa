@@ -61,16 +61,20 @@ pass(false)
 -- prints: [{ text = "plain" }]
 
 function leave = (id: Integer) => {
-	show(loop {
-		if id == 0 { break plain() }
-		if id == 1 { break make(20) }
-		break relabel(make(21))
-	})
+	show(
+		loop {
+			if id == 0 { break plain() }
+			if id == 1 { break make(20) }
+			break relabel(make(21))
+		}
+	)
 	mutable round = 0
-	show(loop {
-		round += 1
-		break [make(30 + round), if round < 3 { continue } else { make(40) }][0]
-	})
+	show(
+		loop {
+			round += 1
+			break [make(30 + round), if round < 3 { continue } else { make(40) }][0]
+		}
+	)
 }
 leave(0)
 -- prints: show plain

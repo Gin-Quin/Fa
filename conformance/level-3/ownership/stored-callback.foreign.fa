@@ -33,10 +33,10 @@ function bound = (action: () => Void): Action => {
 
 do {
 	let file = File { name = "a" }
-	direct(() => console.log(file.name))() -- error: MEM003
-	nested(() => console.log(file.name))() -- error: MEM003
-	named(() => console.log(file.name)) -- error: MEM003
-	generic(() => console.log(file.name))() -- error: MEM003
+	direct(() => console.log(file.name))()    -- error: MEM003
+	nested(() => console.log(file.name))()    -- error: MEM003
+	named(() => console.log(file.name))       -- error: MEM003
+	generic(() => console.log(file.name))()   -- error: MEM003
 	defaulted(() => console.log(file.name))() -- error: MEM003
-	bound(() => console.log(file.name))() -- error: MEM003
+	bound(() => console.log(file.name))()     -- error: MEM003
 }

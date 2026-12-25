@@ -7,8 +7,8 @@ function trace = (value: Integer): Integer => {
 mutable first = 1
 first = 3
 mutable second = trace(first + 1) -- prints: start 4
-console.log("between") -- prints: between
-let third = trace(second + 1) -- prints: start 5
+console.log("between")            -- prints: between
+let third = trace(second + 1)     -- prints: start 5
 function sum = (): Integer => first + second + third
 console.log(sum()) -- prints: 12
 

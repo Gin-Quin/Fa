@@ -24,7 +24,8 @@ function insert = (tree: Tree, value: Integer) mutates tree => {
 		}
 	}
 }
-function sum = (tree: Tree?): Integer => if tree is none { 0 } else { sum(tree.left) + tree.value + sum(tree.right) }
+function sum = (tree: Tree?): Integer =>
+	if tree is none { 0 } else { sum(tree.left) + tree.value + sum(tree.right) }
 
 mutable list = Node { value = 1, next = none }
 append(list, 2)

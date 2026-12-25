@@ -29,8 +29,8 @@ function change = (value: Person | Greeting, name: String) mutates value => {
 	console.log(value.rename(name))
 }
 mutable subject: Person | Greeting = Person { name = "Ana", tags = ["first"] }
-change(subject, "Zoe") -- prints: 2
-console.log(subject) -- prints: { name = "Zoe", tags = ["first", "person"] }
+change(subject, "Zoe")             -- prints: 2
+console.log(subject)               -- prints: { name = "Zoe", tags = ["first", "person"] }
 console.log(subject.rename("Max")) -- prints: 3
 if subject is Person {
 	-- The place still stores the whole union.
@@ -39,13 +39,13 @@ if subject is Person {
 console.log(subject) -- prints: { name = "Ivy", tags = ["first", "person", "person", "person"] }
 subject = Greeting { text = "", tags = [] }
 change(subject, "Zoe") -- prints: 0
-console.log(subject) -- prints: { text = "Hello Zoe", tags = [] }
+console.log(subject)   -- prints: { text = "Hello Zoe", tags = [] }
 
 mutable subjects: Array<Person | Greeting> = []
 subjects.push(Greeting { text = "", tags = ["g"] })
 subjects.push(Person { name = "Bob", tags = ["p"] })
 for item in subjects { item.rename("Lea") }
-console.log(subjects) -- prints: [{ text = "Hello Lea", tags = ["g"] }, { name = "Lea", tags = ["p", "person"] }]
+console.log(subjects)                           -- prints: [{ text = "Hello Lea", tags = ["g"] }, { name = "Lea", tags = ["p", "person"] }]
 console.log(first(subjects[1]), first(subject)) -- prints: p none
 
 type Holder = { subject: Person | Greeting }

@@ -15,7 +15,7 @@ function main = () => {
 	age(people, 10)
 	console.log(kept, ages, people.get(0)) -- prints: { name = "Ana", age = 1 } 2 { name = "Ana", age = 11 }
 	let first = people.get(0)
-	replace(people, first) -- prints: { name = "Ana", age = 11 }
+	replace(people, first)            -- prints: { name = "Ana", age = 11 }
 	console.log(first, people.get(0)) -- prints: { name = "Ana", age = 11 } none
 }
 main()

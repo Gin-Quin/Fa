@@ -11,7 +11,7 @@ do {
 	mutable list = [1]
 	function show = () => console.log(file.name)
 	function count = () => console.log(list)
-	actions.push(() => show()) -- error: MEM003
+	actions.push(() => show())  -- error: MEM003
 	actions.push(() => count()) -- error: MEM004
 	list.push(2)
 }

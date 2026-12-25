@@ -26,4 +26,4 @@ function nested = (shape: Shape): String => {
 	}
 }
 console.log(nested(Shape.Square { side = 7, name = "x" })) -- prints: x 7
-console.log(nested(Shape.Circle { label = "a" })) -- prints: a
+console.log(nested(Shape.Circle { label = "a" }))          -- prints: a

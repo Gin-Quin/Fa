@@ -7,7 +7,8 @@ type Resource = {
 type Thing = Resource | { name: String }
 type Holder = { thing: Thing, count: Integer }
 
-function make = (value: Integer): Thing => if value > 0 { Resource { value } } else { { name = "other" } }
+function make = (value: Integer): Thing =>
+	if value > 0 { Resource { value } } else { { name = "other" } }
 
 function returned = (value: Integer): Resource? => {
 	let made = make(value)

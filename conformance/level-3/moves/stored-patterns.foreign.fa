@@ -10,7 +10,7 @@ type Choice = Union {
 }
 
 function tags = ({ tags }: Part): Array<String> => tags -- error: MEM004
-function file = ({ file }: Part): File => file -- error: MEM002
+function file = ({ file }: Part): File => file          -- error: MEM002
 function branch = (choice: Choice): Array<String> => when choice is {
 	Choice.Full as { tags } => tags -- error: MEM004
 	Choice.Empty => []

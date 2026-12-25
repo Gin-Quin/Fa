@@ -1,5 +1,9 @@
 -- The only owner of a function goes to a type without its resources, which end there.
-type Handle = { id: Integer, name: String, function destroy = (self) => console.log("drop", self.id) }
+type Handle = {
+	id: Integer
+	name: String
+	function destroy = (self) => console.log("drop", self.id)
+}
 type Name = { name: String }
 type Box = { handles: Array<Handle>, label: String }
 type Names = { handles: Array<Name>, label: String }

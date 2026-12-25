@@ -1,7 +1,8 @@
 -- A callback used in a closure that does not escape does not escape either.
 function run = (action: () => Void) => action()
 function through = (action: () => Void) => run(() => action())
-function change = (items: Array<Integer>, change: (item: Integer) => Integer) => items.map((item) => change(item) * 10)
+function change = (items: Array<Integer>, change: (item: Integer) => Integer) =>
+	items.map((item) => change(item) * 10)
 
 function repeat = (action: (step: Integer) => Void) => {
 	function step = (number: Integer) => action(number)
@@ -32,6 +33,6 @@ do {
 		count += 1
 		console.log(steps, count) -- prints: [1, 2, 3] 7
 	})
-	generic(() => steps.push(count)) -- prints: 1 one
+	generic(() => steps.push(count))                          -- prints: 1 one
 	console.log(change(steps, (item) => item + steps.length)) -- prints: [60, 70, 80, 120, 120]
 }

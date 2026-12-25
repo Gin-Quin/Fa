@@ -12,10 +12,12 @@ function each = (values: Array<Integer>, visit: (Integer) => Integer) => values.
 function sum = (values: Array<Integer>) mutates total, seen => {
 	console.log(values.map(add))
 	console.log(values.map((value) => add(value) + total))
-	console.log(values.filter((value) => {
-		total += 1
-		value < total
-	}))
+	console.log(
+		values.filter((value) => {
+			total += 1
+			value < total
+		})
+	)
 	console.log(each(values, add))
 	console.log(values.reduce((sum, value) => sum + add(value), seen.length))
 }
@@ -34,8 +36,8 @@ function note = (line: String): Integer requires log: Log mutates log => {
 function provided = () => {
 	mutable log = Log { lines = ["a"] }
 	provide Log = log
-	console.log(["b", "c"].map(note), log.lines) -- prints: [2, 3] ["a", "b", "c"]
+	console.log(["b", "c"].map(note), log.lines)               -- prints: [2, 3] ["a", "b", "c"]
 	console.log(log.lines.map((line) => line + "!").map(note)) -- prints: [4, 5, 6]
-	console.log(log.lines.length) -- prints: 6
+	console.log(log.lines.length)                              -- prints: 6
 }
 provided()

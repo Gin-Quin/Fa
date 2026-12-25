@@ -2,7 +2,10 @@
 -- parameters it only reads, the `let` values, and what an escaping one copied.
 type Player = { score: Integer, name: String? }
 function positive = (value: Integer): Integer? => if value > 0 { value } else { none }
-function player = (score: Integer): Player => Player { score, name = if score > 0 { "p" } else { none } }
+function player = (score: Integer): Player => Player {
+	score
+	name = if score > 0 { "p" } else { none }
+}
 
 function narrowed = () => {
 	let value = positive(3)
@@ -50,7 +53,12 @@ function removed = (n: Integer<min = 0, max = 2>) => {
 }
 removed(1) -- prints: [2, 3] [[1], [2, 3], [4]]
 
-function changed = (scores: Map<String, Integer>, key: String, items: Array<Integer>, at: Integer<min = 0>) throws IndexError mutates scores[key], scores.size, items[at] => {
+function changed = (
+	scores: Map<String, Integer>
+	key: String
+	items: Array<Integer>
+	at: Integer<min = 0>
+) throws IndexError mutates scores[key], scores.size, items[at] => {
 	function write = () throws IndexError => {
 		scores[key] = 4
 		try items[at] = 5

@@ -34,7 +34,7 @@ do {
 	try close(holders)
 	-- prints: close a
 	-- prints: replaced a 2
-	try show(holders) -- prints: closed a
+	try show(holders)  -- prints: closed a
 	try close(holders) -- prints: already closed
 }
 

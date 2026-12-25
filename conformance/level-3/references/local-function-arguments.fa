@@ -5,7 +5,11 @@ type Person = { name: String, age: Integer }
 function change = () => {
 	mutable numbers = [1]
 	mutable total = 0
-	function add = (values: Array<Integer>, action: (n: Integer) => Integer, item: Integer = 7) mutates values => {
+	function add = (
+		values: Array<Integer>
+		action: (n: Integer) => Integer
+		item: Integer = 7
+	) mutates values => {
 		values.push(item)
 		values.push(action(values.length))
 	}
@@ -30,7 +34,11 @@ change()
 
 function repeat = () => {
 	mutable numbers: Array<Integer> = []
-	function walk = (values: Array<Integer>, depth: Integer, step: Integer = 1): Void mutates values => {
+	function walk = (
+		values: Array<Integer>
+		depth: Integer
+		step: Integer = 1
+	): Void mutates values => {
 		if depth <= 0 {
 			return
 		}
@@ -48,7 +56,11 @@ repeat()
 function visitAll = () => {
 	mutable numbers: Array<Integer> = []
 	mutable total = 0
-	function walk = (values: Array<Integer>, depth: Integer, visit: (n: Integer) => Void): Void mutates values => {
+	function walk = (
+		values: Array<Integer>
+		depth: Integer
+		visit: (n: Integer) => Void
+	): Void mutates values => {
 		if depth <= 0 {
 			return
 		}

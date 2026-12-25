@@ -33,8 +33,8 @@ rename(small) -- prints: 9007199254740992
 -- prints: 9007199254740993
 -- prints: 9007199254740994
 console.log(small.name) -- prints: a9007199254740992
-loose(small) -- prints: 2 { value = 1, next = { value = 2, next = none } }
-each([copy small]) -- prints: 9007199254740992
+loose(small)            -- prints: 2 { value = 1, next = { value = 2, next = none } }
+each([copy small])      -- prints: 9007199254740992
 -- prints: 9007199254740993
 -- prints: 9007199254740994
 
@@ -43,13 +43,13 @@ read(big) -- prints: 9007199254740992
 -- prints: 9007199254740993
 -- prints: 9007199254740994
 console.log(big == small) -- prints: true
-same(small, big) -- prints: true
+same(small, big)          -- prints: true
 big.name = "other"
 console.log(big == small) -- prints: false
-same(small, big) -- prints: true
-mixed(small, big) -- prints: true true
+same(small, big)          -- prints: true
+mixed(small, big)         -- prints: true true
 if big.next != none { big.next.value = 5 }
-same(small, big) -- prints: false
+same(small, big)  -- prints: false
 mixed(small, big) -- prints: false false
 use view: Big = small
 read(view) -- prints: 9007199254740992

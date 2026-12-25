@@ -47,10 +47,14 @@ function main = (): Void throws IndexError => {
 
 	-- A copy and a part of a template hold nothing either.
 	mutable rows = [[1], [2]]
-	console.log(copy rows[0] == [do {
-		rows.clear()
-		1
-	}]) -- prints: true
+	console.log(
+		copy rows[0] == [
+			do {
+				rows.clear()
+				1
+			}
+		]
+	) -- prints: true
 	mutable text = "old"
 	console.log("{text} {do {
 		text = "new"

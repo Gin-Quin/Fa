@@ -23,7 +23,7 @@ function replace = (box: Box) mutates box => {
 	}
 	function show = () => console.log(slot?.number ?? -1)
 	change(Child { number = 23 }, show) -- prints: 23
-	change(none, () => show()) -- prints: -1
+	change(none, () => show())          -- prints: -1
 }
 mutable box = Box { child = Child { number = 7 } }
 replace(box)

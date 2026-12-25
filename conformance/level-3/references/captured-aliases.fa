@@ -9,12 +9,15 @@ function run = (write: () => Void, read: () => Integer) => {
 }
 
 function show = () => {
-	mutable shape = Shape { center = Point { x = 1 }, points = [Point { x = 10 }, Point { x = 20 }] }
+	mutable shape = Shape {
+		center = Point { x = 1 }
+		points = [Point { x = 10 }, Point { x = 20 }]
+	}
 	use center = shape.center
 	use coordinate = shape.center.x
-	run(() => { shape.center.x = 2 }, () => center.x) -- prints: 2
-	run(() => { center.x = 3 }, () => coordinate) -- prints: 3
-	run(() => { coordinate = 4 }, () => shape.center.x) -- prints: 4
+	run(() => { shape.center.x = 2 }, () => center.x)               -- prints: 2
+	run(() => { center.x = 3 }, () => coordinate)                   -- prints: 3
+	run(() => { coordinate = 4 }, () => shape.center.x)             -- prints: 4
 	run(() => { shape.center = Point { x = 5 } }, () => coordinate) -- prints: 5
 
 	-- Both names also meet inside one callback, and in a callback it creates.

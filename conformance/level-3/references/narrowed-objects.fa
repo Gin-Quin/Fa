@@ -30,10 +30,10 @@ function replace = (holder: Holder) mutates holder => {
 mutable subject: Person | Greeting = Greeting { text = "hi" }
 console.log(direct(subject), aliased(subject)) -- prints: none none
 subject = Person { name = "Ana", tags = [] }
-console.log(direct(subject)) -- prints: Direct
-console.log(subject) -- prints: { name = "Direct", tags = [] }
+console.log(direct(subject))                           -- prints: Direct
+console.log(subject)                                   -- prints: { name = "Direct", tags = [] }
 if subject is Person { console.log(aliased(subject)) } -- prints: Aliased
-console.log(subject) -- prints: { name = "Aliased", tags = ["alias"] }
+console.log(subject)                                   -- prints: { name = "Aliased", tags = ["alias"] }
 
 mutable holder: Holder = { subject = Person { name = "Bob", tags = [] } }
 use inner = holder.subject

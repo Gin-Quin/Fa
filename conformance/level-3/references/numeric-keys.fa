@@ -13,7 +13,10 @@ function around = (key: Integer<min = 0, max = 5>, far: Integer<min = 10, max = 
 around(1, 12) -- prints: [1, 5] [(1, [1, 5])]
 
 function append = (from: Array<Integer>, to: Array<Integer>) mutates to => { to.push(from.length) }
-function move = (groups: Groups, key: Integer<min = 0, max = 5>) mutates groups[key] invalidates groups[key + 1] => {
+function move = (
+	groups: Groups
+	key: Integer<min = 0, max = 5>
+) mutates groups[key] invalidates groups[key + 1] => {
 	use from = groups.get(key + 1)
 	use to = groups.get(key)
 	if from is not none and to is not none { append(from, to) }

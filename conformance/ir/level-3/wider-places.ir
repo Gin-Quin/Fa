@@ -1,0 +1,37 @@
+-- prints: { data = T.A { name = "changed" }, items = [7], pair = (1, { size = 2, name = "changed" }) } 9007199254740994
+-- prints: { pair = (1, { name = "changed", size = 2 }), items = [7], data = T.A { name = "changed" } }
+-- prints: T.A { name = "outside" } 5
+-- prints: T.A { name = "outside" }
+-- The place holds its numbers as `Int53`. The callee reads them as `Int64` and changes the place
+-- beside them, in a member, an array or a tuple.
+-- The data has fields of its own only in the type of the caller.
+file "main.fa"
+entry main
+
+function change(mut x: { data: Int64 | T.A({ name: String }), items: Int64 | Array<Int53>, pair: (Int64, { size: Int64, name: String }) }): Void {
+	x.data[T.A].name = "changed"
+	x.items[0] = 7
+	x.pair[1].name = "changed"
+	local sum: Int64 = add(x.pair[0], x.pair[1].size)
+	sum = add(sum, 9007199254740991)
+	call console.log(x, sum)
+}
+
+function rename(mut x: T.A(Int64 | { name: String }), mut y: T.A(Int64 | { name: String })): Void {
+	x[T.A].name = "outside"
+	call console.log(x, y[T.A])
+}
+
+function main(): Void {
+	local named: { name: String } = record("first")
+	local data: T.A({ name: String }) = tag(T.A, named)
+	local items: Array<Int53> = array(4)
+	local sized: { name: String, size: Int53 } = record("second", 2)
+	local pair: (Int53, { name: String, size: Int53 }) = record(1, sized)
+	local whole: { pair: (Int53, { name: String, size: Int53 }), items: Int53 | Array<Int53>, data: Int53 | T.A({ name: String }) } = record(pair, items, data)
+	call change(borrow(whole))
+	call console.log(whole)
+	local number: T.A(Int53) = tag(T.A, 5)
+	call rename(borrow(data), borrow(number))
+	call console.log(data)
+}

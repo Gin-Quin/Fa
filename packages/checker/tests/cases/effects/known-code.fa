@@ -1,0 +1,76 @@
+-- A `let` value stands for the functions that its initializer names. Any other stored
+-- function can use every module value.
+type Action = () => Void
+type Holder = { act: Action }
+mutable named = [1]
+let reading: Holder = { act = () => { console.log(named.length) } }
+let quiet: Holder = { act = () => { console.log(0) } }
+let list: Array<Action> = [() => { console.log(1) }, reading.act]
+let calm: Array<Action> = [quiet.act, () => { console.log(2) }]
+function runReading = (items: Array<Integer>) mutates items => {
+	items.push(1)
+	reading.act()
+}
+runReading(named) -- error: REF013
+function runQuiet = (items: Array<Integer>) mutates items => {
+	items.push(1)
+	quiet.act()
+}
+runQuiet(named)
+function runList = (items: Array<Integer>) mutates items => {
+	items.push(1)
+	for action in list { action() }
+}
+runList(named) -- error: REF013
+function runCalm = (items: Array<Integer>) mutates items => {
+	items.push(1)
+	for action in calm { action() }
+}
+runCalm(named)
+function runGiven = (items: Array<Integer>, holder: Holder) mutates items => {
+	items.push(1)
+	holder.act()
+}
+runGiven(named, reading) -- error: REF013
+runGiven(named, quiet)
+runGiven(named, { act = () => { console.log(named.length) } }) -- error: REF013
+function runChanged = (items: Array<Integer>, holder: Holder) mutates items, holder => {
+	holder.act = () => { console.log(named.length) }
+	items.push(1)
+	holder.act()
+}
+mutable local: Holder = { act = () => { console.log(0) } }
+runChanged(named, local) -- error: REF013
+function runLater = (items: Array<Integer>, holder: Holder) mutates items, holder => {
+	for round in 0..2 {
+		items.push(round)
+		holder.act()
+		holder.act = () => { console.log(named.length) }
+	}
+}
+runLater(named, local) -- error: REF013
+function lend = (actions: Array<(items: Array<Integer>) => Void mutates items>) mutates named => {
+	for action in actions { action(named) } -- error: REF013
+}
+lend([(items) => { items.push(4) }])
+function relay = (holder: Holder) => holder.act()
+function runRelayed = (items: Array<Integer>, holder: Holder) mutates items => {
+	items.push(1)
+	relay(holder)
+}
+runRelayed(named, reading) -- error: REF013
+runRelayed(named, quiet)
+function runCaptured = (items: Array<Integer>) mutates items => {
+	let mine: Holder = reading
+	function inside = () => mine.act()
+	items.push(1)
+	inside()
+}
+runCaptured(named) -- error: REF013
+function runCalmCaptured = (items: Array<Integer>) mutates items => {
+	let mine: Holder = quiet
+	function inside = () => mine.act()
+	items.push(1)
+	inside()
+}
+runCalmCaptured(named)

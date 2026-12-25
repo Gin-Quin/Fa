@@ -329,7 +329,7 @@ impl<'tree> Checker<'tree> {
 				body,
 				&signature.contract.access,
 				&values,
-				Code::of(body, &function.expression),
+				Code::of(body, &self.types, &function.expression),
 				span,
 			);
 		}

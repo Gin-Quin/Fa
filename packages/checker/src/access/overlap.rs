@@ -10,7 +10,7 @@ use super::{Access, AccessState, Root};
 use crate::check::Checker;
 use crate::checked::{
 	Callee, Expression, ExpressionKind, FieldPath, FunctionId, LocalId, ModuleId, Statement, Type,
-	Visit,
+	Types, Visit,
 };
 use crate::codes;
 use crate::iteration::{overlaps, place};
@@ -20,6 +20,7 @@ use crate::values::Value;
 #[derive(Clone, Default)]
 pub(super) struct Known(BTreeMap<LocalId, Code>);
 
+/// What runs when a function is called, or any function that a value holds.
 #[derive(Clone, Default)]
 pub(crate) struct Code {
 	functions: BTreeSet<FunctionId>,
@@ -47,41 +48,60 @@ impl Code {
 		self.unknown |= other.unknown;
 	}
 
-	pub(crate) fn of(body: &Body, expr: &Expression) -> Self {
+	pub(crate) fn of(body: &Body, types: &Types, expr: &Expression) -> Self {
+		if !types.holds_function(expr.value_type) {
+			return Self::default();
+		}
+		let mut code = Self::default();
 		match &expr.kind {
 			ExpressionKind::Closure(id, captures) => {
-				let mut code = Self::direct(*id);
+				code = Self::direct(*id);
 				for capture in captures {
 					if let ExpressionKind::Local(source) = capture.kind {
 						code.captures.insert(source);
 					}
-					if matches!(capture.value_type, Type::Function(_)) {
-						code.include(Self::of(body, capture));
-					}
+					code.include(Self::of(body, types, capture));
 				}
-				code
 			}
-			ExpressionKind::Local(local) => Self::named(body, *local),
 			ExpressionKind::Do(block) | ExpressionKind::Sequence(block)
 				if let Some(value) = &block.result =>
 			{
-				Self::of(body, value)
+				return Self::of(body, types, value);
 			}
-			_ => Self {
-				unknown: true,
-				..Self::default()
+			ExpressionKind::Array(items) => {
+				for item in items {
+					code.include(Self::of(body, types, item));
+				}
+			}
+			ExpressionKind::Object(parts) => {
+				for part in parts {
+					code.include(Self::of(body, types, part.evaluated()));
+				}
+			}
+			_ => match place(expr, None) {
+				Some(root) => return Self::named(body, root),
+				None => code.unknown = true,
 			},
 		}
+		code
 	}
 
+	/// A value that can change may hold any function later.
 	pub(crate) fn named(body: &Body, local: LocalId) -> Self {
-		if (local.0 as usize) < body.access.parameters {
+		let state = body.local(local);
+		if let Some(collection) = state.and_then(|s| s.item_of) {
+			return Self::named(body, collection);
+		}
+		let position = local.0 as usize;
+		let changes = &body.access.interface.changes;
+		if position < body.access.parameters
+			&& !changes.iter().any(|c| c.root == Root::Parameter(position))
+		{
 			return Self {
-				parameters: BTreeSet::from([local.0 as usize]),
+				parameters: BTreeSet::from([position]),
 				..Self::default()
 			};
 		}
-		let state = body.local(local);
 		if state.is_some_and(|s| s.kind == LocalKind::Let || s.capture_from.is_some())
 			&& let Some(code) = body.access.known.0.get(&local)
 		{
@@ -93,9 +113,9 @@ impl Code {
 		}
 	}
 
-	pub(crate) fn bind(body: &mut Body, local: LocalId, expr: &Expression) {
-		if matches!(expr.value_type, Type::Function(_)) {
-			let mut code = Self::of(body, expr);
+	pub(crate) fn bind(body: &mut Body, types: &Types, local: LocalId, expr: &Expression) {
+		if types.holds_function(expr.value_type) {
+			let mut code = Self::of(body, types, expr);
 			if body
 				.local(local)
 				.is_some_and(|s| !s.name.is_empty() && !s.direct_function)
@@ -143,7 +163,7 @@ impl<'tree> Checker<'tree> {
 		outer: &Body<'tree>,
 		(capture, source): (LocalId, LocalId),
 	) -> Option<()> {
-		if !matches!(outer.local(source)?.value_type, Some(Type::Function(_))) {
+		if !self.types.holds_function(outer.local(source)?.value_type?) {
 			return Some(());
 		}
 		let mut code = Code::named(outer, source);
@@ -173,19 +193,19 @@ impl<'tree> Checker<'tree> {
 			if let Some(argument) = values.get(position)
 				&& let Some(owner) = self.module_local(body, name)
 			{
-				let callback = Code::of(body, &argument.expression);
+				let callback = Code::of(body, &self.types, &argument.expression);
 				separate &= self.exclusive(body, owner, &[Vec::new()], &callback, span);
 			}
 		}
 		let initial = code.clone();
 		for value in values {
+			let mut callback = Code::of(body, &self.types, &value.expression);
+			// A callback passed beside a changed argument can still
+			// reach shared state by another name. Only a direct call
+			// of the parameter can lend it a module value explicitly.
+			callback.unknown |= !callback.parameters.is_empty();
+			code.include(callback);
 			if matches!(value.value_type(), Type::Function(_)) {
-				let mut callback = Code::of(body, &value.expression);
-				// A callback passed beside a changed argument can still
-				// reach shared state by another name. Only a direct call
-				// of the parameter can lend it a module value explicitly.
-				callback.unknown |= !callback.parameters.is_empty();
-				code.include(callback);
 				for write in body.access.captures.called(&value.expression) {
 					let (owner, path) = write.places(body, &self.types);
 					separate &= self.exclusive(body, owner, &path, &initial, span);
@@ -245,7 +265,7 @@ impl<'tree> Checker<'tree> {
 			&& let Some(local) = place(&receiver.expression, Some(&mut path))
 		{
 			let (root, paths) = body.expand_paths(&self.types, local, &path);
-			let code = Code::of(body, &callback.expression);
+			let code = Code::of(body, &self.types, &callback.expression);
 			if !self.exclusive(body, root, &paths, &code, callback.span()) {
 				return None;
 			}
@@ -261,12 +281,10 @@ impl<'tree> Checker<'tree> {
 		callback: &Value,
 		span: SourceSpan,
 	) -> Option<()> {
-		if matches!(callback.value_type(), Type::Function(_)) {
-			let code = Code::of(body, &callback.expression);
-			body.access.runs_unknown |= code.unknown;
-			for source in code.captures {
-				self.check_reference(body, source, span)?;
-			}
+		let code = Code::of(body, &self.types, &callback.expression);
+		body.access.runs_unknown |= code.unknown;
+		for source in code.captures {
+			self.check_reference(body, source, span)?;
 		}
 		Some(())
 	}
@@ -286,7 +304,11 @@ impl<'tree> Checker<'tree> {
 			|| body
 				.local(root)
 				.is_some_and(|s| s.is_module_value && !s.name.is_empty());
-		if shared && (code.unknown || code.enclosing)
+		// Callers learn of a loan only to a parameter that is itself a function.
+		let stored = code.parameters.iter().any(|&parameter| {
+			!matches!(body.locals[parameter].value_type, Some(Type::Function(_)))
+		});
+		if shared && (code.unknown || code.enclosing || stored)
 			|| code.captures.iter().any(|&id| {
 				let (other, selection) = body.expand_paths(&self.types, id, &[]);
 				other == root
@@ -364,10 +386,8 @@ impl<'tree> Checker<'tree> {
 									body.modules.iter().find(|(slot, _)| *slot == root)
 								{
 									reads.insert(*module);
-									if matches!(
-										body.locals[root.0 as usize].value_type,
-										Type::Function(_)
-									) {
+									let ty = body.locals[root.0 as usize].value_type;
+									if self.types.holds_function(ty) {
 										let code = self.globals.code(*module);
 										calls.extend(&code.functions);
 										unknown |= code.unknown;

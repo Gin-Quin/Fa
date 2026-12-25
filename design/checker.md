@@ -1881,7 +1881,7 @@ An append keeps the items of a growing collection where they are, so it changes 
 
 ### Arguments that alias
 
-A changed argument is exclusive during its call. The [overlap check](../packages/checker/src/access/overlap.rs) refuses another argument, a captured local or a provider that reaches the same place (`REF013`). A callee can also reach a module value through the functions it calls, so this part runs once all bodies are known.
+A changed argument is exclusive during its call. The [overlap check](../packages/checker/src/access/overlap.rs) refuses another argument, a captured local or a provider that reaches the same place (`REF013`). A callee can also reach a module value through the functions it calls, so this part runs once all bodies are known. A `let` list or record [stands for the functions](../conformance/level-3/effects/known-code.fa) that its initializer names. Any other stored function counts as code that can use every module value.
 
 ### Closures and callbacks
 

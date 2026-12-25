@@ -1,0 +1,33 @@
+-- A `let` list or record stands for the functions it names, so a changed module value can be
+-- passed beside them. A generic function given as an argument is known the same way.
+type Player = { name: String, score: Integer }
+type Change = (player: Player) => Void mutates player
+type Rule = { change: Change }
+
+function reward = (player: Player) mutates player => {
+	player.score += 10
+}
+function rename = (player: Player) mutates player => {
+	player.name = "{player.name}!"
+}
+let changes: Array<Change> = [reward, rename]
+let rule: Rule = { change = reward }
+function applyAll = (player: Player) mutates player => {
+	for change in changes { change(player) }
+	rule.change(player)
+}
+
+mutable team = [Player { name = "Ana", score = 1 }]
+applyAll(team[0])
+console.log(team) -- prints: [{ name = "Ana!", score = 21 }]
+
+function clear = <Item>(items: Array<Item>) mutates items => {
+	items.clear()
+}
+function apply = (
+	items: Array<Integer>
+	transform: <Item>(items: Array<Item>) => Void mutates items
+) mutates items => transform(items)
+mutable scores = [1, 2]
+apply(scores, clear)
+console.log(scores) -- prints: []

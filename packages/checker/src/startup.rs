@@ -289,7 +289,7 @@ impl<'tree> Checker<'tree> {
 
 	fn connect(&self, body: &mut Body<'tree>, local: LocalId, init: Initializer) {
 		body.modules.push((local, init.id));
-		if matches!(init.ty, Type::Function(_)) {
+		if self.types.holds_function(init.ty) {
 			let code = self.globals.code(init.id).clone();
 			body.access.knows(local, code);
 		}

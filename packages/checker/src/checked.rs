@@ -957,6 +957,11 @@ impl Types {
 		false
 	}
 
+	/// Whether a function can be read from this value.
+	pub(crate) fn holds_function(&self, ty: Type) -> bool {
+		self.contains_type([ty], |held| matches!(held, Type::Function(_)))
+	}
+
 	pub(crate) fn declare_destructor(&mut self, owner: usize, id: FunctionId) {
 		self.destructors.push((owner, id));
 	}

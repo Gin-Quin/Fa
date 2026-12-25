@@ -860,7 +860,7 @@ pub fn initialize(
 	value: Value,
 	written: Option<Type>,
 ) -> (Statement, Effects) {
-	Code::bind(body, local, &value.expression);
+	Code::bind(body, &checker.types, local, &value.expression);
 	if body
 		.local(local)
 		.is_some_and(|state| state.kind == LocalKind::Let)

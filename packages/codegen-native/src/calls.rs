@@ -26,7 +26,11 @@ impl<'a> Body<'_, 'a> {
 				self.write_line(call)?;
 				return Ok(None);
 			}
-			Callee::Builtin(builtin) => return unsupported(format_args!("the call {builtin:?}")),
+			Callee::Builtin(_) => {
+				let change = call.array_change().expect("validated change");
+				self.change_array(&change, None)?;
+				return Ok(None);
+			}
 		};
 		self.call_function(id, &call.arguments, slot)
 	}

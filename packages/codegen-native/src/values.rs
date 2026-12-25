@@ -1,8 +1,6 @@
 //! The operations of the IR: the right side of a declaration or of an assignment.
 
-use fa_ir::{
-	BinaryOperator, Callee, Constant, Operand, Overflow, Range, Type, UnaryOperator, Value,
-};
+use fa_ir::{BinaryOperator, Constant, Operand, Overflow, Range, Type, UnaryOperator, Value};
 
 use crate::function::Body;
 use crate::layout::{Layout, Number, field_offset};
@@ -30,8 +28,8 @@ impl Body<'_, '_> {
 		}
 		match value {
 			Value::Use(operand) => self.store_operand(operand, to, target),
-			Value::Call(call) if let Callee::Builtin(builtin) = call.callee => {
-				unsupported(format_args!("the call {builtin:?}"))
+			Value::Call(call) if let Some(change) = call.array_change() => {
+				self.change_array(&change, Some((to, target)))
 			}
 			Value::Call(call) => {
 				let from = self.result_type(call);

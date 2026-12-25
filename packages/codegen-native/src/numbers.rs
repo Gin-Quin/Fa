@@ -186,7 +186,8 @@ fn exact_range(operator: BinaryOperator, left: Range, right: Range) -> Range {
 	}))
 }
 
-fn hull(ranges: impl IntoIterator<Item = Range>) -> Range {
+/// The smallest range that includes others.
+pub fn hull(ranges: impl IntoIterator<Item = Range>) -> Range {
 	(ranges.into_iter())
 		.reduce(|left, right| {
 			Range::wide(

@@ -39,6 +39,12 @@ const fn stop(name: &'static str, parameters: &'static [Machine]) -> Function {
 pub const RELEASE: Function = function("fa_release", None, &[POINTER]);
 
 pub const ALLOCATE_ITEMS: Function = function("fa_allocate_items", Some(POINTER), &[WORD, WORD]);
+pub const ARRAY_OPEN: Function = function("fa_array_open", Some(POINTER), &[POINTER, WORD, WORD]);
+pub const ARRAY_CLOSE: Function = function("fa_array_close", None, &[POINTER, WORD, WORD]);
+pub const ARRAY_SWAP: Function = function("fa_array_swap", None, &[POINTER, WORD, WORD, WORD]);
+pub const ARRAY_REVERSE: Function = function("fa_array_reverse", None, &[POINTER, WORD]);
+pub const ARRAY_SORT: Function = function("fa_array_sort", None, &[POINTER, WORD, POINTER]);
+
 pub const ENCODE_UTF8: Function = function("fa_encode_utf8", None, &[POINTER, POINTER]);
 pub const DECODE_UTF8: Function = function("fa_decode_utf8", Some(POINTER), &[POINTER, POINTER]);
 pub const DECODE_UTF8_LOSSY: Function = function("fa_decode_utf8_lossy", Some(POINTER), &[POINTER]);

@@ -175,19 +175,25 @@ impl<'module, 'a> Writer<'module, 'a> {
 		self.code.temporary(&layout.text, layout.alignment)
 	}
 
-	/// Calls the function of a type, written on its first use.
+	/// The address of the function of a type, written on its first use.
+	pub fn type_function(&mut self, function: TypeFunction) -> Result<Word> {
+		let address = Word::pointer(&function);
+		// A recursive type calls the function while it is being written.
+		if self.module.type_functions.insert(function.clone()) {
+			function.write(self.module)?;
+		}
+		Ok(address)
+	}
+
+	/// Calls a function of a type that gives nothing.
 	pub fn call_type_function(
 		&mut self,
 		function: TypeFunction,
 		arguments: &[&Word],
 	) -> Result<()> {
 		if !self.is_closed() {
-			self.code
-				.emit(format_args!("call void {function}({})", list(arguments)));
-			// A recursive type calls the function while it is being written.
-			if self.module.type_functions.insert(function.clone()) {
-				function.write(self.module)?;
-			}
+			let address = self.type_function(function)?.name;
+			(self.code).emit(format_args!("call void {address}({})", list(arguments)));
 		}
 		Ok(())
 	}

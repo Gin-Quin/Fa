@@ -255,6 +255,26 @@ fn unclosed_generic_lists_are_reported_where_they_open() {
 	assert_error_message("1<2", "put a space after `<` for a comparison");
 	assert_error_message("if a <b {\n\tc\n}", "never closed");
 	assert_eq!(error_count("f(a <b)"), 1);
+	// the block after the condition is read as a block, not as the fields of `b`
+	for source in [
+		"if a<b { f.g(a) } else { return }",
+		"if a<b and c<d {\n\tlet e = a\n\tf(e)\n}",
+		"while a<b.c { f(a) }",
+		"when a<b is { true => f.g(a), false => {} }",
+	] {
+		let tree = parse(source);
+		assert!(
+			tree.diagnostics
+				.iter()
+				.all(|diagnostic| { diagnostic.message.contains("never closed") }),
+			"{:#?}",
+			tree.diagnostics
+		);
+	}
+	assert_statement(
+		"if value is Map<String, { id: Integer }> { f(value) }",
+		"if (value is Map<String, {\n\tid: Integer\n}>) {\n\tf(value)\n}",
+	);
 	assert_eq!(error_count("f(a <b)\nlet c = d"), 1);
 	assert!(
 		parse("f(a <b)\nlet c = d")

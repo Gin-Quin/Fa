@@ -447,7 +447,13 @@ pub(crate) fn parse_generic_parameters(context: &mut Context<'_>) -> GenericPara
 		} else {
 			TokenKind::GenericClose
 		};
-		let (parameters, _) = parse_generic_list(context, closing, None, parse_generic_parameter);
+		let (parameters, _) = parse_generic_list(
+			context,
+			closing,
+			None,
+			&[TokenKind::Comma, closing],
+			parse_generic_parameter,
+		);
 		return GenericParameters {
 			parameters,
 			angle_brackets: true,
@@ -505,6 +511,7 @@ pub(crate) fn parse_generic_function(
 		context,
 		TokenKind::GenericClose,
 		None,
+		&[TokenKind::Comma, TokenKind::GenericClose],
 		parse_generic_parameter,
 	);
 	if !is_parenthesis_open(context.kind()) {

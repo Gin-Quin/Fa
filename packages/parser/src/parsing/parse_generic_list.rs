@@ -16,16 +16,17 @@ use crate::tokens::TokenKind;
 /// separated by commas: a line break never separates two items, it ends a list left open (only
 /// the list read to recover takes its items line by line). A list that is never closed is
 /// reported where it opens: it is often a comparison written without a space after `<`, which
-/// the message spells with `target`, the expression before the `<` of an application.
+/// the message spells with `target`, the expression before the `<` of an application. The
+/// items stop at `stop_at`: a comma and `closing`, or what follows a list left open.
 pub(crate) fn parse_generic_list<'source>(
 	context: &mut Context<'source>,
 	closing: TokenKind,
 	target: Option<usize>,
+	stop_at: &[TokenKind],
 	mut parse_item: impl FnMut(&mut Context<'source>, &[TokenKind]) -> usize,
 ) -> (Vec<usize>, usize) {
 	let open = context.token();
 	context.go_to_next_token();
-	let stop_at = [TokenKind::Comma, closing];
 	let recovers = closing != TokenKind::GenericClose;
 	let mut items = Vec::new();
 
@@ -48,14 +49,17 @@ pub(crate) fn parse_generic_list<'source>(
 			}
 			return (items, end);
 		}
-		if matches!(kind, TokenKind::Stop | TokenKind::End) || kind.is_closing() {
+		if matches!(kind, TokenKind::Stop | TokenKind::End)
+			|| kind.is_closing()
+			|| stop_at.contains(&kind)
+		{
 			let message = unclosed_list_message(context, target, &items);
 			context.error(message, open.start, open.end);
 			return (items, context.last_end());
 		}
 
 		let before = context.token_index;
-		let item = parse_item(context, &stop_at);
+		let item = parse_item(context, stop_at);
 		if !recovers && let Node::Comparison { operators, .. } = context.at(item) {
 			// rule 3: `Storage<size < 256>` reads, but a comparison holding `>` can't
 			let symbol = operators.first().map_or("<", |operator| operator.symbol());
@@ -72,14 +76,14 @@ pub(crate) fn parse_generic_list<'source>(
 
 		let kind = context.kind();
 		if !matches!(kind, TokenKind::Comma | TokenKind::Stop | TokenKind::End)
-			&& kind != closing
 			&& !kind.is_closing()
+			&& !stop_at.contains(&kind)
 		{
 			let found = context.describe_token();
 			context.error_at_token(format!(
 				"Expected `,` or `>`, found {found}: separate the items of a generic list with commas"
 			));
-			context.skip_until(&stop_at);
+			context.skip_until(stop_at);
 		}
 
 		if context.token_index == before
@@ -87,8 +91,8 @@ pub(crate) fn parse_generic_list<'source>(
 				context.kind(),
 				TokenKind::Comma | TokenKind::Stop | TokenKind::End
 			)
-			&& context.kind() != closing
 			&& !context.kind().is_closing()
+			&& !stop_at.contains(&context.kind())
 		{
 			context.go_to_next_token();
 		}
@@ -121,19 +125,31 @@ fn unclosed_list_message(context: &Context<'_>, target: Option<usize>, items: &[
 
 /// Parse the arguments of the generic application of `target`, from `<` to `>`: types and
 /// compile-time values, positional or named, like `<String, Integer>` or `<min = 0, max = 9>`.
+/// Before a block, like in `if count<limit { … }`, a list left open leaves the block out:
+/// `stop_at` ends its items.
 pub(crate) fn parse_generic_arguments(
 	context: &mut Context<'_>,
 	closing: TokenKind,
 	target: usize,
+	stop_at: &[TokenKind],
 ) -> (Vec<usize>, usize) {
-	parse_generic_list(context, closing, Some(target), |context, stop_at| {
-		parse_expression(
-			context,
-			Priority::Comma,
-			ExpressionContext::type_expression(),
-			stop_at,
-		)
-	})
+	let left_open = stop_at.contains(&TokenKind::BracesOpen) && !is_closed(context, closing);
+	let list = [TokenKind::Comma, closing];
+	let stop_at = if left_open { stop_at } else { &list };
+	parse_generic_list(
+		context,
+		closing,
+		Some(target),
+		stop_at,
+		|context, stop_at| {
+			parse_expression(
+				context,
+				Priority::Comma,
+				ExpressionContext::type_expression(),
+				stop_at,
+			)
+		},
+	)
 }
 
 /// Whether the `<` at the current token, followed by a space, was meant to open a generic list,
@@ -153,17 +169,18 @@ pub(crate) fn is_spaced_generic_open(context: &Context<'_>, left: usize) -> bool
 		},
 		_ => return false,
 	};
-	if !context
+	context
 		.name_text(name)
 		.starts_with(|character: char| character.is_ascii_uppercase())
-	{
-		return false;
-	}
+		&& is_closed(context, TokenKind::GreaterThan)
+}
 
+/// Whether `closing` follows the `<` at the current token on the same line, in the same brackets.
+fn is_closed(context: &Context<'_>, closing: TokenKind) -> bool {
 	let mut depth: usize = 0;
 	for token in &context.tokens[context.token_index + 1..] {
 		match token.kind {
-			TokenKind::GreaterThan if depth == 0 => return true,
+			kind if kind == closing && depth == 0 => return true,
 			TokenKind::Stop | TokenKind::End if depth == 0 => return false,
 			TokenKind::End => return false,
 			TokenKind::ParenthesisOpen

@@ -160,11 +160,13 @@ pub(crate) fn parse_expression_right(
 		}
 		// a generic application, like `Array<Integer>`, `first<Integer>(items)` or
 		// `Pair<String, Integer> { … }`
-		TokenKind::GenericOpen => parse_generic_application(context, left, TokenKind::GenericClose),
+		TokenKind::GenericOpen => {
+			parse_generic_application(context, left, TokenKind::GenericClose, stop_at)
+		}
 		// `Array< Integer>`: reported, and read as a generic application
 		TokenKind::LessThan if is_spaced_generic_open(context, left) => {
 			report_spaced_generic_open(context);
-			parse_generic_application(context, left, TokenKind::GreaterThan)
+			parse_generic_application(context, left, TokenKind::GreaterThan, stop_at)
 		}
 		TokenKind::LessThan
 		| TokenKind::LessThanOrEqual
@@ -621,8 +623,13 @@ pub(crate) fn parse_expression_right(
 
 /// `target<arguments>`, from the `<`: `closing` is `GenericClose`, or `GreaterThan` after a `<`
 /// followed by a space (see `is_spaced_generic_open`).
-fn parse_generic_application(context: &mut Context<'_>, left: usize, closing: TokenKind) -> usize {
-	let (arguments, end) = parse_generic_arguments(context, closing, left);
+fn parse_generic_application(
+	context: &mut Context<'_>,
+	left: usize,
+	closing: TokenKind,
+	stop_at: &[TokenKind],
+) -> usize {
+	let (arguments, end) = parse_generic_arguments(context, closing, left, stop_at);
 	let start = context.span(left).start;
 	context.insert(
 		Node::GenericApplication {

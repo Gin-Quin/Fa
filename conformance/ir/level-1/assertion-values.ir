@@ -1,0 +1,20 @@
+-- prints: before
+-- exit: 101
+-- stderr: stop: assertion failed: box is expected
+-- stderr:   left: { label = "a \"quoted\"\nline", size = none }
+-- stderr:   right: "text"
+-- stderr:   at main.fa:5:3
+file "main.fa"
+entry main
+
+function main(): Void {
+	call console.log("before")
+	local box: { label: String, size: Int53? } = record("a \"quoted\"\nline", none)
+	local expected: String | { label: String, size: Int53? } = "text"
+	local same: Boolean = equal(box, expected)
+	if same {
+		call console.log("same")
+	} else {
+		assertion_failed "box is expected"(box, expected) at 5:3
+	}
+}

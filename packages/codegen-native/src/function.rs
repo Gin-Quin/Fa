@@ -1,14 +1,15 @@
 //! One function of the program: its frame, its blocks and what each exit releases.
 
 use fa_ir::{
-	Block, Function, FunctionId, Label as LoopLabel, LocalId, Operand, Ownership, Statement, Type,
-	Value,
+	Assertion, Block, Function, FunctionId, Label as LoopLabel, LocalId, Operand, Ownership,
+	Statement, Type, Value,
 };
 
 use crate::convention::{Convention, Return};
 use crate::layout::Layout;
-use crate::llvm::{Label, Machine, Word};
+use crate::llvm::{BOOLEAN, Label, Machine, Word};
 use crate::module::{Module, Writer};
+use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
@@ -67,23 +68,38 @@ pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 pub fn write_entry(module: &mut Module<'_>) -> Result<()> {
 	let entry = module.program.function(module.program.entry);
 	let convention = Convention::of(entry);
-	if convention.fails {
-		return unsupported("an error that leaves the program");
-	}
+	let symbol = &convention.symbol;
 	let mut writer = module.writer();
-	match convention.result {
-		Return::Nothing => {
-			writer.emit(format_args!("call void {}()", convention.symbol));
-			writer.close("ret i32 0");
+	let status = match (&entry.errors, convention.result) {
+		(Some(errors), result) => {
+			let error = writer.temporary(errors);
+			let slot = writer.temporary(&entry.result);
+			let call = format!("call ptr {symbol}({slot}, {error})");
+			let failure = writer.result(Machine::Pointer, call);
+			let [success, failed] = [(); 2].map(|()| writer.label());
+			let succeeded = writer.result(BOOLEAN, format_args!("icmp eq {failure}, null"));
+			writer.branch(&succeeded, &success, &failed);
+			writer.place(&failed);
+			writer.print_literal("error: ");
+			writer.print(Context::Alone, errors, &error)?;
+			writer.call(&runtime::WRITE_LINE, &[Word::boolean(true)]);
+			writer.close("ret i32 1");
+			writer.place(&success);
+			(result == Return::Slot).then(|| writer.load(Machine::Integer(64), &slot))
 		}
-		Return::Register(machine) => {
-			let call = format!("call {machine} {}()", convention.symbol);
-			let status = writer.result(machine, call);
-			let status = writer.result(Machine::Integer(32), format_args!("trunc {status} to i32"));
-			writer.close(format_args!("ret {status}"));
+		(None, Return::Register(machine)) => {
+			Some(writer.result(machine, format_args!("call {machine} {symbol}()")))
 		}
-		Return::Slot => unreachable!("an entry returns nothing or an integer"),
-	}
+		(None, _) => {
+			writer.emit(format_args!("call void {symbol}()"));
+			None
+		}
+	};
+	let status = match status {
+		Some(status) => writer.result(Machine::Integer(32), format_args!("trunc {status} to i32")),
+		None => Word::new(Machine::Integer(32), 0),
+	};
+	writer.close(format_args!("ret {status}"));
 	writer.finish("i32 @fa_entry()");
 	Ok(())
 }
@@ -213,8 +229,23 @@ impl<'a> Body<'_, 'a> {
 				self.writer.close("unreachable");
 				Ok(())
 			}
+			Statement::AssertionFailed(assertion) => self.assertion_failed(assertion),
 			_ => unsupported(format_args!("the statement {statement:?}")),
 		}
+	}
+
+	fn assertion_failed(&mut self, assertion: &Assertion) -> Result<()> {
+		let reason = format!("stop: assertion failed: {}", assertion.text);
+		self.writer.print_literal(&reason);
+		for (label, operand) in assertion.values() {
+			self.writer.print_literal(&format!("\n  {label}: "));
+			self.print(Context::Inside, operand)?;
+		}
+		let file = &self.function.file;
+		let location = self.writer.module.location(&assertion.location, file);
+		self.writer.call(&runtime::STOP_PRINTED, &[location]);
+		self.writer.close("unreachable");
+		Ok(())
 	}
 
 	fn declare(&mut self, local: LocalId, value: Option<&Value>) -> Result<()> {

@@ -6,6 +6,7 @@ use crate::convention::{Convention, Return};
 use crate::function::Body;
 use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Machine, Word, list};
+use crate::printing::Context;
 use crate::runtime;
 use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
@@ -40,7 +41,7 @@ impl<'a> Body<'_, 'a> {
 			if index > 0 {
 				self.writer.print_literal(" ");
 			}
-			self.print(argument)?;
+			self.print(Context::Alone, argument)?;
 		}
 		let errors = call.callee == Callee::Builtin(Builtin::ConsoleError);
 		(self.writer).call(&runtime::WRITE_LINE, &[Word::boolean(errors)]);

@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use fa_ir::{Location, Program, Type};
 
 use crate::layout::Layout;
-use crate::llvm::{Code, Word, escaped, list};
+use crate::llvm::{Code, Machine, Word, escaped, list};
 use crate::runtime::{self, extension};
 use crate::type_functions::TypeFunction;
 use crate::unsupported::Result;
@@ -196,6 +196,18 @@ impl<'module, 'a> Writer<'module, 'a> {
 			(self.code).emit(format_args!("call void {address}({})", list(arguments)));
 		}
 		Ok(())
+	}
+
+	/// Calls a function of a type for its result.
+	pub fn compute_type_function(
+		&mut self,
+		function: TypeFunction,
+		result: Machine,
+		arguments: &[&Word],
+	) -> Result<Word> {
+		let address = self.type_function(function)?.name;
+		let call = format!("call {result} {address}({})", list(arguments));
+		Ok(self.code.result(result, call))
 	}
 }
 

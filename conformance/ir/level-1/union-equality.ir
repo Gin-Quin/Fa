@@ -1,0 +1,48 @@
+-- prints: true true false
+-- prints: false true
+-- prints: true false
+-- prints: true false true
+-- prints: true false
+file "main.fa"
+entry main
+
+function main(): Void {
+	local small: Int53 | Int64 | None = 5
+	local five: Int64 = 5
+	local wide: Int53 | Int64 | None = five
+	local both: Boolean = equal(small, wide)
+	local plain: Boolean = equal(wide, 5)
+	local absent: Boolean = equal(small, none)
+	call console.log(both, plain, absent)
+	local number: Int53? = 5
+	local text: String? = "5"
+	local values: Boolean = equal(number, text)
+	number = none
+	text = none
+	local nones: Boolean = equal(number, text)
+	call console.log(values, nones)
+	local member: A.X({ n: Int8, s: String }) | A.Y(Int8) = tag(A.Y, 5)
+	local wider: A.X({ s: String }) | A.Y(Int53?) | B.Z = tag(A.Y, 5)
+	local paired: Boolean = equal(member, wider)
+	wider = tag(A.Y, none)
+	local other: Boolean = equal(member, wider)
+	call console.log(paired, other)
+	local %0: { n: Int8, s: String } = record(1, "one")
+	member = tag(A.X, %0)
+	local %1: { s: String } = record("one")
+	wider = tag(A.X, %1)
+	local fields: Boolean = equal(member, wider)
+	wider[A.X].s = "two"
+	local changed: Boolean = equal(wider, member)
+	local different: Boolean = not_equal(wider, member)
+	call console.log(fields, changed, different)
+	local tuple: String | ({ #id: Int8, name: String? }, Boolean)
+	local %2: { #id: Int8, name: String? } = record(1, none)
+	tuple = record(%2, true)
+	local copy: String | ({ name: String?, #id: Int8 }, Boolean) | None = tuple
+	copy[0].#id = 2
+	local hidden: Boolean = equal(tuple, copy)
+	copy[0].name = "x"
+	local shown: Boolean = equal(copy, tuple)
+	call console.log(hidden, shown)
+}

@@ -10,4 +10,5 @@ program = []
 checked = []
 
 [dependencies]
+fa-operations = { path = "../operations" }
 libc = { version = "0.2", default-features = false }

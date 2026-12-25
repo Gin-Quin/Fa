@@ -1,11 +1,11 @@
 //! The places and the operands of the IR: finding a value, reading it and giving it to a new
 //! owner.
 
-use fa_ir::{Constant, Operand, PathStep, Place, Type};
+use fa_ir::{Constant, Kind, Operand, PathStep, Place, Type};
 
 use crate::function::Body;
 use crate::layout::{Layout, Number, field_offset, payload_offset};
-use crate::llvm::Word;
+use crate::llvm::{Machine, Word};
 use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
 
@@ -15,6 +15,11 @@ impl<'a> Body<'_, 'a> {
 		let mut address = self.address(place.local);
 		let mut current = &self.function.local(place.local).value_type;
 		for step in &place.path {
+			if let PathStep::Shared { tags, name } = step {
+				address = self.locate_shared(current, &address, tags, name)?;
+				current = step.resolve(current).expect("validated place").1;
+				continue;
+			}
 			let (record, selected) = step.resolve(current).expect("validated place");
 			if matches!(current, Type::Union(_)) {
 				address = self.writer.offset(&address, payload_offset(current));
@@ -37,6 +42,32 @@ impl<'a> Body<'_, 'a> {
 			current = selected;
 		}
 		Ok((address, current))
+	}
+
+	/// The address of a field that the objects of several members have. Each one has its own
+	/// offset. The value holds the first member when it holds none of the others.
+	fn locate_shared(
+		&mut self,
+		union: &Type,
+		address: &Word,
+		tags: &[String],
+		name: &str,
+	) -> Result<Word> {
+		let payload = self.writer.payload(union, address);
+		let mut found: Option<Word> = None;
+		for tag in tags {
+			let (record, index) = union.tagged_field(tag, name).expect("validated step");
+			let place = (self.writer).offset(&payload, field_offset(record.fields, index));
+			found = Some(match found {
+				None => place,
+				Some(other) => {
+					let holds = self.writer.holds(union, address, Kind::Tagged(tag));
+					let choice = format!("select {holds}, {place}, {other}");
+					self.writer.result(Machine::Pointer, choice)
+				}
+			});
+		}
+		Ok(found.expect("a shared step has members"))
 	}
 
 	/// The scalar of type `to` that a place holds. The place still owns it.
@@ -65,6 +96,18 @@ impl<'a> Body<'_, 'a> {
 				found.expect("validated place").clone()
 			}
 		}
+	}
+
+	/// The address of an operand that is only read, with its own type. A constant gets a slot.
+	pub fn lend(&mut self, operand: &Operand) -> Result<Word> {
+		if let Operand::Constant(constant) = operand {
+			let value_type = constant.value_type();
+			let slot = self.writer.temporary(&value_type);
+			self.store_constant(constant, &value_type, &slot)?;
+			return Ok(slot);
+		}
+		let place = operand.place().expect("a list is only an argument");
+		Ok(self.locate(place)?.0)
 	}
 
 	/// The value of a scalar operand, which its place still owns.

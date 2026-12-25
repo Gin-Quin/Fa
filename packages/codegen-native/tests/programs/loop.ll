@@ -2,11 +2,12 @@
 @.1 = private unnamed_addr constant { ptr, i64 } { ptr @.0, i64 5 }
 @.2 = private unnamed_addr constant [7 x i8] c"loop.fa"
 @.3 = private unnamed_addr constant { ptr, i64, i32, i32 } { ptr @.2, i64 7, i32 5, i32 11 }
-@.4 = private unnamed_addr constant [5 x i8] c"total"
+@.4 = private unnamed_addr constant { i64, i64, i64, [5 x i8] } { i64 -1, i64 5, i64 5, [5 x i8] c"total" }
 @.5 = private unnamed_addr constant [1 x i8] c" "
 
 declare void @fa_print_integer(i64) nounwind
 declare void @fa_print_literal(ptr, i64) nounwind
+declare void @fa_print_text(ptr) nounwind
 declare void @fa_stop_overflow(i64, i64, ptr, ptr) nounwind noreturn cold
 declare void @fa_write_line(i1 zeroext) nounwind
 
@@ -57,7 +58,7 @@ define internal void @"fa.main"() #0 {
 	call void @llvm.memcpy.p0.p0.i64(ptr %"index", ptr %".25", i64 8, i1 false)
 	br label %.1
 .2:
-	call void @fa_print_literal(ptr @.4, i64 5)
+	call void @fa_print_text(ptr @.4)
 	call void @fa_print_literal(ptr @.5, i64 1)
 	%.29 = load i32, ptr %"total"
 	%.30 = sext i32 %.29 to i64

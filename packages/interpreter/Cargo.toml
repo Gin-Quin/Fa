@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 fa-ir = { path = "../ir" }
+fa-operations = { path = "../operations" }
 num-integer = "0.1"
 num-traits = "0.2"
 unicode-segmentation = "1"

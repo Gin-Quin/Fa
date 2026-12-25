@@ -2,6 +2,7 @@
 
 mod arrays;
 mod calls;
+mod comparison;
 mod convention;
 mod function;
 mod layout;
@@ -9,6 +10,7 @@ mod llvm;
 mod module;
 mod numbers;
 mod places;
+mod printing;
 mod runtime;
 mod toolchain;
 mod type_functions;

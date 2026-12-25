@@ -148,9 +148,9 @@ A type that requires a method is a constraint only, not the type of a value: it 
 
 ### Copy conditions
 
-The planned level 3 [ownership rules](/advanced/memory-management#explicit-copy) check whether each type argument supports the copies required by a generic body. These conditions follow the declaration across files, wrappers and callbacks.
+The [ownership rules](/advanced/memory-management#explicit-copy) check whether each type argument supports the copies required by a generic body. These conditions follow the declaration across files, wrappers and callbacks.
 
-```fa planned
+```fa
 function duplicate = <Item>(value: Item): Item => copy value
 let values = [1, 2]
 let independent = duplicate(values)
@@ -367,7 +367,7 @@ A generic type is a [type function](/types/type-functions): a function, evaluate
 
 ## Generic methods
 
-A method can use the parameters of its enclosing type. A method that modifies `self`, such as a push onto this stack, also needs the [mutation effects](/functions/defining-functions) planned for level 3.
+A method can use the parameters of its enclosing type. A method that modifies `self`, such as a push onto this stack, also needs a [mutation effect](/functions/defining-functions#mutating-parameters).
 
 ```fa
 type Stack<Item> = {

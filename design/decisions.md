@@ -358,7 +358,7 @@ The driver owns reuse across revisions. Keep the [stages](compiler-architecture.
 
 Owner, 2026-11-03 and 2026-11-15. Native review, 2026-12-12.
 
-Use read-only storage for immutable constants and bounded frame storage for eligible local collections. If lifetime or size is uncertain, prefer a heap allocation to building a value on the stack and copying it out. Keep smaller frame budgets where recursion cannot be ruled out. See [native memory management](../documentation/advanced/memory-management.md#native-and-webassembly).
+Use read-only storage for immutable constants and bounded frame storage for eligible local collections. If lifetime or size is uncertain, prefer a heap allocation to building a value on the stack and copying it out. Keep smaller frame budgets where recursion cannot be ruled out. See [native memory management](../documentation/advanced/memory-management.md#later-targets-and-features).
 
 Pass small results by value when the target can do so cheaply. Build larger fresh results directly in caller storage when possible. A local may use that storage only if **every successful exit returns that local**. Otherwise another branch can overwrite live data that still needs destruction. Error paths must clean up exactly the initialized parts.
 

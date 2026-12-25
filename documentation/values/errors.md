@@ -36,9 +36,9 @@ type ApiError = Errors {
 }
 ```
 
-An error is copied as it travels through a `throw`, a handler or a stored value. Carry data that describes a resource, such as an identifier, a path or a message. Keep the resource with its owner.
+A `throw` transfers its error to the handler or caller. Storing an error follows the same [ownership rules](/advanced/memory-management) as storing another value. Carry data that describes a resource, such as an identifier, a path or a message. Keep the resource with its owner.
 
-Under the planned [ownership rules](/advanced/memory-management#unique-values), an error payload cannot own a unique value. This includes a `Task`, a resource with `destroy`, a built-in lifetime owner such as a `TcpStream` or a `Subscription`, and a value owning one through its fields, tuples, optionals, unions or collections. The compiler will report `MEM005` on the member's payload. The same rule applies at each concrete instantiation of a generic payload. Copies of shared synchronization handles (`Mutex`, `Channel` and the atomics) share the same handle and are allowed.
+Under the [ownership rules](/advanced/memory-management#unique-values), an error payload cannot own a unique value. This includes a `Task`, a resource with `destroy`, a built-in lifetime owner such as a `TcpStream` or a `Subscription`, and a value owning one through its fields, tuples, optionals, unions or collections. The compiler reports `MEM005` on the member's payload. The same rule applies at each concrete instantiation of a generic payload. Copies of shared synchronization handles (`Mutex`, `Channel` and the atomics) share the same handle and are allowed.
 
 ```fa planned
 type Failure = Errors { Bad = { task: Task<Integer> } } -- error: MEM005
@@ -111,7 +111,7 @@ function handled = (): Integer => do {
 console.log(handled()) -- 7
 ```
 
-The handler sees the state at the failure point. Under the planned ownership rules, a value moved before the throw stays moved. Cleanup destroys only the values still owned on that path.
+The handler sees the state at the failure point. A value moved before the throw stays moved. Cleanup destroys only the values still owned on that path.
 
 A function can declare a single error member when that is the only one it can throw.
 
@@ -392,5 +392,5 @@ The [IR](../../design/intermediate-representation.md#34-failures) distinguishes 
 
 The interpreter propagates a tagged error to the nearest handler. JavaScript wraps each thrown Fa value in the same [failure constructor](../../design/javascript-output.md#36-failures). A generated handler rethrows anything outside that constructor. See the [failure programs](../../conformance/level-1/errors/).
 
-Level 3 adds cleanup on failure. Native code will need a separate result path for the error tag and payload. Task failures and cancellation come at level 5.
+A [failed call](../../conformance/level-3/destroy/throw.foreign.fa) leaves the handler with the values still live at the failure point. A [move before a throw](../../conformance/level-3/moves/handler-error.fa) stays effective. Native code will need a separate result path for the error tag and payload. Task failures and cancellation come at level 5.
 :::

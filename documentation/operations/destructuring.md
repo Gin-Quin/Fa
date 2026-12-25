@@ -23,7 +23,7 @@ y += 10
 show() -- 1 12 3 2
 ```
 
-Level 2 supports these declarations, parameter and loop patterns, `when` bindings and [namespace aliases](#imports) with `use`. Level 3 adds `use` on a place inside a value and explicit [copies](/advanced/memory-management#explicit-copy). The checker already supports both forms.
+Patterns work in declarations, parameters, loops, `when` bindings and [namespace aliases](#imports). The `use` keyword borrows fields and items. With `copy` you get [independent values](/advanced/memory-management#explicit-copy).
 
 A pattern binding has the ownership of a field in the same position, including in `when`. A `use` binding borrows, an ordinary stored binding copies, and a stored structure moves at last use or requires an explicit source copy. A `mutable use` needs a separate declaration for each reference.
 
@@ -257,7 +257,5 @@ A [module pattern](../../packages/checker/src/startup/patterns.rs) produces a re
 
 A [reference pattern](../../conformance/level-3/references/fields.fa) borrows its [source once](../../conformance/level-3/references/pattern-once.fa). Each field, tuple item or [array element](../../conformance/level-3/references/array-pattern.fa) retains its path to that source.
 
-### Later work
-
-Ownership analysis must track which parts a pattern borrows, moves or copies. Keep a single owner for each part along every exit, including a failed default, `break` and `continue`. Drop bindings in reverse declaration order, then release remaining owned parts. A resource retains its destructor as a whole.
+[Stored patterns](../../conformance/level-3/moves/pattern.fa) can move one field while leaving its siblings available. [Nested array patterns](../../conformance/level-3/moves/collection-projections.fa) that bind only scalars leave the array with its owner. [Destruction](../../conformance/level-3/destroy/pattern.foreign.fa) follows the bindings in reverse declaration order, then the remaining owned parts.
 :::

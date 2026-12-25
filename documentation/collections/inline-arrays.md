@@ -5,7 +5,7 @@ An `InlineArray<Item, capacity>` is an ordered list with room for at most `capac
 Use an inline array for a small, bounded list, such as four neighbours or a short history. Use an [Array](/collections/arrays) when the number of items can grow without a fixed bound. A [CArray](/advanced/foreign-code) has exactly its declared count of initialized items. An inline array can start empty and change length.
 
 :::note
-Level 2 supports inline arrays, compile-time capacity parameters, spreads and callbacks. Level 3 adds references and explicit effects. Inline physical storage belongs to the native target. Reflection and JSON support are planned for later work.
+Inline arrays support references, explicit mutation effects and cleanup of their initialized items. Physical inline storage belongs to the native target. Reflection and JSON support are planned for later work.
 :::
 
 ## Construction
@@ -91,9 +91,9 @@ let result = append([1, 2, 3], 4) catch _ => 0
 console.log(result) -- 4
 ```
 
-At level 3 a function can declare its effect on the caller's array.
+A function that only appends to an inline array can limit its declared effect to the length.
 
-```fa planned
+```fa
 function append = (values: InlineArray<Integer, 4>, value: Integer)
 	throws CapacityError mutates values.length => {
 	try values.push(value)
@@ -141,6 +141,10 @@ An oversized literal or a push to a known full array gives `CL062`. An uncertain
 ### Level 2
 
 A generic application supplies the capacity before checking the specialized array type. [Spreads](../../conformance/level-2/tables/spreads.fa) preserve the bound. [Traversal](../../packages/checker/src/callbacks.rs) shares the ordinary array path.
+
+### Level 3
+
+The [checker](../../packages/checker/src/array_methods.rs) distinguishes a stable push from a replacement. A [reference to an item](../../conformance/level-3/references/stable-items.fa) survives a push. A [reference to the array](../../conformance/level-3/destroy/replace-alias.foreign.fa) survives replacing its contents. The initialized prefix determines the sequence of destructors.
 
 ### Native target at level 4
 

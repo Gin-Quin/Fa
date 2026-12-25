@@ -40,9 +40,11 @@ console.log(human) -- { name = "John" }
 
 An object literal can't have extra fields: `let point: Point = { x = 12, y = 13, z = 14 }` is an error. See [object literals](/advanced/structural-typing#object-literals-have-exactly-the-expected-fields).
 
-Level 3 adds **references** with `use`. Here the reference views `superHuman` as a `Human` and keeps its original fields intact.
+A **reference** declared with `use` views `superHuman` as a `Human` and keeps its original fields intact.
 
-```fa planned
+```fa
+type Human = { name: String }
+let superHuman = { name = "John", powers = "unlimited" }
 use human: Human = superHuman
 console.log(human.name) -- "John"
 console.log(human.powers) -- error: `powers` is not part of Human

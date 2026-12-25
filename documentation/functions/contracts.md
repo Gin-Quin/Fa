@@ -110,10 +110,11 @@ function orZero = (value: Integer?): Integer => {
 
 A local `let` initialized with any condition in the [contract language](#writing-a-contract) keeps this connection. Writing `let missing = value is none` or `let present = not isMissing(value)` works just as well. If a dependency changes, the Boolean keeps its value and loses the connection. A test with an effectful argument can still run but cannot be saved as a proof.
 
-The next example shows how this rule extends to a write through a parameter once mutation effects are available.
+Writing through a parameter also ends a proof about the modified field.
 
-```fa planned
+```fa
 type Box = { value: Integer? }
+predicate isMissing = (value: Integer?) => value is none
 
 function clear = (box: Box) mutates box.value => {
 	box.value = none
@@ -123,7 +124,7 @@ function example = (box: Box) mutates box.value => {
 	let missing = isMissing(box.value)
 	clear(box)
 	if not missing {
-		let n: Integer = box.value -- error, the test preceded the write
+		let n: Integer = box.value -- error: E-OPT-1 after the write
 	}
 }
 ```
@@ -155,11 +156,9 @@ In executable code, a predicate is an ordinary call. Arguments are evaluated onc
 
 ## Changes to mutable values
 
-This section specifies the planned interaction with mutation effects.
-
 `mutates` says what can change. In an `ensures`, use `old(path)` for the value on entry and `new(path)` for the value at successful exit.
 
-```fa planned
+```fa
 type Stock = {
 	available: Integer<min = 0>
 	reserved: Integer<min = 0>
@@ -229,7 +228,7 @@ function read = (counter: Counter): Integer =>
 console.log(read({ n = 5 })) -- 5
 ```
 
-The table gives the full language rules. Paths through optional or union fields, fields of `result`, `static` constants and the two forms for mutable paths remain planned.
+The table gives the full language rules. Paths through optional or union fields, fields of `result` and `static` constants remain planned.
 
 | Part | Allowed in a clause or predicate |
 | --- | --- |
@@ -340,3 +339,9 @@ console.log(checked(4)) -- 4
 - A [composition](/functions/function-composition) keeps the first step's preconditions. Check every later step at composition time using the preceding result type and guarantees, just as in a wrapper. Reject a step whose preconditions cannot be proved. Export the last step's guarantees that refer only to its result. Check a slice again as a fresh composition.
 - With [partial application](/functions/defining-functions#partial-application-with-with), substitute bound literals in the clauses. Discharge a precondition on bound arguments alone at binding time. Keep conditions on remaining parameters. Drop guarantees that would need a hidden capture. Reject any remaining precondition that needs such a capture. A wrapper can perform the check at call time.
 - An adapter can forget guarantees. It must still prove every precondition from its own inputs. The same rule will apply to asynchronous callbacks and foreign function pointers.
+
+:::implementation
+## Implementation details
+
+[Contract observations](../../packages/checker/src/contracts/moments.rs) distinguish entry facts from observations at a successful return. A call freezes the entry facts after evaluating written arguments and [defaults](../../conformance/level-3/contracts/default.fa). The checker applies the writes on both exits and adds `ensures` only on success. See the [walkthrough](../../design/contracts.md#a-mutation-step-by-step) and [conformance programs](../../conformance/level-3/contracts/).
+:::

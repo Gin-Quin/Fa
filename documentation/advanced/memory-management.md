@@ -2,7 +2,7 @@
 
 Fa manages memory without a garbage collector on native and WebAssembly targets. Objects live inline, collections own their storage, and references name the places they designate. JavaScript has the same observable rules.
 
-Level 3 is in progress. The interpreter and Bun support [explicit copies](#explicit-copy) and [local aliases](#aliases). Ordinary stores still use the value semantics of level 2. Automatic moves, required-copy diagnostics, recursive ownership and `destroy` are planned for the rest of level 3.
+The interpreter and Bun enforce the same [copy](#explicit-copy), [move](#last-uses-and-moves), [borrowing](#aliases) and [destruction](#lifetimes-and-destruction) rules. At level 3 you can define a resource with a Fa `destroy` method in a [foreign file](/advanced/foreign-code#releasing-c-resources). Tasks, synchronization handles and C calls come later.
 
 ## Copies, moves, unique values and shared handles
 
@@ -66,7 +66,7 @@ duplicate[0] = 72
 console.log(bytes[0], duplicate[0]) -- 104 72
 ```
 
-The open `Error` type is conservatively a structure, never unique: a last use moves it, and keeping both values needs `copy` (`MEM004`). A concrete error member uses its payload's category, which the language requires never to be unique (`MEM005`; the analyzer does not check every declaration yet). See [errors](/values/errors#declaring-error-types).
+The open `Error` type is conservatively a structure, never unique: a last use moves it, and keeping both values needs `copy` (`MEM004`). A concrete error member uses its payload's category, which the language requires never to be unique (`MEM005`). See [errors](/values/errors#declaring-error-types).
 
 A copy preserves contents, not spare capacity. Reserve the destination separately if it needs more room.
 
@@ -226,19 +226,22 @@ let owner = task -- transfers the task
 console.log(await owner)
 ```
 
-A unique value is taken only from a place its taker owns, written as a name or as a chain of its fields (parentheses included): that place gives the value up, and using it afterwards is `MEM002` until a `mutable` local is assigned again as a whole (`held = none`), which destroys nothing: the moved value has its new owner. Anything else that designates storage is refused with `MEM002`: an item of a collection, or what a call returns `in` a collection, leaves no hole, so take it out with an owning removal (`take(index)` or `pop()` of an array, `take(key)` of a map, `take(value)` of a set); an owned place reached through a conditional target or an optional chain is taken where it is written directly. A function never takes a value declared outside it: a module-level value, which every call would see, or a local of the code around it, which a local function, a lambda, a started block or a reactive body captures (that code still owns it, and the function may run again); `take` it from a collection, take it where it is declared, or pass it as an argument. The stores checked are the value of a `let` or a `mutable`, of an assignment, of a `return` or a function's result, of a default value, an item given to `push` or `add`, a value sent through a `Channel` (`send`, `trySend`), an argument its callee consumes, and each field or item of an object, array or tuple literal. A spread (`[...rows]`, `{ ...holder }`, `consume(...rows)` into a function's variadic parameter), a built-in that builds a new collection out of the items of its source (`Array.from` and the other `from` conversions, `filter`, `sort`, `reverse`, set algebra, an iterator's `toArray` and the value its `find` returns, except of the values a `map` makes, which they take), each binding of a `let` or `mutable` pattern and the rest of any pattern copy what they hold, as `copy` does: a unique value there is `MEM003` (an object spread copies the data fields, never `destroy`). Move the whole value instead, or take the part where it is written directly (`let handle = holder.handle`). The bindings of a `for` or `when` pattern borrow, like a loop variable: nothing is taken from them.
+A unique value can move from a place the caller owns. The move gives up the original place. Using it afterwards is `MEM002` until a mutable owner receives a replacement. A [partial move](#partial-field-moves) can transfer a field without taking its siblings. A resource's own `destroy` must still see all its fields.
+
+An indexed element can transfer when the entire collection is at its last use. Otherwise remove the element with `take` or `pop`. A reference from `use` or a call returning `in` cannot leave a hole in storage it borrows. A function cannot take a module-level owner or a captured owner that belongs to its caller.
+
+These rules cover local declarations, assignment, owned results, defaults, arguments that the callee consumes, and fields or items of a literal. They also cover collection operations such as `push`, `add` and sending a value through a channel. Copying an item into another collection is `MEM003` when the item is unique. This includes spreads, slices, rest patterns and built-ins that retain the original items. A `map` operation can store fresh values produced by its callback. A loop variable borrows its item.
 
 ```fa
-type Holder = { tasks: Array<Task<Integer>> }
-function taken = (flag: Boolean): Integer => {
-	mutable rows = [[start do { 1 }]]
-	let holder = Holder { tasks = [start do { 2 }] }
-	let item = rows[0] -- error: MEM002: take it out with `rows.take(index)` or `rows.pop()`
-	let branched = (if flag { holder } else { Holder { tasks = [] } }).tasks -- error: MEM002
-	let direct = if flag { holder.tasks } else { [] } -- takes `holder.tasks`
-	let popped = rows.pop() ?? [] -- an owning removal
-	direct.length + popped.length
-}
+-- Handles.foreign.fa
+type Handle = { id: Integer, function destroy = (self) => {} }
+
+mutable handles = [Handle { id = 1 }, Handle { id = 2 }]
+let kept = handles.take(0)
+console.log(kept.id, handles.length) -- 1 1
+
+let last = handles[0] -- last use of the whole collection
+console.log(last.id) -- 2
 ```
 
 Resource parameters borrow. The callee never finalizes the caller's resource, even if it contains a Task. It may read it repeatedly or mutate it under a declared effect; it cannot return it as an owned result, store it in another owner or move one of its unique fields. Task parameters are the exception to the ordinary borrowed-parameter rule: a Task, or a plain composite owning one, is transferred to its callee and consumed there. That transfer stops at a resource or shared-handle boundary. An argument converted to the type of such a parameter (a resource given to `Task<T> | Resource`, to its optional, to a variadic parameter of it) is stored into it, as into a `let` of that type: a resource moves in, so a later use of its place is `MEM002`, and a borrowed parameter, a loop variable or an item can't be given there (`MEM002`). A built-in that lends its items to a callback (`some`, `every`, `find`, `filter`, `map`, `deleteWhere`, `sort`, the items of `reduce`, the methods of an `Iterator`) gives it borrowed parameters, a Task included: the callback reads the item where its collection keeps it, and storing, returning or giving away a unique item there is `MEM002` (a copyable one is copied). A function given as a value keeps who owns each argument: a function whose parameter owns its argument can't be given where the expected parameter borrows it (the callback of a lending built-in, `(value: Resource) => Void`), nor a function whose parameter borrows (a generic parameter, a type holding no task) where the expected one owns it (`E-TYPE-1`); give a lambda that calls it. A type argument never changes who owns a parameter: one declared with a type parameter borrows in every instance, so the callback `(value: Item) => Void` of `apply<Task<Integer> | Resource>` and the instance `hold<Task<Integer> | Resource>` borrow their argument (a written alias of a function type, `Callback<Task<Integer> | Resource>`, is only a name for its type). `reduce` gives its callback the accumulator, which it owns, and consumes its initial value (over no item, it returns it): a local given there moves into the call, and a borrowed parameter or an element of a collection can't be given (`MEM002`). A call takes its arguments in written order, and a function it runs (a lambda written as an argument, a local function given to it or the one it calls) runs inside it, after it evaluated and took every argument: reading there what the call took (an argument it consumes, or what an argument's evaluation took, as in `identity(pair)`), whole or a field of it, directly or through a local function it calls, is `MEM002`, whatever the positions (`run(() => pair.resource.value, pair)`, `reduce`'s callback reading its initial value); read what it needs before the call (`let`). A destructured parameter is owned or borrowed as a whole: the bindings of a consumed parameter's pattern own their parts (each moves at its last use, and the function drops what the pattern doesn't bind), and the bindings of a borrowed parameter's pattern borrow theirs, like the parameter (its rest is a copy).
@@ -402,12 +405,13 @@ Across workers, use an independent copy, a common `Mutex`, or a proven exclusive
 
 | Code | Message and rule | Fix |
 | --- | --- | --- |
+| `MEM001` | A recursive type has no finite construction. | Give it a base case, for example an optional child or a union member with no recursive field. |
 | `MEM002` | Value was moved or invalidated; it cannot be used here. A partial move names the exact path and move line; the whole owner is invalid until the field is assigned again. Also: a borrowed resource or a field needed by its destructor cannot transfer ownership; a unique value can't move while code that runs later (a `watch` block, a `derived` value, a function reading a module-level value) still reads it. | Use the new owner, copy copyable data before moving, acquire a new resource, or transfer the complete resource. |
 | `MEM003` | `T` is unique or owns a unique value and can't be copied; move it instead. An escaping capture cannot own it either. | Move the owner, create a new resource, or keep the closure nonescaping. `copy` cannot fix this. |
 | `MEM004` | Copying `T` duplicates a structure; write `copy value` explicitly or stop using the source so it can move. | Write `copy` at the storage site; for a capture, first create a local snapshot and capture its last use. |
 | `MEM005` | The payload of an error member owns a unique value: an error is copied as it travels, and a unique value has one owner. Reported once per member, on its payload, naming the member and the unique field or payload. | Carry data that describes the resource (an identifier, a path, a message) and keep the resource with its owner. |
 
-The following deliberately invalid example documents `MEM004`. Enforcement is a later implementation slice:
+Storing a second owner without an explicit copy is `MEM004`.
 
 ```fa
 let source = [1, 2]
@@ -415,19 +419,33 @@ let duplicate = source -- error: MEM004: write `copy source`
 console.log(source, duplicate)
 ```
 
-A move invalidates the references into the moved value (`REF001`):
+A later read through an alias of a moved resource is `REF001`.
 
 ```fa
-let tasks = [start do { 1 }]
-use borrowed = tasks
-let owner = tasks
-console.log(borrowed.length) -- error: REF001: use `borrowed` before the move
+-- Borrowed.foreign.fa
+type Handle = { id: Integer, function destroy = (self) => {} }
+let first = Handle { id = 1 }
+use borrowed = first
+let owner = first
+console.log(owner.id, borrowed.id) -- error, REF001
 ```
 
-An explicit copy cannot consume a unique value (`MEM003`):
+Copying a unique value is `MEM003`.
 
 ```fa
-function invalid = (task: Task<Integer>): Task<Integer> => copy task -- error: MEM003
+-- Duplicate.foreign.fa
+type Handle = { id: Integer, function destroy = (self) => {} }
+function invalid = (item: Handle): Handle => copy item -- error, MEM003
+```
+
+An error can carry an identifier for a resource. Owning the resource itself, even inside a collection, is `MEM005`.
+
+```fa
+-- Failure.foreign.fa
+type Handle = { id: Integer, function destroy = (self) => {} }
+type Failure = Errors {
+	Bad = { handles: Array<Handle> } -- error, MEM005
+}
 ```
 
 ## Complete owners of links
@@ -451,83 +469,23 @@ Local references name their owner and are checked statically. Stored references 
 :::implementation
 ## Implementation details
 
-The current [IR](../../design/intermediate-representation.md#ownership-and-cleanup) represents borrowing and owning parameters, copies, moves and conditional destruction. [Hand-written cases](../../conformance/ir/level-3/) exercise these instructions on both engines. The source compiler emits explicit copies and local borrows. The [ownership analysis](../../design/tasks/Analyze%20copies%20and%20moves%20in%20the%20IR.md) will insert last-use transfers and determine cleanup.
+The interpreter and JavaScript share the [IR ownership rules](../../design/intermediate-representation.md#ownership-and-cleanup). The [checker](../../design/checker.md#8-level-3) resolves the written type, parameter ownership and storage path. It checks whether an explicit copy is allowed and whether an error member owns a resource. The [ownership pass](../../packages/lowering/src/ownership/) decides which stores can transfer their source after lowering has made evaluation order explicit.
 
-The following notes describe the previous compiler through `bdd0f5c22`. The [rebuild plan](../../design/compiler-architecture.md#language-levels) tracks current support.
+### Last uses
 
-### Native and WebAssembly
+The pass follows [control flow](../../packages/lowering/src/ownership/flow.rs) from each store along success and failure edges, including handlers, loop back edges and branches that leave the scope. It follows later reads through aliases and captured places. A definite replacement ends the previous value's lifetime on that path. [Sibling reads](../../conformance/level-3/moves/) can finish before a transfer. A second transfer needs a separate owner.
 
-A move transfers headers/pointers or inline fields and clears the source's ownership/drop state; it never walks or duplicates a collection's payload. Returned fresh aggregates build into their final destination under the existing return ABI. A mutable or escaping collection starts in suitable storage: never construct in a frame and add a hidden deep copy to rescue its escape. Scope, replacement, error and cancellation cleanup agree on which path owns each value.
+A partial move transfers the selected fields. In an indexed transfer the whole collection must be available. The [remaining elements](../../conformance/level-3/destroy/last-item.foreign.fa) still have an owner responsible for cleanup. A [borrowed lookup](../../conformance/level-3/destroy/lookup-borrow.foreign.fa) leaves the source in place.
 
-A mutable temporary passed by address has a single slot. The statement owns that slot before the next argument is evaluated and drops its final contents after a synchronous or awaited call, including through a function value.
+### Cleanup
 
-When an owned result is converted to a narrower record, move the selected fields of the temporary and destroy only the omitted ones. This includes a callback adapter’s result, even if the conversion has no written expression, and the present value of an optional. A record with its own destructor stays whole.
+The [cleanup pass](../../packages/lowering/src/ownership/cleanup.rs) registers scope exits and inserts destruction of replaced values and temporaries. It uses the destructor of the written type, including its generic arguments. A destructor runs before cleanup of the fields it owns. A conditional transfer needs a live flag when different paths leave different owners. The [conformance programs](../../conformance/level-3/destroy/) check order and counts on both engines.
 
-`copy` invokes the existing type-specialized copy operation: flat data copies inline; collection headers receive independent storage and every owned item is copied recursively. Shared handles retain their state; unique values have no copy operation. Copies preserve contents rather than spare capacity. Recursive copy and destruction must handle arbitrary finite depth without growing the native call stack; this is a backend obligation of the recursive ownership slices. Linked collections copied as one owner remap links to their copied targets; detached element copies lose links under the relation rules. An explicit copy of an arena-backed view must materialize independent storage before the ancestor arena dies.
+A [recursive type](../../packages/checker/src/objects/recursion.rs) reserves its identity before checking the children. Recursive storage, copies and destruction refer back to that identity. The [recursive programs](../../conformance/level-3/recursive/) include optional children, unions, generics and collections.
 
-### Strings
+### Later targets and features
 
-Strings have no reference count. At most 23 bytes are inline and copy like a scalar. Literals use static storage and are never copied merely to store their value. For a longer string, an assignment or store is a move at last use; otherwise it is a view if the destination is immutable, does not outlive the source, and no mutation of the source occurs while the view lives. Escape and lifetime facts must prove those conditions. Otherwise it makes one allocation and one block copy of the bytes. `use` rules that copy out. A mutable string first obtains writable storage before changing static or borrowed bytes. See [strings](/values/strings#implementation-details).
+Native and WebAssembly must use the same decisions. A move can transfer inline fields or a collection header without duplicating the payload. Shared handles, task frames and [links](/advanced/relations#links-without-a-reverse-side) need their own lifetime rules. Copying a complete owner of links must redirect the links to the corresponding copies.
 
-### Root regions of recursive values
-
-The nodes of a recursive object or union can be allocated in a region that belongs to the root: a bump allocator over a linked list of 1 KiB chunks (`ARENA_CHUNK_SIZE` in the runtime), whose first chunk holds the `FaArena` record (owner, next chunk, bump, end, cleanup records). A node finds its region by masking its address to the chunk size; nodes carry no header of their own. A builder, a named synchronous function that constructs the root, runs between `fa_arena_enter` and `fa_arena_leave` (`wrap_tree_builder` in `src/lower/trees.rs`); a nested builder joins the current region. Dropping the root releases the whole region at once (`fa_arena_drop`): its cleanup records run, then its chunks are returned.
-
-**The proof.** A type is built in a region only when the analyzer proves it for the whole program (`packages/analyzer/src/regions.rs`). Each unit publishes claims with stable identities of types and builders (`unit_claims`): its constructors, its forbidden uses and the roles of its arrays. The first module also publishes the sorted manifest of the scanned modules (`packages/analyzer/src/closed_world.rs`). `resolve_claims` gives positive facts only when every module of the manifest contributed: a missing contribution, or one marked opaque, gives no fact at all. A file is opaque when it has an analysis error or a deferred body, calls or declares foreign functions, has a generic or `async` function, a key loop, or a `Task` type. Whole-module and per-unit compilation read the same resolved facts (`regions.roots` in `src/facts.rs`, read by `Lowering::region_fact`), and a unit records every answer it consults, so a cached object is reused only when those answers are unchanged.
-
-**What the proof admits.** A type is refused when a payload is generic or unknown, a resource, a task, a function, a unique value, a relation or a reactive field. A root is refused when it is captured, referenced (`use`, `reuse`, `provide`), held in another container, returned in an array of roots or constructed outside an admitted builder, and when a field of a node is assigned or updated. Nodes are immutable once built: inside a builder, a `mutable` local of the builder may be assigned another root, or a child array of fresh origin, and `push` and `reserve` are the only admitted mutating methods, on a child array local to the builder. In a union, a fresh array literal of roots built inside a builder is a child array: it belongs to the region (`child_array_key`, `fa_array_new_region` and `fa_array_into_region` in the runtime), and its destruction frees only a buffer that did not fit in a chunk, never the nodes. An array of roots outside a builder owns an independent region per element. Recursive objects keep their child arrays on the heap.
-
-**The backend's own guards.** A positive fact alone selects no representation. The backend also needs a type without `destroy`, a node that fits in a chunk with the arena record, and a supported payload (`tree_shapes` in `src/lower/trees.rs`). It allocates no region in a program with tasks or in a C library (`prepare_tree_arenas`).
-
-**Copies.** Copying a root, or a subtree out of a region, builds the copy in the current region, or in a new one, with its own owner (`box_rec` and the copy helpers of `src/lower/ownership.rs`): a copy never shares the lifetime of its source's region. An owned temporary root extends its own region instead (`fa_arena_enter_owned`): that is a move.
-
-**Compressed links.** On 64-bit Linux and the freestanding target (`Runtime::reserves_arena_space`), a whole-module build reserves one address range for the chunks of every region of the process: from 2 GiB, up to 32 GiB, halved until the system grants it, at least 64 MiB, and committed 1 MiB at a time (`ARENA_SPACE_START`, `ARENA_SPACE_END`, `take_arena_page_locked`), so that a link between nodes fits in 32 bits: the address divided by 8, 0 for absent (`compress_tree_links`, `edge_address`). Chunks from that range are reused, never returned to the system. Per-unit builds, wasm and `FA_COMPRESSED_LINKS=0` keep pointer links. See [unions and recursion](/types/unions#unions-and-recursion) for the ownership rules of recursive members.
-
-### JavaScript
-
-A move is a JavaScript assignment; source invalidation is checked at compile time. Explicit `copy` uses the existing generated typed copier (or the runtime structural copy helper where required): primitive arrays use `slice`, nested owners copy recursively, synchronization handles retain identity. An ordinary object copy preserves value semantics; a Fa string is a JavaScript string. The engine manages ordinary object storage; generated cleanup still handles resources, tasks and counted handles deterministically.
-
-Copy/read/write/drop operations and binary worker codecs are generated at build time from analyzed types; generic consumers receive the required concrete operations. Execution does not compile functions, interpret Fa schemas, or serialize protected data as JSON. Recursive copies use a worklist rather than the JavaScript call stack.
-
-`faReduce` owns the accumulator between steps, including while it asks a lazy iterator for the next value. If that read fails, it destroys the current accumulator. A borrowing callback leaves the old accumulator for the helper to destroy on replacement or failure. A consuming callback takes ownership when called. Over an empty input the initial value becomes the result.
-
-The values an iterator's `map` makes are owned by the chain (`made_items_drop`, `generate/resources.rs`, read back from the syntax through `filter`, `firstValues` and the locals naming a chain, as the native `iterator_plan`): a `for` loop, a later `map`, `some`, `every` or `reduce` reads them through `faHeld`, which destroys each one when the next is read or the consumer stops; a later `filter` is `faFilterMade`, which destroys those it refuses; `toArray`, and an array's `map` of values holding a resource, are `faToArray`, which destroys what it collected when a callback fails. A `for` loop over a temporary array destroys it in a `finally` after the loop (`temporary_resource_drop`).
-
-### Integration in the previous compiler
-
-**Ownership categories.** `TypeStore::ownership` walks owned fields, items, keys, tuples, selected union payloads and recursive targets. It skips methods and relations. Tasks, resources, built-in lifetime owners, synchronization handles and type parameters determine their own category. An owned cycle is a structure. An unfinished declaration gives `Unresolved` unless the walk finds a unique value. The query is uncached.
-
-**Enforcement gaps.** Once declarations are complete, `MEM005` rejects a known unique error payload. Dependent payloads at instantiation and unresolved generic unions can still escape this check, including `Failure<Task<Integer>>` and a field of type `Maybe<Task<Integer>>`. Enforcement of explicit copies for structures (`MEM004`) is incomplete. The ownership rules above apply even when a diagnostic is missing.
-
-**Generic copies.** `TypeStore::owned_params` identifies the parameters whose values a type owns. A callback signature or `Mutex<Item>` owns no `Item`. Record copies made by storage, explicit `copy` and escaping captures, excluding fresh values and moves. Propagate these conditions through `Interface::copied_params` and generic bindings. Treat the parameters of an unknown generic callable conservatively. Binding a copied parameter to a unique type gives `MEM003` at the copy.
-
-An imported generic type has the same copy conditions as a local one, even when the method that copies a value is never called.
-The interface retains the parameters of the export, its public namespace members and the nested types those declarations expose directly.
-A method can copy an array of a parameter absent from the fields and method signatures.
-A parameter alone adds no owned storage.
-
-**Indexed unique values.** An index, `get` or `find` still borrows its item when the collection is a temporary. Use an owning removal to transfer a unique item. Moving a unique tuple position is currently refused with `MEM002` for named and temporary tuples. Keep the items separate or transfer the whole tuple.
-
-**Last use.** The analyzer builds a graph of reads, definitions, stores and failures for each body (`check/moves/graph.rs`). Include alias reads, captures, conditional defaults, short-circuits, loop transfers, returns and edges to the enclosing `catch`. Replacing a whole binding ends its previous value. Resetting a growing collection with `x = []` reads its storage for reuse.
-
-- A store consumes each reachable result of a conditional, block, fallback, handler or loop, including nested results. In `let other = if flag { tasks } else { [] }` the selected branch consumes `tasks`. Unreachable arms contribute nothing.
-- A name or field chain identifies a root that can be taken subject to the ownership checks. Other results need proof of freshness from their places and origins. Use an owning removal for a collection item. Report `MEM002` when ownership cannot transfer.
-- Keep earlier borrowed arguments live across later arguments, including boxed unions, spreads, views and captures. A loaded scalar such as `bytes.length` can finish immediately. Check what argument evaluation consumes against the reads of the callee, callbacks and omitted defaults. A default may read earlier parameters but cannot take them.
-- Check stored literal fields, items and map entries, string concatenation, consuming conversions and values retained by built-ins. Spreads, item-copying built-ins and destructuring bindings copy their inputs. Task combinators consume their task arguments. A nested function, started block or reactive body cannot take an outer value.
-
-**Captured and shared values.** Resolve captures through aliases and pattern bindings. A nonescaping callback or directly invoked local function reads captures at the call. Distinguish readers borrowing an enclosing frame from escaping closures that copy captures. A linear worklist computes `Analysis::shared_bindings` for immutable aliases, pattern bindings, thrown payloads and escaping closures.
-
-A backward pass publishes two flags.
-
-- `MOVE` permits an exclusive logical move. Exclude later readers, shared bindings and storage-only sites. JavaScript checks both move and sharing facts.
-- `STORAGE_MOVE` permits transferring independent native storage for a non-unique value with no later borrowing reader. Native lowering can rule out a transfer for frame storage, shared views or parts of values.
-
-The engines can decline a move for representation reasons. Only the analyzer can authorize it.
-
-### Complete-owner link operations
-
-For the [link contract](/advanced/relations#links-without-a-reverse-side), native copies preserve ordinals and rebuild page directories. Copy flat runs once per page and handle owned payloads and ordinary relations separately. Move headers and visit only the active union payload. Link edges do not own their targets.
-
-JavaScript copies allocate destination nodes before resolving edges with a temporary identity map. Whole-element replacement preserves the target object's identity. Generic code needs the analyzed storage and copy operations. The interpreter exports symbolic owner identities and ordinals. Keep unsupported detached copies rejected while link support is incomplete.
-
+Region allocation for recursive trees, inline string layouts and compressed links are possible future representations. The [language levels](../../design/compiler-architecture.md#language-levels) defer optimizations until the native engine covers the first three levels.
 :::

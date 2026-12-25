@@ -367,5 +367,5 @@ The [checker](../../packages/checker/src/iteration.rs) evaluates a loop source o
 
 ### Later work
 
-Ownership analysis must account for mutation through calls and aliases. Lazy iterators require single consumption and delayed callback effects. Parallel loops require independent writes. Compile-time loops and parallel iteration belong to level 7.
+The [reference checker](../../packages/checker/src/iteration.rs) follows writes through aliases and calls. [Loop cleanup](../../conformance/level-3/destroy/loops.foreign.fa) covers `break` and `continue`. Lazy iterators require single consumption and delayed callback effects. Parallel loops require independent writes. Compile-time loops and parallel iteration belong to level 7.
 :::

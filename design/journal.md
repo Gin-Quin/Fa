@@ -71,7 +71,7 @@ The level 1 fixtures dropped four `E-LEVEL-1` expectations when [comparators](..
 | Final checks | Result |
 | --- | --- |
 | Name lookup | Running the examples in place exposed seven accidental imports. [Local names and aliases](tasks/Resolve%20namespace%20members%20and%20aliases.md) now take precedence over other scripts and neighboring programs. This also let 16 more legacy examples compile. |
-| Diagnostics | The checker reports [inference cycles across files](../conformance/modules/level-2/inferred-callback-cycle) and identifies [destructors](../packages/checker/tests/cases/later-levels/destructors.foreign.fa) as level 3. The driver fails the build if the checker produces neither a program nor an error. |
+| Diagnostics | The checker reports [inference cycles across files](../conformance/modules/level-2/inferred-callback-cycle) and identifies [destructors](tasks/Run%20destructors%20on%20each%20scope%20exit.md) as level 3. The driver fails the build if the checker produces neither a program nor an error. |
 | Calls | A method preserves [both integer kinds](../conformance/level-2/methods/integer-alternatives.fa). Direct and stored [console calls](../conformance/level-2/console-spreads.fa) expand collections in order and [check earlier arguments](../packages/checker/tests/cases/function_values/console.fa) even when a later argument never returns. |
 | Test discovery | The [test harness](../packages/conformance/src/lib.rs) reports unreadable files and directories. All six [task tests](../scripts/tests/) pass. |
 

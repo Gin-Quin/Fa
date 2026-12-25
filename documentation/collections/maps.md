@@ -30,7 +30,7 @@ console.log(scores.get("ana"), revised.get("ana")) -- 12 14
 Storage can be planned with `from(source, capacity = n)`, the read-only `capacity` property and `reserve(additional)`. See [capacity and reservation](/collections/arrays#capacity-and-reservation) for the shared rules and effects.
 
 :::note
-Level 2 supports maps, growing maps and updates through loop variables. Reads produce independent values. The [ownership rules](/advanced/memory-management#structures), explicit `copy`, references bound with `use` and declared mutation effects belong to level 3. Under those rules a map moves at its last use, and keeping both owners requires `copy`. Each stored item follows its own ownership category.
+A map moves at its last use. Write `copy` to keep two independent maps. Each stored key and value follows its own [ownership rules](/advanced/memory-management#structures).
 :::
 
 ## Access and update
@@ -151,14 +151,15 @@ for word in ["tea", "coffee", "tea"] {
 console.log(counts.get("tea")) -- 2
 ```
 
-At level 3, `use` keeps a reference to the stored value. Updating the reference changes the map. A `let` binding keeps a copy.
+Bind the result with `use` to update the value in the map. A `let` binding stores its own value.
 
-```fa planned
+```fa
 mutable counts: Map<String, Integer> = []
 for word in ["tea", "coffee", "tea"] {
 	use count = counts.getOrInsert(word, 0)
 	count += 1
 }
+console.log(counts.get("tea")) -- 2
 ```
 
 ## Keys
@@ -186,7 +187,7 @@ The level 3 reference rules give every value a stable slot. Adding a key leaves 
 
 A reference bound with `use` survives an insertion.
 
-```fa planned
+```fa
 mutable scores: Map<String, Integer> = [("ana", 10)]
 
 use score = scores.get("ana") -- `(Integer in scores)?`
@@ -200,20 +201,19 @@ if score is not none {
 
 Removing a key invalidates references to its value. When the compiler knows that two keys differ, deleting one leaves references to the other valid. Otherwise, [declare the reference again](/advanced/owned-references#after-invalidation) before using it.
 
-```fa planned
-mutable scores: Map<String, Integer> = [("ana", 10), ("bao", 7)]
+```fa
+function remove = (loser: String) => {
+	mutable scores: Map<String, Integer> = [("ana", 10), ("bao", 7)]
+	use score = scores.get("ana")
+	scores.delete("bao") -- a different key
+	console.log(score) -- 10
 
-use score = scores.get("ana")
+	scores.delete(loser) -- `loser` may be "ana"
+	console.log(score) -- error: REF001
 
-scores.delete("bao") -- a different key
-console.log(score)
-
-let loser = readName()
-scores.delete(loser) -- `loser` may be "ana"
-
-console.log(score) -- error, the deletion may have invalidated `score`
-
-use score = scores.get("ana") -- declared again
+	use score = scores.get("ana")
+	console.log(score) -- the new lookup may return none
+}
 ```
 
 `deleteWhere` and `clear` declare `mutates self` and invalidate every reference into the map.
@@ -264,7 +264,11 @@ The [checker](../../packages/checker/src/tables.rs) represents an entry as a tup
 
 The [IR](../../packages/ir/src/program.rs) distinguishes maps, sets and arrays. The [interpreter](../../packages/interpreter/src/lib.rs) and [JavaScript helpers](../../packages/codegen-js/src/helpers.rs) scan entries with recursive key equality. Replacement preserves the number of entries. A [map iteration](../../conformance/level-2/tables/iteration.fa) can write the value in place. [Callback tests](../../conformance/level-2/tables/callbacks.fa) cover key and value arguments, projection and error propagation.
 
+### Level 3
+
+The [checker](../../packages/checker/src/table_methods.rs) saves the key once. A [reference to a map value](../../conformance/level-3/references/map.fa) follows its key even when removing another entry changes the position in the dense table. [Replacing or removing a value](../../conformance/level-3/destroy/map.foreign.fa) releases the old value unless ownership passes to the caller.
+
 ### Later work
 
-Level 3 adds references to entries and invalidation by key. Native storage must preserve values across growth and reserve enough space for both entries and the index. The current representation promises no iteration order.
+Native storage must preserve values across growth and reserve enough space for both entries and the index. The current representation promises no iteration order.
 :::

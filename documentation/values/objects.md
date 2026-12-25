@@ -11,7 +11,7 @@ console.log(original.count) -- 1
 ```
 
 :::note
-Level 2 supports objects, methods, function fields, private members, type spreads and updates to mutable values. The first part of level 3 supports local [references with `use`](/values/declaring-values#references-with-use) and explicit `copy`. Automatic ownership checks and mutating methods are still planned.
+Objects support [references with `use`](/values/declaring-values#references-with-use), [moves and explicit copies](/advanced/memory-management) and [mutating methods](/functions/defining-functions#mutating-parameters).
 :::
 
 Under the [ownership rules](/advanced/memory-management), a recursive object or one that owns a collection or recursive value moves at last use. Keeping both owners requires `copy object` (`MEM004`). An object owning a task or resource is unique (`MEM003`). To refer to the same object without copying it, use a [`use` reference](/values/declaring-values#references-with-use).
@@ -209,9 +209,9 @@ mutable account = Account { balance = 100 }
 account.balance = 1000 -- error (balance is readonly)
 ```
 
-Only a mutating method of the declaring type can change such a field. This example requires level 3.
+Only a mutating method of the declaring type can change such a field.
 
-```fa planned
+```fa
 type Account = {
 	readonly balance: Integer = 0
 
@@ -224,6 +224,7 @@ type Account = {
 
 mutable account = Account {}
 account.deposit(100)
+console.log(account.balance) -- 100
 ```
 
 ## Private fields
@@ -334,7 +335,11 @@ The [checker tracks field paths](../../packages/checker/src/field_facts.rs) root
 
 The [object programs](../../conformance/level-1/objects/) exercise construction, defaults, nested writes, value spreads and updates. The [method programs](../../conformance/level-2/methods/) cover calls, references through types, private members and type inheritance. A private field has a slot in the record. A method is a function that takes the receiver first.
 
+### Level 3
+
+The [checker](../../packages/checker/src/objects.rs) checks field writes in the declaring type's scope. A [method](../../conformance/level-3/effects/readonly-method.fa) keeps that permission when stored. A narrower view cannot [grant access to readonly fields](../../packages/checker/tests/cases/effects/readonly-place.fa) of a different owner.
+
 ### Later work
 
-Reference checking must track writes by mutating methods. Native code can store an object inline on the stack or inside its enclosing value and construct a result in the caller's slot when this preserves evaluation order.
+Native code can store an object inline on the stack or inside its enclosing value and construct a result in the caller's slot when this preserves evaluation order.
 :::

@@ -205,10 +205,16 @@ Requirements are resolved **where a function is called**, and never captured by 
 - A function that is stored (in a field, a collection, a returned closure) gets its requirements where it is eventually called: its [function type](/functions/defining-functions#function-types) must declare them, like every other effect.
 
 ```fa
+type User = { id: String }
+type LoadError = Errors { Unavailable }
+type Database = { url: String }
 type Loader = (id: String) => User throws LoadError requires database: Database
 
-function loadAll = (ids: Array<String>, load: Loader): Array<User> throws LoadError requires database: Database => {
-	try ids.map((id) => try load(id)) -- each call of `load` receives the `Database` that `loadAll` receives
+function loadAll = (ids: Array<String>, load: Loader): Array<User>
+	throws LoadError
+	requires database: Database
+=> {
+	try ids.map((id) => try load(id))
 }
 ```
 
@@ -219,6 +225,9 @@ A `watch` block and a [task](/advanced/concurrency#tasks) are the exception, sin
 A requirement whose fields are function pointers describes a **service**. It is the idiomatic way to inject dependencies, and to replace them in tests:
 
 ```fa
+type User = { id: String, name: String }
+type DatabaseError = Errors { Unavailable }
+
 type Database = {
 	findUser: (id: String) => User? throws DatabaseError
 }
@@ -227,7 +236,10 @@ type UserError = Errors {
 	NotFound = { id: String }
 }
 
-function getUser = (id: String): User throws DatabaseError | UserError requires database: Database => {
+function getUser = (id: String): User
+	throws DatabaseError | UserError
+	requires database: Database
+=> {
 	let user = try database.findUser(id)
 
 	if user is none {
@@ -247,9 +259,9 @@ function main = () throws DatabaseError | UserError => {
 }
 ```
 
-To test this service, put `getUser`, `Database` and `User` in neighboring modules and export each by its filename. Supply an in-memory implementation in the test.
+To test this service, put `getUser`, `Database`, `User` and both error types in [neighboring modules](/architecture/modules). Export each by its filename and import its dependencies from `folder`. Supply an in-memory implementation in the test.
 
-```fa planned
+```fa
 -- getUser.test.fa
 use { getUser, Database, User } = folder
 
@@ -291,12 +303,9 @@ Use requirements sparingly. They move information implicitly, which is exactly w
 :::implementation
 ## Implementation details
 
-Requirements are resolved entirely at compile time: there is no lookup at runtime.
+The checker resolves each call to the closest visible `provide` of the required type or to a requirement of the caller. It checks shapes in both directions and keeps generic specializations distinct. The key used for lookup is the type. The stable hash and shape string in `requirement_order` only determine the order of the extra arguments.
 
-- **Keys**: the key of a requirement is the interned shape of its type (the same identity as [structural typing](/advanced/structural-typing) uses), with its generic arguments.
-- **Passing**: each requirement is a hidden pointer parameter, appended after the regular parameters in a canonical order: sorted by a stable content hash of the key's shape, so that the ABI of a function value is the same in every build. The checker resolves each call to the innermost `provide` of that key visible at the call, or to the caller's own hidden parameter.
-- **`provide`**: providing a place passes its address; providing an expression allocates a stack slot (on native) or a local (on JavaScript) for the temporary, destroyed at the end of the block. For a temporary array, the block owns the array and passes the address of the selected element. Both backends use `provider_owner` to follow an index or a returned reference to its argument or receiver, preserving evaluation order. For an object, the checker records a view as for a parameter. For a conditional object, the checker keeps contextual typing at each branch and records the result paths in `Analysis::provider_views`. The branch provides a view of its result. The block destroys the complete selected temporary, including fields hidden by the view.
-- **Function values**: a function type that declares requirements has the same hidden parameters, so they are part of the ABI of a function value. A non-escaping lambda receives them from the frame that creates it.
-- **Watch blocks and tasks**: the provided pointers are stored in the watch node or the task frame when it is created; the checker's rule that they can't outlive the providing block keeps the pointers valid.
-- **JavaScript**: the hidden parameters are extra trailing arguments, in the same canonical order. A provided temporary uses the same block cleanup as an owned local, including on return or failure. A provided place remains borrowed. The checker applies `refuse_unique_copies` to conditional providers. Requirements of a primitive type can't be mutated, so they never need a wrapper.
+A requirement becomes a trailing borrowed parameter in the checked program and IR. A stored function receives these arguments at its eventual call. A borrowed callback can forward them from the enclosing call. The same effect and overlap checks apply to explicit and implicit arguments. See [the checker](../../packages/checker/src/access/requirements.rs), [the module example](../../conformance/modules/level-3/requirements/) and [the function value examples](../../conformance/level-3/requirements/).
+
+The interpreter and JavaScript execute the same lexical borrows and cleanup instructions. An alias leaves ownership with its source. For a temporary, the providing block keeps the complete owner alive, including the other elements of an array or fields hidden by a structural view. See [conditional providers](../../conformance/level-3/destroy/provider-conditional.foreign.fa) and [returned references](../../conformance/level-3/destroy/provider-reference.foreign.fa). Tasks and watch blocks belong to later levels.
 :::

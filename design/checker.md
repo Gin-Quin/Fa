@@ -1797,7 +1797,7 @@ A [template](../packages/checker/src/generics.rs) records its declaration scope,
 
 An [instance method](../packages/checker/src/functions/methods.rs) has an unannotated `self` first. A method without `self` is selected on the type. The declaring type supplies the scope for `Self`, nested types, private members and the bindings of a generic owner. A [common method](../conformance/level-2/methods/common.fa) on a union resolves separately on each alternative. The checked expression holds the receiver once, selects its branch, checks the call with that branch's defaults and joins the results. Safe access skips the remaining work on the absent path.
 
-The checker reserves a [`destroy` method](../packages/checker/tests/cases/later-levels/destructors.foreign.fa) for level 3. Treating it as an ordinary method would silently omit cleanup. A [function or data field](../conformance/level-2/methods/destroy-name.fa) can still use that name.
+The checker [registers a destructor](../conformance/level-3/destroy/signature.foreign.fa) on the declaring type so that cleanup can call it. A [function or data field](../conformance/level-2/methods/destroy-name.fa) can still use that name.
 
 Named union members retain a declaration identity through aliases, subsets and generics. Two declarations can present the same printed name and still require different tags. A [type difference](../conformance/level-2/type-difference) selects existing alternatives, restricts enumeration members or cuts integer intervals without changing the representation of the surviving integers. Removing every alternative yields `Never`.
 

@@ -9,10 +9,10 @@ A declaration introduces a name. The keyword determines what the name can design
 | `let` | Store an immutable value | Available |
 | `mutable` | Store a value you can change | Available |
 | `function` | Declare a [function](/functions/defining-functions) | Available |
-| `use` | Alias a namespace or a member | Level 2 |
-| `use` | Refer to a local place or an array lookup | Available |
-| `mutable use` | Redirect a reference along the same owner path with `reuse` | Available |
-| `use` | Bind a reference returned by a user function | Planned for level 3 |
+| `use` | Alias a namespace or a member | Available |
+| `use` | Refer to a place, a lookup or a slice | Available |
+| `mutable use` | Redirect a reference within its owner with `reuse` | Available |
+| `use` | Bind a reference returned by a user function | Available |
 | `state` | Maintain a mutable value whose changes can be observed | Level 6 |
 | `derived` | Compute a value from reactive dependencies | Level 6 |
 | `static` | Compute a value at compile time | Level 7 |
@@ -102,11 +102,11 @@ console.log(count) -- 1
 
 Assignment is a statement. Chaining assignments as `a = b = c` is an error. The target is evaluated from left to right before the right side. In `items[next()] = compute()`, the index is checked before `compute` runs. An invalid index stops the assignment at that step. A plain assignment can add a missing [map key](/collections/maps#access-and-update) at the final step after evaluating the value.
 
-A target must designate a place. A [conditional value](/functions/defining-functions#mutating-parameters) has no assignable place, even through a field, index or call returning a reference into it. Assign in each branch. At level 3 you can also choose a place with [`mutable use` and `reuse`](#changing-what-a-reference-designates).
+A target must designate a place. A [conditional value](/functions/defining-functions#mutating-parameters) has no assignable place, even through a field, index or call returning a reference into it. Assign in each branch. You can also choose a place with [`mutable use` and `reuse`](#changing-what-a-reference-designates).
 
-Each step of the target must remain valid until the store. A later step or the right side cannot invalidate it or replace the variable the target starts from. This [evaluation rule](/advanced/reference-checking#evaluated-before-used-after) applies to `=`, compound assignments such as `+=` and `.=`. The following level 3 example computes the value before selecting the destination.
+Each step of the target must remain valid until the store. A later step or the right side cannot invalidate it or replace the variable the target starts from. This [evaluation rule](/advanced/reference-checking#evaluated-before-used-after) applies to `=`, compound assignments such as `+=` and `.=`. This example computes the value before selecting the destination.
 
-```fa planned
+```fa
 function grow = (items: Array<Integer>): Integer mutates items => {
 	items.push(4)
 	1
@@ -148,7 +148,7 @@ myObject = { foo = 14 } -- and this works as well
 
 ## Namespace aliases with `use`
 
-At level 2, `use` gives a shorter name to a namespace or one of its members. An alias can appear at the top level or inside a block. It follows the original declaration, including its access rules. See [imports](/operations/destructuring#imports).
+For imports, `use` gives a shorter name to a namespace or one of its members. An alias can appear at the top level or inside a block. It follows the original declaration, including its access rules. See [imports](/operations/destructuring#imports).
 
 ```fa
 namespace tools = {
@@ -164,9 +164,9 @@ console.log(calculate(4)) -- 8
 
 ## References with `use`
 
-At level 2, `let` and `mutable` store independent values. The level 3 [ownership rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles) distinguish ordinary values, structures, unique values and synchronization handles. Ordinary values including strings keep value semantics. Structures move at last use and otherwise require `copy value` (`MEM004`). Unique values move and cannot be copied (`MEM003`). Synchronization handles share state.
+`let` and `mutable` store independent values. The [ownership rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles) distinguish ordinary values, structures, unique values and synchronization handles. Ordinary values including strings keep value semantics. Structures move at last use and otherwise require `copy value` (`MEM004`). Unique values move and cannot be copied (`MEM003`). Synchronization handles share state.
 
-The level 3 form of `use` names a place without copying it or taking ownership. Reading or writing through the alias accesses the original value. The current compiler supports locals, fields, array items, `Array.get` and [`Array.find`](/collections/arrays#common-methods). Reference results of user functions, slices and the remaining collection lookups are planned.
+`use` names a place without copying it or taking ownership. Reads and writes through the alias access the original value. You can borrow a variable, field, array item, [slice](/collections/arrays#slicing-and-copying), [map entry](/collections/maps#access-and-update), lookup or [reference returned by a function](/advanced/owned-references#returning-a-reference).
 
 ```fa
 type Person = { name: String }
@@ -278,7 +278,7 @@ Learn more about [reactivity](/advanced/reactivity).
 
 ## Function Parameters
 
-Function parameters are read-only by default. To compute a new value at level 2, return it. For example, `input.foo += input.bar` would be an error in the following function.
+Function parameters are read-only by default. To compute a new value without changing the argument, return it. For example, `input.foo += input.bar` would be an error in the following function.
 
 ```fa
 type Pair = { foo: Integer, bar: Integer }
@@ -291,11 +291,11 @@ let pair = Pair { foo = 12, bar = 2 }
 console.log(increaseFoo(pair).foo, pair.foo) -- 14 12
 ```
 
-Under the level 3 ownership rules, parameters are **immutable references** by default. A function can read the caller's value without copying it. Resources borrow as well. Task-consuming parameters transfer ownership as described in [unique values](/advanced/memory-management#unique-values).
+Under the ownership rules, parameters are **immutable references** by default. A function can read the caller's value without copying it. Resources borrow as well. Task-consuming parameters transfer ownership as described in [unique values](/advanced/memory-management#unique-values).
 
 A function that modifies its caller's value must declare the `mutates` effect. This can describe an entire argument, a field like `mutates input.foo` or an index like `mutates items[index]`. Only a mutable argument is accepted.
 
-```fa planned
+```fa
 type Pair = { foo: Integer, bar: Integer }
 function increaseFoo = (input: Pair) mutates input.foo => {
 	input.foo += input.bar
@@ -317,7 +317,7 @@ See [defining functions](/functions/defining-functions).
 
 A value declared at the top of a file or in a namespace lives for the program's lifetime. All functions reading the declaration see the same storage. A `mutable` module value can be replaced as a whole, including a primitive. Its own place stays stable.
 
-At level 2, a standalone program or script can update a mutable binding at the top level. Functions can read the current value. The bindings of a module-level [pattern](/operations/destructuring) share one evaluation of their initializer and can change independently.
+A standalone program or script can update a mutable binding at the top level. Functions can read the current value and [declare the changes they make](#changes-from-functions). The bindings of a module-level [pattern](/operations/destructuring) share one evaluation of their initializer and can change independently.
 
 ```fa
 function initial = () => ({ name = "Ana", active = true }, 0)
@@ -332,9 +332,9 @@ Files in `library/` and `application/` contain only declarations. [Module values
 
 ### Changes from functions
 
-Level 3 adds effects for functions that modify module values. The full path names exactly what can change. In this example `register` can append a name and `reset` can replace the whole array.
+A function declares the full path of a module value it can change. In this example `register` can append a name and `reset` can replace the whole array.
 
-```fa planned
+```fa
 mutable names: GrowingArray<String> = []
 function register = (name: String) mutates names.length => {
 	names.push(name)
@@ -398,7 +398,7 @@ do {
 }
 ```
 
-Under the level 3 ownership rules, each declaration destroys the values it still owns at scope exit. A moved value is destroyed by its new owner. A `use` binding ends without destroying its target. These rules require no garbage collector. See [memory management](/advanced/memory-management).
+Each declaration destroys the values it still owns at scope exit. A moved value is destroyed by its new owner. A `use` binding ends without destroying its target. These rules require no garbage collector. See [memory management](/advanced/memory-management).
 
 :::implementation
 ## Implementation details

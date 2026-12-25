@@ -186,9 +186,9 @@ let write: (String, ...Integer) => Void = console.log
 write("final", ...scores, 9) -- final 7 5 9
 ```
 
-With the planned mutation effects, a function that [mutates](#mutating-parameters) its variadic parameter changes the caller's individual arguments. The collected array belongs to the call. Changing its length, reordering it or replacing an item is an error (`EFF016`). To change an array, take an `Array` parameter.
+A function that [mutates](#mutating-parameters) its variadic parameter changes the caller's individual arguments. The collected array belongs to the call. Changing its length, reordering it or replacing an item is an error (`EFF016`). To change an array, take an `Array` parameter.
 
-```fa planned
+```fa
 type Counter = { count: Integer }
 
 function resetAll = (...counters: Counter) mutates counters => {
@@ -221,17 +221,14 @@ function addBonus = (player: Player) => {
 }
 ```
 
-The planned `mutates` effect lets a function declare which parameters it can modify.
+Use `mutates` to declare which parameters a function can modify. A call that changes the caller's data needs a mutable argument.
 
-```fa planned
+```fa
+type Player = { name: String, score: Integer }
 function addBonus = (player: Player) mutates player => {
 	player.score += 10
 }
-```
 
-Calling a mutating function requires a `mutable` value:
-
-```fa planned
 let alice = Player { name = "Alice", score = 0 }
 addBonus(alice) -- error, Alice is immutable
 
@@ -254,7 +251,8 @@ A mutation is declared with the precision you need:
 
 Several mutations are separated by commas: `mutates player.score, scores[index]`. The full grammar of these paths, including `[..]` (every element) and ranges of indices, is given in [places and paths](/advanced/reference-checking#places-and-paths).
 
-```fa planned
+```fa
+type Player = { name: String, score: Integer }
 function resetScore = (player: Player) mutates player.score => {
 	player.score = 0
 	player.name = "" -- error: only `player.score` is declared as mutated
@@ -282,7 +280,7 @@ A mutation keeps the mutated place valid, but replacing a value destroys what it
 
 A mutable parameter can only be modified from the inside: its fields or its elements. The parameter itself can't be replaced, so a parameter of a primitive type (numbers, booleans, strings...) can't be mutated. Return the new value instead:
 
-```fa planned
+```fa
 -- Error, a primitive parameter cannot be mutated.
 function increment = (value: Integer) mutates value => {
 	value += 1
@@ -291,12 +289,12 @@ function increment = (value: Integer) mutates value => {
 function incremented = (value: Integer) => value + 1
 ```
 
-A function that modifies a [module-level value](/values/declaring-values#module-level-values) declares it the same way, with its full path:
+A function that modifies a [module-level value](/values/declaring-values#module-level-values) declares the path it can change.
 
-```fa planned
-use people = folder.people
+```fa
+mutable people: GrowingSet<String> = []
 function register = (name: String) mutates people.size => {
-	people.add({ name = name })
+	people.add(name)
 	people = [] -- error: only `people.size` is declared as mutated
 }
 ```
@@ -347,11 +345,12 @@ The compiler uses these effects to track which references are still valid after 
 
 Like the return type, `mutates` and `invalidates` are inferred when the body is a single expression, and must be declared when the body is a block:
 
-```fa planned
+```fa
 -- inferred: `mutates names`
 function addGuest = (names: Array<String>) => names.push("guest")
 
--- invalid: the block mutates `player`, but the signature doesn't say so
+-- invalid: the block mutates `player` without declaring the change
+type Player = { score: Integer }
 function reset = (player: Player) => {
 	player.score = 0
 }
@@ -455,9 +454,9 @@ function main = () => {
 main()
 ```
 
-Writing a captured `mutable` local from a nonescaping closure is planned. The compiler currently rejects writes to captures.
+A closure that stays within the call can update a captured `mutable` local. Each call to `addToTotal` below changes the same `total`.
 
-```fa planned
+```fa
 function sumOf = (numbers: Array<Integer>): Integer => {
 	mutable total = 0
 
@@ -470,6 +469,7 @@ function sumOf = (numbers: Array<Integer>): Integer => {
 	}
 	total
 }
+console.log(sumOf([2, 3])) -- 5
 ```
 
 A closure that **escapes** owns immutable captures. A lambda takes them where it is written. A local function takes them at its declaration. When a function escapes, even a direct call to that function uses the saved values. A local function that it calls also sees those copies.
@@ -487,19 +487,22 @@ let readCount = remember()
 console.log(readCount()) -- 3
 ```
 
-The following example describes the planned rules for references and ownership. A detached `start do` block captures at `start`. Ordinary values copy. A structure moves at its last use and otherwise requires an explicit snapshot (`MEM004`). A borrowed parameter, [`use`](/advanced/memory-management#aliases) alias or loop item cannot surrender its owner. First create `let snapshot = copy input`, then capture `snapshot` at its last use.
+An escaping closure takes a snapshot when created. Ordinary values copy. A structure moves at its last use and otherwise requires an explicit snapshot (`MEM004`). A borrowed parameter, [`use`](/advanced/memory-management#aliases) alias or loop item cannot surrender its owner. First create `let snapshot = copy input`, then capture `snapshot` at its last use.
 
 An escaping closure cannot retain a reference into storage that may disappear before the call (`MEM004`). Capture data with `let name = holder.name` or keep the owner alive. The same restriction on writes applies to captured references and loop items. Worker transfer also obeys [thread safety](/advanced/concurrency#thread-safety-and-synchronization).
 
-```fa planned
+```fa
 function main = () => {
 	mutable count = 0
+	let settings = { display = { scale = 2 } }
+	let sizes = [1, 2, 3]
 	mutable callbacks: Array<() => Void> = []
 
 	use display = settings.display
 
 	-- `map` calls the closure without storing it.
 	let scaled = sizes.map((size) => size * display.scale)
+	console.log(scaled)
 
 	-- The stored callback keeps its own copy.
 	callbacks.push(() => console.log(display.scale))
@@ -538,7 +541,7 @@ The compiler treats a callback as stored unless every use calls it or forwards i
 
 Callbacks of `map`, `filter`, `reduce`, `find`, `every`, `some`, `sort` and `deleteWhere` on collections may read the current captures. Other built-ins such as `push`, `insert`, `add` and `getOrInsert` can store a callback. The planned [iterators](/control-flow/loops#element-by-element-with-values) can borrow their callbacks because they cannot leave the enclosing function. A callback given to `send` or `submit` of a worker pool escapes. See [closures](#closures).
 
-The full rules distinguish two cases. Propagating additional effects through user-defined callback parameters is planned.
+The effect of a callback depends on how the function uses it.
 
 - A callback that **stays within the call** runs during the call or, for a lazy iterator, when the iterator runs. Its effects become effects of the call. For instance, passing a callback that throws to `map` makes the call throw. A function given to a recursive call inside the recursion must declare what it changes on its own parameters when the recursive functions use a module-level `mutable` value it may receive (`EFF021`).
 - A parameter that is **stored** may be called later, from anywhere. Its function type must declare every effect of the argument, as for any [value of a function type](#function-types).
@@ -549,7 +552,7 @@ let numbers = try texts.map((text) => try Integer.parse(text))
 console.log(numbers) -- [1, 3]
 ```
 
-Collection methods propagate errors from their callbacks. For a callback parameter of your own function, declare its possible errors in the function type.
+Collection methods propagate errors from their callbacks. Declare possible errors in the function type to store a callback or handle its errors inside the receiving function.
 
 ```fa
 type Parse = (String) => Integer throws ParseError
@@ -561,7 +564,7 @@ console.log(parse("123") catch _ => -1) -- 123
 
 Storing a callback by mutating a parameter requires mutation effects.
 
-```fa planned
+```fa
 type Button = {
 	label: String
 	onClick: () => Void
@@ -574,11 +577,14 @@ function setHandler = (button: Button, handler: () => Void)
 	button.onClick = handler
 }
 
+type SaveError = Errors { Failed }
+function save = (): Void throws SaveError => { throw SaveError.Failed }
+mutable button = Button { label = "Save", onClick = () => {} }
 -- Error, `onClick` does not declare the errors of `save`.
 setHandler(button, () => try save())
 ```
 
-Under the planned rules for additional callback effects, calling a parameter that is only invoked or forwarded needs no `try` if its type has no `throws`. Any additional errors supplied by the caller belong to that caller. The function cannot catch these errors. A `catch` around such calls alone is an error. When the expression also contains failing calls of its own, the handler catches only their errors.
+Calling a parameter that is only invoked or forwarded needs no `try` if its type has no `throws`. Any additional errors supplied by the caller belong to that caller. The function cannot catch these errors. A `catch` around such calls alone is an error. When the expression also contains failing calls of its own, the handler catches only their errors.
 
 If the parameter's type explicitly declares `throws E`, its declared errors follow the ordinary `try` and `catch` rules inside the function. The function can intercept them. Its own signature declares only the errors that can still escape: an error handled without being thrown again is absent from that signature; manually throwing it again makes it part of the signature.
 
@@ -713,11 +719,20 @@ type Callback = (message: String) => Void
 type Parser = (String) => Integer throws ParseError
 ```
 
-The planned effects use the same syntax in a function type as in a declaration.
+Effects use the same syntax in a function type as in a declaration.
 
-```fa planned
+```fa
+type Database = { name: String }
+type User = { id: String }
+type LoadError = Errors { Missing }
+type Player = { score: Integer }
 type Loader = (id: String) => User throws LoadError requires database: Database
 type Reset = (player: Player) => Void mutates player
+```
+
+Asynchronous function types also carry the `async` modifier.
+
+```fa planned
 type Handler = async (request: Request) => Response
 ```
 
@@ -725,7 +740,9 @@ Parameter names are optional in function types: `(Integer, Integer) => Integer`.
 
 A function can be stored in a value of a function type only if the type declares all of its effects, so that a call through the value has the same effects as a direct call:
 
-```fa planned
+```fa
+type Player = { score: Integer }
+type Reset = (player: Player) => Void mutates player
 function addBonus = (player: Player) mutates player => {
 	player.score += 10
 }
@@ -878,9 +895,13 @@ The caller proves the preconditions on the resulting arguments. The callee prove
 
 A [closure](../../conformance/ir/level-2/closures.ir) binds the leading arguments of a function. A stored value carries its captured values. For a [direct call or forwarded callback](../../conformance/level-2/borrowed-callbacks.fa) that cannot escape, lowering can supply current locals instead. Module reads use the current module value. [Composition](../../conformance/level-2/composition.fa) and [partial application](../../conformance/level-2/partial-application.fa) use ordinary checked functions. An indirect call has a concrete signature.
 
-### Later work
+### Level 3
 
-The ownership pass must check which captures can borrow. A reference result must name its owner through calls, methods, imports and specialization. When a default supplies that owner, its caller storage has to live for the reference's lifetime.
+[Declared paths](../../packages/checker/src/access/declarations.rs) name a parameter by position or a module value by declaration. A [call](../../packages/checker/src/access/calls.rs) substitutes the caller's places, including [variadic arguments](../../conformance/level-3/effects/variadic-forward.fa). [Reference results](../../packages/checker/src/access/returns.rs) preserve their owner through the signature. A default providing an owner must live long enough for the returned reference.
+
+[Callback analysis](../../packages/checker/src/functions/effects.rs) follows calls and forwarding, including [recursive calls](../../conformance/level-3/effects/recursive-error.fa). [Capture analysis](../../packages/lowering/src/ownership/captures.rs) keeps the places read by borrowed closures live. Escaping closures own their snapshots and cannot modify them.
+
+### Later work
 
 Native calls must preserve argument order and the full result type through recursive groups. See [who owns an argument](../../design/decisions.md#who-owns-an-argument) and [the owner contract](../../design/decisions.md#reference-results-carry-their-owner-contract).
 :::

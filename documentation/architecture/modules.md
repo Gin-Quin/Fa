@@ -157,7 +157,7 @@ console.log(before, visits) -- 0 1
 
 A read of `visits` sees the latest value. The earlier `let` keeps the value it read. The [module-level value](/values/declaring-values#module-level-values) lives as long as the program.
 
-The following example also needs mutation effects, references and pools, planned for later levels.
+The following example uses pools, planned for level 7.
 
 ```fa planned
 -- people.fa
@@ -294,9 +294,9 @@ counter.count += 1
 console.log(counter.read()) -- 1
 ```
 
-Level 3 adds mutation effects. A namespace will be able to expose a function that changes a member and declares the change in its signature.
+A namespace can expose a function that changes a member. Its signature declares the [mutation effect](/functions/defining-functions#mutating-parameters).
 
-```fa planned
+```fa
 -- counter.fa
 export namespace = {
 	mutable count = 0
@@ -388,7 +388,7 @@ These are all the forms of `export`:
 
 A module-level value is a value declared at the top of a file, or as a member of a namespace, exported or not. It lives as long as the program (see [module-level values](/values/declaring-values#module-level-values)).
 
-Files in `library/` and `application/` contain declarations. Level 2 accepts `let`, `mutable`, namespace aliases with `use`, `function`, `predicate`, `type`, `namespace` and `export`. Top-level calls and assignments belong in [standalone files](/architecture/overview#standalone-files) and [scripts](/architecture/packages#what-each-part-is-for).
+Files in `library/` and `application/` contain declarations. The compiler accepts `let`, `mutable`, namespace aliases and references with `use`, `function`, `predicate`, `type`, `namespace` and `export`. Top-level calls and assignments belong in [standalone files](/architecture/overview#standalone-files) and [scripts](/architecture/packages#what-each-part-is-for).
 
 Later levels add `state`, `derived`, `watch`, `static`, `@if` around declarations and `@for` around declarations without a name. The last group includes `watch` blocks and tests in test files. A top-level `watch` lives as long as a module-level value.
 
@@ -397,7 +397,7 @@ Module-level values are initialized before the program starts, once:
 - Level 2 uses the same initialization order for constants and computed values. A later compiler can emit constant data directly for initializers it can evaluate at compile time.
 - The other values are initialized in **dependency order**: a value is initialized after every module-level value its initializer reads, directly or through the functions it calls. Values that don't depend on each other are initialized in declaration order within a file, and files in the alphabetical order of their paths.
 - Only the values the program uses are initialized: the ones reachable from the entry function, from the top-level statements of a standalone file or a script, or from the tests being run.
-- A cycle between initializers is a compile error (`MOD007`). Functions can call one another recursively. Recursive data types depend on the reference rules of level 3.
+- A cycle between initializers is a compile error (`MOD007`). Functions can call one another recursively. A [recursive type](/advanced/memory-management#recursive-types) must have a finite construction.
 
 ```fa
 -- in "a.fa"
@@ -411,7 +411,7 @@ export = folder.a + 1 -- error MOD007, the initializers form a cycle
 
 An initializer can't propagate an error with `try`, since there is no function to propagate it to: handle it with `catch`. An initializer can't use `await`.
 
-Level 3 adds destruction in reverse initialization order on normal program exit.
+On normal program exit, the program destroys the remaining module values in reverse initialization order.
 
 With the planned worker support, a `.worker.fa` file runs on the worker's thread. it can't use a module-level `mutable` value, unless the value's type is thread-safe (a `Mutex`, an atomic or a `Channel`, see [concurrency](/advanced/concurrency)).
 
@@ -575,7 +575,7 @@ export function = (arguments: Array<String>): Integer => {
 
 `arguments` holds the arguments that follow the program name, without the program name itself: `arguments.get(0)` is the first one. A standalone file or a script sees the same array as an implicit `arguments` at its top level. On the `web` target, `arguments` is empty and the exit code is ignored.
 
-At level 3, the compiler infers the `mutates` and `invalidates` effects of the entry function, standalone statements and tests.
+The compiler infers the `mutates` and `invalidates` effects of the entry function, standalone statements and tests.
 
 Level 5 will allow the entry function to use `await`.
 
@@ -635,6 +635,8 @@ The [driver](../../packages/driver/src/project.rs) supplies dependency paths in 
 ### Entry points and initialization
 
 The [entry role](../../packages/checker/src/entry.rs) distinguishes applications, standalone programs, modules and configuration files. The [startup check](../../packages/checker/src/startup.rs) follows the reads of each initializer, including calls and defaults. It reports cycles and retains the values needed by each entry or test. The IR records the order and which bindings are shared. Both engines observe [writes to the same exported value](../../conformance/modules/level-2/global-mutable/).
+
+Level 3 carries the resolved declaration through imports and aliases. The [owner example](../../conformance/modules/level-3/owner/) follows a reference result through a re-export. The [cleanup example](../../conformance/modules/level-3/cleanup/) replaces an exported resource and checks reverse destruction order. The [interface tests](../../packages/driver/tests/ownership.rs) change an exported effect or returned owner path and check the diagnostic in the unchanged caller after each build.
 
 ### Native (planned)
 

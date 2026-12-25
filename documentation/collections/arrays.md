@@ -27,7 +27,7 @@ mutable buffer = Array<Integer>.from([], capacity = 1000)
 ```
 
 :::note
-Level 2 supports arrays, maps, sets, growing variants, destructuring and callbacks. The interpreter and JavaScript give each stored value independent contents. Level 3 adds explicit `copy` and local references with `use`, including `Array.get` and `Array.find`. Slice views and declared mutation effects are still planned. Native storage follows at level 4. Pools, columnars and general compile-time execution are planned for level 7.
+The interpreter and JavaScript support [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. Native storage follows at level 4. Pools, columnars and general compile-time execution are planned for level 7.
 :::
 
 Arrays own their storage. The native design allows immutable values in read-only data or bounded stack storage. See [memory management](/advanced/memory-management).
@@ -94,7 +94,7 @@ The interpreter and JavaScript ignore the storage hint and report the active `le
 - `Array`, `Set` and `OrderedColumnar` declare `mutates self`. Reallocation can move every item, so existing references are invalidated even if a particular reservation fits.
 - `Map`, `Pool`, `Columnar` and growing collections declare `mutates self.capacity`. References into existing items and into `size` or `length` remain valid.
 
-An effect on `length` or `size` includes `capacity`. A function declaring `mutates items.length` may call `items.reserve`. Declaring `mutates items.capacity` alone allows neither `push` nor `add`. A copy preserves values and can have a different capacity. Reserve space on the destination when needed.
+An effect on `length` or `size` includes `capacity`. For a `GrowingArray`, a function declaring `mutates items.length` may call `items.reserve`. Declaring `mutates items.capacity` alone allows neither `push` nor `add`. A copy preserves values and can have a different capacity. Reserve space on the destination when needed.
 
 ## Adding and removing items
 
@@ -162,7 +162,7 @@ function check = (name: String) => {
 check("admin")
 ```
 
-Under the level 3 reference rules, `get` gives an optional reference. A `let` binding copies the value and `use` keeps the reference, for example `(Integer in numbers)?`.
+`get` gives an optional reference. Bind it with `use` to keep the reference, for example `(Integer in numbers)?`. Binding the result with `let` follows the [ownership rules](#slicing-and-copying) for the item.
 
 ## Iteration
 
@@ -212,18 +212,23 @@ The [level 3 ownership rules](/advanced/memory-management) move an existing arra
 
 The same ownership rule covers range slices, `filter`, `map`, concatenation with spreads, `Array.from` and other collection conversions, iterator `toArray`, array/object spreads and rest patterns. An in-place operation or a reference avoids creating another owner. The explicit copy of a source supplies independent items that can be transferred into the new construction.
 
-```fa planned
+```fa
 let matrix = [[1], [2]]
 let slice = (copy matrix)[0..1]
 let filtered = (copy matrix).filter((row) => row.length > 0)
 let mapped = matrix.map((row) => copy row)
 let concatenated = [...copy matrix, ...copy matrix]
 let converted = Array.from(copy matrix)
-let collected = (copy matrix).values().toArray()
 let spread = [...copy matrix]
 let [first, ...rest] = copy matrix
 console.log(matrix, slice, filtered, mapped, concatenated)
-console.log(converted, collected, spread, first, rest)
+console.log(converted, spread, first, rest)
+```
+
+The same rule applies to the planned iterator conversion.
+
+```fa planned
+let collected = (copy matrix).values().toArray()
 ```
 
 Without those copies, retaining `matrix` while storing its nested arrays is `MEM004`. `matrix.some((row) => row.length > 0)` still borrows and needs no copy. The same item rule applies to set algebra (`union`, `intersection`, `difference` and the planned `symmetricDifference`), non-in-place `sort`/`reverse`, map keys and values, and constructors building other collection kinds.
@@ -248,7 +253,7 @@ console.log(numbers.sum()) -- 6
 console.log(numbers.every((n) => n > 0), numbers.some((n) => n > 2))
 ```
 
-`indexOf` returns an optional index. `find` gives the first match or `none`. For a map the match is a copy of the key and value pair. Under the level 3 reference rules, `find` on other collections gives an optional reference like `get`. A `let` binding copies the value and `use` keeps the reference.
+`indexOf` returns an optional index. `find` gives the first match or `none`. An array or set supplies an optional reference, like `get` on an array. A set element is read-only. For a map the result is an owned pair of the key and value.
 
 The type `(Integer in numbers)?` says that the reference may designate an integer in `numbers`. Check for a match before writing through it.
 
@@ -432,7 +437,11 @@ The [checker](../../packages/checker/src/callbacks.rs) evaluates a receiver and 
 
 [Comparator sorting](../../packages/checker/src/array_methods/order.rs) uses stable adjacent exchanges. [Predicate deletion](../../packages/checker/src/callbacks/delete.rs) commits each removal before the next test. Both engines execute the resulting IR. The checker uses length facts for [destructuring](../../conformance/level-2/destructuring/arrays.fa) and preserves source order for [spreads](../../conformance/level-2/tables/spreads.fa).
 
+### Level 3
+
+[References and views](../../conformance/level-3/references/views.fa) keep the selected bounds. [Changes to a collection](../../packages/checker/src/array_methods.rs) invalidate the affected places. A [stored selection](../../conformance/level-3/moves/last-lookup.fa) can consume a last-use collection on a successful lookup. [Building another collection](../../conformance/level-3/moves/collection-consume.fa) checks ownership of the items it retains. Comparator sorting uses `array.swap` so that [resources change slots](../../conformance/level-3/destroy/order.foreign.fa) without running a destructor.
+
 ### Later work
 
-Level 3 adds references and slice views. Native storage must preserve the initialized prefix during growth, relocation and cleanup. See the [reservation decision](../../design/decisions.md#reservation-is-a-storage-hint).
+Native storage must preserve the initialized prefix during growth, relocation and cleanup. See the [reservation decision](../../design/decisions.md#reservation-is-a-storage-hint).
 :::

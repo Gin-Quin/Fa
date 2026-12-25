@@ -88,11 +88,12 @@ Bind the reference returned by `add` with `use`. A `let` binding would copy the 
 
 ## Comparison with the standard collections
 
-```fa planned
+```fa
+type Human = { name: String, age: Integer }
 mutable array: Array<Human> = [{ name = "Ana", age = 30 }]
 use first = array[0]
 array.push({ name = "Bao", age = 25 })
-console.log(first.name) -- error, push invalidated first
+console.log(first.name) -- error: REF001
 
 mutable growing: GrowingArray<Human> = [{ name = "Ana", age = 30 }]
 use firstGrowing = growing[0]
@@ -193,6 +194,10 @@ The active engines share ordinary array operations for length, reads, writes and
 ### Level 2
 
 The [checker](../../packages/checker/src/tables.rs) keeps the growing kinds distinct. [Constructors](../../conformance/level-2/tables/constructors.fa) can convert collections explicitly. A growing table shares the corresponding map or set representation in the IR. [Callbacks](../../conformance/level-2/tables/callbacks.fa) use the ordinary traversal rules. The checker rejects [removal](../../packages/checker/tests/cases/tables/delete-where.fa) before lowering.
+
+### Level 3
+
+[Effects on capacity and length](../../conformance/level-3/effects/capacity.fa) remain distinct through a stored function. Reserving space keeps the item references and the length proof. A push can change the length while preserving existing references. The [checker](../../packages/checker/tests/cases/effects/capacity.fa) rejects a push in a function that declares only a capacity change.
 
 ### Later work
 

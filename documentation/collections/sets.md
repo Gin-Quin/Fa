@@ -49,7 +49,7 @@ users[1] = User { id = 1, name = "Bao" } -- replaces the value at key 1
 ```
 
 :::note
-Level 2 supports sets and growing sets, including nested collections and callback methods. The [copy and move rules](/advanced/memory-management#structures), explicit references and mutation effects belong to level 3. Under those rules, structural comparison never authorizes a copy of unique data.
+Set elements follow the [copy and move rules](/advanced/memory-management#structures). Comparing two elements only reads them. Structural equality never authorizes a copy of unique data.
 :::
 
 ## Adding and removing
@@ -115,15 +115,15 @@ console.log(a.isSubsetOf(b), a == c) -- false true
 
 ## Stable references
 
-In the level 3 reference model, changing the set can move its elements. `add`, `delete`, `take`, `deleteWhere` and `clear` declare `mutates self`. Declare a reference again before using it after one of these calls. See [owned references](/advanced/owned-references#after-invalidation).
+Changing a set can move its elements. `add`, `delete`, `take`, `deleteWhere` and `clear` declare `mutates self`. Declare a reference again before using it after one of these calls. See [owned references](/advanced/owned-references#after-invalidation).
 
-```fa planned
+```fa
 type Person = { name: String }
 mutable people: Set<Person> = [{ name = "Ana" }]
 use ana = people.find((person) => person.name == "Ana")
 people.add({ name = "Bao" })
 
-console.log(ana?.name) -- error, the insertion invalidated the reference
+console.log(ana?.name) -- error: REF001
 
 use ana = people.find((person) => person.name == "Ana")
 console.log(ana?.name) -- "Ana"
@@ -227,7 +227,11 @@ The [checker](../../packages/checker/src/tables.rs) rejects keys containing func
 
 The [interpreter](../../packages/interpreter/src/lib.rs) and [JavaScript helpers](../../packages/codegen-js/src/helpers.rs) scan items with recursive SameValueZero comparison. [Structural key cases](../../conformance/level-2/tables/structural-keys.fa) exercise NaN, signed zero, nested maps and ordinary equality. [Key set cases](../../conformance/level-2/key-sets/) cover field selection and projection.
 
+### Level 3
+
+[Set lookups](../../conformance/level-3/references/set-find.fa) share the index search used by arrays. The [checker](../../packages/checker/tests/cases/references/set-find.fa) rejects writes through the resulting reference. A regular set can move its items even on `reserve`. A [growing set](../../conformance/level-3/references/stable-items.fa) preserves them across insertions and reservations.
+
 ### Later work
 
-Level 3 adds reference invalidation. A native hash table must hash equal keys identically at every depth and compare complete values on collisions. A growing set must preserve the stable slots of existing values across a rebuild.
+A native hash table must hash equal keys identically at every depth and compare complete values on collisions. A growing set must preserve the stable slots of existing values across a rebuild.
 :::

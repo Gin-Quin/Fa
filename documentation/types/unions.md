@@ -97,7 +97,7 @@ console.log(choose(person, greeting, false).describe()) -- Hello Bo
 
 Here `choose` returns `Person | Greeting`. Structural assignment still compares data fields. Anonymous shapes without distinct written behavior must still be distinguishable.
 
-With ownership support, planned for level 3, this rule also preserves distinct destructors. Destruction follows the exact written owner through generic calls, imports and containers. Copyability depends on every alternative. A possible unique member prevents copying until narrowed. A possible structure requires explicit `copy` unless moved.
+This rule also preserves distinct destructors. Destruction follows the exact written owner through generic calls, imports and containers. Copyability depends on every alternative. A possible unique member prevents copying until narrowed. A possible structure requires explicit `copy` unless moved.
 
 ## Named unions
 
@@ -302,11 +302,9 @@ A runtime test can identify the current member of a union or test a value agains
 
 A type cannot contain itself directly. A declaration such as `type Node = { value: String, child: Node }` would have infinite size and is an error.
 
-Recursive types require ownership support, planned for level 3.
-
 Recursion is allowed through a union, including an optional (a union with `None`), and through a collection. The recursive member is then stored on the heap automatically, and each value owns its children.
 
-```fa planned
+```fa
 type Tree = Union {
 	Leaf = { value: String }
 	Branch = { left: Tree, right: Tree }
@@ -375,7 +373,11 @@ The interpreter stores the tag and payload together. JavaScript uses a numeric t
 
 The [method checker](../../packages/checker/src/functions/methods.rs) identifies a declaration from the surviving members of a named union. [Common methods](../../conformance/level-2/methods/common.fa) and [written alternatives](../../conformance/level-2/methods/origins.fa) exercise dispatch, default arguments and error propagation. [Integer alternatives](../../conformance/level-2/methods/integer-alternatives.fa) cover distinct storage kinds through a field, a binding pattern and a call. [Literal programs](../../conformance/level-2/literal-types/) cover discriminants. [Pattern programs](../../conformance/level-2/destructuring/) check renamed fields, tuple payloads and remaining fields in shared branches.
 
+### Level 3
+
+[Recursive declarations](../../packages/checker/src/objects/recursion.rs) reserve a type before resolving its children. The checker tests for a finite construction. The IR names each recursive layout once. A [tree](../../conformance/level-3/recursive/tree.fa) can be matched and copied, and [destruction](../../conformance/level-3/destroy/recursive-tree.foreign.fa) follows the active payload and its children.
+
 ### Later work
 
-Recursive ownership needs explicit boundaries for copying, moving and dropping the active payload. A compact native layout can place selected payloads inline when the representation preserves identity, alignment and the cleanup state of every field. Links to other nodes must keep the owner's lifetime.
+A compact native layout can place selected payloads inline when the representation preserves identity, alignment and the cleanup state of every field. Links to other nodes must keep the owner's lifetime.
 :::

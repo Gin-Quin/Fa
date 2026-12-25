@@ -14,7 +14,7 @@ logAnimalName(human) -- Zeus
 ```
 
 :::note
-Level 2 checks structural assignments, calls and generic constraints. It supports value copies and writes to mutable variables. Level 3 already supports explicit `copy` and local `use` aliases of the declared layout. Borrowing a narrower structural view, automatic ownership checks and `mutates` effects are still planned. Reactive `state` fields come later.
+A [reference](/values/declaring-values#references-with-use) can expose a narrower structural view of an object. The checker uses its declared shape for reads and checks each write against the original storage. Reactive `state` fields come later.
 :::
 
 ## Types are constraints
@@ -83,9 +83,9 @@ let human: Human = superHuman
 console.log(human) -- { name = "John" }
 ```
 
-**Aliasing** a value with `use` will give a view of the same value. Its annotation limits which fields can be read through the alias. This example requires level 3.
+**Aliasing** a value with `use` gives a view of the same value. Its annotation limits which fields can be read through the alias.
 
-```fa planned
+```fa
 type Human = { name: String }
 type SuperHuman = { ...Human, powers: String }
 
@@ -177,9 +177,9 @@ console.log(people.get(7)) -- { name = "John" }
 
 **Map keys and set elements must match exactly**, even for reads. Dropping fields can change the hash or make two keys equal. A `Map<Hero, Integer>` cannot stand in for a `Map<Human, Integer>`, and a `Set<Hero>` cannot stand in for a `Set<Human>`. The growing variants follow the same rule. A reference to a set element or map key is [read-only](/advanced/reference-checking#use-and-mutable-use).
 
-With level 3 ownership checks, a function can borrow a collection for reading without copying its elements. Storing a narrower copy while keeping the original requires `copy`. A function that mutates the collection must accept its actual element type. Otherwise it could add a `Human` without `powers` to an `Array<Hero>`. A generic parameter preserves the full element type.
+A function can borrow a collection for reading without copying its elements. Storing a narrower copy while keeping the original requires `copy`. A function that mutates the collection must accept its actual element type. Otherwise it could add a `Human` without `powers` to an `Array<Hero>`. A generic parameter preserves the full element type.
 
-```fa planned
+```fa
 type Human = { name: String }
 type Hero = { ...Human, powers: String }
 mutable heroes = [Hero { name = "John", powers = "unlimited" }]
@@ -199,9 +199,9 @@ keepNamed(heroes) -- Item is Hero
 
 ## Mutating through a narrower type
 
-A field can have a more precise type when read. For example, an `Integer<min = 0, max = 10>` is an `Integer`. With `mutates` at level 3, a function can only receive a value whose written fields have **exactly** the types it writes.
+A field can have a more precise type when read. For example, an `Integer<min = 0, max = 10>` is an `Integer`. With `mutates`, a function can only receive a value whose written fields have **exactly** the types it writes.
 
-```fa planned
+```fa
 type Scored = { score: Integer }
 type Player = { name: String, score: Integer<min = 0, max = 10> }
 
@@ -332,7 +332,11 @@ The [checker](../../design/checker.md#518-types-and-objects) compares an existin
 
 [Structural records](../../design/intermediate-representation.md#structural-records) describe the destination shape. The [store check](../../packages/checker/src/record_stores.rs) adds or removes object alternative tags in nested fields and collections. When a map value type changes, it builds the destination in iteration order with the same keys. Generated function adapters apply the same check to arguments and results. Both engines use the checked destination for printing and equality.
 
+### Level 3
+
+[Structural views](../../packages/checker/src/access/views.rs) retain the original layout and map visible fields to storage by name. A function interface describes effects relative to its parameters. A call checks the fields that can change, including their bounds and [destructor obligations](../../packages/checker/src/checked/cleanup.rs). An owned projection [releases omitted resources](../../conformance/level-3/destroy/nested-assignment.foreign.fa) when it consumes its input.
+
 ### Later work
 
-A borrowed view must preserve the owner's identity and expose only the permitted fields. Level 3 needs to check live references and destructor obligations before narrowing. A function interface must record written paths and types for callers that cannot inspect its source. Native layout can represent a single-field object with the layout of its field and specialize a direct call on field offsets and element stride. An indirect call will need access to the actual layout.
+Native layout can represent a single-field object with the layout of its field and specialize a direct call on field offsets and element stride. An indirect call will need access to the actual layout.
 :::

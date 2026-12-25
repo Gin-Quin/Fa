@@ -62,18 +62,21 @@ A type is **flat** when no path below it goes through an owning edge: a primitiv
 `mutates P` gives a new value to `P`, which stays a valid place. It invalidates a reference `R` if and only if `R` is strictly below `P` and the path from `P` to `R` goes through at least one owning edge.
 
 ```fa
+type Pet = { name: String }
 type Person = { name: String, age: Integer, pets: Array<Pet> }
 
-mutable people: Array<Person> = [Person { name = "Ana", age = 31, pets = [Pet { name = "Rex" }] }]
+mutable people = [
+	Person { name = "Ana", age = 31, pets = [Pet { name = "Rex" }] }
+]
 
-use person = people[0]         -- the place `people[0]`
-use age = people[0].age        -- `.age`: no owning edge below `people[0]`
-use initials = people[0].name[0..1] -- `.name`, then the characters: an owning edge
-use pet = people[0].pets[0]    -- `.pets`, then `[0]`: an owning edge
+use person = people[0] -- the place `people[0]`
+use age = people[0].age -- no owning edge below `people[0]`
+use initials = try people[0].name[0..1] -- the characters, an owning edge
+use pet = try people[0].pets[0] -- the array element, an owning edge
 
-people[0] = Person { name = "Bao", age = 12, pets = [] } -- `mutates people[0]`
--- valid: `person`, `age`
--- invalidated: `initials`, `pet`
+people[0] = Person { name = "Bao", age = 12, pets = [] }
+console.log(person.name, age) -- Bao 12
+-- `initials` and `pet` are invalidated
 ```
 
 A reference above `P` stays valid too: after `mutates people[0]`, a reference to `people` itself is still the same array. Mutating a flat place (`mutates people.size`, `mutates player.score`) invalidates nothing.
@@ -118,16 +121,20 @@ These are the only rules for proving distinct identities. [Contracts](/functions
 Other identity facts don't cross a user function: a reference returned by `pick(people, 2)` has an unknown index. Built-in operations keep them: `getOrInsert(key)` returns a reference whose key is the identity of `key`.
 
 ```fa
+type Person = { name: String }
 function example = (index: Integer<min = 0, max = 2>) => {
-	mutable people: Array<Person> = [Person { name = "Ana" }, Person { name = "Bao" }, Person { name = "Cleo" }, Person { name = "Dan" }]
+	mutable people: Array<Person> = [
+		{ name = "Ana" }, { name = "Bao" },
+		{ name = "Cleo" }, { name = "Dan" }
+	]
 
 	use current = people[index]
 	use last = people[3]
 
-	people.delete(index + 1) -- `invalidates people[index + 1..]`
+	people.delete(index + 1)
 
-	console.log(current.name) -- valid: `index` is below `index + 1`
-	console.log(last.name) -- error: `last` was invalidated by `people.delete`: 3 may be `index + 1` or above
+	console.log(current.name) -- valid, `index` is below `index + 1`
+	console.log(last.name) -- error, 3 can be at or above `index + 1`
 }
 ```
 
@@ -209,16 +216,16 @@ A reference can be invalidated when it is a `mutable use` (`reuse` moves it), or
 A `when … as` binding that borrows part of a `derived` value is valid until a write to one of its inputs. To keep the part across a write, copy it with `let` before the write.
 
 ```fa
-mutable numbers: Array<Integer> = [1, 2, 3]
+mutable numbers = [1, 2, 3]
 use first = numbers[0]
 
-function read = (): Integer => first -- error: `first` is a reference into `numbers`, which other code can change before `read` runs
+function read = (): Integer => first -- error, `numbers` could change
 
--- take it as a parameter, or get it inside the function
-function readParameter = (first: Integer in numbers): Integer => first
+-- Take it as a parameter or look it up inside the function.
+function readParameter = (item: Integer in numbers): Integer => item
 function readInside = (): Integer => {
-	use first = numbers.get(0)
-	first ?? 0
+	use item = numbers.get(0)
+	item ?? 0
 }
 
 console.log(readParameter(first), [1, 2].map((value) => value + first))
@@ -299,22 +306,40 @@ A function given to a call counts the other way too: the places it changes throu
 While a call changes a place through an argument, the code it runs reaches that place only through the parameter: the callee and every function given to the call must not use it by another name, whether they name it, capture it, or call a function that does (an engine may work on a copy of the argument during the call, as JavaScript doesn't). Reading only its length counts too:
 
 ```fa
-changeWith(() => { console.log(named.text.length) }, named) -- error
+type Item = { text: String }
+type Show = (item: Item) => Void
+
+mutable named = Item { text = "Ana" }
+function changeWith = (show: Show, item: Item) mutates item.text => {
+	item.text = "Bao"
+	show(item)
+}
+
+changeWith((_) => console.log(named.text.length), named) -- error
 let before = named.text.length
-changeWith(() => { console.log(before) }, named) -- the value as it was
-changeWith((item) => { console.log(item.text.length) }, named) -- the changed value
+changeWith((_) => console.log(before), named) -- a snapshot
+changeWith((item) => console.log(item.text.length), named) -- the new length
 ```
 
 A function read from storage is code the checker can't see: a value whose type holds a function, other than a declared function, a function literal, or a `let` or `derived` value of the same file (which stand for what their initializer names), may use any place, whether it is a `mutable` value, a parameter, a loop item or a field. So a call that runs one, or is given one for a parameter whose type holds a function, can change through its arguments only places proved local, a value of the function or a parameter: change a local copy, then assign it back after the call.
 
 ```fa
-function runAll = () mutates named => {
+type Item = { text: String }
+type Show = (item: Item) => Void
+
+mutable named = Item { text = "Ana" }
+function changeWith = (show: Show, item: Item) mutates item.text => {
+	item.text = "Bao"
+	show(item)
+}
+
+function runAll = (handlers: Array<Show>) mutates named => {
 	for handler in handlers {
-		changeWith(handler, named) -- error: `handler` may use `named`
+		changeWith(handler, named) -- error, `handler` may use `named`
 	}
 	mutable changed = named
 	for handler in handlers {
-		changeWith(handler, changed) -- valid: `changed` is local
+		changeWith(handler, changed) -- valid, `changed` is local
 	}
 	named = changed
 }
@@ -331,25 +356,27 @@ A named callback and a lambda follow the same rule for borrowed captures. If the
 A reference is held from where it is evaluated to where it is used, with a name or without. An operand is either stored when it is evaluated, or read by its operation and then held until the operation runs: an expression that evaluates a place, then runs code, then uses the place, holds a reference with no name in between. This is true of every operation: an operand of `==`, `!=`, `is in` or any other operator (the value of `is in` is evaluated before the collection), an argument until its call (a named one or a spread one too, in the written order), the receiver of a method until its call (an optional call too), the container of an element until the element is read, each step of the target of an assignment until the store. It has the verdict of the same code written with `use` and `let`:
 
 ```fa
-function advance = (rows: Array<Array<Integer>>): Integer mutates rows => {
-	rows.delete(0)
+function advance = (rows: Array<Array<Integer>>): Integer
+	throws IndexError
+	mutates rows
+=> {
+	try rows.delete(0)
 	0
 }
-function show = (row: Array<Integer>, index: Integer): Integer => row.length + index
+function show = (row: Array<Integer>, index: Integer) =>
+	console.log(row.length, index)
 
 mutable rows = [[1, 2, 3], [4]]
+show(rows[0], try advance(rows)) -- error, `rows[0]` is held until the call
 
-show(rows[0], advance(rows)) -- error: `advance` invalidates `rows[0]`, which is evaluated before it and used after it
-try rows[0][advance(rows)] = 7 -- error: the same, `rows[0]` is held until the store
-rows[0].push(advance(rows)) -- error: the same, the receiver is held until the call
-rows[0] == [advance(rows), 2, 3] -- error: the same, `rows[0]` is held until the comparison
+mutable other = [[1, 2, 3], [4]]
+use first = other[0]
+let index = try advance(other)
+show(first, index) -- same error with a named reference
 
-use first = rows[0]
-let index = advance(rows)
-show(first, index) -- error: the same program with names, `first` was invalidated by `advance`
-
-let position = advance(rows)
-show(rows[0], position) -- valid: the operation is computed first
+mutable last = [[1, 2, 3], [4]]
+let position = try advance(last)
+show(try last[0], position) -- valid, the lookup follows the mutation
 ```
 
 - A name that designates a reference (a `use`, a reference parameter, a narrowed optional reference, a loop item, a `when … as` binding) is checked again where it is used, with the error of any read of it.
@@ -368,15 +395,16 @@ show(rows[0], position) -- valid: the operation is computed first
 ### A reference kept across a loop that pushes
 
 ```fa
-mutable people: Array<Person> = [Person { name = "Ana" }, Person { name = "Bao" }]
+type Person = { name: String }
+mutable people = [Person { name = "Ana" }, Person { name = "Bao" }]
 
 use first = people[0]
 
 for index in 0..10 {
-	console.log(first.name) -- error: `first` may have been invalidated by `people.push` in a previous iteration
+	console.log(first.name) -- error, a previous iteration may have pushed
 	if index == 3 {
 		people.push(Person { name = "Cleo" })
-		use first = people[0] -- a new `first`, which ends with the `if` block
+		use first = people[0] -- this new `first` ends with the `if` block
 	}
 }
 ```
@@ -384,13 +412,16 @@ for index in 0..10 {
 The fixpoint joins the end of each iteration into the start of the next one, so `first` is maybe invalidated at the start of the body. The declaration inside the `if` doesn't repair the outer `first`. With `mutable use`, it does:
 
 ```fa
+type Person = { name: String }
+mutable people = [Person { name = "Ana" }, Person { name = "Bao" }]
+
 mutable use first = people[0]
 
 for index in 0..10 {
 	console.log(first.name) -- valid
 	if index == 3 {
 		people.push(Person { name = "Cleo" })
-		reuse first = people[0] -- `first` is valid again at the end of both branches
+		reuse first = people[0] -- valid at the end of both branches
 	}
 }
 ```
@@ -398,18 +429,25 @@ for index in 0..10 {
 ### Two indices, then `delete`
 
 ```fa
-function example = (i: Integer<min = 1, max = 2>, j: Integer<min = 0, max = 3>) => {
-	mutable people: Array<Person> = [Person { name = "Ana" }, Person { name = "Bao" }, Person { name = "Cleo" }, Person { name = "Dan" }]
+type Person = { name: String }
+function example = (
+	i: Integer<min = 1, max = 2>,
+	j: Integer<min = 0, max = 3>
+) => {
+	mutable people: Array<Person> = [
+		{ name = "Ana" }, { name = "Bao" },
+		{ name = "Cleo" }, { name = "Dan" }
+	]
 
 	use a = people[0]
 	use b = people[i]
 	use c = people[j]
 
 	if j < i {
-		people.delete(i) -- `invalidates people[i..]`
-		console.log(a.name) -- valid: 0 is below every value of `i`
-		console.log(b.name) -- error: `b` is `people[i]`
-		console.log(c.name) -- error: `j` (0 to 1 here) may reach `i` (1 to 2): ordering alone does not distinguish reference identities
+		people.delete(i)
+		console.log(a.name) -- valid, 0 is below every value of `i`
+		console.log(b.name) -- error, `b` is `people[i]`
+		console.log(c.name) -- error, the ranges of `i` and `j` overlap
 	}
 }
 ```
@@ -434,14 +472,22 @@ A reference found after the `add` may designate the added element: deleting it i
 ### A function that returns a reference into its parameter
 
 ```fa
-function pick = (persons: Array<Person>, index: Integer): Person in persons => persons[index]
-function pickCopy = (persons: Array<Person>, index: Integer) => persons[index] -- inferred return type: a copy
+type Person = { name: String }
 
-mutable people: Array<Person> = [Person { name = "Ana" }, Person { name = "Bao" }, Person { name = "Cleo" }]
+function pick = (persons: Array<Person>, index: Integer): Person in persons
+	throws IndexError
+=> try persons[index]
 
-use chosen = try pick(people, 2) -- `Person in people`, at an unknown index
-people.delete(1) -- `invalidates people[1..]`
-console.log(chosen.name) -- error: the index of `chosen` is unknown: identities don't cross a user function
+function pickCopy = (persons: Array<Person>, index: Integer) =>
+	try persons[index] -- inferred return type, a copy
+
+mutable people: Array<Person> = [
+	{ name = "Ana" }, { name = "Bao" }, { name = "Cleo" }
+]
+
+use chosen = try pick(people, 2)
+people.delete(1)
+console.log(chosen.name) -- error, `delete` may have moved `chosen`
 ```
 
 ### A callback that reads a reference into the mutated collection
@@ -509,35 +555,20 @@ Following a link restarts at its target collection, just like a relation: recurs
 Destructors must not access any pool destroyed in the same boundary, directly, through module values or callees. Destruction never follows a link. Complete-owner moves invalidate local aliases; copies make an independent owner whose links point into its own collections. Compile-time evaluation applies the same containment rules.
 
 :::implementation
-## Current coverage
-
-The [level 3 checker](../../design/checker.md#8-level-3) follows local references across branches and loop back edges, including [optional array lookups](../../conformance/level-3/references/typed-lookup.fa) with `get` and `find`, and rebindings. The [remaining work](../../design/tasks/Resolve%20places%20and%20borrowed%20references.md) includes returned owner paths, more collection lookups and the full effect rules across calls.
-
 ## Implementation details
 
-All targets use the same checker. It records the places and closure origins an expression can designate **when it is evaluated**. Later assignments cannot change that answer. Retain aliases and projections through aggregates. Consider every possible target for effects and require an owner proof for every reachable origin.
+Both active engines use the [same checker](../../design/checker.md#8-level-3). It records a reference's root, possible projections, write permission, designation and the source of an invalidation. An owning edge distinguishes replacing a field from destroying storage below it. A reference can stay valid while the facts about its contents change.
 
-- **Reference state.** Track validity, the invalidating operation, owner path, steps below the owner and each index or key identity. Record the evaluated origins of borrowed `when` bindings, including cached `derived` results. A change to an input invalidates the borrow. An identity can be a literal, interval, symbol plus offset, fresh token or unknown. A `mutable use` can designate several places.
-- **Reseating optional references.** For now, report `REF006` if `reuse` switches between a place storing `T?` and a lookup of a place storing `T`. Both references read as `T?`, but the native addresses require different loads. A lookup of a place storing `T?` can still replace an optional slot. Moving to `none` keeps the original layout.
-- **Joins.** Keep any invalidation, unite possible places and widen intervals to their convex hull. Repeat loops to a fixed point using [range analysis](/values/numbers#range-analysis).
-- **Calls.** Substitute arguments and receivers into interned effect paths. Include implied relation effects and the local callee’s writes to captures in the overlap check. For a borrowed argument, include the inputs of each `derived` owner. Check overlap using [may designate](#may-designate). Compare writes against storage the callee and its callbacks can also reach through modules or enclosing scopes. Publish external reads and module-level `let` values lent to calls in `values_used`. Match private values by declaration key and preserve their inferred effects through wrappers. Include the methods selected at generic applications. Finish recursive comparisons after the file walk.
-- **Module references.** Inside functions, tests, reactive bodies and started blocks, check a module reference from its declaration. A rebindable reference or a path crossing an owning edge from a non-`let` root may become invalid. Track top-level lambda reads and check them at escape.
-- **Flush points.** At `await`, mark valid references and check active iterations against possible `watch` effects. After analyzing the file, keep `REF001` for affected reads, `REF013` for unnamed operands held across the wait and `REF012` for affected iterations. Include writes that change a `derived` input. Protect shared inputs across a wait and suppress yielding in their loops. For a standalone program, check which private inputs other tasks can reach separately from the effects of its `watch` blocks. Declaring a watch runs its body and contributes its effects to the enclosing function.
-
-**Operands held during evaluation.** A reference that must survive a later operand uses the same invalidation rules as a named `use`. Track it in the innermost expression until the operation consumes it. Skip loaded scalars and items already stored by a literal. For calls, release operands before applying the call's own effects. Control flow and short-circuiting isolate their operands. An assignment holds the evaluated steps of its target separately.
-
-Keep the distinction between replacing a place and updating its contents when replaying closure effects. A definite assignment also replaces descendants. Two indices that might coincide do not prove replacement. A declared effect can replace the affected path or its descendants, except that a parameter itself cannot be replaced.
-
-On release, report `REF013` at the invalidating operation for an unnamed held reference. Recheck a named reference at its read (`REF001`). Name the operation and line and suggest a fresh `use`, `reuse` or an independent copy as appropriate.
+- [Reference targets](../../packages/checker/src/references/targets.rs) record each evaluated key or index. Negative indices use the length at evaluation. Appending later cannot turn a previous `-1` into a reference to the new last item. Map keys keep their original values.
+- [Control flow](../../packages/checker/src/references.rs) joins alternatives on reachable exits, keeps possible invalidations and widens changing intervals at loop back edges. An alias made before `reuse` retains the [earlier selection](../../conformance/level-3/references/joined-keys.fa). A write through a possibly absent reference is `REF022`. A reseating that changes the storage type, owner or write permission is `REF006`.
+- A named read reports `REF001` for a known invalidation or `REF002` for a possible one. The checker holds an [earlier operand](../../packages/checker/tests/cases/effects/held-index.fa) until its operation consumes it. Invalidating a held place reports `REF013`. A loaded scalar or an item already stored in a literal needs no such borrow. An assignment also holds the evaluated steps of its destination.
+- [Module references](../../packages/checker/src/startup/references.rs) preserve the original declaration and a selection relative to it. Only the declaring file's top-level flow can depend on the initial contents of a mutable owner. [A function](../../conformance/level-3/references/module-parameter.fa) gets the current value or an element passed by the caller.
 
 ### Portable reference contracts
 
-Publish symbolic owner paths, result projections, freshness and parameter escape facts with the inferred effects and interface hash. Substitute private fields, receivers and parameters through imported and generic calls before erasing representation details. Reject escaping local pools and temporary result borrows during checking. Link containment uses the same path analysis.
+The checker substitutes caller places for the [declared effects](../../packages/checker/src/access/calls.rs), including receivers, defaulted arguments and requirements. It checks [overlaps](../../packages/checker/src/access/overlap.rs) with other arguments, module accesses and callbacks. An unknown callback from storage must also be safe when it has access to a module value. A callee can change a place before failing. Only successful calls add their [guarantees](/functions/contracts).
 
-Only a direct callee whose every reachable reference result is fresh proves a fresh identity. Preserve a final slice step even when item identity is unknown, including through aliases and indirect calls. Replacing the whole view still gives `REF016`.
+A [reference result](../../packages/checker/src/access/returns.rs) must be tied to the declared owner on every reachable exit. The checked function value and its direct and indirect callers agree on that owner. See the [cross-module examples](../../conformance/modules/level-3/owner/) and [selection representation](/advanced/owned-references#returning-a-reference).
 
-Normalize negative sequence indices using the length at evaluation. Appending later cannot move a reference to the new last item. Map keys retain their raw identity.
-
-Native callers supply storage for returned String, Bytes or array view descriptors. Snapshot the descriptor there and keep ordinary element addresses unchanged, including through function values and error adapters. JavaScript uses a Uint8Array/key pair for byte items and a reserved null key for read-only string units and slices.
-
+The [incremental design](../../design/incremental-compilation.md#what-crosses-a-module-boundary) describes the future serialized interface. The current driver rechecks from source. Later levels add tasks, reactive inputs, fresh pool identities and implicit reverse effects of relations. The same held-place rule must cover suspension points and reads through those inputs.
 :::

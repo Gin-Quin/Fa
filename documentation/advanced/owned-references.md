@@ -3,18 +3,19 @@
 An **owned reference** is a reference to an element *inside a collection*. The collection owns the element; the reference points at it, and its type names the collection.
 
 ```fa
-let persons: Array<Person> = [Person {}, Person {}, Person {}]
+type Person = { age: Integer }
+mutable persons = [Person { age = 10 }, Person { age = 21 }]
 
-let copied = persons[1] -- a copy
-use someone = persons[1] -- a reference
+let copied = persons[1] -- type Person
+use someone = persons[1] -- type Person in persons
 
-console.log(@typeToString(Type<copied>)) -- "Person"
-console.log(@typeToString(Type<someone>)) -- "Person in persons"
+someone.age += 1
+console.log(copied.age, persons[1].age) -- 21 22
 ```
 
 The type of `someone` is not `Person` but `Person in persons`. The `in` part is what makes the reference safe: the type system knows exactly which collection the reference depends on. The type of a `use` is inferred; when you write it yourself, in a parameter or a return type, you write it in full: `Person in persons`.
 
-The current compiler supports local references to fields and array elements, `Array.get`, [`Array.find`](/collections/arrays#common-methods), binding patterns and `reuse` along the same owner path. Other collection lookups, slices, effects and reference results of user functions remain on the level 3 plan.
+The interpreter and Bun support local references, collection lookups, slices, effects and reference results, including calls through function values. Pools and stored links belong to a later level.
 
 This page explains the model with examples. [Reference checking](/advanced/reference-checking) gives the exact rules the compiler applies.
 
@@ -32,20 +33,17 @@ A local reference can't be stored as it is: a field typed `Person` or `Person?` 
 A reference is **invalidated** when the memory it points to may have been freed, moved, or reused for a value of another type. The compiler knows when this happens:
 
 ```fa
-mutable persons: Array<Person> = [Person {}, Person {}, Person {}]
+type Person = { age: Integer = 0 }
+mutable persons = [Person {}, Person {}, Person {}]
 
 use someone = persons[1]
-
--- fine: writing to an element doesn't move the others
 someone.age = 30
 
--- fine: `pop` only removes the last element, and `someone` is the element at index 1
-persons.pop()
+persons.pop() -- removes only the last element
+console.log(someone.age) -- 30
 
--- `push` may reallocate the array, which moves every element
-persons.push(Person {})
-
-console.log(someone.age) -- error: `someone` was invalidated by `persons.push`: declare it again with `use someone = persons[...]`
+persons.push(Person {}) -- may move every element
+console.log(someone.age) -- error, declare `someone` again
 ```
 
 The compiler doesn't guess which operations are dangerous: every function declares what it changes in its signature, with two [effects](/functions/defining-functions#mutating-parameters), and the compiler deduces from them which references are invalidated.
@@ -62,26 +60,29 @@ What a mutation invalidates depends on the **type** of the value, because replac
 A union that is not a union of literals is never flat, even when its members hold no heap memory, like `Integer?`: a new value may change its member, and so what its payload is. A relation reference is the exception, because a local reference never points into it: `use friend = ana.bestFriend` designates the target, not the field.
 
 ```fa
+type Pet = { name: String }
 type Person = {
 	name: String
 	age: Integer
 	pets: Array<Pet>
 }
 
-mutable people: Array<Person> = [Person { name = "Ana", age = 31, pets = [Pet { name = "Rex" }] }]
+mutable people = [
+	Person { name = "Ana", age = 31, pets = [Pet { name = "Rex" }] }
+]
 
 use person = people[0]
 use age = people[0].age
-use initials = people[0].name[0..1]
-use pet = people[0].pets[0]
+use initials = try people[0].name[0..1]
+use pet = try people[0].pets[0]
 
-people[0].age = 32 -- `age` is an `Integer`, a flat value: nothing is invalidated
+people[0].age = 32 -- a flat field, nothing is invalidated
 
 people[0] = Person { name = "Bao", age = 12, pets = [] }
-console.log(person.name) -- "Bao": `people[0]` is still a valid place, holding the new value
-console.log(age) -- 12: a flat field of the replaced value is still a valid place too
-console.log(pet.name) -- error: `pet` was invalidated: the old `pets` array was destroyed
-console.log(initials) -- error: `initials` was invalidated: the old `name` was destroyed
+console.log(person.name) -- "Bao", the same element now holds a new value
+console.log(age) -- 12, the flat field is still a valid place
+console.log(pet.name) -- error, the old `pets` array was destroyed
+console.log(initials) -- error, the old `name` was destroyed
 ```
 
 A mutation is declared as precisely as needed, so that it invalidates as little as possible: `mutates player.score` invalidates nothing when `score` is an `Integer`, while `mutates player` invalidates every reference into the memory `player` owns. `[..]` designates every element: `mutates players[..].score` writes the score of every player, and invalidates nothing either.
@@ -141,14 +142,17 @@ Relations add implied effects to these operations: deleting a linked object also
 To invalidate as little as possible, the compiler remembers where each reference comes from, with the **exact** key or index whenever it is known at compile time, not just its type. Like the [range of an integer](/values/numbers#ranges-through-arithmetic), this knowledge propagates through the program: the type of `"ana"` is `String`, but the compiler knows it is exactly `"ana"`.
 
 ```fa
-mutable scores: Map<String, Integer> = [("ana", 10), ("bao", 7)]
+function remove = (name: String) => {
+	mutable scores: Map<String, Integer> = [("ana", 10), ("bao", 7)]
+	use score = scores.get("ana")
 
-use score = scores.get("ana")
+	scores.delete("bao")
+	console.log(score) -- 10, the keys are distinct
 
-scores.delete("bao") -- invalidates `scores["bao"]`: `score` is `scores["ana"]`, it stays valid
-
-let name = readName()
-scores.delete(name) -- `name` may be "ana": `score` is invalidated
+	scores.delete(name) -- `name` may be "ana"
+	-- `score` is invalid from here on
+}
+remove("ana")
 ```
 
 An invalidation targets every reference that **may** designate the invalidated element, and so does a mutation for the references into the mutated value. Two references are known to be distinct when the compiler can prove it, with a fixed set of facts: their keys or indices are known and different (exact values, integer ranges that don't intersect, or the same immutable value with different offsets, like `index` and `index + 1`), or one of them was returned by a call to `add` made after the other one existed. See [may designate](/advanced/reference-checking#may-designate) for the exact rules.
@@ -176,15 +180,17 @@ Stored references use a different proof: relations clean up on deletion, while e
 After a call that invalidates a reference, using it is a compile error until you **declare it again**, whatever the collection:
 
 ```fa
-mutable persons: Array<Person> = [{ name = "Ana" }, { name = "Bao" }, { name = "Cleo" }]
+type Person = { name: String }
+mutable persons: Array<Person> = [
+	{ name = "Ana" }, { name = "Bao" }, { name = "Cleo" }
+]
 
 use someone = persons[1] -- Bao
 
-persons.delete(0) -- Ana is removed: Bao and Cleo move down by one
+persons.delete(0) -- Ana is removed, Bao and Cleo move down by one
+console.log(someone.name) -- error, `persons.delete` invalidated `someone`
 
-console.log(someone.name) -- error: `someone` was invalidated by `persons.delete`: declare it again with `use someone = persons[...]`
-
-use someone = persons[0] -- fine: `someone` was invalidated, it can be declared again
+use someone = persons[0] -- a new reference
 console.log(someone.name) -- "Bao"
 ```
 
@@ -210,16 +216,16 @@ if ana is not none {
 The same goes for a map, with `get`:
 
 ```fa
-mutable scores: Map<String, Integer> = [("ana", 10), ("bao", 7)]
+function remove = (loser: String) => {
+	mutable scores: Map<String, Integer> = [("ana", 10), ("bao", 7)]
+	use score = scores.get("ana") -- type (Integer in scores)?
 
-use score = scores.get("ana") -- type: `(Integer in scores)?`
+	scores.delete(loser) -- `loser` may be "ana"
+	console.log(score) -- error, `scores.delete` invalidated `score`
 
-let loser = readName()
-scores.delete(loser) -- `loser` may be "ana"
-
-console.log(score) -- error: `score` was invalidated by `scores.delete`: declare it again with `use score = scores.get(...)`
-
-use score = scores.get("ana")
+	use score = scores.get("ana")
+	console.log(score) -- now reads 10 or none
+}
 ```
 
 A reference declared with [`mutable use`](/values/declaring-values#changing-what-a-reference-designates) is not declared again: it is moved with `reuse`, which makes it valid again.
@@ -262,6 +268,8 @@ Declaring a name twice in the same scope is normally an error (see [declaring va
 Your own functions declare the same effects, and the compiler checks them at every call site:
 
 ```fa
+type Person = { name: String, welcomed: Boolean = false }
+
 function addGuest = (guests: Array<Person>, name: String) mutates guests => {
 	guests.push(Person { name = name })
 }
@@ -270,14 +278,14 @@ function welcome = (guest: Person) mutates guest.welcomed => {
 	guest.welcomed = true
 }
 
-mutable guests: Array<Person> = [Person { name = "Ana" }, Person { name = "Bao" }]
+mutable guests = [Person { name = "Ana" }, Person { name = "Bao" }]
 use second = guests[1]
 
-welcome(guests[1]) -- `second` is still valid: `welcomed` is a `Boolean`, a flat value
+welcome(guests[1]) -- changes a flat field
 console.log(second.welcomed) -- true
 
-addGuest(guests, "Chloé") -- invalidates `second`: the whole array is mutated
-console.log(second.name) -- error: `second` was invalidated by `addGuest`: declare it again with `use second = guests[...]`
+addGuest(guests, "Chloé") -- invalidates `second`
+console.log(second.name) -- error, declare `second` again
 ```
 
 When the body of a function is a single expression, its effects are inferred. When it is a block, they must be declared: a function that calls `push` without declaring `mutates` on the array is a compile error.
@@ -292,9 +300,11 @@ Because every value in Fa is destroyed at the end of its scope, a reference cann
 
 ## Returning a reference
 
-Returning a reference into a collection that is local to the function is impossible, since the collection is destroyed on return. An ordinary result copies out; a structure result requires explicit `copy`, and a unique element must be removed with an owning operation such as `take`:
+A function cannot return a reference into a local collection. The collection is destroyed on return. An owned result follows the [copy and move rules](/advanced/memory-management#last-uses-and-moves). An ordinary element copies out. Use `take` to transfer an element and keep using the remaining collection.
 
 ```fa
+type Person = { age: Integer = 0 }
+
 function createPerson = (): Person => {
 	mutable persons = [Person {}]
 	use person = persons[0] -- type: `Person in persons`
@@ -305,6 +315,8 @@ function createPerson = (): Person => {
 When the collection comes from the caller, the reference can be returned as it is. Say so in the return type, and make it optional if the collection may be empty. A function returns a reference only when its return type says `in`: with an inferred return type, it returns an owned value under those same rules.
 
 ```fa
+type Person = { name: String }
+
 function firstPerson = (persons: Array<Person>): (Person in persons)? => {
 	if persons.length == 0 {
 		return none
@@ -319,6 +331,10 @@ A reference result can be an `if`, `when`, `catch`, block or `loop` expression. 
 The caller receives a reference whose validity is tied to its own collection: the parameter name in the return type is replaced by the argument, so `firstPerson(persons)` returns a `(Person in persons)?`. The caller uses the evaluated result provenance for validity: known functions retain their field and nested collection paths, including across imports; an unknown function value conservatively borrows anywhere below its declared owner. Collection metadata such as `length` is not an element and cannot satisfy an `in` result.
 
 ```fa
+type Person = { name: String }
+function firstPerson = (persons: Array<Person>): (Person in persons)? =>
+	persons.get(0)
+
 mutable persons = [Person { name = "Ana" }]
 
 use first = firstPerson(persons)
@@ -326,8 +342,8 @@ use first = firstPerson(persons)
 if first is not none {
 	console.log(first.name) -- "Ana"
 
-	persons.push(Person {}) -- invalidates `first`
-	console.log(first.name) -- error: `first` was invalidated by `persons.push`: declare it again with `use first = ...`
+	persons.push(Person { name = "Bao" })
+	console.log(first.name) -- error, `persons.push` invalidated `first`
 }
 ```
 
@@ -335,13 +351,14 @@ if first is not none {
 
 An enclosing type binds its nested element types to each owner's collection instance. Methods may return `Node in self.nodes`; dependent parameters may write `(model: Model, node: Model.Node in model.nodes)`. Calls replace self/parameter paths with the caller's full path, including private and nested paths, through generic functions, imports and function values. Results stored with `use` borrow the caller's collection; an inferred ordinary result is still owned data. Only a direct call whose every reachable reference result comes from a fresh add exports freshness; calls through function values have unknown identity.
 
-A function following stored links needs that named owner path (or a module owner), because the target binding comes from the signature. A structural Node view may read ordinary fields but cannot invent a missing owner binding. Return a complete locally built owner to keep it alive; returning a reference into a local pool is `REF008`/`REF009`. A reference result into a temporary cannot be bound with `use` (`REF017`, alias of `REF004`): bind the owner first, or request an independent data value with `let` where ownership permits it.
+A function following stored links needs that named owner path (or a module owner), because the target binding comes from the signature. A structural Node view may read ordinary fields but cannot invent a missing owner binding. Return a complete locally built owner to keep it alive; returning a reference into a local pool is `REF008`/`REF009`. A reference result into a temporary cannot be bound with `use` (`REF004`): bind the owner first, or request an independent data value with `let` where ownership permits it.
 
 ## Moving an element out
 
 Every deletable collection has a `take` method, which removes an element and returns it as a standalone value:
 
 ```fa
+type Person = { age: Integer = 0 }
 mutable arrayOfPersons = [Person {}, Person {}, Person {}]
 mutable anotherArrayOfPersons = [Person {}]
 
@@ -353,118 +370,17 @@ anotherArrayOfPersons.push(someone)
 `take` moves rather than copies, and it declares the same effect as `delete`: `take(1)` on an array invalidates the references from index 1 on.
 
 :::implementation
-The current [local reference implementation](../../design/checker.md#8-level-3) preserves the distinction between an [optional slot and its payload](../../conformance/level-3/references/payload.fa). An [optional lookup](../../conformance/level-3/references/optional-lookup.fa) carries a guard. A [reborrow](../../conformance/ir/level-3/reborrow.ir) changes only the selected binding. The function ABI below describes the full language.
+## Implementation details
 
-## Reference function ABI
+The [checker](../../design/checker.md#8-level-3) distinguishes an [optional slot and its payload](../../conformance/level-3/references/payload.fa). An [optional lookup](../../conformance/level-3/references/optional-lookup.fa) carries a guard. A [reborrow](../../conformance/ir/level-3/reborrow.ir) changes only the selected binding. An existing alias keeps its original designation.
 
-Native and wasm functions with an explicit borrowed result return its address
-(nullable for an optional), using the ordinary error-result ABI when they throw.
-When the result borrows a defaulted parameter, the caller supplies a slot
-for the omitted argument. The callee marks it initialized after evaluating
-the default. The caller drops it at the end of the statement or on error.
-Dependent parameters receive that same borrowed address, including primitive
-subfields; no owned temporary may replace the designated place. Local `use`
-keeps it, while an ordinary owning store follows the data's copy/move rules.
-A reference to an owned field keeps the field's address and declared layout,
-even in a branch where its optional payload is present. An explicit
-non-optional annotation borrows the payload until the owner replaces it.
-Relation-field borrows read the target address once. Columnar references keep their row locator.
-Collection lookups retain the element's slot address through optional narrowing;
-an absent lookup and `reuse reference = none` both use a null address. Parentheses
-and `try` preserve this designation without evaluating a lookup again.
-Functions that access module references determine the referent layout and
-nullable-address convention from the declaration before module initializers are
-lowered; optional collection items retain their complete stored representation,
-also when a reference narrowed to the item's value is given to a parameter
-whose place has that representation (in a generic function too, under its bindings).
-Optional reference reads use the flattened optional loader even when the first
-designation was an ordinary optional-valued slot: a later reseating may supply a
-null address instead. An immutable alias snapshots that address in the same way.
+### Reference function ABI
 
-JavaScript passes and returns object references as the objects themselves, with
-`undefined` for an absent reference. A local reference to an owned field or a
-primitive uses a direct place. Evaluate its innermost container and key once, then rewrite each read or
-write to that member access. `use score = player.score; score += 1` emits
-`player.score += 1`. A mutable member reference retains two locals reassigned by
-`reuse`. When a mutable reference can also designate locals, a selector
-chooses direct reads and writes of those locals; its other alternative uses the
-container and key. Copying that reference with `use` snapshots the selector and
-location, without copying the referent or allocating a cell. A map slot uses its existing `get`/`set` operations; a primitive pool
-uses its slot array and stable slot index, with direct member accesses. There are no accessor cells or reference caches.
-An optional primitive reference keeps nullable container access even when its
-initial designation is a present optional-valued slot; `reuse` may later select
-an absent lookup, and immutable aliases preserve that optionality.
+A declared reference result identifies an owner in the caller. It can be a parameter, a receiver, a requirement or a module value, followed by a path. Lowering evaluates the owner and each index once. It keeps temporary owners alive for an immediate use of the result, including [omitted arguments](../../conformance/level-3/destroy/default-owner.foreign.fa).
 
-At a function boundary a primitive or mixed-union reference has two parts:
-**(innermost container, key)**. For `values[i]` these are `(values, i)`;
-for `values[i].left`, `(values[i], "left")`; for a nested collection slot,
-the inner collection and its index. A dependent primitive parameter takes two
-JavaScript arguments. Other parameters retain their ordinary argument list.
-A general result returns the container and publishes the key in the shared
-runtime module's live `faReferenceKey` binding. The caller captures both
-immediately after the call, before evaluating anything else. Publishing happens
-after the callee's cleanup. A throwing call publishes only on success; optional
-absence uses an absent container. Reference results cannot be async, so no
-`await` can intervene.
+The callee returns a selection relative to that owner. The [IR](../../design/intermediate-representation.md#ownership-and-cleanup) uses `select` for a present path and `absent` for no designation. The caller uses `resolve` against the evaluated owner. A present empty path and an absent result are distinct. [Direct and stored calls](../../conformance/level-3/references/returned.fa) use the same representation. Errors carry no selection.
 
-A known function additionally gets a compressed direct-call entry when all its
-reachable result places prove the same container or key. A fixed key can be a field name, a nonnegative array index, or a literal map key; a negative array index depends on the container length and keeps the general convention. The analyzed layout
-summary is exported and hashed with its interface, so separate compilation uses
-the same convention. For example, the following JavaScript sketches omit bounds
-checks and error propagation to show only the reference convention:
+The interpreter stores the path steps and applies them to a place in the calling frame. JavaScript uses an array of keys, with map lookups resolved by key, and `undefined` for absence. A simple local alias can use the original variable or a property access directly. Both engines read and write the current value in the selected slot. An owned store is a separate operation decided by the ownership analysis.
 
-```js
-// Every result is an element of the owner: return only the key.
-function element$key(values, i) { return i; }
-const i = element$key(values, nextIndex());
-values[i] += 1;
-
-// Every result has the static key "left": return only the container.
-function left$field(values, i) { return values[i]; }
-const node = left$field(nodes, 0);
-node.left += 1;
-
-// A fixed nested index also returns only its innermost container.
-function nested$index(values, i) { return values[i].children; }
-const children = nested$index(nodes, 0);
-children[0] += 1;
-
-// Dynamic projections: return the container and publish the key.
-function choose(values, right) {
-    return faReferenceResult(values[0], right ? "right" : "left");
-}
-const container = choose(nodes, condition);
-const key = faReferenceKey;
-container[key] += 1;
-
-// Function values use the general convention of their function type.
-const pick = choose;
-const selectedContainer = pick(nodes, condition);
-const selectedKey = faReferenceKey;
-selectedContainer[selectedKey] += 1;
-```
-
-The general entry remains available even when a compressed entry exists, so
-converting a known function to a function value needs no binding wrapper.
-Generic bodies specialize only representation-sensitive parameters, selecting
-bare objects or located slots from the instantiated type. Generic callbacks
-select the corresponding emitted body through static function properties.
-Ordinary generic calls and callbacks acquire neither representation flags nor
-reference binding wrappers. Mixed primitive/object unions retain the slot form
-regardless of the current member. Whole-object writes preserve the existing
-object's identity. This is a call convention, not the storage representation of
-a link.
-
-The compile-time interpreter retains evaluated places as a frame identity and
-generation, a local slot, and field/index keys evaluated once. Borrowed arguments,
-local aliases and results retain that identity; ordinary reads materialize data.
-Caller-owned argument and default temporaries remain alive until the caller
-finishes; immutable module owners remain in the evaluation's root frame. Pools
-keep stable slots through removal. Internal place carriers cannot be embedded
-as constants: only the resulting data leaves evaluation.
-
-Owner paths, effects and direct-call freshness stay compile-time facts; they
-survive callable interface merging, hashing and import substitution. Structured
-results merge addresses on native/wasm and evaluated container/key parts on JavaScript, with freshness
-only when every reachable result is fresh.
+Native and WebAssembly representations come later. They must preserve the same distinction between taking the address of a slot, taking the address of its current payload and returning no address. A view needs a descriptor whose lifetime covers its use by the caller.
 :::

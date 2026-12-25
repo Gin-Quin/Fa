@@ -19,7 +19,7 @@ fa test library/math.test.fa  # <-- run a single file
 ```
 
 :::note
-Level 2 runs synchronous tests on Bun. Watch mode (`fa test --watch`), coverage, other targets, `provide`, asynchronous tests and compile-time tests are planned.
+Bun runs synchronous tests, including tests with `provide` and automatic cleanup. Watch mode (`fa test --watch`), coverage, other targets, asynchronous tests and compile-time tests are planned.
 :::
 
 ## Writing a test
@@ -100,7 +100,7 @@ test "rejects an invalid port" {
 
 When the code under test has [requirements](/advanced/requirements), the test provides them with `provide`, exactly like application code does:
 
-```fa planned
+```fa
 use { Session, greeting } = folder
 
 test "greets the current user" {
@@ -112,12 +112,12 @@ test "greets the current user" {
 
 This is how dependencies are replaced by test doubles: a requirement whose type is a service (a type whose fields are function pointers) can be provided with a fake implementation.
 
-```fa planned
+```fa
 use { ScoreApi, loadScore } = folder
 
 test "loads the score from the API" {
 	provide ScoreApi = {
-		fetchScore = (id: String) => 42
+		fetchScore = (_id: String) => 42
 	}
 
 	let score = try loadScore("ada")
@@ -157,9 +157,9 @@ namespace division = {
 
 ## Setup and teardown
 
-A test body is an ordinary block. Each test starts with fresh module values. Setup can use local data or a helper. Level 3 adds destruction at scope exit, as in the database example.
+A test body is an ordinary block. Each test starts with fresh module values. Setup can use local data or a helper. In this example `testDatabase` returns a resource declared in `Database.foreign.fa`. Its [destructor](/advanced/foreign-code#releasing-c-resources) runs when the test leaves the block.
 
-```fa planned
+```fa
 test "writes to the database" {
 	mutable database = folder.testDatabase()
 
@@ -262,5 +262,6 @@ Package discovery matches `test.include` against paths under `library/` and `app
 
 - The runner compiles each selected file with its visible modules before running any test. An error in one file prevents the run. Focus applies across all selected files.
 - The compiler checks every test, including skipped ones, and generates one module per selected file. Bun runs a fresh process for each selected body. An assertion failure or an escaping error fails that test. A runtime stop or timeout leaves the remaining selected tests in the file unrun. The runner continues with the next file.
+- Each entry resolves its own providers. The [driver tests](../../packages/driver/tests/tests.rs) compare independent entries on the interpreter and both JavaScript styles.
 - The Bun runner uses the smaller of the per-test limit and the remaining file budget. The reference interpreter runs the same entries without process timeouts.
 :::

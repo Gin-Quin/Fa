@@ -2,7 +2,7 @@
 
 Fa calls C libraries, [Rust code](#using-rust-code) and any code that exposes a C interface. It exposes Fa libraries to C, Python, Rust or any language that speaks the C ABI. A call between Fa and C is a direct call, with the C calling convention: it costs the same as a call between two C functions.
 
-Foreign calls and C types are planned for level 7. A `destroy` method requires the ownership analysis planned for [level 3](/advanced/memory-management#lifetimes-and-destruction). At level 2 the checker rejects the method even in a `.foreign.fa` file.
+Foreign calls and C types are planned for level 7. A `*.foreign.fa` file can already declare a [destructor](#releasing-c-resources) with a Fa body. The interpreter and Bun both apply the [level 3 lifetime rules](/advanced/memory-management#lifetimes-and-destruction).
 
 The compiler can't check C code. So everything that touches C lives in **foreign files**, the only place where the compiler trusts declarations instead of proving them. A foreign file binds a library and exports a safe interface; the rest of the program uses that interface, and keeps every guarantee of Fa.
 
@@ -192,7 +192,24 @@ function sort: (base: Pointer<Void>, count: c.SizeT, size: c.SizeT, compare: (a:
 In a foreign file, a type other than a [`CStruct`](#cstruct) can declare a `destroy` function. It runs when a value of the type is destroyed: at the end of its scope, when it is replaced, or when the collection holding it removes it.
 
 - A type with `destroy`, and every type that contains one, is **move-only**, like a [`Task`](/advanced/concurrency#tasks): assigning it moves it, and using the source afterwards is a compile error. A C resource is therefore released exactly once.
-- `destroy` takes `self`, and can't throw or be `async`.
+- `destroy` takes only `self`, returns `Void` and can't throw or be `async`.
+
+A Fa body can show the order of destruction without a C library. Replacing `file` closes the first handle. Transferring the second one leaves `owner` responsible for its cleanup.
+
+```fa
+-- File.foreign.fa
+type Handle = {
+	id: Integer
+	function destroy = (self) => console.log("close", self.id)
+}
+
+do {
+	mutable file = Handle { id = 1 }
+	file = Handle { id = 2 } -- close 1
+	let owner = file
+	console.log("read", owner.id) -- read 2
+} -- close 2
+```
 
 `copy resource` is an error (`MEM003`); create a new instance with `open`, `create` or a constructor when two resources are needed. A resource parameter borrows: the callee never destroys it, including when it owns a Task. It cannot return or store that borrowed resource as an owner. Moving an owner invalidates its aliases too (`REF001`). An escaping closure cannot own a resource.
 
@@ -356,6 +373,8 @@ A fixed inline `CArray` propagates the structure or unique category of its items
 
 :::implementation
 ## Implementation details
+
+The current checker validates the declaration and registers it on the written type. The [ownership pass](../../packages/lowering/src/ownership/) inserts cleanup in the shared IR. See [the executable examples](../../conformance/level-3/destroy/) for order on replacement, transfer, return and failure.
 
 The following notes describe the previous compiler through `bdd0f5c22`. The [rebuild plan](../../design/compiler-architecture.md#language-levels) tracks current support.
 

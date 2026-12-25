@@ -1,66 +1,37 @@
 //! The IR corpus shared by every engine: each program, compiled with and without optimization,
 //! does what its comments announce.
-//!
-//! `pending.txt` lists the programs that the generator still refuses. With `UPDATE_PENDING=1`,
-//! the test writes the list instead: it only ever gets shorter.
 
 mod support;
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::{env, fs};
+use std::fs;
+use std::path::PathBuf;
 
-use fa_codegen_native::{Failure, Options, generate_units, link};
+use fa_codegen_native::{Options, generate_units, link};
 use fa_conformance::{Target, expectations_of_lines, run_executable};
 use fa_ir::{Block, Program};
 
 #[test]
 fn every_program_of_the_ir_corpus_runs_as_it_announces() {
-	let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pending.txt");
-	let pending = fs::read_to_string(&file).unwrap();
-	let pending: BTreeSet<_> = pending.lines().map(str::to_string).collect();
 	let programs: Vec<_> = (fa_conformance::ir_levels().iter())
 		.flat_map(|level| support::programs(level))
 		.collect();
 	let results = fa_conformance::on_every_core(&programs, |path| {
 		let text = fs::read_to_string(path).unwrap();
-		let expectations = expectations_of_lines(&text).unwrap();
-		if expectations.concern(Target::Native) {
-			support::check(&text)
-		} else {
-			Ok(())
+		match concerns_native_code(&text) {
+			true => support::check(&text),
+			false => Ok(()),
 		}
 	});
 
-	let mut refused = BTreeSet::new();
-	let mut failures = Vec::new();
-	for (path, result) in programs.iter().zip(results) {
-		let name: Vec<_> = path
-			.iter()
-			.rev()
-			.take(2)
-			.map(|part| part.to_string_lossy())
-			.collect();
-		let name = format!("{}/{}", name[1], name[0]);
-		match result {
-			Ok(()) => {}
-			Err(Failure::Unsupported(reason)) => {
-				if !pending.contains(&name) {
-					failures.push(format!("{name}: {reason}"));
-				}
-				refused.insert(name);
-			}
-			Err(failure) => failures.push(format!("{name}: {failure}")),
-		}
-	}
-	if env::var_os("UPDATE_PENDING").is_some_and(|value| value == "1") {
-		let lines: String = refused.iter().map(|name| format!("{name}\n")).collect();
-		fs::write(&file, lines).unwrap();
-	} else {
-		let working = pending.difference(&refused);
-		failures.extend(working.map(|name| format!("{name}: runs, remove it from `pending.txt`")));
-	}
+	let failures: Vec<_> = (programs.iter().zip(results))
+		.filter_map(|(path, result)| Some(format!("{}: {}", path.display(), result.err()?)))
+		.collect();
 	assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+fn concerns_native_code(text: &str) -> bool {
+	let expectations = expectations_of_lines(text).unwrap();
+	expectations.concern(Target::Native)
 }
 
 /// The programs with several files, their text and their units.
@@ -70,8 +41,11 @@ fn programs_of_several_files() -> Vec<(PathBuf, String, Program, Vec<String>)> {
 	let programs: Vec<_> = paths
 		.filter_map(|path| {
 			let text = fs::read_to_string(&path).unwrap();
+			if !concerns_native_code(&text) {
+				return None;
+			}
 			let program = support::parse(&text);
-			let units = generate_units(&program).ok()?;
+			let units = generate_units(&program).unwrap();
 			(units.len() > 1).then_some((path, text, program, units))
 		})
 		.collect();

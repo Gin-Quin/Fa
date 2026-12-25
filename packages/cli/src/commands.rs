@@ -86,11 +86,9 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		}
 		Command::Llvm { file, settings } => {
 			let program = sources::runnable(Selection::File(file), settings)?;
-			let text = fa_driver::llvm(&program);
-			print!(
-				"{}",
-				text.map_err(|refusal| Failure::Message(refusal.to_string()))?
-			);
+			let text = fa_driver::llvm(&program)
+				.map_err(|refusal| InternalError::new(refusal.to_string()))?;
+			print!("{text}");
 		}
 		Command::Interpret { file, settings, .. } if fa_driver::is_test_file(&file) => {
 			return testing::run(vec![file], true, settings);

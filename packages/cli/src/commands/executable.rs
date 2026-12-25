@@ -27,7 +27,7 @@ pub fn emit(program: &Program, target: Target, optimize: bool, path: &Path) -> R
 		Target::JavaScript => write(path, &fa_driver::javascript(program)?),
 		Target::Native => {
 			fa_driver::executable(program, optimize, path).map_err(|failure| match failure {
-				NativeFailure::Tool { .. } => {
+				NativeFailure::Tool { .. } | NativeFailure::Unsupported(_) => {
 					Failure::Internal(InternalError::new(failure.to_string()))
 				}
 				_ => Failure::Message(failure.to_string()),

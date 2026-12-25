@@ -1,12 +1,13 @@
 //! Single-file programs and projects, compiled for each target they concern: on the reference
-//! interpreter, in both JavaScript styles and in native code without and with optimization. The checker suite compares single-file diagnostics.
-//! A project's diagnostics must match by file, line, severity and code.
+//! interpreter, in both JavaScript styles and in native code without and with optimization. The
+//! checker suite compares single-file diagnostics. A project's diagnostics must match by file,
+//! line, severity and code.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use fa_codegen_js::Style;
-use fa_codegen_native::{Failure, Options, build};
+use fa_codegen_native::{Options, build};
 use fa_conformance::{Expectations, Run, on_every_core, run_executable, run_with_bun};
 use fa_driver::{Compilation, Program, Project, Severity, Target, compile, interpret};
 
@@ -125,7 +126,6 @@ fn run_javascript(path: &Path, program: &Program, expected: &Expectations) -> Re
 	Ok(())
 }
 
-/// Until level 4 is complete, the generator refuses what it cannot compile yet.
 fn run_native(program: &Program, expected: &Expectations) -> Result<(), String> {
 	let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
 	let executable = folder.path().join("program");
@@ -135,10 +135,8 @@ fn run_native(program: &Program, expected: &Expectations) -> Result<(), String> 
 			// The other run finds the blocks that are never released.
 			checked: !optimize,
 		};
-		match build(program, options, &executable) {
-			Err(Failure::Unsupported(_)) => return Ok(()),
-			built => built.map_err(|failure| format!("{failure}\n{program}"))?,
-		}
+		build(program, options, &executable)
+			.map_err(|failure| format!("{options:?}: {failure}\n{program}"))?;
 		expected
 			.compare(&run_executable(&executable))
 			.map_err(|message| format!("{options:?}: {message}\n{program}"))?;

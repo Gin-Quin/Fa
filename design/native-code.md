@@ -255,7 +255,7 @@ An engine that keeps its results [between two edits](incremental-compilation.md)
 | Runtime | Its functions, called from Rust |
 | Fa programs | Every accepted program of the [conformance folders](../conformance/README.md), compiled for the native layout |
 
-A program that needs a construct not generated yet is refused with a message that names it, never compiled wrongly. `packages/codegen-native/tests/pending.txt` lists these programs until level 4 is complete. A listed program that works fails the test, so the list only shrinks.
+The generator refuses a type or an operation that it does not know, with a message that names it. Every valid program of the native target has code, so a refusal is an internal error, and a failure in these tests.
 
 ## 10. Decisions
 

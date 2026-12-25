@@ -1,12 +1,13 @@
 use std::fmt::{self, Display, Formatter};
 
-/// A construct of the IR that the engine does not generate yet. Level 4 ends without any.
+/// A construct of the IR without a native form: the rounded integers of JavaScript, or types that no
+/// earlier stage should have let through.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsupported(pub String);
 
 impl Display for Unsupported {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
-		write!(output, "native code does not support {} yet", self.0)
+		write!(output, "the native generator refused {}", self.0)
 	}
 }
 

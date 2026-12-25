@@ -37,7 +37,7 @@ The [level 3 copy case](modules/level-3/copy/main.fa) imports a generic function
 
 Keep the output, standard error and exit status in `main.fa`. Put each diagnostic on the line that produces it in the file that owns that line. A [stop location](modules/level-2/field-location/main.fa) uses a path relative to the case directory. A [refusal](modules/level-2/pattern-error/first.fa) can come entirely from a neighboring file.
 
-The [corpus check](../packages/conformance/tests/levels.rs) reads the files and verifies that the case announces an expectation. The [driver](../packages/driver/tests/conformance.rs) compares diagnostics by file, line, severity and code. Each program is compiled for JavaScript and for native code. The IR of each target runs in the reference interpreter, then on Bun with direct and presented output or as a native executable without and with optimization. Until level 4 is complete, a program that the [native generator](../design/native-code.md) refuses passes. Use `cargo test -p fa-driver --test conformance` for both single-file and multi-file cases.
+The [corpus check](../packages/conformance/tests/levels.rs) reads the files and verifies that the case announces an expectation. The [driver](../packages/driver/tests/conformance.rs) compares diagnostics by file, line, severity and code. Each program is compiled for JavaScript and for native code. The IR of each target runs in the reference interpreter, then on Bun with direct and presented output or as a native executable without and with optimization. Use `cargo test -p fa-driver --test conformance` for both single-file and multi-file cases.
 
 ## Admitting a legacy program
 

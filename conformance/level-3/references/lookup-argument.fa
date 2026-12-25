@@ -1,0 +1,21 @@
+-- A lookup of a value with parts selects it where it is, as an index does.
+type Person = { name: String, age: Integer }
+function replace = (people: Array<Person>, person: Person?): Void mutates people => {
+	people.clear()
+	console.log(person)
+}
+function age = (people: Array<Person>, by: Integer): Integer mutates people => {
+	for person in people { person.age += by }
+	by
+}
+function main = () => {
+	mutable people = [Person { name = "Ana", age = 1 }, Person { name = "Bo", age = 2 }]
+	let kept = people.get(0)
+	let ages = people.find((person) => person.age == 2)?.age
+	age(people, 10)
+	console.log(kept, ages, people.get(0)) -- prints: { name = "Ana", age = 1 } 2 { name = "Ana", age = 11 }
+	let first = people.get(0)
+	replace(people, first) -- prints: { name = "Ana", age = 11 }
+	console.log(first, people.get(0)) -- prints: { name = "Ana", age = 11 } none
+}
+main()

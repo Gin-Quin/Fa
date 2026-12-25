@@ -356,8 +356,7 @@ impl<'tree> Checker<'tree> {
 					(ty @ (Type::Array(_) | Type::Table(_)), "find")
 						if !matches!(ty, Type::Table(id) if id.is_map())
 							&& (wants == Wants::Reference
-								|| self.types.ownership(self.types.collection_item(ty)?)
-									!= crate::checked::Category::Ordinary) =>
+								|| !self.loaded(self.types.collection_item(ty)?)) =>
 					{
 						return self.find_item(body, value.as_ref().clone(), arguments, span);
 					}
@@ -374,10 +373,10 @@ impl<'tree> Checker<'tree> {
 								mark,
 								wants == Wants::Reference
 									|| name == "get"
-										&& self.types.map_pair(id).is_some_and(|(_, item)| {
-											self.types.ownership(item)
-												!= crate::checked::Category::Ordinary
-										}),
+										&& self
+											.types
+											.map_pair(id)
+											.is_some_and(|(_, item)| !self.loaded(item)),
 							),
 							arguments,
 							span,
@@ -399,9 +398,7 @@ impl<'tree> Checker<'tree> {
 						);
 					}
 					(Type::Array(id), "get")
-						if wants == Wants::Reference
-							|| self.types.ownership(self.types.item_type(id))
-								!= crate::checked::Category::Ordinary =>
+						if wants == Wants::Reference || !self.loaded(self.types.item_type(id)) =>
 					{
 						return self.array_lookup(
 							body,

@@ -18,3 +18,24 @@ add(numbers, copy numbers)
 add(source = team.members, target = numbers)
 team.add(extra = team.count, others = numbers)
 rename(count = team.count, name = "b", team = team)
+type Person = { name: String, age: Integer }
+function replace = (people: Array<Person>, person: Person?) mutates people => {
+	people.clear()
+	console.log(person)
+}
+function clear = (people: Array<Person>): Integer mutates people => {
+	people.clear()
+	0
+}
+function show = (person: Person?, count: Integer) => console.log(person, count)
+mutable people = [Person { name = "Ana", age = 1 }]
+replace(people, people.get(0)) -- error: REF013
+replace(people, people.find((person) => person.age == 1)) -- error: REF013
+show(people.get(0), clear(people)) -- error: REF013
+mutable names: Map<Integer, String> = [(1, "Ana")]
+function forget = (names: Map<Integer, String>, name: String?) mutates names => {
+	names.clear()
+	console.log(name)
+}
+forget(names, names.get(1)) -- error: REF013
+forget(names, copy names.get(1))

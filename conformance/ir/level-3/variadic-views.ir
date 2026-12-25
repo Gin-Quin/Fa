@@ -1,0 +1,62 @@
+-- prints: 2 [1, 2]
+-- prints: 5 [4, 5, 6, 7]
+-- prints: 2 [{ x = 1 }]
+-- prints: false [{ x = 1, y = 2 }, { x = 5, y = 3 }, { x = 5, y = 3 }]
+-- prints: false [{ x = 5, y = 9 }, { x = 5, y = 3 }]
+-- prints: { x = 1, y = 7 } [{ y = 14, z = 4, x = 5 }, { y = 9, z = 4, x = 5 }]
+-- prints: 2 [("one", 1)]
+-- prints: false [{ x = 9 }, T.B { x = 9 }]
+file "main.fa"
+entry main
+
+function show(values: Array<Int64>): Void {
+	local first: Int64 = values[0]
+	local sum: Int64 = add(first, 1)
+	call console.log(sum, values)
+}
+
+function points(rows: Array<{ x: Int64 }>): Void {
+	local first: Int64 = rows[0].x
+	local sum: Int64 = add(first, 1)
+	call console.log(sum, rows)
+}
+
+function change(mut rows: Array<{ x: Int53 | Int64, y: Int53 }>): Void {
+	local whole: Boolean = is(rows[0].x, Int64)
+	call console.log(whole, rows)
+	rows[0].y = add(rows[0].y, 5)
+	rows[1].y = add(rows[1].y, 6)
+}
+
+function pairs(rows: Array<(String, Int64)>): Void {
+	local first: Int64 = rows[0][1]
+	local sum: Int64 = add(first, 1)
+	call console.log(sum, rows)
+}
+
+function tags(rows: Array<{ x: Int53 } | T.B({ x: Int53 })>): Void {
+	local tagged: Boolean = is(rows[0], T.B({ x: Int53 }))
+	call console.log(tagged, rows)
+}
+
+function main(): Void {
+	local a: Int53 = 1
+	local b: Int8 = 2
+	call show(gather(a, b))
+	local list: Array<Int53> = array(4, 5)
+	local set: Set<Int53> = array(6, 7)
+	call show(gather(spread(list), spread(set)))
+	local p: { x: Int53, y: Int53 } = record(1, 2)
+	call points(gather(p))
+	local q: { y: Int53, z: Int53, x: Int53 } = record(3, 4, 5)
+	local more: Array<{ y: Int53, z: Int53, x: Int53 }> = array(q, q)
+	call change(gather(p, spread(more)))
+	call change(gather(spread(more)))
+	call console.log(p, more)
+	local first: (String, Int53) = record("one", 1)
+	local scores: Map<String, Int53> = array(first)
+	call pairs(gather(spread(scores)))
+	local inner: { x: Int53 } = record(9)
+	local tagged: T.B({ x: Int53 }) = tag(T.B, inner)
+	call tags(gather(tagged[T.B], tagged))
+}

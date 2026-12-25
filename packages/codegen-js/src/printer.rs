@@ -60,6 +60,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		assigned: Vec::new(),
 		references: Vec::new(),
 		rebound: Vec::new(),
+		hidden_tags: Vec::new(),
 		loops: Vec::new(),
 		depth: 0,
 		callbacks: Vec::new(),
@@ -175,6 +176,7 @@ struct Printer<'program> {
 	/// Direct JavaScript destinations, resolved when a borrow is printed.
 	references: Vec<Option<Reference>>,
 	rebound: Vec<bool>,
+	hidden_tags: Vec<bool>,
 	loops: Vec<Label>,
 	depth: usize,
 	/// Callback parameters replace the local scope while printing an array operation.
@@ -339,6 +341,7 @@ impl<'program> Printer<'program> {
 		self.function = function.id;
 		let source = self.program.function(function.id);
 		self.references = vec![None; source.locals.len()];
+		self.hidden_tags = crate::translate::Marks::of(source).hidden_tags;
 		self.selections.clear();
 		let mut assigned = vec![false; source.locals.len()];
 		let mut rebound = assigned.clone();
@@ -390,6 +393,11 @@ impl<'program> Printer<'program> {
 		place
 			.resolve_from(self.root(place.local).1, |_, _| {})
 			.expect("validated place")
+	}
+
+	fn has_hidden_tag(&self, place: &Place) -> bool {
+		let reference = self.callbacks.is_empty() && self.hidden_tags[place.local.index()];
+		crate::tree::has_hidden_tag(place, self.root(place.local).1, reference)
 	}
 
 	fn binding(&self, local: LocalId) -> String {
@@ -818,9 +826,11 @@ impl<'program> Printer<'program> {
 		let root = self.place(owner);
 		self.helpers.entry(Helper::Parent).or_default();
 		let parent = format!("$parent({root}, {name})");
-		let target = if self.root(local).1.accepts(self.place_type(owner)) {
-			// The empty path selects the root itself, including on a later
-			// reseat. Keep both arms writable with the same final subscript.
+		let target = if self.root(local).1.accepts(self.place_type(owner))
+			|| self.hidden_tags[local.index()]
+		{
+			// The empty path selects the root itself or its data, including on
+			// a later reseat. Keep both arms writable with the same final subscript.
 			format!(
 				"({name}.length ? {parent} : {{ get value() {{ return {root}; }}, set value($v) {{ {root} = $v; }} }})[{name}.at(-1) ?? \"value\"]"
 			)
@@ -1224,16 +1234,18 @@ impl<'program> Printer<'program> {
 			Expression::TagIdentifier(name) => (self.names.tag(name).to_string(), PRIMARY),
 			Expression::Select(source) => self.selection(source),
 			Expression::Forward(place) => (self.place(place), PRIMARY),
-			Expression::Gather(parts, mutable) => {
+			Expression::Lent(value) => return self.expression(value, minimum),
+			Expression::View { place, target } => self.writable_view(place, target),
+			Expression::Gather {
+				parts,
+				item,
+				mutable,
+			} => {
 				let items = parts
 					.iter()
-					.map(|part| {
-						let value = self.place(&part.place);
-						if part.spread {
-							format!("...{value}")
-						} else {
-							value
-						}
+					.map(|part| match part.spread {
+						true => format!("...{}", self.view_items(&part.place, item)),
+						false => self.writable_view(&part.place, item).0,
 					})
 					.collect::<Vec<_>>()
 					.join(", ");
@@ -1250,10 +1262,13 @@ impl<'program> Printer<'program> {
 				if self.is_slice(place) {
 					return format!("{{ get value() {{ return {view}; }} }}");
 				}
+				let write = if self.has_hidden_tag(place) {
+					format!("Object.assign({destination}, $v)")
+				} else {
+					format!("{destination} = $v")
+				};
 				(
-					format!(
-						"{{ get value() {{ return {view}; }}, set value($v) {{ {destination} = $v; }} }}"
-					),
+					format!("{{ get value() {{ return {view}; }}, set value($v) {{ {write}; }} }}"),
 					PRIMARY,
 				)
 			}
@@ -1472,19 +1487,7 @@ impl<'program> Printer<'program> {
 				}
 				return format!("$modules[{}] = () => ({snapshot})", id.index());
 			}
-			Callee::Capture(function) => {
-				let rest = self.parameter("args");
-				let mut captures = arguments
-					.iter()
-					.map(|arg| self.expression(arg, CONDITIONAL))
-					.collect::<Vec<_>>();
-				captures.push(format!("...{rest}"));
-				return format!(
-					"((...{rest}) => {}({}))",
-					self.names.function(function),
-					captures.join(", ")
-				);
-			}
+			Callee::Capture(function) => return self.capture(function, arguments),
 			Callee::Bind(function) => {
 				let name = self.names.function(function);
 				if arguments.is_empty() {
@@ -1602,6 +1605,30 @@ impl<'program> Printer<'program> {
 		format!("{callee}({})", arguments.join(", "))
 	}
 
+	/// A closure that reads what it borrows at each call, and the rest when it is made.
+	fn capture(&mut self, function: FunctionId, arguments: &[Expression]) -> String {
+		let (mut names, mut values, mut captures) = (Vec::new(), Vec::new(), Vec::new());
+		for argument in arguments {
+			let value = self.expression(argument, CONDITIONAL);
+			if matches!(argument, Expression::Lent(_)) {
+				captures.push(value);
+				continue;
+			}
+			let name = self.parameter(&format!("captured{}", names.len()));
+			captures.push(name.clone());
+			names.push(name);
+			values.push(value);
+		}
+		let rest = self.parameter("args");
+		captures.push(format!("...{rest}"));
+		let function = self.names.function(function);
+		let call = format!("(...{rest}) => {function}({})", captures.join(", "));
+		if names.is_empty() {
+			return format!("({call})");
+		}
+		format!("(({}) => {call})({})", names.join(", "), values.join(", "))
+	}
+
 	/// A template without a value is written as the string it is.
 	fn template(&mut self, parts: &[TemplatePart]) -> String {
 		match parts {
@@ -1674,7 +1701,8 @@ impl<'program> Printer<'program> {
 	/// changes their original slots even when control leaves by throwing.
 	fn writable_view(&mut self, place: &Place, target: &Type) -> (String, u8) {
 		let from = self.place_type(place);
-		if !(crate::translate::converts_number(from, target)
+		if !(self.has_hidden_tag(place)
+			|| crate::translate::converts_number(from, target)
 			|| crate::translate::converts_fields(from, target))
 		{
 			return (self.place(place), PRIMARY);
@@ -1692,7 +1720,9 @@ impl<'program> Printer<'program> {
 		given: fa_ir::Record,
 		expected: fa_ir::Record,
 	) -> String {
-		if !crate::translate::converts_fields(given.value_type, expected.value_type) {
+		if !(self.has_hidden_tag(place)
+			|| crate::translate::converts_fields(given.value_type, expected.value_type))
+		{
 			return self.place(place);
 		}
 		let Type::Array(target, _) = expected.value_type else {
@@ -1700,12 +1730,21 @@ impl<'program> Printer<'program> {
 		};
 		let mut array = place.clone();
 		array.path.push(fa_ir::PathStep::AsArray);
-		let (_, source) = self.place_type(&array).sequence().expect("viewed array");
+		self.view_items(&array, target)
+	}
+
+	fn view_items(&mut self, place: &Place, target: &Type) -> String {
+		let (_, source) = self.place_type(place).sequence().expect("viewed items");
+		let items = self.place(place);
 		let item = self.parameter("item");
 		self.callbacks.push(vec![(item.clone(), source)]);
 		let (view, _) = self.writable_view(&ITEM.into(), target);
 		self.callbacks.pop();
-		format!("{}.map({item} => ({view}))", self.place(place))
+		if view == item {
+			items
+		} else {
+			format!("{items}.map({item} => ({view}))")
+		}
 	}
 
 	fn view_fields(
@@ -1715,8 +1754,6 @@ impl<'program> Printer<'program> {
 		expected: fa_ir::Record,
 	) -> String {
 		let tag = given.value_type.kind();
-		let [from_inline, to_inline] =
-			[given, expected].map(|record| inline_data(record.value_type));
 		let (place, given, expected) = data_records(place, given, expected);
 		let mut entries = Vec::new();
 		if let Some(Kind::Tagged(name)) = tag {
@@ -1730,12 +1767,7 @@ impl<'program> Printer<'program> {
 			let mut part = place.clone();
 			part.push_field(given.offset + position);
 			let access = self.place(&part);
-			let (view, _) = if from_inline && !to_inline {
-				// Data that leaves its object must not take the tag along.
-				self.members(&part, &field.value_type, Self::view_fields)
-			} else {
-				self.writable_view(&part, &field.value_type)
-			};
+			let (view, _) = self.writable_view(&part, &field.value_type);
 			let key = quoted(&field.name);
 			entries.push(if tuple {
 				format!("{key}: {{ get: () => ({view}), set: $v => {{ {access} = $v; }} }}")
@@ -1771,7 +1803,7 @@ impl<'program> Printer<'program> {
 			.shared(target)
 			.filter(|(member, _)| member.fields().is_none());
 		let first = scalar.next();
-		let only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
+		let mut only_none = matches!(first, Some((Type::None, _))) && scalar.next().is_none();
 		let mut result = first.map(|_| {
 			let scalar = crate::translate::assigned(
 				Expression::Place(place.clone()),
@@ -1785,7 +1817,10 @@ impl<'program> Printer<'program> {
 			let converted = record(self, place, given, expected);
 			result = Some(match result {
 				None => (converted, PRIMARY),
-				Some((other, precedence)) if other == converted => (other, precedence),
+				Some((other, precedence)) if other == converted => {
+					only_none = false;
+					(other, precedence)
+				}
 				Some((_, PRIMARY)) if only_none => (format!("{source} && {converted}"), AND),
 				Some((other, _)) => {
 					let test = crate::translate::test_kind(place, source_type, given.kind());
@@ -1842,6 +1877,7 @@ impl<'program> Printer<'program> {
 		let tag = given.value_type.kind();
 		let [from_inline, to_inline] =
 			[given, expected].map(|record| inline_data(record.value_type));
+		let hidden_tag = self.has_hidden_tag(place);
 		let (place, given, expected) = data_records(place, given, expected);
 		let source = self.place(&place);
 		let fields = expected.fields;
@@ -1850,6 +1886,7 @@ impl<'program> Printer<'program> {
 		let is_record = |field: &fa_ir::Field| field.value_type.records().next().is_some();
 		let spread = fields == source_fields
 			&& !self.exact_copies
+			&& !hidden_tag
 			&& !(tuple && fields.iter().any(is_record));
 		let mut entries = Vec::new();
 		// Data taken out of `value` has no tag to spread.
@@ -1861,9 +1898,6 @@ impl<'program> Printer<'program> {
 		if spread {
 			entries.push(format!("...{source}"));
 		}
-		// Data that leaves its object must not take the tag along.
-		let outer = self.exact_copies;
-		self.exact_copies |= from_inline && !to_inline;
 		for (index, field) in fields.iter().enumerate() {
 			if spread && !is_record(field) {
 				continue;
@@ -1880,7 +1914,6 @@ impl<'program> Printer<'program> {
 				property(&field.name, value)
 			});
 		}
-		self.exact_copies = outer;
 		let entries = entries.join(", ");
 		if tuple {
 			format!("[{entries}]")

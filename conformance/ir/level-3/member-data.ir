@@ -1,0 +1,81 @@
+-- prints: false { x = 9 }
+-- prints: [{ x = 9 }, { x = 9 }]
+-- prints: false { x = 9 }
+-- prints: false { x = 10 }
+-- prints: false { x = 20 }
+-- prints: T.Boxed { x = 21 }
+-- prints: false { x = 21 }
+-- prints: false { x = 21 }
+-- prints: false { x = 22 }
+-- prints: true false [{ x = 9 }, { x = 22 }]
+-- prints: false { x = 22 }
+-- prints: false { x = 22 }
+-- prints: false { x = 23 }
+-- prints: false { x = 23 }
+-- prints: T.Boxed { x = 24 }
+file "main.fa"
+entry main
+
+function show(value: { x: Int53 } | T.Boxed({ x: Int53 })): Void {
+	local boxed: Boolean = is(value, T.Boxed({ x: Int53 }))
+	call console.log(boxed, value)
+}
+
+function show_all(values: Array<{ x: Int53 } | T.Boxed({ x: Int53 })>): Void {
+	call console.log(values)
+}
+
+function change(mut value: { x: Int53 } | T.Boxed({ x: Int53 })): Void {
+	call show(value)
+	local plain: Boolean = is(value, { x: Int53 })
+	if plain {
+		value.x = add(value.x, 1)
+	}
+}
+
+function replace(mut value: { x: Int53 }): Void {
+	call show(value)
+	value = record(20)
+}
+
+function change_all(mut values: Array<{ x: Int53 }>): Void {
+	call show(values[0])
+	values[0].x = add(values[0].x, 1)
+}
+
+function data(shape: T.Boxed({ x: Int53 }) | T.Empty): Selection<T.Boxed({ x: Int53 }) | T.Empty, { x: Int53 }> {
+	local selected: Selection<T.Boxed({ x: Int53 }) | T.Empty, { x: Int53 }> = select(shape, shape[T.Boxed])
+	return selected
+}
+
+function main(): Void {
+	local inner: { x: Int53 } = record(9)
+	local shape: T.Boxed({ x: Int53 }) | T.Empty = tag(T.Boxed, inner)
+	call show(shape[T.Boxed])
+	call show_all(gather(shape[T.Boxed], inner))
+	call change(borrow(shape[T.Boxed]))
+	call replace(borrow(shape[T.Boxed]))
+	call change_all(gather(shape[T.Boxed]))
+	call console.log(shape)
+	borrow point: { x: Int53 } = shape[T.Boxed]
+	call show(point)
+	call change(borrow(point))
+	local kept: { x: Int53 } | T.Boxed({ x: Int53 }) = point
+	call show(kept)
+	local keys: Set<{ x: Int53 }> = array(inner)
+	inner.x = 22
+	local added: Boolean = call table.put(keys, copy(point))
+	local again: Boolean = call table.put(keys, copy(inner))
+	call console.log(added, again, keys)
+	borrow found: { x: Int53 }? = guarded(added, point)
+	local present: Boolean = not_equal(found, none)
+	if present {
+		call show(found)
+		call change(borrow(found))
+	}
+	local selected: Selection<T.Boxed({ x: Int53 }) | T.Empty, { x: Int53 }> = call data(shape)
+	resolve part: { x: Int53 } = shape from selected
+	call show(part)
+	call change(borrow(part))
+	call console.log(shape)
+}

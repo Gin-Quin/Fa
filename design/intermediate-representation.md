@@ -204,7 +204,7 @@ The [ownership pass](lowering.md#5-ownership) of the lowering writes every trans
 | Owned | `own x: T` | `local x: T` | Holds the only claim to its value. It can be moved, and [cleanup](#cleanup) can be registered on it. |
 | Borrowed | `x: T` | `borrow x: T = place` | Reads storage owned elsewhere. A local borrow also writes through to its owner when that owner can be written. |
 | Mutable | `mut x: T` | `mut x: T = module 0` | Shares the storage of a caller's argument or of an [exposed module value](../conformance/ir/level-3/mutable-module.ir). Every write is visible to its owner, also when the call fails. |
-| View | | `view x: T = place` | A read-only observation in another type, such as [a record with fewer fields](../conformance/ir/level-3/project.ir). The source keeps its obligations, hidden fields included. |
+| View | | `view x: T = place` | A read-only observation in another type, such as [a record with fewer fields](../conformance/ir/level-3/project.ir). The source keeps its obligations, hidden fields included, and does not change while the view is read. |
 
 ##### Operands
 
@@ -212,9 +212,9 @@ The [ownership pass](lowering.md#5-ownership) of the lowering writes every trans
 | --- | --- |
 | `copy(source)` | Store or pass an independent value. The source stays live. |
 | `move(source)` | Transfer a value to storage, a result, a thrown error or an owning parameter. The source is a whole owned local, [one of its fields](../conformance/ir/level-3/partial.ir) or an item. Moving a field leaves its siblings readable, and the whole again once the field is assigned. Moving an item consumes its whole collection. References into what moved are dead. |
-| `borrow(source)` | Lend a place for one call. A `mut` parameter requires it. In a `closure`, lend the place to [each call of that closure](../conformance/ir/level-3/mutable-capture.ir), which the checker keeps within the lifetime of the place. |
+| `borrow(source)` | Lend a place for one call. A `mut` parameter requires it. In a `closure`, lend the place to [each call of that closure](../conformance/ir/level-3/mutable-capture.ir), which the checker keeps within the lifetime of the place. The fields that the call changes have the same type on both sides (`EF004`). |
 | `forward(source)` | Lend a callback to a parameter whose type does not declare its errors. A [failure of the callback](../conformance/ir/level-3/forward.ir) crosses the functions in between, with their handlers, and arrives at this call. |
-| `gather(a, spread(more))` | Lend [separate places](../conformance/ir/level-3/variadic.ir) as the items of one array parameter. `spread` lends each item of a collection. |
+| `gather(a, spread(more))` | Lend [separate places](../conformance/ir/level-3/variadic.ir) as the items of one array parameter. `spread` lends each item of a collection. A `mut` parameter changes what an item holds, never the item itself (`EFF016`). |
 
 An owning parameter accepts a constant, an explicit copy or a move. One call cannot borrow and move the same owner. The [cross-file example](../conformance/ir/level-3/ownership.ir) lends an array to `show` and then moves it through a function value. A move happens before entry into the callee, even if the callee throws. A failed call leaves its destination untouched.
 
@@ -294,8 +294,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Floating-point extrema | `minimum(a, b)`, `maximum(a, b)` | Two floats of one type or two percentages | Their type. NaN propagates and −0 precedes +0. |
 | Floor division, floor remainder | `floor_divide(a, b)`, `floor_remainder(a, b)` | Two integers with `b != 0`, or two floats of one type | As for `add` |
 | Power | `power(a, b)` | Two integers with `b >= 0`, or two floats of one type | As for `add` |
-| Bits | `bit_and(a, b)`, `bit_or(a, b)`, `bit_xor(a, b)`, `bit_not(a)` | Fixed-width integers | The full integer type of the destination |
-| Shift | `shift_left(a, b)`, `shift_right(a, b)` | Two fixed-width integers with `0 <= b < width` | The full integer type of the destination |
+| Bits | `bit_and(a, b)`, `bit_or(a, b)`, `bit_xor(a, b)`, `bit_not(a)` | Fixed-width integers whose values fit the destination | The full integer type of the destination |
+| Shift | `shift_left(a, b)`, `shift_right(a, b)` | Two fixed-width integers, `a` fitting the destination and `0 <= b < width` | The full integer type of the destination |
 | Negate | `negate(a)` | An integer, a float or a percentage | The type of a float or percentage, the kind of an integer |
 | Flag union and difference | `flag_union(a, b)`, `flag_difference(a, b)` | Two sets of the same Fields type | The same type, with the bits of `b` set or cleared in `a` |
 | Flag membership | `flag_subset(a, b)` | Two sets of the same Fields type | Boolean, true when every bit in `a` is set in `b` |

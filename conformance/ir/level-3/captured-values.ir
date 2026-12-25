@@ -1,0 +1,25 @@
+-- prints: [1, 2, 9] 5 { a = 1 } [7]
+-- prints: [1, 2, 9] 5 { a = 1 } [7]
+-- prints: 6 { a = 2 } [8]
+-- A closure keeps the values that it takes, also when it borrows a place beside them.
+file "main.fa"
+entry main
+
+function show(items: Array<Int53>, count: Int53, data: { a: Int53 }, moved: Array<Int53>): Void {
+	call console.log(items, count, data, moved)
+}
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local count: Int53 = 5
+	local data: { a: Int53 } = record(1)
+	local moved: Array<Int53> = array(7)
+	local kept: Function<(): Void> = closure show(borrow(items), count, copy(data), move(moved))
+	count = 6
+	data.a = 2
+	moved = array(8)
+	call array.push(items, 9)
+	call @kept()
+	call @kept()
+	call console.log(count, data, moved)
+}

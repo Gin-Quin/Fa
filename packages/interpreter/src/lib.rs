@@ -1933,8 +1933,11 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		Ok(())
 	}
 
+	/// Puts the changes of a view into its original, unless they gave it another alternative.
 	fn merge_view(&self, original: &Datum<'run>, value: Datum<'run>) -> Result<Datum<'run>, i32> {
-		if let (Datum::Record(full, original), Datum::Record(shape, updated)) = (original, &value)
+		if original.kind() == value.kind()
+			&& let (Datum::Record(full, original), Datum::Record(shape, updated)) =
+				(original, &value)
 			&& full != shape
 			&& let (Some(fields), Some(view)) = (full.fields(), shape.fields())
 		{

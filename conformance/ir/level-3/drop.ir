@@ -1,0 +1,28 @@
+-- prints: end 1
+-- prints: dropped
+-- prints: end 4
+-- A drop without a destructor still consumes the value: the registration has nothing left to end.
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Int53 = 1
+	defer_drop(first, end)
+	local second: { id: Int53 } = record(2)
+	defer_drop(second, endRecord)
+	drop(second)
+	local third: Int53 = 3
+	defer_drop(third, end)
+	drop_if_live(third)
+	drop_if_live(first, end)
+	first = 4
+	call console.log("dropped")
+}
+
+function end(value: Int53): Void {
+	call console.log("end", value)
+}
+
+function endRecord(value: { id: Int53 }): Void {
+	call console.log("end", value)
+}

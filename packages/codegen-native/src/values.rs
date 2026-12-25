@@ -3,6 +3,7 @@
 use fa_ir::{BinaryOperator, Integer, Operand, Overflow, Type, UnaryOperator, Value};
 use fa_operations::integers::Operator;
 
+use crate::comparison::Equality;
 use crate::floats::is_float;
 use crate::function::Body;
 use crate::integers::{Bounded, Operation};
@@ -373,7 +374,9 @@ impl Body<'_, '_> {
 		}
 		let (first, one) = self.lend(left)?;
 		let (second, other) = self.lend(right)?;
-		let equal = self.writer.equal((&one, &first), (&other, &second))?;
+		let equal = self
+			.writer
+			.equal(Equality::Values, (&one, &first), (&other, &second))?;
 		Ok(match operator {
 			BinaryOperator::Equal => equal,
 			_ => self.writer.not(&equal),

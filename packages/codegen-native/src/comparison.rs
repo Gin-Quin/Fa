@@ -11,50 +11,67 @@ use crate::runtime;
 use crate::type_functions::TypeFunction;
 use crate::unsupported::{Result, unsupported};
 
+/// Whether NaN equals itself, at every depth of the values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Equality {
+	/// It does not, as for `==`.
+	Values,
+	/// It does, as every key of a set or a map.
+	Keys,
+}
+
 impl Writer<'_, '_> {
 	/// Whether the values at two addresses are equal.
 	pub fn equal(
 		&mut self,
+		equality: Equality,
 		(left, first): (&Type, &Word),
 		(right, second): (&Type, &Word),
 	) -> Result<Word> {
 		let machines = (Layout::of(left).scalar, Layout::of(right).scalar);
 		if let (Some(one), Some(other)) = machines {
 			let sides = [self.load(one, first), self.load(other, second)];
-			return self.compare(BinaryOperator::Equal, [left, right], sides);
+			let same = self.compare(BinaryOperator::Equal, [left, right], sides.clone())?;
+			if equality == Equality::Values || !is_float(left) {
+				return Ok(same);
+			}
+			let [one, other] = sides.map(|side| self.is_nan(&side));
+			let both = self.combine("and", &one, &other);
+			return Ok(self.combine("or", &same, &both));
 		}
-		let function = TypeFunction::Equal(left.clone(), right.clone());
+		let function = TypeFunction::Equal(equality, left.clone(), right.clone());
 		self.compute_type_function(function, BOOLEAN, &[first, second])
 	}
 
 	/// Returns whether two values are equal, from the function of their types.
 	pub fn return_equal(
 		&mut self,
+		equality: Equality,
 		(left, first): (&Type, &Word),
 		(right, second): (&Type, &Word),
 	) -> Result<()> {
 		match (left, right) {
 			_ if Layout::of(left).scalar.is_some() && Layout::of(right).scalar.is_some() => {
-				let same = self.equal((left, first), (right, second))?;
+				let same = self.equal(equality, (left, first), (right, second))?;
 				self.close(format_args!("ret {same}"));
 				Ok(())
 			}
 			(Type::Union(_), _) | (_, Type::Union(_)) => {
-				self.return_equal_alternatives((left, first), (right, second))
+				self.return_equal_alternatives(equality, (left, first), (right, second))
 			}
 			(Type::Record(_) | Type::Tagged(_), Type::Record(_) | Type::Tagged(_)) => {
 				// The type that accepts the other one names the fields to compare.
 				if left.accepts_for_equality(right) {
-					self.return_equal_fields((left, first), (right, second))
+					self.return_equal_fields(equality, (left, first), (right, second))
 				} else {
-					self.return_equal_fields((right, second), (left, first))
+					self.return_equal_fields(equality, (right, second), (left, first))
 				}
 			}
 			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
-				self.return_equal_items((left, first), (right, second))
+				self.return_equal_items(equality, (left, first), (right, second))
 			}
 			(Type::Set(_) | Type::Map(_), _) if left == right => {
-				self.return_equal_entries(left, first, second)
+				self.return_equal_entries(equality, left, first, second)
 			}
 			(Type::None, _) | (_, Type::None) => {
 				self.close(format_args!("ret i1 {}", left == right));
@@ -67,6 +84,7 @@ impl Writer<'_, '_> {
 	/// One test for each pair of alternatives that can be equal.
 	fn return_equal_alternatives(
 		&mut self,
+		equality: Equality,
 		(left, first): (&Type, &Word),
 		(right, second): (&Type, &Word),
 	) -> Result<()> {
@@ -78,7 +96,7 @@ impl Writer<'_, '_> {
 			self.branch(&both, &pair, &next);
 			self.place(&pair);
 			let sides = [self.payload(left, first), self.payload(right, second)];
-			let same = self.equal((one, &sides[0]), (other, &sides[1]))?;
+			let same = self.equal(equality, (one, &sides[0]), (other, &sides[1]))?;
 			self.close(format_args!("ret {same}"));
 			self.place(&next);
 		}
@@ -88,6 +106,7 @@ impl Writer<'_, '_> {
 
 	fn return_equal_fields(
 		&mut self,
+		equality: Equality,
 		(expected, first): (&Type, &Word),
 		(given, second): (&Type, &Word),
 	) -> Result<()> {
@@ -102,7 +121,11 @@ impl Writer<'_, '_> {
 			let one = self.offset(first, field_offset(expected, index));
 			let other = self.offset(second, field_offset(given, position));
 			let peer = &given[position];
-			let same = self.equal((&field.value_type, &one), (&peer.value_type, &other))?;
+			let same = self.equal(
+				equality,
+				(&field.value_type, &one),
+				(&peer.value_type, &other),
+			)?;
 			self.go_on_if(&same, &different);
 		}
 		self.close("ret i1 true");

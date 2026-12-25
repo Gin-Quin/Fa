@@ -6,6 +6,7 @@ use std::slice;
 
 use fa_ir::{ArrayChange, BinaryOperator, Builtin, Kind, Operand, Range, Type};
 
+use crate::comparison::Equality;
 use crate::function::Body;
 use crate::integers::hull;
 use crate::layout::Layout;
@@ -416,6 +417,7 @@ impl Writer<'_, '_> {
 	/// Returns whether two arrays have the same length and equal items.
 	pub fn return_equal_items(
 		&mut self,
+		equality: Equality,
 		(left, first): (&Type, &Word),
 		(right, second): (&Type, &Word),
 	) -> Result<()> {
@@ -427,7 +429,11 @@ impl Writer<'_, '_> {
 		self.each_position(&length, |writer, position| {
 			let one = writer.item(left, first, position);
 			let other = writer.item(right, second, position);
-			let same = writer.equal((item_type(left), &one), (item_type(right), &other))?;
+			let same = writer.equal(
+				equality,
+				(item_type(left), &one),
+				(item_type(right), &other),
+			)?;
 			writer.go_on_if(&same, &different);
 			Ok(())
 		})?;

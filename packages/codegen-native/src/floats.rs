@@ -63,10 +63,7 @@ impl Body<'_, '_> {
 			FloatFunction::Round => "round",
 			FloatFunction::SquareRoot => "sqrt",
 			FloatFunction::Absolute => "fabs",
-			FloatFunction::IsNan => {
-				let test = format_args!("fcmp uno {value}, {}", value.name);
-				return Ok((self.writer.result(BOOLEAN, test), Type::Boolean));
-			}
+			FloatFunction::IsNan => return Ok((self.writer.is_nan(&value), Type::Boolean)),
 			FloatFunction::IsFinite => {
 				let size = self.writer.float_intrinsic("fabs", &[value]);
 				let infinity = Word::float(size.machine, f64::INFINITY);
@@ -154,6 +151,10 @@ impl Body<'_, '_> {
 }
 
 impl Writer<'_, '_> {
+	pub fn is_nan(&mut self, value: &Word) -> Word {
+		self.result(BOOLEAN, format_args!("fcmp uno {value}, {}", value.name))
+	}
+
 	/// The same float in binary64.
 	pub fn widen(&mut self, value: Word) -> Word {
 		match value.machine {

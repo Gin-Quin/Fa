@@ -3,9 +3,10 @@
 use fa_ir::{Range, Type};
 
 use crate::arrays::{POSITION, item_type};
+use crate::floats::is_float;
 use crate::integers::hull;
 use crate::layout::{Layout, Number, TAG, field_offset, integers};
-use crate::llvm::Word;
+use crate::llvm::{Machine, Word};
 use crate::module::Writer;
 use crate::runtime::{self, WORD};
 use crate::type_functions::TypeFunction;
@@ -25,6 +26,8 @@ impl Writer<'_, '_> {
 		match value_type {
 			Type::Boolean => Ok(self.result(WORD, format_args!("zext {value} to {WORD}"))),
 			Type::String => Ok(self.compute(&runtime::HASH_TEXT, &[value])),
+			Type::BigInt => Ok(self.compute(&runtime::HASH_BIG, &[value])),
+			_ if is_float(value_type) => Ok(self.hash_float(value)),
 			_ => unsupported(format_args!("a key of type {value_type}")),
 		}
 	}
@@ -47,6 +50,20 @@ impl Writer<'_, '_> {
 			.into_iter()
 			.reduce(|hash, part| self.join(&hash, &part));
 		hash.expect("an integer has bits")
+	}
+
+	/// The two zeros are the same key, and so are all the bits of NaN.
+	fn hash_float(&mut self, value: Word) -> Word {
+		let value = self.widen(value);
+		// No sum is the negative zero unless both sides are.
+		let value = self.combine("fadd", &value, &Word::float(Machine::Double, 0.0));
+		let is_nan = self.is_nan(&value);
+		let nan = Word::float(Machine::Double, f64::NAN);
+		let value = self.result(
+			Machine::Double,
+			format_args!("select {is_nan}, {nan}, {value}"),
+		);
+		self.result(WORD, format_args!("bitcast {value} to {WORD}"))
 	}
 
 	fn join(&mut self, left: &Word, right: &Word) -> Word {

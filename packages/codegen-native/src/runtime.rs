@@ -53,6 +53,7 @@ pub const ARRAY_SORT: Function = function("fa_array_sort", None, &[POINTER, WORD
 
 pub const HASH_PAIR: Function = function("fa_hash_pair", Some(WORD), &[WORD, WORD]);
 pub const HASH_TEXT: Function = function("fa_hash_text", Some(WORD), &[POINTER]);
+pub const HASH_BIG: Function = function("fa_hash_big", Some(WORD), &[POINTER]);
 pub const TABLE_FIND: Function = function(
 	"fa_table_find",
 	Some(WORD),

@@ -54,7 +54,7 @@ fn print_quoted(bytes: &[u8]) {
 	piece(b"\"");
 	let mut start = 0;
 	for (index, &byte) in bytes.iter().enumerate() {
-		if let Some(escaped) = fa_operations::escape(byte.into()) {
+		if let Some(escaped) = fa_operations::text::escape(byte.into()) {
 			piece(&bytes[start..index]);
 			piece(escaped.as_bytes());
 			start = index + 1;

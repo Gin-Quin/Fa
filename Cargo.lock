@@ -118,7 +118,6 @@ dependencies = [
  "fa-operations",
  "num-integer",
  "num-traits",
- "unicode-segmentation",
 ]
 
 [[package]]
@@ -151,6 +150,9 @@ dependencies = [
 [[package]]
 name = "fa-operations"
 version = "0.1.0"
+dependencies = [
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "fa-parser"

@@ -16,6 +16,7 @@ use fa_ir::{
 	Function, Integer, Kind, Label, LocalId, Location, Operand, Overflow, PathStep, Place, Program,
 	Range, Statement, Type, UnaryOperator, Value,
 };
+use fa_operations::text;
 
 use num_integer::Integer as _;
 use num_traits::ToPrimitive;
@@ -477,20 +478,6 @@ impl Printer for Units {
 	}
 }
 
-/// An empty search matches every boundary, including the end.
-/// Sliding by a single code unit also finds overlapping matches.
-fn text_position(text: &[u16], search: &[u16], last: bool) -> Option<usize> {
-	if search.is_empty() {
-		return Some(if last { text.len() } else { 0 });
-	}
-	let mut windows = text.windows(search.len());
-	if last {
-		windows.rposition(|units| units == search)
-	} else {
-		windows.position(|units| units == search)
-	}
-}
-
 /// JavaScript uses fixed notation in [1e-6, 1e21) and prints both zeros alike.
 fn float_text(value: f64) -> String {
 	if value == 0.0 {
@@ -711,8 +698,7 @@ impl Datum<'_> {
 		output.write_char('"')?;
 		let mut start = 0;
 		for (index, unit) in text.value.iter().enumerate() {
-			if let Some(escaped) = char::from_u32(u32::from(*unit)).and_then(fa_operations::escape)
-			{
+			if let Some(escaped) = char::from_u32(u32::from(*unit)).and_then(text::escape) {
 				output.write_units(&text.value[start..index])?;
 				output.write_str(escaped)?;
 				start = index + 1;
@@ -2397,10 +2383,10 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 						Boolean(text.value.ends_with(&search.value))
 					}
 					(Includes, Text(text), Text(search)) => {
-						Boolean(text_position(&text.value, &search.value, false).is_some())
+						Boolean(text::position(&text.value, &search.value, false).is_some())
 					}
 					(IndexOf | LastIndexOf, Text(text), Text(search)) => {
-						match text_position(&text.value, &search.value, *operator == LastIndexOf) {
+						match text::position(&text.value, &search.value, *operator == LastIndexOf) {
 							Some(index) => {
 								self.integer_result(target, (index as i128).into(), overflow)?
 							}

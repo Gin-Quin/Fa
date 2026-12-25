@@ -2,9 +2,9 @@
 //! operations defined on Unicode characters.
 
 use fa_ir::{Operand, StringOperation, Type};
-use unicode_segmentation::UnicodeSegmentation;
+use fa_operations::text::{self, code_points, is_space};
 
-use crate::{Datum, Frame, text_position};
+use crate::{Datum, Frame};
 
 impl Datum<'_> {
 	fn units(&self) -> &[u16] {
@@ -15,30 +15,10 @@ impl Datum<'_> {
 	}
 }
 
-fn code_points(text: &[u16]) -> impl Iterator<Item = u32> + '_ {
-	char::decode_utf16(text.iter().copied())
-		.map(|value| value.map_or_else(|error| error.unpaired_surrogate().into(), u32::from))
-}
-
 fn utf8_length(text: &[u16]) -> usize {
 	char::decode_utf16(text.iter().copied())
 		.map(|value| value.unwrap_or(char::REPLACEMENT_CHARACTER).len_utf8())
 		.sum()
-}
-
-fn space(unit: &u16) -> bool {
-	matches!(*unit, 0x9..=0xd | 0x20 | 0xa0 | 0x1680 | 0x2000..=0x200a |
-		0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff)
-}
-
-/// An empty search visits each boundary exactly once, including both ends.
-fn matches<'a>(text: &'a [u16], search: &'a [u16]) -> impl Iterator<Item = usize> + Clone + 'a {
-	let mut offset = 0;
-	std::iter::from_fn(move || {
-		let position = offset + text_position(text.get(offset..)?, search, false)?;
-		offset = position + search.len().max(1);
-		Some(position)
-	})
 }
 
 impl<'run> Frame<'run, '_> {
@@ -121,12 +101,12 @@ impl<'run> Frame<'run, '_> {
 			Trim | TrimStart | TrimEnd => {
 				let mut trimmed = text;
 				if operation != TrimEnd {
-					while trimmed.first().is_some_and(space) {
+					while trimmed.first().is_some_and(|&unit| is_space(unit)) {
 						trimmed = &trimmed[1..];
 					}
 				}
 				if operation != TrimStart {
-					while trimmed.last().is_some_and(space) {
+					while trimmed.last().is_some_and(|&unit| is_space(unit)) {
 						trimmed = &trimmed[..trimmed.len() - 1];
 					}
 				}
@@ -134,10 +114,10 @@ impl<'run> Frame<'run, '_> {
 			}
 			CodePoints => {
 				let (shape, item) = target.array().expect("validated code points");
-				let mut points = code_points(text);
+				let mut points = code_points(text.iter().copied());
 				self.record(
 					shape.value_type,
-					(0..code_points(text).count()).map(|_| {
+					(0..code_points(text.iter().copied()).count()).map(|_| {
 						self.project(Datum::Integer(points.next().unwrap().into(), None), item)
 					}),
 				)
@@ -226,7 +206,7 @@ impl<'run> Frame<'run, '_> {
 			.run
 			.hold(utf8_length(text), || String::from_utf16_lossy(text))?;
 		let mut start = 0;
-		let parts = decoded.value.graphemes(true).map(move |part| {
+		let parts = text::characters(&decoded.value).map(move |part| {
 			let end = start + part.encode_utf16().count();
 			let chunk = &text[start..end];
 			start = end;
@@ -241,18 +221,7 @@ impl<'run> Frame<'run, '_> {
 		separator: &[u16],
 		target: &'run Type,
 	) -> Result<Datum<'run>, i32> {
-		if separator.is_empty() {
-			return self.parts(target, text.chunks(1));
-		}
-		let mut start = 0;
-		let parts = matches(text, separator)
-			.chain([text.len()])
-			.map(move |end| {
-				let part = &text[start..end];
-				start = end + separator.len();
-				part
-			});
-		self.parts(target, parts)
+		self.parts(target, text::split(text, separator))
 	}
 
 	fn parts<'a>(
@@ -277,21 +246,11 @@ impl<'run> Frame<'run, '_> {
 		replacement: &[u16],
 		all: bool,
 	) -> Result<Datum<'run>, i32> {
-		let positions = matches(text, search).take(if all { usize::MAX } else { 1 });
-		let count = positions.clone().count();
+		let most = if all { usize::MAX } else { 1 };
+		let count = text::matches(text, search).take(most).count();
 		let length = (text.len() - search.len() * count)
 			.saturating_add(replacement.len().saturating_mul(count));
-		self.text(length, || {
-			let mut output = Vec::with_capacity(length);
-			let mut start = 0;
-			for position in positions {
-				output.extend_from_slice(&text[start..position]);
-				output.extend_from_slice(replacement);
-				start = position + search.len();
-			}
-			output.extend_from_slice(&text[start..]);
-			output
-		})
+		self.text(length, || text::replace(text, search, replacement, all))
 	}
 
 	fn join(&self, items: &[Datum], separator: &[u16]) -> Result<Datum<'run>, i32> {

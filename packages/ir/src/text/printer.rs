@@ -142,7 +142,7 @@ impl Display for Quoted<'_> {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		output.write_char('"')?;
 		for character in self.0.chars() {
-			match fa_operations::escape(character) {
+			match fa_operations::text::escape(character) {
 				Some(escaped) => output.write_str(escaped)?,
 				None if character.is_control() => write!(output, "\\u{{{:x}}}", character as u32)?,
 				None => output.write_char(character)?,

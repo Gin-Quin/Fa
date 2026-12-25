@@ -3,6 +3,6 @@
 
 #![no_std]
 
-mod text;
+extern crate alloc;
 
-pub use text::escape;
+pub mod text;

@@ -1,0 +1,11 @@
+type Counter = { count: Integer, function bump = (self) mutates self => { self.count += 1 } }
+function raise = (counter: Counter) mutates counter => { counter.count += 5 }
+function make = (): Counter => ({ count = 0 })
+mutable shared = Counter { count = 1 }
+let fixed = Counter { count = 1 }
+function choose = (flag: Boolean) => {
+	raise(if flag { fixed } else { shared })  -- error: EFF007
+	(if flag { shared } else { fixed }).bump() -- error: EFF007
+	raise(do { shared })                      -- error: EFF007
+	raise(if flag { make() } else { copy shared })
+}

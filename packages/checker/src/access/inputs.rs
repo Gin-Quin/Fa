@@ -53,6 +53,7 @@ impl Checker<'_> {
 					&& !s.is_module_value
 					&& !s.is_provider
 					&& s.capture_from.is_none()
+					&& !body.modules.iter().any(|(slot, _)| slot == id)
 			}),
 			_ => false,
 		}

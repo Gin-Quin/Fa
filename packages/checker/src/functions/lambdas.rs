@@ -85,44 +85,7 @@ impl<'tree> Checker<'tree> {
 			borrowed: Vec::new(),
 			unfinished: false,
 		});
-		outer.access.captures.bind(local, &value.expression);
-		outer.locals[local.0 as usize].local_function = Some(Box::new(public));
-		outer.locals[local.0 as usize].direct_function = value.expression.is_direct_closure();
-		if let ExpressionKind::Closure(_, captures) = &value.expression.kind {
-			let functions = captures.iter().filter_map(|capture| match capture.kind {
-				ExpressionKind::Local(source) => Some(source),
-				_ => None,
-			});
-			let functions = functions
-				.filter(|&source| outer.locals[source.0 as usize].direct_function)
-				.collect();
-			outer.captured_functions.insert(local, functions);
-		}
-		if !outer.locals[local.0 as usize].direct_function {
-			outer.store_captures(local);
-		}
-		if outer.locals[local.0 as usize].direct_function
-			&& let ExpressionKind::Closure(_, captures) = &value.expression.kind
-		{
-			let mut references = Vec::new();
-			for capture in captures {
-				let ExpressionKind::Local(source) = capture.kind else {
-					continue;
-				};
-				if outer.facts.references.contains(source) {
-					references.push(source);
-				} else if outer.local(source)?.direct_function
-					&& let Some(nested) = outer.borrowed_captures.get(&source)
-				{
-					references.extend_from_slice(nested);
-				}
-			}
-			if !references.is_empty() {
-				references.sort_unstable();
-				references.dedup();
-				outer.borrowed_captures.insert(local, references);
-			}
-		}
+		bind_function(outer, local, public, &value.expression)?;
 		Some(statements::initialize(self, outer, local, value, None))
 	}
 
@@ -519,6 +482,51 @@ impl<'tree> Checker<'tree> {
 		}
 		Some(parameters)
 	}
+}
+
+/// The local calls what it captures and changes it, where the function is called.
+pub(crate) fn bind_function(
+	outer: &mut Body,
+	local: LocalId,
+	declaration: LocalFunction,
+	value: &Expression,
+) -> Option<()> {
+	outer.access.captures.bind(local, value);
+	let state = &mut outer.locals[local.0 as usize];
+	state.local_function = Some(Box::new(declaration));
+	state.direct_function = value.is_direct_closure();
+	let ExpressionKind::Closure(_, captures) = &value.kind else {
+		return Some(());
+	};
+	let sources = captures.iter().filter_map(|capture| match capture.kind {
+		ExpressionKind::Local(source) => Some(source),
+		_ => None,
+	});
+	let functions = sources
+		.clone()
+		.filter(|&source| outer.locals[source.0 as usize].direct_function)
+		.collect();
+	outer.captured_functions.insert(local, functions);
+	if !outer.local(local)?.direct_function {
+		outer.store_captures(local);
+		return Some(());
+	}
+	let mut references = Vec::new();
+	for source in sources {
+		if outer.facts.references.contains(source) {
+			references.push(source);
+		} else if outer.local(source)?.direct_function
+			&& let Some(nested) = outer.borrowed_captures.get(&source)
+		{
+			references.extend_from_slice(nested);
+		}
+	}
+	if !references.is_empty() {
+		references.sort_unstable();
+		references.dedup();
+		outer.borrowed_captures.insert(local, references);
+	}
+	Some(())
 }
 
 /// The environment of a function. What it calls stays borrowed until the

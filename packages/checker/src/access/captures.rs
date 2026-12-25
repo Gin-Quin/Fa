@@ -110,7 +110,7 @@ impl Captures {
 		self.locals.get(&local).cloned().unwrap_or_default()
 	}
 
-	pub(super) fn called(&self, expr: &Expression) -> Vec<Write> {
+	pub(crate) fn called(&self, expr: &Expression) -> Vec<Write> {
 		match &expr.kind {
 			ExpressionKind::Closure(id, _) if let Some(writes) = self.functions.get(id) => {
 				writes.clone()

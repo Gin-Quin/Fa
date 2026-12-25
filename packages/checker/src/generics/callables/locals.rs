@@ -9,6 +9,7 @@ use fa_parser::{Name, SourceSpan};
 use super::{Argument, Captures, Context, Definition, Entry, Source, Template};
 use crate::check::Checker;
 use crate::checked::{ExpressionKind, ObjectId, Statement, Type};
+use crate::functions::bind_function;
 use crate::scopes::{Body, LocalKind};
 use crate::syntax;
 use crate::values::{Effects, Value};
@@ -60,26 +61,37 @@ impl<'tree> Checker<'tree> {
 			return Some(());
 		}
 		let (source, id, _) = self.callback_at(body, index)?;
-		let table = self.generics.callbacks.get_mut(&id)?;
 		if body.local(source)?.capture_from.is_some() {
-			table.escapes = true;
-			return Some(());
+			return self.store_selection(selected);
 		}
-		let entry = &mut table.entries[selected.position];
+		let entry = &mut self.generics.callbacks.get_mut(&id)?.entries[selected.position];
 		let span = selected.value.span();
-		let ty = selected.value.value_type();
 		let key = (id, selected.position);
 		let local = if let Some(&local) = body.direct_instances.get(&key) {
 			local
 		} else {
-			let local = body.temporary(span, ty)?;
+			let local = body.temporary(span, selected.value.value_type())?;
 			body.direct_instances.insert(key, local);
+			bind_function(body, local, entry.declaration.clone()?, &entry.value)?;
+			body.access.captures.share(local, entry.writes.clone());
 			local
 		};
 		if self.loops.rehearsing.is_none() {
 			entry.direct = Some(local);
 		}
-		selected.value = Value::new(ExpressionKind::Local(local), ty, span);
+		selected.value = self.local_value(body, local, span)?;
+		Some(())
+	}
+
+	/// The table keeps copies of the captures, so its functions cannot change them.
+	pub(super) fn store_selection(&mut self, selected: &super::Selection) -> Option<()> {
+		let table = self.generics.callbacks.get_mut(&selected.table)?;
+		table.escapes = true;
+		// The callback of an abstract check has a type but no closure.
+		if let Some(entry) = table.entries.get(selected.position) {
+			let writes = entry.writes.clone();
+			self.reject_captured_writes(&writes);
+		}
 		Some(())
 	}
 
@@ -104,6 +116,9 @@ impl<'tree> Checker<'tree> {
 				} = callback.formal.definition
 			{
 				if callback.escapes {
+					for local in callback.entries.iter().filter_map(|entry| entry.direct) {
+						body.store_function(local);
+					}
 					// Even a direct call reads the snapshot taken at the
 					// declaration. Construct each specialization just once.
 					let bindings = callback
@@ -130,7 +145,6 @@ impl<'tree> Checker<'tree> {
 				}
 				for entry in &callback.entries {
 					if let Some(local) = entry.direct {
-						body.locals[local.0 as usize].direct_function = true;
 						statements.push(Statement::Declare {
 							local,
 							value: entry.value.clone(),
@@ -159,6 +173,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(usize, Type)> {
 		let mut captures = Captures::default();
 		let mut declaration = None;
+		let mut writes = Vec::new();
 		let value = self.in_context(context, |checker| {
 			let parameters = syntax::function_generics(checker.tree, statement);
 			let slots = arguments
@@ -168,7 +183,10 @@ impl<'tree> Checker<'tree> {
 				.collect();
 			checker.bind_generic_arguments(parameters, slots, span)?;
 			captures.check(&scope, |scope| {
-				checker.with_declaration(scope, statement, None, false, &mut declaration)
+				let value =
+					checker.with_declaration(scope, statement, None, false, &mut declaration)?;
+				writes = scope.access.captures.called(&value.expression);
+				Some(value)
 			})
 		})?;
 		let ty = value.value_type();
@@ -179,6 +197,7 @@ impl<'tree> Checker<'tree> {
 			arguments,
 			value: value.expression,
 			declaration,
+			writes,
 		});
 		callback.captures.add(captures);
 		Some((position, ty))

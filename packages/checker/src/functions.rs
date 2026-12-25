@@ -31,6 +31,7 @@ mod variadic;
 
 pub(crate) use arguments::DefaultArgument;
 pub(crate) use effects::Callbacks;
+pub(crate) use lambdas::bind_function;
 pub(crate) use local::LocalFunction;
 pub(crate) use methods::MethodCall;
 

@@ -6,6 +6,7 @@ use std::rc::Rc;
 use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Context, Definition, Instance, Template, Usage};
+use crate::access::Write;
 use crate::check::Checker;
 use crate::checked::{
 	Category, Expression, ExpressionKind, FunctionId, FunctionType, LocalId, ObjectId, ObjectPart,
@@ -130,6 +131,8 @@ struct Entry {
 	arguments: Vec<Argument>,
 	value: Expression,
 	declaration: Option<LocalFunction>,
+	/// What a call changes around the declaration.
+	writes: Vec<Write>,
 }
 
 struct Selection {
@@ -552,12 +555,13 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		usage: Usage<'_, 'tree>,
 	) -> Option<Value> {
-		let borrowed = matches!(usage, Usage::Callback(..));
+		let borrowed =
+			matches!(usage, Usage::Callback(..)) || body.access.captures.borrowed == Some(index);
 		let mut selected = self.select_callback(body, index, usage)?;
 		if borrowed {
 			self.borrow_selection(body, index, &mut selected)?;
 		} else {
-			self.generics.callbacks.get_mut(&selected.table)?.escapes = true;
+			self.store_selection(&selected)?;
 		}
 		self.public_selection(selected)
 	}
@@ -733,6 +737,7 @@ impl<'tree> Checker<'tree> {
 				captures.reads.push(local);
 				self.in_context(context, |checker| {
 					let selected = checker.select_instance(local, upstream, slots(), span)?;
+					checker.store_selection(&selected)?;
 					checker.public_selection(selected)
 				})?
 			}
@@ -755,6 +760,7 @@ impl<'tree> Checker<'tree> {
 			arguments,
 			value: value.expression,
 			declaration: None,
+			writes: Vec::new(),
 		});
 		callback.captures.add(captures);
 		Some((position, ty))

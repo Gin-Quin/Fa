@@ -26,7 +26,7 @@ mod requirements;
 mod returns;
 mod views;
 
-pub(crate) use captures::Captures;
+pub(crate) use captures::{Captures, Write};
 pub(crate) use indices::{IndexFacts, before};
 pub(crate) use overlap::{Code, Exclusive};
 pub(crate) use returns::NamedPlace;

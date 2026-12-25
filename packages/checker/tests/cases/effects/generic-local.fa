@@ -1,0 +1,62 @@
+function direct = () => {
+	mutable values = [1, 2]
+	use first = values[0]
+	function clear = <T>(value: T) => {
+		values.clear()
+		console.log(value)
+	}
+	function overlaps = <T>(value: T, items: Array<Integer>) => {
+		values.clear()
+		console.log(value, items)
+	}
+	function read = <T>(value: T) => console.log(value, first)
+	read("a")
+	clear("a")
+	console.log(first)     -- error: REF001
+	read(1)                -- error: REF001
+	console.log(values[1]) -- error: E-ERR-3
+	overlaps(1, values)    -- error: REF013
+}
+function borrowed = () => {
+	mutable values = [1, 2]
+	function clear = <T>(value: T) => {
+		values.clear()
+		console.log(value)
+	}
+	function run = (action: (value: String) => Void) => action("a")
+	run(clear)
+	console.log(values[1]) -- error: E-ERR-3
+}
+function stored = () => {
+	mutable values = [1, 2]
+	function clear = <T>(value: T) => {
+		values.clear() -- error: REF021
+		console.log(value)
+	}
+	clear(1)
+	let action: (value: String) => Void = clear
+	action("a")
+}
+function nested = () => {
+	mutable values = [1, 2]
+	function clear = <T>(value: T) => {
+		values.clear() -- error: REF021
+		console.log(value)
+	}
+	function both = () => clear("a")
+	both()
+}
+function forward = (action: <T>(value: T) => T) => action(2)
+function forwarded = () => {
+	mutable values = [1, 2]
+	function clear = <T>(value: T): T => {
+		values.clear() -- error: REF021
+		value
+	}
+	forward(clear)
+}
+direct()
+borrowed()
+stored()
+nested()
+forwarded()

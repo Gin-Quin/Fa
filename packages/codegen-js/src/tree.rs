@@ -327,6 +327,7 @@ pub enum Helper {
 	Drain,
 	TreeCopy,
 	TreeText,
+	Parent,
 	Forward,
 	KeyIndex,
 	View,
@@ -377,6 +378,7 @@ impl Helper {
 				| Self::TableEqual
 				| Self::Drain
 				| Self::TreeCopy
+				| Self::Parent
 				| Self::TreeText
 				| Self::Forward
 				| Self::KeyIndex

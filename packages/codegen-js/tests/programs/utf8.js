@@ -13,6 +13,7 @@ console.log($bytesText(bytes));
 function $bytesText(bytes) {
 	return "[" + bytes.join(", ") + "]";
 }
+
 function $encodeUtf8(text) {
 	$encodeUtf8.codec ??= new TextEncoder();
 	return $encodeUtf8.codec.encode(text);

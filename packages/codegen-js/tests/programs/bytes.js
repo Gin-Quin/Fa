@@ -34,12 +34,15 @@ function $filledBytes(length, value) {
 	if (value !== 0) bytes.fill(value);
 	return bytes;
 }
+
 function $equalBytes(left, right) {
 	return left.length === right.length && left.every((value, index) => value === right[index]);
 }
+
 function $bytesText(bytes) {
 	return "[" + bytes.join(", ") + "]";
 }
+
 function $limit(error) {
 	if (!(error instanceof RangeError)) {
 		throw error;

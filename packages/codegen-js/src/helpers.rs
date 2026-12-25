@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 57] = [
+pub const NAMES: [&str; 58] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -54,6 +54,7 @@ pub const NAMES: [&str; 57] = [
 	"$drain",
 	"$treeCopy",
 	"$treeText",
+	"$parent",
 	"$forward",
 	"$keyIndex",
 	"$view",
@@ -108,27 +109,31 @@ const FILLED_BYTES: &str = r#"function $filledBytes(length, value) {
 	const bytes = new Uint8Array(length);
 	if (value !== 0) bytes.fill(value);
 	return bytes;
-}"#;
+}
+"#;
 
 const TABLE: &str = r#"function $table(items, map) {
 	const entries = [];
 	entries.$map = map;
 	for (const item of items) $tablePut(entries, item);
 	return entries;
-}"#;
+}
+"#;
 
 const ARRAY_SWAP: &str = r#"function $arraySwap(array, left, right) {
 	const saved = array[left];
 	array[left] = array[right];
 	array[right] = saved;
-}"#;
+}
+"#;
 
 const TABLE_PUT: &str = r#"function $tablePut(entries, item) {
 	const index = $keyIndex(entries, entries.$map ? item[0] : item);
 	if (index < 0) entries.push(item);
 	else if (entries.$map) entries[index] = item;
 	return index < 0;
-}"#;
+}
+"#;
 
 // Leave reads of an array view live and forward item writes. All view
 // bounds and the prohibition on resizing are checked before code generation.
@@ -145,7 +150,18 @@ const VIEW: &str = r#"function $view(values, start, end) {
 			return true;
 		}
 	});
-}"#;
+}
+"#;
+
+// Follow a returned selection up to the object that holds the selected
+// slot. Its last key stays outside, so the result can be assigned.
+const PARENT: &str = r#"function $parent(owner, keys) {
+	for (let i = 0; i < keys.length - 1; i++) {
+		owner = typeof keys[i] === "function" ? keys[i](owner) : owner[keys[i]];
+	}
+	return owner;
+}
+"#;
 
 // Only this call recognizes the boundary. An intervening Fa catch can
 // handle its own failures without intercepting the callback's extra errors.
@@ -168,7 +184,8 @@ const FORWARD: &str = r#"function $forward(invoke, positions, ...args) {
 		if (failure?.boundary === boundary) throw failure.error;
 		throw failure;
 	}
-}"#;
+}
+"#;
 
 // Every edge in an owned value gets its own destination. Do not retain
 // shared subtrees, and do not spend a stack frame per recursive child.
@@ -191,7 +208,8 @@ const TREE_COPY: &str = r#"function $treeCopy(root) {
 		}
 	}
 	return result;
-}"#;
+}
+"#;
 
 // A generated case produces text fragments, or deferred visits to children.
 const TREE_TEXT: &str = r#"function $treeText(layout, value) {
@@ -208,11 +226,13 @@ const TREE_TEXT: &str = r#"function $treeText(layout, value) {
 		}
 	}
 	return parts.join("");
-}"#;
+}
+"#;
 
 const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
 	return entries.findIndex(item => $tableEqual(entries.$map ? item[0] : item, key, true));
-}"#;
+}
+"#;
 
 // Keys compare recursively by SameValueZero. For ordinary map equality
 // the values retain IEEE comparison, including through nested records.
@@ -244,15 +264,18 @@ const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
 		}
 	}
 	return true;
-}"#;
+}
+"#;
 
 const EQUAL_BYTES: &str = r#"function $equalBytes(left, right) {
 	return left.length === right.length && left.every((value, index) => value === right[index]);
-}"#;
+}
+"#;
 
 const BYTES_TEXT: &str = r#"function $bytesText(bytes) {
 	return "[" + bytes.join(", ") + "]";
-}"#;
+}
+"#;
 
 const ENCODE_UTF8: &str = r#"function $encodeUtf8(text) {
 	$encodeUtf8.codec ??= new TextEncoder();
@@ -595,6 +618,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 			.to_string();
 		}
 		Helper::TreeCopy => return TREE_COPY.to_string(),
+		Helper::Parent => return PARENT.to_string(),
 		Helper::TreeText => return TREE_TEXT.to_string(),
 		Helper::Forward => return FORWARD.to_string(),
 		Helper::KeyIndex => return KEY_INDEX.to_string(),

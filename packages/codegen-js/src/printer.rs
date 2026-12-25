@@ -682,9 +682,8 @@ impl<'program> Printer<'program> {
 			return;
 		}
 		let root = self.place(owner);
-		let parent = format!(
-			"{name}.slice(0, -1).reduce(($o, $k) => typeof $k === \"function\" ? $k($o) : $o[$k], {root})"
-		);
+		self.helpers.entry(Helper::Parent).or_default();
+		let parent = format!("$parent({root}, {name})");
 		let target = if self.root(local).1.accepts(self.place_type(owner)) {
 			// The empty path selects the root itself, including on a later
 			// reseat. Keep both arms writable with the same final subscript.

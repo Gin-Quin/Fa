@@ -20,27 +20,28 @@ pub struct Array {
 }
 
 impl Array {
-	pub(crate) fn of_bytes(bytes: &[u8]) -> Self {
-		let items = fa_allocate_items(bytes.len(), 1);
-		// SAFETY: the new block has room for the bytes. A null one receives none.
-		unsafe { items.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
+	/// A new array, which owns what the items own.
+	pub(crate) fn of<T: Copy>(items: &[T]) -> Self {
+		let block = fa_allocate_items(items.len(), size_of::<T>());
+		// SAFETY: the new block has room for the items. A null one receives none.
+		unsafe { block.copy_from_nonoverlapping(items.as_ptr().cast(), size_of_val(items)) };
 		Self {
-			items,
-			length: bytes.len(),
-			capacity: bytes.len(),
+			items: block,
+			length: items.len(),
+			capacity: items.len(),
 		}
 	}
 
-	/// The items of a byte sequence.
+	/// The items, which the array still owns.
 	///
 	/// # Safety
-	/// The array holds bytes and stays as it is while they are read.
-	pub(crate) unsafe fn bytes(&self) -> &[u8] {
+	/// The array holds items of this type and stays as it is while they are read.
+	pub(crate) unsafe fn as_slice<T>(&self) -> &[T] {
 		if self.items.is_null() {
 			return &[];
 		}
 		// SAFETY: a live array has as many items as its length.
-		unsafe { slice::from_raw_parts(self.items, self.length) }
+		unsafe { slice::from_raw_parts(self.items.cast(), self.length) }
 	}
 
 	/// The items as bytes, some of which nobody ever wrote.

@@ -1,0 +1,43 @@
+-- The parts of a string are new strings, and halves of a character that a join brings together
+-- are the character again.
+-- prints: 2 1 😀b
+-- prints: 2 c,d 0
+-- prints: 4 true 3 🇫🇷
+-- prints: 3 128512 55357
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = "a😀b"
+	local high: String = unit_at(text, 1)
+	local halves: Array<String> = split(text, high)
+	local count: Int53 = length(halves)
+	local before: Int53 = length(halves[0])
+	local whole: String = join(halves, high)
+	local end: String = slice(whole, 1, 4)
+	call console.log(count, before, end)
+	local parts: Array<String> = split("a,b;c,d", ";")
+	parts = split(parts[1], ",")
+	local size: Int53 = length(parts)
+	local joined: String = join(parts, ",")
+	local nothing: Array<String> = split("", "")
+	local empty: Int53 = length(nothing)
+	call console.log(size, joined, empty)
+	local flagged: String = concatenate("x🇫🇷\r\n", high)
+	local seen: Array<String>? = characters(flagged)
+	local %0: Boolean = is(seen, Array<String>)
+	if %0 {
+		local shown: Int53 = length(seen[as:array])
+		local same: Boolean = equal(seen[as:array][3], high)
+		local together: String = join(seen[as:array], "")
+		local bytes: Int53 = utf8_length(seen[as:array][3])
+		local same_text: Boolean = equal(together, flagged)
+		local both: Boolean = equal(same, same_text)
+		call console.log(shown, both, bytes, seen[as:array][1])
+	}
+	local again: String = concatenate("😀", high)
+	local last: String = concatenate(again, "a")
+	local points: Array<UInt32> = code_points(last)
+	local total: Int53 = length(points)
+	call console.log(total, points[0], points[1])
+}

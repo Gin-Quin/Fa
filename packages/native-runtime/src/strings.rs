@@ -3,11 +3,14 @@
 
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
+use core::mem::MaybeUninit;
 use core::str;
 
 use fa_operations::text::{self, code_points, is_space};
 
+use crate::arrays::Array;
 use crate::memory::size_with_header;
+use crate::output::replace_surrogates;
 use crate::text::{Text, bytes, code_units, fa_text_copy, is_ascii, join, length, units};
 
 /// The bytes of code points, some of which can be surrogates.
@@ -43,6 +46,11 @@ fn string(bytes: &[u8]) -> Text {
 	} else {
 		join([bytes, &[]])
 	}
+}
+
+/// A new array of new strings.
+fn strings<'a>(parts: impl Iterator<Item = &'a [u8]>) -> Array {
+	Array::of(&parts.map(string).collect::<Vec<_>>())
 }
 
 /// The code units from a position. That of an ASCII string is a byte offset. Another string is
@@ -104,6 +112,21 @@ fn padding(filler: &[u8], missing: usize) -> Vec<u8> {
 	let mut padding = repeat(&filler, missing / length);
 	padding.extend(text::units(&filler).take(missing % length).flatten());
 	padding
+}
+
+/// The characters that a reader sees. U+FFFD stands for a lone surrogate while they are found.
+fn characters(bytes: &[u8]) -> Vec<&[u8]> {
+	let mut replaced = bytes.to_vec();
+	replace_surrogates(&mut replaced);
+	let replaced = str::from_utf8(&replaced).expect("no lone surrogate is left");
+	let mut rest = bytes;
+	text::characters(replaced)
+		.map(|character| {
+			let (first, others) = rest.split_at(character.len());
+			rest = others;
+			first
+		})
+		.collect()
 }
 
 /// The position of the first or the last match, or −1.
@@ -245,11 +268,60 @@ pub unsafe extern "C" fn fa_text_pad(text: Text, target: usize, filler: Text, st
 	})
 }
 
+/// Writes the code points as an array of `UInt32`.
+///
+/// # Safety
+/// `text` is the string of a live slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_text_code_points(text: Text, target: &mut MaybeUninit<Array>) {
+	// SAFETY: the caller lends the string.
+	let points: Vec<u32> = code_points(code_units(unsafe { bytes(text) })).collect();
+	target.write(Array::of(&points));
+}
+
+/// Writes the characters that a reader sees as an array of strings.
+///
+/// # Safety
+/// `text` is the string of a live slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_text_characters(text: Text, target: &mut MaybeUninit<Array>) {
+	// SAFETY: the caller lends the string.
+	let characters = characters(unsafe { bytes(text) });
+	target.write(strings(characters.into_iter()));
+}
+
+/// Writes the parts between the separators as an array of strings.
+///
+/// # Safety
+/// Both are strings of live slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_text_split(
+	text: Text,
+	separator: Text,
+	target: &mut MaybeUninit<Array>,
+) {
+	// SAFETY: the caller lends both strings.
+	let [text, separator] = [text, separator].map(|text| separate(unsafe { bytes(text) }));
+	target.write(strings(text::split(&text, &separator)));
+}
+
+/// # Safety
+/// `items` is a live array of strings and `separator` the string of a live slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_text_join(items: &Array, separator: Text) -> Text {
+	// SAFETY: the caller lends the strings.
+	let (items, separator) = unsafe { (items.as_slice::<Text>(), bytes(separator)) };
+	// SAFETY: as above.
+	let items: Vec<_> = (items.iter()).map(|&item| unsafe { bytes(item) }).collect();
+	string(&items.join(separator))
+}
+
 #[cfg(test)]
 mod tests {
 	extern crate std;
 
 	use super::*;
+	use crate::memory::fa_release;
 	use crate::text::fa_text_release;
 
 	/// A new string of code units, lent to a function.
@@ -373,6 +445,75 @@ mod tests {
 				}
 			});
 		}
+	}
+
+	/// The code units of new strings, whose array ends here.
+	fn parts(write: impl FnOnce(&mut MaybeUninit<Array>)) -> (Vec<Vec<u16>>, Array) {
+		let mut target = MaybeUninit::uninit();
+		write(&mut target);
+		// SAFETY: the array was written, and its strings are live.
+		unsafe {
+			let array = target.assume_init();
+			let texts = array.as_slice::<Text>().iter();
+			let parts = texts.map(|&text| code_units(bytes(text)).collect());
+			(parts.collect(), array)
+		}
+	}
+
+	/// Joins the strings of an array, which ends here.
+	fn joined(array: Array, separator: Text) -> Vec<u16> {
+		// SAFETY: the array and its strings are live, and released once.
+		unsafe {
+			let whole = taken(fa_text_join(&array, separator));
+			for &text in array.as_slice::<Text>() {
+				fa_text_release(text);
+			}
+			fa_release(array.block());
+			whole
+		}
+	}
+
+	#[test]
+	fn a_join_undoes_a_split() {
+		let texts = texts();
+		for units in &texts {
+			with(units, |text| {
+				for separator in texts.iter().filter(|separator| separator.len() < 3) {
+					with(separator, |needle| {
+						// SAFETY: the strings are live.
+						let (parts, array) =
+							parts(|target| unsafe { fa_text_split(text, needle, target) });
+						let expected: Vec<_> = text::split(units, separator).collect();
+						assert_eq!(parts, expected);
+						assert_eq!(joined(array, needle), *units);
+					});
+				}
+			});
+		}
+	}
+
+	#[test]
+	fn a_lone_half_is_a_character() {
+		let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+		let lone = std::vec![0xd83d];
+		let text = [&units("e\u{301}🇫🇷")[..], &lone, &units("\r\n")].concat();
+		with(&text, |text| {
+			// SAFETY: the string is live.
+			let (parts, array) = parts(|target| unsafe { fa_text_characters(text, target) });
+			assert_eq!(parts, [units("e\u{301}"), units("🇫🇷"), lone, units("\r\n")]);
+			with(&[], |empty| {
+				joined(array, empty);
+			});
+			let mut target = MaybeUninit::uninit();
+			// SAFETY: the string is live, and the array released once.
+			unsafe {
+				fa_text_code_points(text, &mut target);
+				let array = target.assume_init();
+				let points = array.as_slice::<u32>();
+				assert_eq!(points, [0x65, 0x301, 0x1f1eb, 0x1f1f7, 0xd83d, 0x0d, 0x0a]);
+				fa_release(array.block());
+			}
+		});
 	}
 
 	#[test]

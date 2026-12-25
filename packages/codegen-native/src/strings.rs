@@ -116,24 +116,33 @@ impl Body<'_, '_> {
 		&mut self,
 		operation: StringOperation,
 		operands: &[Operand],
-	) -> Result<(Word, Type)> {
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
 		if operation == StringOperation::Utf8Length {
 			// A lone surrogate takes as many bytes as the character that replaces it.
-			return self.header_part(&operands[0], BYTES);
+			let (bytes, from) = self.header_part(&operands[0], BYTES)?;
+			return self.writer.store_as(bytes, &from, to, target);
 		}
-		let (function, flags) = runtime_function(operation)?;
+		let from = operation.result();
+		let (function, flags) = runtime_function(operation);
 		let mut arguments = (operands.iter())
-			.map(|operand| {
-				if self.is_text(operand) {
-					self.text(operand)
-				} else {
-					self.size(operand)
-				}
+			.map(|operand| match self.operand_type(operand) {
+				Type::String => self.text(operand),
+				Type::Array(_) => Ok(self.sequence(operand)?.0),
+				_ => self.size(operand),
 			})
 			.collect::<Result<Vec<_>>>()?;
 		arguments.extend(flags.iter().map(|&flag| Word::boolean(flag)));
-		let result = self.writer.compute(function, &arguments);
-		Ok((result, operation.result()))
+		if function.result.is_some() {
+			let result = self.writer.compute(function, &arguments);
+			return self.writer.store_as(result, &from, to, target);
+		}
+		self.store_result(&from, to, target, |body, place| {
+			arguments.push(place.clone());
+			body.writer.call(function, &arguments);
+			Ok(())
+		})
 	}
 
 	/// An integer as a size: zero when it is negative, and a size that no memory has when it is
@@ -157,9 +166,9 @@ impl Body<'_, '_> {
 }
 
 /// The function that gives the result of an operation, with what it takes after the operands.
-fn runtime_function(operation: StringOperation) -> Result<(&'static Function, &'static [bool])> {
+fn runtime_function(operation: StringOperation) -> (&'static Function, &'static [bool]) {
 	use StringOperation::*;
-	Ok(match operation {
+	match operation {
 		UpperCase => (&runtime::TEXT_CHANGE_CASE, &[true]),
 		LowerCase => (&runtime::TEXT_CHANGE_CASE, &[false]),
 		Trim => (&runtime::TEXT_TRIM, &[true, true]),
@@ -171,6 +180,10 @@ fn runtime_function(operation: StringOperation) -> Result<(&'static Function, &'
 		Repeat => (&runtime::TEXT_REPEAT, &[]),
 		PadStart => (&runtime::TEXT_PAD, &[true]),
 		PadEnd => (&runtime::TEXT_PAD, &[false]),
-		_ => return unsupported(format_args!("the operation {operation}")),
-	})
+		CodePoints => (&runtime::TEXT_CODE_POINTS, &[]),
+		Characters => (&runtime::TEXT_CHARACTERS, &[]),
+		Split => (&runtime::TEXT_SPLIT, &[]),
+		Join => (&runtime::TEXT_JOIN, &[]),
+		Utf8Length => unreachable!("the header holds it"),
+	}
 }

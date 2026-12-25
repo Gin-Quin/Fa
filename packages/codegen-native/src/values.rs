@@ -34,17 +34,16 @@ impl Body<'_, '_> {
 			}
 			Value::Call(call) => {
 				let from = self.result_type(call);
-				if from == to {
-					self.call_into(call, target)
-				} else if Layout::of(from).scalar.is_some() {
+				if from != to && Layout::of(from).scalar.is_some() {
 					let result = self.call(call, None)?.expect("a result");
-					self.writer.store_as(result, from, to, target)
-				} else {
-					let result = self.writer.temporary(from);
-					self.call_into(call, &result)?;
-					(self.writer).transfer(Transfer::Move, from, &result, to, target)?;
-					self.writer.release(from, &result)
+					return self.writer.store_as(result, from, to, target);
 				}
+				self.store_result(from, to, target, |body, place| {
+					body.call(call, Some(place)).map(|_| ())
+				})
+			}
+			Value::Transform(operation, operands) => {
+				self.transform(*operation, operands, to, target)
 			}
 			Value::Slice(operands) if !self.is_text(&operands[0]) => {
 				self.slice(operands, to, target)
@@ -83,8 +82,21 @@ impl Body<'_, '_> {
 		}
 	}
 
-	fn call_into(&mut self, call: &fa_ir::Call, target: &Word) -> Result<()> {
-		self.call(call, Some(target)).map(|_| ())
+	/// Writes a result of type `from`, which `write` gives, as a value of `to`.
+	pub fn store_result(
+		&mut self,
+		from: &Type,
+		to: &Type,
+		target: &Word,
+		write: impl FnOnce(&mut Self, &Word) -> Result<()>,
+	) -> Result<()> {
+		if from == to {
+			return write(self, target);
+		}
+		let result = self.writer.temporary(from);
+		write(self, &result)?;
+		(self.writer).transfer(Transfer::Move, from, &result, to, target)?;
+		self.writer.release(from, &result)
 	}
 
 	/// The result of an operation on scalars, with its own type.
@@ -132,7 +144,6 @@ impl Body<'_, '_> {
 				overflow,
 			} => self.binary(to, *operator, left, right, overflow),
 			Value::Slice(operands) => self.text_slice(operands),
-			Value::Transform(operation, operands) => self.transform(*operation, operands),
 			_ => unsupported(format_args!("the value {value:?}")),
 		}
 	}

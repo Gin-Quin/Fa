@@ -18,7 +18,7 @@ pub unsafe extern "C" fn fa_encode_utf8(text: Text, target: &mut MaybeUninit<Arr
 	// SAFETY: the caller lends the string.
 	let mut encoded = unsafe { bytes(text) }.to_vec();
 	replace_surrogates(&mut encoded);
-	target.write(Array::of_bytes(&encoded));
+	target.write(Array::of(&encoded));
 }
 
 /// The text of bytes in UTF-8. Otherwise writes the position of the first byte that is not, and
@@ -29,7 +29,7 @@ pub unsafe extern "C" fn fa_encode_utf8(text: Text, target: &mut MaybeUninit<Arr
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_decode_utf8(data: &Array, position: &mut MaybeUninit<usize>) -> Text {
 	// SAFETY: the caller lends the bytes.
-	let bytes = unsafe { data.bytes() };
+	let bytes = unsafe { data.as_slice() };
 	match str::from_utf8(bytes) {
 		Ok(_) => join([bytes, &[]]),
 		Err(error) => {
@@ -46,7 +46,7 @@ pub unsafe extern "C" fn fa_decode_utf8(data: &Array, position: &mut MaybeUninit
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_decode_utf8_lossy(data: &Array) -> Text {
 	// SAFETY: the caller lends the bytes.
-	let text = String::from_utf8_lossy(unsafe { data.bytes() });
+	let text = String::from_utf8_lossy(unsafe { data.as_slice() });
 	join([text.as_bytes(), &[]])
 }
 
@@ -68,14 +68,14 @@ mod tests {
 			fa_encode_utf8(text, &mut target);
 			fa_text_release(text);
 			let array = target.assume_init();
-			assert_eq!(array.bytes(), "a\u{fffd}é".as_bytes());
+			assert_eq!(array.as_slice::<u8>(), "a\u{fffd}é".as_bytes());
 			fa_release(array.block());
 		}
 	}
 
 	/// The text of the bytes, or the position of the first invalid one, then the lossy text.
 	fn decoded(data: &[u8]) -> (Result<Vec<u8>, usize>, Vec<u8>) {
-		let array = Array::of_bytes(data);
+		let array = Array::of(data);
 		let mut position = MaybeUninit::uninit();
 		// SAFETY: the array and the strings are new, each released once.
 		unsafe {

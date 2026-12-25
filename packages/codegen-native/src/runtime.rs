@@ -92,6 +92,11 @@ pub const TEXT_PAD: Function = function(
 	&[POINTER, WORD, POINTER, BOOLEAN],
 );
 
+pub const TEXT_CODE_POINTS: Function = function("fa_text_code_points", None, &[POINTER, POINTER]);
+pub const TEXT_CHARACTERS: Function = function("fa_text_characters", None, &[POINTER, POINTER]);
+pub const TEXT_SPLIT: Function = function("fa_text_split", None, &[POINTER, POINTER, POINTER]);
+pub const TEXT_JOIN: Function = function("fa_text_join", Some(POINTER), &[POINTER, POINTER]);
+
 pub const PRINT_LITERAL: Function = function("fa_print_literal", None, &[POINTER, WORD]);
 pub const PRINT_TEXT: Function = function("fa_print_text", None, &[POINTER]);
 pub const PRINT_QUOTED_TEXT: Function = function("fa_print_quoted_text", None, &[POINTER]);

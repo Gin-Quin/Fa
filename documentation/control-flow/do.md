@@ -44,7 +44,7 @@ A `do` block is part of the function that contains it, so `return`, `break` and 
 
 ```fa
 function findFirstEven = (numbers: Array<Integer>): Integer? => {
-	let result = do {
+	let result: Integer? = do {
 		for number in numbers {
 			if number %% 2 == 0 {
 				return number -- returns from findFirstEven, not from the block

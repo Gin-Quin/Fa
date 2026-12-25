@@ -296,7 +296,7 @@ type MyUnion = Union {
 	}
 }
 
-let foo = MyUnion.SomeObject {
+let foo: MyUnion = MyUnion.SomeObject {
 	baz = "hello"
 	qux = 42
 }

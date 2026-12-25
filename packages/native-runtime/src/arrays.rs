@@ -60,8 +60,7 @@ impl Array {
 		unsafe { slice::from_raw_parts_mut(self.items.cast(), self.length * item_size) }
 	}
 
-	#[cfg(test)]
-	pub(crate) fn block(self) -> *mut u8 {
+	pub(crate) fn block(&self) -> *mut u8 {
 		self.items
 	}
 }

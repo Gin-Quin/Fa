@@ -1,0 +1,6 @@
+-- target: bun
+mutable growing: GrowingArray<Integer> = [10, 20]
+use start = growing[0]
+growing.push(30)
+start = 11
+console.log(growing, start) -- prints: [11, 20, 30] 11

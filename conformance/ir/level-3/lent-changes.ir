@@ -1,0 +1,36 @@
+-- prints: { id = 1, name = "a!", items = [{ id = 2, name = "b!" }], best = 3 }
+-- prints: { id = 1, name = "a!!", items = [{ id = 2, name = "b!!" }], best = 3 }
+-- prints: failed
+-- prints: 8
+file "main.fa"
+entry main
+
+function mark(mut data: { name: String, items: Array<{ name: String }>, best: Int53? }): Void throws String {
+	data.name = concatenate(data.name, "!")
+	data.items[0].name = concatenate(data.items[0].name, "!")
+	local long: Boolean = equal(data.name, "a!!")
+	if long {
+		throw "failed"
+	}
+}
+
+function raise(mut value: Int53 | String): Void {
+	value = 8
+}
+
+function main(): Void {
+	local item: { id: Int53, name: String } = record(2, "b")
+	local items: Array<{ id: Int53, name: String }> = array(move(item))
+	local data: { id: Int53, name: String, items: Array<{ id: Int53, name: String }>, best: Int8 } = record(1, "a", move(items), 3)
+	do {
+		call mark(borrow(data))
+		call console.log(data)
+		call mark(borrow(data))
+	} catch error: String {
+		call console.log(data)
+		call console.log(error)
+	}
+	local number: Int53 = 7
+	call raise(borrow(number))
+	call console.log(number)
+}

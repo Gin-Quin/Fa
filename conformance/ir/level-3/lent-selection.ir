@@ -1,0 +1,55 @@
+-- prints: { id = 1, point = { x = 5, y = 2 }, tags = ["a", "z"], name = "héllo" }
+-- prints: llo hé hé
+-- prints: é
+-- prints: none
+file "main.fa"
+entry main
+
+function x(self: { point: { x: Int53, y: Int53 } }): Selection<{ x: Int53, y: Int53 }, Int53> {
+	local selected: Selection<{ x: Int53, y: Int53 }, Int53> = select(self.point, self.point.x)
+	return selected
+}
+
+function last(self: { tags: Array<String> }): Selection<Array<String>, String> {
+	local end: Int53 = length(self.tags)
+	local index: Int53 = subtract(end, 1)
+	local selected: Selection<Array<String>, String> = select(self.tags, self.tags[index])
+	return selected
+}
+
+function part(text: String, start: Int53, end: Int53): Selection<String, String> {
+	borrow word: String = text[view:start:end]
+	local selected: Selection<String, String> = select(text, word)
+	return selected
+}
+
+function find(text: String, found: Boolean): OptionalSelection<String, String> {
+	local selected: OptionalSelection<String, String> = select(text, guarded(found, text[view:1:2]))
+	return selected
+}
+
+function main(): Void {
+	local tags: Array<String> = array("a", "b")
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local data: { id: Int53, point: { x: Int53, y: Int53 }, tags: Array<String>, name: String } = record(1, point, tags, "héllo")
+	local first: Selection<{ x: Int53, y: Int53 }, Int53> = call x(data)
+	resolve inline: Int53 = data.point from first
+	inline = 5
+	local second: Selection<Array<String>, String> = call last(data)
+	resolve item: String = data.tags from second
+	item = "z"
+	call console.log(data)
+	local start: Selection<String, String> = call part(data.name, 0, 2)
+	resolve word: String = data.name from start
+	borrow kept: String = word
+	local copied: String = word
+	local end: Selection<String, String> = call part(data.name, 2, 5)
+	reselect word = data.name from end
+	call console.log(word, kept, copied)
+	local hit: OptionalSelection<String, String> = call find(data.name, true)
+	resolve letter: String? = data.name from hit
+	call console.log(letter)
+	local miss: OptionalSelection<String, String> = call find(data.name, false)
+	reselect letter = data.name from miss
+	call console.log(letter)
+}

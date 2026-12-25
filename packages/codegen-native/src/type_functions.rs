@@ -8,7 +8,7 @@ use std::fmt::{self, Display, Formatter};
 use fa_ir::{Kind, Type};
 
 use crate::integers::Bounded;
-use crate::layout::{Layout, Number, TAG, field_offset, integers, payload_offset};
+use crate::layout::{Layout, Number, TAG, VIEW_OFFSET, field_offset, integers, payload_offset};
 use crate::llvm::{BOOLEAN, Word, quoted};
 use crate::module::{Module, Writer};
 use crate::printing::Context;
@@ -22,6 +22,9 @@ pub enum TypeFunction {
 	Transfer(Transfer, Type, Type),
 	/// Gives back the blocks of a value. The place still holds the bits. `void (ptr value)`.
 	Release(Type),
+	/// Gives back the blocks that a value of the first type needed when it was lent as the second
+	/// one. `void (ptr lent)`.
+	ReleaseLent(Type, Type),
 	/// Negative, zero or positive, as an item comes before, with or after another one in a sorted
 	/// array. `i32 (ptr left, ptr right)`.
 	Order(Type),
@@ -40,6 +43,11 @@ pub enum Transfer {
 	Copy,
 	/// The target takes what it needs from the source, where zeros replace it.
 	Move,
+	/// The target shares the blocks of the source, which keeps them. `ReleaseLent` ends the loan.
+	Lend,
+	/// The source replaces the value that it was lent. The target keeps the fields that the source
+	/// does not have.
+	Return,
 }
 
 /// The name of the function in the module.
@@ -48,7 +56,10 @@ impl Display for TypeFunction {
 		let name = match self {
 			Self::Transfer(Transfer::Copy, from, to) => format!("copy {from} to {to}"),
 			Self::Transfer(Transfer::Move, from, to) => format!("move {from} to {to}"),
+			Self::Transfer(Transfer::Lend, from, to) => format!("lend {from} as {to}"),
+			Self::Transfer(Transfer::Return, from, to) => format!("return {from} as {to}"),
 			Self::Release(value_type) => format!("release {value_type}"),
+			Self::ReleaseLent(from, to) => format!("release {from} lent as {to}"),
 			Self::Order(value_type) => format!("order {value_type}"),
 			Self::Equal(left, right) => format!("equal {left} and {right}"),
 			Self::Print(Context::Alone, value_type) => format!("print {value_type}"),
@@ -71,6 +82,11 @@ impl TypeFunction {
 			}
 			Self::Release(value_type) => {
 				writer.release_parts(value_type, &first)?;
+				writer.close("ret void");
+				("void", first.to_string())
+			}
+			Self::ReleaseLent(from, to) => {
+				writer.release_lent_parts(from, to, &first)?;
 				writer.close("ret void");
 				("void", first.to_string())
 			}
@@ -146,7 +162,44 @@ impl Writer<'_, '_> {
 				(member.data().into_iter()).try_for_each(|data| self.release(data, address))
 			}
 			Type::Array(_) | Type::Bytes => self.release_items(value_type, address),
+			Type::Selection(selection) => {
+				let view = self.offset(address, VIEW_OFFSET);
+				self.release(&selection.item, &view)
+			}
 			_ => unsupported(format_args!("the release of {value_type}")),
+		}
+	}
+
+	/// Ends the loan of a value of `from`, which the place at `address` holds as a value of `to`.
+	pub fn release_lent(&mut self, from: &Type, to: &Type, address: &Word) -> Result<()> {
+		if !lends_in_new_blocks(from, to) {
+			return Ok(());
+		}
+		let function = TypeFunction::ReleaseLent(from.clone(), to.clone());
+		self.call_type_function(function, &[address])
+	}
+
+	fn release_lent_parts(&mut self, from: &Type, to: &Type, address: &Word) -> Result<()> {
+		match (from, to) {
+			(_, Type::Union(_)) => self.each_alternative(to, address, |writer, part, payload| {
+				let given = from.shared(to).find(|(_, paired)| *paired == part);
+				given.map_or(Ok(()), |(given, _)| {
+					writer.release_lent(given, part, payload)
+				})
+			}),
+			(Type::Union(_), _) => (from.shared(to))
+				.try_for_each(|(given, part)| self.release_lent(given, part, address)),
+			(Type::Record(given), Type::Record(fields)) => (fields.iter().enumerate())
+				.try_for_each(|(index, field)| {
+					let position = field.position_in(given, index).expect("validated loan");
+					let part = self.offset(address, field_offset(fields, index));
+					let given = &given[position].value_type;
+					self.release_lent(given, &field.value_type, &part)
+				}),
+			(Type::Tagged(given), Type::Tagged(member)) => (given.data().into_iter())
+				.zip(member.data())
+				.try_for_each(|(given, data)| self.release_lent(given, data, address)),
+			_ => self.release_lent_items(from, to, address),
 		}
 	}
 
@@ -165,13 +218,13 @@ impl Writer<'_, '_> {
 			match transfer {
 				Transfer::Copy => value = self.copy(value, from)?,
 				Transfer::Move if before.managed => self.clear(source, before.size),
-				Transfer::Move => {}
+				Transfer::Move | Transfer::Lend | Transfer::Return => {}
 			}
 			return self.store_as(value, from, to, target);
 		}
-		if from == to && (transfer == Transfer::Move || !before.managed) {
+		if from == to && (transfer != Transfer::Copy || !before.managed) {
 			self.copy_bytes(source, target, before.size);
-			if before.managed {
+			if before.managed && transfer == Transfer::Move {
 				self.clear(source, before.size);
 			}
 			return Ok(());
@@ -191,7 +244,7 @@ impl Writer<'_, '_> {
 		match (from, to) {
 			(Type::Union(_), _) => self.each_alternative(from, source, |writer, part, payload| {
 				// The checker proved that the value does not hold an alternative without a pair.
-				match pair(from, part, to) {
+				match pair(transfer, from, part, to) {
 					Some(_) => writer.transfer(transfer, part, payload, to, target),
 					None => {
 						writer.close("unreachable");
@@ -200,7 +253,7 @@ impl Writer<'_, '_> {
 				}
 			}),
 			(_, Type::Union(alternatives)) => {
-				let Some(tag) = pair(from, from, to) else {
+				let Some(tag) = pair(transfer, from, from, to) else {
 					return unsupported(format_args!("storing {from} in {to}"));
 				};
 				self.store(&Word::new(TAG, tag), target);
@@ -209,7 +262,11 @@ impl Writer<'_, '_> {
 			}
 			(Type::Record(given), Type::Record(fields)) => (fields.iter().enumerate())
 				.try_for_each(|(index, field)| {
-					let position = field.position_in(given, index).expect("validated store");
+					let position = match field.position_in(given, index) {
+						Some(position) => position,
+						None if transfer == Transfer::Return => return Ok(()),
+						None => unreachable!("validated store"),
+					};
 					let source = self.offset(source, field_offset(given, position));
 					let target = self.offset(target, field_offset(fields, index));
 					let given = &given[position].value_type;
@@ -221,6 +278,12 @@ impl Writer<'_, '_> {
 			},
 			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
 				self.transfer_items(transfer, from, source, to, target)
+			}
+			(Type::Selection(selection), Type::Selection(_)) => {
+				self.copy_bytes(source, target, VIEW_OFFSET);
+				let [source, target] = [source, target].map(|side| self.offset(side, VIEW_OFFSET));
+				let item = &selection.item;
+				self.transfer(transfer, item, &source, item, &target)
 			}
 			_ => unsupported(format_args!("storing {from} in {to}")),
 		}
@@ -255,7 +318,7 @@ impl Writer<'_, '_> {
 			self.store(&value, target);
 			return Ok(());
 		};
-		let Some(tag) = pair(from, from, to) else {
+		let Some(tag) = pair(Transfer::Copy, from, from, to) else {
 			return unsupported(format_args!("storing {from} in {to}"));
 		};
 		// The value decides between two integer alternatives.
@@ -377,9 +440,34 @@ fn tag_of(union: &Type, kind: Kind<'_>) -> Option<usize> {
 }
 
 /// The tag in `to` of what an alternative of `from` becomes.
-fn pair(from: &Type, alternative: &Type, to: &Type) -> Option<usize> {
+fn pair(transfer: Transfer, from: &Type, alternative: &Type, to: &Type) -> Option<usize> {
 	let (_, paired) = (from.shared(to)).find(|(given, _)| *given == alternative)?;
-	let accepted = paired.accepts(alternative);
+	// A value that returns was lent by the type that accepts it.
+	let accepted = match transfer {
+		Transfer::Return => alternative.accepts(paired),
+		_ => paired.accepts(alternative),
+	};
 	let tag = (to.alternatives().iter()).position(|candidate| candidate == paired);
 	tag.filter(|_| accepted)
+}
+
+/// Whether a loan in another type needs blocks of its own: those of an array whose items change.
+fn lends_in_new_blocks(from: &Type, to: &Type) -> bool {
+	if from == to {
+		return false;
+	}
+	(from.shared(to)).any(|(given, part)| match (given, part) {
+		(Type::Array(_) | Type::Bytes, _) => given != part,
+		(Type::Record(given), Type::Record(fields)) => {
+			(fields.iter().enumerate()).any(|(index, field)| {
+				(field.position_in(given, index)).is_some_and(|position| {
+					lends_in_new_blocks(&given[position].value_type, &field.value_type)
+				})
+			})
+		}
+		(Type::Tagged(given), Type::Tagged(member)) => (given.data().into_iter())
+			.zip(member.data())
+			.any(|(given, data)| lends_in_new_blocks(given, data)),
+		_ => false,
+	})
 }

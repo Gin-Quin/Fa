@@ -130,7 +130,7 @@ impl<'a> Body<'_, 'a> {
 		let indices: Vec<_> = (change.indices.iter())
 			.map(|index| self.index(index))
 			.collect::<Result<_>>()?;
-		let (address, array_type) = self.locate(change.place)?;
+		let (address, array_type) = self.designate(change.place)?;
 		let writer = &mut self.writer;
 		let array = writer.payload(array_type, &address);
 		match (change.method, indices.as_slice(), new) {
@@ -262,6 +262,9 @@ impl Writer<'_, '_> {
 		to: &Type,
 		target: &Word,
 	) -> Result<()> {
+		if transfer == Transfer::Return {
+			return self.return_items(from, source, to, target);
+		}
 		let (given, item) = (item_type(from), item_type(to));
 		let length = self.length(source);
 		self.create_items(item, &length, target);
@@ -270,6 +273,19 @@ impl Writer<'_, '_> {
 			let target = writer.item(target, item, position);
 			writer.transfer(transfer, given, &source, item, &target)
 		})
+	}
+
+	/// Gives back to an array the items that were lent in a block of their own.
+	fn return_items(&mut self, from: &Type, source: &Word, to: &Type, target: &Word) -> Result<()> {
+		let (lent, item) = (item_type(from), item_type(to));
+		let length = self.length(source);
+		self.each_position(&length, |writer, position| {
+			let source = writer.item(source, lent, position);
+			let target = writer.item(target, item, position);
+			writer.transfer(Transfer::Return, lent, &source, item, &target)
+		})?;
+		self.release_block(source);
+		Ok(())
 	}
 
 	/// The place of a new last item, which holds anything.
@@ -420,8 +436,24 @@ impl Writer<'_, '_> {
 				writer.release(item, &place)
 			})?;
 		}
+		self.release_block(array);
+		Ok(())
+	}
+
+	fn release_block(&mut self, array: &Word) {
 		let items = self.load(Machine::Pointer, array);
 		self.call(&runtime::RELEASE, &[items]);
+	}
+
+	/// Ends the loan of an array whose items were lent as items of another type.
+	pub fn release_lent_items(&mut self, from: &Type, to: &Type, array: &Word) -> Result<()> {
+		let (given, item) = (item_type(from), item_type(to));
+		let length = self.length(array);
+		self.each_position(&length, |writer, position| {
+			let place = writer.item(array, item, position);
+			writer.release_lent(given, item, &place)
+		})?;
+		self.release_block(array);
 		Ok(())
 	}
 

@@ -1,6 +1,8 @@
 //! The places and the operands of the IR: finding a value, reading it and giving it to a new
 //! owner.
 
+use std::borrow::Cow;
+
 use fa_ir::{Constant, Kind, Operand, PathStep, Place, Type};
 
 use crate::floats::is_float;
@@ -11,18 +13,30 @@ use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
 
 impl<'a> Body<'_, 'a> {
-	/// The address of a place and the type of what it holds.
+	/// The address of a value to read and the type of what stands there. An optional reference to
+	/// nothing reads as `none`.
 	pub fn locate(&mut self, place: &Place) -> Result<(Word, &'a Type)> {
-		let mut address = self.address(place.local);
+		let (address, stored) = self.designate(place)?;
+		let declared = &self.function.local(place.local).value_type;
+		if place.path.is_empty() && declared.has_none() && !stored.has_none() {
+			return Ok((self.read_optional(&address, stored, declared)?, declared));
+		}
+		Ok((address, stored))
+	}
+
+	/// The address of the storage of a place and the type of what stands there.
+	pub fn designate(&mut self, place: &Place) -> Result<(Word, &'a Type)> {
+		// The first step counts the fields of the declared type.
 		let mut current = &self.function.local(place.local).value_type;
+		let (mut address, mut stored) = self.storage(place.local);
 		for step in &place.path {
+			let (record, selected) = step.resolve(current).expect("validated place");
 			if let PathStep::Shared { tags, name } = step {
-				address = self.locate_shared(current, &address, tags, name)?;
-				current = step.resolve(current).expect("validated place").1;
+				address = self.locate_shared(stored, &address, tags, name)?;
+				(current, stored) = (selected, selected);
 				continue;
 			}
-			let (record, selected) = step.resolve(current).expect("validated place");
-			address = self.writer.payload(current, &address);
+			address = self.writer.payload(stored, &address);
 			address = match (step, record.value_type) {
 				(PathStep::Position(position), Type::Record(fields)) => {
 					let index = position - record.offset;
@@ -38,9 +52,9 @@ impl<'a> Body<'_, 'a> {
 				}
 				_ => return unsupported(format_args!("the step {step:?} in {current}")),
 			};
-			current = selected;
+			(current, stored) = (selected, selected);
 		}
-		Ok((address, current))
+		Ok((address, stored))
 	}
 
 	/// The address of a field that the objects of several members have. Each one has its own
@@ -102,16 +116,18 @@ impl<'a> Body<'_, 'a> {
 		}
 	}
 
-	/// The address of an operand that is only read, with its own type. A constant gets a slot.
-	pub fn lend(&mut self, operand: &Operand) -> Result<Word> {
+	/// The address of an operand that is only read and the type of what stands there. A constant
+	/// gets a slot.
+	pub fn lend(&mut self, operand: &Operand) -> Result<(Word, Cow<'a, Type>)> {
 		if let Operand::Constant(constant) = operand {
 			let value_type = constant.value_type();
 			let slot = self.writer.temporary(&value_type);
 			self.store_constant(constant, &value_type, &slot)?;
-			return Ok(slot);
+			return Ok((slot, Cow::Owned(value_type)));
 		}
 		let place = operand.place().expect("a list is only an argument");
-		Ok(self.locate(place)?.0)
+		let (address, stored) = self.locate(place)?;
+		Ok((address, Cow::Borrowed(stored)))
 	}
 
 	/// The value of a scalar operand, which its place still owns.

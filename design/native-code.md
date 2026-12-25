@@ -52,6 +52,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |
 | Function | `{ code, environment }` |
 | `Rec<n>` | A pointer to a heap block that holds the entry `n` of the layout table |
+| Selection | [Where the selected place stands](#references), in an `i64`, then the value of a view when the item can be one |
 
 A **scalar** is a number, a Boolean, a string, a `BigInt` or a `Rec<n>`: a value that one register holds. Every other value is an **aggregate** and is always handled through its address.
 
@@ -136,17 +137,35 @@ The [ownership pass](lowering.md#5-ownership) writes every copy, move and destru
 
 - **Copy.** A plain read of a stored value and `copy` give an independent value. An unmanaged value is copied bit by bit.
 - **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item. A constructor [reads its other operands first](../conformance/ir/level-3/move-beside-read.ir). An array that changes its item type gets a new block, and the source keeps the old one until its release.
-- **Borrow and view.** The address is passed when both sides have the same type. Another type gets a temporary with a copy of the value, released when the call ends.
+- **Lend.** A borrowed argument and a view give the address of the value when both sides have the same type. For another type, a temporary shares the blocks of the value: only an array whose item type changes needs a new one, released when the loan ends.
 - **Parameter given another value.** A borrowed parameter that the body [assigns as a whole](../conformance/ir/level-0/parameters-are-copies.ir) starts as a copy that the function owns.
 - **Release.** At each exit of a block, each owned managed local declared so far is released, last first. An assignment releases the previous value after it has computed the new one.
 
-A `mut` parameter of a narrower type receives a temporary too. Its fields are written back when the call ends, whether it succeeds or fails. The [exclusive access](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12) of the argument makes this copy invisible.
+A `mut` parameter of another type receives a temporary too. The owner [takes its contents back](../conformance/ir/level-3/lent-changes.ir) when the call ends, whether it succeeds or fails, and keeps the fields that the parameter does not have. An array takes its items back one by one, because the checker refuses a change of its length through another item type. The [exclusive access](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12) of the argument makes this temporary invisible.
 
 A local with a registered destructor also has a flag, since a destructor must run on a value that owns no memory. `defer_drop` and `drop_if_live` test it. A move or a drop clears it.
 
+### References
+
+A local reference is a slot that holds the address of a place. Reading or writing the reference uses that address, with the type of the place.
+
+- **Nothing.** An optional reference to nothing holds null and reads as `none`. When the place itself can hold `none`, it holds the address of a constant `none`, so that every read has a value.
+- **A view** has no place in its owner. The reference keeps it in a second slot and designates this slot. The view of an array is a [header](#arrays) without a block, and that of a string is a new text that the reference owns.
+
+A [selection](intermediate-representation.md#references-returned-by-a-function) carries the place through a return, in one integer:
+
+| Integer | Selected place |
+| --- | --- |
+| 0 | Nothing |
+| Positive | Its address, in a block of the owner |
+| Negative | The complement of its offset inside the owner itself |
+| The smallest one | A view, which follows |
+
+The caller adds an offset to the address of its own value.
+
 ### Type functions
 
-Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy and a move take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal.
+Copy, move, release, equality, order, hash and printing depend on the type. The generator writes one internal function per operation and type the first time it needs it. They all walk a type the same way: fields of a record, active alternative of a union, items of a collection. A copy, a move and a loan take two types, that of the source and that of the destination, so they also convert. An equality takes the types of its two sides and tests each pair of alternatives that can be equal.
 
 A chain of recursive values must not use the stack. The release of a `Rec<n>` block goes through the runtime, which keeps the blocks still to visit in a list. A copy does the same. The children registered by `defer_child` wait in another list, which the outermost destructor empties.
 

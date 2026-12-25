@@ -1,0 +1,367 @@
+//! The local references of the IR: `design/native-code.md`, section 5.
+//!
+//! A reference holds the address of a place. A view of a string or of an array has no place, so
+//! its reference holds the value too, and its own address.
+
+use fa_ir::{LocalId, Operand, PathStep, Place, Selected, Selection, Type};
+
+use crate::calls::Ending;
+use crate::function::Body;
+use crate::layout::{Layout, SELECTED, VIEW_OFFSET, has_views};
+use crate::llvm::{BOOLEAN, Machine, Word};
+use crate::type_functions::Transfer;
+use crate::unsupported::{Result, unsupported};
+
+#[derive(Clone)]
+pub struct Reference<'a> {
+	/// The slot of the address, null for a reference to nothing. When the place itself can hold
+	/// `none`, a reference to nothing designates a constant `none`.
+	address: Word,
+	/// The type of what stands in the place. That of the local can add `none`, or leave out
+	/// alternatives that the value does not have.
+	stored: &'a Type,
+	/// The slot of a view, when the reference can designate one.
+	view: Option<Word>,
+}
+
+/// What a place designates.
+enum Target<'a> {
+	/// The address of a storage and its type.
+	Place(Word, &'a Type),
+	/// The address of a value that its reader copies.
+	View(Word),
+}
+
+/// In a selection: a view, which follows. Zero selects nothing, a positive number is an address
+/// and another negative one is the complement of an offset in the owner.
+const VIEW: i64 = i64::MIN;
+
+impl<'a> Body<'_, 'a> {
+	/// The address of what a local designates or holds, and the type of what stands there.
+	pub fn storage(&mut self, local: LocalId) -> (Word, &'a Type) {
+		match self.references.get(&local) {
+			Some(reference) => {
+				let address = self.writer.load(Machine::Pointer, &reference.address);
+				(address, reference.stored)
+			}
+			None => {
+				let value_type = &self.function.local(local).value_type;
+				(self.address(local), value_type)
+			}
+		}
+	}
+
+	/// The type of what stands in a place.
+	pub fn stored_type(&self, place: &Place) -> &'a Type {
+		match self.references.get(&place.local) {
+			Some(reference) if place.path.is_empty() => reference.stored,
+			_ => place.value_type(self.function).expect("validated place"),
+		}
+	}
+
+	/// The value of an optional reference whose place cannot hold `none`. It shares the blocks of
+	/// the place.
+	pub fn read_optional(
+		&mut self,
+		address: &Word,
+		stored: &Type,
+		declared: &Type,
+	) -> Result<Word> {
+		let slot = self.writer.temporary(declared);
+		let present = (self.writer).result(BOOLEAN, format_args!("icmp ne {address}, null"));
+		self.writer.choose(present, |writer, present| {
+			if present {
+				writer.transfer(Transfer::Lend, stored, address, declared, &slot)
+			} else {
+				writer.store_empty(&Type::None, declared, &slot)
+			}
+		})?;
+		Ok(slot)
+	}
+
+	/// Declares a reference that will designate places like this one.
+	pub fn declare_alias(&mut self, local: LocalId, place: &Place) {
+		let declared = &self.function.local(local).value_type;
+		let source = self.stored_type(place);
+		let stored = match (source, declared.kind()) {
+			(Type::Union(_), Some(kind)) => source.alternative(kind).expect("validated alias"),
+			_ => source,
+		};
+		let can_view = match place.path.last() {
+			Some(step) => matches!(step, PathStep::View(_)),
+			None => (self.references.get(&place.local)).is_some_and(|from| from.view.is_some()),
+		};
+		self.declare_reference(local, stored, can_view);
+	}
+
+	/// Declares a reference that a selection gives.
+	pub fn declare_selected(&mut self, local: LocalId, selection: &Operand) {
+		let selection = self.selection_type(selection);
+		self.declare_reference(local, &selection.item, has_views(&selection.item));
+	}
+
+	fn selection_type(&self, selection: &Operand) -> &'a Selection {
+		let place = selection.place().expect("a selection is not a constant");
+		let Some(Type::Selection(selection)) = place.value_type(self.function) else {
+			unreachable!("validated selection");
+		};
+		selection
+	}
+
+	fn declare_reference(&mut self, local: LocalId, stored: &'a Type, can_view: bool) {
+		let view = can_view.then(|| self.writer.temporary(stored));
+		// The string of a view belongs to the reference.
+		if let (Some(slot), Type::String) = (&view, stored) {
+			self.writer.clear(slot, Layout::of(stored).size);
+			self.at_exit(Ending::Release(stored, slot.clone()));
+		}
+		let name = &self.function.local(local).name;
+		let reference = Reference {
+			address: (self.writer).pointer_slot(name),
+			stored,
+			view,
+		};
+		self.references.insert(local, reference);
+	}
+
+	/// Makes a reference designate a place, or nothing when the guard is false.
+	pub fn point(&mut self, local: LocalId, place: &Place, guard: Option<&Operand>) -> Result<()> {
+		let Some(guard) = guard else {
+			return self.point_to(local, place);
+		};
+		let guard = self.read(guard, &Type::Boolean)?;
+		self.choose(&guard, |body, present| {
+			if present {
+				return body.point_to(local, place);
+			}
+			body.point_nowhere(local);
+			Ok(())
+		})
+	}
+
+	pub fn point_nowhere(&mut self, local: LocalId) {
+		let Reference {
+			address, stored, ..
+		} = self.references[&local].clone();
+		let nowhere = self.nowhere(stored);
+		self.writer.store(&nowhere, &address);
+	}
+
+	/// What a reference to nothing holds.
+	fn nowhere(&mut self, stored: &Type) -> Word {
+		if stored.has_none() {
+			self.writer.module.none(stored)
+		} else {
+			Word::pointer("null")
+		}
+	}
+
+	fn point_to(&mut self, local: LocalId, place: &Place) -> Result<()> {
+		let Reference {
+			address,
+			stored,
+			view: slot,
+		} = self.references[&local].clone();
+		self.each_target(place, |body, target| {
+			let designated = match (target, &slot) {
+				(Target::Place(place, source), _) => body.narrow(place, source, stored)?,
+				(Target::View(view), Some(slot)) => {
+					body.keep_view(stored, &view, slot)?;
+					slot.clone()
+				}
+				(Target::View(_), None) => return unsupported("a reference that becomes a view"),
+			};
+			body.writer.store(&designated, &address);
+			Ok(())
+		})
+	}
+
+	/// Runs `write` for what a place designates. The program decides whether a reference
+	/// designates a view, so `write` then runs for both.
+	fn each_target(
+		&mut self,
+		place: &Place,
+		mut write: impl FnMut(&mut Self, Target<'a>) -> Result<()>,
+	) -> Result<()> {
+		if let Some(PathStep::View(bounds)) = place.path.last() {
+			let mut owner = place.clone();
+			owner.path.pop();
+			if let Type::String = self.stored_type(&owner) {
+				return self
+					.with_text_view(owner, bounds, |body, view| write(body, Target::View(view)));
+			}
+			let (view, _) = self.designate(place)?;
+			return write(self, Target::View(view));
+		}
+		let (address, stored) = self.designate(place)?;
+		let reference = self.references.get(&place.local);
+		let view = reference.and_then(|reference| reference.view.clone());
+		let (Some(view), true) = (view, place.path.is_empty()) else {
+			return write(self, Target::Place(address, stored));
+		};
+		let is_view =
+			(self.writer).result(BOOLEAN, format_args!("icmp eq {address}, {}", view.name));
+		self.choose(&is_view, |body, is_view| {
+			let target = match is_view {
+				true => Target::View(view.clone()),
+				false => Target::Place(address.clone(), stored),
+			};
+			write(body, target)
+		})
+	}
+
+	/// Runs `write` with a string that holds a part of another one.
+	fn with_text_view(
+		&mut self,
+		text: Place,
+		[start, end]: &[Operand; 2],
+		write: impl FnOnce(&mut Self, Word) -> Result<()>,
+	) -> Result<()> {
+		let part = [Operand::Place(text), start.clone(), end.clone()];
+		let (part, value_type) = self.text_slice(&part)?;
+		let slot = self.writer.temporary(&value_type);
+		self.writer.store(&part, &slot);
+		write(self, slot.clone())?;
+		self.writer.release(&value_type, &slot)
+	}
+
+	/// Replaces the view of a reference by the one at an address.
+	fn keep_view(&mut self, value_type: &Type, view: &Word, slot: &Word) -> Result<()> {
+		let new = self.writer.temporary(value_type);
+		self.copy_view(value_type, view, &new)?;
+		if let Type::String = value_type {
+			self.writer.release(value_type, slot)?;
+		}
+		(self.writer).copy_bytes(&new, slot, Layout::of(value_type).size);
+		Ok(())
+	}
+
+	/// Another holder of a view: of the string that it is, or of the items that it shows.
+	fn copy_view(&mut self, value_type: &Type, view: &Word, target: &Word) -> Result<()> {
+		let transfer = match value_type {
+			Type::String => Transfer::Copy,
+			_ => Transfer::Lend,
+		};
+		(self.writer).transfer(transfer, value_type, view, value_type, target)
+	}
+
+	/// The address of a value in the type of a reference, from that of its place.
+	fn narrow(&mut self, address: Word, source: &Type, stored: &Type) -> Result<Word> {
+		match (source, stored) {
+			_ if source == stored => Ok(address),
+			(Type::Union(_), _) if source.alternatives().contains(stored) => {
+				Ok(self.writer.payload(source, &address))
+			}
+			_ => unsupported(format_args!("a reference to {stored} in {source}")),
+		}
+	}
+
+	/// Writes the selection of a place, or of nothing.
+	pub fn select(&mut self, selected: Option<&Selected>, to: &Type, target: &Word) -> Result<()> {
+		let Type::Selection(selection) = to else {
+			unreachable!("validated selection")
+		};
+		self.writer.clear(target, Layout::of(to).size);
+		let Some(selected) = selected else {
+			return Ok(());
+		};
+		let Some(guard) = &selected.guard else {
+			return self.select_place(selected, selection, target);
+		};
+		let guard = self.read(guard, &Type::Boolean)?;
+		self.choose(&guard, |body, present| match present {
+			true => body.select_place(selected, selection, target),
+			false => Ok(()),
+		})
+	}
+
+	fn select_place(
+		&mut self,
+		selected: &Selected,
+		selection: &Selection,
+		target: &Word,
+	) -> Result<()> {
+		let owner = self.selection_owner(&selected.owner, selection)?;
+		let item = &selection.item;
+		self.each_target(&selected.place, |body, designated| match designated {
+			Target::Place(place, source) => {
+				let place = body.narrow(place, source, item)?;
+				let place = body.relative(&place, &owner, Layout::of(&selection.owner).size);
+				body.writer.store(&place, target);
+				Ok(())
+			}
+			Target::View(view) => {
+				body.writer.store(&Word::new(SELECTED, VIEW), target);
+				let target = body.writer.offset(target, VIEW_OFFSET);
+				body.copy_view(item, &view, &target)
+			}
+		})
+	}
+
+	fn selection_owner(&mut self, owner: &Place, selection: &Selection) -> Result<Word> {
+		match self.designate(owner)? {
+			(address, stored) if *stored == selection.owner => Ok(address),
+			(_, stored) => unsupported(format_args!("a selection in {stored}")),
+		}
+	}
+
+	/// The place of a selection, which still holds when the bytes of its owner stand elsewhere:
+	/// the callee can receive a copy of them, whose blocks stay those of the caller.
+	fn relative(&mut self, place: &Word, owner: &Word, size: u64) -> Word {
+		let writer = &mut self.writer;
+		let [place, owner] = [place, owner]
+			.map(|side| writer.result(SELECTED, format_args!("ptrtoint {side} to {SELECTED}")));
+		let offset = writer.result(SELECTED, format_args!("sub {place}, {}", owner.name));
+		let inside = writer.result(BOOLEAN, format_args!("icmp ult {offset}, {size}"));
+		let offset = writer.result(SELECTED, format_args!("xor {offset}, -1"));
+		writer.result(SELECTED, format_args!("select {inside}, {offset}, {place}"))
+	}
+
+	/// Makes a reference designate the place that a selection gives in its owner.
+	pub fn resolve(&mut self, local: LocalId, owner: &Place, selection: &Operand) -> Result<()> {
+		let selection_type = self.selection_type(selection);
+		let place = selection.place().expect("a selection is not a constant");
+		let (selected, _) = self.designate(place)?;
+		let owner = self.selection_owner(owner, selection_type)?;
+		let Reference {
+			address,
+			stored,
+			view,
+		} = self.references[&local].clone();
+		let selected_place = self.writer.load(SELECTED, &selected);
+		let designated = self.absolute(&selected_place, &owner, stored);
+		let Some(slot) = view else {
+			self.writer.store(&designated, &address);
+			return Ok(());
+		};
+		let is_view = format!("icmp eq {selected_place}, {VIEW}");
+		let is_view = self.writer.result(BOOLEAN, is_view);
+		self.choose(&is_view, |body, is_view| {
+			if is_view {
+				let view = body.writer.offset(&selected, VIEW_OFFSET);
+				body.keep_view(stored, &view, &slot)?;
+			}
+			let designated = if is_view { &slot } else { &designated };
+			body.writer.store(designated, &address);
+			Ok(())
+		})
+	}
+
+	/// The address of a selected place, from that of its owner.
+	fn absolute(&mut self, selected: &Word, owner: &Word, stored: &Type) -> Word {
+		let nowhere = self.nowhere(stored);
+		let writer = &mut self.writer;
+		let offset = writer.result(SELECTED, format_args!("xor {selected}, -1"));
+		let inside = writer.result(
+			Machine::Pointer,
+			format_args!("getelementptr i8, {owner}, {offset}"),
+		);
+		let outside = writer.result(Machine::Pointer, format_args!("inttoptr {selected} to ptr"));
+		let is_inside = writer.result(BOOLEAN, format_args!("icmp slt {selected}, 0"));
+		let place = format!("select {is_inside}, {inside}, {outside}");
+		let place = writer.result(Machine::Pointer, place);
+		let is_nothing = writer.result(BOOLEAN, format_args!("icmp eq {selected}, 0"));
+		let place = format!("select {is_nothing}, {nowhere}, {place}");
+		writer.result(Machine::Pointer, place)
+	}
+}

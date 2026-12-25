@@ -16,15 +16,9 @@ level-3/forward.ir
 level-3/live-read.ir
 level-3/mutable-capture.ir
 level-3/mutable-parameter.ir
-level-3/optional-place.ir
 level-3/owned-argument.ir
 level-3/ownership.ir
-level-3/payload.ir
-level-3/project.ir
-level-3/reborrow.ir
 level-3/record-sharing-references.ir
 level-3/recursive.ir
 level-3/replace.ir
-level-3/selection.ir
 level-3/variadic.ir
-level-3/view.ir

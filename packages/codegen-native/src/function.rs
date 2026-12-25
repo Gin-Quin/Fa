@@ -1,15 +1,19 @@
 //! One function of the program: its frame, its blocks and what each exit releases.
 
+use std::collections::HashMap;
+
 use fa_ir::{
 	Assertion, Block, Function, FunctionId, Label as LoopLabel, LocalId, ModuleId, Operand,
 	Ownership, Statement, Type, Value,
 };
 
+use crate::calls::Ending;
 use crate::convention::{Convention, Return};
 use crate::layout::Layout;
 use crate::llvm::{Label, Word};
 use crate::module::{Module, Writer, module_value};
 use crate::printing::Context;
+use crate::references::Reference;
 use crate::runtime;
 use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
@@ -20,17 +24,19 @@ pub struct Body<'module, 'a> {
 	convention: Convention,
 	/// The address of each local declared so far.
 	slots: Vec<Option<Word>>,
+	/// The locals that designate a place of another owner.
+	pub references: HashMap<LocalId, Reference<'a>>,
 	/// The locals that other functions reach as module values.
 	exposed: Vec<(LocalId, ModuleId)>,
 	/// The blocks that hold the current statement, from the body of the function.
-	scopes: Vec<Scope>,
+	scopes: Vec<Scope<'a>>,
 }
 
 /// What an exit of a block has to do, and what a jump finds around it.
 #[derive(Default)]
-struct Scope {
-	/// The owned locals to release, in the order of their declarations.
-	owned: Vec<LocalId>,
+struct Scope<'a> {
+	/// What each exit does, in the order of the declarations.
+	endings: Vec<Ending<'a>>,
 	target: Option<Target>,
 }
 
@@ -53,6 +59,7 @@ pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 		function,
 		convention: Convention::of(function),
 		slots: vec![None; function.locals.len()],
+		references: HashMap::new(),
 		exposed: exposed(&function.body),
 		scopes: vec![Scope::default()],
 	};
@@ -100,10 +107,16 @@ impl<'a> Body<'_, 'a> {
 
 	/// Registers a local that starts to exist, when an exit has to release it.
 	fn own(&mut self, local: LocalId) {
-		if Layout::of(&self.function.local(local).value_type).managed {
-			let scope = self.scopes.last_mut().expect("a statement is in a block");
-			scope.owned.push(local);
+		let value_type = &self.function.local(local).value_type;
+		if Layout::of(value_type).managed {
+			self.at_exit(Ending::Release(value_type, self.address(local)));
 		}
+	}
+
+	/// Adds what each later exit of the current block does.
+	pub fn at_exit(&mut self, ending: Ending<'a>) {
+		let scope = self.scopes.last_mut().expect("a statement is in a block");
+		scope.endings.push(ending);
 	}
 
 	/// The place of a local. That of an exposed one is the module value itself.
@@ -123,7 +136,7 @@ impl<'a> Body<'_, 'a> {
 		self.slots[local.index()].clone().expect("validated use")
 	}
 
-	fn block(&mut self, block: &Block, scope: Scope) -> Result<()> {
+	fn block(&mut self, block: &Block, scope: Scope<'a>) -> Result<()> {
 		self.scopes.push(scope);
 		self.statements(block)?;
 		self.leave(self.scopes.len() - 1)?;
@@ -140,25 +153,20 @@ impl<'a> Body<'_, 'a> {
 		if self.writer.is_closed() {
 			return Ok(());
 		}
-		let owned: Vec<_> = (self.scopes[depth..].iter())
-			.flat_map(|scope| scope.owned.iter().copied())
+		let endings: Vec<_> = (self.scopes[depth..].iter())
+			.flat_map(|scope| scope.endings.iter().cloned())
 			.collect();
-		for local in owned.into_iter().rev() {
-			let slot = self.address(local);
-			let value_type = &self.function.local(local).value_type;
-			self.writer.release(value_type, &slot)?;
-		}
-		Ok(())
+		(endings.iter().rev()).try_for_each(|ending| self.end(ending))
 	}
 
 	fn statement(&mut self, statement: &Statement) -> Result<()> {
 		match statement {
 			Statement::Declare { local, value } => self.declare(*local, value.as_ref()),
 			Statement::Assign { place, value } => {
-				let value_type = place.value_type(self.function).expect("validated place");
+				let value_type = self.stored_type(place);
 				let result = self.writer.temporary(value_type);
 				self.evaluate(value_type, value, &result)?;
-				let (address, _) = self.locate(place)?;
+				let (address, _) = self.designate(place)?;
 				self.writer.release(value_type, &address)?;
 				let size = Layout::of(value_type).size;
 				self.writer.copy_bytes(&result, &address, size);
@@ -198,6 +206,34 @@ impl<'a> Body<'_, 'a> {
 				Ok(())
 			}
 			Statement::AssertionFailed(assertion) => self.assertion_failed(assertion),
+			Statement::Borrow {
+				local,
+				place,
+				guard,
+			} => {
+				self.declare_alias(*local, place);
+				self.point(*local, place, guard.as_ref())
+			}
+			Statement::Reborrow {
+				local,
+				place,
+				guard,
+			} => self.point(*local, place, guard.as_ref()),
+			Statement::ClearReference(local) => {
+				self.point_nowhere(*local);
+				Ok(())
+			}
+			Statement::Resolve {
+				local,
+				owner,
+				selection,
+				rebind,
+			} => {
+				if !rebind {
+					self.declare_selected(*local, selection);
+				}
+				self.resolve(*local, owner, selection)
+			}
 			// The local has had the place of the module value since its declaration.
 			Statement::Expose { .. } => Ok(()),
 			_ => unsupported(format_args!("the statement {statement:?}")),
@@ -226,10 +262,15 @@ impl<'a> Body<'_, 'a> {
 			self.slots[local.index()] = Some(module_value(*module));
 			return Ok(());
 		}
-		if declared.ownership != Ownership::Owned {
-			return unsupported("a local that borrows");
-		}
 		let slot = self.reserve(local);
+		if let (Ownership::View, Some(Value::Use(operand))) = (declared.ownership, value) {
+			let place = operand.place().expect("a view of a place");
+			let (address, stored) = self.locate(place)?;
+			let to = &declared.value_type;
+			(self.writer).transfer(Transfer::Lend, stored, &address, to, &slot)?;
+			self.at_exit(Ending::ReleaseLent(stored, to, slot));
+			return Ok(());
+		}
 		match value {
 			Some(value) => self.evaluate(&declared.value_type, value, &slot)?,
 			// An assignment releases the previous value: there is none yet.
@@ -246,11 +287,22 @@ impl<'a> Body<'_, 'a> {
 
 	fn branch(&mut self, condition: &Operand, then: &Block, otherwise: &Block) -> Result<()> {
 		let condition = self.read(condition, &Type::Boolean)?;
-		let [first, second, end] = [(); 3].map(|()| self.writer.label());
-		self.writer.branch(&condition, &first, &second);
-		for (label, block) in [(first, then), (second, otherwise)] {
+		self.choose(&condition, |body, holds| {
+			body.block(if holds { then } else { otherwise }, Scope::default())
+		})
+	}
+
+	/// Runs `write` for a condition that holds and for one that does not.
+	pub fn choose(
+		&mut self,
+		condition: &Word,
+		mut write: impl FnMut(&mut Self, bool) -> Result<()>,
+	) -> Result<()> {
+		let [holds, fails, end] = [(); 3].map(|()| self.writer.label());
+		self.writer.branch(condition, &holds, &fails);
+		for (label, answer) in [(holds, true), (fails, false)] {
 			self.writer.place(&label);
-			self.block(block, Scope::default())?;
+			write(self, answer)?;
 			self.writer.jump(&end);
 		}
 		self.writer.place(&end);
@@ -334,8 +386,10 @@ impl<'a> Body<'_, 'a> {
 		self.writer.jump(&end);
 		self.writer.place(&start);
 		let mut scope = Scope::default();
-		if Layout::of(&self.function.local(error).value_type).managed {
-			scope.owned.push(error);
+		let error_type = &self.function.local(error).value_type;
+		if Layout::of(error_type).managed {
+			let ending = Ending::Release(error_type, self.address(error));
+			scope.endings.push(ending);
 		}
 		self.block(handler, scope)?;
 		self.writer.place(&end);
@@ -381,7 +435,7 @@ impl<'a> Body<'_, 'a> {
 	}
 }
 
-impl Scope {
+impl Scope<'_> {
 	fn around(target: Target) -> Self {
 		Self {
 			target: Some(target),

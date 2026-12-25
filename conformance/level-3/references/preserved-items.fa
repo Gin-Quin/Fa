@@ -5,9 +5,3 @@ console.log(numbers.pop()) -- prints: 8
 numbers.delete(2)
 first += 5
 console.log(numbers, first, second) -- prints: [7, 4] 7 4
-
-mutable growing: GrowingArray<Integer> = [10, 20]
-use start = growing[0]
-growing.push(30)
-start = 11
-console.log(growing, start) -- prints: [11, 20, 30] 11

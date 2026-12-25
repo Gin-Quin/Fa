@@ -21,6 +21,11 @@ pub struct Layout {
 /// The type of the tag of a union: the position of the alternative that the value holds.
 pub const TAG: Machine = Machine::Integer(8);
 
+/// Where the place of a selection stands: see `references.rs`.
+pub const SELECTED: Machine = Machine::Integer(64);
+/// The offset of the view in a selection.
+pub const VIEW_OFFSET: u64 = 8;
+
 /// The header of a collection: items, length, capacity. A table adds its index.
 const ARRAY: &str = "{ ptr, i64, i64 }";
 const TABLE: &str = "{ ptr, i64, i64, ptr }";
@@ -44,8 +49,7 @@ impl Layout {
 			Type::Array(_) | Type::Bytes => Self::header(ARRAY, 24),
 			Type::Set(_) | Type::Map(_) => Self::header(TABLE, 32),
 			Type::Function(_) => Self::header(FUNCTION, 16),
-			// A selection designates a place and owns nothing.
-			Type::Selection(_) => Self::scalar(Machine::Pointer),
+			Type::Selection(selection) => Self::selection(&selection.item),
 			Type::Record(fields) => Self::structure(fields.iter().map(|field| &field.value_type)),
 			Type::Tagged(member) => Self::structure(member.data()),
 			Type::None | Type::Void | Type::Never => Self::structure([]),
@@ -94,6 +98,22 @@ impl Layout {
 		}
 	}
 
+	/// Where the selected place stands, then the value of a view, which has no place.
+	fn selection(item: &Type) -> Self {
+		if !has_views(item) {
+			return Self::scalar(SELECTED);
+		}
+		let view = Self::of(item);
+		Self {
+			text: format!("{{ {SELECTED}, {} }}", view.text),
+			size: VIEW_OFFSET + view.size,
+			scalar: None,
+			// The items of a view belong to their array.
+			managed: *item == Type::String,
+			..view
+		}
+	}
+
 	/// The payload is an array of integers that have its alignment, so that LLVM leaves the same
 	/// room before and after it. Each access gives the type of the alternative.
 	fn union(alternatives: &[Type]) -> Self {
@@ -114,6 +134,11 @@ impl Layout {
 			managed: layouts.iter().any(|layout| layout.managed),
 		}
 	}
+}
+
+/// Whether a reference to a value of this type can designate a part of a string or of an array.
+pub fn has_views(value_type: &Type) -> bool {
+	matches!(value_type, Type::String | Type::Array(_) | Type::Bytes)
 }
 
 /// The offset of a field from the start of its record.

@@ -1146,6 +1146,7 @@ fn invalid_program_arguments_are_decoded_lossily() {
 	);
 	for args in [
 		&["run", "main.fa"][..],
+		&["run", "--target=native", "main.fa"],
 		&["compiler", "interpret", "main.fa"],
 	] {
 		let mut process = command(&folder, args);

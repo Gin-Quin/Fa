@@ -11,6 +11,19 @@ use crate::runtime;
 use crate::type_functions::Transfer;
 use crate::unsupported::{Result, unsupported};
 
+/// What stays to do with a value when a call or a block ends, by a success or by a failure.
+#[derive(Clone)]
+pub enum Ending<'a> {
+	Release(&'a Type, Word),
+	/// The slot holds a value of the first type that was lent as the second one.
+	ReleaseLent(&'a Type, &'a Type, Word),
+	/// The owner takes back what a callee could change.
+	Return {
+		lent: (&'a Type, Word),
+		owner: (&'a Type, Word),
+	},
+}
+
 impl<'a> Body<'_, 'a> {
 	/// The type that the callee gives.
 	pub fn result_type(&self, call: &Call) -> &'a Type {
@@ -56,9 +69,9 @@ impl<'a> Body<'_, 'a> {
 	) -> Result<Option<Word>> {
 		let callee = self.writer.module.program.function(id);
 		let convention = Convention::of(callee);
-		let mut borrowed = Vec::new();
+		let mut endings = Vec::new();
 		let arguments: Vec<_> = (operands.iter().zip(callee.parameters()))
-			.map(|(operand, parameter)| self.argument(operand, parameter, &mut borrowed))
+			.map(|(operand, parameter)| self.argument(operand, parameter, &mut endings))
 			.collect::<Result<_>>()?;
 
 		// A register brings no result of a call that can fail.
@@ -82,7 +95,7 @@ impl<'a> Body<'_, 'a> {
 		let answer = match (convention.result, error) {
 			(_, Some((errors, place))) => {
 				let status = self.writer.result(Machine::Pointer, instruction);
-				self.check(&status, errors, &place, &borrowed)?;
+				self.check(&status, errors, &place, &endings)?;
 				None
 			}
 			(Return::Register(machine), None) => Some(self.writer.result(machine, instruction)),
@@ -91,7 +104,7 @@ impl<'a> Body<'_, 'a> {
 				None
 			}
 		};
-		self.release_all(&borrowed)?;
+		self.end_all(&endings)?;
 		if callee.result == Type::Never {
 			self.writer.close("unreachable");
 		}
@@ -103,38 +116,71 @@ impl<'a> Body<'_, 'a> {
 		Ok(answer.or_else(|| read.map(|(own, machine)| self.writer.load(machine, &own))))
 	}
 
-	/// What the callee receives. The caller releases the values of `borrowed` after the call.
+	/// What the callee receives. `endings` collects what the caller does after the call.
 	fn argument(
 		&mut self,
 		operand: &Operand,
 		parameter: &'a Local,
-		borrowed: &mut Vec<(&'a Type, Word)>,
+		endings: &mut Vec<Ending<'a>>,
 	) -> Result<Word> {
 		let value_type = &parameter.value_type;
 		let scalar = Layout::of(value_type).scalar.is_some();
-		match parameter.ownership {
-			Ownership::Borrowed if scalar => self.read(operand, value_type),
-			Ownership::Owned if scalar => self.take(operand, value_type),
-			Ownership::Mutable | Ownership::View => unsupported("a mutable parameter"),
-			ownership => {
-				if let (Ownership::Borrowed, Operand::Place(place)) = (ownership, operand) {
-					let (address, from) = self.locate(place)?;
-					if from == value_type {
-						return Ok(address);
-					}
+		match (parameter.ownership, operand) {
+			(Ownership::Borrowed, _) if scalar => self.read(operand, value_type),
+			(Ownership::Owned, _) if scalar => self.take(operand, value_type),
+			(Ownership::Mutable, Operand::Borrow(place)) => {
+				let (address, stored) = self.designate(place)?;
+				if stored == value_type {
+					return Ok(address);
 				}
+				let slot = self.lend_as(&address, stored, value_type)?;
+				endings.push(Ending::Return {
+					lent: (value_type, slot.clone()),
+					owner: (stored, address),
+				});
+				Ok(slot)
+			}
+			(Ownership::Borrowed, Operand::Place(place)) => {
+				let (address, stored) = self.locate(place)?;
+				if stored == value_type {
+					return Ok(address);
+				}
+				let slot = self.lend_as(&address, stored, value_type)?;
+				endings.push(Ending::ReleaseLent(stored, value_type, slot.clone()));
+				Ok(slot)
+			}
+			(ownership, _) => {
 				let slot = self.writer.temporary(value_type);
 				self.store_operand(operand, value_type, &slot)?;
 				if ownership == Ownership::Borrowed {
-					borrowed.push((value_type, slot.clone()));
+					endings.push(Ending::Release(value_type, slot.clone()));
 				}
 				Ok(slot)
 			}
 		}
 	}
 
-	fn release_all(&mut self, values: &[(&Type, Word)]) -> Result<()> {
-		(values.iter()).try_for_each(|(value_type, slot)| self.writer.release(value_type, slot))
+	/// Lends a value in a slot of another type.
+	fn lend_as(&mut self, address: &Word, stored: &Type, value_type: &Type) -> Result<Word> {
+		let slot = self.writer.temporary(value_type);
+		(self.writer).transfer(Transfer::Lend, stored, address, value_type, &slot)?;
+		Ok(slot)
+	}
+
+	fn end_all(&mut self, endings: &[Ending]) -> Result<()> {
+		(endings.iter()).try_for_each(|ending| self.end(ending))
+	}
+
+	/// Does what the end of a call or of a block asks for a value.
+	pub fn end(&mut self, ending: &Ending) -> Result<()> {
+		match ending {
+			Ending::Release(value_type, slot) => self.writer.release(value_type, slot),
+			Ending::ReleaseLent(from, to, slot) => self.writer.release_lent(from, to, slot),
+			Ending::Return { lent, owner } => {
+				let ((from, slot), (to, address)) = (lent, owner);
+				(self.writer).transfer(Transfer::Return, from, slot, to, address)
+			}
+		}
 	}
 
 	/// Where a callee writes its error: directly in its final place when the types agree.
@@ -153,13 +199,13 @@ impl<'a> Body<'_, 'a> {
 		status: &Word,
 		errors: &Type,
 		place: &Word,
-		borrowed: &[(&Type, Word)],
+		endings: &[Ending],
 	) -> Result<()> {
 		let [success, failure] = [(); 2].map(|()| self.writer.label());
 		let succeeded = (self.writer).result(BOOLEAN, format_args!("icmp eq {status}, null"));
 		self.writer.branch(&succeeded, &success, &failure);
 		self.writer.place(&failure);
-		self.release_all(borrowed)?;
+		self.end_all(endings)?;
 		let (expected, receiver) = self.receiver();
 		if receiver != *place {
 			(self.writer).transfer(Transfer::Move, errors, place, expected, &receiver)?;

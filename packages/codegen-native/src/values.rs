@@ -45,6 +45,7 @@ impl Body<'_, '_> {
 					body.call(call, Some(place)).map(|_| ())
 				})
 			}
+			Value::Select(selected) => self.select(selected.as_deref(), to, target),
 			Value::Module(id) => {
 				let from = &self.writer.module.program.modules[id.index()];
 				(self.writer).transfer(Transfer::Copy, from, &module_value(*id), to, target)
@@ -360,8 +361,9 @@ impl Body<'_, '_> {
 			let sides = [self.read(left, one)?, self.read(right, other)?];
 			return self.writer.compare(operator, [one, other], sides);
 		}
-		let sides = [self.lend(left)?, self.lend(right)?];
-		let equal = self.writer.equal((one, &sides[0]), (other, &sides[1]))?;
+		let (first, one) = self.lend(left)?;
+		let (second, other) = self.lend(right)?;
+		let equal = self.writer.equal((&one, &first), (&other, &second))?;
 		Ok(match operator {
 			BinaryOperator::Equal => equal,
 			_ => self.writer.not(&equal),
@@ -375,8 +377,8 @@ impl Body<'_, '_> {
 			let value = self.read(operand, &value_type)?;
 			return self.writer.print_scalar(context, &value_type, value);
 		}
-		let address = self.lend(operand)?;
-		self.writer.print(context, &value_type, &address)
+		let (address, stored) = self.lend(operand)?;
+		self.writer.print(context, &stored, &address)
 	}
 }
 

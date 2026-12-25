@@ -1,0 +1,22 @@
+-- A reference holds the address of a place, null for nothing. A selection carries this address
+-- through a return.
+-- prints: none 2
+-- prints: [1, 5]
+file "references.fa"
+entry main
+
+function last(items: Array<Int53>, index: Int53): Selection<Array<Int53>, Int53> {
+	local selected: Selection<Array<Int53>, Int53> = select(items, items[index])
+	return selected
+}
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2)
+	local found: Boolean = false
+	borrow missing: Int53? = guarded(found, items[0])
+	local selected: Selection<Array<Int53>, Int53> = call last(items, 1)
+	resolve item: Int53 = items from selected
+	call console.log(missing, item)
+	item = 5
+	call console.log(items)
+}

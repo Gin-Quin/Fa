@@ -13,6 +13,7 @@ mod llvm;
 mod module;
 mod places;
 mod printing;
+mod references;
 mod runtime;
 mod strings;
 mod toolchain;

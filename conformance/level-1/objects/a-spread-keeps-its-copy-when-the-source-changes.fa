@@ -8,7 +8,6 @@ source .= { build = { minify = false, level = 3 } }
 console.log(spread)
 console.log(source)
 mutable during = Settings { port = 1, build = { minify = true, level = 1 } }
--- The literal reads the fields when it is built, after its last part has run.
 let taken = {
 	...during
 	label = do {
@@ -21,5 +20,5 @@ console.log(taken)
 console.log(during)
 -- prints: { port = 80, build = { minify = true, level = 1 }, label = "copy" }
 -- prints: { port = 8080, build = { minify = false, level = 3 } }
--- prints: { port = 2, build = { minify = true, level = 5 }, label = "taken" }
+-- prints: { port = 1, build = { minify = true, level = 1 }, label = "taken" }
 -- prints: { port = 2, build = { minify = true, level = 5 } }

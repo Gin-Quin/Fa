@@ -73,7 +73,7 @@ This way, the signature of a function with a non-trivial body always documents e
 
 A body made of an `if`, a `when` or a `do` is a single expression, even with blocks inside: the return type and the effects of the function follow the same inference rules.
 
-A function that calls itself, directly or through other functions, must declare its return type; the same rule for inferring effects applies.
+A function that calls itself, directly or through other functions, must declare its return type. Its effects follow the rules of any other function: they include what its calls to itself change.
 
 A function's declared `throws` and `mutates` must describe the effects of its body. Declaring `throws ParseError` when no `ParseError` can escape, or declaring a mutation that the body never performs, is an error. A declared mutation path can cover a more precise path in the body, as described in [reference checking](/advanced/reference-checking#what-a-body-may-do).
 
@@ -381,7 +381,7 @@ function logSquare = (x: Integer) => console.log(x * x) -- not pure: it prints
 
 At the top level of a file and inside a type, the order of declarations does not matter: a function can be used before it is declared.
 
-Module-level values are initialized in the order of their dependencies, whatever the order of the lines: a cycle between the initializers of module-level values is an error (see [modules](/architecture/modules)).
+Module-level values can also be used by the functions declared above them. They are initialized in the order of their dependencies: a cycle between the initializers of module-level values is an error (see [modules](/architecture/modules)).
 
 Inside a block, a function is available after its declaration, and it can use the values declared before it in the block. It can call itself, but two functions of a block can't call each other: declare them at the top level instead.
 

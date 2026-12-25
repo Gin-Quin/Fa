@@ -392,11 +392,12 @@ Files in `library/` and `application/` contain declarations. The compiler accept
 
 Later levels add `state`, `derived`, `watch`, `static`, `@if` around declarations and `@for` around declarations without a name. The last group includes `watch` blocks and tests in test files. A top-level `watch` lives as long as a module-level value.
 
-Module-level values are initialized before the program starts, once:
+Module-level values are initialized once, before the program starts:
 
 - The compiler uses the same initialization order for constants and computed values. A later compiler can emit constant data directly for initializers it can evaluate at compile time.
 - The other values are initialized in **dependency order**: a value is initialized after every module-level value its initializer reads, directly or through the functions it calls. Values that don't depend on each other are initialized in declaration order within a file, and files in the alphabetical order of their paths.
 - Only the values the program uses are initialized: the ones reachable from the entry function, from the top-level statements of a standalone file or a script, or from the tests being run.
+- In a standalone file or a script, a value at the top level starts at its own line, between the statements around it. If a line above it needs the value, directly or through a function, the value is initialized before the first statement instead. The values of a namespace always are.
 - A cycle between initializers is a compile error (`MOD007`). Functions can call one another recursively. A [recursive type](/advanced/memory-management#recursive-types) must have a finite construction.
 
 ```fa

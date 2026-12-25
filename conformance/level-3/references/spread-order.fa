@@ -1,0 +1,47 @@
+-- A spread copies its source where it is written, before the parts that follow.
+type Point = { x: Integer, y: Integer }
+type Pair = { name: String, items: Array<Integer>, count: Integer }
+function move = (point: Point): Integer mutates point => {
+	point.x = 9
+	5
+}
+function push = (items: Array<Integer>): Integer mutates items => {
+	items.push(7)
+	items.length
+}
+function record = (scores: Map<String, Integer>): Integer mutates scores => {
+	scores["ana"] = 4
+	2
+}
+
+mutable point: Point = { x = 1, y = 2 }
+let moved: Point = { ...point, y = move(point) }
+console.log(moved, point) -- prints: { x = 1, y = 5 } { x = 9, y = 2 }
+
+mutable items = [1, 2]
+console.log([...items, push(items), ...items]) -- prints: [1, 2, 3, 1, 2, 7]
+
+mutable scores: Map<String, Integer> = [("ana", 1)]
+let revised: Map<String, Integer> = [...scores, ("bao", record(scores))]
+console.log(revised, scores) -- prints: [("ana", 1), ("bao", 2)] [("ana", 4)]
+
+-- A later part can even remove or replace the source.
+mutable points: Array<Point> = [{ x = 1, y = 2 }]
+let kept: Point = {
+	...points[0]
+	y = do {
+		points.clear()
+		3
+	}
+}
+console.log(kept, points) -- prints: { x = 1, y = 3 } []
+
+mutable pair: Pair = { name = "a", items = [1], count = 1 }
+let next: Pair = {
+	...copy pair
+	count = do {
+		pair = { name = "b", items = [], count = 0 }
+		8
+	}
+}
+console.log(next) -- prints: { name = "a", items = [1], count = 8 }

@@ -12,14 +12,14 @@ function renew = (team: Team): Integer mutates team => {
 function operators = (rows: Array<Array<Integer>>, more: Array<Array<Integer>>) throws IndexError mutates rows => {
 	console.log(try rows[0] == [clear(rows)]) -- error: REF013
 	console.log(try rows[0] is in [[clear(rows)]]) -- error: REF013
-	console.log([...try rows[0], clear(rows)]) -- error: REF013
+	console.log([...try rows[0], clear(rows)])
 	console.log(try rows[0][clear(rows)]) -- error: EFF001
 	console.log(try copy rows[0] == [clear(rows)])
 	console.log([try rows[0], [clear(rows)]])
 	console.log(try more[0] == [clear(rows)])
 }
 function objects = (pairs: Array<Pair>, team: Team) throws IndexError mutates pairs, team => {
-	let pair = Pair { ...try pairs[0], second = do { -- error: REF013
+	let pair = Pair { ...try pairs[0], second = do {
 		pairs.clear()
 		0
 	} }

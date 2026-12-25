@@ -327,6 +327,7 @@ enum Projection {
 	SaveIndices,
 }
 
+#[derive(Clone)]
 enum Destination {
 	Operand,
 	Temporary,
@@ -1057,17 +1058,24 @@ impl Builder<'_> {
 		part: &Expression,
 		later: impl IntoIterator<Item = &'later Expression> + Clone,
 	) -> Operand {
+		let destination = self.saved_before(part, later);
+		self.expression(part, destination)
+	}
+
+	/// Where a part of a literal keeps its value while the `later` ones run.
+	fn saved_before<'later>(
+		&self,
+		part: &Expression,
+		later: impl IntoIterator<Item = &'later Expression> + Clone,
+	) -> Destination {
 		let written = order::depends_on(part, &|local| {
 			self.any_writes(later.clone(), &self.same_root(local))
 		});
-		self.expression(
-			part,
-			if written {
-				Destination::Temporary
-			} else {
-				Destination::Operand
-			},
-		)
+		if written {
+			Destination::Temporary
+		} else {
+			Destination::Operand
+		}
 	}
 
 	fn any_writes<'later>(
@@ -1696,46 +1704,46 @@ impl Builder<'_> {
 		self.write(destination, value_type, read)
 	}
 
-	/// `record(…)`: the values and the sources of the spreads in the written order, then each
-	/// operand in the order of its field. A spread reads each field of its source in place.
+	/// `record(…)`: the values and the fields of the spreads in the written order, then each
+	/// operand in the order of its field.
 	fn record(&mut self, parts: &[ObjectPart]) -> Value {
 		let mut operands = Vec::with_capacity(parts.len());
 		let mut remaining = parts;
 		while let Some((part, rest)) = remaining.split_first() {
 			let later = rest.iter().map(ObjectPart::evaluated);
-			let operand = match part {
-				ObjectPart::Spread { source, .. } => self.before(source, later),
-				_ => self.stored(part.evaluated(), later),
-			};
 			match part {
-				ObjectPart::Value(position, _) => {
+				ObjectPart::Value(position, value) => {
+					let operand = self.stored(value, later);
 					operands.push((*position, (operand, FieldOrigin::Written)))
 				}
-				ObjectPart::ConfigurationDefault(position, _) => {
+				ObjectPart::ConfigurationDefault(position, value) => {
+					let operand = self.stored(value, later);
 					operands.push((*position, (operand, FieldOrigin::Default)))
 				}
 				ObjectPart::Spread {
+					source,
 					fields,
 					preserve_defaults,
-					..
 				} => {
-					let Operand::Place(source) = operand else {
-						unreachable!("an object is never a constant")
-					};
 					let origin = if *preserve_defaults {
 						FieldOrigin::Spread
 					} else {
 						FieldOrigin::Written
 					};
+					let destination = self.saved_before(source, later);
+					let Operand::Place(place) = self.operand(source) else {
+						unreachable!("an object is never a constant")
+					};
 					operands.extend(fields.iter().map(|(path, to)| {
-						let field = self.path(source.clone(), path);
-						let ty = self.slot_type(part.evaluated().value_type, path);
+						let field = self.path(place.clone(), path);
+						let ty = self.slot_type(source.value_type, path);
 						let operand =
 							if self.context.types.ownership(ty) == checked::Category::Structure {
 								Operand::Place(field)
 							} else {
 								Operand::Copy(field)
 							};
+						let operand = self.write(destination.clone(), ty, Value::Use(operand));
 						(*to, (operand, origin))
 					}));
 				}

@@ -112,12 +112,7 @@ impl<'tree> Checker<'tree> {
 				}
 				None => (index, wants),
 			};
-			// An item is stored at once, but a spread value is read with the list.
-			let held = values.iter().filter(|(spread, _)| *spread);
-			let held = held.map(|(_, value): &(bool, Value)| &value.expression);
-			let value = self.after_arguments(body, held, |checker, body| {
-				checker.value(body, index, wants)
-			})?;
+			let value = self.value(body, index, wants)?;
 			effects = effects.then(value.effects);
 			if !effects.completes {
 				values.push((false, value));

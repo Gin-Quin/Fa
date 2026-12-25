@@ -1,20 +1,3 @@
-function reserveRows = (rows: GrowingArray<Integer>) mutates rows.capacity => {
-	rows.reserve(10)
-}
-function grow = (rows: GrowingArray<Integer>) mutates rows.length => {
-	reserveRows(rows)
-	rows.push(3)
-}
-mutable rows: GrowingArray<Integer> = [2]
-use first = rows[0]
-let reserveMore = reserveRows
-reserveMore(rows)
-console.log(first, rows[0])
-grow(rows)
-console.log(first, rows)
--- prints: 2 2
--- prints: 2 [2, 3]
-
 function reserveKeys = (keys: Map<String, Integer>) mutates keys.capacity => {
 	keys.reserve(20)
 }

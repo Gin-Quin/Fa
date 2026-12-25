@@ -144,7 +144,7 @@ A generic application supplies the capacity before checking the specialized arra
 
 ### Level 3
 
-The [checker](../../packages/checker/src/array_methods.rs) distinguishes a stable push from a replacement. A [reference to an item](../../conformance/level-3/references/stable-items.fa) survives a push. A [reference to the array](../../conformance/level-3/destroy/replace-alias.foreign.fa) survives replacing its contents. The initialized prefix determines the sequence of destructors.
+The [checker](../../packages/checker/src/array_methods.rs) distinguishes a stable push from a replacement. A [reference to an item](../../conformance/level-3/references/growing-items.fa) survives a push. A [reference to the array](../../conformance/level-3/destroy/replace-alias.foreign.fa) survives replacing its contents. The initialized prefix determines the sequence of destructors.
 
 ### Native target at level 4
 

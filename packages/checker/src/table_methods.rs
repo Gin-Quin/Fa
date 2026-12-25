@@ -25,7 +25,7 @@ impl<'tree> Checker<'tree> {
 		ty: Type,
 		span: SourceSpan,
 	) -> Option<()> {
-		self.table_write(body, root, path, ty, span, Change::Replace)
+		self.table_write(body, root, path, ty, span, Change::Payload)
 	}
 
 	pub(crate) fn table_write(
@@ -149,10 +149,10 @@ impl<'tree> Checker<'tree> {
 			}
 			let change = match name {
 				// A regular set can rehash on any structural operation.
-				_ if id.kind == TableKind::Set => Change::Replace,
+				_ if id.kind == TableKind::Set => Change::Payload,
 				"reserve" => Change::Capacity,
 				"getOrInsert" | "add" => Change::RetainItems,
-				"clear" => Change::Replace,
+				"clear" => Change::Payload,
 				_ => Change::Table {
 					key: key.take()?,
 					removed: true,

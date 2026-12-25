@@ -331,7 +331,7 @@ impl<'tree> Checker<'tree> {
 			Change::Reserve if stable => ReferenceChange::Capacity,
 			Change::Push if stable => ReferenceChange::RetainItems,
 			Change::Pop => ReferenceChange::pop(length),
-			_ => ReferenceChange::Replace,
+			_ => ReferenceChange::Payload,
 		};
 
 		let result = if method == Change::Reserve {

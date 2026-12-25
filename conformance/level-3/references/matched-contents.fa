@@ -1,0 +1,46 @@
+-- Changing the contents of a collection leaves it in its place: the name that a
+-- match gave to it stays valid. A name of one of its items does not.
+type Holder = { sizes: Array<Integer>?, names: Set<String> | String }
+function change = (holder: Holder) mutates holder => {
+	when holder.sizes is {
+		Array<Integer> as sizes => {
+			holder.sizes.push(3)
+			console.log(sizes)
+			holder.sizes.insert(0, 9)
+			holder.sizes.deleteWhere((size) => size == 1)
+			console.log(sizes)
+			holder.sizes.clear()
+			console.log(sizes)
+		}
+		none => console.log("none")
+	}
+	when holder.names is {
+		Set<String> as names => {
+			holder.names.add("b")
+			holder.names.delete("a")
+			console.log(names.size)
+			holder.names.clear()
+			console.log(names.size)
+		}
+		String as name => console.log(name)
+	}
+}
+mutable holder = Holder { sizes = [1, 2], names = ["a"] }
+change(holder)
+-- prints: [1, 2, 3]
+-- prints: [9, 2, 3]
+-- prints: []
+-- prints: 1
+-- prints: 0
+
+function lookup = (lists: Array<Array<Integer>>) mutates lists => {
+	when lists.get(0) is {
+		Array<Integer> as sizes => {
+			for list in lists { list.push(3) }
+			console.log(sizes)
+		}
+		none => {}
+	}
+}
+mutable lists = [[1], [2]]
+lookup(lists) -- prints: [1, 3]

@@ -81,3 +81,14 @@ function loaded = (start: String | Integer) => {
 		String => {}
 	}
 }
+function contents = (lists: Array<Array<String>>) mutates lists => {
+	when lists.get(0) is {
+		Array<String> as names => {
+			use first = names.get(0)
+			for list in lists { list.push("x") }
+			console.log(names)
+			console.log(first) -- error: REF002
+		}
+		none => {}
+	}
+}

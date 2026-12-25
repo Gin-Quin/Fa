@@ -5,7 +5,7 @@ use std::rc::Rc;
 use super::targets::Target;
 use super::{Designation, Reference};
 use crate::check::Checker;
-use crate::checked::{LocalId, PathStep};
+use crate::checked::{Integer, LocalId, PathStep};
 use crate::scopes::Body;
 
 impl Checker<'_> {
@@ -44,26 +44,40 @@ impl Reference {
 		self.root
 	}
 
+	/// A place that holds no `none` is only absent when the lookup found
+	/// nothing. A test of that stays true, whatever is written afterwards.
+	pub(crate) fn stays_present(&self, body: &Body, local: LocalId) -> bool {
+		self.designation != Designation::Present
+			&& !self.storage.may_be_none()
+			&& body
+				.facts
+				.read(local)
+				.is_some_and(|side| side.interval.minimum > Integer::ZERO)
+	}
+
 	pub(crate) fn share(mut self, body: &mut Body, alias: LocalId, root: LocalId) {
 		self.root = root;
 		for target in Rc::make_mut(&mut self.targets) {
-			detach(&mut target.path, alias, |_| None);
+			detach(&mut target.path, body, alias, |local| {
+				body.capture_of(local)
+			});
 		}
 		body.locals[alias.0 as usize].item_of = Some(root);
 		body.facts.references.0.insert(alias, self);
 	}
 }
 
-/// Local numbers and symbolic values belong to one body. In another one a
-/// path keeps its literals, its known bounds and the locals `names` finds.
+/// Express a path in another `body` of the same environment. They share the
+/// values, but each one numbers its locals: `names` gives those it finds.
 pub(crate) fn detach(
 	path: &mut [PathStep],
+	body: &Body,
 	alias: LocalId,
 	names: impl Fn(LocalId) -> Option<LocalId>,
 ) {
 	for step in path {
 		if let PathStep::Index(_, index) = step {
-			index.detach(alias, &names);
+			index.detach(body, alias, &names);
 		}
 	}
 }

@@ -313,7 +313,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let function_id =
 			self.generated_function("provided", span, count, signature.result, checked);
-		body.access.captures.provide(function_id, writes);
+		body.access.captures.register(function_id, writes);
 		let ty = self.types.function_type(signature);
 		Some(
 			Value::new(ExpressionKind::Closure(function_id, captures), ty, span)

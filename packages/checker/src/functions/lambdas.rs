@@ -4,6 +4,7 @@
 use fa_parser::{Name, SourceSpan};
 
 use super::{DefaultArgument, LocalFunction, ResultState};
+use crate::access::Captures;
 use crate::check::{Checker, checked_body};
 use crate::checked::{Expression, ExpressionKind, FunctionType, LocalId, Statement, Type};
 use crate::codes;
@@ -181,6 +182,7 @@ impl<'tree> Checker<'tree> {
 				syntax::View::Block(_)
 			);
 		let mut body = Body::new(ReturnRule::NotWritten);
+		body.facts = outer.facts.enclosed();
 		let variadic = self.check_variadic(signature.parameters)?;
 		let parameters = self.lambda_parameters(&mut body, signature.parameters, expected, span)?;
 		let mut defaults = Vec::new();
@@ -310,8 +312,9 @@ impl<'tree> Checker<'tree> {
 		} else {
 			None
 		};
-		self.enclose(&mut body, outer, index);
-		if name.is_some() || outer.access.captures.borrowed == Some(index) {
+		let escapes = name.is_none() && outer.access.captures.borrowed != Some(index);
+		self.enclose(&mut body, outer, index, escapes);
+		if !escapes {
 			self.share_environment(&mut body, outer)?;
 		}
 		body.enclose();
@@ -357,10 +360,7 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
-				if name.is_none()
-					&& outer.access.captures.borrowed != Some(index)
-					&& let Some(code) = outer.facts.references.module_risk(outer, local)
-				{
+				if escapes && let Some(code) = outer.facts.references.module_risk(outer, local) {
 					self.error(
 						code,
 						"This closure may outlive the selected module element. Obtain it inside the closure",
@@ -375,20 +375,11 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|state| state.direct_function)
 			.collect();
-		let writes = body.access.captures.clone();
-		if name.is_none() && outer.access.captures.borrowed != Some(index) {
+		let writes = Captures::outward(&body, outer);
+		if escapes {
 			self.reject_captured_writes(&writes);
 		}
 		*contract.access = body.access.interface.clone();
-		let sources: Vec<_> = body
-			.locals
-			.iter()
-			.map(|state| {
-				state
-					.capture_from
-					.filter(|_| state.kind != LocalKind::Mutable)
-			})
-			.collect();
 		let mut checked = checked_body(body, block.block)?;
 		for (i, default) in defaults.iter().enumerate() {
 			if let Some(DefaultArgument::Entry(default)) = default {
@@ -396,10 +387,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
-		outer
-			.access
-			.captures
-			.register(function, writes, |local| sources[local.0 as usize]);
+		outer.access.captures.register(function, writes);
 		let ty = self.types.function_type(FunctionType {
 			prints_arguments: false,
 			variadic,

@@ -48,14 +48,6 @@ pub struct Removal {
 }
 
 impl Removal {
-	fn forget_origins(&mut self) {
-		self.first.origin = None;
-		self.written.origin = None;
-		if let Some(last) = &mut self.last {
-			last.origin = None;
-		}
-	}
-
 	pub fn contains(&self, selected: Side) -> bool {
 		use crate::access::before;
 		!before(selected, self.first) && !self.last.is_some_and(|last| before(last, selected))
@@ -85,14 +77,16 @@ impl Change {
 		}))
 	}
 
-	/// The same change for a body which has other locals.
-	pub(crate) fn detach(&mut self, alias: LocalId) {
-		match self {
-			Self::Remove(removal) => removal.forget_origins(),
-			Self::Table { key, .. } if !crate::tables::same_literal(key, key) => {
-				key.kind = ExpressionKind::Local(alias);
-			}
-			_ => {}
+	/// The same change for a body which numbers its locals otherwise.
+	pub(crate) fn detach(&mut self, alias: LocalId, names: impl Fn(LocalId) -> Option<LocalId>) {
+		if let Self::Table { key, .. } = self
+			&& !crate::tables::same_literal(key, key)
+		{
+			let name = match key.kind {
+				ExpressionKind::Local(local) => names(local),
+				_ => None,
+			};
+			key.kind = ExpressionKind::Local(name.unwrap_or(alias));
 		}
 	}
 

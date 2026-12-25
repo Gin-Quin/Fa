@@ -1,0 +1,79 @@
+-- A closure keeps all that is known of the values that nothing changes: the
+-- parameters it only reads, the `let` values, and what an escaping one copied.
+type Player = { score: Integer, name: String? }
+function positive = (value: Integer): Integer? => if value > 0 { value } else { none }
+function player = (score: Integer): Player => Player { score, name = if score > 0 { "p" } else { none } }
+
+function narrowed = () => {
+	let value = positive(3)
+	let first = player(2)
+	if value is not none and first.name is not none {
+		console.log([1, 2].map((x) => x + value), [0].map(() => first.name.length))
+		function next = () => value + 1
+		console.log(next())
+	}
+}
+narrowed()
+-- prints: [4, 5] [1]
+-- prints: 4
+
+function related = (rows: Array<Integer>, others: Array<Integer>, by: Integer) => {
+	for i in 0..rows.length {
+		if by == 0 { continue }
+		console.log(others.map((x) => others.map((y) => (x * y + rows[i]) / by)))
+	}
+}
+related([1, 2], [3, 4], 2)
+-- prints: [[5, 6.5], [6.5, 8.5]]
+-- prints: [[5.5, 7], [7, 9]]
+
+function snapshots = () => {
+	mutable value: Integer? = 3
+	mutable readers: Array<() => Integer> = []
+	if value is not none {
+		readers.push(() => value + 1)
+		value = none
+	}
+	for reader in readers { console.log(reader(), value) } -- prints: 4 none
+}
+snapshots()
+
+function removed = (n: Integer<min = 0, max = 2>) => {
+	mutable rows = [[1], [2], [3], [4]]
+	use row = rows[n]
+	function shorten = () => {
+		if n + 1 < rows.length { rows.delete(n + 1) }
+		row.push(rows.length)
+	}
+	shorten()
+	console.log(row, rows)
+}
+removed(1) -- prints: [2, 3] [[1], [2, 3], [4]]
+
+function changed = (scores: Map<String, Integer>, key: String, items: Array<Integer>, at: Integer<min = 0>) throws IndexError mutates scores[key], scores.size, items[at] => {
+	function write = () throws IndexError => {
+		scores[key] = 4
+		try items[at] = 5
+	}
+	try write()
+}
+mutable scores: Map<String, Integer> = [("a", 1), ("b", 2)]
+mutable items = [1, 2]
+use kept = items[0]
+try changed(scores, "b", items, 1)
+console.log(scores, items, kept) -- prints: [("a", 1), ("b", 4)] [1, 5] 1
+
+function found = () => {
+	mutable players = [player(0), player(5)]
+	use best = players.find((p) => p.score > 3)
+	if best is not none {
+		function clear = () => {
+			best.name = none
+			best.score += 1
+		}
+		clear()
+	}
+	console.log(players)
+}
+found()
+-- prints: [{ score = 0, name = none }, { score = 6, name = none }]

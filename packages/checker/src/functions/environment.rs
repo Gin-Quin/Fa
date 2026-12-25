@@ -4,16 +4,23 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::LocalId;
+use crate::checked::{Integer, LocalId};
+use crate::facts::Side;
+use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind};
 use crate::syntax;
 
 impl<'tree> Checker<'tree> {
 	/// Resolve candidates in the enclosing lexical scope. Only reads in
 	/// the checked body become captures, so shadowing does not copy a value.
-	pub(super) fn enclose(&self, body: &mut Body<'tree>, outer: &Body<'tree>, root: usize) {
+	pub(super) fn enclose(
+		&self,
+		body: &mut Body<'tree>,
+		outer: &Body<'tree>,
+		root: usize,
+		escapes: bool,
+	) {
 		let mut pending = vec![root];
-		let mut captures = Vec::new();
 		while let Some(index) = pending.pop() {
 			let node = syntax::node(self.tree, index);
 			if let Some(name) = syntax::identifier(self.tree, index) {
@@ -22,14 +29,16 @@ impl<'tree> Checker<'tree> {
 					&& let Some(local) = outer.lookup(text)
 					// The body reads a shared value itself, even when it is stored.
 					&& (!outer.is_module(local) || outer.facts.references.contains(local))
-					&& let Some(inner) = capture(body, outer, local, text, name.span())
 				{
-					captures.push((inner, local));
+					let inner = capture(body, outer, local, text, name.span());
+					// An escaping closure owns snapshots of all its captures.
+					if let Some(inner) = inner.filter(|_| escapes || outer.keeps(local)) {
+						adopt(body, outer, inner, local);
+					}
 				}
 			}
 			pending.extend(node.children());
 		}
-		self.inherit_facts(body, outer, &captures);
 	}
 
 	/// Two captures can name one place, and a captured function can change
@@ -48,14 +57,28 @@ impl<'tree> Checker<'tree> {
 			};
 			if let Some(reference) = self.shared_reference(outer, source) {
 				let root = self.environment(body, outer, reference.root())?;
+				if reference.stays_present(outer, source)
+					&& let Some(range) = outer.local(source)?.value_type.and_then(Interval::tracked)
+				{
+					// The alternatives after `none`, which comes first.
+					let present = Interval {
+						minimum: Integer::ONE,
+						..range
+					};
+					body.facts.assign(local, Side::within(present));
+				}
 				reference.share(body, local, root);
 				if let Some(&view) = outer.access.views.get(&source) {
 					body.access.views.insert(local, view);
 				}
 			}
-			for mut write in outer.access.captures.changes(source) {
+			let mut writes = outer.access.captures.changes(source);
+			for write in &mut writes {
 				write.source = self.environment(body, outer, write.source)?;
-				body.access.captures.share(local, write);
+				write.detach(body, |local| body.capture_of(local));
+			}
+			if !writes.is_empty() {
+				body.access.captures.share(local, writes);
 			}
 			for &source in outer.borrowed_captures.get(&source).into_iter().flatten() {
 				let shared = self.environment(body, outer, source)?;
@@ -109,4 +132,17 @@ fn capture<'tree>(
 	inner.direct_function = state.direct_function;
 	inner.local_function = state.local_function.clone();
 	Some(local)
+}
+
+/// The value of the capture cannot change before a call of the closure. All
+/// that is known when the closure is created still holds in its body.
+fn adopt(body: &mut Body, outer: &Body, capture: LocalId, source: LocalId) {
+	body.access.captures.keep(capture);
+	body.facts.adopt(capture, &outer.facts, source);
+	for known in outer.observations.iter().filter(|o| o.root == source) {
+		let span = body.locals[capture.0 as usize].name_span;
+		if let Some(slot) = body.observe(capture, known.fields.clone(), known.declared, span) {
+			body.facts.adopt(slot, &outer.facts, known.slot);
+		}
+	}
 }

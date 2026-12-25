@@ -1,0 +1,84 @@
+function shorter = (count: Integer) => {
+	mutable values = [1]
+	if count > 0 { values.push(2) }
+	if values.length > 1 {
+		function second = () => values[1] -- error: E-ERR-3
+		values.pop()
+		console.log(second())
+	}
+}
+
+function absent = () => {
+	mutable value: Integer? = 3
+	if value is not none {
+		function next = () => value + 1 -- error: E-OPT-1
+		value = none
+		console.log(next())
+	}
+}
+
+function alias = () => {
+	mutable rows = [[1], [2]]
+	use row = rows[0]
+	if row.length > 0 {
+		function first = () => row[0] -- error: E-ERR-3
+		row.clear()
+		console.log(first())
+	}
+}
+
+function parameter = (values: Array<Integer>) mutates values => {
+	if values.length > 1 {
+		function second = () => values[1] -- error: E-ERR-3
+		values.clear()
+		console.log(second())
+	}
+}
+
+function binding = () => {
+	mutable rows = [[1], [2]]
+	for row in rows {
+		if row.length > 0 {
+			console.log([1].map(() => {
+				row.clear()
+				row[0] -- error: CL060
+			}))
+		}
+	}
+}
+
+function item = () => {
+	mutable values: Array<Integer?> = [1, none]
+	use value = values.get(0)
+	if value is not none {
+		function next = () => value + 1 -- error: E-OPT-1
+		value = none
+		console.log(next())
+	}
+}
+
+function lookup = () => {
+	mutable rows = [[1]]
+	use row = rows.get(4)
+	if row is not none {
+		function append = () => { row.push(1) }
+		append()
+	}
+	function late = () => { row.push(1) } -- error: REF022
+}
+
+function index = (values: Array<Integer>, i: Integer<min = 0>) throws IndexError mutates values[i] => {
+	function write = () throws IndexError => {
+		try values[i] = 1
+		try values[i + 1] = 1
+	}
+	try write() -- error: EFF004
+}
+
+function key = (scores: Map<String, Integer>, one: String, other: String) mutates scores[one], scores.size => {
+	function write = () => {
+		scores[one] = 1
+		scores[other] = 1
+	}
+	write() -- error: EFF004
+}

@@ -33,9 +33,9 @@ impl Write {
 		body.expand_paths(types, self.source, &self.path)
 	}
 
-	fn detach(&mut self, names: impl Fn(LocalId) -> Option<LocalId>) {
-		detach(&mut self.path, self.source, names);
-		self.change.detach(self.source);
+	pub(crate) fn detach(&mut self, body: &Body, names: impl Fn(LocalId) -> Option<LocalId>) {
+		detach(&mut self.path, body, self.source, &names);
+		self.change.detach(self.source, names);
 	}
 }
 
@@ -45,6 +45,8 @@ pub(crate) struct Captures {
 	writes: Vec<Write>,
 	/// The captures whose place changes while the body runs, by any name.
 	live: BTreeSet<LocalId>,
+	/// The captures of places that the enclosing body only reads.
+	stable: BTreeSet<LocalId>,
 	functions: BTreeMap<FunctionId, Vec<Write>>,
 	locals: BTreeMap<LocalId, Vec<Write>>,
 }
@@ -65,27 +67,31 @@ impl Captures {
 		});
 	}
 
+	pub(crate) fn is_stable(&self, local: LocalId) -> bool {
+		self.stable.contains(&local)
+	}
+
+	pub(crate) fn keep(&mut self, local: LocalId) {
+		self.stable.insert(local);
+	}
+
 	pub(crate) fn writes(&self, local: LocalId) -> bool {
 		self.live.contains(&local)
 	}
 
-	/// `names` gives the outer local behind a capture that keeps its value.
-	pub(crate) fn register(
-		&mut self,
-		function: FunctionId,
-		mut body: Self,
-		names: impl Fn(LocalId) -> Option<LocalId>,
-	) {
-		if !body.writes.is_empty() {
-			for write in &mut body.writes {
-				write.detach(&names);
-			}
-			self.functions.insert(function, body.writes);
+	/// The writes of a closure body, for the body that creates the closure.
+	pub(crate) fn outward(body: &Body, outer: &Body) -> Vec<Write> {
+		let mut writes = body.access.captures.writes.clone();
+		for write in &mut writes {
+			write.detach(outer, |local| body.source_of(local));
 		}
+		writes
 	}
 
-	pub(super) fn provide(&mut self, function: FunctionId, writes: Vec<Write>) {
-		self.functions.insert(function, writes);
+	pub(crate) fn register(&mut self, function: FunctionId, writes: Vec<Write>) {
+		if !writes.is_empty() {
+			self.functions.insert(function, writes);
+		}
 	}
 
 	pub(crate) fn bind(&mut self, local: LocalId, expression: &Expression) {
@@ -95,9 +101,8 @@ impl Captures {
 		}
 	}
 
-	pub(crate) fn share(&mut self, local: LocalId, mut write: Write) {
-		write.detach(|_| None);
-		self.locals.entry(local).or_default().push(write);
+	pub(crate) fn share(&mut self, local: LocalId, writes: Vec<Write>) {
+		self.locals.insert(local, writes);
 	}
 
 	/// What a call of this local function can change around it.
@@ -123,8 +128,8 @@ impl Captures {
 }
 
 impl Checker<'_> {
-	pub(crate) fn reject_captured_writes(&mut self, captures: &Captures) {
-		for write in &captures.writes {
+	pub(crate) fn reject_captured_writes(&mut self, writes: &[Write]) {
+		for write in writes {
 			self.escape_error(write.span);
 		}
 	}
@@ -246,6 +251,18 @@ impl Checker<'_> {
 }
 
 impl Body<'_> {
+	/// The capture of an outer local whose value both bodies agree on.
+	pub(crate) fn capture_of(&self, source: LocalId) -> Option<LocalId> {
+		let mut captures = self.access.captures.stable.iter().copied();
+		captures.find(|&local| self.source_of(local) == Some(source))
+	}
+
+	fn source_of(&self, local: LocalId) -> Option<LocalId> {
+		self.local(local)?
+			.capture_from
+			.filter(|_| self.access.captures.is_stable(local))
+	}
+
 	/// Two captures can name one place. After a write by either name, the
 	/// other one must not read a value saved before it.
 	pub(crate) fn share_write(&mut self, types: &Types, root: LocalId, path: &[PathStep]) {

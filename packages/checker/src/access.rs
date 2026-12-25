@@ -26,6 +26,7 @@ mod requirements;
 mod returns;
 mod views;
 
+pub(crate) use captures::Captures;
 pub(crate) use indices::{IndexFacts, before};
 pub(crate) use overlap::{Code, Exclusive};
 use returns::Owner;
@@ -329,7 +330,7 @@ pub(crate) struct AccessState {
 	pub(crate) views: BTreeMap<LocalId, StructuralView>,
 	pub(crate) variadic: Option<LocalId>,
 	pub(crate) requirements: Vec<(Type, LocalId)>,
-	pub(crate) captures: captures::Captures,
+	pub(crate) captures: Captures,
 	pub(crate) observations: crate::contracts::Moments,
 	pub(crate) projections: BTreeMap<LocalId, crate::checked::Selection>,
 	saved: BTreeMap<LocalId, Term>,

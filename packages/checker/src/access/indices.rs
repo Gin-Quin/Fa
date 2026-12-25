@@ -86,8 +86,13 @@ impl Index {
 		self.facts.key.as_deref().unwrap_or(&self.operand)
 	}
 
-	pub(crate) fn detach(&mut self, alias: LocalId, names: impl Fn(LocalId) -> Option<LocalId>) {
-		self.facts.forget_origins();
+	/// The same index for another `body`, which numbers its locals otherwise.
+	pub(crate) fn detach(
+		&mut self,
+		body: &Body,
+		alias: LocalId,
+		names: impl Fn(LocalId) -> Option<LocalId>,
+	) {
 		let key = self.key();
 		if same_literal(key, key) {
 			return;
@@ -98,8 +103,9 @@ impl Index {
 		};
 		self.operand.kind = ExpressionKind::Local(name.unwrap_or(alias));
 		self.facts.key = None;
-		// Without its own text, the operand gives the written index.
-		self.facts.written = name.is_none().then(Selection::every);
+		let written = name.and_then(|_| Term::of(body, &self.operand));
+		let written = written.or_else(|| Checker::symbolic(body, self.position()?));
+		self.facts.written = Some(written.map_or_else(Selection::every, Selection::One));
 	}
 
 	pub(crate) fn position(&self) -> Option<Side> {

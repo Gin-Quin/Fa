@@ -589,6 +589,23 @@ impl Body<'_> {
 		Some(self.expand_paths(types, root, &path))
 	}
 
+	/// Whether nothing changes this value while the body runs. The place
+	/// behind another name can change, even when that name only reads it.
+	pub(crate) fn keeps(&self, local: LocalId) -> bool {
+		let captures = &self.access.captures;
+		let is_read = self
+			.local(local)
+			.is_some_and(|state| state.kind != LocalKind::Mutable)
+			|| self.access.is_read_only(local)
+			|| captures.is_stable(local);
+		is_read
+			&& !self.facts.references.contains(local)
+			&& !self
+				.iterations
+				.iter()
+				.any(|iteration| iteration.bindings.iter().any(|(item, _)| *item == local))
+	}
+
 	/// Paths through references and loop bindings use the original root.
 	pub(super) fn expand_paths(
 		&self,

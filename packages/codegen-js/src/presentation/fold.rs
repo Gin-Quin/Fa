@@ -10,7 +10,7 @@
 
 use std::mem;
 
-use fa_ir::LocalId;
+use fa_ir::{LocalId, Place};
 
 use super::{MAXIMUM_EXPRESSION_DEPTH, Presenter};
 use crate::tree::{Expression, Operator, Statement};
@@ -40,8 +40,8 @@ pub fn into(
 		return false;
 	};
 	let runs = value.contains(Expression::is_seen_call);
-	let held = |local| runs && presenter.is_held(local);
-	let Search::Found(read, offset) = search(expression, *local, 0, &held) else {
+	let changes = |place: &Place, given| runs && !presenter.keeps(place, given);
+	let Search::Found(read, offset) = search(expression, *local, 0, false, &changes) else {
 		return false;
 	};
 	let depth = offset + presenter.depths[local.index()];
@@ -145,13 +145,14 @@ enum Search<'tree> {
 /// Follows the order of JavaScript: operands from left to right, arguments before their call.
 /// The operands that run on some paths only come after those that always run.
 /// A read under a `!` is found with its `!`, which the value it receives may absorb.
-/// An operation reads a `held` place after the last call before it, which must not move past
-/// that read. An argument only gives the place to its call.
+/// A call must not move past the read of a place that it `changes`. An argument or a field is
+/// only `given`: its parts are read later.
 fn search<'tree>(
 	expression: &'tree mut Expression,
 	local: LocalId,
 	offset: usize,
-	held: &impl Fn(LocalId) -> bool,
+	given: bool,
+	changes: &impl Fn(&Place, bool) -> bool,
 ) -> Search<'tree> {
 	if expression.reads_local(local) {
 		return Search::Found(expression, offset);
@@ -161,7 +162,11 @@ fn search<'tree>(
 	{
 		return Search::Found(expression, offset + 1);
 	}
-	if expression.place().is_some_and(|place| held(place.local)) {
+	let given = given && matches!(expression, Expression::Place(_));
+	if expression
+		.place()
+		.is_some_and(|place| changes(place, given))
+	{
 		return Search::Blocked;
 	}
 	let seen_call = expression.is_seen_call();
@@ -173,13 +178,9 @@ fn search<'tree>(
 				..
 			}
 	);
+	let given = seen_call || matches!(expression, Expression::Object(..));
 	for (index, operand) in expression.operands_mut().into_iter().enumerate() {
-		if seen_call
-			&& matches!(operand, Expression::Place(p) if p.path.is_empty() && p.local != local)
-		{
-			continue;
-		}
-		match search(operand, local, offset + 1, held) {
+		match search(operand, local, offset + 1, given, changes) {
 			Search::NotYet => {}
 			Search::Found(..) if short_circuit && index > 0 => return Search::Blocked,
 			decided => return decided,

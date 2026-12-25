@@ -1,0 +1,43 @@
+type Box = { items: Array<Integer>, count: Integer }
+function show = (items: Array<Integer>, number: Integer) => console.log(items, number)
+function clear = (items: Array<Integer>): Integer mutates items => {
+	items.clear()
+	5
+}
+mutable shared = [1, 2]
+function reset = (): Integer mutates shared => {
+	shared.clear()
+	6
+}
+function parameters = (box: Box, items: Array<Integer>) mutates box, items => {
+	show(items, clear(items))
+	show(box.items, clear(box.items))
+}
+function captured = () => {
+	mutable items = [1, 2]
+	function empty = (): Integer => {
+		items.clear()
+		7
+	}
+	show(items, empty())
+}
+
+-- The call reads a variable after an argument has replaced its value.
+mutable items = [1, 2]
+show(items, clear(items)) -- prints: [] 5
+show(shared, reset())     -- prints: [] 6
+captured()                -- prints: [] 7
+
+-- And the same for a field, an item and a reference to one of them.
+mutable box = Box { items = [1, 2], count = 2 }
+show(box.items, clear(box.items)) -- prints: [] 5
+box.items = [1, 2]
+use alias = box.items
+show(alias, clear(alias)) -- prints: [] 5
+mutable rows = [[1, 2], [3]]
+show(rows[0], clear(rows[0])) -- prints: [] 5
+box.items = [1, 2]
+items = [3]
+parameters(box, items)
+-- prints: [] 5
+-- prints: [] 5

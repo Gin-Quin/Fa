@@ -11,9 +11,9 @@ mod templates;
 
 use std::collections::VecDeque;
 
-use fa_ir::{LocalId, Ownership, Type};
+use fa_ir::{LocalId, Place, Type};
 
-use crate::tree::{Expression, Function, Statement};
+use crate::tree::{Callee, Expression, Function, Statement};
 
 /// Keep both recursive tree walks and the resulting JavaScript well within stack limits.
 const MAXIMUM_EXPRESSION_DEPTH: usize = 128;
@@ -36,6 +36,20 @@ fn can_fold(value_type: &Type) -> bool {
 			.all(|record| record.slots(1).all(|(_, slot)| can_fold(slot)))
 }
 
+fn has_parts(value_type: &Type) -> bool {
+	value_type.alternatives().iter().any(|alternative| {
+		matches!(
+			alternative,
+			Type::Record(_)
+				| Type::Array(_)
+				| Type::Set(_)
+				| Type::Map(_)
+				| Type::Tagged(_)
+				| Type::Recursive(_)
+		)
+	})
+}
+
 /// The presentation of one function, with the reads and the assignments of each local. Every
 /// rewrite keeps the counts exact or above the truth, so a count can only forbid a rewrite.
 pub struct Presenter<'program> {
@@ -45,6 +59,8 @@ pub struct Presenter<'program> {
 	/// Position from the end of the block. The fold verifies the read is in that block.
 	reader: Vec<usize>,
 	assignments: Vec<usize>,
+	/// Whether a call can give the local another value, or the local names another place.
+	replaced: Vec<bool>,
 	locals: &'program [fa_ir::Local],
 }
 
@@ -55,11 +71,13 @@ impl<'program> Presenter<'program> {
 			reads: vec![0; function.locals.len()],
 			reader: vec![0; function.locals.len()],
 			assignments: vec![0; function.locals.len()],
+			replaced: vec![false; function.locals.len()],
 			locals: &function.locals,
 		};
 		// The name of an import stands for the shared slot. Its value is a snapshot.
 		for (local, _) in function.mutable_modules() {
 			presenter.assignments[local.index()] += 1;
+			presenter.replaced[local.index()] = true;
 		}
 		presenter.count(body);
 		presenter
@@ -86,6 +104,7 @@ impl<'program> Presenter<'program> {
 				} => {
 					self.assignments[local.index()] += 1;
 					self.assignments[owner.local.index()] += 1;
+					self.replaced[local.index()] = true;
 					selection.reads(&mut reads);
 					crate::tree::read_indices(owner, &mut reads);
 				}
@@ -100,6 +119,7 @@ impl<'program> Presenter<'program> {
 					}
 					self.assignments[local.index()] += 1;
 					self.assignments[place.local.index()] += 1;
+					self.replaced[local.index()] = true;
 					crate::tree::read_indices(place, &mut reads);
 				}
 				Statement::DeferChild { place, .. } | Statement::Finalize { place, .. } => {
@@ -119,6 +139,7 @@ impl<'program> Presenter<'program> {
 			}
 			if let Some(expression) = statement.expression() {
 				expression.reads(&mut reads);
+				self.find_loans(expression);
 			}
 			for local in reads {
 				self.reads[local.index()] += 1;
@@ -130,13 +151,35 @@ impl<'program> Presenter<'program> {
 		}
 	}
 
+	/// A call can replace the value that it borrows, and any code the value of a module.
+	fn find_loans(&mut self, expression: &Expression) {
+		let loaned = match expression {
+			Expression::Loan { place, .. } | Expression::Forward(place) => Some(place.local),
+			Expression::Call {
+				callee: Callee::Expose(_, local),
+				..
+			} => Some(*local),
+			_ => None,
+		};
+		if let Some(local) = loaned {
+			self.replaced[local.index()] = true;
+		}
+		for operand in expression.operands() {
+			self.find_loans(operand);
+		}
+	}
+
 	fn temporary(&self, local: LocalId) -> bool {
 		self.locals[local.index()].name.starts_with('%')
 	}
 
-	/// Whether the local names a place that later operands may change before its operation.
-	fn is_held(&self, local: LocalId) -> bool {
-		self.temporary(local) && self.locals[local.index()].ownership == Ownership::Borrowed
+	/// Whether no call can change what a read of this place gives: a variable that keeps its
+	/// value, when the parts of this value are private or read later.
+	fn keeps(&self, place: &Place, given: bool) -> bool {
+		let index = place.local.index();
+		place.path.is_empty()
+			&& !self.replaced[index]
+			&& (given || self.temporary(place.local) || !has_parts(&self.locals[index].value_type))
 	}
 
 	/// Whether the local is a temporary that holds one value read in one place.

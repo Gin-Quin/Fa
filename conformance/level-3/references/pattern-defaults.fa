@@ -1,0 +1,27 @@
+-- The parts of a parameter pattern stay in the argument. A part that a default
+-- can replace is a copy of the caller's value.
+type Point = { x: Integer, tags: Array<String> }
+type Options = { names: Array<String>?, start: Point?, title: String? }
+function show = ({ names = ["none"], title = "untitled" }: Options) => console.log(title, names)
+function nested = (
+	{ start { x, tags } = Point { x = 0, tags = [] }, names = copy tags }: Options
+) => console.log(x, tags, names)
+function build = ({ names = ["built"] }: Options): Array<String> => {
+	mutable result = copy names
+	result.push("end")
+	result
+}
+mutable options = Options {
+	names = ["a", "b"]
+	start = Point { x = 1, tags = ["t"] }
+	title = none
+}
+show(options)                                                                 -- prints: untitled ["a", "b"]
+show({ names = none, start = none, title = "given" })                         -- prints: given ["none"]
+nested(options)                                                               -- prints: 1 ["t"] ["a", "b"]
+nested({ names = none, start = Point { x = 2, tags = ["u"] }, title = none }) -- prints: 2 ["u"] ["u"]
+nested({ names = none, start = none, title = none })                          -- prints: 0 [] []
+console.log(build(options), options.names)                                    -- prints: ["a", "b", "end"] ["a", "b"]
+let all = [copy options, Options { names = none, start = none, title = none }]
+let lengths = all.map(({ names = ["empty"] }: Options) => names.length)
+console.log(lengths, options.names) -- prints: [2, 1] ["a", "b"]

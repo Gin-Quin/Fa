@@ -485,7 +485,14 @@ impl<'tree> Checker<'tree> {
 			(Some(value), Some(default)) if value.value_type() == Type::None => {
 				self.required_default(body, default)?
 			}
-			(Some(value), Some(default)) if value.value_type().is_optional() => {
+			(Some(mut value), Some(default)) if value.value_type().is_optional() => {
+				// The caller keeps the parts of its argument. One that a default
+				// can replace is a copy, like the rest of the pattern.
+				if bindings.context == Context::Parameter
+					&& self.types.ownership(value.value_type()) == Category::Structure
+				{
+					value = value.copied();
+				}
 				let expected = self.without_none(value.value_type())?;
 				self.fallback_step(body, Some(value), default, Wants::Type(expected))?
 			}

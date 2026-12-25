@@ -14,6 +14,7 @@ pub mod bytes;
 pub mod destructors;
 pub mod environments;
 pub mod fields;
+pub mod growing_arrays;
 pub mod hashes;
 pub mod memory;
 pub mod numbers;

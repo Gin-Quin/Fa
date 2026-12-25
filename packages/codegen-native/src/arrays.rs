@@ -8,6 +8,7 @@ use fa_ir::{ArrayChange, ArrayStorage, BinaryOperator, Builtin, Kind, Operand, R
 
 use crate::comparison::Equality;
 use crate::function::Body;
+use crate::growing_arrays::is_growing;
 use crate::integers::hull;
 use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Machine, Word};
@@ -20,7 +21,7 @@ use crate::values::moves_last;
 
 /// The parts of a header, which starts with the address of the items.
 const LENGTH: u64 = 8;
-const CAPACITY: u64 = 16;
+pub const CAPACITY: u64 = 16;
 
 /// The least number of items that the new block of a full array can hold.
 const LEAST_CAPACITY: u32 = 4;
@@ -42,11 +43,16 @@ impl<'a> Body<'_, 'a> {
 		[start, end]: [&Operand; 2],
 	) -> Result<Word> {
 		let [start, end] = [self.index(start)?, self.index(end)?];
-		let items = self.writer.item(value_type, array, &start);
+		let [items, last_part] = match is_growing(value_type) {
+			true => self.writer.segments_from(array, &start),
+			false => [
+				self.writer.item(value_type, array, &start),
+				Word::new(WORD, 0),
+			],
+		};
 		let length = (self.writer).result(WORD, format_args!("sub {end}, {}", start.name));
 		let view = self.writer.temporary(value_type);
-		let capacity = Word::new(WORD, 0);
-		self.writer.store_header(&view, &items, &length, &capacity);
+		(self.writer).store_header(&view, &items, &length, &last_part);
 		Ok(view)
 	}
 
@@ -60,6 +66,24 @@ impl<'a> Body<'_, 'a> {
 		}
 		let value_type = self.operand_type(operand);
 		unsupported(format_args!("an operation on the items of {value_type}"))
+	}
+
+	/// Runs `write` with an array whose items stand side by side, as the runtime reads them.
+	pub fn with_adjacent_items(
+		&mut self,
+		operand: &Operand,
+		write: impl FnOnce(&mut Self, Word) -> Word,
+	) -> Result<Word> {
+		let (array, from) = self.sequence(operand)?;
+		if !is_growing(from) {
+			return Ok(write(self, array));
+		}
+		let adjacent = Type::dynamic_array(item_type(from).clone());
+		let lent = self.writer.temporary(&adjacent);
+		(self.writer).transfer(Transfer::Lend, from, &array, &adjacent, &lent)?;
+		let result = write(self, lent.clone());
+		self.writer.release_lent(from, &adjacent, &lent)?;
+		Ok(result)
 	}
 
 	/// The number of items, as an operation of the IR gives it.
@@ -251,6 +275,9 @@ impl Writer<'_, '_> {
 
 	/// The address of an item. A table holds the addresses of its entries.
 	pub fn item(&mut self, collection: &Type, address: &Word, position: &Word) -> Word {
+		if is_growing(collection) {
+			return self.growing_item(collection, address, position);
+		}
 		let items = self.load(Machine::Pointer, address);
 		let is_table = collection.key().is_some();
 		let item = match is_table {
@@ -265,7 +292,7 @@ impl Writer<'_, '_> {
 		}
 	}
 
-	fn store_header(&mut self, target: &Word, items: &Word, length: &Word, capacity: &Word) {
+	pub fn store_header(&mut self, target: &Word, items: &Word, length: &Word, capacity: &Word) {
 		self.store(items, target);
 		for (part, value) in [(LENGTH, length), (CAPACITY, capacity)] {
 			let place = self.offset(target, part);
@@ -276,6 +303,9 @@ impl Writer<'_, '_> {
 	/// Writes a new array whose items hold anything.
 	pub fn create_items(&mut self, array: &Type, length: &Word, target: &Word) {
 		let capacity = match array {
+			Type::Array(_, ArrayStorage::Growing) => {
+				return self.create_segments(array, length, target);
+			}
 			// An empty array takes its block with its first item.
 			Type::Array(_, ArrayStorage::Inline(capacity)) => {
 				let is_empty = self.result(BOOLEAN, format_args!("icmp eq {length}, 0"));
@@ -328,6 +358,10 @@ impl Writer<'_, '_> {
 	/// The place of a new last item, which holds anything.
 	fn push(&mut self, array_type: &Type, array: &Word) -> Word {
 		let end = self.length(array);
+		if is_growing(array_type) {
+			self.extend(array_type, array, &Word::new(WORD, 1));
+			return self.item(array_type, array, &end);
+		}
 		self.insert(array_type, array, &end)
 	}
 
@@ -493,12 +527,15 @@ impl Writer<'_, '_> {
 		if value_type.key().is_some() {
 			self.call(&runtime::TABLE_RELEASE, slice::from_ref(array));
 		} else {
-			self.release_items_block(array);
+			self.release_items_block(value_type, array);
 		}
 		Ok(())
 	}
 
-	fn release_items_block(&mut self, array: &Word) {
+	fn release_items_block(&mut self, array_type: &Type, array: &Word) {
+		if is_growing(array_type) {
+			return self.call(&runtime::GROWING_RELEASE, slice::from_ref(array));
+		}
 		let items = self.load(Machine::Pointer, array);
 		self.call(&runtime::RELEASE, &[items]);
 	}
@@ -511,7 +548,7 @@ impl Writer<'_, '_> {
 			let place = writer.item(to, array, position);
 			writer.release_lent(given, item, &place)
 		})?;
-		self.release_items_block(array);
+		self.release_items_block(to, array);
 		Ok(())
 	}
 

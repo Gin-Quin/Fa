@@ -1,0 +1,10 @@
+-- prints: [1] 2
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: GrowingArray<Int53> = array(1)
+	borrow part: GrowingArray<Int53> = items[view:0:1]
+	call array.push(items, 2)
+	call console.log(part, items[1])
+}

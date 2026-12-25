@@ -353,6 +353,7 @@ impl Writer<'_, '_> {
 				self.transfer(transfer, item, &source, item, &target)
 			}
 			(Type::Set(_) | Type::Map(_), _) if from == to => self.copy_table(from, source, target),
+			(Type::Set(_) | Type::Map(_), _) => unreachable!("validated table store"),
 			_ => unsupported(format_args!("storing {from} in {to}")),
 		}
 	}

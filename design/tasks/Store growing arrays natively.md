@@ -1,5 +1,5 @@
 ---
-status: backlog
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
@@ -11,18 +11,18 @@ depends-on:
 
 # Store growing arrays natively
 
-A [growing array](../../documentation/collections/growing-collections.md) never moves an item, so a reference survives a `push`. The IR lowers it to an ordinary array, whose native `push` can move every item.
-
-An [inline array](../../documentation/collections/inline-arrays.md) makes the same promise within its capacity and has the same problem.
+A [growing array](../../documentation/collections/growing-collections.md) never moves an item, so a reference survives a `push`. An [inline array](../../documentation/collections/inline-arrays.md) makes the same promise within its capacity. An ordinary native array breaks both, since its `push` can move every item.
 
 ## Scope
 
-- A type of the IR that distinguishes growing arrays, with its stores from and to ordinary arrays
-- [Segments](../decisions.md#growingarray-keeps-stable-segments) that stay in place, as decided
-- An inline array that has room for its capacity from the start
-- Index steps, slices, copies, release, equality and printing
-- The same JavaScript as today
+- The [storage of an array](../intermediate-representation.md#23-types) in the IR, with stores from one to another
+- [Segments](../native-code.md#growing-arrays) that stay in place, as [decided](../decisions.md#growingarray-keeps-stable-segments)
+- An inline array that has room for its capacity from its first item
+- Index steps, views, slices, copies, release, equality, hashes and printing
+- The same JavaScript as before
+
+An inline array keeps its items in a block of their own. Storage inside the owner is a later optimization behind the same type.
 
 ## Acceptance
 
-[References to the items of a growing array](../../conformance/level-3/references/growing-items.fa) run natively, without the comment that limits the program to Bun.
+[References to the items of growing and inline arrays](../../conformance/level-3/references/growing-items.fa) run natively.

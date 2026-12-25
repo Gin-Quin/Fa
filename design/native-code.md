@@ -49,6 +49,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Member with data | Its data |
 | Union | `{ tag, payload }`. The tag is an `i8`, the position of the alternative in [kind order](intermediate-representation.md#23-types). The payload has the size and alignment of the largest alternative. |
 | Array, `Bytes` | `{ items, length, capacity }`, with the items side by side |
+| Growing array | `{ segments, length, start }`, with the items in [segments](#growing-arrays) |
 | Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |
 | Function | `{ code, environment }` |
 | `Rec<n>` | A pointer to a heap block that holds the entry `n` of the layout table |
@@ -96,6 +97,20 @@ An **inline array** has the same header. Its block takes the whole capacity with
 A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity of zero. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
 
 Generated code finds, copies, moves, releases and compares the items. The runtime moves them as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
+
+### Growing arrays
+
+A [growing array](decisions.md#growingarray-keeps-stable-segments) never moves an item, so a reference survives a `push`. Its items stand in segments of 8, 8, 16, 32… items, each in a block of its own. A segment ends with the addresses of all the segments up to itself.
+
+| Offset | Content |
+| --- | --- |
+| 0 | Where the last segment holds the addresses of the segments, null without a segment |
+| 8 | Length, which also gives the number of segments |
+| 16 | Position of the first item, zero except in a view |
+
+The highest bit of a position gives the segment of an item. A `push` that needs a new segment leaves the previous ones as they were. A view therefore stays valid after it, with the addresses that it read.
+
+Only a `push` changes the length. The runtime adds the segments and releases them. Everything else goes through the address of an item, which generated code computes. `join` reads items side by side, so it takes a temporary array that borrows the texts.
 
 ### Sets and maps
 

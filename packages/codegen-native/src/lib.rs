@@ -10,6 +10,7 @@ mod convention;
 mod entry;
 mod floats;
 mod function;
+mod growing_arrays;
 mod hashes;
 mod integers;
 mod layout;

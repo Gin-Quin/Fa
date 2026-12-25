@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	call consume(borrow(x))
+}
+
+function consume(own x: Int53): Void {
+}

@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	borrow a: Int53 = x
+	local y: Int53 = move(a)
+}

@@ -23,6 +23,23 @@ pub struct Module {
 }
 
 pub enum Statement {
+	Borrow {
+		rebind: bool,
+		local: LocalId,
+		place: Place,
+		guard: Option<Expression>,
+	},
+	ClearReference(LocalId),
+	Drop {
+		local: LocalId,
+		destructor: Option<FunctionId>,
+		conditional: bool,
+	},
+	Live {
+		local: LocalId,
+		declare: bool,
+		value: bool,
+	},
 	Declare {
 		local: LocalId,
 		value: Option<Expression>,
@@ -751,7 +768,13 @@ impl Statement {
 			| Statement::Expression(value)
 			| Statement::Throw(value) => Some(value),
 			Statement::If { condition, .. } | Statement::While { condition, .. } => Some(condition),
-			Statement::Break(_) | Statement::Continue(_) | Statement::Try { .. } => None,
+			Statement::Break(_)
+			| Statement::Continue(_)
+			| Statement::Try { .. }
+			| Statement::ClearReference(_)
+			| Statement::Borrow { .. }
+			| Statement::Drop { .. }
+			| Statement::Live { .. } => None,
 		}
 	}
 
@@ -762,7 +785,13 @@ impl Statement {
 			| Statement::Expression(value)
 			| Statement::Throw(value) => Some(value),
 			Statement::If { condition, .. } | Statement::While { condition, .. } => Some(condition),
-			Statement::Break(_) | Statement::Continue(_) | Statement::Try { .. } => None,
+			Statement::Break(_)
+			| Statement::Continue(_)
+			| Statement::Try { .. }
+			| Statement::ClearReference(_)
+			| Statement::Borrow { .. }
+			| Statement::Drop { .. }
+			| Statement::Live { .. } => None,
 		}
 	}
 

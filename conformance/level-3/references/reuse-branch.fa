@@ -1,0 +1,17 @@
+function choose = (flag: Boolean) => {
+	mutable data = [1, 2, 3]
+	mutable use selected = data[0]
+	if flag {
+		reuse selected = data[1]
+	}
+	use saved = selected
+	console.log(data.pop())
+	reuse selected = data[0]
+	saved += 10
+	console.log(data, saved, selected)
+}
+
+choose(true) -- prints: 3
+-- prints: [1, 12] 12 1
+choose(false) -- prints: 3
+-- prints: [11, 2] 11 11

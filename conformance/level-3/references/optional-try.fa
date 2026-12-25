@@ -1,0 +1,10 @@
+function row = (): Integer => {
+	console.log("row")
+	0
+}
+mutable rows = [[1, 2]]
+use found = try rows[row()].get(1) -- prints: row
+if found is not none {
+	found = 9
+}
+console.log(rows) -- prints: [[1, 9]]

@@ -1,0 +1,15 @@
+type Point = { x: Integer }
+
+mutable point: Point? = { x = 1 }
+if point is not none {
+	use x = point.x
+	point = none
+	console.log(x) -- error: REF001
+}
+
+mutable state: { point: Point? } = { point = { x = 2 } }
+if state.point is not none {
+	use x = state.point.x
+	state = { point = none }
+	x = 7 -- error: REF001
+}

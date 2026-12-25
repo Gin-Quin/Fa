@@ -1,0 +1,8 @@
+mutable values = [1, 2, 3]
+mutable index = 0
+use first = values[index]
+use same = first
+index = 2
+console.log(values.pop()) -- prints: 3
+first = 6
+console.log(first, same, values) -- prints: 6 6 [6, 2]

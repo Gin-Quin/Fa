@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local a: Array<Int53> = array(2)
+	local b: Array<Int53> = array(1)
+	borrow element: Int53 = a[0]
+	reborrow element = b[0]
+}

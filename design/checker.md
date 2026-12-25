@@ -37,7 +37,7 @@ The checker reports a construct outside the current [language level](compiler-ar
 
 [Section 7](#7-level-2) describes the additional scopes, generic declarations, methods, function values, patterns, maps and sets. The level tables describe successive additions. A restriction that a later section lifts applies only to the earlier subset.
 
-A `use` alias can select a namespace or a declaration. A binding that borrows storage, `mutable use`, `copy`, recursive ownership, destructors and effect declarations require level 3. Tasks, `await` and `start` require level 5. Reactive constructs require level 6. Pools, foreign declarations, `static` and general compile-time calls with `@` require level 7.
+A `use` alias can select a namespace or a declaration. [Section 8](#8-level-3) covers local references, `mutable use` and `copy`. Recursive ownership, destructors and effect declarations remain on the level 3 plan. Tasks, `await` and `start` require level 5. Reactive constructs require level 6. Pools, foreign declarations, `static` and general compile-time calls with `@` require level 7.
 
 ### 2.3 Range analysis
 
@@ -1836,3 +1836,31 @@ The key type and collection kind must agree on assignment. [Map values](../confo
 A successful membership test can prove that [a lookup](../conformance/level-2/tables/map-index.fa) of the same stable key will succeed. Without proof a missing key can raise `KeyNotFound`. A change to the key or the table can invalidate the proof. A map iteration exposes the value for writes when its source is writable. The key stays fixed.
 
 [Callbacks](../packages/checker/src/callbacks.rs) receive the inputs of the selected collection operation. A map supplies the key and value as separate parameters. The checker chooses the result collection or accumulator and accounts for errors from the callback. Lowering receives the order of the operands and the checked operation, including the distinction between replacing a collection and editing it in place.
+
+## 8. Level 3
+
+### Local references
+
+[Module resolution](#71-files-and-startup) handles an alias of a declaration. A [place binding](../packages/checker/src/references.rs) waits for the statement where the local, its type and its current flow facts are known. `copy expression` evaluates a value once. A copy cannot supply a place to `use`.
+
+A reference records its owner, the path from that owner, the stored type, the last owning edge and the current designation. A new alias of a [movable reference](../conformance/level-3/references/reuse.fa) keeps the location selected at declaration. Write access follows the place even when the alias can be redirected. A [pattern](../conformance/level-3/references/pattern-once.fa) binds the source once and each leaf borrows from that place.
+
+An [optional slot](../conformance/level-3/references/payload.fa) keeps its declared layout across a narrowing. An explicit non-optional type borrows the present payload. Replacing the enclosing optional invalidates the payload and its descendants. A [lookup](../conformance/level-3/references/optional-lookup.fa) or [search](../conformance/level-3/references/find.fa) may designate nothing. A [typed reference](../conformance/level-3/references/typed-lookup.fa) can name the owner inside an optional. Reading it then gives `none`. Writing requires a presence proof, and a [new designation](../conformance/level-3/references/optional-reuse.fa) discards the old proof.
+
+### Flow and diagnostics
+
+The [reference facts](../packages/checker/src/references.rs) travel with ordinary flow facts. A replacement keeps inline fields and invalidates paths through owned storage below it. Each index carries its [normalized range at selection time](../conformance/level-3/references/known-indices.fa), even if a later index changes the variable. A [suffix removal](../conformance/level-3/references/preserved-items.fa) preserves indices strictly before the first possible removal. A write through an alias updates facts for the root and forgets affected projections. A branch join keeps possible invalidations and combines possible index ranges. The [loop rehearsals](#65-loops) propagate those changes over back edges as well. A direct local function rechecks the aliases it reads at the call.
+
+| Code | Cause |
+| --- | --- |
+| `REF001`, `REF002` | The reference was invalidated, or may have been invalidated on a path reaching this use. The diagnostic identifies the operation. |
+| `REF003`, `REF007` | Repeating a still-valid `use` or redeclaring a `mutable use`. |
+| `REF004` | A computed value has no place to borrow. |
+| `REF005` | Only a `mutable use` can be redirected. |
+| `REF006` | The type, storage layout, owner or write permission does not match. |
+| `REF011` | A closure captures a `mutable use`. |
+| `REF014`, `REF015` | A write targets a read-only element or another read-only alias. |
+| `REF022` | A write may have no destination. |
+| `EFF001` | Evaluation would replace or redirect a selected place before the operation finishes. |
+
+[Remaining reference work](tasks/Resolve%20places%20and%20borrowed%20references.md) includes exported owner paths, reference results and the full set of collection lookups. The [ownership pass](tasks/Analyze%20copies%20and%20moves%20in%20the%20IR.md) will enforce last uses and required copies.

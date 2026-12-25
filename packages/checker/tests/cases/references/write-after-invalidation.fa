@@ -1,0 +1,4 @@
+mutable items = [1, 2]
+use first = items[0]
+items.clear()
+first = 7 -- error: REF001

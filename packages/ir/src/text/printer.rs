@@ -12,7 +12,10 @@ impl Display for Type {
 					if position > 0 {
 						output.write_str(", ")?;
 					}
-					write!(output, "{parameter}")?;
+					if parameter.ownership == Ownership::Owned {
+						output.write_str("own ")?;
+					}
+					write!(output, "{}", parameter.value_type)?;
 				}
 				write!(output, "): {}", signature.result)?;
 				if let Some(errors) = &signature.errors {
@@ -237,6 +240,9 @@ impl Printer<'_> {
 			if index > 0 {
 				output.write_str(", ")?;
 			}
+			if parameter.ownership == Ownership::Owned {
+				output.write_str("own ")?;
+			}
 			write!(output, "{}: {}", parameter.name, parameter.value_type)?;
 		}
 		write!(output, "): {}", function.result)?;
@@ -291,6 +297,49 @@ impl Printer<'_> {
 				self.name(*local),
 				self.program.function_name(*initializer)
 			),
+			Statement::ClearReference(local) => {
+				write!(output, "reborrow {} = none", self.name(*local))
+			}
+			Statement::Borrow {
+				local,
+				place,
+				guard,
+			}
+			| Statement::Reborrow {
+				local,
+				place,
+				guard,
+			} => {
+				if matches!(statement, Statement::Borrow { .. }) {
+					write!(output, "borrow {}", self.name(*local))?;
+					if let Some(local) = self.function.locals.get(local.index()) {
+						write!(output, ": {}", local.value_type)?;
+					}
+				} else {
+					write!(output, "reborrow {}", self.name(*local))?;
+				}
+				match guard {
+					Some(guard) => write!(
+						output,
+						" = guarded({}, {})",
+						self.operand(guard),
+						self.place(place)
+					),
+					None => write!(output, " = {}", self.place(place)),
+				}
+			}
+			Statement::Drop {
+				local,
+				destructor,
+				conditional,
+			} => {
+				let operation = if *conditional { "drop_if_live" } else { "drop" };
+				write!(output, "{operation}({}", self.name(*local))?;
+				if let Some(id) = destructor {
+					write!(output, ", {}", self.program.function_name(*id))?;
+				}
+				output.write_str(")")
+			}
 			Statement::Declare { local, value } => {
 				write!(output, "local {}", self.name(*local))?;
 				if let Some(local) = self.function.locals.get(local.index()) {
@@ -360,6 +409,9 @@ impl Printer<'_> {
 			Operand::Constant(Constant::Float64(value)) => value.to_string(),
 			Operand::Constant(Constant::String(value)) => Quoted(value).to_string(),
 			Operand::Constant(Constant::None) => "none".into(),
+			Operand::Copy(place) => format!("copy({})", self.place(place)),
+			Operand::Move(place) => format!("move({})", self.place(place)),
+			Operand::Borrow(place) => format!("borrow({})", self.place(place)),
 			Operand::Place(place) => {
 				let name = self.place(place);
 				if super::is_named_float(&name) {

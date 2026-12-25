@@ -1,0 +1,3 @@
+mutable value = 5
+use current = value
+use current = value -- error: REF003

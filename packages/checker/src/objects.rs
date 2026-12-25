@@ -1064,7 +1064,8 @@ impl<'tree> Checker<'tree> {
 				// index or the value of the assignment has a chance to run.
 				if let Some(input) = input.take() {
 					let (local, value) = match input {
-						crate::checked::IndexInput::Length(local) => (
+						crate::checked::IndexInput::Length(local)
+						| crate::checked::IndexInput::Lookup(local) => (
 							local,
 							Expression {
 								kind: ExpressionKind::Length(array.clone()),
@@ -1072,7 +1073,8 @@ impl<'tree> Checker<'tree> {
 								span: array.span,
 							},
 						),
-						crate::checked::IndexInput::Map(local) => (local, (**array).clone()),
+						crate::checked::IndexInput::Map(local)
+						| crate::checked::IndexInput::Find(local) => (local, (**array).clone()),
 					};
 					declarations.push(Statement::Declare { local, value });
 				}
@@ -1477,7 +1479,10 @@ impl Value {
 			object: Box::new(self.expression),
 			field,
 		};
-		Self::new(kind, value_type, span).with(None, self.effects)
+		Self {
+			index_ranges: self.index_ranges,
+			..Self::new(kind, value_type, span).with(None, self.effects)
+		}
 	}
 }
 

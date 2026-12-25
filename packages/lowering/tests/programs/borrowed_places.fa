@@ -1,0 +1,7 @@
+mutable items = [{ value = 2 }, { value = 4 }]
+mutable position = 1
+use chosen = items[position]
+use number = chosen.value
+position = 0
+number += 3
+console.log(items[position].value, number)

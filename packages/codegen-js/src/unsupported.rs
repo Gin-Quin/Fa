@@ -79,6 +79,7 @@ fn outside_int53(value_type: &Type) -> bool {
 		Type::Function(signature) => signature
 			.parameters
 			.iter()
+			.map(|parameter| &parameter.value_type)
 			.chain(&signature.errors)
 			.chain([&signature.result])
 			.any(outside_int53),

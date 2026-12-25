@@ -1,0 +1,13 @@
+function create = (): Array<Integer> => {
+	console.log("once") -- prints: once
+	[3, 5]
+}
+
+let result = copy create()
+assert result.length > 0
+let number = copy result[0] + 4
+let literal = copy [1, 2]
+let optional: Array<Integer>? = copy result
+let pair = copy (literal, number)
+console.log(result, number, literal, optional) -- prints: [3, 5] 7 [1, 2] [3, 5]
+console.log(pair)                              -- prints: ([1, 2], 7)

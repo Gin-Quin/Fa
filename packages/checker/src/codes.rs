@@ -5,6 +5,19 @@ pub const LATER_LEVEL: &str = "E-LEVEL-1";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
+/// A local reference and the place it designates.
+pub const INVALIDATED_REFERENCE: &str = "REF001";
+pub const POSSIBLY_INVALIDATED_REFERENCE: &str = "REF002";
+pub const REPEATED_REFERENCE: &str = "REF003";
+pub const EXPECTED_PLACE: &str = "REF004";
+pub const FIXED_REFERENCE: &str = "REF005";
+pub const REFERENCE_TYPE: &str = "REF006";
+pub const REPEATED_MUTABLE_REFERENCE: &str = "REF007";
+pub const CAPTURED_MUTABLE_REFERENCE: &str = "REF011";
+pub const READ_ONLY_ELEMENT: &str = "REF014";
+pub const READ_ONLY_ALIAS: &str = "REF015";
+pub const ABSENT_REFERENCE: &str = "REF022";
+
 /// Invalid generic declarations or applications.
 pub const GENERIC_KIND: &str = "GN006";
 pub const GENERIC_ARITY: &str = "GN007";

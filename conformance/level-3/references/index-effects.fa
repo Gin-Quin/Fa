@@ -1,0 +1,16 @@
+mutable numbers = [10, 20]
+use first = numbers[do {
+	numbers[1] = 4
+	0
+}]
+first = 9
+console.log(first, numbers) -- prints: 9 [9, 4]
+
+mutable rows = [[1], [2]]
+mutable index = 0
+use selected = try rows[index][do {
+	index = 1
+	0
+}]
+selected = 7
+console.log(selected, rows) -- prints: 7 [[7], [2]]

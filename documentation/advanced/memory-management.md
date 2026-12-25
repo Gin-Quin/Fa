@@ -2,7 +2,7 @@
 
 Fa manages memory without a garbage collector on native and WebAssembly targets. Objects live inline, collections own their storage, and references name the places they designate. JavaScript has the same observable rules.
 
-The compiler through level 2 runs programs on the interpreter and Bun. It rejects `copy`, recursive ownership and `destroy` with `E-LEVEL-1`. Ownership analysis and destruction are planned for level 3.
+Level 3 is in progress. The interpreter and Bun support [explicit copies](#explicit-copy) and [local aliases](#aliases). Ordinary stores still use the value semantics of level 2. Automatic moves, required-copy diagnostics, recursive ownership and `destroy` are planned for the rest of level 3.
 
 ## Copies, moves, unique values and shared handles
 
@@ -451,6 +451,8 @@ Local references name their owner and are checked statically. Stored references 
 :::implementation
 ## Implementation details
 
+The current [IR](../../design/intermediate-representation.md#ownership-and-cleanup) represents borrowing and owning parameters, copies, moves and conditional destruction. [Hand-written cases](../../conformance/ir/level-3/) exercise these instructions on both engines. The source compiler emits explicit copies and local borrows. The [ownership analysis](../../design/tasks/Analyze%20copies%20and%20moves%20in%20the%20IR.md) will insert last-use transfers and determine cleanup.
+
 The following notes describe the previous compiler through `bdd0f5c22`. The [rebuild plan](../../design/compiler-architecture.md#language-levels) tracks current support.
 
 ### Native and WebAssembly
@@ -479,7 +481,7 @@ The nodes of a recursive object or union can be allocated in a region that belon
 
 **Copies.** Copying a root, or a subtree out of a region, builds the copy in the current region, or in a new one, with its own owner (`box_rec` and the copy helpers of `src/lower/ownership.rs`): a copy never shares the lifetime of its source's region. An owned temporary root extends its own region instead (`fa_arena_enter_owned`): that is a move.
 
-**Compressed links.** On 64-bit Linux and the freestanding target (`Runtime::reserves_arena_space`), a whole-module build reserves one address range for the chunks of every region of the process: from 2 GiB, up to 32 GiB, halved until the system grants it, at least 64 MiB, and committed 1 MiB at a time (`ARENA_SPACE_START`, `ARENA_SPACE_END`, `take_arena_page_locked`), so that a link between nodes fits in 32 bits: the address divided by 8, 0 for absent (`compress_tree_links`, `edge_address`). Chunks from that range are reused, never returned to the system. Per-unit builds, wasm and `FA_COMPRESSED_LINKS=0` keep pointer links. The compact payloads of unions in those regions are described in [unions](/types/unions#compact-payloads-of-recursive-unions).
+**Compressed links.** On 64-bit Linux and the freestanding target (`Runtime::reserves_arena_space`), a whole-module build reserves one address range for the chunks of every region of the process: from 2 GiB, up to 32 GiB, halved until the system grants it, at least 64 MiB, and committed 1 MiB at a time (`ARENA_SPACE_START`, `ARENA_SPACE_END`, `take_arena_page_locked`), so that a link between nodes fits in 32 bits: the address divided by 8, 0 for absent (`compress_tree_links`, `edge_address`). Chunks from that range are reused, never returned to the system. Per-unit builds, wasm and `FA_COMPRESSED_LINKS=0` keep pointer links. See [unions and recursion](/types/unions#unions-and-recursion) for the ownership rules of recursive members.
 
 ### JavaScript
 

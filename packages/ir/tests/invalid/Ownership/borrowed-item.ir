@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(3)
+	local item: Int53 = 5
+	call array.push(items, borrow(item))
+}

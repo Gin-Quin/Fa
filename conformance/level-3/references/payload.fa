@@ -1,0 +1,22 @@
+type Child = { name: String, score: Integer }
+
+mutable box: { child: Child? } = { child = { name = "Ana", score = 2 } }
+if box.child is not none {
+	use slot = box.child
+	use child: Child = box.child
+	use score = child.score
+	child = { name = "Bao", score = 3 }
+	score += 4
+	console.log(child.name, score) -- prints: Bao 7
+	box.child = none
+	console.log(slot is none) -- prints: true
+	slot = { name = "Cleo", score = 6 }
+	console.log(slot.name, slot.score) -- prints: Cleo 6
+}
+
+mutable value: Integer? = 3
+if value is not none {
+	use number: Integer = value
+	number += 1
+	console.log(number, value) -- prints: 4 4
+}

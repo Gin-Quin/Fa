@@ -74,6 +74,9 @@ pub enum CallFact {
 /// A checked expression, with its effects and what the facts need of it.
 #[derive(Clone)]
 pub struct Value {
+	/// Normalized array positions along a place, in evaluation order. A later
+	/// selector can change an earlier variable before we finally borrow it.
+	pub(crate) index_ranges: Vec<Interval>,
 	/// A structural conversion preserves the source's public scalar fields and sizes.
 	pub(crate) projected_from: Option<Box<(LocalId, Vec<String>)>>,
 	/// The field observations required by a call, read before its next argument.
@@ -167,6 +170,7 @@ impl Value {
 
 	pub fn new(kind: ExpressionKind, value_type: Type, span: SourceSpan) -> Self {
 		Value {
+			index_ranges: Vec::new(),
 			integer_literal: false,
 			field_inputs: Vec::new(),
 			projected_from: None,
@@ -472,6 +476,8 @@ pub enum Wants {
 	Any,
 	/// A value of any type.
 	Value,
+	/// A call used directly by `use` or `reuse` may return a designation.
+	Reference,
 	/// A value of any type that goes to no place of its own: an operator computes with it, or it
 	/// is printed or written in a template. Arithmetic there is an intermediate result, checked
 	/// against `Integer` only.

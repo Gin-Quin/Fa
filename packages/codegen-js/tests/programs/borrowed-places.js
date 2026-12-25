@@ -1,0 +1,12 @@
+let values = [4, 7];
+let box = {data: [...values], count: 1};
+const old = [...box.data];
+console.log(box.count, box.data[0], box.data[1]);
+box.count = 10;
+console.log(box.count, box.data[0], box.data[1]);
+box.data[0] = 25;
+box.data[1] = 6;
+console.log(box.data[0], box.data[1], old[1]);
+console.log(`[${box.data.join(", ")}]`, `[${values.join(", ")}]`);
+box = undefined;
+values = undefined;

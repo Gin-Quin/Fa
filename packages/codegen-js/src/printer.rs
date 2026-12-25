@@ -44,6 +44,8 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		fails: false,
 		function: module.top_level.id,
 		assigned: Vec::new(),
+		references: Vec::new(),
+		rebound: Vec::new(),
 		loops: Vec::new(),
 		depth: 0,
 		callbacks: Vec::new(),
@@ -111,6 +113,15 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	sections.join("\n")
 }
 
+/// A direct path with its already evaluated indices. The reference itself
+/// allocates no object at run time.
+#[derive(Clone)]
+struct Reference {
+	place: Place,
+	indices: Vec<String>,
+	present: Option<String>,
+}
+
 struct Printer<'program> {
 	rounds_integers: bool,
 	program: &'program Program,
@@ -125,6 +136,9 @@ struct Printer<'program> {
 	/// labels of the loops around the current statement.
 	function: FunctionId,
 	assigned: Vec<bool>,
+	/// Direct JavaScript destinations, resolved when a borrow is printed.
+	references: Vec<Option<Reference>>,
+	rebound: Vec<bool>,
 	loops: Vec<Label>,
 	depth: usize,
 	/// Callback parameters replace the local scope while printing an array operation.
@@ -164,7 +178,9 @@ impl<'program> Printer<'program> {
 	fn enter(&mut self, function: &Function) {
 		self.function = function.id;
 		self.assigned = vec![false; self.program.function(function.id).locals.len()];
-		mark_assigned(&function.body, &mut self.assigned);
+		self.references = vec![None; self.assigned.len()];
+		self.rebound = vec![false; self.assigned.len()];
+		mark_assigned(&function.body, &mut self.assigned, &mut self.rebound);
 	}
 
 	fn local(&self, local: LocalId) -> &str {
@@ -188,11 +204,55 @@ impl<'program> Printer<'program> {
 			.expect("validated place")
 	}
 
-	fn place(&self, place: &Place) -> String {
-		format!("{}{}", self.root(place.local).0, self.path(place, 0))
+	fn binding(&self, local: LocalId) -> String {
+		self.access(local, false)
 	}
 
-	fn path(&self, place: &Place, mut skip: usize) -> String {
+	fn access(&self, local: LocalId, writing: bool) -> String {
+		if self.callbacks.is_empty()
+			&& let Some(reference) = &self.references[local.index()]
+		{
+			let mut indices = reference.indices.iter();
+			let path =
+				self.path_with_indices(&reference.place, 0, |_| indices.next().unwrap().clone());
+			let target = format!("{}{path}", self.local(reference.place.local));
+			if !writing && let Some(present) = &reference.present {
+				return format!("({present} ? {target} : undefined)");
+			}
+			return target;
+		}
+		self.root(local).0.into()
+	}
+
+	fn place(&self, place: &Place) -> String {
+		format!("{}{}", self.binding(place.local), self.path(place, 0))
+	}
+
+	fn path(&self, place: &Place, skip: usize) -> String {
+		self.path_with_indices(place, skip, |index| self.index(index))
+	}
+
+	fn index(&self, index: &fa_ir::Operand) -> String {
+		match index {
+			fa_ir::Operand::Place(index) => self.binding(index.local),
+			fa_ir::Operand::Constant(fa_ir::Constant::Integer(number)) => {
+				let suffix = if fa_ir::Range::INT53.contains(*number) {
+					""
+				} else {
+					"n"
+				};
+				format!("{number}{suffix}")
+			}
+			_ => unreachable!("validated index"),
+		}
+	}
+
+	fn path_with_indices(
+		&self,
+		place: &Place,
+		mut skip: usize,
+		mut index_name: impl FnMut(&fa_ir::Operand) -> String,
+	) -> String {
 		let mut text = String::new();
 		place
 			.resolve_from(self.root(place.local).1, |record, step| {
@@ -224,16 +284,7 @@ impl<'program> Printer<'program> {
 					}
 					fa_ir::PathStep::Index(index) | fa_ir::PathStep::Byte(index) => {
 						text.push('[');
-						match index {
-							fa_ir::Operand::Place(index) => text.push_str(self.local(index.local)),
-							fa_ir::Operand::Constant(fa_ir::Constant::Integer(number)) => {
-								text.push_str(&number.to_string());
-								if !fa_ir::Range::INT53.contains(*number) {
-									text.push('n');
-								}
-							}
-							_ => unreachable!("validated index"),
-						}
+						text.push_str(&index_name(index));
 						text.push(']');
 					}
 				}
@@ -315,8 +366,128 @@ impl<'program> Printer<'program> {
 		}
 	}
 
+	/// Capture indices at the declaration. The root and inline fields stay
+	/// live, including when a later assignment replaces the whole object.
+	fn borrow(&mut self, local: LocalId, place: &Place, rebind: bool, guard: Option<&Expression>) {
+		let mut reference = self.references[place.local.index()]
+			.clone()
+			.unwrap_or_else(|| Reference {
+				place: place.local.into(),
+				indices: Vec::new(),
+				present: None,
+			});
+		// A projection already requires its base to be present. A direct
+		// alias of an optional reference snapshots its designation as well.
+		if !place.path.is_empty() {
+			reference.present = None;
+		}
+		if let Some(guard) = guard {
+			let test = self.expression(guard, CONDITIONAL);
+			reference.present = Some(match reference.present {
+				Some(previous) => format!("{previous} && {test}"),
+				None => test,
+			});
+		}
+		let inherited = reference.indices.len();
+		reference.place.path.extend_from_slice(&place.path);
+		reference
+			.indices
+			.extend(place.indices().map(|index| self.index(index)));
+		if rebind {
+			let previous = self.references[local.index()]
+				.as_ref()
+				.expect("declared reference");
+			let mut targets = previous.indices.clone();
+			let mut sources = reference.indices;
+			if let Some(name) = &previous.present {
+				targets.push(name.clone());
+				sources.push(reference.present.unwrap_or_else(|| "true".into()));
+			}
+			match sources.as_slice() {
+				[] => {}
+				[value] => self.line(&format!("{} = {value};", targets[0])),
+				_ => self.line(&format!(
+					"[{}] = [{}];",
+					targets.join(", "),
+					sources.join(", ")
+				)),
+			}
+			return;
+		}
+		let mutable = self.rebound[local.index()];
+		let keyword = if mutable { "let" } else { "const" };
+		if reference.present.is_some() || (mutable && self.root(local).1.has_none()) {
+			let name = format!("$present${}", local.0);
+			let initial = reference.present.as_deref().unwrap_or("true");
+			self.line(&format!("{keyword} {name} = {initial};"));
+			reference.present = Some(name);
+		}
+		for (position, (source, index)) in reference
+			.place
+			.indices()
+			.zip(&mut reference.indices)
+			.enumerate()
+		{
+			let stable = if position < inherited {
+				!self.rebound[place.local.index()]
+			} else {
+				matches!(source, fa_ir::Operand::Constant(_))
+			};
+			if !mutable && stable {
+				continue;
+			}
+			let name = format!("$index${}${position}", local.0);
+			self.line(&format!("{keyword} {name} = {index};"));
+			*index = name;
+		}
+		self.references[local.index()] = Some(reference);
+	}
+
 	fn statement(&mut self, statement: &Statement) {
 		match statement {
+			Statement::Borrow {
+				local,
+				place,
+				rebind,
+				guard,
+			} => self.borrow(*local, place, *rebind, guard.as_ref()),
+			Statement::ClearReference(local) => {
+				let name = self.references[local.index()]
+					.as_ref()
+					.and_then(|r| r.present.as_deref())
+					.expect("optional reference");
+				self.line(&format!("{name} = false;"));
+			}
+			Statement::Live {
+				local,
+				declare,
+				value,
+			} => {
+				let keyword = if *declare { "let " } else { "" };
+				self.line(&format!("{keyword}$live${} = {value};", local.0));
+			}
+			Statement::Drop {
+				local,
+				destructor,
+				conditional,
+			} => {
+				if *conditional {
+					self.line(&format!("if ($live${}) {{", local.0));
+					self.depth += 1;
+				}
+				if let Some(id) = destructor {
+					self.line(&format!(
+						"{}({});",
+						self.names.function(*id),
+						self.local(*local)
+					));
+				}
+				self.line(&format!("{} = undefined;", self.local(*local)));
+				if *conditional {
+					self.depth -= 1;
+					self.line("}");
+				}
+			}
 			Statement::Declare { local, value: None } => {
 				let text = format!("let {};", self.local(*local));
 				self.line(&text);
@@ -338,7 +509,8 @@ impl<'program> Printer<'program> {
 				// JavaScript resolves a nested destination before the right side.
 				// A removal can shift the very item whose field receives the result.
 				let text = self.expression(value, CONDITIONAL);
-				let destination = self.place(place);
+				let destination =
+					format!("{}{}", self.access(place.local, true), self.path(place, 0));
 				if let Some(Expression::Place(source)) = value.changed_argument()
 					&& source.local == place.local
 					&& place.path.len() > source.path.len() + 1
@@ -694,9 +866,13 @@ impl<'program> Printer<'program> {
 	}
 
 	fn call(&mut self, callee: Callee, arguments: &[Expression]) -> String {
+		let binding;
 		let callee = match callee {
 			Callee::Function(function) => self.names.function(function),
-			Callee::Indirect(local) => self.names.local(self.function, local),
+			Callee::Indirect(local) => {
+				binding = self.binding(local);
+				&binding
+			}
 			// A test module receives the entry selector from the runner.
 			Callee::Arguments if !self.program.tests.is_empty() => return "[]".to_owned(),
 			Callee::Arguments => return "process.argv.slice(2)".to_owned(),
@@ -844,7 +1020,7 @@ impl<'program> Printer<'program> {
 					Expression::Place(place)
 						if place.path.is_empty()
 							&& name != "__proto__"
-							&& self.local(place.local) == name =>
+							&& self.binding(place.local) == *name =>
 					{
 						name.clone()
 					}
@@ -1037,15 +1213,27 @@ fn needs_label(body: &[Statement], label: Label, nested: bool) -> bool {
 	})
 }
 
-fn mark_assigned(statements: &[Statement], assigned: &mut [bool]) {
+fn mark_assigned(statements: &[Statement], assigned: &mut [bool], rebound: &mut [bool]) {
 	for statement in statements {
-		if let Statement::Assign { place, .. } = statement
+		if let Statement::ClearReference(local)
+		| Statement::Borrow {
+			local,
+			rebind: true,
+			..
+		} = statement
+		{
+			rebound[local.index()] = true;
+		}
+		if let Statement::Drop { local, .. } = statement {
+			assigned[local.index()] = true;
+		}
+		if let Statement::Borrow { place, .. } | Statement::Assign { place, .. } = statement
 			&& place.path.is_empty()
 		{
 			assigned[place.local.index()] = true;
 		}
 		for block in statement.blocks() {
-			mark_assigned(block, assigned);
+			mark_assigned(block, assigned, rebound);
 		}
 	}
 }

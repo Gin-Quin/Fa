@@ -353,7 +353,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A map entry can change only through its value. A set item is a key.
-	fn mutable_path(&self, path: &[PathStep]) -> bool {
+	pub(super) fn mutable_path(&self, path: &[PathStep]) -> bool {
 		path.iter().enumerate().all(|(position, step)| match step {
 			PathStep::Index(Type::Table(id), _) => {
 				id.is_map() && matches!(path.get(position + 1), Some(PathStep::Field(_, 1)))
@@ -452,8 +452,20 @@ impl<'tree> Checker<'tree> {
 		path: &[PathStep],
 		span: SourceSpan,
 	) -> Option<()> {
+		self.check_change(body, local, path, span, crate::references::Change::Replace)
+	}
+
+	pub(super) fn check_change(
+		&mut self,
+		body: &mut Body,
+		local: LocalId,
+		path: &[PathStep],
+		span: SourceSpan,
+		change: crate::references::Change,
+	) -> Option<()> {
 		let (root, path) = body.expand_path(local, path);
 		self.can_change(body, root, &path, span)?;
+		self.change_references(body, local, root, &path, span, change);
 		for iteration in body
 			.iterations
 			.iter()
@@ -503,10 +515,12 @@ impl Body<'_> {
 		let (root, path) = self.expand_path(local, path);
 		self.selections.as_ref().is_some_and(|writes| {
 			writes[mark..].iter().any(|(changed, prefix)| {
-				*changed == root
-					&& prefix.len() <= path.len()
-					&& overlaps(prefix, &path)
-					&& (receiver || prefix.len() < path.len())
+				// `reuse` moves the binding without writing through it.
+				(*changed == local && local != root)
+					|| (*changed == root
+						&& prefix.len() <= path.len()
+						&& overlaps(prefix, &path)
+						&& (receiver || prefix.len() < path.len()))
 			})
 		})
 	}
@@ -517,8 +531,11 @@ impl Body<'_> {
 		Some(self.expand_path(root, &path))
 	}
 
-	/// Paths of nested loop bindings are relative to the original array.
+	/// Paths through references and loop bindings use the original root.
 	pub(super) fn expand_path(&self, local: LocalId, path: &[PathStep]) -> (LocalId, FieldPath) {
+		if let Some(owner) = self.facts.references.expand(local, path) {
+			return owner;
+		}
 		for iteration in &self.iterations {
 			if let Some((_, prefix)) = iteration.bindings.iter().find(|(item, _)| *item == local) {
 				let mut full = prefix.clone();

@@ -1,0 +1,4 @@
+mutable values = [3, 4]
+use items = values
+items.clear()
+console.log(values[0]) -- error: CL060

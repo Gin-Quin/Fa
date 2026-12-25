@@ -379,20 +379,22 @@ fn old_type_paths_and_missing_generic_members_identify_the_unresolved_name() {
 #[test]
 fn a_block_alias_distinguishes_a_missing_module_path_from_a_local_reference() {
 	let path = "library/read.fa";
-	for binding in ["use result = other", "use { result } = other"] {
-		for (local, code) in [
-			("", "E-DECL-1"),
-			("let other = { result = 1 }\n", "E-LEVEL-1"),
-		] {
+	for (binding, declaration) in [
+		("use result = other", "let other = 1\n"),
+		("use { result } = other", "let other = { result = 1 }\n"),
+	] {
+		for local in ["", declaration] {
 			let source =
 				format!("export function = (): Integer => {{\n{local}{binding}\nresult\n}}");
 			let checked = package(&[("library/other.fa", "export = 3"), (path, &source)], path);
+			let expected: &[&str] = if local.is_empty() { &["E-DECL-1"] } else { &[] };
 			assert_eq!(
 				errors(&checked),
-				[code],
+				expected,
 				"{source} {:?}",
 				checked.diagnostics
 			);
+			assert_eq!(checked.program.is_some(), !local.is_empty());
 			assert_eq!(
 				checked
 					.diagnostics

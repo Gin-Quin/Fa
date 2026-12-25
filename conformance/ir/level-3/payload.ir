@@ -1,0 +1,14 @@
+-- prints: 4 4 4
+-- prints: none
+file "main.fa"
+entry main
+
+function main(): Void {
+	local value: Int53? = 1
+	borrow slot: Int53? = value
+	borrow number: Int53 = value
+	number = 4
+	call console.log(value, slot, number)
+	slot = none
+	call console.log(slot)
+}

@@ -1,0 +1,10 @@
+function row = (): Integer => {
+	console.log("row")
+	0
+}
+mutable rows = [[{ count = 2 }, { count = 4 }]]
+use found = try rows[row()].find((item) => item.count > 2) -- prints: row
+if found is not none {
+	found.count = 7
+}
+console.log(try rows[0][1].count) -- prints: 7

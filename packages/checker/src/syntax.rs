@@ -114,6 +114,7 @@ pub enum View<'tree> {
 		negated: bool,
 	},
 	Range(Range),
+	Copy(usize),
 	Negate(usize),
 	Not(usize),
 	/// `a + b + c`, folded from the left.
@@ -185,6 +186,16 @@ pub enum View<'tree> {
 		name: Name,
 		type_expression: Option<usize>,
 		value: Option<usize>,
+	},
+	Use {
+		name: Name,
+		type_expression: Option<usize>,
+		source: usize,
+		mutable: bool,
+	},
+	Reuse {
+		name: Name,
+		source: usize,
 	},
 	Destructuring {
 		try_span: Option<SourceSpan>,
@@ -277,6 +288,8 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			View::Try(covered) => index = covered,
 			View::If { .. }
 			| View::Declaration { .. }
+			| View::Use { .. }
+			| View::Reuse { .. }
 			| View::Destructuring { .. }
 			| View::Assignment { .. }
 			| View::For(_)
@@ -372,6 +385,14 @@ pub fn block_declaration(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 			name,
 			is_predicate: true,
 		} => Some(name),
+		_ => None,
+	}
+}
+
+/// Only the outer reference annotation on a binding describes its owner.
+pub fn reference_type(tree: &TypedSyntaxTree, index: usize) -> Option<(usize, usize)> {
+	match node(tree, ungrouped(tree, index)) {
+		Node::In { left, right } => Some((*left, *right)),
 		_ => None,
 	}
 }
@@ -485,6 +506,22 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			None => View::Name(*name),
 		},
 		Node::EmptyGroup => View::EmptyGroup,
+		Node::Use {
+			name,
+			type_expression,
+			expression,
+			is_mutable,
+		} => View::Use {
+			name: *name,
+			type_expression: *type_expression,
+			source: *expression,
+			mutable: *is_mutable,
+		},
+		Node::Reuse { name, expression } => View::Reuse {
+			name: *name,
+			source: *expression,
+		},
+		Node::Copy { right } => View::Copy(*right),
 		Node::Negate { right } => View::Negate(*right),
 		Node::Not { right } => View::Not(*right),
 		Node::Add { operands } => arithmetic(ArithmeticOperator::Add, operands),
@@ -951,8 +988,7 @@ fn ordering(operator: fa_parser::nodes::ComparisonOperator) -> ComparisonOperato
 /// The name that a refused declaration declares, so that its uses report nothing more.
 fn declared_name(node: &Node) -> Option<Name> {
 	match node {
-		Node::Use { name, .. }
-		| Node::Static { name, .. }
+		Node::Static { name, .. }
 		| Node::State { name, .. }
 		| Node::Derived { name, .. }
 		| Node::Namespace { name, .. } => Some(*name),
@@ -1396,9 +1432,6 @@ fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
 		{
 			later("a `Task` type with `throws`", 5)
 		}
-		Node::Use { .. } => later("`use`", 3),
-		Node::Reuse { .. } => later("`reuse`", 3),
-		Node::Copy { .. } => later("`copy`", 3),
 		Node::In { .. } | Node::InRelation { .. } | Node::Relation { .. } | Node::Link { .. } => {
 			later("a reference type", 3)
 		}

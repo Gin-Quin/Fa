@@ -27,7 +27,7 @@ mutable buffer = Array<Integer>.from([], capacity = 1000)
 ```
 
 :::note
-Level 2 supports arrays, maps, sets, growing variants, destructuring and callbacks. The interpreter and JavaScript give each stored value independent contents. Explicit `copy`, references bound with `use`, slice views and declared mutation effects belong to level 3. Native storage follows at level 4. Pools, columnars and general compile-time execution are planned for level 7.
+Level 2 supports arrays, maps, sets, growing variants, destructuring and callbacks. The interpreter and JavaScript give each stored value independent contents. Level 3 adds explicit `copy` and local references with `use`, including `Array.get` and `Array.find`. Slice views and declared mutation effects are still planned. Native storage follows at level 4. Pools, columnars and general compile-time execution are planned for level 7.
 :::
 
 Arrays own their storage. The native design allows immutable values in read-only data or bounded stack storage. See [memory management](/advanced/memory-management).
@@ -117,17 +117,18 @@ Adding or removing items requires a mutable array. At level 3 the effects specif
 - `delete(index)` shifts subsequent items. It declares `invalidates self[index..]`, preserving earlier references.
 - `pop` declares `invalidates self[self.length - 1]`, affecting only the removed item.
 
-```fa planned
+```fa
 mutable users = ["Ana", "Bao", "Cleo"]
 use first = users[0]
 use last = users[2]
 
-users.pop() -- invalidates `last` only
+console.log(last) -- Cleo
+console.log(users.pop()) -- invalidates `last` only
 console.log(first) -- "Ana"
 
 users.push("Dan")
 
-console.log(first) -- error, push invalidated first
+console.log(first) -- error, push invalidated first (REF001)
 ```
 
 ## Access and update
@@ -248,6 +249,18 @@ console.log(numbers.every((n) => n > 0), numbers.some((n) => n > 2))
 ```
 
 `indexOf` returns an optional index. `find` gives the first match or `none`. For a map the match is a copy of the key and value pair. Under the level 3 reference rules, `find` on other collections gives an optional reference like `get`. A `let` binding copies the value and `use` keeps the reference.
+
+The type `(Integer in numbers)?` says that the reference may designate an integer in `numbers`. Check for a match before writing through it.
+
+```fa
+mutable numbers = [2, 5, 6]
+let saved = numbers.find((n) => n > 4)
+use first: (Integer in numbers)? = numbers.find((n) => n > 4)
+if first is not none {
+	first += 2
+}
+console.log(saved, numbers) -- 5 [2, 7, 6]
+```
 
 `find`, `some` and `every` stop once the result is known. On an empty collection they give `none`, `false` and `true` respectively. A [parallel view](/advanced/concurrency#1-parallel-iterations) may evaluate `some` or `every` for every element.
 

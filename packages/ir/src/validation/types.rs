@@ -1,6 +1,15 @@
 use super::{Rule, Validator};
 use crate::*;
 
+/// Only a call can borrow an operand for the duration of the operation.
+/// A capture or a constructor keeps the supplied value.
+#[derive(Clone, Copy)]
+enum Input {
+	Parameter,
+	Capture,
+	Field,
+}
+
 impl Validator<'_, '_> {
 	pub(super) fn operand(&mut self, operand: &Operand) -> Option<Type> {
 		match operand {
@@ -17,6 +26,10 @@ impl Validator<'_, '_> {
 				Some(constant.value_type())
 			}
 			Operand::Place(place) => self.place(place, false),
+			Operand::Copy(place) | Operand::Borrow(place) | Operand::Move(place) => {
+				self.report(Rule::Ownership, "expected a plain read");
+				self.place(place, false)
+			}
 		}
 	}
 
@@ -26,7 +39,7 @@ impl Validator<'_, '_> {
 		let valid = match value {
 			None => *result == Type::Void,
 			Some(operand) => {
-				let given = self.operand(operand);
+				let given = self.stored(operand);
 				result.has_values() && given.is_none_or(|given| fits(result, &given, Some(operand)))
 			}
 		};
@@ -64,10 +77,17 @@ impl Validator<'_, '_> {
 					self.check_operands(&call.arguments);
 					return None;
 				};
+				self.check_contract(
+					&call.arguments,
+					signature.parameters.iter().map(|p| p.ownership),
+				);
 				self.arguments(
 					&call.arguments,
-					signature.parameters.iter().map(|ty| ("parameter", ty)),
-					Rule::CallArguments,
+					signature
+						.parameters
+						.iter()
+						.map(|parameter| ("parameter", &parameter.value_type)),
+					Input::Parameter,
 				);
 				if let Some(errors) = &signature.errors {
 					self.failure(errors, None);
@@ -84,12 +104,13 @@ impl Validator<'_, '_> {
 					return None;
 				};
 				if let Some(parameters) = function.locals.get(..function.parameter_count) {
+					self.check_contract(&call.arguments, parameters.iter().map(|p| p.ownership));
 					self.arguments(
 						&call.arguments,
 						parameters
 							.iter()
 							.map(|parameter| (parameter.name.as_str(), &parameter.value_type)),
-						Rule::CallArguments,
+						Input::Parameter,
 					);
 				} else {
 					self.check_operands(&call.arguments);
@@ -162,7 +183,8 @@ impl Validator<'_, '_> {
 			);
 		}
 		if let Some(value) = change.value {
-			self.argument(value, Some(("item", item)), Rule::CallArguments);
+			let given = self.stored(value);
+			self.argument(value, given, Some(("item", item)), Rule::CallArguments);
 		}
 		Some(match method {
 			ArrayPop if !item.has_none() => Type::union([item.clone(), Type::None]),
@@ -176,6 +198,7 @@ impl Validator<'_, '_> {
 	/// else out of the function.
 	pub(super) fn failure(&mut self, given: &Type, operand: Option<&Operand>) {
 		let function = self.function;
+		self.flow.failure();
 		let destination = match self.flow.handler() {
 			Some(error) => match function.locals.get(error.index()) {
 				Some(local) => Some(&local.value_type),
@@ -207,8 +230,12 @@ impl Validator<'_, '_> {
 		&mut self,
 		arguments: &[Operand],
 		mut expected: impl ExactSizeIterator<Item = (&'a str, &'a Type)>,
-		rule: Rule,
+		input: Input,
 	) {
+		let rule = match input {
+			Input::Parameter | Input::Capture => Rule::CallArguments,
+			Input::Field => Rule::ResultType,
+		};
 		if expected.len() != arguments.len() {
 			self.report(
 				rule,
@@ -220,12 +247,22 @@ impl Validator<'_, '_> {
 			);
 		}
 		for argument in arguments {
-			self.argument(argument, expected.next(), rule);
+			let given = match (input, argument) {
+				(Input::Parameter, Operand::Borrow(place)) => self.place(place, false),
+				_ => self.stored(argument),
+			};
+			self.argument(argument, given, expected.next(), rule);
 		}
 	}
 
-	fn argument(&mut self, argument: &Operand, expected: Option<(&str, &Type)>, rule: Rule) {
-		if let (Some(given), Some((name, value_type))) = (self.operand(argument), expected)
+	fn argument(
+		&mut self,
+		argument: &Operand,
+		given: Option<Type>,
+		expected: Option<(&str, &Type)>,
+		rule: Rule,
+	) {
+		if let (Some(given), Some((name, value_type))) = (given, expected)
 			&& !fits(value_type, &given, Some(argument))
 		{
 			self.report(
@@ -275,18 +312,31 @@ impl Validator<'_, '_> {
 			return None;
 		};
 		let parameters = function.locals.get(..function.parameter_count)?;
+		if parameters
+			.iter()
+			.take(captures.len())
+			.any(|parameter| parameter.ownership == Ownership::Owned)
+		{
+			self.report(
+				Rule::Ownership,
+				"a closure stores values for borrowed parameters",
+			);
+		}
 		self.arguments(
 			captures,
 			parameters
 				.iter()
 				.take(captures.len())
 				.map(|local| (local.name.as_str(), &local.value_type)),
-			Rule::CallArguments,
+			Input::Capture,
 		);
 		let parameters = parameters
 			.get(captures.len()..)?
 			.iter()
-			.map(|local| local.value_type.clone())
+			.map(|local| Parameter {
+				value_type: local.value_type.clone(),
+				ownership: local.ownership,
+			})
 			.collect();
 		Some(Type::Function(Box::new(FunctionType {
 			parameters,
@@ -333,10 +383,7 @@ impl Validator<'_, '_> {
 						if fields.origin(index) != FieldOrigin::Spread {
 							continue;
 						}
-						let step = match operand {
-							Operand::Place(place) => place.path.last(),
-							Operand::Constant(_) => None,
-						};
+						let step = operand.place().and_then(|place| place.path.last());
 						if !matches!(step, Some(PathStep::Position(_) | PathStep::Shared { .. })) {
 							self.report(Rule::OperandTypes, "a spread reads a field");
 						}
@@ -345,7 +392,7 @@ impl Validator<'_, '_> {
 				if let Some((record, arguments)) =
 					target.as_ref().and_then(|target| value.constructor(target))
 				{
-					self.arguments(arguments, record.slots(arguments.len()), Rule::ResultType);
+					self.arguments(arguments, record.slots(arguments.len()), Input::Field);
 				} else {
 					if target.is_some() {
 						self.report(Rule::ResultType, "constructor does not match destination");
@@ -366,7 +413,7 @@ impl Validator<'_, '_> {
 			}
 			Value::Closure(id, captures) => self.closure(*id, captures),
 			Value::Use(operand) => {
-				let given = self.operand(operand);
+				let given = self.stored(operand);
 				if let Some(given) = given.as_ref().filter(|given| !given.has_values()) {
 					self.report(Rule::OperandTypes, format!("cannot use a {given} operand"));
 				}
@@ -435,10 +482,7 @@ impl Validator<'_, '_> {
 	) -> [Option<Type>; COUNT] {
 		let function = self.function;
 		let float = (operands.iter())
-			.find_map(|operand| match operand {
-				Operand::Place(place) => place.value_type(function).and_then(Type::float),
-				Operand::Constant(_) => None,
-			})
+			.find_map(|operand| operand.place()?.value_type(function).and_then(Type::float))
 			.or_else(|| target.and_then(Type::float));
 		operands.map(|operand| match (self.operand(operand), operand) {
 			(_, Operand::Constant(Constant::Float64(value)))
@@ -607,7 +651,8 @@ impl Validator<'_, '_> {
 			if receiver.is_some() && key.is_none() {
 				self.report(Rule::OperandTypes, "key_index requires a set or map");
 			}
-			self.argument(right, key.map(|ty| ("key", ty)), Rule::OperandTypes);
+			let given = self.operand(right);
+			self.argument(right, given, key.map(|ty| ("key", ty)), Rule::OperandTypes);
 			return Output::Exact(Type::Integer(Range::new(-1, 1_i64 << 48)));
 		}
 		if operator == FilledBytes

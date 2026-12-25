@@ -1,0 +1,32 @@
+-- prints: [3, 8]
+-- prints: release [3, 8]
+-- prints: release [3, 5]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(3, 5)
+	local index: Int53 = 1
+	borrow item: Int53 = items[index]
+	local snapshot: Array<Int53> = copy(items)
+	index = 0
+	item = 8
+	call show(borrow(items))
+	local take: Function<(own Array<Int53>): Void> = closure consume()
+	call @take(move(items))
+	drop_if_live(items, release)
+	drop(snapshot, release)
+}
+
+file "library.fa"
+function show(values: Array<Int53>): Void {
+	call console.log(values)
+}
+
+function consume(own values: Array<Int53>): Void {
+	drop(values, release)
+}
+
+function release(values: Array<Int53>): Void {
+	call console.log("release", values)
+}

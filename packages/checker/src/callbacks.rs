@@ -64,6 +64,7 @@ pub enum Traversal {
 	Filter,
 	Reduce,
 	Find,
+	FindIndex,
 	Some,
 	Every,
 }
@@ -115,6 +116,7 @@ impl Traversal {
 				Value::new(ExpressionKind::Array(Vec::new()), ty, span)
 			}
 			Self::Find => Value::new(ExpressionKind::None, checker.optional(item), span),
+			Self::FindIndex => Value::integer((-1).into(), Type::Integer(checker.integer()), span),
 			Self::Some | Self::Every => Value::boolean(self == Self::Every, span),
 			Self::Reduce => unreachable!("reduce has an initial value"),
 		}
@@ -152,7 +154,7 @@ impl Traversal {
 			_ => {
 				let mut matched = match self {
 					Self::Filter => vec![push(item.clone())],
-					Self::Find => vec![assign(item)],
+					Self::Find | Self::FindIndex => vec![assign(item)],
 					_ => vec![assign(Value::boolean(self == Self::Some, span))],
 				};
 				if self != Self::Filter {
@@ -216,7 +218,8 @@ impl<'tree> Checker<'tree> {
 			)
 		};
 		let length = collection.side();
-		let mut result = self.capture(body, collection, span, true, |checker, body, source| {
+		let copy = method != Traversal::FindIndex;
+		let mut result = self.capture(body, collection, span, copy, |checker, body, source| {
 			let collection = checker.local_value(body, source, span)?;
 			let apply = |checker: &mut Self, body: &mut Body<'tree>, early_seed: Option<Value>| {
 				// A lambda can be checked once the seed type is known. Other
@@ -291,9 +294,14 @@ impl<'tree> Checker<'tree> {
 							if method == Traversal::Reduce {
 								args.push(current.clone());
 							}
-							inputs.arguments(&mut args, item.clone(), position);
+							let matched = if method == Traversal::FindIndex {
+								position.clone()
+							} else {
+								item.clone()
+							};
+							inputs.arguments(&mut args, item, position);
 							let called = function.invoke_callback(args, count, output, span);
-							Some(method.step(checker, local, current, item, called, span))
+							Some(method.step(checker, local, current, matched, called, span))
 						},
 					)?;
 					folded.effects = effects;

@@ -1,0 +1,7 @@
+function duplicate = (items: Array<Integer>): Array<Integer> => copy items
+
+mutable source = { items = [1, 2] }
+let snapshot = copy source.items
+assert source.items.length > 0
+source.items[0] = 5
+console.log(snapshot, duplicate(source.items))

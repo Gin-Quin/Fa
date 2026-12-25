@@ -1,0 +1,13 @@
+function change = (index: Integer) => {
+	mutable numbers = [10, 20]
+	use selected = numbers.get(index)
+	if selected is not none {
+		selected += 1
+	}
+	console.log(selected, numbers)
+}
+
+change(0)  -- prints: 11 [11, 20]
+change(-1) -- prints: 21 [10, 21]
+change(-3) -- prints: none [10, 20]
+change(2)  -- prints: none [10, 20]

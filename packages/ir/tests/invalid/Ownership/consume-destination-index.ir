@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(3)
+	local index: Int53 = 0
+	items[index] = move(index)
+}

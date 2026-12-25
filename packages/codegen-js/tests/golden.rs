@@ -21,6 +21,11 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 	// These goldens also pin evaluation order in programs shared with the interpreter.
 	let levels = fa_conformance::ir_levels();
 	for name in [
+		"ownership",
+		"conditional-cleanup",
+		"borrowed-places",
+		"reborrow",
+		"optional-place",
 		"check-before-conditional",
 		"call-before-short-circuit",
 		"call-before-loop",
@@ -189,4 +194,14 @@ fn every_program_runs_as_it_announces_in_both_styles() {
 		}
 	}
 	assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+#[test]
+fn a_local_borrow_keeps_a_direct_place_without_a_runtime_cell() {
+	let program = include_str!("../../../conformance/ir/level-3/ownership.ir");
+	for style in [Style::Direct, Style::Presented] {
+		let source = support::javascript(program, style).unwrap();
+		assert!(!source.contains("get value()"), "{source}");
+		assert!(source.contains("items[$index$2$0] = 8;"), "{source}");
+	}
 }

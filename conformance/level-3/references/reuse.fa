@@ -1,0 +1,11 @@
+mutable numbers = [3, 5]
+mutable use selected = numbers[0]
+use original = selected
+mutable index = 1
+reuse selected = numbers[index]
+index = 0
+selected += 5
+console.log(original, selected, numbers) -- prints: 3 10 [3, 10]
+reuse selected = original
+selected = 7
+console.log(original, selected, numbers) -- prints: 7 7 [7, 10]

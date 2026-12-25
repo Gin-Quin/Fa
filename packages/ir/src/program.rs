@@ -78,6 +78,12 @@ pub struct Function {
 }
 
 impl Function {
+	/// Parameters borrow an argument for a call. A local borrow is instead
+	/// a live alias within the function and writes through to its owner.
+	pub fn is_reference(&self, local: LocalId) -> bool {
+		local.index() >= self.parameter_count && self.local(local).ownership == Ownership::Borrowed
+	}
+
 	/// The local of a valid function. Panics when the identifier is outside the function.
 	pub fn local(&self, local: LocalId) -> &Local {
 		&self.locals[local.index()]
@@ -98,7 +104,15 @@ impl Function {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Local {
 	pub name: String,
+	pub ownership: Ownership,
 	pub value_type: Type,
+}
+
+/// A borrowed parameter or place never transfers ownership of its contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ownership {
+	Borrowed,
+	Owned,
 }
 
 /// A named field, in the order of the record type.
@@ -206,10 +220,17 @@ impl Tagged {
 	}
 }
 
+/// The contract of one argument, independent of the callee's local table.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Parameter {
+	pub ownership: Ownership,
+	pub value_type: Type,
+}
+
 /// The signature after the captured parameters have been bound.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionType {
-	pub parameters: Vec<Type>,
+	pub parameters: Vec<Parameter>,
 	pub result: Type,
 	pub errors: Option<Type>,
 }
@@ -397,6 +418,17 @@ impl Type {
 	/// Whether `none` is a value of the type.
 	pub fn has_none(&self) -> bool {
 		self.alternatives().contains(&Type::None)
+	}
+
+	/// The two layouts differ only by a possible `none`.
+	pub(crate) fn is_optional_of(&self, payload: &Type) -> bool {
+		self.has_none()
+			&& !payload.has_none()
+			&& self
+				.alternatives()
+				.iter()
+				.filter(|ty| **ty != Type::None)
+				.eq(payload.alternatives())
 	}
 
 	pub fn alternative(&self, kind: Kind<'_>) -> Option<&Type> {
@@ -868,6 +900,23 @@ pub enum Operand {
 	Constant(Constant),
 	/// Reads a copy unless the callee changes this argument in place.
 	Place(Place),
+	/// Request an independent value even when the source has later uses.
+	Copy(Place),
+	/// Transfer a whole owned local, leaving its slot uninitialized.
+	Move(Place),
+	/// Lend a place for the duration of a call.
+	Borrow(Place),
+}
+
+impl Operand {
+	pub fn place(&self) -> Option<&Place> {
+		match self {
+			Self::Place(place) | Self::Copy(place) | Self::Move(place) | Self::Borrow(place) => {
+				Some(place)
+			}
+			Self::Constant(_) => None,
+		}
+	}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -991,6 +1040,18 @@ pub enum Value {
 }
 
 impl Value {
+	/// The operands that can transfer ownership into this value.
+	pub fn inputs(&self) -> &[Operand] {
+		match self {
+			Self::Use(operand) => std::slice::from_ref(operand),
+			Self::Call(call) => &call.arguments,
+			Self::Array(items) | Self::Closure(_, items) => items,
+			Self::Record(fields) => &fields.values,
+			Self::Tag(_, data) => data.as_slice(),
+			_ => &[],
+		}
+	}
+
 	/// The destination supplies the layout of an aggregate.
 	pub fn constructor<'a>(&self, target: &'a Type) -> Option<(Record<'a>, &[Operand])> {
 		match self {
@@ -1295,6 +1356,27 @@ pub enum Statement {
 		local: LocalId,
 		value: Option<Value>,
 	},
+	/// Bind an alias. The path names its owner and captures each index now.
+	Borrow {
+		local: LocalId,
+		place: Place,
+		/// A false guard binds no place. The alias then reads as `none`.
+		guard: Option<Operand>,
+	},
+	/// Select new indices on the same path. Earlier aliases keep their location.
+	Reborrow {
+		local: LocalId,
+		place: Place,
+		guard: Option<Operand>,
+	},
+	/// An optional reference can be detached without touching its owner.
+	ClearReference(LocalId),
+	/// Consume a local, optionally calling a non-throwing destructor first.
+	Drop {
+		local: LocalId,
+		destructor: Option<FunctionId>,
+		conditional: bool,
+	},
 	Assign {
 		place: Place,
 		value: Value,
@@ -1331,6 +1413,19 @@ pub enum Statement {
 }
 
 impl Statement {
+	/// A consuming call takes its arguments even on a failure edge.
+	pub fn inputs(&self) -> &[Operand] {
+		match self {
+			Self::Declare {
+				value: Some(value), ..
+			}
+			| Self::Assign { value, .. } => value.inputs(),
+			Self::Call(call) => &call.arguments,
+			Self::Throw(operand) | Self::Return(Some(operand)) => std::slice::from_ref(operand),
+			_ => &[],
+		}
+	}
+
 	/// A call is a statement or the whole right side of one.
 	pub fn call(&self) -> Option<&Call> {
 		match self {

@@ -45,6 +45,7 @@ mod objects;
 mod parsing;
 mod ranges;
 mod record_stores;
+mod references;
 mod scopes;
 mod slices;
 mod startup;

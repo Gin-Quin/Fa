@@ -6,8 +6,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ArrayStorage, ExpressionKind, Integer, IntegerBase, IntegerType, Kind, LocalId, Target,
-	TemplatePart, Type, UnionId,
+	ArrayStorage, Expression, ExpressionKind, Integer, IntegerBase, IntegerType, Kind, LocalId,
+	Target, TemplatePart, Type, UnionId,
 };
 use crate::codes;
 use crate::intervals::Interval;
@@ -598,13 +598,8 @@ impl<'tree> Checker<'tree> {
 			View::Enumeration(_) => self.anonymous_enumeration(span),
 			View::NamedUnion { .. } => self.anonymous_union(span),
 			View::ImplicitMember(name) => self.implicit_member(name, span, wants),
-			View::Percentage(operand) => {
-				let value = self.value(body, operand, Wants::Operand)?;
-				if !value.effects.completes {
-					return Some(value.at(span));
-				}
-				self.percentage(value, span)
-			}
+			View::Percentage(operand) => self.percentage_expression(body, operand, span),
+			View::Copy(operand) => self.copy_expression(body, operand, span, wants),
 			View::Negate(operand) => self.negate(body, operand, span, wants),
 			View::Not(operand) => self.not(body, operand, span),
 			View::Arithmetic { operator, operands } => {
@@ -627,8 +622,12 @@ impl<'tree> Checker<'tree> {
 			} => self.membership(body, value, collection, negated, span),
 			View::Logic { operator, operands } => self.logic(body, operator, operands, span),
 			View::Fallback(operands) => self.fallback(body, operands, span, wants),
-			View::Partial { .. } => Some(self.partial(body, index, false, None, wants)?.value),
-			View::Compose(operands) => Some(self.composition(body, operands, span, None, wants)?.0),
+			View::Partial { .. } => self
+				.partial(body, index, false, None, wants)
+				.map(|result| result.value),
+			View::Compose(operands) => self
+				.composition(body, operands, span, None, wants)
+				.map(|(value, _)| value),
 			View::Call { callee, arguments } => self.call(body, index, callee, arguments, wants),
 			View::Access(operands) if matches!(syntax::view(self.tree, operands[0]), View::Name(name) if self.text(name) == "console") => {
 				self.console_reference(body, operands, span)
@@ -674,6 +673,38 @@ impl<'tree> Checker<'tree> {
 			}
 			view => self.simple(view, span, wants),
 		}
+	}
+
+	fn percentage_expression(
+		&mut self,
+		body: &mut Body<'tree>,
+		operand: usize,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let value = self.value(body, operand, Wants::Operand)?;
+		if !value.effects.completes {
+			return Some(value.at(span));
+		}
+		self.percentage(value, span)
+	}
+
+	/// A copy has its own storage but proves the same facts as its input.
+	fn copy_expression(
+		&mut self,
+		body: &mut Body<'tree>,
+		operand: usize,
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let mut value = self.value(body, operand, wants.value())?;
+		if value.effects.completes {
+			value.expression = Expression {
+				value_type: value.value_type(),
+				kind: ExpressionKind::Copy(Box::new(value.expression)),
+				span,
+			};
+		}
+		Some(value.at(span))
 	}
 
 	/// `try` leaves no trace: its operand gives the value.
@@ -1090,6 +1121,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		body.mark_read(local);
+		self.check_reference(body, local, span)?;
 		let value_type = body.local(local)?.value_type?;
 		let mut value = Value::new(ExpressionKind::Local(local), value_type, span);
 		// A name whose initializer leaves can only be read in unreachable code.

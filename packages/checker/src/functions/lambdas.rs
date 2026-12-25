@@ -86,6 +86,28 @@ impl<'tree> Checker<'tree> {
 		outer.locals[local.0 as usize].local_function = Some(Box::new(public));
 		outer.locals[local.0 as usize].direct_function = matches!(&value.expression.kind,ExpressionKind::Closure(_,captures)
 			if captures.iter().all(|e|matches!(e.kind,ExpressionKind::Local(_))));
+		if outer.locals[local.0 as usize].direct_function
+			&& let ExpressionKind::Closure(_, captures) = &value.expression.kind
+		{
+			let mut references = Vec::new();
+			for capture in captures {
+				let ExpressionKind::Local(source) = capture.kind else {
+					continue;
+				};
+				if outer.facts.references.contains(source) {
+					references.push(source);
+				} else if outer.local(source)?.direct_function
+					&& let Some(nested) = outer.borrowed_captures.get(&source)
+				{
+					references.extend_from_slice(nested);
+				}
+			}
+			if !references.is_empty() {
+				references.sort_unstable();
+				references.dedup();
+				outer.borrowed_captures.insert(local, references);
+			}
+		}
 		Some(statements::initialize(self, outer, local, value, None))
 	}
 
@@ -268,6 +290,19 @@ impl<'tree> Checker<'tree> {
 		let errors = self.exact_errors(label, &body, signature.errors)?;
 		self.report_unused(&body);
 		let captures = captures(&body, outer, span);
+		for capture in &captures {
+			if let ExpressionKind::Local(local) = capture.kind {
+				if outer.facts.references.movable(local) {
+					self.error(
+						codes::CAPTURED_MUTABLE_REFERENCE,
+						"A closure cannot capture a `mutable use` binding. Pass the selected value as an argument",
+						span,
+					);
+					return None;
+				}
+				self.check_reference(outer, local, span)?;
+			}
+		}
 		let borrowed = body.locals[..parameters.len()]
 			.iter()
 			.map(|state| state.direct_function)

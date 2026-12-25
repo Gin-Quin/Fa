@@ -1,0 +1,22 @@
+-- prints: [1, 2]
+-- prints: [1]
+-- prints: [1, 2]
+-- prints: [1]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local source: Array<Int53> = array(1)
+	call extend(copy(source))
+	call console.log(source)
+	local f: Function<(own Array<Int53>): Void> = closure extend()
+	call @f(copy(source))
+	call console.log(source)
+}
+
+file "extension.fa"
+function extend(own data: Array<Int53>): Void {
+	call array.push(data, 2)
+	call console.log(data)
+	drop(data)
+}

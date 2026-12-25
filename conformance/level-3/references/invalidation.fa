@@ -1,0 +1,4 @@
+mutable scores = [1, 4]
+use first = scores[0]
+scores.push(9)
+console.log(first) -- error: REF001

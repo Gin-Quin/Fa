@@ -1,0 +1,9 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+}
+
+function bad(x: Int53): Int53 {
+	return borrow(x)
+}

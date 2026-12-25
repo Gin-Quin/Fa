@@ -1,0 +1,17 @@
+mutable original = { items = [1, 2], label = "old" }
+mutable duplicate = copy original
+duplicate.items.push(3)
+original.label = "new"
+console.log(original.items, original.label)   -- prints: [1, 2] new
+console.log(duplicate.items, duplicate.label) -- prints: [1, 2, 3] old
+
+mutable history = copy original.items
+assert history.length > 0
+history[0] = 9
+console.log(history, original.items) -- prints: [9, 2] [1, 2]
+
+mutable bytes = "hello".toUtf8()
+mutable other = copy bytes
+other[0] = 72
+bytes[1] = 65
+console.log(bytes[0], other[0], other[1]) -- prints: 104 72 101

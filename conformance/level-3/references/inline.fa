@@ -1,0 +1,10 @@
+mutable state = { name = "first", count = 1 }
+use whole = state
+use count = whole.count
+let saved = count
+count += 2
+console.log(state.count, saved) -- prints: 3 1
+state = { name = "next", count = 6 }
+console.log(count, whole.name) -- prints: 6 next
+whole.count = 8
+console.log(state.count, count) -- prints: 8 8

@@ -1,0 +1,4 @@
+mutable data = [1, 2]
+use [left, right] = data
+right += left
+console.log(data) -- prints: [1, 3]

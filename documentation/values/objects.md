@@ -11,7 +11,7 @@ console.log(original.count) -- 1
 ```
 
 :::note
-Level 2 supports objects, methods, function fields, private members, type spreads and updates to mutable values. References to values with `use`, explicit `copy`, ownership checks and mutating methods are planned for level 3.
+Level 2 supports objects, methods, function fields, private members, type spreads and updates to mutable values. The first part of level 3 supports local [references with `use`](/values/declaring-values#references-with-use) and explicit `copy`. Automatic ownership checks and mutating methods are still planned.
 :::
 
 Under the [ownership rules](/advanced/memory-management), a recursive object or one that owns a collection or recursive value moves at last use. Keeping both owners requires `copy object` (`MEM004`). An object owning a task or resource is unique (`MEM003`). To refer to the same object without copying it, use a [`use` reference](/values/declaring-values#references-with-use).

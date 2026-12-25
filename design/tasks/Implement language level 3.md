@@ -25,6 +25,10 @@ Analyze ownership in the [IR](../intermediate-representation.md#6-what-the-later
 
 The [incremental design](Define%20incremental%20compilation%20boundaries.md) and [migration to explicit module paths](Require%20explicit%20module%20paths.md) are complete. Use the [module interface](../incremental-compilation.md#what-crosses-a-module-boundary) for facts a caller needs. The driver continues to build from scratch through level 4.
 
+## Progress
+
+The [IR instructions](Represent%20ownership%20and%20cleanup%20in%20the%20IR.md) are implemented. The [current checker work](Resolve%20places%20and%20borrowed%20references.md) runs [local references and explicit copies](../../conformance/level-3/) through both engines. Next come the remaining place forms and owner paths across calls. Automatic transfer and cleanup decisions still belong to the ownership analysis.
+
 ## Work by area
 
 Use `just tasks list --tag level-3 --status todo` for ready work. Each note lists its direct prerequisites.

@@ -362,6 +362,18 @@ impl<'tree> Checker<'tree> {
 				// Only the entry's top-level statements are visited again.
 				// A namespace or a sibling file can contain a refused declaration
 				// that nobody reads, or that a later alias would otherwise hide.
+				View::Use { name, .. } if module => {
+					self.later(syntax::later("a module reference", 3), self.span(index));
+					self.bind_declaration(name);
+					continue;
+				}
+				View::Use { name, .. } => {
+					let name = self.text(name);
+					self.modules.scopes[self.modules.current]
+						.alias_names
+						.insert(name, index);
+					continue;
+				}
 				View::Later(feature, name) if module => {
 					self.later(feature, self.span(index));
 					if let Some(name) = name {

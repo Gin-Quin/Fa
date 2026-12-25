@@ -9,6 +9,6 @@ number = other -- error: E-DECL-3
 type Point = { height: Integer }
 let maybe: Point? = none
 let { height } = maybe -- error: E-OPT-1
-use { height as alias } = Point { height = 1 } -- error: E-LEVEL-1
+use { height as alias } = Point { height = 1 } -- error: REF004
 let options: { value: Integer? } = { value = none }
 let { value = "incorrect" } = options -- error: E-TYPE-1

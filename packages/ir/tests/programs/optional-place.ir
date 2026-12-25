@@ -1,0 +1,25 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(3)
+	local valid: Boolean = false
+	borrow current: Int53? = guarded(valid, items[1])
+	borrow missing: Int53? = current
+	valid = true
+	call console.log(current, missing)
+	reborrow current = guarded(valid, items[0])
+	borrow first: Int53? = current
+	current = 9
+	call console.log(items[0], first, missing)
+	reborrow current = none
+	call console.log(current, first)
+	first = 11
+	call console.log(current, items[0])
+	local options: Array<Int53?> = array(none)
+	borrow slot: Int53? = options[0]
+	slot = 8
+	borrow saved: Int53? = slot
+	reborrow slot = none
+	call console.log(options[0], saved, slot)
+}

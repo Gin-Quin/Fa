@@ -1,0 +1,7 @@
+-- error: 6:10: unknown destructor "finish"
+file "test.fa"
+entry main
+function main(): Void {
+	local x: Int53 = 1
+	drop(x, finish)
+}

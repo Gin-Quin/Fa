@@ -13,7 +13,9 @@ pub(super) fn block_writes(block: &Block, local: &dyn Fn(LocalId) -> bool) -> bo
 
 fn writes_here(visit: Visit, local: &dyn Fn(LocalId) -> bool) -> bool {
 	match visit {
-		Visit::Statement(Statement::Assign { local: target, .. }) => local(*target),
+		Visit::Statement(
+			Statement::Assign { local: target, .. } | Statement::Reuse { local: target, .. },
+		) => local(*target),
 		Visit::Expression(Expression {
 			kind: ExpressionKind::Call {
 				callee: Callee::Builtin(builtin),

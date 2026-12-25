@@ -1,0 +1,7 @@
+mutable items = [1, 2]
+use values = items
+let previous = copy values
+values.push(3)
+console.log(items, values, previous) -- prints: [1, 2, 3] [1, 2, 3] [1, 2]
+items[0] = 9
+console.log(values, previous) -- prints: [9, 2, 3] [1, 2]

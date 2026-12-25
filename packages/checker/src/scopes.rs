@@ -180,6 +180,8 @@ pub struct Body<'tree> {
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub observations: Vec<Observation>,
+	/// A non-escaping local function reads these aliases at each call.
+	pub borrowed_captures: HashMap<LocalId, Vec<LocalId>>,
 	pub literal_parts: LiteralParts,
 	/// Tests follow the observed value through the temporary of a match.
 	pub literal_tests: Vec<LiteralTest>,
@@ -232,6 +234,7 @@ impl<'tree> Body<'tree> {
 			hidden_parameters: 0..0,
 			facts: Facts::new(),
 			observations: Vec::new(),
+			borrowed_captures: HashMap::new(),
 			literal_parts: LiteralParts::default(),
 			literal_tests: Vec::new(),
 			map_tests: Vec::new(),
@@ -389,6 +392,15 @@ impl<'tree> Body<'tree> {
 		if let Some(ways) = ways {
 			self.facts.join(ways);
 		}
+	}
+
+	/// Only an invalid reference can give its name to a new declaration.
+	pub fn retire_reference(&mut self, local: LocalId) {
+		if let Some(scope) = self.scopes.last_mut() {
+			scope.locals.retain(|&id| id != local);
+		}
+		self.mark_read(local);
+		// A previously declared local function can still name the old binding.
 	}
 
 	pub fn in_innermost_scope(&self, name: &str) -> Option<LocalId> {

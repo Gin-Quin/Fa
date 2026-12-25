@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use crate::checked::{Integer, LocalId, MAXIMUM_DEPTH};
 use crate::intervals::Interval;
+use crate::references::References;
 
 type ValueId = usize;
 
@@ -270,6 +271,7 @@ struct Tests {
 
 #[derive(Clone)]
 pub struct Facts {
+	pub references: References,
 	/// The number of the next value. Every path of a body draws from the same sequence, so two
 	/// paths that meet never give one number to two values.
 	next: Rc<Cell<ValueId>>,
@@ -293,6 +295,7 @@ impl Facts {
 		Self {
 			next,
 			places: Vec::new(),
+			references: References::default(),
 			intervals: HashMap::new(),
 			forward: Edges::default(),
 			backward: Edges::default(),
@@ -721,6 +724,7 @@ impl Facts {
 
 		let mut joined = Self::empty(self.next.clone());
 		joined.is_reached = self.is_reached;
+		joined.references = self.references.join(&other.references);
 		// Shared values survive even if neither path still names them.
 		for (&value, &interval) in &self.intervals {
 			if let Some(&second) = other.intervals.get(&value) {
@@ -981,6 +985,7 @@ struct Difference {
 /// rehearsal do not survive it.
 #[derive(Default)]
 pub struct LoopFacts {
+	references: References,
 	/// The places that a way back rewrites: each names a new value at the start.
 	rewritten: BTreeSet<LocalId>,
 	/// The rewritten places whose lower end a way back weakens, then those for the upper end:
@@ -998,6 +1003,7 @@ impl LoopFacts {
 	/// Makes the facts at the entrance of the loop those of its start. Every bound of the
 	/// entrance is read before any value is replaced.
 	pub fn apply(&mut self, start: &mut Facts) {
+		start.references.apply(&self.references);
 		let places: Vec<LocalId> = start.places().map(|(place, _)| place).collect();
 		let mut kept = BTreeMap::new();
 		for &place in &self.rewritten {
@@ -1041,7 +1047,9 @@ impl LoopFacts {
 			return false;
 		}
 		let places: Vec<LocalId> = start.common_places(back).map(|(place, ..)| place).collect();
-		let mut changed = false;
+		let mut changed = start
+			.references
+			.update(&back.references, &mut self.references);
 		for (place, first, last) in start.common_places(back) {
 			if first.origin != last.origin {
 				changed |= self.rewritten.insert(place);

@@ -41,6 +41,7 @@ impl Expression {
 			| ToFloat(operand)
 			| ParseInteger(operand)
 			| ParseFloat(operand)
+			| Copy(operand)
 			| ToBigInt(operand)
 			| ToPercentage(operand)
 			| ToInteger(operand) => changes(operand),
@@ -100,6 +101,8 @@ impl Block {
 			visit(Visit::Statement(statement))
 				|| match statement {
 					Assign { value, .. }
+					| Borrow { value, .. }
+					| Reuse { value, .. }
 					| Declare { value, .. }
 					| Expression(value)
 					| Return(Some(value))

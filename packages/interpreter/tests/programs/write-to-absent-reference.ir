@@ -1,0 +1,10 @@
+-- exit: 70
+-- stderr: internal error: write through an absent reference (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array(7)
+	borrow missing: Int53? = guarded(false, items[1])
+	missing = 9
+}

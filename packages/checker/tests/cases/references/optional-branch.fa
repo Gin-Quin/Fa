@@ -1,0 +1,8 @@
+function reset = (flag: Boolean) => {
+	mutable values: Array<Integer?> = [none]
+	mutable use slot = values[0]
+	if flag {
+		reuse slot = none
+	}
+	slot = 3 -- error: REF022
+}

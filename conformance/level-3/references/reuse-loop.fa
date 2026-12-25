@@ -1,0 +1,17 @@
+type Player = { name: String, score: Integer }
+
+mutable players: Array<Player> = [
+	{ name = "Ana", score = 3 }
+	{ name = "Bao", score = 7 }
+	{ name = "Cleo", score = 5 }
+]
+mutable use best = players[0]
+use previous = best
+for player in players {
+	if player.score > best.score {
+		reuse best = player
+	}
+}
+best.score += 10
+console.log(previous.name, previous.score, best.name, best.score) -- prints: Ana 3 Bao 17
+console.log(players[1].score)                                     -- prints: 17

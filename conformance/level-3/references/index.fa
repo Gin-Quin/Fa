@@ -1,0 +1,13 @@
+type Person = { name: String, score: Integer }
+
+mutable people: Array<Person> = [{ name = "Ana", score = 2 }, { name = "Bao", score = 7 }]
+mutable index = 1
+use player = people[index]
+use score = player.score
+index = 0
+score += 5
+let saved = player
+people[1] = { name = "Cleo", score = 4 }
+console.log(player.name, score, saved.name, saved.score) -- prints: Cleo 4 Bao 12
+player.name = "Dee"
+console.log(people[index].name, people[1].name) -- prints: Ana Dee

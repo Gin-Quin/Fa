@@ -236,3 +236,58 @@ fn generated_facts_hold_at_runtime() {
 	assert!(accepted * 4 >= PROGRAMS);
 	assert!(inside_loops > 0);
 }
+
+/// Both spellings of every position must agree, including at the boundary
+/// where the selected item itself is removed.
+#[test]
+fn removing_an_item_preserves_only_references_before_it() {
+	for length in 1_i32..=5 {
+		let items: Vec<_> = (10..10 + length).collect();
+		for selected in -length..length {
+			for removed in -length..length {
+				let item = selected.rem_euclid(length) as usize;
+				let start = removed.rem_euclid(length) as usize;
+				let taken = format!("{}\n", items[start]);
+				for read in ["items[index]", "items.get(index)"] {
+					for (change, output) in [
+						("items.delete(start)", ""),
+						("console.log(items.take(start))", taken.as_str()),
+					] {
+						let source = format!(
+							"mutable items = {items:?}\nlet index = {selected}\nuse current = {read}\n\
+							 let start = {removed}\n{change}\nconsole.log(current)"
+						);
+						let expected = (item < start).then(|| format!("{output}{}\n", items[item]));
+						check_removal(&source, expected.as_deref());
+					}
+				}
+			}
+		}
+	}
+}
+
+fn check_removal(source: &str, expected: Option<&str>) {
+	for target in [Target::JavaScript, Target::Native] {
+		let result = compile(source, "removal.fa", target).unwrap();
+		let Some(expected) = expected else {
+			assert!(result.program.is_none(), "{source}");
+			assert!(
+				matches!(result.diagnostics.as_slice(), [error]
+					if error.code == Some("REF001") && error.span.start == source.rfind("current").unwrap()),
+				"{source}\n{:?}",
+				result.diagnostics
+			);
+			continue;
+		};
+		assert!(
+			result.diagnostics.is_empty(),
+			"{source}\n{:?}",
+			result.diagnostics
+		);
+		let mut output = Vec::new();
+		let mut errors = Vec::new();
+		let status = interpret(&result.program.unwrap(), &mut output, &mut errors);
+		assert_eq!(status, 0, "{source}\n{}", String::from_utf8_lossy(&errors));
+		assert_eq!(output, expected.as_bytes(), "{source}");
+	}
+}

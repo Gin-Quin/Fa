@@ -1,0 +1,13 @@
+mutable box = { items = [3] }
+use collection = box.items
+if box.items.length > 0 {
+	collection.clear()
+	console.log(box.items[0]) -- error: E-ERR-3
+}
+
+mutable group = { scores = [2] }
+use scores = group.scores
+if scores.length > 0 {
+	group.scores.clear()
+	console.log(scores[0]) -- error: E-ERR-3
+}

@@ -1,0 +1,55 @@
+-- prints: release 1
+-- prints: release 3
+-- prints: release 2
+-- prints: release 4
+-- prints: release 5
+-- prints: release 6
+file "main.fa"
+entry main
+
+function main(): Void {
+	local index: Int53 = 0
+	loop @0 {
+		local item: Int53
+		local even: Boolean = equal(index, 1)
+		if even {
+			item = 1
+		}
+		drop_if_live(item, release)
+		index = add(index, 1)
+		local again: Boolean = less(index, 3)
+		if again {
+			continue @0
+		}
+		break @0
+	}
+	local target: Int53 = 2
+	local argument: Int53 = 3
+	do {
+		target = call fail(move(argument))
+	} catch error: Int53 {
+		drop_if_live(target, release)
+		drop_if_live(argument, release)
+		drop_if_live(error, release)
+	}
+	drop_if_live(target, release)
+	local source: Int53 = 5
+	do {
+		throw move(source)
+	} catch caught: Int53 {
+		drop_if_live(source, release)
+		drop_if_live(caught, release)
+	}
+	source = 6
+	drop_if_live(source, release)
+}
+
+file "cleanup.fa"
+function fail(own value: Int53): Int53 throws Int53 {
+	drop_if_live(value, release)
+	throw 4
+}
+
+function release(value: Int53): Void {
+	call console.log("release", value)
+}

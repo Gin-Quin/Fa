@@ -1,0 +1,15 @@
+mutable numbers = [10, 20]
+use first = numbers[do { -- error: EFF001
+	numbers = [1]
+	0
+}]
+console.log(first)
+
+mutable rows = [[1], [2]]
+mutable index = 0
+use selected = try rows[index][do {
+	index = 1
+	0
+}]
+rows[0] = [9]
+console.log(selected) -- error: REF001

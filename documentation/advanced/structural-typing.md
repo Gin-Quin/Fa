@@ -14,7 +14,7 @@ logAnimalName(human) -- Zeus
 ```
 
 :::note
-Level 2 checks structural assignments, calls and generic constraints. It supports value copies and writes to mutable variables. References to values with `use`, explicit `copy`, ownership checks and `mutates` effects are planned for level 3. Reactive `state` fields come later.
+Level 2 checks structural assignments, calls and generic constraints. It supports value copies and writes to mutable variables. Level 3 already supports explicit `copy` and local `use` aliases of the declared layout. Borrowing a narrower structural view, automatic ownership checks and `mutates` effects are still planned. Reactive `state` fields come later.
 :::
 
 ## Types are constraints

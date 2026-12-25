@@ -1,0 +1,24 @@
+-- prints: 1 4 7
+-- prints: 10 4 7
+-- prints: 25 6 7
+-- prints: [25, 6] [4, 7]
+file "main.fa"
+entry main
+
+function main(): Void {
+	local values: Array<Int53> = array(4, 7)
+	local box: { data: Array<Int53>, count: Int53 } = record(values, 1)
+	borrow count: Int53 = box.count
+	borrow data: Array<Int53> = box.data
+	borrow first: Int53 = data[0]
+	local old: Array<Int53> = copy(data)
+	call console.log(count, first, data[1])
+	count = 10
+	call console.log(box.count, first, data[1])
+	first = 25
+	box.data[1] = 6
+	call console.log(first, data[1], old[1])
+	call console.log(box.data, values)
+	drop(box)
+	drop(values)
+}

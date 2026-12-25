@@ -1,0 +1,12 @@
+function reset = (index: Integer) => {
+	mutable numbers: Array<Integer?> = [1, none]
+	mutable use slot = numbers.get(index)
+	slot = 2 -- error: REF022
+	if slot is not none {
+		slot = 3
+		reuse slot = none
+		slot = 4 -- error: REF022
+	}
+	use saved = slot
+	saved = 5 -- error: REF022
+}

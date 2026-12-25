@@ -27,7 +27,8 @@ pub fn module(program: &Program) -> tree::Module {
 		let id = FunctionId(index as u32);
 		let mut changed = vec![false; function.locals.len()];
 		let mut returned = vec![false; function.locals.len()];
-		mark_locals(&function.body, &mut changed, &mut returned);
+		let mut tracked = vec![false; function.locals.len()];
+		mark_locals(&function.body, &mut changed, &mut returned, &mut tracked);
 		let mut translator = Translator {
 			rounds_integers,
 			program,
@@ -35,6 +36,7 @@ pub fn module(program: &Program) -> tree::Module {
 			function,
 			changed,
 			returned,
+			tracked,
 			calls: Vec::new(),
 			returns: false,
 			loops: false,
@@ -42,7 +44,17 @@ pub fn module(program: &Program) -> tree::Module {
 			may_exceed_limit: false,
 			handler: None,
 		};
-		let body = translator.block(&function.body);
+		let mut body = Vec::new();
+		for (index, &tracked) in translator.tracked.iter().enumerate() {
+			if tracked {
+				body.push(tree::Statement::Live {
+					local: LocalId(index as u32),
+					declare: true,
+					value: index < function.parameter_count,
+				});
+			}
+		}
+		body.extend(translator.block(&function.body));
 		functions.push(tree::Function { id, body });
 		entry_returns |= id == entry && translator.returns;
 		loops |= translator.loops;
@@ -152,6 +164,7 @@ pub fn with_entry_error(source: &Program) -> Cow<'_, Program> {
 		let locals = &mut program.to_mut().functions[id.index()].locals;
 		if locals.len() == entry.locals.len() {
 			locals.push(fa_ir::Local {
+				ownership: fa_ir::Ownership::Owned,
 				name,
 				value_type: errors.clone(),
 			});
@@ -205,30 +218,45 @@ fn has_cycle(calls: &[Vec<usize>], mut incoming: Vec<usize>) -> bool {
 
 /// Marks each local the function writes through (changed), and each local at the root of a
 /// place that a `return` gives (returned), wherever the statement stands.
-fn mark_locals(block: &Block, changed: &mut [bool], returned: &mut [bool]) {
+fn mark_locals(block: &Block, changed: &mut [bool], returned: &mut [bool], tracked: &mut [bool]) {
 	for statement in &block.statements {
+		// A receiver of a move may subsequently change the same object.
+		for input in statement.inputs() {
+			if let Operand::Move(place) = input {
+				changed[place.local.index()] = true;
+			}
+		}
 		if let Some(change) = statement.call().and_then(Call::array_change) {
 			changed[change.place.local.index()] = true;
 		}
 		match statement {
+			Statement::Borrow { local, place, .. } | Statement::Reborrow { local, place, .. } => {
+				changed[local.index()] = true;
+				changed[place.local.index()] = true;
+			}
+			Statement::Drop {
+				local,
+				conditional: true,
+				..
+			} => tracked[local.index()] = true,
 			Statement::Assign { place, .. } if !place.path.is_empty() => {
 				changed[place.local.index()] = true;
 			}
 			Statement::Return(Some(Operand::Place(place)))
 			| Statement::Throw(Operand::Place(place)) => returned[place.local.index()] = true,
 			Statement::Catch { body, handler, .. } => {
-				mark_locals(body, changed, returned);
-				mark_locals(handler, changed, returned);
+				mark_locals(body, changed, returned, tracked);
+				mark_locals(handler, changed, returned, tracked);
 			}
 			Statement::If {
 				then_block,
 				else_block,
 				..
 			} => {
-				mark_locals(then_block, changed, returned);
-				mark_locals(else_block, changed, returned);
+				mark_locals(then_block, changed, returned, tracked);
+				mark_locals(else_block, changed, returned, tracked);
 			}
-			Statement::Loop { body, .. } => mark_locals(body, changed, returned),
+			Statement::Loop { body, .. } => mark_locals(body, changed, returned, tracked),
 			_ => {}
 		}
 	}
@@ -251,6 +279,8 @@ struct Translator<'program> {
 	/// Indexed by local: see [`mark_locals`].
 	changed: Vec<bool>,
 	returned: Vec<bool>,
+	/// Only a conditional drop needs a flag, even when the value can be `none`.
+	tracked: Vec<bool>,
 	calls: Vec<usize>,
 	returns: bool,
 	loops: bool,
@@ -262,11 +292,37 @@ struct Translator<'program> {
 
 impl<'program> Translator<'program> {
 	fn block(&mut self, block: &Block) -> Vec<tree::Statement> {
-		block
-			.statements
-			.iter()
-			.map(|statement| self.statement(statement))
-			.collect()
+		let mut body = Vec::new();
+		for statement in &block.statements {
+			// Even a call that throws takes ownership of all its moved inputs.
+			for input in statement.inputs() {
+				if let Operand::Move(place) = input {
+					self.live(&mut body, place.local, false);
+				}
+			}
+			body.push(self.statement(statement));
+			match statement {
+				Statement::Declare { local, value } => {
+					self.live(&mut body, *local, value.is_some())
+				}
+				Statement::Assign { place, .. } if place.path.is_empty() => {
+					self.live(&mut body, place.local, true)
+				}
+				Statement::Drop { local, .. } => self.live(&mut body, *local, false),
+				_ => {}
+			}
+		}
+		body
+	}
+
+	fn live(&self, body: &mut Vec<tree::Statement>, local: LocalId, value: bool) {
+		if self.tracked[local.index()] {
+			body.push(tree::Statement::Live {
+				local,
+				declare: false,
+				value,
+			});
+		}
 	}
 
 	fn statement(&mut self, statement: &Statement) -> tree::Statement {
@@ -276,6 +332,36 @@ impl<'program> Translator<'program> {
 					callee: tree::Callee::Expose(*initializer, *local),
 					arguments: Vec::new(),
 				})
+			}
+			Statement::ClearReference(local) => tree::Statement::ClearReference(*local),
+			Statement::Borrow {
+				local,
+				place,
+				guard,
+			}
+			| Statement::Reborrow {
+				local,
+				place,
+				guard,
+			} => tree::Statement::Borrow {
+				guard: guard.as_ref().map(|operand| self.operand(operand)),
+				rebind: matches!(statement, Statement::Reborrow { .. }),
+				local: *local,
+				place: place.clone(),
+			},
+			Statement::Drop {
+				local,
+				destructor,
+				conditional,
+			} => {
+				if let Some(id) = destructor {
+					self.calls.push(id.index());
+				}
+				tree::Statement::Drop {
+					local: *local,
+					destructor: *destructor,
+					conditional: *conditional,
+				}
 			}
 			Statement::Declare { local, value } => tree::Statement::Declare {
 				local: *local,
@@ -346,7 +432,10 @@ impl<'program> Translator<'program> {
 				let outer = self.handler.replace(*error);
 				let body = self.block(body);
 				self.handler = outer;
-				tree::Statement::try_catch(body, *error, self.block(handler))
+				let mut caught = Vec::new();
+				self.live(&mut caught, *error, true);
+				caught.extend(self.block(handler));
+				tree::Statement::try_catch(body, *error, caught)
 			}
 		}
 	}
@@ -1189,7 +1278,7 @@ impl<'program> Translator<'program> {
 				let arguments = operands
 					.iter()
 					.zip(parameters)
-					.map(|(operand, parameter)| self.argument(operand, parameter))
+					.map(|(operand, parameter)| self.argument(operand, &parameter.value_type))
 					.collect();
 				(tree::Callee::Indirect(local), arguments)
 			}
@@ -1263,13 +1352,28 @@ impl<'program> Translator<'program> {
 	fn value_type(&self, operand: &Operand) -> Cow<'program, Type> {
 		match operand {
 			Operand::Constant(constant) => Cow::Owned(constant.value_type()),
-			Operand::Place(place) => Cow::Borrowed(self.place_type(place)),
+			Operand::Place(place)
+			| Operand::Copy(place)
+			| Operand::Move(place)
+			| Operand::Borrow(place) => Cow::Borrowed(self.place_type(place)),
 		}
 	}
 
-	/// Reading the object itself drops the enclosing tag, even for a borrowed argument.
 	fn argument(&self, operand: &Operand, target: &Type) -> Expression {
-		if let Operand::Place(place) = operand
+		let value = self.convert(operand, target);
+		if let Operand::Copy(place) = operand
+			&& tree::copied_records(self.place_type(place), target)
+				.next()
+				.is_some()
+		{
+			return tree::copied(value, target);
+		}
+		value
+	}
+
+	/// Reading the object itself drops the enclosing tag, even for a borrowed argument.
+	fn convert(&self, operand: &Operand, target: &Type) -> Expression {
+		if let Some(place) = operand.place()
 			&& converts_fields(self.place_type(place), target)
 		{
 			return Expression::Copy {
@@ -1277,7 +1381,7 @@ impl<'program> Translator<'program> {
 				target: target.clone(),
 			};
 		}
-		if let Operand::Place(place) = operand
+		if let Some(place) = operand.place()
 			&& let Some(data) = place.data_type(self.function)
 			&& data.kind() == Some(Kind::Object)
 		{
@@ -1301,7 +1405,9 @@ impl<'program> Translator<'program> {
 		let value = self.argument(operand, target);
 		match operand {
 			Operand::Place(place) => self.copy_for(receiver, target, place, value),
-			Operand::Constant(_) => value,
+			Operand::Constant(_) | Operand::Copy(_) | Operand::Borrow(_) | Operand::Move(_) => {
+				value
+			}
 		}
 	}
 
@@ -1333,7 +1439,10 @@ impl<'program> Translator<'program> {
 					&& !self.returned[local.index()]
 					&& !self.changed[source.index()]
 			}
-			Receiver::Caller => source.index() >= self.function.parameter_count,
+			Receiver::Caller => {
+				source.index() >= self.function.parameter_count
+					&& !self.function.is_reference(source)
+			}
 		}
 	}
 
@@ -1353,7 +1462,10 @@ impl<'program> Translator<'program> {
 			Operand::Constant(Constant::Boolean(value)) => Expression::Boolean(*value),
 			Operand::Constant(Constant::String(text)) => Expression::String(text.clone()),
 			Operand::Constant(Constant::None) => Expression::Undefined,
-			Operand::Place(place) => Expression::Place(place.clone()),
+			Operand::Place(place)
+			| Operand::Copy(place)
+			| Operand::Borrow(place)
+			| Operand::Move(place) => Expression::Place(place.clone()),
 		}
 	}
 }

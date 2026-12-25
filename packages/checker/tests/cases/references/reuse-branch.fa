@@ -1,0 +1,9 @@
+function choose = (flag: Boolean) => {
+	mutable data = [1, 2]
+	mutable use selected = data[0]
+	if flag {
+		reuse selected = data[1]
+	}
+	console.log(data.pop())
+	console.log(selected) -- error: REF001
+}

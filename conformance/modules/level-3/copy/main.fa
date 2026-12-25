@@ -1,0 +1,6 @@
+use duplicate = folder.tools.duplicate
+
+let source = [1, 2]
+mutable independent = duplicate(source)
+independent.push(3)
+console.log(source, independent, duplicate(4)) -- prints: [1, 2] [1, 2, 3] 4

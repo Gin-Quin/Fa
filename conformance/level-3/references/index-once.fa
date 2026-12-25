@@ -1,0 +1,8 @@
+function position = (): Integer => {
+	console.log("index") -- prints: index
+	0
+}
+mutable values = [5, 6]
+use current = try values[position()]
+current += 2
+console.log(current, values) -- prints: 7 [7, 6]

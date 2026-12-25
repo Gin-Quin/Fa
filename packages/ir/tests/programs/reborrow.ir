@@ -1,0 +1,18 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local numbers: Array<Int53> = array(3, 5)
+	borrow chosen: Int53 = numbers[0]
+	borrow original: Int53 = chosen
+	local index: Int53 = 1
+	if true {
+		reborrow chosen = numbers[index]
+	}
+	index = 0
+	chosen = 10
+	call console.log(numbers, original, chosen)
+	reborrow chosen = original
+	chosen = 7
+	call console.log(numbers, original, chosen)
+}

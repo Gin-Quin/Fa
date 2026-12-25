@@ -21,6 +21,7 @@ use crate::values::{Effects, Value, Wants};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Context {
 	Declaration,
+	Reference,
 	Parameter,
 	Iteration,
 	Branch,
@@ -81,16 +82,31 @@ impl<'tree> Checker<'tree> {
 		source: usize,
 		try_span: Option<SourceSpan>,
 	) -> Option<Bindings> {
-		let Some(kind) = declaration_kind(kind) else {
-			if kind != DeclarationKind::Use || !self.unknown_alias_source(Some(body), source) {
+		let (kind, context) = match kind {
+			DeclarationKind::Use => (LocalKind::Let, Context::Reference),
+			DeclarationKind::MutableUse => {
 				self.later(REFERENCE_BINDING, self.span(pattern));
+				self.recover_pattern(body, pattern);
+				return None;
 			}
-			self.recover_pattern(body, pattern);
-			return None;
+			_ => (declaration_kind(kind)?, Context::Declaration),
 		};
 		let check = |checker: &mut Self, body: &mut Body<'tree>| {
-			let value = checker.value(body, source, Wants::Value)?;
-			let mut bindings = Bindings::new(kind, Context::Declaration);
+			let mut value = if context == Context::Reference {
+				checker.reference_value(body, source)?
+			} else {
+				checker.value(body, source, Wants::Value)?
+			};
+			let mut bindings = Bindings::new(kind, context);
+			if context == Context::Reference {
+				// Bind the entire source once. All leaves share its fixed indices.
+				let held = checker.borrow_place(body, None, None, value, false)?;
+				let Statement::Borrow { local, .. } = held.0 else {
+					unreachable!()
+				};
+				value = checker.local_value(body, local, checker.span(source))?;
+				bindings.push(held);
+			}
 			checker.bind_pattern(body, &mut bindings, pattern, value)?;
 			if let Some(span) = try_span
 				&& !bindings.has_array
@@ -166,7 +182,7 @@ impl<'tree> Checker<'tree> {
 			return self.bind_name(body, bindings, name, value);
 		}
 		self.inferred_type(value.value_type(), span)?;
-		let source = if bindings.context == Context::Iteration {
+		let source = if matches!(bindings.context, Context::Iteration | Context::Reference) {
 			value
 		} else {
 			let local = body.temporary(span, value.value_type())?;
@@ -195,6 +211,10 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		bindings.names.push(name);
+		if bindings.context == Context::Reference {
+			bindings.push(self.borrow_place(body, Some(name), None, value, false)?);
+			return Some(());
+		}
 		let local = self.declare(body, name, bindings.kind, Some(value.value_type()))?;
 		if value.effects.completes {
 			bindings.initialize(self, body, local, value);
@@ -384,8 +404,10 @@ impl<'tree> Checker<'tree> {
 		field: &PatternField,
 	) -> Option<()> {
 		if let Some(default) = field.default
-			&& matches!(bindings.context, Context::Iteration | Context::Branch)
-		{
+			&& matches!(
+				bindings.context,
+				Context::Iteration | Context::Branch | Context::Reference
+			) {
 			self.error(
 				codes::PATTERN_DEFAULT,
 				"Only declarations and parameter patterns can supply field defaults",

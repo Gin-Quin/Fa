@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	if true {
+		local y: Int53 = move(x)
+	}
+	call console.log(x)
+}

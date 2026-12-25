@@ -29,6 +29,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(slot) = self.length_slot(body, root, path, ty, span) {
 			body.facts
 				.assign(slot, Side::within(Interval::of_type(ty)?));
+			self.sync_aliases(body, slot, None);
 		}
 		Some(())
 	}

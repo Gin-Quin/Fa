@@ -1,0 +1,13 @@
+type Child = { name: String }
+
+mutable box: { child: Child? } = { child = { name = "Ana" } }
+if box.child is not none {
+	use child: Child = box.child
+	use alias = child
+	box.child = { name = "Bao" }
+	console.log(child.name) -- error: REF001
+	console.log(alias.name) -- error: REF001
+}
+
+mutable value: Integer? = 3
+use number: Integer = value -- error: REF006

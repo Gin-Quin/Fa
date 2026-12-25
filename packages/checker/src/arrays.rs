@@ -5,7 +5,8 @@ use fa_parser::SourceSpan;
 use crate::array_methods::Change;
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, ArrayStorage, Block, ExpressionKind, IntegerBase, LocalId, Statement, TableKind, Type,
+	ArrayId, ArrayStorage, Block, ExpressionKind, IndexInput, IntegerBase, LocalId, Statement,
+	TableKind, Type,
 };
 use crate::codes;
 use crate::constants::ConstantError;
@@ -313,6 +314,68 @@ impl<'tree> Checker<'tree> {
 		))
 	}
 
+	/// Reuse the callback traversal, recording the first matching position.
+	/// The search and the borrow share a receiver even for nested arrays.
+	pub fn array_find(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: Value,
+		id: ArrayId,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let source = body.temporary(array.span(), array.value_type())?;
+		let saved = Value::new(
+			ExpressionKind::Local(source),
+			array.value_type(),
+			array.span(),
+		);
+		let position = self.traverse_collection(
+			body,
+			saved,
+			crate::callbacks::Traversal::FindIndex,
+			arguments,
+			span,
+		)?;
+		let result = self.optional(self.types.item_type(id));
+		Some(array.indexed(Some(IndexInput::Find(source)), position, result, span))
+	}
+
+	/// Keep the receiver as a place. Capture the argument once and use
+	/// the same bounds and negative-index rules as a value lookup.
+	pub fn array_lookup(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: Value,
+		id: ArrayId,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let argument = self.single_argument("get", span, arguments, "index")?;
+		let integer = Type::Integer(self.integer());
+		let index = self.value(body, argument, Wants::Type(integer))?;
+		let bounds = Bounds::new(body, array.side(), index.side(), false);
+		let local = body.temporary(span, integer)?;
+		let mut length = self.length(array.clone(), array.span());
+		length.expression.kind = ExpressionKind::Local(local);
+		length.effects = Effects::NONE;
+		let offset = self.held(body, index, span, |checker, body, input| {
+			let index = checker.local_value(body, input, span)?;
+			let valid = bounds.test(checker, index.clone(), length.clone())?;
+			let position = checker.normalized(length, index)?;
+			let missing = Value::integer((-1).into(), integer, span);
+			Some(match bounds.proof() {
+				crate::facts::Proof::Always => position,
+				crate::facts::Proof::Never => missing,
+				crate::facts::Proof::Unknown => {
+					Value::choice(valid, position, missing, integer, span)
+				}
+			})
+		})?;
+		let result = self.optional(self.types.item_type(id));
+		Some(array.indexed(Some(IndexInput::Lookup(local)), offset, result, span))
+	}
+
 	pub fn array_get(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -344,12 +407,26 @@ impl Value {
 		item: Type,
 		span: SourceSpan,
 	) -> Self {
-		let effects = array.effects.then(index.effects);
+		array.indexed(length.map(IndexInput::Length), index, item, span)
+	}
+
+	fn indexed(
+		mut self,
+		input: Option<IndexInput>,
+		index: Value,
+		item: Type,
+		span: SourceSpan,
+	) -> Self {
+		self.index_ranges.push(index.side().interval);
+		let effects = self.effects.then(index.effects);
 		let kind = ExpressionKind::Index {
-			array: Box::new(array.expression),
-			input: length.map(crate::checked::IndexInput::Length),
+			array: Box::new(self.expression),
+			input,
 			index: Box::new(index.expression),
 		};
-		Value::new(kind, item, span).with(None, effects)
+		Self {
+			index_ranges: self.index_ranges,
+			..Self::new(kind, item, span).with(None, effects)
+		}
 	}
 }

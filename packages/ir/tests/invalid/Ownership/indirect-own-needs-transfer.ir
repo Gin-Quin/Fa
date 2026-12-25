@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	local f: Function<(own Int53): Void> = closure consume()
+	call @f(x)
+}
+
+function consume(own x: Int53): Void {
+}

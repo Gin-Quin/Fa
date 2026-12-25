@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fmt::{self, Display, Write as _};
 use std::io::{BufWriter, Write};
 use std::ops::{Deref, DerefMut};
@@ -12,8 +13,8 @@ use std::thread;
 
 use fa_ir::{
 	ArrayChange, BigInt, BinaryOperator, Block, Builtin, Call, Callee, Constant, FieldOrigin,
-	Function, Integer, Kind, Label, Location, Operand, Overflow, PathStep, Place, Program, Range,
-	Statement, Type, UnaryOperator, Value,
+	Function, Integer, Kind, Label, LocalId, Location, Operand, Overflow, PathStep, Place, Program,
+	Range, Statement, Type, UnaryOperator, Value,
 };
 
 use num_integer::Integer as _;
@@ -116,6 +117,7 @@ fn execute<T: Send>(
 					function: program.function(function),
 					depth: 0,
 					locals: Vec::new(),
+					references: HashMap::new(),
 					exposed: Vec::new(),
 					outer: None,
 				};
@@ -778,6 +780,8 @@ struct Frame<'run, 'writer, 'frame> {
 	function: &'run Function,
 	depth: usize,
 	locals: Vec<Option<Datum<'run>>>,
+	/// A borrowed place keeps its root slot and its already evaluated indices.
+	references: HashMap<LocalId, Place>,
 }
 
 /// How a block ends. A call ends as its body does: it completes, returns or fails.
@@ -941,6 +945,44 @@ impl<'run> Frame<'run, '_, '_> {
 	fn statement(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
 			Statement::Expose { local, initializer } => self.exposed.push((*initializer, *local)),
+			Statement::Borrow {
+				local,
+				place,
+				guard,
+			}
+			| Statement::Reborrow {
+				local,
+				place,
+				guard,
+			} => {
+				let present = match guard {
+					Some(guard) => boolean(&self.read(guard)?),
+					None => true,
+				};
+				if !present || (place.path.is_empty() && self.absent(place.local)) {
+					self.clear_reference(*local)?;
+				} else {
+					self.borrow(*local, place)?;
+				}
+			}
+			Statement::ClearReference(local) => self.clear_reference(*local)?,
+			Statement::Drop {
+				local,
+				destructor,
+				conditional,
+			} => {
+				let slot = local.index();
+				if *conditional && self.locals[slot].is_none() {
+					return Ok(Flow::Completed);
+				}
+				if let Some(id) = destructor {
+					self.call(&Call {
+						callee: Callee::Function(*id),
+						arguments: vec![Operand::Borrow((*local).into())],
+					})?;
+				}
+				self.locals[slot] = None;
+			}
 			Statement::Declare { local, value: None } => self.locals[local.index()] = None,
 			Statement::Declare {
 				local,
@@ -981,7 +1023,11 @@ impl<'run> Frame<'run, '_, '_> {
 			}
 			Statement::Stop { reason, location } => return Err(self.stop(reason, location)),
 			Statement::AssertionFailed(assertion) => return self.assertion_failed(assertion),
-			Statement::Throw(operand) => return Ok(Flow::Throw(self.read(operand)?)),
+			Statement::Throw(operand) => {
+				let error = self.read(operand)?;
+				self.release_moves(statement.inputs());
+				return Ok(Flow::Throw(error));
+			}
 			Statement::Catch {
 				body,
 				error,
@@ -999,7 +1045,54 @@ impl<'run> Frame<'run, '_, '_> {
 		Ok(Flow::Completed)
 	}
 
-	/// A call that fails fails the store, which then changes nothing.
+	/// An absent designation has no storage. A place containing `none`
+	/// still has a path and can be assigned a value.
+	fn absent(&self, local: LocalId) -> bool {
+		self.function.is_reference(local) && !self.references.contains_key(&local)
+	}
+
+	fn clear_reference(&mut self, local: LocalId) -> Result<(), i32> {
+		let declared = &self.function.local(local).value_type;
+		if !declared.has_none() {
+			return Err(self.outside(&Datum::None, declared));
+		}
+		self.references.remove(&local);
+		self.locals[local.index()] = Some(Datum::None);
+		Ok(())
+	}
+
+	fn borrow(&mut self, local: LocalId, place: &Place) -> Result<(), i32> {
+		let mut owner = self
+			.references
+			.get(&place.local)
+			.cloned()
+			.unwrap_or_else(|| place.local.into());
+		for mut step in place.path.iter().cloned() {
+			if let PathStep::Index(index) | PathStep::Byte(index) = &mut step {
+				*index = Operand::Constant(Constant::Integer(self.read(index)?.integer()));
+			}
+			owner.path.push(step);
+		}
+		// Check the promised bounds and member even for an unused alias.
+		let datum = self.value(&owner, |_, _| {})?;
+		let declared = &self.function.local(local).value_type;
+		if matches!(datum, Datum::None) && !declared.has_none() {
+			return Err(self.outside(datum, declared));
+		}
+		self.references.insert(local, owner);
+		Ok(())
+	}
+
+	fn release_moves(&mut self, inputs: &[Operand]) {
+		for operand in inputs {
+			if let Operand::Move(place) = operand {
+				self.locals[place.local.index()] = None;
+			}
+		}
+	}
+
+	/// A failed call leaves its destination untouched. Its arguments can
+	/// already have transferred ownership to the callee.
 	fn store(&mut self, place: &Place, value: &Value) -> Result<Flow<'run>, i32> {
 		let target = place.value_type(self.function).expect("validated place");
 		let value = match value {
@@ -1007,9 +1100,13 @@ impl<'run> Frame<'run, '_, '_> {
 				Flow::Return(Some(value)) => self.project(value, target)?,
 				failure => return Ok(failure),
 			},
-			value => self.evaluate(target, value)?,
+			value => {
+				let result = self.evaluate(target, value)?;
+				self.release_moves(value.inputs());
+				result
+			}
 		};
-		if place.path.is_empty() {
+		if place.path.is_empty() && !self.function.is_reference(place.local) {
 			self.locals[place.local.index()] = Some(value);
 		} else {
 			let (_, positions) = self.positions(place)?;
@@ -1030,7 +1127,11 @@ impl<'run> Frame<'run, '_, '_> {
 		place: &Place,
 		positions: Vec<usize>,
 	) -> Result<&mut Datum<'run>, i32> {
-		let mut destination = self.locals[place.local.index()]
+		if self.absent(place.local) {
+			return Err(self.internal_error("write through an absent reference"));
+		}
+		let root = self.references.get(&place.local).unwrap_or(place);
+		let mut destination = self.locals[root.local.index()]
 			.as_mut()
 			.expect("verified path");
 		for index in positions {
@@ -1052,10 +1153,12 @@ impl<'run> Frame<'run, '_, '_> {
 		place: &Place,
 		mut visit: impl FnMut(&Slots, usize),
 	) -> Result<&Datum<'run>, i32> {
-		let local = place.local.index();
+		let owner = self.references.get(&place.local);
+		let local = owner.unwrap_or(place).local.index();
 		let mut value = self.locals[local].as_ref().expect("assigned before read");
 		let mut value_type = &self.function.locals[local].value_type;
-		for step in &place.path {
+		let prefix = owner.map_or(&[][..], |place| place.path.as_slice());
+		for step in prefix.iter().chain(&place.path) {
 			let (shape, selected) = step.resolve(value_type).expect("validated path");
 			let (record, index) = match step {
 				PathStep::Shared { tags, name } => {
@@ -1145,7 +1248,10 @@ impl<'run> Frame<'run, '_, '_> {
 					string.encode_utf16().collect()
 				});
 			}
-			Operand::Place(place) => self.value(place, |_, _| {})?.clone(),
+			Operand::Place(place)
+			| Operand::Copy(place)
+			| Operand::Move(place)
+			| Operand::Borrow(place) => self.value(place, |_, _| {})?.clone(),
 		})
 	}
 
@@ -1224,7 +1330,7 @@ impl<'run> Frame<'run, '_, '_> {
 		target: &'run Type,
 		origin: FieldOrigin,
 	) -> Result<(Datum<'run>, bool), i32> {
-		if let (FieldOrigin::Spread, Operand::Place(place)) = (origin, operand) {
+		if let (FieldOrigin::Spread, Some(place)) = (origin, operand.place()) {
 			let mut defaulted = false;
 			let field = self.value(place, |slots, index| defaulted = slots.is_default(index))?;
 			return Ok((self.project(field.clone(), target)?, defaulted));
@@ -1249,12 +1355,15 @@ impl<'run> Frame<'run, '_, '_> {
 
 	fn call(&mut self, call: &Call) -> Result<Flow<'run>, i32> {
 		if let Some(change) = call.array_change() {
-			return self.change_array(change);
+			let result = self.change_array(change)?;
+			self.release_moves(&call.arguments);
+			return Ok(result);
 		}
 		let mut arguments = Vec::new();
 		let callee = match call.callee {
 			Callee::Indirect(local) => {
-				let Some(Datum::Closure(function, captures)) = &self.locals[local.index()] else {
+				let Datum::Closure(function, captures) = self.value(&local.into(), |_, _| {})?
+				else {
 					unreachable!("validated indirect call")
 				};
 				arguments.extend(captures.value.iter().cloned().map(Some));
@@ -1265,12 +1374,14 @@ impl<'run> Frame<'run, '_, '_> {
 		for argument in &call.arguments {
 			arguments.push(Some(self.read(argument)?));
 		}
+		self.release_moves(&call.arguments);
 		match callee {
 			Callee::Indirect(_) => unreachable!("resolved indirect call"),
 			Callee::Function(identifier) => {
 				let function = self.program.function(identifier);
 				let mut frame = Frame {
 					locals: arguments,
+					references: HashMap::new(),
 					exposed: Vec::new(),
 					outer: Some(self.module_values()),
 					program: self.program,

@@ -1,0 +1,9 @@
+function show = (change: Boolean) => {
+	mutable items = [1, 2]
+	use first = items[0]
+	if change {
+		items.clear()
+		return
+	}
+	console.log(first)
+}

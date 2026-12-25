@@ -14,6 +14,8 @@ console.log(@typeToString(Type<someone>)) -- "Person in persons"
 
 The type of `someone` is not `Person` but `Person in persons`. The `in` part is what makes the reference safe: the type system knows exactly which collection the reference depends on. The type of a `use` is inferred; when you write it yourself, in a parameter or a return type, you write it in full: `Person in persons`.
 
+The current compiler supports local references to fields and array elements, `Array.get`, [`Array.find`](/collections/arrays#common-methods), binding patterns and `reuse` along the same owner path. Other collection lookups, slices, effects and reference results of user functions remain on the level 3 plan.
+
 This page explains the model with examples. [Reference checking](/advanced/reference-checking) gives the exact rules the compiler applies.
 
 ## Local and stored references
@@ -351,6 +353,8 @@ anotherArrayOfPersons.push(someone)
 `take` moves rather than copies, and it declares the same effect as `delete`: `take(1)` on an array invalidates the references from index 1 on.
 
 :::implementation
+The current [local reference implementation](../../design/checker.md#8-level-3) preserves the distinction between an [optional slot and its payload](../../conformance/level-3/references/payload.fa). An [optional lookup](../../conformance/level-3/references/optional-lookup.fa) carries a guard. A [reborrow](../../conformance/ir/level-3/reborrow.ir) changes only the selected binding. The function ABI below describes the full language.
+
 ## Reference function ABI
 
 Native and wasm functions with an explicit borrowed result return its address

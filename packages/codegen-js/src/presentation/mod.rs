@@ -70,6 +70,27 @@ impl<'program> Presenter<'program> {
 				self.depths[local.index()] = value.depth();
 			}
 			let mut reads = Vec::new();
+			// A borrow retains its owner. Neither binding can be folded
+			// into a later read, even when it has a generated name.
+			match statement {
+				Statement::Borrow {
+					local,
+					place,
+					guard,
+					..
+				} => {
+					if let Some(guard) = guard {
+						guard.reads(&mut reads);
+					}
+					self.assignments[local.index()] += 1;
+					self.assignments[place.local.index()] += 1;
+					crate::tree::read_indices(place, &mut reads);
+				}
+				Statement::Drop { local, .. } | Statement::Live { local, .. } => {
+					self.assignments[local.index()] += 1;
+				}
+				_ => {}
+			}
 			if let Statement::Assign { place, .. } = statement {
 				self.assignments[place.local.index()] += 1;
 				crate::tree::read_indices(place, &mut reads);

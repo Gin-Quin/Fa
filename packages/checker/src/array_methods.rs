@@ -15,6 +15,7 @@ use crate::facts::{Bound, Proof, Side};
 use crate::field_facts::FieldChange;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
+use crate::references::Change as ReferenceChange;
 use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants};
 
@@ -323,6 +324,13 @@ impl<'tree> Checker<'tree> {
 		let mut effects = array.effects;
 		let value_type = array.value_type();
 		let length = array.side();
+		let mut change = match method {
+			Change::Push | Change::Reserve if matches!(value_type, Type::Array(id) if id.storage == crate::checked::ArrayStorage::Growing) => {
+				ReferenceChange::RetainItems
+			}
+			Change::Pop => ReferenceChange::RemoveFrom(length.interval.minimum - Integer::ONE),
+			_ => ReferenceChange::Replace,
+		};
 
 		let result = if method == Change::Reserve {
 			let mut size = self.integer();
@@ -348,7 +356,16 @@ impl<'tree> Checker<'tree> {
 			let Type::Array(id) = value_type else {
 				unreachable!("array operation")
 			};
-			let call = if custom_order {
+			let call = if matches!(method, Change::Delete | Change::Take) {
+				let position = self.array_position(body, &array, method, name, arguments[0].1)?;
+				change = ReferenceChange::RemoveFrom(position.side().interval.minimum);
+				let result = if method == Change::Take {
+					self.types.item_type(id)
+				} else {
+					Type::Void
+				};
+				method.call(vec![array, position], result, span)
+			} else if custom_order {
 				self.sort_by(body, array, (local, path.clone()), arguments[0].1, span)?
 			} else {
 				self.array_call(body, array, id, (method, name), &arguments, span)?
@@ -367,11 +384,12 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		self.check_write(body, local, &path, span)?;
+		self.check_change(body, local, &path, span, change)?;
 		if !matches!(method, Change::Reserve | Change::Sort | Change::Reverse) {
 			self.change_fields(body, local, &path, FieldChange::Contents, span);
 			if let Some(slot) = self.length_slot(body, local, &path, value_type, span) {
 				method.update_length(body, slot, length);
+				self.sync_aliases(body, slot, None);
 			}
 		}
 		let Some(result) = result else {
@@ -400,6 +418,24 @@ impl<'tree> Checker<'tree> {
 		Some(argument)
 	}
 
+	fn array_position(
+		&mut self,
+		body: &mut Body<'tree>,
+		array: &Value,
+		method: Change,
+		name: &str,
+		argument: usize,
+	) -> Option<Value> {
+		let index =
+			self.array_argument(body, array, name, argument, Type::Integer(self.integer()))?;
+		if !index.effects.completes {
+			return Some(index);
+		}
+		let length = self.length(array.clone(), array.span());
+		let bounds = Bounds::new(body, length.side(), index.side(), method == Change::Insert);
+		self.checked_position(body, length, index, bounds, name)
+	}
+
 	fn array_call(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -418,21 +454,12 @@ impl<'tree> Checker<'tree> {
 		};
 		let apply = |checker: &mut Self, body: &mut Body<'tree>, early_item: Option<Value>| {
 			let mut args = Vec::new();
-			if matches!(method, Change::Insert | Change::Delete | Change::Take) {
-				let index = checker.array_argument(
-					body,
-					&array,
-					name,
-					arguments[usize::from(early_item.is_some())].1,
-					Type::Integer(checker.integer()),
-				)?;
-				if !index.effects.completes {
-					return Some(index.after(array).at(span));
+			if method == Change::Insert {
+				let argument = arguments[usize::from(early_item.is_some())].1;
+				let position = checker.array_position(body, &array, method, name, argument)?;
+				if !position.effects.completes {
+					return Some(position.after(array).at(span));
 				}
-				let length = checker.length(array.clone(), array.span());
-				let bounds =
-					Bounds::new(body, length.side(), index.side(), method == Change::Insert);
-				let position = checker.checked_position(body, length, index, bounds, name)?;
 				args.push(position);
 			}
 			if matches!(method, Change::Push | Change::Insert) {
@@ -451,7 +478,6 @@ impl<'tree> Checker<'tree> {
 			}
 			args.insert(0, array);
 			let result = match method {
-				Change::Take => item,
 				Change::Pop => checker.optional(item),
 				_ => Type::Void,
 			};

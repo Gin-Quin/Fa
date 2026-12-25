@@ -315,11 +315,7 @@ fn mutate(program: &mut Program) {
 	};
 	swap(&mut program.entry);
 	for function in &mut program.functions {
-		each_call(&mut function.body, &mut |callee| {
-			if let Callee::Function(identifier) = callee {
-				swap(identifier)
-			}
-		});
+		each_function_reference(&mut function.body, &mut |identifier| swap(identifier));
 	}
 }
 
@@ -367,7 +363,7 @@ fn replace_constants(block: &mut Block) {
 	}
 }
 
-fn each_call(block: &mut Block, change: &mut dyn FnMut(&mut Callee)) {
+fn each_function_reference(block: &mut Block, change: &mut dyn FnMut(&mut FunctionId)) {
 	for statement in &mut block.statements {
 		match statement {
 			Statement::Call(call)
@@ -378,19 +374,38 @@ fn each_call(block: &mut Block, change: &mut dyn FnMut(&mut Callee)) {
 			| Statement::Assign {
 				value: Value::Call(call),
 				..
-			} => change(&mut call.callee),
+			} => {
+				if let Callee::Function(identifier) = &mut call.callee {
+					change(identifier);
+				}
+			}
+			Statement::Drop {
+				destructor: Some(id),
+				..
+			}
+			| Statement::Expose {
+				initializer: id, ..
+			}
+			| Statement::Declare {
+				value: Some(Value::Closure(id, _) | Value::Module(id)),
+				..
+			}
+			| Statement::Assign {
+				value: Value::Closure(id, _) | Value::Module(id),
+				..
+			} => change(id),
 			Statement::If {
 				then_block,
 				else_block,
 				..
 			} => {
-				each_call(then_block, change);
-				each_call(else_block, change);
+				each_function_reference(then_block, change);
+				each_function_reference(else_block, change);
 			}
-			Statement::Loop { body, .. } => each_call(body, change),
+			Statement::Loop { body, .. } => each_function_reference(body, change),
 			Statement::Catch { body, handler, .. } => {
-				each_call(body, change);
-				each_call(handler, change);
+				each_function_reference(body, change);
+				each_function_reference(handler, change);
 			}
 			_ => {}
 		}
@@ -490,4 +505,46 @@ fn record_field_origins_round_trip_and_spreads_require_a_field() {
 	assert_eq!(program, parse(&program.to_string()).unwrap());
 	let invalid = parse(&text.replace("spread(first.x)", "spread(1)")).unwrap();
 	check(&invalid, &[Rule::OperandTypes]);
+}
+
+#[test]
+fn a_local_cannot_claim_a_different_ownership_in_memory() {
+	let program = parse(include_str!("programs/ownership.ir")).unwrap();
+	for (index, ownership) in [
+		(0, fa_ir::Ownership::Borrowed),
+		(2, fa_ir::Ownership::Owned),
+	] {
+		let mut changed = program.clone();
+		changed.functions[0].locals[index].ownership = ownership;
+		let errors = validate(&changed).unwrap_err();
+		assert!(errors.iter().any(|error| error.rule == Rule::Ownership));
+	}
+}
+
+#[test]
+fn a_missing_destructor_and_an_unknown_owner_are_printable() {
+	let mut program = parse(include_str!("programs/ownership.ir")).unwrap();
+	let body = &mut program.functions[0].body.statements;
+	let Statement::Borrow { place, .. } = &mut body[2] else {
+		panic!()
+	};
+	place.local = LocalId(26);
+	let Statement::Drop { destructor, .. } = body.last_mut().unwrap() else {
+		panic!()
+	};
+	*destructor = Some(FunctionId(17));
+	check(&program, &[Rule::UsedInScope, Rule::KnownCallee]);
+	let text = program.to_string();
+	assert!(text.contains("<local 26>"));
+	assert!(text.contains("<function 17>"));
+}
+
+#[test]
+fn an_index_cannot_consume_a_local() {
+	let mut program = parse(include_str!("programs/ownership.ir")).unwrap();
+	let Statement::Borrow { place, .. } = &mut program.functions[0].body.statements[2] else {
+		panic!()
+	};
+	place.path[0] = fa_ir::PathStep::Index(Operand::Move(LocalId(1).into()));
+	check(&program, &[Rule::ValidPath]);
 }

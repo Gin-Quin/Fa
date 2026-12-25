@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local id: Id.User(Int53) = tag(Id.User, 1)
+	borrow payload: Int53 = id[Id.User]
+	payload = 2
+}

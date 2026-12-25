@@ -1,0 +1,19 @@
+mutable numbers = [2, 4, 6, 8]
+use first = numbers.get(0)
+use middle = numbers[-3]
+let index = 3
+numbers.delete(index)
+console.log(first, middle)    -- prints: 2 4
+console.log(numbers.take(-1)) -- prints: 6
+middle += 1
+console.log(numbers, first, middle) -- prints: [2, 5] 2 5
+
+mutable rows = [[1], [2], [3]]
+mutable choice = 0
+use item = try rows[choice][do {
+	choice = 2
+	0
+}]
+rows.delete(choice)
+item = 9
+console.log(rows) -- prints: [[9], [2]]

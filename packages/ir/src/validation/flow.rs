@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use crate::{Label, LocalId};
@@ -12,6 +12,9 @@ pub(super) struct Flow {
 	scope: Vec<LocalId>,
 	parents: Vec<Parent>,
 	assigned: Assigned,
+	/// The intersection at each loop head, refined when a back edge loses a value.
+	entries: HashMap<Label, Assigned>,
+	changed: bool,
 	/// No path reaches the next statement.
 	unreachable: bool,
 }
@@ -24,8 +27,8 @@ struct Parent {
 	control: Control,
 }
 
-/// A `do … catch` is a branch too: its handler may start before any statement of its first block,
-/// so it starts from the state before the statement, as an `else` does.
+/// A handler starts with the locals assigned before the `do` that remain
+/// assigned on every failure edge. A failed call does not undo its moves.
 enum Control {
 	Branch {
 		/// The locals assigned before the `if`, which is the state at the start of each block.
@@ -71,6 +74,37 @@ impl Flow {
 
 	pub fn assign(&mut self, local: LocalId) {
 		self.assigned.insert(local);
+	}
+
+	pub fn consume(&mut self, local: LocalId) {
+		self.assigned.remove(&local);
+	}
+
+	pub fn failure(&mut self) {
+		for parent in self.parents.iter_mut().rev() {
+			if let Control::Branch {
+				before,
+				error: Some(_),
+				..
+			} = &mut parent.control
+			{
+				before.retain(|local| self.assigned.contains(local));
+				break;
+			}
+		}
+	}
+
+	/// A pass can only remove assignments from existing loop entries. Stop
+	/// when every back edge preserves the assumptions made at its head.
+	pub fn restart(&mut self) -> bool {
+		if !self.changed {
+			return false;
+		}
+		*self = Self {
+			entries: mem::take(&mut self.entries),
+			..Self::default()
+		};
+		true
 	}
 
 	pub fn in_scope(&self, local: LocalId) -> bool {
@@ -138,6 +172,11 @@ impl Flow {
 	}
 
 	pub fn start_loop(&mut self, label: Label) {
+		let entry = self
+			.entries
+			.entry(label)
+			.or_insert_with(|| self.assigned.clone());
+		self.assigned.retain(|local| entry.contains(local));
 		self.enter(Control::Loop {
 			label,
 			at_breaks: None,
@@ -156,11 +195,22 @@ impl Flow {
 		}
 	}
 
-	/// Whether a loop with this label encloses the `continue`. The next round starts with at least
-	/// the locals assigned before the loop, so the state at a `continue` is not needed.
+	fn back_edge(&mut self, target: Label) {
+		if let Some(entry) = self.entries.get_mut(&target) {
+			let previous = entry.len();
+			entry.retain(|local| self.assigned.contains(local));
+			self.changed |= entry.len() != previous;
+		}
+	}
+
+	/// Whether a loop with this label encloses the `continue`.
 	pub fn continue_loop(&mut self, target: Label) -> bool {
+		let enclosed = enclosing_loop(&mut self.parents, target).is_some();
+		if enclosed && !self.unreachable {
+			self.back_edge(target);
+		}
 		self.unreachable = true;
-		enclosing_loop(&mut self.parents, target).is_some()
+		enclosed
 	}
 
 	/// Leave the innermost `if` or `loop`: the code after it is reached from the end of a block of
@@ -177,7 +227,12 @@ impl Flow {
 				}
 				after_then
 			}
-			Control::Loop { at_breaks, .. } => at_breaks,
+			Control::Loop { label, at_breaks } => {
+				if !self.unreachable {
+					self.back_edge(label);
+				}
+				at_breaks
+			}
 		};
 		self.unreachable = parent.unreachable_before || after.is_none();
 		if let Some(assigned) = after {

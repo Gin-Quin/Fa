@@ -1,0 +1,11 @@
+mutable values = [1]
+mutable use current = values[0]
+values.push(4)
+reuse current = values[1]
+current += 2
+console.log(values) -- prints: [1, 6]
+
+let readOnly = [3, 9]
+mutable use choice = readOnly[0]
+reuse choice = readOnly[1]
+console.log(choice) -- prints: 9

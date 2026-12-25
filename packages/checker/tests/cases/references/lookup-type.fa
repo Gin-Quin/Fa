@@ -1,0 +1,5 @@
+mutable numbers = [10, 20]
+use first = numbers.get(0)
+if first is not none {
+	first = none -- error: E-OPT-2
+}

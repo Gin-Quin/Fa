@@ -23,11 +23,11 @@ y += 10
 show() -- 1 12 3 2
 ```
 
-Level 2 supports these declarations, parameter and loop patterns, `when` bindings and [namespace aliases](#imports) with `use`. `use` on a place inside a value and explicit `copy` belong to the level 3 [ownership rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles).
+Level 2 supports these declarations, parameter and loop patterns, `when` bindings and [namespace aliases](#imports) with `use`. Level 3 adds `use` on a place inside a value and explicit [copies](/advanced/memory-management#explicit-copy). The checker already supports both forms.
 
 A pattern binding has the ownership of a field in the same position, including in `when`. A `use` binding borrows, an ordinary stored binding copies, and a stored structure moves at last use or requires an explicit source copy. A `mutable use` needs a separate declaration for each reference.
 
-```fa planned
+```fa
 mutable point = { x = 1, y = 2 }
 use { x, y } = point
 x += y
@@ -62,9 +62,12 @@ console.log(name, details.age, first, others) -- Ana 28 3 [5, 7]
 
 Under the ownership rules, ordinary data copies. A structure must move from an exclusive last-use owner or be explicitly copied. Write `copy` on the source to keep using it when an extracted value or the rest is a structure.
 
-```fa planned
+```fa
+let person = { name = "Ana", age = 28 }
+let items = [3, 5, 7]
 let { name, ...details } = copy person
 let [first, ...others] = copy items
+console.log(name, details.age, first, others) -- Ana 28 3 [5, 7]
 ```
 
 A pattern cannot duplicate a unique value such as a task or resource (`MEM003`). Bind the whole value and take the field directly, for example `let handle = holder.handle`.
@@ -249,6 +252,10 @@ type PublicUser = Omit<User, { password }>
 The [checker](../../packages/checker/src/destructuring.rs) holds the source once and introduces bindings in pattern order. [Field defaults](../../conformance/level-2/destructuring/defaults.fa) branch on presence. Array patterns check the last required position before binding items and form a slice for rest. [Object rest](../../conformance/level-2/destructuring/union-rest.fa) projects the remaining fields of the chosen alternative.
 
 A [module pattern](../../packages/checker/src/startup/patterns.rs) produces a record of bindings in one initializer. Each declared name then reads its field into independent module storage. [Module tests](../../conformance/modules/level-2/pattern-values/) exercise access through an exported namespace. [Function entry](../../conformance/level-2/destructuring/argument-defaults.fa) binds patterns before later defaults need their names. [Loop bindings](../../conformance/level-2/destructuring/loops.fa) retain the original path to each field or tuple element.
+
+### Level 3
+
+A [reference pattern](../../conformance/level-3/references/fields.fa) borrows its [source once](../../conformance/level-3/references/pattern-once.fa). Each field, tuple item or [array element](../../conformance/level-3/references/array-pattern.fa) retains its path to that source.
 
 ### Later work
 

@@ -1,0 +1,13 @@
+mutable numbers = [10, 20]
+mutable use current = numbers.get(8)
+use missing = current
+reuse current = numbers.get(1)
+use saved = current
+if current is not none {
+	current += 1
+}
+reuse current = none
+console.log(missing, current, saved, numbers) -- prints: none none 21 [10, 21]
+reuse current = numbers[0]
+current = 7
+console.log(current, saved, numbers) -- prints: 7 21 [7, 21]

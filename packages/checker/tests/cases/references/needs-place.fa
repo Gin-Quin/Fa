@@ -1,0 +1,6 @@
+function make = (): Integer => 42
+use literal = 5     -- error: REF004
+use result = make() -- error: REF004
+let number = 5
+use snapshot = copy number                             -- error: REF004
+use choice = if make() == 5 { number } else { number } -- error: REF004

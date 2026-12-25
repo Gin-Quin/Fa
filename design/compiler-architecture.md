@@ -38,11 +38,11 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-formatter` | `packages/formatter` | `fa format` | Kept |
 | `fa-codebase-parser` | `packages/codebase-parser` | The files and folders of a package or a workspace | Kept |
 | `fa-native-api` | `packages/native-api` | Targets and options shared with the native helper | Kept |
-| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 2 |
-| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 2 |
-| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 2 |
-| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 2 |
-| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 2 |
+| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 3 in progress |
+| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 3 in progress |
+| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 3 in progress |
+| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 3 in progress |
+| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 3 in progress |
 | `fa-driver` | `packages/driver` | Loads reachable files, chains the stages and runs the conformance programs | Level 2 |
 | `fa-conformance` | `packages/conformance` | Discovers single-file and multi-file cases and compares runs with their expectations | Level 2 |
 | `fa` | `packages/cli` | The `fa` command, workspace selection, build output and test discovery | Level 2 |
@@ -70,13 +70,15 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | 2 | Generics, methods, destructuring, maps and sets, function values, modules of several files | [Runs on both engines](tasks/Implement%20language%20level%202.md) |
 | Before 3 | [Incremental compilation](incremental-compilation.md) · Stable identities, module interfaces and invalidation rules | [Design complete](tasks/Define%20incremental%20compilation%20boundaries.md) |
 | Before 3 | [Explicit module paths](../documentation/architecture/modules.md#import-rules) · Resolve each name in its selected namespace | [Migration complete](tasks/Require%20explicit%20module%20paths.md) |
-| 3 | Ownership, references, destructors and effects across module boundaries | [Ready to start](tasks/Implement%20language%20level%203.md) |
+| 3 | Ownership, references, destructors and effects across module boundaries | [In progress](tasks/Implement%20language%20level%203.md) |
 | 4 | Native engine for levels 1 to 3 with independently generated units | [Backlog](tasks/Implement%20language%20level%204.md) |
 | After 4 | First incremental builds and cache, checked against clean builds | [Requires level 4](tasks/Reuse%20compilation%20results%20across%20edits.md) |
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity and components | [Backlog](tasks/Implement%20language%20level%206.md) |
 | 7 | Pools, relations, columnars, foreign code, workers, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
 | After 7 | Parallel compilation, peak memory, throughput and generated code optimizations | Planned |
+
+[Level 3](tasks/Implement%20language%20level%203.md) starts with [ownership and cleanup in the IR](intermediate-representation.md#ownership-and-cleanup). Both engines run these instructions. The [checker](checker.md#8-level-3) and [lowering](lowering.md#local-references) already handle explicit copies and local aliases. The analysis that chooses moves and inserts cleanup runs later in this level.
 
 The [journal](journal.md) records integrated work and dated checks. The [task views](tasks.base) track individual changes and their prerequisites.
 

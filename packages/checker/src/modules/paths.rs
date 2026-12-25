@@ -388,7 +388,16 @@ impl<'tree> Checker<'tree> {
 				return true;
 			}
 			// Block locals are available only when we reach the statement.
-			Ok(None) if report && body.is_none() && self.unknown_alias_source(None, right) => {
+			Ok(None)
+				if report
+					&& body.is_none()
+					&& !syntax::identifier(self.tree, operands[0]).is_some_and(|name| {
+						self.modules.scopes[self.modules.current]
+							.alias_names
+							.contains_key(self.text(name))
+					})
+					&& self.unknown_alias_source(None, right) =>
+			{
 				self.refused_alias(alias);
 				self.modules.resolved_aliases.insert(index);
 				return true;

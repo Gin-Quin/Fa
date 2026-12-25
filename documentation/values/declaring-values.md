@@ -10,8 +10,9 @@ A declaration introduces a name. The keyword determines what the name can design
 | `mutable` | Store a value you can change | Available |
 | `function` | Declare a [function](/functions/defining-functions) | Available |
 | `use` | Alias a namespace or a member | Level 2 |
-| `use` | Refer to a place inside a value or bind a reference result | Level 3 |
-| `mutable use` | Bind a reference that can be redirected with `reuse` | Level 3 |
+| `use` | Refer to a local place or an array lookup | Available |
+| `mutable use` | Redirect a reference along the same owner path with `reuse` | Available |
+| `use` | Bind a reference returned by a user function | Planned for level 3 |
 | `state` | Maintain a mutable value whose changes can be observed | Level 6 |
 | `derived` | Compute a value from reactive dependencies | Level 6 |
 | `static` | Compute a value at compile time | Level 7 |
@@ -165,9 +166,9 @@ console.log(calculate(4)) -- 8
 
 At level 2, `let` and `mutable` store independent values. The level 3 [ownership rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles) distinguish ordinary values, structures, unique values and synchronization handles. Ordinary values including strings keep value semantics. Structures move at last use and otherwise require `copy value` (`MEM004`). Unique values move and cannot be copied (`MEM003`). Synchronization handles share state.
 
-The level 3 form of `use` names a place without copying it or taking ownership. Reading or writing through the alias accesses the original value.
+The level 3 form of `use` names a place without copying it or taking ownership. Reading or writing through the alias accesses the original value. The current compiler supports locals, fields, array items, `Array.get` and [`Array.find`](/collections/arrays#common-methods). Reference results of user functions, slices and the remaining collection lookups are planned.
 
-```fa planned
+```fa
 type Person = { name: String }
 mutable people: Array<Person> = [{ name = "Ana" }, { name = "Bao" }]
 let copied = people[1]
@@ -190,7 +191,7 @@ Writing through an alias requires a mutable owner. The alias cannot outlive its 
 
 A `use` reference designates the same place for its lifetime. Assignment writes through it. A `mutable use` reference can change its destination with `reuse`.
 
-```fa planned
+```fa
 type Player = { name: String, score: Integer }
 mutable players: Array<Player> = [
 	{ name = "Ana", score = 3 }
@@ -202,7 +203,8 @@ for player in players {
 		reuse best = player
 	}
 }
-best.score += 10 -- updates the best player in the array
+best.score += 10
+console.log(players[1].score) -- 17
 ```
 
 - `reuse` redirects the original binding even from an inner block. It cannot redirect a plain `use`.
@@ -210,6 +212,19 @@ best.score += 10 -- updates the best player in the array
 - An optional reference can be cleared with `reuse best = none`. Guard it with `if best is not none` before writing through it again. See [optional references](/advanced/reference-checking#a-reference-that-may-designate-nothing).
 - A `mutable use` into an immutable collection can be redirected and remains read-only.
 - `use other = best` keeps the place selected at that moment. Redirecting `best` later leaves `other` unchanged.
+
+A lookup can miss. Test the reference before writing through it. An alias created before `reuse` keeps its original location.
+
+```fa
+mutable scores = [3, 5]
+mutable use selected = scores.get(1)
+use saved = selected
+if selected is not none {
+	selected += 2
+}
+reuse selected = none
+console.log(saved, selected, scores) -- 7 none [3, 7]
+```
 
 Place references also support [destructuring](/operations/destructuring#declaring-values) with `use`, as in `use { name, age } = person`.
 
@@ -394,5 +409,5 @@ The [checker](../../design/checker.md) resolves each name to its declaration and
 
 At level 2, [module lookup](../../packages/checker/src/modules/paths.rs) resolves namespaces and lexical aliases. [Startup](../../packages/checker/src/startup.rs) checks dependencies, diagnoses initialization cycles and supplies the same module storage to functions and the entry point. A [module pattern](../../conformance/level-2/modules/pattern-values.fa) initializes once, then exposes each binding separately. [Shared reads](../../conformance/level-2/modules/live.fa) observe later writes.
 
-Level 3 needs owner paths for moves, explicit copies, place references and `reuse`. See [the target evaluation decision](../../design/decisions.md#evaluate-the-target-before-the-value).
+The [reference checker](../../design/checker.md#8-level-3) tracks the owner, path and presence of local aliases. [Lowering](../../design/lowering.md#local-references) retains the original owner while saving any earlier indices that a later step can change. See [the target evaluation decision](../../design/decisions.md#evaluate-the-target-before-the-value).
 :::

@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	drop(x, finish)
+}
+
+function finish(x: String): Void {
+}

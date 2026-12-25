@@ -1,0 +1,10 @@
+mutable numbers = [3, 5]
+mutable use selected = numbers[0]
+console.log(
+	selected
+	do {
+		reuse selected = numbers[1]
+		selected
+	}
+	selected
+) -- prints: 3 5 5

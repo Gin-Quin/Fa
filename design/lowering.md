@@ -282,6 +282,8 @@ if c {
 | Statement | IR |
 | --- | --- |
 | `let x = value`, `mutable x = value` | The statements of the value, whose last operation declares `x`: `local x: Int53 = add(a, b)` |
+| `use x = value` | Evaluate the path once and declare a borrowed local with `borrow x: Type = place`. |
+| `mutable use x = value` | Bind the same way. Later `reuse x = value` emits `reborrow x = place` or `reborrow x = none`. |
 | `x = value` | The statements of the value, whose last operation assigns `x` |
 | `items[index] = value` | The index, then the statements of the value, whose last operation assigns the place `items[index]` |
 | `line.start.x = value` | The statements of the value, whose last operation assigns the place `line.start.x` |
@@ -330,6 +332,14 @@ if %0 {
 }
 flag = %0
 ```
+
+### Local references
+
+A [copy](../packages/lowering/tests/programs/explicit_copy.ir) materializes its operand before later operands can change it. An explicit copy of a place reaches the IR as `copy(place)`. A constant already has a value of its own.
+
+A [borrow](../packages/lowering/tests/programs/borrowed_places.ir) retains the original root. A later index that [writes an earlier selector](../conformance/level-3/references/index-effects.fa) requires saving that selector first. A read of an alias and a write to its owner have the same ordering dependency. A `reuse` also counts as a write to the binding for this purpose.
+
+The checked [array lookup](../conformance/level-3/references/optional-lookup.fa) supplies a position, with −1 for a miss. An [array search](../conformance/level-3/references/find-nested.fa) reads the same receiver as its borrow. Its callback traversal records the first matching position and stops. Lowering tests for a nonnegative position and emits a [guarded borrow](intermediate-representation.md#ownership-and-cleanup). A miss reads as `none` and the item is never loaded. An optional item that exists retains its complete storage type.
 
 ## 5. Tests
 

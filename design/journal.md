@@ -1,10 +1,27 @@
 # Compiler journal
 
-[Level 3 plan](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
+[Level 3 progress](tasks/Implement%20language%20level%203.md#progress) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
 ## 2026-12-25
+
+### Level 3 ownership and local references
+
+**Verification** · Rust formatting and Clippy passed · 902 workspace tests passed · the optional parser stress test passed separately · 292 tests passed in release mode across the six compiler components · all six task tests passed
+
+The [IR task](tasks/Represent%20ownership%20and%20cleanup%20in%20the%20IR.md) is complete. A function signature records which arguments it owns. The body records copies, moves, borrows and destruction. The validator follows consumed values across branches, loop back edges and error handlers. [Eight hand-written programs](../conformance/ir/level-3/) exercise these instructions on the interpreter and both JavaScript styles, including [cleanup after a failed call](../conformance/ir/level-3/cleanup-paths.ir).
+
+The [checker](checker.md#8-level-3) and [lowering](lowering.md#local-references) now handle explicit `copy`, local `use`, patterns, `mutable use` and `reuse` along a fixed owner path. A [typed lookup](../conformance/level-3/references/typed-lookup.fa) keeps the original location. [Nested indices](../conformance/level-3/references/known-indices.fa) keep the value selected at each step. A [generic function in another file](../conformance/modules/level-3/copy/main.fa) returns a copy that the caller can change independently. A [search across files](../conformance/modules/level-3/search/main.fa) uses an imported predicate and propagates a callback failure to the caller.
+
+| Check | Result |
+| --- | --- |
+| [Conformance](../conformance/README.md) | The 834 single-file cases and 50 projects include 35 new level 3 cases. All 745 accepted programs agreed on output, errors and exit status under `fa compiler interpret`, `fa run` and the Bun output of `fa build --overflow-checks=true`. The 34 accepted level 3 programs also agreed with default build settings. |
+| [Index checks](../packages/driver/tests/generated_facts.rs) | Both target layouts classify 880 removals correctly. In 320 cases the original element remains accessible. The other 560 report `REF001` at the read. |
+| [Robustness](../packages/checker/tests/robustness.rs) | The historical corpus passed. The chain of 1,500 functions returns `E-LIMIT-1` on the standard stack and with 7,200 KiB. |
+| [Documentation](../documentation/collections/arrays.md#common-methods) | Eight examples checked with `fa`. The website passed type, snippet and article checks and built with no unresolved internal links. |
+
+[Reference checking](tasks/Resolve%20places%20and%20borrowed%20references.md#progress) continues with the remaining collection operations, borrowed parameters and owner paths across calls. [Automatic moves](tasks/Analyze%20copies%20and%20moves%20in%20the%20IR.md) and [cleanup insertion](tasks/Run%20destructors%20on%20each%20scope%20exit.md) are still ahead.
 
 ### Explicit module paths
 

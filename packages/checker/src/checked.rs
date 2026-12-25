@@ -107,7 +107,7 @@ pub struct Local {
 	pub is_capture: bool,
 	/// A non-stored function parameter, or a local declaration that takes its captures afresh at each use.
 	pub direct_function: bool,
-	/// An array loop binding names a place in this root for the whole round.
+	/// An iteration binding or reference names a place in this root.
 	pub item_of: Option<LocalId>,
 	pub value_type: Type,
 }
@@ -1340,6 +1340,16 @@ pub enum Statement {
 		local: LocalId,
 		value: Expression,
 	},
+	/// Bind an alias of an existing local, field or indexed place.
+	Borrow {
+		local: LocalId,
+		value: Expression,
+	},
+	/// Select another place for a `mutable use` binding.
+	Reuse {
+		local: LocalId,
+		value: Expression,
+	},
 	/// Replaces the place, the local itself for an empty path.
 	Assign {
 		local: LocalId,
@@ -1414,6 +1424,11 @@ impl Range {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexInput {
 	Length(LocalId),
+	/// A checked lookup for a borrow. A miss produces the position -1.
+	Lookup(LocalId),
+	/// A search reads the selected collection through this binding.
+	/// As for `Lookup`, its position is -1 when there is no match.
+	Find(LocalId),
 	Map(LocalId),
 }
 
@@ -1422,6 +1437,20 @@ pub struct Expression {
 	pub kind: ExpressionKind,
 	pub value_type: Type,
 	pub span: SourceSpan,
+}
+
+impl Expression {
+	/// The receiver of a borrow whose position decides presence.
+	pub fn guarded_receiver(&self) -> Option<&Expression> {
+		match &self.kind {
+			ExpressionKind::Index {
+				array,
+				input: Some(IndexInput::Lookup(_) | IndexInput::Find(_)),
+				..
+			} => Some(array),
+			_ => None,
+		}
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1497,6 +1526,8 @@ pub enum ExpressionKind {
 	},
 	Integer(Integer),
 	BigInt(num_bigint::BigInt),
+	/// An explicit, independent snapshot at this point in evaluation order.
+	Copy(Box<Expression>),
 	ToBigInt(Box<Expression>),
 	ParseInteger(Box<Expression>),
 	ParseFloat(Box<Expression>),

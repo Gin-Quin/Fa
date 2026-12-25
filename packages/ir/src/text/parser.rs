@@ -151,7 +151,8 @@ impl<'text> Parser<'text> {
 		self.collect_locals();
 		if !self.consume(")") {
 			loop {
-				self.declaration()?;
+				let ownership = self.parameter_ownership();
+				self.declaration(ownership)?;
 				if !self.consume(",") {
 					break;
 				}
@@ -201,17 +202,29 @@ impl<'text> Parser<'text> {
 					.or_insert((LocalId(count), value_type));
 				count += 1;
 			}
-			after_local = matches!(name.text, "local" | "catch");
+			after_local = matches!(name.text, "local" | "catch" | "borrow");
 		}
 		self.tokens = start;
 	}
 
-	fn declaration(&mut self) -> Parsed<LocalId> {
+	fn parameter_ownership(&mut self) -> Ownership {
+		if self.second() != ":" && self.consume("own") {
+			Ownership::Owned
+		} else {
+			Ownership::Borrowed
+		}
+	}
+
+	fn declaration(&mut self, ownership: Ownership) -> Parsed<LocalId> {
 		let name = self.name()?.text.to_owned();
 		self.require(":")?;
 		let value_type = self.value_type()?;
 		let local = LocalId(self.declarations.len() as u32);
-		self.declarations.push(Local { name, value_type });
+		self.declarations.push(Local {
+			name,
+			ownership,
+			value_type,
+		});
 		Ok(local)
 	}
 
@@ -294,7 +307,10 @@ impl<'text> Parser<'text> {
 				let mut parameters = Vec::new();
 				if !self.consume(")") {
 					loop {
-						parameters.push(self.value_type()?);
+						parameters.push(Parameter {
+							ownership: self.parameter_ownership(),
+							value_type: self.value_type()?,
+						});
 						if !self.consume(",") {
 							break;
 						}
@@ -478,7 +494,7 @@ impl<'text> Parser<'text> {
 				self.require("catch")?;
 				Ok(Statement::Catch {
 					body,
-					error: self.declaration()?,
+					error: self.declaration(Ownership::Owned)?,
 					handler: self.block(depth + 1)?,
 				})
 			}
@@ -500,8 +516,57 @@ impl<'text> Parser<'text> {
 				let initializer = self.function_reference(name, "module initializer")?;
 				Ok(Statement::Expose { local, initializer })
 			}
+			"borrow" => {
+				let local = self.declaration(Ownership::Borrowed)?;
+				self.require("=")?;
+				let (place, guard) = self.borrow_source()?;
+				Ok(Statement::Borrow {
+					local,
+					place,
+					guard,
+				})
+			}
+			"reborrow" => {
+				let name = self.name()?;
+				let local = self
+					.locals
+					.get(name.text)
+					.ok_or_else(|| name.error("unknown reference"))?
+					.0;
+				self.require("=")?;
+				if self.consume("none") {
+					return Ok(Statement::ClearReference(local));
+				}
+				let (place, guard) = self.borrow_source()?;
+				Ok(Statement::Reborrow {
+					local,
+					place,
+					guard,
+				})
+			}
+			"drop" | "drop_if_live" => {
+				self.require("(")?;
+				let name = self.name()?;
+				let local = self
+					.locals
+					.get(name.text)
+					.ok_or_else(|| name.error("unknown drop local"))?
+					.0;
+				let destructor = if self.consume(",") {
+					let name = self.function_name()?;
+					Some(self.function_reference(name, "destructor")?)
+				} else {
+					None
+				};
+				self.require(")")?;
+				Ok(Statement::Drop {
+					local,
+					destructor,
+					conditional: keyword.text == "drop_if_live",
+				})
+			}
 			"local" => {
-				let local = self.declaration()?;
+				let local = self.declaration(Ownership::Owned)?;
 				let value = if self.consume("=") {
 					Some(self.value()?)
 				} else {
@@ -541,6 +606,19 @@ impl<'text> Parser<'text> {
 			place,
 			value: self.value()?,
 		})
+	}
+
+	fn borrow_source(&mut self) -> Parsed<(Place, Option<Operand>)> {
+		if self.second() == "(" && self.consume("guarded") {
+			self.require("(")?;
+			let guard = self.operand()?;
+			self.require(",")?;
+			let place = self.place()?;
+			self.require(")")?;
+			Ok((place, Some(guard)))
+		} else {
+			Ok((self.place()?, None))
+		}
 	}
 
 	fn place(&mut self) -> Parsed<Place> {
@@ -667,6 +745,17 @@ impl<'text> Parser<'text> {
 
 	fn operand(&mut self) -> Parsed<Operand> {
 		let token = self.current();
+		if self.ownership_operand() {
+			self.take();
+			self.require("(")?;
+			let place = self.place()?;
+			self.require(")")?;
+			return Ok(match token.text {
+				"move" => Operand::Move(place),
+				"borrow" => Operand::Borrow(place),
+				_ => Operand::Copy(place),
+			});
+		}
 		if self.consume("@") {
 			return Ok(Operand::Place(self.place()?));
 		}
@@ -762,8 +851,12 @@ impl<'text> Parser<'text> {
 		Ok(())
 	}
 
+	fn ownership_operand(&self) -> bool {
+		self.second() == "(" && matches!(self.current().text, "copy" | "move" | "borrow")
+	}
+
 	fn value(&mut self) -> Parsed<Value> {
-		if self.second() == "(" {
+		if self.second() == "(" && !self.ownership_operand() {
 			return self.operation();
 		}
 		let arguments = self.tokens.get(2).is_some_and(|token| token.text == "(");

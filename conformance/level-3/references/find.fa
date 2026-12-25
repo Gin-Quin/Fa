@@ -1,0 +1,23 @@
+function large = (item: Integer, index: Integer): Boolean => {
+	console.log("visit", index)
+	item > 4
+}
+
+mutable numbers = [2, 5, 6]
+mutable use found = numbers.find(large) -- prints: visit 0
+-- prints: visit 1
+if found is not none {
+	found += 2
+}
+use saved = found
+reuse found = numbers.find((item) => item > 9)
+console.log(saved, found, numbers) -- prints: 7 none [2, 7, 6]
+reuse found = numbers.find((_, index) => index == 2)
+if found is not none {
+	found = 8
+}
+console.log(found, numbers) -- prints: 8 [2, 7, 8]
+
+mutable empty: Array<Integer> = []
+use missing = empty.find(large)
+console.log(missing) -- prints: none

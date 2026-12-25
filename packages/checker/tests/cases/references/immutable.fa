@@ -1,0 +1,6 @@
+let value = 2
+use alias = value
+alias = 3 -- error: REF015
+let point = { x = 1 }
+use other = point
+other.x = 2 -- error: REF015

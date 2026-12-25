@@ -1,0 +1,12 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = call initial()
+	expose x as initial
+	drop(x)
+}
+
+function initial(): Int53 {
+	return 3
+}

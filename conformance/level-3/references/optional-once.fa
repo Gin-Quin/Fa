@@ -1,0 +1,10 @@
+function index = (): Integer => {
+	console.log("index") -- prints: index
+	-1
+}
+mutable items = [{ score = 1 }, { score = 2 }]
+use last = items.get(index())
+if last is not none {
+	last.score += 3
+	console.log(last.score, items[1].score) -- prints: 5 5
+}

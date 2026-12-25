@@ -1,0 +1,22 @@
+file "explicit_copy.fa"
+entry %entry
+
+function duplicate(items: Array<Int53>): Array<Int53> {
+	local %0: Array<Int53> = copy(items)
+	return %0
+}
+
+function %entry(): Void {
+	local %0: Array<Int53> = array(1, 2)
+	local source: { items: Array<Int53> } = record(%0)
+	local snapshot: Array<Int53> = copy(source.items)
+	local %1: Int53 = length(source.items)
+	local %2: Boolean = greater(%1, 0)
+	local %3: Boolean = not(%2)
+	if %3 {
+		assertion_failed "source.items.length > 0"(%1, 0) at 5:1
+	}
+	source.items[0] = 5
+	local %4: Array<Int53> = call duplicate(source.items)
+	call console.log(snapshot, %4)
+}

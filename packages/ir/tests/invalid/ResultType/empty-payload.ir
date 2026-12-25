@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local value: Int53? = 1
+	borrow number: Int53 = value
+	number = none
+}

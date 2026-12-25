@@ -1,0 +1,25 @@
+function after = () => {
+	mutable items = [1]
+	use first = items[0]
+	items.clear()
+	function read = (): Integer => first -- error: REF001
+	console.log(read())
+}
+
+function delayed = () => {
+	mutable items = [1]
+	use first = items[0]
+	function read = (): Integer => first
+	items.push(2)
+	use first = items[1]
+	console.log(first)
+	console.log(read()) -- error: REF001
+}
+
+function choice = () => {
+	mutable values = [1, 2]
+	mutable use selected = values[0]
+	function read = (): Integer => selected -- error: REF011
+	reuse selected = values[1]
+	console.log(read())
+}

@@ -897,9 +897,19 @@ fn constant_integer_bounds_follow_the_target() {
 }
 
 #[test]
+fn an_explicit_copy_keeps_its_own_node_in_the_checked_program() {
+	let program = program("let count = copy 42");
+	let Statement::Declare { value, .. } = &program.entry.block.statements[0] else {
+		panic!()
+	};
+	assert!(
+		matches!(&value.kind, ExpressionKind::Copy(source) if matches!(source.kind, ExpressionKind::Integer(_)))
+	);
+}
+
+#[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
 	for (source, feature, level) in [
-		("let count = copy 42", "copy", 3),
 		(
 			"type File = { function destroy = (self) => {} }",
 			"destroy",

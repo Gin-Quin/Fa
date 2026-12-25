@@ -1,0 +1,15 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	do {
+		call consume(move(x))
+	} catch error: String {
+		call console.log(x)
+	}
+}
+
+function consume(own x: Int53): Void throws String {
+	throw "failure"
+}

@@ -1,0 +1,5 @@
+mutable numbers = [2, 4]
+use pair = numbers.find((n) => n > 2)
+pair = 7 -- error: REF022
+numbers.push(9)
+console.log(pair) -- error: REF001

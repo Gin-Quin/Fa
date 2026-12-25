@@ -1,0 +1,6 @@
+mutable items = [1, 2]
+use first = items[0]
+for index in 0..2 {
+	console.log(first) -- error: REF002
+	items.push(index)
+}

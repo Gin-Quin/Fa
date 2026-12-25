@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local n: Int53 = 1
+	local k: Int53 = 2
+	reborrow k = n
+}

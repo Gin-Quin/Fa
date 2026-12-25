@@ -1,0 +1,7 @@
+mutable scores = [3]
+use first = scores[0]
+console.log(first) -- prints: 3
+scores.push(7)
+use first = scores[1]
+first = 9
+console.log(scores) -- prints: [3, 9]

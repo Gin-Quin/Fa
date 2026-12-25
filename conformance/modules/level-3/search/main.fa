@@ -1,0 +1,17 @@
+use { match, checked } = folder
+
+mutable scores = [2, 4, 8]
+use found = scores.find(match)
+if found is not none {
+	found = 6
+}
+console.log(found, scores) -- prints: 6 [2, 6, 8]
+
+console.log(checked([2, -1, 4]) catch _ => -1)
+-- prints: visit 2
+-- prints: visit -1
+-- prints: -1
+console.log(checked([2, 3, 5]) catch _ => -1)
+-- prints: visit 2
+-- prints: visit 3
+-- prints: 3

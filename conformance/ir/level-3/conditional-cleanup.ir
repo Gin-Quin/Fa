@@ -1,0 +1,41 @@
+-- prints: dispose 42
+-- prints: dispose none
+-- prints: caught failure
+-- prints: dispose 9
+-- prints: dispose 42
+-- prints: dispose none
+-- prints: dispose 9
+file "main.fa"
+entry main
+
+function main(): Void {
+	call run(true)
+	call run(false)
+}
+
+function run(fail: Boolean): Void {
+	local first: Int53? = 42
+	local second: Int53? = none
+	do {
+		if fail {
+			call disposeBoth(move(first), move(second))
+		}
+	} catch error: String {
+		call console.log("caught", error)
+	}
+	drop_if_live(first, dispose)
+	drop_if_live(second, dispose)
+	first = 9
+	drop_if_live(first, dispose)
+}
+
+file "dispose.fa"
+function disposeBoth(own left: Int53?, own right: Int53?): Void throws String {
+	drop(left, dispose)
+	drop(right, dispose)
+	throw "failure"
+}
+
+function dispose(value: Int53?): Void {
+	call console.log("dispose", value)
+}

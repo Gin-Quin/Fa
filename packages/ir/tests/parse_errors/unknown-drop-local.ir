@@ -1,0 +1,6 @@
+-- error: 5:7: unknown drop local
+file "test.fa"
+entry main
+function main(): Void {
+	drop(missing)
+}

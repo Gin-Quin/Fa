@@ -1,0 +1,8 @@
+function show = (change: Boolean) => {
+	mutable items = [1, 2]
+	use first = items[0]
+	if change {
+		items.clear()
+	}
+	console.log(first) -- error: REF002
+}

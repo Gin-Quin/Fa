@@ -1,0 +1,13 @@
+mutable numbers: Array<Integer?> = [none, 3]
+mutable use slot = numbers[0]
+slot = 1
+use saved = slot
+reuse slot = none
+saved = 2
+console.log(numbers, slot, saved) -- prints: [2, 3] none 2
+reuse slot = numbers.get(-1)
+if slot is not none {
+	slot += 2
+	slot = none
+}
+console.log(numbers, slot) -- prints: [2, none] none

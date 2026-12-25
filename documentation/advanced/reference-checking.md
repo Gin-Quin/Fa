@@ -509,6 +509,10 @@ Following a link restarts at its target collection, just like a relation: recurs
 Destructors must not access any pool destroyed in the same boundary, directly, through module values or callees. Destruction never follows a link. Complete-owner moves invalidate local aliases; copies make an independent owner whose links point into its own collections. Compile-time evaluation applies the same containment rules.
 
 :::implementation
+## Current coverage
+
+The [level 3 checker](../../design/checker.md#8-level-3) follows local references across branches and loop back edges, including [optional array lookups](../../conformance/level-3/references/typed-lookup.fa) with `get` and `find`, and rebindings. The [remaining work](../../design/tasks/Resolve%20places%20and%20borrowed%20references.md) includes returned owner paths, more collection lookups and the full effect rules across calls.
+
 ## Implementation details
 
 All targets use the same checker. It records the places and closure origins an expression can designate **when it is evaluated**. Later assignments cannot change that answer. Retain aliases and projections through aggregates. Consider every possible target for effects and require an owner proof for every reachable origin.

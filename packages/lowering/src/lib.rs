@@ -140,6 +140,9 @@ impl Context<'_> {
 			builder.parameter(checked::LocalId(index as u32));
 		}
 		let parameter_count = builder.locals.len();
+		for parameter in &mut builder.locals {
+			parameter.ownership = fa_ir::Ownership::Borrowed;
+		}
 		for &(local, function) in &body.modules {
 			let initializer = FunctionId(function.0);
 			let name = builder.named(local);
@@ -209,6 +212,15 @@ struct Counter {
 	limit: ranges::Limit,
 	code_point: Option<checked::LocalId>,
 	span: SourceSpan,
+}
+
+/// A value read can keep an earlier copy. A borrow or write must keep
+/// the original owner, saving earlier indices before a later step writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Projection {
+	Read,
+	Place,
+	SaveIndices,
 }
 
 enum Destination {
@@ -331,7 +343,10 @@ impl Builder<'_> {
 					parameters: signature
 						.parameters
 						.iter()
-						.map(|&parameter| self.storage_type(parameter))
+						.map(|&parameter| fa_ir::Parameter {
+							ownership: fa_ir::Ownership::Borrowed,
+							value_type: self.storage_type(parameter),
+						})
 						.collect(),
 					result: self.value_type(signature.result),
 					errors: signature
@@ -406,7 +421,11 @@ impl Builder<'_> {
 			_ => (self.temporary_name(), value_type),
 		};
 		let value_type = self.storage_type(value_type);
-		self.locals.push(Local { name, value_type });
+		self.locals.push(Local {
+			name,
+			ownership: fa_ir::Ownership::Owned,
+			value_type,
+		});
 		local
 	}
 
@@ -456,7 +475,10 @@ impl Builder<'_> {
 			(Type::Integer(integer), Value::Use(operand)) => {
 				let source = match operand {
 					Operand::Constant(constant) => &constant.value_type(),
-					Operand::Place(place) => self.place_type(place),
+					Operand::Place(place)
+					| Operand::Copy(place)
+					| Operand::Move(place)
+					| Operand::Borrow(place) => self.place_type(place),
 				};
 				source.both_integer_kinds()
 					|| source
@@ -576,7 +598,7 @@ impl Builder<'_> {
 	) -> Option<Place> {
 		let binding = &self.source[local.0 as usize];
 		if binding.item_of.is_some() {
-			return Some(self.project(value, true));
+			return Some(self.project(value, Projection::Place));
 		}
 		if binding.is_binding
 			&& !order::depends_on(value, &|subject| {
@@ -594,9 +616,54 @@ impl Builder<'_> {
 		None
 	}
 
+	/// The checked position is already normalized. A miss is -1, so a
+	/// guard can describe presence without reading the item or its value.
+	fn reference(&mut self, value: &Expression) -> (Place, Option<Operand>) {
+		let place = self.project(value, Projection::Place);
+		let guard = if value.guarded_receiver().is_some() {
+			let index = place.indices().last().expect("lookup position").clone();
+			Some(self.write(
+				Destination::Temporary,
+				Type::Boolean,
+				binary(
+					BinaryOperator::GreaterOrEqual,
+					index,
+					Operand::Constant(Constant::Integer(0.into())),
+				),
+			))
+		} else {
+			None
+		};
+		(place, guard)
+	}
+
 	fn statement(&mut self, statement: &checked::Statement) {
 		use checked::Statement::*;
 		match statement {
+			Reuse { local, value } => {
+				let local = self.binding(*local).local;
+				if matches!(value.kind, ExpressionKind::None) {
+					self.emit(Statement::ClearReference(local));
+				} else {
+					let (place, guard) = self.reference(value);
+					self.emit(Statement::Reborrow {
+						local,
+						place,
+						guard,
+					});
+				}
+			}
+			Borrow { local, value } => {
+				let (place, guard) = self.reference(value);
+				let name = self.named(*local);
+				let local = self.local(name, value.value_type);
+				self.locals[local.index()].ownership = fa_ir::Ownership::Borrowed;
+				self.emit(Statement::Borrow {
+					local,
+					place,
+					guard,
+				});
+			}
 			Declare { local, value } => {
 				if self.source[local.0 as usize].direct_function
 					&& let ExpressionKind::Closure(function, captures) = &value.kind
@@ -920,6 +987,17 @@ impl Builder<'_> {
 		use ExpressionKind::*;
 		let value = match &expression.kind {
 			Arguments => Value::Arguments,
+			Copy(source) => {
+				let operand = match self.operand(source) {
+					Operand::Place(place) => Operand::Copy(place),
+					literal => literal,
+				};
+				return self.write(
+					destination.stored(),
+					expression.value_type,
+					Value::Use(operand),
+				);
+			}
 			Integer(number) => Value::Use(Operand::Constant(Constant::Integer(*number))),
 			Capacity(receiver, capacity) => {
 				self.evaluate(receiver);
@@ -1334,7 +1412,7 @@ impl Builder<'_> {
 			match step {
 				checked::PathStep::Field(object, field) => self.select(&mut place, *object, *field),
 				checked::PathStep::Index(sequence, index) => {
-					self.index(&mut place, *sequence, index)
+					self.index(&mut place, *sequence, index, false)
 				}
 				checked::PathStep::Shared(field) => place.path.push(self.shared_field(field)),
 			}
@@ -1402,10 +1480,10 @@ impl Builder<'_> {
 		}
 	}
 
-	fn index(&mut self, place: &mut Place, sequence: Type, index: &Expression) {
+	fn index(&mut self, place: &mut Place, sequence: Type, index: &Expression, save: bool) {
 		self.sequence_storage(place, sequence);
 		let mut operand = self.operand(index);
-		if matches!(&operand, Operand::Place(place) if !place.path.is_empty()) {
+		if matches!(&operand, Operand::Place(place) if save || !place.path.is_empty()) {
 			operand = self.write(
 				Destination::Temporary,
 				index.value_type,
@@ -1428,21 +1506,19 @@ impl Builder<'_> {
 	/// The place that a read selects: a field or item of a local, read where it is, even
 	/// through a union narrowed to a record, or else a field of a temporary.
 	fn place(&mut self, expression: &Expression) -> Place {
-		self.project(expression, false)
+		self.project(expression, Projection::Read)
 	}
 
-	/// A receiver or loop binding already has stable indices. Select its
-	/// original storage even when an intermediate array has been narrowed.
-	fn project(&mut self, expression: &Expression, held: bool) -> Place {
+	fn project(&mut self, expression: &Expression, mode: Projection) -> Place {
 		let mut result = match &expression.kind {
 			ExpressionKind::Local(local) => self.binding(*local),
 			ExpressionKind::SharedField { object, field } => {
-				let mut place = self.project(object, held);
+				let mut place = self.project(object, mode);
 				place.path.push(self.shared_field(field));
 				place
 			}
 			ExpressionKind::Field { object, field } => {
-				let mut place = self.project(object, held);
+				let mut place = self.project(object, mode);
 				self.select(&mut place, object.value_type, *field);
 				place
 			}
@@ -1451,32 +1527,53 @@ impl Builder<'_> {
 				input,
 				index,
 			} => {
-				let mut place = if held {
-					debug_assert!(input.is_none());
-					self.project(array, true)
-				} else {
+				let mut place = if mode == Projection::Read {
 					let Operand::Place(place) = self.before(array, [index.as_ref()]) else {
 						unreachable!("an array is never a constant")
 					};
 					place
+				} else {
+					let parent =
+						if mode == Projection::SaveIndices || order::writes(index, &|_| true) {
+							Projection::SaveIndices
+						} else {
+							Projection::Place
+						};
+					self.project(array, parent)
 				};
-				if let Some(input) = input {
-					let source = Operand::Place(place.clone());
-					let (local, value) = match input {
-						checked::IndexInput::Length(local) => {
-							(*local, unary(UnaryOperator::Length, source))
-						}
-						checked::IndexInput::Map(local) => (*local, Value::Use(source)),
-					};
-					let destination = self.named(local);
-					self.write(destination, self.source[local.0 as usize].value_type, value);
+				match input {
+					Some(checked::IndexInput::Find(local)) => {
+						self.bindings.insert(*local, place.clone());
+					}
+					Some(
+						checked::IndexInput::Length(local) | checked::IndexInput::Lookup(local),
+					) => {
+						let length = unary(UnaryOperator::Length, Operand::Place(place.clone()));
+						let destination = self.named(*local);
+						self.write(
+							destination,
+							self.source[local.0 as usize].value_type,
+							length,
+						);
+					}
+					Some(checked::IndexInput::Map(local)) => {
+						let saved = Value::Use(Operand::Place(place.clone()));
+						let destination = self.named(*local);
+						self.write(destination, array.value_type, saved);
+					}
+					None => {}
 				}
-				self.index(&mut place, array.value_type, index);
+				self.index(
+					&mut place,
+					array.value_type,
+					index,
+					mode == Projection::SaveIndices,
+				);
 				place
 			}
 			_ => match self.expression(expression, Destination::Temporary) {
 				Operand::Place(place) => place,
-				Operand::Constant(_) => unreachable!("an object is never a constant"),
+				_ => unreachable!("an object must have a place"),
 			},
 		};
 		self.sequence_storage(&mut result, expression.value_type);
@@ -1594,7 +1691,7 @@ impl Builder<'_> {
 				});
 				if builtin.changes_array() {
 					let (receiver, rest) = arguments.split_first().expect("array receiver");
-					let place = self.project(receiver, true);
+					let place = self.project(receiver, Projection::Place);
 					let item = match receiver.value_type {
 						Type::Table(id) => Some(self.context.types.table_item(id)),
 						ty => self.context.types.array_item(ty),

@@ -343,6 +343,13 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			type_expression,
 			value,
 		} => declaration(checker, body, kind, name, type_expression, value),
+		View::Use {
+			name,
+			type_expression,
+			source,
+			mutable,
+		} => checker.reference_declaration(body, name, type_expression, source, mutable),
+		View::Reuse { name, source } => checker.reuse(body, name, source),
 		View::Assignment {
 			target,
 			operator,
@@ -953,7 +960,7 @@ fn assignment<'tree>(
 		let place = assigned_place(checker, body, target, operator, &mut declarations);
 		let selected = place
 			.as_ref()
-			.filter(|place| !place.path.is_empty())
+			.filter(|place| !place.path.is_empty() || body.facts.references.contains(place.local))
 			.map(|place| (place.local, place.path.clone()));
 		let effects = place
 			.as_ref()
@@ -1047,7 +1054,7 @@ fn assign_value<'tree>(
 	let AssignedPlace {
 		local,
 		path,
-		value_type,
+		value_type: _,
 		read,
 		map_key,
 	} = place?;
@@ -1073,6 +1080,7 @@ fn assign_value<'tree>(
 	if path.is_empty() {
 		// A union position determines which patterns are possible. A failed store
 		// must leave every position possible on the next round of a loop.
+		let value_type = body.local(local)?.value_type?;
 		let side = match &value {
 			Some(value) => value.saved(checker, &mut body.facts, value_type),
 			None if matches!(value_type, Type::Union(_)) => {
@@ -1081,6 +1089,7 @@ fn assign_value<'tree>(
 			None => return None,
 		};
 		body.facts.assign(local, side);
+		checker.sync_aliases(body, local, value.as_ref());
 	}
 	checker.change_fields(
 		body,
@@ -1315,6 +1324,11 @@ fn assigned_place<'tree>(
 		}
 		return None;
 	};
+	if body.facts.references.contains(local) {
+		body.mark_read(local);
+		checker.check_reference(body, local, span)?;
+	}
+	let value_type = checker.reference_destination(body, local, span)?;
 	let state = body.local(local)?;
 	if state.capture_from.is_some() {
 		checker.error(
@@ -1324,7 +1338,6 @@ fn assigned_place<'tree>(
 		);
 		return None;
 	}
-	let value_type = state.value_type?;
 	let indexed = matches!(syntax::view(checker.tree, target), View::Index { .. });
 	if indexed && checker.types.accepts(Type::String, value_type) {
 		checker.error(codes::NOT_MUTABLE, IMMUTABLE_TEXT, span);

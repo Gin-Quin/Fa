@@ -210,6 +210,13 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
+				if ty.may_be_none()
+					&& (Change::named(self.text(*name)).is_some()
+						|| matches!(self.text(*name), "deleteWhere" | "add" | "getOrInsert"))
+					&& let Some(local) = crate::iteration::place_root(&value.expression)
+				{
+					self.check_designation(body, local, value.span())?;
+				}
 				if self.text(*name) == "toString" {
 					let value = value.as_ref().clone();
 					self.arguments(body, arguments, &[], None);
@@ -323,6 +330,15 @@ impl<'tree> Checker<'tree> {
 						self.argument_count("toArray", span, arguments, std::iter::empty())?;
 						return Some(self.bytes_to_array(value.as_ref().clone(), span));
 					}
+					(Type::Array(id), "find") if wants == Wants::Reference => {
+						return self.array_find(body, value.as_ref().clone(), id, arguments, span);
+					}
+					(Type::Table(_), "get" | "getOrInsert" | "find")
+						if wants == Wants::Reference =>
+					{
+						self.later(syntax::later("this reference lookup", 3), span);
+						return None;
+					}
 					(Type::Table(id), name)
 						if matches!(name, "reserve" | "delete" | "take" | "clear")
 							|| (id.is_map() && matches!(name, "get" | "getOrInsert"))
@@ -348,6 +364,15 @@ impl<'tree> Checker<'tree> {
 							value.as_ref().clone(),
 							key,
 							false,
+							span,
+						);
+					}
+					(Type::Array(id), "get") if wants == Wants::Reference => {
+						return self.array_lookup(
+							body,
+							value.as_ref().clone(),
+							id,
+							arguments,
 							span,
 						);
 					}

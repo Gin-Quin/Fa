@@ -13,11 +13,15 @@ Fa programs with their expected behavior. Every engine must run an admitted prog
 
 The [compiler architecture](../design/compiler-architecture.md#language-levels) lists the levels. A level folder appears when work on its level begins.
 
+At level 3, compare [explicit copies](level-3/ownership/) and [local references](level-3/references/). The [IR programs](ir/level-3/) also exercise ownership transfers and conditional destruction before the compiler inserts them automatically.
+
 ## Programs with several files
 
 Start with the [scoreboard](modules/level-2/scoreboard/main.fa). Its [records](modules/level-2/scoreboard/records.fa) file exports a generic type and a partially applied function. Its [standings](modules/level-2/scoreboard/standings.fa) file loads a map once, filters it and finds a winner. Run it from the repository root with `cargo run -p fa -- run conformance/modules/level-2/scoreboard/main.fa`.
 
 The [explicit paths case](modules/level-2/explicit-paths/main.fa) selects a local function, a neighboring value and a root value with the same name. The [bare neighbor](modules/level-2/bare-neighbor/main.fa) and [missing folder member](modules/level-2/missing-folder-member/tools/read.fa) cases each require `E-DECL-1`. The [command tests](../packages/cli/tests/command/module_paths.rs) also add and remove files between runs.
+
+The [level 3 copy case](modules/level-3/copy/main.fa) imports a generic function through `folder.tools.duplicate`. Changing its result leaves the caller's original array intact. The [search case](modules/level-3/search/main.fa) checks short-circuiting and failure through a callback, with `use` naming both module declarations and local places.
 
 Keep the output, standard error and exit status in `main.fa`. Put each diagnostic on the line that produces it in the file that owns that line. A [stop location](modules/level-2/field-location/main.fa) uses a path relative to the case directory. A [refusal](modules/level-2/pattern-error/first.fa) can come entirely from a neighboring file.
 

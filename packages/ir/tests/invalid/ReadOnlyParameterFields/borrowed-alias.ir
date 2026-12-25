@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+}
+
+function change(items: Array<Int53>): Void {
+	borrow item: Int53 = items[0]
+	item = 5
+}

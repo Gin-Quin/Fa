@@ -1,0 +1,12 @@
+function show = (point: { x: Integer, y: Integer }) => {
+	use x = point.x
+	console.log(x, point.y) -- prints: 1 4
+}
+function increase = (start: Integer): Integer => {
+	mutable result = start
+	use current: Integer = result
+	current = current + 1
+	result
+}
+show({ x = 1, y = 4 })
+console.log(increase(9)) -- prints: 10

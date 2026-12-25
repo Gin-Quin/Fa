@@ -135,7 +135,9 @@ impl<'tree> Checker<'tree> {
 					self.top_level_values
 						.extend(syntax::binding_names(self.tree, pattern));
 				}
-				View::Declaration { name, .. } | View::Later(_, Some(name)) => {
+				View::Declaration { name, .. }
+				| View::Use { name, .. }
+				| View::Later(_, Some(name)) => {
 					self.top_level_values.push(name);
 				}
 				_ => {}

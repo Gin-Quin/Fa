@@ -1,0 +1,9 @@
+function cloneNumber = (x: Integer) => copy x
+function duplicate = <Item>(value: Item): Item => copy value
+let values = [1, 2, 3]
+let snapshot = duplicate(values)
+let name: String = copy "Fa"
+let small: Int8 = copy 7
+let source = { x = 1, y = 2 }
+let filtered: { x: Integer } = copy source
+console.log(snapshot, cloneNumber(3), name, small, filtered)

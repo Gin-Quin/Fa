@@ -1,0 +1,5 @@
+mutable numbers = [2, 4]
+let others = [2, 4]
+use first: (Integer in others)? = numbers.get(0)           -- error: REF006
+use last: Integer in numbers = numbers.find((n) => n == 4) -- error: REF006
+use wrong: (String in numbers)? = numbers.get(0)           -- error: REF006

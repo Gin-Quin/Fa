@@ -1,0 +1,7 @@
+function example = (index: Integer) => {
+	mutable values = [[1], [2]]
+	use inner = values.get(index)
+	inner.push(3) -- error: REF022
+	values.clear()
+	console.log(inner) -- error: REF001
+}

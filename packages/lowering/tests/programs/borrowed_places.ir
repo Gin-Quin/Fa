@@ -1,0 +1,14 @@
+file "borrowed_places.fa"
+entry %entry
+
+function %entry(): Void {
+	local %0: { value: Int53 } = record(2)
+	local %1: { value: Int53 } = record(4)
+	local items: Array<{ value: Int53 }> = array(%0, %1)
+	local position: Int53 = 1
+	borrow chosen: { value: Int53 } = items[position]
+	borrow number: Int53 = chosen.value
+	position = 0
+	number = add(number, 3) or stop "Integer" at 6:1
+	call console.log(items[position].value, number)
+}

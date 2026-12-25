@@ -1,0 +1,11 @@
+mutable numbers = [1, 2]
+mutable others = [3]
+use fixed = numbers[0]
+reuse fixed = numbers[1] -- error: REF005
+mutable use current = numbers[0]
+reuse current = others[0]        -- error: REF006
+mutable use current = numbers[1] -- error: REF007
+let data = [1, 2]
+mutable use selected = data[0]
+reuse selected = data[1]
+selected = 3 -- error: REF014

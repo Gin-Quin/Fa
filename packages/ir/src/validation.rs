@@ -7,9 +7,11 @@ use crate::*;
 
 mod flow;
 mod modules;
+mod ownership;
 mod types;
 
 use flow::Flow;
+use ownership::Owners;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rule {
@@ -28,6 +30,7 @@ pub enum Rule {
 	ValidFunction,
 	ValidPath,
 	ReadOnlyParameterFields,
+	Ownership,
 	DeclaredInOrder,
 	UsedInScope,
 	AssignedBeforeRead,
@@ -106,6 +109,7 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 			errors: &mut errors,
 			declared: HashSet::new(),
 			exposed: HashSet::new(),
+			owners: Owners::default(),
 			reads_modules: &mut reads_modules,
 			last_declared: None,
 			depth: 0,
@@ -125,7 +129,19 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 				format!("invalid function name {:?}", function.name),
 			);
 		}
-		validator.validate();
+		loop {
+			let before = validator.errors.len();
+			validator.validate();
+			if validator.errors.len() != before || !validator.flow.restart() {
+				break;
+			}
+			validator.declared.clear();
+			validator.names.clear();
+			validator.exposed.clear();
+			validator.labels.clear();
+			validator.last_declared = None;
+			validator.owners = Owners::default();
+		}
 	}
 	if errors.is_empty() && reads_modules {
 		modules::check(program, &mut errors);
@@ -145,6 +161,7 @@ struct Validator<'program, 'errors> {
 	errors: &'errors mut Vec<ValidationError>,
 	declared: HashSet<LocalId>,
 	exposed: HashSet<FunctionId>,
+	owners: Owners,
 	reads_modules: &'errors mut bool,
 	/// The local of the last `local` statement met: the next one comes after it in the table.
 	last_declared: Option<LocalId>,
@@ -172,7 +189,7 @@ impl<'program> Validator<'program, '_> {
 				Step::Else(_) => self.flow.start_else(),
 				Step::Handler(error) => {
 					self.flow.start_else();
-					self.declare(error);
+					self.declare(error, Ownership::Owned);
 					self.flow.assign(error);
 				}
 				Step::End => {
@@ -231,7 +248,7 @@ impl<'program> Validator<'program, '_> {
 		}
 		for index in 0..function.parameter_count.min(function.locals.len()) {
 			let parameter = LocalId(index as u32);
-			self.declare(parameter);
+			self.declare(parameter, function.local(parameter).ownership);
 			self.flow.assign(parameter);
 		}
 		self.written_type(&function.result);
@@ -293,7 +310,12 @@ impl<'program> Validator<'program, '_> {
 			}
 		}
 		if let Type::Function(signature) = value_type {
-			for input in signature.parameters.iter().chain(&signature.errors) {
+			for input in signature
+				.parameters
+				.iter()
+				.map(|parameter| &parameter.value_type)
+				.chain(&signature.errors)
+			{
 				if !input.has_values() {
 					self.report(
 						Rule::ValidFunction,
@@ -420,6 +442,7 @@ impl<'program> Validator<'program, '_> {
 					);
 				}
 				let actual = self.operand(&Operand::Place((*local).into()));
+				self.expose_owner(*local);
 				if let Some(expected) = self.module_type(*initializer)
 					&& actual.is_some_and(|ty| ty != expected)
 				{
@@ -429,18 +452,37 @@ impl<'program> Validator<'program, '_> {
 					);
 				}
 			}
+			Statement::Borrow {
+				local,
+				place,
+				guard,
+			} => self.borrow(*local, place, guard.as_ref()),
+			Statement::Reborrow {
+				local,
+				place,
+				guard,
+			} => self.reborrow(*local, place, guard.as_ref()),
+			Statement::ClearReference(local) => self.clear_reference(*local),
+			Statement::Drop {
+				local,
+				destructor,
+				conditional,
+			} => self.drop_local(*local, *destructor, *conditional),
 			Statement::Declare { local, value } => {
-				let target = self.declare(*local);
+				let target = self.declare(*local, Ownership::Owned);
 				if let Some(value) = value {
 					self.value(value, target);
 					self.flow.assign(*local);
 				}
 			}
 			Statement::Assign { place, value } => {
+				let was_available = self.available(place);
 				let target = self.place(place, true);
 				self.value(value, target);
-				if place.path.is_empty() {
+				if place.path.is_empty() && !self.owners.is_reference(place.local) {
 					self.flow.assign(place.local);
+				} else if was_available && !self.available(place) {
+					self.report(Rule::Ownership, "the assignment moves its own destination");
 				}
 			}
 			Statement::Call(call) => {
@@ -463,7 +505,7 @@ impl<'program> Validator<'program, '_> {
 				self.flow.start_branch(Some(*error));
 			}
 			Statement::Throw(operand) => {
-				if let Some(given) = self.operand(operand) {
+				if let Some(given) = self.stored(operand) {
 					self.failure(&given, Some(operand));
 				}
 				self.flow.mark_unreachable();
@@ -526,9 +568,15 @@ impl<'program> Validator<'program, '_> {
 		}
 	}
 
-	fn declare(&mut self, identifier: LocalId) -> Option<Type> {
+	fn declare(&mut self, identifier: LocalId, ownership: Ownership) -> Option<Type> {
 		let local = self.local(identifier)?;
 		if self.declared.insert(identifier) {
+			if local.ownership != ownership {
+				self.report(
+					Rule::Ownership,
+					format!("invalid ownership of {:?}", local.name),
+				);
+			}
 			if self.last_declared.is_some_and(|last| identifier < last) {
 				self.report(
 					Rule::DeclaredInOrder,
@@ -571,10 +619,19 @@ impl<'program> Validator<'program, '_> {
 		in_scope
 	}
 
+	/// An assignment uses the destination after evaluating its right side.
+	/// Every index of the destination must still be readable at that point.
+	fn available(&self, place: &Place) -> bool {
+		self.flow.assigned(place.local)
+			&& place.indices().all(
+				|index| !matches!(index, Operand::Place(key) if !self.flow.assigned(key.local)),
+			)
+	}
+
 	/// Assigning a field reads the containing record.
 	fn place(&mut self, place: &Place, writing: bool) -> Option<Type> {
 		let local = self.local(place.local)?;
-		let field = !place.path.is_empty();
+		let field = !place.path.is_empty() || self.owners.is_reference(place.local);
 		if self.in_scope(place.local, local)
 			&& (!writing || field)
 			&& !self.flow.assigned(place.local)
@@ -588,14 +645,25 @@ impl<'program> Validator<'program, '_> {
 			self.write_through(place);
 		}
 		for index in place.indices() {
-			if matches!(index, Operand::Place(place) if !place.path.is_empty()) {
+			if !matches!(index, Operand::Constant(_))
+				&& !matches!(index, Operand::Place(place) if place.path.is_empty())
+			{
 				self.report(Rule::ValidPath, "index must be a local or constant");
 			} else {
 				self.index(index, Rule::OperandTypes);
 			}
 		}
-		let value_type = place.value_type(self.function);
-		if writing && place.data_type(self.function).is_some() {
+		// A guarded read may be optional while its destination must store T.
+		let resolved = self.owners.resolve(place);
+		let value_type = if writing && local.value_type.has_none() && place.path.is_empty() {
+			// An unknown owner has already been reported at the borrow.
+			resolved
+				.value_type(self.function)
+				.or_else(|| place.value_type(self.function))
+		} else {
+			place.value_type(self.function)
+		};
+		if writing && resolved.data_type(self.function).is_some() {
 			self.report(Rule::ValidPath, "cannot assign member data directly");
 		}
 		if value_type.is_none() {
@@ -608,6 +676,8 @@ impl<'program> Validator<'program, '_> {
 	}
 
 	fn write_through(&mut self, place: &Place) {
+		let resolved = self.owners.resolve(place);
+		let place = &*resolved;
 		let mut path = place.path.iter();
 		let mut readonly = false;
 		place.resolve(self.function, |record, step| {
@@ -626,6 +696,7 @@ impl<'program> Validator<'program, '_> {
 		}
 		if place.local.index() < self.function.parameter_count
 			&& let Some(local) = self.function.locals.get(place.local.index())
+			&& local.ownership == Ownership::Borrowed
 		{
 			self.report(
 				Rule::ReadOnlyParameterFields,

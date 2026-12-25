@@ -1,0 +1,9 @@
+mutable points = [{ x = 1, y = 3 }]
+use x: Integer in points = points[0].x
+x = 7
+console.log(points[0].x) -- prints: 7
+
+mutable nested = { values = [10, 20] }
+use first: Integer in nested.values = try nested.values[0]
+first = 30
+console.log(nested.values) -- prints: [30, 20]

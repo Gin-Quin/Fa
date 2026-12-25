@@ -1,0 +1,12 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	loop @0 {
+		loop @1 {
+			local y: Int53 = move(x)
+			continue @0
+		}
+	}
+}

@@ -1,0 +1,10 @@
+mutable numbers = [2, 4]
+mutable use current: (Integer in numbers)? = numbers.get(0)
+if current is not none {
+	current += 1
+}
+reuse current = numbers.find((n) => n > 3)
+if current is not none {
+	current += 2
+}
+console.log(current, numbers) -- prints: 6 [3, 6]

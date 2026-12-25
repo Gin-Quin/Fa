@@ -1,0 +1,18 @@
+type Point = { x: Integer }
+
+mutable point: Point? = { x = 1 }
+use slot = point
+if point is not none {
+	use x = point.x
+	x += 5
+	console.log(point.x, x) -- prints: 6 6
+}
+slot = none
+console.log(point) -- prints: none
+
+mutable options: Array<Integer?> = [none, 3]
+use first = options[0]
+first = 10
+console.log(first, options[0]) -- prints: 10 10
+first = none
+console.log(options[0] is none) -- prints: true

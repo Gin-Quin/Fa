@@ -1,0 +1,14 @@
+type BadValue = Errors { Negative }
+function testNumber = (n: Integer): Boolean throws BadValue => {
+	console.log("visit", n)
+	if n < 0 { throw BadValue.Negative }
+	n > 2
+}
+
+export function = (numbers: Array<Integer>): Integer throws BadValue => {
+	use found = try numbers.find(testNumber)
+	if found is not none {
+		return found
+	}
+	0
+}

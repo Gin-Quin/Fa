@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local x: Int53 = 2
+	call read(move(x))
+}
+
+function read(x: Int53): Void {
+}

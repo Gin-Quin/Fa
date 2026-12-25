@@ -1,0 +1,6 @@
+-- error: 5:11: unknown reference
+file "test.fa"
+entry main
+function main(): Void {
+	reborrow missing = none
+}

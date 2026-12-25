@@ -1,0 +1,12 @@
+function run = () => {
+	mutable values = [5, 6]
+	use first = values[0]
+	function live = (): Integer => first
+	function snapshot = (): Integer => first
+	let saved = snapshot
+	first += 2
+	console.log(saved(), live()) -- prints: 5 7
+	values.clear()
+	console.log(saved()) -- prints: 5
+}
+run()

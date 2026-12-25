@@ -1,0 +1,2 @@
+mutable value = 5
+use current: String = value -- error: REF006

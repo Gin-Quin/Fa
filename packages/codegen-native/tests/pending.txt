@@ -108,7 +108,6 @@ level-2/private-field.ir
 level-2/table-lookup.ir
 level-2/table-union.ir
 level-2/table-update.ir
-level-3/aggregate.ir
 level-3/borrowed-places.ir
 level-3/children.ir
 level-3/cleanup-paths.ir

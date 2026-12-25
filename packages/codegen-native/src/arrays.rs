@@ -1,0 +1,392 @@
+//! Arrays and byte sequences: a header, then the items side by side in one block.
+//!
+//! The runtime moves items as bytes. What depends on their type is written here.
+
+use fa_ir::{ArrayChange, Builtin, Kind, Operand, Range, Type};
+
+use crate::function::Body;
+use crate::layout::{Layout, Number, payload_offset};
+use crate::llvm::{BOOLEAN, Machine, Word};
+use crate::module::Writer;
+use crate::numbers::hull;
+use crate::runtime::{self, WORD};
+use crate::type_functions::{Transfer, TypeFunction};
+use crate::unsupported::{Result, unsupported};
+use crate::values::moves_last;
+
+/// The parts of a header, which starts with the address of the items.
+const LENGTH: u64 = 8;
+const CAPACITY: u64 = 16;
+
+/// How the generated code holds a position and a length.
+static POSITION: Type = Type::Integer(Range::NATIVE_INTEGER);
+
+impl<'a> Body<'_, 'a> {
+	/// A proven position in an array.
+	pub fn index(&mut self, operand: &Operand) -> Result<Word> {
+		self.read(operand, &POSITION)
+	}
+
+	/// The header of the items between two positions of an array, which still owns them.
+	pub fn view(
+		&mut self,
+		array: &Word,
+		value_type: &Type,
+		[start, end]: [&Operand; 2],
+	) -> Result<Word> {
+		let [start, end] = [self.index(start)?, self.index(end)?];
+		let items = self.writer.item(array, item_type(value_type), &start);
+		let length = (self.writer).result(WORD, format_args!("sub {end}, {}", start.name));
+		let view = self.writer.temporary(value_type);
+		let capacity = Word::new(WORD, 0);
+		self.writer.store_header(&view, &items, &length, &capacity);
+		Ok(view)
+	}
+
+	/// The header of an operand, which is an array or bytes.
+	pub fn sequence(&mut self, operand: &Operand) -> Result<(Word, &'a Type)> {
+		if let Some(place) = operand.place() {
+			let (address, value_type) = self.locate(place)?;
+			if let Type::Array(_) | Type::Bytes = value_type {
+				return Ok((address, value_type));
+			}
+		}
+		let value_type = self.operand_type(operand);
+		unsupported(format_args!("an operation on the items of {value_type}"))
+	}
+
+	/// The number of items, as an operation of the IR gives it.
+	pub fn length(&mut self, operand: &Operand) -> Result<(Word, Type)> {
+		let (array, _) = self.sequence(operand)?;
+		Ok((self.writer.length(&array), POSITION.clone()))
+	}
+
+	pub fn slice(
+		&mut self,
+		[sequence, start, end]: &[Operand; 3],
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		let (array, from) = self.sequence(sequence)?;
+		let view = self.view(&array, from, [start, end])?;
+		(self.writer).transfer(Transfer::Copy, from, &view, to, target)
+	}
+
+	/// Copies an array as bytes, or bytes as an array: both have the same layout.
+	pub fn copy_as_other_kind(
+		&mut self,
+		operand: &Operand,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		let (source, from) = self.sequence(operand)?;
+		let other = match from {
+			Type::Bytes => to.array(),
+			_ => to.bytes(),
+		};
+		let (other, _) = other.expect("validated conversion");
+		let target = self.writer.select(to, other.kind(), target);
+		(self.writer).transfer(Transfer::Copy, from, &source, other.value_type, &target)
+	}
+
+	pub fn fill_bytes(
+		&mut self,
+		count: &Operand,
+		byte: &Operand,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		let item = item_type(&Type::Bytes);
+		let count = self.index(count)?;
+		let byte = self.read(byte, item)?;
+		let target = self.writer.select(to, Kind::Bytes, target);
+		self.writer.create_items(item, &count, &target);
+		self.writer.each_position(&count, |writer, position| {
+			let place = writer.item(&target, item, position);
+			writer.store(&byte, &place);
+			Ok(())
+		})
+	}
+
+	/// Changes an array in place. The item taken out, if any, goes to `result`, whose type can be
+	/// another one.
+	pub fn change_array(
+		&mut self,
+		change: &ArrayChange,
+		result: Option<(&Type, &Word)>,
+	) -> Result<()> {
+		let array_type = change.place.value_type(self.function);
+		let Some((_, item)) = array_type.and_then(Type::array) else {
+			return unsupported(format_args!("the call {:?}", change.method));
+		};
+		// The new item can come from the array itself: it is taken before anything moves.
+		let new = (change.value)
+			.map(|operand| {
+				let place = self.writer.temporary(item);
+				self.store_operand(operand, item, &place).map(|()| place)
+			})
+			.transpose()?;
+		let indices: Vec<_> = (change.indices.iter())
+			.map(|index| self.index(index))
+			.collect::<Result<_>>()?;
+		let (mut array, array_type) = self.locate(change.place)?;
+		if let Type::Union(_) = array_type {
+			array = self.writer.offset(&array, payload_offset(array_type));
+		}
+		let writer = &mut self.writer;
+		match (change.method, indices.as_slice(), new) {
+			(Builtin::ArrayPush, [], Some(new)) => {
+				let end = writer.length(&array);
+				writer.insert(item, array, end, &new);
+			}
+			(Builtin::ArrayInsert, [index], Some(new)) => {
+				writer.insert(item, array, index.clone(), &new);
+			}
+			(Builtin::ArrayDelete | Builtin::ArrayTake, [index], _) => {
+				writer.remove(item, &array, index, result)?;
+			}
+			(Builtin::ArrayPop, ..) => {
+				let (to, target) = result.expect("a used result");
+				writer.pop(item, &array, to, target)?;
+			}
+			(Builtin::ArraySwap, [left, right], _) => {
+				let arguments = [array, left.clone(), right.clone(), size(item)];
+				writer.call(&runtime::ARRAY_SWAP, &arguments);
+			}
+			(Builtin::ArrayReverse, ..) => {
+				writer.call(&runtime::ARRAY_REVERSE, &[array, size(item)]);
+			}
+			(Builtin::ArraySort, ..) => {
+				let order = writer.type_function(TypeFunction::Order(item.clone()))?;
+				writer.call(&runtime::ARRAY_SORT, &[array, size(item), order]);
+			}
+			_ => unreachable!("validated change"),
+		}
+		Ok(())
+	}
+
+	pub fn encode_utf8(&mut self, text: &Operand, to: &Type, target: &Word) -> Result<()> {
+		let text = self.read(text, &Type::String)?;
+		let target = self.writer.select(to, Kind::Bytes, target);
+		self.writer.call(&runtime::ENCODE_UTF8, &[text, target]);
+		Ok(())
+	}
+
+	/// Gives the text, or the position of the first byte that is not UTF-8.
+	pub fn decode_utf8(&mut self, bytes: &Operand, to: &Type, target: &Word) -> Result<()> {
+		let (bytes, _) = self.sequence(bytes)?;
+		let writer = &mut self.writer;
+		let position = writer.temporary(&POSITION);
+		let text = writer.compute(&runtime::DECODE_UTF8, &[bytes, position.clone()]);
+		let valid = writer.result(BOOLEAN, format_args!("icmp ne {text}, null"));
+		let [success, failure, end] = [(); 3].map(|()| writer.label());
+		writer.branch(&valid, &success, &failure);
+		writer.place(&success);
+		writer.store_as(text, &Type::String, to, target)?;
+		writer.jump(&end);
+		writer.place(&failure);
+		let position = writer.load(WORD, &position);
+		writer.store_as(position, &POSITION, to, target)?;
+		writer.place(&end);
+		Ok(())
+	}
+
+	pub fn create_array(&mut self, item: &Type, operands: &[Operand], target: &Word) -> Result<()> {
+		let length = Word::new(WORD, operands.len());
+		self.writer.create_items(item, &length, target);
+		moves_last(operands).try_for_each(|(position, operand)| {
+			let place = (self.writer).item(target, item, &Word::new(WORD, position));
+			self.store_operand(operand, item, &place)
+		})
+	}
+}
+
+impl Writer<'_, '_> {
+	pub fn length(&mut self, array: &Word) -> Word {
+		let place = self.offset(array, LENGTH);
+		self.load(WORD, &place)
+	}
+
+	/// The address of an item.
+	pub fn item(&mut self, array: &Word, item: &Type, position: &Word) -> Word {
+		let items = self.load(Machine::Pointer, array);
+		let item = Layout::of(item).text;
+		let place = format!("getelementptr inbounds {item}, {items}, {position}");
+		self.result(Machine::Pointer, place)
+	}
+
+	fn store_header(&mut self, target: &Word, items: &Word, length: &Word, capacity: &Word) {
+		self.store(items, target);
+		for (part, value) in [(LENGTH, length), (CAPACITY, capacity)] {
+			let place = self.offset(target, part);
+			self.store(value, &place);
+		}
+	}
+
+	/// Writes a new array whose items hold anything.
+	pub fn create_items(&mut self, item: &Type, length: &Word, target: &Word) {
+		let items = self.compute(&runtime::ALLOCATE_ITEMS, &[length.clone(), size(item)]);
+		self.store_header(target, &items, length, length);
+	}
+
+	/// Gives the items to a new array. After a move, the source still owns its block and what the
+	/// items kept.
+	pub fn transfer_items(
+		&mut self,
+		transfer: Transfer,
+		from: &Type,
+		source: &Word,
+		to: &Type,
+		target: &Word,
+	) -> Result<()> {
+		let (given, item) = (item_type(from), item_type(to));
+		let length = self.length(source);
+		self.create_items(item, &length, target);
+		self.each_position(&length, |writer, position| {
+			let source = writer.item(source, given, position);
+			let target = writer.item(target, item, position);
+			writer.transfer(transfer, given, &source, item, &target)
+		})
+	}
+
+	/// Moves the item at `new` into the array.
+	fn insert(&mut self, item: &Type, array: Word, position: Word, new: &Word) {
+		let place = self.compute(&runtime::ARRAY_OPEN, &[array, position, size(item)]);
+		self.copy_bytes(new, &place, Layout::of(item).size);
+	}
+
+	/// Takes an item out of an array: for `result`, or to release it.
+	fn remove(
+		&mut self,
+		item: &Type,
+		array: &Word,
+		position: &Word,
+		result: Option<(&Type, &Word)>,
+	) -> Result<()> {
+		let place = self.item(array, item, position);
+		if let Some((to, target)) = result {
+			self.transfer(Transfer::Move, item, &place, to, target)?;
+		}
+		self.release(item, &place)?;
+		let arguments = [array.clone(), position.clone(), size(item)];
+		self.call(&runtime::ARRAY_CLOSE, &arguments);
+		Ok(())
+	}
+
+	/// Takes the last item out, or gives `none`. A type without `none` proves that there is one.
+	fn pop(&mut self, item: &Type, array: &Word, to: &Type, target: &Word) -> Result<()> {
+		let length = self.length(array);
+		let [some, empty, end] = [(); 3].map(|()| self.label());
+		if to.has_none() {
+			let holds = self.result(BOOLEAN, format_args!("icmp ne {length}, 0"));
+			self.branch(&holds, &some, &empty);
+			self.place(&empty);
+			self.store_empty(&Type::None, to, target)?;
+			self.jump(&end);
+		}
+		self.place(&some);
+		let last = self.result(WORD, format_args!("sub {length}, 1"));
+		self.remove(item, array, &last, Some((to, target)))?;
+		self.place(&end);
+		Ok(())
+	}
+
+	/// The order of two items of a sorted array: negative, zero or positive.
+	pub fn order(&mut self, item: &Type, left: &Word, right: &Word) -> Result<Word> {
+		if let Type::String = item {
+			let sides = [left, right].map(|side| self.load(Machine::Pointer, side));
+			return Ok(self.compute(&runtime::TEXT_ORDER, &sides));
+		}
+		// A union can hold two kinds of integers, which are compared as one.
+		let ranges: Vec<_> = (item.alternatives().iter())
+			.filter_map(Type::integer_range)
+			.collect();
+		let number = match item {
+			Type::Float32 | Type::Float64 | Type::Percentage => item.clone(),
+			_ if !ranges.is_empty() => Type::Integer(hull(ranges)),
+			_ => return unsupported(format_args!("sorting items of type {item}")),
+		};
+		let left = self.load_as(item, left, &number)?;
+		let right = self.load_as(item, right, &number)?;
+		let [greater, less] = [
+			self.is_before(&number, &right, &left),
+			self.is_before(&number, &left, &right),
+		]
+		.map(|test| self.result(Machine::Integer(32), format_args!("zext {test} to i32")));
+		Ok(self.result(
+			Machine::Integer(32),
+			format_args!("sub {greater}, {}", less.name),
+		))
+	}
+
+	fn load_as(&mut self, from: &Type, address: &Word, number: &Type) -> Result<Word> {
+		let place = self.temporary(number);
+		self.transfer(Transfer::Copy, from, address, number, &place)?;
+		let machine = Layout::of(number).scalar.expect("a number");
+		Ok(self.load(machine, &place))
+	}
+
+	/// Whether a number comes before another one. NaN comes after every other float.
+	fn is_before(&mut self, number: &Type, left: &Word, right: &Word) -> Word {
+		let Type::Integer(range) = number else {
+			let is_number = self.result(BOOLEAN, format_args!("fcmp ord {left}, {}", left.name));
+			let less = self.result(BOOLEAN, format_args!("fcmp ult {left}, {}", right.name));
+			return self.result(BOOLEAN, format_args!("and {is_number}, {}", less.name));
+		};
+		let sign = if Number::of(*range).signed { 's' } else { 'u' };
+		self.result(
+			BOOLEAN,
+			format_args!("icmp {sign}lt {left}, {}", right.name),
+		)
+	}
+
+	pub fn release_items(&mut self, value_type: &Type, array: &Word) -> Result<()> {
+		let item = item_type(value_type);
+		if Layout::of(item).managed {
+			let length = self.length(array);
+			self.each_position(&length, |writer, position| {
+				let place = writer.item(array, item, position);
+				writer.release(item, &place)
+			})?;
+		}
+		let items = self.load(Machine::Pointer, array);
+		self.call(&runtime::RELEASE, &[items]);
+		Ok(())
+	}
+
+	/// Repeats what `write` writes for each position from zero up to `length`.
+	fn each_position(
+		&mut self,
+		length: &Word,
+		write: impl FnOnce(&mut Self, &Word) -> Result<()>,
+	) -> Result<()> {
+		let counter = self.temporary(&POSITION);
+		self.store(&Word::new(WORD, 0), &counter);
+		let [next_round, body, end] = [(); 3].map(|()| self.label());
+		self.place(&next_round);
+		let position = self.load(WORD, &counter);
+		let inside = self.result(
+			BOOLEAN,
+			format_args!("icmp ult {position}, {}", length.name),
+		);
+		self.branch(&inside, &body, &end);
+		self.place(&body);
+		write(self, &position)?;
+		let next = self.result(WORD, format_args!("add {position}, 1"));
+		self.store(&next, &counter);
+		self.jump(&next_round);
+		self.place(&end);
+		Ok(())
+	}
+}
+
+/// The size of an item, as an argument of the runtime.
+fn size(item: &Type) -> Word {
+	Word::new(WORD, Layout::of(item).size)
+}
+
+/// The type of the items of an array or of a byte sequence.
+fn item_type(value_type: &Type) -> &Type {
+	let sequence = value_type.array().or_else(|| value_type.bytes());
+	sequence.expect("an array or bytes").1
+}

@@ -15,17 +15,26 @@ impl<'a> Body<'_, 'a> {
 		let mut address = self.address(place.local);
 		let mut current = &self.function.local(place.local).value_type;
 		for step in &place.path {
-			let PathStep::Position(position) = step else {
-				return unsupported(format_args!("the step {step:?}"));
-			};
-			let (record, index) = current.field_step(*position).expect("validated place");
+			let (record, selected) = step.resolve(current).expect("validated place");
 			if matches!(current, Type::Union(_)) {
 				address = self.writer.offset(&address, payload_offset(current));
 			}
-			if matches!(record.value_type, Type::Record(_)) {
-				address = (self.writer).offset(&address, field_offset(record.fields, index));
-			}
-			current = &record.fields[index].value_type;
+			address = match (step, record.value_type) {
+				(PathStep::Position(position), Type::Record(fields)) => {
+					let index = position - record.offset;
+					self.writer.offset(&address, field_offset(fields, index))
+				}
+				(PathStep::Position(_) | PathStep::AsArray, _) => address,
+				(PathStep::Index(index) | PathStep::Byte(index), Type::Array(_) | Type::Bytes) => {
+					let index = self.index(index)?;
+					self.writer.item(&address, selected, &index)
+				}
+				(PathStep::View(bounds), Type::Array(_) | Type::Bytes) => {
+					self.view(&address, selected, bounds.each_ref())?
+				}
+				_ => return unsupported(format_args!("the step {step:?} in {current}")),
+			};
+			current = selected;
 		}
 		Ok((address, current))
 	}

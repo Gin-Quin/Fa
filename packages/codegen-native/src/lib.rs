@@ -1,5 +1,6 @@
 //! The native engine of Fa. `design/native-code.md` specifies its output.
 
+mod arrays;
 mod calls;
 mod convention;
 mod function;

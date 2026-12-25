@@ -43,6 +43,10 @@ pub unsafe extern "C" fn fa_resize(block: *mut u8, size: usize) -> *mut u8 {
 	if block.is_null() {
 		return fa_allocate(size);
 	}
+	// The program has to forget the old address, even when the block could stay there.
+	#[cfg(feature = "checked")]
+	// SAFETY: the caller owns the block and forgets it.
+	let block = unsafe { checked::move_block(block) };
 	// SAFETY: the caller owns the block.
 	let block = unsafe { libc::realloc(block.cast(), size.max(1)) };
 	if block.is_null() {
@@ -105,6 +109,18 @@ pub mod checked {
 		unsafe {
 			let size = libc::malloc_usable_size(block.cast());
 			block.write_bytes(0xdd, size);
+		}
+	}
+
+	/// A copy of a block, which is released.
+	pub(super) unsafe fn move_block(block: *mut u8) -> *mut u8 {
+		// SAFETY: the block is still allocated, for all of its usable size.
+		unsafe {
+			let size = libc::malloc_usable_size(block.cast());
+			let copy = super::fa_allocate(size);
+			copy.copy_from_nonoverlapping(block, size);
+			super::fa_release(block);
+			copy
 		}
 	}
 

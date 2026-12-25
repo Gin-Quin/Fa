@@ -1,0 +1,16 @@
+-- The items of an array stand in one block. A copy and a release walk them when they own something.
+-- prints: c b
+file "array.fa"
+entry main
+
+function main(): Void {
+	local items: Array<String> = array("a", "b")
+	local copy: Array<String> = items
+	local index: Int53 = 0
+	copy[index] = "c"
+	call show(copy)
+}
+
+function show(items: Array<String>): Void {
+	call console.log(items[0], items[1])
+}

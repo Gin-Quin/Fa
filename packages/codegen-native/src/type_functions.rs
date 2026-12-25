@@ -20,6 +20,9 @@ pub enum TypeFunction {
 	Transfer(Transfer, Type, Type),
 	/// Gives back the blocks of a value. The place still holds the bits. `void (ptr value)`.
 	Release(Type),
+	/// Negative, zero or positive, as an item comes before, with or after another one in a sorted
+	/// array. `i32 (ptr left, ptr right)`.
+	Order(Type),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +40,7 @@ impl Display for TypeFunction {
 			Self::Transfer(Transfer::Copy, from, to) => format!("copy {from} to {to}"),
 			Self::Transfer(Transfer::Move, from, to) => format!("move {from} to {to}"),
 			Self::Release(value_type) => format!("release {value_type}"),
+			Self::Order(value_type) => format!("order {value_type}"),
 		};
 		output.write_str(&quoted("@", &name))
 	}
@@ -46,18 +50,24 @@ impl TypeFunction {
 	pub fn write(&self, module: &mut Module<'_>) -> Result<()> {
 		let mut writer = module.writer();
 		let [first, second] = ["%.first", "%.second"].map(Word::pointer);
-		let parameters = match self {
+		let (result, parameters) = match self {
 			Self::Transfer(transfer, from, to) => {
 				writer.transfer_parts(*transfer, from, &first, to, &second)?;
-				format!("{first}, {second}")
+				writer.close("ret void");
+				("void", format!("{first}, {second}"))
 			}
 			Self::Release(value_type) => {
 				writer.release_parts(value_type, &first)?;
-				first.to_string()
+				writer.close("ret void");
+				("void", first.to_string())
+			}
+			Self::Order(value_type) => {
+				let order = writer.order(value_type, &first, &second)?;
+				writer.close(format_args!("ret {order}"));
+				("i32", format!("{first}, {second}"))
 			}
 		};
-		writer.close("ret void");
-		writer.finish(format_args!("internal void {self}({parameters})"));
+		writer.finish(format_args!("internal {result} {self}({parameters})"));
 		Ok(())
 	}
 }
@@ -112,6 +122,7 @@ impl Writer<'_, '_> {
 			Type::Tagged(member) => {
 				(member.data().into_iter()).try_for_each(|data| self.release(data, address))
 			}
+			Type::Array(_) | Type::Bytes => self.release_items(value_type, address),
 			_ => unsupported(format_args!("the release of {value_type}")),
 		}
 	}
@@ -187,8 +198,20 @@ impl Writer<'_, '_> {
 				(Some(given), Some(data)) => self.transfer(transfer, given, source, data, target),
 				_ => Ok(()),
 			},
+			(Type::Array(_) | Type::Bytes, Type::Array(_) | Type::Bytes) => {
+				self.transfer_items(transfer, from, source, to, target)
+			}
 			_ => unsupported(format_args!("storing {from} in {to}")),
 		}
+	}
+
+	/// Writes the tag of an alternative, when the type is a union, and gives the place of its value.
+	pub fn select(&mut self, to: &Type, kind: Kind<'_>, target: &Word) -> Word {
+		let Type::Union(_) = to else {
+			return target.clone();
+		};
+		self.store_tag(to, kind, target);
+		self.offset(target, payload_offset(to))
 	}
 
 	pub fn store_tag(&mut self, union: &Type, kind: Kind<'_>, target: &Word) {

@@ -3,7 +3,7 @@
 use fa_ir::{BinaryOperator, Constant, Operand, Overflow, Range, Type, UnaryOperator, Value};
 
 use crate::function::Body;
-use crate::layout::{Layout, Number, field_offset, payload_offset};
+use crate::layout::{Layout, Number, field_offset};
 use crate::llvm::{BOOLEAN, Word};
 use crate::numbers::Bounded;
 use crate::runtime;
@@ -14,26 +14,23 @@ impl Body<'_, '_> {
 	/// Writes the result of an operation in a place that owns nothing yet.
 	pub fn evaluate(&mut self, to: &Type, value: &Value, target: &Word) -> Result<()> {
 		if let Some((record, operands)) = value.constructor(to) {
-			let mut start = target.clone();
-			if let Type::Union(_) = to {
-				let kind = record.kind();
-				self.writer.store_tag(to, kind, target);
-				start = self.writer.offset(target, payload_offset(to));
-			}
+			let start = self.writer.select(to, record.kind(), target);
 			return match record.value_type {
-				Type::Record(fields) => {
-					(operands.iter().enumerate()).try_for_each(|(index, operand)| {
-						let place = self.writer.offset(&start, field_offset(fields, index));
-						self.store_operand(operand, &fields[index].value_type, &place)
-					})
-				}
+				Type::Record(fields) => moves_last(operands).try_for_each(|(index, operand)| {
+					let place = self.writer.offset(&start, field_offset(fields, index));
+					self.store_operand(operand, &fields[index].value_type, &place)
+				}),
 				Type::Tagged(member) => (operands.iter().zip(member.data()))
 					.try_for_each(|(operand, data)| self.store_operand(operand, data, &start)),
+				Type::Array(item) => self.create_array(item, operands, &start),
 				other => unsupported(format_args!("a new {other}")),
 			};
 		}
 		match value {
 			Value::Use(operand) => self.store_operand(operand, to, target),
+			Value::Call(call) if let Some(change) = call.array_change() => {
+				self.change_array(&change, Some((to, target)))
+			}
 			Value::Call(call) => {
 				let from = self.result_type(call);
 				if from == to {
@@ -48,6 +45,28 @@ impl Body<'_, '_> {
 					self.writer.release(from, &result)
 				}
 			}
+			Value::Slice(operands) => self.slice(operands, to, target),
+			Value::Unary {
+				operator: UnaryOperator::ToBytes | UnaryOperator::BytesToArray,
+				operand,
+				..
+			} => self.copy_as_other_kind(operand, to, target),
+			Value::Unary {
+				operator: UnaryOperator::EncodeUtf8,
+				operand,
+				..
+			} => self.encode_utf8(operand, to, target),
+			Value::Unary {
+				operator: UnaryOperator::DecodeUtf8,
+				operand,
+				..
+			} => self.decode_utf8(operand, to, target),
+			Value::Binary {
+				operator: BinaryOperator::FilledBytes,
+				left,
+				right,
+				..
+			} => self.fill_bytes(left, right, to, target),
 			_ => {
 				let (result, from) = self.compute(to, value)?;
 				self.writer.store_as(result, &from, to, target)
@@ -86,6 +105,12 @@ impl Body<'_, '_> {
 						self.writer.compute(&runtime::PRINTED_TEXT, &[]),
 						Type::String,
 					))
+				}
+				UnaryOperator::Length => self.length(operand),
+				UnaryOperator::DecodeUtf8Lossy => {
+					let (bytes, _) = self.sequence(operand)?;
+					let text = (self.writer).compute(&runtime::DECODE_UTF8_LOSSY, &[bytes]);
+					Ok((text, Type::String))
 				}
 				UnaryOperator::Negate => {
 					let zero = Operand::Constant(Constant::Integer(0.into()));
@@ -228,6 +253,16 @@ impl Body<'_, '_> {
 		let value = self.read(operand, &value_type)?;
 		self.writer.print(value, &value_type)
 	}
+}
+
+/// The operands of a constructor with their positions. A move empties a place that another operand
+/// can still read, so it waits for the reads.
+pub fn moves_last(operands: &[Operand]) -> impl Iterator<Item = (usize, &Operand)> {
+	let moves = |expected| {
+		(operands.iter().enumerate())
+			.filter(move |(_, operand)| matches!(operand, Operand::Move(_)) == expected)
+	};
+	moves(false).chain(moves(true))
 }
 
 /// The test of LLVM for a comparison of integers.

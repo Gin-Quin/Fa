@@ -1,0 +1,15 @@
+-- prints: ab ab
+-- prints: c c d
+file "main.fa"
+entry main
+
+function main(): Void {
+	local text: String = concatenate("a", "b")
+	local row: { name: String } = record(move(text))
+	local pair: (String, String) = record(move(row.name), row.name)
+	call console.log(pair[0], pair[1])
+	local names: Array<String> = array("c", "d")
+	local box: { names: Array<String> } = record(move(names))
+	local grid: Array<Array<String>> = array(move(box.names), box.names)
+	call console.log(grid[0][0], grid[1][0], grid[1][1])
+}

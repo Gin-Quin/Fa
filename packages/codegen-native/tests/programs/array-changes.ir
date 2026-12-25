@@ -1,0 +1,19 @@
+-- The runtime opens and closes the room of an item. The program copies, moves and releases it.
+-- prints: b a
+file "array-changes.fa"
+entry main
+
+function main(): Void {
+	local items: Array<String> = array("b")
+	call array.push(items, items[0])
+	call array.insert(items, 0, "a")
+	call array.delete(items, 1)
+	local last: String? = call array.pop(items)
+	call array.sort(items)
+	local first: String = call array.take(items, 0)
+	local %0: Boolean = is(last, String)
+	if %0 {
+		local %1: String = last
+		call console.log(%1, first)
+	}
+}

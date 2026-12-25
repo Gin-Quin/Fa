@@ -8,6 +8,8 @@
 
 extern crate alloc;
 
+pub mod arrays;
+pub mod bytes;
 pub mod memory;
 pub mod output;
 #[cfg(feature = "program")]

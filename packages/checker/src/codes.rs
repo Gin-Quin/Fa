@@ -451,6 +451,7 @@ pub const CAPTURE_WRITE: &str = "REF021";
 
 pub const COMPOSITION_ARITY: &str = "FN090";
 pub const COMPOSITION_TYPE: &str = "FN091";
+pub const COMPOSITION_CHANGE: &str = "FN092";
 pub const COMPOSITION_INDEX: &str = "FN093";
 pub const UNKNOWN_CHAIN: &str = "FN095";
 pub const DYNAMIC_FUNCTION: &str = "FN110";

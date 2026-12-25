@@ -289,6 +289,14 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			if !signatures.is_empty() && step.mutates(0) {
+				self.error(
+					codes::COMPOSITION_CHANGE,
+					"This step receives a temporary value and can't change it. Return a new value instead",
+					value.span(),
+				);
+				return None;
+			}
 			signatures.push(step.clone());
 		}
 		Some(signatures)
@@ -432,9 +440,6 @@ impl<'tree> Checker<'tree> {
 					.collect();
 			}
 			let local = self.bind_argument(&mut body, expected, argument, &mut statements)?;
-			if step.mutates(0) {
-				body.locals[local.0 as usize].kind = LocalKind::Mutable;
-			}
 			let input = self.local_value(&mut body, local, at)?;
 			let callee = if entry.is_some() {
 				steps[i].clone()

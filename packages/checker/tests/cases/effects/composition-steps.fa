@@ -1,0 +1,18 @@
+-- The first step can change its argument. A following step receives a
+-- temporary value, so nobody could read what it changes.
+type Box = { value: Integer }
+
+function make = (value: Integer) => Box { value }
+function grow = (box: Box): Box mutates box.value => {
+	box.value += 1
+	Box { value = box.value }
+}
+function read = (box: Box): Integer => box.value
+
+function first = grow then read
+function second = make then grow then read -- error: FN092
+function run = () => {
+	let stored = make then grow -- error: FN092
+	mutable box = make(1)
+	console.log(first(box), stored(1).value)
+}

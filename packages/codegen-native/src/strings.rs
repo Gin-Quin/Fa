@@ -129,7 +129,7 @@ impl Body<'_, '_> {
 		let mut arguments = (operands.iter())
 			.map(|operand| match self.operand_type(operand) {
 				Type::String => self.text(operand),
-				Type::Array(_) => Ok(self.sequence(operand)?.0),
+				Type::Array(..) => Ok(self.sequence(operand)?.0),
 				_ => self.size(operand),
 			})
 			.collect::<Result<Vec<_>>>()?;

@@ -93,6 +93,8 @@ Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter w
 | Record | `{ x: Int53, y: Int53 }` | One value per field, in order |
 | Tuple | `(Int53, String)` | A record whose fields are named by their positions `0`, `1`, … |
 | Array | `Array<Int53>`, `Array<{ x: Int53 }?>`, `Array<Array<String>>` | Any number of values of one item type, in order |
+| Growing array | `GrowingArray<Int53>` | An array that only gains items, at its end. No item ever moves |
+| Inline array | `InlineArray<Int53, 4>` | An array of at most this many items. A new last item moves no other one |
 | Set | `Set<String>` | Unique items in insertion order |
 | Map | `Map<String, Int53>` | Key and value pairs in insertion order, one pair per key |
 | Function | `Function<(Int53, String): Boolean throws Check.Failed>` | A callable with these remaining parameters, result and optional error type |
@@ -123,6 +125,8 @@ A **tuple** is a record whose fields are named by their positions, `0`, `1`, …
 An object accepts another when each expected field finds a field of the same name whose type it accepts. This holds at every depth. The given object can have more fields and its fields can be in another order. Even an optional field must be present, though its value can be `none`. A tuple accepts only a tuple of the same length, item by item. An object never accepts a tuple, even when the object has no fields.
 
 An **array** accepts another array when its item type accepts the source item type by the field rule. The item type can be any type with values, including a union. A tuple and an array share a kind but neither accepts the other.
+
+The **storage** of an array (`Array`, `GrowingArray` or `InlineArray`) decides which changes leave its items in their places, and so which references survive them. It gives no kind of its own. A [store](../packages/ir/tests/programs/array-storages.ir) copies or moves the items into the storage of its destination. A borrowed argument stays where it stands, so it keeps its storage at every depth.
 
 A **table** is a set or a map. Its item type is the element type for a set and the tuple `(K, V)` for a map. Its key is the whole element or the first tuple item, respectively. Table stores require identical table types. Every key must support equality.
 
@@ -549,7 +553,7 @@ enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned }
 pinned     = identifier "=" integer
 flags      = "Fields" "{" [ flag_path { "," flag_path } ] "}"
 flag_path  = identifier { "." identifier }
-array_type = "Array" "<" type ">"
+array_type = ( "Array" | "GrowingArray" ) "<" type ">" | "InlineArray" "<" type "," integer ">"
 table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
 function_type = "Function" "<" "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
 input_type = [ mode ] type
@@ -701,7 +705,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `OverflowOnArithmeticOnly` | writes `or stop`, `or wrap`, `or saturate`, `or none` or `or round` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | names existing functions for direct calls, closures and module bindings. An indirect call requires a local of plain function type. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. A function argument follows the [rule of types](#23-types), including an object with more fields. A constant must be inside its range or belong to its enumeration. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A growing array accepts `array.push` alone. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. A function argument follows the [rule of types](#23-types), including an object with more fields. A borrowed one keeps the storage of its arrays. A constant must be inside its range or belong to its enumeration. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
@@ -888,7 +892,7 @@ Decided by Fable on 2026-12-20.
 - **The destination supplies the item type.** The same constructor walk feeds every operand to its slot, including zero operands for `array()`. The unary operation `length` gives an integer.
 - **Every index is proven.** A place holds positions and indices. The checker supplies signed bounds and failure paths. The interpreter verifies the selected alternative and the normalized position before entering an item.
 - **An array is a value.** The interpreter stores and meters item slots like record fields, shares the allocation and copies along a written path. A change of item type projects and verifies each item. Equality compares lengths and ordered contents. Both consoles and `to_text` use the same bracketed form and field quoting.
-- **Inline and growing arrays** use the initialized prefix of an ordinary array. The checker supplies capacity checks and rejects structural changes that move or remove an item of a growing array.
+- **Inline and growing arrays** are arrays with another storage, which holds the initialized items only. The checker supplies the capacity checks. `array.push` is the only array call that a growing array accepts. The interpreter and JavaScript treat every storage alike.
 
 ### Array operations
 

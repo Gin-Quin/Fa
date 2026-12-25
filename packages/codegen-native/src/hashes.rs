@@ -103,7 +103,7 @@ impl Writer<'_, '_> {
 					Ok(())
 				})?;
 			}
-			Type::Array(_) | Type::Bytes => {
+			Type::Array(..) | Type::Bytes => {
 				let length = self.length(address);
 				self.store(&length, &total);
 				self.each_position(&length, |writer, position| {

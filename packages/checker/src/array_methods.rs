@@ -256,7 +256,7 @@ impl<'tree> Checker<'tree> {
 			return Some(array.at(span));
 		}
 		self.check_order(method, id, span)?;
-		let ty = array.value_type();
+		let ty = self.types.ordered_array(array.value_type());
 		let local = body.temporary(span, ty)?;
 		let result = Value::new(ExpressionKind::Local(local), ty, span);
 		let operation = method.call(vec![result.clone()], Type::Void, span);

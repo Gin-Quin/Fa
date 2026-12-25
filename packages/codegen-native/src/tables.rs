@@ -23,7 +23,7 @@ impl Body<'_, '_> {
 		operands: &[Operand],
 		target: &Word,
 	) -> Result<()> {
-		let entries = Type::Array(Box::new(item_type(table).clone()));
+		let entries = Type::dynamic_array(item_type(table).clone());
 		let array = self.writer.temporary(&entries);
 		self.create_array(&entries, operands, &array)?;
 		let writer = &mut self.writer;

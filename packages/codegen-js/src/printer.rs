@@ -1662,7 +1662,7 @@ impl<'program> Printer<'program> {
 			if crate::translate::converts_number(from, target) {
 				return self.copy(place, target).0;
 			}
-			if let (Type::Array(given), Type::Array(expected)) = (from, target)
+			if let (Type::Array(given, _), Type::Array(expected, _)) = (from, target)
 				&& crate::translate::converts_fields(given, expected)
 			{
 				let item = self.parameter("item");

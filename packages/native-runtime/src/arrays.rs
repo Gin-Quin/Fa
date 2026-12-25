@@ -74,7 +74,8 @@ pub extern "C" fn fa_allocate_items(length: usize, item_size: usize) -> *mut u8 
 	}
 }
 
-/// Makes room for one more item at a position and gives its address. The room holds anything.
+/// Makes room for one more item at a position and gives its address. The room holds anything. A
+/// full block doubles, and the new one has room for `least_capacity` items at least.
 ///
 /// # Safety
 /// The array is live and its items have this size.
@@ -83,9 +84,10 @@ pub unsafe extern "C" fn fa_array_open(
 	array: &mut Array,
 	position: usize,
 	item_size: usize,
+	least_capacity: usize,
 ) -> *mut u8 {
 	if array.length == array.capacity {
-		let capacity = array.capacity.saturating_mul(2).max(4);
+		let capacity = array.capacity.saturating_mul(2).max(least_capacity);
 		// SAFETY: the array owns its block.
 		array.items = unsafe { fa_resize(array.items, size_of_items(capacity, item_size)) };
 		array.capacity = capacity;
@@ -195,7 +197,7 @@ mod tests {
 		for (position, &item) in items.iter().enumerate() {
 			// SAFETY: the room receives an item at once.
 			unsafe {
-				fa_array_open(&mut array, position, 4)
+				fa_array_open(&mut array, position, 4, 3)
 					.cast::<u32>()
 					.write(item)
 			};
@@ -231,7 +233,7 @@ mod tests {
 				expected.insert(position, 99);
 				let opened = changed(&given, |array| {
 					// SAFETY: the room receives an item at once.
-					unsafe { fa_array_open(array, position, 4).cast::<u32>().write(99) }
+					unsafe { fa_array_open(array, position, 4, 1).cast::<u32>().write(99) }
 				});
 				assert_eq!(opened, expected);
 				// SAFETY: the position is that of an item.
@@ -293,7 +295,7 @@ mod tests {
 		// SAFETY: an item without bytes needs no write.
 		unsafe {
 			for _ in 0..5 {
-				fa_array_open(&mut array, 0, 0);
+				fa_array_open(&mut array, 0, 0, 4);
 			}
 			fa_array_swap(&mut array, 0, 4, 0);
 			fa_array_reverse(&mut array, 0);

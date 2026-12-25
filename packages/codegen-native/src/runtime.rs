@@ -57,7 +57,8 @@ pub const RECURSIVE_EQUAL: Function = function(
 );
 
 pub const ALLOCATE_ITEMS: Function = function("fa_allocate_items", Some(POINTER), &[WORD, WORD]);
-pub const ARRAY_OPEN: Function = function("fa_array_open", Some(POINTER), &[POINTER, WORD, WORD]);
+pub const ARRAY_OPEN: Function =
+	function("fa_array_open", Some(POINTER), &[POINTER, WORD, WORD, WORD]);
 pub const ARRAY_CLOSE: Function = function("fa_array_close", None, &[POINTER, WORD, WORD]);
 pub const ARRAY_SWAP: Function = function("fa_array_swap", None, &[POINTER, WORD, WORD, WORD]);
 pub const ARRAY_REVERSE: Function = function("fa_array_reverse", None, &[POINTER, WORD]);

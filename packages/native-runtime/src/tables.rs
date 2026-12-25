@@ -142,7 +142,7 @@ pub unsafe extern "C" fn fa_table_push(table: &mut Table, hash: u64, item_size: 
 	let entry = fa_allocate(item_size);
 	// SAFETY: the room receives an address at once.
 	unsafe {
-		fa_array_open(&mut table.entries, position, size_of::<Entry>())
+		fa_array_open(&mut table.entries, position, size_of::<Entry>(), 4)
 			.cast::<Entry>()
 			.write(entry);
 	}

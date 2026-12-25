@@ -37,7 +37,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 | `"north"`, `"north" \| "south"`, `"auto" \| Integer` | `String`, `String`, `Int53 \| String`: a literal type is `String`, and the literals of a union are its one `String` alternative. |
 | `T?`, `Optional<T>`, `None` | `T?` with the IR type of `T`, read from the store of the checked program, and `None`: `Int8?`, `Int53?`, `Float64?` |
 | `type Color = Enum { red, green, blue }` | `Enum { red, green, blue }` with the names and integer values in declaration order. |
-| `Array<T>`, `GrowingArray<T>`, `InlineArray<T, …>` | `Array` of the item type, containing the initialized items. |
+| `Array<T>`, `GrowingArray<T>`, `InlineArray<T, …>` | The array of the same name, containing the initialized items. |
 | `Byte`, `Bytes` | `UInt8`, `Bytes` |
 | Named union members | A tag for each member. A literal member uses a transparent tag unless it is an error. |
 | Multiple object alternatives | One transparent tag per alternative, with the corresponding record as its data. |
@@ -168,9 +168,9 @@ A [narrowed field](../packages/lowering/tests/programs/optional_field.ir) follow
 
 **Item assignment and negative indices. Decided by Fable on 2026-12-20.** The checked path selects fields and indices with the same steps as a read. The [doubling loop](../packages/lowering/tests/programs/array_double.ir) writes directly to `items[index]`. Only the multiplication can overflow. The checker holds a computed index before the value, so [a field assignment and an update](../packages/lowering/tests/programs/array_field.ir) each call the index function once. The [last item](../packages/lowering/tests/programs/array_last.ir) uses ordinary `length` and `add` followed by a proven index. No bounds test or sign test remains.
 
-**[Inline arrays](../packages/lowering/tests/programs/inline_array.ir).** The two active engines need only the initialized items. An ordinary IR array stores this prefix. The checked program supplies each dynamic capacity test, the failure before publication and the constant obtained after evaluating a capacity receiver. Native inline storage belongs to the layout work at level 4.
+**[Inline arrays](../packages/lowering/tests/programs/inline_array.ir).** The IR array holds the initialized items and names the capacity, which only the native target uses. The checked program supplies each dynamic capacity test, the failure before publication and the constant obtained after evaluating a capacity receiver.
 
-**Growing arrays** keep the same representation as dynamic arrays. A store copies the initialized items according to the same rules. The checker has already ruled out changes that would move or remove an item.
+**Growing arrays** use the operations of dynamic arrays. `Array.from` and `GrowingArray.from` store the items [in the other storage](intermediate-representation.md#23-types). The checker has already ruled out changes that would move or remove an item.
 
 **[Bytes](../packages/lowering/tests/programs/bytes.ir).** `filled_bytes`, `to_bytes` and `bytes_to_array` give the result its own type. Length, slicing, iteration and checked item operations use the ordinary bounds. A path through a union can [select bytes explicitly](../packages/ir/tests/programs/bytes.ir) when an array or tuple is also present.
 

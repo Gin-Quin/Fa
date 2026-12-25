@@ -389,7 +389,7 @@ impl<'run> Datum<'run> {
 			(Self::Record(left, first), Self::Record(right, second))
 				if one.kind() == other.kind() =>
 			{
-				if matches!(left, Type::Array(_) | Type::Bytes) {
+				if matches!(left, Type::Array(..) | Type::Bytes) {
 					if first.value.len() != second.value.len() {
 						return false;
 					}
@@ -657,7 +657,7 @@ impl Datum<'_> {
 				continue;
 			}
 			let (open, close, names) = match shape {
-				Type::Array(_) | Type::Set(_) | Type::Map(_) | Type::Bytes => ("[", "]", None),
+				Type::Array(..) | Type::Set(_) | Type::Map(_) | Type::Bytes => ("[", "]", None),
 				Type::Record(fields) if fields.iter().all(fa_ir::Field::is_private) => {
 					output.write_str("{}")?;
 					continue;
@@ -952,7 +952,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				if !shape.accepts(source) {
 					return Err(self.outside(&value, expected));
 				}
-				if let Type::Array(item) = shape {
+				if let Type::Array(item, _) = shape {
 					return self.record(
 						shape,
 						record
@@ -1939,7 +1939,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			&& let (Some(fields), Some(view)) = (full.fields(), shape.fields())
 		{
 			// A narrower item type allows changes of the items, never of the array itself.
-			if let Type::Array(_) = full {
+			if let Type::Array(..) = full {
 				if original.value.len() != updated.value.len() {
 					return Err(self.internal_error("a narrower view changed an array's length"));
 				}

@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: GrowingArray<Int53> = array(1)
+	local last: Int53? = call array.pop(items)
+}

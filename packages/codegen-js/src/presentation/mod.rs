@@ -41,7 +41,7 @@ fn has_parts(value_type: &Type) -> bool {
 		matches!(
 			alternative,
 			Type::Record(_)
-				| Type::Array(_)
+				| Type::Array(..)
 				| Type::Set(_)
 				| Type::Map(_)
 				| Type::Tagged(_)

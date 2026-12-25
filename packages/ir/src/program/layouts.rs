@@ -69,7 +69,7 @@ impl Layouts {
 		loop {
 			let mut changed = false;
 			for (i, ty) in self.0.iter().enumerate() {
-				if !matches!(ty, Type::Record(_) | Type::Tagged(_) | Type::Array(_)) {
+				if !matches!(ty, Type::Record(_) | Type::Tagged(_) | Type::Array(..)) {
 					return false;
 				}
 				if !ready[i] && finite(ty, &ready) {
@@ -96,7 +96,7 @@ impl Recursive {
 		// During construction the unlinked layout has no type context.
 		// Union order is established again when attaching it.
 		match self.0.table.0.get(self.index()) {
-			Some(ty @ (Type::Record(_) | Type::Tagged(_) | Type::Array(_))) => ty.kind(),
+			Some(ty @ (Type::Record(_) | Type::Tagged(_) | Type::Array(..))) => ty.kind(),
 			_ => Some(Kind::Object),
 		}
 	}
@@ -104,7 +104,7 @@ impl Recursive {
 	fn expand(&self) -> &Type {
 		self.0.expanded.get_or_init(|| {
 			let table = &self.0.table;
-			let Some(ty @ (Type::Record(_) | Type::Tagged(_) | Type::Array(_))) =
+			let Some(ty @ (Type::Record(_) | Type::Tagged(_) | Type::Array(..))) =
 				table.0.get(self.index())
 			else {
 				return Type::Never;
@@ -150,7 +150,7 @@ impl Type {
 					field.value_type.attach(layouts);
 				}
 			}
-			Self::Array(item) | Self::Set(item) | Self::Map(item) => item.attach(layouts),
+			Self::Array(item, _) | Self::Set(item) | Self::Map(item) => item.attach(layouts),
 			Self::Function(f) => {
 				for parameter in &mut f.parameters {
 					parameter.value_type.attach(layouts);

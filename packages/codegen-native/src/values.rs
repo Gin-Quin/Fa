@@ -23,7 +23,7 @@ impl Body<'_, '_> {
 				Type::Record(fields) => self.store_fields(operands, fields, &start),
 				Type::Tagged(member) => (operands.iter().zip(member.data()))
 					.try_for_each(|(operand, data)| self.store_operand(operand, data, &start)),
-				Type::Array(_) => self.create_array(record.value_type, operands, &start),
+				Type::Array(..) => self.create_array(record.value_type, operands, &start),
 				table => self.create_table(table, operands, &start),
 			};
 		}

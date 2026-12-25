@@ -87,7 +87,7 @@ fn outside_int53(value_type: &Type) -> bool {
 		Type::Selection(selection) => {
 			outside_int53(&selection.owner) || outside_int53(&selection.item)
 		}
-		Type::Array(item) | Type::Set(item) | Type::Map(item) => outside_int53(item),
+		Type::Array(item, _) | Type::Set(item) | Type::Map(item) => outside_int53(item),
 		Type::Function(signature) => signature
 			.parameters
 			.iter()

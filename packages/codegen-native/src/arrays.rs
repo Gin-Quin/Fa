@@ -135,11 +135,12 @@ impl<'a> Body<'_, 'a> {
 		let array = writer.payload(array_type, &address);
 		match (change.method, indices.as_slice(), new) {
 			(Builtin::ArrayPush, [], Some(new)) => {
-				let end = writer.length(&array);
-				writer.insert(item, array, end, &new);
+				let place = writer.push(item, &array);
+				writer.copy_bytes(&new, &place, Layout::of(item).size);
 			}
 			(Builtin::ArrayInsert, [index], Some(new)) => {
-				writer.insert(item, array, index.clone(), &new);
+				let place = writer.insert(item, &array, index);
+				writer.copy_bytes(&new, &place, Layout::of(item).size);
 			}
 			(Builtin::ArrayDelete | Builtin::ArrayTake, [index], _) => {
 				writer.remove(item, &array, index, result)?;
@@ -171,6 +172,32 @@ impl<'a> Body<'_, 'a> {
 		Ok(())
 	}
 
+	/// The names of the flags that are set, bit zero first.
+	pub fn flag_names(&mut self, operand: &Operand, to: &Type, target: &Word) -> Result<()> {
+		let value_type = self.operand_type(operand);
+		let Type::Fields(names) = &value_type else {
+			unreachable!("validated flags")
+		};
+		let flags = self.read(operand, &value_type)?;
+		let texts = Type::Array(Box::new(Type::String));
+		self.store_new(&texts, to, target, |body, array| {
+			let writer = &mut body.writer;
+			writer.create_items(&Type::String, &Word::new(WORD, 0), array);
+			(names.iter().enumerate()).try_for_each(|(bit, name)| {
+				let shifted = writer.result(flags.machine, format_args!("lshr {flags}, {bit}"));
+				let is_set = writer.result(BOOLEAN, format_args!("trunc {shifted} to i1"));
+				writer.choose(is_set, |writer, is_set| {
+					if is_set {
+						let text = writer.module.text(name);
+						let place = writer.push(&Type::String, array);
+						writer.store(&text, &place);
+					}
+					Ok(())
+				})
+			})
+		})
+	}
+
 	/// Gives the text, or the position of the first byte that is not UTF-8.
 	pub fn decode_utf8(&mut self, bytes: &Operand, to: &Type, target: &Word) -> Result<()> {
 		let (bytes, _) = self.sequence(bytes)?;
@@ -178,16 +205,13 @@ impl<'a> Body<'_, 'a> {
 		let position = writer.temporary(&POSITION);
 		let text = writer.compute(&runtime::DECODE_UTF8, &[bytes, position.clone()]);
 		let valid = writer.result(BOOLEAN, format_args!("icmp ne {text}, null"));
-		let [success, failure, end] = [(); 3].map(|()| writer.label());
-		writer.branch(&valid, &success, &failure);
-		writer.place(&success);
-		writer.store_as(text, &Type::String, to, target)?;
-		writer.jump(&end);
-		writer.place(&failure);
-		let position = writer.load(WORD, &position);
-		writer.store_as(position, &POSITION, to, target)?;
-		writer.place(&end);
-		Ok(())
+		writer.choose(valid, |writer, valid| {
+			if valid {
+				return writer.store_as(text.clone(), &Type::String, to, target);
+			}
+			let position = writer.load(WORD, &position);
+			writer.store_as(position, &POSITION, to, target)
+		})
 	}
 
 	pub fn create_array(&mut self, item: &Type, operands: &[Operand], target: &Word) -> Result<()> {
@@ -248,10 +272,16 @@ impl Writer<'_, '_> {
 		})
 	}
 
-	/// Moves the item at `new` into the array.
-	fn insert(&mut self, item: &Type, array: Word, position: Word, new: &Word) {
-		let place = self.compute(&runtime::ARRAY_OPEN, &[array, position, size(item)]);
-		self.copy_bytes(new, &place, Layout::of(item).size);
+	/// The place of a new last item, which holds anything.
+	fn push(&mut self, item: &Type, array: &Word) -> Word {
+		let end = self.length(array);
+		self.insert(item, array, &end)
+	}
+
+	/// The place of a new item before the one at a position. It holds anything.
+	fn insert(&mut self, item: &Type, array: &Word, position: &Word) -> Word {
+		let arguments = [array.clone(), position.clone(), size(item)];
+		self.compute(&runtime::ARRAY_OPEN, &arguments)
 	}
 
 	/// Takes an item out of an array: for `result`, or to release it.
@@ -275,19 +305,18 @@ impl Writer<'_, '_> {
 	/// Takes the last item out, or gives `none`. A type without `none` proves that there is one.
 	fn pop(&mut self, item: &Type, array: &Word, to: &Type, target: &Word) -> Result<()> {
 		let length = self.length(array);
-		let [some, empty, end] = [(); 3].map(|()| self.label());
-		if to.has_none() {
-			let holds = self.result(BOOLEAN, format_args!("icmp ne {length}, 0"));
-			self.branch(&holds, &some, &empty);
-			self.place(&empty);
-			self.store_empty(&Type::None, to, target)?;
-			self.jump(&end);
-		}
-		self.place(&some);
 		let last = self.result(WORD, format_args!("sub {length}, 1"));
-		self.remove(item, array, &last, Some((to, target)))?;
-		self.place(&end);
-		Ok(())
+		if !to.has_none() {
+			return self.remove(item, array, &last, Some((to, target)));
+		}
+		let is_empty = self.result(BOOLEAN, format_args!("icmp eq {length}, 0"));
+		self.choose(is_empty, |writer, is_empty| {
+			if is_empty {
+				writer.store_empty(&Type::None, to, target)
+			} else {
+				writer.remove(item, array, &last, Some((to, target)))
+			}
+		})
 	}
 
 	/// The order of two items of a sorted array: negative, zero or positive.
@@ -368,12 +397,13 @@ impl Writer<'_, '_> {
 		self.print_literal("[");
 		let length = self.length(array);
 		self.each_position(&length, |writer, position| {
-			let [separate, print] = [(); 2].map(|()| writer.label());
-			let first = writer.result(BOOLEAN, format_args!("icmp eq {position}, 0"));
-			writer.branch(&first, &print, &separate);
-			writer.place(&separate);
-			writer.print_literal(", ");
-			writer.place(&print);
+			let is_first = writer.result(BOOLEAN, format_args!("icmp eq {position}, 0"));
+			writer.choose(is_first, |writer, is_first| {
+				if !is_first {
+					writer.print_literal(", ");
+				}
+				Ok(())
+			})?;
 			let place = writer.item(array, item, position);
 			writer.print(Context::Inside, item, &place)
 		})?;

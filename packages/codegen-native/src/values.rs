@@ -40,7 +40,7 @@ impl Body<'_, '_> {
 					let result = self.call(call, None)?.expect("a result");
 					return self.writer.store_as(result, from, to, target);
 				}
-				self.store_result(from, to, target, |body, place| {
+				self.store_new(from, to, target, |body, place| {
 					body.call(call, Some(place)).map(|_| ())
 				})
 			}
@@ -72,6 +72,11 @@ impl Body<'_, '_> {
 				right,
 				..
 			} => self.find_text(*operator, [left, right], to, target),
+			Value::Unary {
+				operator: UnaryOperator::FlagNames,
+				operand,
+				..
+			} => self.flag_names(operand, to, target),
 			Value::Unary {
 				operator: UnaryOperator::ToBytes | UnaryOperator::BytesToArray,
 				operand,
@@ -117,23 +122,6 @@ impl Body<'_, '_> {
 		}
 	}
 
-	/// Writes a result of type `from`, which `write` gives, as a value of `to`.
-	pub fn store_result(
-		&mut self,
-		from: &Type,
-		to: &Type,
-		target: &Word,
-		write: impl FnOnce(&mut Self, &Word) -> Result<()>,
-	) -> Result<()> {
-		if from == to {
-			return write(self, target);
-		}
-		let result = self.writer.temporary(from);
-		write(self, &result)?;
-		(self.writer).transfer(Transfer::Move, from, &result, to, target)?;
-		self.writer.release(from, &result)
-	}
-
 	/// The result of an operation, or `none` when it does not fit.
 	fn store_tested(&mut self, operation: &Operation, to: &Type, target: &Word) -> Result<()> {
 		let range = to.integer_range().expect("validated destination");
@@ -145,6 +133,24 @@ impl Body<'_, '_> {
 				writer.store_empty(&Type::None, to, target)
 			}
 		})
+	}
+
+	/// Gives a new value of `from` to a place of type `to`. `write` writes it at the address that it
+	/// receives.
+	pub fn store_new(
+		&mut self,
+		from: &Type,
+		to: &Type,
+		target: &Word,
+		write: impl FnOnce(&mut Self, &Word) -> Result<()>,
+	) -> Result<()> {
+		if from == to {
+			return write(self, target);
+		}
+		let value = self.writer.temporary(from);
+		write(self, &value)?;
+		(self.writer).transfer(Transfer::Move, from, &value, to, target)?;
+		self.writer.release(from, &value)
 	}
 
 	/// The result of an operation on scalars, with its own type.

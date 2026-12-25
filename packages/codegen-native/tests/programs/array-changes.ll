@@ -114,15 +114,15 @@ define internal void @"fa.main"() #0 {
 	call void @fa_array_close(ptr %"items", i64 1, i64 8)
 	%.19 = getelementptr inbounds i8, ptr %"items", i64 8
 	%.20 = load i64, ptr %.19
-	%.24 = icmp ne i64 %.20, 0
-	br i1 %.24, label %.21, label %.22
-.22:
+	%.21 = sub i64 %.20, 1
+	%.22 = icmp eq i64 %.20, 0
+	br i1 %.22, label %.23, label %.24
+.23:
 	store i8 1, ptr %"last"
-	br label %.23
-.21:
-	%.25 = sub i64 %.20, 1
+	br label %.25
+.24:
 	%.26 = load ptr, ptr %"items"
-	%.27 = getelementptr inbounds ptr, ptr %.26, i64 %.25
+	%.27 = getelementptr inbounds ptr, ptr %.26, i64 %.21
 	%.28 = load ptr, ptr %.27
 	call void @llvm.memset.p0.i64(ptr %.27, i8 0, i64 8, i1 false)
 	store i8 0, ptr %"last"
@@ -130,9 +130,9 @@ define internal void @"fa.main"() #0 {
 	store ptr %.28, ptr %.29
 	%.30 = load ptr, ptr %.27
 	call void @fa_text_release(ptr %.30)
-	call void @fa_array_close(ptr %"items", i64 %.25, i64 8)
-	br label %.23
-.23:
+	call void @fa_array_close(ptr %"items", i64 %.21, i64 8)
+	br label %.25
+.25:
 	call void @fa_array_sort(ptr %"items", i64 8, ptr @"order String")
 	%.31 = load ptr, ptr %"items"
 	%.32 = getelementptr inbounds ptr, ptr %.31, i64 0

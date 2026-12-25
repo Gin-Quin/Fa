@@ -138,7 +138,7 @@ impl Body<'_, '_> {
 			let result = self.writer.compute(function, &arguments);
 			return self.writer.store_as(result, &from, to, target);
 		}
-		self.store_result(&from, to, target, |body, place| {
+		self.store_new(&from, to, target, |body, place| {
 			arguments.push(place.clone());
 			body.writer.call(function, &arguments);
 			Ok(())

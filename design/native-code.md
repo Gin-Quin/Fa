@@ -49,7 +49,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Member with data | Its data |
 | Union | `{ tag, payload }`. The tag is an `i8`, the position of the alternative in [kind order](intermediate-representation.md#23-types). The payload has the size and alignment of the largest alternative. |
 | Array, `Bytes` | `{ items, length, capacity }`, with the items side by side |
-| Set, map | An array of entries in insertion order and its index of hashes |
+| Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |
 | Function | `{ code, environment }` |
 | `Rec<n>` | A pointer to a heap block that holds the entry `n` of the layout table |
 
@@ -89,6 +89,10 @@ A new empty array has no block. Another new array and a copy take a block of the
 A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity of zero. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
 
 Generated code finds, copies, moves, releases and compares the items. The runtime moves them as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
+
+### Sets and maps
+
+Each entry has a block of its own, which never moves: a [reference to a value](../documentation/collections/maps.md) survives the insertion and the removal of other keys. The table keeps the addresses of its entries in insertion order, as an array does, so a position finds an entry directly and a removal shifts addresses only. An index gives the position of a key from its hash. The hash and the equality of a key are type functions.
 
 ### Unions
 

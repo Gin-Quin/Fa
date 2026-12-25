@@ -13,7 +13,7 @@ pub struct Function {
 	stops: bool,
 }
 
-const WORD: Machine = Machine::Integer(64);
+pub const WORD: Machine = Machine::Integer(64);
 const POINTER: Machine = Machine::Pointer;
 
 const fn function(
@@ -35,6 +35,10 @@ const fn stop(name: &'static str, parameters: &'static [Machine]) -> Function {
 		..function(name, None, parameters)
 	}
 }
+
+pub const RELEASE: Function = function("fa_release", None, &[POINTER]);
+
+pub const ALLOCATE_ITEMS: Function = function("fa_allocate_items", Some(POINTER), &[WORD, WORD]);
 
 pub const TEXT_COPY: Function = function("fa_text_copy", Some(POINTER), &[POINTER]);
 pub const TEXT_RELEASE: Function = function("fa_text_release", None, &[POINTER]);

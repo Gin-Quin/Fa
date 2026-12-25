@@ -112,6 +112,7 @@ impl Writer<'_, '_> {
 			Type::Tagged(member) => {
 				(member.data().into_iter()).try_for_each(|data| self.release(data, address))
 			}
+			Type::Array(_) | Type::Bytes => self.release_items(value_type, address),
 			_ => unsupported(format_args!("the release of {value_type}")),
 		}
 	}
@@ -187,6 +188,9 @@ impl Writer<'_, '_> {
 				(Some(given), Some(data)) => self.transfer(transfer, given, source, data, target),
 				_ => Ok(()),
 			},
+			(Type::Array(_), Type::Array(_)) | (Type::Bytes, Type::Bytes) => {
+				self.transfer_items(transfer, from, source, to, target)
+			}
 			_ => unsupported(format_args!("storing {from} in {to}")),
 		}
 	}

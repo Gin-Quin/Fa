@@ -1,6 +1,8 @@
 //! The operations of the IR: the right side of a declaration or of an assignment.
 
-use fa_ir::{BinaryOperator, Constant, Operand, Overflow, Range, Type, UnaryOperator, Value};
+use fa_ir::{
+	BinaryOperator, Callee, Constant, Operand, Overflow, Range, Type, UnaryOperator, Value,
+};
 
 use crate::function::Body;
 use crate::layout::{Layout, Number, field_offset, payload_offset};
@@ -21,19 +23,21 @@ impl Body<'_, '_> {
 				start = self.writer.offset(target, payload_offset(to));
 			}
 			return match record.value_type {
-				Type::Record(fields) => {
-					(operands.iter().enumerate()).try_for_each(|(index, operand)| {
-						let place = self.writer.offset(&start, field_offset(fields, index));
-						self.store_operand(operand, &fields[index].value_type, &place)
-					})
-				}
+				Type::Record(fields) => moves_last(operands).try_for_each(|(index, operand)| {
+					let place = self.writer.offset(&start, field_offset(fields, index));
+					self.store_operand(operand, &fields[index].value_type, &place)
+				}),
 				Type::Tagged(member) => (operands.iter().zip(member.data()))
 					.try_for_each(|(operand, data)| self.store_operand(operand, data, &start)),
+				Type::Array(item) => self.create_array(item, operands, &start),
 				other => unsupported(format_args!("a new {other}")),
 			};
 		}
 		match value {
 			Value::Use(operand) => self.store_operand(operand, to, target),
+			Value::Call(call) if let Callee::Builtin(builtin) = call.callee => {
+				unsupported(format_args!("the call {builtin:?}"))
+			}
 			Value::Call(call) => {
 				let from = self.result_type(call);
 				if from == to {
@@ -87,6 +91,7 @@ impl Body<'_, '_> {
 						Type::String,
 					))
 				}
+				UnaryOperator::Length => self.length(operand),
 				UnaryOperator::Negate => {
 					let zero = Operand::Constant(Constant::Integer(0.into()));
 					self.arithmetic(to, BinaryOperator::Subtract, &zero, operand, overflow)
@@ -228,6 +233,16 @@ impl Body<'_, '_> {
 		let value = self.read(operand, &value_type)?;
 		self.writer.print(value, &value_type)
 	}
+}
+
+/// The operands of a constructor with their positions. A move empties a place that another operand
+/// can still read, so it waits for the reads.
+pub fn moves_last(operands: &[Operand]) -> impl Iterator<Item = (usize, &Operand)> {
+	let moves = |expected| {
+		(operands.iter().enumerate())
+			.filter(move |(_, operand)| matches!(operand, Operand::Move(_)) == expected)
+	};
+	moves(false).chain(moves(true))
 }
 
 /// The test of LLVM for a comparison of integers.

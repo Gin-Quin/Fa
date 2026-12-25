@@ -196,4 +196,5 @@ Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed L
 - **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library a small program stays under 25 KB, of which 12 KB print the exact result of an overflow.
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
+- **One width for float operations.** Each one computes in `double` and rounds once for a `Float32` destination, as the IR [defines it](intermediate-representation.md#25-values). LLVM takes the 32-bit instructions that give the same bits. A power goes through the runtime, because LLVM would replace a square by a product whose last bit can differ.
 - **Reference counts only for what never changes**: text, big integers and the environments of closures. Everything else can change in place, so a copy of it is a real copy.

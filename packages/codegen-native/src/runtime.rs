@@ -15,6 +15,7 @@ pub struct Function {
 
 pub const WORD: Machine = Machine::Integer(64);
 const POINTER: Machine = Machine::Pointer;
+const FLOAT: Machine = Machine::Double;
 /// `fa_operations::integers::Operator`.
 pub const OPERATOR: Machine = Machine::Integer(32);
 
@@ -71,11 +72,21 @@ pub const PRINT_QUOTED_TEXT: Function = function("fa_print_quoted_text", None, &
 pub const PRINT_INTEGER: Function = function("fa_print_integer", None, &[WORD]);
 pub const PRINT_WIDE_INTEGER: Function = function("fa_print_wide_integer", None, &[POINTER]);
 pub const PRINT_FIELDS: Function = function("fa_print_fields", None, &[POINTER, POINTER, WORD]);
+pub const PRINT_FLOAT: Function = function("fa_print_float", None, &[FLOAT]);
+pub const PRINT_SINGLE: Function = function("fa_print_single", None, &[FLOAT]);
+pub const PRINT_PERCENTAGE: Function = function("fa_print_percentage", None, &[FLOAT]);
 pub const PRINTED_TEXT: Function = function("fa_printed_text", Some(POINTER), &[]);
 pub const WRITE_LINE: Function = function("fa_write_line", None, &[BOOLEAN]);
 
 pub const POWER: Function = function("fa_power", None, &[POINTER; 3]);
 pub const POWER_MODULO: Function = function("fa_power_modulo", None, &[POINTER; 4]);
+
+pub const FLOAT_FLOOR_DIVIDE: Function =
+	function("fa_float_floor_divide", Some(FLOAT), &[FLOAT, FLOAT]);
+pub const FLOAT_FLOOR_REMAINDER: Function =
+	function("fa_float_floor_remainder", Some(FLOAT), &[FLOAT, FLOAT]);
+pub const FLOAT_POWER: Function = function("fa_float_power", Some(FLOAT), &[FLOAT, FLOAT]);
+pub const PARSE_FLOAT: Function = function("fa_parse_float", Some(BOOLEAN), &[POINTER, POINTER]);
 
 pub const STOP: Function = stop("fa_stop", &[POINTER, POINTER]);
 pub const ASSERTION_FAILED: Function = stop("fa_assertion_failed", &[POINTER, BOOLEAN]);

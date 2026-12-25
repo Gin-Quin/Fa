@@ -2,6 +2,7 @@
 
 use fa_ir::{BinaryOperator, Type};
 
+use crate::floats::is_float;
 use crate::integers::hull;
 use crate::layout::{Layout, Number, field_offset, integers};
 use crate::llvm::{BOOLEAN, Word};
@@ -119,6 +120,12 @@ impl Writer<'_, '_> {
 			];
 			return Ok(self.compare_words(operator, common.signed, &sides));
 		}
+		if types.into_iter().all(is_float) {
+			let sides = sides.map(|side| self.widen(side));
+			let test = float_condition(operator);
+			let test = format_args!("fcmp {test} {}, {}", sides[0], sides[1].name);
+			return Ok(self.result(BOOLEAN, test));
+		}
 		match types {
 			[Type::Boolean, Type::Boolean] => Ok(self.compare_words(operator, false, &sides)),
 			[Type::String, Type::String] => Ok(self.compare_texts(operator, &sides)),
@@ -161,6 +168,20 @@ fn comparable<'a>(left: &'a Type, right: &'a Type) -> impl Iterator<Item = (&'a 
 			matches!(pair, (Type::Integer(_), Type::Integer(_)))
 				|| left.shared(right).any(|shared| shared == pair)
 		})
+}
+
+/// The test of LLVM for a comparison of floats. With NaN only `not_equal` holds.
+fn float_condition(operator: BinaryOperator) -> &'static str {
+	use BinaryOperator::*;
+	match operator {
+		Equal => "oeq",
+		NotEqual => "une",
+		Less => "olt",
+		LessOrEqual => "ole",
+		Greater => "ogt",
+		GreaterOrEqual => "oge",
+		_ => unreachable!("a comparison"),
+	}
 }
 
 /// The test of LLVM for a comparison of integers.

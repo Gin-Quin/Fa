@@ -204,7 +204,7 @@ The [ownership pass](lowering.md#5-ownership) of the lowering writes every trans
 | Owned | `own x: T` | `local x: T` | Holds the only claim to its value. It can be moved, and [cleanup](#cleanup) can be registered on it. |
 | Borrowed | `x: T` | `borrow x: T = place` | Reads storage owned elsewhere. A local borrow also writes through to its owner when that owner can be written. |
 | Mutable | `mut x: T` | `mut x: T = module 0` | Shares the storage of a caller's argument or of an [exposed module value](../conformance/ir/level-3/mutable-module.ir). Every write is visible to its owner, also when the call fails. |
-| View | | `view x: T = place` | A read-only observation in another type, such as [a record with fewer fields](../conformance/ir/level-3/project.ir). The source keeps its obligations, hidden fields included. |
+| View | | `view x: T = place` | A read-only observation in another type, such as [a record with fewer fields](../conformance/ir/level-3/project.ir). The source keeps its obligations, hidden fields included, and does not change while the view is read. |
 
 ##### Operands
 

@@ -39,7 +39,10 @@ pub(super) fn insert(program: &mut Program, notes: &[Notes], types: &Types) {
 				}
 			})
 			.collect();
-		if destructors.iter().all(Option::is_none) {
+		// A narrower type can take the last owner and still leave its resources behind.
+		if destructors.iter().all(Option::is_none)
+			&& notes.statements.iter().all(|site| site.omitted.is_empty())
+		{
 			continue;
 		}
 		for (destructor, local) in destructors.iter_mut().zip(&function.locals) {

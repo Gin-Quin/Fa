@@ -1,0 +1,24 @@
+-- The only owner of a function goes to a type without its resources, which end there.
+type Handle = { id: Integer, name: String, function destroy = (self) => console.log("drop", self.id) }
+type Name = { name: String }
+type Box = { handles: Array<Handle>, label: String }
+type Names = { handles: Array<Name>, label: String }
+
+function names = (): Array<Name> => {
+	let handles = [Handle { id = 1, name = "a" }]
+	handles
+}
+function box = (id: Integer) => Box { handles = [Handle { id, name = "b" }], label = "box" }
+function open = (): Names => box(2)
+
+console.log(names())
+console.log(open())
+let last: Names = box(3)
+console.log(last)
+
+-- prints: drop 1
+-- prints: [{ name = "a" }]
+-- prints: drop 2
+-- prints: { handles = [{ name = "b" }], label = "box" }
+-- prints: drop 3
+-- prints: { handles = [{ name = "b" }], label = "box" }

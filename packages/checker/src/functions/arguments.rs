@@ -376,10 +376,7 @@ impl<'tree> Checker<'tree> {
 		let borrow = |checker: &Self, position, value: &Value| {
 			// A later callback can add writes to an earlier parameter.
 			if has_callback
-				&& matches!(
-					value.value_type(),
-					Type::Object(_) | Type::Array(_) | Type::Table(_) | Type::Union(_)
-				)
+				&& checker.has_places(value.value_type())
 				&& crate::iteration::place_root(&value.expression).is_some()
 			{
 				return true;

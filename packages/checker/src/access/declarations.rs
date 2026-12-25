@@ -46,10 +46,8 @@ impl<'tree> Checker<'tree> {
 				}
 				if !reference
 					&& matches!(root, Root::Parameter(_) | Root::Requirement(_))
-					&& !matches!(
-						ty,
-						Type::Object(_) | Type::Array(_) | Type::Table(_) | Type::Union(_)
-					) {
+					&& !self.has_places(ty)
+				{
 					self.error(
 						codes::FLAT_PARAMETER,
 						"A scalar parameter is read-only. Return its new value instead",
@@ -199,6 +197,9 @@ impl<'tree> Checker<'tree> {
 					.find(|f| f.name == *name)?
 					.value_type,
 			),
+			(Type::Tagged(id), Step::Field(_)) => {
+				self.step_type(Type::Object(self.object_payload(id)?), step)
+			}
 			(Type::Array(id), Step::Item(_)) => Some(self.types.item_type(id)),
 			(Type::Table(id), Step::Item(_)) => Some(self.types.map_pair(id)?.1),
 			(Type::Array(_) | Type::Table(_), Step::Count | Step::Capacity) => {

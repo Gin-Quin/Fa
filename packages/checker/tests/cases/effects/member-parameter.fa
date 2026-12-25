@@ -1,0 +1,25 @@
+type Shape = Union { Circle = { tags: Array<String>, radius: Integer }, Square = { side: Integer } }
+function clearTags = (item: Shape.Circle) mutates item.tags => { item.tags.clear() }
+function wrong = (item: Shape.Circle) mutates item.radius => {
+	item.tags.clear() -- error: EFF004
+}
+function unknown = (item: Shape.Circle) mutates item.label => { -- error: EFF008
+	item.radius += 1
+}
+type Id = Union { User = String, Guest = { number: Integer } }
+function rename = (id: Id.User) mutates id => { -- error: EFF005
+	console.log("a")
+}
+function read = (shape: Shape.Circle) => {
+	clearTags(shape) -- error: EFF007
+}
+function select = (shapes: Array<Shape>) throws IndexError mutates shapes => {
+	use shape = try shapes[0]
+	if shape is Shape.Circle {
+		use tag = try shape.tags[0]
+		use tags = shape.tags
+		clearTags(shape)
+		console.log(tags, shape.radius)
+		console.log(tag) -- error: REF001
+	}
+}

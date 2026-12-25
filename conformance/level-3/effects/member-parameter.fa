@@ -1,0 +1,32 @@
+-- A parameter typed by a union member with fields is changed from the inside,
+-- like an object. The union keeps the member.
+type Shape = Union {
+	Circle = { label: String }
+	Square = { side: Integer, names: Array<String> }
+}
+function grow = (square: Shape.Square) mutates square => {
+	square.side += 1
+	square.names.push("n{square.side}")
+}
+function widen = (square: Shape.Square) mutates square.side => { square.side *= 10 }
+function twice = (square: Shape.Square) mutates square => {
+	grow(square)
+	widen(square)
+	grow(square)
+}
+
+mutable shape: Shape = Shape.Square { side = 1, names = [] }
+if shape is Shape.Square {
+	twice(shape)
+	console.log(shape.side, shape.names) -- prints: 21 ["n2", "n21"]
+}
+
+mutable shapes: Array<Shape> = [
+	Shape.Circle { label = "a" }
+	Shape.Square { side = 1, names = [] }
+]
+for one in shapes {
+	if one is Shape.Square { twice(one) }
+}
+console.log(shapes)
+-- prints: [Shape.Circle { label = "a" }, Shape.Square { side = 21, names = ["n2", "n21"] }]

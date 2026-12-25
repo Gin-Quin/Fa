@@ -308,6 +308,10 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Type, Change)> {
 		let mut change = Change::Replace;
 		for (depth, step) in effect.path.iter().enumerate() {
+			if let Type::Tagged(id) = ty {
+				path.push(PathStep::Field(ty, 0));
+				ty = Type::Object(self.object_payload(id)?);
+			}
 			// Earlier indices only select the collection. Deletion affects
 			// the final index, never its parent in a nested collection.
 			let remove = effect.invalidates && depth + 1 == effect.path.len();

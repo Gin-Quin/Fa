@@ -1,0 +1,23 @@
+-- The same fields in another order make another type, as does another recursive type with the same
+-- fields. A function cannot store one where the caller holds the other.
+type Stored = { count: Integer, name: String }
+type Written = { name: String, count: Integer }
+type Tree = { name: String, children: Array<Tree> }
+type Plant = { name: String, children: Array<Plant> }
+
+function add = (items: Array<Written>) mutates items => {
+	items.push({ name = "new", count = 2 })
+}
+function fill = (holder: { item: Written? }) mutates holder => {
+	holder.item = { name = "new", count = 2 }
+}
+function grow = (tree: Tree) mutates tree => {
+	tree.children.push({ name = "leaf", children = [] })
+}
+
+mutable items = [Stored { count = 1, name = "a" }]
+add(items) -- error: EF004
+mutable holder: { item: Stored? } = { item = none }
+fill(holder) -- error: EF004
+mutable plant = Plant { name = "root", children = [] }
+grow(plant) -- error: EF004

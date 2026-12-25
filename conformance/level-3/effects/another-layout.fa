@@ -1,0 +1,15 @@
+-- A function changes one field of a record whatever the order of its fields. It adds an item
+-- when the fields come in the same order.
+type Stored = { count: Integer, name: String }
+type Written = { name: String, count: Integer }
+type Same = { count: Integer, name: String }
+
+function rename = (item: Written) mutates item => { item.name += "!" }
+function append = (items: Array<Same>) mutates items => { items.push({ name = "new", count = 2 }) }
+
+mutable item = Stored { count = 1, name = "a" }
+rename(item)
+console.log(item) -- prints: { count = 1, name = "a!" }
+mutable items = [item]
+append(items)
+console.log(items) -- prints: [{ count = 1, name = "a!" }, { count = 2, name = "new" }]

@@ -209,8 +209,7 @@ impl Checker<'_> {
 		if stored == written {
 			return Some(());
 		}
-		let message = if self.types.accepts(stored, written) && self.types.accepts(written, stored)
-		{
+		let message = if self.types.same_storage(stored, written) {
 			if self.types.cleanup_projection(stored, written) == Cleanup::Same
 				&& self.types.cleanup_projection(written, stored) == Cleanup::Same
 			{

@@ -1,0 +1,24 @@
+-- An expression body infers its effects. A write through a narrowed union
+-- changes the union of the parameter, whichever alternative a caller passes.
+type Shape = Union { Circle = { size: Integer }, Square = { size: Integer, side: Integer } }
+function widen = (shape: Shape) => if shape is Shape.Square { shape.side += 1 }
+function enlarge = (shape: Shape) => do { shape.size += 1 }
+mutable shape: Shape = Shape.Square { size = 1, side = 1 }
+widen(shape)
+enlarge(shape)
+console.log(shape) -- prints: Shape.Square { size = 2, side = 2 }
+
+type Box = { side: Integer, items: Array<Integer>? }
+function increment = (box: Box?) => if box is not none { box.side += 1 }
+function add = (box: Box) => if box.items is not none { box.items.push(1) }
+function remove = (names: Set<String>?) => if names is not none { names.delete("a") }
+mutable box: Box? = { side = 1, items = [] }
+increment(box)
+if box is not none {
+	add(box)
+	add(box)
+}
+console.log(box) -- prints: { side = 2, items = [1, 1] }
+mutable names: Set<String>? = ["a", "b"]
+remove(names)
+console.log(names) -- prints: ["b"]

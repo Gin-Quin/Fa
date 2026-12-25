@@ -134,6 +134,24 @@ impl<'tree> Checker<'tree> {
 		steps
 	}
 
+	/// No path goes through a narrowed union, since a caller can pass another
+	/// alternative. The function then changes the whole union.
+	fn nameable(&self, mut effect: Effect) -> Effect {
+		let mut ty = effect.declared;
+		for (depth, step) in effect.path.iter().enumerate() {
+			if matches!(ty, Type::Union(_)) && matches!(step, Step::Field(_) | Step::Item(_)) {
+				effect.path.truncate(depth);
+				effect.invalidates = false;
+				break;
+			}
+			let Some(next) = self.step_type(ty, step) else {
+				break;
+			};
+			ty = next;
+		}
+		effect
+	}
+
 	pub(super) fn cover_effect(
 		&mut self,
 		body: &mut Body,
@@ -154,7 +172,8 @@ impl<'tree> Checker<'tree> {
 			return Some(());
 		}
 		if body.access.infer {
-			body.access.interface.changes.push(actual);
+			let effect = self.nameable(actual);
+			body.access.interface.changes.push(effect);
 			return Some(());
 		}
 		let (code, message) = if actual.invalidates {

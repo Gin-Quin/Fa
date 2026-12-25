@@ -1,0 +1,19 @@
+type Box = { side: Integer, items: Array<Integer>?, name: String? }
+function add = (box: Box) => if box.items is not none { box.items.push(1) }
+function test = (box: Box) mutates box => {
+	if box.items is not none and box.name is not none and box.items.length > 0 {
+		use item = box.items[0]
+		add(box)
+		console.log(box.name.length)
+		console.log(item) -- error: REF001
+	}
+	if box.items is not none {
+		add(box)
+		console.log(box.items.length) -- error: E-OPT-1
+	}
+}
+function read = (box: Box) => {
+	add(box) -- error: EFF003
+}
+let fixed: Box = { side = 1, items = [], name = none }
+add(fixed) -- error: EFF007

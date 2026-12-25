@@ -5,5 +5,7 @@ type Ping = { pong: Pong }
 type Pong = { ping: Ping } -- error: MEM001
 type Again = Alias
 type Alias = Again -- error: MEM001
+type Maybe = Perhaps?
+type Perhaps = Maybe? -- error: MEM001
 function first = (node: Node) => node.value
 function bounce = (ping: Ping) => ping

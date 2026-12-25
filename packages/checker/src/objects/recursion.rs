@@ -17,7 +17,17 @@ impl Checker<'_> {
 		self.declared_types[index].state == Resolution::Resolving
 	}
 
-	fn impossible_cycle(&mut self, span: SourceSpan) {
+	/// An alias such as `type Forest = Map<String, Tree>` that `Tree` holds in turn. `Tree` is
+	/// being resolved, so reading the alias again finds its slot. A cycle of such aliases alone
+	/// has no slot.
+	fn reread_alias(&mut self, index: usize, span: SourceSpan) -> Option<Type> {
+		self.declared_types[index].state = Resolution::Rereading;
+		let value_type = self.read_declaration(index, span);
+		self.declared_types[index].state = Resolution::Resolving;
+		value_type
+	}
+
+	pub(super) fn impossible_cycle(&mut self, span: SourceSpan) {
 		self.error(
 			codes::INFINITE_TYPE,
 			"This type has no finite value. End the recursion with an optional, a collection or a union member without a recursive child",
@@ -67,7 +77,7 @@ impl Checker<'_> {
 				{
 					self.types.reserve_array()
 				}
-				_ => break,
+				_ => return self.reread_alias(index, span),
 			};
 			self.declared_types[index].recursive = Some((ty, span));
 			return Some(ty);

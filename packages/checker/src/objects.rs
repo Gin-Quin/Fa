@@ -41,6 +41,9 @@ enum Resolution {
 	Pending,
 	/// Being resolved: a type met again now holds itself.
 	Resolving,
+	/// Read again inside itself, to reach the object or the union that it holds. See
+	/// `reread_alias`.
+	Rereading,
 	/// `None` after an error, already reported.
 	Done(Option<Type>),
 }
@@ -214,28 +217,13 @@ impl<'tree> Checker<'tree> {
 		match declared.state {
 			Resolution::Done(value_type) => value_type,
 			Resolution::Resolving => self.recursive_slot(position, span),
+			Resolution::Rereading => {
+				self.impossible_cycle(span);
+				None
+			}
 			Resolution::Pending => {
 				declared.state = Resolution::Resolving;
-				let value = declared.value;
-				let name = declared.name;
-				let scope = declared.scope;
-				let value_type = self.in_scope(scope, |checker| {
-					checker.type_scope = Some(position);
-					checker.activate_type(position);
-					checker.once(None, |checker| {
-						checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
-							View::Object(members) => checker
-								.declared_object(ObjectSite::Declaration(position), members)
-								.map(Type::Object),
-							View::Enumeration(members) => checker.enumeration(name, members),
-							View::NamedUnion {
-								members,
-								are_errors,
-							} => checker.named_union(name, members, are_errors),
-							_ => checker.type_or_constraint(value, false),
-						})
-					})
-				});
+				let value_type = self.read_declaration(position, span);
 				let value_type = value_type.and_then(|ty| self.finish_recursion(position, ty));
 				self.declared_types[position].state = Resolution::Done(value_type);
 				if !self
@@ -248,6 +236,29 @@ impl<'tree> Checker<'tree> {
 				value_type
 			}
 		}
+	}
+
+	fn read_declaration(&mut self, position: usize, span: SourceSpan) -> Option<Type> {
+		let DeclaredType {
+			value, name, scope, ..
+		} = self.declared_types[position];
+		self.in_scope(scope, |checker| {
+			checker.type_scope = Some(position);
+			checker.activate_type(position);
+			checker.once(None, |checker| {
+				checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
+					View::Object(members) => checker
+						.declared_object(ObjectSite::Declaration(position), members)
+						.map(Type::Object),
+					View::Enumeration(members) => checker.enumeration(name, members),
+					View::NamedUnion {
+						members,
+						are_errors,
+					} => checker.named_union(name, members, are_errors),
+					_ => checker.type_or_constraint(value, false),
+				})
+			})
+		})
 	}
 
 	/// `{ x: Integer, y: Integer }`: each field once, with a type that has values.

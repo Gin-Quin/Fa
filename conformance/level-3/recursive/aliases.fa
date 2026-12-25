@@ -1,0 +1,29 @@
+-- An alias can name a type that holds the alias in turn, whatever the order of the declarations.
+type Forest = Map<String, Tree>
+type Tree = { name: String, children: Forest }
+type Next = Link?
+type Link = { value: Integer, next: Next }
+type Tags = Set<String>
+type Pair = Tuple<Integer, Branches>
+type Branches = GrowingArray<Branch>
+type Branch = { tags: Tags, pairs: Array<Pair> }
+type Make = (step: Step) => Integer
+type Step = { count: Integer, make: Make? }
+
+mutable forest: Forest = [("oak", { name = "oak", children = [] })]
+forest["elm"] = Tree { name = "elm", children = copy forest }
+console.log(forest.size, forest.get("elm"))
+-- prints: 2 { name = "elm", children = [("oak", { name = "oak", children = [] })] }
+
+let link = Link { value = 1, next = { value = 2, next = none } }
+console.log(link, link == copy link)
+-- prints: { value = 1, next = { value = 2, next = none } } true
+
+mutable branches: Branches = []
+branches.push({ tags = ["a"], pairs = [] })
+let pair: Pair = (3, branches)
+console.log(pair) -- prints: (3, [{ tags = ["a"], pairs = [] }])
+
+let step = Step { count = 4, make = (step) => step.count * 2 }
+let make = step.make
+if make is not none { console.log(make(step)) } -- prints: 8

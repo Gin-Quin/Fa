@@ -1218,6 +1218,7 @@ impl<'program> Printer<'program> {
 			Expression::TagIdentifier(name) => (self.names.tag(name).to_string(), PRIMARY),
 			Expression::Select(source) => self.selection(source),
 			Expression::Forward(place) => (self.place(place), PRIMARY),
+			Expression::Lent(value) => return self.expression(value, minimum),
 			Expression::Gather(parts, mutable) => {
 				let items = parts
 					.iter()
@@ -1467,19 +1468,7 @@ impl<'program> Printer<'program> {
 				}
 				return format!("$modules[{}] = () => ({snapshot})", id.index());
 			}
-			Callee::Capture(function) => {
-				let rest = self.parameter("args");
-				let mut captures = arguments
-					.iter()
-					.map(|arg| self.expression(arg, CONDITIONAL))
-					.collect::<Vec<_>>();
-				captures.push(format!("...{rest}"));
-				return format!(
-					"((...{rest}) => {}({}))",
-					self.names.function(function),
-					captures.join(", ")
-				);
-			}
+			Callee::Capture(function) => return self.capture(function, arguments),
 			Callee::Bind(function) => {
 				let name = self.names.function(function);
 				if arguments.is_empty() {
@@ -1595,6 +1584,30 @@ impl<'program> Printer<'program> {
 			);
 		}
 		format!("{callee}({})", arguments.join(", "))
+	}
+
+	/// A closure that reads what it borrows at each call, and the rest when it is made.
+	fn capture(&mut self, function: FunctionId, arguments: &[Expression]) -> String {
+		let (mut names, mut values, mut captures) = (Vec::new(), Vec::new(), Vec::new());
+		for argument in arguments {
+			let value = self.expression(argument, CONDITIONAL);
+			if matches!(argument, Expression::Lent(_)) {
+				captures.push(value);
+				continue;
+			}
+			let name = self.parameter(&format!("captured{}", names.len()));
+			captures.push(name.clone());
+			names.push(name);
+			values.push(value);
+		}
+		let rest = self.parameter("args");
+		captures.push(format!("...{rest}"));
+		let function = self.names.function(function);
+		let call = format!("(...{rest}) => {function}({})", captures.join(", "));
+		if names.is_empty() {
+			return format!("({call})");
+		}
+		format!("(({}) => {call})({})", names.join(", "), values.join(", "))
 	}
 
 	/// A template without a value is written as the string it is.

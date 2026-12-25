@@ -610,7 +610,7 @@ impl<'program> Translator<'program> {
 						let ty = &parameter.value_type;
 						if let Operand::Borrow(place) = operand {
 							if parameter.ownership == fa_ir::Ownership::Borrowed {
-								return self.argument(operand, ty);
+								return Expression::Lent(Box::new(self.argument(operand, ty)));
 							}
 							return Expression::Loan {
 								place: place.clone(),

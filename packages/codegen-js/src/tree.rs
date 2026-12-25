@@ -160,6 +160,8 @@ pub enum Expression {
 	Forward(Place),
 	Gather(Vec<fa_ir::VariadicItem>, bool),
 	Take(Box<Expression>, Vec<Place>),
+	/// The argument of a closure that borrows it, which each of its calls reads.
+	Lent(Box<Expression>),
 	Loan {
 		place: Place,
 		target: Type,
@@ -618,6 +620,7 @@ impl Expression {
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
 			Expression::Take(operand, _)
+			| Expression::Lent(operand)
 			| Expression::ProjectCall { value: operand, .. }
 			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
@@ -667,6 +670,7 @@ impl Expression {
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
 			Expression::Take(operand, _)
+			| Expression::Lent(operand)
 			| Expression::ProjectCall { value: operand, .. }
 			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)

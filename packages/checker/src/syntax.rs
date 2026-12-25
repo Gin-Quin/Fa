@@ -441,6 +441,19 @@ pub fn lambda(tree: &TypedSyntaxTree, index: usize) -> bool {
 	matches!(node(tree, ungrouped(tree, index)), Node::ArrowFunction { signature, .. } if !signature.is_type)
 }
 
+/// The names that the parameters of a lambda declare.
+pub fn lambda_names(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
+	let Node::ArrowFunction { signature, .. } = node(tree, ungrouped(tree, index)) else {
+		return Vec::new();
+	};
+	let names = |&index: &usize| match parameter(tree, index) {
+		Parameter::Typed { name, .. } | Parameter::Untyped(name) => vec![name],
+		Parameter::Destructured { pattern, .. } => binding_names(tree, pattern),
+		_ => Vec::new(),
+	};
+	signature.parameters.iter().flat_map(names).collect()
+}
+
 /// The expression inside any number of parentheses.
 pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 	while let Node::Group { expression } = node(tree, index) {

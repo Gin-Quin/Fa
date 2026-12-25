@@ -146,3 +146,22 @@ function build = ({ x, y }: Point, items: Array<Integer> = [x, y]): Array<Intege
 function length = (items: Array<Integer>): Integer => items.length
 function buildLength = build then length
 console.log(buildLength({ x = 1, y = 2 }), buildLength({ x = 1, y = 2 }, [])) -- prints: 3 1
+
+-- The parameter of a lambda hides one of the function with the same name.
+function hidden = () => {
+	mutable total = 0
+	let step = 2
+	function each = (
+		item: Integer
+		list: Array<Integer> = [item]
+		action: (item: Integer) => Void = (item) => {
+			total += item * step
+		}
+	) => {
+		for value in list { action(value) }
+	}
+	each(3)
+	each(3, [5, 6])
+	console.log(total)
+}
+hidden() -- prints: 28

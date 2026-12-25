@@ -123,7 +123,7 @@ function slice = (
 console.log(try slice("hello", start = 2)) -- llo
 ```
 
-A default that names a place, such as an earlier parameter, a module value or an item of one, lends it like the same argument written in the call. Nothing is copied.
+A default that names a place, such as an earlier parameter, a module value or an item of one, lends it like the same argument written in the call. In a local function, it can also name a variable of the function around it. Nothing is copied.
 
 A default value runs during call binding, before the body. For `start`, binding happens when the task is created, with the written arguments in source order; only the body waits for the task's first turn. Its effects, including errors, belong to that call and are declared in the function's signature when the body is a block. A failing started default fails the `start` expression and releases previously evaluated owned arguments.
 
@@ -891,7 +891,7 @@ function readPoint = (point: Point) => {
 
 ### Levels 1 and 2
 
-A [direct call](../../design/checker.md#528-named-arguments-and-parameter-defaults) binds written arguments in source order. The caller supplies omitted defaults in parameter order. A default that depends on a [destructured parameter](../../conformance/level-2/destructuring/argument-defaults.fa) can run in a generated entry that has the earlier bindings.
+A [direct call](../../design/checker.md#528-named-arguments-and-parameter-defaults) binds written arguments in source order. The caller supplies omitted defaults in parameter order. A default can read the names of an earlier [destructured parameter](../../conformance/level-2/destructuring/argument-defaults.fa). It runs in a generated entry of the function when it must wait for the default of a field in that pattern.
 
 The caller proves the preconditions on the resulting arguments. The callee proves its guarantees on every normal return. The [contracts design](../../design/contracts.md) traces the same proof through a conversion between function types.
 

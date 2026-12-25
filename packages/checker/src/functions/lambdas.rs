@@ -478,9 +478,12 @@ impl<'tree> Checker<'tree> {
 		if self.mentions(default, self.text(name)) {
 			return Some(None);
 		}
+		// A lambda reads its own parameters under these names.
+		let own = syntax::lambda_names(self.tree, default);
 		let (inside, around): (Vec<_>, Vec<_>) = syntax::identifiers(self.tree, default)
 			.into_iter()
 			.map(|name| self.text(name))
+			.filter(|text| own.iter().all(|&name| self.text(name) != *text))
 			.partition(|text| self.names_parameter(body, earlier, text));
 		let captures: Vec<_> = (around.iter())
 			.filter_map(|text| outer.lookup(text))

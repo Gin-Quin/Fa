@@ -18,6 +18,8 @@ struct Use {
 	copied: bool,
 	snapshot: bool,
 	lookup: bool,
+	/// Its type owns nothing: a store in it only takes the fields that it shows.
+	plain: bool,
 }
 
 pub(super) fn classify(
@@ -29,8 +31,8 @@ pub(super) fn classify(
 	let function = &program.functions[index];
 	let mut uses = vec![Use::default(); function.locals.len()];
 	for (i, used) in uses.iter_mut().enumerate() {
-		used.eligible =
-			notes.temporary[i] && types.ownership(notes.locals[i]) != Category::Ordinary;
+		used.plain = types.ownership(notes.locals[i]) == Category::Ordinary;
+		used.eligible = notes.temporary[i] && !used.plain;
 	}
 	for source in &notes.item_sources {
 		uses[source.index()].stored = true;
@@ -64,6 +66,15 @@ pub(super) fn classify(
 	);
 	if !positions.is_empty() {
 		notes.expand_lookups(&positions);
+	}
+}
+
+/// The local that a statement gives its whole value.
+fn target(statement: &Statement) -> Option<LocalId> {
+	match statement {
+		Statement::Declare { local, .. } => Some(*local),
+		Statement::Assign { place, .. } if place.path.is_empty() => Some(place.local),
+		_ => None,
 	}
 }
 
@@ -107,6 +118,8 @@ fn collect(flow: &Flow<'_>, places: &Places, uses: &mut [Use]) {
 				let source = place.local.index();
 				if matches!(input, Operand::Copy(_)) {
 					uses[source].copied = true;
+				} else if target(statement).is_some_and(|local| uses[local.index()].plain) {
+					continue;
 				} else if let Statement::Declare {
 					local,
 					value: Some(Value::Use(_)),
@@ -171,10 +184,8 @@ fn prepare(block: &mut Block, locals: &mut [Local], uses: &[Use], sources: &mut 
 			_ => {}
 		}
 		recover_fields(statement, locals, sources);
-		let target = match statement {
-			Statement::Declare { local, .. } => *local,
-			Statement::Assign { place, .. } if place.path.is_empty() => place.local,
-			_ => continue,
+		let Some(target) = target(statement) else {
+			continue;
 		};
 		let usage = uses[target.index()];
 		if !usage.eligible || !has_data(&locals[target.index()].value_type) {

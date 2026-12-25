@@ -1,0 +1,27 @@
+-- A lookup stored with fewer fields copies them. The item stays in its collection.
+
+type Label = { text: String }
+type Item = {
+	text: String
+	id: Integer
+	function destroy = (self) => console.log("drop", self.id)
+}
+function make = (id: Integer): Item => Item { text = "item {id}", id }
+
+do {
+	mutable items = [make(1), make(2)]
+	let found: Label? = items.find((item) => item.id == 2)
+	mutable label: Label = items.get(5) ?? Label { text = "none" }
+	console.log(found, label)
+	label = items.get(0) ?? Label { text = "none" }
+	console.log(label, items.length)
+	let map: Map<String, Item> = [("a", make(3))]
+	let value: Label? = map.get("a")
+	console.log(value, map.size)
+}
+-- prints: { text = "item 2" } { text = "none" }
+-- prints: { text = "item 1" } 2
+-- prints: { text = "item 3" } 1
+-- prints: drop 3
+-- prints: drop 1
+-- prints: drop 2

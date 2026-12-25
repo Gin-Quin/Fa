@@ -373,7 +373,7 @@ A later read counts through an alias, and through a [closure that borrowed the p
 - `drop_if_live` at the end of a temporary's source statement or of a scope that the lowering flattened
 - `finalize` before a store that replaces a resource
 
-A type that contains resources gets one generated destructor, `%cleanupN`, which calls the destructor of the type and then those of its fields in order. An insertion in a table of resources calls a generated `%putN`, which also destroys the row that the table does not keep. A recursive type schedules its children with `defer_child`, so the depth of a value never uses the stack of the engine.
+A type that contains resources gets one generated destructor, `%cleanupN`, which calls the destructor of the type and then those of its fields from the last to the first. An insertion in a table of resources calls a generated `%putN`, which also destroys the row that the table does not keep. A recursive type schedules its children with `defer_child`, so the depth of a value never uses the stack of the engine.
 
 ## 6. Tests
 

@@ -354,18 +354,20 @@ impl<'tree> Checker<'tree> {
 					break;
 				}
 				(Type::Table(id), Step::Item(selection)) => {
-					let key = Box::new(Expression {
+					let operand = Expression {
 						kind: selection
 							.key(body, values)
 							.unwrap_or(ExpressionKind::Local(local)),
 						value_type: self.types.table_key(id),
 						span,
-					});
+					};
+					let facts = selection.at_call(body, values, None);
+					let key = Box::new(Index { operand, facts });
 					if remove {
 						change = Change::Table { key, removed: true };
 						break;
 					}
-					path.push(PathStep::Index(ty, Index::plain(*key)));
+					path.push(PathStep::Index(ty, key));
 					if id.is_map() {
 						path.push(PathStep::Field(self.types.table_item(id), 1));
 					}

@@ -1088,7 +1088,7 @@ impl<'tree> Checker<'tree> {
 							},
 						),
 						crate::checked::IndexInput::MapSlot { table, key, .. } => {
-							index.facts.map_key(body, key);
+							index.facts = crate::access::IndexFacts::map_key(body, *key);
 							(table, (**array).clone())
 						}
 						crate::checked::IndexInput::Find(local) => (local, (**array).clone()),

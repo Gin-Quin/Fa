@@ -6,8 +6,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, FieldPath, LocalId,
-	Statement, TaggedId, Type,
+	ArithmeticOperator, Block, Body as CheckedBody, Expression, ExpressionKind, FieldPath, Index,
+	LocalId, Statement, TaggedId, Type,
 };
 use crate::codes;
 use crate::destructuring::Bindings;
@@ -1090,7 +1090,7 @@ fn assign_value<'tree>(
 			map.value_type(),
 			span,
 			crate::references::Change::Table {
-				key: Box::new(key.expression.clone()),
+				key: Index::keyed(&key),
 				removed: false,
 			},
 		)?;

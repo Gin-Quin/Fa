@@ -5,8 +5,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Integer, LocalId, ObjectPart,
-	PathStep, Statement, TableId, TableKind, Type,
+	Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Index, Integer, LocalId,
+	ObjectPart, PathStep, Statement, TableId, TableKind, Type,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -124,7 +124,7 @@ impl<'tree> Checker<'tree> {
 			let expected = parameters[position].1;
 			let argument = self.value(body, index, Wants::Type(expected))?;
 			if position == 0 {
-				key = Some(Box::new(argument.expression.clone()));
+				key = Some(Index::keyed(&argument));
 			}
 			if destination.is_some() {
 				self.check_alias(body, &table.expression, &argument.expression, name)?;

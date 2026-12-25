@@ -35,7 +35,7 @@ impl Write {
 
 	pub(crate) fn detach(&mut self, body: &Body, names: impl Fn(LocalId) -> Option<LocalId>) {
 		detach(&mut self.path, body, self.source, &names);
-		self.change.detach(self.source, names);
+		self.change.detach(body, self.source, names);
 	}
 }
 

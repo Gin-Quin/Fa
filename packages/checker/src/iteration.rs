@@ -679,10 +679,7 @@ pub(super) fn place(mut value: &Expression, mut path: Option<&mut FieldPath>) ->
 							path.extend(suffix.iter().rev().cloned())
 						}
 						Some(crate::checked::IndexInput::MapSlot { key, .. }) => {
-							path.push(PathStep::Index(
-								array.value_type,
-								crate::checked::Index::plain((**key).clone()),
-							))
+							path.push(PathStep::Index(array.value_type, key.clone()))
 						}
 						_ => path.push(PathStep::Index(array.value_type, index.clone())),
 					}
@@ -758,7 +755,7 @@ pub(super) fn overlaps(left: &[PathStep], right: &[PathStep]) -> bool {
 				field.choices.iter().any(|choice| choice.field == *index)
 			}
 			(PathStep::Index(Type::Table(_), a), PathStep::Index(Type::Table(_), b)) => {
-				!crate::tables::different_keys(a.key(), b.key())
+				a.same_entry(b)
 			}
 			(PathStep::Index(_, a), PathStep::Index(_, b)) => a.overlaps(b),
 			(PathStep::Within, PathStep::Within) => true,

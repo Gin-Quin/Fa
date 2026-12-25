@@ -5,7 +5,7 @@ use fa_parser::SourceSpan;
 
 use super::{Access, Base, Effect, Root, Selection, Step, Term};
 use crate::check::Checker;
-use crate::checked::{ExpressionKind, Integer, LocalId, Owner, PathStep, Type};
+use crate::checked::{Integer, LocalId, Owner, PathStep, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::references::Change;
@@ -90,7 +90,7 @@ impl<'tree> Checker<'tree> {
 						span,
 					)?;
 				}
-				steps.push(Step::Item(Selection::table_key(body, &key.kind)));
+				steps.push(Step::Item(key.written(body)));
 			}
 			Change::Remove(bounds) => {
 				steps.push(Step::Item(Selection::removed(body, root, bounds)))
@@ -125,11 +125,7 @@ impl<'tree> Checker<'tree> {
 					Step::Field(self.types.fields(*object)[*field].name.clone())
 				}
 				PathStep::Shared(field) => Step::Field(field.name.clone()),
-				PathStep::Index(_, index) => {
-					Step::Item(index.facts.written.clone().unwrap_or_else(|| {
-						Term::of(body, &index.operand).map_or_else(Selection::every, Selection::One)
-					}))
-				}
+				PathStep::Index(_, index) => Step::Item(index.written(body)),
 				_ => continue,
 			});
 		}
@@ -234,26 +230,6 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Selection {
-	fn table_key(body: &Body, key: &ExpressionKind) -> Self {
-		match key {
-			ExpressionKind::String(text) => Selection::One(Term {
-				base: Base::Key(text.clone()),
-				offset: Integer::ZERO,
-			}),
-			ExpressionKind::Integer(n) => Selection::One(Term {
-				base: Base::Zero,
-				offset: *n,
-			}),
-			ExpressionKind::Local(id) if (id.0 as usize) < body.access.parameters => {
-				Selection::One(Term {
-					base: Base::Parameter(id.0 as usize),
-					offset: Integer::ZERO,
-				})
-			}
-			_ => Selection::every(),
-		}
-	}
-
 	fn removed(body: &Body, root: Root, bounds: &crate::references::Removal) -> Self {
 		if bounds.pop
 			&& let Root::Parameter(position) = root

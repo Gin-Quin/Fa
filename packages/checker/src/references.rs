@@ -32,7 +32,7 @@ pub enum Change {
 	RetainItems,
 	Capacity,
 	Table {
-		key: Box<crate::checked::Expression>,
+		key: Box<crate::checked::Index>,
 		removed: bool,
 	},
 }
@@ -78,15 +78,14 @@ impl Change {
 	}
 
 	/// The same change for a body which numbers its locals otherwise.
-	pub(crate) fn detach(&mut self, alias: LocalId, names: impl Fn(LocalId) -> Option<LocalId>) {
-		if let Self::Table { key, .. } = self
-			&& !crate::tables::same_literal(key, key)
-		{
-			let name = match key.kind {
-				ExpressionKind::Local(local) => names(local),
-				_ => None,
-			};
-			key.kind = ExpressionKind::Local(name.unwrap_or(alias));
+	pub(crate) fn detach(
+		&mut self,
+		body: &Body,
+		alias: LocalId,
+		names: impl Fn(LocalId) -> Option<LocalId>,
+	) {
+		if let Self::Table { key, .. } = self {
+			key.detach(body, alias, names);
 		}
 	}
 
@@ -98,7 +97,7 @@ impl Change {
 				else {
 					return false;
 				};
-				!crate::tables::different_keys(key, selected.key())
+				key.same_entry(selected)
 					&& (*removed || reference.owning_edge.is_some_and(|edge| edge > depth))
 			}
 			Self::Remove(removal) => {

@@ -4,11 +4,11 @@
 
 use super::{Base, Selection, Term};
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, Index, Integer, LocalId};
+use crate::checked::{Expression, ExpressionKind, Index, Integer, LocalId, Type};
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::Body;
-use crate::tables::same_literal;
+use crate::tables::{different_keys, same_literal};
 use crate::values::Value;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,9 +28,12 @@ pub(crate) fn before(a: Side, b: Side) -> bool {
 impl IndexFacts {
 	/// The executable operand of a map write is a slot number. Its
 	/// effect is expressed in terms of the key supplied by the caller.
-	pub(crate) fn map_key(&mut self, body: &Body, key: Box<Expression>) {
-		self.written = Some(Term::of(body, &key).map_or_else(Selection::every, Selection::One));
-		self.key = Some(key);
+	pub(crate) fn map_key(body: &Body, key: Index) -> Self {
+		Self {
+			written: Some(key.written(body)),
+			key: Some(Box::new(key.operand)),
+			..key.facts
+		}
 	}
 
 	/// The same index in the next iteration can have a new symbolic value.
@@ -82,8 +85,31 @@ impl IndexFacts {
 }
 
 impl Index {
+	/// The key that selects an entry of a table.
+	pub(crate) fn keyed(key: &Value) -> Box<Self> {
+		let facts = if matches!(key.value_type(), Type::Integer(_)) {
+			IndexFacts::at(key.side())
+		} else {
+			IndexFacts::default()
+		};
+		Box::new(Self {
+			operand: key.expression.clone(),
+			facts,
+		})
+	}
+
+	pub(crate) fn same_entry(&self, other: &Self) -> bool {
+		!different_keys(self.key(), other.key()) && self.overlaps(other)
+	}
+
 	pub(crate) fn key(&self) -> &Expression {
 		self.facts.key.as_deref().unwrap_or(&self.operand)
+	}
+
+	pub(super) fn written(&self, body: &Body) -> Selection {
+		self.facts.written.clone().unwrap_or_else(|| {
+			Term::of(body, &self.operand).map_or_else(Selection::every, Selection::One)
+		})
 	}
 
 	/// The same index for another `body`, which numbers its locals otherwise.

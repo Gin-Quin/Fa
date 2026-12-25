@@ -3,7 +3,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, ObjectPart, TableId, TableKind, Type};
+use crate::checked::{Expression, ExpressionKind, Index, ObjectPart, TableId, TableKind, Type};
 use crate::codes;
 use crate::facts::{Condition, Origin, Side};
 use crate::intervals::Interval;
@@ -240,7 +240,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let source = body.temporary(map.span(), Type::Table(id))?;
 		let saved = Value::new(ExpressionKind::Local(source), Type::Table(id), map.span());
-		let identity = Box::new(key.expression.clone());
+		let identity = Index::keyed(&key);
 		let position = if body.has_key(&map, &key) {
 			self.key_index(saved, key, false, span)
 		} else {

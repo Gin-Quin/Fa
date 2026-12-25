@@ -1724,7 +1724,7 @@ pub enum IndexInput {
 	Find(LocalId),
 	MapSlot {
 		table: LocalId,
-		key: Box<Expression>,
+		key: Box<Index>,
 		optional: bool,
 	},
 }

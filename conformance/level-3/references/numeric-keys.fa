@@ -1,0 +1,38 @@
+-- Numeric keys are told apart like array indices: by their ranges, or by
+-- different offsets of one value.
+type Groups = Map<Integer, Array<Integer>>
+function around = (key: Integer<min = 0, max = 5>, far: Integer<min = 10, max = 20>) => {
+	mutable groups: Groups = [(key, [1]), (key + 1, [2]), (far, [3])]
+	use group = groups.get(key)
+	groups.delete(far)
+	groups[key + 1] = [4]
+	groups.delete(key + 1)
+	if group is not none { group.push(5) }
+	console.log(group, groups)
+}
+around(1, 12) -- prints: [1, 5] [(1, [1, 5])]
+
+function append = (from: Array<Integer>, to: Array<Integer>) mutates to => { to.push(from.length) }
+function move = (groups: Groups, key: Integer<min = 0, max = 5>) mutates groups[key] invalidates groups[key + 1] => {
+	use from = groups.get(key + 1)
+	use to = groups.get(key)
+	if from is not none and to is not none { append(from, to) }
+	function forget = () => { groups.delete(key + 1) }
+	forget()
+}
+mutable groups: Groups = [(1, [1]), (2, [2, 2]), (3, [3])]
+use last = groups.get(3)
+move(groups, 1)
+console.log(groups, last) -- prints: [(1, [1, 2]), (3, [3])] [3]
+
+function rolling = () => {
+	mutable values: Groups = [(0, [1]), (1, [2]), (2, [3])]
+	for i in 0..2 {
+		use next = values.get(i + 1)
+		values.delete(i)
+		console.log(next)
+	}
+}
+rolling()
+-- prints: [2]
+-- prints: [3]

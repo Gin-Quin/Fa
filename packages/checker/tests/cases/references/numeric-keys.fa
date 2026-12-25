@@ -1,0 +1,39 @@
+type Groups = Map<Integer, Array<Integer>>
+
+function ordered = (groups: Groups, one: Integer, other: Integer) invalidates groups[other] => {
+	use group = groups.get(one)
+	if one < other { groups.delete(other) }
+	console.log(group) -- error: REF002
+}
+
+function moved = () => {
+	mutable groups: Groups = [(1, [1]), (2, [2])]
+	mutable key = 1
+	use group = groups.get(key + 1)
+	key += 1
+	groups.delete(key)
+	console.log(group) -- error: REF001
+}
+
+function touching = (key: Integer<min = 0, max = 5>, far: Integer<min = 5, max = 9>) => {
+	mutable groups: Groups = [(key, [1]), (far, [2])]
+	use group = groups.get(key)
+	groups.delete(far)
+	console.log(group) -- error: REF001
+}
+
+function outside = (groups: Groups, key: Integer<min = 0, max = 5>) invalidates groups[key + 1] => {
+	groups.delete(key + 1)
+	groups.delete(key + 2) -- error: EFF002
+	function clear = () => { groups.delete(key) }
+	clear() -- error: EFF002
+}
+
+function called = (key: Integer<min = 0, max = 5>) => {
+	mutable groups: Groups = [(key, [1]), (key + 1, [2]), (key + 2, [3])]
+	use first = groups.get(key)
+	use next = groups.get(key + 1)
+	outside(groups, key)
+	console.log(first)
+	console.log(next) -- error: REF001
+}

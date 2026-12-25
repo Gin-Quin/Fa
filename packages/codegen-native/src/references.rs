@@ -177,13 +177,7 @@ impl<'a> Body<'_, 'a> {
 		place: &Place,
 		mut write: impl FnMut(&mut Self, Target<'a>) -> Result<()>,
 	) -> Result<()> {
-		if let Some(PathStep::View(bounds)) = place.path.last() {
-			let mut owner = place.clone();
-			owner.path.pop();
-			if let Type::String = self.stored_type(&owner) {
-				return self
-					.with_text_view(owner, bounds, |body, view| write(body, Target::View(view)));
-			}
+		if let Some(PathStep::View(_)) = place.path.last() {
 			let (view, _) = self.designate(place)?;
 			return write(self, Target::View(view));
 		}
@@ -202,21 +196,6 @@ impl<'a> Body<'_, 'a> {
 			};
 			write(body, target)
 		})
-	}
-
-	/// Runs `write` with a string that holds a part of another one.
-	fn with_text_view(
-		&mut self,
-		text: Place,
-		[start, end]: &[Operand; 2],
-		write: impl FnOnce(&mut Self, Word) -> Result<()>,
-	) -> Result<()> {
-		let part = [Operand::Place(text), start.clone(), end.clone()];
-		let (part, value_type) = self.text_slice(&part)?;
-		let slot = self.writer.temporary(&value_type);
-		self.writer.store(&part, &slot);
-		write(self, slot.clone())?;
-		self.writer.release(&value_type, &slot)
 	}
 
 	/// Replaces the view of a reference by the one at an address.

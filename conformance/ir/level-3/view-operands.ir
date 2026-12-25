@@ -1,0 +1,57 @@
+-- prints: [2, 3] iew 2
+-- prints: [1, 9, 7, 4] [9, 7] 9 3
+-- prints: { items = [1, 9], text = "v" } true [7, 4]
+-- prints: [0, 9, 7, 4] [5, 4]
+-- prints: b-c [2, 1] [0, 9]
+-- prints: v none
+file "view-operands.fa"
+entry main
+
+function show(part: Array<Int53>, text: String): Void {
+	local count: Int53 = length(part)
+	call console.log(part, text, count)
+}
+
+function mark(mut part: Array<Int53>): Void {
+	part[0] = 9
+}
+
+function first(maybe: { text: String }?): String? {
+	local %1: Boolean = not_equal(maybe, none)
+	local part: String?
+	if %1 {
+		part = maybe.text[view:0:1]
+	} else {
+		part = none
+	}
+	return part
+}
+
+function main(): Void {
+	local items: Array<Int53> = array(1, 2, 3, 4)
+	local text: String = "view"
+	local start: Int53 = 1
+	call show(items[view:start:3], text[view:start:4])
+	local count: Int53 = length(items[view:start:4])
+	items[view:start:3][1] = 7
+	call mark(borrow(items[view:start:3]))
+	call console.log(items, items[view:0:4][view:1:3], items[view:1:3][0], count)
+	local row: { items: Array<Int53>, text: String } = record(items[view:0:2], text[view:0:1])
+	local same: Boolean = equal(row.items[view:0:1], items[view:0:1])
+	local part: Array<Int53> = slice(items[view:1:4], 1, 3)
+	items[0] = 0
+	call console.log(row, same, part)
+	local copy: Array<Int53> = items[view:2:4]
+	copy[0] = 5
+	call console.log(items, copy)
+	local words: Array<String> = array("a", "b", "c")
+	local joined: String = join(words[view:1:3], "-")
+	local bytes: Bytes = filled_bytes(3, 1)
+	bytes[view:1:3][0] = 2
+	local maybe: Array<Int53>? = items
+	call console.log(joined, bytes[view:1:3], maybe[as:array][view:0:2])
+	local held: { text: String } = record(text)
+	local found: String? = call first(held)
+	local missing: String? = call first(none)
+	call console.log(found, missing)
+}

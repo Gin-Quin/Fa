@@ -3,6 +3,7 @@
 
 use fa_ir::{BinaryOperator, Operand, Range, StringOperation, Type};
 
+use crate::calls::Ending;
 use crate::function::Body;
 use crate::integers::hull;
 use crate::llvm::{BOOLEAN, Word};
@@ -16,7 +17,7 @@ const UNITS: u64 = 16;
 /// How the runtime gives a position and a length.
 static POSITION: Type = Type::Integer(Range::NATIVE_INTEGER);
 
-impl Body<'_, '_> {
+impl<'a> Body<'_, 'a> {
 	pub fn is_text(&self, operand: &Operand) -> bool {
 		self.operand_type(operand) == Type::String
 	}
@@ -40,6 +41,22 @@ impl Body<'_, '_> {
 		let arguments = [self.text(text)?, self.index(start)?, self.index(end)?];
 		let slice = self.writer.compute(&runtime::TEXT_SLICE, &arguments);
 		Ok((slice, Type::String))
+	}
+
+	/// A string that holds a part of the one at an address. The current block releases it.
+	pub fn text_view(
+		&mut self,
+		text: &Word,
+		value_type: &'a Type,
+		[start, end]: [&Operand; 2],
+	) -> Result<Word> {
+		let text = self.load(text, value_type, value_type)?;
+		let arguments = [text, self.index(start)?, self.index(end)?];
+		let part = self.writer.compute(&runtime::TEXT_SLICE, &arguments);
+		let slot = self.writer.temporary(value_type);
+		self.writer.store(&part, &slot);
+		self.at_exit(Ending::Release(value_type, slot.clone()));
+		Ok(slot)
 	}
 
 	/// Reads a string at a proven position.

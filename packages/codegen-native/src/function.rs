@@ -143,8 +143,17 @@ impl<'a> Body<'_, 'a> {
 	}
 
 	fn block(&mut self, block: &Block, scope: Scope<'a>) -> Result<()> {
+		self.within(scope, |body| body.statements(block))
+	}
+
+	/// Runs `write` in a block, which then releases what it owns.
+	fn within(
+		&mut self,
+		scope: Scope<'a>,
+		write: impl FnOnce(&mut Self) -> Result<()>,
+	) -> Result<()> {
 		self.scopes.push(scope);
-		self.statements(block)?;
+		write(self)?;
 		self.leave(self.scopes.len() - 1)?;
 		self.scopes.pop();
 		Ok(())
@@ -307,11 +316,11 @@ impl<'a> Body<'_, 'a> {
 	fn branch(&mut self, condition: &Operand, then: &Block, otherwise: &Block) -> Result<()> {
 		let condition = self.read(condition, &Type::Boolean)?;
 		self.choose(&condition, |body, holds| {
-			body.block(if holds { then } else { otherwise }, Scope::default())
+			body.statements(if holds { then } else { otherwise })
 		})
 	}
 
-	/// Runs `write` for a condition that holds and for one that does not.
+	/// Runs `write` for a condition that holds and for one that does not, each in its own block.
 	pub fn choose(
 		&mut self,
 		condition: &Word,
@@ -321,7 +330,7 @@ impl<'a> Body<'_, 'a> {
 		self.writer.branch(condition, &holds, &fails);
 		for (label, answer) in [(holds, true), (fails, false)] {
 			self.writer.place(&label);
-			write(self, answer)?;
+			self.within(Scope::default(), |body| write(body, answer))?;
 			self.writer.jump(&end);
 		}
 		self.writer.place(&end);

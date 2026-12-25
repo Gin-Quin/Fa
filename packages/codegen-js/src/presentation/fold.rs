@@ -10,7 +10,7 @@
 
 use std::mem;
 
-use fa_ir::{LocalId, Place};
+use fa_ir::{LocalId, PathStep, Place};
 
 use super::{MAXIMUM_EXPRESSION_DEPTH, Presenter};
 use crate::tree::{Expression, Operator, Statement};
@@ -120,6 +120,10 @@ fn optional(expression: &mut Expression, presenter: &mut Presenter) {
 			return;
 		}
 		let start = tested.path.len();
+		// A view is a call around the place, which `?.` cannot guard.
+		if (place.path[start..].iter()).any(|step| matches!(step, PathStep::View(_))) {
+			return;
+		}
 		if place.path.len() > start {
 			*base = Expression::Optional {
 				base: Box::new(Expression::Place(tested.clone())),

@@ -1,6 +1,7 @@
 //! The text of the JavaScript tree: tabs, semicolons, double quotes, braces always, and the
 //! parentheses the precedence needs.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_ir::{
@@ -45,6 +46,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		names,
 		output: String::new(),
 		helpers: BTreeMap::new(),
+		uses_views: Cell::new(false),
 		calls_stop: false,
 		fails: false,
 		function: module.top_level.id,
@@ -101,6 +103,9 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	if !printer.tree_copies.is_empty() {
 		sections.push(printer.tree_copy_function());
 	}
+	if printer.uses_views.get() {
+		printer.helpers.entry(Helper::View).or_default();
+	}
 	if printer.helpers.contains_key(&Helper::CheckedPower)
 		|| printer.helpers.contains_key(&Helper::RoundedBigPower)
 	{
@@ -155,6 +160,8 @@ struct Printer<'program> {
 	output: String,
 	/// The helpers the program calls, each with whether one of its calls passes bounds.
 	helpers: BTreeMap<Helper, bool>,
+	/// Whether a place shows a part of a collection. A cell, because a place only reads the printer.
+	uses_views: Cell<bool>,
 	calls_stop: bool,
 	/// Whether the module throws or catches a failure, which needs the class of failures.
 	fails: bool,
@@ -336,7 +343,7 @@ impl<'program> Printer<'program> {
 		let mut assigned = vec![false; source.locals.len()];
 		let mut rebound = assigned.clone();
 		// The payload of a union can be stored as the local itself.
-		let whole = |place: &Place| self.path(place, 0).is_empty();
+		let whole = |place: &Place| self.path(place, 0, "").is_empty();
 		mark_assigned(&function.body, &whole, &mut assigned, &mut rebound);
 		mark_loans(&source.body, &whole, &mut assigned);
 		(self.assigned, self.rebound) = (assigned, rebound);
@@ -424,7 +431,12 @@ impl<'program> Printer<'program> {
 	}
 
 	fn place(&self, place: &Place) -> String {
-		format!("{}{}", self.binding(place.local), self.path(place, 0))
+		self.path(place, 0, &self.binding(place.local))
+	}
+
+	/// A place that receives a value.
+	fn destination(&self, place: &Place) -> String {
+		self.path(place, 0, &self.access(place.local, true))
 	}
 
 	/// What a place holds once its value has left. A cleanup still reads the tag
@@ -439,8 +451,9 @@ impl<'program> Printer<'program> {
 		if inline { "{}" } else { "undefined" }
 	}
 
-	fn path(&self, place: &Place, skip: usize) -> String {
-		self.path_with_indices(place, skip, "", |index, _, _| self.index(index))
+	/// What a place reads below `root`, which stands for the steps before `skip`.
+	fn path(&self, place: &Place, skip: usize, root: &str) -> String {
+		self.path_with_indices(place, skip, root, |index, _, _| self.index(index))
 	}
 
 	fn index(&self, index: &fa_ir::Operand) -> String {
@@ -495,6 +508,7 @@ impl<'program> Printer<'program> {
 						}
 					}
 					fa_ir::PathStep::View(bounds) => {
+						self.uses_views.set(true);
 						let first = index_name(&bounds[0], record.value_type, &text);
 						let end = index_name(&bounds[1], record.value_type, &text);
 						text = format!("$view({text}, {first}, {end})");
@@ -666,13 +680,6 @@ impl<'program> Printer<'program> {
 	) -> Vec<usize> {
 		let mut position = 0;
 		let mut keys = Vec::new();
-		if place
-			.path
-			.iter()
-			.any(|step| matches!(step, fa_ir::PathStep::View(_)))
-		{
-			self.helpers.entry(Helper::View).or_default();
-		}
 		self.path_with_indices(place, 0, self.local(place.local), |_, ty, prefix| {
 			let i = position;
 			position += 1;
@@ -1021,8 +1028,7 @@ impl<'program> Printer<'program> {
 				// JavaScript resolves a nested destination before the right side.
 				// A removal can shift the very item whose field receives the result.
 				let text = self.expression(value, CONDITIONAL);
-				let destination =
-					format!("{}{}", self.access(place.local, true), self.path(place, 0));
+				let destination = self.destination(place);
 				if let Some(Expression::Place(source)) = value.changed_argument()
 					&& source.local == place.local
 					&& place.path.len() > source.path.len() + 1
@@ -1155,7 +1161,7 @@ impl<'program> Printer<'program> {
 			Expression::Place(place) => (self.place(place), PRIMARY),
 			Expression::Optional { base, place, start } => {
 				let base = self.expression(base, PRIMARY);
-				let path = self.path(place, *start);
+				let path = self.path(place, *start, "");
 				(format!("{base}?.{}", path.trim_start_matches('.')), PRIMARY)
 			}
 			Expression::StringSlice(operands) => {
@@ -1238,8 +1244,7 @@ impl<'program> Printer<'program> {
 				}
 			}
 			Expression::Loan { place, target } => {
-				let destination =
-					format!("{}{}", self.access(place.local, true), self.path(place, 0));
+				let destination = self.destination(place);
 				let (view, _) = self.writable_view(place, target);
 				// A slice has a fixed extent: only its elements are written.
 				if self.is_slice(place) {

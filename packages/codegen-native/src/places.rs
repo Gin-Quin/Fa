@@ -53,6 +53,9 @@ impl<'a> Body<'_, 'a> {
 				(PathStep::View(bounds), Type::Array(..) | Type::Bytes) => {
 					self.view(&address, selected, bounds.each_ref())?
 				}
+				(PathStep::View(bounds), Type::String) => {
+					self.text_view(&address, selected, bounds.each_ref())?
+				}
 				_ => return unsupported(format_args!("the step {step:?} in {current}")),
 			};
 			(current, stored) = (selected, selected);

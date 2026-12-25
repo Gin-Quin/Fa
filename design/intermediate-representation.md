@@ -212,9 +212,9 @@ The [ownership pass](lowering.md#5-ownership) of the lowering writes every trans
 | --- | --- |
 | `copy(source)` | Store or pass an independent value. The source stays live. |
 | `move(source)` | Transfer a value to storage, a result, a thrown error or an owning parameter. The source is a whole owned local, [one of its fields](../conformance/ir/level-3/partial.ir) or an item. Moving a field leaves its siblings readable, and the whole again once the field is assigned. Moving an item consumes its whole collection. References into what moved are dead. |
-| `borrow(source)` | Lend a place for one call. A `mut` parameter requires it. In a `closure`, lend the place to [each call of that closure](../conformance/ir/level-3/mutable-capture.ir), which the checker keeps within the lifetime of the place. The fields that the call changes have the same type on both sides (`EF004`). |
+| `borrow(source)` | Lend a place for one call. A `mut` parameter requires it. In a `closure`, lend the place to [each call of that closure](../conformance/ir/level-3/mutable-capture.ir), which the checker keeps within the lifetime of the place. |
 | `forward(source)` | Lend a callback to a parameter whose type does not declare its errors. A [failure of the callback](../conformance/ir/level-3/forward.ir) crosses the functions in between, with their handlers, and arrives at this call. |
-| `gather(a, spread(more))` | Lend [separate places](../conformance/ir/level-3/variadic.ir) as the items of one array parameter. `spread` lends each item of a collection. A `mut` parameter changes what an item holds, never the item itself (`EFF016`). |
+| `gather(a, spread(more))` | Lend [separate places](../conformance/ir/level-3/variadic.ir) as the items of one array parameter. `spread` lends each item of a collection. |
 
 An owning parameter accepts a constant, an explicit copy or a move. One call cannot borrow and move the same owner. The [cross-file example](../conformance/ir/level-3/ownership.ir) lends an array to `show` and then moves it through a function value. A move happens before entry into the callee, even if the callee throws. A failed call leaves its destination untouched.
 
@@ -223,8 +223,8 @@ An engine relies on these promises of the checker, which the validator does not 
 - Until a call ends, a lent place is written only through its parameter.
 - A call never changes an index of the place that receives its result.
 - A `mut` parameter never receives a [reference to nothing](#local-references).
-- A callee replaces a whole part of a `mut` parameter only when the lent place holds that part in the same type.
-- A callee changes the parts of a gathered item and never replaces the whole item.
+- A callee writes a part of a `mut` parameter only when the lent place holds that part in the same type (`EF004`).
+- A callee changes what a gathered item holds, never the item itself (`EFF016`).
 
 ##### Local references
 

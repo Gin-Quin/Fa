@@ -15,6 +15,7 @@ pub mod output;
 #[cfg(feature = "program")]
 mod program;
 pub mod stop;
+pub mod strings;
 pub mod text;
 
 use core::cell::UnsafeCell;

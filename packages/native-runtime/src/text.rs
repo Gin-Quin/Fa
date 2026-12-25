@@ -33,6 +33,24 @@ pub(crate) unsafe fn bytes<'a>(text: Text) -> &'a [u8] {
 	unsafe { slice::from_raw_parts(text.add(1).cast(), (*text).bytes) }
 }
 
+/// The number of UTF-16 code units of a string.
+///
+/// # Safety
+/// `text` is the string of a live slot.
+pub(crate) unsafe fn length(text: Text) -> usize {
+	// SAFETY: a live string has its header.
+	unsafe { (*text).units }
+}
+
+/// Whether each code unit of a string is one byte.
+///
+/// # Safety
+/// `text` is the string of a live slot.
+pub(crate) unsafe fn is_ascii(text: Text) -> bool {
+	// SAFETY: a live string has its header.
+	unsafe { (*text).units == (*text).bytes }
+}
+
 /// A new string holding these parts, one after the other.
 pub(crate) fn join(parts: [&[u8]; 2]) -> Text {
 	let [left, right] = parts;

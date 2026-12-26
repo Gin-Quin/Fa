@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fa_codegen_js::Style;
-use fa_codegen_native::{Options, build};
+use fa_codegen_native::{Linker, Options};
 use fa_conformance::{Expectations, Run, on_every_core, run_executable, run_with_bun};
 use fa_driver::{Compilation, Program, Project, Severity, Target, compile, interpret};
 
@@ -135,7 +135,8 @@ fn run_native(program: &Program, expected: &Expectations) -> Result<(), String> 
 			// The other run finds the blocks that are never released.
 			checked: !optimize,
 		};
-		build(program, options, &executable)
+		Linker::default()
+			.build(program, options, &executable)
 			.map_err(|failure| format!("{options:?}: {failure}\n{program}"))?;
 		expected
 			.compare(&run_executable(&executable))

@@ -202,7 +202,7 @@ pub fn executable(
 		optimize,
 		checked: false,
 	};
-	fa_codegen_native::build(program, options, path)
+	fa_codegen_native::Linker::default().build(program, options, path)
 }
 
 /// Runs a program on the reference interpreter and gives its exit status.

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use fa_codegen_js::Style;
-use fa_codegen_native::Options;
+use fa_codegen_native::{Linker, Options};
 use fa_driver::{Target, bun, compile, interpret_test};
 
 #[test]
@@ -127,7 +127,9 @@ fn check_entries(file: &str, program: &fa_ir::Program, expected: &[(&str, i32, &
 		checked: true,
 		..Options::default()
 	};
-	fa_codegen_native::build(program, options, &executable).unwrap();
+	Linker::default()
+		.build(program, options, &executable)
+		.unwrap();
 	run_entries(|| Command::new(&executable), "native", expected);
 }
 

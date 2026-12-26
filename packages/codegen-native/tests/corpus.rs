@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fa_codegen_native::{Options, generate_units, link};
+use fa_codegen_native::{Linker, Options, generate_units};
 use fa_conformance::{Target, expectations_of_lines, run_executable};
 use fa_ir::{Block, Program};
 
@@ -88,10 +88,35 @@ fn units_link_in_any_order() {
 			optimize: false,
 			checked: true,
 		};
-		link(&units, options, &executable).unwrap_or_else(|failure| panic!("{failure}"));
+		let linked = Linker::default().link(&units, options, &executable);
+		linked.unwrap_or_else(|failure| panic!("{failure}"));
 		(expectations_of_lines(text).unwrap()).compare(&run_executable(&executable))
 	});
 	for ((path, ..), result) in programs.iter().zip(results) {
 		result.unwrap_or_else(|difference| panic!("{}: {difference}", path.display()));
 	}
+}
+
+#[test]
+fn a_linker_compiles_a_unit_again_only_after_it_forgot_it() {
+	let programs = programs_of_several_files();
+	let [(.., first), (.., second), ..] = &programs[..] else {
+		panic!("two programs");
+	};
+	let folder = tempfile::tempdir().unwrap();
+	let mut linker = Linker::default();
+	let mut compiled = |units: &[String]| {
+		let executable = folder.path().join("program");
+		let linked = linker.link(units, Options::default(), &executable);
+		linked.unwrap_or_else(|failure| panic!("{failure}"));
+		linker.compiled
+	};
+	assert_eq!(compiled(first), first.len());
+	assert_eq!(compiled(first), 0);
+	assert_eq!(compiled(second), second.len());
+	assert_eq!(compiled(first), 0);
+	for _ in 0..10 {
+		assert_eq!(compiled(second), 0);
+	}
+	assert_eq!(compiled(first), first.len());
 }

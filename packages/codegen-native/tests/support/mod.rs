@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fa_codegen_native::{Failure, Options, build};
+use fa_codegen_native::{Failure, Linker, Options};
 use fa_conformance::{expectations_of_lines, run_executable};
 use fa_ir::Program;
 
@@ -42,7 +42,7 @@ pub fn check(text: &str) -> Result<(), Failure> {
 		},
 	] {
 		let executable = folder.path().join("program");
-		build(&program, options, &executable)?;
+		Linker::default().build(&program, options, &executable)?;
 		let compared = (expectations_of_lines(text).unwrap()).compare(&run_executable(&executable));
 		compared.map_err(|difference| Failure::Tool {
 			name: format!("{options:?}"),

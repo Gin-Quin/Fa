@@ -29,12 +29,11 @@ mod unsupported;
 mod values;
 mod variadic;
 
-use std::path::Path;
-
 use fa_ir::{FunctionId, Program};
 
 use module::Module;
-pub use toolchain::{Failure, Options, link};
+use toolchain::in_parallel;
+pub use toolchain::{Failure, Linker, Options};
 pub use unsupported::Unsupported;
 
 /// Generates the LLVM IR of a program that passed `fa_ir::validate`.
@@ -51,8 +50,7 @@ pub fn generate_units(program: &Program) -> Result<Vec<String>, Unsupported> {
 			files.push(&function.file);
 		}
 	}
-	let units = files.into_iter().map(|file| write(program, Some(file)));
-	units.collect()
+	in_parallel(&files, |_, file| write(program, Some(file)))
 }
 
 fn write(program: &Program, file: Option<&str>) -> Result<String, Unsupported> {
@@ -66,15 +64,4 @@ fn write(program: &Program, file: Option<&str>) -> Result<String, Unsupported> {
 		entry::write(&mut module)?;
 	}
 	Ok(module.to_string())
-}
-
-/// Compiles and links a program. A development build compiles its units at the same time, and
-/// LLVM optimizes a program as a whole.
-pub fn build(program: &Program, options: Options, executable: &Path) -> Result<(), Failure> {
-	let units = if options.optimize {
-		generate(program).map(|program| vec![program])
-	} else {
-		generate_units(program)
-	};
-	link(&units.map_err(Failure::Unsupported)?, options, executable)
 }

@@ -1,6 +1,9 @@
 //! A layout table owns finite type descriptions. A reference in an actual
 //! function can reveal one level for a field or array access. Its children
 //! point back to the table, never to the expanded parent.
+//!
+//! A key names the same definition in every table that holds it, so a
+//! function keeps its types when it joins another program.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -8,46 +11,63 @@ use std::sync::{Arc, OnceLock};
 
 use super::{Kind, Type};
 
+/// The definitions in the order of their keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Layouts(Arc<[Type]>);
+pub struct Layouts(Arc<[(u64, Type)]>);
 
 #[derive(Clone)]
 pub struct Recursive(Arc<Edge>);
 
 struct Edge {
-	index: usize,
+	key: u64,
 	table: Layouts,
 	expanded: OnceLock<Type>,
 }
 
 impl PartialEq for Recursive {
 	fn eq(&self, other: &Self) -> bool {
-		self.index() == other.index() && self.0.table == other.0.table
+		self.key() == other.key()
 	}
 }
 impl Eq for Recursive {}
 impl Hash for Recursive {
 	fn hash<H: Hasher>(&self, state: &mut H) {
-		self.index().hash(state);
+		self.key().hash(state);
 	}
 }
 impl fmt::Debug for Recursive {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(f, "Rec<{}>", self.index())
+		write!(f, "Rec<{}>", self.key())
 	}
 }
 
 impl Layouts {
-	pub fn new(definitions: Vec<Type>) -> Self {
+	pub fn new(mut definitions: Vec<(u64, Type)>) -> Self {
+		definitions.sort_by_key(|&(key, _)| key);
 		Self(definitions.into())
 	}
-	pub fn definitions(&self) -> &[Type] {
-		&self.0
+
+	pub fn definitions(&self) -> impl ExactSizeIterator<Item = &Type> {
+		self.0.iter().map(|(_, definition)| definition)
 	}
 
-	pub fn reference(&self, index: usize) -> Type {
+	/// A reference to each definition, in the same order.
+	pub fn references(&self) -> impl ExactSizeIterator<Item = Type> {
+		self.0.iter().map(|&(key, _)| self.reference(key))
+	}
+
+	/// The place of a definition in the table.
+	pub fn position(&self, key: u64) -> Option<usize> {
+		self.0.binary_search_by_key(&key, |&(key, _)| key).ok()
+	}
+
+	pub(super) fn definition(&self, key: u64) -> Option<&Type> {
+		Some(&self.0[self.position(key)?].1)
+	}
+
+	pub fn reference(&self, key: u64) -> Type {
 		Type::Recursive(Recursive(Arc::new(Edge {
-			index,
+			key,
 			table: self.clone(),
 			expanded: OnceLock::new(),
 		})))
@@ -56,19 +76,13 @@ impl Layouts {
 	/// All fields of a record must be constructible. A union only needs
 	/// one constructible alternative, and an empty collection is finite.
 	pub(crate) fn valid(&self) -> bool {
-		fn finite(ty: &Type, ready: &[bool]) -> bool {
-			match ty {
-				Type::Recursive(edge) => ready.get(edge.index()).copied().unwrap_or(false),
-				Type::Record(fields) => fields.iter().all(|f| finite(&f.value_type, ready)),
-				Type::Tagged(tag) => tag.data().is_none_or(|t| finite(t, ready)),
-				Type::Union(items) => items.iter().any(|t| finite(t, ready)),
-				_ => true,
-			}
-		}
+		let finite = |ty: &Type, ready: &[bool]| {
+			ty.finite(&|edge| self.position(edge.key()).is_some_and(|index| ready[index]))
+		};
 		let mut ready = vec![false; self.0.len()];
 		loop {
 			let mut changed = false;
-			for (i, ty) in self.0.iter().enumerate() {
+			for (i, ty) in self.definitions().enumerate() {
 				if !matches!(ty, Type::Record(_) | Type::Tagged(_) | Type::Array(..)) {
 					return false;
 				}
@@ -85,17 +99,14 @@ impl Layouts {
 }
 
 impl Recursive {
-	pub fn index(&self) -> usize {
-		self.0.index
-	}
-	pub(crate) fn belongs_to(&self, table: &Layouts) -> bool {
-		self.0.table == *table && self.index() < table.0.len()
+	pub fn key(&self) -> u64 {
+		self.0.key
 	}
 
 	pub(super) fn kind(&self) -> Option<Kind<'_>> {
 		// During construction the unlinked layout has no type context.
 		// Union order is established again when attaching it.
-		match self.0.table.0.get(self.index()) {
+		match self.0.table.definition(self.key()) {
 			Some(ty @ (Type::Record(_) | Type::Tagged(_) | Type::Array(..))) => ty.kind(),
 			_ => Some(Kind::Object),
 		}
@@ -105,7 +116,7 @@ impl Recursive {
 		self.0.expanded.get_or_init(|| {
 			let table = &self.0.table;
 			let Some(ty @ (Type::Record(_) | Type::Tagged(_) | Type::Array(..))) =
-				table.0.get(self.index())
+				table.definition(self.key())
 			else {
 				return Type::Never;
 			};
@@ -134,38 +145,66 @@ impl Type {
 		}
 	}
 
-	fn attach(&mut self, layouts: &Layouts) {
+	/// Whether some value of the type is finite, given the references that are.
+	fn finite(&self, ready: &impl Fn(&Recursive) -> bool) -> bool {
 		match self {
-			Self::Recursive(r) => *self = layouts.reference(r.index()),
-			Self::Record(fields) => {
-				for field in fields {
-					field.value_type.attach(layouts);
-				}
+			Self::Recursive(edge) => ready(edge),
+			Self::Record(fields) => fields.iter().all(|field| field.value_type.finite(ready)),
+			Self::Tagged(tag) => tag.data().is_none_or(|data| data.finite(ready)),
+			Self::Union(items) => items.iter().any(|item| item.finite(ready)),
+			_ => true,
+		}
+	}
+
+	fn attach(&mut self, layouts: &Layouts) {
+		if let Self::Recursive(edge) = self {
+			*self = layouts.reference(edge.key());
+			return;
+		}
+		self.each_part(&mut |part| part.attach(layouts));
+		if let Self::Union(items) = self {
+			items.sort_by(|a, b| a.kind().cmp(&b.kind()));
+		}
+	}
+
+	/// The key of each reference inside the type.
+	pub(super) fn each_layout(&self, visit: &mut impl FnMut(u64)) {
+		match self {
+			Self::Recursive(edge) => visit(edge.key()),
+			Self::Record(fields) => fields.iter().for_each(|f| f.value_type.each_layout(visit)),
+			Self::Union(items) => items.iter().for_each(|item| item.each_layout(visit)),
+			Self::Tagged(tag) => tag.data().iter().for_each(|data| data.each_layout(visit)),
+			Self::Array(item, _) | Self::Set(item) | Self::Map(item) => item.each_layout(visit),
+			Self::Function(signature) => {
+				let parameters = signature.parameters.iter().map(|p| &p.value_type);
+				(parameters
+					.chain([&signature.result])
+					.chain(&signature.errors))
+				.for_each(|ty| ty.each_layout(visit));
 			}
-			Self::Union(items) => {
-				for item in items.iter_mut() {
-					item.attach(layouts);
-				}
-				items.sort_by(|a, b| a.kind().cmp(&b.kind()));
+			Self::Selection(selection) => {
+				selection.owner.each_layout(visit);
+				selection.item.each_layout(visit);
 			}
-			Self::Tagged(tag) => {
-				if let Some(field) = &mut tag.data {
-					field.value_type.attach(layouts);
-				}
+			_ => {}
+		}
+	}
+
+	/// The types written directly inside this one. A reference has none.
+	pub(crate) fn each_part(&mut self, visit: &mut impl FnMut(&mut Type)) {
+		match self {
+			Self::Record(fields) => fields.iter_mut().for_each(|f| visit(&mut f.value_type)),
+			Self::Union(items) => items.iter_mut().for_each(visit),
+			Self::Tagged(tag) => tag.data.iter_mut().for_each(|f| visit(&mut f.value_type)),
+			Self::Array(item, _) | Self::Set(item) | Self::Map(item) => visit(item),
+			Self::Function(signature) => {
+				(signature.parameters.iter_mut()).for_each(|p| visit(&mut p.value_type));
+				visit(&mut signature.result);
+				signature.errors.iter_mut().for_each(visit);
 			}
-			Self::Array(item, _) | Self::Set(item) | Self::Map(item) => item.attach(layouts),
-			Self::Function(f) => {
-				for parameter in &mut f.parameters {
-					parameter.value_type.attach(layouts);
-				}
-				f.result.attach(layouts);
-				if let Some(error) = &mut f.errors {
-					error.attach(layouts);
-				}
-			}
-			Self::Selection(s) => {
-				s.owner.attach(layouts);
-				s.item.attach(layouts);
+			Self::Selection(selection) => {
+				visit(&mut selection.owner);
+				visit(&mut selection.item);
 			}
 			_ => {}
 		}

@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use fa_ir::{
-	Block, Builtin, Callee, Constant, FunctionId, Label, LocalId, Operand, Program, Rule,
-	Statement, Value, parse, validate,
+	Block, Builtin, Callee, Constant, FunctionId, Label, LocalId, Operand, Program, Reference,
+	Rule, Statement, Value, parse, validate,
 };
 
 fn example() -> Program {
@@ -17,7 +19,7 @@ fn check(program: &Program, expected: &[Rule]) {
 fn missing_identifiers_are_printable_and_do_not_create_type_errors() {
 	let mut program = example();
 	program.entry = FunctionId(7);
-	let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
+	let Statement::Call(call) = &mut program.function_mut(FunctionId(0)).body.statements[1] else {
 		panic!()
 	};
 	call.callee = Callee::Function(FunctionId(8));
@@ -34,7 +36,7 @@ fn missing_identifiers_are_printable_and_do_not_create_type_errors() {
 #[test]
 fn a_missing_local_has_no_argument_type() {
 	let mut program = example();
-	let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
+	let Statement::Call(call) = &mut program.function_mut(FunctionId(0)).body.statements[1] else {
 		panic!()
 	};
 	call.arguments[0] = Operand::Place(LocalId(9).into());
@@ -44,14 +46,14 @@ fn a_missing_local_has_no_argument_type() {
 #[test]
 fn unused_locals_still_need_a_declaration() {
 	let mut program = example();
-	program.functions[0].body.statements.clear();
+	program.function_mut(FunctionId(0)).body.statements.clear();
 	check(&program, &[Rule::DeclaredInOrder]);
 }
 
 #[test]
 fn excess_parameters_do_not_require_reading_past_the_local_table() {
 	let mut program = example();
-	program.functions[1].parameter_count = usize::MAX;
+	program.function_mut(FunctionId(1)).parameter_count = usize::MAX;
 	check(&program, &[Rule::DeclaredInOrder]);
 	assert!(program.to_string().contains("print(number: Int8)"));
 }
@@ -121,7 +123,9 @@ fn a_tuple_names_its_items_by_their_positions_from_zero_in_order() {
 		}"#,
 		)
 		.unwrap();
-		let fa_ir::Type::Record(fields) = &mut program.functions[0].locals[0].value_type else {
+		let fa_ir::Type::Record(fields) =
+			&mut program.function_mut(FunctionId(0)).locals[0].value_type
+		else {
 			panic!()
 		};
 		for (field, name) in fields.iter_mut().zip(names) {
@@ -171,7 +175,7 @@ fn an_unknown_operand_does_not_invent_a_type() {
 	let Statement::Declare {
 		value: Some(fa_ir::Value::Binary { right, .. }),
 		..
-	} = &mut program.functions[0].body.statements[0]
+	} = &mut program.function_mut(FunctionId(0)).body.statements[0]
 	else {
 		panic!()
 	};
@@ -217,7 +221,7 @@ fn local_diagnostics_follow_the_statements_that_declare_them() {
 #[test]
 fn redeclaring_a_parameter_is_an_error_but_the_parameter_keeps_its_value() {
 	let mut program = example();
-	program.functions[1].body.statements.insert(
+	program.function_mut(FunctionId(1)).body.statements.insert(
 		0,
 		Statement::Declare {
 			local: LocalId(0),
@@ -241,7 +245,8 @@ fn the_first_block_beyond_512_nested_loops_is_rejected_at_its_opening_brace() {
 	let program = parse(&nested_loops(512)).unwrap();
 	assert_eq!(validate(&program), Ok(()));
 	let mut deeper = program.clone();
-	let Statement::Loop { body, .. } = &mut deeper.functions[0].body.statements[0] else {
+	let Statement::Loop { body, .. } = &mut deeper.function_mut(FunctionId(0)).body.statements[0]
+	else {
 		panic!()
 	};
 	*body = Block {
@@ -292,7 +297,8 @@ fn assert_round_trip(program: &Program) {
 /// constants that need escapes or reach the bounds of level 0.
 fn mutate(program: &mut Program) {
 	let count = program.functions.len();
-	for (index, function) in program.functions.iter_mut().enumerate() {
+	let functions = program.functions.iter_mut().map(Arc::make_mut);
+	for (index, function) in functions.enumerate() {
 		if index % 2 == 1 {
 			function.file = format!("other \"file\"\n{index}.fa");
 		}
@@ -306,16 +312,19 @@ fn mutate(program: &mut Program) {
 		replace_constants(&mut function.body);
 	}
 	program.functions.swap(0, count - 1);
-	let swap = |identifier: &mut FunctionId| {
-		if identifier.index() == 0 {
-			identifier.0 = count as u32 - 1;
-		} else if identifier.index() == count - 1 {
-			identifier.0 = 0;
-		}
+	let last = FunctionId(count as u32 - 1);
+	let swap = |function| match function {
+		FunctionId(0) => last,
+		function if function == last => FunctionId(0),
+		function => function,
 	};
-	swap(&mut program.entry);
-	for function in &mut program.functions {
-		each_function_reference(&mut function.body, &mut |identifier| swap(identifier));
+	program.entry = swap(program.entry);
+	for function in program.functions.iter_mut().map(Arc::make_mut) {
+		let references = function.references().map(|reference| match reference {
+			Reference::Function(function) => Reference::Function(swap(function)),
+			module => module,
+		});
+		function.relocate(&references.collect::<Vec<_>>());
 	}
 }
 
@@ -357,52 +366,6 @@ fn replace_constants(block: &mut Block) {
 			Statement::Catch { body, handler, .. } => {
 				replace_constants(body);
 				replace_constants(handler);
-			}
-			_ => {}
-		}
-	}
-}
-
-fn each_function_reference(block: &mut Block, change: &mut dyn FnMut(&mut FunctionId)) {
-	for statement in &mut block.statements {
-		match statement {
-			Statement::Call(call)
-			| Statement::Declare {
-				value: Some(Value::Call(call)),
-				..
-			}
-			| Statement::Assign {
-				value: Value::Call(call),
-				..
-			} => {
-				if let Callee::Function(identifier) = &mut call.callee {
-					change(identifier);
-				}
-			}
-			Statement::Drop {
-				destructor: Some(id),
-				..
-			}
-			| Statement::Declare {
-				value: Some(Value::Closure(id, _)),
-				..
-			}
-			| Statement::Assign {
-				value: Value::Closure(id, _),
-				..
-			} => change(id),
-			Statement::If {
-				then_block,
-				else_block,
-				..
-			} => {
-				each_function_reference(then_block, change);
-				each_function_reference(else_block, change);
-			}
-			Statement::Loop { body, .. } => each_function_reference(body, change),
-			Statement::Catch { body, handler, .. } => {
-				each_function_reference(body, change);
-				each_function_reference(handler, change);
 			}
 			_ => {}
 		}
@@ -465,7 +428,8 @@ fn data_requires_a_member_with_data_at_that_position() {
 			}}"#
 		))
 		.unwrap();
-		let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
+		let Statement::Call(call) = &mut program.function_mut(FunctionId(0)).body.statements[1]
+		else {
 			panic!()
 		};
 		call.arguments[0] = Operand::Place(fa_ir::Place {
@@ -512,7 +476,7 @@ fn a_local_cannot_claim_a_different_ownership_in_memory() {
 		(2, fa_ir::Ownership::Owned),
 	] {
 		let mut changed = program.clone();
-		changed.functions[0].locals[index].ownership = ownership;
+		changed.function_mut(FunctionId(0)).locals[index].ownership = ownership;
 		let errors = validate(&changed).unwrap_err();
 		assert!(errors.iter().any(|error| error.rule == Rule::Ownership));
 	}
@@ -521,7 +485,7 @@ fn a_local_cannot_claim_a_different_ownership_in_memory() {
 #[test]
 fn a_missing_destructor_and_an_unknown_owner_are_printable() {
 	let mut program = parse(include_str!("programs/ownership.ir")).unwrap();
-	let body = &mut program.functions[0].body.statements;
+	let body = &mut program.function_mut(FunctionId(0)).body.statements;
 	let Statement::Borrow { place, .. } = &mut body[2] else {
 		panic!()
 	};
@@ -539,7 +503,9 @@ fn a_missing_destructor_and_an_unknown_owner_are_printable() {
 #[test]
 fn an_index_cannot_consume_a_local() {
 	let mut program = parse(include_str!("programs/ownership.ir")).unwrap();
-	let Statement::Borrow { place, .. } = &mut program.functions[0].body.statements[2] else {
+	let Statement::Borrow { place, .. } =
+		&mut program.function_mut(FunctionId(0)).body.statements[2]
+	else {
 		panic!()
 	};
 	place.path[0] = fa_ir::PathStep::Index(Operand::Move(LocalId(1).into()));

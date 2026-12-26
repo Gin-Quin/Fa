@@ -34,6 +34,12 @@ pub struct Clause {
 	span: SourceSpan,
 }
 
+impl Clause {
+	pub(crate) fn condition(&self) -> &Condition {
+		&self.condition
+	}
+}
+
 /// A clause that the facts do not prove: its text on one line, and whether it is always false.
 pub struct Failure {
 	clause: String,

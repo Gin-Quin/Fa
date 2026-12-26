@@ -99,7 +99,7 @@ impl<'tree> Checker<'tree> {
 		for candidate in candidates {
 			if !self.generics.adapters.contains_key(&candidate.name) {
 				self.in_scope(candidate.scope, |c| {
-					c.reserve_function(candidate.name, false, candidate.statement, None)
+					c.reserve_function(candidate.name, false, candidate.statement, None, 0)
 				});
 			}
 		}

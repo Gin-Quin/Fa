@@ -5,18 +5,21 @@
 
 use std::collections::HashMap;
 use std::mem;
+use std::sync::Arc;
 
 use fa_checker::checked::{Category, Cleanup, Field, ObjectId, Type, Types};
+use fa_checker::identity;
 use fa_ir::{
 	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, FunctionId, Label, Layouts,
-	Local, LocalId, Operand, Ownership, PathStep, Place, Program, Range, Statement, UnaryOperator,
-	Value,
+	Local, LocalId, Operand, Ownership, PathStep, Place, Range, Statement, UnaryOperator, Value,
 };
 
 use super::notes::{Notes, Site};
+use crate::assembly::{Assembly, Piece};
 use crate::{binary, types, unary};
 
-pub(super) fn insert(program: &mut Program, notes: &[Notes], types: &Types) {
+pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &Types) {
+	let program = &mut assembly.program;
 	let mut plans = Plans {
 		types,
 		layouts: &program.layouts,
@@ -26,6 +29,7 @@ pub(super) fn insert(program: &mut Program, notes: &[Notes], types: &Types) {
 		pending: Vec::new(),
 	};
 	for (function, notes) in program.functions.iter_mut().zip(notes) {
+		let Some(notes) = notes else { continue };
 		let mut destructors: Vec<_> = notes
 			.locals
 			.iter()
@@ -61,7 +65,7 @@ pub(super) fn insert(program: &mut Program, notes: &[Notes], types: &Types) {
 			}
 		}
 		plans.block(
-			&mut function.body,
+			&mut Arc::make_mut(function).body,
 			&destructors,
 			&mut notes.statements.iter(),
 		);
@@ -71,9 +75,21 @@ pub(super) fn insert(program: &mut Program, notes: &[Notes], types: &Types) {
 	// the helper currently being built.
 	let mut i = 0;
 	while let Some(&helper) = plans.pending.get(i) {
-		program.functions.push(match helper {
-			Helper::Destroy(ty, kept) => plans.helper(ty, kept, &file, i),
-			Helper::Put(table) => plans.put(table, &file, i),
+		let (identity, function) = match helper {
+			Helper::Destroy(ty, kept) => {
+				let kept_identity = kept.map(|ty| types.identity(ty));
+				let identity = identity(("destroy", types.identity(ty), kept_identity));
+				(identity, plans.helper(ty, kept, &file))
+			}
+			Helper::Put(table) => {
+				let identity = identity(("put", types.identity(table)));
+				(identity, plans.put(table, &file))
+			}
+		};
+		program.functions.push(Arc::new(function));
+		assembly.functions.push(Piece {
+			identity,
+			is_reused: false,
 		});
 		i += 1;
 	}
@@ -235,7 +251,7 @@ impl Plans<'_> {
 
 	/// A map replaces the old row, a set retains the existing one. In
 	/// either case the insert consumes the new row in the caller.
-	fn put(&mut self, ty: Type, file: &str, index: usize) -> Function {
+	fn put(&mut self, ty: Type, file: &str) -> Function {
 		let Type::Table(id) = ty else { unreachable!() };
 		let item = self.types.table_item(id);
 		let destructor = self.destructor(item).unwrap();
@@ -306,7 +322,7 @@ impl Plans<'_> {
 			],
 		};
 		Function {
-			name: format!("%put{index}"),
+			name: "%put".to_owned(),
 			file: file.to_owned(),
 			parameter_count: 2,
 			result: fa_ir::Type::Boolean,
@@ -316,10 +332,10 @@ impl Plans<'_> {
 		}
 	}
 
-	fn helper(&mut self, ty: Type, kept: Option<Type>, file: &str, index: usize) -> Function {
+	fn helper(&mut self, ty: Type, kept: Option<Type>, file: &str) -> Function {
 		let shape = self.storage(ty);
 		let mut function = Function {
-			name: format!("%cleanup{index}"),
+			name: "%cleanup".to_owned(),
 			file: file.to_owned(),
 			parameter_count: 1,
 			result: fa_ir::Type::Void,
@@ -413,7 +429,7 @@ impl Plans<'_> {
 		let root = Place::from(LocalId(0));
 		let shape = &function.locals[0].value_type;
 		let (test, action) = if let Type::Object(id) = member
-			&& let Some(record) = shape.tagged(&id.ir_tag())
+			&& let Some(record) = shape.tagged(&self.types.object_tag(id))
 		{
 			(
 				record.value_type.clone(),

@@ -1,8 +1,9 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::ParseError;
 use super::tokens::{Token, tokenize};
-use crate::names::{identifier, is_function_name, is_reserved, is_tag};
+use crate::names::{identifier, is_name, is_reserved, is_tag};
 use crate::*;
 
 type Parsed<Output> = Result<Output, ParseError>;
@@ -13,7 +14,7 @@ pub fn parse(text: &str) -> Result<Program, ParseError> {
 	let mut functions = HashMap::new();
 	let mut count = 0;
 	for [keyword, name] in tokens.array_windows() {
-		if keyword.text == "function" && is_function_name(name.text) {
+		if keyword.text == "function" && is_name(name.text) {
 			functions.entry(name.text).or_insert(FunctionId(count));
 			count = count.saturating_add(1);
 		}
@@ -82,7 +83,7 @@ impl<'text> Parser<'text> {
 
 	fn function_name(&mut self) -> Parsed<Token<'text>> {
 		let token = self.take();
-		if is_function_name(token.text) {
+		if is_name(token.text) {
 			Ok(token)
 		} else {
 			Err(not_a_name(token, "a function name"))
@@ -106,7 +107,7 @@ impl<'text> Parser<'text> {
 						return Err(keyword.expected("a consecutive layout index"));
 					}
 					self.require("=")?;
-					layouts.push(self.value_type()?);
+					layouts.push((layouts.len() as u64, self.value_type()?));
 				}
 				"module" if entry.is_none() && functions.is_empty() => {
 					if self.number()? as usize != modules.len() {
@@ -144,7 +145,7 @@ impl<'text> Parser<'text> {
 					let Some(file) = &file else {
 						return Err(keyword.expected("a file line before the first function"));
 					};
-					functions.push(self.function(file)?);
+					functions.push(Arc::new(self.function(file)?));
 				}
 				_ => return Err(keyword.expected("file, entry, test or function")),
 			}
@@ -282,9 +283,9 @@ impl<'text> Parser<'text> {
 			}
 			"Rec" => {
 				self.require("<")?;
-				let index = self.number()? as usize;
+				let key = self.number()? as u64;
 				self.require(">")?;
-				Ok(self.layouts.reference(index))
+				Ok(self.layouts.reference(key))
 			}
 			"Fields" => {
 				self.require("{")?;

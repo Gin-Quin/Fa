@@ -13,6 +13,7 @@ use super::{DefaultArgument, FunctionEntry, Signature};
 use crate::check::Checker;
 use crate::checked::{FunctionId, Type};
 use crate::codes::RECURSIVE_CALLBACK;
+use crate::identity::identity;
 use crate::values::Value;
 
 /// A call can forward its own callback through an unfinished body. Start
@@ -145,7 +146,7 @@ impl Checker<'_> {
 				.include_changes(&self.types.function(actual).contract.access)
 			{
 				// Keep the receiver's error type. Extra errors pass through it.
-				changes.push((position, self.types.function_type(signature)));
+				changes.push((position, self.add_signature(signature)));
 			}
 		}
 		if changes.is_empty() {
@@ -199,8 +200,12 @@ impl Checker<'_> {
 			errors: signature.errors,
 			body: signature.body,
 		};
+		let changed = changes.iter();
+		let changed = changed.map(|&(position, ty)| (position, self.types.identity(ty)));
+		let identity = identity((original.identity, changed.collect::<Vec<_>>()));
 		let mut entry = FunctionEntry {
 			name: original.name,
+			identity,
 			declaration: original.declaration,
 			scope: original.scope,
 			owner: original.owner,
@@ -219,13 +224,16 @@ impl Checker<'_> {
 			.find_map(DefaultArgument::implementation)
 		{
 			let original = self.functions[id.0 as usize].checked.as_ref()?;
-			let helper = self.generated_function(
-				"pattern",
-				original.span,
-				original.parameter_count,
-				original.result,
-				original.body.clone(),
-			);
+			let original = original.clone();
+			let helper = self.producing(identity, |checker| {
+				checker.generated_function(
+					"pattern",
+					original.span,
+					original.parameter_count,
+					original.result,
+					original.body,
+				)
+			});
 			DefaultArgument::redirect(&mut copy.defaults, helper);
 		}
 		entry.signature = Some(copy);

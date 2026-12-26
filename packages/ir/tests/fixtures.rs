@@ -63,14 +63,14 @@ fn invalid_unions_built_in_memory() {
 	] {
 		let mut program =
 			parse("file \"main.fa\" entry main function main(): Void { local x: String }").unwrap();
-		program.functions[0].locals[0].value_type = Type::Union(members);
+		program.function_mut(FunctionId(0)).locals[0].value_type = Type::Union(members);
 		assert_eq!(only_error(&program), Rule::ValidUnion);
 	}
 }
 
 fn path_through_an_integer() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
-	let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
+	let Statement::Call(call) = &mut program.function_mut(FunctionId(0)).body.statements[1] else {
 		panic!()
 	};
 	let fa_ir::Operand::Place(place) = &mut call.arguments[0] else {
@@ -82,14 +82,14 @@ fn path_through_an_integer() -> Program {
 
 fn two_declarations_of_one_local() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
-	let body = &mut program.functions[0].body.statements;
+	let body = &mut program.function_mut(FunctionId(0)).body.statements;
 	body.push(body[0].clone());
 	program
 }
 
 fn locals_declared_out_of_order() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
-	let main = &mut program.functions[0];
+	let main = &mut program.function_mut(FunctionId(0));
 	main.locals.push(main.locals[0].clone());
 	main.locals[1].name = "y".into();
 	main.body.statements.insert(
@@ -104,13 +104,13 @@ fn locals_declared_out_of_order() -> Program {
 
 fn local_named_with_a_reserved_word() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
-	program.functions[0].locals[0].name = "return".into();
+	program.function_mut(FunctionId(0)).locals[0].name = "return".into();
 	program
 }
 
-fn function_named_with_a_dot() -> Program {
+fn function_named_with_two_words() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
-	program.functions[1].name = "print.1".into();
+	program.function_mut(FunctionId(1)).name = "print.first".into();
 	program
 }
 
@@ -126,13 +126,13 @@ fn nested_loops(depth: u32) -> Program {
 			}],
 		};
 	}
-	program.functions[1].body = body;
+	program.function_mut(FunctionId(1)).body = body;
 	program
 }
 
 fn call_to_a_missing_function() -> Program {
 	let mut program = parse(include_str!("programs/forward-call.ir")).unwrap();
-	let Statement::Call(call) = &mut program.functions[0].body.statements[1] else {
+	let Statement::Call(call) = &mut program.function_mut(FunctionId(0)).body.statements[1] else {
 		panic!("expected a call to print")
 	};
 	call.callee = Callee::Function(FunctionId(7));
@@ -162,7 +162,7 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		(DeclaredInOrder, two_declarations_of_one_local()),
 		(DeclaredInOrder, locals_declared_out_of_order()),
 		(ValidNames, local_named_with_a_reserved_word()),
-		(ValidNames, function_named_with_a_dot()),
+		(ValidNames, function_named_with_two_words()),
 		(KnownCallee, call_to_a_missing_function()),
 		(BoundedNesting, nested_loops(MAXIMUM_NESTING as u32 + 1)),
 	] {

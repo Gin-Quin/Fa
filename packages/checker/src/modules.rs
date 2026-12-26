@@ -6,13 +6,14 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root, ScanDiagnostic, SourceFile};
-use fa_parser::{Name, SourceSpan, TypedSyntaxTree};
+use fa_parser::{Name, SourceMap, SourceSpan, TypedSyntaxTree};
 
 use crate::check::Checker;
 use crate::codes;
 use crate::destructuring;
 use crate::entry::Role;
 use crate::generics::Bindings;
+use crate::identity::identity;
 use crate::scopes::LocalKind;
 use crate::syntax::{self, View};
 
@@ -31,6 +32,8 @@ enum Symbol {
 
 #[derive(Default)]
 struct Scope<'tree> {
+	/// It names the scope in every compilation: see [`crate::identity`].
+	identity: u64,
 	file: usize,
 	parent: Option<usize>,
 	bounds: Option<SourceSpan>,
@@ -79,6 +82,7 @@ impl<'tree> Modules<'tree> {
 		codebase: &'tree Codebase,
 		loaded: &'tree [usize],
 		requested: &'tree [Cell<bool>],
+		sources: &SourceMap,
 	) -> Self {
 		Self {
 			codebase,
@@ -88,6 +92,7 @@ impl<'tree> Modules<'tree> {
 			exports: vec![None; loaded.len()],
 			scopes: (0..loaded.len())
 				.map(|file| Scope {
+					identity: identity(sources.file_name(file)),
 					file,
 					..Scope::default()
 				})
@@ -156,6 +161,10 @@ impl<'tree> Modules<'tree> {
 			scope = parent;
 		}
 		self.current
+	}
+
+	pub(crate) fn scope_identity(&self, scope: usize) -> u64 {
+		self.scopes[scope].identity
 	}
 
 	pub fn owns(&self, name: Name) -> bool {
@@ -240,9 +249,10 @@ impl<'tree> Modules<'tree> {
 		!self.is_member(name) || self.scopes[self.owners[&name]].file == self.file()
 	}
 
-	fn child(&mut self, bounds: Option<SourceSpan>) -> usize {
+	fn child(&mut self, bounds: Option<SourceSpan>, identity: u64) -> usize {
 		let scope = self.scopes.len();
 		self.scopes.push(Scope {
+			identity,
 			file: self.file(),
 			parent: Some(self.current),
 			bounds,
@@ -346,7 +356,10 @@ impl<'tree> Checker<'tree> {
 				self.bind_declaration(name);
 				self.valid_name(name);
 				let span = self.span(index);
-				let child = self.modules.child(Some(span));
+				let child = (self.modules).child(
+					Some(span),
+					identity((self.modules.scopes[parent].identity, self.text(name))),
+				);
 				self.modules.namespaces.insert(name, child);
 				self.modules.current = child;
 				self.nested(span, 1, |checker| {
@@ -550,17 +563,13 @@ impl<'tree> Checker<'tree> {
 		result
 	}
 
-	/// Keep source names when possible and disambiguate duplicate file-local helpers.
+	/// The name of a function in the IR: a name of the source when it can be written there.
 	pub fn function_label(&self, index: usize) -> String {
 		let name = self.functions[index].name;
-		if !fa_codebase_parser::codebase::is_identifier(name)
-			|| self.functions[..index]
-				.iter()
-				.any(|function| function.name == name)
-		{
-			format!("%function{index}")
-		} else {
+		if fa_codebase_parser::codebase::is_identifier(name) {
 			name.to_owned()
+		} else {
+			"%function".to_owned()
 		}
 	}
 }

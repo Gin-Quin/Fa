@@ -2,7 +2,11 @@
 //! file, section by section.
 
 mod layouts;
+mod references;
 pub use layouts::{Layouts, Recursive};
+pub use references::Reference;
+
+use std::sync::Arc;
 
 use fa_operations::integers::Operator;
 
@@ -14,7 +18,8 @@ pub struct Program {
 	pub layouts: Layouts,
 	/// The types of the values that every function of the program can share.
 	pub modules: Vec<Type>,
-	pub functions: Vec<Function>,
+	/// Shared with the program of an earlier build that already had the same function.
+	pub functions: Vec<Arc<Function>>,
 	/// The function that holds the top-level statements of the source.
 	pub entry: FunctionId,
 	/// Independent entry points of a test file, in source order.
@@ -40,6 +45,10 @@ impl Program {
 	/// The function of a valid program. Panics when the identifier is outside the program.
 	pub fn function(&self, function: FunctionId) -> &Function {
 		&self.functions[function.index()]
+	}
+	/// The function, taken out of any other program that shares it.
+	pub fn function_mut(&mut self, function: FunctionId) -> &mut Function {
+		Arc::make_mut(&mut self.functions[function.index()])
 	}
 }
 
@@ -698,7 +707,7 @@ impl Type {
 		&self,
 		source: &Type,
 		agreement: Agreement,
-		active: &mut Vec<(usize, usize)>,
+		active: &mut Vec<(u64, u64)>,
 	) -> bool {
 		let equality = agreement == Agreement::Equality;
 		if !equality && self == source {
@@ -710,7 +719,7 @@ impl Type {
 		let mut pairs = self.shared(source).peekable();
 		let mut compare = |(target, actual): (&Type, &Type)| {
 			let edge = if let (Type::Recursive(a), Type::Recursive(b)) = (target, actual) {
-				let pair = (a.index(), b.index());
+				let pair = (a.key(), b.key());
 				if active.contains(&pair) {
 					return true;
 				}

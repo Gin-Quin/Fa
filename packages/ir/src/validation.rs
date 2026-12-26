@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 
-use crate::names::{identifier, is_function_name, is_local_name, is_reserved, is_tag};
+use crate::names::{identifier, is_name, is_reserved, is_tag};
 use crate::walk::{Step, walk};
 use crate::*;
 
@@ -126,8 +126,8 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 			flow: Flow::default(),
 		};
 		if index == 0 {
-			for i in 0..program.layouts.definitions().len() {
-				validator.written_type(program.layouts.reference(i).unfold());
+			for layout in program.layouts.references() {
+				validator.written_type(layout.unfold());
 			}
 			for ty in &program.modules {
 				validator.written_type(ty);
@@ -139,7 +139,7 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 				format!("duplicate function {:?}", function.name),
 			);
 		}
-		if !is_function_name(&function.name) {
+		if !is_name(&function.name) {
 			validator.report(
 				Rule::ValidNames,
 				format!("invalid function name {:?}", function.name),
@@ -283,7 +283,7 @@ impl<'program> Validator<'program, '_> {
 	}
 
 	fn local_type(&mut self, local: &'program Local) {
-		if !is_local_name(&local.name) {
+		if !is_name(&local.name) {
 			self.report(
 				Rule::ValidNames,
 				format!("invalid local name {:?}", local.name),
@@ -307,11 +307,8 @@ impl<'program> Validator<'program, '_> {
 	/// Check every type, including those nested inside a record.
 	fn written_type(&mut self, value_type: &Type) {
 		if let Type::Recursive(edge) = value_type {
-			if !edge.belongs_to(&self.program.layouts) {
-				self.report(
-					Rule::ValidLayout,
-					format!("unknown layout {}", edge.index()),
-				);
+			if self.program.layouts.position(edge.key()).is_none() {
+				self.report(Rule::ValidLayout, format!("unknown layout {}", edge.key()));
 			}
 			return;
 		}

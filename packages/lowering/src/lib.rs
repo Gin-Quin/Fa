@@ -1,8 +1,9 @@
 //! The lowering of Fa: from the checked program to the intermediate representation.
 //! `design/lowering.md` specifies it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::mem;
+use std::sync::Arc;
 
 use fa_checker::checked::{
 	self, ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, ObjectPart, Target,
@@ -15,6 +16,7 @@ use fa_ir::{
 	Program, Statement, UnaryOperator, Value,
 };
 
+mod assembly;
 mod borrows;
 mod branches;
 mod order;
@@ -23,6 +25,9 @@ mod ranges;
 mod selections;
 mod types;
 
+pub use assembly::Lowered;
+use assembly::{Assembly, Piece};
+
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
 /// runtime checks; `source_map` gives the line and the column of a span.
 pub fn lower(
@@ -30,110 +35,111 @@ pub fn lower(
 	file: &str,
 	source_map: &SourceMap,
 ) -> Result<Program, Vec<Diagnostic>> {
-	lower_with_overflow_checks(program, file, source_map, true)
+	Ok(lower_after(None, program, file, source_map, true)?.program)
 }
 
-/// Choose how to execute arithmetic whose result may leave its destination.
-pub fn lower_with_overflow_checks(
+/// Lowers a checked program with the functions of an earlier one that the checker reused.
+/// `overflow_checks` chooses how to execute arithmetic whose result may leave its destination.
+pub fn lower_after(
+	previous: Option<&Lowered>,
 	program: &checked::Program,
 	file: &str,
 	source_map: &SourceMap,
 	overflow_checks: bool,
-) -> Result<Program, Vec<Diagnostic>> {
-	let layouts = types::layouts(&program.types, program.executable.layouts);
-	let bodies = (program.functions.iter().map(|function| &function.body))
-		.chain(program.tests.iter().map(|test| &test.body))
-		.chain([&program.entry]);
-	let shared: BTreeSet<_> = bodies
-		.flat_map(|body| body.modules.iter().map(|&(_, id)| id))
-		.collect();
-	let shared: Vec<_> = shared.into_iter().collect();
+) -> Result<Lowered, Vec<Diagnostic>> {
+	let types = &program.types;
+	let layouts = types::layouts(types);
 	let context = Context {
 		modules: &program.modules,
-		shared: &shared,
 		layouts: &layouts,
 		overflow_checks,
 		target: program.target,
-		types: &program.types,
+		types,
 		functions: &program.functions,
 		source_map,
 		file,
 	};
-	let checks = program.executable.functions..program.functions.len();
-	let all = program.types.recursive().count();
-	let extended = (all > program.executable.layouts).then(|| types::layouts(&program.types, all));
-	let validation = Context {
-		layouts: extended.as_ref().unwrap_or(&layouts),
-		..context
-	};
+	let places = previous.map(Lowered::places).unwrap_or_default();
 	let mut functions = Vec::new();
-	for (index, function) in program.functions.iter().enumerate() {
-		let context = if checks.contains(&index) {
-			&validation
-		} else {
-			&context
-		};
-		functions.push(context.function(
+	let mut pieces = Vec::new();
+	let mut notes = Vec::new();
+	for function in &program.functions {
+		pieces.push(Piece {
+			identity: function.identity,
+			is_reused: function.is_reused,
+		});
+		if function.is_reused {
+			let previous = previous.expect("the program of a reused function");
+			let place = places[&function.identity];
+			functions.push(previous.program.functions[place].clone());
+			notes.push(None);
+			continue;
+		}
+		let (function, note) = context.function(
 			&function.name,
 			source_map.file_position(file, function.span.start).0,
 			function.parameter_count,
 			function.result,
 			&function.body,
 			false,
-		));
+		);
+		functions.push(Arc::new(function));
+		notes.push(Some(note));
 	}
 	let mut tests = Vec::new();
+	let mut root = |name: &str, result, body| {
+		let (function, note) = context.function(name, file, 0, result, body, true);
+		functions.push(Arc::new(function));
+		notes.push(Some(note));
+		pieces.push(Piece {
+			identity: 0,
+			is_reused: false,
+		});
+		FunctionId(functions.len() as u32 - 1)
+	};
 	for (index, test) in program.tests.iter().enumerate() {
-		let mode = match test.mode {
-			checked::TestMode::Run => fa_ir::TestMode::Run,
-			checked::TestMode::Skip => fa_ir::TestMode::Skip,
-			checked::TestMode::Only => fa_ir::TestMode::Only,
-		};
 		tests.push(fa_ir::Test {
 			name: test.name.clone(),
-			mode,
+			mode: match test.mode {
+				checked::TestMode::Run => fa_ir::TestMode::Run,
+				checked::TestMode::Skip => fa_ir::TestMode::Skip,
+				checked::TestMode::Only => fa_ir::TestMode::Only,
+			},
 			location: context.location(test.span),
-			function: FunctionId(functions.len() as u32),
+			function: root(&format!("%test{index}"), Type::Void, &test.body),
 		});
-		functions.push(context.function(
-			&format!("%test{index}"),
-			file,
-			0,
-			Type::Void,
-			&test.body,
-			true,
-		));
 	}
-	let entry = FunctionId(functions.len() as u32);
-	let result = program
-		.entry
-		.block
-		.result
-		.as_ref()
-		.map_or(Type::Void, |expression| expression.value_type);
-	functions.push(context.function("%entry", file, 0, result, &program.entry, true));
-	let (functions, notes) = functions.into_iter().unzip();
-	let types = &program.types;
-	let modules = shared
-		.iter()
-		.map(|id| types::module(types, &layouts, &program.modules[id.0 as usize]))
-		.collect();
-	let mut program = Program {
-		layouts,
-		modules,
-		functions,
-		entry,
-		tests,
+	let result = &program.entry.block.result;
+	let result = (result.as_ref()).map_or(Type::Void, |expression| expression.value_type);
+	let entry = root("%entry", result, &program.entry);
+	let modules = program.modules.iter();
+	let mut assembly = Assembly {
+		program: Program {
+			modules: (modules.clone())
+				.map(|module| types::module(types, &layouts, module))
+				.collect(),
+			layouts,
+			functions,
+			entry,
+			tests,
+		},
+		functions: pieces,
+		modules: modules
+			.map(|module| assembly::Module {
+				identity: module.identity,
+				start: module.start,
+			})
+			.collect(),
+		previous,
 	};
-	ownership::analyze(&mut program, notes, types, source_map, checks)?;
-	Ok(program)
+	let checks = program.executable..program.functions.len();
+	ownership::analyze(&mut assembly, notes, types, source_map, checks)?;
+	Ok(assembly.finish(program.declared))
 }
 
 struct Context<'source> {
 	layouts: &'source fa_ir::Layouts,
 	modules: &'source [checked::Module],
-	/// The module values that some function reads, in order.
-	shared: &'source [checked::ModuleId],
 	overflow_checks: bool,
 	target: Target,
 	types: &'source checked::Types,
@@ -143,11 +149,6 @@ struct Context<'source> {
 }
 
 impl Context<'_> {
-	fn module(&self, id: checked::ModuleId) -> ModuleId {
-		let index = self.shared.binary_search(&id).expect("a shared value");
-		ModuleId(index as u32)
-	}
-
 	/// The first character of the span, its line and its column counted from 1.
 	fn location(&self, span: SourceSpan) -> Location {
 		let (file, line, column) = self.source_map.file_position(self.file, span.start);
@@ -213,7 +214,7 @@ impl Context<'_> {
 				selection,
 				..
 			} = self.modules[module.0 as usize];
-			let module = self.module(module);
+			let module = ModuleId(module.0);
 			let binding = &body.locals[id.0 as usize];
 			let value = match initializer {
 				// The entry exposes this value once it has declared it.
@@ -610,7 +611,7 @@ impl Builder<'_> {
 	fn expose(&mut self, name: checked::LocalId, local: Option<LocalId>) {
 		if let Some(&(_, id)) = self.modules.iter().find(|(shared, _)| *shared == name) {
 			let local = local.unwrap_or_else(|| self.binding(name).local);
-			let module = self.context.module(id);
+			let module = ModuleId(id.0);
 			self.emit(Statement::Expose { local, module });
 		}
 	}
@@ -1359,7 +1360,9 @@ impl Builder<'_> {
 				self.context.types.tagged(*id).ir_tag(),
 				data.as_ref().map(|value| self.operand(value)),
 			),
-			ObjectAlternative(id, data) => Value::Tag(id.ir_tag(), Some(self.operand(data))),
+			ObjectAlternative(id, data) => {
+				Value::Tag(self.context.types.object_tag(*id), Some(self.operand(data)))
+			}
 			Object(fields) => self.record(fields),
 			Gather(_) => unreachable!("a gathered list is a call argument"),
 			Array(items)
@@ -1791,7 +1794,7 @@ impl Builder<'_> {
 			.choices
 			.iter()
 			.map(|choice| match choice.member {
-				Type::Object(id) => id.ir_tag(),
+				Type::Object(id) => self.context.types.object_tag(id),
 				Type::Tagged(id) => self.context.types.tagged(id).ir_tag(),
 				_ => unreachable!("a shared field belongs to an object"),
 			})
@@ -1807,7 +1810,7 @@ impl Builder<'_> {
 		let Type::Object(id) = object else {
 			return None;
 		};
-		self.place_type(place).tagged(&id.ir_tag())
+		(self.place_type(place)).tagged(&self.context.types.object_tag(id))
 	}
 
 	/// The place of the only alternative that a test left of a union.

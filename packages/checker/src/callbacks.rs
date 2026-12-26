@@ -440,7 +440,7 @@ impl<'tree> Checker<'tree> {
 			access,
 			..Contract::default()
 		};
-		let target = self.types.function_type(FunctionType {
+		let target = self.add_signature(FunctionType {
 			prints_arguments: false,
 			variadic: false,
 			names: Vec::new(),

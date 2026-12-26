@@ -12,10 +12,10 @@ function load(): Int53 {
 
 function print(%0: { count: Int53? }, %1: Int53?): Void {
 	local %2: { value: Int53? } = record(%1)
-	call %pattern0(%0, %2)
+	call %pattern(%0, %2)
 }
 
-function %pattern0(%0: { count: Int53? }, %1: { value: Int53? }?): Void {
+function %pattern(%0: { count: Int53? }, %1: { value: Int53? }?): Void {
 	local %2: Boolean = equal(%0.count, none)
 	local count: Int53
 	if %2 {
@@ -41,7 +41,7 @@ function %entry(): Void {
 	local %3: { name: String } = record("B")
 	call greet(%3, none)
 	local %4: { count: Int53? } = record(none)
-	call %pattern0(%4, none)
+	call %pattern(%4, none)
 	local %5: { count: Int53? } = record(4)
 	call print(%5, none)
 }

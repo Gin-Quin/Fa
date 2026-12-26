@@ -1,6 +1,7 @@
 //! Check the promises made by range analysis against the reference interpreter.
 use std::fmt::Write;
 use std::panic;
+use std::sync::Arc;
 
 use fa_conformance::on_every_core;
 use fa_driver::{Target, compile, interpret};
@@ -195,7 +196,7 @@ fn trace(block: &mut Block, locals: &[Local], inside_loop: bool) {
 
 fn run(source: &str, target: Target) -> Option<(usize, usize)> {
 	let mut program = compile(source, "generated.fa", target).unwrap().program?;
-	for function in &mut program.functions {
+	for function in program.functions.iter_mut().map(Arc::make_mut) {
 		trace(&mut function.body, &function.locals, false);
 	}
 	fa_ir::validate(&program).unwrap();

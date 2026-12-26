@@ -35,7 +35,7 @@ impl<'tree> Checker<'tree> {
 			Value::new(call, Type::Void, span).called(CallFact::Result(None), Effects::NONE);
 		let checked = checked_body(wrapper, value.into_block().block)?;
 		let function = self.generated_function("console", span, 1, Type::Void, checked);
-		let ty = self.types.function_type(FunctionType {
+		let ty = self.add_signature(FunctionType {
 			prints_arguments: true,
 			variadic: false,
 			names: Vec::new(),

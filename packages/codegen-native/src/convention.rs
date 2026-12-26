@@ -158,12 +158,12 @@ fn parameter(ownership: Ownership, value_type: &Type) -> Machine {
 
 /// Whether a value can hold a function, in the parts that it owns.
 fn holds_function(value_type: &Type) -> bool {
-	fn search(value_type: &Type, entered: &mut Vec<usize>) -> bool {
+	fn search(value_type: &Type, entered: &mut Vec<u64>) -> bool {
 		match value_type {
 			Type::Function(_) => true,
-			Type::Recursive(entry) if entered.contains(&entry.index()) => false,
+			Type::Recursive(entry) if entered.contains(&entry.key()) => false,
 			Type::Recursive(entry) => {
-				entered.push(entry.index());
+				entered.push(entry.key());
 				search(value_type.unfold(), entered)
 			}
 			Type::Record(fields) => (fields.iter()).any(|field| search(&field.value_type, entered)),

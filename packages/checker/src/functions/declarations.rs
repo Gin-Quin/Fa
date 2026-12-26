@@ -203,6 +203,8 @@ impl<'tree> Checker<'tree> {
 		let call = self.returned_call(&mut body, &interface.contract.access, call)?;
 		Some(Function {
 			name: self.function_label(function),
+			identity: self.functions[function].identity,
+			is_reused: false,
 			span,
 			parameter_count,
 			result: interface.result,

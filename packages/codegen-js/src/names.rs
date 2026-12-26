@@ -181,13 +181,10 @@ impl Names {
 	}
 }
 
-/// `name.1` becomes `name$1` and `%0` becomes `$0`. No identifier of Fa contains `$`, so a name
+/// `name.1` becomes `name$1`, `%0` becomes `$0` and `%call.1` becomes `$call$1`. No identifier of Fa contains `$`, so a name
 /// that meets a taken one is freed by `$` at its end.
 fn free(name: &str, taken: impl Fn(&String) -> bool) -> String {
-	let mut written = match name.strip_prefix('%') {
-		Some(rest) => format!("${rest}"),
-		None => name.replace('.', "$"),
-	};
+	let mut written = name.replace(['%', '.'], "$");
 	while taken(&written) {
 		written.push('$');
 	}

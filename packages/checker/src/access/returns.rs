@@ -19,8 +19,8 @@ use crate::values::{Value, Wants};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Owner {
 	pub(super) root: Root,
-	steps: Vec<Step>,
-	selection: Selection,
+	pub(super) steps: Vec<Step>,
+	pub(super) selection: Selection,
 }
 
 /// What a default names, or a field of it.

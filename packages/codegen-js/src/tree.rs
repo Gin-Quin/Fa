@@ -156,6 +156,8 @@ pub enum Expression {
 	TableKind(Place),
 	Select(Box<fa_ir::Selected>),
 	TagIdentifier(String),
+	/// The place of a recursive layout, by its key.
+	Layout(u64),
 	/// A writable argument, possibly seen through fewer fields.
 	Forward(Place),
 	/// The array of a variadic parameter. Each place lends its value to an item.
@@ -631,6 +633,7 @@ impl Expression {
 			| Expression::TableKind(_)
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
+			| Expression::Layout(_)
 			| Expression::Copy { .. }
 			| Expression::Gather { .. }
 			| Expression::Forward(_)
@@ -682,6 +685,7 @@ impl Expression {
 			| Expression::TableKind(_)
 			| Expression::Tag { .. }
 			| Expression::TagIdentifier(_)
+			| Expression::Layout(_)
 			| Expression::Copy { .. }
 			| Expression::Gather { .. }
 			| Expression::Forward(_)
@@ -860,6 +864,7 @@ impl Expression {
 			| Self::View { .. }
 			| Self::Select(_)
 			| Self::TagIdentifier(_)
+			| Self::Layout(_)
 			| Self::Integer(_)
 			| Self::BigInt(_)
 			| Self::Float64(_)

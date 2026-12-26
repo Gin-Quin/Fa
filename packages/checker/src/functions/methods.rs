@@ -159,7 +159,7 @@ impl<'tree> Checker<'tree> {
 			return;
 		}
 		let id = FunctionId(self.functions.len() as u32);
-		self.reserve_function(name, false, member, Some(owner));
+		self.reserve_function(name, false, member, Some(owner), 0);
 		self.types.declare_destructor(owner, id);
 	}
 
@@ -218,11 +218,13 @@ impl<'tree> Checker<'tree> {
 		check: impl FnOnce(&mut Self) -> T,
 	) -> T {
 		let entry = &self.functions[function];
-		let owner = entry.owner;
-		self.in_scope(entry.scope, |checker| {
-			checker.method_owner = owner;
-			checker.activate_function(function, owner);
-			check(checker)
+		let (owner, scope) = (entry.owner, entry.scope);
+		self.producing(entry.identity, |checker| {
+			checker.in_scope(scope, |checker| {
+				checker.method_owner = owner;
+				checker.activate_function(function, owner);
+				check(checker)
+			})
 		})
 	}
 

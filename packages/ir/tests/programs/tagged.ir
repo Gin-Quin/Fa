@@ -20,6 +20,6 @@ function main(): Void {
 	local optional: Data.Name(String?) = tag(Data.Name, none)
 	local union: Data.Number(Int53 | String) = tag(Data.Number, 1)
 	local color: Data.Color(Enum { red, green }) = tag(Data.Color, 0)
-	local other: %1.Shape.Labelled(String) | Shape.Labelled(String) = tag(%1.Shape.Labelled, "south")
-	call console.log(other[%1.Shape.Labelled])
+	local other: Shape.Labelled(String) | Shape.Labelled%1(String) = tag(Shape.Labelled%1, "south")
+	call console.log(other[Shape.Labelled%1])
 }

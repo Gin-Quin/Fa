@@ -165,7 +165,7 @@ pub fn with_entry_error(source: &Program) -> Cow<'_, Program> {
 		while entry.locals.iter().any(|local| local.name == name) {
 			name.push('_');
 		}
-		let locals = &mut program.to_mut().functions[id.index()].locals;
+		let locals = &mut program.to_mut().function_mut(id).locals;
 		if locals.len() == entry.locals.len() {
 			locals.push(fa_ir::Local {
 				ownership: fa_ir::Ownership::Owned,
@@ -2273,7 +2273,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Some(Type::Recursive(edge)) => helper_call(
 				Helper::TreeText,
 				vec![
-					Expression::Integer(edge.index() as i128),
+					Expression::Layout(edge.key()),
 					Expression::Place(place.clone()),
 				],
 				false,

@@ -22,7 +22,7 @@ impl Analysis<'_> {
 					.find(|&&member| match (record.kind(), member) {
 						(Kind::Object, Type::Object(id)) => !self.types.is_tuple(id),
 						(Kind::Tuple, Type::Object(id)) => self.types.is_tuple(id),
-						(Kind::Tagged(name), Type::Object(id)) => id.ir_tag() == name,
+						(Kind::Tagged(name), Type::Object(id)) => self.types.object_tag(id) == name,
 						(Kind::Tagged(name), Type::Tagged(id)) => {
 							self.types.tagged(id).ir_tag() == name
 						}

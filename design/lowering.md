@@ -15,7 +15,7 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 
 | Source | IR |
 | --- | --- |
-| A function, method or specialization | A function at the same position in the checked table. The checker gives repeated or generated functions unique IR names. |
+| A function, method or specialization | A function. [The assembly](../packages/lowering/src/assembly.rs) keeps the declared functions in the order of the source, then those that they, the tests and the entry need in the order of their first use. It numbers repeated names, as in `value.1`. |
 | A [test declaration](../packages/lowering/tests/programs/tests.test.ir) | A parameterless function `%test0`, `%test1`, … in source order. The IR also records its mode, qualified name and declaration location. |
 | The top-level statements and any source entry call | The function `%entry`, last, with the result of its checked block |
 | A [module binding](../packages/lowering/tests/programs/module_values.ir) | A local that the entry declares, then exposes. A function using it shares its storage with `mut count = module 0`. |
@@ -89,7 +89,7 @@ Each expression becomes statements, then an operand that holds its value.
 | `a == b`, `a < b` | `local %0: Boolean = equal(a, b)` | `%0` |
 | `not a` | `local %0: Boolean = not(a)` | `%0` |
 | A reference to `f` | `local op: Function<(Int53): Int53> = closure f()` for an integer identity function | `op` |
-| A lambda capturing `n` | The operands of its captures in order, then `closure %lambda0(n)` | The closure local |
+| A lambda capturing `n` | The operands of its captures in order, then `closure %lambda(n)` | The closure local |
 | A [call through a function value](../packages/lowering/tests/programs/function_values.ir) | The callee in a local, the arguments in order, then `local %1: Int53 = call @%0(2)` for an integer result | `%1` |
 | `f(a, b)` with a result | `local %0: T = call f(a, b)` | `%0` |
 | `f(a, b)` without result, or of type `Never` | `call f(a, b)` | None |
@@ -150,7 +150,7 @@ The [proof of the divisor or exponent](checker.md#512-integer-division-remainder
 
 **[Numeric alternatives](../packages/lowering/tests/programs/integer_representations.ir).** The lowering keeps the ordinary and wide representations separate, even when their bounds coincide on the [native target](../packages/lowering/tests/programs/integer_representations.native.ir). Within each kind, [disjoint intervals](../packages/lowering/tests/programs/integer_unions.ir) share one range spanning the alternatives. The checker supplies the comparisons that select an interval. A typed temporary keeps the intended representation of a constant when a bare constant could select a different alternative.
 
-**[Object alternatives](../packages/lowering/tests/programs/record_choice.ir).** A checked `ObjectAlternative` constructs a transparent tag such as `Fa.Object.Case0`. The chosen object remains identifiable when two literal fields both lower to `String`. A narrowed path selects the data by tag. A [shared field](../conformance/ir/level-1/shared-fields.ir) selects a named field on any of the listed record payloads. A checked conditional handles alternatives whose field types require separate conversions. The checker also supplies any reconstruction needed on a [store into a larger union](../packages/checker/src/record_stores.rs).
+**[Object alternatives](../packages/lowering/tests/programs/record_choice.ir).** A checked `ObjectAlternative` constructs a transparent tag, `Fa.Object` with the key of the object type. The chosen object remains identifiable when two literal fields both lower to `String`. A narrowed path selects the data by tag. A [shared field](../conformance/ir/level-1/shared-fields.ir) selects a named field on any of the listed record payloads. A checked conditional handles alternatives whose field types require separate conversions. The checker also supplies any reconstruction needed on a [store into a larger union](../packages/checker/src/record_stores.rs).
 
 **[String literal types](checker.md#520-unions). Decided by Fable on 2026-12-20.** A literal alternative is tested by `equal` with its string, never `is`: a [`when` over a `Direction`](../packages/lowering/tests/programs/literal_when.ir) is a chain of `equal(direction, "north")`, and over [`"auto" | Integer` or `"low" | "high" | None`](../packages/lowering/tests/programs/literal_unions.ir) the IR compares the union with the string. The lowering compares the IR types where it compared the checked types: a read narrowed from `Direction` to `"north"` is a `String` read as a `String`, with no store, and a template takes a part of a literal type as a string, with no `to_text`.
 
@@ -387,7 +387,7 @@ A later read counts through an alias, and through a [closure that borrowed the p
 - `drop_if_live` at the end of a temporary's source statement or of a scope that the lowering flattened
 - `finalize` before a store that replaces a resource
 
-A type that contains resources gets one generated destructor, `%cleanupN`, which calls the destructor of the type and then those of its fields from the last to the first. An insertion in a table of resources calls a generated `%putN`, which also destroys the row that the table does not keep. A recursive type schedules its children with `defer_child`, so the depth of a value never uses the stack of the engine.
+A type that contains resources gets one generated destructor, `%cleanup`, which calls the destructor of the type and then those of its fields from the last to the first. An insertion in a table of resources calls a generated `%put`, which also destroys the row that the table does not keep. A recursive type schedules its children with `defer_child`, so the depth of a value never uses the stack of the engine.
 
 ## 6. Tests
 

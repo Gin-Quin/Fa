@@ -50,7 +50,9 @@ fn lowered(source: &str, file: &str, target: Target, golden: bool) -> Option<Str
 		panic!("{file} ({target:?}): {errors:#?}\n{lowered}");
 	}
 	let text = lowered.to_string();
-	assert_eq!(fa_ir::parse(&text), Ok(lowered), "{file} ({target:?})");
+	// The text numbers the declarations that the program identifies.
+	let parsed = fa_ir::parse(&text).map(|program| program.to_string());
+	assert_eq!(parsed.as_ref(), Ok(&text), "{file} ({target:?})");
 	Some(text)
 }
 

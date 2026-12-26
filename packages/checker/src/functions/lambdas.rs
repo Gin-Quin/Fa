@@ -271,7 +271,7 @@ impl<'tree> Checker<'tree> {
 		body.open_scope();
 		let own = if let Some(name) = name {
 			let ty = result.map(|result| {
-				self.types.function_type(FunctionType {
+				self.add_signature(FunctionType {
 					prints_arguments: false,
 					variadic,
 					names: names.clone(),
@@ -393,7 +393,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
 		outer.access.captures.register(function, writes.clone());
-		let ty = self.types.function_type(FunctionType {
+		let ty = self.add_signature(FunctionType {
 			prints_arguments: false,
 			variadic,
 			names,

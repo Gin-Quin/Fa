@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use fa_codebase_parser::{Codebase, Layout};
@@ -11,9 +11,8 @@ use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
 
 use crate::access::Exclusive;
 use crate::checked::{
-	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, Executable, IntegerBase,
-	IntegerType, Kind, Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type,
-	Types, UnionSource,
+	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, IntegerBase, IntegerType, Kind,
+	Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type, Types, UnionSource,
 };
 use crate::codes;
 use crate::constants::ConstantError;
@@ -44,8 +43,12 @@ pub struct Checker<'tree> {
 	pub functions: Vec<FunctionEntry<'tree>>,
 	/// Lexical type of the current method, including nested closures.
 	pub method_owner: Option<usize>,
-	/// Number used only to label helpers in readable IR.
-	pub generated_count: usize,
+	/// How many functions the files declare.
+	declared: usize,
+	/// The identity of the declaration being checked: see [`Checker::producing`].
+	pub(crate) producer: u64,
+	/// How many things each declaration generated.
+	pub(crate) generated: HashMap<u64, u32>,
 	/// The closures of loop rehearsals, which are checked and not kept.
 	pub discarded_closures: u32,
 	/// Type declaration containing the field type or default being read.
@@ -149,7 +152,7 @@ pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked
 	let codebase = Codebase::from_paths(Layout::Standalone, [name], Some(name));
 	check_sources(
 		tree,
-		|| Modules::project(&codebase, &[0], &[]),
+		|| Modules::project(&codebase, &[0], &[], &tree.source_map),
 		&[tree.root],
 		0,
 		target,
@@ -180,7 +183,7 @@ pub fn check_loaded_modules(
 	let requested = vec![Cell::new(false); codebase.files.len()];
 	let checked = check_sources(
 		&files.tree,
-		|| Modules::project(codebase, loaded, &requested),
+		|| Modules::project(codebase, loaded, &requested, &files.tree.source_map),
 		&files.roots,
 		entry,
 		target,
@@ -214,7 +217,7 @@ fn check_sources<'tree>(
 		let mut checker = Checker::new(tree, modules(), target, ErrorTypes::new(expected));
 		checker.callbacks = callbacks;
 		checker.globals.early = early.clone();
-		let (body, tests, executable_code) = checker.check_entries(roots, entry);
+		let (body, tests, end) = checker.check_entries(roots, entry);
 		let replay = checker.resolve_callbacks();
 		callbacks = std::mem::take(&mut checker.callbacks);
 		if replay {
@@ -225,7 +228,7 @@ fn check_sources<'tree>(
 			expected = checker.error_types.found;
 			continue;
 		}
-		let candidate = checker.finish(body, tests, executable_code);
+		let candidate = checker.finish(body, tests, end);
 		let found = std::mem::take(&mut checker.globals.early);
 		if found != early {
 			early = found;
@@ -272,7 +275,9 @@ impl<'tree> Checker<'tree> {
 			diagnostics: Vec::new(),
 			functions: Vec::new(),
 			method_owner: None,
-			generated_count: 0,
+			declared: 0,
+			producer: 0,
+			generated: HashMap::new(),
 			discarded_closures: 0,
 			type_scope: None,
 			top_level_values: Vec::new(),
@@ -293,13 +298,14 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		roots: &[usize],
 		entry: usize,
-	) -> (Option<CheckedBody>, Vec<Test>, Executable) {
+	) -> (Option<CheckedBody>, Vec<Test>, usize) {
 		let tree = self.tree;
 		self.declare_modules(roots, entry);
 		if self.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
-			return (None, vec![], Executable::default());
+			return (None, vec![], 0);
 		}
 		self.check_declarations(0, 0);
+		self.declared = self.functions.len();
 		let statements = syntax::module(tree, roots[entry]);
 		self.check_initializers();
 		let mut tests = Vec::new();
@@ -1150,7 +1156,7 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		mut entry: Option<CheckedBody>,
 		mut tests: Vec<Test>,
-		executable: Executable,
+		executable: usize,
 	) -> Checked {
 		let mut functions: Option<Vec<_>> = self
 			.functions
@@ -1169,6 +1175,7 @@ impl<'tree> Checker<'tree> {
 				types: std::mem::take(&mut self.types),
 				functions,
 				modules: self.globals.storage(),
+				declared: self.declared,
 				executable,
 				entry,
 				tests,

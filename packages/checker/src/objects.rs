@@ -9,7 +9,7 @@ use crate::access::{AccessState, IndexFacts};
 use crate::check::Checker;
 use crate::checked::{
 	Expression, ExpressionKind, Field, FieldDefault, FieldPath, IndexInput, Kind, LocalId,
-	MAXIMUM_DEPTH, ObjectId, ObjectPart, PathStep, Statement, Type,
+	MAXIMUM_DEPTH, ObjectId, ObjectOrigin, ObjectPart, PathStep, Statement, Type,
 };
 use crate::codes;
 use crate::generics::{Definition, MemberInput};
@@ -119,17 +119,14 @@ impl<'tree> Checker<'tree> {
 			self.register_generic(name, parent, parameters, Definition::Type { value });
 			return;
 		}
-		self.declared_types.push(DeclaredType {
-			scope: self.modules.current,
-			name,
-			parent,
-			value,
-			state,
-			recursive: None,
-		});
+		self.push_type(name, value, parent, 0);
+		self.declared_types.last_mut().expect("just added").state = state;
 	}
 
-	pub fn reserve_type(&mut self, name: Name, value: usize, parent: Option<usize>) {
+	/// Adds a declaration, or an instance of a generic one for these arguments.
+	pub fn push_type(&mut self, name: Name, value: usize, parent: Option<usize>, arguments: u64) {
+		let declaration = self.member_identity(name, parent, arguments);
+		self.types.declarations.push(declaration);
 		self.declared_types.push(DeclaredType {
 			scope: self.modules.current,
 			name,
@@ -245,18 +242,19 @@ impl<'tree> Checker<'tree> {
 		self.in_scope(scope, |checker| {
 			checker.type_scope = Some(position);
 			checker.activate_type(position);
-			checker.once(None, |checker| {
-				checker.nested(span, 1, |checker| match syntax::view(checker.tree, value) {
-					View::Object(members) => checker
-						.declared_object(ObjectSite::Declaration(position), members)
-						.map(Type::Object),
-					View::Enumeration(members) => checker.enumeration(name, members),
-					View::NamedUnion {
-						members,
-						are_errors,
-					} => checker.named_union(name, members, are_errors),
-					_ => checker.type_or_constraint(value, false),
-				})
+			let read = |checker: &mut Self| match syntax::view(checker.tree, value) {
+				View::Object(members) => checker
+					.declared_object(ObjectSite::Declaration(position), members)
+					.map(Type::Object),
+				View::Enumeration(members) => checker.enumeration(name, members),
+				View::NamedUnion {
+					members,
+					are_errors,
+				} => checker.named_union(name, members, are_errors),
+				_ => checker.type_or_constraint(value, false),
+			};
+			checker.producing(checker.types.declarations[position], |checker| {
+				checker.once(None, |checker| checker.nested(span, 1, read))
 			})
 		})
 	}
@@ -322,16 +320,18 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let private = fields.iter().any(|field| field.name.starts_with('#'));
-		let identity = match site {
+		let origin = match site {
 			ObjectSite::Declaration(index)
 				if private || !methods.is_empty() || self.is_specialization(index) =>
 			{
-				Some(index)
+				ObjectOrigin::Declaration(index)
 			}
-			ObjectSite::Payload if private => self.type_scope,
-			_ => None,
+			ObjectSite::Payload if private => {
+				(self.type_scope).map_or(ObjectOrigin::Structure, ObjectOrigin::Payload)
+			}
+			_ => ObjectOrigin::Structure,
 		};
-		if private && identity.is_none() {
+		if private && origin == ObjectOrigin::Structure {
 			self.error(
 				codes::PRIVATE_MEMBER,
 				"Declare private fields inside a named type",
@@ -350,7 +350,7 @@ impl<'tree> Checker<'tree> {
 				valid = false;
 			}
 		}
-		valid.then(|| self.types.object_with_owner(identity, fields))
+		valid.then(|| self.types.object_with_origin(origin, fields))
 	}
 
 	/// A spread contributes public data fields in their original order.
@@ -469,7 +469,7 @@ impl<'tree> Checker<'tree> {
 
 	fn check_field_defaults(&mut self) {
 		for (name, index, ty, owner) in std::mem::take(&mut self.field_defaults) {
-			self.in_source(index, owner, |checker| {
+			let check = |checker: &mut Self| {
 				let mut body = Body::new(ReturnRule::FieldDefault);
 				let text = checker.text(name);
 				if checker
@@ -480,7 +480,9 @@ impl<'tree> Checker<'tree> {
 				{
 					checker.report_unused(&body);
 				}
-			});
+			};
+			let producer = owner.map_or(0, |owner| self.types.declarations[owner]);
+			self.producing(producer, |checker| checker.in_source(index, owner, check));
 		}
 	}
 

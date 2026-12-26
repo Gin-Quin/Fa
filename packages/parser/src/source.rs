@@ -42,6 +42,11 @@ impl SourceMap {
 		self.files.push((start, line, file.to_owned()));
 	}
 
+	/// The name of a file, empty for a single source.
+	pub fn file_name(&self, file: usize) -> &str {
+		self.files.get(file).map_or("", |(_, _, name)| name)
+	}
+
 	/// The file containing a byte offset. A single source is always file zero.
 	pub fn file_index(&self, offset: usize) -> usize {
 		self.files

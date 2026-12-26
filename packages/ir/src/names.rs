@@ -10,25 +10,19 @@ pub(crate) fn is_reserved(text: &str) -> bool {
 	RESERVED_WORDS.contains(&text)
 }
 
-/// The `name` of the grammar: `identifier [ "." number ] | "%" ( identifier | number )`.
-pub(crate) fn is_local_name(text: &str) -> bool {
+/// The `name` of the grammar: `identifier [ "." number ]`, after a `%` when the compiler chose it,
+/// or `"%" number`.
+pub(crate) fn is_name(text: &str) -> bool {
 	if is_reserved(text) {
 		return false;
 	}
+	let (generated, text) = match text.strip_prefix('%') {
+		Some(text) => (true, text),
+		None => (false, text),
+	};
 	match text.split_once('.') {
 		Some((base, suffix)) => identifier(base) && number(suffix),
-		None => is_function_name(text),
-	}
-}
-
-/// The `function_name` of the grammar: `identifier | "%" ( identifier | number )`.
-pub(crate) fn is_function_name(text: &str) -> bool {
-	if is_reserved(text) {
-		return false;
-	}
-	match text.strip_prefix('%') {
-		Some(generated) => identifier(generated) || number(generated),
-		None => identifier(text),
+		None => identifier(text) || generated && number(text),
 	}
 }
 
@@ -47,12 +41,10 @@ pub(crate) fn is_tag(text: &str) -> bool {
 	if let Some(member) = text.strip_prefix('.') {
 		return identifier(member) && !is_reserved(member);
 	}
-	// A generated declaration number distinguishes repeated source labels.
-	let text = match text.strip_prefix('%') {
-		Some(label) => match label.split_once('.') {
-			Some((owner, label)) if number(owner) => label,
-			_ => return false,
-		},
+	// The number of a declaration distinguishes repeated source labels.
+	let text = match text.split_once('%') {
+		Some((label, declaration)) if number(declaration) => label,
+		Some(_) => return false,
 		None => text,
 	};
 	text.contains('.')

@@ -242,7 +242,8 @@ fn check_diagnostics(
 	Ok(())
 }
 
+/// The text numbers the declarations that the program identifies.
 fn round_trip(program: &Program) {
 	let text = program.to_string();
-	assert_eq!(fa_ir::parse(&text).unwrap(), *program, "{text}");
+	assert_eq!(fa_ir::parse(&text).unwrap().to_string(), text);
 }

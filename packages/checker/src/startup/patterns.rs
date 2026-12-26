@@ -46,7 +46,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let checked = checked_body(body, block)?;
 		let id = self.generated_function("pattern", span, 0, ty, checked);
-		let source = self.globals.initialized(*names.first()?, id, ty, None);
+		let source = self.initialized(*names.first()?, id, ty, None);
 		names
 			.iter()
 			.zip(intervals)
@@ -84,6 +84,6 @@ impl<'tree> Checker<'tree> {
 		}
 		let checked = checked_body(body, value.copied().into_block().block)?;
 		let id = self.generated_function("init", span, 0, ty, checked);
-		Some(self.globals.initialized(name, id, ty, interval))
+		Some(self.initialized(name, id, ty, interval))
 	}
 }

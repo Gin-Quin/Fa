@@ -125,9 +125,10 @@ impl Checker<'_> {
 		if late {
 			self.late_error(name, members, shape)
 		} else {
+			let declaration = self.type_declaration();
 			Some(
 				self.types
-					.add_named_union(self.text(name), members, are_errors),
+					.add_named_union(self.text(name), declaration, members, are_errors),
 			)
 		}
 	}

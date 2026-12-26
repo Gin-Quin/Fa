@@ -60,7 +60,7 @@ A program names one function as its **entry**. Running the program calls this fu
 
 A [test file](../packages/ir/tests/programs/test-entries.ir) also lists independent test entries in source order. Each records a name, a mode, a function identifier and the declaration location. A test function takes no arguments and returns `Void`, and may fail. Its body includes its own initializers. The ordinary entry of a test file is empty.
 
-Function names are unique in a program. A source identifier starts with an ASCII letter or `_` and continues with ASCII letters, digits and `_`. Generated names begin with `%` followed by an identifier or a number. This lets two files use the same local name while their functions receive distinct identifiers.
+Function names are unique in a program. A source identifier starts with an ASCII letter or `_` and continues with ASCII letters, digits and `_`. Generated names begin with `%` followed by an identifier or a number. The next functions of the same name are `name.1`, `name.2` and so on, which lets two files use the same name.
 
 A name is never one of the words the text form reserves: `if`, `else`, `loop`, `break`, `continue`, `return`, `function`, `or`, `true`, `false`, `none`, `throw`, `throws`, `do`, `catch`. Fa reserves them too, so no name of the source is lost.
 
@@ -165,7 +165,7 @@ A type is a finite tree. A type that contains itself names an entry of the [layo
 layout 0 = { item: Int53, next: Rec<0>? }
 ```
 
-`Rec<0>` stands for the record on the right wherever a type is expected. A path step reveals one level of it, and its fields point back to the table. An entry is a record, a tagged member or an array. Every entry must have a value of finite size (`ValidLayout`): each field of a record is needed, one alternative of a union is enough and an empty collection is finite. The [recursive program](../conformance/ir/level-3/recursive.ir) builds, copies and changes a list.
+`Rec<0>` stands for the record on the right wherever a type is expected. In memory, an entry has the key of its declaration in place of a position, and a tag ends with the key of its own. A function can then [join the program of a later build](incremental-compilation.md#identity-across-edits) without rewriting its types. A path step reveals one level of it, and its fields point back to the table. An entry is a record, a tagged member or an array. Every entry must have a value of finite size (`ValidLayout`): each field of a record is needed, one alternative of a union is enough and an empty collection is finite. The [recursive program](../conformance/ir/level-3/recursive.ir) builds, copies and changes a list.
 
 #### Union values
 
@@ -436,7 +436,7 @@ An ordinary record prints the fields of the operand type in their declared order
 
 An array, set or map prints its items in order as fields between brackets, separated by `, `, as in `[]`, `[1, 2, 3]` or `["Ada", "Grace"]`. This form also applies inside another value.
 
-An ordinary tagged value prints its full tag everywhere, omitting the leading dot of a root member or the generated declaration prefix `%number.` that distinguishes duplicate labels. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
+An ordinary tagged value prints its full tag everywhere, omitting the leading dot of a root member and the declaration number `%number` that distinguishes duplicate labels. Object data follows a space, as in `Shape.Circle { radius = 1.5 }`. Other data prints as a field in parentheses, as in `Shape.Labelled("north")`, `Id.User(12)` and `Shape.Pair((1, "one"))`. A member without data prints just `Shape.Point`.
 
 A **transparent tag**, written `Entry.Word(= String)` or `Entry.Dot(= { x: Int53 })`, prints only its data, keeping the surrounding context. A string therefore takes quotes inside a record or array. Construction, tests, equality and data paths still use the full tag. Stores require matching transparency for each shared tag.
 
@@ -495,7 +495,7 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 
 ### 2.7 Text form
 
-The text form is the language of the tests, of the dumps and of the bug reports. Printing a program then parsing the text gives the same program.
+The text form is the language of the tests, of the dumps and of the bug reports. Printing a program then parsing the text gives the same program, with the declarations and the layouts numbered in the order of the text.
 
 ```
 program    = { "layout" number "=" type | "module" number ":" type } { "file" string | "entry" function_name | test | function }
@@ -556,7 +556,7 @@ alternative = ( named_type | enumeration | flags | array_type | table_type | fun
 recursive  = "Rec" "<" number ">"
 selection  = ( "Selection" | "OptionalSelection" ) "<" type "," type ">"
 tagged     = tag [ "(" [ "=" ] type ")" ]
-tag        = "." identifier | [ "%" number "." ] identifier "." identifier { "." identifier }
+tag        = "." identifier | identifier "." identifier { "." identifier } [ "%" number ]
 enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned } ] "}"
 pinned     = identifier "=" integer
 flags      = "Fields" "{" [ flag_path { "," flag_path } ] "}"
@@ -743,7 +743,7 @@ Each parameter, `local`, `borrow` and handler binding makes one local, in the or
 
 **Some broken rules cannot be written in the text form**: an identifier outside its table, a local declared twice, never or out of order, a name the text form cannot write. The validator reports an identifier of a local outside its table under `UsedInScope`, one of a function under `KnownCallee`, the entry under `EntryExists`, and a number of parameters above the number of locals under `DeclaredInOrder`. The tests of these cases change a parsed program.
 
-**A valid program has one text, and one program for its text.** The order of the locals and the syntax of the names are rules of validity for this reason: printing a valid program then parsing the text always gives the same program.
+**A valid program has one text, and one program for its text.** The order of the locals and the syntax of the names are rules of validity for this reason: printing a valid program then parsing the text always gives the same program. The text numbers the keys of the layouts and of the tags from zero, so [the tests](../packages/driver/tests/conformance.rs) print the parsed program again and compare the two texts.
 
 The [crate](../packages/ir/src/lib.rs) uses `ethnum::I256` for constants and bounds of fixed integer types. The signed workspace accommodates negative bounds and the full `UInt128` range. The interpreter uses checked operations and modular arithmetic where a product or power could exceed that workspace. Arbitrary precision values use `num_bigint::BigInt`.
 

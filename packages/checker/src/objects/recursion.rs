@@ -8,7 +8,7 @@ use fa_parser::SourceSpan;
 
 use super::Resolution;
 use crate::check::Checker;
-use crate::checked::{Type, Types};
+use crate::checked::{ObjectOrigin, Type, Types};
 use crate::codes;
 use crate::syntax::{self, View};
 
@@ -43,9 +43,11 @@ impl Checker<'_> {
 				return Some(ty);
 			}
 			let name = self.text(declared.name);
+			let declaration = self.types.declarations[index];
 			let ty = match syntax::view(self.tree, declared.value) {
 				View::Object(_) => {
-					Type::Object(self.types.object_with_owner(Some(index), Vec::new()))
+					let origin = ObjectOrigin::Declaration(index);
+					Type::Object(self.types.object_with_origin(origin, Vec::new()))
 				}
 				View::NamedUnion {
 					members,
@@ -63,7 +65,8 @@ impl Checker<'_> {
 						};
 						tags.push((self.text(name).to_string(), None));
 					}
-					self.types.add_named_union(name, tags, are_errors)
+					self.types
+						.add_named_union(name, declaration, tags, are_errors)
 				}
 				View::Name(alias)
 					if let Some(target) = self.declared_type(self.text(alias))
@@ -75,7 +78,7 @@ impl Checker<'_> {
 				_ if syntax::generic_type(self.tree, declared.value)
 					.is_some_and(|(name, _)| self.text(name) == "Array") =>
 				{
-					self.types.reserve_array()
+					self.types.reserve_array(declaration)
 				}
 				_ => return self.reread_alias(index, span),
 			};

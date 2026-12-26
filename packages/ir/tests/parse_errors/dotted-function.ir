@@ -1,4 +1,4 @@
--- error: 3:10: expected a function name, found "read.1"
+-- error: 3:10: expected a function name, found "read.one"
 file "test.fa"
-function read.1(): Void {}
-entry read.1
+function read.one(): Void {}
+entry read.one

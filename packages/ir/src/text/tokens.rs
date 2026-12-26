@@ -1,7 +1,7 @@
 use std::str::Chars;
 
 use super::ParseError;
-use crate::names::is_local_name;
+use crate::names::is_name;
 
 #[derive(Clone, Copy)]
 pub(super) struct Position {
@@ -34,7 +34,7 @@ impl Token<'_> {
 	}
 
 	pub fn is_name(self) -> bool {
-		is_local_name(self.text)
+		is_name(self.text)
 	}
 
 	pub fn string(self) -> Result<String, ParseError> {
@@ -136,7 +136,7 @@ pub(super) fn tokenize(text: &str) -> Vec<Token<'_>> {
 			let mut bracket = false;
 			while characters.as_str().starts_with(|character: char| {
 				character.is_ascii_alphanumeric()
-					|| matches!(character, '_' | '.' | '[' | ']' | '#')
+					|| matches!(character, '_' | '.' | '[' | ']' | '#' | '%')
 					|| (bracket && matches!(character, '|' | ':'))
 			}) {
 				let next = characters.next();

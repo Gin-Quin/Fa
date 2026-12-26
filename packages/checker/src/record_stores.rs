@@ -64,7 +64,7 @@ impl Types {
 		}
 		if [left, right]
 			.iter()
-			.any(|&ty| self.recursive_name(ty).is_some() || self.has_object_choice(ty))
+			.any(|&ty| self.is_recursive(ty) || self.has_object_choice(ty))
 		{
 			return false;
 		}

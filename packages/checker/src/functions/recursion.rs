@@ -49,7 +49,7 @@ impl<'tree> Checker<'tree> {
 				&& known.borrowed == found.borrowed
 				&& known.writes.len() == writes;
 			*signature.contract.access = access;
-			found.public = self.types.function_type(signature);
+			found.public = self.add_signature(signature);
 			found.writes = known.writes;
 			if stable {
 				return;

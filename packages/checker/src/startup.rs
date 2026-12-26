@@ -8,9 +8,10 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::access::Code;
 use crate::check::{Checker, checked_body};
-use crate::checked::{FunctionId, LocalId, Module, ModuleId, Type};
+use crate::checked::{FunctionId, LocalId, Module, ModuleId, Selection, Type};
 use crate::codes;
 use crate::facts::Side;
+use crate::identity::identity;
 use crate::intervals::Interval;
 use crate::references::ModuleReference;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -81,27 +82,6 @@ impl Globals {
 		self.modules.iter().map(|stored| stored.module).collect()
 	}
 
-	fn store(&mut self, name: Name, module: Module, code: Code) -> ModuleId {
-		self.modules.push(Stored { name, module, code });
-		ModuleId(self.modules.len() as u32 - 1)
-	}
-
-	fn initialized(
-		&mut self,
-		name: Name,
-		id: FunctionId,
-		ty: Type,
-		interval: Option<Interval>,
-	) -> Initializer {
-		let module = Module {
-			value_type: ty,
-			initializer: Some(id),
-			selection: None,
-		};
-		let id = self.store(name, module, Code::direct(id));
-		Initializer { id, ty, interval }
-	}
-
 	pub fn register(&mut self, name: Name, index: usize, kind: LocalKind, required: bool) {
 		self.names.push(name);
 		self.values.insert(
@@ -117,6 +97,37 @@ impl Globals {
 }
 
 impl<'tree> Checker<'tree> {
+	fn store(
+		&mut self,
+		name: Name,
+		(value_type, selection): (Type, Option<Selection>),
+		initializer: Option<FunctionId>,
+		code: Code,
+	) -> ModuleId {
+		let function = initializer.map(|id| self.functions[id.0 as usize].identity);
+		let module = Module {
+			// The source of a pattern has the name of its first part.
+			identity: identity((self.name_identity(name), function)),
+			start: name.start as usize,
+			value_type,
+			initializer,
+			selection,
+		};
+		self.globals.modules.push(Stored { name, module, code });
+		ModuleId(self.globals.modules.len() as u32 - 1)
+	}
+
+	fn initialized(
+		&mut self,
+		name: Name,
+		id: FunctionId,
+		ty: Type,
+		interval: Option<Interval>,
+	) -> Initializer {
+		let id = self.store(name, (ty, None), Some(id), Code::direct(id));
+		Initializer { id, ty, interval }
+	}
+
 	pub fn global_named(&self, body: &Body, text: &str) -> Option<Name> {
 		let name = self.modules.lookup(text)?;
 		let value = self.globals.values.get(&name)?;
@@ -201,13 +212,8 @@ impl<'tree> Checker<'tree> {
 		} else {
 			None
 		};
-		let module = Module {
-			value_type: ty,
-			initializer: None,
-			selection,
-		};
 		let interval = body.facts.read(local).map(|side| side.interval);
-		let id = self.globals.store(name, module, Code::named(body, local));
+		let id = self.store(name, (ty, selection), None, Code::named(body, local));
 		body.modules.push((local, id));
 		State::Ready(Initializer { id, ty, interval })
 	}
@@ -333,7 +339,9 @@ impl<'tree> Checker<'tree> {
 		self.globals.reading.push((name, self.caller));
 		let results = self.nested(name.span(), 1, |checker| {
 			checker.in_declaration(name, |checker| {
-				checker.once(None, |checker| checker.read_initializers(index, &names))
+				checker.producing(checker.name_identity(names[0]), |checker| {
+					checker.once(None, |checker| checker.read_initializers(index, &names))
+				})
 			})
 		});
 		self.globals.reading.pop();
@@ -460,7 +468,7 @@ impl<'tree> Checker<'tree> {
 		self.report_unused(&body);
 		let checked = checked_body(body, result.into_block().block)?;
 		let id = self.generated_function("init", name.span(), 0, ty, checked);
-		Some(self.globals.initialized(name, id, ty, interval))
+		Some(self.initialized(name, id, ty, interval))
 	}
 
 	fn check_initializer_errors(&mut self, body: &Body, value: usize) -> Option<()> {

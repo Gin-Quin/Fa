@@ -35,9 +35,7 @@ const UNARY: u8 = 13;
 const PRIMARY: u8 = 14;
 
 pub fn print(module: &Module, program: &Program, names: &Names) -> String {
-	let layouts = (0..program.layouts.definitions().len())
-		.map(|i| program.layouts.reference(i))
-		.collect::<Vec<_>>();
+	let layouts = program.layouts.references().collect::<Vec<_>>();
 	let tables = typed_tables(program);
 	let tree_equalities = tables.iter().copied().flat_map(table_comparisons).collect();
 	let mut printer = Printer {
@@ -1257,6 +1255,10 @@ impl<'program> Printer<'program> {
 				(format!("{}{access}", self.place(place)), PRIMARY)
 			}
 			Expression::TagIdentifier(name) => (self.names.tag(name).to_string(), PRIMARY),
+			Expression::Layout(key) => {
+				let position = self.program.layouts.position(*key).expect("known layout");
+				(position.to_string(), PRIMARY)
+			}
 			Expression::Select(source) => self.selection(source),
 			Expression::Forward(place) => (self.place(place), PRIMARY),
 			Expression::Lent(value) => return self.expression(value, minimum),

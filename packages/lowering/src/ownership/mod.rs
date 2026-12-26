@@ -12,30 +12,32 @@ mod temporaries;
 
 use std::collections::HashSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use fa_checker::checked::{Category, Types};
 use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
-use fa_ir::{
-	Block, Callee, Function, LocalId, Operand, Ownership, Place, Program, Statement, Type, Value,
-};
+use fa_ir::{Block, Callee, Function, LocalId, Operand, Ownership, Place, Statement, Type, Value};
 
 use flow::{Flow, Point};
 pub(super) use notes::Notes;
 use places::{Access, Places, contains, overlap};
 
+use crate::assembly::Assembly;
+
+/// Decides the ownership of each function that has notes: the earlier build did it for others.
 pub(super) fn analyze(
-	program: &mut Program,
-	mut notes: Vec<Notes>,
+	assembly: &mut Assembly,
+	mut notes: Vec<Option<Notes>>,
 	types: &Types,
 	map: &SourceMap,
 	checks: Range<usize>,
 ) -> Result<(), Vec<Diagnostic>> {
+	let program = &mut assembly.program;
 	let mut diagnostics = Vec::new();
-	let callbacks: Vec<_> = notes
-		.iter_mut()
-		.map(|n| std::mem::take(&mut n.callbacks))
-		.collect();
+	let take = |notes: &mut Option<Notes>| std::mem::take(&mut notes.as_mut()?.callbacks).into();
+	let callbacks: Vec<Option<Vec<bool>>> = notes.iter_mut().map(take).collect();
 	for (i, notes) in notes.iter_mut().enumerate() {
+		let Some(notes) = notes else { continue };
 		temporaries::classify(program, i, notes, types);
 		let function = &program.functions[i];
 		let flow = Flow::new(program, function);
@@ -60,20 +62,13 @@ pub(super) fn analyze(
 		for (decision, site) in decisions.iter_mut().zip(&mut notes.statements) {
 			site.omitted = std::mem::take(&mut decision.omitted);
 		}
-		apply(&mut program.functions[i].body, &mut decisions.into_iter());
+		let function = Arc::make_mut(&mut program.functions[i]);
+		apply(&mut function.body, &mut decisions.into_iter());
 	}
 	if diagnostics.is_empty() {
-		// The declarations precede all test bodies and the entry point.
-		// Only these entry indices move when the validation bodies go away.
-		if !checks.is_empty() {
-			program.entry.0 -= checks.len() as u32;
-			for test in &mut program.tests {
-				test.function.0 -= checks.len() as u32;
-			}
-			program.functions.drain(checks.clone());
-			notes.drain(checks);
-		}
-		cleanup::insert(program, &notes, types);
+		// Nothing runs the functions that only validate a declaration.
+		notes[checks].fill_with(|| None);
+		cleanup::insert(assembly, &notes, types);
 		Ok(())
 	} else {
 		diagnostics.sort_by_key(|d| d.span.start);

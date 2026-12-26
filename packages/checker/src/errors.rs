@@ -7,6 +7,7 @@ use crate::check::Checker;
 use crate::checked::{ExpressionKind, Field, LocalId, ObjectPart, Payload, TaggedId, Type};
 use crate::codes;
 use crate::facts::Facts;
+use crate::identity::identity;
 use crate::scopes::{Body, Cover, LocalKind, gather};
 use crate::statements;
 use crate::values::{BlockValue, Effects, Value, Wants, Way};
@@ -27,6 +28,7 @@ const BUILTINS: &[(&str, &[&str])] = &[
 /// reservations. The same template can supply several distinct tag groups.
 #[derive(PartialEq, Eq)]
 pub(crate) struct ErrorShape {
+	declaration: u64,
 	name: Name,
 	members: Vec<ErrorMember>,
 }
@@ -95,11 +97,14 @@ impl<'tree> Checker<'tree> {
 		members: Vec<(String, Option<Payload>)>,
 		shape: Vec<ErrorMember>,
 	) -> Option<Type> {
+		// Its own arguments can hold every error, and this one with them.
+		let position = self.error_types.found.len();
+		let declaration = identity((self.name_identity(name), position));
 		let shape = ErrorShape {
+			declaration,
 			name,
 			members: shape,
 		};
-		let position = self.error_types.found.len();
 		let reserved = self.error_types.expected.get(position) == Some(&shape);
 		self.error_types.found.push(shape);
 		if reserved {
@@ -115,7 +120,10 @@ impl<'tree> Checker<'tree> {
 			self.types.mark_recursive(union, self.text(name).to_owned());
 			return Some(union);
 		}
-		Some(self.types.add_named_union(self.text(name), members, true))
+		Some(
+			self.types
+				.add_named_union(self.text(name), declaration, members, true),
+		)
 	}
 
 	/// The prelude uses the same nominal alternatives and ordinary object data as `Errors`.
@@ -147,7 +155,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let Type::Tagged(id) =
 			self.types
-				.add_named_union(qualifier, vec![(member.to_owned(), data)], true)
+				.add_named_union(qualifier, 0, vec![(member.to_owned(), data)], true)
 		else {
 			unreachable!("one error member")
 		};
@@ -168,8 +176,8 @@ impl<'tree> Checker<'tree> {
 			};
 			members.push((key, data));
 		}
-		let union = self.types.add_named_union(name, members, true);
 		let shape = &self.error_types.expected[position];
+		let union = (self.types).add_named_union(name, shape.declaration, members, true);
 		for (&tag, member) in self.types.members(&union).iter().zip(&shape.members) {
 			if member.carries_function {
 				self.error_types.with_functions.push(tag);

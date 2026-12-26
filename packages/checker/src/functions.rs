@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 use crate::access::Code;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	Builtin, Callee, Executable, Expression, ExpressionKind, Function, FunctionId, LocalId, Type,
+	Builtin, Callee, Expression, ExpressionKind, Function, FunctionId, LocalId, Type,
 };
 use crate::codes;
 use crate::contracts::Contract;
@@ -45,6 +45,7 @@ pub(crate) use methods::MethodCall;
 
 pub struct FunctionEntry<'tree> {
 	pub name: &'tree str,
+	pub(crate) identity: u64,
 	pub(crate) declaration: Name,
 	pub(crate) scope: usize,
 	pub(crate) owner: Option<usize>,
@@ -70,6 +71,7 @@ impl<'tree> FunctionEntry<'tree> {
 	fn generated(function: Function) -> Self {
 		Self {
 			name: "",
+			identity: function.identity,
 			declaration: Name::default(),
 			scope: 0,
 			owner: None,
@@ -190,14 +192,11 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	pub fn finish_functions(&mut self) -> Executable {
+	pub fn finish_functions(&mut self) -> usize {
 		self.finish_from(0);
-		let executable = Executable {
-			functions: self.functions.len(),
-			layouts: self.types.recursive().count(),
-		};
+		let executable = self.functions.len();
 		self.check_member_ownership();
-		self.finish_from(executable.functions);
+		self.finish_from(executable);
 		for function in 0..self.functions.len() {
 			let entry = &self.functions[function];
 			// a call met while the errors were inferred read none: right only if there are none
@@ -279,7 +278,7 @@ impl<'tree> Checker<'tree> {
 			}
 			self.register_returned_parameter(name, statement, owner);
 		}
-		self.reserve_function(name, is_predicate, statement, owner);
+		self.reserve_function(name, is_predicate, statement, owner, 0);
 	}
 
 	pub(crate) fn reserve_function(
@@ -288,10 +287,13 @@ impl<'tree> Checker<'tree> {
 		is_predicate: bool,
 		statement: usize,
 		owner: Option<usize>,
+		arguments: u64,
 	) {
 		let text = self.text(name);
+		let identity = self.member_identity(name, owner, arguments);
 		self.functions.push(FunctionEntry {
 			name: text,
+			identity,
 			declaration: name,
 			scope: self.modules.current,
 			owner,
@@ -779,6 +781,8 @@ impl<'tree> Checker<'tree> {
 			let function = Function {
 				span,
 				name: self.function_label(function),
+				identity: self.functions[function].identity,
+				is_reused: false,
 				parameter_count,
 				result,
 				body,

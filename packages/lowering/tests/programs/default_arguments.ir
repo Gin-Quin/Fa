@@ -10,7 +10,7 @@ function line(x: Int53, y: Int53, z: Int53): Void {
 	call console.log(x, y, z)
 }
 
-function %default0(x: Int53): Int53 {
+function %default(x: Int53): Int53 {
 	local %0: Int53 = add(x, 1) or stop "Integer" at 5:49
 	local %1: Int53 = call trace(%0)
 	return %1
@@ -19,7 +19,7 @@ function %default0(x: Int53): Int53 {
 function %entry(): Void {
 	local %0: Int53 = call trace(5)
 	local %1: Int53 = call trace(3)
-	local %2: Int53 = call %default0(%1)
+	local %2: Int53 = call %default(%1)
 	call line(%1, %2, %0)
 	local %3: Int53 = 7
 	local %4: Int53 = 9

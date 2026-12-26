@@ -28,6 +28,7 @@ mod field_facts;
 mod fields;
 mod functions;
 mod generics;
+mod identity;
 mod indices;
 mod integer_methods;
 mod integer_set;
@@ -65,6 +66,7 @@ mod when;
 pub use check::{check, check_file, check_loaded_modules, check_modules, is_test_file};
 pub use checked::{Program, Target};
 pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
+pub use identity::identity;
 
 /// What the checker found in a syntax tree.
 #[derive(Clone, Debug)]

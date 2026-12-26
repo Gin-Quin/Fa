@@ -6,8 +6,9 @@ use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Context};
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, Integer, IntegerBase, ObjectPart, Type};
+use crate::checked::{Expression, ExpressionKind, Integer, IntegerBase, ObjectPart, Type, Types};
 use crate::codes;
+use crate::identity::identity;
 use crate::intervals::Interval;
 use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, View};
@@ -44,6 +45,16 @@ impl Constant {
 					.collect::<Vec<_>>()
 					.join(",")
 			),
+		}
+	}
+
+	pub(super) fn identity(&self, types: &Types) -> u64 {
+		let parts =
+			|items: &[Self]| -> Vec<_> { items.iter().map(|item| item.identity(types)).collect() };
+		let ty = types.identity(self.ty);
+		match &self.data {
+			Data::Array(items) | Data::Object(items) => identity((ty, parts(items))),
+			value => identity((ty, value)),
 		}
 	}
 

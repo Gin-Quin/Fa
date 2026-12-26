@@ -114,6 +114,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		Some(self.types.add_enumeration(Enumeration {
+			declaration: self.type_declaration(),
 			name: self.text(name).to_owned(),
 			members,
 		}))

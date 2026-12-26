@@ -7,7 +7,7 @@ use fa_parser::{Name, SourceSpan};
 use super::{Initializer, State};
 use crate::access::Code;
 use crate::check::{Checker, checked_body};
-use crate::checked::{Block, ExpressionKind, LocalId, Module, Returned, Selection, Statement};
+use crate::checked::{Block, ExpressionKind, LocalId, Returned, Selection, Statement};
 use crate::codes;
 use crate::references::ModuleReference;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -161,13 +161,8 @@ impl<'tree> Checker<'tree> {
 			selection,
 		}));
 		let id = self.generated_function("reference", span, 0, ty, checked);
-		let module = Module {
-			value_type: ty,
-			initializer: Some(id),
-			selection: Some(selection),
-		};
 		Some(Initializer {
-			id: self.globals.store(name, module, Code::direct(id)),
+			id: self.store(name, (ty, Some(selection)), Some(id), Code::direct(id)),
 			ty,
 			interval: None,
 		})

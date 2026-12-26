@@ -245,7 +245,7 @@ impl<'tree> Checker<'tree> {
 			source.result,
 			checked,
 		);
-		let ty = self.types.function_type(FunctionType {
+		let ty = self.add_signature(FunctionType {
 			prints_arguments: false,
 			variadic: source.variadic,
 			names,

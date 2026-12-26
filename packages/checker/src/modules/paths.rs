@@ -587,7 +587,8 @@ impl<'tree> Checker<'tree> {
 				self.span(statements[0]).start,
 				self.span(statements[statements.len() - 1]).end,
 			);
-			let scope = self.modules.child(Some(bounds));
+			let identity = self.generated_identity();
+			let scope = self.modules.child(Some(bounds), identity);
 			self.modules.scopes[scope].block = Some(Box::new(super::Block {
 				declarations: Vec::new(),
 				bindings: self.generics.active.clone(),

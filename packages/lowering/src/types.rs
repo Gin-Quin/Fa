@@ -6,7 +6,7 @@ use fa_ir::{Field, Layouts, Range};
 
 use super::Builder;
 
-pub(super) fn layouts(types: &checked::Types, count: usize) -> Layouts {
+pub(super) fn layouts(types: &checked::Types) -> Layouts {
 	let raw = Layouts::default();
 	let shapes = Shapes {
 		types,
@@ -16,8 +16,7 @@ pub(super) fn layouts(types: &checked::Types, count: usize) -> Layouts {
 	Layouts::new(
 		types
 			.recursive()
-			.take(count)
-			.map(|t| shapes.definition(t))
+			.map(|ty| (types.identity(ty), shapes.definition(ty)))
 			.collect(),
 	)
 }
@@ -85,8 +84,8 @@ impl Shapes<'_> {
 	}
 
 	fn value_type(&self, value_type: Type) -> fa_ir::Type {
-		if let Some(index) = self.types.recursive().position(|ty| ty == value_type) {
-			return self.layouts.reference(index);
+		if self.types.is_recursive(value_type) {
+			return self.layouts.reference(self.types.identity(value_type));
 		}
 		self.definition(value_type)
 	}
@@ -156,7 +155,10 @@ impl Shapes<'_> {
 							&& let Type::Object(id) = alternative
 							&& !self.types.is_tuple(id)
 						{
-							fa_ir::Type::Tagged(fa_ir::Tagged::transparent(id.ir_tag(), data))
+							fa_ir::Type::Tagged(fa_ir::Tagged::transparent(
+								self.types.object_tag(id),
+								data,
+							))
 						} else {
 							data
 						}

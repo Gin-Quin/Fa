@@ -2,6 +2,7 @@
 //! operand. Observing that name is not an owned store.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use fa_checker::checked::{Category, Types};
 use fa_ir::{
@@ -57,7 +58,7 @@ pub(super) fn classify(
 				.then_some(i)
 		})
 		.collect::<Vec<_>>();
-	let function = &mut program.functions[index];
+	let function = Arc::make_mut(&mut program.functions[index]);
 	let mut sources = vec![None; function.locals.len()];
 	prepare(
 		&mut function.body,

@@ -106,7 +106,7 @@ impl<'tree> Checker<'tree> {
 			signature.preconditions,
 			signature.postconditions,
 		)?;
-		Some(self.types.function_type(FunctionType {
+		Some(self.add_signature(FunctionType {
 			prints_arguments: false,
 			variadic,
 			names: FunctionType::parameter_names(&start.locals[..parameters.len()]),
@@ -151,7 +151,7 @@ impl<'tree> Checker<'tree> {
 		let prints_arguments = signature.forward.as_ref().is_some_and(
 			|forward| matches!(forward.ty, Type::Function(id) if self.types.function(id).prints_arguments),
 		);
-		let ty = self.types.function_type(FunctionType {
+		let ty = self.add_signature(FunctionType {
 			prints_arguments,
 			variadic: signature.variadic,
 			names: FunctionType::parameter_names(signature.parameters()),
@@ -583,14 +583,16 @@ impl<'tree> Checker<'tree> {
 			return FunctionId(u32::MAX - self.discarded_closures);
 		}
 		let id = FunctionId(self.functions.len() as u32);
+		let identity = self.generated_identity();
 		self.functions.push(FunctionEntry::generated(Function {
-			name: format!("%{prefix}{}", self.generated_count),
+			name: format!("%{prefix}"),
+			identity,
+			is_reused: false,
 			span,
 			parameter_count,
 			result,
 			body,
 		}));
-		self.generated_count += 1;
 		id
 	}
 }

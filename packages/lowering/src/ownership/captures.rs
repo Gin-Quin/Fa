@@ -13,7 +13,7 @@ use super::{Access, Flow, Notes, Places, value};
 pub(super) fn escaping(
 	flow: &Flow<'_>,
 	notes: &Notes,
-	callbacks: &[Vec<bool>],
+	callbacks: &[Option<Vec<bool>>],
 	types: &Types,
 ) -> Vec<bool> {
 	let mut escapes = vec![false; notes.locals.len()];
@@ -49,7 +49,7 @@ pub(super) fn escaping(
 			if let Some(call) = step.call() {
 				if notes.direct.contains(&place.local)
 					|| matches!(call.callee, Callee::Function(id)
-						if callbacks[id.index()].get(position) == Some(&true))
+						if callbacks[id.index()].as_ref().is_some_and(|lent| lent.get(position) == Some(&true)))
 				{
 					continue;
 				}

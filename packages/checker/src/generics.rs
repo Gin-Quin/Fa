@@ -9,6 +9,7 @@ use fa_parser::{Name, SourceSpan};
 use crate::check::Checker;
 use crate::checked::{FieldsId, FunctionId, ObjectId, Type};
 use crate::codes;
+use crate::identity::identity;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 
@@ -514,6 +515,15 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
+	fn arguments_identity(&self, arguments: &[Argument]) -> u64 {
+		let arguments = arguments.iter().map(|argument| match argument {
+			Argument::Type(ty) => self.types.identity(*ty),
+			Argument::Constant(value) => value.identity(&self.types),
+			Argument::Supplied(_) => unreachable!("read before the instance"),
+		});
+		identity(arguments.collect::<Vec<_>>())
+	}
+
 	fn instantiate(
 		&mut self,
 		template: Template<'tree>,
@@ -525,10 +535,11 @@ impl<'tree> Checker<'tree> {
 			definition,
 			..
 		} = template;
+		let arguments = self.arguments_identity(&key.1);
 		let instance = match definition {
 			Definition::Type { value } => {
 				let position = self.declared_types.len();
-				self.reserve_type(name, value, owner);
+				self.push_type(name, value, owner, arguments);
 				Instance::Type(position)
 			}
 			Definition::Function {
@@ -543,7 +554,7 @@ impl<'tree> Checker<'tree> {
 				{
 					self.register_returned_parameter(name, statement, owner);
 				}
-				self.reserve_function(name, is_predicate, statement, owner);
+				self.reserve_function(name, is_predicate, statement, owner, arguments);
 				Instance::Function(position)
 			}
 		};

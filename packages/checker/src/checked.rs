@@ -4,7 +4,8 @@
 //! the same thing has one shape. The lowering reads this tree and never the syntax tree, so the
 //! meaning of the syntax is decided in this crate and nowhere else.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 pub use ethnum::I256 as Integer;
 use fa_parser::SourceSpan;
@@ -50,19 +51,15 @@ pub struct Program {
 	pub functions: Vec<Function>,
 	/// The storage of the module values, indexed by their stable IDs.
 	pub modules: Vec<Module>,
+	/// How many functions the files declare, before those that a body needs.
+	pub declared: usize,
 	/// End of the concrete declarations. Checking a generic type can
 	/// append methods that exist only to validate their ownership rules.
-	pub executable: Executable,
+	pub executable: usize,
 	/// The top-level statements, in the order of the source.
 	pub entry: Body,
 	/// One independent entry per test, in source order.
 	pub tests: Vec<Test>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Executable {
-	pub functions: usize,
-	pub layouts: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +93,10 @@ pub struct ModuleId(pub u32);
 /// A value that lives as long as the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Module {
+	/// Names the value in every compilation.
+	pub identity: u64,
+	/// Where the source declares it, which orders the values.
+	pub start: usize,
 	pub value_type: Type,
 	/// Computes the value before the entry starts. A top-level value without
 	/// one starts with the statement of the entry that declares it.
@@ -107,6 +108,10 @@ pub struct Module {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
 	pub name: String,
+	/// Names the function in every compilation.
+	pub identity: u64,
+	/// An earlier build checked the body: only what its callers need is here.
+	pub is_reused: bool,
 	pub span: SourceSpan,
 	/// The parameters are the first locals of the body, in order.
 	pub parameter_count: usize,
@@ -292,6 +297,8 @@ impl EnumerationId {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Enumeration {
+	/// The identity of its declaration.
+	pub(crate) declaration: u64,
 	pub name: String,
 	pub members: Vec<Member>,
 }
@@ -334,8 +341,9 @@ impl Payload {
 pub struct Tagged {
 	pub union: Type,
 	pub union_name: String,
-	/// Multiple declarations and generic instances can share one source label.
-	origin: Option<usize>,
+	/// The identity of the declaration of the union or of its generic instance, 0 in the prelude.
+	/// Several can share one source label.
+	pub(crate) declaration: u64,
 	pub name: String,
 	pub(crate) payload: Option<Payload>,
 	/// Whether the member is an error: its union is declared with `Errors`.
@@ -363,9 +371,9 @@ impl Tagged {
 
 	/// A leading dot identifies a member of the root namespace.
 	pub fn ir_tag(&self) -> String {
-		match self.origin {
-			Some(owner) => format!("%{owner}.{}.{}", self.union_name, self.name),
-			None => format!("{}.{}", self.union_name, self.name),
+		match self.declaration {
+			0 => format!("{}.{}", self.union_name, self.name),
+			declaration => format!("{}.{}%{declaration}", self.union_name, self.name),
 		}
 	}
 }
@@ -432,13 +440,6 @@ impl TableId {
 /// The position of an object type in [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectId(u32);
-
-impl ObjectId {
-	/// A tag in the compiler's namespace. Source tags have at most two names.
-	pub fn ir_tag(self) -> String {
-		format!("Fa.Object.Case{}", self.0)
-	}
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FieldDefault {
@@ -528,27 +529,79 @@ impl FunctionType {
 	}
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ObjectOrigin {
-	Source(Option<usize>),
-	Callback,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ObjectOrigin {
+	/// Any record with these fields.
+	Structure,
+	/// The declaration of the type that has the methods and the private fields.
+	Declaration(usize),
+	/// A member of this declared union, with private fields.
+	Payload(usize),
+	/// The closures given to one generic parameter, with the identity of the call.
+	Callback(u64),
 }
 
 /// One entry per enumeration, literal, named union member, union, array or object type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Types {
+	/// The identities of the declared types, in the order of the checker.
+	pub(crate) declarations: Vec<u64>,
 	destructors: Vec<(usize, FunctionId)>,
 	open_error: Option<Type>,
-	recursive: Vec<(Type, String)>,
+	recursive: HashMap<Type, String>,
+	/// The arrays that hold themselves, by the identity of their declaration.
+	recursive_arrays: Vec<(ArrayId, u64)>,
 	enumerations: Vec<Enumeration>,
-	enumeration_subsets: Vec<Vec<Integer>>,
-	flags: Vec<Vec<String>>,
+	enumeration_subsets: Interner<Vec<Integer>>,
+	flags: Interner<Vec<String>>,
 	tagged: Vec<Tagged>,
-	literals: Vec<String>,
-	unions: Vec<Vec<Type>>,
-	objects: Vec<(ObjectOrigin, Vec<Field>)>,
-	arrays: Vec<Type>,
-	functions: Vec<FunctionType>,
+	literals: Interner<String>,
+	unions: Interner<Vec<Type>>,
+	objects: Interner<(ObjectOrigin, Vec<Field>)>,
+	arrays: Interner<Type>,
+	/// Each signature with its identity.
+	functions: Vec<(u64, FunctionType)>,
+	signatures: HashMap<u64, Vec<u32>>,
+}
+
+/// A list that finds the position of an item it already holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Interner<Item: Eq + Hash> {
+	items: Vec<Item>,
+	positions: HashMap<Item, u32>,
+}
+
+impl<Item: Eq + Hash> Default for Interner<Item> {
+	fn default() -> Self {
+		Self {
+			items: Vec::new(),
+			positions: HashMap::new(),
+		}
+	}
+}
+
+impl<Item: Eq + Hash + Clone> Interner<Item> {
+	/// The position of the item, added if needed.
+	fn position(&mut self, item: Item) -> u32 {
+		if let Some(&position) = self.positions.get(&item) {
+			return position;
+		}
+		let position = self.add(item.clone());
+		self.positions.insert(item, position);
+		position
+	}
+
+	/// Adds an item that no lookup finds.
+	fn add(&mut self, item: Item) -> u32 {
+		self.items.push(item);
+		self.items.len() as u32 - 1
+	}
+
+	/// Gives a reserved position its item, which later lookups find there.
+	fn complete(&mut self, position: u32, item: Item) {
+		self.items[position as usize] = item.clone();
+		self.positions.insert(item, position);
+	}
 }
 
 /// Only a join can use structural acceptance to combine distinct records.
@@ -576,11 +629,27 @@ pub(crate) enum Kind {
 
 impl Types {
 	pub fn function(&self, id: FunctionTypeId) -> &FunctionType {
-		&self.functions[id.0 as usize]
+		&self.functions[id.0 as usize].1
 	}
 
-	pub(crate) fn function_type(&mut self, signature: FunctionType) -> Type {
-		Type::Function(FunctionTypeId(position_of(&mut self.functions, signature)))
+	/// Two signatures with one identity can still name different places in their diagnostics.
+	pub(crate) fn function_type(&mut self, signature: FunctionType, identity: u64) -> Type {
+		let known = self.signatures.entry(identity).or_default();
+		let position = known
+			.iter()
+			.copied()
+			.find(|&position| self.functions[position as usize].1 == signature)
+			.unwrap_or_else(|| {
+				let position = self.functions.len() as u32;
+				self.functions.push((identity, signature));
+				known.push(position);
+				position
+			});
+		Type::Function(FunctionTypeId(position))
+	}
+
+	pub(crate) fn function_identity(&self, id: FunctionTypeId) -> u64 {
+		self.functions[id.0 as usize].0
 	}
 
 	pub(crate) fn kind(&self, value_type: Type) -> Option<Kind> {
@@ -715,7 +784,7 @@ impl Types {
 		let pair = (expected, given);
 		// Compare two recursive layouts coinductively. The first visit is
 		// still responsible for checking every sibling of this edge.
-		if self.recursive_name(expected).is_some() {
+		if self.is_recursive(expected) {
 			if active.contains(&pair) {
 				return true;
 			}
@@ -830,23 +899,30 @@ impl Types {
 		self.accepts_pair(expected, given, number_fits, active)
 	}
 
-	pub(crate) fn reserve_array(&mut self) -> Type {
-		let item = self.arrays.len() as u32;
-		self.arrays.push(Type::Never);
-		Type::Array(ArrayId {
-			item,
+	/// An array that holds itself through a declaration.
+	pub(crate) fn reserve_array(&mut self, declaration: u64) -> Type {
+		let id = ArrayId {
+			item: self.arrays.add(Type::Never),
 			storage: ArrayStorage::Dynamic,
-		})
+		};
+		self.recursive_arrays.push((id, declaration));
+		Type::Array(id)
+	}
+
+	pub(crate) fn recursive_array(&self, id: ArrayId) -> Option<u64> {
+		let mut arrays = self.recursive_arrays.iter();
+		(arrays.find(|(array, _)| *array == id)).map(|&(_, declaration)| declaration)
 	}
 
 	/// All uses of a recursive edge already name the reserved id.
 	pub(crate) fn complete(&mut self, reserved: Type, actual: Type) {
 		match (reserved, actual) {
 			(Type::Object(id), Type::Object(other)) => {
-				self.objects[id.0 as usize].1 = self.fields(other).to_vec();
+				let object = (self.object_origin(id), self.fields(other).to_vec());
+				self.objects.complete(id.0, object);
 			}
 			(Type::Array(id), Type::Array(other)) => {
-				self.arrays[id.item as usize] = self.item_type(other)
+				self.arrays.complete(id.item, self.item_type(other))
 			}
 			_ => {
 				for (a, b) in self
@@ -870,47 +946,48 @@ impl Types {
 			{
 				continue;
 			}
-			if self.recursive_name(member).is_none() {
-				self.recursive.push((member, name.clone()));
-			}
+			(self.recursive.entry(member)).or_insert_with(|| name.clone());
 		}
 	}
 
 	pub fn contains_recursion(&self, ty: Type) -> bool {
-		self.contains_type([ty], |t| self.recursive_name(t).is_some())
+		self.contains_type([ty], |t| self.is_recursive(t))
 	}
 
 	pub fn recursive(&self) -> impl Iterator<Item = Type> + '_ {
-		self.recursive.iter().map(|(ty, _)| *ty)
+		self.recursive.keys().copied()
 	}
+
+	pub fn is_recursive(&self, ty: Type) -> bool {
+		self.recursive.contains_key(&ty)
+	}
+
 	pub fn recursive_name(&self, ty: Type) -> Option<&str> {
-		self.recursive
-			.iter()
-			.find(|(t, _)| *t == ty)
-			.map(|(_, n)| n.as_str())
+		self.recursive.get(&ty).map(String::as_str)
 	}
 
 	pub(crate) fn add_named_union(
 		&mut self,
 		name: &str,
+		declaration: u64,
 		members: Vec<(String, Option<Payload>)>,
 		is_error: bool,
 	) -> Type {
 		let first = self.tagged.len();
-		let origin = (!name.is_empty() && self.tagged.iter().any(|tag| tag.union_name == name))
-			.then_some(first);
-		let union = self.union(
-			(first..first + members.len()).map(|index| Type::Tagged(TaggedId(index as u32))),
-		);
 		self.tagged
 			.extend(members.into_iter().map(|(member, payload)| Tagged {
-				union,
+				union: Type::Never,
 				union_name: name.to_owned(),
-				origin,
+				declaration,
 				name: member,
 				payload,
 				is_error,
 			}));
+		let members = first..self.tagged.len();
+		let union = self.union((members).map(|index| Type::Tagged(TaggedId(index as u32))));
+		for member in &mut self.tagged[first..] {
+			member.union = union;
+		}
 		union
 	}
 
@@ -1002,7 +1079,7 @@ impl Types {
 			if self.destructor(ty).is_some() {
 				return Category::Unique;
 			}
-			if self.recursive_name(ty).is_some() || self.open_error == Some(ty) {
+			if self.is_recursive(ty) || self.open_error == Some(ty) {
 				category = Category::Structure;
 			}
 			match ty {
@@ -1091,11 +1168,11 @@ impl Types {
 	}
 
 	pub(crate) fn add_flags(&mut self, paths: Vec<String>) -> Type {
-		Type::Fields(FieldsId(position_of(&mut self.flags, paths)))
+		Type::Fields(FieldsId(self.flags.position(paths)))
 	}
 
 	pub fn flags(&self, id: FieldsId) -> &[String] {
-		&self.flags[id.0 as usize]
+		&self.flags.items[id.0 as usize]
 	}
 
 	pub(crate) fn add_enumeration(&mut self, enumeration: Enumeration) -> Type {
@@ -1145,7 +1222,7 @@ impl Types {
 
 	pub(crate) fn includes_member(&self, id: EnumerationId, number: Integer) -> bool {
 		id.subset.is_none_or(|subset| {
-			self.enumeration_subsets[subset as usize]
+			self.enumeration_subsets.items[subset as usize]
 				.binary_search(&number)
 				.is_ok()
 		})
@@ -1191,7 +1268,7 @@ impl Types {
 			index: id.index,
 			minimum: values.first().unwrap().as_i64(),
 			maximum: values.last().unwrap().as_i64(),
-			subset: Some(position_of(&mut self.enumeration_subsets, values)),
+			subset: Some(self.enumeration_subsets.position(values)),
 		}
 	}
 
@@ -1220,11 +1297,11 @@ impl Types {
 
 	/// The literal type of this string, held once.
 	pub fn add_literal(&mut self, text: &str) -> Type {
-		Type::Literal(LiteralId(position_of(&mut self.literals, text.to_string())))
+		Type::Literal(LiteralId(self.literals.position(text.to_string())))
 	}
 
 	pub fn literal(&self, id: LiteralId) -> &str {
-		&self.literals[id.0 as usize]
+		&self.literals.items[id.0 as usize]
 	}
 
 	/// A field that the other object lacks. Tuples differ by length, never by name.
@@ -1269,25 +1346,25 @@ impl Types {
 			alternatives.push(Type::Boolean);
 		}
 		self.combine_enumerations(&mut alternatives);
-		alternatives.sort_unstable();
+		alternatives.sort_by(|&first, &second| self.order(first, second));
 		match alternatives.as_slice() {
 			[] => Type::Never,
 			[only] => *only,
 			[first, ..] => Type::Union(UnionId {
 				has_none: *first == Type::None,
 				length: alternatives.len() as u32,
-				index: position_of(&mut self.unions, alternatives),
+				index: self.unions.position(alternatives),
 			}),
 		}
 	}
 
 	pub fn alternatives(&self, union: UnionId) -> &[Type] {
-		&self.unions[union.index as usize]
+		&self.unions.items[union.index as usize]
 	}
 
 	pub fn table(&mut self, item: Type, kind: TableKind) -> Type {
 		Type::Table(TableId {
-			item: position_of(&mut self.arrays, item),
+			item: self.arrays.position(item),
 			kind,
 		})
 	}
@@ -1320,7 +1397,7 @@ impl Types {
 	}
 
 	pub fn table_item(&self, id: TableId) -> Type {
-		self.arrays[id.item as usize]
+		self.arrays.items[id.item as usize]
 	}
 
 	pub fn map_pair(&self, id: TableId) -> Option<(Type, Type)> {
@@ -1358,13 +1435,13 @@ impl Types {
 
 	pub fn array_with_storage(&mut self, item: Type, storage: ArrayStorage) -> Type {
 		Type::Array(ArrayId {
-			item: position_of(&mut self.arrays, item),
+			item: self.arrays.position(item),
 			storage,
 		})
 	}
 
 	pub fn item_type(&self, array: ArrayId) -> Type {
-		self.arrays[array.item as usize]
+		self.arrays.items[array.item as usize]
 	}
 
 	pub fn array_item(&self, value_type: Type) -> Option<Type> {
@@ -1383,7 +1460,7 @@ impl Types {
 			if item == Type::Never {
 				return true;
 			}
-			if self.recursive_name(item).is_some() {
+			if self.is_recursive(item) {
 				return false;
 			}
 			value_type = item;
@@ -1394,23 +1471,24 @@ impl Types {
 	/// A generic callback has one slot per required specialization. Reserve
 	/// a distinct layout before checking its receiver and append slots as
 	/// the receiver requests them. Ordinary empty objects keep their own id.
-	pub(crate) fn callback_table(&mut self) -> ObjectId {
-		let id = ObjectId(self.objects.len() as u32);
-		self.objects.push((ObjectOrigin::Callback, Vec::new()));
-		id
+	pub(crate) fn callback_table(&mut self, identity: u64) -> ObjectId {
+		ObjectId(
+			self.objects
+				.add((ObjectOrigin::Callback(identity), Vec::new())),
+		)
 	}
 
 	/// The value of a callback parameter: a function, or the closures of a generic one.
 	pub fn is_callback(&self, ty: Type) -> bool {
 		match ty {
 			Type::Function(_) => true,
-			Type::Object(id) => self.objects[id.0 as usize].0 == ObjectOrigin::Callback,
+			Type::Object(id) => matches!(self.object_origin(id), ObjectOrigin::Callback(_)),
 			_ => false,
 		}
 	}
 
 	pub(crate) fn callback_slot(&mut self, id: ObjectId, ty: Type) -> usize {
-		let fields = &mut self.objects[id.0 as usize].1;
+		let fields = &mut self.objects.items[id.0 as usize].1;
 		let slot = fields.len();
 		fields.push(Field::new(format!("instance{slot}"), ty));
 		slot
@@ -1418,31 +1496,37 @@ impl Types {
 
 	/// The identifier of the object type with these fields, in this order.
 	pub fn add_object(&mut self, fields: Vec<Field>) -> ObjectId {
-		self.object_with_owner(None, fields)
+		self.object_with_origin(ObjectOrigin::Structure, fields)
 	}
 
 	/// A declaration with methods retains its identity for member resolution.
 	/// Structural compatibility still compares only stored fields.
-	pub(crate) fn object_with_owner(
+	pub(crate) fn object_with_origin(
 		&mut self,
-		owner: Option<usize>,
+		origin: ObjectOrigin,
 		fields: Vec<Field>,
 	) -> ObjectId {
-		ObjectId(position_of(
-			&mut self.objects,
-			(ObjectOrigin::Source(owner), fields),
-		))
+		ObjectId(self.objects.position((origin, fields)))
 	}
 
 	pub(crate) fn object_owner(&self, id: ObjectId) -> Option<usize> {
-		match self.objects[id.0 as usize].0 {
-			ObjectOrigin::Source(owner) => owner,
-			ObjectOrigin::Callback => None,
+		match self.object_origin(id) {
+			ObjectOrigin::Declaration(owner) | ObjectOrigin::Payload(owner) => Some(owner),
+			ObjectOrigin::Structure | ObjectOrigin::Callback(_) => None,
 		}
 	}
 
+	pub(crate) fn object_origin(&self, id: ObjectId) -> ObjectOrigin {
+		self.objects.items[id.0 as usize].0
+	}
+
+	/// The tag of an object beside others in a union, in the compiler's namespace.
+	pub fn object_tag(&self, id: ObjectId) -> String {
+		format!("Fa.Object%{}", self.identity(Type::Object(id)))
+	}
+
 	pub fn fields(&self, id: ObjectId) -> &[Field] {
-		&self.objects[id.0 as usize].1
+		&self.objects.items[id.0 as usize].1
 	}
 
 	/// Whether the object type is a tuple: its fields are named by their positions. A name of the
@@ -1490,18 +1574,6 @@ mod tests {
 		);
 		assert_eq!(types.union([Type::Never]), Type::Never);
 	}
-}
-
-/// The position of an item in a list that holds each item once, added if needed.
-fn position_of<Item: PartialEq>(items: &mut Vec<Item>, item: Item) -> u32 {
-	let position = match items.iter().position(|held| *held == item) {
-		Some(position) => position,
-		None => {
-			items.push(item);
-			items.len() - 1
-		}
-	};
-	position as u32
 }
 
 /// An integer type: a range, and the type it refines. Two integer types are the same type when

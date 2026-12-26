@@ -178,7 +178,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<(Value, LocalFunction)> {
 		let mut arguments = instances.arguments.clone();
-		let interface = interface.map(|interface| self.types.function_type(interface));
+		let interface = interface.map(|interface| self.add_signature(interface));
 		arguments.extend(interface.map(Argument::Type));
 		let table = instances.table;
 		let (position, _) = self.nested(span, 1, |checker| {

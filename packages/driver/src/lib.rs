@@ -88,16 +88,12 @@ fn finish(
 	if let Some(checked) = checked {
 		diagnostics.extend(checked.diagnostics);
 		if let Some(checked) = &checked.program {
-			let lowered = fa_lowering::lower_with_overflow_checks(
-				checked,
-				file,
-				&tree.source_map,
-				overflow_checks,
-			);
+			let lowered =
+				fa_lowering::lower_after(None, checked, file, &tree.source_map, overflow_checks);
 			match lowered {
 				Ok(lowered) => {
-					validate(&lowered, file, evaluating)?;
-					program = Some(lowered);
+					validate(&lowered.program, file, evaluating)?;
+					program = Some(lowered.program);
 				}
 				Err(errors) => diagnostics.extend(errors),
 			}

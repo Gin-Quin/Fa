@@ -160,7 +160,7 @@ impl Checker<'_> {
 		let errors = body.errors;
 		let checked = checked_body(body, output.into_block().block)?;
 		let id = self.generated_function("method", span, parameters.len(), result, checked);
-		let ty = self.types.function_type(FunctionType {
+		let ty = self.add_signature(FunctionType {
 			prints_arguments: false,
 			parameters,
 			names: Vec::new(),

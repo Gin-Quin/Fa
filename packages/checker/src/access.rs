@@ -21,6 +21,7 @@ mod captures;
 mod changes;
 mod declarations;
 mod dependent;
+mod identity;
 mod indices;
 mod inputs;
 mod overlap;
@@ -62,7 +63,7 @@ enum Root {
 	Module(Name),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Step {
 	Field(String),
 	Count,
@@ -70,7 +71,7 @@ enum Step {
 	Item(Selection),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Selection {
 	One(Term),
 	Range {
@@ -80,13 +81,13 @@ enum Selection {
 	},
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Term {
 	base: Base,
 	offset: Integer,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Base {
 	Zero,
 	Parameter(usize),

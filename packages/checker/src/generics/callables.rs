@@ -473,7 +473,8 @@ impl<'tree> Checker<'tree> {
 		{
 			return known;
 		}
-		let id = self.types.callback_table();
+		let identity = self.generated_identity();
+		let id = self.types.callback_table(identity);
 		let receiver = Context::capture(self);
 		self.generics.callbacks.insert(
 			id,

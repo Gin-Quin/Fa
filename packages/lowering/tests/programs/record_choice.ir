@@ -1,20 +1,20 @@
 file "record_choice.fa"
 entry %entry
 
-function score(choice: Fa.Object.Case0(= { key: String, score: Int53 }) | Fa.Object.Case1(= { key: String, score: Int53 })): Int53 {
-	local %0: Boolean = is(choice, Fa.Object.Case0(= { key: String, score: Int53 }))
+function score(choice: Fa.Object(= { key: String, score: Int53 }) | Fa.Object%1(= { key: String, score: Int53 })): Int53 {
+	local %0: Boolean = is(choice, Fa.Object%1(= { key: String, score: Int53 }))
 	local %1: Int53
 	if %0 {
-		%1 = choice[Fa.Object.Case0].score
+		%1 = choice[Fa.Object%1].score
 	} else {
-		%1 = negate(choice[Fa.Object.Case1].score)
+		%1 = negate(choice[Fa.Object].score)
 	}
 	return %1
 }
 
 function %entry(): Void {
 	local %0: { key: String, score: Int53 } = record("right", 2)
-	local %1: Fa.Object.Case0(= { key: String, score: Int53 }) | Fa.Object.Case1(= { key: String, score: Int53 }) = tag(Fa.Object.Case1, %0)
+	local %1: Fa.Object(= { key: String, score: Int53 }) | Fa.Object%1(= { key: String, score: Int53 }) = tag(Fa.Object, %0)
 	local %2: Int53 = call score(%1)
 	call console.log(%2)
 }

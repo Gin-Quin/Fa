@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{self, Display, Formatter, Write};
 
 use crate::walk::{Step, walk};
@@ -15,7 +16,7 @@ fn permission(ownership: Ownership) -> &'static str {
 impl Display for Type {
 	fn fmt(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		match self {
-			Type::Recursive(edge) => write!(output, "Rec<{}>", edge.index()),
+			Type::Recursive(edge) => write!(output, "Rec<{}>", edge.key()),
 			Type::Selection(selection) => {
 				let prefix = if selection.optional { "Optional" } else { "" };
 				write!(
@@ -187,11 +188,12 @@ impl Display for Program {
 		if let Some(first) = file {
 			writeln!(output, "file {}", Quoted(first))?;
 		}
-		for (index, ty) in self.layouts.definitions().iter().enumerate() {
-			writeln!(output, "layout {index} = {ty}")?;
+		let names = ShortNames::of(self);
+		for (index, ty) in self.layouts.definitions().enumerate() {
+			writeln!(output, "layout {index} = {}", names.shorten(ty))?;
 		}
 		for (index, ty) in self.modules.iter().enumerate() {
-			writeln!(output, "module {index}: {ty}")?;
+			writeln!(output, "module {index}: {}", names.shorten(ty))?;
 		}
 		writeln!(output, "entry {}", self.function_name(self.entry))?;
 		for test in &self.tests {
@@ -216,6 +218,7 @@ impl Display for Program {
 			}
 			Printer {
 				program: self,
+				names: &names,
 				function,
 			}
 			.print(output)?;
@@ -233,8 +236,82 @@ impl Program {
 	}
 }
 
+/// The keys of a program are numbers that nobody reads. The text numbers the layouts from 0 and
+/// keeps the number of a tag only when two declarations share its label.
+struct ShortNames<'program> {
+	layouts: &'program Layouts,
+	tags: HashMap<String, String>,
+}
+
+impl<'program> ShortNames<'program> {
+	fn of(program: &'program Program) -> Self {
+		let mut found = BTreeSet::new();
+		let functions = program.functions.iter().flat_map(|function| {
+			let locals = function.locals.iter().map(|local| &local.value_type);
+			locals.chain([&function.result]).chain(&function.errors)
+		});
+		for ty in (program.layouts.definitions())
+			.chain(&program.modules)
+			.chain(functions)
+		{
+			tags(&mut ty.clone(), &mut found);
+		}
+		let mut declarations: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+		let mut short = HashMap::new();
+		for tag in &found {
+			let (label, declaration) = tag.split_once('%').unwrap_or((tag, ""));
+			let owner = label.rsplit_once('.').map_or(label, |(owner, _)| owner);
+			let known = declarations.entry(owner).or_default();
+			let number = known.iter().position(|&other| other == declaration);
+			let number = number.unwrap_or_else(|| {
+				known.push(declaration);
+				known.len() - 1
+			});
+			let name = match number {
+				0 => label.to_owned(),
+				number => format!("{label}%{number}"),
+			};
+			short.insert(tag.clone(), name);
+		}
+		Self {
+			layouts: &program.layouts,
+			tags: short,
+		}
+	}
+
+	fn tag<'a>(&'a self, tag: &'a str) -> &'a str {
+		self.tags.get(tag).map_or(tag, String::as_str)
+	}
+
+	fn shorten(&self, ty: &Type) -> Type {
+		let mut ty = ty.clone();
+		self.rename(&mut ty);
+		ty
+	}
+
+	fn rename(&self, ty: &mut Type) {
+		match ty {
+			Type::Recursive(edge) => {
+				let position = self.layouts.position(edge.key());
+				*ty = (self.layouts).reference(position.map_or(edge.key(), |index| index as u64));
+			}
+			Type::Tagged(member) => member.tag = self.tag(&member.tag).to_owned(),
+			_ => {}
+		}
+		ty.each_part(&mut |part| self.rename(part));
+	}
+}
+
+fn tags(ty: &mut Type, found: &mut BTreeSet<String>) {
+	if let Type::Tagged(member) = ty {
+		found.insert(member.tag.clone());
+	}
+	ty.each_part(&mut |part| tags(part, found));
+}
+
 struct Printer<'program> {
 	program: &'program Program,
+	names: &'program ShortNames<'program>,
 	function: &'program Function,
 }
 
@@ -252,11 +329,16 @@ impl Printer<'_> {
 				output.write_str(", ")?;
 			}
 			output.write_str(permission(parameter.ownership))?;
-			write!(output, "{}: {}", parameter.name, parameter.value_type)?;
+			write!(
+				output,
+				"{}: {}",
+				parameter.name,
+				self.names.shorten(&parameter.value_type)
+			)?;
 		}
-		write!(output, "): {}", function.result)?;
+		write!(output, "): {}", self.names.shorten(&function.result))?;
 		if let Some(errors) = &function.errors {
-			write!(output, " throws {errors}")?;
+			write!(output, " throws {}", self.names.shorten(errors))?;
 		}
 		writeln!(output, " {{")?;
 		let mut indent = String::from("\t");
@@ -283,9 +365,7 @@ impl Printer<'_> {
 				Step::Handler(error) => {
 					indent.pop();
 					write!(output, "{indent}}} catch {}", self.name(error))?;
-					if let Some(local) = self.function.locals.get(error.index()) {
-						write!(output, ": {}", local.value_type)?;
-					}
+					self.annotation(output, error)?;
 					writeln!(output, " {{")?;
 					indent.push('\t');
 				}
@@ -318,9 +398,7 @@ impl Printer<'_> {
 					write!(output, "reselect {}", self.name(*local))?;
 				} else {
 					write!(output, "resolve {}", self.name(*local))?;
-					if let Some(binding) = self.function.locals.get(local.index()) {
-						write!(output, ": {}", binding.value_type)?;
-					}
+					self.annotation(output, *local)?;
 				}
 				write!(
 					output,
@@ -344,9 +422,7 @@ impl Printer<'_> {
 			} => {
 				if matches!(statement, Statement::Borrow { .. }) {
 					write!(output, "borrow {}", self.name(*local))?;
-					if let Some(local) = self.function.locals.get(local.index()) {
-						write!(output, ": {}", local.value_type)?;
-					}
+					self.annotation(output, *local)?;
 				} else {
 					write!(output, "reborrow {}", self.name(*local))?;
 				}
@@ -397,9 +473,7 @@ impl Printer<'_> {
 					_ => "local",
 				};
 				write!(output, "{keyword} {}", self.name(*local))?;
-				if let Some(local) = self.function.locals.get(local.index()) {
-					write!(output, ": {}", local.value_type)?;
-				}
+				self.annotation(output, *local)?;
 				if let Some(value) = value {
 					write!(output, " = {}", self.value(value))?;
 				}
@@ -430,6 +504,14 @@ impl Printer<'_> {
 		}
 	}
 
+	/// The type of a local after its name.
+	fn annotation(&self, output: &mut Formatter<'_>, local: LocalId) -> fmt::Result {
+		match self.function.locals.get(local.index()) {
+			Some(local) => write!(output, ": {}", self.names.shorten(&local.value_type)),
+			None => Ok(()),
+		}
+	}
+
 	fn name(&self, identifier: LocalId) -> String {
 		self.function.locals.get(identifier.index()).map_or_else(
 			|| format!("<local {}>", identifier.0),
@@ -440,8 +522,12 @@ impl Printer<'_> {
 	fn place(&self, place: &Place) -> String {
 		let mut text = self.name(place.local);
 		let selected = place.resolve(self.function, |record, step| match step {
-			PathStep::Position(position) => text.push_str(&record.step(position - record.offset)),
+			PathStep::Position(position) => match record.kind() {
+				Kind::Tagged(tag) => text.push_str(&format!("[{}]", self.names.tag(tag))),
+				_ => text.push_str(&record.step(position - record.offset)),
+			},
 			PathStep::Shared { tags, name } => {
+				let tags: Vec<_> = tags.iter().map(|tag| self.names.tag(tag)).collect();
 				text.push_str(&format!("[{}].{name}", tags.join("|")))
 			}
 			PathStep::AsArray => text.push_str("[as:array]"),
@@ -536,9 +622,14 @@ impl Printer<'_> {
 				self.program.function_name(*id),
 				self.arguments(captures)
 			),
-			Value::Is(operand, member) => format!("is({}, {member})", self.operand(operand)),
-			Value::Tag(tag, Some(data)) => format!("tag({tag}, {})", self.operand(data)),
-			Value::Tag(tag, None) => format!("tag({tag})"),
+			Value::Is(operand, member) => {
+				let member = self.names.shorten(member);
+				format!("is({}, {member})", self.operand(operand))
+			}
+			Value::Tag(tag, Some(data)) => {
+				format!("tag({}, {})", self.names.tag(tag), self.operand(data))
+			}
+			Value::Tag(tag, None) => format!("tag({})", self.names.tag(tag)),
 			Value::Transform(operation, operands) => {
 				format!("{operation}({})", self.arguments(operands))
 			}

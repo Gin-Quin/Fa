@@ -40,7 +40,7 @@ impl Display for Unsupported {
 }
 
 pub fn check(program: &Program) -> Result<(), Unsupported> {
-	for (index, definition) in program.layouts.definitions().iter().enumerate() {
+	for (index, definition) in program.layouts.definitions().enumerate() {
 		if outside_int53(definition) {
 			return Err(Unsupported {
 				function: format!("layout {index}"),

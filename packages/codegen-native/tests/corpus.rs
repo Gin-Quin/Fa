@@ -5,6 +5,7 @@ mod support;
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use fa_codegen_native::{Options, generate_units, link};
 use fa_conformance::{Target, expectations_of_lines, run_executable};
@@ -64,7 +65,7 @@ fn a_unit_needs_only_the_signatures_of_the_others() {
 		files.dedup();
 		for (index, file) in files.into_iter().enumerate() {
 			let mut signatures = program.clone();
-			for function in &mut signatures.functions {
+			for function in signatures.functions.iter_mut().map(Arc::make_mut) {
 				if function.file != *file {
 					function.locals.truncate(function.parameter_count);
 					function.body = Block::default();

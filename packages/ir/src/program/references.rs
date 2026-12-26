@@ -1,0 +1,135 @@
+//! What a function names in its program. A build moves these names when the function joins
+//! another program.
+
+use super::{Block, Call, Callee, Function, FunctionId, Layouts, ModuleId, Statement, Type, Value};
+
+/// A function or a value of a module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reference<Function = FunctionId, Module = ModuleId> {
+	Function(Function),
+	Module(Module),
+}
+
+macro_rules! reference {
+	($statement:expr) => {
+		Some(match $statement {
+			Statement::Expose { module, .. } => Reference::Module(module),
+			Statement::Defer { destructor, .. }
+			| Statement::DeferChild { destructor, .. }
+			| Statement::Finalize { destructor, .. }
+			| Statement::Drop {
+				destructor: Some(destructor),
+				..
+			} => Reference::Function(destructor),
+			Statement::Declare {
+				value: Some(value), ..
+			}
+			| Statement::Assign { value, .. } => match value {
+				Value::Module(module) => Reference::Module(module),
+				Value::Closure(function, _)
+				| Value::Call(Call {
+					callee: Callee::Function(function),
+					..
+				}) => Reference::Function(function),
+				_ => return None,
+			},
+			Statement::Call(Call {
+				callee: Callee::Function(function),
+				..
+			}) => Reference::Function(function),
+			_ => return None,
+		})
+	};
+}
+
+impl Statement {
+	/// What the statement names, without the blocks inside it. It names one thing at most.
+	pub fn reference(&self) -> Option<Reference> {
+		reference!(self).map(|reference| match reference {
+			Reference::Function(function) => Reference::Function(*function),
+			Reference::Module(module) => Reference::Module(*module),
+		})
+	}
+
+	fn reference_mut(&mut self) -> Option<Reference<&mut FunctionId, &mut ModuleId>> {
+		reference!(self)
+	}
+}
+
+impl Block {
+	fn each_reference(
+		&mut self,
+		visit: &mut impl FnMut(Reference<&mut FunctionId, &mut ModuleId>),
+	) {
+		for statement in &mut self.statements {
+			statement.reference_mut().into_iter().for_each(&mut *visit);
+			match statement {
+				Statement::If {
+					then_block: first,
+					else_block: second,
+					..
+				}
+				| Statement::Catch {
+					body: first,
+					handler: second,
+					..
+				} => {
+					first.each_reference(visit);
+					second.each_reference(visit);
+				}
+				Statement::Loop { body, .. } => body.each_reference(visit),
+				_ => {}
+			}
+		}
+	}
+}
+
+impl Function {
+	pub fn references(&self) -> impl Iterator<Item = Reference> {
+		self.body.all_statements().filter_map(Statement::reference)
+	}
+
+	/// Replaces what the function names, in the order of [`Function::references`].
+	pub fn relocate(&mut self, references: &[Reference]) {
+		let mut references = references.iter();
+		self.body
+			.each_reference(&mut |old| match (old, references.next()) {
+				(Reference::Function(old), Some(Reference::Function(new))) => *old = *new,
+				(Reference::Module(old), Some(Reference::Module(new))) => *old = *new,
+				_ => unreachable!("one reference of the same kind for each"),
+			});
+	}
+
+	/// The types that the function writes. Those of its places are inside them.
+	fn types(&self) -> impl Iterator<Item = &Type> {
+		let locals = self.locals.iter().map(|local| &local.value_type);
+		locals.chain([&self.result]).chain(&self.errors)
+	}
+}
+
+impl Layouts {
+	/// The layouts that a program needs, among those of several tables.
+	pub fn needed<'a>(
+		tables: &[&Self],
+		functions: impl Iterator<Item = &'a Function>,
+		modules: &'a [Type],
+	) -> Self {
+		if tables.iter().all(|table| table.definitions().len() == 0) {
+			return Self::default();
+		}
+		let mut pending = Vec::new();
+		let types = functions.flat_map(Function::types).chain(modules);
+		types.for_each(|ty| ty.each_layout(&mut |key| pending.push(key)));
+		let mut needed = std::collections::HashMap::new();
+		while let Some(key) = pending.pop() {
+			if needed.contains_key(&key) {
+				continue;
+			}
+			let definition = tables.iter().find_map(|table| table.definition(key));
+			let definition = definition.expect("a layout of one of the tables");
+			definition.each_layout(&mut |key| pending.push(key));
+			needed.insert(key, definition.clone());
+		}
+		Self::new(needed.into_iter().collect())
+	}
+}

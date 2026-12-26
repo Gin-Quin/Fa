@@ -17,16 +17,14 @@ pub use program::{
 	Field, FieldOrigin, Float64, FloatFunction, Function, FunctionId, FunctionType, Kind, Label,
 	Layouts, Local, LocalId, Location, MAXIMUM_NESTING, Member, ModuleId, Operand, Overflow,
 	Ownership, Parameter, PathStep, Place, Program, Range, Record, RecordFields, Recursive,
-	Selected, Selection, Statement, StringOperation, Tagged, Test, TestMode, Type, UnaryOperator,
-	Value, VariadicItem, field_names, is_tuple, step, values_are_positions,
+	Reference, Selected, Selection, Statement, StringOperation, Tagged, Test, TestMode, Type,
+	UnaryOperator, Value, VariadicItem, field_names, is_tuple, step, values_are_positions,
 };
 
-/// Display the source name without a root dot or a generated owner number.
+/// Display the source name without a root dot or the number of its declaration.
 pub fn tag_label(tag: &str) -> &str {
-	if let Some((_, label)) = tag.strip_prefix('%').and_then(|tag| tag.split_once('.')) {
-		return label;
-	}
-	tag.strip_prefix('.').unwrap_or(tag)
+	let label = tag.split_once('%').map_or(tag, |(label, _)| label);
+	label.strip_prefix('.').unwrap_or(label)
 }
 
 pub use text::{ParseError, parse};

@@ -90,7 +90,7 @@ impl LocalFunction {
 				signature.parameters[i] = default.incoming;
 			}
 		}
-		checker.types.function_type(signature)
+		checker.add_signature(signature)
 	}
 
 	fn supply(
@@ -246,7 +246,7 @@ impl<'tree> Checker<'tree> {
 				signature.errors = actual.errors;
 			}
 			if changes || forwards {
-				target = Wants::Type(self.types.function_type(signature));
+				target = Wants::Type(self.add_signature(signature));
 			}
 		}
 		self.typed(body, value, target, false)
@@ -277,7 +277,7 @@ impl<'tree> Checker<'tree> {
 			let access = &mut interface.contract.access;
 			if !access.include_shared(&signature.contract.access, actual) {
 				signature.contract.access.include_changes(actual);
-				wanted.parameters[position] = self.types.function_type(signature);
+				wanted.parameters[position] = self.add_signature(signature);
 			}
 		}
 		if wanted.parameters == interface.parameters {

@@ -58,6 +58,9 @@ pub struct Checker<'tree> {
 	pub callbacks: Callbacks,
 	/// Typed field defaults wait until their owning type is known.
 	pub field_defaults: Vec<(Name, usize, Type, Option<usize>)>,
+	/// An error of a default that its declaration should report. It does not when the default
+	/// needs itself.
+	postponed: Option<Diagnostic>,
 	/// Names introduced by top-level declarations, including destructuring.
 	pub top_level_values: Vec<Name>,
 	/// Names inside Type<value>, keyed by their exact source occurrence.
@@ -286,6 +289,7 @@ impl<'tree> Checker<'tree> {
 			exclusive: Vec::new(),
 			callbacks: Default::default(),
 			field_defaults: Vec::new(),
+			postponed: None,
 			depth: 0,
 			depth_errors: 0,
 			loops: LoopPass::default(),
@@ -332,7 +336,11 @@ impl<'tree> Checker<'tree> {
 			// A generic argument probe can be the only check of an expression
 			// when inference fails. Preserve a depth refusal in that case.
 			Some(Rehearsal::Loop) if !self.generics.probing || code != codes::DEPTH_LIMIT => return,
-			Some(Rehearsal::Default) if code != codes::DEPTH_LIMIT => return,
+			Some(Rehearsal::Default) if code != codes::DEPTH_LIMIT => {
+				let error = Diagnostic::error(message, span).with_code(code);
+				self.postponed.get_or_insert(error);
+				return;
+			}
 			_ => {}
 		}
 		if code == codes::DECLARED_TWICE
@@ -1166,7 +1174,11 @@ impl<'tree> Checker<'tree> {
 		if let (Some(entry), Some(functions)) = (&mut entry, &mut functions) {
 			self.startup(functions, entry, &mut tests);
 		}
-		let diagnostics = std::mem::take(&mut self.diagnostics);
+		let mut diagnostics = std::mem::take(&mut self.diagnostics);
+		let is_missing = functions.is_none() || entry.is_none();
+		if is_missing && !diagnostics.iter().any(Diagnostic::is_error) {
+			diagnostics.extend(self.postponed.take());
+		}
 		self.check_generic_bodies();
 		self.types.set_open_error(self.error_types.all);
 		let program = match (functions, entry) {

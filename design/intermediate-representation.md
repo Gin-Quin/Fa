@@ -734,6 +734,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `parse(text)` | Reads the text form. It stops at the first error and gives its line and its column. |
 | `validate_for_evaluation(&program)` | Checks a parameterless entry returning a value for compile-time evaluation. |
 | `validate(&program)` | Checks the [rules of validity](#4-validity) and gives every broken rule. It never panics, whatever the program. |
+| `validate_after(&program, previous, evaluating)` | The same, without the functions that the program [shares with an earlier valid one](incremental-compilation.md#what-a-session-keeps). |
 
 **[Module validation](../packages/ir/src/validation/modules.rs)** starts with an empty set of exposed bindings for each entry. As the entry exposes locals the set grows. The validator follows direct calls and closure targets at their first possible use. Even a closure created before a binding is exposed must be safe to run at creation time. Nothing [calls an entry](../packages/ir/tests/invalid/ValidFunction/called-entry-exposes.ir) that exposes module values, so each one has a single owner.
 

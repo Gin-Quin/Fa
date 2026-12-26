@@ -37,4 +37,4 @@ cargo run -p fa -- build --target=native conformance/modules/level-3/cleanup/mai
 - [Units generated separately](../../packages/codegen-native/tests/corpus.rs) and linked in several orders start, call and destroy alike.
 - Run the [component checks](../compiler-architecture.md#tests-by-component) and `just test`. Use `just tasks list --tag level-4 --status done` for the complete task history.
 
-[Incremental builds](Reuse%20compilation%20results%20across%20edits.md) come next.
+[Incremental builds](Reuse%20compilation%20results%20across%20edits.md) followed.

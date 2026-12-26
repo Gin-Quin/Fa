@@ -167,7 +167,7 @@ just test
 
 ## Browsing tasks
 
-The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 4, the native engine, is complete. [Incremental builds](design/tasks/Reuse%20compilation%20results%20across%20edits.md) come next. The [incremental compilation design](design/incremental-compilation.md) describes its module boundaries. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
+The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 4, the native engine, is complete, and so are the [incremental builds](design/incremental-compilation.md) in one process. [Level 5](design/tasks/Implement%20language%20level%205.md) comes next. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
 
 | Find | Command |
 | --- | --- |
@@ -176,7 +176,7 @@ The [rebuild](design/compiler-architecture.md) proceeds one language level at a 
 | Incremental compilation | `just tasks list --tag incremental` |
 | Every task | `just tasks list` |
 
-In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Incremental** groups the open tasks of the next step by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
+In Obsidian, open the repository root as a vault and open [tasks.base](design/tasks.base). **Next** shows ready work. **Incremental** groups the open tasks about incremental builds by status. **Blocked** shows prerequisites. **Table** includes completed work. **By tag** groups by the first tag. The optional [Kanban Base](https://community.obsidian.md/plugins/kanban-base) plugin lets you change a task’s status by dragging its card on **Board**.
 
 Use the [frontmatter and CLI conventions](AGENTS.md#task-notes) when editing notes. Reserve `todo` for ready work. Keep unscheduled work in `backlog` and use `blocked` for an identified obstacle. When a change reaches `main`, record the result and verification in the [journal](design/journal.md), mark the task `done` and review its dependents.
 

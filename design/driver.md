@@ -27,6 +27,13 @@ pub fn compile_with_overflow_checks(
 impl Project {
 	pub fn standalone(path: &Path) -> io::Result<Self>;
 	pub fn compile(&self, target: Target, overflow_checks: bool) -> Result<Compilation, InternalError>;
+	/// Compiles with what the session knows of an earlier revision of the sources.
+	pub fn compile_in(&self, session: &mut Session, target: Target, overflow_checks: bool) -> Result<Compilation, InternalError>;
+}
+
+impl Session {
+	/// Writes the executable of a program compiled for the native target.
+	pub fn executable(&mut self, program: &Program, optimize: bool, path: &Path) -> Result<(), NativeFailure>;
 }
 
 pub fn packages(start: &Path, selected: Option<&str>, target: Target) -> Result<Option<Vec<Package>>, String>;
@@ -46,9 +53,6 @@ pub fn render_diagnostics(diagnostics: &[Diagnostic], file: &str, source_map: &S
 
 /// The JavaScript module of a program compiled for JavaScript.
 pub fn javascript(program: &fa_ir::Program) -> Result<String, InternalError>;
-
-/// Writes the executable of a program compiled for the native target.
-pub fn executable(program: &fa_ir::Program, optimize: bool, path: &Path) -> Result<(), NativeFailure>;
 
 /// Runs a program on the reference interpreter and gives its exit status.
 pub fn interpret(program: &fa_ir::Program, output: &mut (dyn Write + Send), errors: &mut (dyn Write + Send)) -> i32;
@@ -71,11 +75,17 @@ pub fn bun() -> Option<PathBuf>;
 
 ### Project compilation
 
-`compile` and `compile_with_overflow_checks` take a single source string. The CLI uses [Project](../packages/driver/src/project.rs). For a standalone entry the scanner indexes file paths under the entry directory. This directory remains `root` throughout the program. Each file has its own logical `folder`. Scripts share a table of names under `scripts/`. In both cases the checker requests a source only when lookup reaches its module. A parameter, a local declaration or a field access can share a name with an unrelated program. A package entry includes the modules of its source root and `library/`. A test file enters the compilation only when selected as the entry. Files outside package source roots use standalone discovery.
+`compile` and `compile_with_overflow_checks` take a single source string. The CLI uses [Project](../packages/driver/src/project.rs). For a standalone entry the scanner indexes file paths under the entry directory. This directory remains `root` throughout the program. Each file has its own logical `folder`. Scripts share a table of names under `scripts/`. In both cases the checker requests a source only when lookup reaches its module. A parameter, a local declaration or a field access can share a name with an unrelated program. A package entry includes the modules of its source root and `library/`. A test file enters the compilation only when selected as the entry, but all the entries of a root have the same table of files. Files outside package source roots use standalone discovery.
 
 The codebase parser supplies folder tables, including the contents of parenthesized folders. The parser combines the loaded files into one tree with a source map. The checker resolves names, orders initializers for each entry and supplies a single checked program to lowering. JavaScript generation emits one module per program.
 
-Each compilation starts with a fresh analysis. The [incremental design](incremental-compilation.md#processing-a-revision) describes how a driver session will reuse results across edits and retain this path for comparison.
+### Sessions
+
+A [`Session`](../packages/driver/src/session.rs) keeps the last compilations of a process. `compile_in` gives the same answer as `compile`, which is `compile_in` with an empty session. The [incremental design](incremental-compilation.md) says what is reused and when.
+
+The project is discovered again before each compilation: a session never watches the disk. `Session::work` counts what the last compilation did: the files parsed, the files whose bodies were checked, the functions lowered and the units of machine code generated.
+
+The command line uses one session for each command. `fa check`, `fa build` and `fa test` check the common modules of their entries once.
 
 ### Configuration and dependencies
 

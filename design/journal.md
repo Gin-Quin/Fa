@@ -1,10 +1,29 @@
 # Compiler journal
 
-[Level 4 results](tasks/Implement%20language%20level%204.md) · [Level 3 results](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
+[Incremental builds](tasks/Reuse%20compilation%20results%20across%20edits.md) · [Level 4 results](tasks/Implement%20language%20level%204.md) · [Level 3 results](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
 ## 2026-12-26
+
+### Incremental builds
+
+**Checkpoint** `243595d35` · Rust formatting and Clippy passed · 989 tests passed
+
+A [session](driver.md#sessions) keeps the last program of an entry and reuses [only function bodies](incremental-compilation.md#what-a-session-keeps). On 38,500 lines an edit takes 65 ms where a clean build takes 0.5 s. The [design](incremental-compilation.md#cost) gives the other measurements.
+
+| Suite | Verified at this checkpoint |
+| --- | --- |
+| Random edits | 160 sequences of 24 edits on each project of the conformance suite, with three entries and both targets, agree with a clean build at every revision. The tests run 4 of them. |
+| Conformance | Every program is checked again from its own memory and gives the same IR. |
+
+The comparison with clean builds found defects on both sides.
+
+| Area | Corrected |
+| --- | --- |
+| Checker | A default of the wrong type that needs itself through another file was an internal error. It is [reported like any other](../conformance/modules/level-2/mistyped-default/). |
+| Clean builds | Finding a declaration read the whole table of the program, and so did each function that infers its result. A clean build of 192,000 lines went from 5 s to 2.5 s. |
+| Files loaded in advance | Reading the files of the last build before discovering them showed other syntax errors than a clean build. A session now discovers files like a clean build. |
 
 ### Level 4 complete
 
@@ -30,8 +49,6 @@ Comparing three engines found defects in each part of the compiler. Each one has
 | Checker | A loop can [write the items of the view](../conformance/level-3/references/view-iteration.fa) that it iterates over. A `reuse` of [the reference that a loop reads through](../conformance/level-3/references/reuse-beside-loop.fa) is refused, and so is [a write through another field order](../conformance/level-3/effects/another-layout-refused.fa). A lambda cannot reach a place [both directly and through a requirement](../conformance/level-3/requirements/callback-overlap.fa) that it changes. An alias can come [before the recursive type that holds it](../conformance/level-3/recursive/aliases.fa). |
 
 An optimized native build can turn a recursion into a loop, which [never overflows the stack](native-code.md#6-stops-and-limits).
-
-[Incremental builds](tasks/Reuse%20compilation%20results%20across%20edits.md) can start.
 
 ## 2026-12-25
 

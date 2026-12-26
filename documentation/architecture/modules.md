@@ -631,7 +631,7 @@ A [bare name matching a neighbor](../../conformance/modules/level-2/bare-neighbo
 
 The [codebase parser](../../packages/codebase-parser/src/) builds folder tables, merges `(group)` folders and records invalid names and collisions. The [checker](../../design/checker.md#71-files-and-startup) resolves lexical names, aliases, module paths and the prelude. It checks access at namespace and type boundaries. A [re-export](../../conformance/modules/level-2/reexport/) keeps the original declaration's identity.
 
-The [driver](../../packages/driver/src/project.rs) supplies dependency paths in stable order. When lookup requests a library file, the driver parses it and checks the expanded source set. Incremental invalidation of the affected folder and root tables after a change is planned.
+The [driver](../../packages/driver/src/project.rs) supplies dependency paths in stable order. When lookup requests a library file, the driver parses it and checks the expanded source set. When a file appears or disappears, the [next build](../../design/incremental-compilation.md#processing-a-revision) resolves every name again.
 
 ### Entry points and initialization
 

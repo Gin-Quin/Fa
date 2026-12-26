@@ -11,6 +11,8 @@ The crate is `fa-lowering` (`packages/lowering`). It reads the checked program a
 3. **The last operation writes to the value the source names.** In `let total = a + b`, the addition goes to `total`, not to a temporary copied into it.
 4. **No optimization.** `1 + 2` is an `add`. The lowering never folds, never removes and never reorders.
 
+**After an edit.** [`lower_after`](../packages/lowering/src/lib.rs) can receive the last program. A function whose body was [not checked again](incremental-compilation.md#what-a-session-keeps) comes from it, with its ownership decided. The [assembly](../packages/lowering/src/assembly.rs) finds what it names by identity, and shares the function with the last program when every position is the same.
+
 ## 2. Names and types
 
 | Source | IR |

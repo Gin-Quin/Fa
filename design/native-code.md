@@ -246,7 +246,7 @@ A unit holds the functions of one file. Each one gives an object, generated [wit
 
 A development build compiles its units at the same time and links them. An optimized build is a single unit, because LLVM then sees every call. The two generate the same text for a function.
 
-An engine that keeps its results [between two edits](incremental-compilation.md) will also need symbols that survive a renumbering of the program, and the [generic instances that each file owns](incremental-compilation.md#identity-across-edits).
+A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of its last links by the text of their units. After [an edit](incremental-compilation.md), only the units with another text are compiled. An edit that gives other names to the functions of a unit costs one compilation more, never a wrong object.
 
 ## 9. Tests
 

@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
@@ -10,11 +10,15 @@ depends-on: ["[[Implement language level 4]]"]
 
 # Reuse compilation results across edits
 
-[Native execution covers levels 1 to 3](Implement%20language%20level%204.md). Keep the clean compilation path available.
+**Completed on 26 December 2026** · [Verification](../journal.md#incremental-builds) · [Design](../incremental-compilation.md)
+
+A [session](../driver.md#sessions) of the driver compiles again only the function bodies that an edit can change, and gives the answer of a clean build.
 
 ## Acceptance
 
-1. Run [edit sequences](../incremental-compilation.md#clean-build-comparisons) against both a retained driver session and a fresh project at every revision. Compare successful builds, diagnostics and recovery on every active engine.
-2. Cache file-local parses and checked module groups in the driver. Track [dependencies](../incremental-compilation.md#processing-a-revision) and their readers across additions, removals, failed lookups, cycles and changes to configuration or target.
-3. Reuse valid IR and native objects. Verify with stage counters that repeating an unchanged build skips checking and that editing a private helper updates execution without rechecking its callers. A changed predicate must reach the unchanged caller.
-4. Bound retained state. Exercise eviction and interrupted builds. Discard incompatible entries and verify that an empty cache gives the same answer.
+1. [Edit sequences](../incremental-compilation.md#clean-build-comparisons), written and random, compare a session with a clean build at every revision: diagnostics, IR and generated code for both targets. The engines read only these, so [one set of runs](../../conformance/README.md) serves both kinds of build.
+2. The session keeps [a record for each file](../incremental-compilation.md#what-a-session-keeps). An edit follows the uses of the files, cycles included. A path that appears or disappears, or another target, discards the records.
+3. Unchanged functions keep their IR and unchanged units their object. The [tests](../../packages/driver/tests/session.rs) read what each build did: an unchanged build does nothing, a private body checks one file, and a changed predicate reaches its unchanged caller.
+4. A session keeps 8 entries and the objects of 8 executables. The tests exceed this limit, interrupt a build and start from the memory of another entry.
+
+The parse of a file is [not kept](../incremental-compilation.md#decisions): the whole program is parsed in 12 ms for 38,500 lines.

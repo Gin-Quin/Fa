@@ -26,7 +26,7 @@ source ──parse──▶ syntax tree ──check──▶ checked program ─
 
 A stage is a function from its input to its output. It keeps no state between two calls, and it never changes its input.
 
-For [incremental compilation](incremental-compilation.md), the driver will retain results between calls. Each stage supplies its dependencies and the facts that later stages can observe. The same pipeline must also work with an empty cache.
+For [incremental compilation](incremental-compilation.md), a session of the driver gives each stage the result of an earlier call as one more input. The same pipeline runs without it and gives the same answer.
 
 The [contracts design](contracts.md) traces a single proof through the checker and lowering, and shows how proofs cross files and how effects will change them.
 
@@ -74,7 +74,7 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | Before 3 | [Explicit module paths](../documentation/architecture/modules.md#import-rules) · Resolve each name in its selected namespace | [Migration complete](tasks/Require%20explicit%20module%20paths.md) |
 | 3 | Ownership, references, destructors and effects across module boundaries | [Runs on every engine](tasks/Implement%20language%20level%203.md) |
 | 4 | Native engine for levels 1 to 3 with independently generated units | [Complete](tasks/Implement%20language%20level%204.md) |
-| After 4 | First incremental builds and cache, checked against clean builds | [Ready](tasks/Reuse%20compilation%20results%20across%20edits.md) |
+| After 4 | [Incremental builds](incremental-compilation.md) in one process, checked against clean builds | [Complete](tasks/Reuse%20compilation%20results%20across%20edits.md) |
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity and components | [Backlog](tasks/Implement%20language%20level%206.md) |
 | 7 | Pools, relations, columnars, foreign code, workers, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |

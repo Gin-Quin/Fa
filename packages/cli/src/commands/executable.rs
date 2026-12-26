@@ -9,7 +9,7 @@ use std::process::{self, Command};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use fa_driver::{InternalError, NativeFailure, Program, Target};
+use fa_driver::{InternalError, NativeFailure, Program, Session, Target};
 
 use super::{Failure, write};
 
@@ -22,11 +22,18 @@ pub fn file_name(name: &str, target: Target) -> String {
 }
 
 /// Writes the program that a target runs.
-pub fn emit(program: &Program, target: Target, optimize: bool, path: &Path) -> Result<(), Failure> {
+pub fn emit(
+	session: &mut Session,
+	program: &Program,
+	target: Target,
+	optimize: bool,
+	path: &Path,
+) -> Result<(), Failure> {
 	match target {
 		Target::JavaScript => write(path, &fa_driver::javascript(program)?),
 		Target::Native => {
-			fa_driver::executable(program, optimize, path).map_err(|failure| match failure {
+			let written = session.executable(program, optimize, path);
+			written.map_err(|failure| match failure {
 				NativeFailure::Tool { .. } | NativeFailure::Unsupported(_) => {
 					Failure::Internal(InternalError::new(failure.to_string()))
 				}
@@ -50,7 +57,12 @@ impl Drop for Executable {
 }
 
 impl Executable {
-	pub fn new(program: &Program, target: Target, action: &str) -> Result<Self, Failure> {
+	pub fn new(
+		session: &mut Session,
+		program: &Program,
+		target: Target,
+		action: &str,
+	) -> Result<Self, Failure> {
 		let bun = match target {
 			Target::JavaScript => Some(fa_driver::bun().ok_or_else(|| {
 				Failure::Message(format!(
@@ -66,7 +78,7 @@ impl Executable {
 		let name = format!("fa-{action}-{}-{time}", process::id());
 		let path = env::temp_dir().join(file_name(&name, target));
 		let executable = Self { bun, path };
-		emit(program, target, false, &executable.path)?;
+		emit(session, program, target, false, &executable.path)?;
 		Ok(executable)
 	}
 

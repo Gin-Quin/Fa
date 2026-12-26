@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use super::Checker;
 use crate::checked::{Block, Callee, Expression, ExpressionKind, LocalId, Statement, Type};
 use crate::codes;
+use crate::modules::Use;
 use crate::scopes::Body;
 use crate::values::{Value, Wants};
 
@@ -59,10 +60,17 @@ impl<'tree> Checker<'tree> {
 			.collect::<Option<HashMap<_, _>>>()?;
 		let index = function.0 as usize;
 		self.nested(call.span, 1, |checker| {
-			checker.check_function(index);
+			checker.read_body(index);
 			Some(())
 		})?;
-		let body = &self.functions.get(index)?.checked.as_ref()?.body;
+		let factory = self.functions.get(index)?.checked.as_ref()?;
+		let copied = self.tree.source_map.file_index(factory.span.start);
+		let how = Use {
+			copies: true,
+			promises: true,
+		};
+		(self.modules).note_use(self.modules.file(), copied, how);
+		let body = &factory.body;
 		if body.errors != Type::Never || !body.modules.is_empty() {
 			return None;
 		}

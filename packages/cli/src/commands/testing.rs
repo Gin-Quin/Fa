@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use fa_driver::{Program, TestMode};
+use fa_driver::{Program, Session, TestMode};
 
 use crate::arguments::Settings;
 
@@ -18,7 +18,12 @@ use super::{Failure, sources};
 const FILE_TIMEOUT_SECONDS: u64 = 300;
 
 /// Runs the tests on the target, or on the interpreter.
-pub fn run(mut files: Vec<String>, interpreted: bool, settings: Settings) -> Result<i32, Failure> {
+pub fn run(
+	session: &mut Session,
+	mut files: Vec<String>,
+	interpreted: bool,
+	settings: Settings,
+) -> Result<i32, Failure> {
 	let mut suites = Vec::new();
 	let mut focused = false;
 	let mut errors = false;
@@ -34,7 +39,8 @@ pub fn run(mut files: Vec<String>, interpreted: bool, settings: Settings) -> Res
 						.unwrap_or(&file)
 						.to_string_lossy()
 						.into_owned();
-					let compiled = sources::compile_member(&package, path, settings, true)?;
+					let compiled =
+						sources::compile_member(session, &package, path, settings, true)?;
 					checked.push((file, compiled, package.config.timeout_ms));
 				}
 			}
@@ -46,7 +52,7 @@ pub fn run(mut files: Vec<String>, interpreted: bool, settings: Settings) -> Res
 		}
 	}
 	for file in files {
-		let (compiled, timeout) = sources::compile_file(&file, settings, true)?;
+		let (compiled, timeout) = sources::compile_file(session, &file, settings, true)?;
 		checked.push((file, compiled, timeout));
 	}
 	for (file, compiled, timeout) in checked {
@@ -78,7 +84,7 @@ pub fn run(mut files: Vec<String>, interpreted: bool, settings: Settings) -> Res
 	for (file, program, test_timeout) in suites {
 		let selected = |mode| mode == TestMode::Only || (!focused && mode == TestMode::Run);
 		let executable = (!interpreted && program.tests.iter().any(|test| selected(test.mode)))
-			.then(|| Executable::new(&program, settings.target, "test"))
+			.then(|| Executable::new(session, &program, settings.target, "test"))
 			.transpose()?;
 		status |= run_file(&file, &program, executable, selected, timeout, test_timeout)?;
 	}

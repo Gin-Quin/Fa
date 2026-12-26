@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use fa_driver::{InternalError, SourceMap, render_diagnostics};
+use fa_driver::{InternalError, Session, SourceMap, render_diagnostics};
 
 use crate::arguments::{Command, HELP, Selection};
 use executable::Executable;
@@ -48,6 +48,8 @@ impl From<InternalError> for Failure {
 
 /// Runs a command and gives its exit status.
 pub fn run(command: Command) -> Result<i32, Failure> {
+	// The entries of one command share the check of their modules.
+	let session = &mut Session::default();
 	match command {
 		Command::Nothing => {
 			eprint!("{HELP}");
@@ -55,21 +57,21 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		}
 		Command::Help => print!("{HELP}"),
 		Command::Version => println!("fa {}", env!("CARGO_PKG_VERSION")),
-		Command::Check(selection) => sources::check(selection)?,
+		Command::Check(selection) => sources::check(session, selection)?,
 		Command::Run {
 			selection,
 			arguments,
 			settings,
 		} => {
-			let program = sources::runnable(selection, settings)?;
-			return Executable::new(&program, settings.target, "run")?.run(&arguments);
+			let program = sources::runnable(session, selection, settings)?;
+			return Executable::new(session, &program, settings.target, "run")?.run(&arguments);
 		}
-		Command::Test { files, settings } => return testing::run(files, false, settings),
+		Command::Test { files, settings } => return testing::run(session, files, false, settings),
 		Command::Build {
 			selection,
 			output,
 			settings,
-		} => sources::build(selection, output.as_deref(), settings)?,
+		} => sources::build(session, selection, output.as_deref(), settings)?,
 		Command::Format { files, check } => {
 			let files =
 				fa_driver::format_sources(&sources::cwd()?, &files).map_err(Failure::Message)?;
@@ -82,23 +84,26 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 			return Ok(status);
 		}
 		Command::Intermediate { file, settings } => {
-			print!("{}", sources::runnable(Selection::File(file), settings)?);
+			print!(
+				"{}",
+				sources::runnable(session, Selection::File(file), settings)?
+			);
 		}
 		Command::Llvm { file, settings } => {
-			let program = sources::runnable(Selection::File(file), settings)?;
+			let program = sources::runnable(session, Selection::File(file), settings)?;
 			let text = fa_driver::llvm(&program)
 				.map_err(|refusal| InternalError::new(refusal.to_string()))?;
 			print!("{text}");
 		}
 		Command::Interpret { file, settings, .. } if fa_driver::is_test_file(&file) => {
-			return testing::run(vec![file], true, settings);
+			return testing::run(session, vec![file], true, settings);
 		}
 		Command::Interpret {
 			file,
 			arguments,
 			settings,
 		} => {
-			let program = sources::runnable(Selection::File(file), settings)?;
+			let program = sources::runnable(session, Selection::File(file), settings)?;
 			return Ok(fa_driver::interpret_with_arguments(
 				&program,
 				&arguments,

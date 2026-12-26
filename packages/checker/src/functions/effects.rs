@@ -50,7 +50,7 @@ impl Checker<'_> {
 		// The module loan can be made after a recursive call, or in a
 		// different member of the group. Consult the complete summaries.
 		let storage_changed = changed;
-		for call in self.callbacks.calls.drain(..) {
+		for call in std::mem::take(&mut self.callbacks.calls) {
 			let receiver = call.receiver.0 as usize;
 			if !storage_changed
 				&& let Some(signature) = &self.functions[call.specialized.0 as usize].signature
@@ -58,13 +58,15 @@ impl Checker<'_> {
 					.positions
 					.iter()
 					.any(|&p| signature.contract.access.lends_module(p))
-				&& (receiver == call.caller
-					|| super::reaches(&self.functions, receiver, call.caller))
 			{
-				changed |= self
-					.callbacks
-					.rejected
-					.insert((call.span.start, call.span.end));
+				self.functions[call.caller].needs_program = true;
+				// The caller names the specialized function: this is no cycle of the graph.
+				if receiver == call.caller || self.reaches(receiver, call.caller) {
+					changed |= self
+						.callbacks
+						.rejected
+						.insert((call.span.start, call.span.end));
+				}
 			}
 		}
 		changed
@@ -217,6 +219,11 @@ impl Checker<'_> {
 			is_checked: false,
 			callees: Vec::new(),
 			checked: None,
+			file: None,
+			infers: original.infers,
+			declared_contract: 0,
+			warnings: Vec::new(),
+			needs_program: false,
 		};
 		if let Some(id) = copy
 			.defaults

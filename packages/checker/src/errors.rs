@@ -45,6 +45,8 @@ pub(crate) struct ErrorMember {
 #[derive(Default)]
 pub(crate) struct ErrorTypes {
 	pub all: Option<Type>,
+	/// Whether the check of a body declares or specializes an error.
+	pub is_specialized: bool,
 	builtins: [Option<TaggedId>; BUILTINS.len()],
 	with_functions: Vec<Type>,
 	expected: Vec<ErrorShape>,

@@ -8,10 +8,7 @@ use fa_parser::SourceSpan;
 
 use super::{Access, AccessState, Root};
 use crate::check::Checker;
-use crate::checked::{
-	Callee, Expression, ExpressionKind, FieldPath, FunctionId, LocalId, ModuleId, Statement,
-	StoredCode, Types, Visit,
-};
+use crate::checked::{Expression, ExpressionKind, FieldPath, FunctionId, LocalId, ModuleId, Types};
 use crate::codes;
 use crate::iteration::{overlaps, place};
 use crate::scopes::{Body, LocalKind};
@@ -366,6 +363,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		if shared {
+			self.needs_program();
 			self.exclusive.push(Exclusive {
 				owner: module.map(|(_, owner)| owner),
 				functions,
@@ -384,78 +382,41 @@ impl<'tree> Checker<'tree> {
 		);
 	}
 
+	/// What runs when a function that this module value holds is called.
+	fn held_code(&self, module: ModuleId) -> Option<&Code> {
+		let ty = self.globals.module(module).value_type;
+		(self.types.holds_function(ty)).then(|| self.globals.code(module))
+	}
+
 	pub(crate) fn check_exclusive_calls(&mut self) {
-		if self.exclusive.is_empty() {
-			return;
-		}
-		// Follow actual reads, rather than all signature dependencies. A
-		// dependent parameter already declares its overlap with its owner.
-		let edges: Vec<_> =
-			self.functions
-				.iter()
-				.map(|entry| {
-					let mut calls = Vec::new();
-					let mut reads = BTreeSet::new();
-					let mut stored = StoredCode::default();
-					if let Some(function) = &entry.checked {
-						let body = &function.body;
-						stored = body.stored_code;
-						body.block.any(&mut |visit| {
-							let local = match visit {
-								Visit::Expression(expr) => match &expr.kind {
-									ExpressionKind::Local(local)
-									| ExpressionKind::Is { local, .. } => Some(*local),
-									ExpressionKind::Call {
-										callee: Callee::Function(id),
-										..
-									}
-									| ExpressionKind::Closure(id, _) => {
-										calls.push(*id);
-										None
-									}
-									_ => None,
-								},
-								Visit::Statement(Statement::Assign { local, .. }) => Some(*local),
-								_ => None,
-							};
-							if let Some(id) = local {
-								let root = body.locals[id.0 as usize].item_of.unwrap_or(id);
-								if let Some((_, module)) =
-									body.modules.iter().find(|(slot, _)| *slot == root)
-								{
-									reads.insert(*module);
-									let ty = body.locals[root.0 as usize].value_type;
-									if self.types.holds_function(ty) {
-										let code = self.globals.code(*module);
-										calls.extend(&code.functions);
-										stored.runs_unknown |= code.unknown;
-									}
-								}
-							}
-							false
-						});
-					}
-					(calls, reads, stored)
-				})
-				.collect();
 		for check in std::mem::take(&mut self.exclusive) {
-			let mut pending = check.functions;
+			let of = |ids: &BTreeSet<FunctionId>| -> Vec<_> {
+				ids.iter().map(|id| id.0 as usize).collect()
+			};
+			let mut pending = of(&check.functions);
 			let mut seen = BTreeSet::new();
 			let mut unknown = false;
 			let mut runs_argument = false;
 			let mut holds_unknown = check.held.unknown;
-			while let Some(id) = pending.pop_first() {
-				if seen.insert(id)
-					&& let Some((calls, reads, stored)) = edges.get(id.0 as usize)
-				{
-					unknown |= stored.runs_unknown
-						|| check.owner.is_some_and(|owner| reads.contains(&owner));
-					holds_unknown |= stored.passes_unknown;
-					pending.extend(calls);
-					if stored.runs_argument {
-						runs_argument = true;
-						pending.extend(&check.held.functions);
+			while let Some(id) = pending.pop() {
+				let Some(node) = self.graph.get(id).filter(|_| seen.insert(id)) else {
+					continue;
+				};
+				// Follow actual reads, rather than all signature dependencies. A
+				// dependent parameter already declares its overlap with its owner.
+				for &module in &node.reads {
+					unknown |= check.owner == Some(module);
+					if let Some(code) = self.held_code(module) {
+						unknown |= code.unknown;
+						pending.extend(of(&code.functions));
 					}
+				}
+				unknown |= node.stored.runs_unknown;
+				holds_unknown |= node.stored.passes_unknown;
+				pending.extend(&node.calls);
+				if node.stored.runs_argument {
+					runs_argument = true;
+					pending.extend(of(&check.held.functions));
 				}
 			}
 			if unknown || runs_argument && holds_unknown {

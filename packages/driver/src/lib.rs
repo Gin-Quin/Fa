@@ -6,20 +6,24 @@ mod dependencies;
 mod formatting;
 mod packages;
 mod project;
+mod session;
 
 pub use configuration::Configuration;
 pub use formatting::format_sources;
 pub use packages::{Package, packages};
 
 pub use project::Project;
+pub use session::{Session, Work};
 
 use std::env;
 use std::fmt::{self, Display, Formatter, Write as _};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use fa_checker::Checked;
 use fa_codegen_js::Style;
-use fa_parser::SourceSpan;
+use fa_lowering::{Lowered, lower_after};
+use fa_parser::{SourceSpan, TypedSyntaxTree};
 
 pub use fa_checker::{Target, is_test_file};
 pub use fa_codegen_native::{Failure as NativeFailure, generate as llvm};
@@ -30,6 +34,7 @@ pub use fa_ir::{Program, TestMode};
 pub use fa_parser::{Diagnostic, Severity, SourceMap};
 
 /// One entry and its loaded sources compiled for one target.
+#[derive(Clone)]
 pub struct Compilation {
 	/// The name of the file, as the diagnostics and the stops write it.
 	pub file: String,
@@ -72,28 +77,40 @@ pub fn compile_with_overflow_checks(
 ) -> Result<Compilation, InternalError> {
 	let tree = fa_parser::parse(source);
 	let checked = (!tree.has_errors()).then(|| fa_checker::check_file(&tree, target, file));
-	finish(tree, checked, file, overflow_checks, false)
+	let options = Options {
+		overflow_checks,
+		evaluating: false,
+	};
+	Ok(finish(tree, checked, None, file, options)?.0)
 }
 
-/// One path from a checked program to executable IR, for any number of sources.
-fn finish(
-	tree: fa_parser::TypedSyntaxTree,
-	checked: Option<fa_checker::Checked>,
-	file: &str,
+#[derive(Clone, Copy)]
+struct Options {
 	overflow_checks: bool,
+	/// The compiler runs the program itself.
 	evaluating: bool,
-) -> Result<Compilation, InternalError> {
+}
+
+/// One path from a checked program to executable IR, for any number of sources. The functions
+/// that the check took from an earlier one come from its program.
+fn finish(
+	tree: TypedSyntaxTree,
+	checked: Option<Checked>,
+	previous: Option<&Lowered>,
+	file: &str,
+	options: Options,
+) -> Result<(Compilation, Option<Lowered>), InternalError> {
 	let mut diagnostics = tree.diagnostics;
 	let mut program = None;
 	if let Some(checked) = checked {
 		diagnostics.extend(checked.diagnostics);
 		if let Some(checked) = &checked.program {
-			let lowered =
-				fa_lowering::lower_after(None, checked, file, &tree.source_map, overflow_checks);
-			match lowered {
+			let checks = options.overflow_checks;
+			match lower_after(previous, checked, file, &tree.source_map, checks) {
 				Ok(lowered) => {
-					validate(&lowered.program, file, evaluating)?;
-					program = Some(lowered.program);
+					let previous = previous.map(|lowered| &lowered.program);
+					validate(&lowered.program, previous, file, options.evaluating)?;
+					program = Some(lowered);
 				}
 				Err(errors) => diagnostics.extend(errors),
 			}
@@ -105,22 +122,23 @@ fn finish(
 		)));
 	}
 	diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
-	Ok(Compilation {
+	let compilation = Compilation {
 		file: file.to_owned(),
 		diagnostics,
-		program,
+		program: program.as_ref().map(|lowered| lowered.program.clone()),
 		source_map: tree.source_map,
-	})
+	};
+	Ok((compilation, program))
 }
 
 /// The lowering promises a valid program: a broken rule is its bug.
-fn validate(program: &fa_ir::Program, file: &str, evaluating: bool) -> Result<(), InternalError> {
-	let validate = if evaluating {
-		fa_ir::validate_for_evaluation
-	} else {
-		fa_ir::validate
-	};
-	let Err(errors) = validate(program) else {
+fn validate(
+	program: &Program,
+	previous: Option<&Program>,
+	file: &str,
+	evaluating: bool,
+) -> Result<(), InternalError> {
+	let Err(errors) = fa_ir::validate_after(program, previous, evaluating) else {
 		return Ok(());
 	};
 	let mut message = format!("the lowering of {file} gave an invalid program");
@@ -192,19 +210,6 @@ pub fn target_name(target: Target) -> &'static str {
 	}
 }
 
-/// Writes the executable of a program compiled for the native target.
-pub fn executable(
-	program: &fa_ir::Program,
-	optimize: bool,
-	path: &Path,
-) -> Result<(), NativeFailure> {
-	let options = fa_codegen_native::Options {
-		optimize,
-		checked: false,
-	};
-	fa_codegen_native::Linker::default().build(program, options, path)
-}
-
 /// Runs a program on the reference interpreter and gives its exit status.
 pub fn interpret(
 	program: &fa_ir::Program,
@@ -230,7 +235,7 @@ pub fn bun() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-	use super::finish;
+	use super::{Options, finish};
 
 	#[test]
 	fn a_missing_program_needs_an_error_even_when_there_are_warnings() {
@@ -241,7 +246,11 @@ mod tests {
 				program: None,
 				diagnostics,
 			};
-			let Err(error) = finish(tree, Some(checked), "input.fa", true, false) else {
+			let options = Options {
+				overflow_checks: true,
+				evaluating: false,
+			};
+			let Err(error) = finish(tree, Some(checked), None, "input.fa", options) else {
 				panic!("a missing program must fail the compilation");
 			};
 			assert!(error.to_string().contains("input.fa"));

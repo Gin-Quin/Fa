@@ -2,7 +2,7 @@
 //! Each file has its own table. Looking through the folder tree only exposes
 //! the one declaration whose name is supplied by the file.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root, ScanDiagnostic, SourceFile};
@@ -75,6 +75,26 @@ pub struct Modules<'tree> {
 	/// A loop may enter a lexical scope repeatedly during checking. Each
 	/// specialization of its enclosing function needs its own declarations.
 	blocks: HashMap<(Option<usize>, usize), usize>,
+	/// The files that each file uses.
+	uses: RefCell<HashMap<(usize, usize), Use>>,
+	/// Whether the code being checked is the body of a function that infers nothing.
+	pub(crate) hidden: bool,
+}
+
+/// How a file uses another one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Use {
+	/// What the file promises to others can depend on it.
+	pub promises: bool,
+	/// Its own code contains some of the other: a generic body or a default argument.
+	pub copies: bool,
+}
+
+impl Use {
+	pub fn include(&mut self, other: Self) {
+		self.promises |= other.promises;
+		self.copies |= other.copies;
+	}
 }
 
 impl<'tree> Modules<'tree> {
@@ -103,7 +123,37 @@ impl<'tree> Modules<'tree> {
 			resolved_aliases: HashSet::new(),
 			aliases: Vec::new(),
 			blocks: HashMap::new(),
+			uses: RefCell::default(),
+			hidden: false,
 		}
+	}
+
+	pub(crate) fn codebase(&self) -> &'tree Codebase {
+		self.codebase
+	}
+
+	pub(crate) fn is_block(&self, scope: usize) -> bool {
+		self.scopes[scope].block.is_some()
+	}
+
+	/// The file of the current scope, outside of any function.
+	pub(crate) fn declaring_file(&self) -> Option<usize> {
+		(!self.is_block(self.current)).then(|| self.file())
+	}
+
+	/// Notes that one file uses another one.
+	pub(crate) fn note_use(&self, file: usize, used: usize, how: Use) {
+		if file != used {
+			let mut uses = self.uses.borrow_mut();
+			uses.entry((file, used)).or_default().include(how);
+		}
+	}
+
+	pub(crate) fn uses(&self) -> Vec<(usize, usize, Use)> {
+		let uses = self.uses.borrow();
+		uses.iter()
+			.map(|(&(file, used), &how)| (file, used, how))
+			.collect()
 	}
 
 	pub fn name(&self, tree: &'tree TypedSyntaxTree, name: Name) -> &'tree str {
@@ -171,8 +221,12 @@ impl<'tree> Modules<'tree> {
 		self.owners.get(&name) == Some(&self.current)
 	}
 
-	fn file(&self) -> usize {
-		self.scopes[self.current].file
+	pub(crate) fn file(&self) -> usize {
+		self.file_of(self.current)
+	}
+
+	pub(crate) fn file_of(&self, scope: usize) -> usize {
+		self.scopes[scope].file
 	}
 
 	fn visit_folder(&self, folder: FolderId) {
@@ -190,6 +244,11 @@ impl<'tree> Modules<'tree> {
 					self.requested[file].set(true);
 					return None;
 				};
+				let how = Use {
+					promises: !self.hidden,
+					copies: false,
+				};
+				self.note_use(self.file(), index, how);
 				self.exports[index].map(Symbol::Declaration)
 			}
 			Entry::Folder(folder) => {

@@ -8,39 +8,29 @@ use fa_parser::Name;
 
 use super::{Globals, Stored};
 use crate::check::Checker;
-use crate::checked::{
-	Body, Callee, ExpressionKind, Function, FunctionId, Local, LocalId, ModuleId, Owner, Statement,
-	Test, Type, Types, Visit,
-};
+use crate::checked::{Body, Local, LocalId, ModuleId, Statement, Test, Type, Types, Visit};
+use crate::graph::{Node, Uses};
 
 impl Checker<'_> {
 	/// Order the initializers that each entry runs before its statements. A value
 	/// that something needs before its own statement must have one: leave it to
 	/// the next check of the program.
-	pub fn startup(&mut self, functions: &mut [Function], entry: &mut Body, tests: &mut [Test]) {
+	pub fn startup(&mut self, entry: &mut Body, tests: &mut [Test]) {
 		if self.globals.modules.is_empty() {
 			return;
 		}
-		let calls = functions
-			.iter_mut()
-			.map(|function| {
-				let mut uses = Uses::default();
-				let block = &function.body.block;
-				block.any(&mut |visit| uses.visit(visit, &self.types));
-				uses.discard_unread(&mut function.body);
-				uses.calls
-			})
-			.collect();
-		let graph = Graph::new(functions, calls, &self.globals.modules);
+		let functions = std::mem::take(&mut self.graph);
+		let graph = Graph::new(&functions, &self.globals.modules);
 		let order = self.globals.order(&graph.reads);
-		if order.len() != graph.reads.len() {
+		if order.len() == graph.reads.len() {
+			for body in std::iter::once(entry).chain(tests.iter_mut().map(|t| &mut t.body)) {
+				let early = self.globals.prepare(body, &graph, &order, &self.types);
+				self.globals.early.extend(early);
+			}
+		} else {
 			self.report_cycles(&graph, &order);
-			return;
 		}
-		for body in std::iter::once(entry).chain(tests.iter_mut().map(|t| &mut t.body)) {
-			let early = self.globals.prepare(body, &graph, &order, &self.types);
-			self.globals.early.extend(early);
-		}
+		self.graph = functions;
 	}
 
 	/// Report only cycle members. A value that merely needs a member of the
@@ -116,6 +106,7 @@ impl Globals {
 				(None, Some(result)) => result.any(&mut visit),
 				(None, None) => false,
 			};
+			uses.calls.append(&mut uses.destroys);
 			let mut reads = graph.call(&uses.calls, &mut called);
 			// The entry reads the values that it starts from its own locals.
 			let own = uses.locals.iter().filter_map(|local| slots.get(local));
@@ -159,7 +150,7 @@ impl Globals {
 }
 
 /// A value that the entry only initializes for the functions that read it.
-fn module_slot(value_type: Type) -> Local {
+pub(crate) fn module_slot(value_type: Type) -> Local {
 	Local {
 		is_temporary: false,
 		projection: None,
@@ -176,27 +167,21 @@ fn module_slot(value_type: Type) -> Local {
 
 /// What each function calls and what each initializer reads.
 struct Graph<'functions> {
-	functions: &'functions [Function],
-	calls: Vec<Vec<FunctionId>>,
+	functions: &'functions [Node],
 	reads: Vec<Vec<ModuleId>>,
 }
 
 impl<'functions> Graph<'functions> {
-	fn new(
-		functions: &'functions [Function],
-		calls: Vec<Vec<FunctionId>>,
-		modules: &[Stored],
-	) -> Self {
+	fn new(functions: &'functions [Node], modules: &[Stored]) -> Self {
 		let mut graph = Self {
 			functions,
-			calls,
 			reads: Vec::new(),
 		};
 		graph.reads = modules
 			.iter()
 			.map(|stored| {
-				let initializer = stored.module.initializer.as_slice();
-				let mut reads = graph.call(initializer, &mut HashSet::new());
+				let initializer = stored.module.initializer.map(|id| id.0 as usize);
+				let mut reads = graph.call(initializer.as_slice(), &mut HashSet::new());
 				reads.sort();
 				reads.dedup();
 				reads
@@ -207,16 +192,15 @@ impl<'functions> Graph<'functions> {
 
 	/// The module values that these functions read, directly or through the
 	/// functions that they call. Skip the functions already seen.
-	fn call(&self, functions: &[FunctionId], seen: &mut HashSet<FunctionId>) -> Vec<ModuleId> {
+	fn call(&self, functions: &[usize], seen: &mut HashSet<usize>) -> Vec<ModuleId> {
 		let mut pending = functions.to_vec();
 		let mut reads = Vec::new();
 		while let Some(call) = pending.pop() {
-			let index = call.0 as usize;
 			if seen.insert(call)
-				&& let Some(function) = self.functions.get(index)
+				&& let Some(function) = self.functions.get(call)
 			{
-				reads.extend(function.body.modules.iter().map(|&(_, id)| id));
-				pending.extend(&self.calls[index]);
+				reads.extend(&function.modules);
+				pending.extend(function.calls.iter().chain(&function.destroys));
 			}
 		}
 		reads
@@ -233,68 +217,5 @@ impl<'functions> Graph<'functions> {
 			}
 		}
 		found
-	}
-}
-
-/// The functions that some code can run and the locals that it uses.
-#[derive(Default)]
-struct Uses {
-	calls: Vec<FunctionId>,
-	locals: HashSet<LocalId>,
-}
-
-impl Uses {
-	fn visit(&mut self, visit: Visit, types: &Types) -> bool {
-		match visit {
-			Visit::Statement(Statement::Assign { local, .. }) => {
-				self.locals.insert(*local);
-			}
-			Visit::Expression(expression) => match &expression.kind {
-				ExpressionKind::Local(local) | ExpressionKind::Is { local, .. } => {
-					self.locals.insert(*local);
-				}
-				ExpressionKind::Call {
-					callee: Callee::Function(id),
-					..
-				}
-				| ExpressionKind::Closure(id, _) => self.calls.push(*id),
-				// Whoever creates a resource runs its destructor later.
-				ExpressionKind::Object(_) => {
-					self.calls.extend(types.destructor(expression.value_type))
-				}
-				_ => {}
-			},
-			_ => {}
-		}
-		false
-	}
-
-	/// A rewritten default or closure is a function like any other. Discard
-	/// bindings read only in code that could never be reached.
-	fn discard_unread(&mut self, body: &mut Body) {
-		if let Some(returned) = &body.returned
-			&& let ExpressionKind::Local(root) = returned.owner.kind
-		{
-			self.locals.insert(root);
-		}
-		for &(alias, _) in &body.modules {
-			if self.locals.contains(&alias)
-				&& let Some(root) = body.locals[alias.0 as usize].item_of
-			{
-				self.locals.insert(root);
-			}
-		}
-		// A dependent parameter resolves its selection at entry even if the
-		// implementation only reads the selected value.
-		let owners: HashSet<_> = body
-			.locals
-			.iter()
-			.filter_map(|local| match local.dependent.as_deref()?.owner {
-				Owner::Module(id) => Some(id),
-				_ => None,
-			})
-			.collect();
-		body.modules
-			.retain(|(local, id)| self.locals.contains(local) || owners.contains(id));
 	}
 }

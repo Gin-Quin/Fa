@@ -28,14 +28,13 @@ use crate::assembly::Assembly;
 pub(super) fn analyze(
 	assembly: &mut Assembly,
 	mut notes: Vec<Option<Notes>>,
+	lent: &[Vec<bool>],
 	types: &Types,
 	map: &SourceMap,
 	checks: Range<usize>,
 ) -> Result<(), Vec<Diagnostic>> {
 	let program = &mut assembly.program;
 	let mut diagnostics = Vec::new();
-	let take = |notes: &mut Option<Notes>| std::mem::take(&mut notes.as_mut()?.callbacks).into();
-	let callbacks: Vec<Option<Vec<bool>>> = notes.iter_mut().map(take).collect();
 	for (i, notes) in notes.iter_mut().enumerate() {
 		let Some(notes) = notes else { continue };
 		temporaries::classify(program, i, notes, types);
@@ -45,7 +44,7 @@ pub(super) fn analyze(
 		let places = Places::new(function, &flow);
 		notes.lifetimes(types, &flow, &places);
 		let mut accesses: Vec<_> = flow.steps.iter().map(|s| places.access(s)).collect();
-		let escaping = captures::escaping(&flow, notes, &callbacks, types);
+		let escaping = captures::escaping(&flow, notes, lent, types);
 		captures::delayed_reads(program, &flow, &places, &escaping, &mut accesses);
 		let analysis = Analysis {
 			escaping,

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
+use std::sync::Arc;
 
 use crate::names::{identifier, is_name, is_reserved, is_tag};
 use crate::walk::{Step, walk};
@@ -67,15 +68,20 @@ pub struct ValidationError {
 
 /// Check every function in source order, including statements after an exit.
 pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
-	validate_entry(program, false)
+	validate_after(program, None, false)
 }
 
 /// A compile-time entry returns a value to the compiler instead of a process status.
 pub fn validate_for_evaluation(program: &Program) -> Result<(), Vec<ValidationError>> {
-	validate_entry(program, true)
+	validate_after(program, None, true)
 }
 
-fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<ValidationError>> {
+/// Checks the functions that this program does not share with an earlier valid one.
+pub fn validate_after(
+	program: &Program,
+	previous: Option<&Program>,
+	evaluating: bool,
+) -> Result<(), Vec<ValidationError>> {
 	let mut errors = Vec::new();
 	if !program.layouts.valid() {
 		errors.push(ValidationError {
@@ -138,6 +144,10 @@ fn validate_entry(program: &Program, evaluating: bool) -> Result<(), Vec<Validat
 				Rule::UniqueFunctionNames,
 				format!("duplicate function {:?}", function.name),
 			);
+		}
+		let earlier = previous.and_then(|previous| previous.functions.get(index));
+		if earlier.is_some_and(|earlier| Arc::ptr_eq(earlier, function)) {
+			continue;
 		}
 		if !is_name(&function.name) {
 			validator.report(

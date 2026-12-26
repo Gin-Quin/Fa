@@ -71,6 +71,9 @@ impl<'tree> Checker<'tree> {
 		let mut next = 0;
 		while let Some(&template) = self.generics.pending.get(next) {
 			next += 1;
+			if self.revision.knows(self.modules.file_of(template.scope)) {
+				continue;
+			}
 			self.in_scope(template.scope, |checker| {
 				if let Some(owner) = template.owner {
 					checker.type_scope = Some(owner);
@@ -80,6 +83,22 @@ impl<'tree> Checker<'tree> {
 			});
 		}
 		self.types = types;
+	}
+
+	/// The bodies of the generic functions that write everything a caller sees.
+	pub(crate) fn closed_templates(&self) -> impl Iterator<Item = usize> {
+		self.names.templates().filter_map(|template| {
+			let Definition::Function {
+				statement,
+				is_predicate: false,
+			} = template.definition
+			else {
+				return None;
+			};
+			let signature = syntax::specialized_signature(self.tree, statement).ok()?;
+			let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));
+			is_block.then_some(signature.body)
+		})
 	}
 
 	fn validate_template(&mut self, template: Template<'tree>) -> Option<()> {

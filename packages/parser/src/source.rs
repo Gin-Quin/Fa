@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceSpan {
 	pub start: usize,
@@ -47,11 +49,22 @@ impl SourceMap {
 		self.files.get(file).map_or("", |(_, _, name)| name)
 	}
 
+	/// How many files the text holds.
+	pub fn file_count(&self) -> usize {
+		self.files.len().max(1)
+	}
+
 	/// The file containing a byte offset. A single source is always file zero.
 	pub fn file_index(&self, offset: usize) -> usize {
 		self.files
 			.partition_point(|(start, _, _)| *start <= offset)
 			.saturating_sub(1)
+	}
+
+	/// The offsets of a file, the last one without end. A single source is file zero.
+	pub fn file_range(&self, file: usize) -> Range<usize> {
+		let start = |file: usize| self.files.get(file).map(|(start, _, _)| *start);
+		start(file).unwrap_or(0)..start(file + 1).unwrap_or(usize::MAX)
 	}
 
 	/// The file and the zero-based line and character column within it.

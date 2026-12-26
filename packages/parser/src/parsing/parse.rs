@@ -27,6 +27,15 @@ pub struct ParsedFiles {
 	pub roots: Vec<usize>,
 }
 
+impl ParsedFiles {
+	/// The text of a file, without the byte that ends it.
+	pub fn text(&self, file: usize) -> &str {
+		let source = &self.tree.source;
+		let range = self.tree.source_map.file_range(file);
+		&source[range.start..range.end.min(source.len()) - 1]
+	}
+}
+
 pub fn parse_files(files: &[(&str, &str)]) -> ParsedFiles {
 	if files.is_empty() {
 		return ParsedFiles {

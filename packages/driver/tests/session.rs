@@ -1,0 +1,453 @@
+//! A session must answer like a compilation of the same files alone, after any edit. The other
+//! tests read what it did again.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use fa_conformance::on_every_core;
+use fa_driver::{Compilation, Project, Session, Target, Work, interpret, javascript, llvm};
+use tempfile::TempDir;
+
+/// A copy of a program whose files change, with the session that follows them.
+struct Program {
+	folder: TempDir,
+	entry: String,
+	session: Session,
+	/// The first text of each file.
+	files: BTreeMap<String, String>,
+}
+
+impl Program {
+	fn new(source: &Path) -> Self {
+		let files = fa_conformance::programs(source).into_iter().map(|path| {
+			let name = path.strip_prefix(source).unwrap().to_str().unwrap();
+			(name.to_owned(), fs::read_to_string(&path).unwrap())
+		});
+		let program = Self {
+			folder: tempfile::tempdir().unwrap(),
+			entry: "main.fa".to_owned(),
+			session: Session::default(),
+			files: files.collect(),
+		};
+		for (name, text) in &program.files {
+			program.write(name, text);
+		}
+		program
+	}
+
+	fn conformance(name: &str) -> Self {
+		let folder = "../../conformance/modules/level-2";
+		Self::new(
+			&Path::new(env!("CARGO_MANIFEST_DIR"))
+				.join(folder)
+				.join(name),
+		)
+	}
+
+	fn write(&self, name: &str, text: &str) {
+		let path = self.folder.path().join(name);
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(path, text).unwrap();
+	}
+
+	fn remove(&self, name: &str) {
+		fs::remove_file(self.folder.path().join(name)).unwrap();
+	}
+
+	fn restore(&self, name: &str) {
+		self.write(name, &self.files[name]);
+	}
+
+	fn compile(&mut self, target: Target, overflow_checks: bool) -> Result<Compilation, String> {
+		let project = Project::standalone(&self.folder.path().join(&self.entry)).unwrap();
+		let retained = project.compile_in(&mut self.session, target, overflow_checks);
+		let retained = retained.map_err(|error| error.to_string())?;
+		let alone = project.compile(target, overflow_checks).unwrap();
+		compare(&alone, &retained, target)?;
+		Ok(retained)
+	}
+
+	/// The output of the program or its diagnostics, the same for both targets.
+	fn run(&mut self) -> String {
+		let [first, second] = [Target::JavaScript, Target::Native].map(|target| {
+			let compilation = self.compile(target, true);
+			self.output(&compilation.unwrap_or_else(|message| panic!("{message}")))
+		});
+		assert_eq!(first, second);
+		first
+	}
+
+	fn output(&self, compilation: &Compilation) -> String {
+		let text = match &compilation.program {
+			None => compilation.rendered_diagnostics(),
+			Some(program) => {
+				let mut output = Vec::new();
+				let mut errors = Vec::new();
+				interpret(program, &mut output, &mut errors);
+				output.append(&mut errors);
+				String::from_utf8(output).unwrap()
+			}
+		};
+		let folder = format!("{}/", self.folder.path().display());
+		text.replace(&folder, "")
+	}
+
+	/// The files whose bodies the last compilation checked.
+	fn checked(&self) -> Vec<&str> {
+		let relative = |path: &PathBuf| path.strip_prefix(self.folder.path()).unwrap().to_owned();
+		let checked = self.session.work.checked.iter();
+		let known = checked.map(|path| {
+			let path = relative(path);
+			let (name, _) = self.files.get_key_value(path.to_str().unwrap()).unwrap();
+			name.as_str()
+		});
+		known.collect()
+	}
+}
+
+fn compare(alone: &Compilation, retained: &Compilation, target: Target) -> Result<(), String> {
+	same(
+		&alone.rendered_diagnostics(),
+		&retained.rendered_diagnostics(),
+	)?;
+	let (first, second) = match (&alone.program, &retained.program) {
+		(Some(first), Some(second)) => (first, second),
+		(None, None) => return Ok(()),
+		_ => return Err("only one gives a program".to_owned()),
+	};
+	same(&first.to_string(), &second.to_string())?;
+	let generate = |program| match target {
+		Target::JavaScript => javascript(program).unwrap(),
+		Target::Native => llvm(program).unwrap(),
+	};
+	same(&generate(first), &generate(second))
+}
+
+fn same(first: &str, second: &str) -> Result<(), String> {
+	let mut lines = first.lines().zip(second.lines());
+	match lines.find(|(first, second)| first != second) {
+		Some((first, second)) => Err(format!("alone:\n{first}\nin the session:\n{second}")),
+		None if first.len() == second.len() => Ok(()),
+		None => Err(format!("alone:\n{first}\nin the session:\n{second}")),
+	}
+}
+
+#[test]
+fn a_private_function_changes_without_a_check_of_its_callers() {
+	let mut program = Program::conformance("private-helpers");
+	assert_eq!(program.run(), "1 21 3\n");
+	program.write(
+		"first.fa",
+		&program.files["first.fa"].replace("=> 1", "=> 2"),
+	);
+	assert_eq!(program.run(), "2 22 3\n");
+	assert_eq!(program.checked(), ["first.fa"]);
+	assert_eq!(program.session.work.lowered, 2);
+	assert_eq!(program.run(), "2 22 3\n");
+	assert_eq!(program.session.work, Work::default());
+	program.restore("first.fa");
+	assert_eq!(program.run(), "1 21 3\n");
+}
+
+#[test]
+fn an_executable_keeps_the_objects_of_unchanged_files() {
+	let mut program = Program::conformance("private-helpers");
+	let executable = program.folder.path().join("program");
+	let run = |program: &mut Program| {
+		let compilation = program.compile(Target::Native, true).unwrap();
+		let native = compilation.program.unwrap();
+		(program.session.executable(&native, false, &executable)).unwrap();
+		let output = Command::new(&executable).output().unwrap().stdout;
+		let generated = program.session.work.generated;
+		(String::from_utf8(output).unwrap(), generated)
+	};
+	assert_eq!(run(&mut program), ("1 21 3\n".to_owned(), 3));
+	let changed = program.files["first.fa"].replace("=> 1", "=> 2");
+	program.write("first.fa", &changed);
+	assert_eq!(run(&mut program), ("2 22 3\n".to_owned(), 1));
+	assert_eq!(run(&mut program), ("2 22 3\n".to_owned(), 0));
+	program.restore("first.fa");
+	assert_eq!(run(&mut program), ("1 21 3\n".to_owned(), 0));
+}
+
+#[test]
+fn a_predicate_reaches_the_caller_of_an_unchanged_contract() {
+	let mut program = Program::conformance("contract");
+	program.write("main.fa", "console.log(folder.sampleAt([3], 0))\n");
+	assert_eq!(program.run(), "3\n");
+	let strict = program.files["isPosition.fa"].replace(">= 0", "> 0");
+	for text in [strict.clone(), format!("-- A comment.\n{strict}")] {
+		program.write("isPosition.fa", &text);
+		let refusal = program.run();
+		assert!(
+			refusal.starts_with("main.fa:1:13: error[E-CONTRACT-1]"),
+			"{refusal}"
+		);
+	}
+	program.restore("isPosition.fa");
+	assert_eq!(program.run(), "3\n");
+}
+
+#[test]
+fn a_neighbor_disappears_and_comes_back() {
+	let mut program = Program::conformance("shadowing");
+	assert_eq!(program.run(), "5 11\n");
+	program.remove("tools/count.fa");
+	let refusal = program.run();
+	assert!(
+		refusal.starts_with("tools/reader.fa:1:22: error[E-DECL-1]"),
+		"{refusal}"
+	);
+	program.restore("tools/count.fa");
+	assert_eq!(program.run(), "5 11\n");
+}
+
+#[test]
+fn a_reexport_gives_another_function() {
+	let mut program = Program::conformance("reexport");
+	assert_eq!(program.run(), "hello Anna hello Ada 3\n");
+	let greeting = program.files["greet.fa"].clone();
+	program.write("bye.fa", &greeting.replace("hello", "bye"));
+	assert_eq!(program.run(), "hello Anna hello Ada 3\n");
+	let index = program.files["index.fa"].replace("folder.greet", "folder.bye");
+	program.write("index.fa", &index);
+	assert_eq!(program.run(), "bye Anna bye Ada 3\n");
+	program.write("bye.fa", "export function = (user: folder.User => 1\n");
+	assert!(program.run().starts_with("bye.fa:1:"));
+	program.write("bye.fa", &greeting.replace("hello", "goodbye"));
+	assert_eq!(program.run(), "goodbye Anna goodbye Ada 3\n");
+}
+
+#[test]
+fn a_generic_body_changes_every_specialization() {
+	let mut program = Program::conformance("generic-exports");
+	assert_eq!(program.run(), "hello 10\n");
+	let logged = program.files["tools/id.fa"]
+		.replace("=> input", "=> {\n\tconsole.log(\"call\")\n\tinput\n}");
+	program.write("tools/id.fa", &logged);
+	assert_eq!(program.run(), "call\ncall\nhello 10\n");
+}
+
+#[test]
+fn the_place_of_a_default_follows_its_declaration() {
+	let mut program = Program::conformance("parameter-location");
+	let stop = |line| {
+		format!(
+			"stop: integer overflow: 2147483648 doesn't fit in Int32\n  at example.fa:{line}:39\n"
+		)
+	};
+	assert_eq!(program.run(), stop(2));
+	let moved = format!("-- A comment.\n{}", program.files["example.fa"]);
+	program.write("example.fa", &moved);
+	assert_eq!(program.run(), stop(3));
+	let unchecked = program.compile(Target::JavaScript, false).unwrap();
+	assert_eq!(program.output(&unchecked), "-2147483648\n");
+	program.compile(Target::JavaScript, true).unwrap();
+	assert_eq!(program.session.work, Work::default());
+}
+
+#[test]
+fn a_layout_changes_with_the_target_under_an_unchanged_reader() {
+	let mut program = Program::conformance("reexport");
+	program.compile(Target::JavaScript, true).unwrap();
+	let wider = "export type = { age: Integer = 7, name: String }\n";
+	program.write("User.fa", wider);
+	let native = program.compile(Target::Native, true).unwrap();
+	assert_eq!(program.output(&native), "hello Anna hello Ada 3\n");
+	program.restore("User.fa");
+	assert_eq!(program.run(), "hello Anna hello Ada 3\n");
+	program.write("User.fa", wider);
+	assert_eq!(program.run(), "hello Anna hello Ada 3\n");
+	assert_eq!(
+		program.checked(),
+		["User.fa", "greet.fa", "index.fa", "main.fa"]
+	);
+}
+
+#[test]
+fn an_unreadable_file_interrupts_a_build() {
+	let mut program = Program::conformance("private-helpers");
+	assert_eq!(program.run(), "1 21 3\n");
+	fs::write(program.folder.path().join("first.fa"), [0xff]).unwrap();
+	let refusal = program.run();
+	assert!(refusal.contains("cannot read module source"), "{refusal}");
+	program.restore("first.fa");
+	assert_eq!(program.run(), "1 21 3\n");
+	assert_eq!(program.session.work, Work::default());
+}
+
+#[test]
+fn entries_share_what_they_use_and_the_oldest_ones_are_forgotten() {
+	let mut program = Program::conformance("private-helpers");
+	let entry = |number| format!("entry{number}.test.fa");
+	for number in 0..20 {
+		let text = format!("test \"{number}\" {{ console.log(folder.second()) }}\n");
+		program.write(&entry(number), &text);
+		program.files.insert(entry(number), text);
+	}
+	let mut run = |number: usize| {
+		program.entry = entry(number);
+		let compilation = program.compile(Target::Native, true).unwrap();
+		assert_eq!(compilation.program.unwrap().tests.len(), 1);
+		let checked = program.checked().into_iter().map(str::to_owned).collect();
+		(program.session.work.parsed, checked)
+	};
+	let unchanged = (0, Vec::new());
+	assert_eq!(run(0).1, [&entry(0), "first.fa", "second.fa"]);
+	assert_eq!(run(0), unchanged);
+	for number in 1..20 {
+		assert_eq!(run(number).1, [entry(number)]);
+	}
+	assert_eq!(run(19), unchanged);
+	assert_eq!(run(0).1, [entry(0)]);
+}
+
+#[test]
+fn a_cycle_of_values_ends_and_comes_back() {
+	let mut program = Program::conformance("cycle");
+	let cycle = program.run();
+	assert_eq!(cycle.matches("error[MOD007]").count(), 2, "{cycle}");
+	program.write("b.fa", "export = 1\n");
+	assert_eq!(program.run(), "2\n");
+	program.restore("b.fa");
+	assert_eq!(program.run(), cycle);
+	program.write("b.fa", "export = 1\n");
+	assert_eq!(program.run(), "2\n");
+}
+
+#[test]
+fn random_edits_give_the_answers_of_a_new_project() {
+	let programs: Vec<_> = (0..4)
+		.flat_map(|seed| {
+			let programs = fa_conformance::module_programs().into_iter();
+			programs.map(move |program| (program, seed))
+		})
+		.collect();
+	let results = on_every_core(&programs, |(source, seed)| {
+		let mut program = Program::new(source);
+		let mut entries = vec!["main.fa".to_owned()];
+		for name in ["first.test.fa", "second.test.fa"] {
+			let text = format!("test \"{name}\" {{\n{}}}\n", program.files["main.fa"]);
+			program.write(name, &text);
+			program.files.insert(name.to_owned(), text);
+			entries.push(name.to_owned());
+		}
+		let mut random = Random(seed * 7919 + source.as_os_str().len() as u64 + 1);
+		let mut edits = Vec::new();
+		let mut partial = 0;
+		for _ in 0..24 {
+			edits.push(edit(&mut program, &mut random));
+			program.entry = entries[random.below(entries.len())].clone();
+			for target in [Target::JavaScript, Target::Native] {
+				let result = program.compile(target, true);
+				let compilation = result.map_err(|message| {
+					let files = edits.join("\n");
+					let place = format!("{} seed {seed} {}", source.display(), program.entry);
+					format!("{place}\n{files}\n{message}")
+				})?;
+				let loaded = compilation.source_map.file_count();
+				partial += usize::from(program.session.work.checked.len() < loaded);
+			}
+		}
+		Ok(partial)
+	});
+	let partial: usize = results.iter().flatten().sum();
+	let failures: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+	assert!(
+		failures.is_empty(),
+		"{} differ:\n{}",
+		failures.len(),
+		failures.join("\n\n")
+	);
+	assert!(partial > 1000, "only {partial} compilations reused a file");
+}
+
+struct Random(u64);
+
+impl Random {
+	fn below(&mut self, limit: usize) -> usize {
+		self.0 ^= self.0 << 13;
+		self.0 ^= self.0 >> 7;
+		self.0 ^= self.0 << 17;
+		(self.0 >> 8) as usize % limit
+	}
+}
+
+/// Changes a file, or gives it its first text again, and describes the edit.
+fn edit(program: &mut Program, random: &mut Random) -> String {
+	let names: Vec<_> = program.files.keys().cloned().collect();
+	let name = &names[random.below(names.len())];
+	let path = program.folder.path().join(name);
+	let Ok(text) = fs::read_to_string(&path) else {
+		program.restore(name);
+		return format!("restore {name}");
+	};
+	if text != program.files[name] && random.below(2) == 0 {
+		program.restore(name);
+		return format!("restore {name}");
+	}
+	let is_entry = name == "main.fa" || name.ends_with(".test.fa");
+	if !is_entry && random.below(12) == 0 {
+		program.remove(name);
+		return format!("remove {name}");
+	}
+	let mut lines: Vec<_> = text.lines().map(str::to_owned).collect();
+	let line = random.below(lines.len().max(1));
+	match random.below(6) {
+		0 => lines.insert(0, "-- edit".to_owned()),
+		1 if lines.len() > 1 => {
+			lines.remove(line);
+		}
+		2 if lines.len() > 1 => lines.swap(line, 0),
+		3 => {
+			let types = ["Integer", "String", "Int32", "Float", "Boolean"];
+			let from = types[random.below(types.len())];
+			let text = lines
+				.join("\n")
+				.replace(from, types[random.below(types.len())]);
+			lines = text.lines().map(str::to_owned).collect();
+		}
+		4 => replace_word(&mut lines, random),
+		_ => {
+			let digits = |line: &String| line.bytes().filter(u8::is_ascii_digit).count();
+			let count: usize = lines.iter().map(digits).sum();
+			let mut chosen = random.below(count.max(1));
+			for line in &mut lines {
+				*line = line
+					.chars()
+					.map(|letter| match letter.to_digit(10) {
+						Some(digit) => {
+							let is_chosen = chosen == 0;
+							chosen = chosen.wrapping_sub(1);
+							let digit = if is_chosen { (digit + 1) % 10 } else { digit };
+							char::from_digit(digit, 10).unwrap()
+						}
+						None => letter,
+					})
+					.collect();
+			}
+		}
+	}
+	let text = lines.join("\n") + "\n";
+	program.write(name, &text);
+	format!("write {name}:\n{text}")
+}
+
+/// Puts a word of the file in the place of another one.
+fn replace_word(lines: &mut [String], random: &mut Random) {
+	let is_letter = |letter: char| letter.is_ascii_alphanumeric() || letter == '_';
+	let text = lines.join("\n");
+	let words: Vec<_> = text
+		.split(|letter| !is_letter(letter))
+		.filter(|word| word.starts_with(|letter: char| letter.is_ascii_alphabetic()))
+		.collect();
+	if words.is_empty() {
+		return;
+	}
+	let from = words[random.below(words.len())];
+	let to = words[random.below(words.len())];
+	let line = random.below(lines.len());
+	lines[line] = lines[line].replacen(from, to, 1);
+}

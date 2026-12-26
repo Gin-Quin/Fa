@@ -106,8 +106,9 @@ impl Assembly<'_> {
 		}
 	}
 
-	/// What a name of the earlier program names in this one. The checker knows nothing of the
-	/// functions that destroy a value: they follow the functions that need them.
+	/// What a name of the earlier program names in this one. The checker does not list the
+	/// closures of a reused function, nor the functions that destroy a value: they follow the
+	/// functions that need them. The last ones have the file of the entry.
 	fn find(&mut self, earlier: &mut Earlier, reference: Reference) -> Reference {
 		match reference {
 			Reference::Module(module) => {
@@ -117,12 +118,13 @@ impl Assembly<'_> {
 			Reference::Function(function) => {
 				let place = *earlier.functions[function.index()].get_or_insert_with(|| {
 					let previous = self.previous.expect("the program of a reused function");
-					let mut cleanup = previous.program.functions[function.index()].clone();
-					let file = &self.program.function(self.program.entry).file;
-					if cleanup.file != *file {
-						Arc::make_mut(&mut cleanup).file.clone_from(file);
+					let mut needed = previous.program.functions[function.index()].clone();
+					let entry = |program: &Program| program.function(program.entry).file.clone();
+					let file = entry(&self.program);
+					if needed.file != file && needed.file == entry(&previous.program) {
+						Arc::make_mut(&mut needed).file = file;
 					}
-					self.program.functions.push(cleanup);
+					self.program.functions.push(needed);
 					self.functions.push(Piece {
 						identity: previous.functions[function.index()],
 						is_reused: true,

@@ -100,7 +100,6 @@ pub(crate) struct Notes {
 	/// The builder emits the children of each statement first.
 	pub(super) statements: Vec<Site>,
 	pub(super) result: Option<Type>,
-	pub(crate) callbacks: Vec<bool>,
 	pub(super) transferred: Vec<bool>,
 	pub(super) locals: Vec<Type>,
 	pub(super) temporary: Vec<bool>,

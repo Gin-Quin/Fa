@@ -26,6 +26,7 @@ impl Checker<'_> {
 
 	pub fn named_union(&mut self, name: Name, items: &[usize], are_errors: bool) -> Option<Type> {
 		let late = are_errors && self.error_types.all.is_some();
+		self.error_types.is_specialized |= are_errors && self.holder.is_some();
 		let mut shape = Vec::new();
 		let mut names = HashSet::new();
 		let mut members = Vec::with_capacity(items.len());

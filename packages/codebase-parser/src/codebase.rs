@@ -24,7 +24,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The shape of a codebase.
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub enum Layout {
 	/// A standalone file and the files and folders next to it.
 	Standalone,
@@ -113,7 +113,7 @@ pub enum Entry {
 }
 
 /// A `.fa` file of the codebase.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub struct SourceFile {
 	/// Index of the package that owns this path. Zero denotes the entry package.
 	pub package: usize,
@@ -132,7 +132,7 @@ pub struct SourceFile {
 }
 
 /// A folder namespace and its name table.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub struct Folder {
 	/// Paths of separate packages can have the same spelling.
 	pub package: usize,
@@ -147,7 +147,7 @@ pub struct Folder {
 }
 
 /// A problem found by the scan: `MOD001`, `MOD002` or `MOD003`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ScanDiagnostic {
 	/// The code.
 	pub code: &'static str,
@@ -163,7 +163,7 @@ pub struct ScanDiagnostic {
 }
 
 /// The files of a codebase and the name tables of its folders.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub struct Codebase {
 	/// Its shape.
 	pub layout: Layout,

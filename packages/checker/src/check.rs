@@ -21,7 +21,9 @@ use crate::entry::Role;
 use crate::errors::ErrorTypes;
 use crate::functions::{Callbacks, FunctionEntry};
 use crate::generics::Generics;
+use crate::graph::Node;
 use crate::intervals::Interval;
+use crate::memory::{Memory, Revision};
 use crate::modules::Modules;
 use crate::modules::Reference;
 use crate::names::Names;
@@ -29,7 +31,7 @@ use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::startup::Globals;
 use crate::syntax::{self, Later, View};
-use crate::{Checked, statements};
+use crate::{Checked, Recheck, statements};
 
 pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
@@ -77,6 +79,16 @@ pub struct Checker<'tree> {
 	pub loops: LoopPass,
 	/// The function whose body is being checked, which makes the calls.
 	pub caller: Option<usize>,
+	/// The last function whose check started, which needs the declarations read since.
+	pub(crate) holder: Option<usize>,
+	/// What each function calls and reads, once their bodies are checked.
+	pub(crate) graph: Vec<Node>,
+	/// The cycle of calls that holds each function, by one of its members.
+	pub(crate) cycles: Vec<Option<usize>>,
+	/// What an earlier check already knows of these files.
+	pub(crate) revision: Revision,
+	/// The deepest nesting of this check.
+	pub(crate) deepest: usize,
 	/// The function whose result a call is inferring, which `E-LIMIT-1` names.
 	pub inferring: Option<&'tree str>,
 }
@@ -159,13 +171,9 @@ pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked
 		.filter(|name| name.ends_with(".fa") && !name.starts_with('.'))
 		.unwrap_or("main.fa");
 	let codebase = Codebase::from_paths(Layout::Standalone, [name], Some(name));
-	check_sources(
-		tree,
-		|| Modules::project(&codebase, &[0], &[], &tree.source_map),
-		&[tree.root],
-		0,
-		target,
-	)
+	let modules = || Modules::project(&codebase, &[0], &[], &tree.source_map);
+	let result = check_sources(tree, modules, &[tree.root], 0, target, Revision::default());
+	result.expect("nothing comes from an earlier check").checked
 }
 
 /// Check independently parsed files in the order of the codebase.
@@ -189,6 +197,42 @@ pub fn check_loaded_modules(
 	entry: usize,
 	target: Target,
 ) -> Result<Checked, Vec<usize>> {
+	let revision = Revision::default();
+	let checked = check_loaded(files, codebase, loaded, entry, target, revision);
+	Ok(checked
+		.expect("nothing comes from an earlier check")?
+		.checked)
+}
+
+/// Check the loaded sources like [`check_loaded_modules`], but take the bodies of the functions
+/// that nothing changed from an earlier check. The answer is the same.
+pub fn check_after(
+	previous: Option<&Memory>,
+	files: &ParsedFiles,
+	codebase: &Codebase,
+	loaded: &[usize],
+	entry: usize,
+	target: Target,
+) -> Result<Recheck, Vec<usize>> {
+	let sources = (loaded.iter().enumerate()).map(|(file, &index)| (index, files.text(file)));
+	let known = previous.filter(|memory| memory.fits(codebase, target));
+	let check = |memory| {
+		let revision = Revision::new(memory, sources.clone(), loaded[entry]);
+		check_loaded(files, codebase, loaded, entry, target, revision)
+	};
+	(known.and_then(|memory| check(Some(memory))))
+		.or_else(|| check(None))
+		.expect("nothing comes from an earlier check")
+}
+
+fn check_loaded(
+	files: &ParsedFiles,
+	codebase: &Codebase,
+	loaded: &[usize],
+	entry: usize,
+	target: Target,
+	revision: Revision,
+) -> Option<Result<Recheck, Vec<usize>>> {
 	let requested = vec![Cell::new(false); codebase.files.len()];
 	let checked = check_sources(
 		&files.tree,
@@ -196,26 +240,29 @@ pub fn check_loaded_modules(
 		&files.roots,
 		entry,
 		target,
-	);
+		revision,
+	)?;
 	let pending: Vec<_> = requested
 		.into_iter()
 		.enumerate()
 		.filter_map(|(index, needed)| needed.get().then_some(index))
 		.collect();
-	if pending.is_empty() {
+	Some(if pending.is_empty() {
 		Ok(checked)
 	} else {
 		Err(pending)
-	}
+	})
 }
 
+/// Gives nothing when the revision takes too much from an earlier check.
 fn check_sources<'tree>(
 	tree: &'tree TypedSyntaxTree,
 	modules: impl Fn() -> Modules<'tree>,
 	roots: &[usize],
 	entry: usize,
 	target: Target,
-) -> Checked {
+	mut revision: Revision,
+) -> Option<Recheck> {
 	// Alternative positions are part of the proof of a match. If specialization
 	// added members to Error, check again with their positions reserved up front.
 	let mut expected = Vec::new();
@@ -223,38 +270,57 @@ fn check_sources<'tree>(
 	let mut callbacks = Callbacks::default();
 	let mut early = HashSet::new();
 	for _ in 0..MAXIMUM_DEPTH {
-		let mut checker = Checker::new(tree, modules(), target, ErrorTypes::new(expected));
+		let errors = ErrorTypes::new(expected);
+		let mut checker = Checker::new(tree, modules(), target, errors, revision);
 		checker.callbacks = callbacks;
 		checker.globals.early = early.clone();
 		let (body, tests, end) = checker.check_entries(roots, entry);
+		if checker.revision.grows {
+			// Its callers read what an earlier check knew.
+			revision = checker.revision;
+			(expected, executable) = (Vec::new(), None);
+			(callbacks, early) = (Callbacks::default(), HashSet::new());
+			continue;
+		}
 		let replay = checker.resolve_callbacks();
 		callbacks = std::mem::take(&mut checker.callbacks);
-		if replay {
+		if replay || executable.is_none() && !checker.error_types.complete() {
 			expected = checker.error_types.found;
+			revision = checker.revision;
 			continue;
 		}
-		if executable.is_none() && !checker.error_types.complete() {
-			expected = checker.error_types.found;
-			continue;
-		}
-		let candidate = checker.finish(body, tests, end);
+		let (candidate, memory) = checker.finish(body, tests, end);
 		let found = std::mem::take(&mut checker.globals.early);
 		if found != early {
 			early = found;
 			expected = checker.error_types.found;
+			revision = checker.revision;
 			continue;
 		}
 		if checker.error_types.complete() {
 			checker.report_folder_conflicts(roots);
-			return checker.validated(executable.unwrap_or(candidate));
+			let memory = memory.filter(|_| executable.is_none());
+			let result = executable.unwrap_or(candidate);
+			let found = || result.diagnostics.iter().chain(&checker.diagnostics);
+			if checker.must_read_everything(found()) {
+				return None;
+			}
+			let read = checker.revision.read();
+			let checked = checker.validated(result);
+			return Some(Recheck {
+				memory: memory.filter(|_| checked.program.is_some()),
+				checked,
+				read,
+			});
 		}
 		// Symbolic instances used to validate unused generic declarations
 		// can need further error members. Preserve the concrete program and
 		// its diagnostics. Only declaration diagnostics survive the replay.
 		executable.get_or_insert(candidate);
 		expected = checker.error_types.found;
+		revision = checker.revision;
 	}
-	Checked {
+	let checked = Checked {
 		program: None,
 		diagnostics: vec![
 			Diagnostic::error(
@@ -263,7 +329,12 @@ fn check_sources<'tree>(
 			)
 			.with_code(codes::DEPTH_LIMIT),
 		],
-	}
+	};
+	Some(Recheck {
+		checked,
+		memory: None,
+		read: revision.read(),
+	})
 }
 
 impl<'tree> Checker<'tree> {
@@ -272,6 +343,7 @@ impl<'tree> Checker<'tree> {
 		modules: Modules<'tree>,
 		target: Target,
 		error_types: ErrorTypes,
+		revision: Revision,
 	) -> Self {
 		Self {
 			tree,
@@ -301,6 +373,11 @@ impl<'tree> Checker<'tree> {
 			depth_errors: 0,
 			loops: LoopPass::default(),
 			caller: None,
+			holder: None,
+			graph: Vec::new(),
+			cycles: Vec::new(),
+			revision,
+			deepest: 0,
 			inferring: None,
 		}
 	}
@@ -313,10 +390,12 @@ impl<'tree> Checker<'tree> {
 		let tree = self.tree;
 		self.declare_modules(roots, entry);
 		if self.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
+			self.revision.is_stale = true;
 			return (None, vec![], 0);
 		}
 		self.check_declarations(0, 0);
 		self.declared = self.functions.len();
+		self.compare_files();
 		let statements = syntax::module(tree, roots[entry]);
 		self.check_initializers();
 		let mut tests = Vec::new();
@@ -374,8 +453,11 @@ impl<'tree> Checker<'tree> {
 		if self.loops.rehearsing.is_some() {
 			return;
 		}
-		self.diagnostics
-			.push(Diagnostic::warning(message, span).with_code(code));
+		let warning = Diagnostic::warning(message, span).with_code(code);
+		if let Some(holder) = self.holder {
+			self.functions[holder].warnings.push(warning.clone());
+		}
+		self.diagnostics.push(warning);
 	}
 
 	pub fn later(&mut self, later: Later, span: SourceSpan) {
@@ -390,9 +472,16 @@ impl<'tree> Checker<'tree> {
 	/// A declaration needed on demand is checked only once, even if a loop rehearsal
 	/// needs it first. Its calls and loops are its own. The next pass sees its result.
 	pub fn once<T>(&mut self, caller: Option<usize>, check: impl FnOnce(&mut Self) -> T) -> T {
+		// Nobody sees what the body of a function with a complete signature uses.
+		let hidden = caller.is_some_and(|caller| {
+			let entry = &self.functions[caller];
+			!entry.infers || self.modules.hidden && self.modules.is_block(entry.scope)
+		});
+		let hidden = std::mem::replace(&mut self.modules.hidden, hidden);
 		let caller = std::mem::replace(&mut self.caller, caller);
 		let loops = std::mem::take(&mut self.loops);
 		let result = check(self);
+		self.modules.hidden = hidden;
 		self.caller = caller;
 		self.loops = LoopPass {
 			changed: true,
@@ -421,6 +510,7 @@ impl<'tree> Checker<'tree> {
 	pub fn enter(&mut self, levels: usize, span: SourceSpan) -> bool {
 		if self.depth + levels <= MAXIMUM_DEPTH {
 			self.depth += levels;
+			self.deepest = self.deepest.max(self.depth);
 			return true;
 		}
 		let advice = match self.inferring {
@@ -1172,21 +1262,31 @@ impl<'tree> Checker<'tree> {
 		mut entry: Option<CheckedBody>,
 		mut tests: Vec<Test>,
 		executable: usize,
-	) -> Checked {
-		let mut functions: Option<Vec<_>> = self
+	) -> (Checked, Option<Memory>) {
+		if self
 			.functions
-			.iter_mut()
-			.map(|function| function.checked.take())
-			.collect();
-		if let (Some(entry), Some(functions)) = (&mut entry, &mut functions) {
-			self.startup(functions, entry, &mut tests);
+			.iter()
+			.any(|function| function.checked.is_none())
+		{
+			entry = None;
+		}
+		if let Some(entry) = &mut entry {
+			self.startup(entry, &mut tests);
 		}
 		let mut diagnostics = std::mem::take(&mut self.diagnostics);
-		let is_missing = functions.is_none() || entry.is_none();
-		if is_missing && !diagnostics.iter().any(Diagnostic::is_error) {
+		if !diagnostics.iter().any(Diagnostic::is_error) && entry.is_none() {
 			diagnostics.extend(self.postponed.take());
 		}
+		let is_valid = !diagnostics.iter().any(Diagnostic::is_error) && entry.is_some();
+		let memory = is_valid.then(|| self.remember()).flatten();
+		let functions = self.functions.iter_mut();
+		let functions: Option<_> = functions.map(|function| function.checked.take()).collect();
+		let is_specialized = self.error_types.is_specialized;
 		self.check_generic_bodies();
+		self.error_types.is_specialized = is_specialized;
+		let memory =
+			memory.and_then(|memory| self.complete(memory, &diagnostics, &self.diagnostics));
+		self.recall_generic_warnings();
 		self.types.set_open_error(self.error_types.all);
 		let program = match (functions, entry) {
 			(Some(functions), Some(entry)) => Some(Program {
@@ -1201,10 +1301,11 @@ impl<'tree> Checker<'tree> {
 			}),
 			_ => None,
 		};
-		Checked {
+		let checked = Checked {
 			program,
 			diagnostics,
-		}
+		};
+		(checked, memory)
 	}
 
 	fn validated(mut self, mut result: Checked) -> Checked {

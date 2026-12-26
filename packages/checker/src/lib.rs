@@ -28,6 +28,7 @@ mod field_facts;
 mod fields;
 mod functions;
 mod generics;
+mod graph;
 mod identity;
 mod indices;
 mod integer_methods;
@@ -40,12 +41,14 @@ mod logic;
 mod math;
 mod members;
 mod membership;
+mod memory;
 mod modules;
 mod named_unions;
 mod names;
 mod object_unions;
 mod objects;
 mod parsing;
+mod portable;
 mod ranges;
 mod record_stores;
 mod references;
@@ -64,10 +67,13 @@ mod type_functions;
 mod values;
 mod when;
 
-pub use check::{check, check_file, check_loaded_modules, check_modules, is_test_file};
+pub use check::{
+	check, check_after, check_file, check_loaded_modules, check_modules, is_test_file,
+};
 pub use checked::{Program, Target};
 pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
 pub use identity::identity;
+pub use memory::Memory;
 
 /// What the checker found in a syntax tree.
 #[derive(Clone, Debug)]
@@ -77,4 +83,13 @@ pub struct Checked {
 	/// The errors and the warnings of the checker, in the order of the source. The diagnostics
 	/// of the parser stay in the syntax tree.
 	pub diagnostics: Vec<Diagnostic>,
+}
+
+/// A check after an earlier one: see [`check_after`].
+pub struct Recheck {
+	pub checked: Checked,
+	/// What the next check can use, when there is no error.
+	pub memory: Option<Memory>,
+	/// The files whose bodies were checked, by their positions in the codebase.
+	pub read: Vec<usize>,
 }

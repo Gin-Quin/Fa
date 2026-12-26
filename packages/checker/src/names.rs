@@ -56,6 +56,10 @@ impl<'tree> Names<'tree> {
 	pub fn has_templates(&self) -> bool {
 		!self.templates.is_empty()
 	}
+
+	pub fn templates(&self) -> impl Iterator<Item = &Template<'tree>> {
+		self.templates.values()
+	}
 }
 
 impl Checker<'_> {

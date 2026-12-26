@@ -22,6 +22,8 @@ mod order;
 mod patterns;
 mod references;
 
+pub(crate) use order::module_slot;
+
 #[derive(Default)]
 pub struct Globals {
 	values: HashMap<Name, Declaration>,
@@ -76,6 +78,10 @@ impl Globals {
 
 	pub(crate) fn code(&self, id: ModuleId) -> &Code {
 		&self.modules[id.0 as usize].code
+	}
+
+	pub(crate) fn module(&self, id: ModuleId) -> &Module {
+		&self.modules[id.0 as usize].module
 	}
 
 	pub(crate) fn storage(&self) -> Vec<Module> {

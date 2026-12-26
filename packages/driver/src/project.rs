@@ -2,14 +2,18 @@
 //! lookup, the parser owns locations and the checker owns name resolution.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use fa_checker::{check_after, identity};
 use fa_codebase_parser::{Codebase, FileKind, Root, SourceFile};
+use fa_parser::ParsedFiles;
 
-use crate::{Compilation, InternalError, Target, finish};
+use crate::session::{Answer, Key, Known};
+use crate::{Compilation, InternalError, Options, Session, Target, Work, finish};
 
 pub struct Project {
 	codebase: Codebase,
@@ -41,8 +45,9 @@ impl Project {
 			let path = resolve(file);
 			// A standalone neighbor or another script can be an unrelated
 			// program. Only a resolved name can bring it into this entry.
+			let is_member = file.package == 0 && file.kind != FileKind::Test;
 			if index == entry
-				|| (file.package == 0 && !matches!(file.root, Root::Standalone | Root::Scripts))
+				|| (is_member && !matches!(file.root, Root::Standalone | Root::Scripts))
 			{
 				sources.insert(index, fs::read_to_string(&path)?);
 			}
@@ -61,60 +66,135 @@ impl Project {
 		target: Target,
 		overflow_checks: bool,
 	) -> Result<Compilation, InternalError> {
-		let paths: Vec<_> = self
-			.paths
-			.iter()
-			.map(|path| path.to_string_lossy())
-			.collect();
-		let file = paths[self.entry].as_ref();
-		let evaluating = matches!(
-			self.codebase.files[self.entry].kind,
-			FileKind::Configuration(_)
-		);
-		let mut sources: BTreeMap<_, _> = self
-			.sources
-			.iter()
-			.map(|(&index, text)| (index, Cow::Borrowed(text.as_str())))
-			.collect();
+		self.compile_in(&mut Session::default(), target, overflow_checks)
+	}
+
+	/// Compiles with what the session knows of an earlier revision of the sources.
+	pub fn compile_in(
+		&self,
+		session: &mut Session,
+		target: Target,
+		overflow_checks: bool,
+	) -> Result<Compilation, InternalError> {
+		let key = Key {
+			entry: &self.paths[self.entry],
+			target,
+			overflow_checks,
+		};
+		session.work = Work::default();
+		let mut texts = Texts::new(self);
+		if let Some(answer) = session.answer(key)
+			&& (answer.files.iter())
+				.all(|&file| file < self.paths.len() && texts.read(file).is_ok())
+			&& texts.identity(answer.files.iter().copied()) == answer.inputs
+		{
+			return Ok(answer.compilation.clone());
+		}
+		let known = session.known(key);
+		let file = self.paths[self.entry].to_string_lossy();
+		let options = Options {
+			overflow_checks,
+			evaluating: matches!(
+				self.codebase.files[self.entry].kind,
+				FileKind::Configuration(_)
+			),
+		};
 		// Codebase indices stay fixed. A newly requested module can precede
 		// the entry, so map the entry back to its source position each time.
+		let mut loaded: BTreeSet<_> = self.sources.keys().copied().collect();
 		loop {
-			let inputs: Vec<_> = sources
-				.iter()
-				.map(|(&index, text)| (paths[index].as_ref(), text.as_ref()))
-				.collect();
-			let files = fa_parser::parse_files(&inputs);
-			if files.tree.has_errors() {
-				return finish(files.tree, None, file, overflow_checks, evaluating);
-			}
-			let loaded: Vec<_> = sources.keys().copied().collect();
-			let entry = loaded.binary_search(&self.entry).expect("entry is loaded");
-			let requested = match fa_checker::check_loaded_modules(
-				&files,
-				&self.codebase,
-				&loaded,
-				entry,
-				target,
-			) {
-				Ok(checked) => {
-					return finish(files.tree, Some(checked), file, overflow_checks, evaluating);
-				}
-				Err(indices) => indices,
+			let files = match texts.parse(&loaded) {
+				Ok(files) => files,
+				Err(unreadable) => return Ok(*unreadable),
 			};
-			for index in requested {
-				let path = &self.paths[index];
-				let text = match fs::read_to_string(path) {
-					Ok(text) => text,
-					Err(error) => return Ok(unreadable(path, error)),
-				};
-				sources.insert(index, Cow::Owned(text));
-			}
+			session.work.parsed += loaded.len();
+			let mut memory = None;
+			let checked = if files.tree.has_errors() {
+				None
+			} else {
+				let previous = known.as_ref().map(|known| &known.memory);
+				let order: Vec<_> = loaded.iter().copied().collect();
+				let entry = order.binary_search(&self.entry).expect("entry is loaded");
+				match check_after(previous, &files, &self.codebase, &order, entry, target) {
+					Ok(recheck) => {
+						let read = recheck.read.iter().map(|&index| self.paths[index].clone());
+						session.work.checked = read.collect();
+						memory = recheck.memory;
+						Some(recheck.checked)
+					}
+					Err(requested) => {
+						loaded.extend(requested);
+						continue;
+					}
+				}
+			};
+			let program = checked
+				.as_ref()
+				.and_then(|checked| checked.program.as_ref());
+			let functions = program.map_or(&[][..], |program| &program.functions);
+			session.work.lowered = functions.iter().filter(|f| !f.is_reused).count();
+			let previous = known.as_ref().map(|known| &known.lowered);
+			let (compilation, lowered) = finish(files.tree, checked, previous, &file, options)?;
+			let program = memory.zip(lowered);
+			let program = program.map(|(memory, lowered)| Known { memory, lowered });
+			let answer = Answer {
+				inputs: texts.identity(loaded.iter().copied()),
+				files: loaded.into_iter().collect(),
+				compilation: compilation.clone(),
+			};
+			session.publish(key, answer, program);
+			return Ok(compilation);
 		}
 	}
 }
 
-fn unreadable(path: &Path, error: io::Error) -> Compilation {
-	Compilation {
+/// The texts of the files, each read once in a compilation.
+struct Texts<'a> {
+	project: &'a Project,
+	read: BTreeMap<usize, Cow<'a, str>>,
+}
+
+impl<'a> Texts<'a> {
+	fn new(project: &'a Project) -> Self {
+		let read = project.sources.iter();
+		let read = read.map(|(&index, text)| (index, Cow::Borrowed(text.as_str())));
+		Self {
+			project,
+			read: read.collect(),
+		}
+	}
+
+	fn read(&mut self, file: usize) -> Result<(), Box<Compilation>> {
+		if let Entry::Vacant(text) = self.read.entry(file) {
+			let path = &self.project.paths[file];
+			let read = fs::read_to_string(path).map_err(|error| unreadable(path, error))?;
+			text.insert(Cow::Owned(read));
+		}
+		Ok(())
+	}
+
+	/// Names these files, their texts and their neighbors.
+	fn identity(&self, files: impl Iterator<Item = usize>) -> u64 {
+		let texts: Vec<_> = files.map(|file| (file, &self.read[&file])).collect();
+		identity((&self.project.codebase, texts))
+	}
+
+	fn parse(&mut self, files: &BTreeSet<usize>) -> Result<ParsedFiles, Box<Compilation>> {
+		for &file in files {
+			self.read(file)?;
+		}
+		let paths = files
+			.iter()
+			.map(|&file| self.project.paths[file].to_string_lossy());
+		let paths: Vec<_> = paths.collect();
+		let texts = files.iter().map(|file| self.read[file].as_ref());
+		let named: Vec<_> = paths.iter().map(Cow::as_ref).zip(texts).collect();
+		Ok(fa_parser::parse_files(&named))
+	}
+}
+
+fn unreadable(path: &Path, error: io::Error) -> Box<Compilation> {
+	Box::new(Compilation {
 		file: path.display().to_string(),
 		diagnostics: vec![fa_parser::Diagnostic::error(
 			format!("cannot read module source: {error}"),
@@ -122,5 +202,5 @@ fn unreadable(path: &Path, error: io::Error) -> Compilation {
 		)],
 		program: None,
 		source_map: fa_parser::SourceMap::new(""),
-	}
+	})
 }

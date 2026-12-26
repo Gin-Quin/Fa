@@ -239,7 +239,8 @@ impl Package {
 	}
 
 	/// All scripts share a name table. The checker selects which of the
-	/// other scripts this entry uses as modules.
+	/// other scripts this entry uses as modules. The entries of one root have the same table,
+	/// so that a session can check their modules once.
 	pub fn project(&self, path: &str) -> Result<Project, String> {
 		let source = self.file(path)?;
 		let modules = self.codebase.files.iter().filter(|file| {
@@ -247,7 +248,7 @@ impl Package {
 				|| (source.root == Root::Scripts
 					&& file.root == Root::Scripts
 					&& file.kind == FileKind::Program)
-				|| (file.kind == FileKind::Module
+				|| (matches!(file.kind, FileKind::Module | FileKind::Test)
 					&& (file.root == Root::Library || file.root == source.root))
 		});
 		let mut codebase = self

@@ -133,7 +133,12 @@ pub fn lower_after(
 		previous,
 	};
 	let checks = program.executable..program.functions.len();
-	ownership::analyze(&mut assembly, notes, types, source_map, checks)?;
+	let lent: Vec<_> = program
+		.functions
+		.iter()
+		.map(checked::Function::lent)
+		.collect();
+	ownership::analyze(&mut assembly, notes, &lent, types, source_map, checks)?;
 	Ok(assembly.finish(program.declared))
 }
 
@@ -192,16 +197,8 @@ impl Context<'_> {
 			reserved: HashMap::new(),
 			block: Block::default(),
 		};
-		for (index, local) in body.locals.iter().enumerate() {
-			if local.is_capture {
-				builder.parameter(checked::LocalId(index as u32));
-			}
-		}
-		for index in 0..parameter_count {
-			builder.parameter(checked::LocalId(index as u32));
-		}
-		for &local in &body.requirements {
-			builder.parameter(local);
+		for input in body.inputs(parameter_count) {
+			builder.parameter(input);
 		}
 		let visible = parameter_count;
 		let parameter_count = builder.locals.len();
@@ -374,7 +371,6 @@ impl Builder<'_> {
 		let destination = self.named(local);
 		let source = &self.source[local.0 as usize];
 		let id = self.local(destination, source.value_type);
-		self.notes.callbacks.push(source.direct_function);
 		if let Some(d) = &source.dependent {
 			self.locals[id.index()].value_type = self.selection_type(d.input());
 		}

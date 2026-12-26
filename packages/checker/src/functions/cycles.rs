@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use fa_parser::Name;
 
+use super::ResultState;
 use super::recursion::EXACT_PASSES;
-use super::{ResultState, reaches};
 use crate::access::Access;
 use crate::check::Checker;
 use crate::checked::FunctionId;
@@ -127,23 +127,22 @@ impl Checker<'_> {
 	pub(super) fn resolve_cycles(&mut self) -> bool {
 		let mut changed = false;
 		for call in std::mem::take(&mut self.callbacks.cycles.assumed) {
-			let functions = &self.functions;
-			let entry = &functions[call.function];
+			let entry = &self.functions[call.function];
 			if (entry.signature.as_ref())
 				.is_none_or(|signature| call.access.includes(&signature.contract.access))
 			{
 				continue;
 			}
 			let group = entry.declaration;
-			let members = (0..functions.len()).filter(|&other| {
-				other == call.caller
-					|| reaches(functions, call.function, other)
-						&& reaches(functions, other, call.function)
-			});
+			let members = (0..self.functions.len())
+				.filter(|&other| other == call.caller || self.share_cycle(call.function, other));
+			let members: Vec<_> = members
+				.map(|other| self.functions[other].declaration)
+				.collect();
 			let groups = &mut self.callbacks.cycles.groups;
 			changed = true;
 			for member in members {
-				if let Some(other) = groups.insert(functions[member].declaration, group) {
+				if let Some(other) = groups.insert(member, group) {
 					for value in groups.values_mut().filter(|value| **value == other) {
 						*value = group;
 					}

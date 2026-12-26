@@ -6,7 +6,9 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fa_driver::{Compilation, Configuration, Package, Program, Project, Target, target_name};
+use fa_driver::{
+	Compilation, Configuration, Package, Program, Project, Session, Target, target_name,
+};
 
 use crate::arguments::{Selection, Settings};
 
@@ -30,13 +32,19 @@ fn selected(command: &str, name: Option<&str>, target: Target) -> Result<Vec<Pac
 	})
 }
 
-fn compile(project: Project, target: Target, checks: bool) -> Result<Compilation, Failure> {
-	let result = project.compile(target, checks)?;
+fn compile(
+	session: &mut Session,
+	project: Project,
+	target: Target,
+	checks: bool,
+) -> Result<Compilation, Failure> {
+	let result = project.compile_in(session, target, checks)?;
 	eprint!("{}", result.rendered_diagnostics());
 	Ok(result)
 }
 
 pub fn compile_file(
+	session: &mut Session,
 	file: &str,
 	settings: Settings,
 	default: bool,
@@ -45,16 +53,17 @@ pub fn compile_file(
 	if let Some((package, relative)) =
 		Package::containing(&cwd()?.join(path), settings.target).map_err(Failure::Message)?
 	{
-		let compilation = compile_member(&package, &relative, settings, default)?;
+		let compilation = compile_member(session, &package, &relative, settings, default)?;
 		return Ok((compilation, package.config.timeout_ms));
 	}
 	let project = Project::standalone(path)
 		.map_err(|error| Failure::Message(format!("cannot read {file}: {error}")))?;
 	let checks = settings.overflow_checks.unwrap_or(default);
-	Ok((compile(project, settings.target, checks)?, 5000))
+	Ok((compile(session, project, settings.target, checks)?, 5000))
 }
 
 pub fn compile_member(
+	session: &mut Session,
 	package: &Package,
 	path: &str,
 	settings: Settings,
@@ -62,10 +71,10 @@ pub fn compile_member(
 ) -> Result<Compilation, Failure> {
 	let project = package.project(path).map_err(Failure::Message)?;
 	let checks = settings.overflow_checks.or(package.config.overflow_checks);
-	compile(project, settings.target, checks.unwrap_or(default))
+	compile(session, project, settings.target, checks.unwrap_or(default))
 }
 
-pub fn check(selection: Selection) -> Result<(), Failure> {
+pub fn check(session: &mut Session, selection: Selection) -> Result<(), Failure> {
 	let settings = Settings {
 		target: Target::JavaScript,
 		overflow_checks: None,
@@ -76,13 +85,13 @@ pub fn check(selection: Selection) -> Result<(), Failure> {
 			if !Configuration::check_file(&cwd()?.join(&file), settings.target)
 				.map_err(Failure::Message)?
 			{
-				failed = compile_file(&file, settings, true)?.0.has_errors();
+				failed = compile_file(session, &file, settings, true)?.0.has_errors();
 			}
 		}
 		Selection::Packages(name) => {
 			for package in selected("check", name.as_deref(), settings.target)? {
 				for path in package.check_entries().map_err(Failure::Message)? {
-					failed |= compile_member(&package, path, settings, true)?.has_errors();
+					failed |= compile_member(session, &package, path, settings, true)?.has_errors();
 				}
 			}
 		}
@@ -97,9 +106,13 @@ fn program(compiled: Compilation) -> Result<Program, Failure> {
 	compiled.program.ok_or(Failure::Reported)
 }
 
-pub fn runnable(selection: Selection, settings: Settings) -> Result<Program, Failure> {
+pub fn runnable(
+	session: &mut Session,
+	selection: Selection,
+	settings: Settings,
+) -> Result<Program, Failure> {
 	let compilation = match selection {
-		Selection::File(file) => compile_file(&file, settings, true)?.0,
+		Selection::File(file) => compile_file(session, &file, settings, true)?.0,
 		Selection::Packages(name) => {
 			let packages = selected("run", name.as_deref(), settings.target)?;
 			let [package] = packages.as_slice() else {
@@ -114,13 +127,14 @@ pub fn runnable(selection: Selection, settings: Settings) -> Result<Program, Fai
 						package.config.name
 					))
 				})?;
-			compile_member(package, path, settings, true)?
+			compile_member(session, package, path, settings, true)?
 		}
 	};
 	program(compilation)
 }
 
 pub fn build(
+	session: &mut Session,
 	selection: Selection,
 	output: Option<&str>,
 	settings: Settings,
@@ -130,10 +144,10 @@ pub fn build(
 		Selection::File(file) => {
 			let source = Path::new(&file);
 			let name = source.file_stem().unwrap_or_default().to_string_lossy();
-			let program = program(compile_file(&file, settings, false)?.0)?;
+			let program = program(compile_file(session, &file, settings, false)?.0)?;
 			let output = output.map_or_else(|| source.with_file_name("build"), PathBuf::from);
 			let path = directory(output, target)?.join(file_name(&name, target));
-			emit(&program, target, true, &path)?;
+			emit(session, &program, target, true, &path)?;
 		}
 		Selection::Packages(name) => {
 			let packages = selected("build", name.as_deref(), target)?;
@@ -145,13 +159,13 @@ pub fn build(
 					// library itself checks its modules without emitting code.
 					if (name.is_some() || current.starts_with(&package.directory))
 						&& let Some(path) = package.library()
-						&& compile_member(package, path, settings, false)?.has_errors()
+						&& compile_member(session, package, path, settings, false)?.has_errors()
 					{
 						return Err(Failure::Reported);
 					}
 					continue;
 				};
-				let program = program(compile_member(package, path, settings, false)?)?;
+				let program = program(compile_member(session, package, path, settings, false)?)?;
 				let folder = match output {
 					Some(path) if packages.len() == 1 => PathBuf::from(path),
 					Some(path) => package.directory.join(path),
@@ -175,7 +189,7 @@ pub fn build(
 				}
 			}
 			for (path, (_, program)) in planned {
-				emit(&program, target, true, &path)?;
+				emit(session, &program, target, true, &path)?;
 			}
 		}
 	}

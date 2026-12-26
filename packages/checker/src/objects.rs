@@ -33,7 +33,15 @@ pub struct DeclaredType {
 
 impl DeclaredType {
 	pub(crate) fn resolved_as(&self, ty: Type) -> bool {
-		self.state == Resolution::Done(Some(ty))
+		self.known() == Some(ty)
+	}
+
+	/// The type, once its declaration is read without error.
+	pub(crate) fn known(&self) -> Option<Type> {
+		match self.state {
+			Resolution::Done(ty) => ty,
+			_ => None,
+		}
 	}
 }
 

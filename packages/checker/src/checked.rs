@@ -138,6 +138,37 @@ pub struct Body {
 	pub errors: Type,
 }
 
+impl Function {
+	/// Whether the body only calls or lends each function that it receives.
+	pub fn lent(&self) -> Vec<bool> {
+		let inputs = self.body.inputs(self.parameter_count);
+		let lent = inputs.map(|input| self.body.locals[input.0 as usize].direct_function);
+		lent.collect()
+	}
+}
+
+impl Body {
+	/// What a call gives to the code: its captures, its parameters, then its requirements.
+	pub fn inputs(&self, parameter_count: usize) -> impl Iterator<Item = LocalId> {
+		let ids = (0..).map(LocalId);
+		let captures = ids.clone().zip(&self.locals);
+		let captures = captures
+			.filter(|(_, local)| local.is_capture)
+			.map(|(id, _)| id);
+		let parameters = ids.take(parameter_count);
+		captures
+			.chain(parameters)
+			.chain(self.requirements.iter().copied())
+	}
+
+	/// The module values that this code changes.
+	pub(crate) fn written_modules(&self) -> impl Iterator<Item = ModuleId> {
+		let written = |slot: LocalId| self.locals[slot.0 as usize].writes_through;
+		let modules = self.modules.iter().filter(move |(slot, _)| written(*slot));
+		modules.map(|&(_, id)| id)
+	}
+}
+
 /// What a body does with the functions that it reads from storage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoredCode {

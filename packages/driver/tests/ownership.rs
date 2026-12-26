@@ -1,10 +1,9 @@
-//! Exercise the public contract independently from the body. The project
-//! still builds from source on every run.
+//! Exercise the public contract independently from the body.
 
 use std::fs;
 use std::path::Path;
 
-use fa_driver::{Project, Target};
+use fa_driver::{Project, Session, Target};
 
 #[test]
 fn an_exported_effect_reaches_the_unchanged_caller_through_a_stored_alias() {
@@ -66,12 +65,17 @@ fn check_interface_change(
 		"export namespace = { use choose = folder.update }\n",
 	)
 	.unwrap();
-	let compile = |path: &str| {
+	let mut session = Session::default();
+	let mut compile = |path: &str| {
 		fs::write(&dependency, declaration.replace("$path", path)).unwrap();
-		Project::standalone(&entry)
-			.unwrap()
-			.compile(Target::JavaScript, true)
-			.unwrap()
+		let project = Project::standalone(&entry).unwrap();
+		let retained = project
+			.compile_in(&mut session, Target::JavaScript, true)
+			.unwrap();
+		let alone = project.compile(Target::JavaScript, true).unwrap();
+		assert_eq!(alone.diagnostics, retained.diagnostics);
+		assert_eq!(alone.program, retained.program);
+		retained
 	};
 	let initial = compile(valid);
 	assert!(initial.program.is_some(), "{:?}", initial.diagnostics);

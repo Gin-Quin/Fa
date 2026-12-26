@@ -1,0 +1,259 @@
+//! What each function names, calls and reads: the order of the initializers, the recursion
+//! rules and the exclusive arguments need the whole program. Every body is checked by then, or
+//! an earlier check left the same facts about it.
+
+use std::collections::{BTreeSet, HashSet};
+
+use crate::check::Checker;
+use crate::checked::{
+	Body, Callee, ExpressionKind, Function, LocalId, ModuleId, Owner, Statement, StoredCode, Types,
+	Visit,
+};
+
+/// One function, by its position in the table of the checker. Those that only an earlier check
+/// read come after that table.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Node {
+	/// The functions that its code names, even where nothing runs.
+	pub named: Vec<usize>,
+	/// The functions that it calls or keeps.
+	pub calls: Vec<usize>,
+	/// The destructors of the resources that it creates, which run later.
+	pub destroys: Vec<usize>,
+	/// The module values that it needs when it starts.
+	pub modules: Vec<ModuleId>,
+	/// Those that its own code reads.
+	pub reads: Vec<ModuleId>,
+	/// Those that its own code changes.
+	pub writes: Vec<ModuleId>,
+	pub stored: StoredCode,
+	/// The files of its code: a default argument or a generic body comes from its declaration.
+	pub files: BTreeSet<usize>,
+	/// Whether its body gives errors that nothing declares.
+	pub infers_failures: bool,
+}
+
+/// The functions that some code can run and the locals that it uses.
+#[derive(Default)]
+pub(crate) struct Uses {
+	pub calls: Vec<usize>,
+	pub destroys: Vec<usize>,
+	pub locals: Vec<LocalId>,
+}
+
+impl Uses {
+	pub fn visit(&mut self, visit: Visit, types: &Types) -> bool {
+		match visit {
+			Visit::Statement(Statement::Assign { local, .. }) => self.locals.push(*local),
+			Visit::Expression(expression) => match &expression.kind {
+				ExpressionKind::Local(local) | ExpressionKind::Is { local, .. } => {
+					self.locals.push(*local);
+				}
+				ExpressionKind::Call {
+					callee: Callee::Function(id),
+					..
+				}
+				| ExpressionKind::Closure(id, _) => self.calls.push(id.0 as usize),
+				// Whoever creates a resource runs its destructor later.
+				ExpressionKind::Object(_) => {
+					let destructor = types.destructor(expression.value_type);
+					self.destroys.extend(destructor.map(|id| id.0 as usize));
+				}
+				_ => {}
+			},
+			_ => {}
+		}
+		false
+	}
+}
+
+/// The module values that the code reads, through a view or an item too.
+fn reads(body: &Body, locals: &HashSet<LocalId>) -> Vec<ModuleId> {
+	let root = |local: &LocalId| body.locals[local.0 as usize].item_of.unwrap_or(*local);
+	let roots: HashSet<_> = locals.iter().map(root).collect();
+	let read = body.modules.iter().filter(|(slot, _)| roots.contains(slot));
+	read.map(|&(_, id)| id).collect()
+}
+
+/// A rewritten default or closure is a function like any other. Discard bindings read only in
+/// code that could never be reached.
+fn discard_unread(body: &mut Body, mut locals: HashSet<LocalId>) {
+	if let Some(returned) = &body.returned
+		&& let ExpressionKind::Local(root) = returned.owner.kind
+	{
+		locals.insert(root);
+	}
+	for &(alias, _) in &body.modules {
+		if locals.contains(&alias)
+			&& let Some(root) = body.locals[alias.0 as usize].item_of
+		{
+			locals.insert(root);
+		}
+	}
+	// A dependent parameter resolves its selection at entry even if the
+	// implementation only reads the selected value.
+	let owner = |local: &crate::checked::Local| match local.dependent.as_deref()?.owner {
+		Owner::Module(id) => Some(id),
+		_ => None,
+	};
+	let owners: HashSet<_> = body.locals.iter().filter_map(owner).collect();
+	body.modules
+		.retain(|(local, id)| locals.contains(local) || owners.contains(id));
+}
+
+impl Checker<'_> {
+	/// Reads the bodies once, when all of them are checked.
+	pub(crate) fn build_graph(&mut self) {
+		let map = &self.tree.source_map;
+		let types = &self.types;
+		let nodes = self.functions.iter_mut().map(|entry| {
+			let mut node = Node {
+				named: std::mem::take(&mut entry.callees),
+				infers_failures: entry.infers_failures(),
+				..Node::default()
+			};
+			let Some(Function { span, body, .. }) = &mut entry.checked else {
+				return node;
+			};
+			let mut home = map.file_range(map.file_index(span.start));
+			node.files.insert(map.file_index(span.start));
+			let mut uses = Uses::default();
+			body.block.any(&mut |visit| {
+				if let Visit::Expression(expression) = &visit
+					&& !home.contains(&expression.span.start)
+				{
+					let file = map.file_index(expression.span.start);
+					node.files.insert(file);
+					home = map.file_range(file);
+				}
+				uses.visit(visit, types)
+			});
+			if !body.modules.is_empty() {
+				let locals: HashSet<_> = uses.locals.into_iter().collect();
+				node.reads = reads(body, &locals);
+				discard_unread(body, locals);
+				node.modules = body.modules.iter().map(|&(_, id)| id).collect();
+				node.writes = body.written_modules().collect();
+			}
+			node.calls = uses.calls;
+			node.destroys = uses.destroys;
+			node.stored = body.stored_code;
+			node
+		});
+		self.graph = nodes.collect();
+	}
+
+	/// Whether at least one call leads from `start` to `target`.
+	pub(crate) fn reaches(&self, start: usize, target: usize) -> bool {
+		let mut seen = HashSet::from([start]);
+		let mut pending = vec![start];
+		while let Some(function) = pending.pop() {
+			let named = &self.graph[function].named;
+			if named.contains(&target) {
+				return true;
+			}
+			pending.extend(named.iter().filter(|&&function| seen.insert(function)));
+		}
+		false
+	}
+
+	/// Finds the functions that call themselves, directly or through others.
+	pub(crate) fn find_cycles(&mut self) {
+		self.cycles = cycles(&self.graph);
+	}
+
+	/// Whether calls lead from each of these functions to the other one.
+	pub(crate) fn share_cycle(&self, first: usize, second: usize) -> bool {
+		self.cycles[first].is_some() && self.cycles[first] == self.cycles[second]
+	}
+}
+
+/// The cycle that holds each function, named by one of its members. Tarjan's algorithm: one
+/// walk, whose path is a list so that a long chain of calls needs no deep recursion.
+fn cycles(graph: &[Node]) -> Vec<Option<usize>> {
+	let mut cycles = vec![None; graph.len()];
+	// The rank of each function in the walk, from 1, and the lowest one that its calls reach.
+	let mut ranks = vec![0; graph.len()];
+	let mut lowest = vec![0; graph.len()];
+	let mut visited = 0;
+	// The functions whose cycle is not known yet, in the order of the walk.
+	let mut open = Vec::new();
+	let mut is_open = vec![false; graph.len()];
+	for start in 0..graph.len() {
+		let mut path = Vec::new();
+		let mut entered = (ranks[start] == 0).then_some(start);
+		loop {
+			if let Some(function) = entered.take() {
+				visited += 1;
+				(ranks[function], lowest[function]) = (visited, visited);
+				open.push(function);
+				is_open[function] = true;
+				path.push((function, graph[function].named.iter()));
+			}
+			let Some((function, calls)) = path.last_mut() else {
+				break;
+			};
+			let function = *function;
+			if let Some(&called) = calls.next() {
+				if ranks[called] == 0 {
+					entered = Some(called);
+				} else if is_open[called] {
+					lowest[function] = lowest[function].min(ranks[called]);
+				}
+				continue;
+			}
+			path.pop();
+			if let Some(&(caller, _)) = path.last() {
+				lowest[caller] = lowest[caller].min(lowest[function]);
+			}
+			if lowest[function] == ranks[function] {
+				let first = open.iter().rposition(|&member| member == function);
+				let members = open.split_off(first.expect("the walk entered it"));
+				let is_cycle = members.len() > 1 || graph[function].named.contains(&function);
+				for member in members {
+					is_open[member] = false;
+					cycles[member] = is_cycle.then_some(function);
+				}
+			}
+		}
+	}
+	cycles
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{Node, cycles};
+
+	#[test]
+	fn each_function_knows_its_cycle() {
+		let calls = [
+			vec![1, 4],
+			vec![2],
+			vec![1, 3],
+			vec![],
+			vec![4],
+			vec![6],
+			vec![7, 3],
+			vec![5],
+		];
+		let graph = calls.map(|named| Node {
+			named,
+			..Node::default()
+		});
+		let [.., a, b, c, d] = cycles(&graph)[..] else {
+			panic!()
+		};
+		assert_eq!(cycles(&graph)[..4], [None, Some(1), Some(1), None]);
+		assert_eq!([a, b, c, d], [Some(4), Some(5), Some(5), Some(5)]);
+	}
+
+	#[test]
+	fn a_long_chain_does_not_recurse() {
+		let next = |function: usize| Node {
+			named: vec![(function + 1) % 100_000],
+			..Node::default()
+		};
+		let graph: Vec<_> = (0..100_000).map(next).collect();
+		assert!(cycles(&graph).iter().all(|&cycle| cycle == Some(0)));
+	}
+}

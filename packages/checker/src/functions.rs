@@ -1,21 +1,25 @@
 //! Functions and predicates. A call can precede its declaration, and can need the body
 //! early for an inferred result or the condition of a predicate.
 
-use fa_parser::{Name, SourceSpan};
+use std::collections::BTreeSet;
+
+use fa_parser::{Diagnostic, Name, SourceSpan};
 
 use crate::access::Code;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	Builtin, Callee, Expression, ExpressionKind, Function, FunctionId, LocalId, Type,
+	Block, Builtin, Callee, Expression, ExpressionKind, Function, FunctionId, LocalId, Type,
 };
 use crate::codes;
 use crate::contracts::Contract;
 use crate::facts::{Condition, Side};
 use crate::generics::{Definition, MemberInput, Usage};
+use crate::identity::identity;
 use crate::intervals::Interval;
 use crate::members::MethodTarget;
 use crate::modules::Reference;
 use crate::names::Home;
+use crate::portable::Portable;
 use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, Rehearsal, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View};
@@ -61,9 +65,19 @@ pub struct FunctionEntry<'tree> {
 	is_inferred: bool,
 	is_checked: bool,
 	/// The functions that the body calls, dead code included.
-	callees: Vec<usize>,
+	pub(crate) callees: Vec<usize>,
 	/// The checked function, when its body has no error.
 	pub checked: Option<Function>,
+	/// The file that declares it. A specialized function belongs to those that use it.
+	pub(crate) file: Option<usize>,
+	/// Whether the body gives a part of what the callers see.
+	pub(crate) infers: bool,
+	/// The identity of its contract before its body is read, for the next check.
+	declared_contract: u64,
+	/// What its check warned about.
+	pub(crate) warnings: Vec<Diagnostic>,
+	/// Whether a rule for its calls depends on the bodies of the whole program.
+	pub(crate) needs_program: bool,
 }
 
 impl<'tree> FunctionEntry<'tree> {
@@ -84,6 +98,11 @@ impl<'tree> FunctionEntry<'tree> {
 			is_checked: true,
 			callees: Vec::new(),
 			checked: Some(function),
+			file: None,
+			infers: false,
+			declared_contract: 0,
+			warnings: Vec::new(),
+			needs_program: false,
 		}
 	}
 
@@ -97,6 +116,41 @@ impl<'tree> FunctionEntry<'tree> {
 			.as_ref()
 			.is_some_and(|signature| signature.start.declared_errors.is_none())
 	}
+
+	/// Changes what the body gives, not what the declaration writes.
+	fn infer(&mut self, result: ResultState, errors: ResultState) {
+		if self.is_inferred {
+			self.result = result;
+		}
+		if self.infers_errors() {
+			self.errors = errors;
+		}
+	}
+
+	/// Whether it only calls the function that its declaration computes.
+	pub(crate) fn forwards(&self) -> bool {
+		(self.signature.as_ref()).is_some_and(|signature| signature.forward.is_some())
+	}
+
+	/// The body, when its text tells nothing more to the callers than what they infer from it.
+	pub(crate) fn hidden_body(&self) -> Option<usize> {
+		let signature = self.signature.as_ref()?;
+		(!self.is_predicate && !self.forwards()).then_some(signature.body)
+	}
+
+	/// A call met while the errors were inferred read none: right only if there are none.
+	pub(crate) fn infers_failures(&self) -> bool {
+		self.infers_errors()
+			&& matches!(self.errors, ResultState::Known(errors) if errors != Type::Never)
+	}
+}
+
+/// What the body of a function tells its callers, for the next check.
+pub(crate) struct Told {
+	result: Portable,
+	errors: Portable,
+	condition: Option<Condition>,
+	lent: Vec<bool>,
 }
 
 pub(crate) struct Signature<'tree> {
@@ -184,28 +238,37 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// A generic application in a global, test or function can add declarations.
+	/// A generic application in a global, test or function can add declarations. The bodies of
+	/// a file that nothing changed wait for a caller that needs them.
 	fn finish_from(&mut self, mut next: usize) {
 		while next < self.functions.len() {
 			self.read_function(next);
-			self.check_function(next);
+			if !self.is_known(next) {
+				self.check_function(next);
+			}
 			next += 1;
 		}
 	}
 
 	pub fn finish_functions(&mut self) -> usize {
 		self.finish_from(0);
+		self.follow_changes();
 		let executable = self.functions.len();
 		self.check_member_ownership();
 		self.finish_from(executable);
+		self.build_graph();
+		self.recall();
+		self.find_cycles();
+		self.report_recursion();
+		executable
+	}
+
+	fn report_recursion(&mut self) {
 		for function in 0..self.functions.len() {
 			let entry = &self.functions[function];
-			// a call met while the errors were inferred read none: right only if there are none
-			let infers_failures = entry.infers_errors()
-				&& matches!(entry.errors, ResultState::Known(errors) if errors != Type::Never);
-			if !(entry.is_inferred || entry.is_predicate || infers_failures)
-				|| !reaches(&self.functions, function, function)
-			{
+			let infers =
+				entry.is_inferred || entry.is_predicate || self.graph[function].infers_failures;
+			if !infers || !self.share_cycle(function, function) {
 				continue;
 			}
 			let name = entry.name;
@@ -228,7 +291,6 @@ impl<'tree> Checker<'tree> {
 			let message = format!("`{name}` calls itself, directly or through {advice}");
 			self.error(code, message, entry.declaration.span());
 		}
-		executable
 	}
 
 	fn declare_function(
@@ -286,6 +348,9 @@ impl<'tree> Checker<'tree> {
 	) {
 		let text = self.text(name);
 		let identity = self.member_identity(name, owner, arguments);
+		let specialized =
+			arguments != 0 || owner.is_some_and(|owner| self.specialized_owner(owner).is_some());
+		let file = self.modules.declaring_file().filter(|_| !specialized);
 		let home = Home::new(owner, self.modules.current);
 		self.names.add_function(home, text, self.functions.len());
 		self.functions.push(FunctionEntry {
@@ -302,6 +367,11 @@ impl<'tree> Checker<'tree> {
 			is_checked: false,
 			callees: Vec::new(),
 			checked: None,
+			file,
+			infers: true,
+			declared_contract: 0,
+			warnings: Vec::new(),
+			needs_program: false,
 		});
 	}
 
@@ -325,11 +395,17 @@ impl<'tree> Checker<'tree> {
 			checker.signature(function, statement, is_predicate)
 		}) && valid
 		{
+			let is_recorded = self.revision.is_recorded();
+			let contract = is_recorded.then(|| self.contract_identity(&signature.contract));
 			let entry = &mut self.functions[function];
+			entry.declared_contract = contract.unwrap_or_default();
 			entry.errors = signature
 				.start
 				.declared_errors
 				.map_or(ResultState::Pending, ResultState::Known);
+			entry.infers = is_predicate
+				|| signature.start.access.infer
+				|| [entry.errors, result].contains(&ResultState::Pending);
 			entry.signature = Some(signature);
 			entry.result = result;
 			entry.is_inferred = result == ResultState::Pending;
@@ -696,19 +772,120 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Checks the body of a function once: in the order of the file, or earlier, when a call
-	/// needs its inferred result or its condition.
+	/// needs its inferred result or its condition. An earlier check can already tell them.
 	pub(crate) fn check_function(&mut self, function: usize) {
-		let Some(entry) = self.functions.get_mut(function) else {
-			return;
-		};
-		if std::mem::replace(&mut entry.is_checked, true) {
+		let entry = &self.functions[function];
+		if !entry.is_checked && !(self.is_known(function) && self.hear(function).is_some()) {
+			self.read_body(function);
+		}
+	}
+
+	/// Checks a body whose code is needed.
+	fn read_body(&mut self, function: usize) {
+		let entry = &mut self.functions[function];
+		let is_heard = entry
+			.checked
+			.as_ref()
+			.is_some_and(|checked| checked.is_reused);
+		if std::mem::replace(&mut entry.is_checked, true) && !is_heard {
 			return;
 		}
+		entry.infer(ResultState::Pending, ResultState::Pending);
+		let holder = self.holder.replace(function);
 		self.in_function(function, |checker| {
 			checker.once(Some(function), |checker| {
 				checker.check_recursive(function);
 			});
 		});
+		self.holder = holder;
+	}
+
+	/// What the callers need to know from the body, if it has a portable form.
+	pub(crate) fn told(&self, function: usize) -> Option<Told> {
+		let entry = &self.functions[function];
+		let contract = &entry.signature.as_ref()?.contract;
+		let checked = entry.checked.as_ref()?;
+		if self.contract_identity(contract) != entry.declared_contract {
+			return None;
+		}
+		Some(Told {
+			result: self.portable(checked.result)?,
+			errors: self.portable(checked.body.errors)?,
+			condition: entry.signature.as_ref()?.condition.clone(),
+			lent: checked.lent(),
+		})
+	}
+
+	/// Takes from the earlier check what the callers need to know from the body.
+	fn hear(&mut self, function: usize) -> Option<()> {
+		let outline = self.revision.outline(self.functions[function].identity)?;
+		let told = outline.told.as_ref()?;
+		let result = self.install(&told.result)?;
+		let errors = self.install(&told.errors)?;
+		self.recall_function(function)?;
+		let entry = &mut self.functions[function];
+		entry.is_checked = true;
+		entry.infer(ResultState::Known(result), ResultState::Known(errors));
+		entry
+			.signature
+			.as_mut()?
+			.condition
+			.clone_from(&told.condition);
+		let checked = entry.checked.as_mut()?;
+		checked.result = result;
+		checked.body.errors = errors;
+		let inputs: Vec<_> = checked.body.inputs(checked.parameter_count).collect();
+		for (input, lent) in inputs.into_iter().zip(&told.lent) {
+			checked.body.locals[input.0 as usize].direct_function = *lent;
+		}
+		Some(())
+	}
+
+	/// What the body of a function tells its callers.
+	pub(crate) fn inferences(&self, entry: &FunctionEntry) -> u64 {
+		let ty = |state| match state {
+			ResultState::Known(ty) => Some(self.types.identity(ty)),
+			_ => None,
+		};
+		let contract = entry.signature.as_ref();
+		let contract = contract.map(|signature| self.contract_identity(&signature.contract));
+		let body = entry.checked.as_ref().map(|function| {
+			// The order of the code around a call depends on what it changes.
+			let written = function.body.written_modules();
+			let written = written.map(|id| self.globals.module(id).identity);
+			(function.lent(), written.collect::<BTreeSet<_>>())
+		});
+		identity((ty(entry.result), ty(entry.errors), contract, body))
+	}
+
+	/// Gives a function that an earlier check read what its callers need of it.
+	pub(crate) fn recall_function(&mut self, function: usize) -> Option<()> {
+		let entry = &self.functions[function];
+		let signature = entry.signature.as_ref()?;
+		let defaults = signature.defaults.clone();
+		let recalled = Function {
+			name: String::new(),
+			identity: entry.identity,
+			is_reused: true,
+			span: entry.declaration.span(),
+			parameter_count: defaults.len(),
+			result: Type::Never,
+			body: checked_body(signature.start.clone(), Block::default())?,
+		};
+		let recalled = self.with_entry_defaults(recalled, &defaults);
+		self.functions[function].checked = Some(recalled);
+		if let Some(target) = defaults.iter().find_map(DefaultArgument::implementation) {
+			let implementation = &mut self.functions[target.0 as usize].checked;
+			implementation.as_mut()?.is_reused = true;
+		}
+		Some(())
+	}
+
+	/// The outcome of a rule for the body being checked depends on other bodies.
+	pub(crate) fn needs_program(&mut self) {
+		if let Some(holder) = self.holder {
+			self.functions[holder].needs_program = true;
+		}
 	}
 
 	fn check_body(&mut self, function: usize) {
@@ -1644,25 +1821,4 @@ impl<'tree> Checker<'tree> {
 		}
 		Some(contract.success(self, body, values, sides, result))
 	}
-}
-
-/// Whether at least one call leads from `start` to `target`.
-fn reaches(functions: &[FunctionEntry], start: usize, target: usize) -> bool {
-	let callees = |function: usize| {
-		functions
-			.get(function)
-			.map(|entry| entry.callees.as_slice())
-	};
-	let mut seen = vec![false; functions.len()];
-	let mut pending: Vec<usize> = callees(start).unwrap_or_default().to_vec();
-	while let Some(function) = pending.pop() {
-		if function == target {
-			return true;
-		}
-		if let Some(seen) = seen.get_mut(function).filter(|seen| !**seen) {
-			*seen = true;
-			pending.extend(callees(function).into_iter().flatten());
-		}
-	}
-	false
 }

@@ -7,6 +7,7 @@ use crate::check::Checker;
 use crate::checked::{ExpressionKind, FunctionId, Type};
 use crate::codes;
 use crate::generics::{Template, Usage};
+use crate::names::Home;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, Way};
@@ -172,10 +173,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn owned_function(&self, owner: usize, name: &str) -> Option<FunctionId> {
-		self.functions
-			.iter()
-			.position(|entry| entry.owner == Some(owner) && entry.name == name)
-			.map(|position| FunctionId(position as u32))
+		let function = self.names.function(Home::Type(owner), name);
+		function.map(|position| FunctionId(position as u32))
 	}
 
 	pub fn method_id(&self, ty: Type, name: &str) -> Option<FunctionId> {

@@ -10,6 +10,7 @@ use crate::check::Checker;
 use crate::checked::{FieldsId, FunctionId, ObjectId, Type};
 use crate::codes;
 use crate::identity::identity;
+use crate::names::Home;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 
@@ -111,7 +112,6 @@ type Declaration = (Name, Option<usize>, usize);
 
 #[derive(Default)]
 pub struct Generics<'tree> {
-	templates: HashMap<Declaration, Template<'tree>>,
 	candidates: Vec<adapters::Candidate>,
 	adapters: HashMap<Name, adapters::Adapter<'tree>>,
 	first_steps: HashMap<usize, FunctionId>,
@@ -147,9 +147,7 @@ impl<'tree> Checker<'tree> {
 			parameters,
 			definition,
 		};
-		self.generics
-			.templates
-			.insert((name, owner, template.scope), template);
+		self.names.add_template(self.text(name), template);
 		if let Some(owner) = owner.and_then(|owner| self.specialized_owner(owner)) {
 			self.generics
 				.members
@@ -187,10 +185,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn template_named(&self, name: Name) -> Option<Template<'tree>> {
-		self.generics
-			.templates
-			.get(&(name, None, self.modules.scope_of(name)))
-			.copied()
+		let home = Home::Scope(self.modules.scope_of(name));
+		let template = self.names.template(home, self.text(name))?;
+		(template.name == name).then_some(template)
 	}
 
 	pub fn generic_predicate(&self, body: &Body, index: usize) -> bool {
@@ -212,18 +209,12 @@ impl<'tree> Checker<'tree> {
 		self.template_named(name).is_some()
 	}
 
-	pub fn duplicate_generic(&self, text: &str) -> bool {
-		self.generics.templates.keys().any(|&(name, owner, scope)| {
-			owner.is_none() && self.modules.current == scope && self.text(name) == text
-		})
-	}
-
 	pub fn generic_at(
 		&mut self,
 		body: Option<&Body>,
 		index: usize,
 	) -> Option<(Template<'tree>, Option<&'tree [usize]>)> {
-		if self.generics.templates.is_empty() {
+		if !self.names.has_templates() {
 			return None;
 		}
 		let (target, explicit) = syntax::application(self.tree, index)

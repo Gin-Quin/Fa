@@ -4,6 +4,7 @@
 use crate::check::Checker;
 use crate::checked::Type;
 use crate::modules::Reference;
+use crate::names::Home;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 
@@ -11,11 +12,7 @@ use super::Template;
 
 impl<'tree> Checker<'tree> {
 	pub fn owned_template(&self, owner: usize, name: &str) -> Option<Template<'tree>> {
-		self.generics
-			.templates
-			.values()
-			.copied()
-			.find(|template| template.owner == Some(owner) && self.text(template.name) == name)
+		self.names.template(Home::Type(owner), name)
 	}
 
 	pub fn generic_method(&self, ty: Type, name: &str) -> Option<Template<'tree>> {

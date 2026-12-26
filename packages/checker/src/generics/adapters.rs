@@ -88,9 +88,7 @@ impl<'tree> Checker<'tree> {
 				// Bind constraints and defaults where the first step declares
 				// them. The composed expression has its own declaration scope.
 				let template = Template { name, ..first };
-				self.generics
-					.templates
-					.insert((name, None, scope), template);
+				self.names.add_template(self.text(name), template);
 				self.generics.adapters.insert(name, adapter);
 				self.generics.pending.push(template);
 				ready.push(template);

@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use fa_codebase_parser::{Codebase, Layout};
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
@@ -23,6 +24,7 @@ use crate::generics::Generics;
 use crate::intervals::Interval;
 use crate::modules::Modules;
 use crate::modules::Reference;
+use crate::names::Names;
 use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::startup::Globals;
@@ -34,6 +36,7 @@ pub struct Checker<'tree> {
 	pub modules: Modules<'tree>,
 	pub target: Target,
 	pub generics: Generics<'tree>,
+	pub(crate) names: Names<'tree>,
 	/// The definitions of compound and nominal types.
 	pub types: Types,
 	pub error_types: ErrorTypes,
@@ -107,10 +110,13 @@ fn reserved_namespace(name: &str) -> bool {
 }
 
 pub fn prelude_level(name: &str) -> Option<u8> {
-	PRELUDE
-		.iter()
-		.find(|(_, names)| names.split_whitespace().any(|prelude| prelude == name))
-		.map(|(level, _)| *level)
+	static LEVELS: LazyLock<HashMap<&str, u8>> = LazyLock::new(|| {
+		let levels = PRELUDE.iter();
+		let named =
+			levels.flat_map(|(level, names)| names.split_whitespace().map(|name| (name, *level)));
+		named.collect()
+	});
+	LEVELS.get(name).copied()
 }
 
 /// The integer type that this name writes, if any.
@@ -274,6 +280,7 @@ impl<'tree> Checker<'tree> {
 			types: Types::default(),
 			error_types,
 			generics: Default::default(),
+			names: Names::default(),
 			declared_types: Vec::new(),
 			diagnostics: Vec::new(),
 			functions: Vec::new(),
@@ -529,7 +536,7 @@ impl<'tree> Checker<'tree> {
 		self.check_binding_at(&text, span);
 		// a module value shares its scope with the functions and the types
 		let is_function =
-			|local: &LocalState| local.is_module_value && self.duplicate_declaration(&local.name);
+			|local: &LocalState| local.is_module_value && self.is_declared(None, &local.name);
 		let duplicate = match body.declare(text, span, kind, value_type) {
 			Ok(local) if !body.local(local).is_some_and(is_function) => return Some(local),
 			Ok(local) => local,

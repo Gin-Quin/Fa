@@ -489,18 +489,6 @@ impl<'tree> Checker<'tree> {
 		self.modules.bind(text, name);
 	}
 
-	pub fn duplicate_declaration(&self, text: &str) -> bool {
-		self.duplicate_generic(text)
-			|| self.functions.iter().any(|entry| {
-				entry.owner.is_none() && entry.scope == self.modules.current && entry.name == text
-			})
-			|| self.declared_types.iter().any(|ty| {
-				ty.parent.is_none()
-					&& ty.scope == self.modules.current
-					&& self.text(ty.name) == text
-			})
-	}
-
 	/// Re-evaluate a field default among the declarations where it was written.
 	pub fn in_source<T>(
 		&mut self,

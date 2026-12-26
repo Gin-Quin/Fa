@@ -8,6 +8,7 @@ use super::{Argument, Definition, Instance, MemberInput, Slots, Template};
 use crate::check::Checker;
 use crate::checked::{ArrayStorage, Field, FunctionType, Type};
 use crate::codes;
+use crate::names::Home;
 use crate::scopes::{Body, Rehearsal};
 use crate::syntax::{self, Member, Parameter, View};
 use crate::values::{Value, Wants};
@@ -571,9 +572,10 @@ impl Inference<'_> {
 			let (target, args) =
 				syntax::application(checker.tree, pattern).unwrap_or((pattern, &[]));
 			let declaration = &checker.declared_types[owner];
-			let key = (declaration.name, declaration.parent, declaration.scope);
+			let home = Home::new(declaration.parent, declaration.scope);
+			let name = checker.text(declaration.name);
 			if !args.is_empty()
-				&& let Some(template) = checker.generics.templates.get(&key).copied()
+				&& let Some(template) = checker.names.template(home, name)
 				&& let Some(bindings) = checker
 					.generics
 					.bindings

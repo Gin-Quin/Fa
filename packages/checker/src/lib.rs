@@ -42,6 +42,7 @@ mod members;
 mod membership;
 mod modules;
 mod named_unions;
+mod names;
 mod object_unions;
 mod objects;
 mod parsing;

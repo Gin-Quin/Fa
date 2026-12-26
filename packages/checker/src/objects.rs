@@ -15,6 +15,7 @@ use crate::codes;
 use crate::generics::{Definition, MemberInput};
 use crate::members::{MethodTarget, Receiver};
 use crate::modules::Reference;
+use crate::names::Home;
 use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, Step, View};
 use crate::values::{Effects, Value, Wants};
@@ -99,15 +100,7 @@ impl<'tree> Checker<'tree> {
 		if !self.valid_name(name) {
 			state = Resolution::Done(None);
 		}
-		let duplicate = match parent {
-			Some(owner) => {
-				self.nested_type(owner, text).is_some()
-					|| self.owned_function(owner, text).is_some()
-					|| self.owned_template(owner, text).is_some()
-			}
-			None => self.duplicate_declaration(text),
-		};
-		if duplicate {
+		if self.is_declared(parent, text) {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already declared: give this type another name"),
@@ -127,6 +120,11 @@ impl<'tree> Checker<'tree> {
 	pub fn push_type(&mut self, name: Name, value: usize, parent: Option<usize>, arguments: u64) {
 		let declaration = self.member_identity(name, parent, arguments);
 		self.types.declarations.push(declaration);
+		if parent.is_none() || arguments == 0 {
+			let home = Home::new(parent, self.modules.current);
+			let position = self.declared_types.len();
+			self.names.add_type(home, self.text(name), position);
+		}
 		self.declared_types.push(DeclaredType {
 			scope: self.modules.current,
 			name,
@@ -138,14 +136,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn nested_type(&self, owner: usize, text: &str) -> Option<usize> {
-		self.declared_types
-			.iter()
-			.enumerate()
-			.position(|(index, ty)| {
-				ty.parent == Some(owner)
-					&& self.text(ty.name) == text
-					&& !self.is_specialization(index)
-			})
+		self.names.declared_type(Home::Type(owner), text)
 	}
 
 	/// Follow an alias back to the type which owns a union's or enumeration's methods.
@@ -173,9 +164,10 @@ impl<'tree> Checker<'tree> {
 		}
 		let declaration = self.modules.lookup(text)?;
 		let scope = self.modules.scope_of(declaration);
-		self.declared_types
-			.iter()
-			.position(|declared| declared.name == declaration && declared.scope == scope)
+		let position = self
+			.names
+			.declared_type(Home::Scope(scope), self.text(declaration))?;
+		(self.declared_types[position].name == declaration).then_some(position)
 	}
 
 	/// A type alias introduces a name for the original methods. Look up their

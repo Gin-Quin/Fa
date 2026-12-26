@@ -25,7 +25,7 @@ impl<'tree> Checker<'tree> {
 		input: MemberInput,
 		wants: Wants,
 	) -> Option<Option<TaggedId>> {
-		if self.generics.templates.is_empty() {
+		if !self.names.has_templates() {
 			return Some(None);
 		}
 		let View::Access(operands) = syntax::view(self.tree, index) else {

@@ -15,6 +15,7 @@ use crate::generics::{Definition, MemberInput, Usage};
 use crate::intervals::Interval;
 use crate::members::MethodTarget;
 use crate::modules::Reference;
+use crate::names::Home;
 use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, Rehearsal, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View};
@@ -238,13 +239,7 @@ impl<'tree> Checker<'tree> {
 		owner: Option<usize>,
 	) {
 		let text = self.text(name);
-		if owner.map_or_else(
-			|| self.duplicate_declaration(text),
-			|owner| {
-				self.owned_function(owner, text).is_some()
-					|| self.owned_template(owner, text).is_some()
-			},
-		) {
+		if self.is_declared(owner, text) {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already declared: give this function another name"),
@@ -291,6 +286,8 @@ impl<'tree> Checker<'tree> {
 	) {
 		let text = self.text(name);
 		let identity = self.member_identity(name, owner, arguments);
+		let home = Home::new(owner, self.modules.current);
+		self.names.add_function(home, text, self.functions.len());
 		self.functions.push(FunctionEntry {
 			name: text,
 			identity,
@@ -692,10 +689,10 @@ impl<'tree> Checker<'tree> {
 	pub fn function_named(&self, name: &str) -> Option<FunctionId> {
 		let declaration = self.modules.lookup(name)?;
 		let scope = self.modules.scope_of(declaration);
-		self.functions
-			.iter()
-			.position(|function| function.declaration == declaration && function.scope == scope)
-			.map(|position| FunctionId(position as u32))
+		let function = self
+			.names
+			.function(Home::Scope(scope), self.text(declaration))?;
+		(self.functions[function].declaration == declaration).then_some(FunctionId(function as u32))
 	}
 
 	/// Checks the body of a function once: in the order of the file, or earlier, when a call

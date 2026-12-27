@@ -166,6 +166,24 @@ fn saved_tests_that_double_stop_being_remembered() {
 	assert_accepted(&source);
 }
 
+/// Each body asks for two instances that no other body asked for, so a check that went on after
+/// the first refusal would never end.
+#[test]
+fn endless_instances_are_refused_at_the_first_limit() {
+	assert_refused(
+		"function grow = <T>(value: T): Integer => grow([value]) + grow({ value })\ngrow(1)\n",
+	);
+	let pair = "function pair = (callback: <T>(value: T) => Integer): Integer => ";
+	for body in [
+		"1 + pair(<T>(_value: T): Integer => 1)",
+		"callback(1) + pair(<T>(_value: T): Integer => pair(<T>(_value: T): Integer => 1))",
+	] {
+		assert_refused(&format!(
+			"{pair}{body}\npair(<T>(_value: T): Integer => 1)\n"
+		));
+	}
+}
+
 #[test]
 fn a_long_else_if_chain_is_refused() {
 	assert_refused(&chain("", "if true {} else ", 535, "{}"));

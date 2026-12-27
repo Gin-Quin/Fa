@@ -498,6 +498,10 @@ impl<'tree> Checker<'tree> {
 		if !template.is_function() {
 			return Some(self.instantiate(template, key));
 		}
+		// Two endless instances in each body would fill the levels above the limit.
+		if self.depth_errors > 0 {
+			return None;
+		}
 		self.nested(template.name.span(), 2, |checker| {
 			if let Some(adapter) = checker.generics.adapters.get(&template.name).cloned() {
 				return checker.instantiate_adapter(adapter, key);

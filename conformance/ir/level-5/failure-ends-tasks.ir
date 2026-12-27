@@ -1,0 +1,77 @@
+-- prints: child of direct waits
+-- prints: close child of direct
+-- prints: close direct
+-- prints: caught failure of direct
+-- prints: child of task waits
+-- prints: close child of task
+-- prints: close task
+-- prints: caught failure of task
+-- prints: child of untaken waits
+-- prints: close child of untaken
+-- prints: close untaken
+-- prints: end
+file "failure-ends-tasks.fa"
+entry main
+
+async function main(): Void {
+	do {
+		local direct: Int53 = call outer("direct")
+		call console.log("unreachable", direct)
+	} catch error: String {
+		call console.log("caught", error)
+	}
+	local task: Task<Int53 throws String> = start outer("task")
+	defer_drop(task, cancel)
+	call task.wait(task)
+	do {
+		local value: Int53 = call task.result(task)
+		call console.log("unreachable", value)
+	} catch error.1: String {
+		call console.log("caught", error.1)
+	}
+	local untaken: Task<Int53 throws String> = start outer("untaken")
+	defer_drop(untaken, cancel)
+	call task.wait(untaken)
+	call console.log("end")
+}
+
+async function outer(name: String): Int53 throws String {
+	local copy: String = name
+	defer_drop(copy, close)
+	local value: Int53 = call middle(name)
+	call console.log("unreachable", value)
+	return value
+}
+
+async function middle(name: String): Int53 throws String {
+	local child_name: String = concatenate("child of ", name)
+	local child: Task<Void> = start wait_forever(move(child_name))
+	defer_drop(child, cancel_child)
+	call task.yield()
+	local value: Int53 = call fail(name)
+	return value
+}
+
+async function fail(name: String): Int53 throws String {
+	call task.yield()
+	local error: String = concatenate("failure of ", name)
+	throw error
+}
+
+async function wait_forever(own name: String): Void {
+	defer_drop(name, close)
+	call console.log(name, "waits")
+	call time.sleep(100000)
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Int53 throws String>): Void {
+	call task.cancel(value)
+}
+
+function cancel_child(value: Task<Void>): Void {
+	call task.cancel(value)
+}

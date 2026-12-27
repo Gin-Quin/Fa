@@ -1,0 +1,101 @@
+-- prints: { name = "first", work = { task = <Task>, size = 1 } }
+-- prints: ["x", "y"] 2
+-- prints: Some text
+-- prints: none
+-- prints: 3 ["z!"]
+-- prints: destroy ["never", "taken"]
+-- prints: end
+file "tasks-in-values.fa"
+entry main
+
+async function main(): Void {
+	local size: Int53 = 1
+	local first: Task<Array<String>> = start make("x", "y")
+	local work: { task: Task<Array<String>>, size: Int53 } = record(move(first), size)
+	local job: { name: String, work: { task: Task<Array<String>>, size: Int53 } } = record("first", move(work))
+	call console.log(job)
+	call task.wait(job.work.task)
+	local names: Array<String>? = call task.result(job.work.task)
+	call console.log(names, 2)
+
+	local texts: Array<Task<String?>> = array()
+	local some: Task<String?> = start maybe("Some text")
+	call array.push(texts, move(some))
+	local nothing: Task<String?> = start maybe("")
+	call array.push(texts, move(nothing))
+	loop @0 {
+		local left: Int53 = length(texts)
+		local over: Boolean = equal(left, 0)
+		if over {
+			break @0
+		}
+		local ended: Int53 = call task.first(texts)
+		local text: String? = call task.result(texts[ended])
+		call console.log(text)
+		call array.delete(texts, ended)
+	}
+
+	local nested: Task<Task<{ count: Int53, names: Array<String> }>> = start starts("z") finalize cancel_inner
+	defer_drop(nested, cancel_outer)
+	call task.wait(nested)
+	local inner: Task<{ count: Int53, names: Array<String> }> = call task.result(nested)
+	defer_drop(inner, cancel_inner)
+	call task.wait(inner)
+	local result: { count: Int53, names: Array<String> } = call task.result(inner)
+	call console.log(result.count, result.names)
+
+	local never: Task<Array<String>> = start make("never", "taken") finalize destroy
+	defer_drop(never, cancel_make)
+	local other: Task<Task<{ count: Int53, names: Array<String> }>> = start starts("other") finalize cancel_inner
+	defer_drop(other, cancel_outer)
+	call task.wait(other)
+	call task.cancel(never)
+	call console.log("end")
+}
+
+function make(first: String, second: String): Array<String> {
+	local start_text: String = concatenate(first, "")
+	local names: Array<String> = array(start_text, second)
+	return names
+}
+
+async function maybe(text: String): String? {
+	local is_empty: Boolean = equal(text, "")
+	if is_empty {
+		call task.yield()
+		return none
+	}
+	local copy: String = concatenate(text, "")
+	return copy
+}
+
+async function starts(name: String): Task<{ count: Int53, names: Array<String> }> {
+	local inner: Task<{ count: Int53, names: Array<String> }> = start counted(name)
+	call task.yield()
+	return move(inner)
+}
+
+async function counted(name: String): { count: Int53, names: Array<String> } {
+	call task.yield()
+	call task.yield()
+	local shout: String = concatenate(name, "!")
+	local names: Array<String> = array(shout)
+	local result: { count: Int53, names: Array<String> } = record(3, move(names))
+	return result
+}
+
+function destroy(names: Array<String>): Void {
+	call console.log("destroy", names)
+}
+
+function cancel_make(value: Task<Array<String>>): Void {
+	call task.cancel(value)
+}
+
+function cancel_inner(value: Task<{ count: Int53, names: Array<String> }>): Void {
+	call task.cancel(value)
+}
+
+function cancel_outer(value: Task<Task<{ count: Int53, names: Array<String> }>>): Void {
+	call task.cancel(value)
+}

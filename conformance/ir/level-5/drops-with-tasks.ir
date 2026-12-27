@@ -1,0 +1,80 @@
+-- prints: works
+-- prints: cancels
+-- prints: close work
+-- prints: counts work
+-- prints: farewell work 4
+-- prints: never runs
+-- prints: cancelled true
+-- prints: close main
+-- prints: counts main
+-- prints: farewell main 4
+-- prints: never runs
+-- prints: detached work
+-- prints: detached main
+file "drops-with-tasks.fa"
+module 0: Array<Task<Void>>
+entry main
+
+-- A drop can cancel its own task, block the thread, and start tasks.
+async function main(): Void {
+	local tasks: Array<Task<Void>> = array()
+	expose tasks as module 0
+	defer_drain()
+	if true {
+		local name: String = "main"
+		defer_drop(name, close)
+		local work: Task<Void> = start works()
+		call array.push(tasks, move(work))
+		call task.yield()
+		call console.log("cancels")
+		call task.cancel(tasks[0])
+		local cancelled: Boolean = call task.is_cancelled(tasks[0])
+		call console.log("cancelled", cancelled)
+	}
+}
+
+async function works(): Void {
+	local name: String = "work"
+	defer_drop(name, close)
+	call console.log("works")
+	call time.sleep(100000)
+}
+
+function close(name: String): Void {
+	mut tasks: Array<Task<Void>> = module 0
+	call console.log("close", name)
+	call task.cancel(tasks[0])
+	block farewell(name)
+	local never: Task<Void> = start show("unreachable", name)
+	defer_drop(never, cancel)
+	start print("detached", name)
+	call console.log("never runs")
+}
+
+async function farewell(name: String): Void {
+	call task.yield()
+	local counting: Task<Int53> = start count(name)
+	call task.wait(counting)
+	local letters: Int53 = call task.result(counting)
+	call time.sleep(1)
+	call console.log("farewell", name, letters)
+}
+
+async function count(name: String): Int53 {
+	call task.yield()
+	call console.log("counts", name)
+	local letters: Int53 = length(name)
+	return letters
+}
+
+function show(first: String, second: String): Void {
+	call console.log(first, second)
+}
+
+function print(first: String, second: String): Void {
+	call console.log(first, second)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

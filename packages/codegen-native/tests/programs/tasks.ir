@@ -1,0 +1,37 @@
+-- prints: starts task 3
+-- prints: ends task 2
+-- prints: closes task
+-- prints: 5
+file "tasks.fa"
+entry main
+
+async function main(): Void {
+	local name: String = "task"
+	local work: Task<Int64> = start wait_twice(move(name), 3)
+	defer_drop(work, cancel)
+	call task.wait(work)
+	local value: Int64 = call task.result(work)
+	call console.log(value)
+}
+
+async function wait_twice(own name: String, count: Int64): Int64 {
+	defer_drop(name, close)
+	call console.log("starts", name, count)
+	call task.yield()
+	local others: Int64 = call pause()
+	call console.log("ends", name, others)
+	return 5
+}
+
+async function pause(): Int64 {
+	call time.sleep(1)
+	return 2
+}
+
+function close(name: String): Void {
+	call console.log("closes", name)
+}
+
+function cancel(value: Task<Int64>): Void {
+	call task.cancel(value)
+}

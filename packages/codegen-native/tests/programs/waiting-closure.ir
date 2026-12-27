@@ -1,0 +1,15 @@
+-- prints: 3
+file "waiting-closure.fa"
+entry main
+
+async function main(): Void {
+	local count: Int53 = 1
+	local set: Function<async (Int53): Void> = closure change(borrow(count))
+	call @set(3)
+	call console.log(count)
+}
+
+async function change(mut place: Int53?, value: Int53): Void {
+	call task.yield()
+	place = value
+}

@@ -1,0 +1,41 @@
+-- prints: child
+-- prints: destroy 7
+-- prints: child goes on
+-- prints: true
+file "cancel-ended-starts.fa"
+module 0: Array<Task<Int53>>
+module 1: Array<Task<Void>>
+entry main
+
+-- A task that has ended is cancelled at once, even by a task that it started.
+async function main(): Void {
+	local starters: Array<Task<Int53>> = array()
+	expose starters as module 0
+	local children: Array<Task<Void>> = array()
+	expose children as module 1
+	defer_drain()
+	local starter: Task<Int53> = start starts() finalize destroy
+	call array.push(starters, move(starter))
+	call task.wait(starters[0])
+	call task.wait(children[0])
+	local cancelled: Boolean = call task.is_cancelled(starters[0])
+	call console.log(cancelled)
+}
+
+function starts(): Int53 {
+	mut children: Array<Task<Void>> = module 1
+	local child: Task<Void> = start cancels()
+	call array.push(children, move(child))
+	return 7
+}
+
+function cancels(): Void {
+	call console.log("child")
+	mut starters: Array<Task<Int53>> = module 0
+	call task.cancel(starters[0])
+	call console.log("child goes on")
+}
+
+function destroy(number: Int53): Void {
+	call console.log("destroy", number)
+}

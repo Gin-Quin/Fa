@@ -1,0 +1,94 @@
+-- prints: [10] 1
+-- prints: [10, 20] 3
+-- prints: caught 3 is too much
+-- prints: [10, 20] 3
+-- prints: item 1 of 2
+-- prints: item 2 of 2
+-- prints: task ends 3
+-- prints: cancelled 4
+file "waiting-closures.fa"
+entry main
+
+-- `total` and `count` are lent to parameters of another type, for longer than one turn.
+async function main(): Void {
+	local count: Int53 = 0
+	local items: Array<Int53> = array()
+	local keep: Function<async (Int53): Int53 throws String> = closure add_item(borrow(count), borrow(items))
+	do {
+		local first: Int53 = call @keep(1)
+		call console.log(items, first)
+		local second: Int53 = call @keep(2)
+		call console.log(items, second)
+		local third: Int53 = call @keep(3)
+		call console.log("unreachable", third)
+	} catch error: String {
+		call console.log("caught", error)
+	}
+	call console.log(items, count)
+
+	local show: Function<async (Int53): Void> = closure show_item("item", items)
+	local walk: Task<Int53> = start each(items, show)
+	call task.wait(walk)
+	local ended: Int53 = call task.result(walk)
+	call console.log("task ends", ended)
+
+	local endless: Task<Void> = start count_forever(borrow(count))
+	call task.yield()
+	call task.cancel(endless)
+	call console.log("cancelled", count)
+}
+
+async function add_item(mut total: Int53?, mut items: Array<Int53>, value: Int53): Int53 throws String {
+	call task.yield()
+	local is_third: Boolean = equal(value, 3)
+	if is_third {
+		throw "3 is too much"
+	}
+	local item: Int53 = multiply(value, 10)
+	call array.push(items, item)
+	call task.yield()
+	local is_known: Boolean = is(total, Int53)
+	if is_known {
+		local known: Int53 = total
+		local sum: Int53 = add(known, value)
+		total = sum
+		return sum
+	}
+	return 0
+}
+
+async function show_item(name: String, items: Array<Int53>, position: Int53): Void {
+	call task.yield()
+	local count: Int53 = length(items)
+	call console.log(name, position, "of", count)
+}
+
+async function each(items: Array<Int53>, visit: Function<async (Int53): Void>): Int53 {
+	local position: Int53 = 0
+	loop @0 {
+		position = add(position, 1)
+		local count: Int53 = length(items)
+		local over: Boolean = less(count, position)
+		if over {
+			return position
+		}
+		call @visit(position)
+	}
+}
+
+async function count_forever(mut count: Int53): Void {
+	local step: Function<async (Int53): Void> = closure add_later(borrow(count))
+	loop @0 {
+		call @step(1)
+	}
+}
+
+async function add_later(mut count: Int53?, value: Int53): Void {
+	local is_known: Boolean = is(count, Int53)
+	if is_known {
+		local known: Int53 = count
+		local sum: Int53 = add(known, value)
+		count = sum
+	}
+	call time.sleep(100000)
+}

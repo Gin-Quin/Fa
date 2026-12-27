@@ -1,0 +1,56 @@
+-- prints: main ends
+-- prints: short ends
+-- prints: late ends
+-- prints: extra false
+-- prints: close true
+file "drain-again.fa"
+entry main
+
+-- The last detached task ends just before `late` starts another one, and both turns come before
+-- that of the entry.
+async function main(): Void {
+	defer_drain()
+	local name: String = "close"
+	defer_drop(name, close)
+	defer_drain()
+	start short()
+	local late: Task<Void> = start later()
+	defer_drop(late, cancel)
+	defer_drain()
+	call console.log("main ends")
+}
+
+async function short(): Void {
+	call pause()
+	call console.log("short ends")
+}
+
+async function later(): Void {
+	call pause()
+	start extra()
+	call console.log("late ends")
+}
+
+-- Waits for the end of the ready queue.
+async function pause(): Void {
+	local child: Task<Void> = start nothing()
+	call task.wait(child)
+}
+
+function nothing(): Void {
+	return
+}
+
+function extra(): Void {
+	local closing: Boolean = call task.is_closing()
+	call console.log("extra", closing)
+}
+
+function close(name: String): Void {
+	local closing: Boolean = call task.is_closing()
+	call console.log(name, closing)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

@@ -1,0 +1,57 @@
+-- prints: close name
+-- prints: close pair { left = "left", right = "right" }
+-- prints: cancelled
+-- prints: keeps name { left = "left", right = "right" } ["one"] kept
+-- prints: close name
+-- prints: close pair { left = "left", right = "right" }
+-- prints: gives name
+-- prints: done
+file "cancel-across-files.fa"
+entry main
+
+-- Another file destroys the arguments of a call that never runs.
+async function main(): Void {
+	local cancelled: Task<Void> = call starts()
+	call task.cancel(cancelled)
+	call console.log("cancelled")
+	local runs: Task<Void> = call starts()
+	call task.wait(runs)
+	local kept: Task<String> = start gives("name")
+	call task.wait(kept)
+	local text: String = call task.result(kept)
+	call console.log(text)
+	local never: Task<String> = start gives("name")
+	call task.cancel(never)
+	call console.log("done")
+}
+
+function starts(): Task<Void> {
+	local name: String = concatenate("na", "me")
+	local pair: { left: String, right: String } = record("left", "right")
+	local list: Array<String> = array("one")
+	local maybe: String? = concatenate("ke", "pt")
+	local task: Task<Void> = start keeps(move(name), move(pair), move(list), move(maybe))
+	return move(task)
+}
+
+file "other.fa"
+
+async function keeps(own name: String, own pair: { left: String, right: String }, own list: Array<String>, own maybe: String?): Void {
+	defer_drop(pair, close_pair)
+	defer_drop(name, close)
+	call task.yield()
+	call console.log("keeps", name, pair, list, maybe)
+}
+
+function gives(own name: String): String {
+	local text: String = concatenate("gives ", name)
+	return text
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function close_pair(pair: { left: String, right: String }): Void {
+	call console.log("close pair", pair)
+}

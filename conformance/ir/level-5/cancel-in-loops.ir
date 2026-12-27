@@ -1,0 +1,93 @@
+-- prints: a: close try 1
+-- prints: a: caught again 1
+-- prints: a: close catch 1
+-- prints: a: close round 1
+-- prints: a: deep ["a!", "a!"]
+-- prints: cancel in deep
+-- prints: a: close deep
+-- prints: a: close try 2
+-- prints: a: close round 2
+-- prints: a: close
+-- prints: b: close try 1
+-- prints: b: caught again 1
+-- prints: cancel in catch
+-- prints: b: close catch 1
+-- prints: b: close round 1
+-- prints: b: close
+-- prints: end
+file "cancel-in-loops.fa"
+entry main
+
+async function main(): Void {
+	local first: Task<Void throws String> = start work("a")
+	defer_drop(first, cancel)
+	call task.yield()
+	call task.yield()
+	call console.log("cancel in deep")
+	call task.cancel(first)
+	local second: Task<Void throws String> = start work("b")
+	defer_drop(second, cancel)
+	call task.yield()
+	call console.log("cancel in catch")
+	call task.cancel(second)
+	call console.log("end")
+}
+
+async function work(own name: String): Void throws String {
+	local end: String = concatenate(name, ": close")
+	defer_drop(end, close)
+	local shout: String = concatenate(name, "!")
+	local shouts: Array<String> = array()
+	local round: Int53 = 0
+	loop @0 {
+		round = add(round, 1)
+		call array.push(shouts, shout)
+		local of_round: String = call named(name, "round", round)
+		defer_drop(of_round, close)
+		do {
+			local of_try: String = call named(name, "try", round)
+			defer_drop(of_try, close)
+			local is_second: Boolean = equal(round, 2)
+			if is_second {
+				call deep(name, shouts)
+			}
+			throw "again"
+		} catch error: String {
+			local caught: String = concatenate(name, ": caught")
+			call console.log(caught, error, round)
+			local of_catch: String = call named(name, "catch", round)
+			defer_drop(of_catch, close)
+			call task.yield()
+		}
+	}
+}
+
+async function deep(name: String, shouts: Array<String>): Void throws String {
+	local text: String = concatenate(name, ": close deep")
+	defer_drop(text, close)
+	local start_text: String = concatenate(name, ": deep")
+	call console.log(start_text, shouts)
+	do {
+		call time.sleep(100000)
+		throw "never"
+	} catch error: String {
+		call console.log("a handler never runs", error)
+	}
+}
+
+function named(name: String, place: String, round: Int53): String {
+	local start_text: String = concatenate(name, ": close ")
+	local middle: String = concatenate(start_text, place)
+	local with_space: String = concatenate(middle, " ")
+	local number: String = to_text(round)
+	local text: String = concatenate(with_space, number)
+	return text
+}
+
+function close(text: String): Void {
+	call console.log(text)
+}
+
+function cancel(value: Task<Void throws String>): Void {
+	call task.cancel(value)
+}

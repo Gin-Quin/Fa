@@ -194,7 +194,7 @@ The runtime calls one generated function, which runs the entry and gives the sta
 
 The task of an async entry opens before the call. The turns then go on until it has ended.
 
-A module value is a global place. The local that the entry [exposes](intermediate-representation.md#26-statements) has its slot there from its declaration, so a read of the module value is a plain read. The entry releases it like its other locals.
+A module value is a global place. The local that the entry [exposes](intermediate-representation.md#26-statements) has its slot there from its declaration, so a read of the module value is a plain read. The entry releases it after everything else, because the detached tasks can read it until they end.
 
 ## 5. Ownership
 

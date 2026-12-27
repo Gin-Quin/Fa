@@ -7,7 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 use fa_ir::{Builtin, Call, FunctionId, Integer, Operand, Start, Statement};
 
@@ -57,7 +57,8 @@ enum Way {
 
 /// The task that waits for others. It becomes ready once, and ignores the ends that follow.
 struct Wait<'run> {
-	task: Weak<Task<'run>>,
+	/// No handle keeps a detached task.
+	task: Rc<Task<'run>>,
 	/// The successes still to come. A failure or a cancellation ends the wait at once.
 	successes: Cell<usize>,
 }
@@ -198,7 +199,7 @@ impl<'run> Scheduler<'run> {
 				Way::Failed | Way::Cancelled => 0,
 			};
 			if wait.successes.replace(left) > 0 && left == 0 {
-				self.ready.extend(wait.task.upgrade());
+				self.ready.push_back(wait.task.clone());
 			}
 		}
 	}
@@ -476,7 +477,7 @@ impl<'run> Frame<'run> {
 		}
 		let living = waited.iter().filter(|task| task.end().is_none()).count();
 		let wait = Rc::new(Wait {
-			task: Rc::downgrade(&tasks.current()),
+			task: tasks.current(),
 			successes: Cell::new(if failures { living } else { 1 }),
 		});
 		for task in waited {

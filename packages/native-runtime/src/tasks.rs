@@ -676,16 +676,181 @@ pub(crate) fn forget() {
 
 #[cfg(test)]
 mod tests {
+	extern crate std;
+
+	use core::cell::RefCell;
+	use std::boxed::Box;
+	use std::vec;
+
 	use super::*;
+
+	static NOTHING: Outcome = Outcome {
+		size: 0,
+		release_result: None,
+		release_error: None,
+		finalize: None,
+	};
+
+	/// A coroutine written by hand: its body says whether it waits.
+	#[repr(C)]
+	struct Script {
+		frame: Frame,
+		body: Box<dyn FnMut(*mut Frame) -> bool>,
+	}
+
+	unsafe extern "C" fn resume(frame: *mut Frame) {
+		let script = frame.cast::<Script>();
+		// SAFETY: `script` made this frame, which ends once.
+		unsafe {
+			if !((*script).body)(frame) {
+				fa_task_return(null_mut());
+				destroy(frame);
+			}
+		}
+	}
+
+	unsafe extern "C" fn destroy(frame: *mut Frame) {
+		// SAFETY: as above.
+		drop(unsafe { Box::from_raw(frame.cast::<Script>()) });
+	}
+
+	fn script(body: impl FnMut(*mut Frame) -> bool + 'static) -> *mut Frame {
+		let frame = Frame {
+			resume,
+			destroy,
+			caller: null_mut(),
+		};
+		let body = Box::new(body);
+		Box::into_raw(Box::new(Script { frame, body })).cast()
+	}
+
+	/// What the tasks of a test do, in order.
+	type Journal = Rc<RefCell<Vec<&'static str>>>;
+
+	/// Writes a word when the frame that holds it ends.
+	struct Drops(Journal, &'static str);
+
+	impl Drop for Drops {
+		fn drop(&mut self) {
+			self.0.borrow_mut().push(self.1);
+		}
+	}
+
+	/// Runs a program whose entry is `body`, from its first turn.
+	fn run(body: impl FnMut(*mut Frame) -> bool + 'static) {
+		fa_open_tasks();
+		let entry = script(body);
+		// SAFETY: the entry starts as a task does, without the executor.
+		unsafe { resume(entry) };
+		assert!(fa_run_tasks().is_null());
+		drop(TASKS.with(|tasks| core::mem::replace(tasks, Tasks::new())));
+	}
+
+	/// All in one test: the tasks of a program belong to one thread.
+	#[test]
+	fn tasks_take_turns_and_leave_their_frames() {
+		turns();
+		sleeps();
+		cancellation();
+	}
+
+	fn turns() {
+		let journal = Journal::default();
+		let start = |words: [&'static str; 2]| {
+			let journal = journal.clone();
+			let mut words = words.into_iter();
+			let body = move |frame| {
+				journal.borrow_mut().push(words.next().expect("a turn"));
+				words.len() > 0 && fa_task_yield(frame)
+			};
+			fa_task_start(script(body), &NOTHING, false)
+		};
+		let tasks = [start(["a", "c"]), start(["b", "d"])];
+		let mut left = vec![tasks[1], tasks[0]];
+		run(move |frame| {
+			while let Some(task) = left.pop() {
+				// SAFETY: the handles live until the end of the test.
+				if unsafe { fa_task_wait(task, frame) } {
+					return true;
+				}
+			}
+			false
+		});
+		assert_eq!(*journal.borrow(), ["a", "b", "c", "d"]);
+		for task in tasks {
+			// SAFETY: the last use of the handle.
+			unsafe { fa_task_release(task) };
+		}
+	}
+
+	fn sleeps() {
+		let journal = Journal::default();
+		let inner = journal.clone();
+		run(move |frame| {
+			let turn = inner.borrow().len();
+			let sleep = |word, duration| {
+				let journal = inner.clone();
+				let mut is_first = true;
+				let body = move |frame| {
+					if core::mem::take(&mut is_first) {
+						return fa_task_sleep(duration, frame);
+					}
+					journal.borrow_mut().push(word);
+					false
+				};
+				fa_task_start(script(body), &NOTHING, true);
+			};
+			if turn == 0 {
+				sleep("long", 4);
+				sleep("short", 1);
+				sleep("past", -5);
+			}
+			fa_task_drain(frame)
+		});
+		assert_eq!(*journal.borrow(), ["past", "short", "long"]);
+	}
+
+	fn cancellation() {
+		let journal = Journal::default();
+		let inner = Drops(journal.clone(), "inner");
+		let outer = Drops(journal.clone(), "outer");
+		let callee = script(move |frame| {
+			let _ = &inner;
+			fa_task_sleep(i64::MAX, frame)
+		});
+		let caller = script(move |frame| {
+			let _ = &outer;
+			// SAFETY: a call that waits, as generated code writes it.
+			unsafe {
+				resume(callee);
+				fa_task_await(frame);
+			}
+			true
+		});
+		let task = fa_task_start(caller, &NOTHING, false);
+		let entry = journal.clone();
+		let mut is_first = true;
+		run(move |frame| {
+			if core::mem::take(&mut is_first) {
+				return fa_task_yield(frame);
+			}
+			// SAFETY: the handle lives until the end of the test.
+			unsafe {
+				assert!(!fa_task_is_cancelled(task));
+				fa_task_cancel(task);
+				assert!(fa_task_is_cancelled(task));
+				assert!(!fa_task_wait(task, frame));
+			}
+			entry.borrow_mut().push("cancelled");
+			false
+		});
+		assert_eq!(*journal.borrow(), ["inner", "outer", "cancelled"]);
+		// SAFETY: the last use of the handle.
+		unsafe { fa_task_release(task) };
+	}
 
 	#[test]
 	fn a_long_chain_of_starters_does_not_use_the_stack() {
-		static NOTHING: Outcome = Outcome {
-			size: 0,
-			release_result: None,
-			release_error: None,
-			finalize: None,
-		};
 		let mut task = Task::new(&NOTHING, None, false);
 		let first = task.clone();
 		for _ in 0..1_000_000 {

@@ -6,6 +6,20 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-27
 
+### Generic callbacks in loops
+
+**Checkpoint** `16cf60b25` · Rust formatting and Clippy passed · 991 tests passed
+
+Random changes of the programs of the conformance suite, compared between two compilers, led to three defects of the checker. The first one accepted a wrong program.
+
+| Program | Before | Now |
+| --- | --- | --- |
+| [A generic callback or local function in a loop](../packages/checker/tests/cases/generics/callbacks-in-loops.fa) that reads a local of the loop | Checked with the facts of the first pass only, so it could store 200 in an `Int8` | Checked again with the facts of each pass |
+| [A recursive function](../packages/checker/tests/depth.rs) that passes itself a generic callback | Checked without end | `E-LIMIT-1` |
+| [A body that asks for two new instances of itself](../packages/checker/tests/depth.rs) | Checked until memory ran out | `E-LIMIT-1` |
+
+The new compiler gives the same diagnostics and the same IR as the last one on 12,826 files, legacy programs included.
+
 ### Generic code and aliases
 
 **Checkpoint** `ea116ce97` · Rust formatting and Clippy passed · 990 tests passed

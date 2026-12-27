@@ -4,7 +4,7 @@
 
 use fa_ir::{Callee, Function, Kind, Local, LocalId, Operand, PathStep, Place, Statement, Value};
 
-use super::flow::Flow;
+use super::flow::{Flow, Point};
 use super::value;
 
 #[derive(Default)]
@@ -92,10 +92,7 @@ impl Places {
 				alias,
 			});
 			for key in place.indices().filter_map(Operand::place) {
-				access.reads.push(Read {
-					place: self.resolve(key),
-					alias: None,
-				});
+				access.reads.push(Read::of(&self.resolve(key)));
 			}
 		};
 		match statement {
@@ -170,11 +167,22 @@ pub(super) fn reads(statement: &Statement) -> Vec<&Operand> {
 pub(super) struct Access {
 	pub reads: Vec<Read>,
 	pub writes: Option<Place>,
+	/// What the closures of a call read while it runs, with the point where each one captures it.
+	pub captured: Vec<(Place, Point)>,
 }
 
 pub(super) struct Read {
 	pub place: Place,
 	pub alias: Option<LocalId>,
+}
+
+impl Read {
+	pub fn of(place: &Place) -> Self {
+		Self {
+			place: place.clone(),
+			alias: None,
+		}
+	}
 }
 
 pub(super) fn contains(outer: &Place, inner: &Place) -> bool {

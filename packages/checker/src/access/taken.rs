@@ -60,7 +60,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A type argument never changes who owns a parameter: the type must hold a task by itself.
-	fn takes_always(&mut self, start: &mut Body<'tree>, written: usize) -> bool {
+	pub(crate) fn takes_always(&mut self, start: &mut Body<'tree>, written: usize) -> bool {
 		let plain = |ty| {
 			if self.types.takes(ty) {
 				Type::Boolean

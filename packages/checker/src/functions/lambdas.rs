@@ -161,6 +161,7 @@ impl<'tree> Checker<'tree> {
 			syntax::View::Function { name, .. } => Some(name),
 			_ => None,
 		};
+		let is_started = matches!(syntax::view(self.tree, index), syntax::View::Do(_));
 		let named_block = name.is_some()
 			&& matches!(
 				syntax::view(self.tree, signature.body),
@@ -217,7 +218,6 @@ impl<'tree> Checker<'tree> {
 			&& name.is_none()
 		{
 			// The code around a `start do` runs its effects.
-			let is_started = matches!(syntax::view(self.tree, index), syntax::View::Do(_));
 			body.access.infer = is_started || outer.access.captures.borrowed == Some(index);
 			body.access.infer_requirements = body.access.infer
 				|| !matches!(
@@ -367,10 +367,12 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
-				if escapes && let Some(code) = outer.facts.references.module_risk(outer, local) {
+				if (escapes || is_started)
+					&& let Some(code) = outer.facts.references.module_risk(outer, local)
+				{
 					self.error(
 						code,
-						"This closure may outlive the selected module element. Obtain it inside the closure",
+						"The selected module element may change before this code ends. Obtain it inside the code",
 						span,
 					);
 					return None;

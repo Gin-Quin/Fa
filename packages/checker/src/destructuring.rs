@@ -14,6 +14,7 @@ use crate::facts::Proof;
 use crate::functions::DefaultArgument;
 use crate::indices::Bounds;
 use crate::intervals::Interval;
+use crate::iteration::place_root;
 use crate::scopes::{Body, LocalKind};
 use crate::statements;
 use crate::syntax::{self, BindingPattern, Member, Parameter, View};
@@ -36,6 +37,8 @@ pub struct Bindings {
 	has_array: bool,
 	stored_structures: usize,
 	context: Context,
+	/// The function owns the parameter, with the parts that the pattern names.
+	is_taken: bool,
 }
 
 impl Bindings {
@@ -47,6 +50,7 @@ impl Bindings {
 			has_array: false,
 			stored_structures: 0,
 			context,
+			is_taken: false,
 			kind,
 		}
 	}
@@ -191,7 +195,7 @@ impl<'tree> Checker<'tree> {
 		let before = bindings.stored_structures;
 		// Only a declaration stores its parts. The others name them in place.
 		let source = if bindings.context != Context::Declaration
-			&& crate::iteration::place_root(&value.expression).is_some()
+			&& place_root(&value.expression).is_some()
 		{
 			value
 		} else {
@@ -243,7 +247,12 @@ impl<'tree> Checker<'tree> {
 		}
 		// The parts of a parameter or a match stay in their owner.
 		let kind = match bindings.context {
-			Context::Parameter if category != Category::Ordinary => LocalKind::Binding,
+			Context::Parameter
+				if category != Category::Ordinary
+					&& !(bindings.is_taken && place_root(&value.expression).is_none()) =>
+			{
+				LocalKind::Binding
+			}
 			Context::Branch if self.matched_in_place(&value) => LocalKind::Binding,
 			_ => bindings.kind,
 		};
@@ -488,7 +497,7 @@ impl<'tree> Checker<'tree> {
 			(Some(mut value), Some(default)) if value.value_type().is_optional() => {
 				// The caller keeps the parts of its argument. One that a default
 				// can replace is a copy, like the rest of the pattern.
-				if bindings.context == Context::Parameter {
+				if bindings.context == Context::Parameter && !bindings.is_taken {
 					match self.types.ownership(value.value_type()) {
 						Category::Ordinary => {}
 						Category::Structure => value = value.copied(),
@@ -659,6 +668,7 @@ impl<'tree> Checker<'tree> {
 			}
 			let value = self.local_value(body, LocalId(position as u32), self.span(index))?;
 			let mut bindings = Bindings::new(LocalKind::Let, Context::Parameter);
+			bindings.is_taken = body.access.interface.takes(position);
 			body.hidden_parameters = position + 1..parameters.len();
 			let bound = match parameter {
 				Parameter::Destructured { pattern, .. } => {

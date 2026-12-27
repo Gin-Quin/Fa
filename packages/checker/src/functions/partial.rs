@@ -459,6 +459,7 @@ impl<'tree> Checker<'tree> {
 				arguments,
 			};
 			body.is_async = source.is_async;
+			body.access.interface = (*source.contract.access).clone();
 			let mut call = self.awaited(Value::new(kind, source.result, span));
 			call.effects = Effects::effect(false, source.result != Type::Never);
 			let function = self.generated_function(

@@ -14,7 +14,7 @@ use crate::checked::{
 use crate::codes;
 use crate::contracts::Contract;
 use crate::iteration::{overlaps, place_root};
-use crate::scopes::{Body, Started};
+use crate::scopes::{Body, LocalKind, Started};
 use crate::syntax::{self, Step, View};
 use crate::values::{Effects, Value, Wants};
 
@@ -28,6 +28,8 @@ struct Launch {
 	started: Started,
 	/// The values computed for the task, which move into it.
 	owned: Vec<LocalId>,
+	/// The other values that the call takes.
+	taken: Vec<LocalId>,
 	/// The names for places inside these values. The task gives them again.
 	steps: Vec<Statement>,
 }
@@ -109,6 +111,7 @@ impl<'tree> Checker<'tree> {
 			is_detached,
 			started,
 			owned: Vec::new(),
+			taken: Vec::new(),
 			steps: Vec::new(),
 		};
 		let mut expression = self.launch(body, value.expression, &mut launch)?;
@@ -214,6 +217,9 @@ impl<'tree> Checker<'tree> {
 					*then_block = none.into_block().block;
 					expression.value_type = self.optional(ty);
 				} else {
+					if is_optional {
+						then_block.result = None;
+					}
 					expression.value_type = ty;
 				}
 				Some(expression)
@@ -235,7 +241,7 @@ impl<'tree> Checker<'tree> {
 				_ => return None,
 			},
 		};
-		block.statements.retain(|step| match step {
+		block.statements.retain_mut(|step| match step {
 			Statement::Declare { local, value } => {
 				if !self.is_copied(value.value_type) && body.closure(*local).is_none() {
 					task.owned.push(*local);
@@ -247,6 +253,8 @@ impl<'tree> Checker<'tree> {
 				let is_owned = root.is_some_and(|root| task.owns(root));
 				if is_owned {
 					task.steps.push(step.clone());
+				} else if task.is_detached {
+					*step = moved(body, step);
 				}
 				!is_owned
 			}
@@ -361,6 +369,11 @@ impl<'tree> Checker<'tree> {
 			{
 				self.bind_operand(body, (argument, ty, is_changed), steps, task)?;
 			}
+			if let ExpressionKind::Local(local) = argument.kind
+				&& access.as_ref().is_some_and(|access| access.takes(position))
+			{
+				task.taken.push(local);
+			}
 			if task.is_detached
 				&& access
 					.as_ref()
@@ -426,8 +439,15 @@ impl<'tree> Checker<'tree> {
 				task.owned.push(local);
 			}
 			local
+		} else if !task.is_detached && self.matched_in_place(&value) {
+			self.lend_place(body, value, steps)?
 		} else {
-			let local = self.bind_argument(body, parameter.unwrap_or(ty), value, steps)?;
+			// A unique value moves whole. The call in the task then lends the parts that it needs.
+			let declared = match self.types.ownership(ty) {
+				Category::Unique => ty,
+				_ => parameter.unwrap_or(ty),
+			};
+			let local = self.bind_argument(body, declared, value, steps)?;
 			if !self.is_copied(ty) {
 				task.owned.push(local);
 			}
@@ -517,7 +537,13 @@ impl<'tree> Checker<'tree> {
 				inputs.insert(local);
 				continue;
 			};
-			pending.extend(closure.free_locals());
+			let captured = closure.free_locals();
+			let is_variable = |id: &LocalId| body.locals[id.0 as usize].kind == LocalKind::Mutable;
+			if captured.iter().any(is_variable) {
+				body.started_functions.push((local, span));
+			}
+			let closure = &body.closures[&local];
+			pending.extend(captured);
 			functions.insert(
 				local,
 				Statement::Declare {
@@ -540,8 +566,9 @@ impl<'tree> Checker<'tree> {
 		for &id in &inputs {
 			let local = &mut locals[id.0 as usize];
 			let (root, paths) = body.expand_paths(&self.types, id, &[]);
-			local.is_taken =
-				task.owned.contains(&id) || task.is_detached && !self.is_copied(local.value_type);
+			local.is_taken = task.owned.contains(&id)
+				|| task.taken.contains(&id)
+				|| task.is_detached && !self.is_copied(local.value_type);
 			let is_changed = task.started.writes.iter().any(|(changed, path)| {
 				*changed == root && paths.iter().any(|lent| overlaps(path, lent))
 			});
@@ -569,6 +596,20 @@ impl<'tree> Checker<'tree> {
 			arguments,
 		};
 		Some(Value::new(kind, result, span).expression)
+	}
+}
+
+/// A detached task borrows nothing: it receives the value of the place.
+fn moved(body: &mut Body, borrow: &Statement) -> Statement {
+	let Statement::Borrow { local, value, .. } = borrow else {
+		unreachable!("a name for a place")
+	};
+	let state = &mut body.locals[local.0 as usize];
+	state.kind = LocalKind::Let;
+	state.item_of = None;
+	Statement::Declare {
+		local: *local,
+		value: value.clone(),
 	}
 }
 

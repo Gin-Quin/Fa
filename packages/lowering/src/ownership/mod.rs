@@ -18,7 +18,8 @@ use std::sync::Arc;
 use fa_checker::checked::{self, Category, Types};
 use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
 use fa_ir::{
-	Block, Builtin, Callee, Function, LocalId, Operand, Ownership, Place, Statement, Type, Value,
+	Block, Builtin, Callee, Function, FunctionId, LocalId, Operand, Ownership, Place, Statement,
+	Type, Value,
 };
 
 use flow::{Flow, Point};
@@ -32,15 +33,17 @@ use crate::assembly::Assembly;
 pub(super) struct Contracts {
 	/// It only calls or lends this callback.
 	lent: Vec<Vec<bool>>,
-	/// It owns this value.
-	taken: Vec<Vec<bool>>,
+	/// The type of the value that it owns.
+	taken: Vec<Vec<Option<checked::Type>>>,
 }
 
 impl Contracts {
 	pub(super) fn new(functions: &[checked::Function]) -> Self {
 		let taken = |function: &checked::Function| {
 			let inputs = function.inputs();
-			inputs.map(|input| input.is_taken).collect()
+			inputs
+				.map(|input| input.is_taken.then_some(input.value_type))
+				.collect()
 		};
 		Self {
 			lent: functions.iter().map(checked::Function::lent).collect(),
@@ -52,10 +55,14 @@ impl Contracts {
 		matches!(callee, Callee::Function(id) if self.lent[id.index()].get(index) == Some(&true))
 	}
 
+	fn owned(&self, function: FunctionId, index: usize) -> Option<checked::Type> {
+		self.taken[function.index()].get(index).copied().flatten()
+	}
+
 	/// Whether the code that this statement runs owns the argument.
 	fn takes(&self, caller: &Function, statement: &Statement, index: usize) -> bool {
 		match called(statement) {
-			Some(Callee::Function(id)) => self.taken[id.index()].get(index) == Some(&true),
+			Some(Callee::Function(id)) => self.owned(id, index).is_some(),
 			Some(Callee::Indirect(local)) => caller
 				.signature(local)
 				.parameters
@@ -395,6 +402,9 @@ impl Analysis<'_> {
 		let owner = self.function.local(place.local);
 		let mut unit = place.clone();
 		places::whole_collection(&mut unit);
+		if matches!(step, Statement::Start(_)) && owner.ownership != Ownership::Owned {
+			return Err(self.lent_to_detached(place, span));
+		}
 		if self.slot(place).1
 			|| self.places.modules[place.local.index()]
 			|| owner.ownership != Ownership::Owned
@@ -409,6 +419,10 @@ impl Analysis<'_> {
 				&& matches!(input, Operand::Place(p) if overlap(&unit, p)
 					&& self.category(p, self.notes.statements[here].input(i)) != Category::Ordinary)
 		});
+		let mut captured = self.accesses[here].captured.iter();
+		if let Some(&(_, reader)) = captured.find(|(read, _)| overlap(read, &unit)) {
+			return Err(self.used_after_move(place, span, unique, reader, None));
+		}
 		if let Some(lent) = self.lent_with(step, &unit) {
 			return Err(self.taken_with(place, lent, span));
 		}
@@ -466,7 +480,7 @@ impl Analysis<'_> {
 		Diagnostic::error(message, span).with_code(codes::ARGUMENT_ALIAS)
 	}
 
-	/// Report at the later use, with the move beside it.
+	/// Report at the later use, with the move beside it. The next round of a loop has no source.
 	fn used_after_move(
 		&self,
 		place: &Place,
@@ -475,6 +489,10 @@ impl Analysis<'_> {
 		reader: Point,
 		alias: Option<LocalId>,
 	) -> Diagnostic {
+		let used = self.notes.statements[reader].span();
+		if used.end == 0 {
+			return self.cannot_take(place, moved, unique);
+		}
 		let name = places::name(self.function, place);
 		let position = self.map.line_col(moved.start);
 		let line = position.map_or(0, |(line, _)| line + 1);
@@ -499,7 +517,7 @@ impl Analysis<'_> {
 				format!("`{name}` may have moved on line {line}. {fix}"),
 			)
 		};
-		Diagnostic::error(message, self.notes.statements[reader].span())
+		Diagnostic::error(message, used)
 			.with_code(code)
 			.with_related(moved, format!("`{name}` moves here"))
 	}
@@ -525,6 +543,14 @@ impl Analysis<'_> {
 			)
 		};
 		Diagnostic::error(message, span).with_code(codes::REQUIRED_COPY)
+	}
+
+	fn lent_to_detached(&self, place: &Place, span: SourceSpan) -> Diagnostic {
+		let name = places::name(self.function, place);
+		let message = format!(
+			"A task that nothing keeps can't use `{name}`. Keep the task and await it, or give it a value that it owns"
+		);
+		Diagnostic::error(message, span).with_code(codes::DETACHED_LOAN)
 	}
 
 	fn unique_copy(&self, place: &Place, span: SourceSpan) -> Diagnostic {

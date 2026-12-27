@@ -698,11 +698,26 @@ impl Builder<'_> {
 		value: &Expression,
 	) -> Option<Place> {
 		let binding = &self.source[local.0 as usize];
+		// The functions that a call runs cannot reach the owner that it takes: only the evaluation
+		// of the other arguments comes before the move.
+		let is_unique =
+			self.context.types.ownership(binding.value_type) == checked::Category::Unique;
+		let is_written = |subject| {
+			let written = self.same_root(subject);
+			if is_unique {
+				let mut arguments = block.statements.iter();
+				return arguments.any(|statement| match statement {
+					checked::Statement::Declare { value, .. } => self.writes(value, &written),
+					_ => false,
+				});
+			}
+			self.block_writes(block, &written)
+		};
 		// Nothing can replace a place before the last use of a name for it.
 		if binding.is_binding
 			&& (binding.item_of.is_some()
 				|| !order::depends_on(value, &|subject| {
-					!self.is_fixed(subject) && self.block_writes(block, &self.same_root(subject))
+					!self.is_fixed(subject) && is_written(subject)
 				})) {
 			let place = self.place(value);
 			// A scalar operation needs its narrowed operand type. Keep a union

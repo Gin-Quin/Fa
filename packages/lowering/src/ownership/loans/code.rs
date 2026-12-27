@@ -197,7 +197,7 @@ impl<'ir> Code<'ir> {
 		*next
 	}
 
-	/// A local that always gives its value away has nothing to drop: it ends there.
+	/// A local that always gives its tasks away has nothing to drop: it ends there.
 	fn end_transfers(&mut self) {
 		let mut is_dropped = vec![false; self.scopes.len()];
 		for step in &self.flow.steps {
@@ -210,6 +210,7 @@ impl<'ir> Code<'ir> {
 				if let Operand::Move(place) = input
 					&& place.path.is_empty()
 					&& !is_dropped[place.local.index()]
+					&& tasks(&self.function.local(place.local).value_type) > 0
 				{
 					self.scopes[place.local.index()].end = point;
 				}

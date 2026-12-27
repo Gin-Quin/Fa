@@ -291,6 +291,8 @@ impl<'ir> Walk<'_, 'ir> {
 			for loan in loans {
 				match self.translate(here, loan, id, arguments, state) {
 					Some(loans) => self.keep(here, Destination::Holder(holder), loans, state),
+					// The code that gives this task to an unknown function keeps it already.
+					None if matches!(loan, Loan::Held(_)) => {}
 					None => self.refusals.push(Refusal {
 						problem: Problem::Outlived,
 						point: here,

@@ -1,0 +1,28 @@
+-- A function that can fail needs a parameter that says it, once a task can call it.
+type BadValue = Errors { Late }
+function late = (value: Integer): Integer throws BadValue => {
+	if value > 0 { throw BadValue.Late }
+	value
+}
+async function run = (step: (Integer) => Integer): Integer => step(1)
+async function relay = (step: (Integer) => Integer): Integer => await start run(step)
+async function block = (step: (Integer) => Integer): Integer => {
+	let task = start do { step(1) }
+	await task
+}
+function begin = (step: (Integer) => Integer): Task<Integer> => start run(step)
+async function deep = (step: (Integer) => Integer): Integer => await relay(step)
+async function inner = (step: (Integer) => Integer): Integer => {
+	async function wrapped = (value: Integer): Integer => await start run((n) => step(n) + value)
+	await wrapped(1)
+}
+async function main = () => {
+	console.log(await run(late) catch _ => 1)
+	console.log(await relay(late) catch _ => 2) -- error: E-ERR-3
+	console.log(await block(late) catch _ => 3) -- error: E-ERR-3
+	console.log(await deep(late) catch _ => 4) -- error: E-ERR-3
+	console.log(await inner(late) catch _ => 5) -- error: E-ERR-3
+	let task = begin(late) catch _ => start run((n) => n) -- error: E-ERR-3
+	console.log(await task)
+}
+await main()

@@ -34,11 +34,13 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			refusals: Vec::new(),
 		};
 		walk.changes();
+		walk.started_callbacks();
 		if !code.has_tasks() && !walk.receives_tasks() {
-			return (walk.summary, Vec::new());
+			return (walk.summary, walk.refusals);
 		}
+		let refused = std::mem::take(&mut walk.refusals);
 		let states = walk.states();
-		walk.refusals.clear();
+		walk.refusals = refused;
 		for (point, state) in states.into_iter().enumerate() {
 			if let Some(state) = state {
 				walk.step(point, state);

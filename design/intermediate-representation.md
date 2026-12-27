@@ -232,6 +232,7 @@ An engine relies on these promises of the checker, which the validator does not 
 - A `mut` parameter never receives a [reference to nothing](#local-references).
 - A callee writes a part of a `mut` parameter only when the lent place holds that part in the same type (`EF004`).
 - A callee changes what a gathered item holds, never the item itself (`EFF016`).
+- No task calls a function that a call lent with `forward`, not even through the callee (`E-ERR-3`).
 
 ##### Local references
 

@@ -2,6 +2,7 @@
 //! each task through the whole program, once every function has its final code: a place cannot
 //! change, move or end while a task reads it, nor be used while a task changes it.
 
+mod callbacks;
 mod calls;
 mod code;
 mod report;
@@ -47,6 +48,8 @@ struct Summary {
 	result: BTreeSet<Loan>,
 	/// The loans of the tasks that it leaves in a parameter, in a module or in an unknown place.
 	kept: BTreeMap<Holder, BTreeSet<Loan>>,
+	/// Its parameters that hold a function which a task can call.
+	started: BTreeSet<LocalId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,6 +62,8 @@ enum Problem {
 	Detached,
 	/// The call lends its own copy of the value, with the type of the parameter.
 	Converted,
+	/// A task can call the function, whose failure would arrive nowhere.
+	Failing,
 }
 
 struct Refusal {
@@ -100,6 +105,10 @@ pub(crate) fn check(
 	while let Some(function) = pending.pop_first() {
 		let (summary, found) = Walk::run(&codes[function], &summaries);
 		refusals[function] = found;
+		if summary.started != summaries[function].started {
+			// A function that is called through a value has callers that nothing lists.
+			pending.extend(0..codes.len());
+		}
 		if summary != summaries[function] {
 			summaries[function] = summary;
 			pending.extend(&callers[function]);

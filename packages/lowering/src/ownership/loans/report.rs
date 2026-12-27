@@ -86,6 +86,10 @@ fn error(
 			);
 			(codes::TASK_ESCAPE, message)
 		}
+		Problem::Failing => {
+			let message = "This function can fail, and a task calls it, where nothing receives the error. Handle the error inside this function, or declare it in the type of the parameter with `throws`";
+			(codes::UNHANDLED_ERROR, message.to_owned())
+		}
 		Problem::Detached => {
 			let place = place.unwrap_or("a value of this function".to_owned());
 			let message = format!(
@@ -96,7 +100,9 @@ fn error(
 	};
 	// The start is the code to change when the task leaves the scope of a place.
 	let (span, other, label) = match refusal.problem {
-		Problem::Used | Problem::Converted => (used, began, "The task starts here"),
+		Problem::Used | Problem::Converted | Problem::Failing => {
+			(used, began, "The task starts here")
+		}
 		Problem::Outlived => (began, used, "The task leaves here"),
 		Problem::Detached => (used, began, "The task inside it starts here"),
 	};

@@ -537,15 +537,16 @@ function show = () => {
 show()
 ```
 
-The compiler infers whether a function **stores** a callback. It can store one in a field, a collection, a module-level value or a returned closure. This information belongs to the function's interface. Starting a task will also count as storing the callback.
+The compiler infers whether a function **stores** a callback. It can store one in a field, a collection, a module-level value or a returned closure. This information belongs to the function's interface. Giving a callback to a [task](/advanced/concurrency#tasks) that the function keeps doesn't store it: the task uses it, with what it reads, [until it ends](/advanced/concurrency#tasks-and-references).
 
-The compiler treats a callback as stored unless every use calls it or forwards it to another parameter that only uses it during the call. Forwarding can use positional or named arguments. Storing it even in a local variable, list or object counts as an escape. So does capturing it in another escaping closure. An indirect call or a union constructor can retain any argument. The same rule will apply to a started call.
+The compiler treats a callback as stored unless every use calls it or forwards it to another parameter that only uses it during the call. Forwarding can use positional or named arguments. Storing it even in a local variable, list or object counts as an escape. So does capturing it in another escaping closure. An indirect call or a union constructor can retain any argument. A detached task stores the callbacks that it uses.
 
 Callbacks of `map`, `filter`, `reduce`, `find`, `every`, `some`, `sort` and `deleteWhere` on collections may read the current captures. Other built-ins such as `push`, `insert`, `add` and `getOrInsert` can store a callback. The planned [iterators](/control-flow/loops#element-by-element-with-values) can borrow their callbacks because they cannot leave the enclosing function. A callback given to `send` or `submit` of a worker pool escapes. See [closures](#closures).
 
 The effect of a callback depends on how the function uses it.
 
 - A callback that **stays within the call** runs during the call or, for a lazy iterator, when the iterator runs. Its effects become effects of the call. For instance, passing a callback that throws to `map` makes the call throw. A function given to a recursive call inside the recursion must declare what it changes on its own parameters when the recursive functions use a module-level `mutable` value it may receive (`EFF021`).
+- A callback that **a task can call** may still read the current captures, but its errors would reach nobody: its function type must declare them (`E-ERR-3`).
 - A parameter that is **stored** may be called later, from anywhere. Its function type must declare every effect of the argument, as for any [value of a function type](#function-types).
 
 ```fa

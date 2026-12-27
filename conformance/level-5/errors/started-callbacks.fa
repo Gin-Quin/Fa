@@ -1,0 +1,30 @@
+-- A task can call a function that fails when the type of the parameter declares its errors.
+type BadValue = Errors { Late }
+function late = (value: Integer): Integer throws BadValue => {
+	if value > 0 { throw BadValue.Late }
+	value
+}
+async function run = (step: (Integer) => Integer throws BadValue): Integer throws BadValue => try step(1)
+async function relay = (step: (Integer) => Integer throws BadValue): Integer throws BadValue => {
+	let task = start run(step)
+	try await task
+}
+function begin = (step: (Integer) => Integer throws BadValue): (Task<Integer> throws BadValue) => start run(step)
+async function guarded = (step: (Integer) => Integer): Integer => await start plain(step)
+async function plain = (step: (Integer) => Integer): Integer => step(1)
+async function main = () => {
+	console.log(await relay(late) catch _ => -1)
+	console.log(await relay((n) => n + 1) catch _ => -2)
+	let task = begin(late)
+	console.log("started")
+	console.log(await task catch _ => -3)
+	console.log(await guarded((n) => late(n) catch _ => -4))
+	console.log(await plain(late) catch _ => -5)
+}
+await main()
+-- prints: -1
+-- prints: 2
+-- prints: started
+-- prints: -3
+-- prints: -4
+-- prints: -5

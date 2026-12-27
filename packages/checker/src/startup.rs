@@ -79,8 +79,10 @@ impl Globals {
 		&self.modules[id.0 as usize].code
 	}
 
+	/// The source of a pattern has no declaration of its own: nothing changes it.
 	pub(crate) fn kind(&self, id: ModuleId) -> LocalKind {
-		self.values[&self.name_of(id)].kind
+		let declaration = self.values.get(&self.name_of(id));
+		declaration.map_or(LocalKind::Let, |declaration| declaration.kind)
 	}
 
 	pub(crate) fn module(&self, id: ModuleId) -> &Module {

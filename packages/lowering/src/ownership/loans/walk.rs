@@ -379,6 +379,8 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			};
 			loans.insert(loan, here);
 		}
+		// This task is now the one to wait for.
+		loans.values_mut().for_each(|began| *began = here);
 		loans
 	}
 

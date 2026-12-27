@@ -61,10 +61,10 @@ impl Checker<'_> {
 	}
 
 	fn returns_fresh(&self, function: FunctionId) -> bool {
-		let checked = &self.functions[function.0 as usize].checked;
-		checked
-			.as_ref()
-			.is_some_and(|checked| checked.body.gives_fresh)
+		// The functions of a loop rehearsal have no entry.
+		let entry = self.functions.get(function.0 as usize);
+		let checked = entry.and_then(|entry| entry.checked.as_ref());
+		checked.is_some_and(|checked| checked.body.gives_fresh)
 	}
 
 	/// Whether every task that the body gives is fresh. The block ends it.

@@ -49,14 +49,14 @@ fn error(
 ) -> Diagnostic {
 	let site = &sites[refusal.point];
 	let input = refusal.input.and_then(|input| site.input(input));
-	let span = input.map_or_else(|| site.span(), |input| input.span);
+	let used = input.map_or_else(|| site.span(), |input| input.span);
 	let began = sites[refusal.began].span();
 	let name = refusal.spot.as_ref().map(|spot| name(codes, code, spot));
 	let name = name.filter(|name| name != places::UNNAMED);
 	let place = name.map(|name| format!("`{name}`"));
 	let (number, message) = match refusal.problem {
 		Problem::Used => {
-			let place = place.clone().unwrap_or("This value".to_owned());
+			let place = place.unwrap_or("This value".to_owned());
 			let line = map.line_col(began.start).map_or(0, |(line, _)| line + 1);
 			let (verb, limit) = match refusal.changes {
 				true => ("changed", "you use it"),
@@ -68,7 +68,7 @@ fn error(
 			(codes::ARGUMENT_ALIAS, message)
 		}
 		Problem::Outlived => {
-			let message = match &place {
+			let message = match place {
 				Some(place) if is_parameter(code, refusal) => format!(
 					"The task uses {place}, which belongs to the caller, and is kept where the caller can't see it. Give it a value that it owns"
 				),
@@ -80,21 +80,23 @@ fn error(
 			(codes::TASK_ESCAPE, message)
 		}
 		Problem::Detached => {
-			let place = place
-				.clone()
-				.unwrap_or("a value of this function".to_owned());
+			let place = place.unwrap_or("a value of this function".to_owned());
 			let message = format!(
 				"A task that nothing keeps can't use {place}. Keep the task and await it, or give it a value that it owns"
 			);
 			(codes::DETACHED_LOAN, message)
 		}
 	};
+	// The start is the code to change when the task leaves the scope of a place.
+	let (span, other, label) = match refusal.problem {
+		Problem::Used => (used, began, "The task starts here"),
+		Problem::Outlived | Problem::Detached => (began, used, "The task leaves here"),
+	};
 	let error = Diagnostic::error(message, span).with_code(number);
-	if began == span || refusal.began == refusal.point {
+	if refusal.began == refusal.point {
 		return error;
 	}
-	let used = place.unwrap_or("this value".to_owned());
-	error.with_related(began, format!("The task uses {used} from here"))
+	error.with_related(other, label)
 }
 
 fn is_parameter(code: &Code<'_>, refusal: &Refusal) -> bool {

@@ -103,6 +103,7 @@ impl Site {
 			Tag(_, Some(data)) | Copy(data) | StoreItems(data) | Throw(data) => {
 				vec![Source::from(data.as_ref())]
 			}
+			Await(call) => return Self::at(call, types),
 			Start(call) => {
 				let captures = match &call.kind {
 					IndirectCall { callee, .. } => Self::at(callee, types).inputs,

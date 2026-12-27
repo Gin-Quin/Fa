@@ -5,6 +5,8 @@ use fa_ir::{
 	Record, Type,
 };
 
+use crate::tasks;
+
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
 	pub id: FunctionId,
@@ -13,6 +15,8 @@ pub struct Function {
 
 pub struct Module {
 	pub rounds_integers: bool,
+	/// The module holds the runtime of the tasks.
+	pub uses_tasks: bool,
 	/// Catch the limits of the host around the top-level statements.
 	pub catch_limits: bool,
 	/// The functions written as JavaScript functions, in the order of the program.
@@ -41,6 +45,8 @@ pub enum Statement {
 		local: LocalId,
 		destructor: FunctionId,
 	},
+	/// Wait for the detached tasks at each exit of the block, as one more registration.
+	DeferDrain,
 	DeferChild {
 		place: Place,
 		destructor: FunctionId,
@@ -220,6 +226,8 @@ pub enum Expression {
 		arguments: Vec<Expression>,
 	},
 	Template(Vec<TemplatePart>),
+	/// `yield* load(id)`: a call that lets other tasks run before it ends.
+	Wait(Box<Expression>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -249,10 +257,11 @@ pub enum Operator {
 }
 
 /// What gives the type of a returned aggregate.
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Source {
 	Call(fa_ir::Callee),
 	Module(ModuleId),
+	/// The result of the task in this place.
+	Task(Place),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -265,6 +274,15 @@ pub enum Callee {
 	Expose(ModuleId, LocalId),
 	Module(ModuleId),
 	Builtin(Builtin),
+	/// `$start(load, [id])`, or `$detach(load, [id])` for a task without a handle.
+	Start {
+		function: FunctionId,
+		destructor: Option<FunctionId>,
+		is_detached: bool,
+	},
+	Task(tasks::Helper),
+	/// `$result(task)`, at the end of the task that runs the entry.
+	Outcome,
 	Transform(fa_ir::StringOperation),
 	Helper {
 		helper: Helper,
@@ -608,6 +626,7 @@ impl Expression {
 			| Expression::Undefined => Vec::new(),
 			Expression::Take(operand, _)
 			| Expression::Lent(operand)
+			| Expression::Wait(operand)
 			| Expression::ProjectCall { value: operand, .. }
 			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
@@ -660,6 +679,7 @@ impl Expression {
 			| Expression::Undefined => Vec::new(),
 			Expression::Take(operand, _)
 			| Expression::Lent(operand)
+			| Expression::Wait(operand)
 			| Expression::ProjectCall { value: operand, .. }
 			| Expression::Optional { base: operand, .. }
 			| Expression::Not(operand)
@@ -776,10 +796,15 @@ impl Expression {
 		None
 	}
 
+	/// Whether the expression gives what a call returned.
+	pub fn is_call(&self) -> bool {
+		matches!(self, Expression::Call { .. } | Expression::Wait(_))
+	}
+
 	/// Whether the expression is itself a call whose running can be seen: a call with effects.
 	pub fn is_seen_call(&self) -> bool {
 		match self {
-			Expression::Take(..) => true,
+			Expression::Take(..) | Expression::Wait(_) => true,
 			Expression::Call { callee, .. } => match callee {
 				Callee::Bind(_)
 				| Callee::Capture(_)
@@ -797,7 +822,8 @@ impl Expression {
 				| Callee::Maximum
 				| Callee::Power
 				| Callee::RoundToFloat32
-				| Callee::FromCodePoint => false,
+				| Callee::FromCodePoint
+				| Callee::Task(tasks::Helper::IsTask) => false,
 				Callee::Transform(operation) => grows_string(*operation),
 				Callee::Helper { helper, .. } => {
 					helper.checks_result()
@@ -881,6 +907,7 @@ impl Statement {
 			| Statement::DeferChild { .. }
 			| Statement::Finalize { .. }
 			| Statement::Defer { .. }
+			| Statement::DeferDrain
 			| Statement::Live { .. } => None,
 		}
 	}
@@ -902,6 +929,7 @@ impl Statement {
 			| Statement::DeferChild { .. }
 			| Statement::Finalize { .. }
 			| Statement::Defer { .. }
+			| Statement::DeferDrain
 			| Statement::Live { .. } => None,
 		}
 	}

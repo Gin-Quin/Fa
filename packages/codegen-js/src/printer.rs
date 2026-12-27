@@ -12,6 +12,7 @@ use fa_parallel::{BATCH, in_parallel};
 
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
+use crate::tasks;
 use crate::tree::{
 	Callee, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read, Source,
 	Statement, TemplatePart, inline_data,
@@ -50,6 +51,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		names,
 		output: String::new(),
 		helpers: BTreeMap::new(),
+		tasks: BTreeSet::new(),
 		uses_views: Cell::new(false),
 		calls_stop: false,
 		fails: false,
@@ -93,7 +95,10 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		sections.extend(texts);
 		printer.include(other);
 	}
-	if module.catch_limits {
+	// The loop of the tasks catches the limits itself, also in the turns that a timer starts.
+	let is_async = |entry: &Function| program.function(entry.id).is_async;
+	let is_guarded = module.catch_limits && !entries(module).iter().all(is_async);
+	if is_guarded {
 		printer.line("try {");
 		printer.depth += 1;
 		printer.entries(module);
@@ -141,8 +146,21 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		printer.helpers.entry(Helper::KeyIndex).or_default();
 	}
 	for (&helper, &bounded) in &printer.helpers {
-		sections.push(helpers::text(helper, bounded));
+		let text = match helper {
+			Helper::Forward if module.uses_tasks => tasks::FORWARD.to_string(),
+			_ => helpers::text(helper, bounded),
+		};
+		sections.push(text);
 	}
+	let runtime = printer.runtime();
+	if runtime.contains(&tasks::Helper::Core) {
+		sections.insert(0, tasks::STATE.to_string());
+	}
+	sections.extend(
+		runtime
+			.iter()
+			.map(|&helper| tasks::text(helper).0.to_string()),
+	);
 	if printer.helpers.keys().any(|helper| helper.checks_result()) {
 		sections.push(helpers::overflow(printer.calls_stop));
 	}
@@ -152,11 +170,19 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	if printer.fails {
 		sections.push(helpers::FAILURE_CLASS.to_string());
 	}
-	if module.catch_limits {
+	if is_guarded || runtime.contains(&tasks::Helper::Run) {
 		sections.push(helpers::LIMIT.to_string());
 	}
 	sections.retain(|section| !section.is_empty());
 	sections.join("\n")
+}
+
+/// The entries that the module can run.
+fn entries(module: &Module) -> &[Function] {
+	match module.tests.as_slice() {
+		[] => std::slice::from_ref(&module.top_level),
+		tests => tests,
+	}
 }
 
 /// A direct path with its already evaluated indices. The reference itself
@@ -179,6 +205,8 @@ struct Printer<'program> {
 	output: String,
 	/// The helpers the program calls, each with whether one of its calls passes bounds.
 	helpers: BTreeMap<Helper, bool>,
+	/// The parts of the runtime of the tasks that the program calls.
+	tasks: BTreeSet<tasks::Helper>,
 	/// Whether a place shows a part of a collection. A cell, because a place only reads the printer.
 	uses_views: Cell<bool>,
 	calls_stop: bool,
@@ -215,12 +243,32 @@ impl<'program> Printer<'program> {
 		for (helper, is_bounded) in other.helpers {
 			*self.helpers.entry(helper).or_default() |= is_bounded;
 		}
+		self.tasks.extend(other.tasks);
 		*self.uses_views.get_mut() |= other.uses_views.get();
 		self.calls_stop |= other.calls_stop;
 		self.fails |= other.fails;
 		self.tree_copies.extend(other.tree_copies);
 		self.tree_views.extend(other.tree_views);
 		self.tree_equalities = other.tree_equalities;
+	}
+
+	/// The parts of the runtime of the tasks that the program calls, with those that they need.
+	fn runtime(&mut self) -> BTreeSet<tasks::Helper> {
+		let mut found = BTreeSet::new();
+		let mut pending = Vec::from_iter(std::mem::take(&mut self.tasks));
+		while let Some(helper) = pending.pop() {
+			if found.insert(helper) {
+				pending.extend(tasks::text(helper).1);
+			}
+		}
+		// A task keeps the failure that ends it.
+		self.fails |= found.contains(&tasks::Helper::Core);
+		found
+	}
+
+	fn task_helper(&mut self, helper: tasks::Helper) -> &'static str {
+		self.tasks.insert(helper);
+		tasks::name(helper)
 	}
 
 	/// In a recursive layout, concatenate fragments on the explicit stack in
@@ -353,16 +401,32 @@ impl<'program> Printer<'program> {
 
 	fn entries(&mut self, module: &Module) {
 		if module.tests.is_empty() {
-			self.enter(&module.top_level);
-			self.statements(&module.top_level.body);
-			return;
+			return self.entry(&module.top_level);
 		}
 		for (index, test) in module.tests.iter().enumerate() {
-			self.enter(test);
 			self.line(&format!("if (process.argv[2] === \"{index}\") {{"));
-			self.block(&test.body);
+			self.depth += 1;
+			self.entry(test);
+			self.depth -= 1;
 			self.line("}");
 		}
+	}
+
+	/// An async entry runs as a task. Its statements read the outcome of this task.
+	fn entry(&mut self, entry: &Function) {
+		self.enter(entry);
+		if !self.program.function(entry.id).is_async {
+			return self.statements(&entry.body);
+		}
+		let run = self.task_helper(tasks::Helper::Run);
+		let name = self.names.function(entry.id);
+		if entry.body.is_empty() {
+			return self.line(&format!("{run}({name});"));
+		}
+		let task = self.parameter("task");
+		self.line(&format!("{run}({name}, {task} => {{"));
+		self.block(&entry.body);
+		self.line("});");
 	}
 
 	fn function(&mut self, function: &Function) {
@@ -371,6 +435,10 @@ impl<'program> Printer<'program> {
 			.map(|index| self.names.local(function.id, LocalId(index as u32)))
 			.collect();
 		let name = self.names.function(function.id);
+		let keyword = match self.program.function(function.id).is_async {
+			true => "function*",
+			false => "function",
+		};
 		if schedules_children(&function.body) {
 			self.helpers.entry(Helper::Drain).or_default();
 			let input = parameters[0];
@@ -381,7 +449,7 @@ impl<'program> Printer<'program> {
 			));
 			self.depth -= 1;
 		} else {
-			self.line(&format!("function {name}({}) {{", parameters.join(", ")));
+			self.line(&format!("{keyword} {name}({}) {{", parameters.join(", ")));
 		}
 		self.block(&function.body);
 		self.line("}");
@@ -658,23 +726,22 @@ impl<'program> Printer<'program> {
 	fn statements(&mut self, statements: &[Statement]) {
 		let mut remaining = statements.iter();
 		for statement in remaining.by_ref() {
-			if let Statement::Defer { local, destructor } = statement {
-				self.protected(*local, *destructor, remaining.as_slice());
+			if let Some(registration) = registration(statement) {
+				self.protected(registration, remaining.as_slice());
 				return;
 			}
 			self.statement(statement);
 		}
 	}
 
-	fn protected(&mut self, first: LocalId, destructor: FunctionId, statements: &[Statement]) {
-		let mut registered = vec![(first, destructor)];
-		let mut hoisted = BTreeSet::new();
-		for statement in statements {
-			if let Statement::Defer { local, destructor } = statement {
-				registered.push((*local, *destructor));
-				hoisted.insert(*local);
-			}
-		}
+	fn protected(&mut self, first: Registration, statements: &[Statement]) {
+		let mut registered = vec![first];
+		registered.extend(statements.iter().filter_map(registration));
+		let hoisted: BTreeSet<_> = registered[1..]
+			.iter()
+			.flatten()
+			.map(|drop| drop.0)
+			.collect();
 		// Declarations reached later need a binding visible to finally.
 		// A count also distinguishes later loop rounds and failed stores.
 		let count = self.parameter("deferred");
@@ -699,7 +766,7 @@ impl<'program> Printer<'program> {
 						self.line(&format!("{} = {value};", self.local(*local)));
 					}
 				}
-				Statement::Defer { .. } => {
+				Statement::Defer { .. } | Statement::DeferDrain => {
 					reached += 1;
 					self.line(&format!("{count} = {reached};"));
 				}
@@ -707,20 +774,30 @@ impl<'program> Printer<'program> {
 			}
 		}
 		self.depth -= 1;
+		if registered.contains(&None) {
+			// A limit of the engine ends the program before the other tasks go on.
+			self.line("} catch (error) {");
+			self.line("\t$limit(error);");
+		}
 		self.line("} finally {");
 		self.depth += 1;
-		for (i, (local, destructor)) in registered.into_iter().enumerate().rev() {
-			let active = if i == 0 {
-				String::new()
-			} else {
-				format!("{count} > {i} && ")
+		for (i, registration) in registered.into_iter().enumerate().rev() {
+			let mut conditions = Vec::new();
+			if i > 0 {
+				conditions.push(format!("{count} > {i}"));
+			}
+			let action = match registration {
+				Some((local, destructor)) => {
+					conditions.push(format!("$live${}", local.0));
+					let destructor = self.names.function(destructor);
+					format!("{destructor}({});", self.local(local))
+				}
+				None => format!("yield* {}();", self.task_helper(tasks::Helper::Join)),
 			};
-			self.line(&format!(
-				"if ({active}$live${}) {}({});",
-				local.0,
-				self.names.function(destructor),
-				self.local(local)
-			));
+			self.line(&match conditions.is_empty() {
+				true => action,
+				false => format!("if ({}) {action}", conditions.join(" && ")),
+			});
 		}
 		self.depth -= 1;
 		self.line("}");
@@ -1027,7 +1104,9 @@ impl<'program> Printer<'program> {
 				let keyword = if *declare { "let " } else { "" };
 				self.line(&format!("{keyword}$live${} = {value};", local.0));
 			}
-			Statement::Defer { .. } => unreachable!("handled by the enclosing block"),
+			Statement::Defer { .. } | Statement::DeferDrain => {
+				unreachable!("handled by the enclosing block")
+			}
 			Statement::DeferChild { place, destructor } => {
 				let value = self.place(place);
 				self.line(&format!(
@@ -1344,10 +1423,13 @@ impl<'program> Printer<'program> {
 			} => {
 				let argument = self.expression(value, CONDITIONAL);
 				let parameter = self.parameter("result");
-				let source = match *source {
+				let source = match source {
 					Source::Module(id) => &self.program.modules[id.index()],
 					Source::Call(callee) => {
 						callee.result(self.program, self.program.function(self.function))
+					}
+					Source::Task(place) => {
+						&crate::translate::task_type(self.place_type(place)).result
 					}
 				};
 				self.callbacks.push(vec![(parameter.clone(), source)]);
@@ -1459,6 +1541,11 @@ impl<'program> Printer<'program> {
 				)
 			}
 			Expression::Call { callee, arguments } => (self.call(*callee, arguments), PRIMARY),
+			// `yield*` stands wherever a conditional does.
+			Expression::Wait(call) => {
+				let call = self.expression(call, CONDITIONAL);
+				(format!("yield* {call}"), CONDITIONAL)
+			}
 			Expression::Template(parts) => (self.template(parts), PRIMARY),
 		};
 		if precedence < minimum {
@@ -1560,6 +1647,16 @@ impl<'program> Printer<'program> {
 				);
 			}
 			Callee::Transform(operation) => return self.transform(operation, arguments),
+			Callee::Start {
+				function,
+				destructor,
+				is_detached,
+			} => return self.start(function, destructor, is_detached, arguments),
+			Callee::Task(helper) => self.task_helper(helper),
+			Callee::Outcome => {
+				let task = self.parameter("task");
+				return format!("{}({task})", self.task_helper(tasks::Helper::Result));
+			}
 			Callee::Builtin(Builtin::ConsoleLog) => "console.log",
 			Callee::Builtin(Builtin::ConsoleError) => "console.error",
 			Callee::Builtin(Builtin::ArraySwap) => {
@@ -1659,6 +1756,59 @@ impl<'program> Printer<'program> {
 			);
 		}
 		format!("{callee}({})", arguments.join(", "))
+	}
+
+	/// The task that calls the function with these arguments from its first turn.
+	fn start(
+		&mut self,
+		function: FunctionId,
+		destructor: Option<FunctionId>,
+		is_detached: bool,
+		arguments: &[Expression],
+	) -> String {
+		let values: Vec<_> = arguments
+			.iter()
+			.map(|argument| self.expression(argument, CONDITIONAL))
+			.collect();
+		let name = self.names.function(function);
+		let mut inputs = vec![name.to_owned(), format!("[{}]", values.join(", "))];
+		if is_detached {
+			let detach = self.task_helper(tasks::Helper::Detach);
+			return format!("{detach}({})", inputs.join(", "));
+		}
+		let abandon = self.abandon(function);
+		if destructor.is_some() || abandon.is_some() {
+			let name = destructor.map(|destructor| self.names.function(destructor));
+			inputs.push(name.unwrap_or("undefined").to_owned());
+		}
+		inputs.extend(abandon);
+		let start = self.task_helper(tasks::Helper::Start);
+		format!("{start}({})", inputs.join(", "))
+	}
+
+	/// A task cancelled before its first turn destroys the arguments that it owns, as the
+	/// registrations that open the body of its function would.
+	fn abandon(&self, function: FunctionId) -> Option<String> {
+		let source = self.program.function(function);
+		let mut drops = Vec::new();
+		let mut count = 0;
+		for statement in &source.body.statements {
+			let fa_ir::Statement::Defer { local, destructor } = statement else {
+				break;
+			};
+			if local.index() >= source.parameter_count {
+				break;
+			}
+			count = count.max(local.index() + 1);
+			let local = self.names.local(function, *local);
+			drops.push(format!("{}({local});", self.names.function(*destructor)));
+		}
+		drops.reverse();
+		let parameters: Vec<_> = (0..count)
+			.map(|index| self.names.local(function, LocalId(index as u32)))
+			.collect();
+		let drops = drops.join(" ");
+		(count > 0).then(|| format!("({}) => {{ {drops} }}", parameters.join(", ")))
 	}
 
 	/// A closure that reads what it borrows at each call, and the rest when it is made.
@@ -2147,6 +2297,17 @@ fn mark_loans(block: &fa_ir::Block, whole: &impl Fn(&Place) -> bool, assigned: &
 			fa_ir::Statement::Loop { body, .. } => mark_loans(body, whole, assigned),
 			_ => {}
 		}
+	}
+}
+
+/// What the exits of a block run: the drop of a local, or the wait for the detached tasks.
+type Registration = Option<(LocalId, FunctionId)>;
+
+fn registration(statement: &Statement) -> Option<Registration> {
+	match statement {
+		Statement::Defer { local, destructor } => Some(Some((*local, *destructor))),
+		Statement::DeferDrain => Some(None),
+		_ => None,
 	}
 }
 

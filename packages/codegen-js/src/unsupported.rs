@@ -95,6 +95,7 @@ fn outside_int53(value_type: &Type) -> bool {
 			.chain(&signature.errors)
 			.chain([&signature.result])
 			.any(outside_int53),
+		Type::Task(task) => ([&task.result].into_iter().chain(&task.errors)).any(outside_int53),
 		Type::Union(types) => types.iter().any(outside_int53),
 		Type::Integer(range) => !range.wide && !Range::INT53.includes(*range),
 		Type::Enumeration(members) => members

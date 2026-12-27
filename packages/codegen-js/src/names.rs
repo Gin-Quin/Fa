@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use fa_ir::{FunctionId, Kind, LocalId, Program, Record, Type};
 
-use crate::helpers;
+use crate::{helpers, tasks};
 
 /// The reserved words of ECMAScript (keywords, future reserved words, the words reserved in
 /// strict mode, `await`), and the names a module cannot bind or should not hide.
@@ -116,7 +116,7 @@ pub struct Names {
 }
 
 impl Names {
-	pub fn of(program: &Program) -> Names {
+	pub fn of(program: &Program, uses_tasks: bool) -> Names {
 		let mut taken: HashSet<String> = RESERVED
 			.iter()
 			.chain(&GLOBALS)
@@ -124,6 +124,10 @@ impl Names {
 			.collect();
 		taken.insert("$modules".to_owned());
 		taken.extend(helpers::NAMES.iter().map(|name| name.to_string()));
+		if uses_tasks {
+			let names = tasks::NAMES.iter().chain(&tasks::GLOBALS);
+			taken.extend(names.map(|name| name.to_string()));
+		}
 		let functions: Vec<String> = program
 			.functions
 			.iter()

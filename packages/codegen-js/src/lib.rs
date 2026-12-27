@@ -4,6 +4,7 @@ mod helpers;
 mod names;
 mod presentation;
 mod printer;
+mod tasks;
 mod translate;
 mod tree;
 mod unsupported;
@@ -36,5 +37,6 @@ pub fn generate(program: &Program, style: Style) -> Result<String, Unsupported> 
 		});
 		present(&mut module.top_level);
 	}
-	Ok(printer::print(&module, program, &names::Names::of(program)))
+	let names = names::Names::of(program, module.uses_tasks);
+	Ok(printer::print(&module, program, &names))
 }

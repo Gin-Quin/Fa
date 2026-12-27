@@ -18,6 +18,28 @@ use crate::scopes::Body;
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
 
+/// How the receiver of a function calls it.
+pub(crate) struct CallbackUse<'a> {
+	pub parameters: Vec<Type>,
+	/// The type of the function chooses the result when nothing does.
+	pub result: Option<Type>,
+	/// The positions of the arguments that the function takes.
+	pub owned: &'a [usize],
+	pub is_async: bool,
+}
+
+impl CallbackUse<'_> {
+	/// The function borrows its arguments and never waits.
+	pub fn borrowing(parameters: Vec<Type>, result: Option<Type>) -> Self {
+		Self {
+			parameters,
+			result,
+			owned: &[],
+			is_async: false,
+		}
+	}
+}
+
 /// An entry is one value in storage, but map callbacks see two parameters.
 #[derive(Clone, Copy)]
 enum Inputs {
@@ -277,24 +299,14 @@ impl<'tree> Checker<'tree> {
 					};
 					let expected =
 						method.callback_result(seed.as_ref().filter(|v| v.effects.completes));
+					let usage = CallbackUse {
+						owned,
+						..CallbackUse::borrowing(parameters, expected)
+					};
 					let callback = if let Some(value) = supplied {
-						checker.adapt_callback(
-							body,
-							Some(&receiver),
-							value,
-							parameters,
-							expected,
-							owned,
-						)?
+						checker.adapt_callback(body, Some(&receiver), value, usage)?
 					} else {
-						checker.callback(
-							body,
-							Some(&receiver),
-							callback,
-							parameters,
-							expected,
-							owned,
-						)?
+						checker.callback(body, Some(&receiver), callback, usage)?
 					};
 					checker.capture(body, callback, span, true, |checker, body, function| {
 						let function = checker.local_value(body, function, span)?;
@@ -370,25 +382,19 @@ impl<'tree> Checker<'tree> {
 		self.value(body, index, Wants::Value)
 	}
 
-	/// A callback may ignore trailing arguments, and borrows those that are not `owned`. Its inputs still have to
-	/// establish every precondition of its visible function type.
+	/// A callback may ignore trailing arguments. Its inputs still have to establish every
+	/// precondition of its visible function type.
 	pub fn callback(
 		&mut self,
 		body: &mut Body<'tree>,
 		receiver: Option<&Value>,
 		index: usize,
-		parameters: Vec<Type>,
-		result: Option<Type>,
-		owned: &[usize],
+		usage: CallbackUse<'_>,
 	) -> Option<Value> {
 		let span = self.span(index);
-		let contract = Contract {
-			access: Box::new(Access::taking(owned)),
-			..Contract::default()
-		};
+		let (parameters, result) = (&usage.parameters, usage.result);
 		let value = if self.callback_at(body, index).is_some() {
-			let usage = Usage::Callback(&parameters, result);
-			self.callback_instance(body, index, usage)?
+			self.callback_instance(body, index, Usage::Callback(parameters, result))?
 		} else if let Some((template, explicit)) = self.generic_at(Some(body), index)
 			&& template.is_function()
 		{
@@ -396,19 +402,22 @@ impl<'tree> Checker<'tree> {
 				template,
 				explicit.unwrap_or_default(),
 				span,
-				Usage::Callback(&parameters, result),
+				Usage::Callback(parameters, result),
 			)?;
 			self.function_value(function, span)?
 		} else if syntax::lambda(self.tree, index) {
 			let expected = FunctionType {
-				is_async: false,
+				is_async: usage.is_async,
 				prints_arguments: false,
 				variadic: false,
 				names: Vec::new(),
 				parameters: parameters.clone(),
 				result: result.unwrap_or(Type::Never),
 				errors: Type::Never,
-				contract,
+				contract: Contract {
+					access: Box::new(Access::taking(usage.owned)),
+					..Contract::default()
+				},
 			};
 			self.lending(body, index, |checker, body| {
 				checker.nested(span, 1, |checker| {
@@ -418,7 +427,7 @@ impl<'tree> Checker<'tree> {
 		} else {
 			self.callback_expression(body, index)?
 		};
-		self.adapt_callback(body, receiver, value, parameters, result, owned)
+		self.adapt_callback(body, receiver, value, usage)
 	}
 
 	fn adapt_callback(
@@ -426,10 +435,9 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		receiver: Option<&Value>,
 		value: Value,
-		mut parameters: Vec<Type>,
-		result: Option<Type>,
-		owned: &[usize],
+		usage: CallbackUse<'_>,
 	) -> Option<Value> {
+		let mut parameters = usage.parameters;
 		let span = value.span();
 		if !value.effects.completes {
 			return Some(value);
@@ -448,7 +456,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let source = self.types.function(id);
 		parameters.truncate(source.parameters.len());
-		let result = result.unwrap_or(source.result);
+		let result = usage.result.unwrap_or(source.result);
 		if !result.has_values() {
 			self.error(
 				codes::TYPE_MISMATCH,
@@ -458,13 +466,13 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let mut access = source.contract.access.clone();
-		access.only_modules(owned);
+		access.only_modules(usage.owned);
 		let contract = Contract {
 			access,
 			..Contract::default()
 		};
 		let target = self.add_signature(FunctionType {
-			is_async: false,
+			is_async: usage.is_async,
 			prints_arguments: false,
 			variadic: false,
 			names: Vec::new(),

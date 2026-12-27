@@ -138,8 +138,16 @@ impl<'a> Body<'_, 'a> {
 	/// Registers a local that starts to exist, when an exit has to release it.
 	fn own(&mut self, local: LocalId) {
 		let value_type = &self.function.local(local).value_type;
-		if Layout::of(value_type).managed {
-			self.at_exit(Ending::Release(value_type, self.address(local)));
+		if !Layout::of(value_type).managed {
+			return;
+		}
+		let release = Ending::Release(value_type, self.address(local));
+		if self.exposed.iter().any(|(owner, _)| *owner == local) {
+			// The detached tasks, which end after every other statement, can read a module value.
+			let outer = self.scopes.last_mut().expect("a statement is in a block");
+			outer.endings.insert(0, release);
+		} else {
+			self.at_exit(release);
 		}
 	}
 

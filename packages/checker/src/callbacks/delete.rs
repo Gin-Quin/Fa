@@ -12,7 +12,7 @@ use crate::codes;
 use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants};
 
-use super::Inputs;
+use super::{CallbackUse, Inputs};
 
 impl<'tree> Checker<'tree> {
 	pub fn delete_where(
@@ -42,14 +42,8 @@ impl<'tree> Checker<'tree> {
 			Inputs::Array(item, _) | Inputs::Set(item) => vec![item],
 			Inputs::Map(key, value) => vec![key, value],
 		};
-		let predicate = self.callback(
-			body,
-			Some(&collection),
-			argument,
-			parameters,
-			Some(Type::Boolean),
-			&[],
-		)?;
+		let usage = CallbackUse::borrowing(parameters, Some(Type::Boolean));
+		let predicate = self.callback(body, Some(&collection), argument, usage)?;
 		let effects = collection.effects.then(predicate.effects);
 		if !effects.completes {
 			statements.push(Statement::Expression(predicate.expression));

@@ -1,0 +1,34 @@
+-- A detached task that waits for a task that it owns goes on after its starter ended.
+-- prints: end
+-- prints: 2
+file "detached-waits.fa"
+entry main
+
+async function double(value: Int53): Int53 {
+	call task.yield()
+	local result: Int53 = multiply(value, 2)
+	return result
+}
+
+async function finish(own task: Task<Int53>): Void {
+	defer_drop(task, cancel)
+	borrow view: Task<Int53> = task
+	call task.wait(view)
+	local result: Int53 = call task.result(view)
+	call console.log(result)
+}
+
+async function run(): Void {
+	local inner: Task<Int53> = start double(1)
+	start finish(move(inner))
+}
+
+function cancel(task: Task<Int53>): Void {
+	call task.cancel(task)
+}
+
+async function main(): Void {
+	defer_drain()
+	call run()
+	call console.log("end")
+}

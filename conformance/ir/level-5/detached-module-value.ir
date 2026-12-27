@@ -1,0 +1,23 @@
+-- The memory of a module value lasts until the detached tasks end.
+-- prints: end
+-- prints: ["a", "b"]
+-- prints: []
+file "detached-module-value.fa"
+module 0: Array<String>
+entry main
+
+async function clear(): Void {
+	mut names: Array<String> = module 0
+	call task.yield()
+	call console.log(names)
+	names = array()
+	call console.log(names)
+}
+
+async function main(): Void {
+	defer_drain()
+	local names: Array<String> = array("a", "b")
+	expose names as module 0
+	start clear()
+	call console.log("end")
+}

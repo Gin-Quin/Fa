@@ -5,6 +5,7 @@
 use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Definition, Instance, MemberInput, Slots, Template};
+use crate::callbacks::CallbackUse;
 use crate::check::Checker;
 use crate::checked::{ArrayStorage, Field, FunctionType, Type};
 use crate::codes;
@@ -247,8 +248,11 @@ impl<'tree> Checker<'tree> {
 				type_expression, ..
 			} => Some(type_expression),
 			Parameter::Anonymous(index) => Some(index),
-			Parameter::Untyped(_) => Some(node),
-			_ => None,
+			// A function type can write the types of its parameters without names.
+			Parameter::Untyped(_) | Parameter::MissingType => {
+				Some(syntax::spread(self.tree, node).unwrap_or(node))
+			}
+			Parameter::Invalid => None,
 		}
 	}
 
@@ -358,7 +362,13 @@ impl Inference<'_> {
 					let parameters = self.callback_inputs(checker, template, pattern)?;
 					let is_owned = |&position: &usize| checker.types.takes(parameters[position]);
 					let owned: Vec<_> = (0..parameters.len()).filter(is_owned).collect();
-					checker.callback(&mut body.clone(), None, expr, parameters, None, &owned)
+					let signature = syntax::plain_signature(checker.tree, pattern)?;
+					let usage = CallbackUse {
+						owned: &owned,
+						is_async: signature.is_async,
+						..CallbackUse::borrowing(parameters, None)
+					};
+					checker.callback(&mut body.clone(), None, expr, usage)
 				});
 				if let Some(ty) = ty {
 					self.match_type(checker, pattern, ty, checker.span(expr))?;
@@ -539,6 +549,17 @@ impl Inference<'_> {
 					{
 						let function = checker.types.function(id).clone();
 						self.match_function(checker, &signature, &function, span)?;
+					}
+				}
+				_ if let Type::Task(id) = ty
+					&& let Some((results, errors)) = syntax::task_type(checker.tree, pattern) =>
+				{
+					let task = checker.types.task(id);
+					if let [result] = *results {
+						self.match_type(checker, result, task.result, span)?;
+					}
+					if let Some(errors) = errors {
+						self.match_type(checker, errors, task.errors, span)?;
 					}
 				}
 				View::Access(_) if let Some(owner) = checker.method_owner_for(ty) => {

@@ -134,7 +134,13 @@ impl<'tree> Checker<'tree> {
 			self.error(shared.code, shared.message, shared.span);
 			return None;
 		}
-		if self.loops.rehearsing.is_none() {
+		// The call of an `await` has already said it.
+		let is_known = self.shared.iter().any(|known| {
+			(known.module, known.code) == (shared.module, shared.code)
+				&& shared.span.start <= known.span.start
+				&& known.span.end <= shared.span.end
+		});
+		if self.loops.rehearsing.is_none() && !is_known {
 			self.shared.push(shared);
 		}
 		Some(())

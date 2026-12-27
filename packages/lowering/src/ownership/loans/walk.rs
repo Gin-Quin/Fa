@@ -197,7 +197,8 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		}
 	}
 
-	/// Leaves tasks with these loans in the destination.
+	/// Leaves tasks with these loans in the destination. A refused loan has its error: nothing
+	/// follows it any more.
 	pub fn keep(&mut self, here: Point, destination: Destination, loans: Loans, state: &mut State) {
 		for (loan, began) in loans {
 			if let Loan::Place {
@@ -214,6 +215,9 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					spot: Some(spot.clone()),
 					changes: *changes,
 					began,
+				});
+				state.values_mut().for_each(|loans| {
+					loans.remove(&loan);
 				});
 				continue;
 			}

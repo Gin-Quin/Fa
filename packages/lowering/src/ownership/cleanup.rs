@@ -18,7 +18,7 @@ use super::notes::{Notes, Site};
 use crate::assembly::{Assembly, Piece};
 use crate::{binary, types, unary};
 
-pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &Types) {
+pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types: &Types) {
 	if !types.has_destructors() {
 		return;
 	}
@@ -30,6 +30,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &T
 		ids: HashMap::default(),
 		puts: HashMap::default(),
 		pending: Vec::new(),
+		sites: Vec::new(),
 	};
 	for (function, notes) in program.functions.iter_mut().zip(notes) {
 		let Some(notes) = notes else { continue };
@@ -48,6 +49,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &T
 			.collect();
 		// A narrower type can take the last owner and still leave its resources behind.
 		if destructors.iter().all(Option::is_none)
+			&& !notes.lent.contains(&true)
 			&& (notes.statements.iter())
 				.all(|site| site.omitted.is_empty() && site.started(types).is_none())
 		{
@@ -69,13 +71,20 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &T
 			}
 		}
 		let function = Arc::make_mut(function);
-		let sites = &mut notes.statements.iter();
-		plans.block(&mut function.body, &destructors, sites);
 		let taken = (0..function.parameter_count).filter_map(|position| {
 			let local = LocalId(position as u32);
 			destructors[position].map(|destructor| Statement::Defer { local, destructor })
 		});
+		let taken: Vec<_> = taken.collect();
+		plans.sites = vec![Site::default(); taken.len()];
+		let sites = std::mem::take(&mut notes.statements);
+		let ends = Ends {
+			destructors: &destructors,
+			lent: &notes.lent,
+		};
+		plans.block(&mut function.body, ends, &mut sites.into_iter());
 		function.body.statements.splice(..0, taken);
+		notes.statements = std::mem::take(&mut plans.sites);
 	}
 	let file = program.functions[program.entry.index()].file.clone();
 	// Reserve before expanding. A recursive field can therefore reuse
@@ -97,6 +106,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &T
 		assembly.functions.push(Piece {
 			identity,
 			source: None,
+			sites: None,
 		});
 		i += 1;
 	}
@@ -117,6 +127,15 @@ struct Plans<'a> {
 	ids: HashMap<(Type, Option<Type>), Option<FunctionId>>,
 	puts: HashMap<Type, FunctionId>,
 	pending: Vec<Helper>,
+	/// The source of each statement of the current function, added ones included.
+	sites: Vec<Site>,
+}
+
+/// What the end of a local needs.
+#[derive(Clone, Copy)]
+struct Ends<'a> {
+	destructors: &'a [Option<FunctionId>],
+	lent: &'a [bool],
 }
 
 impl Plans<'_> {
@@ -156,12 +175,7 @@ impl Plans<'_> {
 		id
 	}
 
-	fn block(
-		&mut self,
-		block: &mut Block,
-		destructors: &[Option<FunctionId>],
-		sites: &mut std::slice::Iter<'_, Site>,
-	) {
+	fn block(&mut self, block: &mut Block, ends: Ends<'_>, sites: &mut std::vec::IntoIter<Site>) {
 		let mut statements = mem::take(&mut block.statements).into_iter();
 		let out = &mut block.statements;
 		while let Some(mut statement) = statements.next() {
@@ -176,19 +190,20 @@ impl Plans<'_> {
 					handler: second,
 					..
 				} => {
-					self.block(first, destructors, sites);
-					self.block(second, destructors, sites);
+					self.block(first, ends, sites);
+					self.block(second, ends, sites);
 				}
-				Statement::Loop { body, .. } => self.block(body, destructors, sites),
+				Statement::Loop { body, .. } => self.block(body, ends, sites),
 				_ => {}
 			}
 			let site = sites.next().unwrap();
+			let before = out.len();
 			for (place, source, target) in &site.omitted {
 				if let Some(destructor) = self.remainder(*source, Some(*target)) {
 					out.push(invoke(place.clone(), destructor));
 				}
 			}
-			self.insertion(&mut statement, site);
+			self.insertion(&mut statement, &site);
 			if let Some(result) = site.started(self.types)
 				&& let Some(start) = statement.start_mut()
 			{
@@ -209,19 +224,31 @@ impl Plans<'_> {
 				Statement::Declare { local, .. } => Some(local),
 				_ => None,
 			};
+			let added = out.len() - before;
+			(self.sites).extend(std::iter::repeat_with(|| site.beside()).take(added));
 			out.push(statement);
+			let after = out.len();
 			if let Some(local) = declared
-				&& let Some(destructor) = destructors[local.index()]
+				&& let Some(destructor) = ends.destructors[local.index()]
 			{
 				out.push(Statement::Defer { local, destructor });
 			}
 			if !statements.as_slice().is_empty() {
 				for &local in &site.ends {
-					if let Some(destructor) = destructors[local.index()] {
-						out.push(drop_if_live(local, destructor));
+					let destructor = ends.destructors[local.index()];
+					if destructor.is_some() || ends.lent[local.index()] {
+						out.push(Statement::Drop {
+							local,
+							destructor,
+							conditional: true,
+						});
 					}
 				}
 			}
+			let added = out.len() - after;
+			let beside = site.beside();
+			self.sites.push(site);
+			self.sites.extend(std::iter::repeat_n(beside, added));
 		}
 	}
 
@@ -499,14 +526,6 @@ fn invoke(place: Place, destructor: FunctionId) -> Statement {
 		Callee::Function(destructor),
 		vec![Operand::Borrow(place)],
 	))
-}
-
-fn drop_if_live(local: LocalId, destructor: FunctionId) -> Statement {
-	Statement::Drop {
-		local,
-		destructor: Some(destructor),
-		conditional: true,
-	}
 }
 
 fn field_drop(position: usize, destructor: FunctionId, recursive: bool) -> Statement {

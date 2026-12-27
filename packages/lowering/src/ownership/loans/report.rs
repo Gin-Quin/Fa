@@ -1,0 +1,128 @@
+//! The errors about the places that tasks use, where the source writes them.
+
+use std::collections::HashSet;
+
+use fa_checker::{Diagnostic, SourceMap, codes};
+use fa_ir::{PathStep, Place};
+
+use super::super::notes::Site;
+use super::super::places;
+use super::code::{Code, Root, Spot};
+use super::{Problem, Refusal};
+
+pub(super) fn errors(
+	codes: &[Code<'_>],
+	refusals: &[Vec<Refusal>],
+	sites: &[Option<Vec<Site>>],
+	map: &SourceMap,
+) -> Result<(), Vec<Diagnostic>> {
+	let mut errors = Vec::new();
+	let mut seen = HashSet::new();
+	for ((code, refusals), sites) in codes.iter().zip(refusals).zip(sites) {
+		let Some(sites) = sites else {
+			if refusals.is_empty() {
+				continue;
+			}
+			return Err(Vec::new());
+		};
+		for refusal in refusals {
+			let error = error(codes, code, refusal, sites, map);
+			if seen.insert((error.span.start, error.span.end, error.code)) {
+				errors.push(error);
+			}
+		}
+	}
+	errors.sort_by_key(|error| error.span.start);
+	if errors.is_empty() {
+		Ok(())
+	} else {
+		Err(errors)
+	}
+}
+
+fn error(
+	codes: &[Code<'_>],
+	code: &Code<'_>,
+	refusal: &Refusal,
+	sites: &[Site],
+	map: &SourceMap,
+) -> Diagnostic {
+	let site = &sites[refusal.point];
+	let input = refusal.input.and_then(|input| site.input(input));
+	let span = input.map_or_else(|| site.span(), |input| input.span);
+	let began = sites[refusal.began].span();
+	let name = refusal.spot.as_ref().map(|spot| name(codes, code, spot));
+	let name = name.filter(|name| name != places::UNNAMED);
+	let place = name.map(|name| format!("`{name}`"));
+	let (number, message) = match refusal.problem {
+		Problem::Used => {
+			let place = place.clone().unwrap_or("This value".to_owned());
+			let line = map.line_col(began.start).map_or(0, |(line, _)| line + 1);
+			let (verb, limit) = match refusal.changes {
+				true => ("changed", "you use it"),
+				false => ("read", "you change it"),
+			};
+			let message = format!(
+				"{place} may be {verb} by the task of line {line}. Await or cancel the task before {limit}"
+			);
+			(codes::ARGUMENT_ALIAS, message)
+		}
+		Problem::Outlived => {
+			let message = match &place {
+				Some(place) if is_parameter(code, refusal) => format!(
+					"The task uses {place}, which belongs to the caller, and is kept where the caller can't see it. Give it a value that it owns"
+				),
+				Some(place) => format!(
+					"The task uses {place}, which can end before it. Declare {place} before the place that keeps the task"
+				),
+				None => "The task uses a value that ends with this statement. Declare the value first with `let`".to_owned(),
+			};
+			(codes::TASK_ESCAPE, message)
+		}
+		Problem::Detached => {
+			let place = place
+				.clone()
+				.unwrap_or("a value of this function".to_owned());
+			let message = format!(
+				"A task that nothing keeps can't use {place}. Keep the task and await it, or give it a value that it owns"
+			);
+			(codes::DETACHED_LOAN, message)
+		}
+	};
+	let error = Diagnostic::error(message, span).with_code(number);
+	if began == span || refusal.began == refusal.point {
+		return error;
+	}
+	let used = place.unwrap_or("this value".to_owned());
+	error.with_related(began, format!("The task uses {used} from here"))
+}
+
+fn is_parameter(code: &Code<'_>, refusal: &Refusal) -> bool {
+	matches!(refusal.spot, Some(Spot { root: Root::Local(local), .. }) if code.is_lent(local))
+}
+
+fn name(codes: &[Code<'_>], code: &Code<'_>, spot: &Spot) -> String {
+	let (function, local) = match spot.root {
+		Root::Local(local) => (code.function, local),
+		Root::Module(module) => {
+			let found = [code].into_iter().chain(codes).find_map(|code| {
+				let local = code.name_of(module)?;
+				let is_named = !code.function.local(local).name.starts_with('%');
+				is_named.then_some((code.function, local))
+			});
+			match found {
+				Some(found) => found,
+				None => return places::UNNAMED.to_owned(),
+			}
+		}
+	};
+	let path = spot
+		.path
+		.iter()
+		.map(|&position| PathStep::Position(position));
+	let place = Place {
+		local,
+		path: path.collect(),
+	};
+	places::name(function, &place)
+}

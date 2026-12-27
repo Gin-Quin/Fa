@@ -21,6 +21,8 @@ struct Loop {
 
 pub(super) struct Flow<'ir> {
 	pub steps: Vec<&'ir Statement>,
+	/// The statement that runs first.
+	pub first: Next,
 	pub edges: Vec<Edges>,
 	/// The lexical depth of the IR block that declares each local.
 	pub depth: Vec<usize>,
@@ -30,6 +32,7 @@ impl<'ir> Flow<'ir> {
 	pub fn new(program: &Program, function: &'ir Function) -> Self {
 		let mut flow = Flow {
 			steps: Vec::new(),
+			first: None,
 			edges: Vec::new(),
 			depth: vec![0; function.locals.len()],
 		};
@@ -42,8 +45,9 @@ impl<'ir> Flow<'ir> {
 			edges: &mut flow.edges,
 			loops: Vec::new(),
 		};
-		graph.block(&function.body, None, None);
+		let first = graph.block(&function.body, None, None);
 		assert_eq!(graph.next, 0);
+		flow.first = first;
 		flow
 	}
 

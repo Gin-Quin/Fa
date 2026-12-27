@@ -30,7 +30,7 @@ mod tasks;
 mod types;
 
 pub use assembly::Lowered;
-use assembly::{Assembly, Piece};
+use assembly::{Assembly, Piece, Placed};
 
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
 /// runtime checks; `source_map` gives the line and the column of a span.
@@ -44,7 +44,8 @@ pub fn lower(
 
 /// Lowers a checked program with the functions that the checker reused: those of an earlier
 /// program, or those of the parts of this one. `overflow_checks` chooses how to execute
-/// arithmetic whose result may leave its destination.
+/// arithmetic whose result may leave its destination. The list of errors is empty when only the
+/// lowering of all the functions together can place an error.
 pub fn lower_after(
 	previous: Option<Lowered>,
 	parts: Vec<checked::Program>,
@@ -68,7 +69,12 @@ pub fn lower_after(
 		}
 	}
 	match lower(previous, program) {
-		Ok(assembly) if errors.is_empty() => return Ok(assembly.finish(program.declared)),
+		Ok(assembly) if errors.is_empty() => {
+			let Placed { mut lowered, sites } = assembly.finish(program.declared);
+			ownership::check_loans(&lowered.program, &sites, source_map)?;
+			assembly::drain(&mut lowered.program);
+			return Ok(lowered);
+		}
 		Ok(_) => {}
 		Err(found) => errors.extend(found),
 	}
@@ -108,6 +114,7 @@ fn assemble(
 			pieces.push(Piece {
 				identity,
 				source: found.as_ref().map(|&(source, _)| source),
+				sites: None,
 			});
 			let absent = || Arc::new(context.absent(function));
 			functions.push(found.map_or_else(absent, |(_, function)| function));
@@ -117,6 +124,7 @@ fn assemble(
 		pieces.push(Piece {
 			identity,
 			source: None,
+			sites: None,
 		});
 		let (function, note) = context.function(
 			&function.name,
@@ -137,6 +145,7 @@ fn assemble(
 		pieces.push(Piece {
 			identity: 0,
 			source: None,
+			sites: None,
 		});
 		FunctionId(functions.len() as u32 - 1)
 	};

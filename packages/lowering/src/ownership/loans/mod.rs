@@ -1,0 +1,105 @@
+//! A task uses the places that its start lends to it until it ends. This pass follows who holds
+//! each task through the whole program, once every function has its final code: a place cannot
+//! change, move or end while a task reads it, nor be used while a task changes it.
+
+mod code;
+mod report;
+mod walk;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fa_checker::{Diagnostic, SourceMap};
+use fa_ir::{LocalId, Program, Reference};
+
+use super::flow::Point;
+use super::notes::Site;
+pub(super) use code::is_scalar;
+use code::{Code, Root, Spot};
+use walk::Walk;
+
+/// A place that a task uses.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Loan {
+	Place {
+		spot: Spot,
+		/// The task changes it, so nothing else can read it either.
+		changes: bool,
+		/// The code of the task names this value of a module: it does not come from its starter.
+		by_name: bool,
+	},
+	/// What the tasks inside this parameter use. Only the caller knows it.
+	Held(LocalId),
+}
+
+/// The loans of the tasks in one place, with the statement where each one began.
+type Loans = BTreeMap<Loan, Point>;
+
+/// The owner of a place with tasks, or `None` for a place that the code cannot name.
+type Holder = Option<Root>;
+
+/// What a call does with tasks and with the values of the modules.
+#[derive(Clone, Default, PartialEq)]
+struct Summary {
+	/// The values of the modules that it changes.
+	changes: BTreeSet<Spot>,
+	result: BTreeSet<Loan>,
+	/// The loans of the tasks that it leaves in a parameter, in a module or in an unknown place.
+	kept: BTreeMap<Holder, BTreeSet<Loan>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Problem {
+	/// The statement uses a place that a task changes, or changes a place that a task reads.
+	Used,
+	/// The task can last longer than the place.
+	Outlived,
+	/// A task without a handle can last longer than any place.
+	Detached,
+}
+
+struct Refusal {
+	problem: Problem,
+	point: Point,
+	/// The input that causes it, when it is one of them.
+	input: Option<usize>,
+	/// The place of the loan. A callee does not tell which of its own places it is.
+	spot: Option<Spot>,
+	changes: bool,
+	began: Point,
+}
+
+/// Refuses the uses of a place that conflict with a task. The list of errors is empty when the
+/// source of one is in a program that this build did not read.
+pub(crate) fn check(
+	program: &Program,
+	sites: &[Option<Vec<Site>>],
+	map: &SourceMap,
+) -> Result<(), Vec<Diagnostic>> {
+	let mut statements = (program.functions.iter()).flat_map(|f| f.body.all_statements());
+	if !statements.any(|statement| statement.start().is_some()) {
+		return Ok(());
+	}
+	let codes: Vec<_> = (program.functions.iter())
+		.map(|function| Code::new(program, function))
+		.collect();
+	let mut callers = vec![Vec::new(); codes.len()];
+	for (caller, code) in codes.iter().enumerate() {
+		for reference in code.function.references() {
+			if let Reference::Function(callee) = reference {
+				callers[callee.index()].push(caller);
+			}
+		}
+	}
+	let mut summaries = vec![Summary::default(); codes.len()];
+	let mut refusals: Vec<_> = codes.iter().map(|_| Vec::new()).collect();
+	let mut pending: BTreeSet<_> = (0..codes.len()).collect();
+	while let Some(function) = pending.pop_first() {
+		let (summary, found) = Walk::run(&codes[function], &summaries);
+		refusals[function] = found;
+		if summary != summaries[function] {
+			summaries[function] = summary;
+			pending.extend(&callers[function]);
+		}
+	}
+	report::errors(&codes, &refusals, sites, map)
+}

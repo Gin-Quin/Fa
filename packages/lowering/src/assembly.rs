@@ -7,6 +7,8 @@ use std::sync::Arc;
 use fa_ir::{Function, FunctionId, Layouts, ModuleId, Program, Reference, Statement};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
+use super::ownership::Site;
+
 /// A program with what another build needs to take functions from it.
 #[derive(Clone, Debug)]
 pub struct Lowered {
@@ -35,11 +37,12 @@ pub(super) struct Assembly {
 	pub previous: Vec<Lowered>,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct Piece {
 	pub identity: u64,
 	/// The earlier program that it comes from: it still names what it named there.
 	pub source: Option<usize>,
+	/// Where the source writes its statements, when this build lowered it.
+	pub sites: Option<Vec<Site>>,
 }
 
 pub(super) struct Module {
@@ -48,8 +51,25 @@ pub(super) struct Module {
 	pub start: usize,
 }
 
+/// The program with the source of each function that this build lowered.
+pub(super) struct Placed {
+	pub lowered: Lowered,
+	pub sites: Vec<Option<Vec<Site>>>,
+}
+
 /// The program waits for the tasks without a handle before it destroys any value of the modules.
-fn drain(root: &mut Function) {
+pub(super) fn drain(program: &mut Program) {
+	let mut functions = program.functions.iter();
+	if !functions.any(|function| function.detaches()) {
+		return;
+	}
+	let tests = program.tests.iter().map(|test| test.function);
+	for root in tests.chain([program.entry]).collect::<Vec<_>>() {
+		drain_root(program.function_mut(root));
+	}
+}
+
+fn drain_root(root: &mut Function) {
 	root.is_async = true;
 	let statements = std::mem::take(&mut root.body.statements);
 	root.body.statements.push(Statement::DeferDrain);
@@ -83,7 +103,7 @@ impl Assembly {
 
 	/// Keeps the functions that the files declare, then those that they, the tests and the
 	/// entry need, in the order of their first use.
-	pub(super) fn finish(mut self, declared: usize) -> Lowered {
+	pub(super) fn finish(mut self, declared: usize) -> Placed {
 		let functions = self.functions.iter().map(|piece| piece.identity);
 		let modules = self.modules.iter().map(|module| module.identity);
 		let mut places = Places {
@@ -112,14 +132,6 @@ impl Assembly {
 				}
 			}
 			references.push(named);
-		}
-		let mut functions = order
-			.iter()
-			.map(|&position| &self.program.functions[position]);
-		if functions.any(|function| function.detaches()) {
-			for root in &roots {
-				drain(Arc::make_mut(&mut self.program.functions[root.index()]));
-			}
 		}
 		order[declared..].rotate_left(roots.len());
 		references[declared..].rotate_left(roots.len());
@@ -151,6 +163,7 @@ impl Assembly {
 					self.functions.push(Piece {
 						identity,
 						source: Some(source),
+						sites: None,
 					});
 					self.functions.len() - 1
 				});
@@ -160,7 +173,7 @@ impl Assembly {
 	}
 
 	/// Moves the functions to this order, with what each one names.
-	fn place(mut self, order: &[usize], references: Vec<Vec<Reference>>) -> Lowered {
+	fn place(mut self, order: &[usize], references: Vec<Vec<Reference>>) -> Placed {
 		// A function that nothing else holds can change in its place.
 		let previous = std::mem::take(&mut self.previous).into_iter();
 		let previous: Vec<_> = previous.map(|previous| previous.program.layouts).collect();
@@ -213,7 +226,9 @@ impl Assembly {
 			test.function = functions[test.function.index()];
 		}
 		let identities: Vec<_> = order.iter().map(|&i| self.functions[i].identity).collect();
-		Lowered {
+		let sites = order.iter().map(|&i| self.functions[i].sites.take());
+		let sites = sites.collect();
+		let lowered = Lowered {
 			places: identities.iter().copied().zip(0..).collect(),
 			functions: identities,
 			modules: kept.iter().map(|&i| self.modules[i].identity).collect(),
@@ -224,7 +239,8 @@ impl Assembly {
 				entry: functions[self.program.entry.index()],
 				tests,
 			},
-		}
+		};
+		Placed { lowered, sites }
 	}
 }
 

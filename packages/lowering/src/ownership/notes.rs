@@ -4,7 +4,9 @@
 
 use fa_checker::SourceSpan;
 use fa_checker::checked::{Category, Expression, ExpressionKind, ObjectPart, Type, Types};
-use fa_ir::{LocalId, Operand, Place, Statement, Value};
+use fa_ir::{Function, LocalId, Operand, Place, Statement, Value};
+
+use super::loans;
 
 #[derive(Clone, Copy)]
 pub(super) struct Source {
@@ -32,6 +34,14 @@ pub(crate) struct Site {
 }
 
 impl Site {
+	/// The same source, for a statement that the ownership pass adds beside this one.
+	pub(super) fn beside(&self) -> Self {
+		Self {
+			source: self.source,
+			..Self::default()
+		}
+	}
+
 	pub(super) fn span(&self) -> SourceSpan {
 		self.source
 			.map_or(SourceSpan::new(0, 0), |source| source.span)
@@ -116,6 +126,8 @@ pub(crate) struct Notes {
 	pub(super) statements: Vec<Site>,
 	pub(super) result: Option<Type>,
 	pub(super) transferred: Vec<bool>,
+	/// The locals that a task may use. Their end needs a statement when the block goes on.
+	pub(super) lent: Vec<bool>,
 	pub(super) locals: Vec<Type>,
 	pub(super) temporary: Vec<bool>,
 	/// Sources consumed by a collection operation even when the loop
@@ -254,7 +266,13 @@ impl Notes {
 	/// A hidden binding can borrow a temporary through a field, a lookup,
 	/// or a returned selection. Keep the owner to the end of that binding.
 	/// A missing end means that the enclosing IR block runs the cleanup.
-	pub(super) fn lifetimes(&mut self, types: &Types, flow: &super::Flow, places: &super::Places) {
+	pub(super) fn lifetimes(
+		&mut self,
+		types: &Types,
+		function: &Function,
+		flow: &super::Flow,
+		places: &super::Places,
+	) {
 		for (alias, root) in places.aliases() {
 			let i = root.index();
 			// A nested binding (in particular an iteration item) is gone
@@ -267,14 +285,43 @@ impl Notes {
 			}
 		}
 		self.keep_provided(types, flow, places);
+		self.lent = self.lent(types, function, flow, places);
 		for statement in flow.steps.iter().rev() {
 			if let Statement::Declare { local, .. } = statement
 				&& let Some(end) = self.ends[local.index()]
-				&& types.ownership(self.ty(*local)) == Category::Unique
+				&& (types.ownership(self.ty(*local)) == Category::Unique
+					|| self.lent[local.index()])
 			{
 				self.statements[end].ends.push(*local);
 			}
 		}
+	}
+
+	/// The locals that a task may use: those that a call receives in code with tasks.
+	fn lent(
+		&self,
+		types: &Types,
+		function: &Function,
+		flow: &super::Flow,
+		places: &super::Places,
+	) -> Vec<bool> {
+		let mut lent = vec![false; self.locals.len()];
+		if !self.locals.iter().any(|&ty| types.holds_task(ty)) {
+			return lent;
+		}
+		for step in &flow.steps {
+			let is_closure = matches!(super::value(step), Some(Value::Closure(..)));
+			if is_closure || super::called(step).is_some() {
+				for input in step.inputs() {
+					let Some(place) = input.place() else { continue };
+					let owner = places.resolve(place).local;
+					lent[owner.index()] |= is_closure
+						|| matches!(input, Operand::Borrow(_))
+						|| !loans::is_scalar(&function.local(owner).value_type);
+				}
+			}
+		}
+		lent
 	}
 
 	/// A branch gives a copy of the fields that the block needs, not an alias of their owner.

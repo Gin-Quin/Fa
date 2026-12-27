@@ -99,7 +99,8 @@ impl Builder<'_> {
 				| ExpressionKind::Await(_)
 		);
 		self.parts(expression, created && !is_call, found);
-		if created && !moved {
+		// Nothing shows the inside of a task: its handle ends with the branch.
+		if created && !moved && !matches!(expression.value_type, Type::Task(_)) {
 			found.0.push((expression, expression.value_type));
 		}
 	}

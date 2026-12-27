@@ -5,6 +5,7 @@
 mod captures;
 mod cleanup;
 mod flow;
+mod loans;
 mod notes;
 mod places;
 mod projection;
@@ -19,7 +20,8 @@ use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
 use fa_ir::{Block, Callee, Function, LocalId, Operand, Ownership, Place, Statement, Type, Value};
 
 use flow::{Flow, Point};
-pub(super) use notes::Notes;
+pub(super) use loans::check as check_loans;
+pub(super) use notes::{Notes, Site};
 use places::{Access, Places, contains, overlap};
 
 use crate::assembly::Assembly;
@@ -88,7 +90,7 @@ pub(super) fn analyze(
 		let flow = Flow::new(program, function);
 		assert_eq!(flow.steps.len(), notes.statements.len());
 		let places = Places::new(function, &flow);
-		notes.lifetimes(types, &flow, &places);
+		notes.lifetimes(types, function, &flow, &places);
 		let mut accesses: Vec<_> = flow.steps.iter().map(|s| places.access(s)).collect();
 		let escaping = captures::escaping(&flow, notes, contracts, types);
 		captures::delayed_reads(program, &flow, &places, &escaping, &mut accesses);
@@ -114,7 +116,10 @@ pub(super) fn analyze(
 	if diagnostics.is_empty() {
 		// Nothing runs the functions that only validate a declaration.
 		notes[checks].fill_with(|| None);
-		cleanup::insert(assembly, &notes, types);
+		cleanup::insert(assembly, &mut notes, types);
+		for (piece, notes) in assembly.functions.iter_mut().zip(notes) {
+			piece.sites = notes.map(|notes| notes.statements);
+		}
 		Ok(())
 	} else {
 		Err(diagnostics)

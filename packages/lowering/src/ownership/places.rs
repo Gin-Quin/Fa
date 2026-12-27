@@ -5,6 +5,7 @@
 use fa_ir::{Callee, Function, Kind, Local, LocalId, Operand, PathStep, Place, Statement, Value};
 
 use super::flow::Flow;
+use super::value;
 
 #[derive(Default)]
 pub(super) struct Places {
@@ -113,46 +114,40 @@ impl Places {
 				add(place);
 			}
 		}
-		let mut operand = |value: &Operand| {
-			if let Some(place) = value.place() {
-				add(place);
-			}
-		};
-		match statement {
-			Statement::If { condition, .. } => operand(condition),
-			Statement::AssertionFailed(failure) => failure.operands.iter().for_each(operand),
-			Statement::Resolve { selection, .. }
-			| Statement::Borrow {
-				guard: Some(selection),
-				..
-			}
-			| Statement::Reborrow {
-				guard: Some(selection),
-				..
-			} => operand(selection),
-			Statement::Declare {
-				value: Some(value), ..
-			}
-			| Statement::Assign { value, .. } => match value {
-				Value::Select(Some(source)) => {
-					if let Some(guard) = &source.guard {
-						operand(guard);
-					}
-					add(&source.owner);
-					add(&source.place);
-				}
-				Value::Binary { left, right, .. } => {
-					operand(left);
-					operand(right);
-				}
-				Value::Unary { operand: arg, .. } | Value::Is(arg, _) => operand(arg),
-				Value::Slice(args) => args.iter().for_each(operand),
-				Value::Transform(_, args) => args.iter().for_each(operand),
-				_ => {}
-			},
-			_ => {}
+		if let Some(Value::Select(Some(source))) = value(statement) {
+			add(&source.owner);
+			add(&source.place);
 		}
+		reads(statement)
+			.into_iter()
+			.filter_map(Operand::place)
+			.for_each(add);
 		access
+	}
+}
+
+/// What the statement reads besides its inputs.
+pub(super) fn reads(statement: &Statement) -> Vec<&Operand> {
+	match statement {
+		Statement::If { condition, .. } => vec![condition],
+		Statement::AssertionFailed(failure) => failure.operands.iter().collect(),
+		Statement::Resolve { selection, .. }
+		| Statement::Borrow {
+			guard: Some(selection),
+			..
+		}
+		| Statement::Reborrow {
+			guard: Some(selection),
+			..
+		} => vec![selection],
+		_ => match value(statement) {
+			Some(Value::Select(Some(source))) => source.guard.iter().collect(),
+			Some(Value::Binary { left, right, .. }) => vec![left, right],
+			Some(Value::Unary { operand, .. } | Value::Is(operand, _)) => vec![operand],
+			Some(Value::Slice(operands)) => operands.iter().collect(),
+			Some(Value::Transform(_, operands)) => operands.iter().collect(),
+			_ => Vec::new(),
+		},
 	}
 }
 
@@ -197,8 +192,9 @@ pub(super) fn written_name(local: &Local) -> &str {
 		.map_or(&local.name, |(name, _)| name)
 }
 
+pub(super) const UNNAMED: &str = "this value";
+
 pub(super) fn name(function: &Function, place: &Place) -> String {
-	const UNNAMED: &str = "this value";
 	let local = function.local(place.local);
 	if local.name.starts_with('%') {
 		return UNNAMED.to_owned();

@@ -8,6 +8,10 @@ pub const AWAIT_CONTEXT: &str = "CONC014";
 pub const AWAIT_OPERAND: &str = "CONC015";
 /// An error of a task that nothing waits for.
 pub const DETACHED_ERRORS: &str = "CONC016";
+/// A task that nothing keeps would use a place of the code that starts it.
+pub const DETACHED_LOAN: &str = "CONC017";
+/// A task could last longer than a place that it uses.
+pub const TASK_ESCAPE: &str = "CONC018";
 /// An async function where a call must not wait.
 pub const ASYNC_FUNCTION: &str = "FN063";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.

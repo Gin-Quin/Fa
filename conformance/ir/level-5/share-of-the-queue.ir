@@ -1,0 +1,49 @@
+-- prints: cancelled first at 8
+-- prints: second after 15
+file "share-of-the-queue.fa"
+module 0: Int53
+module 1: Boolean
+module 2: Array<Task<Void>>
+entry main
+
+-- The 16 turns count from the yield of the first task. Its cancellation leaves the count to the
+-- second one.
+async function main(): Void {
+	local turns: Int53 = 0
+	expose turns as module 0
+	local done: Boolean = false
+	expose done as module 1
+	local handle: Task<Void> = start waits("first")
+	local first: Array<Task<Void>> = array(move(handle))
+	expose first as module 2
+	defer_drain()
+	start chain()
+}
+
+async function waits(name: String): Void {
+	call task.yield()
+	local turns: Int53 = module 0
+	call console.log(name, "after", turns)
+	mut done: Boolean = module 1
+	done = true
+}
+
+function chain(): Void {
+	mut turns: Int53 = module 0
+	mut done: Boolean = module 1
+	mut first: Array<Task<Void>> = module 2
+	if done {
+		return
+	}
+	turns = add(turns, 1)
+	local is_fifth: Boolean = equal(turns, 5)
+	if is_fifth {
+		start waits("second")
+	}
+	local is_eighth: Boolean = equal(turns, 8)
+	if is_eighth {
+		call task.cancel(first[0])
+		call console.log("cancelled first at", turns)
+	}
+	start chain()
+}

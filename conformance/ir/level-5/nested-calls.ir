@@ -1,0 +1,79 @@
+-- prints: 500500
+-- prints: bottom reached
+-- prints: closed 1000
+-- prints: 49 waited
+file "nested-calls.fa"
+module 0: Int53
+entry main
+
+-- A thousand calls wait for each other, then end, fail or are cancelled together.
+async function main(): Void {
+	local closed: Int53 = 0
+	expose closed as module 0
+	defer_drain()
+	local total: Int53 = call sum(1000)
+	call console.log(total)
+	do {
+		call nest(1000, true)
+	} catch error: String {
+		call console.log(error)
+	}
+	closed = 0
+	local nested: Task<Void throws String> = start nest(1000, false)
+	defer_drop(nested, cancel)
+	defer_drain()
+	call task.yield()
+	call task.cancel(nested)
+	call console.log("closed", closed)
+	local waited: Int53 = call chain(50)
+	call console.log(waited, "waited")
+}
+
+async function sum(count: Int53): Int53 {
+	local is_last: Boolean = equal(count, 0)
+	if is_last {
+		call task.yield()
+		return 0
+	}
+	local smaller: Int53 = subtract(count, 1)
+	local others: Int53 = call sum(smaller)
+	local total: Int53 = add(count, others)
+	return total
+}
+
+async function nest(own count: Int53, fails: Boolean): Void throws String {
+	defer_drop(count, close)
+	local is_last: Boolean = equal(count, 1)
+	if is_last {
+		call task.yield()
+		if fails {
+			throw "bottom reached"
+		}
+		call time.sleep(100000)
+	}
+	local smaller: Int53 = subtract(count, 1)
+	call nest(move(smaller), fails)
+}
+
+-- Each task waits for the one that it starts.
+async function chain(count: Int53): Int53 {
+	local is_last: Boolean = equal(count, 1)
+	if is_last {
+		return 0
+	}
+	local smaller: Int53 = subtract(count, 1)
+	local next: Task<Int53> = start chain(smaller)
+	call task.wait(next)
+	local others: Int53 = call task.result(next)
+	local total: Int53 = add(others, 1)
+	return total
+}
+
+function close(count: Int53): Void {
+	mut closed: Int53 = module 0
+	closed = add(closed, 1)
+}
+
+function cancel(value: Task<Void throws String>): Void {
+	call task.cancel(value)
+}

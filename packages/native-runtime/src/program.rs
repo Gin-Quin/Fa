@@ -141,6 +141,7 @@ extern "C" fn on_segmentation_fault(_: c_int, info: *mut libc::siginfo_t, _: *mu
 
 #[cfg(feature = "checked")]
 fn report_leaks(status: i32) {
+	crate::tasks::forget();
 	let blocks = crate::memory::checked::live_blocks() - output::held_blocks();
 	if status == 0 && blocks != 0 {
 		output::piece(b"leak: ");

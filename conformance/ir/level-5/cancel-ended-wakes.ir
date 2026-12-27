@@ -1,0 +1,76 @@
+-- prints: slow
+-- prints: cancels
+-- prints: destroy 1
+-- prints: goes on
+-- prints: failed 0 true
+-- prints: slow
+-- prints: destroy 3
+-- prints: failed 0
+file "cancel-ended-wakes.fa"
+module 0: Array<Task<Int53>>
+entry main
+
+-- The cancellation of a task that has ended wakes the one that waits for a failure. It keeps the
+-- rank of the end.
+async function main(): Void {
+	local tasks: Array<Task<Int53>> = array()
+	expose tasks as module 0
+	defer_drain()
+	defer_drop(tasks, cancel_all)
+	defer_drain()
+	local first: Task<Int53> = start value(1) finalize destroy
+	call array.push(tasks, move(first))
+	local second: Task<Int53> = start slow() finalize destroy
+	call array.push(tasks, move(second))
+	start cancels()
+	local failed: Int53 = call task.first_failed(tasks)
+	local cancelled: Boolean = call task.is_cancelled(tasks[0])
+	call console.log("failed", failed, cancelled)
+	local others: Array<Task<Int53>> = array()
+	defer_drop(others, cancel_all)
+	defer_drain()
+	local third: Task<Int53> = start value(3) finalize destroy
+	call array.push(others, move(third))
+	local fourth: Task<Int53> = start slow() finalize destroy
+	call array.push(others, move(fourth))
+	call task.yield()
+	call task.cancel(others[1])
+	call task.cancel(others[0])
+	local rank: Int53 = call task.first_failed(others)
+	call console.log("failed", rank)
+}
+
+function value(number: Int53): Int53 {
+	return number
+}
+
+async function slow(): Int53 {
+	call console.log("slow")
+	call time.sleep(100000)
+	return 0
+}
+
+async function cancels(): Void {
+	call task.yield()
+	call console.log("cancels")
+	mut tasks: Array<Task<Int53>> = module 0
+	call task.cancel(tasks[0])
+	call console.log("goes on")
+}
+
+function destroy(number: Int53): Void {
+	call console.log("destroy", number)
+}
+
+function cancel_all(tasks: Array<Task<Int53>>): Void {
+	local position: Int53 = 0
+	local count: Int53 = length(tasks)
+	loop @0 {
+		local over: Boolean = equal(position, count)
+		if over {
+			break @0
+		}
+		call task.cancel(tasks[position])
+		position = add(position, 1)
+	}
+}

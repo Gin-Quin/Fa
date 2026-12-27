@@ -21,7 +21,8 @@ async function main(): Void {
 async function lend(): Void {
 	local number: Int53 = 1
 	defer_drop(number, close)
-	local starter: Task<Task<Void>> = start relay(borrow(number))
+	local starter: Task<Task<Void>> = start relay(borrow(number)) finalize cancel
+	defer_drop(starter, cancel_starter)
 	call task.wait(starter)
 	local child: Task<Void> = call task.result(starter)
 	defer_drop(child, cancel)
@@ -46,6 +47,10 @@ async function use(mut number: Int53): Void {
 }
 
 function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}
+
+function cancel_starter(value: Task<Task<Void>>): Void {
 	call task.cancel(value)
 }
 

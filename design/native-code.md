@@ -2,7 +2,7 @@
 
 The native engine turns the [IR](intermediate-representation.md) into an executable. Like the other engines it reads only the IR and decides nothing about the language. This page specifies how values are stored, how functions call each other and who releases memory.
 
-The engine opens with [level 4](tasks/Implement%20language%20level%204.md) and covers the programs of levels 0 to 3. Its crates are `fa-codegen-native` (`packages/codegen-native`), which writes the code, and `fa-native-runtime` (`packages/native-runtime`), which is linked into each program.
+The engine opens with [level 4](tasks/Implement%20language%20level%204.md) and covers the programs of levels 0 to 3, and the [tasks](#tasks) of level 5. Its crates are `fa-codegen-native` (`packages/codegen-native`), which writes the code, and `fa-native-runtime` (`packages/native-runtime`), which is linked into each program.
 
 ## 1. Principles
 
@@ -22,6 +22,7 @@ optimized     IR ──generate──▶ LLVM IR text ──opt──▶ bitcode
 | Step | Tool | Decides |
 | --- | --- | --- |
 | Generate | [`generate`](../packages/codegen-native/src/lib.rs) | Layouts, calls and releases |
+| Split | `opt`, for a unit with [coroutines](#functions-that-wait) in a development build | The parts of a function that waits. `llc` does not know them. |
 | Compile | `llc`, or `opt` in an optimized build | Instructions for the target, or optimized [bitcode](#8-units) |
 | Link | `cc` with `ld.lld` | Nothing. Removes the unused runtime functions. Finishes the bitcode of an optimized build. |
 
@@ -52,12 +53,13 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Growing array | `{ segments, length, start }`, with the items in [segments](#growing-arrays) |
 | Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |
 | Function | `{ code, environment }` |
+| Task | A pointer to its [state](#tasks), in the runtime |
 | `Rec<n>` | A pointer to a heap block that holds the entry `n` of the layout table |
 | Selection | [Where the selected place stands](#references), in an `i64`, then the value of a view when the item can be one |
 
-A **scalar** is a number, a Boolean, a string or a `BigInt`: a value that one register holds. Every other value is an **aggregate** and is always handled through its address. So is a `Rec<n>`, because a change of its type, its equality and its printing go through its contents as those of a record do.
+A **scalar** is a number, a Boolean, a string, a `BigInt` or a task: a value that one register holds. Every other value is an **aggregate** and is always handled through its address. So is a `Rec<n>`, because a change of its type, its equality and its printing go through its contents as those of a record do.
 
-A type is **managed** when a value of it can own a block: strings, big integers, collections, functions, recursive types and everything that contains one. The others are copied bit by bit and never released.
+A type is **managed** when a value of it can own a block: strings, big integers, collections, functions, tasks, recursive types and everything that contains one. The others are copied bit by bit and never released.
 
 ### Text
 
@@ -131,6 +133,7 @@ A borrowed scalar is passed by value. A borrowed aggregate, and every `mut` para
 | Cannot fail, scalar result | `iN @f(arguments)` |
 | Cannot fail, aggregate result | `void @f(ptr result, arguments)` |
 | Can fail | `ptr @f(ptr result, ptr error, arguments)` |
+| Async | The same, whether it can fail or not |
 | Through a function value | `ptr @f(ptr environment, ptr result, ptr error, arguments)` |
 
 ### Failures
@@ -150,9 +153,46 @@ An environment is a block with a number of references, the function that release
 
 The entry lends a borrowed place as the caller lends an argument, at each call. It reads a scalar when the call starts. This is enough to [see every change](../conformance/ir/level-3/live-read.ir): the checker asks for a `mut` parameter when the place can change during the call, and refuses another argument that reaches a place the call changes (`REF013`). For the same reason a string lent to a call needs no reference of its own.
 
+### Functions that wait
+
+An async function is a [coroutine of LLVM](https://llvm.org/docs/Coroutines.html): what it needs after a wait stands in a **frame**, a block of the heap. [`coroutines.rs`](../packages/codegen-native/src/coroutines.rs) writes what every coroutine has, and LLVM splits the function into three: the call, what follows a wait, and the cancellation.
+
+The call returns a status as a function that can fail, or 1 when it waits. No error has this address.
+
+1. A callee that never waits returns its status directly. Its caller goes on, and the runtime learns nothing.
+2. A callee that waits gives its frame to the runtime, then returns 1. The caller writes its own frame as the caller of that one, and returns 1 too, up to the task.
+3. When the wait ends, the runtime resumes the innermost frame. A call that ends leaves its status to the runtime, which then resumes the frame of its caller. This is a loop, so a chain of any length takes no stack.
+
+Every function of the runtime that can wait answers whether the caller has to suspend itself. `task.first`, `task.first_failed` and the drain ask again once resumed.
+
+A callee that can wait receives its own copy of each value without places that it only reads: a string, a `BigInt`, or a union of such values. [Another task can change](../conformance/ir/level-5/changed-arguments.ir) the place of the argument meanwhile.
+
+A cancellation destroys the frames, from the innermost one. Each one ends the loans of the call that it waits for, then leaves its blocks [as a `return` does](#5-ownership).
+
+A blocking call only opens and closes a mode of the runtime, in which nothing asks a caller to suspend itself. The function is the same, and its answer is always a status.
+
+The entry of a closure passes the answer of its function on. It is a coroutine itself only when it has a place of another type to give back after the call.
+
+### Tasks
+
+`start` calls a small coroutine, generated for each function and each way to pass its arguments. It keeps the arguments and waits. At the first turn it calls the function, whose result and error go to a block of the task.
+
+- **An argument that the function owns** moves to the frame, then to the function.
+- **A value without places** that the function reads is copied, and released at the end of the task.
+- **A place that it reads** is lent as a value: the frame holds the same bits and owns none of the blocks. The header of a [view](#arrays) belongs to a reference that can change before the task ends.
+- **A place that it changes** gives its address. A view gives its header too, which the frame keeps.
+
+A task cancelled before its first turn calls `discard f` with the arguments that `f` would own. This function registers what the start of the body registers, then leaves. It stands in the unit of `f`, since only the body tells the destructors. This unit does not know who starts `f`, so each function that owns an argument has one as soon as the program has an async function.
+
+The runtime keeps the state of a task: the innermost frame, how the task ended, its block, the task that started it and the one that waits for it. It counts the references to this state, which come from the handle, the queues and the tasks that it started. The release of a handle ends nothing: the [destructor of the handle](intermediate-representation.md#cancellation) does.
+
+[`turns.rs`](../packages/operations/src/turns.rs) decides the [order of the turns](intermediate-representation.md#turns). The runtime reads the monotonic clock before each turn, and sleeps once until the first end time when no task can run.
+
 ### Entries and module values
 
 The runtime calls one generated function, which runs the entry and gives the status. In a [test file](driver.md) it runs the test whose position is the first argument, so each test has a process of its own and none has arguments. A failed assertion then exits with 1 instead of 101.
+
+The task of an async entry opens before the call. The turns then go on until it has ended.
 
 A module value is a global place. The local that the entry [exposes](intermediate-representation.md#26-statements) has its slot there from its declaration, so a read of the module value is a plain read. The entry releases it like its other locals.
 
@@ -232,7 +272,7 @@ Standard output goes through a buffer, emptied when it is full, before a write t
 
 `fa-native-runtime` is Rust without its standard library, over a few functions of the C library. It is built once with the compiler, as an archive that `fa-codegen-native` contains. The linker keeps the functions that a program calls.
 
-It is the only crate that uses `unsafe`: it receives addresses from generated code. Each exported function turns them into slices or values at its first lines and calls safe code. The algorithms it shares with the interpreter, such as the shortest digits of a float, live in `fa-operations` (`packages/operations`), so the two engines cannot disagree.
+It is the only crate that uses `unsafe`: it receives addresses from generated code. Each exported function turns them into slices or values at its first lines and calls safe code. The algorithms it shares with the interpreter, such as the shortest digits of a float and the order of the turns, live in `fa-operations` (`packages/operations`), so the two engines cannot disagree.
 
 In tests a second build of the runtime counts the live blocks and overwrites what it frees. It gives a new address to each block that changes size. A program that ends normally with a live block fails its test.
 
@@ -277,4 +317,7 @@ Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed L
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.
 - **A status that is an address.** A Boolean says that a call failed but not whose failure crosses it. Unwinding through the C library would need tables for every function and a second path for cleanups.
 - **One width for float operations.** Each one computes in `double` and rounds once for a `Float32` destination, as the IR [defines it](intermediate-representation.md#25-values). LLVM takes the 32-bit instructions that give the same bits. A power goes through the runtime, because LLVM would replace a square by a product whose last bit can differ.
+- **Coroutines of LLVM, not a state machine of the generator.** Decided on 2026-12-27, as the next two. LLVM knows which locals live across a wait and keeps the others in registers. Its frame is private: the runtime only relies on the addresses of the two functions and of the caller at its start, as the libraries of C++ do. The cost is one allocation for each call of an async function.
+- **One more run of `opt` for a unit with coroutines.** A development build runs only the three passes that split them. A unit without coroutines keeps its single step.
+- **A sentinel, not a second result.** A call that waits answers through the status that a failure uses, so a function value has one convention for every callee.
 - **Reference counts only for what never changes**: text, big integers and the environments of closures. Everything else can change in place, so a copy of it is a real copy.

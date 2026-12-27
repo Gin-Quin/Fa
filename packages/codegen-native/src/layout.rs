@@ -31,7 +31,7 @@ impl Layout {
 			Type::Float32 => Self::scalar(Machine::Float),
 			Type::Float64 | Type::Percentage => Self::scalar(Machine::Double),
 			Type::Boolean => Self::scalar(BOOLEAN),
-			Type::String | Type::BigInt => Self {
+			Type::String | Type::BigInt | Type::Task(_) => Self {
 				managed: true,
 				..Self::scalar(Machine::Pointer)
 			},
@@ -40,7 +40,6 @@ impl Layout {
 			Type::Array(..) | Type::Bytes => Self::header(24),
 			Type::Set(_) | Type::Map(_) => Self::header(32),
 			Type::Function(_) => Self::header(16),
-			Type::Task(_) => todo!("tasks"),
 			Type::Selection(selection) => Self::selection(&selection.item),
 			// A record without data takes a byte, so that two of them never share an address.
 			Type::Record(fields) => {

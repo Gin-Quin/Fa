@@ -1,0 +1,65 @@
+-- prints: started [1, 2, 3, 4]
+-- prints: reads 0 [1, 2]
+-- prints: reads 1 [2, 3]
+-- prints: reads 2 [3, 4]
+-- prints: [10, 11, 12, 13]
+file "lent-views.fa"
+entry main
+
+-- The same local names another view at each turn of the loop, while the tasks keep theirs.
+async function main(): Void {
+	local numbers: Array<Int53> = array(1, 2, 3, 4)
+	local reads: Array<Task<Void>> = array()
+	local changes: Array<Task<Void>> = array()
+	local position: Int53 = 0
+	loop @0 {
+		local over: Boolean = equal(position, 3)
+		if over {
+			break @0
+		}
+		local end: Int53 = add(position, 2)
+		borrow part: Array<Int53> = numbers[view:position:end]
+		local read: Task<Void> = start show(position, part)
+		call array.push(reads, move(read))
+		position = add(position, 1)
+	}
+	call console.log("started", numbers)
+	call wait_all(reads)
+	position = 0
+	loop @1 {
+		local over.1: Boolean = equal(position, 4)
+		if over.1 {
+			break @1
+		}
+		local end.1: Int53 = add(position, 1)
+		borrow part.1: Array<Int53> = numbers[view:position:end.1]
+		local change: Task<Void> = start change(borrow(part.1), position)
+		call array.push(changes, move(change))
+		position = add(position, 1)
+	}
+	call wait_all(changes)
+	call console.log(numbers)
+}
+
+async function wait_all(tasks: Array<Task<Void>>): Void {
+	local position: Int53 = 0
+	local count: Int53 = length(tasks)
+	loop @0 {
+		local over: Boolean = equal(position, count)
+		if over {
+			break @0
+		}
+		call task.wait(tasks[position])
+		position = add(position, 1)
+	}
+}
+
+async function show(position: Int53, part: Array<Int53>): Void {
+	call task.yield()
+	call console.log("reads", position, part)
+}
+
+async function change(mut part: Array<Int53>, position: Int53): Void {
+	call task.yield()
+	part[0] = add(position, 10)
+}

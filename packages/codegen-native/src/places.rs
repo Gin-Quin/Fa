@@ -178,7 +178,9 @@ impl<'a> Body<'_, 'a> {
 	pub fn store_operand(&mut self, operand: &Operand, to: &Type, target: &Word) -> Result<()> {
 		let (transfer, place) = match operand {
 			Operand::Constant(constant) => return self.store_constant(constant, to, target),
-			Operand::Place(place) | Operand::Copy(place) => (Transfer::Copy, place),
+			Operand::Place(place) | Operand::Copy(place) | Operand::Borrow(place) => {
+				(Transfer::Copy, place)
+			}
 			Operand::Move(place) => (Transfer::Move, place),
 			_ => return unsupported(format_args!("the operand {operand:?}")),
 		};

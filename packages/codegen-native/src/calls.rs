@@ -9,6 +9,7 @@ use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
 use crate::printing::Context;
 use crate::runtime;
+use crate::tasks::is_copied;
 use crate::type_functions::Transfer;
 use crate::unsupported::Result;
 use crate::variadic::Gathered;
@@ -30,6 +31,8 @@ pub enum Ending<'a> {
 	Destroy(LocalId, FunctionId),
 	/// Destroys what a destructor left for later, down to a number of values that waited before.
 	DestroyChildren(Word),
+	/// Waits for the detached tasks.
+	Drain,
 }
 
 /// The function that a call reaches.
@@ -85,12 +88,14 @@ impl<'a> Body<'_, 'a> {
 				return Ok(None);
 			}
 			Callee::Builtin(_) => {
-				let change = call.array_change().expect("validated change");
-				self.change_array(&change, None)?;
+				match call.array_change() {
+					Some(change) => self.change_array(&change, None)?,
+					None => self.task_call(call, None)?,
+				}
 				return Ok(None);
 			}
 		};
-		self.call_function(target, &call.arguments, slot)
+		self.call_function(target, call, slot)
 	}
 
 	fn write_line(&mut self, call: &Call) -> Result<()> {
@@ -108,21 +113,22 @@ impl<'a> Body<'_, 'a> {
 	fn call_function(
 		&mut self,
 		callee: Target<'a>,
-		operands: &[Operand],
+		call: &Call,
 		slot: Option<&Word>,
 	) -> Result<Option<Word>> {
 		let convention = &callee.convention;
+		let waits = convention.waits && !call.blocks;
 		let mut endings = Vec::new();
 		// The errors that this call receives, with their places.
 		let mut failures = Vec::new();
-		let arguments: Vec<_> = (operands.iter().zip(&callee.parameters))
+		let arguments: Vec<_> = (call.arguments.iter().zip(&callee.parameters))
 			.map(|(operand, parameter)| match operand {
 				Operand::Forward(place) => {
 					let (argument, failure) = self.forward(place, parameter.1)?;
 					failures.push(failure);
 					Ok(argument)
 				}
-				_ => self.argument(operand, *parameter, &mut endings),
+				_ => self.argument(operand, *parameter, waits, &mut endings),
 			})
 			.collect::<Result<_>>()?;
 
@@ -138,10 +144,18 @@ impl<'a> Body<'_, 'a> {
 			error: error.map_or_else(Word::null, |(_, place)| place),
 		};
 		let instruction = convention.call(slots, arguments);
+		if call.blocks {
+			self.writer.call(&runtime::OPEN_BLOCKING_CALL, &[]);
+		}
 
 		let answer = match convention.result {
 			_ if convention.fails => {
-				let status = self.writer.result(Machine::Pointer, instruction);
+				let mut status = self.writer.result(Machine::Pointer, instruction);
+				if call.blocks {
+					self.writer.call(&runtime::CLOSE_BLOCKING_CALL, &[]);
+				} else if waits {
+					status = self.wait_for(&status, &endings)?;
+				}
 				let crosses = convention.is_crossed && self.convention.is_crossed;
 				self.check(&status, &failures, crosses, &endings)?;
 				None
@@ -164,19 +178,29 @@ impl<'a> Body<'_, 'a> {
 		Ok(answer.or_else(|| read.map(|(own, machine)| self.writer.load(machine, &own))))
 	}
 
-	/// What the callee receives. `endings` collects what the caller does after the call.
+	/// What the callee receives. `endings` collects what the caller does after the call. While the
+	/// callee waits, another task can change the place of an argument that it only reads.
 	fn argument(
 		&mut self,
 		operand: &Operand,
 		(ownership, value_type): (Ownership, &'a Type),
+		callee_waits: bool,
 		endings: &mut Vec<Ending<'a>>,
 	) -> Result<Word> {
-		let scalar = Layout::of(value_type).scalar.is_some();
+		let layout = Layout::of(value_type);
+		let is_scalar = layout.scalar.is_some();
+		let is_kept = callee_waits
+			&& ownership == Ownership::Borrowed
+			&& is_copied(value_type)
+			&& (layout.managed || !is_scalar)
+			&& !matches!(operand, Operand::Constant(_));
 		match (ownership, operand) {
-			(Ownership::Borrowed, _) if scalar => self.read(operand, value_type),
-			(Ownership::Owned, _) if scalar => self.take(operand, value_type),
+			(Ownership::Borrowed, _) if is_scalar && !is_kept => self.read(operand, value_type),
+			(Ownership::Owned, _) if is_scalar => self.take(operand, value_type),
 			(Ownership::Mutable, Operand::Borrow(place))
-			| (Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place)) => {
+			| (Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place))
+				if !is_kept =>
+			{
 				let (address, stored) = self.designate(place)?;
 				(self.writer).lend_argument(address, stored, (ownership, value_type), endings)
 			}
@@ -187,12 +211,15 @@ impl<'a> Body<'_, 'a> {
 				if ownership == Ownership::Borrowed {
 					endings.push(Ending::Release(value_type, slot.clone()));
 				}
-				Ok(slot)
+				Ok(match layout.scalar {
+					Some(machine) => self.writer.load(machine, &slot),
+					None => slot,
+				})
 			}
 		}
 	}
 
-	fn end_all(&mut self, endings: &[Ending]) -> Result<()> {
+	pub fn end_all(&mut self, endings: &[Ending]) -> Result<()> {
 		(endings.iter()).try_for_each(|ending| self.end(ending))
 	}
 
@@ -203,6 +230,10 @@ impl<'a> Body<'_, 'a> {
 			Ending::DestroyChildren(waiting) => {
 				let waiting = std::slice::from_ref(waiting);
 				self.writer.call(&runtime::CLOSE_DESTRUCTOR, waiting);
+				Ok(())
+			}
+			Ending::Drain => {
+				self.drain();
 				Ok(())
 			}
 			_ => self.writer.end_loan(ending),
@@ -221,7 +252,7 @@ impl<'a> Body<'_, 'a> {
 
 	/// Goes on after a call that succeeded. `failures` are those that arrive here, and `crosses`
 	/// tells whether one can go further.
-	fn check(
+	pub fn check(
 		&mut self,
 		status: &Word,
 		failures: &[(&Type, Word)],
@@ -251,7 +282,7 @@ impl<'a> Body<'_, 'a> {
 	) -> Result<()> {
 		let Some(((errors, place), others)) = failures.split_first() else {
 			self.leave(0)?;
-			self.writer.close(format_args!("ret {status}"));
+			self.give_status(status);
 			return Ok(());
 		};
 		if others.is_empty() && !crosses {
@@ -301,6 +332,10 @@ impl Writer<'_, '_> {
 		Ok(slot)
 	}
 
+	pub fn end_loans(&mut self, endings: &[Ending]) -> Result<()> {
+		(endings.iter()).try_for_each(|ending| self.end_loan(ending))
+	}
+
 	/// Ends what a call lent.
 	pub fn end_loan(&mut self, ending: &Ending) -> Result<()> {
 		match ending {
@@ -312,7 +347,7 @@ impl Writer<'_, '_> {
 				self.release_lent(to, from, slot)
 			}
 			Ending::Gathered(gathered) => self.end_gathered(gathered),
-			Ending::Destroy(..) | Ending::DestroyChildren(_) => {
+			Ending::Destroy(..) | Ending::DestroyChildren(_) | Ending::Drain => {
 				unreachable!("only a body destroys")
 			}
 		}

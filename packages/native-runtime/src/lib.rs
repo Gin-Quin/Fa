@@ -25,6 +25,7 @@ pub mod recursive;
 pub mod stop;
 pub mod strings;
 pub mod tables;
+pub mod tasks;
 pub mod text;
 
 use core::cell::UnsafeCell;

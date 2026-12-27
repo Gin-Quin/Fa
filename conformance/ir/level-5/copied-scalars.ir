@@ -1,0 +1,41 @@
+-- prints: starter 2 b none c1
+-- prints: task 1 a1 a1 5
+-- prints: detached inner 1
+-- prints: main b1
+file "copied-scalars.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local base: String = "a"
+	local name: String = concatenate(base, "1")
+	local count: Int53 = 1
+	local either: Int53 | String | None = name
+	local big: BigInt = 5n
+	local shown: Task<Void> = start show(count, name, either, big)
+	base = "b"
+	count = 2
+	either = none
+	big = 6n
+	name = concatenate("c", "1")
+	call console.log("starter", count, base, either, name)
+	call task.wait(shown)
+	local never: Task<Void> = start show(count, name, name, big)
+	name = concatenate(base, "1")
+	call task.cancel(never)
+	if true {
+		local inner: String = concatenate("inner ", "1")
+		start print(inner)
+	}
+	call task.yield()
+	call console.log("main", name)
+}
+
+async function show(count: Int53, name: String, either: Int53 | String | None, big: BigInt): Void {
+	call task.yield()
+	call console.log("task", count, name, either, big)
+}
+
+function print(text: String): Void {
+	call console.log("detached", text)
+}

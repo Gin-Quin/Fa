@@ -1,0 +1,67 @@
+-- prints: caught inner failure
+-- prints: close child
+-- prints: caught outer failure
+-- prints: 6
+-- prints: other runs
+file "blocking-failures.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	start other()
+	do {
+		block fails("inner")
+	} catch error: String {
+		call console.log("caught", error)
+	}
+	do {
+		block starts()
+	} catch error.1: String {
+		call console.log("caught", error.1)
+	}
+	local sum: Function<async (Int53): Int53 throws String> = closure adds(1, 2)
+	do {
+		local total: Int53 = block @sum(3)
+		call console.log(total)
+	} catch error.2: String {
+		call console.log("unreachable", error.2)
+	}
+}
+
+function other(): Void {
+	call console.log("other runs")
+}
+
+async function fails(name: String): Void throws String {
+	call time.sleep(1)
+	call task.yield()
+	local error: String = concatenate(name, " failure")
+	throw error
+}
+
+-- The error of the task goes through two blocking calls.
+async function starts(): Void throws String {
+	local child: String = "child"
+	defer_drop(child, close)
+	local task: Task<Void throws String> = start fails("outer")
+	defer_drop(task, cancel)
+	call task.wait(task)
+	block time.sleep(1)
+	call task.result(task)
+	call console.log("unreachable")
+}
+
+async function adds(first: Int53, second: Int53, third: Int53): Int53 throws String {
+	call task.yield()
+	local two: Int53 = add(first, second)
+	local three: Int53 = add(two, third)
+	return three
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Void throws String>): Void {
+	call task.cancel(value)
+}

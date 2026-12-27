@@ -1,0 +1,380 @@
+//! Tasks: starting a call, waiting for it and ending it: `design/native-code.md`, section 4.
+//!
+//! A task begins with a coroutine that keeps the arguments until its first turn, then calls the
+//! function.
+
+use fa_ir::{
+	Builtin, Call, Callee, Function, FunctionId, Integer, Local, Operand, Overflow, Ownership,
+	Range, Start, Statement, Type,
+};
+use fa_operations::integers::Operator;
+
+use crate::arrays::POSITION;
+use crate::calls::Ending;
+use crate::closures::Capture;
+use crate::convention::{Convention, Slots};
+use crate::coroutines::frame;
+use crate::function::{Body, write_body};
+use crate::integers::{Bounded, Operation};
+use crate::layout::Layout;
+use crate::llvm::{BOOLEAN, Label, Machine, Word, list};
+use crate::module::{Module, Writer};
+use crate::runtime;
+use crate::type_functions::{Transfer, TypeFunction};
+use crate::unsupported::Result;
+
+/// What `fa_task_first` answers when the function has to wait.
+const WAITS: i64 = -2;
+
+/// Writes the function that destroys the arguments of a call that never runs: the blocks that
+/// the call would own, and the destructors that the start of its body registers. Only the unit of
+/// the function can write it, and does not know whether a task calls the function.
+pub fn write_discard(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
+	let function = module.program.function(id);
+	let has_tasks = (module.program.functions.iter()).any(|function| function.is_async);
+	if !has_tasks || !owns_arguments(function) {
+		return Ok(());
+	}
+	let statements = &function.body.statements;
+	let registrations = (statements.iter())
+		.position(|statement| !matches!(statement, Statement::Defer { .. }))
+		.unwrap_or(statements.len());
+	let convention = Convention::discard(function);
+	write_body(module, id, convention, &statements[..registrations])
+}
+
+fn owns_arguments(function: &Function) -> bool {
+	(function.parameters().iter()).any(|parameter| parameter.ownership == Ownership::Owned)
+}
+
+/// Whether the address of a place can be that of a view, which belongs to a reference or to a
+/// statement of the function that starts the task.
+fn can_be_view(stored: &Type) -> bool {
+	matches!(stored, Type::Array(..) | Type::Bytes)
+}
+
+/// Whether a call that lasts more than one turn keeps its own copy of an argument that it only
+/// reads: a value without places.
+pub fn is_copied(value_type: &Type) -> bool {
+	match value_type {
+		Type::Union(alternatives) => alternatives.iter().all(is_copied),
+		Type::None => true,
+		_ => Layout::of(value_type).scalar.is_some(),
+	}
+}
+
+impl<'a> Body<'_, 'a> {
+	/// Starts a task. Gives its handle.
+	pub fn start(&mut self, start: &Start, is_detached: bool) -> Result<Word> {
+		let function = self.writer.module.program.function(start.function);
+		let (mut arguments, mut captures) = (Vec::new(), Vec::new());
+		for (operand, parameter) in start.arguments.iter().zip(function.parameters()) {
+			let value_type = &parameter.value_type;
+			let is_mutable = parameter.ownership == Ownership::Mutable;
+			captures.push(match operand {
+				_ if !is_mutable && Layout::of(value_type).scalar.is_some() => {
+					arguments.push(self.take(operand, value_type)?);
+					Capture::Value
+				}
+				Operand::Place(place) | Operand::Borrow(place)
+					if is_mutable || !is_copied(value_type) =>
+				{
+					let (address, stored) = self.designate(place)?;
+					let is_view =
+						(is_mutable && can_be_view(stored)).then(|| self.is_view(place, &address));
+					arguments.push(address);
+					arguments.extend(is_view);
+					Capture::Place(stored.clone())
+				}
+				_ => {
+					let slot = self.writer.temporary(value_type);
+					self.store_operand(operand, value_type, &slot)?;
+					arguments.push(slot);
+					Capture::Value
+				}
+			});
+		}
+		let coroutine = TypeFunction::Start(start.function, captures);
+		let arguments: Vec<_> = arguments.iter().collect();
+		let frame = (self.writer).compute_type_function(coroutine, Machine::Pointer, &arguments)?;
+		let outcome = self.writer.outcome(start)?;
+		let inputs = [frame, outcome, Word::boolean(is_detached)];
+		Ok(self.writer.compute(&runtime::TASK_START, &inputs))
+	}
+
+	/// The answer of a call whose callee can wait, once it has a status.
+	pub fn wait_for(&mut self, answer: &Word, endings: &[Ending]) -> Result<Word> {
+		let [cancelled, end] = [(); 2].map(|()| self.writer.label());
+		let status = self.writer.wait_for(answer, &cancelled);
+		self.writer.jump(&end);
+		self.leave_when_cancelled(&cancelled, endings)?;
+		self.writer.place(&end);
+		Ok(status)
+	}
+
+	/// Suspends the function when a condition holds. It then goes on at a label, or here.
+	fn suspend_if(&mut self, waits: &Word, resumed: Option<&Label>) -> Result<()> {
+		let [suspend, end, cancelled] = [(); 3].map(|()| self.writer.label());
+		self.writer.branch(waits, &suspend, &end);
+		self.writer.place(&suspend);
+		self.writer.suspend(&cancelled);
+		self.writer.jump(resumed.unwrap_or(&end));
+		self.leave_when_cancelled(&cancelled, &[])?;
+		self.writer.place(&end);
+		Ok(())
+	}
+
+	/// Writes what a cancellation does: it leaves every block, as a `return` does.
+	fn leave_when_cancelled(&mut self, cancelled: &Label, endings: &[Ending]) -> Result<()> {
+		self.writer.place(cancelled);
+		self.end_all(endings)?;
+		self.leave(0)?;
+		self.writer.free_frame();
+		Ok(())
+	}
+
+	/// Waits for the detached tasks. Nothing can cancel the entry.
+	pub fn drain(&mut self) {
+		let [again, suspend, end, cancelled] = [(); 4].map(|()| self.writer.label());
+		self.writer.place(&again);
+		let waits = self.writer.compute(&runtime::TASK_DRAIN, &[frame()]);
+		self.writer.branch(&waits, &suspend, &end);
+		self.writer.place(&suspend);
+		self.writer.suspend(&cancelled);
+		self.writer.jump(&again);
+		self.writer.place(&cancelled);
+		self.writer.close("unreachable");
+		self.writer.place(&end);
+	}
+
+	/// An operation on tasks or on the time. Its result goes to `target`.
+	pub fn task_call(&mut self, call: &Call, target: Option<(&Type, &Word)>) -> Result<()> {
+		use Builtin::*;
+		let Callee::Builtin(builtin) = call.callee else {
+			unreachable!("an operation on tasks")
+		};
+		let (result, value_type) = match (builtin, call.arguments.as_slice()) {
+			(Sleep, [duration]) if call.blocks => return self.keep_thread(duration),
+			(Sleep, [duration]) => {
+				let duration = self.duration(duration)?;
+				return self.wait(&runtime::TASK_SLEEP, Some(duration));
+			}
+			(TaskYield, _) => return self.wait(&runtime::TASK_YIELD, None),
+			(TaskTurn, _) => return self.wait(&runtime::TASK_TURN, None),
+			(TaskWait, [task]) => {
+				let (task, _) = self.task(task)?;
+				return self.wait(&runtime::TASK_WAIT, Some(task));
+			}
+			(TaskCancel, [task]) => {
+				let (task, _) = self.task(task)?;
+				self.writer.call(&runtime::TASK_CANCEL, &[task]);
+				return Ok(());
+			}
+			(TaskResult, [task]) => return self.take_outcome(task, target),
+			(TaskFirst | TaskFirstFailed, [tasks]) => {
+				(self.first(tasks, builtin == TaskFirstFailed)?, &POSITION)
+			}
+			(TaskIsCancelled, [task]) => {
+				let (task, _) = self.task(task)?;
+				let answer = self.writer.compute(&runtime::TASK_IS_CANCELLED, &[task]);
+				(answer, &Type::Boolean)
+			}
+			_ => (
+				self.writer.compute(&runtime::TASK_IS_CLOSING, &[]),
+				&Type::Boolean,
+			),
+		};
+		let (to, target) = target.expect("the place of a result");
+		self.writer.store_as(result, value_type, to, target)
+	}
+
+	/// The task of a handle, which stays in its place, and its type.
+	fn task(&mut self, handle: &Operand) -> Result<(Word, Type)> {
+		let value_type = self.operand_type(handle);
+		Ok((self.read(handle, &value_type)?, value_type))
+	}
+
+	/// Calls a function of the runtime that says whether this one has to wait.
+	fn wait(&mut self, function: &runtime::Function, input: Option<Word>) -> Result<()> {
+		let inputs: Vec<_> = input.into_iter().chain([frame()]).collect();
+		let waits = self.writer.compute(function, &inputs);
+		self.suspend_if(&waits, None)
+	}
+
+	/// A number of milliseconds in 64 bits.
+	fn duration(&mut self, duration: &Operand) -> Result<Word> {
+		let duration = Operation {
+			operator: Operator::Add,
+			left: self.integer(duration)?,
+			right: Bounded::constant(Integer::ZERO),
+		};
+		let file = &self.function.file;
+		(self.writer).settle(&duration, Range::NATIVE_INTEGER, &Overflow::Saturate, file)
+	}
+
+	fn keep_thread(&mut self, duration: &Operand) -> Result<()> {
+		let inputs = [self.duration(duration)?, Word::null()];
+		self.writer.call(&runtime::OPEN_BLOCKING_CALL, &[]);
+		self.writer.compute(&runtime::TASK_SLEEP, &inputs);
+		self.writer.call(&runtime::CLOSE_BLOCKING_CALL, &[]);
+		Ok(())
+	}
+
+	/// The position of the first task that ends, or that fails.
+	fn first(&mut self, tasks: &Operand, only_failures: bool) -> Result<Word> {
+		let again = self.writer.label();
+		self.writer.place(&again);
+		let position = self.with_adjacent_items(tasks, |body, tasks| {
+			let inputs = [tasks, Word::boolean(only_failures), frame()];
+			body.writer.compute(&runtime::TASK_FIRST, &inputs)
+		})?;
+		let waits = format!("icmp eq {position}, {WAITS}");
+		let waits = self.writer.result(BOOLEAN, waits);
+		self.suspend_if(&waits, Some(&again))?;
+		Ok(position)
+	}
+
+	/// Takes the result of a task that has ended, or fails with its error.
+	fn take_outcome(&mut self, task: &Operand, target: Option<(&Type, &Word)>) -> Result<()> {
+		let (task, value_type) = self.task(task)?;
+		let Type::Task(given) = &value_type else {
+			unreachable!("validated task")
+		};
+		let block = (self.writer).compute(&runtime::TASK_BLOCK, std::slice::from_ref(&task));
+		let status = self.writer.compute(&runtime::TASK_RESULT, &[task]);
+		let failure = (given.errors.as_ref()).map(|errors| (errors, block.clone()));
+		self.check(&status, failure.as_slice(), false, &[])?;
+		if let Some((to, target)) = target {
+			(self.writer).transfer(Transfer::Move, &given.result, &block, to, target)?;
+			self.writer.release(&given.result, &block)?;
+		}
+		Ok(())
+	}
+}
+
+impl Writer<'_, '_> {
+	/// What the runtime knows about the result and the error of a task.
+	fn outcome(&mut self, start: &Start) -> Result<Word> {
+		let function = self.module.program.function(start.function);
+		let given = [Some(&function.result), function.errors.as_ref()];
+		let sizes = (given.iter().flatten()).map(|value_type| Layout::of(value_type).size);
+		let size = sizes.max().expect("a result");
+		let functions = [
+			self.release_of(given[0])?,
+			self.release_of(given[1])?,
+			match start.destructor {
+				Some(destructor) => self.type_function(TypeFunction::Destroy(destructor))?,
+				None => Word::null(),
+			},
+		];
+		Ok(self.module.outcome(size, &functions))
+	}
+
+	/// The function that gives back the blocks of a value, or null when it has none.
+	fn release_of(&mut self, value_type: Option<&Type>) -> Result<Word> {
+		match value_type {
+			Some(value_type) if Layout::of(value_type).managed => {
+				self.type_function(TypeFunction::Release(value_type.clone()))
+			}
+			_ => Ok(Word::null()),
+		}
+	}
+
+	/// Writes the coroutine of a task. Gives its parameters.
+	pub fn enter_task(&mut self, id: FunctionId, captures: &[Capture]) -> Result<String> {
+		let function = self.module.program.function(id);
+		let callee = self.module.convention(id);
+		self.open_coroutine(&frame());
+		let mut received = Vec::new();
+		let (mut arguments, mut endings) = (Vec::new(), Vec::new());
+		for (parameter, capture) in function.parameters().iter().zip(captures) {
+			arguments.push(self.keep_argument(parameter, capture, &mut received, &mut endings)?);
+		}
+		let [never_runs, cancelled] = [(); 2].map(|()| self.label());
+		self.suspend(&never_runs);
+
+		let block = self.compute(&runtime::RUNNING_TASK_BLOCK, &[]);
+		let slots = Slots {
+			environment: Word::null(),
+			result: block.clone(),
+			error: block,
+		};
+		let answer = self.call_for_status(&callee, slots, arguments.clone());
+		let status = match callee.waits {
+			true => self.wait_for(&answer, &cancelled),
+			false => answer,
+		};
+		self.end_loans(&endings)?;
+		self.return_status(&status);
+
+		self.place(&never_runs);
+		if owns_arguments(function) {
+			self.discard(id, arguments);
+		}
+		self.place(&cancelled);
+		self.end_loans(&endings)?;
+		self.free_frame();
+		self.close_coroutine();
+		Ok(list(&received).to_string())
+	}
+
+	/// Keeps an argument in the frame of the task. Gives what the function receives.
+	fn keep_argument<'t>(
+		&mut self,
+		parameter: &'t Local,
+		capture: &'t Capture,
+		received: &mut Vec<Word>,
+		endings: &mut Vec<Ending<'t>>,
+	) -> Result<Word> {
+		let (ownership, value_type) = (parameter.ownership, &parameter.value_type);
+		let mut receive = |machine| {
+			let argument = Word::new(machine, Convention::argument(received.len()));
+			received.push(argument.clone());
+			argument
+		};
+		match capture {
+			Capture::Value => {
+				let layout = Layout::of(value_type);
+				let given = receive(layout.scalar.unwrap_or(Machine::Pointer));
+				let slot = self.temporary(value_type);
+				match layout.scalar {
+					Some(_) => self.store(&given, &slot),
+					None => self.copy_bytes(&given, &slot, layout.size),
+				}
+				if ownership == Ownership::Borrowed {
+					endings.push(Ending::Release(value_type, slot.clone()));
+				}
+				Ok(layout.scalar.map_or(slot, |_| given))
+			}
+			Capture::Place(stored) if ownership == Ownership::Mutable => {
+				let mut address = receive(Machine::Pointer);
+				if can_be_view(stored) {
+					let is_view = receive(BOOLEAN);
+					let view = self.temporary(stored);
+					self.copy_bytes(&address, &view, Layout::of(stored).size);
+					let place = format!("select {is_view}, {view}, {address}");
+					address = self.result(Machine::Pointer, place);
+				}
+				self.lend_argument(address, stored, (ownership, value_type), endings)
+			}
+			Capture::Place(stored) => {
+				let address = receive(Machine::Pointer);
+				let slot = self.temporary(value_type);
+				self.lend_value(stored, &address, value_type, &slot)?;
+				endings.push(Ending::ReleaseLent(stored, value_type, slot.clone()));
+				Ok(slot)
+			}
+		}
+	}
+
+	/// Destroys the arguments that a call would own.
+	fn discard(&mut self, id: FunctionId, arguments: Vec<Word>) {
+		let convention = self.module.discard_convention(id);
+		let nowhere = Slots {
+			environment: Word::null(),
+			result: Word::null(),
+			error: Word::null(),
+		};
+		self.emit(convention.call(nowhere, arguments));
+	}
+}

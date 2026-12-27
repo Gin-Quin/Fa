@@ -1,6 +1,6 @@
 ---
-status: backlog
-priority: Non classée
+status: done
+priority: P2
 milestone: beta
 area: Compiler
 tags: [native, performance, compiler]
@@ -10,12 +10,14 @@ depends-on: ["[[Generate native units independently]]"]
 
 # Optimize native programs in several units
 
-`fa build --target=native` gives LLVM [a single unit](../native-code.md#8-units), so one core optimizes the whole program. It is the only stage of a clean build that does not use every core.
+**Completed on 27 December 2026** · [Verification](../journal.md#optimized-builds-on-every-core) · [Design](../native-code.md#8-units)
 
-On 27 December 2026, 159,000 lines of ordinary code take 41 s, where Rust takes 31 s with its 16 units. With a single unit, Rust takes 78 s.
+`fa build --target=native` gave LLVM a single unit, so one core optimized the whole program. It now has one unit for each file, and the ThinLTO of LLVM copies small functions between them.
 
 ## Acceptance
 
-- An optimized build uses every core and takes less time than Rust on the [comparison projects](../journal.md#generic-code-and-aliases).
-- A program runs as fast as with one unit, or the note records what it loses. LLVM sees no call from one unit to another, so small functions may need a copy in each unit that calls them.
-- The same sources give the same executable on any number of cores.
+1. An optimized build uses every core and takes less time than Rust on the [large comparison projects](../journal.md#optimized-builds-on-every-core).
+2. Of six programs of several files, five run as fast as with one unit, and one takes 5 % longer.
+3. The same sources give the same executable on 2 and on 8 threads.
+
+A program of one file still has one unit. Splitting a file would need units smaller than what an edit recompiles.

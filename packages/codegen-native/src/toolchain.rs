@@ -1,4 +1,4 @@
-//! From LLVM IR to an executable: `opt`, `llc`, then the linker of the system.
+//! From LLVM IR to an executable: `llc` or `opt`, then the linker.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -76,21 +76,15 @@ struct Object {
 }
 
 impl Linker {
-	/// Compiles and links a program. A development build compiles its units at the same time,
-	/// and LLVM optimizes a program as a whole.
+	/// Compiles the units of a program at the same time and links them.
 	pub fn build(
 		&mut self,
 		program: &Program,
 		options: Options,
 		executable: &Path,
 	) -> Result<(), Failure> {
-		let units = if options.optimize {
-			vec![None]
-		} else {
-			files(program).into_iter().map(Some).collect()
-		};
-		let text = |file| write(program, file).map_err(Failure::Unsupported);
-		self.link(units, text, options, executable)
+		let text = |file| write(program, Some(file)).map_err(Failure::Unsupported);
+		self.link(files(program), text, options, executable)
 	}
 
 	/// Compiles the units of a program and links them with the runtime, in this order. `text`
@@ -147,9 +141,13 @@ impl Linker {
 		let lld = tools.join("gcc-ld");
 		if lld.is_dir() {
 			linker.arg(prefixed("-B", &lld)).arg("-fuse-ld=lld");
+		} else if options.optimize {
+			let advice =
+				"An optimized native build needs `rust-lld`, which this Rust does not have";
+			return Err(Failure::Missing(advice.into()));
 		}
 		if options.optimize {
-			linker.arg("-s");
+			linker.args(["-s", "-Wl,--lto-O2,--thinlto-jobs=all"]);
 		}
 		run(linker
 			.args(objects.iter().map(|(path, ..)| path))
@@ -166,36 +164,26 @@ fn identity(unit: &str, options: Options) -> u64 {
 	hasher.finish()
 }
 
-/// Compiles the text of a unit to an object.
+/// Compiles the text of a unit to an object. That of an optimized build holds LLVM bitcode with
+/// a summary: the linker copies the small functions of a unit to those that call them, then
+/// finishes the units at the same time.
 fn compile(unit: &str, options: Options, tools: &Path, object: &Path) -> Result<(), Failure> {
-	let [text, bitcode] = ["ll", "bc"].map(|extension| object.with_extension(extension));
+	let text = object.with_extension("ll");
 	// The target gives the alignments that the layouts rely on.
 	let target = env!("FA_TARGET");
 	fs::write(&text, format!("target triple = \"{target}\"\n{unit}"))?;
-	let mut input = &text;
-	if options.optimize {
-		// The program is complete, so only the runtime calls it from outside.
-		run(Command::new(tools.join("opt"))
-			.args([
-				"-passes=internalize<preserve-gv=fa_entry>,default<O2>",
-				"-o",
-			])
-			.args([&bitcode, input]))?;
-		input = &bitcode;
-	}
-	let mut compiler = Command::new(tools.join("llc"));
+	let (tool, arguments) = if options.optimize {
+		("opt", "-passes=thinlto-pre-link<O2> -thinlto-bc")
+	} else {
+		let arguments = "-O0 -filetype=obj -relocation-model=pic -function-sections";
+		("llc", arguments)
+	};
+	let mut compiler = Command::new(tools.join(tool));
 	if !options.checked {
 		compiler.arg("-disable-verify");
 	}
-	run(compiler
-		.arg(if options.optimize { "-O2" } else { "-O0" })
-		.args([
-			"-filetype=obj",
-			"-relocation-model=pic",
-			"-function-sections",
-			"-o",
-		])
-		.args([object, input]))
+	let arguments = arguments.split(' ');
+	run(compiler.args(arguments).arg("-o").args([object, &text]))
 }
 
 fn prefixed(option: &str, path: &Path) -> std::ffi::OsString {

@@ -14,20 +14,20 @@ The engine opens with [level 4](tasks/Implement%20language%20level%204.md) and c
 ## 2. From the IR to a program
 
 ```
-IR ──generate──▶ LLVM IR text ──opt──▶ bitcode ──llc──▶ object ──cc──▶ executable
-                                                          runtime archive ──┘
+development   IR ──generate──▶ LLVM IR text ──llc──▶ object ───cc──▶ executable
+optimized     IR ──generate──▶ LLVM IR text ──opt──▶ bitcode ──cc──▶ executable
+                                              runtime archive ──┘
 ```
 
 | Step | Tool | Decides |
 | --- | --- | --- |
 | Generate | [`generate`](../packages/codegen-native/src/lib.rs) | Layouts, calls and releases |
-| Optimize | `opt` | Nothing observable. Skipped in development builds. |
-| Assemble | `llc` | Instructions for the target |
-| Link | `cc` with `ld.lld` | Nothing. Removes the unused runtime functions. |
+| Compile | `llc`, or `opt` in an optimized build | Instructions for the target, or optimized [bitcode](#8-units) |
+| Link | `cc` with `ld.lld` | Nothing. Removes the unused runtime functions. Finishes the bitcode of an optimized build. |
 
 The target triple gives LLVM the alignments that the [layouts](#3-layouts) rely on. Every function has the `probe-stack` attribute, so that a large frame cannot step over the [guard of the stack](#6-stops-and-limits).
 
-The generator writes LLVM IR as text and runs the LLVM tools as separate processes. `rustup component add llvm-tools` installs `opt` and `llc` in the version of LLVM that `rustc` uses. A distributed `fa` carries them beside Bun in `libexec`.
+The generator writes LLVM IR as text and runs the LLVM tools as separate processes. `rustup component add llvm-tools` installs `opt` and `llc` in the version of LLVM that `rustc` uses. A distributed `fa` carries them beside Bun in `libexec`, with `rust-lld` and its folder `gcc-ld`.
 
 The generated text never reaches the user, except with `fa compiler llvm <file.fa>`.
 
@@ -244,7 +244,13 @@ A unit holds the functions of one file. Each one gives an object, generated [wit
 - **A type function and a module value** stand in each unit that needs them. The symbol of a type function comes from the text of its types, and the linker keeps one of each.
 - **The function that the runtime calls** stands in the unit of the entry.
 
-A development build generates and compiles its units at the same time, each one in a single task so that their texts never stand together in memory, and links them. An optimized build is a single unit, because LLVM then sees every call. The two generate the same text for a function.
+A development build generates and compiles its units at the same time, each one in a single task so that their texts never stand together in memory, and links them. An optimized build has the same units and the same text. It uses the [ThinLTO](https://clang.llvm.org/docs/ThinLTO.html) of LLVM:
+
+1. `opt` optimizes each unit alone and adds a summary of its functions.
+2. `ld.lld` reads the summaries and decides which small functions each unit needs from the others.
+3. It copies them, then optimizes and assembles all the units at the same time.
+
+A call to a small function of another file is then inlined, as in a single unit. The executable does not depend on the number of cores. A program of one file has one unit, on one core.
 
 A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of its last links by the text of their units. After [an edit](incremental-compilation.md), only the units with another text are compiled. An edit that gives other names to the functions of a unit costs one compilation more, never a wrong object.
 
@@ -265,6 +271,7 @@ The generator refuses a type or an operation that it does not know, with a messa
 Decided by the lead on 2026-12-25, when the owner opened level 4 and confirmed LLVM.
 
 - **LLVM IR as text, not through the LLVM library.** The compiler stays in safe Rust, links nothing and needs no second executable. A trial compiled and linked a recursive program in 20 ms. The text is also what the tests compare. The previous engine linked LLVM 18 through bindings whose address operations are `unsafe`, and needed a separate `fa-native` helper.
+- **ThinLTO, not a single unit or units apart.** Decided on 2026-12-27. A single unit makes the [programs measured](journal.md#optimized-builds-on-every-core) at most 5 % faster, but one core compiles it. Between units optimized apart, LLVM sees no call, and a loop that calls small functions of another file runs up to 5 times slower. The cost is that an optimized build needs the `ld.lld` that comes with `rustc`: another linker cannot read the bitcode.
 - **The runtime in Rust, not in C.** It shares its algorithms with the interpreter. Without the standard library, a program that adds two integers takes 10 KB. The conversion of floats to text adds 45 KB to a program that prints one.
 - **The digits of `num-bigint` in blocks of the program.** The block of a Rust `BigInt` cannot be a constant of the program. Each operation reads its operands from their blocks and writes a new one. The library adds 65 KB to a program that uses a `BigInt` and nothing to the others.
 - **Zero as the empty value.** The alternative is one liveness flag per local and per movable field. LLVM removes the writes of zeros it can prove useless.

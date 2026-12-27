@@ -1,0 +1,46 @@
+-- Tasks and async callbacks give the types of a generic function.
+
+type Problem = Errors { Down }
+
+async function increment = (value: Integer): Integer => value + 1
+
+async function risky = (value: Integer): Integer throws Problem => {
+	if value > 1 {
+		throw Problem.Down
+	}
+	value
+}
+
+async function wait = <T>(task: Task<T>): T throws Cancelled => try await task
+
+async function waitAll = <T>(tasks: Array<Task<T>>): Array<T> throws Cancelled =>
+	try await Task.all(tasks)
+
+async function waitFor = <T, E>(task: (Task<T> throws E)): T throws E | Cancelled => try await task
+
+async function apply = <Input, Output>(value: Input, callback: async (Input) => Output): Output =>
+	await callback(value)
+
+function give = <Output>(task: Task<Integer>, callback: (Task<Integer>) => Output): Output =>
+	callback(task)
+
+async function giveAsync = <Output>(
+	task: Task<Integer>
+	callback: async (Task<Integer>) => Output
+): Output => await callback(task)
+
+function stop = (task: Task<Integer>): String => {
+	task.cancel()
+	"stopped"
+}
+
+console.log(await wait(start increment(1)) catch _ => 0)                            -- prints: 2
+console.log(await waitAll([start increment(1), start increment(2)]) catch _ => [])  -- prints: [2, 3]
+console.log(await waitFor(start risky(1)) catch _ => 9)                             -- prints: 1
+console.log(await waitFor(start risky(2)) catch _ => 9)                             -- prints: 9
+console.log(await apply(1, (value) => value + 2))                                   -- prints: 3
+console.log(await apply("a", async (text) => text.length))                          -- prints: 1
+console.log(await apply(1, increment))                                              -- prints: 2
+console.log(give(start increment(1), stop))                                         -- prints: stopped
+console.log(give(start increment(1), (_) => 5))                                     -- prints: 5
+console.log(await giveAsync(start increment(1), (task) => await task catch _ => 0)) -- prints: 2

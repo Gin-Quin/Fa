@@ -1,0 +1,35 @@
+-- The types that a callback receives can be written without names, whatever their form.
+
+type Down = Errors { Sensor }
+type Up = Errors { TooHigh }
+
+function apply = <Output>(
+	values: Array<Integer>
+	callback: (Array<Integer>, Integer?) => Output
+): Output => callback(values, 2)
+
+function limited = <E>(callback: () => Integer throws E): Integer throws E | Up => {
+	let value = try callback()
+	if value > 3 {
+		throw Up.TooHigh
+	}
+	value
+}
+
+function sensor = (value: Integer): Integer throws Down => {
+	if value > 5 {
+		throw Down.Sensor
+	}
+	value
+}
+
+console.log(apply([1, 3], (values, more) => values.length + (more ?? 0))) -- prints: 4
+console.log(apply([1, 3], (values, _) => "{values.length} values"))       -- prints: 2 values
+console.log(
+	limited(() => try sensor(6)) catch error => when error is {
+		Down => 8
+		Up => 9
+	}
+)                                      -- prints: 8
+console.log(limited(() => try sensor(2)) catch _ => 9) -- prints: 2
+console.log(limited(() => try sensor(4)) catch error => when error is { Down => 8, Up => 9 }) -- prints: 9

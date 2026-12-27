@@ -5,6 +5,7 @@
 use fa_parser::SourceSpan;
 
 use super::void_block;
+use crate::callbacks::CallbackUse;
 use crate::check::Checker;
 use crate::checked::{
 	ArithmeticOperator, Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Overflow,
@@ -79,7 +80,8 @@ impl<'tree> Checker<'tree> {
 		let item = self
 			.types
 			.item_type(self.types.array_id(array.value_type())?);
-		let order = self.callback(body, Some(array), order, vec![item, item], None, &[])?;
+		let usage = CallbackUse::borrowing(vec![item, item], None);
+		let order = self.callback(body, Some(array), order, usage)?;
 		Some((order, item))
 	}
 

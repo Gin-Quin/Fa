@@ -356,7 +356,9 @@ impl Inference<'_> {
 				}
 				let ty = checker.probe(expr, true, |checker| {
 					let parameters = self.callback_inputs(checker, template, pattern)?;
-					checker.callback(&mut body.clone(), None, expr, parameters, None)
+					let is_owned = |&position: &usize| checker.types.takes(parameters[position]);
+					let owned: Vec<_> = (0..parameters.len()).filter(is_owned).collect();
+					checker.callback(&mut body.clone(), None, expr, parameters, None, &owned)
 				});
 				if let Some(ty) = ty {
 					self.match_type(checker, pattern, ty, checker.span(expr))?;

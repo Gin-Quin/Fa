@@ -48,6 +48,7 @@ impl<'tree> Checker<'tree> {
 			argument,
 			parameters,
 			Some(Type::Boolean),
+			&[],
 		)?;
 		let effects = collection.effects.then(predicate.effects);
 		if !effects.completes {

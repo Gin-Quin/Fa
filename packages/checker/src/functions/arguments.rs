@@ -814,6 +814,11 @@ impl<'tree> Checker<'tree> {
 			if !self.loaded(value.value_type()) {
 				held.push(value.expression.clone());
 			}
+			if self.declares(target, |access| access.takes(position)) {
+				locals[position] =
+					Some(self.bind_argument(body, expected, value, &mut statements)?);
+				continue;
+			}
 			self.check_borrowed_input(body, &value);
 			if self.lends_argument(target, position, &value) {
 				locals[position] = Some(self.borrow_argument(body, value, &mut statements)?);
@@ -830,7 +835,11 @@ impl<'tree> Checker<'tree> {
 			let fixed = parameters.len() - 1;
 			let expected = parameters[fixed].1;
 			let mutable = self.changes_items(body, target, &locals, span)?;
+			let is_taken = self.declares(target, |access| access.takes(fixed));
 			let array = self.after_arguments(body, &held, |checker, body| {
+				if is_taken {
+					return checker.array_literal(body, tail, span, Wants::Type(expected));
+				}
 				checker.variadic_value(body, tail, span, expected, mutable, Some(&mut statements))
 			})?;
 			effects = effects.then(array.effects);

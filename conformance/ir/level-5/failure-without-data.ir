@@ -1,0 +1,28 @@
+-- prints: failure
+-- prints: failure
+file "failure-without-data.fa"
+entry main
+
+async function fails(waits: Boolean): Void throws First.One {
+	if waits {
+		call task.yield()
+	}
+	local error: First.One = tag(First.One)
+	throw error
+}
+
+async function attempt(waits: Boolean): Void {
+	local task: Task<Void throws First.One> = start fails(waits)
+	do {
+		call task.wait(task)
+		call task.result(task)
+		call console.log("no failure")
+	} catch _: First.One {
+		call console.log("failure")
+	}
+}
+
+async function main(): Void {
+	call attempt(true)
+	call attempt(false)
+}

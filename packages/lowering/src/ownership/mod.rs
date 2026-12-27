@@ -17,7 +17,9 @@ use std::sync::Arc;
 
 use fa_checker::checked::{self, Category, Types};
 use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
-use fa_ir::{Block, Callee, Function, LocalId, Operand, Ownership, Place, Statement, Type, Value};
+use fa_ir::{
+	Block, Builtin, Callee, Function, LocalId, Operand, Ownership, Place, Statement, Type, Value,
+};
 
 use flow::{Flow, Point};
 pub(super) use loans::check as check_loans;
@@ -259,9 +261,35 @@ impl Analysis<'_> {
 					decision.borrows.push(index);
 				}
 			}
+			diagnostics.extend(self.outcome(here).err());
 			decisions.push(decision);
 		}
 		decisions
+	}
+
+	/// An `await` consumes the task of a place, whose handle stays there: its owner has no use
+	/// left for it.
+	fn outcome(&self, here: Point) -> Result<(), Diagnostic> {
+		let step = self.flow.steps[here];
+		let awaited = match step.call() {
+			Some(call) if call.callee == Callee::Builtin(Builtin::TaskResult) => {
+				call.arguments[0].place()
+			}
+			_ => None,
+		};
+		let Some(place) = awaited.and_then(|handle| self.places.source(handle.local)) else {
+			return Ok(());
+		};
+		let span = self.notes.statements[here].span();
+		if self.function.local(place.local).ownership != Ownership::Owned
+			|| self.places.is_received(place.local)
+		{
+			return Err(self.cannot_take(place, span, true));
+		}
+		match self.next_use(here, place) {
+			Some((point, _, alias)) => Err(self.used_after_move(place, span, true, point, alias)),
+			None => Ok(()),
+		}
 	}
 
 	/// The category that arrives decides: an ordinary value is read, any
@@ -381,6 +409,9 @@ impl Analysis<'_> {
 				&& matches!(input, Operand::Place(p) if overlap(&unit, p)
 					&& self.category(p, self.notes.statements[here].input(i)) != Category::Ordinary)
 		});
+		if let Some(lent) = self.lent_with(step, &unit) {
+			return Err(self.taken_with(place, lent, span));
+		}
 		let receiving = step.call().and_then(|call| call.array_change());
 		if stored_again
 			|| receiving.is_some_and(|c| overlap(c.place, &unit))
@@ -408,6 +439,31 @@ impl Analysis<'_> {
 			Some(written) => written != owner && contains(owner, written),
 			None => contains(owner, &self.places.resolve(place)),
 		}
+	}
+
+	/// The part of the owner that a call reads while it takes the owner.
+	fn lent_with(&self, step: &Statement, owner: &Place) -> Option<Place> {
+		called(step)?;
+		let inputs = step.inputs().iter().enumerate();
+		let inputs = inputs.filter(|&(index, _)| !self.stores(step, index));
+		let mut lent = inputs.flat_map(|(_, input)| match input {
+			Operand::Gather(parts) => parts.iter().map(|part| &part.place).collect(),
+			_ => input.place().into_iter().collect::<Vec<_>>(),
+		});
+		let is_read_first = |place: &Place| {
+			(place.value_type(self.function)).is_some_and(fa_ir::Type::is_immediate)
+		};
+		lent.find(|place| !is_read_first(place) && overlap(owner, &self.places.resolve(place)))
+			.map(|place| self.places.resolve(place))
+	}
+
+	fn taken_with(&self, owner: &Place, lent: Place, span: SourceSpan) -> Diagnostic {
+		let owner = places::name(self.function, owner);
+		let lent = places::name(self.function, &lent);
+		let message = format!(
+			"The call takes `{owner}`, so it can't use `{lent}` too. Give it a copy (`copy {lent}`)"
+		);
+		Diagnostic::error(message, span).with_code(codes::ARGUMENT_ALIAS)
 	}
 
 	/// Report at the later use, with the move beside it.

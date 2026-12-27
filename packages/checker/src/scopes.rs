@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use fa_parser::{Name, SourceSpan};
 
@@ -233,6 +233,8 @@ pub struct Body<'tree> {
 	pub errors: Type,
 	/// A `return` gave a task that other code may have cancelled.
 	pub returns_received: bool,
+	/// The values of blocks and of `break`s whose tasks were fresh there.
+	pub fresh_values: HashSet<(usize, usize)>,
 	/// What covers a failure at the point reached.
 	pub cover: Option<Cover>,
 	/// A nested body proves its own guarantees, including those from an expected type.
@@ -297,6 +299,7 @@ impl<'tree> Body<'tree> {
 			declared_errors: None,
 			errors: Type::Never,
 			returns_received: false,
+			fresh_values: HashSet::default(),
 			cover: None,
 			lambda: None,
 		}

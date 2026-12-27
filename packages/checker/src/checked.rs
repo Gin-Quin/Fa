@@ -767,6 +767,15 @@ impl Types {
 		self.tasks.items[id.0 as usize]
 	}
 
+	/// Whether a task of another type can give the outcomes of the second one.
+	pub(crate) fn widens_task(&self, wider: TaskId, given: TaskId) -> bool {
+		let (wide, task) = (self.task(wider), self.task(given));
+		wider != given
+			&& (wide.result == Type::Void && task.result == Type::Void
+				|| self.accepts_stored(wide.result, task.result, &mut Vec::new()))
+			&& self.accepts_pair(wide.errors, task.errors, number_fits, &mut Vec::new())
+	}
+
 	pub fn task_type(&mut self, result: Type, errors: Type) -> Type {
 		Type::Task(TaskId(self.tasks.position(TaskType { result, errors })))
 	}
@@ -938,12 +947,6 @@ impl Types {
 					&& a.errors == b.errors
 					&& a.contract == b.contract
 					&& a.is_async == b.is_async
-			}
-			(Type::Task(expected), Type::Task(given)) => {
-				let (expected, given) = (self.task(expected), self.task(given));
-				(expected.result == Type::Void && given.result == Type::Void
-					|| self.accepts_stored(expected.result, given.result, active))
-					&& self.accepts_pair(expected.errors, given.errors, number_fits, active)
 			}
 			(_, Type::Union(union)) => self
 				.alternatives(union)

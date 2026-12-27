@@ -1,0 +1,201 @@
+//! The places that a statement uses, and those that a pending task forbids.
+
+use fa_ir::{Callee, FunctionId, LocalId, Operand, Ownership, Place, Statement, Value};
+
+use super::super::flow::Point;
+use super::super::{places, value};
+use super::calls::lent;
+use super::code::{Root, Spot};
+use super::walk::{State, Walk};
+use super::{Loan, Problem, Refusal};
+
+/// A place, whether the statement changes it, and the input that names it.
+type Use = (Spot, bool, Option<usize>);
+
+/// The parts of a place that a call can change.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Changes {
+	None,
+	All,
+	/// Those of the parameter that receives it.
+	Of(FunctionId, usize),
+}
+
+impl Walk<'_, '_> {
+	pub fn changed(&self, place: &Place, changes: Changes) -> impl Iterator<Item = Spot> {
+		let lent = self.code.spot(place);
+		let whole = (changes == Changes::All).then(|| lent.clone());
+		let parts = match changes {
+			Changes::Of(function, position) => {
+				let expected = &self.code.program.function(function).locals[position].value_type;
+				let is_same = place.value_type(self.code.function) == Some(expected);
+				let parameter = Root::Local(LocalId(position as u32));
+				let changes = self.summaries[function.index()].changes.iter();
+				let changes = changes.filter(|spot| spot.root == parameter);
+				changes
+					.map(|spot| lent.clone().join(&spot.path, is_same))
+					.collect()
+			}
+			_ => Vec::new(),
+		};
+		whole.into_iter().chain(parts)
+	}
+
+	/// The uses that a pending task forbids.
+	pub fn conflicts(&mut self, here: Point, statement: &Statement, state: &State) {
+		if state.is_empty() {
+			return;
+		}
+		let accesses = self.accesses(statement);
+		for (loan, &began) in state.values().flatten() {
+			let Loan::Place { spot, changes, .. } = loan else {
+				continue;
+			};
+			let conflict = accesses
+				.iter()
+				.find(|(used, is_change, _)| (*changes || *is_change) && used.overlaps(spot));
+			if let Some((_, _, input)) = conflict {
+				self.refusals.push(Refusal {
+					problem: Problem::Used,
+					point: here,
+					input: *input,
+					spot: Some(spot.clone()),
+					changes: *changes,
+					began,
+				});
+			}
+		}
+	}
+
+	/// The places that the statement uses, whether it changes them, and the input that names each
+	/// one. A new name for a place does not use it.
+	pub fn accesses(&self, statement: &Statement) -> Vec<Use> {
+		let code = self.code;
+		let mut found = Vec::new();
+		let mut add = |place: &Place, changes, input| {
+			found.push((code.spot(place), changes, input));
+			for index in place.indices().filter_map(Operand::place) {
+				found.push((code.spot(index), false, input));
+			}
+		};
+		match statement {
+			Statement::Defer { .. } | Statement::Drop { .. } | Statement::Finalize { .. } => {
+				return found;
+			}
+			Statement::Declare { local, .. }
+				if code.function.local(*local).ownership == Ownership::View =>
+			{
+				return found;
+			}
+			Statement::Assign { place, .. } => add(place, true, None),
+			_ => {}
+		}
+		for place in places::reads(statement)
+			.into_iter()
+			.filter_map(Operand::place)
+		{
+			add(place, false, None);
+		}
+		let is_closure = matches!(value(statement), Some(Value::Closure(..)));
+		let callee = match (statement.start(), statement.call()) {
+			(Some(start), _) => Some(Callee::Function(start.function)),
+			(None, call) => call.map(|call| call.callee),
+		};
+		let mut changed = Vec::new();
+		for (position, input) in statement.inputs().iter().enumerate() {
+			match input {
+				Operand::Borrow(_) if is_closure => {}
+				Operand::Move(place) => add(place, true, Some(position)),
+				_ => {
+					let changes = match callee {
+						Some(callee) if code.mode(statement, position) == Ownership::Mutable => {
+							self.argument_changes(callee, position)
+						}
+						_ => Changes::None,
+					};
+					let places = match input {
+						Operand::Copy(place) => vec![place],
+						_ => lent(input),
+					};
+					for place in places {
+						add(place, false, Some(position));
+						let parts = self.changed(place, changes);
+						changed.extend(parts.map(|spot| (spot, true, Some(position))));
+					}
+				}
+			}
+		}
+		found.extend(changed);
+		if let Some(callee) = callee {
+			let arguments: Vec<_> = statement.inputs().iter().collect();
+			for (position, argument) in arguments.iter().enumerate() {
+				self.captured(argument.place(), Some(position), &mut found);
+			}
+			if let Callee::Indirect(local) = callee {
+				self.captured(Some(&local.into()), None, &mut found);
+			}
+			let changes = self.callee_changes(callee, &arguments).into_iter();
+			found.extend(changes.map(|spot| (spot, true, None)));
+		}
+		found
+	}
+
+	/// What the callee does to the place of an argument that it can change.
+	fn argument_changes(&self, callee: Callee, position: usize) -> Changes {
+		match callee {
+			Callee::Function(id) => Changes::Of(id, position),
+			Callee::Indirect(local) => match self.code.closure(&local.into()) {
+				Some((_, (id, captures))) => Changes::Of(id, captures.len() + position),
+				None => Changes::All,
+			},
+			Callee::Builtin(_) => Changes::All,
+		}
+	}
+
+	/// The places that a function given to a call captured.
+	fn captured(&self, function: Option<&Place>, input: Option<usize>, found: &mut Vec<Use>) {
+		let Some((_, (id, captures))) = function.and_then(|place| self.code.closure(place)) else {
+			return;
+		};
+		for (position, capture) in captures.iter().enumerate() {
+			if let Operand::Borrow(place) = capture {
+				found.push((self.code.spot(place), false, input));
+				let changed = self.changed(place, Changes::Of(id, position));
+				found.extend(changed.map(|spot| (spot, true, input)));
+				self.captured(Some(place), input, found);
+			}
+		}
+	}
+
+	/// The values of the modules that a call changes, itself or through a function given to it.
+	pub fn callee_changes(&self, callee: Callee, arguments: &[&Operand]) -> Vec<Spot> {
+		let mut functions = Vec::new();
+		let mut pending = Vec::new();
+		match callee {
+			Callee::Function(id) => functions.push(id),
+			Callee::Indirect(local) => pending.push(local.into()),
+			Callee::Builtin(_) => return Vec::new(),
+		}
+		pending.extend(
+			arguments
+				.iter()
+				.filter_map(|argument| argument.place().cloned()),
+		);
+		while let Some(place) = pending.pop() {
+			if let Some((_, (id, captures))) = self.code.closure(&place) {
+				functions.push(id);
+				pending.extend(captures.iter().filter_map(Operand::place).cloned());
+			}
+		}
+		let changes = functions
+			.iter()
+			.flat_map(|id| &self.summaries[id.index()].changes);
+		let changes = changes.filter(|spot| matches!(spot.root, Root::Module(_)));
+		let changes = changes.map(|spot| {
+			let mut spot = spot.clone();
+			spot.root = self.code.root(spot.root);
+			spot
+		});
+		changes.collect()
+	}
+}

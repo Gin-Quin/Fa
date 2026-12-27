@@ -19,6 +19,7 @@ impl Access {
 	/// effects name parameters that only the callee supplies.
 	pub(crate) fn only_modules(&mut self) {
 		self.changes.retain(|e| matches!(e.root, Root::Module(_)));
+		self.taken.clear();
 		self.dependencies.clear();
 		self.result = None;
 	}

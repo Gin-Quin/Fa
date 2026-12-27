@@ -695,6 +695,20 @@ impl Type {
 		})
 	}
 
+	/// Whether a call receives the value itself: a number of fixed size, a Boolean or an
+	/// enumeration. It is read before the call takes anything.
+	pub fn is_immediate(&self) -> bool {
+		self.is_float()
+			|| matches!(
+				self,
+				Type::Integer(_)
+					| Type::Percentage
+					| Type::Boolean
+					| Type::Enumeration(_)
+					| Type::Fields(_)
+			)
+	}
+
 	pub fn is_float(&self) -> bool {
 		matches!(self, Type::Float32 | Type::Float64)
 	}

@@ -180,6 +180,9 @@ pub fn branch_body<'tree>(
 			None => None,
 		};
 		let mut block = statements_of(checker, body, statements, wants)?;
+		if let Some(value) = &block.block.result {
+			checker.keep_fresh(body, value);
+		}
 		if let Some(declaration) = declaration {
 			block.block.statements.splice(..0, declaration.statements);
 			block.effects = declaration.effects.then(block.effects);
@@ -1572,6 +1575,7 @@ fn break_statement<'tree>(
 			if !value.effects.completes {
 				return Some(value.into_statement());
 			}
+			checker.keep_fresh(body, &value.expression);
 			let jumps = body.jumps.as_mut()?;
 			let way = Way::of_value(&value);
 			jumps.value = Some(match jumps.value {

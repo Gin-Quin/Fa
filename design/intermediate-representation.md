@@ -223,7 +223,7 @@ The [ownership pass](lowering.md#5-ownership) of the lowering writes every trans
 | `forward(source)` | Lend a callback to a parameter whose type does not declare its errors. A [failure of the callback](../conformance/ir/level-3/forward.ir) crosses the functions in between, with their handlers, and arrives at this call. |
 | `gather(a, spread(more))` | Lend [separate places](../conformance/ir/level-3/variadic.ir) as the items of one array parameter. `spread` lends each item of a collection. |
 
-An owning parameter accepts a constant, an explicit copy or a move. One call cannot borrow and move the same owner. The [cross-file example](../conformance/ir/level-3/ownership.ir) lends an array to `show` and then moves it through a function value. A move happens before entry into the callee, even if the callee throws. A failed call leaves its destination untouched.
+An owning parameter accepts a constant, an explicit copy or a move. One call cannot borrow and move the same place, or two places that overlap. A number of fixed size, a Boolean or an enumeration given by its place is read before the move. The [cross-file example](../conformance/ir/level-3/ownership.ir) lends an array to `show` and then moves it through a function value. A move happens before entry into the callee, even if the callee throws. A failed call leaves its destination untouched.
 
 An engine relies on these promises of the checker, which the validator does not test:
 

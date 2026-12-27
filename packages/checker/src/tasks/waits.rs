@@ -68,7 +68,7 @@ impl<'tree> Checker<'tree> {
 					},
 				)?;
 			}
-			let name = self.globals.name_of(module);
+			let name = self.text(self.globals.name_of(module));
 			if body.return_rule == ReturnRule::TopLevel && !self.is_named_by_functions(name) {
 				continue;
 			}
@@ -151,14 +151,9 @@ impl<'tree> Checker<'tree> {
 
 	/// Whether the code of a function of the program can designate this value. Its body can use a
 	/// local of the same name instead.
-	fn is_named_by_functions(&mut self, name: Name) -> bool {
-		let text = self.text(name);
-		let tree = self.tree;
-		let names = self.function_names.take();
-		let names = names.unwrap_or_else(|| function_names(tree, |name| self.text(name)));
-		let is_named = names.contains(text);
-		self.function_names = Some(names);
-		is_named
+	pub(super) fn is_named_by_functions(&self, name: &str) -> bool {
+		let names = || function_names(self.tree, |name| self.text(name));
+		self.function_names.get_or_init(names).contains(name)
 	}
 }
 

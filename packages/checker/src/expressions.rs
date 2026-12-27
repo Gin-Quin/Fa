@@ -296,6 +296,12 @@ impl<'tree> Checker<'tree> {
 			{
 				value = self.adapt_function(value, given, target)?;
 			}
+			if let Type::Task(given) = value.value_type()
+				&& let Some(Type::Task(target)) = self.types.alternative(expected, Kind::Task)
+				&& self.types.widens_task(target, given)
+			{
+				value = self.converted_task(body, value, target)?;
+			}
 			if self.types.alternative(expected, Kind::Object).is_some()
 				&& self
 					.types

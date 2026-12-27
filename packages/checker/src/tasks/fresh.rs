@@ -8,7 +8,11 @@ use crate::scopes::{Body, LocalKind};
 impl Checker<'_> {
 	/// Whether no other code can have cancelled a task that the value holds.
 	pub(crate) fn is_fresh(&self, body: &Body, value: &Expression) -> bool {
-		if !self.types.holds_task(value.value_type) {
+		if !self.types.holds_task(value.value_type)
+			|| body
+				.fresh_values
+				.contains(&(value.span.start, value.span.end))
+		{
 			return true;
 		}
 		let last = |block: &Block| {
@@ -60,6 +64,17 @@ impl Checker<'_> {
 		}
 	}
 
+	/// Notes whether the value of a block or of a `break` is fresh, before its scope closes.
+	pub(crate) fn keep_fresh(&self, body: &mut Body, value: &Expression) {
+		if self.types.holds_task(value.value_type) {
+			let span = (value.span.start, value.span.end);
+			body.fresh_values.remove(&span);
+			if self.is_fresh(body, value) {
+				body.fresh_values.insert(span);
+			}
+		}
+	}
+
 	fn returns_fresh(&self, function: FunctionId) -> bool {
 		// The functions of a loop rehearsal have no entry.
 		let entry = self.functions.get(function.0 as usize);
@@ -84,9 +99,11 @@ impl Checker<'_> {
 			return;
 		};
 		if self.types.holds_task(ty) {
-			let is_variable = body.locals[local.0 as usize].kind == LocalKind::Mutable
-				&& !matches!(ty, Type::Array(_) | Type::Table(_));
-			let is_fresh = !is_variable && self.is_fresh(body, value);
+			let state = &body.locals[local.0 as usize];
+			let is_variable =
+				state.kind == LocalKind::Mutable && !matches!(ty, Type::Array(_) | Type::Table(_));
+			let is_shared = state.is_module_value && self.is_named_by_functions(&state.name);
+			let is_fresh = !is_variable && !is_shared && self.is_fresh(body, value);
 			body.facts.set_fresh(local, is_fresh);
 		}
 	}

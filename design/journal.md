@@ -6,6 +6,32 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-27
 
+### Optimized builds on every core
+
+**Checkpoint** `058014a56` · Rust formatting and Clippy passed · 994 tests passed
+
+An optimized native build has [one unit for each file](native-code.md#8-units), and the ThinLTO of LLVM copies the small functions between them. Before, one core optimized the whole program.
+
+| `fa build --target=native` | Before | Now | | Memory |
+| --- | ---: | ---: | ---: | ---: |
+| Generic code, 122,000 lines | 101.7 s | 30.5 s | ×3.3 | 1,735 → 1,524 MB |
+| Ordinary code, 159,000 lines | 38.5 s | 10.4 s | ×3.7 | 1,011 → 1,032 MB |
+| Ordinary code, 24,000 lines | 4.9 s | 1.3 s | ×3.7 | 128 → 123 MB |
+| Calculator, 305 lines | 0.11 s | 0.09 s | ×1.3 | 44 → 66 MB |
+
+Six programs whose loops call small functions of another file show what the units cost. The time is that of the program:
+
+| Program | One unit | Units |
+| --- | ---: | ---: |
+| Additions of vectors | 1.01 s | 1.00 s |
+| Orders, with a generic function and a closure | 1.23 s | 1.16 s |
+| Constants of another file | 0.98 s | 0.98 s |
+| Words counted in a map | 0.55 s | 0.53 s |
+| Recursion | 1.02 s | 0.97 s |
+| Sieve of prime numbers | 0.96 s | 1.01 s |
+
+Without the copies, the same vectors take 5 times longer. An executable is the same on 2 and on 8 threads. The one of the ordinary code grows from 4.4 to 4.6 MB.
+
 ### Clean builds in parts
 
 **Checkpoint** `901fb6498` · Rust formatting and Clippy passed · 994 tests passed
@@ -30,9 +56,9 @@ The processor cools for 8 seconds before each measure. When builds follow each o
 Two costs remain:
 
 - **Memory.** Each part holds its own types and declarations. This moves ordinary code away from the [goal of 512 MB](compiler-architecture.md#requirements-kept-for-later).
-- **The optimized build** is [still a single unit](tasks/Optimize%20native%20programs%20in%20several%20units.md) on one core.
+- **The optimized build** is still a single unit on one core. The [next entry](#optimized-builds-on-every-core) corrects it.
 
-Less LLVM text does not make a development build faster. On the 4.5 million lines of the generic program, each of these was tried on the generated text before `llc`:
+Less LLVM text does not make a development build faster. On the 4.2 million lines of the generic program, each of these was tried on the generated text before `llc`:
 
 | Change of the text | Time of `llc` |
 | --- | ---: |

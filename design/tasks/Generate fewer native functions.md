@@ -10,7 +10,7 @@ depends-on: ["[[Generate native units independently]]"]
 
 # Generate fewer native functions
 
-A generic function has one native function for each list of type arguments. A project of 122,000 lines of generic code gives LLVM 56,081 functions and 4.5 million lines, and `llc` is the longest stage of its development build.
+A generic function has one native function for each list of type arguments. A project of 122,000 lines of generic code gives LLVM 56,081 functions and 4.2 million lines, and `llc` is the longest stage of its development build.
 
 [Shorter text does not help](../journal.md#clean-builds-in-parts): the time follows the number of functions and what they do. Instances that execute the same instructions could share one function.
 

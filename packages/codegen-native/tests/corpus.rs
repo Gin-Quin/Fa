@@ -88,7 +88,7 @@ fn units_link_in_any_order() {
 			optimize: false,
 			checked: true,
 		};
-		let linked = Linker::default().link(&units, options, &executable);
+		let linked = Linker::default().link(units, Ok, options, &executable);
 		linked.unwrap_or_else(|failure| panic!("{failure}"));
 		(expectations_of_lines(text).unwrap()).compare(&run_executable(&executable))
 	});
@@ -107,7 +107,7 @@ fn a_linker_compiles_a_unit_again_only_after_it_forgot_it() {
 	let mut linker = Linker::default();
 	let mut compiled = |units: &[String]| {
 		let executable = folder.path().join("program");
-		let linked = linker.link(units, Options::default(), &executable);
+		let linked = linker.link(units.to_vec(), Ok, Options::default(), &executable);
 		linked.unwrap_or_else(|failure| panic!("{failure}"));
 		linker.compiled
 	};

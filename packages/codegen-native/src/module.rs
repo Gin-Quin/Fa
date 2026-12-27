@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use fa_ir::{BigInt, Function, FunctionId, Location, ModuleId, Program, Type};
 
 use crate::convention::Convention;
-use crate::layout::{Layout, tag_type};
+use crate::layout::{Layout, stored, tag_type};
 use crate::llvm::{Code, Machine, Word, escaped, list, quoted};
 use crate::runtime::{self, extension};
 use crate::type_functions::TypeFunction;
@@ -30,7 +30,8 @@ pub struct Module<'a> {
 	functions: String,
 	/// The functions that stand elsewhere, by their symbols.
 	declarations: BTreeMap<String, String>,
-	type_functions: HashSet<TypeFunction>,
+	/// The addresses of the functions of types.
+	type_functions: HashMap<TypeFunction, Word>,
 	module_values: HashSet<ModuleId>,
 }
 
@@ -43,7 +44,7 @@ impl<'a> Module<'a> {
 			globals: String::new(),
 			functions: String::new(),
 			declarations: BTreeMap::new(),
-			type_functions: HashSet::new(),
+			type_functions: HashMap::new(),
 			module_values: HashSet::new(),
 		}
 	}
@@ -68,8 +69,8 @@ impl<'a> Module<'a> {
 	pub fn module_value(&mut self, id: ModuleId) -> Word {
 		let address = Word::pointer(quoted("@", &format!("module {}", id.0)));
 		if self.module_values.insert(id) {
-			let layout = Layout::of(&self.program.modules[id.index()]);
-			let (text, alignment) = (layout.text, layout.alignment);
+			let value_type = &self.program.modules[id.index()];
+			let (text, alignment) = (stored(value_type), Layout::of(value_type).alignment);
 			let definition = format!("global {text} zeroinitializer, align {alignment}");
 			writeln!(self.globals, "{} = {SHARED} {definition}", address.name).expect("text grows");
 		}
@@ -238,8 +239,8 @@ impl<'module, 'a> Writer<'module, 'a> {
 
 	/// A slot of the frame for a value of a type.
 	pub fn slot(&mut self, name: &str, value_type: &Type) -> Word {
-		let layout = Layout::of(value_type);
-		self.code.slot(name, &layout.text, layout.alignment)
+		let alignment = Layout::of(value_type).alignment;
+		self.code.slot(name, &stored(value_type), alignment)
 	}
 
 	/// A slot of the frame for the address of a place.
@@ -253,17 +254,19 @@ impl<'module, 'a> Writer<'module, 'a> {
 
 	/// A slot for a value that the source does not name.
 	pub fn temporary(&mut self, value_type: &Type) -> Word {
-		let layout = Layout::of(value_type);
-		self.code.temporary(&layout.text, layout.alignment)
+		let alignment = Layout::of(value_type).alignment;
+		self.code.temporary(&stored(value_type), alignment)
 	}
 
 	/// The address of the function of a type, written on its first use.
 	pub fn type_function(&mut self, function: TypeFunction) -> Result<Word> {
+		if let Some(address) = self.module.type_functions.get(&function) {
+			return Ok(address.clone());
+		}
 		let address = Word::pointer(&function);
 		// A recursive type calls the function while it is being written.
-		if self.module.type_functions.insert(function.clone()) {
-			function.write(self.module)?;
-		}
+		(self.module.type_functions).insert(function.clone(), address.clone());
+		function.write(self.module)?;
 		Ok(address)
 	}
 

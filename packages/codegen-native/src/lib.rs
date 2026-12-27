@@ -30,9 +30,9 @@ mod values;
 mod variadic;
 
 use fa_ir::{FunctionId, Program};
+use fa_parallel::in_parallel;
 
 use module::Module;
-use toolchain::in_parallel;
 pub use toolchain::{Failure, Linker, Options};
 pub use unsupported::Unsupported;
 
@@ -44,13 +44,19 @@ pub fn generate(program: &Program) -> Result<String, Unsupported> {
 /// Generates the unit of each file of a program, from the signatures of the functions of the
 /// others.
 pub fn generate_units(program: &Program) -> Result<Vec<String>, Unsupported> {
+	let units = in_parallel(files(program), |file| write(program, Some(file)));
+	units.into_iter().collect()
+}
+
+/// The files that declare the functions of a program.
+fn files(program: &Program) -> Vec<&str> {
 	let mut files: Vec<&str> = Vec::new();
 	for function in &program.functions {
 		if !files.contains(&function.file.as_str()) {
 			files.push(&function.file);
 		}
 	}
-	in_parallel(&files, |_, file| write(program, Some(file)))
+	files
 }
 
 fn write(program: &Program, file: Option<&str>) -> Result<String, Unsupported> {

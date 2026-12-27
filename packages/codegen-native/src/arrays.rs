@@ -10,7 +10,7 @@ use crate::comparison::Equality;
 use crate::function::Body;
 use crate::growing_arrays::is_growing;
 use crate::integers::hull;
-use crate::layout::Layout;
+use crate::layout::{Layout, stored};
 use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
 use crate::printing::Context;
@@ -282,7 +282,7 @@ impl Writer<'_, '_> {
 		let is_table = collection.key().is_some();
 		let item = match is_table {
 			true => Machine::Pointer.to_string(),
-			false => Layout::of(item_type(collection)).text,
+			false => stored(item_type(collection)),
 		};
 		let place = format!("getelementptr inbounds {item}, {items}, {position}");
 		let place = self.result(Machine::Pointer, place);

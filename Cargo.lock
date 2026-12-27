@@ -77,6 +77,7 @@ dependencies = [
  "fa-conformance",
  "fa-ir",
  "fa-operations",
+ "fa-parallel",
  "tempfile",
 ]
 
@@ -156,6 +157,10 @@ dependencies = [
  "num-traits",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "fa-parallel"
+version = "0.1.0"
 
 [[package]]
 name = "fa-parser"

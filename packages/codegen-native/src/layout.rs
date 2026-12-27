@@ -6,10 +6,8 @@ use fa_ir::{Field, Integer, Range, Type};
 
 use crate::llvm::{BOOLEAN, Machine, list};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
-	/// The LLVM type.
-	pub text: String,
 	pub size: u64,
 	pub alignment: u64,
 	/// What one register holds. An aggregate has none and stays in memory.
@@ -22,12 +20,6 @@ pub struct Layout {
 pub const SELECTED: Machine = Machine::Integer(64);
 /// The offset of the view in a selection.
 pub const VIEW_OFFSET: u64 = 8;
-
-/// The header of a collection: items, length, capacity. A table adds its index.
-const ARRAY: &str = "{ ptr, i64, i64 }";
-const TABLE: &str = "{ ptr, i64, i64, ptr }";
-/// The code of a function and its environment.
-const FUNCTION: &str = "{ ptr, ptr }";
 
 impl Layout {
 	pub fn of(value_type: &Type) -> Self {
@@ -44,12 +36,19 @@ impl Layout {
 				..Self::scalar(Machine::Pointer)
 			},
 			// It stays in memory, since most of what happens to it depends on its contents.
-			Type::Recursive(_) => Self::header("ptr", 8),
-			Type::Array(..) | Type::Bytes => Self::header(ARRAY, 24),
-			Type::Set(_) | Type::Map(_) => Self::header(TABLE, 32),
-			Type::Function(_) => Self::header(FUNCTION, 16),
+			Type::Recursive(_) => Self::header(8),
+			Type::Array(..) | Type::Bytes => Self::header(24),
+			Type::Set(_) | Type::Map(_) => Self::header(32),
+			Type::Function(_) => Self::header(16),
 			Type::Selection(selection) => Self::selection(&selection.item),
-			Type::Record(fields) => Self::record(fields),
+			// A record without data takes a byte, so that two of them never share an address.
+			Type::Record(fields) => {
+				let layout = Self::structure(fields.iter().map(|field| &field.value_type));
+				Self {
+					size: layout.size.max(1),
+					..layout
+				}
+			}
 			Type::Tagged(member) => Self::structure(member.data()),
 			Type::None | Type::Void | Type::Never => Self::structure([]),
 			Type::Union(alternatives) => Self::union(alternatives),
@@ -63,7 +62,6 @@ impl Layout {
 			Machine::Double | Machine::Pointer => 8,
 		};
 		Self {
-			text: machine.to_string(),
 			size,
 			alignment: size.min(16),
 			scalar: Some(machine),
@@ -71,9 +69,8 @@ impl Layout {
 		}
 	}
 
-	fn header(text: &str, size: u64) -> Self {
+	fn header(size: u64) -> Self {
 		Self {
-			text: text.into(),
 			size,
 			alignment: 8,
 			scalar: None,
@@ -81,32 +78,22 @@ impl Layout {
 		}
 	}
 
-	/// A record without data takes a byte, so that two of them never share an address.
-	fn record(fields: &[Field]) -> Self {
-		let layout = Self::structure(fields.iter().map(|field| &field.value_type));
-		if layout.size > 0 {
-			return layout;
-		}
-		Self {
-			text: "{ i8 }".into(),
-			size: 1,
-			..layout
-		}
-	}
-
 	fn structure<'a>(fields: impl IntoIterator<Item = &'a Type>) -> Self {
-		let fields: Vec<_> = fields.into_iter().map(Self::of).collect();
-		let alignment = fields.iter().map(|field| field.alignment).max();
-		let alignment = alignment.unwrap_or(1);
-		let end = fields.iter().fold(0_u64, |end, field| {
-			end.next_multiple_of(field.alignment) + field.size
+		let empty = Self {
+			size: 0,
+			alignment: 1,
+			scalar: None,
+			managed: false,
+		};
+		let layout = (fields.into_iter().map(Self::of)).fold(empty, |layout, field| Self {
+			size: layout.size.next_multiple_of(field.alignment) + field.size,
+			alignment: layout.alignment.max(field.alignment),
+			managed: layout.managed || field.managed,
+			..layout
 		});
 		Self {
-			text: format!("{{ {} }}", list(fields.iter().map(|field| &field.text))),
-			size: end.next_multiple_of(alignment),
-			alignment,
-			scalar: None,
-			managed: fields.iter().any(|field| field.managed),
+			size: layout.size.next_multiple_of(layout.alignment),
+			..layout
 		}
 	}
 
@@ -117,7 +104,6 @@ impl Layout {
 		}
 		let view = Self::of(item);
 		Self {
-			text: format!("{{ {SELECTED}, {} }}", view.text),
 			size: VIEW_OFFSET + view.size,
 			scalar: None,
 			// The items of a view belong to their array.
@@ -126,28 +112,61 @@ impl Layout {
 		}
 	}
 
-	/// The payload is an array of integers that have its alignment, so that LLVM leaves the same
-	/// room before and after it. Each access gives the type of the alternative.
+	/// The payload has the alignment of the union, and room for each alternative.
 	fn union(alternatives: &[Type]) -> Self {
-		let layouts: Vec<_> = alternatives.iter().map(Self::of).collect();
 		let tag = Self::scalar(tag_type(alternatives));
-		let alignment = layouts.iter().map(|layout| layout.alignment);
-		let alignment = alignment.fold(tag.alignment, u64::max);
-		let payload = layouts.iter().map(|layout| layout.size).max();
-		let payload = payload.unwrap_or(0).next_multiple_of(alignment);
-		Self {
-			text: format!(
-				"{{ {}, [{} x i{}] }}",
-				tag.text,
-				payload / alignment,
-				alignment * 8
-			),
-			size: alignment + payload,
-			alignment,
+		let empty = Self {
+			size: 0,
 			scalar: None,
-			managed: layouts.iter().any(|layout| layout.managed),
+			..tag
+		};
+		let largest = (alternatives.iter().map(Self::of)).fold(empty, |largest, part| Self {
+			size: largest.size.max(part.size),
+			alignment: largest.alignment.max(part.alignment),
+			managed: largest.managed || part.managed,
+			..largest
+		});
+		Self {
+			size: largest.alignment + largest.size.next_multiple_of(largest.alignment),
+			..largest
 		}
 	}
+}
+
+/// The LLVM type of a value in memory.
+pub fn stored(value_type: &Type) -> String {
+	let layout = Layout::of(value_type);
+	match value_type {
+		_ if let Some(machine) = layout.scalar => machine.to_string(),
+		// The header of a collection: items, length, capacity. A table adds its index.
+		Type::Array(..) | Type::Bytes => "{ ptr, i64, i64 }".into(),
+		Type::Set(_) | Type::Map(_) => "{ ptr, i64, i64, ptr }".into(),
+		// The code of a function and its environment.
+		Type::Function(_) => "{ ptr, ptr }".into(),
+		Type::Selection(selection) => format!("{{ {SELECTED}, {} }}", stored(&selection.item)),
+		Type::Record(fields) => {
+			let parts = fields.iter().map(|field| &field.value_type);
+			match Layout::structure(parts.clone()).size {
+				0 => "{ i8 }".into(),
+				_ => structure(parts),
+			}
+		}
+		Type::Tagged(member) => structure(member.data().into_iter()),
+		// The payload is an array of integers that have its alignment, so that LLVM leaves the
+		// same room before and after it. Each access gives the type of the alternative.
+		Type::Union(alternatives) => {
+			let (tag, alignment) = (tag_type(alternatives), layout.alignment);
+			let count = layout.size / alignment - 1;
+			format!("{{ {tag}, [{count} x i{}] }}", alignment * 8)
+		}
+		Type::None | Type::Void | Type::Never => structure([].into_iter()),
+		_ => "ptr".into(),
+	}
+}
+
+fn structure<'a>(parts: impl Iterator<Item = &'a Type>) -> String {
+	let parts: Vec<_> = parts.map(stored).collect();
+	format!("{{ {} }}", list(&parts))
 }
 
 /// Whether a reference to a value of this type can designate a part of a string or of an array.
@@ -157,13 +176,13 @@ pub fn has_views(value_type: &Type) -> bool {
 
 /// The offset of a field from the start of its record.
 pub fn field_offset(fields: &[Field], index: usize) -> u64 {
-	let layouts = |fields: &[Field]| -> Vec<_> {
-		(fields.iter().map(|field| Layout::of(&field.value_type))).collect()
-	};
-	let end = (layouts(&fields[..index]).iter()).fold(0_u64, |end, field| {
-		end.next_multiple_of(field.alignment) + field.size
-	});
-	end.next_multiple_of(Layout::of(&fields[index].value_type).alignment)
+	let layouts = (fields[..=index].iter()).map(|field| Layout::of(&field.value_type));
+	let [mut start, mut end] = [0_u64; 2];
+	for layout in layouts {
+		start = end.next_multiple_of(layout.alignment);
+		end = start + layout.size;
+	}
+	start
 }
 
 /// The type of the tag of a union: the position of the alternative that the value holds.
@@ -250,7 +269,7 @@ mod tests {
 
 	fn text(value_type: &Type) -> (String, u64, u64) {
 		let layout = Layout::of(value_type);
-		(layout.text, layout.size, layout.alignment)
+		(stored(value_type), layout.size, layout.alignment)
 	}
 
 	#[test]

@@ -4,16 +4,15 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fmt::{self, Display, Formatter};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::{env, fs, io, thread};
+use std::{env, fs, io};
 
 use fa_ir::Program;
+use fa_parallel::in_parallel;
 
 use crate::unsupported::Unsupported;
-use crate::{generate, generate_units};
+use crate::{files, write};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -86,24 +85,28 @@ impl Linker {
 		executable: &Path,
 	) -> Result<(), Failure> {
 		let units = if options.optimize {
-			generate(program).map(|program| vec![program])
+			vec![None]
 		} else {
-			generate_units(program)
+			files(program).into_iter().map(Some).collect()
 		};
-		self.link(&units.map_err(Failure::Unsupported)?, options, executable)
+		let text = |file| write(program, file).map_err(Failure::Unsupported);
+		self.link(units, text, options, executable)
 	}
 
-	/// Compiles the units of a program and links them with the runtime, in this order.
-	pub fn link(
+	/// Compiles the units of a program and links them with the runtime, in this order. `text`
+	/// gives the LLVM IR of a unit when it is needed: together, they can take a lot of memory.
+	pub fn link<Unit: Send>(
 		&mut self,
-		units: &[String],
+		units: Vec<Unit>,
+		text: impl Fn(Unit) -> Result<String, Failure> + Sync,
 		options: Options,
 		executable: &Path,
 	) -> Result<(), Failure> {
 		let folder = tempfile::tempdir()?;
 		let tools = llvm_tools();
-		let objects = in_parallel(units, |index, unit| -> Result<_, Failure> {
+		let objects = in_parallel(units.into_iter().enumerate(), |(index, unit)| {
 			let path = folder.path().join(format!("{index}.o"));
+			let unit = &text(unit)?;
 			let identity = identity(unit, options);
 			let known = self.objects.get(&identity);
 			match known {
@@ -111,7 +114,8 @@ impl Linker {
 				None => compile(unit, options, &tools, &path)?,
 			}
 			Ok((path, identity, known.is_some()))
-		})?;
+		});
+		let objects = objects.into_iter().collect::<Result<Vec<_>, Failure>>()?;
 		self.links += 1;
 		self.compiled = 0;
 		for (path, identity, is_known) in &objects {
@@ -162,36 +166,6 @@ fn identity(unit: &str, options: Options) -> u64 {
 	hasher.finish()
 }
 
-/// Does the same work for each input, on as many cores as the machine has, and gives the
-/// results in their order.
-pub fn in_parallel<I: Sync, O: Send, E: Send>(
-	inputs: &[I],
-	work: impl Fn(usize, &I) -> Result<O, E> + Sync,
-) -> Result<Vec<O>, E> {
-	let next = AtomicUsize::new(0);
-	let work_on_next = || {
-		let mut outputs = Vec::new();
-		while let index = next.fetch_add(1, Relaxed)
-			&& let Some(input) = inputs.get(index)
-		{
-			outputs.push((index, work(index, input)?));
-		}
-		Ok(outputs)
-	};
-	let cores = thread::available_parallelism().map_or(1, NonZero::get);
-	let outputs: Result<Vec<_>, E> = thread::scope(|scope| {
-		let threads: Vec<_> = (0..cores.min(inputs.len()))
-			.map(|_| scope.spawn(work_on_next))
-			.collect();
-		(threads.into_iter())
-			.map(|thread| thread.join().expect("the work reports its failure"))
-			.collect()
-	});
-	let mut outputs: Vec<_> = outputs?.into_iter().flatten().collect();
-	outputs.sort_by_key(|&(index, _)| index);
-	Ok(outputs.into_iter().map(|(_, output)| output).collect())
-}
-
 /// Compiles the text of a unit to an object.
 fn compile(unit: &str, options: Options, tools: &Path, object: &Path) -> Result<(), Failure> {
 	let [text, bitcode] = ["ll", "bc"].map(|extension| object.with_extension(extension));
@@ -209,7 +183,11 @@ fn compile(unit: &str, options: Options, tools: &Path, object: &Path) -> Result<
 			.args([&bitcode, input]))?;
 		input = &bitcode;
 	}
-	run(Command::new(tools.join("llc"))
+	let mut compiler = Command::new(tools.join("llc"));
+	if !options.checked {
+		compiler.arg("-disable-verify");
+	}
+	run(compiler
 		.arg(if options.optimize { "-O2" } else { "-O0" })
 		.args([
 			"-filetype=obj",

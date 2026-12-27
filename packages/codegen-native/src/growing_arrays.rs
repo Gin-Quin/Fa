@@ -6,7 +6,7 @@
 use fa_ir::{ArrayStorage, Type};
 
 use crate::arrays::{CAPACITY, item_type, size};
-use crate::layout::Layout;
+use crate::layout::stored;
 use crate::llvm::{Machine, Word};
 use crate::module::Writer;
 use crate::runtime::{self, WORD};
@@ -41,7 +41,7 @@ impl Writer<'_, '_> {
 		let segment = format!("getelementptr inbounds ptr, {segments}, {segment}");
 		let segment = self.result(Machine::Pointer, segment);
 		let segment = self.load(Machine::Pointer, &segment);
-		let item = Layout::of(item_type(array_type)).text;
+		let item = stored(item_type(array_type));
 		let place = format!("getelementptr inbounds {item}, {segment}, {inside}");
 		self.result(Machine::Pointer, place)
 	}

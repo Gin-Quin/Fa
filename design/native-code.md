@@ -244,7 +244,7 @@ A unit holds the functions of one file. Each one gives an object, generated [wit
 - **A type function and a module value** stand in each unit that needs them. The symbol of a type function comes from the text of its types, and the linker keeps one of each.
 - **The function that the runtime calls** stands in the unit of the entry.
 
-A development build compiles its units at the same time and links them. An optimized build is a single unit, because LLVM then sees every call. The two generate the same text for a function.
+A development build generates and compiles its units at the same time, each one in a single task so that their texts never stand together in memory, and links them. An optimized build is a single unit, because LLVM then sees every call. The two generate the same text for a function.
 
 A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of its last links by the text of their units. After [an edit](incremental-compilation.md), only the units with another text are compiled. An edit that gives other names to the functions of a unit costs one compilation more, never a wrong object.
 
@@ -253,6 +253,7 @@ A [`Linker`](../packages/codegen-native/src/toolchain.rs) keeps the objects of i
 | Test | Checks |
 | --- | --- |
 | [Shared programs](../conformance/ir/) | Output, error stream, status and released memory, without and with optimization |
+| LLVM verifier | Every unit that a test builds with the checked runtime. A build of the user skips it: it takes an eighth of the time of `llc`. |
 | Golden files | `packages/codegen-native/tests/programs/`: an IR program beside its LLVM IR (`UPDATE_GOLDEN=1` rewrites it: read every change) |
 | Runtime | Its functions, called from Rust |
 | Fa programs | Every accepted program of the [conformance folders](../conformance/README.md), compiled for the native layout |

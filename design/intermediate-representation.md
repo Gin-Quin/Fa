@@ -684,7 +684,7 @@ The interpreter verifies the error as any store: when it enters the `error` of a
 
 ## 4. Validity
 
-The validator checks a program before any engine reads it. It reports every broken rule with the function and the rule. The lowering must never produce an invalid program, so a failure of the validator is a bug of the compiler, not an error of the user.
+The validator checks a program before any engine reads it. It reports every broken rule with the function and the rule. Functions are checked on every core, and the rules come in the order of the functions. The lowering must never produce an invalid program, so a failure of the validator is a bug of the compiler, not an error of the user.
 
 | Rule | A valid program… |
 | --- | --- |

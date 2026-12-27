@@ -39,6 +39,7 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-codebase-parser` | `packages/codebase-parser` | The files and folders of a package or a workspace | Kept |
 | `fa-native-runtime` | `packages/native-runtime` | The runtime linked into each [native program](native-code.md#7-the-runtime) | Level 4 |
 | `fa-operations` | `packages/operations` | The algorithms that the interpreter and the native runtime share, without the standard library | Level 4 |
+| `fa-parallel` | `packages/parallel` | Shares the inputs of a stage between the cores and keeps their order | After level 4 |
 | `fa-ir` | `packages/ir` | IR types, text format and validation | Level 3 |
 | `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 3 |
 | `fa-lowering` | `packages/lowering` | Checked program to IR | Level 3 |
@@ -50,7 +51,7 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa` | `packages/cli` | The `fa` command, workspace selection, build output and test discovery | Level 3 |
 | `website` | `packages/website` | The documentation site | Kept |
 
-An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read the syntax tree, so it cannot decide the meaning of a program again. The dependencies between crates enforce it.
+An engine depends on `fa-ir`, on helpers that know nothing of the language, and on nothing else of the compiler. It cannot read the syntax tree, so it cannot decide the meaning of a program again. The dependencies between crates enforce it.
 
 ## Rules of the rebuild
 
@@ -78,7 +79,8 @@ An engine depends on `fa-ir` and on nothing else of the compiler. It cannot read
 | 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity and components | [Backlog](tasks/Implement%20language%20level%206.md) |
 | 7 | Pools, relations, columnars, foreign code, workers, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
-| After 7 | Parallel compilation, peak memory, throughput and generated code optimizations | Planned |
+| After 4 | [Clean builds on every core](incremental-compilation.md#a-clean-build-in-parts) | Complete, except optimized native builds |
+| After 7 | Peak memory, throughput and generated code optimizations | Planned |
 
 The [journal](journal.md) records integrated work and dated checks. The [task views](tasks.base) track individual changes and their prerequisites.
 
@@ -88,8 +90,8 @@ The [level 1 review](tasks/Review%20the%20level%201%20implementation%20notes.md)
 
 The owner set these requirements in November 2026. They still hold. Rule 6 delays the work on them, and the design must not close the way to them.
 
-- **Fast on big projects, on every core.** Files are parsed, checked and generated in parallel.
-- **Memory independent of the project size.** Checking stays under 512 MB whatever the project.
+- **Fast on big projects, on every core.** Files are parsed, checked and generated in parallel. [Clean builds do it](incremental-compilation.md#a-clean-build-in-parts), except the [optimized native ones](tasks/Optimize%20native%20programs%20in%20several%20units.md).
+- **Memory independent of the project size.** Checking stays under 512 MB whatever the project. On 27 December 2026, 159,000 lines of ordinary code take 1 GB, because each core holds its own types.
 - **Minimal output.** A value is never bigger, and an operation never costs more, than what a C programmer would write with the same type information.
 - **Readable JavaScript.** The generated code must not surprise a JavaScript developer.
 

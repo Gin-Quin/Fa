@@ -72,6 +72,21 @@ A file that promises something else because of what it uses passes the change on
 
 **When in doubt, everything is checked again.** The check starts from nothing when a function that a record names is missing, when an error is found in a file that was not read, when the nesting could reach the limit, or when [`Error`](../documentation/values/errors.md) is used and a body specializes a generic error. These builds cost a clean build and cannot give another answer.
 
+## A clean build in parts
+
+A check reads bodies one after the other, and its tables hold the whole program. Sharing them between cores would need locks in every rule. A clean build of a large program instead uses what a session already knows how to do:
+
+1. **[Split](../packages/checker/src/parts.rs) the files** into groups of neighbors with about the same text, one for each core.
+2. **Check each group at the same time**, as if an earlier check knew the bodies of the others. Each check reads all the declarations, and only its own bodies and those that its calls infer from.
+3. **Join the records of the files**, then check the whole program as after an edit where no body changed. The rules on the whole program run here, once.
+4. **Lower each part** at the same time. The assembly takes each function from the part that read it.
+
+The joined records are [the same](../packages/driver/tests/recall.rs) as those of a single check, so the next build of a session starts from them.
+
+A part reads the declarations of the whole program again, so it needs enough bodies: a program has one part for each 128 KB of text, and at most one for each core. Test entries, and builds that start from an earlier one, have a single part.
+
+**When in doubt, the program is checked at once.** This happens when a part finds an error, cannot finish, or knows something about a file that the check of this file did not find. The number of cores then never changes an answer: the errors of the checker always come from a single check, and those of the [ownership](lowering.md) of each part are put in the order of the files. While files are still missing, each part reads all its bodies even after an error, so that the parts ask for the same files as a single check.
+
 ## Cost
 
 Release build on 8 cores, 26 December 2026. The programs are generated: 50 and 200 modules that use one another.
@@ -81,7 +96,7 @@ Release build on 8 cores, 26 December 2026. The programs are generated: 50 and 2
 | 38,500 lines, 4,050 functions | 0.5 s | 1 ms | 65 ms, 1 file checked | 65 ms, 3 files checked |
 | 192,000 lines, 20,200 functions | 2.5 s | 4 ms | 0.3 s, 1 file checked | 0.3 s, 3 files checked |
 
-The clean build of the second program took 5 s before this work. It now finds a declaration by its place and its name, and follows the calls of the program once.
+The clean build of the second program took 5 s before this work. It now finds a declaration by its place and its name, and follows the calls of the program once. Since 27 December a clean build is also checked in parts, and [takes less than half of the time](journal.md#clean-builds-in-parts) on programs of this size.
 
 From the IR to a development executable:
 
@@ -98,7 +113,7 @@ The [session tests](../packages/driver/tests/session.rs) compile every revision 
 
 - **Written edits.** The table below, with a change of layout, an unreadable file, more entries than a session keeps and the objects of an executable.
 - **Random edits.** Copies of the [projects of the conformance suite](../conformance/modules/) receive 24 random edits: a line, a word, a type or a number changes, a file disappears or comes back. The build goes from one entry to another. An edit can introduce an error, and its repair must agree too.
-- **Every program twice.** Each program of the conformance suite is [checked again from its own memory](../packages/driver/tests/recall.rs).
+- **Every program four times.** Each program and project of the conformance suite is [checked alone, in parts, and again from both memories](../packages/driver/tests/recall.rs). The diagnostics, the IR and the memories must be the same.
 
 | Edit to a copy of a level 2 project | Expected observation |
 | --- | --- |
@@ -120,4 +135,5 @@ Decided with the implementation on 2026-12-26.
 - **Do not cache the parse of a file.** The whole program is parsed in 12 ms for 38,500 lines. The files share one arena with consecutive places, so a cached file would be copied and moved node by node.
 - **Forget everything when a path changes.** Adding or removing a file is rare beside an edit. This replaces the tracking of each scope that a lookup consulted.
 - **Records of files, not of groups.** A cycle of modules needs no unit of its own: a change passes along the uses until nothing new is selected.
+- **Cores share a clean build through records**, not through tables with locks. Decided on 2026-12-27. The rules of a session already say what a check needs from a body that it did not read, and the same tests cover both uses. The cost is memory: each part holds its own types and declarations.
 - **Compare what is inferred after the check, and start again if it changed.** The alternative is to order the files by their uses before the check, which cycles prevent.

@@ -1749,7 +1749,7 @@ A value that both paths know stays, even when no place names it any more: a chai
 | 600 times `if value > best { best = value }` | | 0.3 s |
 | 300 compare-and-swaps in a row | | 0.2 s |
 
-The facts share their places, intervals and stated bounds across branches until a branch modifies them, so an `if` copies only what it changes. A function of 1,000 statements takes a few hundredths of a second. A loop that shifts a chain of copies (`a = b`, `b = c`, and so on) takes one pass for each copy, and each pass compares every pair of its places: 100 copies take a second.
+The places, the intervals and the bounds are [lists sorted by number](../packages/checker/src/facts.rs). Two paths share them until one of them changes a list, and joining two lists is one walk. A function of 1,000 statements takes a few hundredths of a second. A loop that shifts a chain of copies (`a = b`, `b = c`, and so on) takes one pass for each copy, and each pass compares every pair of its places: 100 copies take a second.
 
 ### 6.10 Slices
 

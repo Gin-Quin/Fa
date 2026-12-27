@@ -19,7 +19,7 @@ The crate is `fa-codegen-js` (`packages/codegen-js`). It depends on `fa-ir` only
 | Present | JavaScript tree | The same program with fewer names and the usual forms |
 | Print | JavaScript tree | Text, with the parentheses the precedence needs |
 
-Both styles start with validated IR and use the same translator, name allocation and printer. The direct style skips presentation. The tree keeps operations such as a copy, a bound function or a module read distinct until the printer chooses their spelling.
+Both styles start with validated IR and use the same translator, name allocation and printer. The direct style skips presentation. Each step works on every core, by groups of functions. A program with recursive types has a single printer, because it numbers the pairs of types that it meets. The tree keeps operations such as a copy, a bound function or a module read distinct until the printer chooses their spelling.
 
 ## 3. Translation
 

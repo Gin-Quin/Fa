@@ -6,6 +6,49 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-27
 
+### Clean builds in parts
+
+**Checkpoint** `901fb6498` · Rust formatting and Clippy passed · 994 tests passed
+
+The goal was to build large generic projects at least twice as fast. A clean build now [checks and lowers its files in parts](incremental-compilation.md#a-clean-build-in-parts), one for each core, with the records of the incremental builds. The IR is validated and the JavaScript is written on every core too. The checker copies less: the paths of a body [share their facts](checker.md#69-storage-and-cost), and each type is walked once.
+
+Seconds on 8 cores, and memory at its peak. `c2046f0a9` is the reference of the goal.
+
+| Program | Command | Before | Now | | Memory |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Generic code, 122,000 lines | `fa check` | 6.17 | 1.56 | ×4.0 | 1,415 → 1,490 MB |
+| | `fa run` on Bun | 7.69 | 2.66 | ×2.9 | 1,415 → 1,490 MB |
+| | `fa run --target=native` | 9.31 | 4.44 | ×2.1 | 1,520 → 1,490 MB |
+| | `fa build --target=native` | 104.6 | 101.7 | ×1.03 | 1,593 → 1,735 MB |
+| Ordinary code, 159,000 lines | `fa check` | 1.68 | 0.72 | ×2.4 | 548 → 1,029 MB |
+| | `fa run` on Bun | 2.20 | 1.08 | ×2.0 | 548 → 1,007 MB |
+| | `fa run --target=native` | 2.77 | 1.69 | ×1.6 | 582 → 1,017 MB |
+| | `fa build --target=native` | 39.6 | 38.5 | ×1.03 | 603 → 1,011 MB |
+
+Two costs remain:
+
+- **Memory.** Each part holds its own types and declarations. This moves ordinary code away from the [goal of 512 MB](compiler-architecture.md#requirements-kept-for-later).
+- **The optimized build** is [still a single unit](tasks/Optimize%20native%20programs%20in%20several%20units.md) on one core.
+
+Less LLVM text does not make a development build faster. On the 4.5 million lines of the generic program, each of these was tried on the generated text before `llc`:
+
+| Change of the text | Time of `llc` |
+| --- | ---: |
+| Every local in a register (`mem2reg`), an upper bound | −10 % |
+| One copy function for the types that are copied alike | −7 % |
+| Numbers in place of names for the values | −3 % |
+| Short names of functions, fewer conversions, copies of one step written in place | No change |
+
+What helped is on the side of Fa: [each unit is generated and compiled in one task](native-code.md#8-units), each name is written once, and the LLVM verifier runs in the tests only (−13 %). The next step would be to [generate fewer functions](tasks/Generate%20fewer%20native%20functions.md).
+
+| Comparison with the last compiler | Result |
+| --- | --- |
+| 12,828 files, legacy programs included, in one part and in 16 | Same diagnostics and same IR |
+| Random changes: 22,800 of projects of several files in 2 parts, 36,000 of generic programs in 16 parts, 28,800 of all the programs | Same diagnostics and same IR |
+| [Every program and project of the conformance suite](../packages/driver/tests/recall.rs), alone, in parts and from both memories | Same diagnostics, IR and memory |
+
+Random changes of projects found one defect of the parts before this checkpoint: a part that stopped at its first error did not ask for all the files that a single check loads.
+
 ### Generic callbacks in loops
 
 **Checkpoint** `16cf60b25` · Rust formatting and Clippy passed · 991 tests passed

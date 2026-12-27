@@ -953,6 +953,7 @@ impl Builder<'_> {
 			if let Some((condition, binding)) = condition {
 				let value = builder.operand(condition);
 				if let Some(local) = binding {
+					let previous = builder.notes.enter(builder.context.types, condition);
 					let absent = binary(
 						BinaryOperator::Equal,
 						value.clone(),
@@ -966,6 +967,7 @@ impl Builder<'_> {
 						builder.source[local.0 as usize].value_type,
 						Value::Use(value),
 					);
+					builder.notes.leave(previous);
 				} else {
 					builder.leave_unless(label, value);
 				}

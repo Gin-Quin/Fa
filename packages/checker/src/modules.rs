@@ -30,6 +30,23 @@ enum Symbol {
 	Refused,
 }
 
+/// What a name of a scope designates.
+#[derive(Clone)]
+struct Binding {
+	symbol: Symbol,
+	/// The files that the path of an alias crosses. Whoever uses the alias needs them.
+	files: Vec<usize>,
+}
+
+impl From<Symbol> for Binding {
+	fn from(symbol: Symbol) -> Self {
+		Self {
+			symbol,
+			files: Vec::new(),
+		}
+	}
+}
+
 #[derive(Default)]
 struct Scope<'tree> {
 	/// It names the scope in every compilation: see [`crate::identity`].
@@ -40,7 +57,7 @@ struct Scope<'tree> {
 	/// Each specialization has its own block even when the names have
 	/// the same source spans. An alias still resolves to its original site.
 	block: Option<Box<Block>>,
-	names: HashMap<&'tree str, Symbol>,
+	names: HashMap<&'tree str, Binding>,
 	/// A forward alias hides an outer declaration until its target is known.
 	alias_names: HashMap<&'tree str, usize>,
 }
@@ -77,6 +94,8 @@ pub struct Modules<'tree> {
 	blocks: HashMap<(Option<usize>, usize), usize>,
 	/// The files that each file uses.
 	uses: RefCell<HashMap<(usize, usize), Use>>,
+	/// The files that the path of the alias being declared crosses.
+	crossed: RefCell<Option<Vec<usize>>>,
 	/// Whether the code being checked is the body of a function that infers nothing.
 	pub(crate) hidden: bool,
 }
@@ -124,6 +143,7 @@ impl<'tree> Modules<'tree> {
 			aliases: Vec::new(),
 			blocks: HashMap::new(),
 			uses: RefCell::default(),
+			crossed: RefCell::default(),
 			hidden: false,
 		}
 	}
@@ -146,6 +166,20 @@ impl<'tree> Modules<'tree> {
 		if file != used {
 			let mut uses = self.uses.borrow_mut();
 			uses.entry((file, used)).or_default().include(how);
+		}
+	}
+
+	/// Notes that the current file needs another one. Declaring an alias promises nothing: its
+	/// uses do.
+	fn cross(&self, file: usize) {
+		let mut crossed = self.crossed.borrow_mut();
+		let how = Use {
+			promises: !self.hidden && crossed.is_none(),
+			copies: false,
+		};
+		self.note_use(self.file(), file, how);
+		if let Some(files) = &mut *crossed {
+			files.push(file);
 		}
 	}
 
@@ -244,11 +278,7 @@ impl<'tree> Modules<'tree> {
 					self.requested[file].set(true);
 					return None;
 				};
-				let how = Use {
-					promises: !self.hidden,
-					copies: false,
-				};
-				self.note_use(self.file(), index, how);
+				self.cross(index);
 				self.exports[index].map(Symbol::Declaration)
 			}
 			Entry::Folder(folder) => {
@@ -258,6 +288,15 @@ impl<'tree> Modules<'tree> {
 		}
 	}
 
+	/// What a scope declares under this name. An alias counts as the path that it stands for.
+	fn declared(&self, scope: usize, name: &str) -> Option<Symbol> {
+		let binding = self.scopes[scope].names.get(name)?;
+		for &file in &binding.files {
+			self.cross(file);
+		}
+		Some(binding.symbol)
+	}
+
 	fn resolve(&self, name: &str) -> Option<Symbol> {
 		self.resolve_except(name, None)
 	}
@@ -265,7 +304,7 @@ impl<'tree> Modules<'tree> {
 	fn resolve_except(&self, name: &str, alias: Option<usize>) -> Option<Symbol> {
 		let mut scope = Some(self.current);
 		while let Some(index) = scope {
-			if let Some(&symbol) = self.scopes[index].names.get(name) {
+			if let Some(symbol) = self.declared(index, name) {
 				return Some(symbol);
 			}
 			if let Some(&declaration) = self.scopes[index].alias_names.get(name)
@@ -329,7 +368,7 @@ impl<'tree> Modules<'tree> {
 		self.scopes[self.current]
 			.names
 			.entry(text)
-			.or_insert(Symbol::Declaration(declaration));
+			.or_insert(Symbol::Declaration(declaration).into());
 	}
 }
 
@@ -526,7 +565,11 @@ impl<'tree> Checker<'tree> {
 		let text = self.text(name);
 		self.check_binding(name);
 		let scope = &self.modules.scopes[self.modules.current];
-		if let Some(&Symbol::Declaration(previous)) = scope.names.get(text) {
+		if let Some(&Binding {
+			symbol: Symbol::Declaration(previous),
+			..
+		}) = scope.names.get(text)
+		{
 			let export = self.modules.exported();
 			if scope.parent.is_none() && (export == Some(previous) || export == Some(name)) {
 				let conflict = if export == Some(name) { previous } else { name };

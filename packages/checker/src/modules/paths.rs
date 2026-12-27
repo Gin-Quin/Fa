@@ -3,7 +3,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::{Modules, Symbol};
+use super::{Binding, Modules, Symbol};
 use crate::check::Checker;
 use crate::checked::FunctionId;
 use crate::codes;
@@ -78,7 +78,7 @@ impl Modules<'_> {
 				if name.starts_with('#') && !self.inside(scope) {
 					return None;
 				}
-				self.scopes[scope].names.get(name).copied()
+				self.declared(scope, name)
 			}
 		}
 	}
@@ -385,6 +385,13 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn bind_alias(&mut self, index: usize, body: Option<&Body>, pass: AliasPass) -> bool {
+		self.modules.crossed.replace(Some(Vec::new()));
+		let is_bound = self.read_alias(index, body, pass);
+		self.modules.crossed.take();
+		is_bound
+	}
+
+	fn read_alias(&mut self, index: usize, body: Option<&Body>, pass: AliasPass) -> bool {
 		let report = pass == AliasPass::Report;
 		let Some((alias, right)) = syntax::alias(self.tree, index) else {
 			return false;
@@ -444,14 +451,14 @@ impl<'tree> Checker<'tree> {
 			return false;
 		}
 		match alias {
-			Alias::Name(name) => self.alias_symbol(name, symbol),
+			Alias::Name(name) => self.alias_symbol(name, self.crossing(symbol)),
 			Alias::Pattern(pattern) if self.modules.namespace(symbol) => {
 				let mut bindings = Vec::new();
 				if !self.alias_members(pattern, symbol, report, &mut bindings) {
 					return false;
 				}
-				for (name, member) in bindings {
-					self.alias_symbol(name, member);
+				for (name, binding) in bindings {
+					self.alias_symbol(name, binding);
 				}
 			}
 			_ => return false,
@@ -470,11 +477,20 @@ impl<'tree> Checker<'tree> {
 	/// Uses of a refused alias should not give further missing-name errors.
 	fn refused_alias(&mut self, alias: Alias) {
 		for name in self.alias_names(alias) {
-			self.alias_symbol(name, Symbol::Refused);
+			self.alias_symbol(name, Symbol::Refused.into());
 		}
 	}
 
-	fn alias_symbol(&mut self, name: Name, symbol: Symbol) {
+	/// The symbol with the files that its path crossed.
+	fn crossing(&self, symbol: Symbol) -> Binding {
+		let files = self.modules.crossed.borrow().clone();
+		Binding {
+			symbol,
+			files: files.unwrap_or_default(),
+		}
+	}
+
+	fn alias_symbol(&mut self, name: Name, binding: Binding) {
 		// The alias has its own visibility. The symbol it names keeps
 		// the declaration scope used to check its definition.
 		let owner = self.modules.current;
@@ -485,7 +501,7 @@ impl<'tree> Checker<'tree> {
 		self.check_binding(name);
 		let text = self.text(name);
 		let scope = &mut self.modules.scopes[self.modules.current];
-		if scope.names.insert(text, symbol).is_some() {
+		if scope.names.insert(text, binding).is_some() {
 			self.error(
 				codes::DECLARED_TWICE,
 				format!("`{text}` is already declared in this scope"),
@@ -501,7 +517,7 @@ impl<'tree> Checker<'tree> {
 		pattern: usize,
 		symbol: Symbol,
 		report: bool,
-		bindings: &mut Vec<(Name, Symbol)>,
+		bindings: &mut Vec<(Name, Binding)>,
 	) -> bool {
 		let span = self.span(pattern);
 		let BindingPattern::Object(fields, None) = syntax::binding_pattern(self.tree, pattern)
@@ -516,7 +532,9 @@ impl<'tree> Checker<'tree> {
 			);
 			return true;
 		};
+		let crossed = self.modules.crossed.borrow().clone();
 		for field in fields {
+			self.modules.crossed.replace(crossed.clone());
 			let text = self.text(field.name);
 			let member = match self.modules.member(symbol, text) {
 				Some(member) => member,
@@ -554,7 +572,7 @@ impl<'tree> Checker<'tree> {
 					return false;
 				}
 			} else {
-				bindings.push((field.alias.unwrap_or(field.name), member));
+				bindings.push((field.alias.unwrap_or(field.name), self.crossing(member)));
 			}
 		}
 		true

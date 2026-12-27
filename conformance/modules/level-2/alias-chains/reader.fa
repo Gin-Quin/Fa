@@ -1,0 +1,14 @@
+use { move, mark, shapes, Side } = folder.index
+use start = shapes.origin
+use same = folder.index.tools.same
+
+export namespace = {
+	function read = (side: Side): Integer => when side is {
+		Side.Left => move(start()).x
+		Side.Right as by => move(start(), by).x
+	}
+	function label = (name: String): String => {
+		let marked = mark(name)
+		"{marked.first} {marked.second.x} {same(4).first}"
+	}
+}

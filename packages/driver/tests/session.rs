@@ -25,6 +25,10 @@ impl Program {
 			let name = path.strip_prefix(source).unwrap().to_str().unwrap();
 			(name.to_owned(), fs::read_to_string(&path).unwrap())
 		});
+		Self::of(files)
+	}
+
+	fn of(files: impl Iterator<Item = (String, String)>) -> Self {
 		let program = Self {
 			folder: tempfile::tempdir().unwrap(),
 			entry: "main.fa".to_owned(),
@@ -202,6 +206,41 @@ fn a_neighbor_disappears_and_comes_back() {
 	);
 	program.restore("tools/count.fa");
 	assert_eq!(program.run(), "5 11\n");
+}
+
+#[test]
+fn an_alias_counts_as_the_path_that_it_stands_for() {
+	let caller = |before| {
+		format!(
+			"use previous = folder.{before}\n\
+			export function = (input: Integer): Integer => {{ previous(input) + 1 }}\n"
+		)
+	};
+	let first = "export function = (input: Integer): Integer => { input }\n";
+	let index = "export namespace = {\n\tuse one = folder.one\n\tuse three = folder.three\n}\n";
+	let files = [
+		("one.fa", first.to_owned()),
+		("two.fa", caller("one")),
+		("three.fa", caller("two")),
+		("index.fa", index.to_owned()),
+		(
+			"main.fa",
+			"use { three } = folder.index\nconsole.log(three(4))\n".to_owned(),
+		),
+	];
+	let mut program = Program::of(
+		files
+			.map(|(name, text)| (name.to_owned(), text))
+			.into_iter(),
+	);
+	assert_eq!(program.run(), "6\n");
+	let wider = first.replace("input: Integer", "input: Integer, more: Integer = 5");
+	program.write("one.fa", &wider.replace("{ input }", "{ input + more }"));
+	assert_eq!(program.run(), "11\n");
+	assert_eq!(program.checked(), ["index.fa", "one.fa", "two.fa"]);
+	program.write("index.fa", &index.replace("folder.three", "folder.two"));
+	assert_eq!(program.run(), "10\n");
+	assert_eq!(program.checked(), ["index.fa", "main.fa"]);
 }
 
 #[test]

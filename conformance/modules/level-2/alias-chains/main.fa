@@ -1,0 +1,6 @@
+use reader = folder.reader
+use { Side } = folder.index.shapes
+console.log(reader.read(Side.Left), reader.read(Side.Right(7)))
+console.log(reader.label("mark"))
+-- prints: 3 7
+-- prints: mark 3 4

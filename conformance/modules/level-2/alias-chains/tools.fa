@@ -1,0 +1,12 @@
+use { Point, Pair, origin } = folder.shapes
+
+export namespace = {
+	use shapes = folder.shapes
+	type Marked = Pair<String>
+	function move = (point: Point, by: Integer = shapes.scale): Point => Point {
+		x = point.x + by
+		y = point.y
+	}
+	function mark = (name: String): Marked => Marked { first = name, second = move(origin()) }
+	function same = <Item>(item: Item): Pair<Item> => Pair<Item> { first = item, second = origin() }
+}

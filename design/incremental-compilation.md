@@ -68,7 +68,7 @@ A session keeps the last 8 entries, and the objects of the last 8 executables. A
 | One of its functions follows a rule on the bodies of the whole program | An argument that a callee changes through a module value, for example. |
 | It becomes the entry, or stops being it | The entry runs its statements. |
 
-A file that promises something else because of what it uses passes the change on. A use inside the body of a function that infers nothing stops it: nobody sees what this body uses.
+A file that promises something else because of what it uses passes the change on. A use inside the body of a function that infers nothing stops it: nobody sees what this body uses. An alias counts as the path that it stands for, where it is used: `use orders = folder.orders` at the top of a file passes nothing on by itself, and who goes through the alias of a re-export depends on each file that it crosses.
 
 **When in doubt, everything is checked again.** The check starts from nothing when a function that a record names is missing, when an error is found in a file that was not read, when the nesting could reach the limit, or when [`Error`](../documentation/values/errors.md) is used and a body specializes a generic error. These builds cost a clean build and cannot give another answer.
 

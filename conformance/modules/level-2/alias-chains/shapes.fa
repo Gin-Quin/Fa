@@ -1,0 +1,7 @@
+export namespace = {
+	type Point = { x: Integer, y: Integer }
+	type Pair<Item> = { first: Item, second: Point }
+	type Side = Union { Left, Right = Integer }
+	let scale = 3
+	function origin = (): Point => Point { x = 0, y = 0 }
+}

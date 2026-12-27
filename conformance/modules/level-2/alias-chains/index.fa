@@ -1,0 +1,6 @@
+export namespace = {
+	use tools = folder.tools
+	use { move, mark } = tools
+	use shapes = tools.shapes
+	use Side = shapes.Side
+}

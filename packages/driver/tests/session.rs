@@ -306,6 +306,46 @@ fn a_layout_changes_with_the_target_under_an_unchanged_reader() {
 }
 
 #[test]
+fn a_task_that_reads_more_is_refused_in_an_unchanged_caller() {
+	let mut program = Program::of(
+		[
+			("Box.fa", "export type = { value: Integer }\n"),
+			(
+				"one.fa",
+				"export function = async (value: Integer): Integer => value\n",
+			),
+			(
+				"read.fa",
+				"export function = async (box: folder.Box): Integer => box.value\n",
+			),
+			(
+				"wrap.fa",
+				"export function = (box: folder.Box): Task<Integer> => start folder.one(box.value)\n",
+			),
+			(
+				"change.fa",
+				"export function = async (box: folder.Box): Integer mutates box.value => {\n\
+				\tlet task = folder.wrap(box)\n\tbox.value = 3\n\tawait task\n}\n",
+			),
+			(
+				"main.fa",
+				"mutable box: folder.Box = { value = 2 }\nconsole.log(folder.change(box), folder.read(box))\n",
+			),
+		]
+		.map(|(name, text)| (name.to_owned(), text.to_owned()))
+		.into_iter(),
+	);
+	assert_eq!(program.run(), "2 3\n");
+	let reading = program.files["wrap.fa"].replace("one(box.value)", "read(box)");
+	program.write("wrap.fa", &reading);
+	let refusal = program.run();
+	let expected = "change.fa:3:14: error[REF013]: `box` may be read by the task of line 2.";
+	assert!(refusal.starts_with(expected), "{refusal}");
+	program.restore("wrap.fa");
+	assert_eq!(program.run(), "2 3\n");
+}
+
+#[test]
 fn an_unreadable_file_interrupts_a_build() {
 	let mut program = Program::conformance("private-helpers");
 	assert_eq!(program.run(), "1 21 3\n");

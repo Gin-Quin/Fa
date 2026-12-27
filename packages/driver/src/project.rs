@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use fa_checker::{check_after, identity};
+use fa_checker::{check_after, check_in_parts, identity};
 use fa_codebase_parser::{Codebase, FileKind, Root, SourceFile};
 use fa_parser::ParsedFiles;
 
@@ -90,7 +90,9 @@ impl Project {
 		{
 			return Ok(answer.compilation.clone());
 		}
-		let known = session.known(key);
+		let mut known = session.known(key);
+		// The place of an error can be in a function that this check does not read.
+		let mut is_shared = true;
 		let file = self.paths[self.entry].to_string_lossy();
 		let options = Options {
 			overflow_checks,
@@ -116,7 +118,13 @@ impl Project {
 				let previous = known.as_ref().map(|known| &known.memory);
 				let order: Vec<_> = loaded.iter().copied().collect();
 				let entry = order.binary_search(&self.entry).expect("entry is loaded");
-				match check_after(previous, &files, &self.codebase, &order, entry, target) {
+				let codebase = &self.codebase;
+				let recheck = if is_shared {
+					check_after(previous, &files, codebase, &order, entry, target)
+				} else {
+					check_in_parts(None, &files, codebase, &order, entry, target, 1)
+				};
+				match recheck {
 					Ok(recheck) => {
 						let read = recheck.read.iter().map(|&index| self.paths[index].clone());
 						session.work.checked = read.collect();
@@ -136,8 +144,14 @@ impl Project {
 			let functions = (program.into_iter().chain(&parts)).flat_map(|p| &p.functions);
 			session.work.lowered = functions.filter(|function| !function.is_reused).count();
 			let previous = known.as_ref().map(|known| &known.lowered);
-			let (compilation, lowered) =
-				finish(files.tree, checked, parts, previous, &file, options)?;
+			let finished = finish(files.tree, checked, parts, previous, &file, options)?;
+			let Some((compilation, lowered)) = finished else {
+				if !is_shared {
+					return Err(InternalError::unexplained(&file));
+				}
+				(known, is_shared) = (None, false);
+				continue;
+			};
 			let program = memory.zip(lowered);
 			let program = program.map(|(memory, lowered)| Known { memory, lowered });
 			let answer = Answer {

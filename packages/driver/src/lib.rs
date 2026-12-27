@@ -54,6 +54,12 @@ impl InternalError {
 	pub fn new(message: String) -> Self {
 		Self(message)
 	}
+
+	fn unexplained(file: &str) -> Self {
+		Self(format!(
+			"checking {file} produced neither a program nor an error"
+		))
+	}
 }
 
 impl Display for InternalError {
@@ -81,7 +87,8 @@ pub fn compile_with_overflow_checks(
 		overflow_checks,
 		evaluating: false,
 	};
-	Ok(finish(tree, checked, Vec::new(), None, file, options)?.0)
+	let finished = finish(tree, checked, Vec::new(), None, file, options)?;
+	Ok(finished.ok_or_else(|| InternalError::unexplained(file))?.0)
 }
 
 #[derive(Clone, Copy)]
@@ -92,7 +99,8 @@ struct Options {
 }
 
 /// One path from a checked program to executable IR, for any number of sources. The functions
-/// that the check took from an earlier one come from its program.
+/// that the check took from an earlier one come from its program. Gives nothing when only a check
+/// of all the functions together can place an error.
 fn finish(
 	tree: TypedSyntaxTree,
 	checked: Option<Checked>,
@@ -100,7 +108,7 @@ fn finish(
 	previous: Option<&Lowered>,
 	file: &str,
 	options: Options,
-) -> Result<(Compilation, Option<Lowered>), InternalError> {
+) -> Result<Option<(Compilation, Option<Lowered>)>, InternalError> {
 	// Release the syntax tree before lowering allocates the IR program.
 	let TypedSyntaxTree {
 		mut diagnostics,
@@ -114,6 +122,7 @@ fn finish(
 			let (previous, checks) = (previous.cloned(), options.overflow_checks);
 			match lower_after(previous, parts, checked, file, &source_map, checks) {
 				Ok(lowered) => program = Some(lowered),
+				Err(errors) if errors.is_empty() => return Ok(None),
 				Err(errors) => diagnostics.extend(errors),
 			}
 		}
@@ -123,9 +132,7 @@ fn finish(
 		validate(&lowered.program, previous, file, options.evaluating)?;
 	}
 	if program.is_none() && !diagnostics.iter().any(Diagnostic::is_error) {
-		return Err(InternalError(format!(
-			"checking {file} produced neither a program nor an error"
-		)));
+		return Err(InternalError::unexplained(file));
 	}
 	diagnostics.sort_by_key(|diagnostic| diagnostic.span.start);
 	let compilation = Compilation {
@@ -134,7 +141,7 @@ fn finish(
 		program: program.as_ref().map(|lowered| lowered.program.clone()),
 		source_map,
 	};
-	Ok((compilation, program))
+	Ok(Some((compilation, program)))
 }
 
 /// The lowering promises a valid program: a broken rule is its bug.

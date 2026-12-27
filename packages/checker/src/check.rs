@@ -1114,6 +1114,7 @@ impl<'tree> Checker<'tree> {
 					"Array" | "GrowingArray" | "Optional" => {
 						format!("Give `{name}` an item type, for example `{name}<Integer>`")
 					}
+					"Task" => "Write what the task gives, for example `Task<Integer>`".into(),
 					"Tuple" => "Write the item types in `Tuple<First, Second>`".into(),
 					"InlineArray" => {
 						"Give an item type and capacity, for example `InlineArray<Integer, 4>`"

@@ -154,6 +154,14 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"string-cut-surrogates",
 		"string-lone-surrogate-output",
 		"string-lone-surrogate-to-text",
+		"blocking",
+		"callbacks",
+		"cancel-before-first-turn",
+		"detached",
+		"entry-fails",
+		"first",
+		"lent-items",
+		"unions",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

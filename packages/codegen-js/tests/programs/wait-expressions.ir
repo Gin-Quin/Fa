@@ -1,0 +1,107 @@
+-- prints: 3 [2, 2] { x = 2 }
+-- prints: value 2!
+-- prints: true false 2 0 2
+-- prints: 1 2
+-- prints: 5 2
+-- prints: rounds 3
+-- prints: -2 1
+-- A wait folds as a call does: nothing moves across it, and it takes parentheses in an operand.
+file "wait-expressions.fa"
+entry main
+
+async function main(): Void {
+	local %0: Int53 = call two()
+	local sum: Int53 = add(%0, 1)
+	local %1: Int53 = call two()
+	local %2: Int53 = call two()
+	local items: Array<Int53> = array(%1, %2)
+	local %3: Int53 = call two()
+	local item: { x: Int53 } = record(%3)
+	call console.log(sum, items, item)
+	local %4: Int53 = call two()
+	local %5: String = to_text(%4)
+	local %6: String = concatenate("value ", %5)
+	local %7: String = concatenate(%6, "!")
+	call console.log(%7)
+	local both: Boolean = call truth(true)
+	if both {
+		both = call truth(true)
+	}
+	local either: Boolean = call truth(false)
+	if either {
+	} else {
+		either = call truth(false)
+	}
+	local %8: Boolean = call truth(true)
+	local chosen: Int53
+	if %8 {
+		chosen = call two()
+	} else {
+		chosen = 0
+	}
+	local %9: Boolean = call truth(false)
+	local other: Int53
+	if %9 {
+		other = call two()
+	} else {
+		other = 0
+	}
+	local %10: Int53? = none
+	local %11: Boolean = equal(%10, none)
+	local given: Int53?
+	if %11 {
+		given = call two()
+	} else {
+		given = %10
+	}
+	call console.log(both, either, chosen, other, given)
+	local count: Int53 = 1
+	local task: Task<Void> = start change(borrow(count))
+	local before: Int53 = count
+	local %12: Int53 = call two()
+	call show(before, %12)
+	local %13: Int53 = call finish(task)
+	call show(count, %13)
+	local rounds: Int53 = 0
+	loop @0 {
+		local %14: Boolean = call reaches(rounds)
+		if %14 {
+			break @0
+		}
+		rounds = add(rounds, 1)
+	}
+	call console.log("rounds", rounds)
+	local %15: Int53 = call two()
+	local negated: Int53 = negate(%15)
+	local %16: Int53 = call two()
+	local half: Int53 = floor_divide(%16, 2)
+	call console.log(negated, half)
+}
+
+async function two(): Int53 {
+	return 2
+}
+
+async function truth(value: Boolean): Boolean {
+	call task.yield()
+	return value
+}
+
+async function change(mut count: Int53): Void {
+	call time.sleep(1)
+	count = 5
+}
+
+async function finish(task: Task<Void>): Int53 {
+	call task.wait(task)
+	return 2
+}
+
+async function reaches(rounds: Int53): Boolean {
+	local result: Boolean = equal(rounds, 3)
+	return result
+}
+
+function show(left: Int53, right: Int53): Void {
+	call console.log(left, right)
+}

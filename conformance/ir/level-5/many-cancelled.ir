@@ -1,0 +1,71 @@
+-- prints: started
+-- prints: cancelled 10000
+-- prints: yielded 10000
+file "many-cancelled.fa"
+module 0: Int53
+entry main
+
+async function main(): Void {
+	local closed: Int53 = 0
+	expose closed as module 0
+	defer_drain()
+	if true {
+		local tasks: Array<Task<Void>> = array()
+		local index: Int53 = 0
+		loop @0 {
+			local over: Boolean = equal(index, 10000)
+			if over {
+				break @0
+			}
+			local task: Task<Void> = start naps(copy(index))
+			call array.push(tasks, move(task))
+			index = add(index, 1)
+		}
+		call task.yield()
+		call console.log("started")
+		index = 0
+		loop @1 {
+			local done: Boolean = equal(index, 10000)
+			if done {
+				break @1
+			}
+			call task.cancel(tasks[index])
+			index = add(index, 1)
+		}
+		call console.log("cancelled", closed)
+	}
+	closed = 0
+	local count: Int53 = 0
+	loop @2 {
+		local last: Boolean = equal(count, 10000)
+		if last {
+			break @2
+		}
+		start quick()
+		count = add(count, 1)
+	}
+	loop @3 {
+		local all: Boolean = equal(closed, 10000)
+		if all {
+			break @3
+		}
+		call task.yield()
+	}
+	call console.log("yielded", closed)
+}
+
+async function naps(own index: Int53): Void {
+	defer_drop(index, close)
+	local time: Int53 = add(index, 100000)
+	call time.sleep(time)
+}
+
+async function quick(): Void {
+	call task.yield()
+	call close(0)
+}
+
+function close(index: Int53): Void {
+	mut closed: Int53 = module 0
+	closed = add(closed, 1)
+}

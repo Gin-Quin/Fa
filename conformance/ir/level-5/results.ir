@@ -1,0 +1,62 @@
+-- prints: { a = 1 }
+-- prints: 5
+-- prints: [{ x = 1.5 }, { x = 2.5 }]
+-- prints: Shape.Circle { radius = 2.5 }
+-- prints: none
+-- prints: true
+-- The place that receives a result can have a wider type than the task gives.
+file "results.fa"
+entry main
+
+async function main(): Void {
+	local first: Task<{ a: Int8, b: String }> = start wide()
+	call task.wait(first)
+	local small: { a: Int53 } = call task.result(first)
+	call console.log(small)
+	local second: Task<Int53> = start five()
+	call task.wait(second)
+	local big: Int64 = call task.result(second)
+	call console.log(big)
+	local third: Task<Array<{ x: Float64, y: Int53 }>> = start points()
+	call task.wait(third)
+	local items: Array<{ x: Float64 }> = call task.result(third)
+	call console.log(items)
+	local fourth: Task<Shape.Circle({ radius: Float64 })> = start circle()
+	call task.wait(fourth)
+	local shape: Shape.Circle({ radius: Float64 })? = call task.result(fourth)
+	call console.log(shape)
+	shape = none
+	call console.log(shape)
+	local fifth: Task<Boolean> = start truth()
+	call task.wait(fifth)
+	local holder: { value: Boolean? } = record(none)
+	holder.value = call task.result(fifth)
+	call console.log(holder.value)
+}
+
+function wide(): { a: Int8, b: String } {
+	local result: { a: Int8, b: String } = record(1, "b")
+	return result
+}
+
+function five(): Int53 {
+	return 5
+}
+
+async function points(): Array<{ x: Float64, y: Int53 }> {
+	local first: { x: Float64, y: Int53 } = record(1.5, 1)
+	local second: { x: Float64, y: Int53 } = record(2.5, 2)
+	call task.yield()
+	local result: Array<{ x: Float64, y: Int53 }> = array(first, second)
+	return result
+}
+
+function circle(): Shape.Circle({ radius: Float64 }) {
+	local data: { radius: Float64 } = record(2.5)
+	local result: Shape.Circle({ radius: Float64 }) = tag(Shape.Circle, data)
+	return result
+}
+
+function truth(): Boolean {
+	return true
+}

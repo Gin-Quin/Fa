@@ -1,0 +1,70 @@
+-- prints: 1000
+-- prints: cancelled 1000
+-- prints: cancelled 2000
+file "deep-tasks.fa"
+module 0: Int53
+entry main
+
+async function main(): Void {
+	local closed: Int53 = 0
+	expose closed as module 0
+	defer_drain()
+	local counts: Task<Int53> = start count(1000)
+	call task.wait(counts)
+	local levels: Int53 = call task.result(counts)
+	call console.log(levels)
+	local tasks: Task<Void> = start nested_tasks(1000)
+	call time.sleep(1)
+	call task.cancel(tasks)
+	call console.log("cancelled", closed)
+	local calls: Task<Void> = start nested_calls(1000)
+	call time.sleep(1)
+	call task.cancel(calls)
+	call console.log("cancelled", closed)
+}
+
+async function count(level: Int53): Int53 {
+	local over: Boolean = equal(level, 0)
+	if over {
+		return 0
+	}
+	local next: Int53 = subtract(level, 1)
+	local task: Task<Int53> = start count(next)
+	call task.wait(task)
+	local below: Int53 = call task.result(task)
+	local result: Int53 = add(below, 1)
+	return result
+}
+
+async function nested_tasks(level: Int53): Void {
+	local open: Int53 = level
+	defer_drop(open, close)
+	local over: Boolean = equal(level, 1)
+	if over {
+		call time.sleep(100000)
+	}
+	local next: Int53 = subtract(level, 1)
+	local task: Task<Void> = start nested_tasks(next)
+	defer_drop(task, cancel)
+	call task.wait(task)
+}
+
+async function nested_calls(level: Int53): Void {
+	local open: Int53 = level
+	defer_drop(open, close)
+	local over: Boolean = equal(level, 1)
+	if over {
+		call time.sleep(100000)
+	}
+	local next: Int53 = subtract(level, 1)
+	call nested_calls(next)
+}
+
+function close(level: Int53): Void {
+	mut closed: Int53 = module 0
+	closed = add(closed, 1)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

@@ -1,0 +1,46 @@
+-- prints: close work
+-- prints: inside
+-- prints: farewell work
+-- prints: cancelled
+-- prints: detached
+file "tasks-in-drops.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local task: Task<Void> = start work()
+	defer_drop(task, cancel)
+	defer_drain()
+	call task.yield()
+	call task.cancel(task)
+	call console.log("cancelled")
+}
+
+async function work(): Void {
+	local name: String = "work"
+	defer_drop(name, close)
+	call time.sleep(100000)
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+	start note("detached")
+	local never: Task<Void> = start note("unreachable")
+	call task.cancel(never)
+	block farewell(name)
+}
+
+async function farewell(name: String): Void {
+	local task: Task<Void> = start note("inside")
+	call task.yield()
+	call task.wait(task)
+	call console.log("farewell", name)
+}
+
+function note(text: String): Void {
+	call console.log(text)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

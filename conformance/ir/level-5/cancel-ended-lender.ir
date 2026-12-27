@@ -1,0 +1,44 @@
+-- prints: lender ends
+-- prints: close 7
+-- prints: cancelled true
+-- prints: child ends
+-- prints: lender waited for
+file "cancel-ended-lender.fa"
+module 0: Array<Task<{ number: Int53 }>>
+module 1: Array<Task<Void>>
+entry main
+
+async function main(): Void {
+	local lenders: Array<Task<{ number: Int53 }>> = array()
+	expose lenders as module 0
+	defer_drain()
+	local children: Array<Task<Void>> = array()
+	expose children as module 1
+	defer_drain()
+	local lender: Task<{ number: Int53 }> = start lend() finalize close
+	call array.push(lenders, move(lender))
+	call task.wait(lenders[0])
+	call console.log("lender waited for")
+	call task.wait(children[0])
+}
+
+function lend(): { number: Int53 } {
+	local child: Task<Void> = start cancels_lender()
+	mut children: Array<Task<Void>> = module 1
+	call array.push(children, move(child))
+	call console.log("lender ends")
+	local result: { number: Int53 } = record(7)
+	return move(result)
+}
+
+function cancels_lender(): Void {
+	mut lenders: Array<Task<{ number: Int53 }>> = module 0
+	call task.cancel(lenders[0])
+	local cancelled: Boolean = call task.is_cancelled(lenders[0])
+	call console.log("cancelled", cancelled)
+	call console.log("child ends")
+}
+
+function close(value: { number: Int53 }): Void {
+	call console.log("close", value.number)
+}

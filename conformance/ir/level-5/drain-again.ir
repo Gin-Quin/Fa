@@ -1,0 +1,39 @@
+-- prints: detached
+-- prints: attached
+-- prints: later
+-- prints: close resource
+file "drain-again.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local resource: String = "resource"
+	defer_drop(resource, close)
+	defer_drain()
+	start note("detached")
+	local task: Task<Void> = start starts()
+	defer_drop(task, cancel)
+	defer_drain()
+}
+
+function starts(): Void {
+	call console.log("attached")
+	start later()
+}
+
+async function later(): Void {
+	call time.sleep(5)
+	call console.log("later")
+}
+
+function note(text: String): Void {
+	call console.log(text)
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

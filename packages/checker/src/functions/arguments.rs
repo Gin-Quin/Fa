@@ -432,6 +432,7 @@ impl<'tree> Checker<'tree> {
 		if errors != Type::Never {
 			self.fails(body, errors, Some("default argument"), span)?;
 		}
+		self.forwarded_errors(body, &values, types, span)?;
 		if stops {
 			body.facts.never_reached();
 			return Some(

@@ -1,0 +1,21 @@
+-- A default runs before the task, so its errors are those of the `start`.
+
+type Failure = Errors { Failed }
+
+function fail = (): Integer throws Failure => throw Failure.Failed
+
+async function run = (read: () => Integer, value: Integer = read()): Integer => value
+
+console.log(await run(fail) catch _ => 0) -- prints: 0
+let child = start run(fail) catch _ => start run(fail, 4)
+console.log(await child catch _ => 9) -- prints: 4
+
+async function local = () => {
+	async function inner = (read: () => Integer, value: Integer = read()): Integer => value
+	console.log(await inner(fail) catch _ => 1)
+	let child = start inner(fail) catch _ => start inner(fail, 5)
+	console.log(await child catch _ => 9)
+}
+await local()
+-- prints: 1
+-- prints: 5

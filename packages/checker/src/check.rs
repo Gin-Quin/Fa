@@ -1188,6 +1188,8 @@ impl<'tree> Checker<'tree> {
 				(Type::Table(_), Type::Table(_)) => "both are sets",
 				(Type::Array(_), _) | (_, Type::Array(_)) => "arrays and tuples share a kind",
 				(Type::Integer(_), Type::Integer(_)) => "their ranges overlap",
+				(Type::Function(_), Type::Function(_)) => "both are functions",
+				(Type::Task(_), Type::Task(_)) => "both are tasks",
 				_ => "both are numbers",
 			};
 			let message = format!(

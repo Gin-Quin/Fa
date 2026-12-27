@@ -61,6 +61,7 @@ mod strings;
 mod syntax;
 mod table_methods;
 mod tables;
+mod tasks;
 mod testing;
 mod tuples;
 mod type_difference;

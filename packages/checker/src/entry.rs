@@ -108,7 +108,9 @@ impl<'tree> Checker<'tree> {
 				callee: Callee::Function(id),
 				arguments: values.into_iter().map(|value| value.expression).collect(),
 			};
-			let invocation = Value::new(call, ty, span).into_block();
+			let is_async = self.is_async_function(id);
+			(body.is_async, body.waits) = (is_async, is_async);
+			let invocation = self.awaited(Value::new(call, ty, span)).into_block();
 			block.block.statements.extend(invocation.block.statements);
 			block.block.result = invocation.block.result;
 		}

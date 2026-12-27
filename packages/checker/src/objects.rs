@@ -1226,6 +1226,7 @@ impl<'tree> Checker<'tree> {
 						checker.step(body, value, Step::Field(name))
 					});
 				}
+				Some((Reference::Sleep, _)) => return checker.sleep(span),
 				Some((Reference::Function(function), len)) => {
 					let value = checker.function_value(function, span)?;
 					return operands[len..].iter().try_fold(value, |value, &name| {

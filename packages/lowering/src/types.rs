@@ -203,7 +203,15 @@ impl Shapes<'_> {
 						.errors
 						.has_values()
 						.then(|| self.value_type(signature.errors)),
-					is_async: false,
+					is_async: signature.is_async,
+				}))
+			}
+			Type::Task(id) => {
+				let task = self.types.task(id);
+				let errors = task.errors.has_values();
+				fa_ir::Type::Task(Box::new(fa_ir::TaskType {
+					result: self.value_type(task.result),
+					errors: errors.then(|| self.value_type(task.errors)),
 				}))
 			}
 			Type::Array(id) => {

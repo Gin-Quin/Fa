@@ -741,7 +741,7 @@ impl<'tree> Checker<'tree> {
 		let prelude =
 			prelude_level(name).filter(|_| name != "arguments" && self.sees_prelude(body, name));
 		match prelude {
-			Some(level @ 3..) => {
+			Some(level @ 6..) => {
 				self.error(
 					codes::LATER_LEVEL,
 					format!("`{name}` is not available yet (language level {level})"),
@@ -798,7 +798,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn later_type(&mut self, name: &str, span: SourceSpan) -> bool {
-		let Some(level @ 3..) = prelude_level(name) else {
+		let Some(level @ 6..) = prelude_level(name) else {
 			return false;
 		};
 		self.error(
@@ -867,6 +867,14 @@ impl<'tree> Checker<'tree> {
 		}
 		if syntax::is_arrow(self.tree, index) {
 			return self.nested(span, 1, |checker| checker.function_type(index));
+		}
+		if let Some((arguments, errors)) = syntax::task_type(self.tree, index)
+			&& !self.modules.has_binding("Task")
+			&& self.bound_type("Task").is_none()
+		{
+			return self.nested(span, 1, |checker| {
+				checker.written_task(arguments, errors, span)
+			});
 		}
 		if let Some((name, arguments)) = syntax::generic_type(self.tree, index)
 			&& !self.modules.has_binding(self.text(name))
@@ -970,9 +978,10 @@ impl<'tree> Checker<'tree> {
 					Some((Reference::Type(position), len)) if operands.len() == len + 1 => {
 						(self.resolved(position, span)?, &operands[len])
 					}
-					Some((Reference::Function(_) | Reference::Value(_), len))
-						if len == operands.len() =>
-					{
+					Some((
+						Reference::Function(_) | Reference::Value(_) | Reference::Sleep,
+						len,
+					)) if len == operands.len() => {
 						self.error(
 							codes::TYPE_VALUE_CONTEXT,
 							"This member denotes a value. Write a type here",
@@ -1378,75 +1387,52 @@ impl<'tree> Checker<'tree> {
 
 /// The checked body, when every local has a type.
 pub fn checked_body(body: Body<'_>, block: Block) -> Option<CheckedBody> {
-	let errors = body.errors;
-	let locals = body
-		.locals
-		.into_iter()
-		.enumerate()
-		.map(
-			|(
-				position,
-				LocalState {
-					name,
-					value_type,
-					kind,
-					item_of,
-					capture_from,
-					direct_function,
-					is_provider,
-					is_read,
-					..
-				},
-			)| {
-				Some(Local {
-					is_temporary: name.is_empty() && !is_provider,
-					projection: body
-						.access
-						.projections
-						.get(&LocalId(position as u32))
-						.copied()
-						.map(Box::new),
-					dependent: body
-						.access
-						.interface
-						.dependent(position)
-						.cloned()
-						.map(Box::new),
-					writes_through: body.access.interface.mutates(position)
-						|| body
-							.access
-							.requirement(LocalId(position as u32))
-							.is_some_and(|ty| body.access.interface.writes_requirement(ty))
-						|| body.access.captures.writes(LocalId(position as u32))
-						|| (matches!(kind, LocalKind::Mutable | LocalKind::ReadOnlyModule(_))
-							&& body.modules.iter().any(|(id, _)| id.0 as usize == position)),
-					name: name.to_string(),
-					is_binding: kind == LocalKind::Binding,
-					is_capture: capture_from.is_some() && is_read,
-					direct_function: direct_function && capture_from.is_none(),
-					item_of,
-					value_type: body
-						.access
-						.views
-						.get(&LocalId(position as u32))
-						.map(|view| view.storage)
-						.unwrap_or(value_type?),
-				})
-			},
-		)
-		.collect::<Option<Vec<_>>>()?;
+	let locals = 0..body.locals.len();
+	let locals = locals.map(|position| checked_local(&body, LocalId(position as u32)));
+	let locals = locals.collect::<Option<Vec<_>>>()?;
+	let requirements = body.access.requirements.iter();
 	Some(CheckedBody {
-		requirements: body
-			.access
-			.requirements
-			.into_iter()
-			.map(|(_, local)| local)
-			.collect(),
+		// The program needs its turns only when its top level waits for something.
+		is_async: body.is_async && (body.waits || body.return_rule != ReturnRule::TopLevel),
+		requirements: requirements.map(|&(_, local)| local).collect(),
 		returned: body.access.returned,
 		modules: body.modules,
 		stored_code: body.access.stored_code,
 		locals,
 		block,
-		errors,
+		errors: body.errors,
+		gives_fresh: false,
+	})
+}
+
+/// The local as the lowering needs it, when it has a type.
+pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
+	let position = id.0 as usize;
+	let state = body.local(id)?;
+	let access = &body.access;
+	let is_slot = body.modules.iter().any(|&(slot, _)| slot == id);
+	let is_mutable = matches!(
+		state.kind,
+		LocalKind::Mutable | LocalKind::ReadOnlyModule(_)
+	);
+	let writes_through = access.interface.mutates(position)
+		|| (access.requirement(id)).is_some_and(|ty| access.interface.writes_requirement(ty))
+		|| access.captures.writes(id)
+		|| is_mutable && is_slot;
+	Some(Local {
+		is_temporary: state.name.is_empty() && !state.is_provider,
+		projection: access.projections.get(&id).copied().map(Box::new),
+		dependent: access.interface.dependent(position).cloned().map(Box::new),
+		writes_through,
+		is_taken: false,
+		name: state.name.to_string(),
+		is_binding: state.kind == LocalKind::Binding,
+		is_capture: state.capture_from.is_some() && state.is_read,
+		direct_function: state.direct_function && state.capture_from.is_none(),
+		item_of: state.item_of,
+		value_type: match access.views.get(&id) {
+			Some(view) => view.storage,
+			None => state.value_type?,
+		},
 	})
 }

@@ -44,6 +44,7 @@ pub fn check<'tree>(
 	suite.setup?;
 	// Initializers run at the start of each test, never at the top level.
 	Some(CheckedBody {
+		is_async: false,
 		requirements: Vec::new(),
 		returned: None,
 		locals: vec![],
@@ -51,6 +52,7 @@ pub fn check<'tree>(
 		stored_code: StoredCode::default(),
 		block: Block::default(),
 		errors: Type::Never,
+		gives_fresh: false,
 	})
 }
 
@@ -140,6 +142,7 @@ impl<'tree> Suite<'tree, '_> {
 
 	fn test(&self, checker: &mut Checker<'tree>, index: usize) -> Option<CheckedBody> {
 		let mut body = self.body.clone();
+		body.is_async = true;
 		let test = statements::block(checker, &mut body, index, Wants::Discard)?;
 		checker.report_unused(&body);
 		let setup = self.setup.as_ref()?;

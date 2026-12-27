@@ -299,7 +299,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Collect failures only while checking the operand, even when checking fails.
-	fn covered<T>(
+	pub(crate) fn covered<T>(
 		&mut self,
 		body: &mut Body<'tree>,
 		cover: Cover,
@@ -453,6 +453,10 @@ impl<'tree> Checker<'tree> {
 		function: Option<&str>,
 		span: SourceSpan,
 	) -> Option<()> {
+		if let Some(task) = body.starting(span) {
+			task.errors = self.types.union([task.errors, errors]);
+			return Some(());
+		}
 		let covered = match (&mut body.cover, function) {
 			(Some(Cover::Try(covered)), _) => covered,
 			(Some(Cover::Catch { errors, failures }), _) => {
@@ -547,7 +551,7 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Value {
-	fn thrown(self, span: SourceSpan) -> Self {
+	pub(crate) fn thrown(self, span: SourceSpan) -> Self {
 		let effects = self.effects.then(Effects::effect(false, false));
 		let kind = ExpressionKind::Throw(Box::new(self.expression));
 		Value::new(kind, Type::Never, span).with(None, effects)

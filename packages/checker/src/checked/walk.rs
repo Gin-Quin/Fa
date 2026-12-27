@@ -1,14 +1,68 @@
 //! Walk the expressions and statements that remain after checking. Stop when
 //! the visitor returns true. This covers omitted defaults exactly where used.
 
-use super::{Block, Expression, ExpressionKind, PathStep, Range, Statement, TemplatePart};
+use std::collections::BTreeSet;
+
+use super::{
+	Block, Expression, ExpressionKind, IndexInput, LocalId, PathStep, Range, Statement,
+	TemplatePart,
+};
 
 pub enum Visit<'a> {
 	Statement(&'a Statement),
 	Expression(&'a Expression),
 }
 
+impl Visit<'_> {
+	/// The locals written in this part, each with whether the part declares it.
+	fn locals(&self, found: &mut dyn FnMut(LocalId, bool)) {
+		match self {
+			Visit::Statement(statement) => match statement {
+				Statement::Declare { local, .. } | Statement::Borrow { local, .. } => {
+					found(*local, true);
+				}
+				Statement::Reuse { local, .. } | Statement::Assign { local, .. } => {
+					found(*local, false);
+				}
+				Statement::For {
+					local, code_point, ..
+				} => {
+					found(*local, true);
+					code_point.iter().for_each(|&local| found(local, true));
+				}
+				Statement::While { binding, .. } => {
+					binding.iter().for_each(|&local| found(local, true));
+				}
+				_ => {}
+			},
+			Visit::Expression(expression) => match &expression.kind {
+				ExpressionKind::Local(local)
+				| ExpressionKind::ReadView { local, .. }
+				| ExpressionKind::Is { local, .. } => found(*local, false),
+				ExpressionKind::OptionalField { local, .. }
+				| ExpressionKind::Catch { error: local, .. } => found(*local, true),
+				ExpressionKind::Index {
+					input: Some(input), ..
+				} => match input {
+					IndexInput::View(Some(local))
+					| IndexInput::Length(local)
+					| IndexInput::Within(local)
+					| IndexInput::Find(local)
+					| IndexInput::MapSlot { table: local, .. } => found(*local, true),
+					IndexInput::View(None) | IndexInput::Returned { .. } => {}
+				},
+				_ => {}
+			},
+		}
+	}
+}
+
 impl Expression {
+	/// The locals that this code uses and does not declare.
+	pub(crate) fn free_locals(&self) -> BTreeSet<LocalId> {
+		free_locals(|visit| self.any(visit))
+	}
+
 	pub fn any(&self, visit: &mut dyn FnMut(Visit) -> bool) -> bool {
 		use ExpressionKind::*;
 		if visit(Visit::Expression(self)) {
@@ -74,7 +128,9 @@ impl Expression {
 				receiver, argument, ..
 			} => changes(receiver) || argument.as_deref().is_some_and(changes),
 			Tag(_, data) => data.as_deref().is_some_and(changes),
-			Throw(error) => changes(error),
+			Throw(operand) | Await(operand) | Start(operand) | Join { task: operand, .. } => {
+				changes(operand)
+			}
 			Field { object, .. } | SharedField { object, .. } => changes(object),
 			Index { array, index, .. } => changes(array) || changes(&index.operand),
 			ReadString { text, index, .. } => changes(text) || changes(index),
@@ -154,7 +210,36 @@ impl Statement {
 	}
 }
 
+/// A declaration is outside the code that uses it, or before it.
+fn free_locals(walk: impl FnOnce(&mut dyn FnMut(Visit) -> bool) -> bool) -> BTreeSet<LocalId> {
+	let mut used = BTreeSet::new();
+	let mut declared = BTreeSet::new();
+	walk(&mut |visit| {
+		visit.locals(&mut |local, is_declared| {
+			if is_declared {
+				declared.insert(local);
+			} else {
+				used.insert(local);
+			}
+		});
+		false
+	});
+	&used - &declared
+}
+
 impl Block {
+	/// The locals that this code uses and does not declare.
+	pub(crate) fn free_locals(&self) -> BTreeSet<LocalId> {
+		free_locals(|visit| self.any(visit))
+	}
+
+	pub(crate) fn every_local(&self, found: &mut dyn FnMut(LocalId)) {
+		self.any(&mut |visit| {
+			visit.locals(&mut |local, _| found(local));
+			false
+		});
+	}
+
 	/// Visit the values that the `break`s of this loop give, without those of the loops inside.
 	pub fn any_break(&self, visit: &mut dyn FnMut(&Expression) -> bool) -> bool {
 		let mut inner = 0;

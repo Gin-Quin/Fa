@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use fa_checker::checked::{Category, Types};
 use fa_ir::{
-	Block, Constant, Local, LocalId, Operand, Ownership, Place, Program, Statement, Type, Value,
+	Block, Constant, Function, Local, LocalId, Operand, Ownership, Place, Program, Statement, Type,
+	Value,
 };
 
-use super::{Flow, has_data, value};
+use super::{Contracts, Flow, called, has_data, value};
 
 #[derive(Default, Clone, Copy)]
 struct Use {
@@ -25,6 +26,7 @@ pub(super) fn classify(
 	program: &mut Program,
 	index: usize,
 	notes: &mut super::Notes,
+	contracts: &Contracts,
 	types: &Types,
 ) {
 	let function = &program.functions[index];
@@ -40,7 +42,7 @@ pub(super) fn classify(
 		return;
 	}
 	let flow = Flow::new(program, function);
-	collect(&flow, &mut uses);
+	collect(function, contracts, &flow, &mut uses);
 	// A copy of a resource only takes the fields of a narrower type.
 	for (used, &ty) in uses.iter_mut().zip(&notes.locals) {
 		used.copied &= types.ownership(ty) != Category::Unique;
@@ -80,14 +82,22 @@ fn target(statement: &Statement) -> Option<LocalId> {
 	}
 }
 
-fn collect(flow: &Flow<'_>, uses: &mut [Use]) {
+fn collect(function: &Function, contracts: &Contracts, flow: &Flow<'_>, uses: &mut [Use]) {
 	let mut renamed = Vec::new();
 	for &statement in &flow.steps {
 		if let Statement::Assign { place, .. } = statement {
 			uses[place.local.index()].stored = true;
 		}
-		if let Some(call) = statement.call() {
-			if let Some(change) = call.array_change() {
+		if called(statement).is_some() {
+			for (position, input) in statement.inputs().iter().enumerate() {
+				if let Some(place) = input.place()
+					&& place.path.is_empty()
+					&& contracts.takes(function, statement, position)
+				{
+					uses[place.local.index()].stored = true;
+				}
+			}
+			if let Some(change) = statement.call().and_then(|call| call.array_change()) {
 				uses[change.place.local.index()].stored = true;
 				if let Some(item) = change.value.and_then(Operand::place)
 					&& item.path.is_empty()

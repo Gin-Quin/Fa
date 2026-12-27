@@ -48,7 +48,8 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &T
 			.collect();
 		// A narrower type can take the last owner and still leave its resources behind.
 		if destructors.iter().all(Option::is_none)
-			&& notes.statements.iter().all(|site| site.omitted.is_empty())
+			&& (notes.statements.iter())
+				.all(|site| site.omitted.is_empty() && site.started(types).is_none())
 		{
 			continue;
 		}
@@ -67,11 +68,14 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &T
 				destructors[local.index()] = None;
 			}
 		}
-		plans.block(
-			&mut Arc::make_mut(function).body,
-			&destructors,
-			&mut notes.statements.iter(),
-		);
+		let function = Arc::make_mut(function);
+		let sites = &mut notes.statements.iter();
+		plans.block(&mut function.body, &destructors, sites);
+		let taken = (0..function.parameter_count).filter_map(|position| {
+			let local = LocalId(position as u32);
+			destructors[position].map(|destructor| Statement::Defer { local, destructor })
+		});
+		function.body.statements.splice(..0, taken);
 	}
 	let file = program.functions[program.entry.index()].file.clone();
 	// Reserve before expanding. A recursive field can therefore reuse
@@ -185,6 +189,11 @@ impl Plans<'_> {
 				}
 			}
 			self.insertion(&mut statement, site);
+			if let Some(result) = site.started(self.types)
+				&& let Some(start) = statement.start_mut()
+			{
+				start.destructor = self.destructor(result);
+			}
 			if let Statement::Assign { place, .. } = &statement
 				&& let Some(ty) = site.replaced
 				&& let Some(destructor) = self.destructor(ty)
@@ -396,7 +405,12 @@ impl Plans<'_> {
 					collection(&mut function, destructor, recursive);
 				}
 			}
-			_ => unreachable!("only records, members and collections own resources"),
+			Type::Task(_) => {
+				let callee = Callee::Builtin(Builtin::TaskCancel);
+				let task = vec![Operand::Place(root)];
+				out.push(Statement::Call(Call::new(callee, task)));
+			}
+			_ => unreachable!("only records, members, collections and tasks own resources"),
 		}
 		function
 	}

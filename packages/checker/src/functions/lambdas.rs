@@ -167,6 +167,7 @@ impl<'tree> Checker<'tree> {
 				syntax::View::Block(_)
 			);
 		let mut body = Body::new(ReturnRule::NotWritten);
+		body.is_async = signature.is_async || expected.is_some_and(|expected| expected.is_async);
 		body.facts = outer.facts.enclosed();
 		body.pending_parameters = pending;
 		let variadic = self.check_variadic(signature.parameters)?;
@@ -272,6 +273,7 @@ impl<'tree> Checker<'tree> {
 		let own = if let Some(name) = name {
 			let ty = result.map(|result| {
 				self.add_signature(FunctionType {
+					is_async: body.is_async,
 					prints_arguments: false,
 					variadic,
 					names: names.clone(),
@@ -385,7 +387,10 @@ impl<'tree> Checker<'tree> {
 			self.reject_captured_writes(&writes);
 		}
 		*contract.access = body.access.interface.clone();
+		let is_async = body.is_async;
+		let gives_fresh = self.gives_fresh(&body, &block.block);
 		let mut checked = checked_body(body, block.block)?;
+		checked.gives_fresh = gives_fresh;
 		for (i, default) in defaults.iter().enumerate() {
 			if let Some(DefaultArgument::Entry(default)) = default {
 				checked.locals[i].value_type = default.incoming;
@@ -394,6 +399,7 @@ impl<'tree> Checker<'tree> {
 		let function = self.generated_function(label, span, parameters.len(), result, checked);
 		outer.access.captures.register(function, writes.clone());
 		let ty = self.add_signature(FunctionType {
+			is_async,
 			prints_arguments: false,
 			variadic,
 			names,
@@ -568,15 +574,9 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let signature = syntax::Signature {
-			requirements: Vec::new(),
-			mutations: Vec::new(),
-			invalidations: Vec::new(),
 			parameters,
 			result_type: Some(type_expression),
-			errors: None,
-			preconditions: Vec::new(),
-			postconditions: Vec::new(),
-			body,
+			..syntax::Signature::of_body(body)
 		};
 		Some((signature, pending))
 	}
@@ -696,6 +696,9 @@ pub(crate) fn bind_function(
 	let state = &mut outer.locals[local.0 as usize];
 	state.local_function = Some(Box::new(declaration));
 	state.direct_function = value.is_direct_closure();
+	if state.direct_function {
+		outer.closures.insert(local, value.clone());
+	}
 	let ExpressionKind::Closure(_, captures) = &value.kind else {
 		return Some(());
 	};

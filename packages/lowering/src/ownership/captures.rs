@@ -8,12 +8,12 @@ use fa_checker::checked::Types;
 use fa_ir::{Callee, FunctionId, LocalId, Operand, Place, Program, Statement, Value};
 
 use super::places::Read;
-use super::{Access, Flow, Notes, Places, value};
+use super::{Access, Contracts, Flow, Notes, Places, called, value};
 
 pub(super) fn escaping(
 	flow: &Flow<'_>,
 	notes: &Notes,
-	lent: &[Vec<bool>],
+	contracts: &Contracts,
 	types: &Types,
 ) -> Vec<bool> {
 	let mut escapes = vec![false; notes.locals.len()];
@@ -46,11 +46,8 @@ pub(super) fn escaping(
 				continue;
 			}
 			let input = place.local.index();
-			if let Some(call) = step.call() {
-				if notes.direct.contains(&place.local)
-					|| matches!(call.callee, Callee::Function(id)
-						if lent[id.index()].get(position) == Some(&true))
-				{
+			if let Some(callee) = called(step) {
+				if notes.direct.contains(&place.local) || contracts.lends(callee, position) {
 					continue;
 				}
 			} else if let Some(to) = target

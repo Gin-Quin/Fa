@@ -23,8 +23,6 @@ mod order;
 mod patterns;
 mod references;
 
-pub(crate) use order::module_slot;
-
 #[derive(Default)]
 pub struct Globals {
 	values: HashMap<Name, Declaration>,

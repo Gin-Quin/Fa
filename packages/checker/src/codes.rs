@@ -2,6 +2,14 @@
 
 /// A construct of a later level of the language.
 pub const LATER_LEVEL: &str = "E-LEVEL-1";
+/// `await` in code that cannot wait.
+pub const AWAIT_CONTEXT: &str = "CONC014";
+/// `await` of what never waits.
+pub const AWAIT_OPERAND: &str = "CONC015";
+/// An error of a task that nothing waits for.
+pub const DETACHED_ERRORS: &str = "CONC016";
+/// An async function where a call must not wait.
+pub const ASYNC_FUNCTION: &str = "FN063";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
 pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 

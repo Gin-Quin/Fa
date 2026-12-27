@@ -38,6 +38,8 @@ pub enum Change {
 	Remove(Box<Removal>),
 	RetainItems,
 	Capacity,
+	/// The tasks of the place end.
+	Cancel,
 	Table {
 		key: Box<Index>,
 		removed: bool,
@@ -98,7 +100,7 @@ impl Change {
 
 	fn invalidates(&self, reference: &Target, depth: usize) -> bool {
 		match self {
-			Self::RetainItems | Self::Capacity => false,
+			Self::RetainItems | Self::Capacity | Self::Cancel => false,
 			Self::Table { key, removed } => {
 				let Some(PathStep::Index(Type::Table(_), selected)) = reference.path.get(depth)
 				else {

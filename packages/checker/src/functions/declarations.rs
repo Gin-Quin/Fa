@@ -132,6 +132,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let interface = self.types.function(id);
 		let mut start = Body::new(ReturnRule::Written(interface.result));
+		start.is_async = interface.is_async;
 		start.declared_errors = Some(interface.errors);
 		start.access.interface = (*interface.contract.access).clone();
 		start.access.parameters = interface.parameters.len();
@@ -198,6 +199,7 @@ impl<'tree> Checker<'tree> {
 			interface.result,
 			span,
 		);
+		let call = self.awaited(call);
 		body.errors = interface.errors;
 		self.wrapper_result(&mut body, span)?;
 		let call = self.returned_call(&mut body, &interface.contract.access, call)?;

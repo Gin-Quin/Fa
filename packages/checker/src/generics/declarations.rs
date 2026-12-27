@@ -95,7 +95,7 @@ impl<'tree> Checker<'tree> {
 			else {
 				return None;
 			};
-			let signature = syntax::specialized_signature(self.tree, statement).ok()?;
+			let signature = syntax::specialized_signature(self.tree, statement)?;
 			let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));
 			is_block.then_some(signature.body)
 		})

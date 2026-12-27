@@ -226,6 +226,7 @@ impl<'tree> Checker<'tree> {
 			};
 			inputs.push(self.local_value(&mut wrapper, id, span)?);
 		}
+		wrapper.is_async = source.is_async;
 		let callee = self.local_value(&mut wrapper, LocalId(0), span)?;
 		self.wrapper_requirements(&mut wrapper, &contract.access, span)?;
 		self.supply_requirements(&mut wrapper, &contract.access, &mut inputs, span)?;
@@ -235,6 +236,7 @@ impl<'tree> Checker<'tree> {
 			source.result,
 			span,
 		);
+		let call = self.awaited(call);
 		self.wrapper_result(&mut wrapper, span)?;
 		let call = self.returned_call(&mut wrapper, &source.contract.access, call)?;
 		let checked = checked_body(wrapper, call.into_block().block)?;
@@ -246,6 +248,7 @@ impl<'tree> Checker<'tree> {
 			checked,
 		);
 		let ty = self.add_signature(FunctionType {
+			is_async: source.is_async,
 			prints_arguments: false,
 			variadic: source.variadic,
 			names,
@@ -455,7 +458,8 @@ impl<'tree> Checker<'tree> {
 				callee: Callee::Function(target),
 				arguments,
 			};
-			let mut call = Value::new(kind, source.result, span);
+			body.is_async = source.is_async;
+			let mut call = self.awaited(Value::new(kind, source.result, span));
 			call.effects = Effects::effect(false, source.result != Type::Never);
 			let function = self.generated_function(
 				"partial_entry",

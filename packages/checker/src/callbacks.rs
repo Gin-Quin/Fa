@@ -380,6 +380,7 @@ impl<'tree> Checker<'tree> {
 			self.function_value(function, span)?
 		} else if syntax::lambda(self.tree, index) {
 			let expected = FunctionType {
+				is_async: false,
 				prints_arguments: false,
 				variadic: false,
 				names: Vec::new(),
@@ -441,6 +442,7 @@ impl<'tree> Checker<'tree> {
 			..Contract::default()
 		};
 		let target = self.add_signature(FunctionType {
+			is_async: false,
 			prints_arguments: false,
 			variadic: false,
 			names: Vec::new(),

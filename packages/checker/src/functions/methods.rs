@@ -142,7 +142,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let valid = !predicate
 			&& syntax::function_generics(self.tree, member).is_empty()
-			&& syntax::specialized_signature(self.tree, member).is_ok_and(|signature| {
+			&& syntax::specialized_signature(self.tree, member).is_some_and(|signature| {
 				matches!(signature.parameters, &[parameter] if is_self(parameter))
 					&& signature.errors.is_none()
 					&& signature.requirements.is_empty()

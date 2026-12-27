@@ -94,7 +94,9 @@ impl Builder<'_> {
 		let created = self.creates_resource(expression);
 		let is_call = matches!(
 			expression.kind,
-			ExpressionKind::Call { .. } | ExpressionKind::IndirectCall { .. }
+			ExpressionKind::Call { .. }
+				| ExpressionKind::IndirectCall { .. }
+				| ExpressionKind::Await(_)
 		);
 		self.parts(expression, created && !is_call, found);
 		if created && !moved {

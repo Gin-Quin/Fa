@@ -1,0 +1,556 @@
+//! `start`: the caller evaluates the arguments, then a task runs the call. The task starts the
+//! function of the call directly when it can. Otherwise a function written here receives what the
+//! call uses, and does the rest of its work in the task.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fa_parser::SourceSpan;
+
+use crate::check::{Checker, checked_local};
+use crate::checked::{
+	Block, Body as CheckedBody, Callee, Expression, ExpressionKind, FunctionType, Kind, Local,
+	LocalId, Statement, StoredCode, TaskType, Type,
+};
+use crate::codes;
+use crate::contracts::Contract;
+use crate::iteration::{overlaps, place_root};
+use crate::scopes::{Body, Started};
+use crate::syntax::{self, Step, View};
+use crate::values::{Effects, Value, Wants};
+
+/// A task under construction.
+struct Launch {
+	/// What the handle gives. A detached task gives nothing.
+	gives: TaskType,
+	is_detached: bool,
+	started: Started,
+	/// The values computed for the task, which move into it.
+	owned: Vec<LocalId>,
+	/// The names for places inside these values. The task gives them again.
+	steps: Vec<Statement>,
+}
+
+impl Launch {
+	/// Whether the local is a value computed for the task, or a name for a place inside one.
+	fn owns(&self, local: LocalId) -> bool {
+		let is_name = |step: &Statement| matches!(step, Statement::Borrow { local: name, .. } if *name == local);
+		self.owned.contains(&local) || self.steps.iter().any(is_name)
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	/// `start` of a call or of a `do` block. A statement detaches its task.
+	pub(crate) fn start_expression(
+		&mut self,
+		body: &mut Body<'tree>,
+		operand: usize,
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		let operand = syntax::ungrouped(self.tree, operand);
+		let is_detached = wants == Wants::Discard;
+		let wanted = match self.wanted(wants, Kind::Task) {
+			Wants::Type(Type::Task(id)) => Some(self.types.task(id)),
+			_ => None,
+		};
+		let result = match wanted {
+			Some(task) if task.result.has_values() => Wants::Type(task.result),
+			_ => Wants::Any,
+		};
+		let started = Started {
+			span: self.span(operand),
+			errors: Type::Never,
+			writes: Vec::new(),
+			is_endless: false,
+		};
+		let around = body.started.replace(Box::new(started));
+		let value = match syntax::view(self.tree, operand) {
+			View::Do(_) => self.started_block(body, operand, wanted, is_detached),
+			View::Call { .. } => self.expression(body, operand, result),
+			View::SafeAccess { steps, .. } if matches!(steps.last(), Some((_, Step::Call(_)))) => {
+				self.expression(body, operand, result)
+			}
+			_ => {
+				self.error(
+					codes::NOT_CALLABLE,
+					"`start` runs a call or a `do` block in the background",
+					self.span(operand),
+				);
+				None
+			}
+		};
+		let started = std::mem::replace(&mut body.started, around);
+		let (value, started) = (value?, *started?);
+		if !value.effects.completes && !started.is_endless {
+			return Some(value.at(span));
+		}
+		let result = call_result(&value.expression);
+		let gives = if is_detached {
+			self.handled(started.errors, span)?;
+			TaskType {
+				result: Type::Void,
+				errors: Type::Never,
+			}
+		} else {
+			let gives = TaskType {
+				result,
+				errors: started.errors,
+			};
+			(wanted.filter(|&wanted| self.gives(wanted, gives))).unwrap_or(gives)
+		};
+		let effects = Effects {
+			completes: true,
+			..value.effects
+		};
+		let mut launch = Launch {
+			gives,
+			is_detached,
+			started,
+			owned: Vec::new(),
+			steps: Vec::new(),
+		};
+		let mut expression = self.launch(body, value.expression, &mut launch)?;
+		expression.span = span;
+		let ty = expression.value_type;
+		Some(Value::new(expression.kind, ty, span).with(None, effects))
+	}
+
+	/// Whether a task can give its outcome where the other one is wanted.
+	fn gives(&self, wanted: TaskType, given: TaskType) -> bool {
+		(wanted.result == given.result || self.types.accepts(wanted.result, given.result))
+			&& self.types.accepts(wanted.errors, given.errors)
+	}
+
+	/// Nobody receives the errors of a detached task.
+	fn handled(&mut self, errors: Type, span: SourceSpan) -> Option<()> {
+		if errors == Type::Never {
+			return Some(());
+		}
+		let message = format!(
+			"Nothing waits for this task, and it can fail with `{}`: keep it and await it, or handle the error in a `start do` block",
+			self.type_name(errors)
+		);
+		self.error(codes::DETACHED_ERRORS, message, span);
+		None
+	}
+
+	/// The call of the block, as a function that uses the code around it.
+	fn started_block(
+		&mut self,
+		body: &mut Body<'tree>,
+		block: usize,
+		wanted: Option<TaskType>,
+		is_detached: bool,
+	) -> Option<Value> {
+		let expected = FunctionType {
+			is_async: true,
+			prints_arguments: false,
+			variadic: false,
+			names: Vec::new(),
+			parameters: Vec::new(),
+			result: wanted.map_or(Type::Void, |task| task.result),
+			errors: Type::Never,
+			contract: Contract::default(),
+		};
+		let infers = wanted.is_none() && !is_detached;
+		let check = |checker: &mut Self, body: &mut Body<'tree>| {
+			checker.lambda(body, block, Some(&expected), infers)
+		};
+		let function = if is_detached {
+			check(self, body)?
+		} else {
+			self.lending(body, block, check)?
+		};
+		let Type::Function(id) = function.value_type() else {
+			return None;
+		};
+		let signature = self.types.function(id).clone();
+		self.invoke(
+			body,
+			&signature,
+			(function, Some("start do")),
+			Vec::new(),
+			Effects::NONE,
+			self.span(block),
+		)
+	}
+
+	/// Keep the steps before the call, and give the call to a task.
+	fn launch(
+		&mut self,
+		body: &mut Body<'tree>,
+		mut expression: Expression,
+		task: &mut Launch,
+	) -> Option<Expression> {
+		match &mut expression.kind {
+			ExpressionKind::Do(block) | ExpressionKind::Sequence(block) => {
+				self.launch_last(body, block, task)?;
+				expression.value_type = block_type(block);
+				Some(expression)
+			}
+			// The first way is an absent receiver, or another alternative of the receiver.
+			ExpressionKind::If {
+				then_block,
+				else_block: Some(else_block),
+				..
+			} => {
+				let is_optional = is_absent(then_block);
+				if !is_optional {
+					self.launch_last(body, then_block, task)?;
+				}
+				self.launch_last(body, else_block, task)?;
+				let ty = block_type(else_block);
+				if is_optional && ty != Type::Void {
+					let none = Value::new(ExpressionKind::None, Type::None, expression.span);
+					*then_block = none.into_block().block;
+					expression.value_type = self.optional(ty);
+				} else {
+					expression.value_type = ty;
+				}
+				Some(expression)
+			}
+			_ => self.launch_call(body, expression, task),
+		}
+	}
+
+	fn launch_last(
+		&mut self,
+		body: &mut Body<'tree>,
+		block: &mut Block,
+		task: &mut Launch,
+	) -> Option<()> {
+		let last = match block.result.take() {
+			Some(result) => *result,
+			None => match block.statements.pop()? {
+				Statement::Expression(call) => call,
+				_ => return None,
+			},
+		};
+		block.statements.retain(|step| match step {
+			Statement::Declare { local, value } => {
+				if !self.is_copied(value.value_type) && body.closure(*local).is_none() {
+					task.owned.push(*local);
+				}
+				true
+			}
+			Statement::Borrow { value, .. } => {
+				let root = place_root(value);
+				let is_owned = root.is_some_and(|root| task.owns(root));
+				if is_owned {
+					task.steps.push(step.clone());
+				}
+				!is_owned
+			}
+			_ => true,
+		});
+		let started = self.launch(body, last, task)?;
+		if started.value_type == Type::Void {
+			block.statements.push(Statement::Expression(started));
+		} else {
+			block.result = Some(Box::new(started));
+		}
+		Some(())
+	}
+
+	fn launch_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		mut call: Expression,
+		task: &mut Launch,
+	) -> Option<Expression> {
+		let span = call.span;
+		let mut steps = Vec::new();
+		self.bind_operands(body, &mut call, &mut steps, task)?;
+		if !self.starts_directly(body, &call, task) {
+			call = self.started_function(body, call, task)?;
+		}
+		let ty = if task.is_detached {
+			Type::Void
+		} else {
+			self.types.task_type(task.gives.result, task.gives.errors)
+		};
+		let start = Value::new(ExpressionKind::Start(Box::new(call)), ty, span);
+		if steps.is_empty() {
+			return Some(start.expression);
+		}
+		let mut block = start.into_block().block;
+		block.statements.splice(..0, steps);
+		Some(Value::new(ExpressionKind::Sequence(block), ty, span).expression)
+	}
+
+	/// The caller evaluates the operands of the call: each is then a constant or a local.
+	fn bind_operands(
+		&mut self,
+		body: &mut Body<'tree>,
+		call: &mut Expression,
+		steps: &mut Vec<Statement>,
+		task: &mut Launch,
+	) -> Option<()> {
+		let parameters;
+		let access;
+		let arguments = match &mut call.kind {
+			ExpressionKind::Call {
+				callee: Callee::Function(id),
+				arguments,
+			} => {
+				let function = &self.functions[id.0 as usize];
+				let types = function.parameters().iter();
+				parameters = types.filter_map(|parameter| parameter.value_type).collect();
+				access = Some(function.signature.as_ref()?.contract.access.clone());
+				arguments
+			}
+			ExpressionKind::Call { arguments, .. } => {
+				(parameters, access) = (Vec::new(), None);
+				arguments
+			}
+			ExpressionKind::IndirectCall { callee, arguments } => {
+				let Type::Function(id) = callee.value_type else {
+					return None;
+				};
+				let signature = self.types.function(id);
+				parameters = signature.parameters.clone();
+				access = Some(signature.contract.access.clone());
+				self.bind_operand(body, (callee, None, false), steps, task)?;
+				arguments
+			}
+			_ => return Some(()),
+		};
+		// A later argument can change the variable that an earlier one reads.
+		let computed = arguments
+			.iter()
+			.rposition(|argument| !argument.is_settled());
+		for (position, argument) in arguments.iter_mut().enumerate() {
+			let mut read = Value::new(ExpressionKind::None, argument.value_type, argument.span);
+			std::mem::swap(&mut read.expression, argument);
+			let is_changed = access.as_ref().is_some_and(|a| a.borrows(position, &read));
+			std::mem::swap(&mut read.expression, argument);
+			let ty = parameters.get(position).copied();
+			if !argument.is_settled()
+				|| !self.is_copied(argument.value_type)
+				|| computed > Some(position) && !is_changed
+			{
+				self.bind_operand(body, (argument, ty, is_changed), steps, task)?;
+			}
+		}
+		Some(())
+	}
+
+	fn bind_operand(
+		&mut self,
+		body: &mut Body<'tree>,
+		(operand, parameter, is_changed): (&mut Expression, Option<Type>, bool),
+		steps: &mut Vec<Statement>,
+		task: &mut Launch,
+	) -> Option<()> {
+		let is_function = matches!(operand.value_type, Type::Function(_));
+		match &mut operand.kind {
+			// The task builds a function that only runs during its call.
+			ExpressionKind::Closure(_, captures) => {
+				for capture in captures {
+					if matches!(capture.value_type, Type::Function(_)) {
+						self.bind_operand(body, (capture, None, false), steps, task)?;
+					}
+				}
+				return Some(());
+			}
+			ExpressionKind::Gather(_) => return Some(()),
+			ExpressionKind::Local(local) if is_function => {
+				if !task.is_detached && body.local(*local)?.direct_function {
+					return Some(());
+				}
+				body.store_function(*local);
+			}
+			ExpressionKind::Local(_) if is_changed || !self.is_copied(operand.value_type) => {
+				return Some(());
+			}
+			_ => {}
+		}
+		let (span, ty) = (operand.span, operand.value_type);
+		let kind = std::mem::replace(&mut operand.kind, ExpressionKind::None);
+		let value = Value::new(kind, ty, span);
+		let local = if is_changed || !task.is_detached && self.lends_place(&value) {
+			self.borrow_argument(body, value, steps)?
+		} else {
+			let local = self.bind_argument(body, parameter.unwrap_or(ty), value, steps)?;
+			if !self.is_copied(ty) {
+				task.owned.push(local);
+			}
+			local
+		};
+		*operand = self.local_value(body, local, span)?.expression;
+		Some(())
+	}
+
+	/// Whether a task holds its own copy of such an argument, as every engine does.
+	fn is_copied(&self, ty: Type) -> bool {
+		self.types.members(&ty).iter().all(|member| {
+			member.is_number()
+				|| matches!(
+					member,
+					Type::None
+						| Type::Enumeration(_)
+						| Type::Boolean
+						| Type::BooleanLiteral(_)
+						| Type::String
+						| Type::Literal(_)
+				)
+		})
+	}
+
+	/// Whether the task can start the function itself: it receives what the caller lends, and gives
+	/// the outcome of the task.
+	fn starts_directly(&self, body: &Body, call: &Expression, task: &Launch) -> bool {
+		let (result, errors, operands) = match &call.kind {
+			ExpressionKind::Call {
+				callee: Callee::Function(id),
+				arguments,
+			} => {
+				let Some((result, errors)) = self.functions[id.0 as usize].outcome() else {
+					return false;
+				};
+				(result, errors, arguments.iter().chain(&[]))
+			}
+			ExpressionKind::IndirectCall { callee, arguments } => {
+				let (ExpressionKind::Closure(_, captures), Type::Function(id)) =
+					(&callee.kind, callee.value_type)
+				else {
+					return false;
+				};
+				let signature = self.types.function(id);
+				(
+					signature.result,
+					signature.errors,
+					captures.iter().chain(arguments),
+				)
+			}
+			_ => return false,
+		};
+		let is_lent = |operand: &Expression| {
+			self.is_copied(operand.value_type)
+				|| !task.is_detached
+					&& matches!(operand.kind, ExpressionKind::Local(local)
+						if !task.owned.contains(&local) && body.closure(local).is_none())
+		};
+		task.steps.is_empty()
+			&& (result, errors) == (task.gives.result, task.gives.errors)
+			&& operands.into_iter().all(is_lent)
+	}
+
+	/// The function that does in the task what is left of the call. What it receives keeps the
+	/// numbers that it has in the caller.
+	fn started_function(
+		&mut self,
+		body: &mut Body<'tree>,
+		mut call: Expression,
+		task: &mut Launch,
+	) -> Option<Expression> {
+		let span = call.span;
+		let is_async = self.mark_awaited(&mut call);
+		let mut value = Value::new(call.kind, call.value_type, span);
+		value.effects.completes = !task.started.is_endless;
+		let result = task.gives.result;
+		if result.has_values() && value.effects.completes {
+			value = self.typed(body, value, Wants::Type(result), false)?;
+			value = self.record_store(body, value, result)?;
+		}
+		let mut block = value.into_block().block;
+		if !result.has_values()
+			&& let Some(dropped) = block.result.take()
+		{
+			block.statements.push(Statement::Expression(*dropped));
+		}
+		let mut inputs = BTreeSet::new();
+		let mut functions = BTreeMap::new();
+		let mut steps = std::mem::take(&mut task.steps);
+		steps.append(&mut block.statements);
+		block.statements = steps;
+		let mut pending = block.free_locals();
+		while let Some(local) = pending.pop_first() {
+			let Some(closure) = body.closure(local) else {
+				inputs.insert(local);
+				continue;
+			};
+			pending.extend(closure.free_locals());
+			functions.insert(
+				local,
+				Statement::Declare {
+					local,
+					value: closure.clone(),
+				},
+			);
+		}
+		block.statements.splice(..0, functions.into_values());
+		let mut locals = vec![Local::plain(Type::Void); body.locals.len()];
+		let mut is_typed = true;
+		block.every_local(&mut |id| match checked_local(body, id) {
+			Some(local) => locals[id.0 as usize] = local,
+			None => is_typed = false,
+		});
+		if !is_typed {
+			return None;
+		}
+		let mut arguments = Vec::new();
+		for &id in &inputs {
+			let local = &mut locals[id.0 as usize];
+			let (root, paths) = body.expand_paths(&self.types, id, &[]);
+			local.writes_through = task.started.writes.iter().any(|(changed, path)| {
+				*changed == root && paths.iter().any(|lent| overlaps(path, lent))
+			});
+			local.is_taken =
+				task.owned.contains(&id) || task.is_detached && !self.is_copied(local.value_type);
+			local.is_capture = false;
+			local.dependent = None;
+			local.projection = None;
+			let argument = Value::new(ExpressionKind::Local(id), local.value_type, span);
+			arguments.push(argument.expression);
+		}
+		let checked = CheckedBody {
+			is_async,
+			requirements: inputs.into_iter().collect(),
+			returned: None,
+			modules: Vec::new(),
+			stored_code: StoredCode::default(),
+			locals,
+			block,
+			errors: task.gives.errors,
+			gives_fresh: false,
+		};
+		let function = self.generated_function("start", span, 0, result, checked);
+		let kind = ExpressionKind::Call {
+			callee: Callee::Function(function),
+			arguments,
+		};
+		Some(Value::new(kind, result, span).expression)
+	}
+}
+
+/// Whether the block is the way of an absent receiver.
+fn is_absent(block: &Block) -> bool {
+	block.statements.is_empty()
+		&& (block.result.as_ref()).is_none_or(|result| result.kind == ExpressionKind::None)
+}
+
+fn block_type(block: &Block) -> Type {
+	block
+		.result
+		.as_ref()
+		.map_or(Type::Void, |result| result.value_type)
+}
+
+/// The result of the started call, without the `none` of an absent receiver.
+fn call_result(call: &Expression) -> Type {
+	let last = |block: &Block| match (&block.result, block.statements.last()) {
+		(Some(result), _) => call_result(result),
+		(None, Some(Statement::Expression(call))) => call_result(call),
+		_ => Type::Void,
+	};
+	match &call.kind {
+		ExpressionKind::Do(block) | ExpressionKind::Sequence(block) => last(block),
+		ExpressionKind::If {
+			then_block,
+			else_block: Some(else_block),
+			..
+		} if is_absent(then_block) => last(else_block),
+		_ => call.value_type,
+	}
+}

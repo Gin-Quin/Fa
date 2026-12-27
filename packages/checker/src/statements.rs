@@ -12,6 +12,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::destructuring::Bindings;
+use crate::entry::Role;
 use crate::facts::{Bound, Condition, Facts, Side};
 use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
@@ -32,6 +33,7 @@ pub fn top_level<'tree>(
 	root: usize,
 ) -> Option<CheckedBody> {
 	let mut body = Body::new(ReturnRule::TopLevel);
+	body.is_async = checker.modules.role() == Role::Standalone;
 	let statements: Vec<usize> = statements
 		.iter()
 		.copied()
@@ -860,6 +862,7 @@ pub fn initialize(
 	written: Option<Type>,
 ) -> (Statement, Effects) {
 	Code::bind(body, &checker.types, local, &value.expression);
+	checker.hold_task(body, local, &value.expression);
 	if body
 		.local(local)
 		.is_some_and(|state| state.kind == LocalKind::Let)
@@ -1143,6 +1146,9 @@ fn assign_value<'tree>(
 		};
 		body.facts.assign(local, side);
 		checker.sync_aliases(body, local, value.as_ref());
+		if let Some(value) = &value {
+			checker.hold_task(body, local, &value.expression);
+		}
 	}
 	checker.change_fields(
 		body,
@@ -1720,6 +1726,7 @@ fn return_statement<'tree>(
 		}
 		(ReturnRule::Written(_), Some(value)) => {
 			let value = value?;
+			body.returns_received |= !checker.is_fresh(body, &value.expression);
 			let effects = value.effects.then(leaves);
 			Some((Statement::Return(Some(value.expression)), effects))
 		}

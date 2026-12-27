@@ -24,25 +24,26 @@ impl Builder<'_> {
 				..
 			}) => {
 				let f = &self.context.functions[id.0 as usize];
-				arguments
-					.iter()
-					.zip(&f.body.locals)
-					.any(|(arg, parameter)| {
-						parameter.writes_through && depends_on(arg, &local)
-							|| matches!(arg.value_type, fa_checker::checked::Type::Function(_))
-					})
-					|| f.body.modules.iter().any(|&(slot, init)| {
-						f.body.locals[slot.0 as usize].writes_through
-							&& self
-								.modules
-								.iter()
-								.any(|&(id, other)| init == other && local(id))
-					})
+				arguments.iter().zip(f.inputs()).any(|(arg, parameter)| {
+					parameter.writes_through && depends_on(arg, &local)
+						|| matches!(arg.value_type, fa_checker::checked::Type::Function(_))
+				}) || f.body.modules.iter().any(|&(slot, init)| {
+					f.body.locals[slot.0 as usize].writes_through
+						&& self
+							.modules
+							.iter()
+							.any(|&(id, other)| init == other && local(id))
+				})
 			}
 			Visit::Expression(Expression {
 				kind: ExpressionKind::IndirectCall { .. },
 				..
 			}) => true,
+			// Another task can change any module value.
+			Visit::Expression(Expression {
+				kind: ExpressionKind::Await(_) | ExpressionKind::Join { .. },
+				..
+			}) => self.modules.iter().any(|&(id, _)| local(id)),
 			_ => writes_here(visit, local),
 		}
 	}

@@ -241,6 +241,10 @@ pub enum View<'tree> {
 	},
 	/// `throw error`.
 	Throw(usize),
+	/// `await` and the call or the task it waits for.
+	Await(usize),
+	/// `start` and the call or the `do` block it runs in the background.
+	Start(usize),
 	/// `type Name = value`, with its generic parameters.
 	TypeDeclaration {
 		name: Name,
@@ -780,6 +784,8 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			handler: *handler,
 		},
 		Node::Throw { right } => View::Throw(*right),
+		Node::Await { right } => View::Await(*right),
+		Node::Start { right } => View::Start(*right),
 		Node::Type {
 			name,
 			parameters,
@@ -815,7 +821,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		},
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
-		other => match later_construct(tree, other) {
+		other => match later_construct(other) {
 			Some(feature) => View::Later(feature, declared_name(other)),
 			None => View::Misplaced,
 		},
@@ -1030,6 +1036,7 @@ pub fn is_arrow(tree: &TypedSyntaxTree, index: usize) -> bool {
 
 /// A function declaration with its clauses, each kind in source order.
 pub struct Signature<'tree> {
+	pub is_async: bool,
 	pub requirements: Vec<usize>,
 	pub mutations: Vec<usize>,
 	pub invalidations: Vec<usize>,
@@ -1049,14 +1056,12 @@ pub fn function_expression(tree: &TypedSyntaxTree, index: usize) -> Option<(Opti
 			type_expression,
 			parameters,
 			expression,
-			is_async: false,
 			..
 		}
 		| Node::ExportFunction {
 			type_expression,
 			parameters,
 			expression,
-			is_async: false,
 			..
 		} => (*type_expression, parameters, *expression),
 		_ => return None,
@@ -1072,26 +1077,38 @@ pub fn plain_signature(tree: &TypedSyntaxTree, index: usize) -> Option<Signature
 	if !function_generics(tree, index).is_empty() {
 		return None;
 	}
-	specialized_signature(tree, index).ok()
+	specialized_signature(tree, index)
 }
 
-pub enum SignatureError {
-	/// The right side needs checking as a function value.
-	Expression,
-	Later(Later),
-}
-
-pub fn specialized_signature(
-	tree: &TypedSyntaxTree,
-	index: usize,
-) -> Result<Signature<'_>, SignatureError> {
-	let refuse = |construct, level| Err(SignatureError::Later(later(construct, level)));
-	let expression = match node(tree, ungrouped(tree, index)) {
-		Node::ArrowFunction { .. } => &index,
-		Node::Function { is_async: true, .. } | Node::ExportFunction { is_async: true, .. } => {
-			return refuse("an `async` function", 5);
+impl Signature<'_> {
+	/// The function without parameters that a `start do` block or a default stands for.
+	pub fn of_body(body: usize) -> Self {
+		Signature {
+			is_async: false,
+			requirements: Vec::new(),
+			mutations: Vec::new(),
+			invalidations: Vec::new(),
+			parameters: &[],
+			result_type: None,
+			errors: None,
+			preconditions: Vec::new(),
+			postconditions: Vec::new(),
+			body,
 		}
-		_ if function_expression(tree, index).is_some() => return Err(SignatureError::Expression),
+	}
+}
+
+/// Nothing when the right side needs checking as a function value.
+pub fn specialized_signature(tree: &TypedSyntaxTree, index: usize) -> Option<Signature<'_>> {
+	let expression = match node(tree, ungrouped(tree, index)) {
+		Node::Do { body } => {
+			return Some(Signature {
+				is_async: true,
+				..Signature::of_body(*body)
+			});
+		}
+		Node::ArrowFunction { .. } => &index,
+		_ if function_expression(tree, index).is_some() => return None,
 		Node::Function { expression, .. }
 		| Node::ExportFunction { expression, .. }
 		| Node::Predicate { expression, .. } => expression,
@@ -1099,7 +1116,7 @@ pub fn specialized_signature(
 	};
 	let arrow = node(tree, ungrouped(tree, *expression));
 	let Node::ArrowFunction { signature, body } = arrow else {
-		return Err(SignatureError::Expression);
+		return None;
 	};
 	let (mut preconditions, mut postconditions) = (Vec::new(), Vec::new());
 	for &clause in &signature.clauses {
@@ -1150,21 +1167,36 @@ pub fn specialized_signature(
 		}
 		result_type = Some(result);
 	}
-	if signature.is_async {
-		refuse("an `async` function", 5)
-	} else {
-		Ok(Signature {
-			requirements,
-			mutations,
-			invalidations,
-			parameters: &signature.parameters,
-			preconditions,
-			postconditions,
-			result_type,
-			errors,
-			body: *body,
-		})
-	}
+	Some(Signature {
+		is_async: signature.is_async || declares_async(tree, index),
+		requirements,
+		mutations,
+		invalidations,
+		parameters: &signature.parameters,
+		preconditions,
+		postconditions,
+		result_type,
+		errors,
+		body: *body,
+	})
+}
+
+/// Whether the declaration starts with `async function`.
+pub fn declares_async(tree: &TypedSyntaxTree, index: usize) -> bool {
+	matches!(
+		node(tree, index),
+		Node::Function { is_async: true, .. } | Node::ExportFunction { is_async: true, .. }
+	)
+}
+
+/// `Task<T>`, or `Task<T> throws E`: the result and the errors.
+pub fn task_type(tree: &TypedSyntaxTree, index: usize) -> Option<(&[usize], Option<usize>)> {
+	let (task, errors) = match node(tree, ungrouped(tree, index)) {
+		Node::Throws { signature, errors } => (*signature, Some(*errors)),
+		_ => (index, None),
+	};
+	let (name, arguments) = generic_type(tree, task)?;
+	(tree.name(name) == "Task").then_some((arguments, errors))
 }
 
 /// The first construct outside the condition language. A pattern of a later level that a clause
@@ -1342,7 +1374,7 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 		Node::Identifier { name } => field(tree, readonly, *name, None, Some(index)),
 		Node::Spread { right } if !readonly => Member::Spread(*right),
 		Node::Invalid => Member::Invalid,
-		other => later_construct(tree, other).map_or(Member::NotField, Member::Later),
+		other => later_construct(other).map_or(Member::NotField, Member::Later),
 	}
 }
 
@@ -1496,23 +1528,15 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 
 /// A disabled feature is separate from a recognized form in the wrong
 /// context, such as a statement between the fields of an object.
-fn later_construct(tree: &TypedSyntaxTree, node: &Node) -> Option<Later> {
+fn later_construct(node: &Node) -> Option<Later> {
 	Some(match node {
 		Node::For {
 			is_compile_time: false,
 			..
 		} => later("a parallel `for`", 7),
-		Node::Throws { signature, .. }
-			if generic_type(tree, *signature)
-				.is_some_and(|(name, _)| tree.name(name) == "Task") =>
-		{
-			later("a `Task` type with `throws`", 5)
-		}
 		Node::InRelation { .. } | Node::Relation { .. } | Node::Link { .. } => {
 			later("a relation", 7)
 		}
-		Node::Await { .. } => later("`await`", 5),
-		Node::Start { .. } => later("`start`", 5),
 		Node::State { .. } => later("`state`", 6),
 		Node::Derived { .. } => later("`derived`", 6),
 		Node::Watch { .. } => later("`watch`", 6),
@@ -1615,6 +1639,6 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		| Node::Error
 		| Node::Members { .. } => Pattern::Type,
 		Node::Access { .. } => Pattern::Invalid,
-		other => later_construct(tree, other).map_or(Pattern::Invalid, Pattern::Later),
+		other => later_construct(other).map_or(Pattern::Invalid, Pattern::Later),
 	}
 }

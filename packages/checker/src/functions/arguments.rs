@@ -128,6 +128,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let earlier = &earlier[..body.locals.len()];
 		let parameter_count = earlier.len();
+		body.is_async = false;
 		body.return_rule = ReturnRule::FieldDefault;
 		body.pending_parameters = pending;
 		body.errors = Type::Never;
@@ -275,9 +276,38 @@ impl<'tree> Checker<'tree> {
 		Some(bindings)
 	}
 
-	/// Give each omitted argument its default, in parameter order. It sees just the arguments
-	/// before it.
+	/// Give each omitted argument its default, in parameter order. The defaults of a started call
+	/// run before its task.
 	pub(super) fn bind_defaults(
+		&mut self,
+		body: &mut Body<'tree>,
+		(target, defaults): (CallTarget, &[Option<DefaultArgument>]),
+		parameters: &[(&str, Type)],
+		supplied: &mut Supplied,
+		span: SourceSpan,
+	) -> Option<()> {
+		let task = body.started.take();
+		let omitted = supplied.locals.iter().map(Option::is_none);
+		if let Some((position, _)) = defaults.iter().zip(omitted).enumerate().find(|(_, given)| {
+			task.is_some() && matches!(given, (Some(DefaultArgument::Entry(_)), true))
+		}) {
+			let name = parameters[position].0;
+			self.error(
+				codes::MISSING_ARGUMENT,
+				format!(
+					"The function runs the default of `{name}`, too late for `start`: give this argument"
+				),
+				span,
+			);
+			return None;
+		}
+		let bound = self.run_defaults(body, (target, defaults), parameters, supplied, span);
+		body.started = task;
+		bound
+	}
+
+	/// A default sees just the arguments before it.
+	fn run_defaults(
 		&mut self,
 		body: &mut Body<'tree>,
 		(target, defaults): (CallTarget, &[Option<DefaultArgument>]),
@@ -887,9 +917,7 @@ impl<'tree> Checker<'tree> {
 			function
 		};
 		let (result, fact) = self.function_call(function, span, body, Some(&mut values))?;
-		if result == Type::Never {
-			body.facts.never_reached();
-		}
+		body.stops_at(result, span);
 		let arguments = values
 			.into_iter()
 			.enumerate()
@@ -1026,6 +1054,7 @@ impl<'tree> Checker<'tree> {
 	pub(super) fn entry_default(
 		&mut self,
 		entry: &mut Option<FunctionId>,
+		is_async: bool,
 		parameter: usize,
 		ty: Type,
 	) -> Option<DefaultArgument> {
@@ -1036,6 +1065,7 @@ impl<'tree> Checker<'tree> {
 				0,
 				Type::Void,
 				CheckedBody {
+					is_async,
 					requirements: Vec::new(),
 					returned: None,
 					modules: Vec::new(),
@@ -1043,6 +1073,7 @@ impl<'tree> Checker<'tree> {
 					locals: Vec::new(),
 					block: Block::default(),
 					errors: Type::Never,
+					gives_fresh: false,
 				},
 			)
 		});
@@ -1111,7 +1142,9 @@ impl<'tree> Checker<'tree> {
 		body.hidden_parameters = position..position + pending.len();
 		body.pending_parameters = pending;
 		let rule = std::mem::replace(&mut body.return_rule, ReturnRule::FieldDefault);
+		let is_async = std::mem::take(&mut body.is_async);
 		let fallback = self.value(body, default.expression, Wants::Type(ty));
+		body.is_async = is_async;
 		body.return_rule = rule;
 		body.pending_parameters = &[];
 		body.hidden_parameters = 0..0;
@@ -1170,9 +1203,10 @@ impl<'tree> Checker<'tree> {
 			arguments,
 		};
 		let result = function.result;
-		let mut value = Value::new(call, result, span);
+		let mut value = self.awaited(Value::new(call, result, span));
 		value.effects = Effects::effect(false, result != Type::Never);
 		let wrapper = CheckedBody {
+			is_async: function.body.is_async,
 			requirements: Vec::new(),
 			returned: None,
 			modules: Vec::new(),
@@ -1180,6 +1214,7 @@ impl<'tree> Checker<'tree> {
 			locals,
 			block: value.into_block().block,
 			errors: function.body.errors,
+			gives_fresh: function.body.gives_fresh,
 		};
 		let implementation = self.functions[target.0 as usize]
 			.checked

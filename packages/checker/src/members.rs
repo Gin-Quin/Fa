@@ -164,6 +164,14 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.math(body, self.text(name), arguments, span);
 		}
+		if let &[first] = receiver
+			&& let View::Name(qualifier) = syntax::view(self.tree, first)
+			&& self.text(qualifier) == "Task"
+			&& self.sees_prelude(body, "Task")
+			&& let View::Name(name) = syntax::view(self.tree, member)
+		{
+			return self.task_function(body, name, arguments, span);
+		}
 		let receiver = match evaluated {
 			Some(value) => Some(Receiver::Value(value)),
 			None => self.receiver(body, receiver, span),
@@ -297,6 +305,9 @@ impl<'tree> Checker<'tree> {
 				return self.indirect_call(body, function, arguments, span);
 			}
 			if let (Some(Receiver::Value(value)), View::Name(name)) = (&receiver, &member) {
+				if matches!(value.value_type(), Type::Task(_)) {
+					return self.task_method(body, value.as_ref().clone(), *name, arguments, span);
+				}
 				match (value.value_type(), self.text(*name)) {
 					(Type::Object(id), field)
 						if let Some((position, _)) = Field::find(self.types.fields(id), field) =>

@@ -64,7 +64,11 @@ impl Checker<'_> {
 		let identity = identity((
 			parts(&signature.parameters),
 			parts(&[signature.result, signature.errors]),
-			(signature.prints_arguments, signature.variadic),
+			(
+				signature.prints_arguments,
+				signature.variadic,
+				signature.is_async,
+			),
 			(signature.names.iter())
 				.map(|&name| self.text(name))
 				.collect::<Vec<_>>(),
@@ -116,6 +120,10 @@ impl Types {
 			Type::Table(id) => identity(("table", self.identity(self.table_item(id)), id.kind)),
 			Type::Union(id) => identity(("union", parts(self.alternatives(id)))),
 			Type::Function(id) => identity(("function", self.function_identity(id))),
+			Type::Task(id) => {
+				let task = self.task(id);
+				identity(("task", parts(&[task.result, task.errors])))
+			}
 			scalar => identity(("scalar", scalar)),
 		}
 	}
@@ -145,6 +153,7 @@ impl Types {
 			(Type::Array(_), Type::Array(_))
 			| (Type::Table(_), Type::Table(_))
 			| (Type::Fields(_), Type::Fields(_))
+			| (Type::Task(_), Type::Task(_))
 			| (Type::Function(_), Type::Function(_)) => self.identity(first).cmp(&self.identity(second)),
 			_ => first.cmp(&second),
 		}

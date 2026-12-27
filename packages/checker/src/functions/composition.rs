@@ -225,7 +225,9 @@ impl<'tree> Checker<'tree> {
 			result,
 			checked,
 		);
+		let is_async = signatures.iter().any(|step| step.is_async);
 		let ty = self.add_signature(FunctionType {
+			is_async,
 			prints_arguments: false,
 			variadic: first.variadic,
 			names: first.names.clone(),
@@ -332,6 +334,7 @@ impl<'tree> Checker<'tree> {
 		let first = signatures.first()?;
 		let result = signatures.last()?.result;
 		let mut body = Body::new(ReturnRule::NotWritten);
+		body.is_async = signatures.iter().any(|step| step.is_async);
 		if entry.is_none() {
 			for value in steps {
 				body.declare("", span, LocalKind::Parameter, Some(value.value_type()))
@@ -388,6 +391,7 @@ impl<'tree> Checker<'tree> {
 			let callee = self.local_value(&mut body, LocalId(0), at)?;
 			self.invoke(&mut body, first, (callee, None), inputs, Effects::NONE, at)?
 		};
+		output = self.awaited(output);
 		let mut guarantees = Vec::new();
 		for (i, step) in signatures.iter().enumerate().skip(1) {
 			let at = steps[i].span();
@@ -445,7 +449,7 @@ impl<'tree> Checker<'tree> {
 			} else {
 				self.local_value(&mut body, LocalId(i as u32), at)?
 			};
-			output = self.invoke(
+			let next = self.invoke(
 				&mut body,
 				step,
 				(callee, None),
@@ -453,6 +457,7 @@ impl<'tree> Checker<'tree> {
 				Effects::NONE,
 				at,
 			)?;
+			output = self.awaited(next);
 		}
 		let mut block = output.into_block().block;
 		block.statements.splice(..0, statements);

@@ -216,7 +216,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn has_generic_callbacks(&self, statement: usize) -> bool {
-		syntax::specialized_signature(self.tree, statement).is_ok_and(|sig| {
+		syntax::specialized_signature(self.tree, statement).is_some_and(|sig| {
 			sig.parameters
 				.iter()
 				.any(|&p| self.callback_formal(p).is_some())
@@ -271,7 +271,7 @@ impl<'tree> Checker<'tree> {
 		let Definition::Function { statement, .. } = template.definition else {
 			return Some(callbacks);
 		};
-		let Ok(signature) = syntax::specialized_signature(self.tree, statement) else {
+		let Some(signature) = syntax::specialized_signature(self.tree, statement) else {
 			return Some(callbacks);
 		};
 		for (position, &node) in signature.parameters.iter().enumerate() {
@@ -308,7 +308,7 @@ impl<'tree> Checker<'tree> {
 				Source::Named(function)
 			} else if syntax::lambda(self.tree, index)
 				&& (!syntax::function_generics(self.tree, index).is_empty()
-					|| syntax::specialized_signature(self.tree, index).is_ok_and(|signature| {
+					|| syntax::specialized_signature(self.tree, index).is_some_and(|signature| {
 						signature.parameters.iter().all(|&p| {
 							matches!(syntax::parameter(self.tree, p), Parameter::Untyped(_))
 						})
@@ -371,7 +371,7 @@ impl<'tree> Checker<'tree> {
 		statement: usize,
 		key: &mut Vec<Argument>,
 	) -> Option<()> {
-		let Ok(signature) = syntax::specialized_signature(self.tree, statement) else {
+		let Some(signature) = syntax::specialized_signature(self.tree, statement) else {
 			return Some(());
 		};
 		let pending: Vec<_> = signature

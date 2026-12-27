@@ -524,11 +524,18 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		change: Change,
 	) -> Option<()> {
+		if change == Change::Cancel {
+			return self.cancel_change(body, local, path, span);
+		}
 		let (root, paths) = body.expand_paths(&self.types, local, path);
 		// The enclosing body knows this alias, and more precisely than its copy.
 		let alias = local != root && body.local(local)?.capture_from.is_some();
 		if alias {
 			self.record_change(body, local, path, &change, span)?;
+		}
+		let ty = body.local(root)?.value_type;
+		if ty.is_some_and(|ty| self.types.holds_task(ty)) {
+			body.facts.receive(root, true);
 		}
 		for path in paths {
 			self.can_change(body, root, &path, span)?;
@@ -560,6 +567,9 @@ impl<'tree> Checker<'tree> {
 						body.facts.assign(*item, Side::within(range));
 					}
 				}
+			}
+			if let Some(task) = body.starting(span) {
+				task.writes.push((root, path.clone()));
 			}
 			if let Some(writes) = &mut body.selections {
 				writes.push((root, path, change.clone()));
@@ -606,7 +616,9 @@ impl Body<'_> {
 							reaches(prefix, path)
 								&& (receiver
 									|| match change {
-										Change::RetainItems | Change::Capacity => false,
+										Change::RetainItems | Change::Capacity | Change::Cancel => {
+											false
+										}
 										Change::Assign => true,
 										// A new entry goes last. A removal can move the others.
 										Change::Table {

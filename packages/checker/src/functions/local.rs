@@ -172,14 +172,17 @@ impl<'tree> Checker<'tree> {
 		{
 			return Some(local);
 		}
-		let direct = borrowed && value.expression.is_lent_closure();
+		let closure = Some(&value.expression).filter(|value| borrowed && value.is_lent_closure());
+		let closure = closure.cloned();
 		let ty = if borrowed && matches!(value.value_type(), Type::Function(_)) {
 			value.value_type()
 		} else {
 			ty
 		};
 		let local = self.bind_argument(body, ty, value, statements)?;
-		body.locals[local.0 as usize].direct_function = direct;
+		body.locals[local.0 as usize].direct_function = closure.is_some();
+		body.closures
+			.extend(closure.map(|closure| (local, closure)));
 		Some(local)
 	}
 

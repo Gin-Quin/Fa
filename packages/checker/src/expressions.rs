@@ -119,10 +119,19 @@ impl<'tree> Checker<'tree> {
 					Type::Never => String::new(),
 					errors => format!(" throws {}", self.type_name(errors)),
 				};
+				let mode = if signature.is_async { "async " } else { "" };
 				format!(
-					"({parameters}) => {}{errors}",
+					"{mode}({parameters}) => {}{errors}",
 					self.type_name(signature.result)
 				)
+			}
+			Type::Task(id) => {
+				let task = self.types.task(id);
+				let result = self.type_name(task.result);
+				match task.errors {
+					Type::Never => format!("Task<{result}>"),
+					errors => format!("Task<{result}> throws {}", self.type_name(errors)),
+				}
 			}
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
@@ -692,6 +701,8 @@ impl<'tree> Checker<'tree> {
 				handler,
 			} => self.catch(body, left, name, handler, span, wants),
 			View::Throw(error) => self.throw(body, error, span),
+			View::Await(operand) => self.await_expression(body, operand, span, wants),
+			View::Start(operand) => self.start_expression(body, operand, span, wants),
 			View::Break(_) | View::Return(_) | View::Continue => {
 				statements::jump(self, body, index, span)
 			}
@@ -1132,6 +1143,9 @@ impl<'tree> Checker<'tree> {
 			}
 			if let Some(declaration) = self.global_named(body, text) {
 				return self.read_module(body, declaration, span);
+			}
+			if self.modules.names_sleep(text) {
+				return self.sleep(span);
 			}
 			if text == "arguments"
 				&& body.return_rule == ReturnRule::TopLevel

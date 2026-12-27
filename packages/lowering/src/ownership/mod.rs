@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
-use fa_checker::checked::{Category, Types};
+use fa_checker::checked::{self, Category, Types};
 use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
 use fa_ir::{Block, Callee, Function, LocalId, Operand, Ownership, Place, Statement, Type, Value};
 
@@ -24,11 +24,57 @@ use places::{Access, Places, contains, overlap};
 
 use crate::assembly::Assembly;
 
+/// What each function does with its inputs, including one that an earlier build lowered.
+pub(super) struct Contracts {
+	/// It only calls or lends this callback.
+	lent: Vec<Vec<bool>>,
+	/// It owns this value.
+	taken: Vec<Vec<bool>>,
+}
+
+impl Contracts {
+	pub(super) fn new(functions: &[checked::Function]) -> Self {
+		let taken = |function: &checked::Function| {
+			let inputs = function.inputs();
+			inputs.map(|input| input.is_taken).collect()
+		};
+		Self {
+			lent: functions.iter().map(checked::Function::lent).collect(),
+			taken: functions.iter().map(taken).collect(),
+		}
+	}
+
+	fn lends(&self, callee: Callee, index: usize) -> bool {
+		matches!(callee, Callee::Function(id) if self.lent[id.index()].get(index) == Some(&true))
+	}
+
+	/// Whether the code that this statement runs owns the argument.
+	fn takes(&self, caller: &Function, statement: &Statement, index: usize) -> bool {
+		match called(statement) {
+			Some(Callee::Function(id)) => self.taken[id.index()].get(index) == Some(&true),
+			Some(Callee::Indirect(local)) => caller
+				.signature(local)
+				.parameters
+				.get(index)
+				.is_some_and(|parameter| parameter.ownership == Ownership::Owned),
+			_ => false,
+		}
+	}
+}
+
+/// What a call or a task runs.
+fn called(statement: &Statement) -> Option<Callee> {
+	match statement.start() {
+		Some(start) => Some(Callee::Function(start.function)),
+		None => statement.call().map(|call| call.callee),
+	}
+}
+
 /// Decides the ownership of each function that has notes: the earlier build did it for others.
 pub(super) fn analyze(
 	assembly: &mut Assembly,
 	mut notes: Vec<Option<Notes>>,
-	lent: &[Vec<bool>],
+	contracts: &Contracts,
 	types: &Types,
 	map: &SourceMap,
 	checks: Range<usize>,
@@ -37,16 +83,17 @@ pub(super) fn analyze(
 	let mut diagnostics = Vec::new();
 	for (i, notes) in notes.iter_mut().enumerate() {
 		let Some(notes) = notes else { continue };
-		temporaries::classify(program, i, notes, types);
+		temporaries::classify(program, i, notes, contracts, types);
 		let function = &program.functions[i];
 		let flow = Flow::new(program, function);
 		assert_eq!(flow.steps.len(), notes.statements.len());
 		let places = Places::new(function, &flow);
 		notes.lifetimes(types, &flow, &places);
 		let mut accesses: Vec<_> = flow.steps.iter().map(|s| places.access(s)).collect();
-		let escaping = captures::escaping(&flow, notes, lent, types);
+		let escaping = captures::escaping(&flow, notes, contracts, types);
 		captures::delayed_reads(program, &flow, &places, &escaping, &mut accesses);
 		let analysis = Analysis {
+			contracts,
 			escaping,
 			function,
 			flow,
@@ -75,6 +122,7 @@ pub(super) fn analyze(
 }
 
 struct Analysis<'a> {
+	contracts: &'a Contracts,
 	escaping: Vec<bool>,
 	function: &'a Function,
 	flow: Flow<'a>,
@@ -88,6 +136,7 @@ struct Analysis<'a> {
 #[derive(Default)]
 struct Decisions {
 	moves: Vec<usize>,
+	copies: Vec<usize>,
 	borrows: Vec<usize>,
 	omitted: Vec<(Place, fa_checker::checked::Type, fa_checker::checked::Type)>,
 }
@@ -117,6 +166,10 @@ fn apply(block: &mut Block, decisions: &mut impl Iterator<Item = Decisions>) {
 		for index in decision.borrows {
 			let input = &mut statement.inputs_mut()[index];
 			*input = Operand::Borrow(input.place().unwrap().clone());
+		}
+		for index in decision.copies {
+			let input = &mut statement.inputs_mut()[index];
+			*input = Operand::Copy(input.place().unwrap().clone());
 		}
 		for index in decision.moves {
 			let input = &mut statement.inputs_mut()[index];
@@ -187,6 +240,13 @@ impl Analysis<'_> {
 				if self.stores(step, index) {
 					let stored = self.store(here, index, input, place, &mut decision);
 					diagnostics.extend(stored.err());
+					if called(step).is_some()
+						&& matches!(input, Operand::Place(_))
+						&& decision.moves.last() != Some(&index)
+						&& self.contracts.takes(self.function, step, index)
+					{
+						decision.copies.push(index);
+					}
 				} else if matches!(value(step), Some(Value::Closure(..)))
 					&& matches!(input, Operand::Place(_))
 					&& place.path.is_empty()
@@ -269,12 +329,13 @@ impl Analysis<'_> {
 		{
 			return false;
 		}
-		if let Some(call) = step.call() {
+		if called(step).is_some() {
 			// Ordinary and mutable parameters both borrow. An insertion
 			// stores its final argument in the receiver.
-			return call
-				.array_change()
-				.is_some_and(|change| change.value.is_some() && index + 1 == call.arguments.len());
+			let change = step.call().and_then(|call| call.array_change());
+			return change
+				.is_some_and(|change| change.value.is_some() && index + 1 == step.inputs().len())
+				|| self.contracts.takes(self.function, step, index);
 		}
 		if let Some(Value::Closure(..)) = value(step)
 			&& let Statement::Declare { local, .. } = step

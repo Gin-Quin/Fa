@@ -179,6 +179,10 @@ impl Builder<'_> {
 			self.leading_statements(block);
 			index = block.result.as_ref().expect("call after argument bindings");
 		}
+		if let ExpressionKind::Await(call) = &index.kind {
+			self.awaits = true;
+			index = call;
+		}
 		let call = match &index.kind {
 			ExpressionKind::Call { callee, arguments } => self.call(*callee, arguments),
 			ExpressionKind::IndirectCall { callee, arguments } => {

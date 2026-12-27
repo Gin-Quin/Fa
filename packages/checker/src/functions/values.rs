@@ -41,6 +41,7 @@ impl<'tree> Checker<'tree> {
 		let mut signature = self.arrow_signature(index)?;
 		signature.parameters = signature.parameters.get(skip..)?;
 		let variadic = self.check_variadic(signature.parameters)?;
+		let is_async = signature.is_async;
 		let mut start = Body::new(ReturnRule::NotWritten);
 		let mut parameters = Vec::new();
 		for &index in signature.parameters {
@@ -107,6 +108,7 @@ impl<'tree> Checker<'tree> {
 			signature.postconditions,
 		)?;
 		Some(self.add_signature(FunctionType {
+			is_async,
 			prints_arguments: false,
 			variadic,
 			names: FunctionType::parameter_names(&start.locals[..parameters.len()]),
@@ -148,10 +150,12 @@ impl<'tree> Checker<'tree> {
 			.map(|parameter| parameter.value_type)
 			.collect::<Option<_>>()?;
 		let contract = signature.contract.clone();
+		let is_async = signature.start.is_async;
 		let prints_arguments = signature.forward.as_ref().is_some_and(
 			|forward| matches!(forward.ty, Type::Function(id) if self.types.function(id).prints_arguments),
 		);
 		let ty = self.add_signature(FunctionType {
+			is_async,
 			prints_arguments,
 			variadic: signature.variadic,
 			names: FunctionType::parameter_names(signature.parameters()),
@@ -168,6 +172,18 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn printable(&mut self, value: &Value) -> Option<()> {
+		if self
+			.types
+			.alternative(value.value_type(), Kind::Task)
+			.is_some()
+		{
+			self.error(
+				codes::PRINT_VOID,
+				"A task has no text. Await it and print its result",
+				value.span(),
+			);
+			return None;
+		}
 		if self
 			.types
 			.alternative(value.value_type(), Kind::Function)
@@ -307,7 +323,7 @@ impl<'tree> Checker<'tree> {
 		Some((values, effects))
 	}
 
-	pub(super) fn invoke(
+	pub(crate) fn invoke(
 		&mut self,
 		body: &mut Body<'tree>,
 		signature: &FunctionType,
@@ -400,13 +416,12 @@ impl<'tree> Checker<'tree> {
 				self.fails(body, signature.errors, site, span)?;
 			}
 		}
-		let fact = signature
-			.contract
-			.success(self, body, values, sides, signature.result);
-		if signature.result == Type::Never {
-			body.facts.never_reached();
+		body.stops_at(signature.result, span);
+		if body.starting(span).is_some() {
+			return Some(CallFact::Result(None));
 		}
-		Some(fact)
+		let contract = &signature.contract;
+		Some(contract.success(self, body, values, sides, signature.result))
 	}
 
 	pub(super) fn report_call(
@@ -437,6 +452,14 @@ impl<'tree> Checker<'tree> {
 					.iter()
 					.zip(&target.parameters)
 					.all(|(&takes, &offered)| self.types.accepts(takes, offered)));
+		if source.is_async && !target.is_async {
+			let message = format!(
+				"This function can wait, but {} never does: call it in a lambda to keep the thread meanwhile, or write `async` before the type",
+				self.describe(Type::Function(expected))
+			);
+			self.error(codes::ASYNC_FUNCTION, message, value.span());
+			return None;
+		}
 		if !compatible
 			|| target.result != Type::Void && !self.types.accepts(target.result, source.result)
 			|| !self.types.accepts(target.errors, source.errors)
@@ -457,6 +480,7 @@ impl<'tree> Checker<'tree> {
 		}
 		self.compatible_access(&source.contract.access, &target.contract.access, span)?;
 		let mut body = Body::new(ReturnRule::Written(target.result));
+		body.is_async = target.is_async;
 		body.declare("", span, LocalKind::Parameter, Some(value.value_type()))
 			.ok()?;
 		for (i, &ty) in target.parameters.iter().enumerate() {
@@ -503,6 +527,7 @@ impl<'tree> Checker<'tree> {
 			Effects::NONE,
 			span,
 		)?;
+		let result = self.awaited(result);
 		let offset = sides.len() - target.contract.fields.len();
 		for (i, field) in target.contract.fields.iter().enumerate() {
 			if field.exit {
@@ -521,6 +546,7 @@ impl<'tree> Checker<'tree> {
 		self.report(failures, "function type", ConditionOf::Ensures, span);
 		let ty = Type::Function(expected);
 		if source.parameters == target.parameters
+			&& source.is_async == target.is_async
 			&& source.result == target.result
 			&& source.errors == target.errors
 			&& source.requirements() == target.requirements()

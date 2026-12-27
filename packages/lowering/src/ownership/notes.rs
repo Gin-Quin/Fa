@@ -36,6 +36,14 @@ impl Site {
 		self.source
 			.map_or(SourceSpan::new(0, 0), |source| source.span)
 	}
+	/// The result of the task that the statement can start.
+	pub(super) fn started(&self, types: &Types) -> Option<Type> {
+		match self.source?.ty {
+			Type::Task(id) => Some(types.task(id).result),
+			_ => None,
+		}
+	}
+
 	pub(super) fn input(&self, index: usize) -> Option<Source> {
 		self.inputs.get(index).copied().or(self.source)
 	}
@@ -84,6 +92,13 @@ impl Site {
 			}
 			Tag(_, Some(data)) | Copy(data) | StoreItems(data) | Throw(data) => {
 				vec![Source::from(data.as_ref())]
+			}
+			Start(call) => {
+				let captures = match &call.kind {
+					IndirectCall { callee, .. } => Self::at(callee, types).inputs,
+					_ => Vec::new(),
+				};
+				[captures, Self::at(call, types).inputs].concat()
 			}
 			_ => Vec::new(),
 		};

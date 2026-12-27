@@ -19,6 +19,8 @@ pub(crate) enum Portable {
 	Table(Box<Self>, TableKind),
 	Record(Vec<(String, bool, Self)>),
 	Union(Vec<Self>),
+	/// Its result and its errors.
+	Task(Box<(Self, Self)>),
 }
 
 impl Checker<'_> {
@@ -56,6 +58,11 @@ impl Checker<'_> {
 				let alternatives = alternatives.map(|&ty| self.portable(ty));
 				Portable::Union(alternatives.collect::<Option<_>>()?)
 			}
+			Type::Task(id) => {
+				let task = types.task(id);
+				let parts = (self.portable(task.result)?, self.portable(task.errors)?);
+				Portable::Task(Box::new(parts))
+			}
 			Type::Array(_) | Type::Fields(_) | Type::Function(_) => return None,
 			plain => Portable::Plain(plain),
 		})
@@ -89,6 +96,10 @@ impl Checker<'_> {
 				let alternatives = alternatives.iter().map(|ty| self.install(ty));
 				let alternatives: Vec<_> = alternatives.collect::<Option<_>>()?;
 				self.types.union(alternatives)
+			}
+			Portable::Task(parts) => {
+				let (result, errors) = (self.install(&parts.0)?, self.install(&parts.1)?);
+				self.types.task_type(result, errors)
 			}
 		})
 	}

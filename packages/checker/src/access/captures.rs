@@ -256,7 +256,11 @@ impl Checker<'_> {
 			}
 			self.check_reference(body, write.source, span)?;
 			let change = self.replayed(body, &write, span)?;
+			let is_kept = change == Change::Cancel;
 			self.check_change(body, write.source, &write.path, span, change)?;
+			if is_kept {
+				continue;
+			}
 			self.change_fields(
 				body,
 				write.source,

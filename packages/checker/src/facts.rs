@@ -330,6 +330,8 @@ pub struct Facts {
 	tests: Rc<Tests>,
 	/// Finite sets of pinned values for which a join can preserve holes.
 	member_values: Rc<HashMap<Origin, Rc<[Integer]>>>,
+	/// The locals whose tasks other code, or this path, may have cancelled.
+	received: Rc<BTreeSet<LocalId>>,
 	is_reached: bool,
 }
 
@@ -348,6 +350,7 @@ impl Facts {
 			backward: Rc::default(),
 			tests: Rc::default(),
 			member_values: Rc::default(),
+			received: Rc::default(),
 			is_reached: true,
 		}
 	}
@@ -385,6 +388,28 @@ impl Facts {
 			&& self.has_value(place.origin.value)
 		{
 			self.name(capture, place);
+		}
+	}
+
+	pub fn has_received(&self, local: LocalId) -> bool {
+		self.received.contains(&local)
+	}
+
+	pub fn receive(&mut self, local: LocalId, is_received: bool) {
+		if self.has_received(local) == is_received {
+			return;
+		}
+		let received = Rc::make_mut(&mut self.received);
+		if is_received {
+			received.insert(local);
+		} else {
+			received.remove(&local);
+		}
+	}
+
+	fn receive_all(&mut self, locals: &BTreeSet<LocalId>) {
+		if !locals.is_subset(&self.received) {
+			Rc::make_mut(&mut self.received).extend(locals);
 		}
 	}
 
@@ -827,6 +852,8 @@ impl Facts {
 		let mut joined = Self::empty(self.next.clone());
 		joined.is_reached = self.is_reached;
 		joined.references = self.references.join(&other.references);
+		joined.received = self.received.clone();
+		joined.receive_all(&other.received);
 		// Shared values survive even if neither path still names them.
 		if Rc::ptr_eq(&self.intervals, &other.intervals) {
 			joined.intervals = self.intervals.clone();
@@ -1105,6 +1132,7 @@ struct Difference {
 #[derive(Default)]
 pub struct LoopFacts {
 	references: References,
+	received: BTreeSet<LocalId>,
 	/// The places that a way back rewrites: each names a new value at the start.
 	rewritten: BTreeSet<LocalId>,
 	/// The rewritten places whose lower end a way back weakens, then those for the upper end:
@@ -1123,6 +1151,7 @@ impl LoopFacts {
 	/// entrance is read before any value is replaced.
 	pub fn apply(&mut self, start: &mut Facts) {
 		start.references.apply(&self.references);
+		start.receive_all(&self.received);
 		let places: Vec<LocalId> = start.places().map(|(place, _)| place).collect();
 		let mut kept = BTreeMap::new();
 		for &place in &self.rewritten {
@@ -1169,6 +1198,9 @@ impl LoopFacts {
 		let mut changed = start
 			.references
 			.update(&back.references, &mut self.references);
+		for &local in back.received.difference(&start.received) {
+			changed |= self.received.insert(local);
+		}
 		for (place, first, last) in start.common_places(back) {
 			if first.origin != last.origin {
 				changed |= self.rewritten.insert(place);

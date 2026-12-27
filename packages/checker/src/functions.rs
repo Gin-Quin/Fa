@@ -106,6 +106,22 @@ impl<'tree> FunctionEntry<'tree> {
 		}
 	}
 
+	pub(crate) fn is_async(&self) -> bool {
+		match (&self.signature, &self.checked) {
+			(Some(signature), _) => signature.start.is_async,
+			(None, Some(checked)) => checked.body.is_async,
+			_ => false,
+		}
+	}
+
+	/// The result and the errors, once both are known.
+	pub(crate) fn outcome(&self) -> Option<(Type, Type)> {
+		match (self.result, self.errors) {
+			(ResultState::Known(result), ResultState::Known(errors)) => Some((result, errors)),
+			_ => None,
+		}
+	}
+
 	pub fn parameters(&self) -> &[LocalState<'tree>] {
 		self.signature.as_ref().map_or(&[], Signature::parameters)
 	}
@@ -416,16 +432,15 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn arrow_signature(&mut self, index: usize) -> Option<syntax::Signature<'tree>> {
-		match syntax::specialized_signature(self.tree, index) {
-			Ok(signature) => return Some(signature),
-			Err(syntax::SignatureError::Later(later)) => self.later(later, self.span(index)),
-			Err(syntax::SignatureError::Expression) => self.error(
+		let signature = syntax::specialized_signature(self.tree, index);
+		if signature.is_none() {
+			self.error(
 				codes::TYPE_MISMATCH,
 				"Write the function signature with parameters followed by `=>`",
 				self.span(index),
-			),
+			);
 		}
-		None
+		signature
 	}
 
 	/// The signature of the function declared at `index` and its result, or `None` after
@@ -442,6 +457,7 @@ impl<'tree> Checker<'tree> {
 		let signature = self.arrow_signature(index)?;
 		let variadic = self.check_variadic(signature.parameters)?;
 		let mut start = Body::new(ReturnRule::NotWritten);
+		start.is_async = signature.is_async;
 		let is_block = matches!(syntax::view(self.tree, signature.body), View::Block(_));
 		start.declared_errors = match signature.errors {
 			Some(written) => Some(self.declared_errors(written)?),
@@ -745,7 +761,7 @@ impl<'tree> Checker<'tree> {
 				let before = (parameters, defaults);
 				match self.caller_default(Some(function), body, before, expression, value_type)? {
 					Some(default) => Some(default),
-					None => Some(self.entry_default(entry, index, value_type)?),
+					None => Some(self.entry_default(entry, body.is_async, index, value_type)?),
 				}
 			}
 			None => None,
@@ -957,7 +973,9 @@ impl<'tree> Checker<'tree> {
 		}
 		let checked = block.zip(result).and_then(|(block, result)| {
 			DefaultArgument::store_callbacks(&defaults, &mut body);
-			let body = checked_body(body, block.block)?;
+			let gives_fresh = self.gives_fresh(&body, &block.block);
+			let mut body = checked_body(body, block.block)?;
+			body.gives_fresh = gives_fresh;
 			let function = Function {
 				span,
 				name: self.function_label(function),
@@ -1155,6 +1173,10 @@ impl<'tree> Checker<'tree> {
 				Some((Reference::Function(function), len)) if len == operands.len() => {
 					return self.user_call(body, function, None, arguments, span);
 				}
+				Some((Reference::Sleep, len)) if len == operands.len() => {
+					let sleep = self.sleep(self.span(callee))?;
+					return self.indirect_call(body, sleep, arguments, span);
+				}
 				Some((Reference::Value(declaration), len)) if len == operands.len() => {
 					let local = self.module_local(body, declaration)?;
 					let function = self.local_value(body, local, self.span(callee))?;
@@ -1232,7 +1254,8 @@ impl<'tree> Checker<'tree> {
 					let function = self.local_value(body, local, self.span(callee))?;
 					return self.indirect_call(body, function, arguments, span);
 				}
-				self.global_named(body, self.text(name)).is_some()
+				let text = self.text(name);
+				self.global_named(body, text).is_some() || self.modules.names_sleep(text)
 			}
 			View::Access(_) => false,
 			_ => true,
@@ -1345,9 +1368,7 @@ impl<'tree> Checker<'tree> {
 			arguments: values?.into_iter().map(|value| value.expression).collect(),
 		};
 		let (value_type, result) = called?;
-		if value_type == Type::Never {
-			body.facts.never_reached();
-		}
+		body.stops_at(value_type, span);
 		Some(Value::new(kind, value_type, span).called(result, effects))
 	}
 
@@ -1824,6 +1845,9 @@ impl<'tree> Checker<'tree> {
 				self.forwarded_errors(body, values, &expected, span)?;
 			}
 			self.call_errors(function, span, body)?;
+		}
+		if body.starting(span).is_some() {
+			return Some(CallFact::Result(None));
 		}
 		Some(contract.success(self, body, values, sides, result))
 	}

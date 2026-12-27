@@ -36,6 +36,7 @@ impl<'tree> Checker<'tree> {
 		let checked = checked_body(wrapper, value.into_block().block)?;
 		let function = self.generated_function("console", span, 1, Type::Void, checked);
 		let ty = self.add_signature(FunctionType {
+			is_async: false,
 			prints_arguments: true,
 			variadic: false,
 			names: Vec::new(),

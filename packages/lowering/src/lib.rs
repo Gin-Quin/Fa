@@ -26,6 +26,7 @@ mod order;
 mod ownership;
 mod ranges;
 mod selections;
+mod tasks;
 mod types;
 
 pub use assembly::Lowered;
@@ -175,12 +176,8 @@ fn assemble(
 		previous,
 	};
 	let checks = program.executable..program.functions.len();
-	let lent: Vec<_> = program
-		.functions
-		.iter()
-		.map(checked::Function::lent)
-		.collect();
-	ownership::analyze(&mut assembly, notes, &lent, types, source_map, checks)?;
+	let contracts = ownership::Contracts::new(&program.functions);
+	ownership::analyze(&mut assembly, notes, &contracts, types, source_map, checks)?;
 	Ok(assembly)
 }
 
@@ -216,7 +213,7 @@ impl Context<'_> {
 			parameter_count: 0,
 			result: storage(function.result),
 			errors: errors.has_values().then(|| storage(errors)),
-			is_async: false,
+			is_async: function.body.is_async,
 			locals: Vec::new(),
 			body: Block::default(),
 		}
@@ -254,6 +251,8 @@ impl Context<'_> {
 			},
 			reserved: HashMap::default(),
 			block: Block::default(),
+			is_async: body.is_async,
+			awaits: false,
 		};
 		for input in body.inputs(parameter_count) {
 			builder.parameter(input);
@@ -327,7 +326,7 @@ impl Context<'_> {
 				.errors
 				.has_values()
 				.then(|| builder.value_type(body.errors)),
-			is_async: false,
+			is_async: body.is_async,
 			locals: builder.locals,
 			body: builder.block,
 		};
@@ -357,6 +356,10 @@ struct Builder<'source> {
 	/// The temporaries of the branches of the current expressions.
 	reserved: HashMap<*const Expression, branches::Reserved>,
 	block: Block,
+	/// The function can wait.
+	is_async: bool,
+	/// The next call is awaited.
+	awaits: bool,
 }
 
 /// The loop that a `break` leaves and that a `continue` starts again.
@@ -433,7 +436,9 @@ impl Builder<'_> {
 		if let Some(d) = &source.dependent {
 			self.locals[id.index()].value_type = self.selection_type(d.input());
 		}
-		self.locals[id.0 as usize].ownership = if source.writes_through {
+		self.locals[id.0 as usize].ownership = if source.is_taken {
+			fa_ir::Ownership::Owned
+		} else if source.writes_through {
 			fa_ir::Ownership::Mutable
 		} else {
 			fa_ir::Ownership::Borrowed
@@ -1019,6 +1024,11 @@ impl Builder<'_> {
 				let call = self.indirect_call(callee, arguments);
 				self.emit(Statement::Call(call));
 			}
+			// Nothing else runs during a blocking call.
+			ExpressionKind::Call {
+				callee: checked::Callee::Builtin(checked::Builtin::TaskYield),
+				..
+			} if !self.awaits => {}
 			ExpressionKind::Call { callee, arguments } => {
 				let mut call = self.call(*callee, arguments);
 				if call.callee == Callee::Builtin(fa_ir::Builtin::ArrayDelete)
@@ -1060,9 +1070,18 @@ impl Builder<'_> {
 				self.end_lifetime(start, true, None);
 			}
 			ExpressionKind::Loop { body } => self.repetition(None, body, None),
-			ExpressionKind::Throw(error) => {
-				let error = self.operand(error);
-				self.emit(Statement::Throw(error));
+			ExpressionKind::Throw(error) => self.throw(error),
+			ExpressionKind::Await(call) => {
+				self.awaits = true;
+				self.evaluate_at(call);
+			}
+			ExpressionKind::Join { task, cancelled } => {
+				let call = self.join(task, cancelled.as_deref());
+				self.emit(Statement::Call(call));
+			}
+			ExpressionKind::Start(call) if !expression.value_type.has_values() => {
+				let start = self.start(call);
+				self.emit(Statement::Start(start));
 			}
 			_ if expression.value_type == Type::Never => {
 				// A read still evaluates the receiver and any index checks.
@@ -1489,6 +1508,12 @@ impl Builder<'_> {
 				Value::Call(self.indirect_call(callee, arguments))
 			}
 			Call { callee, arguments } => Value::Call(self.call(*callee, arguments)),
+			Await(call) => {
+				self.awaits = true;
+				return self.expression(call, destination);
+			}
+			Join { task, cancelled } => Value::Call(self.join(task, cancelled.as_deref())),
+			Start(call) => Value::Start(self.start(call)),
 			Template(parts) => return self.template(parts, destination),
 			Comparison { first, rest } => {
 				let left = self.before(first, rest.iter().map(|(_, next)| next));
@@ -2232,11 +2257,18 @@ impl Builder<'_> {
 		operands
 	}
 
+	/// A call that is not awaited keeps the thread until an async function returns.
+	fn mode(&mut self, is_async: bool) -> bool {
+		let awaits = mem::take(&mut self.awaits);
+		is_async && !(awaits && self.is_async)
+	}
+
 	fn indirect_call(&mut self, callee: &Expression, arguments: &[Expression]) -> Call {
 		let Type::Function(id) = callee.value_type else {
 			unreachable!("function value")
 		};
 		let signature = self.context.types.function(id);
+		let blocks = self.mode(signature.is_async);
 		let writes = |position| signature.mutates(position);
 		if let ExpressionKind::Local(local) = callee.kind
 			&& self.direct.contains_key(&local)
@@ -2250,7 +2282,10 @@ impl Builder<'_> {
 			let Operand::Place(place) = self.current_function(local) else {
 				unreachable!()
 			};
-			return Call::new(Callee::Indirect(place.local), arguments);
+			return Call {
+				blocks,
+				..Call::new(Callee::Indirect(place.local), arguments)
+			};
 		}
 		let Operand::Place(place) = self.expression(callee, Destination::Temporary) else {
 			unreachable!("a function value always has storage")
@@ -2262,61 +2297,88 @@ impl Builder<'_> {
 			|i| signature.parameter(i),
 			|position| signature.dependent(position),
 		);
-		Call::new(Callee::Indirect(place.local), arguments)
+		Call {
+			blocks,
+			..Call::new(Callee::Indirect(place.local), arguments)
+		}
+	}
+
+	/// The operands that a function without captures receives.
+	fn function_arguments(
+		&mut self,
+		function: checked::FunctionId,
+		arguments: &[Expression],
+	) -> Vec<Operand> {
+		let target = &self.context.functions[function.0 as usize];
+		let parameter = |position: usize| {
+			let index = if position < target.parameter_count {
+				position
+			} else {
+				target.body.requirements[position - target.parameter_count].0 as usize
+			};
+			&target.body.locals[index]
+		};
+		self.user_arguments(
+			arguments,
+			|position| parameter(position).writes_through,
+			|position| parameter(position).value_type,
+			|position| parameter(position).dependent.as_deref(),
+		)
 	}
 
 	fn call(&mut self, callee: checked::Callee, arguments: &[Expression]) -> Call {
 		use checked::Builtin::*;
-		let callee = match callee {
+		let builtin = match callee {
+			checked::Callee::Builtin(builtin) => builtin,
 			checked::Callee::Function(function) => {
 				let target = &self.context.functions[function.0 as usize];
-				let parameter = |position: usize| {
-					let index = if position < target.parameter_count {
-						position
-					} else {
-						target.body.requirements[position - target.parameter_count].0 as usize
-					};
-					&target.body.locals[index]
+				let blocks = self.mode(target.body.is_async);
+				let arguments = self.function_arguments(function, arguments);
+				return Call {
+					blocks,
+					..Call::new(Callee::Function(FunctionId(function.0)), arguments)
 				};
-				let arguments = self.user_arguments(
-					arguments,
-					|position| parameter(position).writes_through,
-					|position| parameter(position).value_type,
-					|position| parameter(position).dependent.as_deref(),
-				);
-				return Call::new(Callee::Function(FunctionId(function.0)), arguments);
-			}
-			checked::Callee::Builtin(builtin) => {
-				let callee = Callee::Builtin(match builtin {
-					ConsoleLog => fa_ir::Builtin::ConsoleLog,
-					ConsoleError => fa_ir::Builtin::ConsoleError,
-					ArrayPush => fa_ir::Builtin::ArrayPush,
-					ArrayInsert => fa_ir::Builtin::ArrayInsert,
-					ArrayDelete => fa_ir::Builtin::ArrayDelete,
-					ArrayTake => fa_ir::Builtin::ArrayTake,
-					ArrayPop => fa_ir::Builtin::ArrayPop,
-					ArraySort => fa_ir::Builtin::ArraySort,
-					ArraySwap => fa_ir::Builtin::ArraySwap,
-					ArrayReverse => fa_ir::Builtin::ArrayReverse,
-					TablePut => fa_ir::Builtin::TablePut,
-					TableTake => fa_ir::Builtin::TableTake,
-				});
-				if builtin.changes_array() {
-					let (receiver, rest) = arguments.split_first().expect("array receiver");
-					let place = self.project(receiver, Projection::Place);
-					let item = match receiver.value_type {
-						Type::Table(id) => Some(self.context.types.table_item(id)),
-						ty => self.context.types.array_item(ty),
-					};
-					let mut arguments = vec![Operand::Place(place)];
-					arguments.extend(self.operands(rest, false, item));
-					return Call::new(callee, arguments);
-				}
-				callee
 			}
 		};
-		let arguments = self.operands(arguments, matches!(callee, Callee::Builtin(_)), None);
-		Call::new(callee, arguments)
+		let blocks = self.mode(builtin.can_wait());
+		let callee = match builtin {
+			ConsoleLog => fa_ir::Builtin::ConsoleLog,
+			ConsoleError => fa_ir::Builtin::ConsoleError,
+			ArrayPush => fa_ir::Builtin::ArrayPush,
+			ArrayInsert => fa_ir::Builtin::ArrayInsert,
+			ArrayDelete => fa_ir::Builtin::ArrayDelete,
+			ArrayTake => fa_ir::Builtin::ArrayTake,
+			ArrayPop => fa_ir::Builtin::ArrayPop,
+			ArraySort => fa_ir::Builtin::ArraySort,
+			ArraySwap => fa_ir::Builtin::ArraySwap,
+			ArrayReverse => fa_ir::Builtin::ArrayReverse,
+			TablePut => fa_ir::Builtin::TablePut,
+			TableTake => fa_ir::Builtin::TableTake,
+			TaskCancel => fa_ir::Builtin::TaskCancel,
+			TaskFirst => fa_ir::Builtin::TaskFirst,
+			TaskFirstFailed => fa_ir::Builtin::TaskFirstFailed,
+			TaskYield => fa_ir::Builtin::TaskYield,
+			Sleep => fa_ir::Builtin::Sleep,
+		};
+		let arguments = match builtin {
+			ConsoleLog | ConsoleError => self.operands(arguments, true, None),
+			TaskYield | Sleep => self.operands(arguments, false, None),
+			_ => {
+				let (receiver, rest) = arguments.split_first().expect("a place");
+				let place = self.project(receiver, Projection::Place);
+				let item = match receiver.value_type {
+					Type::Table(id) => Some(self.context.types.table_item(id)),
+					ty => self.context.types.array_item(ty),
+				};
+				let mut arguments = vec![Operand::Place(place)];
+				arguments.extend(self.operands(rest, false, item));
+				arguments
+			}
+		};
+		Call {
+			blocks,
+			..Call::new(Callee::Builtin(callee), arguments)
+		}
 	}
 
 	/// The operands of an operation, or the parts that a collection of `item` stores.

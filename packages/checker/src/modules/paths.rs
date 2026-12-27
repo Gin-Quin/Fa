@@ -17,6 +17,8 @@ pub(crate) enum Reference {
 	Value(Name),
 	Function(FunctionId),
 	Type(usize),
+	/// The function `std.time.sleep`.
+	Sleep,
 }
 
 /// A forward alias can hide a prelude name. Exhaust local declarations
@@ -36,8 +38,8 @@ impl Modules<'_> {
 
 	fn namespace(&self, symbol: Symbol) -> bool {
 		match symbol {
-			Symbol::Refused | Symbol::Later(_) => false,
-			Symbol::Folder(_) | Symbol::Standard => true,
+			Symbol::Refused | Symbol::Later(_) | Symbol::Sleep => false,
+			Symbol::Folder(_) | Symbol::Standard | Symbol::Time => true,
 			Symbol::Declaration(name) => self.namespaces.contains_key(&name),
 		}
 	}
@@ -45,6 +47,10 @@ impl Modules<'_> {
 	pub fn names_namespace(&self, text: &str) -> bool {
 		self.path_root(text, None)
 			.is_some_and(|symbol| self.namespace(symbol))
+	}
+
+	pub fn names_sleep(&self, text: &str) -> bool {
+		self.resolve(text) == Some(Symbol::Sleep)
 	}
 
 	fn inside(&self, namespace: usize) -> bool {
@@ -60,7 +66,13 @@ impl Modules<'_> {
 
 	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
 		match symbol {
-			Symbol::Refused | Symbol::Later(_) => None,
+			Symbol::Refused | Symbol::Later(_) | Symbol::Sleep => None,
+			Symbol::Time if name == "sleep" => Some(Symbol::Sleep),
+			Symbol::Time => {
+				let is_known = name == "now";
+				is_known.then(|| Symbol::Later(syntax::later("`std.time.now`", 7)))
+			}
+			Symbol::Standard if name == "time" => Some(Symbol::Time),
 			Symbol::Standard => {
 				let feature = match name {
 					"package" => "`std.package`",
@@ -68,6 +80,7 @@ impl Modules<'_> {
 					"develop" => "`std.develop`",
 					"test" => "`std.test`",
 					"c" => "`std.c`",
+					"concurrency" => "`std.concurrency`",
 					_ => return None,
 				};
 				Some(Symbol::Later(syntax::later(feature, 7)))
@@ -239,6 +252,9 @@ impl<'tree> Checker<'tree> {
 		if symbol == Symbol::Refused {
 			return None;
 		}
+		if symbol == Symbol::Sleep {
+			return Some(Some((Reference::Sleep, len)));
+		}
 		if let Symbol::Declaration(declaration) = symbol
 			&& !self.modules.namespace(symbol)
 		{
@@ -301,7 +317,14 @@ impl<'tree> Checker<'tree> {
 	pub fn referenced_path(&self, body: Option<&Body>, operands: &[usize]) -> Option<Option<Name>> {
 		match self.path(body, operands, None).ok()? {
 			Some((Symbol::Declaration(name), len)) if len == operands.len() => Some(Some(name)),
-			Some((Symbol::Folder(_) | Symbol::Standard | Symbol::Later(_), _)) => None,
+			Some((
+				Symbol::Folder(_)
+				| Symbol::Standard
+				| Symbol::Time
+				| Symbol::Sleep
+				| Symbol::Later(_),
+				_,
+			)) => None,
 			_ => Some(None),
 		}
 	}
@@ -403,7 +426,7 @@ impl<'tree> Checker<'tree> {
 			_ => return false,
 		};
 		let symbol = match self.path(body, operands, Some(index)) {
-			Ok(Some((Symbol::Standard | Symbol::Later(_), _)))
+			Ok(Some((Symbol::Standard | Symbol::Time | Symbol::Sleep | Symbol::Later(_), _)))
 				if pass == AliasPass::Declarations =>
 			{
 				return false;

@@ -124,6 +124,8 @@ pub struct Function {
 /// The code of a function or of the top level, with every value it declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Body {
+	/// The code can wait, and let other tasks run.
+	pub is_async: bool,
 	/// Trailing arguments, resolved from the lexical environment at the call.
 	pub requirements: Vec<LocalId>,
 	/// The caller owns the path returned by this function.
@@ -136,14 +138,20 @@ pub struct Body {
 	pub block: Block,
 	/// The errors that leave the body, `Never` when it cannot fail. A function declares them.
 	pub errors: Type,
+	/// No other code can have cancelled a task of the result.
+	pub(crate) gives_fresh: bool,
 }
 
 impl Function {
+	/// What the body receives, in the order of the arguments.
+	pub fn inputs(&self) -> impl Iterator<Item = &Local> {
+		let inputs = self.body.inputs(self.parameter_count);
+		inputs.map(|input| &self.body.locals[input.0 as usize])
+	}
+
 	/// Whether the body only calls or lends each function that it receives.
 	pub fn lent(&self) -> Vec<bool> {
-		let inputs = self.body.inputs(self.parameter_count);
-		let lent = inputs.map(|input| self.body.locals[input.0 as usize].direct_function);
-		lent.collect()
+		self.inputs().map(|input| input.direct_function).collect()
 	}
 }
 
@@ -190,6 +198,8 @@ pub struct Local {
 	pub dependent: Option<Box<Dependent>>,
 	/// A borrowed argument whose writes are visible to the caller.
 	pub writes_through: bool,
+	/// An input that the caller gives away: the code owns it.
+	pub is_taken: bool,
 	pub name: String,
 	/// A pattern binds a place for the duration of its branch.
 	pub is_binding: bool,
@@ -200,6 +210,25 @@ pub struct Local {
 	/// An iteration binding or reference names a place in this root.
 	pub item_of: Option<LocalId>,
 	pub value_type: Type,
+}
+
+impl Local {
+	/// A local without a name, which only its type describes.
+	pub(crate) fn plain(value_type: Type) -> Self {
+		Self {
+			is_temporary: false,
+			projection: None,
+			dependent: None,
+			writes_through: false,
+			is_taken: false,
+			name: String::new(),
+			is_binding: false,
+			is_capture: false,
+			direct_function: false,
+			item_of: None,
+			value_type,
+		}
+	}
 }
 
 /// How an owned store can obtain its value from a place.
@@ -240,6 +269,8 @@ pub enum Type {
 	Array(ArrayId),
 	Table(TableId),
 	Function(FunctionTypeId),
+	/// The handle of a call that runs beside the others, held by [`Types`].
+	Task(TaskId),
 	Tagged(TaggedId),
 	/// The type of an expression that gives no value.
 	Void,
@@ -511,12 +542,26 @@ impl Field {
 	}
 }
 
+/// The position of a task type in [`Types`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TaskId(u32);
+
+/// What an `await` of the task gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TaskType {
+	pub result: Type,
+	/// `Never` when the call cannot fail. A cancelled task adds an error to its `await` alone.
+	pub errors: Type,
+}
+
 /// Index of a function signature, including the obligations visible at a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FunctionTypeId(pub u32);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionType {
+	/// A call can wait, and let other tasks run.
+	pub is_async: bool,
 	/// The caller formats any printable arguments as one line for a console function.
 	pub(crate) prints_arguments: bool,
 	/// The final formal is an array assembled by the caller.
@@ -590,6 +635,7 @@ pub struct Types {
 	unions: Interner<Vec<Type>>,
 	objects: Interner<(ObjectOrigin, Vec<Field>)>,
 	arrays: Interner<Type>,
+	tasks: Interner<TaskType>,
 	/// Each signature with its identity.
 	functions: Vec<(u64, FunctionType)>,
 	signatures: HashMap<(u64, Option<fa_parser::Name>), Vec<u32>>,
@@ -653,6 +699,7 @@ pub(crate) enum Kind {
 	Set,
 	Map,
 	Function,
+	Task,
 	Object,
 	Tagged(TaggedId),
 	None,
@@ -711,6 +758,14 @@ impl Types {
 		Type::Function(FunctionTypeId(position))
 	}
 
+	pub fn task(&self, id: TaskId) -> TaskType {
+		self.tasks.items[id.0 as usize]
+	}
+
+	pub fn task_type(&mut self, result: Type, errors: Type) -> Type {
+		Type::Task(TaskId(self.tasks.position(TaskType { result, errors })))
+	}
+
 	pub(crate) fn function_identity(&self, id: FunctionTypeId) -> u64 {
 		self.functions[id.0 as usize].0
 	}
@@ -732,6 +787,7 @@ impl Types {
 			Type::Table(id) if id.is_map() => Kind::Map,
 			Type::Table(_) => Kind::Set,
 			Type::Function(_) => Kind::Function,
+			Type::Task(_) => Kind::Task,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
 			Type::Tagged(id) => Kind::Tagged(id),
@@ -876,6 +932,13 @@ impl Types {
 					&& a.result == b.result
 					&& a.errors == b.errors
 					&& a.contract == b.contract
+					&& a.is_async == b.is_async
+			}
+			(Type::Task(expected), Type::Task(given)) => {
+				let (expected, given) = (self.task(expected), self.task(given));
+				(expected.result == Type::Void && given.result == Type::Void
+					|| self.accepts_stored(expected.result, given.result, active))
+					&& self.accepts_pair(expected.errors, given.errors, number_fits, active)
 			}
 			(_, Type::Union(union)) => self
 				.alternatives(union)
@@ -1100,6 +1163,10 @@ impl Types {
 					pending.extend(&signature.parameters);
 					pending.extend([signature.result, signature.errors]);
 				}
+				Type::Task(id) => {
+					let task = self.task(id);
+					pending.extend([task.result, task.errors]);
+				}
 				Type::Union(id) => pending.extend(self.alternatives(id)),
 				Type::Tagged(id) => pending.extend(self.tagged(id).data()),
 				_ => {}
@@ -1118,7 +1185,7 @@ impl Types {
 	}
 
 	pub fn has_destructors(&self) -> bool {
-		!self.destructors.is_empty()
+		!self.destructors.is_empty() || !self.tasks.items.is_empty()
 	}
 
 	pub(crate) fn set_open_error(&mut self, error: Option<Type>) {
@@ -1145,7 +1212,7 @@ impl Types {
 			if !seen.insert(ty) {
 				continue;
 			}
-			if self.destructor(ty).is_some() {
+			if self.destructor(ty).is_some() || matches!(ty, Type::Task(_)) {
 				return Category::Unique;
 			}
 			if self.is_recursive(ty) || self.open_error == Some(ty) {
@@ -1163,11 +1230,41 @@ impl Types {
 				Type::Tagged(id) => pending.extend(self.tagged(id).data()),
 				_ => {}
 			}
-			if category == Category::Structure && self.destructors.is_empty() {
+			if category == Category::Structure && !self.has_destructors() {
 				break;
 			}
 		}
 		category
+	}
+
+	/// Whether a value of the type can hold a task.
+	pub fn holds_task(&self, ty: Type) -> bool {
+		self.reaches_task(ty, true)
+	}
+
+	/// Whether a parameter of the type owns its argument: a task, or what holds one outside any
+	/// resource.
+	pub fn takes(&self, ty: Type) -> bool {
+		self.reaches_task(ty, false)
+	}
+
+	fn reaches_task(&self, ty: Type, through_resources: bool) -> bool {
+		let mut pending = vec![ty];
+		let mut seen = Seen::new();
+		while let Some(ty) = pending.pop().filter(|_| !self.tasks.items.is_empty()) {
+			if !seen.insert(ty) || !through_resources && self.destructor(ty).is_some() {
+				continue;
+			}
+			match ty {
+				Type::Task(_) => return true,
+				Type::Object(id) => pending.extend(self.fields(id).iter().map(|f| f.value_type)),
+				Type::Array(_) | Type::Table(_) => pending.extend(self.collection_item(ty)),
+				Type::Union(id) => pending.extend(self.alternatives(id)),
+				Type::Tagged(id) => pending.extend(self.tagged(id).data()),
+				_ => {}
+			}
+		}
+		false
 	}
 
 	pub fn tagged(&self, id: TaggedId) -> &Tagged {
@@ -2002,6 +2099,16 @@ impl Expression {
 		}
 	}
 
+	/// A constant, or a variable.
+	pub(crate) fn is_settled(&self) -> bool {
+		use ExpressionKind::*;
+		match &self.kind {
+			BigInt(_) | Integer(_) | Float(_) | Boolean(_) | String(_) | None | Local(_) => true,
+			Tag(_, data) => data.is_none(),
+			_ => false,
+		}
+	}
+
 	/// A lambda that only names locals can be built where it is invoked.
 	pub(crate) fn is_direct_closure(&self) -> bool {
 		let ExpressionKind::Closure(_, captures) = &self.kind else {
@@ -2297,6 +2404,17 @@ pub enum ExpressionKind {
 		callee: Callee,
 		arguments: Vec<Expression>,
 	},
+	/// `await` of this call. The other calls of an async function keep the thread.
+	Await(Box<Expression>),
+	/// `start` of this call, of a function or of a closure whose captures are locals. Its type is
+	/// the type of the handle, or `Void` for a detached task.
+	Start(Box<Expression>),
+	/// `await` of the task in this place, which it consumes.
+	Join {
+		task: Box<Expression>,
+		/// The error thrown when the task was cancelled, unless none can have cancelled it.
+		cancelled: Option<Box<Expression>>,
+	},
 	/// A field projection through `?.`. The receiver is evaluated once.
 	/// A read may borrow the field while a store may transfer it.
 	OptionalField {
@@ -2436,11 +2554,38 @@ pub enum Builtin {
 	ArrayReverse,
 	TablePut,
 	TableTake,
+	TaskCancel,
+	/// The position of the first of these tasks to end.
+	TaskFirst,
+	/// The position of the first of these tasks to fail or to be cancelled, or -1.
+	TaskFirstFailed,
+	TaskYield,
+	Sleep,
 }
 
 impl Builtin {
+	/// Other tasks can run before the call ends.
+	pub fn can_wait(self) -> bool {
+		matches!(
+			self,
+			Self::TaskFirst | Self::TaskFirstFailed | Self::TaskYield | Self::Sleep
+		)
+	}
+
 	pub fn changes_array(self) -> bool {
-		!matches!(self, Self::ConsoleLog | Self::ConsoleError)
+		matches!(
+			self,
+			Self::ArrayPush
+				| Self::ArrayInsert
+				| Self::ArrayDelete
+				| Self::ArrayTake
+				| Self::ArrayPop
+				| Self::ArraySort
+				| Self::ArraySwap
+				| Self::ArrayReverse
+				| Self::TablePut
+				| Self::TableTake
+		)
 	}
 }
 

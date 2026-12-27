@@ -27,6 +27,10 @@ enum Symbol {
 	Declaration(Name),
 	Folder(FolderId),
 	Standard,
+	/// The namespace `std.time`.
+	Time,
+	/// The function `std.time.sleep`.
+	Sleep,
 	Later(syntax::Later),
 	/// A recognized declaration whose feature is unavailable in this compiler.
 	Refused,
@@ -347,7 +351,7 @@ impl<'tree> Modules<'tree> {
 	pub fn lookup(&self, name: &str) -> Option<Name> {
 		match self.resolve(name)? {
 			Symbol::Declaration(name) => Some(name),
-			Symbol::Folder(_) | Symbol::Standard | Symbol::Later(_) | Symbol::Refused => None,
+			_ => None,
 		}
 	}
 

@@ -8,7 +8,7 @@ use fa_parser::Name;
 
 use super::{Globals, Stored};
 use crate::check::Checker;
-use crate::checked::{Body, Local, LocalId, ModuleId, Statement, Test, Type, Types, Visit};
+use crate::checked::{Body, Local, LocalId, ModuleId, Statement, Test, Types, Visit};
 use crate::graph::{Node, Uses};
 
 impl Checker<'_> {
@@ -131,7 +131,7 @@ impl Globals {
 			let local = slot.map_or_else(
 				|| {
 					let ty = self.modules[id.0 as usize].module.value_type;
-					body.locals.push(module_slot(ty));
+					body.locals.push(Local::plain(ty));
 					LocalId(body.locals.len() as u32 - 1)
 				},
 				|&(local, _)| local,
@@ -146,22 +146,6 @@ impl Globals {
 			}
 		}
 		early.into_iter().map(|id| self.name_of(id)).collect()
-	}
-}
-
-/// A value that the entry only initializes for the functions that read it.
-pub(crate) fn module_slot(value_type: Type) -> Local {
-	Local {
-		is_temporary: false,
-		projection: None,
-		dependent: None,
-		writes_through: false,
-		name: String::new(),
-		value_type,
-		is_binding: false,
-		is_capture: false,
-		direct_function: false,
-		item_of: None,
 	}
 }
 

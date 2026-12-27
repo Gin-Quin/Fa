@@ -12,12 +12,11 @@ use fa_parser::tokens::TokenKind;
 use fa_parser::{Diagnostic, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{LocalId, MAXIMUM_DEPTH, ModuleId, StoredCode, Target, Type};
+use crate::checked::{Local, LocalId, MAXIMUM_DEPTH, ModuleId, StoredCode, Target, Type};
 use crate::functions::Told;
 use crate::graph::Node;
 use crate::identity::identity;
 use crate::modules::Use;
-use crate::startup::module_slot;
 
 /// The last program without error, by the files of its codebase.
 #[derive(Debug)]
@@ -427,7 +426,7 @@ impl<'tree> Checker<'tree> {
 			if let Some(entry) = self.functions.get_mut(place) {
 				let body = &mut entry.checked.as_mut()?.body;
 				for &module in &node.modules {
-					let mut slot = module_slot(self.globals.module(module).value_type);
+					let mut slot = Local::plain(self.globals.module(module).value_type);
 					slot.writes_through = node.writes.contains(&module);
 					body.locals.push(slot);
 					body.modules

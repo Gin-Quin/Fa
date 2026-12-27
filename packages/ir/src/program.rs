@@ -1763,6 +1763,37 @@ impl Statement {
 		}
 	}
 
+	/// Like a call, a start is a statement or the whole right side of one.
+	pub fn start(&self) -> Option<&Start> {
+		match self {
+			Self::Start(start)
+			| Self::Declare {
+				value: Some(Value::Start(start)),
+				..
+			}
+			| Self::Assign {
+				value: Value::Start(start),
+				..
+			} => Some(start),
+			_ => None,
+		}
+	}
+
+	pub fn start_mut(&mut self) -> Option<&mut Start> {
+		match self {
+			Self::Start(start)
+			| Self::Declare {
+				value: Some(Value::Start(start)),
+				..
+			}
+			| Self::Assign {
+				value: Value::Start(start),
+				..
+			} => Some(start),
+			_ => None,
+		}
+	}
+
 	/// A call is a statement or the whole right side of one.
 	pub fn call(&self) -> Option<&Call> {
 		match self {

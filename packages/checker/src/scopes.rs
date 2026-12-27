@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap as HashMap;
 use fa_parser::{Name, SourceSpan};
 
 use crate::access::AccessState;
-use crate::checked::{FieldPath, LocalId, ModuleId, ObjectId, Type};
+use crate::checked::{Expression, FieldPath, LocalId, ModuleId, ObjectId, Type};
 use crate::contracts::Contract;
 use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
 use crate::field_facts::Observation;
@@ -179,6 +179,12 @@ struct LexicalScope<'tree> {
 
 #[derive(Clone)]
 pub struct Body<'tree> {
+	/// An async context: the code can use `await`.
+	pub is_async: bool,
+	/// The code uses it.
+	pub waits: bool,
+	/// The call that `start` gives to a task.
+	pub started: Option<Box<Started>>,
 	pub(crate) access: Box<AccessState>,
 	pub locals: Vec<LocalState<'tree>>,
 	/// The body reads a shared value through one local for the duration of a call.
@@ -199,6 +205,8 @@ pub struct Body<'tree> {
 	pub observations: Vec<Observation>,
 	/// A non-escaping local function reads these captures at each call.
 	pub borrowed_captures: HashMap<LocalId, Vec<LocalId>>,
+	/// The closures that each use builds again: of the local functions, and of the lent arguments.
+	pub closures: HashMap<LocalId, Expression>,
 	/// The functions captured by each local function.
 	pub captured_functions: HashMap<LocalId, Vec<LocalId>>,
 	pub literal_parts: LiteralParts,
@@ -223,10 +231,24 @@ pub struct Body<'tree> {
 	pub declared_errors: Option<Type>,
 	/// The errors that leave the body so far.
 	pub errors: Type,
+	/// A `return` gave a task that other code may have cancelled.
+	pub returns_received: bool,
 	/// What covers a failure at the point reached.
 	pub cover: Option<Cover>,
 	/// A nested body proves its own guarantees, including those from an expected type.
 	pub lambda: Option<Box<(usize, Contract)>>,
+}
+
+/// What the task of a started call does later, and its caller does not.
+#[derive(Clone)]
+pub struct Started {
+	/// The written call. Its arguments are inside, so none has the same span.
+	pub span: SourceSpan,
+	pub errors: Type,
+	/// The places that the task changes.
+	pub writes: Vec<(LocalId, FieldPath)>,
+	/// The call never completes.
+	pub is_endless: bool,
 }
 
 /// What covers a failing call or a `throw`.
@@ -244,6 +266,9 @@ pub enum Cover {
 impl<'tree> Body<'tree> {
 	pub fn new(return_rule: ReturnRule) -> Self {
 		Body {
+			is_async: false,
+			waits: false,
+			started: None,
 			access: Box::default(),
 			locals: Vec::new(),
 			modules: Vec::new(),
@@ -256,6 +281,7 @@ impl<'tree> Body<'tree> {
 			facts: Facts::new(),
 			observations: Vec::new(),
 			borrowed_captures: HashMap::default(),
+			closures: HashMap::default(),
 			captured_functions: HashMap::default(),
 			literal_parts: LiteralParts::default(),
 			literal_tests: Vec::new(),
@@ -270,8 +296,25 @@ impl<'tree> Body<'tree> {
 			bare_return: None,
 			declared_errors: None,
 			errors: Type::Never,
+			returns_received: false,
 			cover: None,
 			lambda: None,
+		}
+	}
+
+	/// The task that runs the call written here, if `start` gives it to one.
+	pub fn starting(&mut self, call: SourceSpan) -> Option<&mut Started> {
+		self.started.as_deref_mut().filter(|task| task.span == call)
+	}
+
+	/// Nothing after a call of type `Never` runs, except in the caller of a task.
+	pub fn stops_at(&mut self, result: Type, call: SourceSpan) {
+		if result != Type::Never {
+			return;
+		}
+		match self.starting(call) {
+			Some(task) => task.is_endless = true,
+			None => self.facts.never_reached(),
 		}
 	}
 
@@ -515,6 +558,12 @@ impl<'tree> Body<'tree> {
 
 	pub fn local(&self, local: LocalId) -> Option<&LocalState<'tree>> {
 		self.locals.get(local.0 as usize)
+	}
+
+	/// The code of a function that its uses build again.
+	pub(crate) fn closure(&self, local: LocalId) -> Option<&Expression> {
+		let is_direct = self.local(local).is_some_and(|state| state.direct_function);
+		self.closures.get(&local).filter(|_| is_direct)
 	}
 
 	/// A function used as a value has an immutable environment, which can

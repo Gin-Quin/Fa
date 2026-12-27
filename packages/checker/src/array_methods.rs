@@ -362,6 +362,10 @@ impl<'tree> Checker<'tree> {
 			}
 			values.insert(0, position);
 		}
+		let is_fresh = values
+			.iter()
+			.all(|value| self.is_fresh(body, &value.expression));
+		let is_fresh = is_fresh && self.holds_fresh(body, local);
 		let result = match (method, ty) {
 			// The active engines ignore a storage hint, once its argument has run.
 			(Change::Reserve, _) => None,
@@ -388,6 +392,9 @@ impl<'tree> Checker<'tree> {
 			return Some(Value::stopped(statements, call.effects, span));
 		}
 		self.check_change(body, local, &path, span, change)?;
+		if is_fresh {
+			body.facts.receive(local, false);
+		}
 		if !matches!(method, Change::Reserve | Change::Sort | Change::Reverse) {
 			self.change_fields(body, local, &path, FieldChange::Contents, span);
 			if let Some(slot) = self.length_slot(body, local, &path, ty, span) {

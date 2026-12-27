@@ -716,7 +716,7 @@ The interpreter verifies the error as any store: when it enters the `error` of a
 
 A **task** runs one call beside the others. All tasks share one thread and take turns: a task keeps the thread until it waits or ends. The entry, or a test, is the **root** task.
 
-**`start f(a, b)` creates a task.** The arguments are read, copied, moved or lent at once, by the contract of the parameters. A [lent place](../conformance/ir/level-5/loans.ir) stays lent until the task ends. The body runs from the first turn of the task. `f` is any function, async or not. `finalize g` names the destructor of a result that nobody takes.
+**`start f(a, b)` creates a task.** The arguments are read, copied, moved or lent at once, by the contract of the parameters. A scalar given to a read-only parameter is copied: a number, a Boolean, a string, an enumeration or a union of these. Any other [lent place](../conformance/ir/level-5/loans.ir) stays lent until the task ends. The body runs from the first turn of the task. `f` is any function, async or not. `finalize g` names the destructor of a result that nobody takes.
 
 **An awaited call is a plain call.** `call f(a)` of an async function runs its body in the same task. It changes no turn unless the body really waits: a [wait for a task that has ended](../conformance/ir/level-5/turns.ir) goes on at once. Each wait of the callee is a wait of all its callers.
 
@@ -727,10 +727,10 @@ Every engine gives the turns in the same order, so a program without a clock pri
 1. A new task, and a task whose wait has ended, go to the end of the **ready** queue.
 2. A task that yields goes to the end of the **yielded** queue.
 3. A sleep ends at the time of its call plus its duration. Before each turn, the tasks whose sleep has ended become ready, by end time then by order of the calls.
-4. The next turn goes to the first ready task. It goes to the first yielded task when none is ready, or once 16 ready tasks in a row [have run while it waited](../conformance/ir/level-5/yielded-share.ir).
+4. The next turn goes to the first ready task. It goes to the first yielded task when none is ready, or once 16 ready turns in a row [have passed while a task stood in the yielded queue](../conformance/ir/level-5/yielded-share.ir).
 5. When no task is ready or yielded, the thread sleeps until the first end time. There is always one: a task can only wait for a task it owns, so tasks never wait for each other.
 
-The end of a task makes the task that waits for it ready. A task keeps the way it ended, and its rank among the ends, after its outcome is taken. A handle has one owner, so there is one such task at most. `task.first` and `task.first_failed` wait once for the whole array, and only the end that decides their answer makes them ready.
+The end of a task makes the task that waits for it ready. A task keeps the way it ended, and its rank among the ends, after its outcome is taken or cancelled. A handle has one owner, so there is one such task at most. `task.first` and `task.first_failed` wait once for the whole array, and only the end that decides their answer makes them ready.
 
 `task.turn` yields when the current turn has lasted more than 4 milliseconds. The interpreter has no clock: its time advances by a microsecond at each `task.turn`, and jumps to the end of the first sleep when no task can run.
 
@@ -740,7 +740,7 @@ The end of a task makes the task that waits for it ready. A task keeps the way i
 
 | State | Effect |
 | --- | --- |
-| Ended, its outcome not taken | Destroys the result with the destructor of its `start`. The task becomes cancelled. |
+| Ended, its outcome not taken | Destroys the result at once with the destructor of its `start`. The task becomes cancelled. |
 | Cancelled, or its outcome taken | None |
 | Before its first turn | Its body never runs. The [arguments it owns](../conformance/ir/level-5/cancel-before-first-turn.ir) are destroyed by the registrations that open the body of its function: each `defer_drop` of a parameter, before any other statement. |
 | Waits | Leaves its calls from the innermost one, as a `return` leaves a block: the [registered drops](../conformance/ir/level-5/cancel-waiting.ir) run and no handler does. |

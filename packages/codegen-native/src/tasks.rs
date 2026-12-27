@@ -258,7 +258,8 @@ impl Writer<'_, '_> {
 		let function = self.module.program.function(start.function);
 		let given = [Some(&function.result), function.errors.as_ref()];
 		let sizes = (given.iter().flatten()).map(|value_type| Layout::of(value_type).size);
-		let size = sizes.max().expect("a result");
+		// The status of a failure is the address of its error, even of one without data.
+		let size = (sizes.max().expect("a result")).max(u64::from(given[1].is_some()));
 		let functions = [
 			self.release_of(given[0])?,
 			self.release_of(given[1])?,

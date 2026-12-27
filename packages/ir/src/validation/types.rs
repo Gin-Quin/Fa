@@ -47,6 +47,7 @@ impl Validator<'_, '_> {
 			None => *result == Type::Void,
 			Some(operand) => {
 				let given = self.stored(operand);
+				self.check_handle(operand, result);
 				result.has_values() && given.is_none_or(|given| fits(result, &given, Some(operand)))
 			}
 		};
@@ -454,6 +455,11 @@ impl Validator<'_, '_> {
 		is_lent: bool,
 		rule: Rule,
 	) {
+		if let Some((_, value_type)) = expected
+			&& !is_lent
+		{
+			self.check_handle(argument, value_type);
+		}
 		if let (Some(given), Some((name, value_type))) = (given, expected)
 			&& (!fits(value_type, &given, Some(argument))
 				|| (is_lent && !value_type.accepts_loan(&given)))
@@ -603,6 +609,9 @@ impl Validator<'_, '_> {
 			Value::Closure(id, captures) => self.closure(*id, captures),
 			Value::Use(operand) => {
 				let given = self.stored(operand);
+				if let Some(target) = &target {
+					self.check_handle(operand, target);
+				}
 				if let Some(given) = given.as_ref().filter(|given| !given.has_values()) {
 					self.report(Rule::OperandTypes, format!("cannot use a {given} operand"));
 				}

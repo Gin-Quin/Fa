@@ -419,14 +419,7 @@ impl Validator<'_, '_> {
 	/// Only record fields can leave an individually assignable hole.
 	/// A last use through an index consumes its containing collection.
 	fn consume_place(&mut self, source: &Place) {
-		let mut field = source.clone();
-		if let Some(index) = field
-			.path
-			.iter()
-			.position(|s| !matches!(s, PathStep::Position(_) | PathStep::Shared { .. }))
-		{
-			field.path.truncate(index);
-		}
+		let field = consumed(source);
 		if field.path.is_empty() {
 			self.consume(source.local);
 		} else if !self
@@ -456,16 +449,18 @@ impl Validator<'_, '_> {
 				self.consume_place(place);
 				value_type
 			}
-			Operand::Copy(place) | Operand::Place(place) => {
-				let value_type = self.place(place, false);
-				if (value_type.iter().flat_map(Type::alternatives))
-					.any(|ty| matches!(ty, Type::Task(_)))
-				{
-					self.report(Rule::Ownership, "a task has a single handle, which moves");
-				}
-				value_type
-			}
+			Operand::Copy(place) | Operand::Place(place) => self.place(place, false),
 			_ => self.operand(operand),
+		}
+	}
+
+	/// Only a move gives a task to a place that can hold one.
+	pub(super) fn check_handle(&mut self, operand: &Operand, target: &Type) {
+		let is_task = |ty: &Type| matches!(ty, Type::Task(_));
+		if matches!(operand, Operand::Copy(_) | Operand::Place(_))
+			&& target.alternatives().iter().any(is_task)
+		{
+			self.report(Rule::Ownership, "a task has a single handle, which moves");
 		}
 	}
 
@@ -476,7 +471,7 @@ impl Validator<'_, '_> {
 		arguments: &[Operand],
 		parameters: impl Iterator<Item = Ownership>,
 	) {
-		let mut borrowed = HashSet::default();
+		let mut borrowed: Vec<Place> = Vec::new();
 		for (argument, mode) in arguments.iter().zip(parameters) {
 			match (mode, argument) {
 				(
@@ -496,12 +491,12 @@ impl Validator<'_, '_> {
 						if mode == Ownership::Mutable {
 							self.write_through(&part.place);
 						}
-						borrowed.insert(self.owners.root(part.place.local));
+						borrowed.push(self.owners.resolve(&part.place).into_owned());
 					}
 				}
 				(Ownership::Mutable, Operand::Borrow(place)) => {
 					self.write_through(place);
-					borrowed.insert(self.owners.root(place.local));
+					borrowed.push(self.owners.resolve(place).into_owned());
 				}
 				(Ownership::Mutable, _) => {
 					self.report(
@@ -512,17 +507,38 @@ impl Validator<'_, '_> {
 				(Ownership::Borrowed, Operand::Move(_)) => {
 					self.report(Rule::Ownership, "cannot move into a borrowed parameter");
 				}
+				(Ownership::Borrowed, Operand::Place(place))
+					if (place.value_type(self.function)).is_some_and(Type::is_immediate) => {}
 				(Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place)) => {
-					borrowed.insert(self.owners.root(place.local));
+					borrowed.push(self.owners.resolve(place).into_owned());
 				}
-				(Ownership::Owned, Operand::Move(place)) if borrowed.contains(&place.local) => {
-					self.report(
-						Rule::Ownership,
-						"cannot borrow and move the same owner in a call",
-					);
+				(Ownership::Owned, Operand::Move(place)) => {
+					let moved = consumed(place);
+					let is_lent = borrowed.iter().any(|lent| {
+						lent.local == moved.local
+							&& (lent.path.starts_with(&moved.path)
+								|| moved.path.starts_with(&lent.path))
+					});
+					if is_lent {
+						self.report(
+							Rule::Ownership,
+							"cannot borrow and move the same owner in a call",
+						);
+					}
 				}
 				_ => {}
 			}
 		}
 	}
+}
+
+/// What a move leaves without a value: a field, or the whole collection of an item.
+fn consumed(source: &Place) -> Place {
+	let mut place = source.clone();
+	let is_field =
+		|step: &PathStep| matches!(step, PathStep::Position(_) | PathStep::Shared { .. });
+	if let Some(index) = place.path.iter().position(|step| !is_field(step)) {
+		place.path.truncate(index);
+	}
+	place
 }

@@ -1,0 +1,12 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Array<Int53> = array(1)
+	local second: Array<Int53> = array(2)
+	local holder: { count: Int53, first: Array<Int53>, second: Array<Int53> } = record(3, move(first), move(second))
+	call use(holder.count, holder.second, move(holder.first))
+}
+
+function use(count: Int53, lent: Array<Int53>, own taken: Array<Int53>): Void {
+}

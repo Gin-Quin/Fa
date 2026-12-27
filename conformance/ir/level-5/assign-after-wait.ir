@@ -1,0 +1,36 @@
+-- prints: { x = 7, y = 9 }
+-- prints: [[1, 2], [3, 7]]
+-- The value is computed first, and the place is the one that exists then.
+file "assign-after-wait.fa"
+entry main
+
+async function main(): Void {
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local task: Task<Void> = start replace(borrow(point))
+	point.x = call finish(task)
+	call console.log(point)
+	local first: Array<Int53> = array(0)
+	local rows: Array<Array<Int53>> = array(move(first))
+	local other: Task<Void> = start refill(borrow(rows))
+	call task.yield()
+	rows[1][1] = call finish(other)
+	call console.log(rows)
+}
+
+async function finish(task: Task<Void>): Int53 {
+	call task.wait(task)
+	return 7
+}
+
+async function replace(mut point: { x: Int53, y: Int53 }): Void {
+	call task.yield()
+	point = record(8, 9)
+}
+
+async function refill(mut rows: Array<Array<Int53>>): Void {
+	call task.yield()
+	call task.yield()
+	local first: Array<Int53> = array(1, 2)
+	local second: Array<Int53> = array(3, 4)
+	rows = array(move(first), move(second))
+}

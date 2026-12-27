@@ -1,0 +1,56 @@
+-- prints: child waits
+-- prints: close child
+-- prints: the drop goes on
+-- prints: child true starter false
+-- prints: close starter
+-- prints: starter true
+-- A drop that runs is a part of its task: it cannot end this task again, nor the one that started
+-- it before the end of the turn.
+file "cancel-from-drops.fa"
+module 0: Array<Task<Void>>
+entry main
+
+async function main(): Void {
+	local tasks: Array<Task<Void>> = array()
+	expose tasks as module 0
+	defer_drain()
+	local starter: Task<Void> = start starts()
+	call array.push(tasks, move(starter))
+	call task.yield()
+	call task.yield()
+	call task.cancel(tasks[1])
+	local child: Boolean = call task.is_cancelled(tasks[1])
+	local early: Boolean = call task.is_cancelled(tasks[0])
+	call console.log("child", child, "starter", early)
+	call task.wait(tasks[0])
+	local late: Boolean = call task.is_cancelled(tasks[0])
+	call console.log("starter", late)
+}
+
+async function starts(): Void {
+	local name: String = "starter"
+	defer_drop(name, close)
+	local child: Task<Void> = start waits()
+	mut tasks: Array<Task<Void>> = module 0
+	call array.push(tasks, move(child))
+	call time.sleep(100000)
+}
+
+async function waits(): Void {
+	local name: String = "child"
+	defer_drop(name, cancel_both)
+	call console.log("child waits")
+	call time.sleep(100000)
+}
+
+function cancel_both(name: String): Void {
+	call console.log("close", name)
+	mut tasks: Array<Task<Void>> = module 0
+	call task.cancel(tasks[1])
+	call task.cancel(tasks[0])
+	call console.log("the drop goes on")
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}

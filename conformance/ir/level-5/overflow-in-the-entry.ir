@@ -1,0 +1,25 @@
+-- prints: falls
+-- stderr: stop: stack overflow
+-- exit: 101
+-- The program ends at once: the detached task has no turn.
+file "overflow-in-the-entry.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	start note("unreachable")
+	call console.log("falls")
+	local result: Int53 = call down(0)
+	call console.log(result)
+}
+
+function note(text: String): Void {
+	call console.log(text)
+}
+
+function down(level: Int53): Int53 {
+	local next: Int53 = add(level, 1)
+	local below: Int53 = call down(next)
+	local result: Int53 = add(below, 1)
+	return result
+}

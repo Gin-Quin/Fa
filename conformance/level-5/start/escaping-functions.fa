@@ -11,12 +11,13 @@ async function kept = (tag: String): Show => {
 	function plain = (item: Integer): String => "{text}{item}"
 	function generic = <Item>(item: Item): String => "{text}{item}"
 	text = "late"
-	let other = start plain(4)
+	let kept = plain
+	let other = start kept(4)
 	let another = start generic("g")
 	console.log("kept {await other} {await another}")
-	plain
+	kept
 }
--- awaited at once (review 1): the task reads its environment until then
+-- a task awaited at once reads the variables of the function that starts it
 type Later = async (Integer) => String
 async function immediate = (tag: String): Later => {
 	let text = "{tag}!"

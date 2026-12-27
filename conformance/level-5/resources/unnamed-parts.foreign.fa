@@ -1,0 +1,16 @@
+-- What a pattern does not name ends with the call that owns the argument.
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Holder = { task: Task<Ticket>, name: String }
+async function make = (value: Integer): Ticket => Ticket { value }
+function skip = ({ name }: Holder) => console.log(name)
+async function run = () => {
+	let task = start make(1)
+	await Task.yield()
+	await Task.yield()
+	skip(Holder { task, name = "first" })
+	console.log("end")
+}
+await run()
+-- prints: first
+-- prints: drop 1
+-- prints: end

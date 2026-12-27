@@ -1,0 +1,7 @@
+-- The rest of a pattern copies the parts that the pattern does not name, so it cannot hold a task.
+type Pair = { first: Task<Integer>, second: Task<Integer>, label: String }
+function split = ({ first, ...others }: Pair): Array<Task<Integer>> => { -- error: MEM003
+	console.log(others.label)
+	[first, others.second]
+}
+function all = ([...tasks]: Array<Task<Integer>>): Array<Task<Integer>> => tasks -- error: MEM003

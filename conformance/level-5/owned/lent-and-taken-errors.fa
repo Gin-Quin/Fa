@@ -13,9 +13,9 @@ function borrowedAlias = (holder: Holder): Integer => {
 	read(view, holder) -- error: REF013
 }
 function borrowedReceiver = (holder: Holder): Integer => {
-	holder.count(holder.tasks) -- error: MEM002
+	holder.count(holder.tasks) -- error: REF013
 }
 type Outer = { holder: Holder, count: Integer }
 function nestedReceiver = (outer: Outer): Integer => {
-	outer.holder.count(outer.holder.tasks) -- error: MEM002
+	outer.holder.count(outer.holder.tasks) -- error: REF013
 }

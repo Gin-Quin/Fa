@@ -4,15 +4,12 @@ async function show = (items: Array<String>) => {
 	await Task.yield()
 	console.log(items.length)
 }
-async function run = () => {
-	let clearing = start clear()
-	let showing = start show(copy names)
-	console.log("before", names.length)
-	await showing
-	await clearing
-	if names.length > 0 { console.log(names[0]) } else { console.log("empty") }
-}
-await run()
+let clearing = start clear()
+let showing = start show(copy names)
+console.log("before", names.length)
+await showing
+await clearing
+if names.length > 0 { console.log(names[0]) } else { console.log("empty") }
 -- prints: before 2
 -- prints: 2
 -- prints: empty

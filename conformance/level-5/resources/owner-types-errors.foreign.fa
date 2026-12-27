@@ -27,10 +27,13 @@ function applyItem = <Item>(callback: (value: Item) => Void, value: Item): Void 
 applyItem<Task<Integer> | Resource>(last, Resource { value = 2 }) -- error: E-TYPE-1
 let viaExplicit: (value: Task<Integer> | Resource) => Void =
 	hold<Task<Integer> | Resource> -- error: E-TYPE-1
--- a generic `reduce`'s step, given a function that owns its accumulator
+-- not even through an alias
+type Callback<Item> = (value: Item) => Void
+let viaAlias: Callback<Task<Integer> | Resource> = last -- error: E-TYPE-1
+-- `reduce` gives its accumulator to the step, which a generic function type borrows
 async function compute = (): Integer => 1
 function combine = <Item>(items: Array<Integer>, make: () => Item, step: (Item, Integer) => Item): Item =>
-	items.reduce(step, make())
+	items.reduce(step, make()) -- error: E-TYPE-1
 function next = (_accumulator: Task<Integer>, _item: Integer): Task<Integer> => start compute()
 let combined = combine([1], () => start compute(), next) -- error: E-TYPE-1
 -- the workarounds: a lambda calling the function, a reader for a lent item

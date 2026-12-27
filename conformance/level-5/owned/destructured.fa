@@ -36,20 +36,6 @@ console.log(await labeled(Labeled { task = start compute(5), label = none }) cat
 console.log(await labeled(Labeled { task = start compute(6), label = "given" }) catch _ => 0) -- prints: given
 -- prints: 7
 
--- a rest: the fields the pattern doesn't name, owned by the rest
-type Pair = { first: Task<Integer>, second: Task<Integer>, label: String }
-function split = ({ first, ...others }: Pair): Array<Task<Integer>> => {
-	console.log(others.label)
-	[first, others.second]
-}
-function pair = (value: Integer): Pair => Pair {
-	first = start compute(value)
-	second = start compute(value + 1)
-	label = "rest"
-}
-console.log(try await Task.all(split(pair(7)))) -- prints: rest
--- prints: [8, 9]
-
 -- a field the pattern doesn't bind is dropped by the function
 type Unbound = { kept: Task<Integer>, dropped: Task<Integer> }
 function keepOne = ({ kept }: Unbound): Task<Integer> => kept
@@ -101,8 +87,6 @@ function apply = (choose: (Tasks) => Task<Integer>): Task<Integer> =>
 	choose((start compute(60), start compute(61)))
 console.log(await apply(((_first, second): Tasks): Task<Integer> => second) catch _ => 0) -- prints: 62
 
--- an array pattern binds no item (it could fail): its rest is the whole array
-function all = ([...tasks]: Array<Task<Integer>>): Array<Task<Integer>> => tasks
-console.log(try await Task.all(all([start compute(70), start compute(71)]))) -- prints: [71, 72]
+-- an array pattern without items
 function empty = ([]: Array<Task<Integer>>): Integer => 0
 console.log(empty([start compute(72)])) -- prints: 0

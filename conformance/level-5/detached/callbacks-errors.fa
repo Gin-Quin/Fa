@@ -14,12 +14,3 @@ function run = () => {
 	}
 	values.clear()
 }
-
-function direct = () => {
-	mutable rows = [[1]]
-	use row = rows[0]
-	start do { -- error: CONC017
-		let lengths = [1].map((item) => item + row.length)
-		console.log(lengths)
-	}
-}

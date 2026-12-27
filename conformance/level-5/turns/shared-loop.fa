@@ -13,7 +13,7 @@ async function clear = () mutates names => {
 async function read = () => {
 	mutable seen = 0
 	for name in names {
-		for round in 0..200 { seen += busy(20000 + round) %% 2 + name.length }
+		for round in 0..5000 { seen += busy(20 + round %% 2) %% 2 + name.length }
 	}
 	console.log("read", seen > 0)
 }

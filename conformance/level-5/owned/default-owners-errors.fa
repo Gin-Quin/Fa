@@ -1,0 +1,4 @@
+-- A default cannot give a task that another parameter already owns.
+function given_by_default = (task: Task<Integer>, other: Task<Integer> = task) => { -- error: MEM002
+	other.cancel()
+}

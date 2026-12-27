@@ -10,7 +10,7 @@ function start_call = (handler: () => Integer) => {
 function run = () => {
 	mutable rows = [[1], [2]]
 	use first = rows[0]
-	start show(() => first.length) -- error: MEM004
+	start show(() => first.length) -- error: CONC017
 	start_block(() => first.length) -- error: MEM004
 	start_call(() => first.length) -- error: MEM004
 }

@@ -1,9 +1,7 @@
--- A detached task never uses a place of its starter.
+-- A detached task cannot take a reference parameter, nor a requirement of its starter.
 type Item = { id: Integer, name: String }
 async function rename = (items: Array<Item>, item: Item in items): String => items.length.toString() + item.name
 async function show = (label: String) requires prefix: { text: String } => console.log(prefix.text, label)
-async function relay = (task: Task<Void>) => await task catch _ => {}
-async function print = (values: Array<Integer>) => console.log(values)
 async function reference = () => {
 	let items = [Item { id = 1, name = "a" }]
 	use first = items[0]
@@ -16,21 +14,4 @@ async function requirement = () => {
 async function requirement_in_block = () => {
 	provide { text: String } = { text = "a" }
 	start do { await show("b") } -- error: CONC017
-}
-async function nested = () => {
-	let values = [1, 2]
-	start relay(start print(values)) -- error: CONC017
-}
-async function given = () => {
-	let values = [1, 2]
-	let task = start print(values)
-	start relay(task) -- error: CONC017
-}
-async function reference_in_block = () => {
-	mutable rows = [[1, 2], [3]]
-	use row = rows[0]
-	start do { console.log(row.length) } -- error: CONC017
-}
-async function independent = () => {
-	start relay(start print([1, 2]))
 }

@@ -1,0 +1,18 @@
+-- A record given as a smaller type is lent for the call only, so a returned task cannot use it. The same
+-- holds for the list of a variadic parameter.
+type List = { values: Array<Integer> }
+type Named = { label: String, values: Array<Integer> }
+async function count = (item: List): Integer => item.values.length
+async function sum = (values: Array<Integer>): Integer => values.length
+function launch = (item: List): Task<Integer> => start count(item)
+function gathered = (...values: Integer): Task<Integer> => start sum(values)
+async function run = () => {
+	let item = Named { label = "kept", values = [] }
+	let task = launch(item) -- error: CONC018
+	console.log(await task)
+	let listed = gathered(1, 2) -- error: CONC018
+	console.log(await listed)
+	let smaller: List = item
+	console.log(await launch(smaller))
+}
+await run()

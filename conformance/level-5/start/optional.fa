@@ -3,6 +3,10 @@ function defaultSuffix = (): String => {
 	console.log("default")
 	"!"
 }
+function argument = (): Integer => {
+	console.log("argument")
+	7
+}
 type Box = {
 	name: String
 	async function describe = (self, suffix: String = defaultSuffix()): String => self.name + suffix
@@ -21,12 +25,7 @@ async function check = (box: Box?) => {
 	let trimmed: Task<String>? = start text?.trim()
 	if trimmed is not none { console.log(await trimmed) }
 	start box?.describe("detached")
-	let skipped = start box?.tagged(
-		if box is not none { 7 } else {
-			console.log("bad argument")
-			0
-		}
-	)
+	let skipped = start box?.tagged(argument())
 	if skipped is not none { console.log(await skipped) }
 }
 await check(none) -- prints: none
@@ -36,4 +35,5 @@ await check(Box { name = "Ada" })
 -- prints: 3
 -- prints: none
 -- prints: Ada
+-- prints: argument
 -- prints: 7

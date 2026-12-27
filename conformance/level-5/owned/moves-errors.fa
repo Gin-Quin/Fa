@@ -19,9 +19,6 @@ function stored = (): Integer => {
 	task.cancel() -- error: MEM002
 	tasks.length
 }
-function given_by_default = (task: Task<Integer>, other: Task<Integer> = task) => { -- error: MEM002
-	other.cancel()
-}
 function captured = () => {
 	let task = start compute(1)
 	let stored = [() => task] -- error: MEM002, MEM003

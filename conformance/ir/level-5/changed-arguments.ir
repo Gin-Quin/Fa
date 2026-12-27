@@ -1,0 +1,40 @@
+-- prints: changes
+-- prints: a1 a1
+-- prints: b1
+-- prints: changes
+-- prints: b1
+-- prints: c1
+file "changed-arguments.fa"
+module 0: String
+entry main
+
+-- A call that waits keeps the scalars that it received, whatever another task does meanwhile.
+async function main(): Void {
+	local base: String = "a"
+	local name: String = concatenate(base, "1")
+	expose name as module 0
+	defer_drain()
+	start change("b")
+	call show(name, name)
+	call console.log(name)
+	local see: Function<async (String): Void> = closure show_one()
+	start change("c")
+	call @see(name)
+	call console.log(name)
+}
+
+async function change(letter: String): Void {
+	mut name: String = module 0
+	call console.log("changes")
+	name = concatenate(letter, "1")
+}
+
+async function show(name: String, maybe: String?): Void {
+	call task.yield()
+	call console.log(name, maybe)
+}
+
+async function show_one(name: String): Void {
+	call task.yield()
+	call console.log(name)
+}

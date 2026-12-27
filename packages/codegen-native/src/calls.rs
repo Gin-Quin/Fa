@@ -9,6 +9,7 @@ use crate::llvm::{BOOLEAN, Machine, Word};
 use crate::module::Writer;
 use crate::printing::Context;
 use crate::runtime;
+use crate::tasks::is_copied;
 use crate::type_functions::Transfer;
 use crate::unsupported::Result;
 use crate::variadic::Gathered;
@@ -116,6 +117,7 @@ impl<'a> Body<'_, 'a> {
 		slot: Option<&Word>,
 	) -> Result<Option<Word>> {
 		let convention = &callee.convention;
+		let waits = convention.waits && !call.blocks;
 		let mut endings = Vec::new();
 		// The errors that this call receives, with their places.
 		let mut failures = Vec::new();
@@ -126,7 +128,7 @@ impl<'a> Body<'_, 'a> {
 					failures.push(failure);
 					Ok(argument)
 				}
-				_ => self.argument(operand, *parameter, &mut endings),
+				_ => self.argument(operand, *parameter, waits, &mut endings),
 			})
 			.collect::<Result<_>>()?;
 
@@ -151,7 +153,7 @@ impl<'a> Body<'_, 'a> {
 				let mut status = self.writer.result(Machine::Pointer, instruction);
 				if call.blocks {
 					self.writer.call(&runtime::CLOSE_BLOCKING_CALL, &[]);
-				} else if convention.waits {
+				} else if waits {
 					status = self.wait_for(&status, &endings)?;
 				}
 				let crosses = convention.is_crossed && self.convention.is_crossed;
@@ -176,19 +178,29 @@ impl<'a> Body<'_, 'a> {
 		Ok(answer.or_else(|| read.map(|(own, machine)| self.writer.load(machine, &own))))
 	}
 
-	/// What the callee receives. `endings` collects what the caller does after the call.
+	/// What the callee receives. `endings` collects what the caller does after the call. While the
+	/// callee waits, another task can change the place of an argument that it only reads.
 	fn argument(
 		&mut self,
 		operand: &Operand,
 		(ownership, value_type): (Ownership, &'a Type),
+		callee_waits: bool,
 		endings: &mut Vec<Ending<'a>>,
 	) -> Result<Word> {
-		let scalar = Layout::of(value_type).scalar.is_some();
+		let layout = Layout::of(value_type);
+		let is_scalar = layout.scalar.is_some();
+		let is_kept = callee_waits
+			&& ownership == Ownership::Borrowed
+			&& is_copied(value_type)
+			&& (layout.managed || !is_scalar)
+			&& !matches!(operand, Operand::Constant(_));
 		match (ownership, operand) {
-			(Ownership::Borrowed, _) if scalar => self.read(operand, value_type),
-			(Ownership::Owned, _) if scalar => self.take(operand, value_type),
+			(Ownership::Borrowed, _) if is_scalar && !is_kept => self.read(operand, value_type),
+			(Ownership::Owned, _) if is_scalar => self.take(operand, value_type),
 			(Ownership::Mutable, Operand::Borrow(place))
-			| (Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place)) => {
+			| (Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place))
+				if !is_kept =>
+			{
 				let (address, stored) = self.designate(place)?;
 				(self.writer).lend_argument(address, stored, (ownership, value_type), endings)
 			}
@@ -199,7 +211,10 @@ impl<'a> Body<'_, 'a> {
 				if ownership == Ownership::Borrowed {
 					endings.push(Ending::Release(value_type, slot.clone()));
 				}
-				Ok(slot)
+				Ok(match layout.scalar {
+					Some(machine) => self.writer.load(machine, &slot),
+					None => slot,
+				})
 			}
 		}
 	}

@@ -165,6 +165,8 @@ The call returns a status as a function that can fail, or 1 when it waits. No er
 
 Every function of the runtime that can wait answers whether the caller has to suspend itself. `task.first`, `task.first_failed` and the drain ask again once resumed.
 
+A callee that can wait receives its own copy of each value without places that it only reads: a string, a `BigInt`, or a union of such values. [Another task can change](../conformance/ir/level-5/changed-arguments.ir) the place of the argument meanwhile.
+
 A cancellation destroys the frames, from the innermost one. Each one ends the loans of the call that it waits for, then leaves its blocks [as a `return` does](#5-ownership).
 
 A blocking call only opens and closes a mode of the runtime, in which nothing asks a caller to suspend itself. The function is the same, and its answer is always a status.

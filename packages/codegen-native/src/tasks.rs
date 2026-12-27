@@ -53,8 +53,9 @@ fn can_be_view(stored: &Type) -> bool {
 	matches!(stored, Type::Array(..) | Type::Bytes)
 }
 
-/// Whether a task keeps its own copy of an argument that it only reads: a value without places.
-fn is_copied(value_type: &Type) -> bool {
+/// Whether a call that lasts more than one turn keeps its own copy of an argument that it only
+/// reads: a value without places.
+pub fn is_copied(value_type: &Type) -> bool {
 	match value_type {
 		Type::Union(alternatives) => alternatives.iter().all(is_copied),
 		Type::None => true,

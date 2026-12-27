@@ -1,0 +1,56 @@
+-- prints: task
+-- prints: object
+-- prints: array
+-- prints: text
+-- prints: none
+-- prints: (<Task>, 4)
+-- prints: 4
+file "unions.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Int53> = start four()
+	local value: String | Array<Int53> | Task<Int53> | { x: Int53 } | None = move(task)
+	call describe(value)
+	value = record(1)
+	call describe(value)
+	value = array(1)
+	call describe(value)
+	value = "a"
+	call describe(value)
+	value = none
+	call describe(value)
+	local other: Task<Int53> = start four()
+	local pair: (Task<Int53>, Int53) = record(move(other), 4)
+	call console.log(pair)
+	call task.wait(pair[0])
+	local result: Int53? = call task.result(pair[0])
+	call console.log(result)
+}
+
+function four(): Int53 {
+	return 4
+}
+
+function describe(value: String | Array<Int53> | Task<Int53> | { x: Int53 } | None): Void {
+	local task: Boolean = is(value, Task<Int53>)
+	if task {
+		call console.log("task")
+	}
+	local object: Boolean = is(value, { x: Int53 })
+	if object {
+		call console.log("object")
+	}
+	local items: Boolean = is(value, Array<Int53>)
+	if items {
+		call console.log("array")
+	}
+	local text: Boolean = is(value, String)
+	if text {
+		call console.log("text")
+	}
+	local absent: Boolean = is(value, None)
+	if absent {
+		call console.log("none")
+	}
+}

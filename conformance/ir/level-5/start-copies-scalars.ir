@@ -1,0 +1,42 @@
+-- prints: text 1.5
+-- prints: 1 true text 12345678901234567890 1 none
+-- prints: 2 false other 7 0 9
+-- A task keeps the scalars that it was given, although its starter assigns their locals again
+-- before its first turn.
+file "start-copies-scalars.fa"
+entry main
+
+async function main(): Void {
+	local count: Int53 = 1
+	local ready: Boolean = true
+	local text: String = "text"
+	local big: BigInt = 12345678901234567890n
+	local color: Enum { red, green } = 1
+	local maybe: Int53? = none
+	local first: Task<Void> = start show(count, ready, text, big, color, maybe)
+	local mixed: Float64 | String = "text"
+	local point: { x: Float64 } = record(1.5)
+	local second: Task<Void> = start show_union(mixed, point.x)
+	count = 2
+	ready = false
+	text = "other"
+	big = 7n
+	color = 0
+	maybe = 9
+	mixed = 2.5
+	point.x = 2.5
+	call task.wait(first)
+	call task.wait(second)
+	local third: Task<Void> = start show(count, ready, text, big, color, maybe)
+	call task.wait(third)
+}
+
+async function show(count: Int53, ready: Boolean, text: String, big: BigInt, color: Enum { red, green }, maybe: Int53?): Void {
+	call task.yield()
+	local number: Int53 = color
+	call console.log(count, ready, text, big, number, maybe)
+}
+
+function show_union(mixed: Float64 | String, x: Float64): Void {
+	call console.log(mixed, x)
+}

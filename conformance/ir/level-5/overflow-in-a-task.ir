@@ -1,0 +1,32 @@
+-- prints: starts
+-- stderr: stop: stack overflow
+-- exit: 101
+file "overflow-in-a-task.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	start late()
+	local task: Task<Int53> = start falls()
+	call task.wait(task)
+	call console.log("unreachable")
+}
+
+async function late(): Void {
+	call time.sleep(200)
+	call console.log("unreachable")
+}
+
+async function falls(): Int53 {
+	call console.log("starts")
+	call time.sleep(1)
+	local result: Int53 = call down(0)
+	return result
+}
+
+function down(level: Int53): Int53 {
+	local next: Int53 = add(level, 1)
+	local below: Int53 = call down(next)
+	local result: Int53 = add(below, 1)
+	return result
+}

@@ -1,0 +1,75 @@
+-- prints: sync 1
+-- prints: outside waited
+-- prints: sync 2
+-- prints: outside at once
+-- prints: blocked
+-- prints: outside blocked
+file "forward-callbacks.fa"
+entry main
+
+async function main(): Void {
+	local waits: Function<async (Int53): Void throws String> = closure waits_and_fails()
+	do {
+		call invoke(forward(waits))
+	} catch error: String {
+		call console.log("outside", error)
+	}
+	local fails: Function<(Int53): Void throws String> = closure fails_at_once()
+	do {
+		call invoke_plain(forward(fails))
+	} catch error.1: String {
+		call console.log("outside", error.1)
+	}
+	local late: Function<async (Int53): Void throws String> = closure late_failure()
+	do {
+		call blocks(forward(late))
+	} catch error.2: String {
+		call console.log("outside", error.2)
+	}
+}
+
+async function invoke(step: Function<async (Int53): Void>): Void {
+	do {
+		call task.yield()
+		call @step(1)
+		throw "inside"
+	} catch error: String {
+		call console.log("inside", error)
+	}
+}
+
+async function invoke_plain(step: Function<(Int53): Void>): Void {
+	do {
+		call task.yield()
+		call @step(2)
+		throw "inside"
+	} catch error: String {
+		call console.log("inside", error)
+	}
+}
+
+function blocks(step: Function<async (Int53): Void>): Void {
+	do {
+		block @step(3)
+		throw "inside"
+	} catch error: String {
+		call console.log("inside", error)
+	}
+}
+
+async function waits_and_fails(count: Int53): Void throws String {
+	call console.log("sync", count)
+	call task.yield()
+	throw "waited"
+}
+
+function fails_at_once(count: Int53): Void throws String {
+	call console.log("sync", count)
+	throw "at once"
+}
+
+async function late_failure(count: Int53): Void throws String {
+	call console.log("blocked")
+	call time.sleep(1)
+	throw "blocked"
+}

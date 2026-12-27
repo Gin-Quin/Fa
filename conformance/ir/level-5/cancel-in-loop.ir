@@ -1,0 +1,58 @@
+-- prints: close round 1
+-- prints: caught second
+-- prints: cancel
+-- prints: close handler
+-- prints: close round 2
+-- prints: close outside
+-- prints: cancelled
+file "cancel-in-loop.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start rounds()
+	defer_drop(task, cancel)
+	call task.yield()
+	call task.yield()
+	call task.yield()
+	call console.log("cancel")
+	call task.cancel(task)
+	call console.log("cancelled")
+}
+
+async function rounds(): Void {
+	local outside: String = "outside"
+	defer_drop(outside, close)
+	local round: Int53 = 0
+	loop @0 {
+		round = add(round, 1)
+		local text: String = to_text(round)
+		local name: String = concatenate("round ", text)
+		defer_drop(name, close)
+		do {
+			call step(round)
+			continue @0
+		} catch error: String {
+			call console.log("caught", error)
+			local handling: String = "handler"
+			defer_drop(handling, close)
+			call time.sleep(100000)
+		}
+		call console.log("unreachable")
+	}
+}
+
+async function step(round: Int53): Void throws String {
+	call task.yield()
+	local last: Boolean = equal(round, 2)
+	if last {
+		throw "second"
+	}
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

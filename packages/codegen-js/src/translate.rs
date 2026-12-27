@@ -4,11 +4,13 @@
 use std::borrow::Cow;
 
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, FloatFunction, FunctionId, Kind, LocalId,
-	Location, Operand, Overflow, Place, Program, Range, Statement, Type, UnaryOperator, Value,
+	BinaryOperator, Block, Builtin, Call, Callee, Constant, FloatFunction, FunctionId, Kind,
+	LocalId, Location, Operand, Overflow, Place, Program, Range, Start, Statement, TaskType, Type,
+	UnaryOperator, Value,
 };
 use fa_parallel::{BATCH, in_parallel};
 
+use crate::tasks;
 use crate::tree::{self, Expression, Helper, Iteration, Operator, Read};
 
 pub fn module(program: &Program) -> tree::Module {
@@ -31,19 +33,22 @@ pub fn module(program: &Program) -> tree::Module {
 	let mut loops = false;
 	let mut concatenates = false;
 	let mut may_exceed_limit = false;
+	let mut uses_tasks = false;
 	for (function, translator) in translated.into_iter().flatten() {
 		entry_returns |= function.id == entry && translator.returns;
 		loops |= translator.loops;
 		concatenates |= translator.concatenates;
 		may_exceed_limit |= translator.may_exceed_limit;
+		uses_tasks |= translator.uses_tasks;
 		for &callee in &translator.calls {
 			incoming[callee] += 1;
 		}
 		functions.push(function);
 		calls.push(translator.calls);
 	}
-	// A `return` cannot stand at the top level, and a call needs a function.
-	let top_level = if entry_returns || incoming[entry.index()] != 0 || !program.tests.is_empty() {
+	// A `return` cannot stand at the top level, and a call or a task needs a function.
+	let is_called = incoming[entry.index()] != 0 || program.function(entry).is_async;
+	let top_level = if entry_returns || is_called || !program.tests.is_empty() {
 		invocation(program, entry)
 	} else {
 		report_errors(program, functions.remove(entry.index()))
@@ -55,6 +60,7 @@ pub fn module(program: &Program) -> tree::Module {
 		.collect();
 	tree::Module {
 		rounds_integers,
+		uses_tasks,
 		catch_limits: may_exceed_limit || (loops && concatenates) || has_cycle(&calls, incoming),
 		functions,
 		top_level,
@@ -90,6 +96,7 @@ fn translate(
 		loops: false,
 		concatenates: false,
 		may_exceed_limit: false,
+		uses_tasks: function.is_async,
 		handler: None,
 	};
 	let mut body = Vec::new();
@@ -134,12 +141,25 @@ fn rounds(block: &Block) -> bool {
 	})
 }
 
+/// The call of an entry and what follows it. An async entry runs as a task, which leaves only the
+/// reading of its outcome.
 fn invocation(program: &Program, id: FunctionId) -> tree::Function {
+	let function = program.function(id);
+	if function.is_async && function.result == Type::Void && function.errors.is_none() {
+		return tree::Function {
+			id,
+			body: Vec::new(),
+		};
+	}
 	let call = Expression::Call {
-		callee: tree::Callee::Function(id),
+		callee: if function.is_async {
+			tree::Callee::Outcome
+		} else {
+			tree::Callee::Function(id)
+		},
 		arguments: Vec::new(),
 	};
-	let call = if program.function(id).result == Type::Void {
+	let call = if function.result == Type::Void {
 		call
 	} else {
 		Expression::Call {
@@ -212,7 +232,7 @@ fn report_failure(entry: &fa_ir::Function, body: Vec<tree::Statement>) -> tree::
 		error,
 		vec![
 			call(
-				tree::Callee::Builtin(fa_ir::Builtin::ConsoleError),
+				tree::Callee::Builtin(Builtin::ConsoleError),
 				vec![Expression::Template(text)],
 			),
 			call(tree::Callee::Exit, vec![Expression::Integer(1)]),
@@ -372,6 +392,7 @@ pub struct Translator<'program> {
 	loops: bool,
 	concatenates: bool,
 	may_exceed_limit: bool,
+	uses_tasks: bool,
 	/// The error of the innermost `do … catch` whose first block is being translated.
 	handler: Option<LocalId>,
 }
@@ -415,7 +436,8 @@ impl<'program> Translator<'program> {
 
 	fn statement(&mut self, statement: &Statement) -> tree::Statement {
 		match statement {
-			Statement::DeferDrain | Statement::Start(_) => todo!("tasks"),
+			Statement::DeferDrain => tree::Statement::DeferDrain,
+			Statement::Start(start) => tree::Statement::Expression(self.start(start, true)),
 			Statement::Expose { local, module } => tree::Statement::Expression(Expression::Call {
 				callee: tree::Callee::Expose(*module, *local),
 				arguments: Vec::new(),
@@ -599,7 +621,7 @@ impl<'program> Translator<'program> {
 
 	fn value(&mut self, receiver: Receiver, target: &Type, value: &Value) -> Expression {
 		match value {
-			Value::Start(_) => todo!("tasks"),
+			Value::Start(start) => self.start(start, false),
 			Value::Is(operand, member) => {
 				let Operand::Place(place) = operand else {
 					unreachable!("union operand")
@@ -732,18 +754,35 @@ impl<'program> Translator<'program> {
 						}
 						assigned(value, result, target, self.rounds_integers)
 					}
+					Callee::Builtin(Builtin::TaskResult) => {
+						let place = call.arguments[0].place().expect("validated task");
+						let result = &task_type(self.place_type(place)).result;
+						if converts_fields(result, target) {
+							return Expression::ProjectCall {
+								source: tree::Source::Task(place.clone()),
+								target: target.clone(),
+								value: Box::new(value),
+							};
+						}
+						assigned(value, result, target, self.rounds_integers)
+					}
+					Callee::Builtin(Builtin::TaskFirst | Builtin::TaskFirstFailed) => assigned(
+						value,
+						&Type::Integer(Range::INT53),
+						target,
+						self.rounds_integers,
+					),
+					Callee::Builtin(Builtin::TaskIsCancelled | Builtin::TaskIsClosing) => value,
 					Callee::Builtin(_) => {
 						let change = call.array_change().expect("value-producing builtin");
-						if change.method == fa_ir::Builtin::TablePut {
+						if change.method == Builtin::TablePut {
 							return value;
 						}
 						let (_, item) = self
 							.place_type(change.place)
 							.sequence()
 							.expect("validated array");
-						if change.method == fa_ir::Builtin::ArrayPop
-							&& !matches!(item, Type::Union(_))
-						{
+						if change.method == Builtin::ArrayPop && !matches!(item, Type::Union(_)) {
 							assigned(
 								value,
 								&Type::Union(vec![Type::None, item.clone()]),
@@ -1480,14 +1519,22 @@ impl<'program> Translator<'program> {
 			}
 			Callee::Function(function) => {
 				self.calls.push(function.index());
-				let arguments = operands
-					.iter()
-					.zip(&self.program.function(function).locals)
-					.map(|(operand, parameter)| {
-						self.passed(operand, &parameter.value_type, parameter.ownership)
-					})
-					.collect();
+				let arguments = self.arguments(function, operands);
 				(tree::Callee::Function(function), arguments)
+			}
+			Callee::Builtin(Builtin::Sleep) => {
+				self.uses_tasks = true;
+				let duration = self.index(&operands[0]);
+				let helper = match call.blocks {
+					true => tasks::Helper::Pause,
+					false => tasks::Helper::Sleep,
+				};
+				(tree::Callee::Task(helper), vec![duration])
+			}
+			Callee::Builtin(builtin) if let Some(callee) = task_callee(builtin) => {
+				self.uses_tasks = true;
+				let arguments = operands.iter().map(|operand| self.operand(operand));
+				(callee, arguments.collect())
 			}
 			Callee::Builtin(builtin) => {
 				let arguments = if self.needs_template(operands) {
@@ -1501,7 +1548,48 @@ impl<'program> Translator<'program> {
 				(tree::Callee::Builtin(builtin), arguments)
 			}
 		};
-		Expression::Call { callee, arguments }
+		let result = Expression::Call { callee, arguments };
+		if !self.can_wait(call.callee) || callee == tree::Callee::Task(tasks::Helper::Pause) {
+			return result;
+		}
+		if call.blocks {
+			return Expression::Call {
+				callee: tree::Callee::Task(tasks::Helper::Block),
+				arguments: vec![result],
+			};
+		}
+		Expression::Wait(Box::new(result))
+	}
+
+	fn can_wait(&self, callee: Callee) -> bool {
+		match callee {
+			Callee::Builtin(builtin) => builtin.is_async(),
+			Callee::Function(id) => self.program.function(id).is_async,
+			Callee::Indirect(local) => self.function.signature(local).is_async,
+		}
+	}
+
+	/// The arguments are evaluated now and wait in an array for the first turn of the task.
+	fn start(&mut self, start: &Start, is_detached: bool) -> Expression {
+		self.uses_tasks = true;
+		self.calls.push(start.function.index());
+		(self.calls).extend(start.destructor.iter().map(|destructor| destructor.index()));
+		Expression::Call {
+			arguments: self.arguments(start.function, &start.arguments),
+			callee: tree::Callee::Start {
+				function: start.function,
+				destructor: start.destructor,
+				is_detached,
+			},
+		}
+	}
+
+	fn arguments(&self, function: FunctionId, operands: &[Operand]) -> Vec<Expression> {
+		let parameters = &self.program.function(function).locals;
+		let pass = |(operand, parameter): (&Operand, &fa_ir::Local)| {
+			self.passed(operand, &parameter.value_type, parameter.ownership)
+		};
+		operands.iter().zip(parameters).map(pass).collect()
 	}
 
 	fn console_argument(&self, operand: &Operand) -> Expression {
@@ -1719,6 +1807,30 @@ impl<'program> Translator<'program> {
 			| Operand::Move(place) => Expression::Place(place.clone()),
 		}
 	}
+}
+
+pub fn task_type(value_type: &Type) -> &TaskType {
+	match value_type.unfold() {
+		Type::Task(task) => task,
+		_ => unreachable!("validated task"),
+	}
+}
+
+/// What an operation on tasks or on the turns calls.
+fn task_callee(builtin: Builtin) -> Option<tree::Callee> {
+	let helper = match builtin {
+		Builtin::TaskWait => tasks::Helper::Wait,
+		Builtin::TaskResult => tasks::Helper::Result,
+		Builtin::TaskCancel => tasks::Helper::Cancel,
+		Builtin::TaskFirst => tasks::Helper::First,
+		Builtin::TaskFirstFailed => tasks::Helper::FirstFailed,
+		Builtin::TaskYield => tasks::Helper::Yield,
+		Builtin::TaskTurn => tasks::Helper::YieldIfLong,
+		Builtin::TaskIsCancelled => tasks::Helper::IsCancelled,
+		Builtin::TaskIsClosing => tasks::Helper::IsClosing,
+		_ => return None,
+	};
+	Some(tree::Callee::Task(helper))
 }
 
 /// Number operations give a signed 32-bit word. Keep the low bits and restore
@@ -2055,6 +2167,10 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		callee: tree::Callee::IsArray,
 		arguments: vec![value()],
 	};
+	let is_task = || Expression::Call {
+		callee: tree::Callee::Task(tasks::Helper::IsTask),
+		arguments: vec![value()],
+	};
 	let type_of = |name: &str| {
 		Expression::binary(
 			Operator::Equal,
@@ -2080,7 +2196,8 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::String => type_of("string"),
 		Kind::Selection => unreachable!("selections cannot appear in Fa unions"),
 		Kind::Function => type_of("function"),
-		Kind::Task => todo!("tasks"),
+		Kind::Task if value_type.records().next().is_some() => is_task(),
+		Kind::Task => type_of("object"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
 		Kind::Bytes => bytes(),
@@ -2100,9 +2217,12 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			],
 			true,
 		),
-		Kind::Tuple if has(Kind::Object) || has(Kind::Bytes) || tagged => array(),
+		Kind::Tuple if has(Kind::Object) || has(Kind::Bytes) || has(Kind::Task) || tagged => {
+			array()
+		}
 		Kind::Object
 			if tagged
+				|| has(Kind::Task)
 				|| has(Kind::Bytes)
 				|| has(Kind::Tuple)
 				|| has(Kind::Set)
@@ -2128,6 +2248,9 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			}
 			if has(Kind::Bytes) {
 				tests.push(bytes().negated());
+			}
+			if has(Kind::Task) {
+				tests.push(is_task().negated());
 			}
 			if has(Kind::Tuple) || has(Kind::Set) || has(Kind::Map) {
 				tests.push(array().negated());
@@ -2224,6 +2347,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	let plain = *value_type == Type::None
 		|| value_type.alternatives().iter().any(|member| match member {
 			Type::Function(_)
+			| Type::Task(_)
 			| Type::Fields(_)
 			| Type::Enumeration(_)
 			| Type::Float32
@@ -2249,6 +2373,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 	for number in value_type.alternatives() {
 		match number {
 			Type::Function(_) => branch(Kind::Function, Expression::String("<function>".into())),
+			Type::Task(_) => branch(Kind::Task, Expression::String("<Task>".into())),
 			flags @ Type::Fields(paths) => branch(
 				flags.kind().unwrap(),
 				helper_call(

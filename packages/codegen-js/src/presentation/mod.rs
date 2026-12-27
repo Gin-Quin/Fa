@@ -59,7 +59,8 @@ pub struct Presenter<'program> {
 	/// Position from the end of the block. The fold verifies the read is in that block.
 	reader: Vec<usize>,
 	assignments: Vec<usize>,
-	/// Whether a call can give the local another value, or the local names another place.
+	/// Whether a call can give the local another value, also through a reference to it, or the
+	/// local names another place.
 	replaced: Vec<bool>,
 	locals: &'program [fa_ir::Local],
 }
@@ -105,6 +106,7 @@ impl<'program> Presenter<'program> {
 					self.assignments[local.index()] += 1;
 					self.assignments[owner.local.index()] += 1;
 					self.replaced[local.index()] = true;
+					self.replaced[owner.local.index()] = true;
 					selection.reads(&mut reads);
 					crate::tree::read_indices(owner, &mut reads);
 				}
@@ -120,6 +122,7 @@ impl<'program> Presenter<'program> {
 					self.assignments[local.index()] += 1;
 					self.assignments[place.local.index()] += 1;
 					self.replaced[local.index()] = true;
+					self.replaced[place.local.index()] = true;
 					crate::tree::read_indices(place, &mut reads);
 				}
 				Statement::DeferChild { place, .. } | Statement::Finalize { place, .. } => {

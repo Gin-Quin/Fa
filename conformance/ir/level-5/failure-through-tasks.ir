@@ -1,0 +1,60 @@
+-- prints: slow waits
+-- prints: fails waits
+-- prints: close fails
+-- prints: close slow
+-- prints: close parent
+-- prints: caught broken
+-- prints: cancelled false
+file "failure-through-tasks.fa"
+entry main
+
+async function main(): Void {
+	local parent: Task<Int53 throws String> = start parents()
+	defer_drop(parent, cancel)
+	do {
+		call task.wait(parent)
+		local value: Int53 = call task.result(parent)
+		call console.log("unreachable", value)
+	} catch error: String {
+		call console.log("caught", error)
+	}
+	local cancelled: Boolean = call task.is_cancelled(parent)
+	call console.log("cancelled", cancelled)
+}
+
+async function parents(): Int53 throws String {
+	local name: String = "parent"
+	defer_drop(name, close)
+	local slow: Task<Int53 throws String> = start naps()
+	defer_drop(slow, cancel)
+	local failing: Task<Int53 throws String> = start fails()
+	defer_drop(failing, cancel)
+	call task.wait(failing)
+	local value: Int53 = call task.result(failing)
+	call console.log("unreachable", value)
+	return value
+}
+
+async function naps(): Int53 throws String {
+	local name: String = "slow"
+	defer_drop(name, close)
+	call console.log("slow waits")
+	call time.sleep(100000)
+	return 1
+}
+
+async function fails(): Int53 throws String {
+	local name: String = "fails"
+	defer_drop(name, close)
+	call console.log("fails waits")
+	call time.sleep(5)
+	throw "broken"
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Int53 throws String>): Void {
+	call task.cancel(value)
+}

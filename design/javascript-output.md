@@ -27,7 +27,7 @@ Both styles start with validated IR and use the same translator, name allocation
 
 The generator writes one ECMAScript module for the whole program, including [imported files](../conformance/level-2/modules/entry.fa). It declares `const $modules = []` if the program has module values, then writes the functions in IR order, the entry statements and the helpers used by the program. The IR already contains the chosen function instances and the order of initialization.
 
-An entry with a `return` or an incoming call or function reference stays a function. The module calls `$entry()` for a `Void` result or `process.exit($entry() & 255)` for an [integer status](../conformance/ir/level-2/arguments.ir). Other ordinary entries run at the top level. `arguments()` reads `process.argv.slice(2)`.
+An entry with a `return` or an incoming call or function reference stays a function. The module calls `$entry()` for a `Void` result or `process.exit($entry() & 255)` for an [integer status](../conformance/ir/level-2/arguments.ir). An async entry [runs as a task](#37-tasks). Other ordinary entries run at the top level. `arguments()` reads `process.argv.slice(2)`.
 
 A test module checks the zero-based test index in `process.argv[2]` to invoke one test function with its own initializers. The selector belongs to the runner, so `arguments()` gives `[]` throughout a test module. Each invocation uses the same handler for escaping errors as an ordinary entry. An assertion reports its operand values in a template and gives `$stop` status 1 in a test module. Other stops keep status 101.
 
@@ -62,6 +62,8 @@ Both stops write one line to standard error and exit with status 101. The handle
 | `name.1` | `name$1` |
 | `%0`, `%entry` | `$0`, `$entry` |
 | A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `Array`, `Object`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), `$modules`, a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
+
+A module with tasks also reserves the names of [their runtime](#37-tasks) and the globals that it reads.
 
 No identifier of Fa contains `$`, so these names and the helpers never meet a source name. A local that has the name of a function is renamed because JavaScript hides the function in the whole block, the initializer of the local included.
 
@@ -114,6 +116,9 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `stop "assertion failed" at 5:3` | `$stop("assertion failed", "main.fa:5:3");` |
 | `throw x` | `throw new $Failure(x);`: see [failures](#36-failures) |
 | `do { … } catch error: T { … }` | `try { … } catch ($caught) { … }`: see [failures](#36-failures) |
+| `call load(id)` of an async function | `yield* load(id)`: see [tasks](#37-tasks) |
+| `start load(id)` | `$start(load, [id])`, or `$detach(load, [id])` without a handle |
+| `block load(id)`, `block time.sleep(ms)` | `$block(load(id))`, `$pause(ms)` |
 | `add`, `subtract` without check | `a + b`, `a - b` |
 | Integer `multiply` without check | `a * b + 0` |
 | Integer `negate` without check | `0 - a` |
@@ -433,6 +438,38 @@ try {
 
 The text is the [printed form](#33-statements-and-values) of the error type of the entry, so the handler needs a place of that type: the generator gives the entry one more local, `%error` (`$error`), before it translates. A program that can reach a [limit of the engine](#31-module) keeps its `try` around this one.
 
+### 3.7 Tasks
+
+The [turns and the cancellation](intermediate-representation.md#35-tasks) are those of the IR. The runtime is in [tasks.rs](../packages/codegen-js/src/tasks.rs), and a module holds only the parts that it calls.
+
+**An async function is a generator function**, and a call that waits is a `yield*`. The value of a `yield` means nothing: before it, the task has joined a queue or told the tasks it waits for how to wake it.
+
+```js
+function* main() {
+	const task = $start(load, [1]);
+	yield* $wait(task);
+	console.log($result(task));
+}
+
+$run(main);
+```
+
+**`$start` receives the function and its arguments apart.** The arguments are evaluated at the start, and the function is called at the first turn, async or not. A function whose body opens with registrations of its parameters owns these arguments: `$start` then also receives the function that destroys them, for a [cancellation before the first turn](../packages/codegen-js/tests/programs/cancel-before-first-turn.js). The body of the function needs nothing for it.
+
+**A lent place keeps the indices of the start.** Its accessor receives by value [each index that can change](../packages/codegen-js/tests/programs/lent-items.js) while the task runs.
+
+**`$cancel` calls `return()` on the generator.** It leaves the suspended calls through their `finally` blocks, innermost first, and skips every `catch`. The drops need no other code. `$tasks.current` and `outer` give the tasks whose code runs, `starter` the ones that lent them something.
+
+**A queue is a ring of tasks**, so a cancelled task leaves it at once, wherever it stands. A sleep finds its place from the end of its queue: many sleeps that each end before the previous ones cost a long walk.
+
+**`$run` gives the turns in a loop.** Without a ready task it sets one timer for the first end and returns to the host. The loop reads the clock again when the timer rings, so a timer that rings early ends no sleep. The loop also catches the [limits of the engine](#31-module), because a turn started by a timer has no other caller. An entry with a result or an error adds a callback, which reads the outcome with `$result(task)` once the last turn is over.
+
+**`defer_drain` is `yield* $join()`** in the [`finally` of the entry](../packages/codegen-js/tests/programs/detached.js). This block also gets a `catch` that calls `$limit`: a limit reached by the entry ends the program before the detached tasks go on.
+
+**A [blocking call](../packages/codegen-js/tests/programs/blocking.js) runs the generator with one `next()`.** Nothing yields while `$tasks.blocking` is above zero. `$pause` keeps the thread with `Atomics.wait`, which browsers refuse on their main thread.
+
+**`$forward` has a second text in a module with tasks.** It also guards the generator that a call gives, since its failure comes later than the call.
+
 ## 4. Presentation
 
 Each rewrite works on the JavaScript tree and keeps the order in which the calls and the checks run.
@@ -464,6 +501,8 @@ Each rewrite works on the JavaScript tree and keeps the order in which the calls
 - The initializer makes no change through a place. A removal must run before even the first plain read in the following statement.
 - The expression that results nests at most 128 deep (`MAXIMUM_EXPRESSION_DEPTH`).
 
+A call that waits follows the rules of a call. It takes parentheses as an operand, as in `(yield* two()) + 1`. A place that a closure borrows never takes the value of a temporary, because each call of the closure reads it again.
+
 Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. A local read moves only across folded temporaries, never across an assignment. A call never moves before the read of [a place that it could change](../conformance/level-3/references/replaced-operands.fa). The local called indirectly and the local named by `expose` both count as reads. Binding a function runs no user code. The order checks still apply to its captures, to indirect calls, module reads and table updates.
 
 **Only a constant can cross another statement.** The count of reads records the position of the reader from the end of its block. For a single-use temporary initialized with a number, string, Boolean or `undefined`, the same fold tries that statement directly in the remaining block. It still has to find the whole local there. The literal reads nothing, calls nothing and cannot fail. An update can therefore write `point.y = 8` after writing `point.x`. A read of `point.x` for a swap must see its old value, and a call can print or fail. Both keep the ordinary order rules.
@@ -494,6 +533,7 @@ A different root or prefix, a different absent value or a copy such as `{...user
 | Runs | Each program of the IR corpus (`conformance/ir/`) is generated, run with Bun, and compared with the output, the exit status and the standard error it announces |
 | Presentation off | The same runs with the direct translation only: both forms behave the same |
 | Limits (`tests/limits.rs`) | The conditions for the `try` around the entry, the rethrow of other errors by `$limit`, the folds and merges bounded in depth, and console calls of 256 arguments or with every byte of a string |
+| Tasks (`tests/tasks.rs`) | Async tests, the limits of the host in a later turn, the names that the runtime reads, and a timer that rings early |
 | Refusals (`tests/refusals.rs`) | Native integer ranges and enumeration members outside `Int53`, and exact wide constants |
 
 The [level 2 IR programs](../conformance/ir/level-2/) exercise the operations directly. The driver also runs [Fa programs](../conformance/level-2/) through the interpreter and both JavaScript styles.
@@ -652,7 +692,7 @@ Decided by Fable on 2026-12-20.
 - **The [sharing rule](#record-sharing) applies to every written place.** It covers the array itself, an inserted value and the items of a slice, including when a temporary folds into a copy.
 - **[Stable sorting](../packages/codegen-js/tests/programs/array-reordering.js)** compares values by order. The numeric comparator avoids subtraction of mixed integer representations. Equal signed zeros retain their order. NaNs follow all ordered values.
 
-An assignment in the IR evaluates its right side first. JavaScript resolves the destination first. When a removal and a nested destination share a root, a block holds the result until the removal has run. For example, `items[0].x = call array.take(items, 0)` writes to the item that just shifted into position zero.
+An assignment in the IR evaluates its right side first. JavaScript resolves the destination first. A block holds the result when the right side can replace an object on the way to the destination: a removal, a call that borrows this object, or a wait. For example, `items[0].x = call array.take(items, 0)` writes to the item that just shifted into position zero.
 
 ### Strings
 
@@ -669,3 +709,10 @@ Decided by Fable on 2026-12-20.
 [Byte values](../packages/codegen-js/tests/programs/bytes.js) use `Uint8Array`. A slice owns its bytes. The ordinary sharing analysis permits sharing a read until a copy is needed to preserve independence. The equality helper compares length and content. Output lists decimal byte values in brackets.
 
 [UTF-8 helpers](../packages/codegen-js/tests/programs/utf8.js) reuse `TextEncoder` and `TextDecoder`. Both decoding modes set `ignoreBOM` to retain an initial U+FEFF. A failed strict decode locates the start of the first invalid subsequence for the checked error branch. Lossy decoding returns a string directly.
+
+### Tasks
+
+- **Generators, not `async` functions.** A cancellation runs the drops before it returns, and a Promise always continues later, so the turns could not follow the order of the IR.
+- **One scheduler per module.** A process runs one entry or one test, so the state is a constant of the module.
+- **The function and its arguments apart.** `$start(load(1))` would hide the arguments in the generator. A task cancelled before its first turn could then destroy them only with code in the body of each function.
+- **`return()` for every cancellation.** The `finally` blocks already hold the drops. The wait of the runtime uses one too, to forget the task that left.

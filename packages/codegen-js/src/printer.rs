@@ -1164,14 +1164,9 @@ impl<'program> Printer<'program> {
 				self.line(&text);
 			}
 			Statement::Assign { place, value } => {
-				// JavaScript resolves a nested destination before the right side.
-				// A removal can shift the very item whose field receives the result.
 				let text = self.expression(value, CONDITIONAL);
 				let destination = self.destination(place);
-				if let Some(Expression::Place(source)) = value.changed_argument()
-					&& source.local == place.local
-					&& place.path.len() > source.path.len() + 1
-				{
+				if replaces_owner(value, place) {
 					let result = self.parameter("result");
 					self.line("{");
 					self.depth += 1;
@@ -2297,6 +2292,24 @@ fn mark_loans(block: &fa_ir::Block, whole: &impl Fn(&Place) -> bool, assigned: &
 			fa_ir::Statement::Loop { body, .. } => mark_loans(body, whole, assigned),
 			_ => {}
 		}
+	}
+}
+
+/// Whether the value can replace an object on the way to its destination, which JavaScript
+/// resolves first: a removal shifts the very item whose field receives the result, a callee
+/// replaces what it borrows, and other tasks run during a wait.
+fn replaces_owner(value: &Expression, destination: &Place) -> bool {
+	let depth = |owner: &Place| {
+		let is_owner = owner.local == destination.local;
+		is_owner.then(|| destination.path.len().saturating_sub(owner.path.len()))
+	};
+	if let Some(Expression::Place(items)) = value.changed_argument() {
+		return depth(items) > Some(1);
+	}
+	match value {
+		Expression::Wait(_) => !destination.path.is_empty(),
+		Expression::Loan { place, .. } => depth(place) > Some(0),
+		_ => (value.operands().into_iter()).any(|operand| replaces_owner(operand, destination)),
 	}
 }
 

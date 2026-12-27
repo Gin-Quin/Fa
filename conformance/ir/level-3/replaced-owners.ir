@@ -1,0 +1,47 @@
+-- prints: 5 7
+-- prints: { x = 7, y = 9 }
+-- prints: made
+-- prints: [1]
+-- prints: [1]
+-- A call can change its caller's locals before the next read and the next write, and a closure
+-- reads again what it borrows without making it again.
+file "main.fa"
+entry main
+
+function main(): Void {
+	local count: Int53 = 1
+	borrow alias: Int53 = count
+	local %0: Int53 = call change(borrow(alias))
+	call show(count, %0)
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	point.x = call replace(borrow(point))
+	call console.log(point)
+	local %1: Array<Int53> = call make()
+	local kept: Function<(): Void> = closure list(borrow(%1))
+	call @kept()
+	call @kept()
+}
+
+function change(mut count: Int53): Int53 {
+	count = 5
+	return 7
+}
+
+function show(left: Int53, right: Int53): Void {
+	call console.log(left, right)
+}
+
+function replace(mut point: { x: Int53, y: Int53 }): Int53 {
+	point = record(8, 9)
+	return 7
+}
+
+function make(): Array<Int53> {
+	call console.log("made")
+	local result: Array<Int53> = array(1)
+	return result
+}
+
+function list(items: Array<Int53>): Void {
+	call console.log(items)
+}

@@ -156,6 +156,10 @@ fn search<'tree>(
 	given: bool,
 	changes: &impl Fn(&Place, bool) -> bool,
 ) -> Search<'tree> {
+	// Each call of the closure reads the place again.
+	if matches!(expression, Expression::Lent(_)) {
+		return Search::NotYet;
+	}
 	if expression.reads_local(local) {
 		return Search::Found(expression, offset);
 	}

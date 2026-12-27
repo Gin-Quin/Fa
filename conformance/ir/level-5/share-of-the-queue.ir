@@ -1,3 +1,5 @@
+-- The 16 turns count from the yield of the first task. Its cancellation leaves the count to the
+-- second one.
 -- prints: cancelled first at 8
 -- prints: second after 15
 file "share-of-the-queue.fa"
@@ -6,8 +8,6 @@ module 1: Boolean
 module 2: Array<Task<Void>>
 entry main
 
--- The 16 turns count from the yield of the first task. Its cancellation leaves the count to the
--- second one.
 async function main(): Void {
 	local turns: Int53 = 0
 	expose turns as module 0

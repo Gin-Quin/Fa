@@ -3,22 +3,36 @@
 -- prints: cancelled 2000
 file "deep-tasks.fa"
 module 0: Int53
+module 1: Boolean
 entry main
 
 async function main(): Void {
 	local closed: Int53 = 0
 	expose closed as module 0
+	local reached: Boolean = false
+	expose reached as module 1
 	defer_drain()
 	local counts: Task<Int53> = start count(1000)
 	call task.wait(counts)
 	local levels: Int53 = call task.result(counts)
 	call console.log(levels)
 	local tasks: Task<Void> = start nested_tasks(1000)
-	call time.sleep(1)
+	loop @0 {
+		if reached {
+			break @0
+		}
+		call task.yield()
+	}
 	call task.cancel(tasks)
 	call console.log("cancelled", closed)
+	reached = false
 	local calls: Task<Void> = start nested_calls(1000)
-	call time.sleep(1)
+	loop @1 {
+		if reached {
+			break @1
+		}
+		call task.yield()
+	}
 	call task.cancel(calls)
 	call console.log("cancelled", closed)
 }
@@ -41,6 +55,7 @@ async function nested_tasks(level: Int53): Void {
 	defer_drop(open, close)
 	local over: Boolean = equal(level, 1)
 	if over {
+		call reach()
 		call time.sleep(100000)
 	}
 	local next: Int53 = subtract(level, 1)
@@ -54,10 +69,16 @@ async function nested_calls(level: Int53): Void {
 	defer_drop(open, close)
 	local over: Boolean = equal(level, 1)
 	if over {
+		call reach()
 		call time.sleep(100000)
 	}
 	local next: Int53 = subtract(level, 1)
 	call nested_calls(next)
+}
+
+function reach(): Void {
+	mut reached: Boolean = module 1
+	reached = true
 }
 
 function close(level: Int53): Void {

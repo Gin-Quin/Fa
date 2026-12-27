@@ -1,3 +1,5 @@
+-- A thousand calls wait for each other, then end, fail or are cancelled together.
+-- Each task waits for the one that it starts.
 -- prints: 500500
 -- prints: bottom reached
 -- prints: closed 1000
@@ -6,7 +8,6 @@ file "nested-calls.fa"
 module 0: Int53
 entry main
 
--- A thousand calls wait for each other, then end, fail or are cancelled together.
 async function main(): Void {
 	local closed: Int53 = 0
 	expose closed as module 0
@@ -55,7 +56,6 @@ async function nest(own count: Int53, fails: Boolean): Void throws String {
 	call nest(move(smaller), fails)
 }
 
--- Each task waits for the one that it starts.
 async function chain(count: Int53): Int53 {
 	local is_last: Boolean = equal(count, 1)
 	if is_last {

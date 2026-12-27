@@ -1,3 +1,4 @@
+-- A task that has ended is cancelled at once, even by a task that it started.
 -- prints: child
 -- prints: destroy 7
 -- prints: child goes on
@@ -7,7 +8,6 @@ module 0: Array<Task<Int53>>
 module 1: Array<Task<Void>>
 entry main
 
--- A task that has ended is cancelled at once, even by a task that it started.
 async function main(): Void {
 	local starters: Array<Task<Int53>> = array()
 	expose starters as module 0

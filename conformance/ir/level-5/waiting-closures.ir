@@ -1,3 +1,4 @@
+-- `total` and `count` are lent to parameters of another type, for longer than one turn.
 -- prints: [10] 1
 -- prints: [10, 20] 3
 -- prints: caught 3 is too much
@@ -9,7 +10,6 @@
 file "waiting-closures.fa"
 entry main
 
--- `total` and `count` are lent to parameters of another type, for longer than one turn.
 async function main(): Void {
 	local count: Int53 = 0
 	local items: Array<Int53> = array()
@@ -25,13 +25,11 @@ async function main(): Void {
 		call console.log("caught", error)
 	}
 	call console.log(items, count)
-
 	local show: Function<async (Int53): Void> = closure show_item("item", items)
 	local walk: Task<Int53> = start each(items, show)
 	call task.wait(walk)
 	local ended: Int53 = call task.result(walk)
 	call console.log("task ends", ended)
-
 	local endless: Task<Void> = start count_forever(borrow(count))
 	call task.yield()
 	call task.cancel(endless)

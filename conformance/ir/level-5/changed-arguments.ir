@@ -1,3 +1,4 @@
+-- A call that waits keeps the scalars that it received, whatever another task does meanwhile.
 -- prints: changes
 -- prints: a1 a1
 -- prints: b1
@@ -8,7 +9,6 @@ file "changed-arguments.fa"
 module 0: String
 entry main
 
--- A call that waits keeps the scalars that it received, whatever another task does meanwhile.
 async function main(): Void {
 	local base: String = "a"
 	local name: String = concatenate(base, "1")

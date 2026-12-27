@@ -6,7 +6,7 @@
 //! same code down to the wait again. Nothing of a task stays on the stack of the thread.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 
 use fa_ir::{Builtin, Call, FunctionId, Integer, Operand, Start, Statement};
@@ -22,6 +22,7 @@ type Outcome<'run> = Result<Flow<'run>, i32>;
 
 /// A started call. Its handle is the only owner of its outcome.
 pub(super) struct Task<'run> {
+	number: usize,
 	/// The task can read what its starter lent.
 	starter: RefCell<Option<Rc<Task<'run>>>>,
 	/// Whether no handle designates the task.
@@ -35,8 +36,8 @@ pub(super) struct Task<'run> {
 }
 
 enum State<'run> {
-	/// Before its first turn, or where it waits.
-	Waits(Box<Frame<'run>>),
+	/// Before its first turn too.
+	Waits,
 	Runs,
 	Ended {
 		/// The place of this end among all of them.
@@ -104,6 +105,10 @@ pub(super) struct Scheduler<'run> {
 	sleeping: BTreeMap<(u64, usize), Rc<Task<'run>>>,
 	/// The task of this turn, then those that it runs to their end before it goes on.
 	running: Vec<Rc<Task<'run>>>,
+	/// The activations of the tasks that wait, by the number of the task. A handle does not own
+	/// them: a task and the tasks that it started would hold each other after a stop.
+	waiting: HashMap<usize, Box<Frame<'run>>>,
+	starts: usize,
 	/// The cancellations that wait for the end of the turn.
 	cancellations: VecDeque<Rc<Task<'run>>>,
 	/// The turns given to ready tasks since a task that yielded waits.
@@ -275,11 +280,16 @@ impl<'run> Shared<'run> {
 			.as_ref()
 			.and_then(|starter| starter.living_starter());
 		let memory = self.run.hold(size_of::<(Task, Frame)>(), || ())?;
+		let mut tasks = self.tasks.borrow_mut();
+		tasks.starts += 1;
+		let number = tasks.starts;
+		tasks.waiting.insert(number, frame);
 		Ok(Rc::new(Task {
+			number,
 			starter: RefCell::new(starter),
 			detached,
 			destructor,
-			state: RefCell::new(State::Waits(frame)),
+			state: RefCell::new(State::Waits),
 			cancelled: Cell::new(false),
 			waiter: RefCell::default(),
 			_memory: memory,
@@ -288,10 +298,11 @@ impl<'run> Shared<'run> {
 
 	/// Gives the thread to a task until it waits or ends.
 	fn resume(&self, task: &Rc<Task<'run>>) -> Result<(), i32> {
-		let State::Waits(mut frame) = task.state.replace(State::Runs) else {
-			unreachable!("a task that can go on")
-		};
-		self.tasks.borrow_mut().running.push(task.clone());
+		let mut tasks = self.tasks.borrow_mut();
+		let mut frame = (tasks.waiting.remove(&task.number)).expect("a task that waits");
+		tasks.running.push(task.clone());
+		drop(tasks);
+		task.state.replace(State::Runs);
 		let flow = if task.cancelled.get() && frame.position.is_empty() {
 			frame.destroy_arguments()?
 		} else {
@@ -300,7 +311,8 @@ impl<'run> Shared<'run> {
 		let mut tasks = self.tasks.borrow_mut();
 		tasks.running.pop();
 		if let Flow::Waits = flow {
-			task.state.replace(State::Waits(frame));
+			task.state.replace(State::Waits);
+			tasks.waiting.insert(task.number, frame);
 		} else {
 			tasks.end(task, flow);
 		}
@@ -419,6 +431,9 @@ impl<'run> Frame<'run> {
 				if let Some(position) = answer(&waited, failures) {
 					let position = Datum::Integer(position.into(), None);
 					return Ok(Flow::Return(Some(position)));
+				}
+				if waited.is_empty() {
+					return Err(self.internal_error("a wait for the first of no task"));
 				}
 				self.wait_for(&waited, failures)?;
 				true

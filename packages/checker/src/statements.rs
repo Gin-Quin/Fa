@@ -756,11 +756,7 @@ impl Repetition<'_> {
 			});
 			return Some(());
 		}
-		let next = Side {
-			interval: current.interval.plus(1),
-			origin: current.origin.map(|origin| origin.plus(1)),
-		};
-		facts.assign(*local, next);
+		facts.assign(*local, current.plus(1));
 		Some(())
 	}
 }

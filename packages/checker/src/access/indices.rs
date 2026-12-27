@@ -160,17 +160,10 @@ impl Index {
 
 	pub(crate) fn shift(&mut self, offset: Option<Integer>) {
 		if let (Some(position), Some(offset)) = (self.position(), offset) {
-			self.facts = IndexFacts::at(plus(position, offset));
+			self.facts = IndexFacts::at(position.plus(offset));
 		} else {
 			self.facts = IndexFacts::default();
 		}
-	}
-}
-
-fn plus(value: Side, offset: Integer) -> Side {
-	Side {
-		interval: value.interval.plus(offset),
-		origin: value.origin.map(|o| o.plus(offset)),
 	}
 }
 
@@ -183,10 +176,10 @@ fn normalize(value: Side, length: Option<Side>) -> Option<Side> {
 		return None;
 	}
 	if value.interval.minimum == value.interval.maximum {
-		return Some(plus(length, value.interval.minimum));
+		return Some(length.plus(value.interval.minimum));
 	}
 	if length.interval.minimum == length.interval.maximum {
-		return Some(plus(value, length.interval.minimum));
+		return Some(value.plus(length.interval.minimum));
 	}
 	Some(Side::within(Interval {
 		minimum: length.interval.minimum + value.interval.minimum,
@@ -201,7 +194,7 @@ impl Term {
 			Base::Parameter(i) | Base::Count(i) => values.get(i)?.side(),
 			Base::Key(_) => return None,
 		};
-		Some(plus(value, self.offset))
+		Some(value.plus(self.offset))
 	}
 
 	fn in_caller(&self, body: &Body, values: &[Value]) -> Option<Self> {
@@ -312,7 +305,7 @@ impl Selection {
 					if *inclusive {
 						bound
 					} else {
-						plus(bound, -Integer::ONE)
+						bound.plus(-Integer::ONE)
 					}
 				}),
 				written: Some(Self::Range {

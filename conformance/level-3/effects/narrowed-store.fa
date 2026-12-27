@@ -1,0 +1,16 @@
+-- A value stored in an optional place keeps its link with that place: a test of one narrows the other.
+type Long = { first: Integer, value: Integer }
+type Entry = { item: (Long | Integer)?, count: Integer }
+
+function show = (item: Long | Integer) => {
+	mutable entry: Entry = { item = none, count = 0 }
+	entry.item = item
+	if entry.item is Long { console.log("field", entry.item.first, item.first) }
+	mutable narrow: Long | Integer = 0
+	narrow = entry.item
+	if narrow is Long { console.log("narrow", narrow.value, entry.item.value) }
+}
+show(Long { first = 9, value = 4 })
+show(3)
+-- prints: field 9 9
+-- prints: narrow 4 4

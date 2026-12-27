@@ -124,11 +124,7 @@ impl Change {
 			});
 			length.interval.minimum = Integer::ONE;
 		}
-		let next = Side {
-			origin: length.origin.map(|origin| origin.plus(delta)),
-			interval: length.interval.plus(delta),
-		};
-		body.facts.assign(local, next);
+		body.facts.assign(local, length.plus(delta));
 	}
 }
 

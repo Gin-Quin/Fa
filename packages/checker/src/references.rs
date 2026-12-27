@@ -65,10 +65,7 @@ impl Removal {
 
 impl Change {
 	pub fn pop(length: Side) -> Self {
-		let last = Side {
-			interval: length.interval.plus(-1),
-			origin: length.origin.map(|o| o.plus(-1)),
-		};
+		let last = length.plus(-1);
 		Self::Remove(Box::new(Removal {
 			first: last,
 			last: Some(last),

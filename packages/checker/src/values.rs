@@ -238,8 +238,8 @@ impl Value {
 		whole
 	}
 
-	/// Widening can leave every position unchanged, so a test of the original
-	/// still narrows the copy. Otherwise only the interval carries over.
+	/// A conversion can move every possible position by the same distance, so a test of the
+	/// original still narrows the copy. Otherwise only the interval carries over.
 	fn position_in(&self, checker: &Checker, union: UnionId) -> Side {
 		if let Type::Integer(source) = self.value_type() {
 			let mixed = checker.types.both_integer_kinds(Type::Union(union));
@@ -264,13 +264,18 @@ impl Value {
 		let Type::Union(given) = self.value_type() else {
 			return Side::within(Interval::exact(checker.position(union, self.value_type())));
 		};
-		let positions = checker
-			.types
-			.alternatives(given)
-			.iter()
-			.map(|&item| checker.position(union, item));
-		if given == union || positions.clone().eq(0..i128::from(given.length)) {
-			self.side()
+		let (source, side) =
+			(self.narrowed_from.as_deref().copied()).unwrap_or((given, self.side()));
+		let items = checker.types.alternatives(given);
+		let positions = items.iter().map(|&item| checker.position(union, item));
+		let mut moves = (items.iter().zip(positions.clone()))
+			.map(|(&item, position)| position - checker.position(source, item));
+		let distance = moves.next().unwrap();
+		let moved = side.plus(distance);
+		if moves.all(|other| other == distance)
+			&& Interval::of_type(Type::Union(union)).is_some_and(|all| all.contains(moved.interval))
+		{
+			moved
 		} else {
 			let intervals = positions.map(Interval::exact);
 			Side::within(intervals.reduce(Interval::hull).unwrap())

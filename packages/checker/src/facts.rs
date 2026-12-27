@@ -71,9 +71,15 @@ impl Side {
 			// of such a result outlives the invocation that computed it.
 			return Side::within(self.interval);
 		};
-		Side {
-			interval: argument.interval.plus(parameter.offset),
-			origin: argument.origin.map(|origin| origin.plus(parameter.offset)),
+		argument.plus(parameter.offset)
+	}
+
+	/// The side with a constant added to it.
+	pub fn plus(self, constant: impl Into<Integer>) -> Self {
+		let constant = constant.into();
+		Self {
+			interval: self.interval.plus(constant),
+			origin: self.origin.map(|origin| origin.plus(constant)),
 		}
 	}
 

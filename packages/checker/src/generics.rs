@@ -477,12 +477,12 @@ impl<'tree> Checker<'tree> {
 			syntax::view(self.tree, value),
 			syntax::View::Object(_) | syntax::View::NamedUnion { .. }
 		));
-		let expanding = |((declaration, arguments), instance): (&(_, _), &Instance)| {
-			*declaration == key.0
-				&& *arguments != key.1
-				&& matches!(instance, Instance::Type(index) if self.resolving(*index))
+		let known = self.generics.instances.get(&key).copied();
+		let is_other_instance = |&position: &usize| {
+			let open = &self.declared_types[position];
+			(open.name, open.parent, open.scope) == key.0 && known != Some(Instance::Type(position))
 		};
-		if has_fields && self.generics.instances.iter().any(expanding) {
+		if has_fields && self.open_types.iter().any(is_other_instance) {
 			self.error(
 				codes::INFINITE_TYPE,
 				"A recursive type must use the same generic arguments on each recursive edge",
@@ -490,8 +490,8 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		if let Some(&instance) = self.generics.instances.get(&key) {
-			return Some(instance);
+		if known.is_some() {
+			return known;
 		}
 		// A type counts its depth during resolution, after reserving its
 		// members. A new function enters its declaration and body now.

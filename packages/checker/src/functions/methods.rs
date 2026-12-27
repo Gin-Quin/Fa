@@ -188,7 +188,7 @@ impl<'tree> Checker<'tree> {
 			Type::Union(_) | Type::Tagged(_) => self.types.union_owner(ty)?,
 			_ => return None,
 		};
-		self.nominal_owner(owner_type)
+		self.names.owner(owner_type)
 	}
 
 	pub fn value_method(&self, ty: Type, name: &str) -> Option<Method<'tree>> {

@@ -61,6 +61,8 @@ pub struct Checker<'tree> {
 	pub globals: Globals,
 	pub exclusive: Vec<Exclusive>,
 	pub callbacks: Callbacks,
+	/// The declared types being resolved, the outermost first.
+	pub(crate) open_types: Vec<usize>,
 	/// Typed field defaults wait until their owning type is known.
 	pub field_defaults: Vec<(Name, usize, Type, Option<usize>)>,
 	/// An error of a default that its declaration should report. It does not when the default
@@ -367,6 +369,7 @@ impl<'tree> Checker<'tree> {
 			globals: Default::default(),
 			exclusive: Vec::new(),
 			callbacks: Default::default(),
+			open_types: Vec::new(),
 			field_defaults: Vec::new(),
 			postponed: None,
 			depth: 0,

@@ -32,10 +32,6 @@ pub struct DeclaredType {
 }
 
 impl DeclaredType {
-	pub(crate) fn resolved_as(&self, ty: Type) -> bool {
-		self.known() == Some(ty)
-	}
-
 	/// The type, once its declaration is read without error.
 	pub(crate) fn known(&self) -> Option<Type> {
 		match self.state {
@@ -147,17 +143,6 @@ impl<'tree> Checker<'tree> {
 		self.names.declared_type(Home::Type(owner), text)
 	}
 
-	/// Follow an alias back to the type which owns a union's or enumeration's methods.
-	pub fn nominal_owner(&self, ty: Type) -> Option<usize> {
-		self.declared_types.iter().position(|declaration| {
-			declaration.resolved_as(ty)
-				&& matches!(
-					syntax::view(self.tree, declaration.value),
-					View::Enumeration(_) | View::NamedUnion { .. }
-				)
-		})
-	}
-
 	/// The position of the type declared with this name.
 	pub fn declared_type(&self, text: &str) -> Option<usize> {
 		let mut scope = self.method_owner.or(self.type_scope);
@@ -220,14 +205,19 @@ impl<'tree> Checker<'tree> {
 			}
 			Resolution::Pending => {
 				declared.state = Resolution::Resolving;
+				let value = declared.value;
+				self.open_types.push(position);
 				let value_type = self.read_declaration(position, span);
 				let value_type = value_type.and_then(|ty| self.finish_recursion(position, ty));
+				self.open_types.pop();
 				self.declared_types[position].state = Resolution::Done(value_type);
-				if !self
-					.declared_types
-					.iter()
-					.any(|decl| decl.state == Resolution::Resolving)
+				if let Some(ty) = value_type
+					&& let View::Enumeration(_) | View::NamedUnion { .. } =
+						syntax::view(self.tree, value)
 				{
+					self.names.add_owner(ty, position);
+				}
+				if self.open_types.is_empty() {
 					self.check_field_defaults();
 				}
 				value_type
@@ -427,10 +417,7 @@ impl<'tree> Checker<'tree> {
 			None => written??,
 			Some(index)
 				if let Some(Some(ty)) = written
-					&& self
-						.declared_types
-						.iter()
-						.any(|decl| decl.state == Resolution::Resolving) =>
+					&& !self.open_types.is_empty() =>
 			{
 				self.field_defaults.push((name, index, ty, self.type_scope));
 				ty

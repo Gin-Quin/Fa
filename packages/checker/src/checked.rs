@@ -592,7 +592,7 @@ pub struct Types {
 	arrays: Interner<Type>,
 	/// Each signature with its identity.
 	functions: Vec<(u64, FunctionType)>,
-	signatures: HashMap<u64, Vec<u32>>,
+	signatures: HashMap<(u64, Option<fa_parser::Name>), Vec<u32>>,
 }
 
 /// A list that finds the position of an item it already holds.
@@ -663,9 +663,11 @@ impl Types {
 		&self.functions[id.0 as usize].1
 	}
 
-	/// Two signatures with one identity can still name different places in their diagnostics.
+	/// Two signatures with one identity can still name different places in their diagnostics. The
+	/// place of the first parameter tells most of them apart.
 	pub(crate) fn function_type(&mut self, signature: FunctionType, identity: u64) -> Type {
-		let known = self.signatures.entry(identity).or_default();
+		let key = (identity, signature.names.first().copied());
+		let known = self.signatures.entry(key).or_default();
 		let position = known
 			.iter()
 			.copied()

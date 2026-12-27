@@ -8,6 +8,7 @@ use crate::check::Checker;
 use crate::checked::FunctionId;
 use crate::codes;
 use crate::entry::Role;
+use crate::names::Home;
 use crate::scopes::Body;
 use crate::syntax::{self, Alias, BindingPattern, View};
 
@@ -85,22 +86,16 @@ impl Modules<'_> {
 
 impl<'tree> Checker<'tree> {
 	fn reference(&self, name: Name) -> Reference {
-		let scope = self.modules.scope_of(name);
-		if let Some(position) = self
-			.functions
-			.iter()
-			.position(|f| f.declaration == name && f.scope == scope && f.owner.is_none())
-		{
-			Reference::Function(FunctionId(position as u32))
-		} else if let Some(position) = self
-			.declared_types
-			.iter()
-			.position(|ty| ty.name == name && ty.scope == scope)
-		{
-			Reference::Type(position)
-		} else {
-			Reference::Value(name)
+		let home = Home::Scope(self.modules.scope_of(name));
+		let text = self.text(name);
+		let function = self.names.function(home, text);
+		let function = function.filter(|&position| self.functions[position].declaration == name);
+		if let Some(position) = function {
+			return Reference::Function(FunctionId(position as u32));
 		}
+		let declared = self.names.declared_type(home, text);
+		(declared.filter(|&position| self.declared_types[position].name == name))
+			.map_or(Reference::Value(name), Reference::Type)
 	}
 
 	fn path(

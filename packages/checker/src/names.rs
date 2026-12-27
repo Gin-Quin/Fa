@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::check::Checker;
+use crate::checked::Type;
 use crate::generics::Template;
 
 /// What holds a declaration: a type, or the scope of a file, a namespace or a block.
@@ -25,6 +26,8 @@ pub(crate) struct Names<'tree> {
 	functions: HashMap<(Home, &'tree str), usize>,
 	types: HashMap<(Home, &'tree str), usize>,
 	templates: HashMap<(Home, &'tree str), Template<'tree>>,
+	/// The declaration of each named union and enumeration.
+	owners: HashMap<Type, usize>,
 }
 
 impl<'tree> Names<'tree> {
@@ -41,6 +44,10 @@ impl<'tree> Names<'tree> {
 		self.templates.entry((home, name)).or_insert(template);
 	}
 
+	pub fn add_owner(&mut self, ty: Type, position: usize) {
+		self.owners.entry(ty).or_insert(position);
+	}
+
 	pub fn function(&self, home: Home, name: &str) -> Option<usize> {
 		self.functions.get(&(home, name)).copied()
 	}
@@ -51,6 +58,11 @@ impl<'tree> Names<'tree> {
 
 	pub fn template(&self, home: Home, name: &str) -> Option<Template<'tree>> {
 		self.templates.get(&(home, name)).copied()
+	}
+
+	/// Follow an alias back to the type which owns a union's or enumeration's methods.
+	pub fn owner(&self, ty: Type) -> Option<usize> {
+		self.owners.get(&ty).copied()
 	}
 
 	pub fn has_templates(&self) -> bool {

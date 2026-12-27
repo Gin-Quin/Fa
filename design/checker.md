@@ -130,7 +130,7 @@ The checker registers the declarations of all supplied files, resolves aliases, 
 | `modules.rs` | File and namespace scopes, exports, local declarations, aliases, qualified paths, privacy and names of requested dependencies. |
 | `startup.rs` | The storage of module values and how each one starts, at its statement or with an initializer. `order.rs` decides the initializers of each entry or test and reports cycles. |
 | `graph.rs` | What each function names, calls and reads, the cycles of calls. |
-| `names.rs` | The declarations by their place and their name. |
+| `names.rs` | The declarations by their place and their name, and the owner of each named union and enumeration. |
 | `identity.rs` | [Identities](incremental-compilation.md#identity-across-edits) of files, declarations and types, without positions. |
 | `portable.rs` | The form of a type that passes from one check to the next. |
 | `memory.rs` | What a check [keeps for the next one](incremental-compilation.md#what-a-session-keeps), the choice of the files to check again and the functions taken from the last program. |

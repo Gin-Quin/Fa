@@ -4,6 +4,24 @@
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
+## 2026-12-27
+
+### Generic code and aliases
+
+**Checkpoint** `ea116ce97` · Rust formatting and Clippy passed · 990 tests passed
+
+A comparison with the same programs in Rust found two costs that the programs of the [incremental builds](#incremental-builds) did not show, because they had neither generic code nor aliases.
+
+| Cost | Before | Now |
+| --- | ---: | ---: |
+| Check 120,000 lines of generic code. Each use of a generic type, each method call and each path walked a table of the whole program. | 33 s | 6.9 s |
+| Check these lines again in a session after a new signature. An [alias at the top of a file](incremental-compilation.md#processing-a-revision) passed the change on to every file that followed. | 9.9 s | 0.36 s |
+| The same edit in 159,000 lines of ordinary code | 1.1 s | 0.23 s |
+
+The new compiler gives the same diagnostics as the last one on 12,826 files, legacy programs included. 110 sequences of random edits on each project, and 700 on each of the seven that use aliases most, agree with a clean build. The [alias project](../conformance/modules/level-2/alias-chains/main.fa) joins the conformance suite.
+
+An optimized native build is a single unit on one core. It takes 41 s for the ordinary code, where Rust takes 31 s with 16 units.
+
 ## 2026-12-26
 
 ### Incremental builds

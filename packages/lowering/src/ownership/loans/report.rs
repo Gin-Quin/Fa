@@ -57,7 +57,7 @@ fn error(
 	let (number, message) = match refusal.problem {
 		Problem::Used => {
 			let place = place.unwrap_or("This value".to_owned());
-			let line = map.line_col(began.start).map_or(0, |(line, _)| line + 1);
+			let line = map.file_position("", began.start).1 + 1;
 			let (verb, limit) = match refusal.changes {
 				true => ("changed", "you use it"),
 				false => ("read", "you change it"),

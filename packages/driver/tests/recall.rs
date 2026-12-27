@@ -155,6 +155,7 @@ impl Sources {
 			let map = &self.files.tree.source_map;
 			match lower_after(previous, recheck.parts, program, file, map, true) {
 				Ok(lowered) => build.program = Some(lowered),
+				Err(errors) if errors.is_empty() => return self.build(None, target, 1),
 				Err(errors) => build.diagnostics.extend(errors),
 			}
 		}

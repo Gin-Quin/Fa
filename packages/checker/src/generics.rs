@@ -2,7 +2,7 @@
 //! arguments reserves one ordinary type or function before its body is read.
 //! Recursive calls find the same declaration, including through an alias.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use fa_parser::{Name, SourceSpan};
 

@@ -346,10 +346,14 @@ impl Inference<'_> {
 		body: &Body<'tree>,
 		mut pending: Vec<(usize, usize)>,
 	) -> Option<()> {
+		pending.retain(|&(pattern, _)| self.callback_can_infer(checker, pattern));
 		while !pending.is_empty() {
 			let count = pending.len();
 			let mut next = Vec::new();
 			for (pattern, expr) in pending {
+				if !self.callback_can_infer(checker, pattern) {
+					continue;
+				}
 				let ty = checker.probe(expr, true, |checker| {
 					let parameters = self.callback_inputs(checker, template, pattern)?;
 					checker.callback(&mut body.clone(), None, expr, parameters, None)
@@ -366,6 +370,25 @@ impl Inference<'_> {
 			pending = next;
 		}
 		Some(())
+	}
+
+	/// A deferred callback gets its input types from already-inferred slots, so
+	/// it can only bind or conflict on parameters named in its result or errors.
+	fn callback_can_infer(&self, checker: &Checker, pattern: usize) -> bool {
+		let Some(signature) = syntax::plain_signature(checker.tree, pattern) else {
+			return true;
+		};
+		let mentions_unfixed = |node| {
+			syntax::identifiers(checker.tree, node).iter().any(|&used| {
+				let text = checker.text(used);
+				self.names
+					.iter()
+					.zip(&self.fixed)
+					.any(|(&slot, &fixed)| !fixed && slot == Some(text))
+			})
+		};
+		signature.result_type.is_some_and(mentions_unfixed)
+			|| signature.errors.is_some_and(mentions_unfixed)
 	}
 
 	/// Read only the input types in the declaration's scope. The body of

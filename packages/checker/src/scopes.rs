@@ -2,7 +2,8 @@
 //! reached, what its `return` expects and the loops around the code.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+
+use rustc_hash::FxHashMap as HashMap;
 
 use fa_parser::{Name, SourceSpan};
 
@@ -247,19 +248,19 @@ impl<'tree> Body<'tree> {
 			locals: Vec::new(),
 			modules: Vec::new(),
 			outer: None,
-			instances: HashMap::new(),
+			instances: HashMap::default(),
 			scopes: vec![LexicalScope::default()],
 			expanded_defaults: 0,
 			pending_parameters: &[],
 			hidden_parameters: 0..0,
 			facts: Facts::new(),
 			observations: Vec::new(),
-			borrowed_captures: HashMap::new(),
-			captured_functions: HashMap::new(),
+			borrowed_captures: HashMap::default(),
+			captured_functions: HashMap::default(),
 			literal_parts: LiteralParts::default(),
 			literal_tests: Vec::new(),
 			map_tests: Vec::new(),
-			integer_payloads: HashMap::new(),
+			integer_payloads: HashMap::default(),
 			offsets: OffsetRule::Checked,
 			return_rule,
 			jumps: None,

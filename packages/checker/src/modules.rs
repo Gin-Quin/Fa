@@ -3,7 +3,9 @@
 //! the one declaration whose name is supplied by the file.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
+
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root, ScanDiagnostic, SourceFile};
 use fa_parser::{Name, SourceMap, SourceSpan, TypedSyntaxTree};
@@ -136,12 +138,12 @@ impl<'tree> Modules<'tree> {
 					..Scope::default()
 				})
 				.collect(),
-			owners: HashMap::new(),
+			owners: HashMap::default(),
 			current: 0,
-			namespaces: HashMap::new(),
-			resolved_aliases: HashSet::new(),
+			namespaces: HashMap::default(),
+			resolved_aliases: HashSet::default(),
 			aliases: Vec::new(),
-			blocks: HashMap::new(),
+			blocks: HashMap::default(),
 			uses: RefCell::default(),
 			crossed: RefCell::default(),
 			hidden: false,
@@ -191,9 +193,13 @@ impl<'tree> Modules<'tree> {
 	}
 
 	pub fn name(&self, tree: &'tree TypedSyntaxTree, name: Name) -> &'tree str {
+		let text = tree.name(name);
+		if text != "export" {
+			return text;
+		}
 		let file = tree.source_map.file_index(name.start as usize);
 		if self.exports[file] != Some(name) {
-			return tree.name(name);
+			return text;
 		}
 		&self.codebase.files[self.loaded[file]].name
 	}
@@ -491,7 +497,7 @@ impl<'tree> Checker<'tree> {
 					if let Some(kind) = destructuring::declaration_kind(kind) =>
 				{
 					let mut names = syntax::binding_names(self.tree, pattern);
-					let mut seen = HashSet::new();
+					let mut seen = HashSet::default();
 					// The pattern checker reports repeated names at their binding.
 					names.retain(|&name| seen.insert(self.text(name)));
 					for &name in &names {

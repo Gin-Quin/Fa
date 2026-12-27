@@ -1,7 +1,7 @@
 //! Facts about the parts of an immutable literal. An alias shares the table
 //! entry of its source, so repeating it in a literal never expands its parts.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::checked::{Expression, ExpressionKind, Integer, LocalId, ObjectPart, Type};
 use crate::intervals::Interval;

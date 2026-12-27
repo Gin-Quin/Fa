@@ -2,9 +2,10 @@
 //! starts its own value where it stands. The other ones, and those that
 //! something needs earlier, have an initializer, an ordinary checked function.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 
 use fa_parser::{Name, SourceSpan};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::access::Code;
 use crate::check::{Checker, checked_body};

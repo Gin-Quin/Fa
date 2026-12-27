@@ -1,6 +1,6 @@
 //! The declarations by their place and their name, so that no lookup walks the whole program.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::check::Checker;
 use crate::checked::Type;

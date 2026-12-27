@@ -3,12 +3,12 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
 use fa_codebase_parser::{Codebase, Layout};
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::access::Exclusive;
 use crate::checked::{
@@ -270,7 +270,7 @@ fn check_sources<'tree>(
 	let mut expected = Vec::new();
 	let mut executable = None;
 	let mut callbacks = Callbacks::default();
-	let mut early = HashSet::new();
+	let mut early = HashSet::default();
 	for _ in 0..MAXIMUM_DEPTH {
 		let errors = ErrorTypes::new(expected);
 		let mut checker = Checker::new(tree, modules(), target, errors, revision);
@@ -281,7 +281,7 @@ fn check_sources<'tree>(
 			// Its callers read what an earlier check knew.
 			revision = checker.revision;
 			(expected, executable) = (Vec::new(), None);
-			(callbacks, early) = (Callbacks::default(), HashSet::new());
+			(callbacks, early) = (Callbacks::default(), HashSet::default());
 			continue;
 		}
 		let replay = checker.resolve_callbacks();
@@ -361,7 +361,7 @@ impl<'tree> Checker<'tree> {
 			method_owner: None,
 			declared: 0,
 			producer: 0,
-			generated: HashMap::new(),
+			generated: HashMap::default(),
 			discarded_closures: 0,
 			type_scope: None,
 			top_level_values: Vec::new(),

@@ -5,8 +5,10 @@
 //! the chains.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
+
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::checked::{Integer, LocalId, MAXIMUM_DEPTH};
 use crate::intervals::Interval;
@@ -214,18 +216,58 @@ struct Place {
 	origin: Origin,
 }
 
-/// The stated bounds, ordered by the value that a search starts from: `(a, b)` holds the
-/// tightest `k` stated for `a − b <= k`, or for `b − a <= k` in the index that reads backward.
-#[derive(Clone, Default)]
-struct Edges {
-	weights: BTreeMap<(ValueId, ValueId), Integer>,
+/// A table in the order of its keys. The paths of a body copy it often and change it little.
+/// The number of a value grows along a path, so a new entry goes near the end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Table<Key, Value>(Vec<(Key, Value)>);
+
+impl<Key, Value> Default for Table<Key, Value> {
+	fn default() -> Self {
+		Self(Vec::new())
+	}
 }
 
+impl<Key: Copy + Ord, Value: Copy> Table<Key, Value> {
+	fn place(&self, key: Key) -> Result<usize, usize> {
+		self.0.binary_search_by_key(&key, |&(known, _)| known)
+	}
+
+	fn get(&self, key: Key) -> Option<Value> {
+		Some(self.0[self.place(key).ok()?].1)
+	}
+
+	fn contains(&self, key: Key) -> bool {
+		self.place(key).is_ok()
+	}
+
+	fn set(&mut self, key: Key, value: Value) {
+		match self.place(key) {
+			Ok(place) => self.0[place].1 = value,
+			Err(place) => self.0.insert(place, (key, value)),
+		}
+	}
+
+	/// The entries of the keys that both tables have.
+	fn shared<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (Key, Value, Value)> + 'a {
+		let mut others = other.0.iter().peekable();
+		self.0.iter().filter_map(move |&(key, value)| {
+			while others.next_if(|&&(other, _)| other < key).is_some() {}
+			let (_, other) = others.next_if(|&&(other, _)| other == key)?;
+			Some((key, value, *other))
+		})
+	}
+}
+
+/// The stated bounds, ordered by the value that a search starts from: `(a, b)` holds the
+/// tightest `k` stated for `a − b <= k`, or for `b − a <= k` in the index that reads backward.
+type Edges = Table<(ValueId, ValueId), Integer>;
+
 impl Edges {
-	fn from(&self, source: ValueId) -> impl Iterator<Item = (ValueId, Integer)> {
-		self.weights
-			.range((source, 0)..=(source, ValueId::MAX))
-			.map(|(&(_, target), &weight)| (target, weight))
+	fn from(&self, source: ValueId) -> impl Iterator<Item = (ValueId, Integer)> + '_ {
+		let (Ok(start) | Err(start)) = self.place((source, 0));
+		let entries = self.0[start..].iter();
+		let same = entries.take_while(move |&&((known, _), _)| known == source);
+		same.map(|&((_, target), weight)| (target, weight))
 	}
 
 	/// The shortest chain from `source` to each value that its chains reach, itself included.
@@ -233,18 +275,22 @@ impl Edges {
 	/// This ends because no chain of stated bounds comes back to its start below zero: `learn`
 	/// refuses the bound that would close one, and a join or the start of a loop states only
 	/// bounds that hold on a path.
-	fn chains(&self, source: ValueId) -> HashMap<ValueId, Integer> {
-		let mut shortest = HashMap::from([(source, Integer::ZERO)]);
-		let mut pending = VecDeque::from([source]);
-		while let Some(value) = pending.pop_front() {
-			let distance = shortest[&value];
-			for (target, weight) in self.from(value) {
-				let candidate = distance + weight;
-				if shortest.get(&target).is_none_or(|&known| candidate < known) {
-					shortest.insert(target, candidate);
-					pending.push_back(target);
+	fn chains(&self, source: ValueId) -> Table<ValueId, Integer> {
+		let mut shortest = Table(vec![(source, Integer::ZERO)]);
+		let mut pending = VecDeque::new();
+		let mut next = Some((source, Integer::ZERO));
+		while let Some((value, distance)) = next {
+			// A shorter chain that was found since has its own visit.
+			if shortest.get(value) == Some(distance) {
+				for (target, weight) in self.from(value) {
+					let candidate = distance + weight;
+					if shortest.get(target).is_none_or(|known| candidate < known) {
+						shortest.set(target, candidate);
+						pending.push_back((target, candidate));
+					}
 				}
 			}
+			next = pending.pop_front();
 		}
 		shortest
 	}
@@ -275,10 +321,11 @@ pub struct Facts {
 	/// The number of the next value. Every path of a body draws from the same sequence, so two
 	/// paths that meet never give one number to two values.
 	next: Rc<Cell<ValueId>>,
-	places: Vec<Option<Place>>,
-	intervals: HashMap<ValueId, Interval>,
-	forward: Edges,
-	backward: Edges,
+	/// These tables are shared by the copies of the facts until one of them changes a table.
+	places: Rc<Vec<Option<Place>>>,
+	intervals: Rc<Table<ValueId, Interval>>,
+	forward: Rc<Edges>,
+	backward: Rc<Edges>,
 	/// Shared by the copies of the facts until one of them remembers a test.
 	tests: Rc<Tests>,
 	/// Finite sets of pinned values for which a join can preserve holes.
@@ -294,14 +341,28 @@ impl Facts {
 	fn empty(next: Rc<Cell<ValueId>>) -> Self {
 		Self {
 			next,
-			places: Vec::new(),
+			places: Rc::default(),
 			references: References::default(),
-			intervals: HashMap::new(),
-			forward: Edges::default(),
-			backward: Edges::default(),
+			intervals: Rc::default(),
+			forward: Rc::default(),
+			backward: Rc::default(),
 			tests: Rc::default(),
 			member_values: Rc::default(),
 			is_reached: true,
+		}
+	}
+
+	fn has_value(&self, value: ValueId) -> bool {
+		self.intervals.contains(value)
+	}
+
+	fn interval_value(&self, value: ValueId) -> Interval {
+		self.intervals.get(value).expect("a known value")
+	}
+
+	fn set_interval(&mut self, value: ValueId, interval: Interval) {
+		if self.intervals.get(value) != Some(interval) {
+			Rc::make_mut(&mut self.intervals).set(value, interval);
 		}
 	}
 
@@ -312,7 +373,7 @@ impl Facts {
 			return Self::empty(self.next.clone());
 		}
 		Self {
-			places: Vec::new(),
+			places: Rc::default(),
 			references: References::default(),
 			..self.clone()
 		}
@@ -321,7 +382,7 @@ impl Facts {
 	/// Give a capture the value that it had when the closure was created.
 	pub(crate) fn adopt(&mut self, capture: LocalId, outer: &Self, source: LocalId) {
 		if let Some(place) = outer.place(source)
-			&& self.intervals.contains_key(&place.origin.value)
+			&& self.has_value(place.origin.value)
 		{
 			self.name(capture, place);
 		}
@@ -338,7 +399,7 @@ impl Facts {
 	fn fresh(&mut self, interval: Interval) -> Origin {
 		let value = self.next.get();
 		self.next.set(value + 1);
-		self.intervals.insert(value, interval);
+		self.set_interval(value, interval);
 		Origin {
 			value,
 			offset: Integer::ZERO,
@@ -357,13 +418,12 @@ impl Facts {
 	/// source even on the path that skipped the read. Keep its original
 	/// interval there. A later test can then constrain the same value.
 	pub fn include_payload(&mut self, source: Origin, payload: Side) {
-		if self.intervals.contains_key(&source.value)
+		if self.has_value(source.value)
 			&& let Some(origin) = payload.origin
+			&& !self.has_value(origin.value)
 		{
 			debug_assert_eq!(origin.offset, Integer::ZERO);
-			self.intervals
-				.entry(origin.value)
-				.or_insert(payload.interval);
+			self.set_interval(origin.value, payload.interval);
 		}
 	}
 
@@ -373,7 +433,7 @@ impl Facts {
 	pub fn test(&mut self, condition: &Condition) -> Side {
 		match self.remember(condition) {
 			Some(value) => Side {
-				interval: self.intervals[&value],
+				interval: self.interval_value(value),
 				origin: Some(Origin {
 					value,
 					offset: Integer::ZERO,
@@ -453,9 +513,9 @@ impl Facts {
 		if self.place(place).is_none()
 			&& let Some(origin) = initial.origin
 		{
-			self.intervals
-				.entry(origin.value)
-				.or_insert(initial.interval);
+			if !self.has_value(origin.value) {
+				self.set_interval(origin.value, initial.interval);
+			}
 			self.declare(place, initial.interval, initial, positions);
 		}
 	}
@@ -474,10 +534,11 @@ impl Facts {
 
 	fn name(&mut self, place: LocalId, named: Place) {
 		let index = place.0 as usize;
-		if self.places.len() <= index {
-			self.places.resize(index + 1, None);
+		let places = Rc::make_mut(&mut self.places);
+		if places.len() <= index {
+			places.resize(index + 1, None);
 		}
-		self.places[index] = Some(named);
+		places[index] = Some(named);
 	}
 
 	fn place(&self, place: LocalId) -> Option<Place> {
@@ -485,7 +546,7 @@ impl Facts {
 	}
 
 	fn interval_of(&self, origin: Origin) -> Interval {
-		self.intervals[&origin.value].plus(origin.offset)
+		self.interval_value(origin.value).plus(origin.offset)
 	}
 
 	pub fn read(&self, place: LocalId) -> Option<Side> {
@@ -509,7 +570,7 @@ impl Facts {
 	/// longer know its value.
 	pub fn resolve(&self, side: Side) -> Side {
 		match side.origin {
-			Some(origin) if self.intervals.contains_key(&origin.value) => Side {
+			Some(origin) if self.has_value(origin.value) => Side {
 				interval: self.interval_of(origin),
 				..side
 			},
@@ -532,13 +593,13 @@ impl Facts {
 	}
 
 	/// Chains through zero are already accounted for by the intervals.
-	fn difference(&self, left: ValueId, right: ValueId, chain: Option<&Integer>) -> Integer {
-		let through_zero = self.intervals[&left].maximum - self.intervals[&right].minimum;
-		chain.map_or(through_zero, |&weight| weight.min(through_zero))
+	fn difference(&self, left: ValueId, right: ValueId, chain: Option<Integer>) -> Integer {
+		let through_zero = self.interval_value(left).maximum - self.interval_value(right).minimum;
+		chain.map_or(through_zero, |weight| weight.min(through_zero))
 	}
 
 	fn between_values(&self, left: ValueId, right: ValueId) -> Integer {
-		self.difference(left, right, self.forward.chains(left).get(&right))
+		self.difference(left, right, self.forward.chains(left).get(right))
 	}
 
 	fn between(&self, left: Origin, right: Origin) -> Integer {
@@ -567,15 +628,14 @@ impl Facts {
 	/// Store only information not already given by the intervals.
 	fn store(&mut self, left: ValueId, right: ValueId, maximum: Integer) {
 		if left != right
-			&& maximum < self.intervals[&left].maximum - self.intervals[&right].minimum
+			&& maximum < self.interval_value(left).maximum - self.interval_value(right).minimum
 			&& self
 				.forward
-				.weights
-				.get(&(left, right))
-				.is_none_or(|&old| maximum < old)
+				.get((left, right))
+				.is_none_or(|old| maximum < old)
 		{
-			self.forward.weights.insert((left, right), maximum);
-			self.backward.weights.insert((right, left), maximum);
+			Rc::make_mut(&mut self.forward).set((left, right), maximum);
+			Rc::make_mut(&mut self.backward).set((right, left), maximum);
 		}
 	}
 
@@ -596,6 +656,10 @@ impl Facts {
 			Proof::Never => return self.never_reached(),
 			Proof::Unknown => {}
 		}
+		self.learn_unknown(bound);
+	}
+
+	fn learn_unknown(&mut self, bound: Bound) {
 		let left = self.resolve(bound.left);
 		let right = self.resolve(bound.right);
 		if let (Some(a), Some(b)) = (left.origin, right.origin) {
@@ -606,7 +670,7 @@ impl Facts {
 				a.value,
 				Interval {
 					maximum: right.interval.maximum + bound.maximum - a.offset,
-					..self.intervals[&a.value]
+					..self.interval_value(a.value)
 				},
 			);
 		}
@@ -615,7 +679,7 @@ impl Facts {
 				b.value,
 				Interval {
 					minimum: left.interval.minimum - bound.maximum - b.offset,
-					..self.intervals[&b.value]
+					..self.interval_value(b.value)
 				},
 			);
 		}
@@ -624,9 +688,10 @@ impl Facts {
 	/// For a − b <= k, a higher minimum of a raises that of b, and
 	/// a lower maximum of b lowers that of a.
 	fn tighten(&mut self, value: ValueId, interval: Interval) {
-		let mut pending = VecDeque::from([(value, interval)]);
-		while let Some((value, limit)) = pending.pop_front() {
-			let old = self.intervals[&value];
+		let mut pending = VecDeque::new();
+		let mut next = Some((value, interval));
+		while let Some((value, limit)) = next {
+			let old = self.interval_value(value);
 			let minimum = old.minimum.max(limit.minimum);
 			let maximum = old.maximum.min(limit.maximum);
 			if minimum > maximum {
@@ -639,7 +704,7 @@ impl Facts {
 						other,
 						Interval {
 							minimum: minimum - weight,
-							..self.intervals[&other]
+							..self.interval_value(other)
 						},
 					));
 				}
@@ -650,12 +715,13 @@ impl Facts {
 						other,
 						Interval {
 							maximum: maximum + weight,
-							..self.intervals[&other]
+							..self.interval_value(other)
 						},
 					));
 				}
 			}
-			self.intervals.insert(value, Interval { minimum, maximum });
+			self.set_interval(value, Interval { minimum, maximum });
+			next = pending.pop_front();
 		}
 	}
 
@@ -682,7 +748,7 @@ impl Facts {
 		let origin = self.place(place).unwrap().origin;
 		let forward = self.forward.chains(origin.value);
 		let backward = self.backward.chains(origin.value);
-		let bound = |left: Origin, right: Origin, chain: Option<&Integer>| Difference {
+		let bound = |left: Origin, right: Origin, chain: Option<Integer>| Difference {
 			maximum: self.difference(left.value, right.value, chain) + left.offset - right.offset,
 			linked: chain.is_some(),
 		};
@@ -693,11 +759,11 @@ impl Facts {
 				[
 					(
 						(place, other),
-						bound(origin, target, forward.get(&target.value)),
+						bound(origin, target, forward.get(target.value)),
 					),
 					(
 						(other, place),
-						bound(target, origin, backward.get(&target.value)),
+						bound(target, origin, backward.get(target.value)),
 					),
 				]
 			})
@@ -762,29 +828,27 @@ impl Facts {
 		joined.is_reached = self.is_reached;
 		joined.references = self.references.join(&other.references);
 		// Shared values survive even if neither path still names them.
-		for (&value, &interval) in &self.intervals {
-			if let Some(&second) = other.intervals.get(&value) {
-				joined.intervals.insert(value, interval.hull(second));
-			}
+		if Rc::ptr_eq(&self.intervals, &other.intervals) {
+			joined.intervals = self.intervals.clone();
+		} else {
+			let shared = self.intervals.shared(&other.intervals);
+			let intervals = shared.map(|(value, first, second)| (value, first.hull(second)));
+			joined.intervals = Rc::new(Table(intervals.collect()));
 		}
 		// A test remembered before the split has a value that both paths know, and a test is
 		// remembered with a new value.
 		joined.tests = self.tests.clone();
-		let intervals = &joined.intervals;
-		if (joined.tests.by_value.keys()).any(|value| !intervals.contains_key(value)) {
+		if (joined.tests.by_value.keys()).any(|&value| !joined.has_value(value)) {
 			let tests = Rc::make_mut(&mut joined.tests);
-			tests
-				.by_value
-				.retain(|value, _| intervals.contains_key(value));
-			tests
-				.by_condition
-				.retain(|_, value| intervals.contains_key(value));
+			let intervals = &joined.intervals;
+			(tests.by_value).retain(|&value, _| intervals.contains(value));
+			(tests.by_condition).retain(|_, &mut value| intervals.contains(value));
 		}
 		// Enumeration values can be arbitrarily far apart. Consult only
 		// actual members between the ends, never every integer in the hull.
 		joined.member_values = self.member_values.clone();
 		for (&origin, numbers) in self.member_values.iter() {
-			if !joined.intervals.contains_key(&origin.value) {
+			if !joined.has_value(origin.value) {
 				continue;
 			}
 			let interval = joined.interval_of(origin);
@@ -830,20 +894,16 @@ impl Facts {
 		}
 
 		// Every retained bound holds on both paths, so the hulls are already tight.
-		let statements = self.forward.weights.iter().chain(
-			other
-				.forward
-				.weights
-				.iter()
-				.filter(|(pair, _)| !self.forward.weights.contains_key(pair)),
-		);
-		for (&(left, right), &maximum) in statements {
-			if !joined.intervals.contains_key(&left) || !joined.intervals.contains_key(&right) {
+		let others = other.forward.0.iter();
+		let others = others.filter(|&&(pair, _)| !self.forward.contains(pair));
+		let statements = self.forward.0.iter().chain(others);
+		for &((left, right), maximum) in statements {
+			if !joined.has_value(left) || !joined.has_value(right) {
 				continue;
 			}
 			let pair = (left, right);
-			let first = self.forward.weights.get(&pair);
-			let second = other.forward.weights.get(&pair);
+			let first = self.forward.get(pair);
+			let second = other.forward.get(pair);
 			let kept = if first == second {
 				maximum
 			} else {
@@ -861,7 +921,7 @@ impl Facts {
 			let first = self.place(place).unwrap().origin;
 			let second = other.place(place).unwrap().origin;
 			for (old, path, named) in [(first, &other, second), (second, &*self, first)] {
-				if joined.intervals.contains_key(&old.value) {
+				if joined.has_value(old.value) {
 					joined.state(new, old, path.between(named, old).max(Integer::ZERO));
 					joined.state(old, new, path.between(old, named).max(Integer::ZERO));
 				}
@@ -964,8 +1024,8 @@ impl Facts {
 			return None;
 		}
 		let key = self.key(condition, &mut 0)?;
-		let value = self.tests.by_condition.get(&key)?;
-		let interval = self.intervals[value];
+		let &value = self.tests.by_condition.get(&key)?;
+		let interval = self.interval_value(value);
 		(interval.minimum == interval.maximum).then_some(interval.minimum == 1)
 	}
 
@@ -1009,9 +1069,9 @@ impl Facts {
 			let Some(test) = self.tests.by_value.get(&value) else {
 				continue;
 			};
-			let before = self.intervals[&value];
+			let before = self.interval_value(value);
 			let fixed = outcomes.each_ref().map(|facts| {
-				let after = facts.intervals[&value];
+				let after = facts.interval_value(value);
 				let is_new = before.minimum < before.maximum && after.minimum == after.maximum;
 				(facts.is_reached && is_new).then_some(after.minimum == 1)
 			});
@@ -1352,9 +1412,9 @@ mod tests {
 		let mut facts = facts();
 		// y − x <= 5 follows from the intervals
 		facts.learn(at_most(place(&facts, Y), place(&facts, X), 5));
-		assert!(facts.forward.weights.is_empty());
+		assert!(facts.forward.0.is_empty());
 		learn_less(&mut facts, X, Y);
-		assert_eq!(facts.forward.weights.len(), 1);
+		assert_eq!(facts.forward.0.len(), 1);
 		assert_eq!(prove_at_most(&facts, X, Y, -1), Proof::Always);
 		assert_eq!(prove_at_most(&facts, Y, X, 0), Proof::Never);
 	}
@@ -1551,8 +1611,8 @@ mod tests {
 			Some(source.origin.unwrap().plus(1))
 		);
 		assert_eq!(prove_at_most(&facts, LocalId(2), Y, 2), Proof::Always);
-		assert!(facts.forward.weights.is_empty());
-		assert_eq!(facts.intervals.len(), 3);
+		assert!(facts.forward.0.is_empty());
+		assert_eq!(facts.intervals.0.len(), 3);
 	}
 
 	#[test]
@@ -1580,7 +1640,7 @@ mod tests {
 		learn_less(&mut facts, X, middle);
 		learn_less(&mut facts, middle, Y);
 		assert_eq!(prove_at_most(&facts, X, last, -3), Proof::Always);
-		assert_eq!(facts.forward.weights.len(), 4);
+		assert_eq!(facts.forward.0.len(), 4);
 	}
 
 	#[test]
@@ -1637,7 +1697,7 @@ mod tests {
 		assert_ne!(one.origin, two.origin);
 		first.join(second);
 		for side in [one, two] {
-			assert!(!first.intervals.contains_key(&side.origin.unwrap().value));
+			assert!(!first.has_value(side.origin.unwrap().value));
 		}
 		assert_eq!(first.interval(X), Some(between(1, 2)));
 		assert_eq!(first.interval(Y), Some(between(1, 2)));
@@ -1774,7 +1834,7 @@ mod tests {
 		for (left, first) in facts.places() {
 			for (right, second) in facts.places() {
 				let values = (first.origin.value, second.origin.value);
-				if values.0 == values.1 || facts.forward.weights.contains_key(&values) {
+				if values.0 == values.1 || facts.forward.contains(values) {
 					pairs.push((left.0 as usize + 1, right.0 as usize + 1));
 				}
 			}
@@ -1992,7 +2052,7 @@ mod tests {
 			assert_eq!(facts.prove(at_most(value, best, 0)), Proof::Always);
 		}
 		// the closed set held a bound for each earlier value: 20,000 here
-		let stated = facts.forward.weights.len();
+		let stated = facts.forward.0.len();
 		assert!(stated <= 2 * count as usize, "{stated} bounds stated");
 	}
 
@@ -2012,7 +2072,7 @@ mod tests {
 		assert_eq!(prove_at_most(&moves, i, n, 0), Proof::Always);
 		assert_eq!(prove_at_most(&moves, i, n, -1), Proof::Unknown);
 		// nothing is stated between `i` and `n`: the chain through the old value gives it
-		assert_eq!(moves.forward.weights.len(), 3);
+		assert_eq!(moves.forward.0.len(), 3);
 	}
 
 	/// `place < limit`.
@@ -2072,12 +2132,12 @@ mod tests {
 		let mut later = when_true.clone();
 		let late = later.test(&below(&later, Y, 0));
 		when_true.join(when_false.clone());
-		assert_eq!(when_true.intervals[&value], between(0, 1));
+		assert_eq!(when_true.interval_value(value), between(0, 1));
 		assert!(when_true.tests.by_value.contains_key(&value));
 		// fixed on both paths, it stays fixed; a test of one path only is gone
 		let fixed = later.clone();
 		later.join(fixed);
-		assert_eq!(later.intervals[&value], Interval::exact(1));
+		assert_eq!(later.interval_value(value), Interval::exact(1));
 		let mut joined = later.clone();
 		joined.join(when_false);
 		assert!(
@@ -2127,8 +2187,8 @@ mod tests {
 		let mut facts = unbounded(3);
 		learn_less(&mut facts, a, b);
 		learn_less(&mut facts, b, c);
-		let stated = facts.forward.weights.clone();
+		let stated = facts.forward.clone();
 		facts.learn(at_most(place(&facts, a), place(&facts, c), -1));
-		assert_eq!(facts.forward.weights, stated);
+		assert_eq!(facts.forward, stated);
 	}
 }

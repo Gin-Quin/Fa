@@ -4,11 +4,11 @@
 //! the same thing has one shape. The lowering reads this tree and never the syntax tree, so the
 //! meaning of the syntax is decided in this crate and nowhere else.
 
-use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 pub use ethnum::I256 as Integer;
 use fa_parser::SourceSpan;
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::access::IndexFacts;
 use crate::configuration::Initial;
@@ -606,7 +606,7 @@ impl<Item: Eq + Hash> Default for Interner<Item> {
 	fn default() -> Self {
 		Self {
 			items: Vec::new(),
-			positions: HashMap::new(),
+			positions: HashMap::default(),
 		}
 	}
 }
@@ -656,6 +656,36 @@ pub(crate) enum Kind {
 	Object,
 	Tagged(TaggedId),
 	None,
+}
+
+/// The types that a walk met. The first ones stay in place, as most walks meet a few types.
+struct Seen {
+	first: [Type; 8],
+	count: usize,
+	others: HashSet<Type>,
+}
+
+impl Seen {
+	fn new() -> Self {
+		Self {
+			first: [Type::Never; 8],
+			count: 0,
+			others: HashSet::default(),
+		}
+	}
+
+	/// Adds a type, and tells whether it is new.
+	fn insert(&mut self, ty: Type) -> bool {
+		if self.first[..self.count].contains(&ty) {
+			return false;
+		}
+		let Some(place) = self.first.get_mut(self.count) else {
+			return self.others.insert(ty);
+		};
+		*place = ty;
+		self.count += 1;
+		true
+	}
 }
 
 impl Types {
@@ -984,7 +1014,7 @@ impl Types {
 	}
 
 	pub fn contains_recursion(&self, ty: Type) -> bool {
-		self.contains_type([ty], |t| self.is_recursive(t))
+		!self.recursive.is_empty() && self.contains_type([ty], |t| self.is_recursive(t))
 	}
 
 	pub fn recursive(&self) -> impl Iterator<Item = Type> + '_ {
@@ -1050,9 +1080,10 @@ impl Types {
 		roots: impl IntoIterator<Item = Type>,
 		mut matches: impl FnMut(Type) -> bool,
 	) -> bool {
-		let mut pending = roots.into_iter().collect::<Vec<_>>();
-		let mut seen = HashSet::new();
-		while let Some(ty) = pending.pop() {
+		let mut roots = roots.into_iter();
+		let mut pending = Vec::new();
+		let mut seen = Seen::new();
+		while let Some(ty) = pending.pop().or_else(|| roots.next()) {
 			if !seen.insert(ty) {
 				continue;
 			}
@@ -1086,6 +1117,10 @@ impl Types {
 		self.destructors.push((owner, id));
 	}
 
+	pub fn has_destructors(&self) -> bool {
+		!self.destructors.is_empty()
+	}
+
 	pub(crate) fn set_open_error(&mut self, error: Option<Type>) {
 		self.open_error = error;
 	}
@@ -1102,10 +1137,11 @@ impl Types {
 	/// Follow owned children only. A function's arguments and results are
 	/// not part of its environment, and inline storage is bounded.
 	pub fn ownership(&self, root: Type) -> Category {
-		let mut pending = vec![root];
-		let mut seen = HashSet::new();
+		let mut root = Some(root);
+		let mut pending = Vec::new();
+		let mut seen = Seen::new();
 		let mut category = Category::Ordinary;
-		while let Some(ty) = pending.pop() {
+		while let Some(ty) = pending.pop().or_else(|| root.take()) {
 			if !seen.insert(ty) {
 				continue;
 			}
@@ -1126,6 +1162,9 @@ impl Types {
 				Type::Union(id) => pending.extend(self.alternatives(id)),
 				Type::Tagged(id) => pending.extend(self.tagged(id).data()),
 				_ => {}
+			}
+			if category == Category::Structure && self.destructors.is_empty() {
+				break;
 			}
 		}
 		category

@@ -1206,14 +1206,11 @@ impl<'tree> Checker<'tree> {
 		let Some(side) = body.facts.read(local) else {
 			return Some(value);
 		};
-		let (value_type, side) = if self.types.accepts(value_type, Type::String)
-			|| self.types.accepts(value_type, Type::Float)
-			|| self.types.accepts(value_type, Type::Boolean)
-		{
-			body.literal_members(side).unwrap_or((value_type, side))
-		} else {
-			(value_type, side)
-		};
+		let literals = [Type::String, Type::Float, Type::Boolean];
+		let mut literals = literals.into_iter();
+		let (value_type, side) = (body.literal_members(side))
+			.filter(|_| literals.any(|literal| self.types.accepts(value_type, literal)))
+			.unwrap_or((value_type, side));
 		value.expression.value_type = value_type;
 		if value_type == Type::Float {
 			value.origin = side.origin;

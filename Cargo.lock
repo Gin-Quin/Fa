@@ -53,6 +53,7 @@ dependencies = [
  "fa-conformance",
  "fa-parser",
  "num-bigint",
+ "rustc-hash",
 ]
 
 [[package]]

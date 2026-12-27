@@ -1,0 +1,25 @@
+-- A call that stores no task leaves no change to come.
+-- a callee storing a task in a module value that can't hold one
+mutable total = 0
+mutable counts: Array<Integer> = []
+async function increment = () mutates total => { total += 1 }
+function spawnAwaited = (): Task<Void> mutates total, counts => {
+	counts.push(1)
+	start increment()
+}
+async function readAfter = (): Integer mutates total, counts => {
+	await spawnAwaited()
+	total + counts.length
+}
+console.log(await readAfter()) -- prints: 2
+-- a callee changing a field that can't hold a task (review 1; `mutates state`
+-- may store a task into `state.worker`)
+type State = { count: Integer, worker: Task<Void>? }
+mutable state = State { count = 0, worker = none }
+function bump = (): Void mutates state.count => { state.count += 1 }
+async function bumped = (): Integer mutates state => {
+	bump()
+	bump()
+	state.count
+}
+console.log(await bumped()) -- prints: 2

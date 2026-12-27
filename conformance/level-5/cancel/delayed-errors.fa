@@ -13,6 +13,24 @@ async function given = (): Integer => {
 	apply(() => task.cancel())
 	await task -- error: E-ERR-3
 }
+async function named = (): Integer => {
+	let task = start compute(1)
+	function stop = () => task.cancel()
+	apply(stop)
+	await task -- error: E-ERR-3
+}
+async function started = (): Integer => {
+	let task = start compute(1)
+	let other = start do { task.cancel() }
+	await other
+	await task -- error: E-ERR-3
+}
+async function other_task = (): Integer => {
+	let task = start compute(1)
+	let other = start compute(2)
+	apply(() => other.cancel())
+	await task
+}
 async function after = (): Integer => {
 	let task = start compute(1)
 	function _stop = () => task.cancel()

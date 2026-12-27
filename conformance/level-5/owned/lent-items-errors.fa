@@ -1,0 +1,28 @@
+-- A method of a collection lends its items to its callback: a task there can only be read or cancelled.
+async function compute = (value: Integer): Integer => value + 1
+function owns = (_task: Task<Integer>): Boolean => false
+async function stored = () => {
+	let tasks = [start compute(1)]
+	mutable kept: Array<Task<Integer>> = []
+	console.log(tasks.some((task) => {
+		kept.push(task) -- error: MEM002
+		false
+	}), kept.length)
+}
+async function returned = () => {
+	let tasks = [start compute(1)]
+	console.log(tasks.map((task) => task).length) -- error: MEM002
+}
+async function given = () => {
+	let tasks = [start compute(1)]
+	console.log(tasks.every((task) => owns(task))) -- error: MEM002
+}
+async function reduced = () => {
+	let pairs: Map<String, Task<Integer>> = [("a", start compute(3))]
+	console.log(pairs.reduce((total, _key, task) => if owns(task) { total } else { 0 }, 0)) -- error: MEM002
+}
+async function cancelled = () => {
+	let tasks = [start compute(1)]
+	for task in tasks { task.cancel() }
+	console.log(tasks.map((_task) => 1))
+}

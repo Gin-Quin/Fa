@@ -1,0 +1,46 @@
+-- The task that a call returns changes the module values that the function declares.
+mutable total = 0
+async function increment = () mutates total => { total += 1 }
+function spawn = (): Task<Void> mutates total => start increment()
+async function readWhilePending = () mutates total => {
+	let task = spawn()
+	console.log(total) -- error: REF013
+	await task
+}
+-- through a function value too
+async function throughValue = () mutates total => {
+	let make = spawn
+	let task = make()
+	console.log(total) -- error: REF013
+	await task catch _error => return
+}
+-- each call of the callback starts a task that changes the same value
+async function throughCallback = () mutates total => {
+	let tasks = [1, 2].map((_index) => spawn()) -- error: REF013
+	console.log(tasks.length)
+}
+-- a callback given to a declared function, before another call or callback
+function number = (): Integer => one()
+function one = (): Integer => 1
+function runCount = (make: () => Task<Void>, _count: Integer): Task<Void> => make()
+function runBoth = (make: () => Task<Void>, count: () => Integer): Task<Void> => {
+	console.log(count())
+	make()
+}
+async function callAfter = () mutates total => {
+	let task = runCount(() => spawn(), number())
+	console.log(total) -- error: REF013
+	await task catch _error => return
+}
+async function lambdaAfter = () mutates total => {
+	let task = runBoth(() => spawn(), () => number())
+	console.log(total) -- error: REF013
+	await task catch _error => return
+}
+-- before a type whose field default calls, analyzed at its first use
+type Limits = { size: Integer = one(), name: String }
+async function fieldDefault = () mutates total => {
+	let task = runCount(() => spawn(), Limits { name = "a" }.size)
+	console.log(total) -- error: REF013
+	await task catch _error => return
+}

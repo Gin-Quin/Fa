@@ -23,7 +23,7 @@ console.log(await storedInBlock()) -- prints: 4
 -- a returned collection over a parameter, awaited before the write
 async function awaitedDirectly = (): Integer => {
 	mutable values = [1, 2, 3]
-	let results = await Task.all(spawn(values)) catch _ => { return -1 }
+	let results = await Task.all(spawn(values))
 	values.push(4)
 	results.length + values.length
 }
@@ -31,7 +31,7 @@ console.log(await awaitedDirectly()) -- prints: 5
 async function awaitedNamed = (): Integer => {
 	mutable values = [1, 2, 3]
 	let tasks = spawn(values)
-	let results = await Task.all(tasks) catch _ => { return -1 }
+	let results = await Task.all(tasks)
 	values.push(4)
 	results.length + values.length
 }

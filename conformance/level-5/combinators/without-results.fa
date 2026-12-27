@@ -11,3 +11,8 @@ await Task.any([start log("c"), start log("d")]) -- prints: c
 console.log(await Task.settled([start log("e")]))
 -- prints: e
 -- prints: [none]
+let missing = start log("f")
+missing.cancel()
+console.log(await Task.settled([start log("g"), missing]))
+-- prints: g
+-- prints: [none, Cancelled]

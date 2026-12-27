@@ -1,0 +1,29 @@
+-- A task cancelled by a function, a callback or another task gives `Cancelled` to its `await`.
+async function compute = (): Integer => {
+	await Task.yield()
+	8
+}
+function apply = (action: () => Void) => action()
+async function called = (): Integer => {
+	let task = start compute()
+	function stop = () => task.cancel()
+	stop()
+	await task catch _ => -1
+}
+async function given = (): Integer => {
+	let task = start compute()
+	apply(() => task.cancel())
+	await task catch _ => -2
+}
+async function started = (): Integer => {
+	let task = start compute()
+	let other = start do { task.cancel() }
+	await other
+	await task catch _ => -3
+}
+let shared = start compute()
+function stop_shared = () => shared.cancel()
+
+console.log(await called(), await given(), await started()) -- prints: -1 -2 -3
+stop_shared()
+console.log(await shared catch _ => -4) -- prints: -4

@@ -1,0 +1,49 @@
+-- A task cancelled in the place that holds it stays cancelled wherever it moves.
+type Holder = { task: Task<Integer> }
+mutable workers: Array<Task<Integer>> = []
+async function work = (value: Integer): Integer => {
+	await Task.yield()
+	value
+}
+async function cancels_itself = (): Integer => {
+	await Task.yield()
+	if workers.length > 0 { workers[0].cancel() }
+	console.log("cancelled itself")
+	await Task.yield()
+	1
+}
+function stop_all = () => {
+	for worker in workers { worker.cancel() }
+}
+async function finish = (): String mutates workers => {
+	let task = workers.pop()
+	if task is none { return "none" }
+	let value = await task catch error => return error.toString()
+	value.toString()
+}
+async function field = (): Integer => {
+	let holder = Holder { task = start work(1) }
+	holder.task.cancel()
+	let task = holder.task
+	await task catch _ => -1
+}
+async function reference = (): Integer => {
+	mutable tasks = [start work(1)]
+	use first = tasks[0]
+	first.cancel()
+	await tasks.take(0) catch _ => -2
+}
+
+workers.push(start work(3))
+console.log(await finish()) -- prints: 3
+workers.push(start work(4))
+workers[0].cancel()
+console.log(await finish()) -- prints: Cancelled
+workers.push(start work(5))
+stop_all()
+console.log(await finish()) -- prints: Cancelled
+workers.push(start cancels_itself())
+for _ in 0..3 { await Task.yield() }
+-- prints: cancelled itself
+console.log(await finish()) -- prints: Cancelled
+console.log(await field(), await reference()) -- prints: -1 -2

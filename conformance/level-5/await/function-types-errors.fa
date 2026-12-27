@@ -7,3 +7,4 @@ console.log(reader(1))
 console.log(apply(fetch)) -- error: FN063
 console.log([1, 2].map(fetch)) -- error: FN063
 console.log([1, 2].map((id) => fetch(id)))
+console.log([1, 2].map(async (id) => id)) -- error: FN063

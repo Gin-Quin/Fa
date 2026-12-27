@@ -7,6 +7,17 @@ function change = () mutates names, count => {
 	count += 1
 }
 async function show = (list: Array<String>, value: Integer = 0) => console.log(list, value)
+type Cache = {
+	entries: Array<String>
+	async function reload = (self) mutates self => {
+		await Task.yield()
+		self.entries.push("loaded")
+	}
+}
+mutable cache = Cache { entries = [] }
+async function reload = () mutates cache => {
+	await cache.reload() -- error: REF013
+}
 async function awaited = () => {
 	await show(names) -- error: REF013
 	await show(copy names, count)
@@ -17,3 +28,6 @@ async function kept = () => {
 	let task = start show(names) -- error: REF013
 	await task
 }
+
+await show(names) -- error: REF013
+await reload()

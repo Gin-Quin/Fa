@@ -1,0 +1,25 @@
+-- A generic function that copies its values, or gives away what it borrows, refuses tasks.
+async function compute = (value: Integer): Integer => value + 1
+type Reader = () => Integer
+function same = <Item>(item: Item): Item => item -- error: MEM002
+function duplicate = <Item>(item: Item): Item => copy item -- error: MEM003
+function gather = <Item>(items: Array<Item>): Array<Item> => {
+	mutable copied: Array<Item> = []
+	for item in items { copied.push(item) } -- error: MEM002
+	copied
+}
+function twice = <Item>(make: () => Item): Item => {
+	let first = make()
+	let _second = first
+	first -- error: MEM002
+}
+function pair = <Item>(item: Item): Array<Item> => [item] -- error: MEM002
+function counter = <Item>(items: Array<Item>): Reader => () => items.length -- error: MEM003
+function count = <Item>(items: Array<Item>): Integer => items.length
+console.log(await same(start compute(1)) catch _ => 0)
+console.log(await duplicate(start compute(1)) catch _ => 0)
+console.log(gather([start compute(1)]).length)
+console.log(count([start compute(1)]))
+console.log(await twice(() => start compute(1)) catch _ => 0)
+console.log(pair(start compute(1)).length)
+console.log(counter([start compute(1)])())

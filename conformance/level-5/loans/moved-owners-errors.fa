@@ -1,0 +1,21 @@
+-- A task that still reads a value that holds tasks keeps it in place.
+async function compute = (value: Integer): Integer => value + 1
+async function startedBefore = (tasks: Array<Task<Integer>>): Integer => {
+	let counter = start do { tasks.length }
+	let other = tasks -- error: REF013
+	console.log(other.length)
+	await counter
+}
+async function startedCall = (tasks: Array<Task<Integer>>): Integer => {
+	async function count = (): Integer => tasks.length
+	let counter = start count()
+	let other = tasks -- error: REF013
+	other.length + await counter
+}
+async function awaited = (tasks: Array<Task<Integer>>): Integer => {
+	let counter = start do { tasks.length }
+	let count = await counter
+	let other = tasks
+	other.length + count
+}
+console.log(await startedBefore([start compute(1)]), await startedCall([start compute(1)]))

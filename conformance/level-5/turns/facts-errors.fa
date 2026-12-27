@@ -21,6 +21,18 @@ async function indexed = () => {
 		console.log(items[0]) -- error: E-ERR-3
 	}
 }
+async function rounds = () => {
+	if current is not none {
+		for _ in 0..3 {
+			console.log(current.length) -- error: E-OPT-1
+		}
+	}
+}
+function synchronous = () => {
+	if current is not none {
+		for _ in 0..3 { console.log(current.length) }
+	}
+}
 async function local = (given: String?, values: Array<Integer>) => {
 	if given is not none and values.length > 0 {
 		await wait()

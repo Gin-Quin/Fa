@@ -19,6 +19,27 @@ function stored = (): Integer => {
 	task.cancel() -- error: MEM002
 	tasks.length
 }
+function given_by_default = (task: Task<Integer>, other: Task<Integer> = task) => { -- error: MEM002
+	other.cancel()
+}
+function captured = () => {
+	let task = start compute(1)
+	let stored = [() => task] -- error: MEM002
+	console.log(stored.length)
+}
+function branch = (flag: Boolean): Array<Task<Integer>> => {
+	let task = start compute(1)
+	mutable tasks: Array<Task<Integer>> = []
+	if flag { tasks.push(task) }
+	task.cancel() -- error: MEM002
+	tasks
+}
+function loops = (): Array<Task<Integer>> => {
+	let task = start compute(1)
+	mutable tasks: Array<Task<Integer>> = []
+	for _ in 0..2 { tasks.push(task) } -- error: MEM002
+	tasks
+}
 function copied = () => {
 	let task = start compute(1)
 	let other = copy task -- error: MEM003

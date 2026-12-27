@@ -22,6 +22,11 @@ async function given = () => {
 	let task = start print(values) -- error: CONC017
 	start relay(task)
 }
+async function reference_in_block = () => {
+	mutable rows = [[1, 2], [3]]
+	use row = rows[0]
+	start do { console.log(row.length) } -- error: CONC017
+}
 async function independent = () => {
 	start relay(start print([1, 2]))
 }

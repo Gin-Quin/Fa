@@ -6,6 +6,14 @@ async function before = () => {
 	tasks.push(start show(scores))
 	await Task.all(tasks)
 }
+async function cancelled = () => {
+	mutable tasks: Array<Task<Void>> = []
+	let scores = [1, 2]
+	let task = start show(scores)
+	task.cancel()
+	tasks.push(task)
+	console.log(tasks.length)
+}
 async function after = () => {
 	mutable tasks: Array<Task<Void>> = []
 	let scores = [1, 2]

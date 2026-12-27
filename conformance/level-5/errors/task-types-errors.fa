@@ -1,8 +1,13 @@
--- A task that can fail does not fit a type without errors, nor another result.
+-- A task that can fail does not fit a type without errors, nor another result. A task takes its type
+-- where it starts: a received task does not convert.
 type Failure = Errors { Broken }
 async function check = (): Integer throws Failure => throw Failure.Broken
 async function compute = (): Integer => 1
 let first: Task<Integer> = start check() -- error: E-TYPE-1
 let second: Task<String> = start compute() -- error: E-TYPE-1
 let third: Task<Integer> throws Failure = start compute()
+type Failing = Task<Integer> throws Failure
+function widened = (task: Task<Integer>): Failing => task -- error: E-TYPE-1
+function other_result = (task: Task<Integer>): Task<Integer | String> => task -- error: E-TYPE-1
+function several = (tasks: Array<Task<Integer>>): Array<Task<Integer | String>> => tasks -- error: E-TYPE-1
 let fourth: Task = start compute() -- error: TY007

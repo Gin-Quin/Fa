@@ -1,0 +1,54 @@
+-- prints: item 0 is 2
+-- prints: item 1 is 4
+-- prints: item 2 is 6
+-- prints: [2, 4, 6]
+-- prints: item 9 is 4
+-- prints: item 9 is 12
+-- prints: [4, 4, 12]
+-- A task keeps the item that it was lent, whatever becomes of the index or of the reference that
+-- designated it.
+file "lent-items.fa"
+entry main
+
+async function main(): Void {
+	local items: Array<Int53> = array(1, 2, 3)
+	local tasks: Array<Task<Void>> = array()
+	local index: Int53 = 0
+	loop @0 {
+		local over: Boolean = equal(index, 3)
+		if over {
+			break @0
+		}
+		local task: Task<Void> = start double(borrow(items[index]), index)
+		call array.push(tasks, move(task))
+		index = add(index, 1)
+	}
+	call finish(tasks)
+	call console.log(items)
+	borrow item: Int53 = items[0]
+	local first: Task<Void> = start double(borrow(item), 9)
+	reborrow item = items[2]
+	local second: Task<Void> = start double(borrow(item), 9)
+	call task.wait(first)
+	call task.wait(second)
+	call console.log(items)
+}
+
+async function finish(tasks: Array<Task<Void>>): Void {
+	local index: Int53 = 0
+	loop @0 {
+		local count: Int53 = length(tasks)
+		local over: Boolean = equal(index, count)
+		if over {
+			break @0
+		}
+		call task.wait(tasks[index])
+		index = add(index, 1)
+	}
+}
+
+async function double(mut item: Int53, position: Int53): Void {
+	call task.yield()
+	item = multiply(item, 2)
+	call console.log("item", position, "is", item)
+}

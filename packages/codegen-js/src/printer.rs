@@ -1,7 +1,7 @@
 //! The text of the JavaScript tree: tabs, semicolons, double quotes, braces always, and the
 //! parentheses the precedence needs.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_ir::{
@@ -53,6 +53,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		helpers: BTreeMap::new(),
 		tasks: BTreeSet::new(),
 		uses_views: Cell::new(false),
+		saved_indices: RefCell::new(None),
 		calls_stop: false,
 		fails: false,
 		function: module.top_level.id,
@@ -209,6 +210,8 @@ struct Printer<'program> {
 	tasks: BTreeSet<tasks::Helper>,
 	/// Whether a place shows a part of a collection. A cell, because a place only reads the printer.
 	uses_views: Cell<bool>,
+	/// The names given to the indices of a place that a task uses later, with their values now.
+	saved_indices: RefCell<Option<Vec<(String, String)>>>,
 	calls_stop: bool,
 	/// Whether the module throws or catches a failure, which needs the class of failures.
 	fails: bool,
@@ -532,11 +535,12 @@ impl<'program> Printer<'program> {
 				0,
 				self.local(reference.place.local),
 				|_, ty, prefix| {
-					let key = indices.next().unwrap();
+					let key = indices.next().unwrap().clone();
+					let key = self.saved(key, |_| self.rebound[local.index()]);
 					if matches!(ty, Type::Map(_) | Type::Set(_)) {
 						format!("$keyIndex({prefix}, {key})")
 					} else {
-						key.clone()
+						key
 					}
 				},
 			);
@@ -584,7 +588,10 @@ impl<'program> Printer<'program> {
 
 	fn index(&self, index: &fa_ir::Operand) -> String {
 		match index {
-			fa_ir::Operand::Place(index) => self.binding(index.local),
+			fa_ir::Operand::Place(index) => self.saved(self.binding(index.local), |name| {
+				name != self.names.local(self.function, index.local)
+					|| self.assigned[index.local.index()]
+			}),
 			fa_ir::Operand::Constant(fa_ir::Constant::Integer(number)) => {
 				let suffix = if fa_ir::Range::INT53.contains(*number) {
 					""
@@ -595,6 +602,22 @@ impl<'program> Printer<'program> {
 			}
 			_ => unreachable!("validated index"),
 		}
+	}
+
+	/// The name that keeps an index for a task, when its variable can change before the task uses
+	/// the place.
+	fn saved(&self, index: String, can_change: impl Fn(&str) -> bool) -> String {
+		let mut saved = self.saved_indices.borrow_mut();
+		let Some(saved) = saved.as_mut().filter(|_| can_change(&index)) else {
+			return index;
+		};
+		let known = saved.iter().find(|(_, value)| *value == index);
+		if let Some((name, _)) = known {
+			return name.clone();
+		}
+		let name = self.parameter(&format!("index{}", saved.len()));
+		saved.push((name.clone(), index));
+		name
 	}
 
 	fn path_with_indices(
@@ -1763,7 +1786,7 @@ impl<'program> Printer<'program> {
 	) -> String {
 		let values: Vec<_> = arguments
 			.iter()
-			.map(|argument| self.expression(argument, CONDITIONAL))
+			.map(|argument| self.input(argument))
 			.collect();
 		let name = self.names.function(function);
 		let mut inputs = vec![name.to_owned(), format!("[{}]", values.join(", "))];
@@ -1779,6 +1802,29 @@ impl<'program> Printer<'program> {
 		inputs.extend(abandon);
 		let start = self.task_helper(tasks::Helper::Start);
 		format!("{start}({})", inputs.join(", "))
+	}
+
+	/// An argument of a task. A lent place keeps the indices that it has now, because the task uses
+	/// it while its starter goes on.
+	fn input(&mut self, argument: &Expression) -> String {
+		let Expression::Loan { place, .. } = argument else {
+			return self.expression(argument, CONDITIONAL);
+		};
+		let selection = self.selections.get(&place.local);
+		let keys = selection.filter(|_| self.rebound[place.local.index()]);
+		let keys = keys.map(|(_, name)| (name.clone(), name.clone()));
+		self.saved_indices.replace(Some(Vec::from_iter(keys)));
+		let loan = self.expression(argument, CONDITIONAL);
+		let saved = self.saved_indices.take().unwrap_or_default();
+		if saved.is_empty() {
+			return loan;
+		}
+		let (names, values): (Vec<_>, Vec<_>) = saved.into_iter().unzip();
+		format!(
+			"(({}) => ({loan}))({})",
+			names.join(", "),
+			values.join(", ")
+		)
 	}
 
 	/// A task cancelled before its first turn destroys the arguments that it owns, as the

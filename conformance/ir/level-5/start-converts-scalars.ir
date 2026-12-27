@@ -1,0 +1,34 @@
+-- prints: starter 2 c
+-- prints: number 1
+-- prints: text a1
+-- prints: detached b1
+-- A scalar that a task receives as a union is copied too.
+file "start-converts-scalars.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local base: String = "a"
+	local count: Int53 = 1
+	local name: String = concatenate(base, "1")
+	local maybe: Int53 | String = concatenate("b", "1")
+	local first: Task<Void> = start show("number", count)
+	local second: Task<Void> = start show("text", name)
+	start show("detached", maybe)
+	count = 2
+	name = "c"
+	maybe = 3
+	call console.log("starter", count, name)
+	call task.wait(first)
+	call task.wait(second)
+}
+
+async function show(label: String, value: Int53 | String | { x: Int53 }): Void {
+	call task.yield()
+	local is_record: Boolean = is(value, { x: Int53 })
+	if is_record {
+		return
+	}
+	local scalar: Int53 | String = value
+	call console.log(label, scalar)
+}

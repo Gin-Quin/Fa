@@ -716,7 +716,7 @@ The interpreter verifies the error as any store: when it enters the `error` of a
 
 A **task** runs one call beside the others. All tasks share one thread and take turns: a task keeps the thread until it waits or ends. The entry, or a test, is the **root** task.
 
-**`start f(a, b)` creates a task.** The arguments are read, copied, moved or lent at once, by the contract of the parameters. A scalar given to a read-only parameter is copied: a number, a Boolean, a string, an enumeration or a union of these. Any other [lent place](../conformance/ir/level-5/loans.ir) stays lent until the task ends. The body runs from the first turn of the task. `f` is any function, async or not. `finalize g` names the destructor of a result that nobody takes.
+**`start f(a, b)` creates a task.** The arguments are read, copied, moved or lent at once, by the contract of the parameters. A scalar given to a read-only parameter is copied: a number, a Boolean, a string, an enumeration or a union of these, [whatever the type of the parameter](../conformance/ir/level-5/start-converts-scalars.ir). Any other [lent place](../conformance/ir/level-5/loans.ir) stays lent until the task ends. The body runs from the first turn of the task. `f` is any function, async or not. `finalize g` names the destructor of a result that nobody takes.
 
 **An awaited call is a plain call.** `call f(a)` of an async function runs its body in the same task. It changes no turn unless the body really waits: a [wait for a task that has ended](../conformance/ir/level-5/turns.ir) goes on at once. Each wait of the callee is a wait of all its callers.
 

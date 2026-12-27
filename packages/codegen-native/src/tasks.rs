@@ -77,7 +77,8 @@ impl<'a> Body<'_, 'a> {
 					Capture::Value
 				}
 				Operand::Place(place) | Operand::Borrow(place)
-					if is_mutable || !is_copied(value_type) =>
+					if is_mutable
+						|| !is_copied(value_type) && !is_copied(self.stored_type(place)) =>
 				{
 					let (address, stored) = self.designate(place)?;
 					let is_view =

@@ -142,14 +142,22 @@ impl<'ir> Walk<'_, 'ir> {
 		let mut loans = self.known_call(here, start.function, &arguments, state);
 		let parameters = self.code.program.function(start.function).parameters();
 		for (position, (&argument, parameter)) in arguments.iter().zip(parameters).enumerate() {
-			if let Some(closure) = argument.place().and_then(|place| self.code.closure(place)) {
+			let place = argument.place();
+			if let Some(closure) = place.and_then(|place| self.code.closure(place)) {
 				let is_owned = parameter.ownership == Ownership::Owned;
 				loans.extend(self.lend_closure(here, closure, is_owned, state));
 				continue;
 			}
 			loans.extend(match parameter.ownership {
 				Ownership::Owned => self.held(argument, state),
-				Ownership::Borrowed if is_scalar(&parameter.value_type) => Loans::new(),
+				Ownership::Borrowed
+					if is_scalar(&parameter.value_type)
+						|| place
+							.and_then(|place| place.value_type(self.code.function))
+							.is_some_and(is_scalar) =>
+				{
+					Loans::new()
+				}
 				_ => {
 					let changes = Changes::Of(start.function, position);
 					self.lend(here, argument, changes, state)

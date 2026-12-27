@@ -8,8 +8,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::{Checker, checked_local};
 use crate::checked::{
-	Block, Body as CheckedBody, Builtin, Callee, Expression, ExpressionKind, FunctionType, Kind,
-	Local, LocalId, Statement, StoredCode, TaskType, Type,
+	Block, Body as CheckedBody, Builtin, Callee, Category, Expression, ExpressionKind,
+	FunctionType, Kind, Local, LocalId, Statement, StoredCode, TaskType, Type,
 };
 use crate::codes;
 use crate::contracts::Contract;
@@ -339,14 +339,51 @@ impl<'tree> Checker<'tree> {
 			let is_changed = access.as_ref().is_some_and(|a| a.borrows(position, &read));
 			std::mem::swap(&mut read.expression, argument);
 			let ty = parameters.get(position).copied();
+			if task.is_detached
+				&& let Some(access) = &access
+			{
+				let advice = if ty.is_none() {
+					"a requirement. Provide it inside a `start do` block"
+				} else if access.dependent(position).is_some() {
+					"a reference into another argument. Give a function that receives a value"
+				} else {
+					""
+				};
+				if !advice.is_empty() {
+					let message = format!("Nothing waits for this task, so it can't use {advice}");
+					self.error(codes::DETACHED_LOAN, message, argument.span);
+					return None;
+				}
+			}
 			if !argument.is_settled()
 				|| !self.is_copied(argument.value_type)
 				|| computed > Some(position) && !is_changed
 			{
 				self.bind_operand(body, (argument, ty, is_changed), steps, task)?;
 			}
+			if task.is_detached
+				&& access
+					.as_ref()
+					.is_some_and(|access| access.mutates(position))
+			{
+				self.keeps_change(argument, task)?;
+			}
 		}
 		Some(())
+	}
+
+	/// A detached task has its own copy of what it receives: only a unique value moves into it.
+	fn keeps_change(&mut self, argument: &Expression, task: &Launch) -> Option<()> {
+		let is_lost = matches!(argument.kind, ExpressionKind::Local(local) if !task.owns(local))
+			&& self.types.ownership(argument.value_type) != Category::Unique;
+		if is_lost {
+			self.error(
+				codes::CAPTURE_WRITE,
+				"The task would change its own copy of this value, and the change would be lost. Keep the task and await it, or write `copy` before the value",
+				argument.span,
+			);
+		}
+		(!is_lost).then_some(())
 	}
 
 	fn bind_operand(
@@ -383,7 +420,12 @@ impl<'tree> Checker<'tree> {
 		let kind = std::mem::replace(&mut operand.kind, ExpressionKind::None);
 		let value = Value::new(kind, ty, span);
 		let local = if is_changed || !task.is_detached && self.lends_place(&value) {
-			self.borrow_argument(body, value, steps)?
+			let is_computed = place_root(&value.expression).is_none();
+			let local = self.borrow_argument(body, value, steps)?;
+			if is_changed && is_computed {
+				task.owned.push(local);
+			}
+			local
 		} else {
 			let local = self.bind_argument(body, parameter.unwrap_or(ty), value, steps)?;
 			if !self.is_copied(ty) {
@@ -498,11 +540,12 @@ impl<'tree> Checker<'tree> {
 		for &id in &inputs {
 			let local = &mut locals[id.0 as usize];
 			let (root, paths) = body.expand_paths(&self.types, id, &[]);
-			local.writes_through = task.started.writes.iter().any(|(changed, path)| {
-				*changed == root && paths.iter().any(|lent| overlaps(path, lent))
-			});
 			local.is_taken =
 				task.owned.contains(&id) || task.is_detached && !self.is_copied(local.value_type);
+			let is_changed = task.started.writes.iter().any(|(changed, path)| {
+				*changed == root && paths.iter().any(|lent| overlaps(path, lent))
+			});
+			local.writes_through = is_changed && !local.is_taken;
 			local.is_capture = false;
 			local.dependent = None;
 			local.projection = None;

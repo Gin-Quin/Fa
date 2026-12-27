@@ -2,7 +2,7 @@
 //! checker refuses, the types written in the source and the checked program at the end.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -62,7 +62,7 @@ pub struct Checker<'tree> {
 	pub exclusive: Vec<Exclusive>,
 	pub(crate) shared: Vec<crate::tasks::Shared>,
 	/// The names that the code of functions writes, once something needs them.
-	pub(crate) function_names: Option<HashSet<&'tree str>>,
+	pub(crate) function_names: OnceCell<HashSet<&'tree str>>,
 	pub callbacks: Callbacks,
 	/// The declared types being resolved, the outermost first.
 	pub(crate) open_types: Vec<usize>,
@@ -401,7 +401,7 @@ impl<'tree> Checker<'tree> {
 			globals: Default::default(),
 			exclusive: Vec::new(),
 			shared: Vec::new(),
-			function_names: None,
+			function_names: OnceCell::new(),
 			callbacks: Default::default(),
 			open_types: Vec::new(),
 			field_defaults: Vec::new(),

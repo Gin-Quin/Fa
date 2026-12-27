@@ -6,7 +6,7 @@ use fa_parser::SourceSpan;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Integer, LocalId, Statement,
-	TaskType, Type,
+	TaskId, TaskType, Type,
 };
 use crate::codes;
 use crate::scopes::{Body, Cover, LocalKind, ReturnRule};
@@ -61,27 +61,76 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::TYPE_MISMATCH, message, given.span());
 			return None;
 		};
+		let can_be_cancelled = !self.is_fresh(body, &given.expression);
+		let can_be_absent = given.side().interval.minimum < Integer::ONE;
+		self.owner_task((given, span), None, |checker, inner, local| {
+			let tasks = Tasks {
+				local,
+				task: checker.types.task(id),
+				handle,
+				can_be_cancelled,
+				can_be_absent,
+				span,
+			};
+			match combinator {
+				Combinator::All => checker.every_result(inner, &tasks),
+				Combinator::Any => checker.first_outcome(inner, &tasks),
+				Combinator::Settled => checker.every_outcome(inner, &tasks),
+			}
+		})
+	}
+
+	/// A handle has the type of the task that it names. One that this code made can become the
+	/// task of another type, which waits for the first one.
+	pub(crate) fn converted_task(
+		&mut self,
+		body: &Body<'tree>,
+		given: Value,
+		expected: TaskId,
+	) -> Option<Value> {
+		let (span, ty) = (given.span(), Type::Task(expected));
+		let wanted = self.types.task(expected);
+		if !self.is_fresh(body, &given.expression) {
+			let message = format!(
+				"This task was received as {}. Give it the type {} where it starts",
+				self.type_name(given.value_type()),
+				self.type_name(ty),
+			);
+			self.error(codes::TYPE_MISMATCH, message, span);
+			return None;
+		}
+		self.owner_task((given, span), Some(wanted), |checker, inner, local| {
+			let task = checker.local_value(inner, local, span)?.expression;
+			let outcome = checker.join_task(inner, task, false, span)?;
+			if wanted.result == Type::Void {
+				return Some(outcome);
+			}
+			checker.typed(inner, outcome, Wants::Type(wanted.result), false)
+		})
+	}
+
+	/// A task that owns the tasks it waits for, with the outcomes that it was asked for or else
+	/// its own.
+	fn owner_task(
+		&mut self,
+		(given, span): (Value, SourceSpan),
+		wanted: Option<TaskType>,
+		wait: impl FnOnce(&mut Self, &mut Body<'tree>, LocalId) -> Option<Value>,
+	) -> Option<Value> {
 		let ty = given.value_type();
 		let mut inner = Body::new(ReturnRule::NotWritten);
 		inner.is_async = true;
 		let local = (inner.declare("", span, LocalKind::Parameter, Some(ty))).ok()?;
-		let tasks = Tasks {
-			local,
-			task: self.types.task(id),
-			handle,
-			can_be_cancelled: !self.is_fresh(body, &given.expression),
-			can_be_absent: given.side().interval.minimum < Integer::ONE,
-			span,
-		};
-		let output = self.wrapper_operation(&mut inner, |checker, inner| match combinator {
-			Combinator::All => checker.every_result(inner, &tasks),
-			Combinator::Any => checker.first_outcome(inner, &tasks),
-			Combinator::Settled => checker.every_outcome(inner, &tasks),
-		})?;
-		let (result, errors) = (output.value_type(), inner.errors);
+		let output =
+			self.wrapper_operation(&mut inner, |checker, inner| wait(checker, inner, local))?;
+		let TaskType { result, errors } = wanted.unwrap_or(TaskType {
+			result: output.value_type(),
+			errors: inner.errors,
+		});
+		inner.errors = errors;
 		let mut checked = checked_body(inner, output.into_block().block)?;
 		checked.locals[0].is_taken = true;
-		let function = self.generated_function("combine", span, 1, result, checked);
+		let function = self.generated_function("join", span, 1, result, checked);
 		let call = ExpressionKind::Call {
 			callee: Callee::Function(function),
 			arguments: vec![given.expression],

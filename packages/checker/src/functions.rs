@@ -168,6 +168,7 @@ pub(crate) struct Told {
 	errors: Portable,
 	condition: Option<Condition>,
 	lent: Vec<bool>,
+	gives_fresh: bool,
 }
 
 pub(crate) struct Signature<'tree> {
@@ -831,6 +832,7 @@ impl<'tree> Checker<'tree> {
 			errors: self.portable(checked.body.errors)?,
 			condition: entry.signature.as_ref()?.condition.clone(),
 			lent: checked.lent(),
+			gives_fresh: checked.body.gives_fresh,
 		})
 	}
 
@@ -852,6 +854,7 @@ impl<'tree> Checker<'tree> {
 		let checked = entry.checked.as_mut()?;
 		checked.result = result;
 		checked.body.errors = errors;
+		checked.body.gives_fresh = told.gives_fresh;
 		let inputs: Vec<_> = checked.body.inputs(checked.parameter_count).collect();
 		for (input, lent) in inputs.into_iter().zip(&told.lent) {
 			checked.body.locals[input.0 as usize].direct_function = *lent;
@@ -871,7 +874,8 @@ impl<'tree> Checker<'tree> {
 			// The order of the code around a call depends on what it changes.
 			let written = function.body.written_modules();
 			let written = written.map(|id| self.globals.module(id).identity);
-			(function.lent(), written.collect::<BTreeSet<_>>())
+			let written = written.collect::<BTreeSet<_>>();
+			(function.lent(), written, function.body.gives_fresh)
 		});
 		identity((ty(entry.result), ty(entry.errors), contract, body))
 	}
@@ -1435,7 +1439,16 @@ impl<'tree> Checker<'tree> {
 			};
 			match (value, &mut values) {
 				(Some(value), Some(values)) => {
-					self.check_borrowed_input(body, &value);
+					let declared = match callee {
+						Some(Callee::Function(function)) => {
+							let signature = self.functions[function.0 as usize].signature.as_ref();
+							signature.map(|signature| &signature.contract)
+						}
+						_ => contract,
+					};
+					if !declared.is_some_and(|contract| contract.access.takes(position)) {
+						self.check_borrowed_input(body, &value);
+					}
 					effects = effects.then(value.effects);
 					values.push(value);
 					if !effects.completes {
@@ -1712,7 +1725,11 @@ impl<'tree> Checker<'tree> {
 	fn infer_signature(&mut self, function: FunctionId, span: SourceSpan) -> Option<()> {
 		let entry = self.functions.get(function.0 as usize)?;
 		let name = entry.name;
+		// The errors of an `await` depend on the task that the body gives.
+		let gives_task =
+			matches!(entry.result, ResultState::Known(ty) if self.types.holds_task(ty));
 		if (entry.is_inferred
+			|| gives_task
 			|| entry.is_predicate
 			|| entry.infers_errors()
 			|| entry

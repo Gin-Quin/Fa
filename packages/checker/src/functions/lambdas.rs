@@ -216,7 +216,9 @@ impl<'tree> Checker<'tree> {
 			&& expected.is_some()
 			&& name.is_none()
 		{
-			body.access.infer = outer.access.captures.borrowed == Some(index);
+			// The code around a `start do` runs its effects.
+			let is_started = matches!(syntax::view(self.tree, index), syntax::View::Do(_));
+			body.access.infer = is_started || outer.access.captures.borrowed == Some(index);
 			body.access.infer_requirements = body.access.infer
 				|| !matches!(
 					syntax::view(self.tree, signature.body),

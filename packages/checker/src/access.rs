@@ -467,7 +467,7 @@ impl<'tree> Checker<'tree> {
 		if !source.takes_like(target) {
 			self.error(
 				codes::TYPE_MISMATCH,
-				"One function owns an argument that the other borrows. Give a lambda that calls it",
+				"One function owns an argument that the other borrows. Give a function that borrows or owns the same ones",
 				span,
 			);
 			return None;

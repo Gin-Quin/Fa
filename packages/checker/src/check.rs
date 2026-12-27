@@ -1430,7 +1430,7 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 		projection: access.projections.get(&id).copied().map(Box::new),
 		dependent: access.interface.dependent(position).cloned().map(Box::new),
 		writes_through,
-		is_taken: position < access.parameters && access.interface.takes(position),
+		is_taken: access.interface.takes(position),
 		name: state.name.to_string(),
 		is_binding: state.kind == LocalKind::Binding,
 		is_capture: state.capture_from.is_some() && state.is_read,

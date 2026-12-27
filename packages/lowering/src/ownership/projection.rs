@@ -3,9 +3,9 @@
 //! alone cannot say whether a particular field is a resource.
 
 use fa_checker::checked::{Category, Cleanup, Type};
-use fa_ir::{Kind, Operand, PathStep, Place, Statement, Value};
+use fa_ir::{Callee, Kind, Operand, PathStep, Place, Statement, Value};
 
-use super::{Analysis, notes::Source, value};
+use super::{Analysis, called, notes::Source, value};
 
 impl Analysis<'_> {
 	/// Recover source ownership along a projection. The offset in a
@@ -91,6 +91,20 @@ impl Analysis<'_> {
 		let site = &self.notes.statements[point];
 		if let Some(change) = statement.call().and_then(|call| call.array_change()) {
 			return self.types.collection_item(self.slot(change.place).0?);
+		}
+		match called(statement) {
+			Some(Callee::Function(id)) => return self.contracts.owned(id, index),
+			Some(Callee::Indirect(local)) => {
+				let Type::Function(id) = self.notes.ty(local) else {
+					return None;
+				};
+				let function = self.types.function(id);
+				return self
+					.contracts
+					.takes(self.function, statement, index)
+					.then(|| function.parameter(index));
+			}
+			_ => {}
 		}
 		let ty = match statement {
 			Statement::Return(_) => return self.notes.result,

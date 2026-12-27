@@ -18,7 +18,8 @@ use std::sync::Arc;
 use fa_checker::checked::{self, Category, Types};
 use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
 use fa_ir::{
-	Block, Builtin, Callee, Function, LocalId, Operand, Ownership, Place, Statement, Type, Value,
+	Block, Builtin, Callee, Function, FunctionId, LocalId, Operand, Ownership, Place, Statement,
+	Type, Value,
 };
 
 use flow::{Flow, Point};
@@ -32,15 +33,17 @@ use crate::assembly::Assembly;
 pub(super) struct Contracts {
 	/// It only calls or lends this callback.
 	lent: Vec<Vec<bool>>,
-	/// It owns this value.
-	taken: Vec<Vec<bool>>,
+	/// The type of the value that it owns.
+	taken: Vec<Vec<Option<checked::Type>>>,
 }
 
 impl Contracts {
 	pub(super) fn new(functions: &[checked::Function]) -> Self {
 		let taken = |function: &checked::Function| {
 			let inputs = function.inputs();
-			inputs.map(|input| input.is_taken).collect()
+			inputs
+				.map(|input| input.is_taken.then_some(input.value_type))
+				.collect()
 		};
 		Self {
 			lent: functions.iter().map(checked::Function::lent).collect(),
@@ -52,10 +55,14 @@ impl Contracts {
 		matches!(callee, Callee::Function(id) if self.lent[id.index()].get(index) == Some(&true))
 	}
 
+	fn owned(&self, function: FunctionId, index: usize) -> Option<checked::Type> {
+		self.taken[function.index()].get(index).copied().flatten()
+	}
+
 	/// Whether the code that this statement runs owns the argument.
 	fn takes(&self, caller: &Function, statement: &Statement, index: usize) -> bool {
 		match called(statement) {
-			Some(Callee::Function(id)) => self.taken[id.index()].get(index) == Some(&true),
+			Some(Callee::Function(id)) => self.owned(id, index).is_some(),
 			Some(Callee::Indirect(local)) => caller
 				.signature(local)
 				.parameters
@@ -409,6 +416,10 @@ impl Analysis<'_> {
 				&& matches!(input, Operand::Place(p) if overlap(&unit, p)
 					&& self.category(p, self.notes.statements[here].input(i)) != Category::Ordinary)
 		});
+		let mut captured = self.accesses[here].captured.iter();
+		if let Some(&(_, reader)) = captured.find(|(read, _)| overlap(read, &unit)) {
+			return Err(self.used_after_move(place, span, unique, reader, None));
+		}
 		if let Some(lent) = self.lent_with(step, &unit) {
 			return Err(self.taken_with(place, lent, span));
 		}

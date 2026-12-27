@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use fa_checker::checked::Types;
 use fa_ir::{Callee, FunctionId, LocalId, Operand, Place, Program, Statement, Value};
 
+use super::flow::Point;
 use super::places::Read;
 use super::{Access, Contracts, Flow, Notes, Places, called, value};
 
@@ -81,8 +82,8 @@ pub(super) fn delayed_reads(
 	accesses: &mut [Access],
 ) {
 	let mut bodies = HashMap::new();
-	let mut captures = HashMap::<LocalId, Vec<Place>>::new();
-	for &step in &flow.steps {
+	let mut captures = HashMap::<LocalId, Vec<(Place, Point)>>::new();
+	for (here, &step) in flow.steps.iter().enumerate() {
 		let Statement::Declare {
 			local,
 			value: Some(value),
@@ -105,11 +106,14 @@ pub(super) fn delayed_reads(
 					};
 					let mut path = input.clone();
 					path.path.extend_from_slice(&read.path);
-					paths.push(places.resolve(&path));
+					paths.push((places.resolve(&path), here));
 					if let Some(inner) = captures.get(&input.local) {
 						paths.extend_from_slice(inner);
 					}
 				}
+				// The closure needs no other part of the values that it borrows.
+				let read = paths.iter().map(|(place, _)| Read::of(place));
+				accesses[here].reads = read.collect();
 				paths
 			}
 			// The closures of a generic callback are lent together.
@@ -131,12 +135,7 @@ pub(super) fn delayed_reads(
 		let Some(call) = step.call() else { continue };
 		let mut add = |local| {
 			if let Some(paths) = captures.get(&local) {
-				access.reads.extend(
-					paths
-						.iter()
-						.cloned()
-						.map(|place| Read { place, alias: None }),
-				);
+				access.captured.extend_from_slice(paths);
 			}
 		};
 		if let Callee::Indirect(local) = call.callee {
@@ -145,6 +144,8 @@ pub(super) fn delayed_reads(
 		for place in call.arguments.iter().filter_map(Operand::place) {
 			add(place.local);
 		}
+		let captured = access.captured.iter();
+		(access.reads).extend(captured.map(|(place, _)| Read::of(place)));
 	}
 }
 

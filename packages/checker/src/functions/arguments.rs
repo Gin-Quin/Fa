@@ -815,8 +815,9 @@ impl<'tree> Checker<'tree> {
 				held.push(value.expression.clone());
 			}
 			if self.declares(target, |access| access.takes(position)) {
-				locals[position] =
-					Some(self.bind_argument(body, expected, value, &mut statements)?);
+				let local = self.bind_argument(body, expected, value, &mut statements)?;
+				body.locals[local.0 as usize].kind = LocalKind::Binding;
+				locals[position] = Some(local);
 				continue;
 			}
 			self.check_borrowed_input(body, &value);

@@ -1,0 +1,38 @@
+-- prints: { name = "ann:?" } [{ name = "bob:?" }, { name = "cid:?" }]
+-- prints: { name = "one!" } [{ name = "two!" }]
+file "gathered-waits.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start questions()
+	local ann: { name: String } = record("one")
+	local bob: { name: String } = record("two")
+	local others: Array<{ name: String }> = array(move(bob))
+	call mark("!", gather(ann, spread(others)))
+	call task.wait(task)
+	call console.log(ann, others)
+}
+
+async function questions(): Void {
+	local ann: { name: String } = record("ann")
+	local bob: { name: String } = record("bob")
+	local cid: { name: String } = record("cid")
+	local others: Array<{ name: String }> = array(move(bob), move(cid))
+	call mark(":", gather(spread(others), ann))
+	call mark("?", gather(ann, spread(others)))
+	call console.log(ann, others)
+}
+
+async function mark(suffix: String, mut rows: Array<{ name: String }>): Void {
+	local index: Int53 = 0
+	loop @0 {
+		local count: Int53 = length(rows)
+		local over: Boolean = equal(index, count)
+		if over {
+			break @0
+		}
+		call task.yield()
+		rows[index].name = concatenate(rows[index].name, suffix)
+		index = add(index, 1)
+	}
+}

@@ -1,0 +1,66 @@
+-- prints: a then
+-- prints: close a round
+-- prints: a else
+-- prints: b then
+-- prints: close b round
+-- prints: b else
+-- prints: close a inside
+-- prints: close b inside
+-- prints: a handles lost
+-- prints: close a round
+-- prints: b handles lost
+-- prints: close b round
+-- prints: a ends b ends
+file "waits-in-blocks.fa"
+entry main
+
+async function main(): Void {
+	local first: Task<String> = start walk("a")
+	local second: Task<String> = start walk("b")
+	call task.wait(second)
+	call task.wait(first)
+	local a: String = call task.result(first)
+	local b: String = call task.result(second)
+	call console.log(a, b)
+}
+
+async function walk(name: String): String {
+	local index: Int53 = 0
+	loop @0 {
+		index = add(index, 1)
+		local round: String = concatenate(name, " round")
+		defer_drop(round, close)
+		local starts: Boolean = equal(index, 1)
+		if starts {
+			call task.yield()
+			call console.log(name, "then")
+			continue @0
+		} else {
+			call console.log(name, "else")
+			call task.yield()
+		}
+		do {
+			local inside: String = concatenate(name, " inside")
+			defer_drop(inside, close)
+			call task.yield()
+			call fails_later()
+			call console.log("unreachable")
+		} catch error: String {
+			call task.yield()
+			call console.log(name, "handles", error)
+			break @0
+		}
+		call console.log("unreachable")
+	}
+	local result: String = concatenate(name, " ends")
+	return result
+}
+
+async function fails_later(): Void throws String {
+	call task.yield()
+	throw "lost"
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}

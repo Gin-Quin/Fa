@@ -1,0 +1,39 @@
+-- prints: helper returns
+-- prints: relay ends
+-- prints: 11 { x = 1, y = 7 }
+file "relayed-loan.fa"
+entry main
+
+async function main(): Void {
+	local count: Int53 = 1
+	local first: Task<Void> = call begin(borrow(count))
+	call console.log("helper returns")
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local relay: Task<Task<Void>> = start relays(borrow(point))
+	call task.wait(relay)
+	call console.log("relay ends")
+	local second: Task<Void> = call task.result(relay)
+	call task.wait(second)
+	call task.wait(first)
+	call console.log(count, point)
+}
+
+function begin(mut place: Int53): Task<Void> {
+	local task: Task<Void> = start increase(borrow(place), 10)
+	return move(task)
+}
+
+async function relays(mut point: { x: Int53, y: Int53 }): Task<Void> {
+	local task: Task<Void> = call begin_part(borrow(point))
+	return move(task)
+}
+
+function begin_part(mut point: { x: Int53, y: Int53 }): Task<Void> {
+	local task: Task<Void> = start increase(borrow(point.y), 5)
+	return move(task)
+}
+
+async function increase(mut place: Int53, by: Int53): Void {
+	call time.sleep(1)
+	place = add(place, by)
+}

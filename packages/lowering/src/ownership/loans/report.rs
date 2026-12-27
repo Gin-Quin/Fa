@@ -79,6 +79,13 @@ fn error(
 			};
 			(codes::TASK_ESCAPE, message)
 		}
+		Problem::Converted => {
+			let place = place.unwrap_or("this value".to_owned());
+			let message = format!(
+				"The task uses {place} after the call, which only lends a copy of another type. Declare a value of the type that the function takes"
+			);
+			(codes::TASK_ESCAPE, message)
+		}
 		Problem::Detached => {
 			let place = place.unwrap_or("a value of this function".to_owned());
 			let message = format!(
@@ -89,7 +96,7 @@ fn error(
 	};
 	// The start is the code to change when the task leaves the scope of a place.
 	let (span, other, label) = match refusal.problem {
-		Problem::Used => (used, began, "The task starts here"),
+		Problem::Used | Problem::Converted => (used, began, "The task starts here"),
 		Problem::Outlived => (began, used, "The task leaves here"),
 		Problem::Detached => (used, began, "The task inside it starts here"),
 	};

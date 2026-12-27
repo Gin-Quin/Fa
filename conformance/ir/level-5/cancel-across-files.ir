@@ -1,3 +1,4 @@
+-- Another file destroys the arguments of a call that never runs.
 -- prints: close name
 -- prints: close pair { left = "left", right = "right" }
 -- prints: cancelled
@@ -9,7 +10,6 @@
 file "cancel-across-files.fa"
 entry main
 
--- Another file destroys the arguments of a call that never runs.
 async function main(): Void {
 	local cancelled: Task<Void> = call starts()
 	call task.cancel(cancelled)
@@ -35,7 +35,6 @@ function starts(): Task<Void> {
 }
 
 file "other.fa"
-
 async function keeps(own name: String, own pair: { left: String, right: String }, own list: Array<String>, own maybe: String?): Void {
 	defer_drop(pair, close_pair)
 	defer_drop(name, close)

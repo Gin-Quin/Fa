@@ -5,6 +5,7 @@ mod delete;
 
 use fa_parser::SourceSpan;
 
+use crate::access::Access;
 use crate::array_methods::Change;
 use crate::check::Checker;
 use crate::checked::{
@@ -267,6 +268,13 @@ impl<'tree> Checker<'tree> {
 						})
 						.collect();
 					inputs.parameters(&mut parameters);
+					// Each call takes the accumulator and gives the next one.
+					let owns =
+						|ty: &&Type| method == Traversal::Reduce && checker.types.takes(**ty);
+					let owned: &[usize] = match parameters.first().filter(owns) {
+						Some(_) => &[0],
+						None => &[],
+					};
 					let expected =
 						method.callback_result(seed.as_ref().filter(|v| v.effects.completes));
 					let callback = if let Some(value) = supplied {
@@ -276,9 +284,17 @@ impl<'tree> Checker<'tree> {
 							value,
 							parameters,
 							expected,
+							owned,
 						)?
 					} else {
-						checker.callback(body, Some(&receiver), callback, parameters, expected)?
+						checker.callback(
+							body,
+							Some(&receiver),
+							callback,
+							parameters,
+							expected,
+							owned,
+						)?
 					};
 					checker.capture(body, callback, span, true, |checker, body, function| {
 						let function = checker.local_value(body, function, span)?;
@@ -354,7 +370,7 @@ impl<'tree> Checker<'tree> {
 		self.value(body, index, Wants::Value)
 	}
 
-	/// A callback may ignore trailing arguments. Its inputs still have to
+	/// A callback may ignore trailing arguments, and borrows those that are not `owned`. Its inputs still have to
 	/// establish every precondition of its visible function type.
 	pub fn callback(
 		&mut self,
@@ -363,8 +379,13 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		parameters: Vec<Type>,
 		result: Option<Type>,
+		owned: &[usize],
 	) -> Option<Value> {
 		let span = self.span(index);
+		let contract = Contract {
+			access: Box::new(Access::taking(owned)),
+			..Contract::default()
+		};
 		let value = if self.callback_at(body, index).is_some() {
 			let usage = Usage::Callback(&parameters, result);
 			self.callback_instance(body, index, usage)?
@@ -387,7 +408,7 @@ impl<'tree> Checker<'tree> {
 				parameters: parameters.clone(),
 				result: result.unwrap_or(Type::Never),
 				errors: Type::Never,
-				contract: Contract::default(),
+				contract,
 			};
 			self.lending(body, index, |checker, body| {
 				checker.nested(span, 1, |checker| {
@@ -397,7 +418,7 @@ impl<'tree> Checker<'tree> {
 		} else {
 			self.callback_expression(body, index)?
 		};
-		self.adapt_callback(body, receiver, value, parameters, result)
+		self.adapt_callback(body, receiver, value, parameters, result, owned)
 	}
 
 	fn adapt_callback(
@@ -407,6 +428,7 @@ impl<'tree> Checker<'tree> {
 		value: Value,
 		mut parameters: Vec<Type>,
 		result: Option<Type>,
+		owned: &[usize],
 	) -> Option<Value> {
 		let span = value.span();
 		if !value.effects.completes {
@@ -436,7 +458,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let mut access = source.contract.access.clone();
-		access.only_modules();
+		access.only_modules(owned);
 		let contract = Contract {
 			access,
 			..Contract::default()

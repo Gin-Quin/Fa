@@ -1,0 +1,53 @@
+-- prints: close quick
+-- prints: close slow
+-- prints: caught quick
+-- prints: close alone
+-- prints: cancelled true
+file "failure-while-waiting.fa"
+entry main
+
+async function main(): Void {
+	do {
+		call both()
+	} catch error: String {
+		call console.log("caught", error)
+	}
+	local alone: Task<String throws String> = start work("alone", 1) finalize close
+	call task.wait(alone)
+	call task.cancel(alone)
+	local cancelled: Boolean = call task.is_cancelled(alone)
+	call console.log("cancelled", cancelled)
+}
+
+async function both(): Void throws String {
+	local slow: Task<String throws String> = start work("slow", 3)
+	defer_drop(slow, cancel)
+	local quick: Task<String throws String> = start work("quick", 1)
+	defer_drop(quick, cancel)
+	call task.wait(quick)
+	local result: String = call task.result(quick)
+	call task.wait(slow)
+	call console.log("unreachable")
+}
+
+async function work(name: String, turns: Int53): String throws String {
+	local title: String = name
+	defer_drop(title, close)
+	local left: Int53 = turns
+	loop @0 {
+		call task.yield()
+		left = subtract(left, 1)
+		local over: Boolean = equal(left, 0)
+		if over {
+			throw name
+		}
+	}
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<String throws String>): Void {
+	call task.cancel(value)
+}

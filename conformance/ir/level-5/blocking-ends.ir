@@ -1,0 +1,88 @@
+-- prints: caught inside
+-- prints: other runs
+-- prints: caught inside
+-- prints: waiting closes
+-- prints: cancelled true
+-- prints: child cancels
+-- prints: child goes on
+-- prints: lender goes on
+-- prints: lender closes
+file "blocking-ends.fa"
+module 0: Array<Task<Void>>
+entry main
+
+async function main(): Void {
+	local tasks: Array<Task<Void>> = array()
+	expose tasks as module 0
+	defer_drain()
+	start note("other runs")
+	call fails_in_block()
+	call task.yield()
+	call fails_in_block()
+	local waiting: Task<Void> = start waits("waiting")
+	call task.yield()
+	block cancels(waiting)
+	local lender: Task<Void> = start lend()
+	call array.push(tasks, move(lender))
+	call task.wait(tasks[0])
+}
+
+async function fails_in_block(): Void {
+	do {
+		block block_again()
+	} catch error: String {
+		call console.log("caught", error)
+	}
+}
+
+async function block_again(): Void throws String {
+	block time.sleep(1)
+	block fail()
+}
+
+async function fail(): Void throws String {
+	call task.yield()
+	throw "inside"
+}
+
+async function waits(name: String): Void {
+	local title: String = name
+	defer_drop(title, close)
+	call time.sleep(100000)
+}
+
+async function cancels(value: Task<Void>): Void {
+	call task.cancel(value)
+	call task.wait(value)
+	local cancelled: Boolean = call task.is_cancelled(value)
+	call console.log("cancelled", cancelled)
+}
+
+async function lend(): Void {
+	local title: String = "lender"
+	defer_drop(title, close)
+	block starts_child()
+	call console.log("lender goes on")
+	call task.yield()
+	call console.log("unreachable")
+}
+
+async function starts_child(): Void {
+	local child: Task<Void> = start cancels_lender()
+	call task.wait(child)
+}
+
+function cancels_lender(): Void {
+	call console.log("child cancels")
+	mut tasks: Array<Task<Void>> = module 0
+	call task.cancel(tasks[0])
+	call console.log("child goes on")
+}
+
+function note(text: String): Void {
+	call console.log(text)
+}
+
+function close(name: String): Void {
+	call console.log(name, "closes")
+}

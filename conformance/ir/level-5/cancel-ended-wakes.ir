@@ -1,3 +1,5 @@
+-- The cancellation of a task that has ended wakes the one that waits for a failure. It keeps the
+-- rank of the end.
 -- prints: slow
 -- prints: cancels
 -- prints: destroy 1
@@ -10,8 +12,6 @@ file "cancel-ended-wakes.fa"
 module 0: Array<Task<Int53>>
 entry main
 
--- The cancellation of a task that has ended wakes the one that waits for a failure. It keeps the
--- rank of the end.
 async function main(): Void {
 	local tasks: Array<Task<Int53>> = array()
 	expose tasks as module 0

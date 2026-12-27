@@ -1,3 +1,4 @@
+-- A drop can cancel its own task, block the thread, and start tasks.
 -- prints: works
 -- prints: cancels
 -- prints: close work
@@ -15,7 +16,6 @@ file "drops-with-tasks.fa"
 module 0: Array<Task<Void>>
 entry main
 
--- A drop can cancel its own task, block the thread, and start tasks.
 async function main(): Void {
 	local tasks: Array<Task<Void>> = array()
 	expose tasks as module 0

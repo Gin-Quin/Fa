@@ -1,3 +1,4 @@
+-- The error of the task goes through two blocking calls.
 -- prints: caught inner failure
 -- prints: close child
 -- prints: caught outer failure
@@ -39,7 +40,6 @@ async function fails(name: String): Void throws String {
 	throw error
 }
 
--- The error of the task goes through two blocking calls.
 async function starts(): Void throws String {
 	local child: String = "child"
 	defer_drop(child, close)

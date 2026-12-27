@@ -365,25 +365,31 @@ pub fn identifiers(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 	while let Some(index) = pending.pop() {
 		match node(tree, index) {
 			Node::Identifier { name } => result.push(*name),
-			Node::Access { operands } | Node::OptionalAccess { operands } => {
-				pending.extend(operands.first().copied())
-			}
-			Node::Members { items } | Node::MemberIndex { members: items, .. } => {
-				for &item in items {
-					if let Member::Field {
-						value: Some(value), ..
-					} = member(tree, item)
-					{
-						pending.push(value);
-					} else {
-						pending.push(item);
-					}
-				}
-			}
-			other => pending.extend(other.children()),
+			_ => pending.extend(scoped_children(tree, index)),
 		}
 	}
 	result
+}
+
+/// The children whose names are looked up in the scope, unlike the name of a field.
+pub fn scoped_children(tree: &TypedSyntaxTree, index: usize) -> Vec<usize> {
+	match node(tree, index) {
+		Node::Access { operands } | Node::OptionalAccess { operands } => {
+			operands.first().copied().into_iter().collect()
+		}
+		Node::Members { items } | Node::MemberIndex { members: items, .. } => {
+			let parts = items.iter().map(|&item| match member(tree, item) {
+				Member::Field {
+					type_expression,
+					value,
+					..
+				} => [type_expression, value],
+				_ => [Some(item), None],
+			});
+			parts.flatten().flatten().collect()
+		}
+		other => other.children().collect(),
+	}
 }
 
 /// These declarations share a block's lexical names but do not allocate locals.

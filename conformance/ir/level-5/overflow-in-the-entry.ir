@@ -20,6 +20,6 @@ function note(text: String): Void {
 function down(level: Int53): Int53 {
 	local next: Int53 = add(level, 1)
 	local below: Int53 = call down(next)
-	local result: Int53 = add(below, 1)
+	local result: Int53 = subtract(level, below)
 	return result
 }

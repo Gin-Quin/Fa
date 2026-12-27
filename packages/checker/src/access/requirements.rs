@@ -17,9 +17,9 @@ use crate::values::{Effects, Value, Wants};
 impl Access {
 	/// The function of a call reaches module values by itself. Its other
 	/// effects name parameters that only the callee supplies.
-	pub(crate) fn only_modules(&mut self) {
+	pub(crate) fn only_modules(&mut self, owned: &[usize]) {
 		self.changes.retain(|e| matches!(e.root, Root::Module(_)));
-		self.taken.clear();
+		self.taken = owned.to_vec();
 		self.dependencies.clear();
 		self.result = None;
 	}

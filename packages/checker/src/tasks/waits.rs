@@ -157,7 +157,7 @@ impl<'tree> Checker<'tree> {
 	}
 }
 
-/// The names that the functions of all the files write, except where they are their parameters.
+/// The names that the functions of all the files write, except those of their own values.
 fn function_names<'tree>(
 	tree: &'tree TypedSyntaxTree,
 	text: impl Fn(Name) -> &'tree str,
@@ -167,30 +167,36 @@ fn function_names<'tree>(
 		(tree.nodes.iter().enumerate()).filter(|(_, node)| matches!(node, Node::Module { .. }));
 	let mut pending: Vec<(usize, Option<Rc<Vec<&str>>>)> =
 		files.map(|(file, _)| (file, None)).collect();
-	while let Some((index, mut parameters)) = pending.pop() {
-		let node = syntax::node(tree, index);
-		match node {
+	while let Some((index, mut own)) = pending.pop() {
+		match syntax::node(tree, index) {
 			Node::ArrowFunction { signature, .. } => {
 				let written = signature.parameters.iter();
 				let written = written.filter_map(|&index| match syntax::parameter(tree, index) {
 					Parameter::Typed { name, .. } | Parameter::Untyped(name) => Some(text(name)),
 					_ => None,
 				});
-				Rc::make_mut(parameters.get_or_insert_default()).extend(written);
+				Rc::make_mut(own.get_or_insert_default()).extend(written);
 			}
 			Node::Start { .. } => {
-				parameters.get_or_insert_default();
+				own.get_or_insert_default();
 			}
 			_ => {}
 		}
-		if let Some(parameters) = &parameters
+		if let Some(own) = &own
 			&& let Some(name) = syntax::identifier(tree, index).map(&text)
-			&& !parameters.contains(&name)
+			&& !own.contains(&name)
 		{
 			names.insert(name);
 		}
-		let children = node.children();
-		pending.extend(children.map(|child| (child, parameters.clone())));
+		for child in syntax::scoped_children(tree, index) {
+			pending.push((child, own.clone()));
+			if let Node::Let { name, .. } | Node::Mutable { name, .. } | Node::Use { name, .. } =
+				syntax::node(tree, child)
+				&& let Some(own) = &mut own
+			{
+				Rc::make_mut(own).push(text(*name));
+			}
+		}
 	}
 	names
 }

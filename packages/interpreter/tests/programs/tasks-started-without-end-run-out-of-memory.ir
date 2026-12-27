@@ -1,0 +1,13 @@
+-- exit: 101
+-- stderr: stop: out of memory
+file "main.fa"
+entry main
+
+async function main(): Void {
+	call nest()
+}
+
+async function nest(): Void {
+	local child: Task<Void> = start nest()
+	call task.wait(child)
+}

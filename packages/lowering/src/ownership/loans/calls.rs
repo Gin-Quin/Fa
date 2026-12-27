@@ -104,16 +104,31 @@ impl<'ir> Walk<'_, 'ir> {
 			.function(callee)
 			.local(parameter)
 			.value_type;
-		let places = lent(argument).into_iter().map(|place| {
-			let is_same = place.value_type(self.code.function) == Some(expected);
+		let mut loans = Loans::new();
+		for place in lent(argument) {
+			let given = place.value_type(self.code.function);
+			let is_same = given == Some(expected);
+			let is_lent_itself = !matches!(argument, Operand::Gather(_))
+				&& given.is_some_and(|given| given.alternatives().contains(expected));
+			let spot = self.code.spot(place).join(&spot.path, is_same);
+			if !is_same && !is_lent_itself {
+				self.refusals.push(Refusal {
+					problem: Problem::Converted,
+					point: here,
+					input: None,
+					spot: Some(self.code.spot(place)),
+					changes,
+					began: here,
+				});
+			}
 			let loan = Loan::Place {
-				spot: self.code.spot(place).join(&spot.path, is_same),
+				spot,
 				changes,
 				by_name: false,
 			};
-			(loan, here)
-		});
-		Some(places.collect())
+			loans.insert(loan, here);
+		}
+		Some(loans)
 	}
 
 	pub fn start(

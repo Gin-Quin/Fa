@@ -8,6 +8,14 @@ use crate::syntax::{self, Parameter};
 use super::Access;
 
 impl Access {
+	/// The access of a function that only owns these arguments.
+	pub(crate) fn taking(positions: &[usize]) -> Self {
+		Self {
+			taken: positions.to_vec(),
+			..Self::default()
+		}
+	}
+
 	/// Whether the function owns the argument of this parameter. One that it changes stays with
 	/// the caller, which sees the change.
 	pub(crate) fn takes(&self, position: usize) -> bool {

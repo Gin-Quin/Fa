@@ -79,7 +79,7 @@ impl<'tree> Checker<'tree> {
 		let item = self
 			.types
 			.item_type(self.types.array_id(array.value_type())?);
-		let order = self.callback(body, Some(array), order, vec![item, item], None)?;
+		let order = self.callback(body, Some(array), order, vec![item, item], None, &[])?;
 		Some((order, item))
 	}
 

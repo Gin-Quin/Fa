@@ -57,6 +57,8 @@ enum Problem {
 	Outlived,
 	/// A task without a handle can last longer than any place.
 	Detached,
+	/// The call lends its own copy of the value, with the type of the parameter.
+	Converted,
 }
 
 struct Refusal {

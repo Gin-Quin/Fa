@@ -17,7 +17,6 @@ async function main(): Void {
 	call task.wait(job.work.task)
 	local names: Array<String>? = call task.result(job.work.task)
 	call console.log(names, 2)
-
 	local texts: Array<Task<String?>> = array()
 	local some: Task<String?> = start maybe("Some text")
 	call array.push(texts, move(some))
@@ -34,7 +33,6 @@ async function main(): Void {
 		call console.log(text)
 		call array.delete(texts, ended)
 	}
-
 	local nested: Task<Task<{ count: Int53, names: Array<String> }>> = start starts("z") finalize cancel_inner
 	defer_drop(nested, cancel_outer)
 	call task.wait(nested)
@@ -43,7 +41,6 @@ async function main(): Void {
 	call task.wait(inner)
 	local result: { count: Int53, names: Array<String> } = call task.result(inner)
 	call console.log(result.count, result.names)
-
 	local never: Task<Array<String>> = start make("never", "taken") finalize destroy
 	defer_drop(never, cancel_make)
 	local other: Task<Task<{ count: Int53, names: Array<String> }>> = start starts("other") finalize cancel_inner

@@ -1,0 +1,16 @@
+-- exit: 70
+-- stderr: internal error: a task without an outcome (function main of main.fa)
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Int53> = start five()
+	call task.wait(task)
+	call task.cancel(task)
+	local result: Int53 = call task.result(task)
+	call console.log(result)
+}
+
+function five(): Int53 {
+	return 5
+}

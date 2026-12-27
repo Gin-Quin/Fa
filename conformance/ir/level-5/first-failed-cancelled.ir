@@ -1,0 +1,45 @@
+-- prints: a ends
+-- prints: b ends
+-- prints: cancels b
+-- prints: first failed 1
+-- prints: first failed 0
+-- prints: first 0
+file "first-failed-cancelled.fa"
+module 0: Array<Task<Void>>
+entry main
+
+async function main(): Void {
+	local tasks: Array<Task<Void>> = array()
+	expose tasks as module 0
+	defer_drain()
+	local a: Task<Void> = start ends("a")
+	call array.push(tasks, move(a))
+	local b: Task<Void> = start ends("b")
+	call array.push(tasks, move(b))
+	local c: Task<Void> = start sleeps()
+	call array.push(tasks, move(c))
+	start cancels_b()
+	local failed: Int53 = call task.first_failed(tasks)
+	call console.log("first failed", failed)
+	call task.cancel(tasks[2])
+	call task.cancel(tasks[0])
+	local earlier: Int53 = call task.first_failed(tasks)
+	call console.log("first failed", earlier)
+	local first: Int53 = call task.first(tasks)
+	call console.log("first", first)
+}
+
+function ends(name: String): Void {
+	call console.log(name, "ends")
+}
+
+async function sleeps(): Void {
+	call time.sleep(100000)
+}
+
+async function cancels_b(): Void {
+	call task.yield()
+	call console.log("cancels b")
+	mut tasks: Array<Task<Void>> = module 0
+	call task.cancel(tasks[1])
+}

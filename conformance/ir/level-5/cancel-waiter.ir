@@ -1,0 +1,44 @@
+-- prints: watches
+-- prints: watcher closes
+-- prints: nap 10
+-- prints: main goes on
+-- prints: nap 20
+-- prints: both
+file "cancel-waiter.fa"
+module 0: Array<Task<Void>>
+entry main
+
+async function main(): Void {
+	local naps: Array<Task<Void>> = array()
+	expose naps as module 0
+	defer_drain()
+	local short: Task<Void> = start nap(10)
+	call array.push(naps, move(short))
+	local long: Task<Void> = start nap(20)
+	call array.push(naps, move(long))
+	local watcher: Task<Void> = start watch()
+	call task.yield()
+	call task.cancel(watcher)
+	call task.wait(naps[0])
+	call console.log("main goes on")
+	call task.wait(naps[1])
+	call console.log("both")
+}
+
+async function watch(): Void {
+	local name: String = "watcher"
+	defer_drop(name, close)
+	call console.log("watches")
+	mut naps: Array<Task<Void>> = module 0
+	local first: Int53 = call task.first(naps)
+	call console.log("unreachable", first)
+}
+
+async function nap(duration: Int53): Void {
+	call time.sleep(duration)
+	call console.log("nap", duration)
+}
+
+function close(name: String): Void {
+	call console.log(name, "closes")
+}

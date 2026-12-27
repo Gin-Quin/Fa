@@ -81,7 +81,7 @@ pub fn compile_with_overflow_checks(
 		overflow_checks,
 		evaluating: false,
 	};
-	Ok(finish(tree, checked, None, file, options)?.0)
+	Ok(finish(tree, checked, Vec::new(), None, file, options)?.0)
 }
 
 #[derive(Clone, Copy)]
@@ -96,25 +96,31 @@ struct Options {
 fn finish(
 	tree: TypedSyntaxTree,
 	checked: Option<Checked>,
+	parts: Vec<fa_checker::Program>,
 	previous: Option<&Lowered>,
 	file: &str,
 	options: Options,
 ) -> Result<(Compilation, Option<Lowered>), InternalError> {
-	let mut diagnostics = tree.diagnostics;
+	// Release the syntax tree before lowering allocates the IR program.
+	let TypedSyntaxTree {
+		mut diagnostics,
+		source_map,
+		..
+	} = tree;
 	let mut program = None;
 	if let Some(checked) = checked {
 		diagnostics.extend(checked.diagnostics);
 		if let Some(checked) = &checked.program {
-			let checks = options.overflow_checks;
-			match lower_after(previous, checked, file, &tree.source_map, checks) {
-				Ok(lowered) => {
-					let previous = previous.map(|lowered| &lowered.program);
-					validate(&lowered.program, previous, file, options.evaluating)?;
-					program = Some(lowered);
-				}
+			let (previous, checks) = (previous.cloned(), options.overflow_checks);
+			match lower_after(previous, parts, checked, file, &source_map, checks) {
+				Ok(lowered) => program = Some(lowered),
 				Err(errors) => diagnostics.extend(errors),
 			}
 		}
+	}
+	if let Some(lowered) = &program {
+		let previous = previous.map(|lowered| &lowered.program);
+		validate(&lowered.program, previous, file, options.evaluating)?;
 	}
 	if program.is_none() && !diagnostics.iter().any(Diagnostic::is_error) {
 		return Err(InternalError(format!(
@@ -126,7 +132,7 @@ fn finish(
 		file: file.to_owned(),
 		diagnostics,
 		program: program.as_ref().map(|lowered| lowered.program.clone()),
-		source_map: tree.source_map,
+		source_map,
 	};
 	Ok((compilation, program))
 }
@@ -250,7 +256,8 @@ mod tests {
 				overflow_checks: true,
 				evaluating: false,
 			};
-			let Err(error) = finish(tree, Some(checked), None, "input.fa", options) else {
+			let Err(error) = finish(tree, Some(checked), Vec::new(), None, "input.fa", options)
+			else {
 				panic!("a missing program must fail the compilation");
 			};
 			assert!(error.to_string().contains("input.fa"));

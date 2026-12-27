@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use fa_codebase_parser::{Codebase, Layout};
+use fa_codebase_parser::{Codebase, FileKind, Layout};
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -31,7 +31,7 @@ use crate::objects::DeclaredType;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::startup::Globals;
 use crate::syntax::{self, Later, View};
-use crate::{Checked, Recheck, statements};
+use crate::{Checked, Recheck, parts, statements};
 
 pub struct Checker<'tree> {
 	pub tree: &'tree TypedSyntaxTree,
@@ -216,14 +216,39 @@ pub fn check_after(
 	entry: usize,
 	target: Target,
 ) -> Result<Recheck, Vec<usize>> {
+	let parts = match previous.filter(|memory| memory.fits(codebase, target)) {
+		Some(_) => 1,
+		None if codebase.files[loaded[entry]].kind == FileKind::Test => 1,
+		None => parts::advised(files),
+	};
+	check_in_parts(previous, files, codebase, loaded, entry, target, parts)
+}
+
+/// Checks like [`check_after`], with at most this number of checks at the same time.
+pub fn check_in_parts(
+	previous: Option<&Memory>,
+	files: &ParsedFiles,
+	codebase: &Codebase,
+	loaded: &[usize],
+	entry: usize,
+	target: Target,
+	parts: usize,
+) -> Result<Recheck, Vec<usize>> {
 	let sources = (loaded.iter().enumerate()).map(|(file, &index)| (index, files.text(file)));
 	let known = previous.filter(|memory| memory.fits(codebase, target));
-	let check = |memory| {
-		let revision = Revision::new(memory, sources.clone(), loaded[entry]);
-		check_loaded(files, codebase, loaded, entry, target, revision)
-	};
-	(known.and_then(|memory| check(Some(memory))))
-		.or_else(|| check(None))
+	let check = |revision| check_loaded(files, codebase, loaded, entry, target, revision);
+	let revision = |memory: Option<&Memory>| Revision::new(memory, sources.clone(), loaded[entry]);
+	if parts > 1 {
+		let sizes = sources.clone().map(|(_, text)| text.len());
+		let found = parts::check(sizes, parts, |part| check(revision(None).part(part)))?;
+		if let Some((memory, parts)) = found
+			&& let Some(checked) = check(revision(Some(&memory)))
+		{
+			return checked.map(|recheck| Recheck { parts, ..recheck });
+		}
+	}
+	(known.and_then(|memory| check(revision(Some(memory)))))
+		.or_else(|| check(revision(None)))
 		.expect("nothing comes from an earlier check")
 }
 
@@ -236,6 +261,7 @@ fn check_loaded(
 	revision: Revision,
 ) -> Option<Result<Recheck, Vec<usize>>> {
 	let requested = vec![Cell::new(false); codebase.files.len()];
+	let is_part = revision.is_part;
 	let checked = check_sources(
 		&files.tree,
 		|| Modules::project(codebase, loaded, &requested, &files.tree.source_map),
@@ -243,17 +269,18 @@ fn check_loaded(
 		entry,
 		target,
 		revision,
-	)?;
+	);
 	let pending: Vec<_> = requested
 		.into_iter()
 		.enumerate()
 		.filter_map(|(index, needed)| needed.get().then_some(index))
 		.collect();
-	Some(if pending.is_empty() {
-		Ok(checked)
+	// The other parts do not ask for what this one needs, even when it takes too much from them.
+	if pending.is_empty() || checked.is_none() && !is_part {
+		checked.map(Ok)
 	} else {
-		Err(pending)
-	})
+		Some(Err(pending))
+	}
 }
 
 /// Gives nothing when the revision takes too much from an earlier check.
@@ -312,6 +339,7 @@ fn check_sources<'tree>(
 			return Some(Recheck {
 				memory: memory.filter(|_| checked.program.is_some()),
 				checked,
+				parts: Vec::new(),
 				read,
 			});
 		}
@@ -334,6 +362,7 @@ fn check_sources<'tree>(
 	};
 	Some(Recheck {
 		checked,
+		parts: Vec::new(),
 		memory: None,
 		read: revision.read(),
 	})
@@ -401,6 +430,14 @@ impl<'tree> Checker<'tree> {
 		self.compare_files();
 		let statements = syntax::module(tree, roots[entry]);
 		self.check_initializers();
+		if self.revision.is_part
+			&& self.modules.is_complete()
+			&& self.diagnostics.iter().any(Diagnostic::is_error)
+		{
+			// The check of the whole program reports it.
+			self.revision.is_stale = true;
+			return (None, vec![], 0);
+		}
 		let mut tests = Vec::new();
 		let entry = if self.modules.is_test() {
 			crate::testing::check(self, statements, &mut tests)
@@ -409,6 +446,11 @@ impl<'tree> Checker<'tree> {
 		};
 		let executable = self.finish_functions();
 		self.check_exclusive_calls();
+		// Only the whole program knows the order of its start.
+		let entry = entry.and_then(|entry| match self.revision.is_part {
+			true => checked_body(Body::new(ReturnRule::TopLevel), Block::default()),
+			false => Some(entry),
+		});
 		(entry, tests, executable)
 	}
 
@@ -1287,14 +1329,17 @@ impl<'tree> Checker<'tree> {
 		}
 		let is_valid = !diagnostics.iter().any(Diagnostic::is_error) && entry.is_some();
 		let memory = is_valid.then(|| self.remember()).flatten();
+		if self.revision.is_part {
+			self.leave_others();
+		}
 		let functions = self.functions.iter_mut();
 		let functions: Option<_> = functions.map(|function| function.checked.take()).collect();
 		let is_specialized = self.error_types.is_specialized;
 		self.check_generic_bodies();
 		self.error_types.is_specialized = is_specialized;
+		self.recall_generic_warnings();
 		let memory =
 			memory.and_then(|memory| self.complete(memory, &diagnostics, &self.diagnostics));
-		self.recall_generic_warnings();
 		self.types.set_open_error(self.error_types.all);
 		let program = match (functions, entry) {
 			(Some(functions), Some(entry)) => Some(Program {

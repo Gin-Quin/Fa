@@ -3,7 +3,6 @@
 //! covers exceptional exits, including a failure in a later initializer.
 //! Explicit conditional drops mark the earlier ends of flattened scopes.
 
-use std::collections::HashMap;
 use std::mem;
 use std::sync::Arc;
 
@@ -13,19 +12,23 @@ use fa_ir::{
 	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, FunctionId, Label, Layouts,
 	Local, LocalId, Operand, Ownership, PathStep, Place, Range, Statement, UnaryOperator, Value,
 };
+use rustc_hash::FxHashMap as HashMap;
 
 use super::notes::{Notes, Site};
 use crate::assembly::{Assembly, Piece};
 use crate::{binary, types, unary};
 
 pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &Types) {
+	if !types.has_destructors() {
+		return;
+	}
 	let program = &mut assembly.program;
 	let mut plans = Plans {
 		types,
 		layouts: &program.layouts,
 		base: program.functions.len(),
-		ids: HashMap::new(),
-		puts: HashMap::new(),
+		ids: HashMap::default(),
+		puts: HashMap::default(),
 		pending: Vec::new(),
 	};
 	for (function, notes) in program.functions.iter_mut().zip(notes) {
@@ -89,7 +92,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &[Option<Notes>], types: &T
 		program.functions.push(Arc::new(function));
 		assembly.functions.push(Piece {
 			identity,
-			is_reused: false,
+			source: None,
 		});
 		i += 1;
 	}

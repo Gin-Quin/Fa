@@ -109,6 +109,7 @@ impl Project {
 			};
 			session.work.parsed += loaded.len();
 			let mut memory = None;
+			let mut parts = Vec::new();
 			let checked = if files.tree.has_errors() {
 				None
 			} else {
@@ -120,6 +121,7 @@ impl Project {
 						let read = recheck.read.iter().map(|&index| self.paths[index].clone());
 						session.work.checked = read.collect();
 						memory = recheck.memory;
+						parts = recheck.parts;
 						Some(recheck.checked)
 					}
 					Err(requested) => {
@@ -131,10 +133,11 @@ impl Project {
 			let program = checked
 				.as_ref()
 				.and_then(|checked| checked.program.as_ref());
-			let functions = program.map_or(&[][..], |program| &program.functions);
-			session.work.lowered = functions.iter().filter(|f| !f.is_reused).count();
+			let functions = (program.into_iter().chain(&parts)).flat_map(|p| &p.functions);
+			session.work.lowered = functions.filter(|function| !function.is_reused).count();
 			let previous = known.as_ref().map(|known| &known.lowered);
-			let (compilation, lowered) = finish(files.tree, checked, previous, &file, options)?;
+			let (compilation, lowered) =
+				finish(files.tree, checked, parts, previous, &file, options)?;
 			let program = memory.zip(lowered);
 			let program = program.map(|(memory, lowered)| Known { memory, lowered });
 			let answer = Answer {

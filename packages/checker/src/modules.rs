@@ -112,9 +112,11 @@ pub(crate) struct Use {
 }
 
 impl Use {
-	pub fn include(&mut self, other: Self) {
-		self.promises |= other.promises;
-		self.copies |= other.copies;
+	pub fn with(self, other: Self) -> Self {
+		Self {
+			promises: self.promises || other.promises,
+			copies: self.copies || other.copies,
+		}
 	}
 }
 
@@ -167,7 +169,8 @@ impl<'tree> Modules<'tree> {
 	pub(crate) fn note_use(&self, file: usize, used: usize, how: Use) {
 		if file != used {
 			let mut uses = self.uses.borrow_mut();
-			uses.entry((file, used)).or_default().include(how);
+			let known = uses.entry((file, used)).or_default();
+			*known = known.with(how);
 		}
 	}
 
@@ -275,6 +278,11 @@ impl<'tree> Modules<'tree> {
 		{
 			conflicts.first_user.set(Some(self.file()));
 		}
+	}
+
+	/// Whether no name has asked for a file that is not loaded.
+	pub(crate) fn is_complete(&self) -> bool {
+		!self.requested.iter().any(Cell::get)
 	}
 
 	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {

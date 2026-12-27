@@ -2,40 +2,44 @@
 //! find the functions of an earlier build again: one that nothing changed is shared with the
 //! program of that build.
 
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use fa_ir::{Function, FunctionId, Layouts, ModuleId, Program, Reference};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
-/// A program with what the next build needs to take functions from it.
+/// A program with what another build needs to take functions from it.
 #[derive(Clone, Debug)]
 pub struct Lowered {
 	pub program: Program,
 	/// The identities of its functions and of its module values, in its order.
 	functions: Vec<u64>,
 	modules: Vec<u64>,
+	/// The places of the functions whose code it holds.
+	places: HashMap<u64, usize>,
 }
 
-impl Lowered {
-	/// The places of its functions.
-	pub(super) fn places(&self) -> HashMap<u64, usize> {
-		self.functions.iter().copied().zip(0..).collect()
-	}
+/// The code of a function, with the program that holds it.
+pub(super) fn find(programs: &[Lowered], identity: u64) -> Option<(usize, Arc<Function>)> {
+	programs.iter().enumerate().find_map(|(source, lowered)| {
+		let place = *lowered.places.get(&identity)?;
+		Some((source, lowered.program.functions[place].clone()))
+	})
 }
 
 /// A program in the order of the checker, with functions that the final one does not need.
-pub(super) struct Assembly<'a> {
+pub(super) struct Assembly {
 	pub program: Program,
 	pub functions: Vec<Piece>,
 	pub modules: Vec<Module>,
-	pub previous: Option<&'a Lowered>,
+	/// The programs that hold the reused functions.
+	pub previous: Vec<Lowered>,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Piece {
 	pub identity: u64,
-	/// It comes from the earlier program, and still names what it named there.
-	pub is_reused: bool,
+	/// The earlier program that it comes from: it still names what it named there.
+	pub source: Option<usize>,
 }
 
 pub(super) struct Module {
@@ -44,17 +48,34 @@ pub(super) struct Module {
 	pub start: usize,
 }
 
-/// Where each function and each module value of the earlier program is in this one.
-struct Earlier {
-	functions: Vec<Option<usize>>,
-	modules: Vec<Option<usize>>,
+/// Where each function and each module value is in the new program, by identity.
+struct Places {
+	functions: HashMap<u64, usize>,
+	modules: HashMap<u64, usize>,
 }
 
-impl Assembly<'_> {
+impl Assembly {
+	/// Keeps all that this part of a program holds, for the assembly of the whole one.
+	pub(super) fn part(self, is_held: impl Fn(usize) -> bool) -> Lowered {
+		let functions: Vec<_> = self.functions.iter().map(|piece| piece.identity).collect();
+		let places = functions.iter().copied().zip(0..);
+		Lowered {
+			places: places.filter(|&(_, place)| is_held(place)).collect(),
+			functions,
+			modules: self.modules.iter().map(|module| module.identity).collect(),
+			program: self.program,
+		}
+	}
+
 	/// Keeps the functions that the files declare, then those that they, the tests and the
 	/// entry need, in the order of their first use.
 	pub(super) fn finish(mut self, declared: usize) -> Lowered {
-		let mut earlier = self.earlier();
+		let functions = self.functions.iter().map(|piece| piece.identity);
+		let modules = self.modules.iter().map(|module| module.identity);
+		let mut places = Places {
+			functions: functions.zip(0..).collect(),
+			modules: modules.zip(0..).collect(),
+		};
 		let tests = self.program.tests.iter().map(|test| test.function);
 		let roots: Vec<_> = tests.chain([self.program.entry]).collect();
 		let mut order: Vec<_> = (0..declared).collect();
@@ -63,12 +84,12 @@ impl Assembly<'_> {
 		let mut references = Vec::with_capacity(self.functions.len());
 		while let Some(&position) = order.get(references.len()) {
 			let function = self.program.functions[position].clone();
-			let named: Vec<_> = if self.functions[position].is_reused {
-				let named = function.references();
-				named.map(|old| self.find(&mut earlier, old)).collect()
-			} else {
-				function.references().collect()
-			};
+			let mut named: Vec<_> = function.references().collect();
+			if let Some(source) = self.functions[position].source {
+				for reference in &mut named {
+					*reference = self.find(&mut places, source, *reference);
+				}
+			}
 			for reference in &named {
 				if let Reference::Function(needed) = reference
 					&& reached.insert(needed.index())
@@ -83,51 +104,31 @@ impl Assembly<'_> {
 		self.place(&order, references)
 	}
 
-	fn earlier(&self) -> Earlier {
-		let Some(previous) = self.previous else {
-			return Earlier {
-				functions: Vec::new(),
-				modules: Vec::new(),
-			};
-		};
-		let find = |old: &[u64], new: &mut dyn Iterator<Item = u64>| {
-			let new: HashMap<_, _> = new.zip(0..).collect();
-			old.iter().map(|id| new.get(id).copied()).collect()
-		};
-		Earlier {
-			functions: find(
-				&previous.functions,
-				&mut self.functions.iter().map(|f| f.identity),
-			),
-			modules: find(
-				&previous.modules,
-				&mut self.modules.iter().map(|m| m.identity),
-			),
-		}
-	}
-
-	/// What a name of the earlier program names in this one. The checker does not list the
+	/// What a name of an earlier program names in this one. The checker does not list the
 	/// closures of a reused function, nor the functions that destroy a value: they follow the
 	/// functions that need them. The last ones have the file of the entry.
-	fn find(&mut self, earlier: &mut Earlier, reference: Reference) -> Reference {
+	fn find(&mut self, places: &mut Places, source: usize, reference: Reference) -> Reference {
+		let previous = &self.previous[source];
 		match reference {
 			Reference::Module(module) => {
-				let place = earlier.modules[module.index()].expect("a value that the file reads");
+				let place = places.modules[&previous.modules[module.index()]];
 				Reference::Module(ModuleId(place as u32))
 			}
 			Reference::Function(function) => {
-				let place = *earlier.functions[function.index()].get_or_insert_with(|| {
-					let previous = self.previous.expect("the program of a reused function");
-					let mut needed = previous.program.functions[function.index()].clone();
+				let identity = previous.functions[function.index()];
+				let place = *places.functions.entry(identity).or_insert_with(|| {
+					let found = find(&self.previous, identity);
+					let (source, mut needed) = found.expect("the code of a function");
 					let entry = |program: &Program| program.function(program.entry).file.clone();
 					let file = entry(&self.program);
-					if needed.file != file && needed.file == entry(&previous.program) {
+					let previous = &self.previous[source].program;
+					if needed.file != file && needed.file == entry(previous) {
 						Arc::make_mut(&mut needed).file = file;
 					}
 					self.program.functions.push(needed);
 					self.functions.push(Piece {
-						identity: previous.functions[function.index()],
-						is_reused: true,
+						identity,
+						source: Some(source),
 					});
 					self.functions.len() - 1
 				});
@@ -137,7 +138,10 @@ impl Assembly<'_> {
 	}
 
 	/// Moves the functions to this order, with what each one names.
-	fn place(self, order: &[usize], references: Vec<Vec<Reference>>) -> Lowered {
+	fn place(mut self, order: &[usize], references: Vec<Vec<Reference>>) -> Lowered {
+		// A function that nothing else holds can change in its place.
+		let previous = std::mem::take(&mut self.previous).into_iter();
+		let previous: Vec<_> = previous.map(|previous| previous.program.layouts).collect();
 		let mut functions = vec![FunctionId(0); self.functions.len()];
 		for (place, &position) in (0..).zip(order) {
 			functions[position] = FunctionId(place);
@@ -153,9 +157,12 @@ impl Assembly<'_> {
 			modules[position] = ModuleId(place);
 		}
 
-		let mut names = HashMap::new();
+		let mut names = HashMap::default();
+		let mut functions_left: Vec<_> = self.program.functions.into_iter().map(Some).collect();
 		let place = |(&position, mut named): (&usize, Vec<Reference>)| {
-			let mut function = self.program.functions[position].clone();
+			let mut function = functions_left[position]
+				.take()
+				.expect("one place for each function");
 			let name = unique_name(&mut names, &function);
 			if name != function.name {
 				Arc::make_mut(&mut function).name = name;
@@ -177,14 +184,16 @@ impl Assembly<'_> {
 			.map(|&i| self.program.modules[i].clone())
 			.collect();
 		let mut tables = vec![&self.program.layouts];
-		tables.extend(self.previous.map(|previous| &previous.program.layouts));
+		tables.extend(&previous);
 		let layouts = Layouts::needed(&tables, placed.iter().map(Arc::as_ref), &types);
 		let mut tests = self.program.tests;
 		for test in &mut tests {
 			test.function = functions[test.function.index()];
 		}
+		let identities: Vec<_> = order.iter().map(|&i| self.functions[i].identity).collect();
 		Lowered {
-			functions: order.iter().map(|&i| self.functions[i].identity).collect(),
+			places: identities.iter().copied().zip(0..).collect(),
+			functions: identities,
 			modules: kept.iter().map(|&i| self.modules[i].identity).collect(),
 			program: Program {
 				layouts,

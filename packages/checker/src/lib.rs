@@ -48,6 +48,7 @@ mod names;
 mod object_unions;
 mod objects;
 mod parsing;
+mod parts;
 mod portable;
 mod ranges;
 mod record_stores;
@@ -68,7 +69,8 @@ mod values;
 mod when;
 
 pub use check::{
-	check, check_after, check_file, check_loaded_modules, check_modules, is_test_file,
+	check, check_after, check_file, check_in_parts, check_loaded_modules, check_modules,
+	is_test_file,
 };
 pub use checked::{Program, Target};
 pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
@@ -88,6 +90,8 @@ pub struct Checked {
 /// A check after an earlier one: see [`check_after`].
 pub struct Recheck {
 	pub checked: Checked,
+	/// The programs that hold the reused functions, when one build checked its files in parts.
+	pub parts: Vec<Program>,
 	/// What the next check can use, when there is no error.
 	pub memory: Option<Memory>,
 	/// The files whose bodies were checked, by their positions in the codebase.

@@ -146,6 +146,7 @@ impl<'tree> FunctionEntry<'tree> {
 }
 
 /// What the body of a function tells its callers, for the next check.
+#[derive(Debug)]
 pub(crate) struct Told {
 	result: Portable,
 	errors: Portable,
@@ -863,15 +864,20 @@ impl<'tree> Checker<'tree> {
 		let entry = &self.functions[function];
 		let signature = entry.signature.as_ref()?;
 		let defaults = signature.defaults.clone();
-		let recalled = Function {
+		let known = |state| match state {
+			ResultState::Known(ty) => ty,
+			_ => Type::Never,
+		};
+		let mut recalled = Function {
 			name: String::new(),
 			identity: entry.identity,
 			is_reused: true,
 			span: entry.declaration.span(),
 			parameter_count: defaults.len(),
-			result: Type::Never,
+			result: known(entry.result),
 			body: checked_body(signature.start.clone(), Block::default())?,
 		};
+		recalled.body.errors = known(entry.errors);
 		let recalled = self.with_entry_defaults(recalled, &defaults);
 		self.functions[function].checked = Some(recalled);
 		if let Some(target) = defaults.iter().find_map(DefaultArgument::implementation) {

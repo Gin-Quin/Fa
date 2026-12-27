@@ -2,7 +2,7 @@
 //! files that they use promise the same: the bodies of their functions need no new check.
 //! Everything else is always checked. `design/incremental-compilation.md` gives the rules.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -20,6 +20,7 @@ use crate::modules::Use;
 use crate::startup::module_slot;
 
 /// The last program without error, by the files of its codebase.
+#[derive(Debug)]
 pub struct Memory {
 	/// The paths and the target that every file depends on.
 	settings: u64,
@@ -28,18 +29,24 @@ pub struct Memory {
 	errors: ErrorUses,
 	/// The deepest nesting that a check has met.
 	deepest: usize,
+	/// Whether the parts of one build made it: see [`crate::parts`].
+	is_shared: bool,
+	/// What the check of a part found about the files of the others: what they use, and the
+	/// warnings of their generic declarations.
+	other_uses: Vec<(usize, usize, Use)>,
+	other_warnings: Vec<(usize, Diagnostic)>,
 }
 
 /// `Error` holds the errors of every file. The ones that a generic type makes in a body are
 /// known only when that body is checked.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct ErrorUses {
 	all: bool,
 	specialized: bool,
 }
 
 /// What a file promises, what it uses and what its functions do.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Record {
 	contents: u64,
 	interface: u64,
@@ -48,7 +55,7 @@ struct Record {
 	declares_errors: bool,
 	/// Whether each check must read its bodies: see [`Checker::needs_program`].
 	needs_program: bool,
-	uses: Vec<(usize, Use)>,
+	uses: BTreeMap<usize, Use>,
 	/// Its functions, and the specialized ones that they need.
 	functions: Vec<Arc<Outline>>,
 	/// Those of its generic declarations.
@@ -56,6 +63,7 @@ struct Record {
 }
 
 /// A [`Node`] with identities in place of positions.
+#[derive(Debug)]
 pub(crate) struct Outline {
 	identity: u64,
 	named: Vec<u64>,
@@ -87,6 +95,10 @@ pub(crate) struct Revision {
 	pub(crate) is_stale: bool,
 	/// Whether the check itself showed that more files need one: start again with them.
 	pub(crate) grows: bool,
+	/// Whether several checks share the files of one build: nothing changes between them.
+	is_shared: bool,
+	/// Whether it reads some of these files only, for the check of the whole program.
+	pub(crate) is_part: bool,
 }
 
 struct File {
@@ -109,6 +121,31 @@ impl Memory {
 	pub(crate) fn fits(&self, codebase: &Codebase, target: Target) -> bool {
 		self.settings == settings(codebase, target)
 	}
+
+	/// Joins what the checks of different files found. Gives nothing when one of them knows more
+	/// about a file than the check of that file.
+	pub(crate) fn joined(parts: Vec<Self>) -> Option<Self> {
+		let mut joined = parts.into_iter().reduce(|mut memory, other| {
+			for (file, other) in memory.files.iter_mut().zip(other.files) {
+				*file = file.take().or(other);
+			}
+			memory.errors.all |= other.errors.all;
+			memory.errors.specialized |= other.errors.specialized;
+			memory.deepest = memory.deepest.max(other.deepest);
+			memory.other_uses.extend(other.other_uses);
+			memory.other_warnings.extend(other.other_warnings);
+			memory
+		})?;
+		let record = |file: usize| joined.files[file].as_ref();
+		let are_known = (joined.other_uses.iter()).all(|&(file, used, how)| {
+			let known = record(file).and_then(|record| record.uses.get(&used));
+			known.is_some_and(|known| known.with(how) == *known)
+		}) && (joined.other_warnings.iter())
+			.all(|(file, warning)| record(*file).is_some_and(|r| r.warnings.contains(warning)));
+		joined.other_uses.clear();
+		joined.other_warnings.clear();
+		are_known.then_some(joined)
+	}
 }
 
 impl Revision {
@@ -120,6 +157,7 @@ impl Revision {
 	) -> Self {
 		let entries = [memory.map_or(entry, |memory| memory.entry), entry];
 		let is_loaded: HashSet<_> = files.clone().map(|(index, _)| index).collect();
+		let is_shared = memory.is_some_and(|memory| memory.is_shared);
 		let files = files.map(|(index, text)| {
 			let contents = identity(text);
 			let record = memory.and_then(|memory| memory.files[index].clone());
@@ -134,7 +172,7 @@ impl Revision {
 				interface: 0,
 				inferred: 0,
 				is_selected: !is_known || record.as_ref().is_some_and(|r| r.needs_program),
-				is_changed: record.is_none(),
+				is_changed: record.is_none() && !is_shared,
 				record,
 			}
 		});
@@ -143,8 +181,20 @@ impl Revision {
 			entry,
 			errors: memory.map_or(ErrorUses::default(), |memory| memory.errors),
 			deepest: memory.map_or(0, |memory| memory.deepest),
+			is_shared,
 			..Self::default()
 		}
+	}
+
+	/// Selects these files only: other checks of the same build read the bodies of the others.
+	pub(crate) fn part(mut self, selected: Range<usize>) -> Self {
+		for (position, file) in self.files.iter_mut().enumerate() {
+			file.is_selected = selected.contains(&position);
+			file.is_changed = false;
+		}
+		self.is_shared = true;
+		self.is_part = true;
+		self
 	}
 
 	/// Whether the next check can use this one.
@@ -158,7 +208,7 @@ impl Revision {
 
 	/// The files whose bodies were checked, by their positions in the codebase.
 	pub(crate) fn read(&self) -> Vec<usize> {
-		let read = self.files.iter().filter(|file| file.is_selected);
+		let read = (self.files.iter()).filter(|file| file.is_selected || self.is_shared);
 		read.map(|file| file.index).collect()
 	}
 
@@ -178,7 +228,7 @@ impl Revision {
 		let places: HashMap<_, _> = (self.files.iter().map(|file| file.index).zip(0..)).collect();
 		let known = self.files.iter().enumerate().flat_map(|(file, state)| {
 			let uses = state.record.iter().flat_map(|record| &record.uses);
-			uses.map(move |&(used, how)| (file, used, how))
+			uses.map(move |(&used, &how)| (file, used, how))
 		});
 		let known = known.filter_map(|(file, used, how)| Some((file, *places.get(&used)?, how)));
 		let uses: Vec<_> = known.chain(fresh.iter().copied()).collect();
@@ -224,13 +274,14 @@ impl<'tree> Checker<'tree> {
 			let range = self.file_range(file);
 			let state = &mut self.revision.files[file];
 			let record = state.record.as_deref();
-			if state.interface == 0 {
+			if state.interface == 0 && (state.is_selected || record.is_some()) {
 				state.interface = match record {
 					Some(record) if record.contents == state.contents => record.interface,
 					_ => interface(&self.tree.source[range.clone()], range.start, hidden),
 				};
 			}
-			state.is_changed |= record.is_none_or(|record| record.interface != state.interface);
+			let is_same = |record: &Record| record.interface == state.interface;
+			state.is_changed |= !self.revision.is_shared && !record.is_some_and(is_same);
 		}
 		self.follow_uses();
 		self.revision.grows = false;
@@ -266,6 +317,17 @@ impl<'tree> Checker<'tree> {
 		range.start..range.end.min(self.tree.source.len())
 	}
 
+	/// Another part keeps the functions of the other files, even those that this one needed.
+	pub(crate) fn leave_others(&mut self) {
+		for function in 0..self.functions.len() {
+			if self.is_known(function)
+				&& let Some(checked) = &mut self.functions[function].checked
+			{
+				checked.is_reused = true;
+			}
+		}
+	}
+
 	/// Compares what the checked bodies tell their callers.
 	pub(crate) fn follow_changes(&mut self) {
 		let mut inferred = vec![0; self.revision.files.len()];
@@ -290,6 +352,9 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn follow_uses(&mut self) -> bool {
+		if self.revision.is_shared {
+			return false;
+		}
 		let grows = self.revision.propagate(&self.modules.uses());
 		let declares = self.error_files();
 		let revision = &mut self.revision;
@@ -377,7 +442,8 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
-	/// A warning in a selected file comes from this check, which read it again.
+	/// A warning in a selected file comes from this check, which read it again. The parts of one
+	/// build do not say which of them read it: the same warning can come twice.
 	fn recall_warning(&mut self, index: usize, warning: &Diagnostic) {
 		let files = &self.revision.files;
 		let Ok(file) = files.binary_search_by_key(&index, |file| file.index) else {
@@ -462,7 +528,7 @@ impl<'tree> Checker<'tree> {
 				declares_errors: declares[file],
 				needs_program: unit.iter().any(|&f| self.functions[f].needs_program),
 				functions: functions.collect(),
-				uses: Vec::new(),
+				uses: BTreeMap::new(),
 				warnings: Vec::new(),
 			}));
 			for used in unit.iter().flat_map(|&f| &self.graph[f].files) {
@@ -479,6 +545,9 @@ impl<'tree> Checker<'tree> {
 			files,
 			errors,
 			deepest: 0,
+			is_shared: revision.is_part,
+			other_uses: Vec::new(),
+			other_warnings: Vec::new(),
 		})
 	}
 
@@ -535,7 +604,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Adds what the generic declarations use and warn about. Nothing is kept when a warning
-	/// belongs to no file that this check read.
+	/// belongs to a file that this check did not read.
 	pub(crate) fn complete(
 		&self,
 		mut memory: Memory,
@@ -544,22 +613,26 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Memory> {
 		let files = &self.revision.files;
 		for (file, used, how) in self.modules.uses() {
-			let index = files[used].index;
-			let record = memory.files[files[file].index].as_mut()?;
-			let known = record.uses.iter().find(|(used, _)| *used == index);
-			let mut all = known.map_or(Use::default(), |&(_, how)| how);
-			all.include(how);
-			if known != Some(&(index, all)) {
-				let record = Arc::make_mut(record);
-				record.uses.retain(|(used, _)| *used != index);
-				record.uses.push((index, all));
+			let [file, used] = [file, used].map(|position| files[position].index);
+			let Some(record) = &mut memory.files[file] else {
+				memory.other_uses.push((file, used, how));
+				continue;
+			};
+			let known = record.uses.get(&used).copied();
+			let all = known.unwrap_or_default().with(how);
+			if known != Some(all) {
+				Arc::make_mut(record).uses.insert(used, all);
 			}
 		}
 		for warning in generic.iter().filter(|warning| !found.contains(warning)) {
 			let file = self.tree.source_map.file_index(warning.span.start);
 			let start = self.file_range(file).start;
 			let warning = moved(warning, |place| place - start);
-			let record = memory.files[files[file].index].as_mut()?;
+			let index = files[file].index;
+			let Some(record) = &mut memory.files[index] else {
+				memory.other_warnings.push((index, warning));
+				continue;
+			};
 			if !record.warnings.contains(&warning) {
 				if !files[file].is_selected {
 					return None;

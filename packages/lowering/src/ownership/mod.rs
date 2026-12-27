@@ -70,8 +70,6 @@ pub(super) fn analyze(
 		cleanup::insert(assembly, &notes, types);
 		Ok(())
 	} else {
-		diagnostics.sort_by_key(|d| d.span.start);
-		diagnostics.dedup_by_key(|d| (d.span, d.code));
 		Err(diagnostics)
 	}
 }

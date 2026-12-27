@@ -1,26 +1,32 @@
-//! A check after an earlier one of the same sources must give the program of a check alone, even
-//! when it takes every function from the earlier one.
+//! Checks that share their work must give the program of a check alone: a check after an earlier
+//! one of the same sources, even when it takes every function from it, and the checks of the parts
+//! of a program.
 
 use std::fs;
+use std::panic::catch_unwind;
 use std::path::Path;
 
-use fa_checker::{Recheck, Target, check_after};
-use fa_codebase_parser::{Codebase, Layout};
+use fa_checker::{Diagnostic, Memory, Target, check_in_parts};
+use fa_codebase_parser::Codebase;
 use fa_conformance::on_every_core;
 use fa_lowering::{Lowered, lower_after};
+use fa_parser::{ParsedFiles, parse_files};
 
 #[test]
-fn every_program_is_the_same_with_the_functions_of_an_earlier_build() {
-	let mut programs = Vec::new();
+fn every_program_is_the_same_with_the_functions_of_other_checks() {
+	let mut entries = Vec::new();
 	for level in fa_conformance::levels() {
-		programs.extend(fa_conformance::programs(&level));
+		entries.extend(fa_conformance::programs(&level));
 	}
-	let results = on_every_core(&programs, |path| {
-		let result = std::panic::catch_unwind(|| recall(path));
+	let folders = fa_conformance::module_programs();
+	entries.extend(folders.iter().map(|folder| folder.join("main.fa")));
+	let results = on_every_core(&entries, |entry| {
+		let result = catch_unwind(|| compare(&Sources::load(entry)));
 		let result = result.unwrap_or_else(|_| Err("the compiler stops".to_owned()));
-		result.map_err(|message| format!("{}: {message}", path.display()))
+		result.map_err(|message| format!("{}: {message}", entry.display()))
 	});
-	let recalled: usize = results.iter().flatten().sum();
+	let reused: usize = results.iter().flatten().map(|counts| counts.0).sum();
+	let whole: usize = results.iter().flatten().map(|counts| counts.1).sum();
 	let failures: Vec<_> = results.into_iter().filter_map(Result::err).collect();
 	assert!(
 		failures.is_empty(),
@@ -29,62 +35,166 @@ fn every_program_is_the_same_with_the_functions_of_an_earlier_build() {
 		failures.join("\n\n")
 	);
 	assert!(
-		recalled > 1000,
-		"only {recalled} functions came from an earlier build"
+		reused > 10_000,
+		"only {reused} functions came from another check"
 	);
+	assert!(whole < 10, "{whole} valid programs had no part");
 }
 
-/// Gives how many functions came from the first build.
-fn recall(path: &Path) -> Result<usize, String> {
-	let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
-	let file = path.file_name().unwrap().to_str().unwrap();
-	let codebase = Codebase::from_paths(Layout::Standalone, [file], Some(file));
-	let mut recalled = 0;
+/// Gives how many functions came from another check, and how many times no part was possible.
+fn compare(sources: &Sources) -> Result<(usize, usize), String> {
+	let [mut reused, mut whole] = [0, 0];
 	for target in [Target::JavaScript, Target::Native] {
-		let files = fa_parser::parse_files(&[(file, &source)]);
-		if files.tree.has_errors() {
-			return Ok(0);
+		let alone = sources.build(None, target, 1);
+		let parts = sources.build(None, target, sources.loaded.len().max(2));
+		reused += parts.same("in parts", &alone)?;
+		whole += usize::from(alone.memory.is_some() && parts.parts == 0);
+		for (name, earlier) in [("after a check", &alone), ("after parts", &parts)] {
+			let after = sources.build(Some(earlier), target, 1);
+			reused += after.same(name, &alone)?;
 		}
-		let check = |previous| {
-			let result = check_after(previous, &files, &codebase, &[0], 0, target);
-			result.unwrap_or_else(|_| panic!("one file"))
-		};
-		let lower = |previous: Option<&Lowered>, recheck: &Recheck| {
-			let program = recheck.checked.program.as_ref()?;
-			lower_after(previous, program, file, &files.tree.source_map, true).ok()
-		};
-		let first = check(None);
-		let Some(memory) = &first.memory else {
-			continue;
-		};
-		let Some(before) = lower(None, &first) else {
-			continue;
-		};
-		let second = check(Some(memory));
-		if second.checked.diagnostics != first.checked.diagnostics {
-			return Err(format!(
-				"diagnostics differ:\n{:?}\n{:?}",
-				first.checked.diagnostics, second.checked.diagnostics
-			));
-		}
-		let after = lower(Some(&before), &second).ok_or("the second program is refused")?;
-		let (before, after) = (before.program.to_string(), after.program.to_string());
-		if before != after {
-			return Err(difference(&before, &after));
-		}
-		let functions = &second.checked.program.as_ref().unwrap().functions;
-		recalled += functions
-			.iter()
-			.filter(|function| function.is_reused)
-			.count();
 	}
-	Ok(recalled)
+	Ok((reused, whole))
 }
 
-fn difference(before: &str, after: &str) -> String {
-	let lines = before.lines().zip(after.lines());
-	let first = lines
-		.enumerate()
-		.find(|(_, (before, after))| before != after);
-	format!("programs differ: {first:?}")
+struct Sources {
+	codebase: Codebase,
+	files: ParsedFiles,
+	loaded: Vec<usize>,
+	/// The position of the entry in `loaded`.
+	entry: usize,
+}
+
+struct Build {
+	diagnostics: Vec<Diagnostic>,
+	/// Absent when there is an error.
+	memory: Option<Memory>,
+	program: Option<Lowered>,
+	/// How many functions came from another check.
+	reused: usize,
+	/// How many checks shared the work.
+	parts: usize,
+}
+
+impl Sources {
+	/// Loads the files that the entry needs.
+	fn load(entry: &Path) -> Self {
+		let (codebase, index) = Codebase::scan_standalone(entry).unwrap();
+		let mut loaded = vec![index];
+		loop {
+			let files = loaded.iter().map(|&index| {
+				let path = &codebase.files[index].path;
+				let text = fs::read_to_string(entry.with_file_name(path)).unwrap();
+				(path.clone(), text)
+			});
+			let texts: Vec<_> = files.collect();
+			let texts: Vec<_> = (texts.iter())
+				.map(|(path, text)| (path.as_str(), text.as_str()))
+				.collect();
+			let sources = Self {
+				files: parse_files(&texts),
+				entry: loaded.binary_search(&index).unwrap(),
+				codebase: codebase.clone(),
+				loaded,
+			};
+			let mut missing = Vec::new();
+			if !sources.files.tree.has_errors() {
+				for target in [Target::JavaScript, Target::Native] {
+					missing.extend(sources.check(None, target, 1).err().into_iter().flatten());
+				}
+			}
+			if missing.is_empty() {
+				return sources;
+			}
+			loaded = sources.loaded;
+			loaded.extend(missing);
+			loaded.sort_unstable();
+			loaded.dedup();
+		}
+	}
+
+	fn check(
+		&self,
+		previous: Option<&Memory>,
+		target: Target,
+		parts: usize,
+	) -> Result<fa_checker::Recheck, Vec<usize>> {
+		let (files, loaded) = (&self.files, &self.loaded);
+		check_in_parts(
+			previous,
+			files,
+			&self.codebase,
+			loaded,
+			self.entry,
+			target,
+			parts,
+		)
+	}
+
+	fn build(&self, earlier: Option<&Build>, target: Target, parts: usize) -> Build {
+		let mut build = Build {
+			diagnostics: self.files.tree.diagnostics.clone(),
+			memory: None,
+			program: None,
+			reused: 0,
+			parts: 0,
+		};
+		if self.files.tree.has_errors() {
+			return build;
+		}
+		let previous = earlier.and_then(|earlier| earlier.memory.as_ref());
+		let recheck = (self.check(previous, target, parts)).expect("every file is loaded");
+		build.diagnostics.extend(recheck.checked.diagnostics);
+		build.memory = recheck.memory;
+		if let Some(program) = &recheck.checked.program {
+			let reused = program.functions.iter().filter(|f| f.is_reused);
+			build.reused = reused.count();
+			build.parts = recheck.parts.len();
+			let previous = (previous.is_some()).then(|| earlier.unwrap().program.clone().unwrap());
+			let file = &self.codebase.files[self.loaded[self.entry]].path;
+			let map = &self.files.tree.source_map;
+			match lower_after(previous, recheck.parts, program, file, map, true) {
+				Ok(lowered) => build.program = Some(lowered),
+				Err(errors) => build.diagnostics.extend(errors),
+			}
+		}
+		if build.program.is_none() {
+			build.memory = None;
+		}
+		build
+	}
+}
+
+impl Build {
+	/// Gives how many functions came from another check, when this program is the expected one.
+	fn same(&self, name: &str, expected: &Self) -> Result<usize, String> {
+		let [found, wanted] = [self, expected].map(|build| format!("{:#?}", build.diagnostics));
+		if found != wanted {
+			return Err(format!("diagnostics differ {name}:\n{found}\n{wanted}"));
+		}
+		let [found, wanted] = [self, expected].map(|build| {
+			let program = build.program.as_ref();
+			program.map_or_else(String::new, |lowered| lowered.program.to_string())
+		});
+		if found != wanted {
+			let lines = found.lines().zip(wanted.lines()).enumerate();
+			let first = { lines }.find(|(_, (found, wanted))| found != wanted);
+			return Err(format!("programs differ {name}: {first:?}"));
+		}
+		let [found, wanted] = [self, expected].map(|build| build.remembered());
+		if found != wanted {
+			let lines = found.iter().zip(&wanted);
+			let first = { lines }.find(|(found, wanted)| found != wanted);
+			return Err(format!("memories differ {name}: {first:#?}"));
+		}
+		Ok(self.reused)
+	}
+
+	/// What the next check can use. A part can go deeper from its first body: the depth, which
+	/// only limits what the next check takes, is left out.
+	fn remembered(&self) -> Vec<String> {
+		let memory = format!("{:#?}", self.memory);
+		let lines = memory.lines().filter(|line| !line.contains("deepest: "));
+		lines.map(str::to_owned).collect()
+	}
 }

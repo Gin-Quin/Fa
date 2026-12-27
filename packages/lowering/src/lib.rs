@@ -1,9 +1,11 @@
 //! The lowering of Fa: from the checked program to the intermediate representation.
 //! `design/lowering.md` specifies it.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::mem;
 use std::sync::Arc;
+
+use rustc_hash::FxHashMap as HashMap;
 
 use fa_checker::checked::{
 	self, ArithmeticOperator, ComparisonOperator, Expression, ExpressionKind, ObjectPart, Target,
@@ -15,6 +17,7 @@ use fa_ir::{
 	FunctionId, Label, Local, LocalId, Location, ModuleId, Operand, Overflow, PathStep, Place,
 	Program, Statement, UnaryOperator, Value,
 };
+use fa_parallel::in_parallel;
 
 mod assembly;
 mod borrows;
@@ -35,18 +38,53 @@ pub fn lower(
 	file: &str,
 	source_map: &SourceMap,
 ) -> Result<Program, Vec<Diagnostic>> {
-	Ok(lower_after(None, program, file, source_map, true)?.program)
+	Ok(lower_after(None, Vec::new(), program, file, source_map, true)?.program)
 }
 
-/// Lowers a checked program with the functions of an earlier one that the checker reused.
-/// `overflow_checks` chooses how to execute arithmetic whose result may leave its destination.
+/// Lowers a checked program with the functions that the checker reused: those of an earlier
+/// program, or those of the parts of this one. `overflow_checks` chooses how to execute
+/// arithmetic whose result may leave its destination.
 pub fn lower_after(
-	previous: Option<&Lowered>,
+	previous: Option<Lowered>,
+	parts: Vec<checked::Program>,
 	program: &checked::Program,
 	file: &str,
 	source_map: &SourceMap,
 	overflow_checks: bool,
 ) -> Result<Lowered, Vec<Diagnostic>> {
+	let lower =
+		|previous, program: &_| assemble(previous, program, file, source_map, overflow_checks);
+	let lower_part = |part: checked::Program| -> Result<_, Vec<Diagnostic>> {
+		let assembly = lower(Vec::new(), &part)?;
+		Ok(assembly.part(|place| part.functions.get(place).is_none_or(|f| !f.is_reused)))
+	};
+	let mut errors = Vec::new();
+	let mut previous: Vec<_> = previous.into_iter().collect();
+	for part in in_parallel(parts, lower_part) {
+		match part {
+			Ok(lowered) => previous.push(lowered),
+			Err(found) => errors.extend(found),
+		}
+	}
+	match lower(previous, program) {
+		Ok(assembly) if errors.is_empty() => return Ok(assembly.finish(program.declared)),
+		Ok(_) => {}
+		Err(found) => errors.extend(found),
+	}
+	let mut seen = HashSet::new();
+	errors.retain(|error| seen.insert((error.span.start, error.span.end, error.code)));
+	errors.sort_by_key(|error| error.span.start);
+	Err(errors)
+}
+
+/// Lowers the functions that the checker read. The others come from the earlier programs.
+fn assemble(
+	previous: Vec<Lowered>,
+	program: &checked::Program,
+	file: &str,
+	source_map: &SourceMap,
+	overflow_checks: bool,
+) -> Result<Assembly, Vec<Diagnostic>> {
 	let types = &program.types;
 	let layouts = types::layouts(types);
 	let context = Context {
@@ -59,22 +97,26 @@ pub fn lower_after(
 		source_map,
 		file,
 	};
-	let places = previous.map(Lowered::places).unwrap_or_default();
 	let mut functions = Vec::new();
 	let mut pieces = Vec::new();
 	let mut notes = Vec::new();
 	for function in &program.functions {
-		pieces.push(Piece {
-			identity: function.identity,
-			is_reused: function.is_reused,
-		});
+		let identity = function.identity;
 		if function.is_reused {
-			let previous = previous.expect("the program of a reused function");
-			let place = places[&function.identity];
-			functions.push(previous.program.functions[place].clone());
+			let found = assembly::find(&previous, identity);
+			pieces.push(Piece {
+				identity,
+				source: found.as_ref().map(|&(source, _)| source),
+			});
+			let absent = || Arc::new(context.absent(function));
+			functions.push(found.map_or_else(absent, |(_, function)| function));
 			notes.push(None);
 			continue;
 		}
+		pieces.push(Piece {
+			identity,
+			source: None,
+		});
 		let (function, note) = context.function(
 			&function.name,
 			source_map.file_position(file, function.span.start).0,
@@ -93,7 +135,7 @@ pub fn lower_after(
 		notes.push(Some(note));
 		pieces.push(Piece {
 			identity: 0,
-			is_reused: false,
+			source: None,
 		});
 		FunctionId(functions.len() as u32 - 1)
 	};
@@ -139,7 +181,7 @@ pub fn lower_after(
 		.map(checked::Function::lent)
 		.collect();
 	ownership::analyze(&mut assembly, notes, &lent, types, source_map, checks)?;
-	Ok(assembly.finish(program.declared))
+	Ok(assembly)
 }
 
 struct Context<'source> {
@@ -164,6 +206,21 @@ impl Context<'_> {
 		}
 	}
 
+	/// A function whose code is in another part of the program: only what a call does after it.
+	fn absent(&self, function: &checked::Function) -> Function {
+		let storage = |ty| types::storage(self.types, self.layouts, ty);
+		let errors = function.body.errors;
+		Function {
+			name: String::new(),
+			file: String::new(),
+			parameter_count: 0,
+			result: storage(function.result),
+			errors: errors.has_values().then(|| storage(errors)),
+			locals: Vec::new(),
+			body: Block::default(),
+		}
+	}
+
 	fn function(
 		&self,
 		name: &str,
@@ -181,11 +238,11 @@ impl Context<'_> {
 			parameters: &body.locals[..parameter_count],
 			modules: &body.modules,
 			returned: body.returned.as_deref(),
-			names: HashMap::new(),
+			names: HashMap::default(),
 			locals: Vec::new(),
-			bindings: HashMap::new(),
-			direct: HashMap::new(),
-			lent: HashMap::new(),
+			bindings: HashMap::default(),
+			direct: HashMap::default(),
+			lent: HashMap::default(),
 			empty_item: fa_ir::Type::None,
 			temporary_count: 0,
 			label_count: 0,
@@ -194,7 +251,7 @@ impl Context<'_> {
 				counter: None,
 				result: None,
 			},
-			reserved: HashMap::new(),
+			reserved: HashMap::default(),
 			block: Block::default(),
 		};
 		for input in body.inputs(parameter_count) {
@@ -2098,7 +2155,7 @@ impl Builder<'_> {
 				pending.extend(captures);
 			}
 		}
-		let mut built = HashMap::new();
+		let mut built = HashMap::default();
 		for local in needed {
 			let (function, captures) = &self.direct[&local];
 			let values = captures

@@ -1,0 +1,25 @@
+-- `Cancelled` is an error of a combination unless each task is certainly fresh. `Task.any` also
+-- needs an array that is certainly not empty.
+async function compute = (value: Integer): Integer => value * 2
+async function received = (tasks: Array<Task<Integer>>): Array<Integer> => await Task.all(tasks) -- error: E-ERR-3
+async function pushed = (task: Task<Integer>): Array<Integer> => {
+	mutable tasks = [start compute(1)]
+	tasks.push(start compute(2))
+	tasks.push(task)
+	await Task.all(tasks) -- error: E-ERR-3
+}
+async function first = (values: Array<Integer>): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	for value in values { tasks.push(start compute(value)) }
+	await Task.any(tasks) -- error: E-ERR-3
+}
+async function fresh = (values: Array<Integer>): Integer => {
+	mutable tasks = [start compute(1)]
+	for value in values { tasks.push(start compute(value)) }
+	await Task.any(tasks)
+}
+async function cancelled = (): Array<Integer> => {
+	let task = start compute(1)
+	task.cancel()
+	await Task.all([task, start compute(2)]) -- error: E-ERR-3
+}

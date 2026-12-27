@@ -1,0 +1,28 @@
+-- A task that only uses its own data can be returned, stored and awaited anywhere.
+use { sleep } = std.time
+
+type Holder = { label: String, task: Task<String> }
+async function slow = (label: String): String => {
+	await sleep(1)
+	label.toUpperCase()
+}
+async function single = (): Task<String> => start slow("single")
+async function several = (): Array<Task<String>> => {
+	mutable tasks: Array<Task<String>> = []
+	for label in ["a", "b"] { tasks.push(start slow(label)) }
+	tasks
+}
+async function held = (): Holder => Holder { label = "holder", task = start slow("held") }
+async function owner = (): Task<Integer> => start do {
+	let scores = [1, 2, 3]
+	await sleep(1)
+	scores.sum()
+}
+
+let task = await single()
+console.log(await task) -- prints: SINGLE
+console.log(await Task.all(await several()) catch _ => []) -- prints: ["A", "B"]
+let holder = await held()
+console.log(await holder.task catch _ => "cancelled", holder.label) -- prints: HELD holder
+let sum = await owner()
+console.log(await sum) -- prints: 6

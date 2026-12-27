@@ -1,0 +1,21 @@
+-- An error that leaves the program ends it, once its detached tasks have ended.
+type Failure = Errors { Broken = { code: Integer } }
+async function check = (code: Integer): Integer throws Failure => {
+	await Task.yield()
+	throw Failure.Broken { code }
+}
+async function report = () => {
+	for _ in 0..3 { await Task.yield() }
+	console.log("detached")
+}
+
+export async function = () throws Failure => {
+	start report()
+	console.log("begin")
+	let task = start check(4)
+	console.log(try await task)
+}
+-- prints: begin
+-- prints: detached
+-- stderr: error: Failure.Broken { code = 4 }
+-- exit: 1

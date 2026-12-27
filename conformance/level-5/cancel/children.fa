@@ -1,0 +1,23 @@
+-- The tasks that a cancelled task owns are cancelled in turn.
+use { sleep } = std.time
+
+async function leaf = (label: String) => {
+	console.log("leaf", label)
+	await sleep(100000)
+	console.log("never", label)
+}
+async function parent = () => {
+	let first = start leaf("a")
+	mutable others = [start leaf("b"), start leaf("c")]
+	await first
+	while let other = others.pop() { await other catch _ => {} }
+	console.log("never")
+}
+
+let task = start parent()
+for _ in 0..3 { await Task.yield() }
+-- prints: leaf a
+-- prints: leaf b
+-- prints: leaf c
+task.cancel()
+console.log("done") -- prints: done

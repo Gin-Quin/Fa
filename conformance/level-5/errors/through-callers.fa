@@ -1,0 +1,26 @@
+-- An error goes through every awaiting caller. A task that fails ends the tasks it owns.
+use { sleep } = std.time
+
+type Failure = Errors { Broken = { depth: Integer } }
+async function deep = (depth: Integer): Integer throws Failure => {
+	await Task.yield()
+	if depth == 0 { throw Failure.Broken { depth = 3 } }
+	(try await deep(depth - 1)) + 1
+}
+async function beside = () => {
+	console.log("beside")
+	await sleep(1)
+	console.log("never")
+}
+async function owner = (): Integer throws Failure => {
+	let _task = start beside()
+	try await deep(2)
+}
+
+console.log(await deep(3) catch error => error.depth) -- prints: 3
+let task = start owner()
+console.log(await task catch error => error.depth * 10)
+-- prints: beside
+-- prints: 30
+await sleep(10)
+console.log("end") -- prints: end

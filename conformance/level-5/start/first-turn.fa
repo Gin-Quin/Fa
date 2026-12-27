@@ -1,0 +1,26 @@
+-- A task begins when its starter waits, in the order of the starts. A function that is not
+-- async can be started too.
+function plain = (label: String): String => {
+	console.log("run", label)
+	label
+}
+async function waiting = (label: String): String => {
+	console.log("begin", label)
+	await Task.yield()
+	console.log("end", label)
+	label
+}
+
+let first = start plain("a")
+let second = start waiting("b")
+let third = start plain("c")
+console.log("started") -- prints: started
+console.log(await first)
+-- prints: run a
+-- prints: begin b
+-- prints: run c
+-- prints: a
+console.log(await third) -- prints: c
+console.log(await second)
+-- prints: end b
+-- prints: b

@@ -1,0 +1,21 @@
+-- An error of a default is an error of the `start`, not of the task.
+type Failure = Errors { Missing = { code: Integer } }
+function find = (code: Integer): Integer throws Failure => {
+	if code < 0 { throw Failure.Missing { code } }
+	code
+}
+async function show = (code: Integer, value: Integer = try find(code)): Integer throws Failure => {
+	console.log("body", value)
+	value
+}
+
+let task = start show(-1) catch error => {
+	console.log("not started", error.code)
+	start show(1, 5)
+}
+console.log("caught")
+console.log(await task catch _ => 0)
+-- prints: not started -1
+-- prints: caught
+-- prints: body 5
+-- prints: 5

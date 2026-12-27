@@ -1,0 +1,22 @@
+-- A kept `start do` uses the values around it: it reads and changes the places themselves.
+async function run = () => {
+	mutable total = 0
+	let numbers = [1, 2, 3]
+	let adding = start do {
+		for number in numbers {
+			total += number
+			await Task.yield()
+		}
+		"added"
+	}
+	console.log(numbers)
+	console.log(await adding, total)
+	function twice = (value: Integer): Integer => value * numbers.length
+	let calling = start twice(5)
+	console.log(await calling)
+}
+
+await run()
+-- prints: [1, 2, 3]
+-- prints: added 6
+-- prints: 15

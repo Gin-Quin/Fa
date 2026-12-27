@@ -1,0 +1,29 @@
+-- A task sees the values provided where it was started, and uses them like its arguments.
+type Logger = { prefix: String, lines: Integer }
+async function log = (message: String) requires logger: Logger mutates logger.lines => {
+	await Task.yield()
+	logger.lines += 1
+	console.log(logger.prefix, message)
+}
+function starting = (message: String): Task<Void> requires logger: Logger mutates logger.lines => start log(message)
+async function run = () => {
+	mutable first = Logger { prefix = "first", lines = 0 }
+	provide Logger = first
+	let task = start log("a")
+	do {
+		mutable second = Logger { prefix = "second", lines = 0 }
+		provide Logger = second
+		await log("b")
+		await starting("c")
+		console.log(second.lines)
+	}
+	await task
+	console.log(first.lines)
+}
+
+await run()
+-- prints: second b
+-- prints: first a
+-- prints: second c
+-- prints: 2
+-- prints: 1

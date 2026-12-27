@@ -1,0 +1,13 @@
+-- A detached block cannot copy a task, and a collection that is used again needs a `copy`.
+async function print = (values: Array<Integer>) => console.log(values)
+async function compute = (): Integer => 1
+async function kept = () => {
+	let values = [1, 2]
+	start print(values) -- error: MEM004
+	console.log(values)
+}
+async function captured = () => {
+	let values = [1, 2]
+	start do { console.log(values) } -- error: MEM004
+	console.log(values)
+}

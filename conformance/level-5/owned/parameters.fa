@@ -1,0 +1,31 @@
+-- A parameter whose type holds a task owns its argument: the task ends with the call unless the
+-- function gives it on.
+use { sleep } = std.time
+
+type Holder = { label: String, task: Task<Integer> }
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("compute", value)
+	value * 2
+}
+async function finish = (task: Task<Integer>): Integer => await task catch _ => 0
+async function drop = (_task: Task<Integer>) => console.log("dropped")
+function keep = (task: Task<Integer>, tasks: Array<Task<Integer>>) mutates tasks => tasks.push(task)
+async function open = (holder: Holder): String => {
+	let value = await holder.task catch _ => 0
+	"{holder.label} {value}"
+}
+
+console.log(await finish(start compute(1)))
+-- prints: compute 1
+-- prints: 2
+await drop(start compute(2)) -- prints: dropped
+mutable tasks: Array<Task<Integer>> = []
+keep(start compute(3), tasks)
+console.log(tasks.length) -- prints: 1
+console.log(await open(Holder { label = "held", task = start compute(4) }))
+-- prints: compute 3
+-- prints: compute 4
+-- prints: held 8
+while let task = tasks.pop() { console.log(await finish(task)) } -- prints: 6
+await sleep(1)

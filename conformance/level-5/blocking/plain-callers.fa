@@ -1,0 +1,14 @@
+-- A function without `async` blocks, whoever calls it. The mode reaches every function below.
+use { sleep } = std.time
+
+async function load = (id: Integer): String => {
+	await sleep(1)
+	"item {id}"
+}
+function names = (ids: Array<Integer>): Array<String> => ids.map((id) => load(id))
+async function report = (): String => names([1, 2]).join(", ")
+async function tick = () => console.log("tick")
+
+let ticking = start tick()
+console.log(await report()) -- prints: item 1, item 2
+await ticking -- prints: tick

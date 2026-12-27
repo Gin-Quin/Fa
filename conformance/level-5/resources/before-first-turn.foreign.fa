@@ -1,0 +1,21 @@
+-- The arguments that a task owns are destroyed even when its body never runs.
+type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
+async function hold = (label: String, handle: Handle) => {
+	console.log("never", label, handle.id)
+	await Task.yield()
+}
+async function run = () => {
+	let task = start hold("a", Handle { id = "temporary" })
+	task.cancel()
+	console.log("cancelled")
+	let captured = Handle { id = "block" }
+	let block = start do { console.log("never", captured.id) }
+	block.cancel()
+	console.log("again")
+}
+
+await run()
+-- prints: drop temporary
+-- prints: cancelled
+-- prints: again
+-- prints: drop block

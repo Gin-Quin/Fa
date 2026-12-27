@@ -1,0 +1,12 @@
+-- Code that cannot wait.
+async function compute = (value: Integer): Integer => value + 1
+function plain = (): Integer => await compute(1) -- error: CONC014
+function mapped = (values: Array<Integer>): Array<Integer> => {
+	values.map((value) => await compute(value)) -- error: CONC014
+}
+async function outer = () => {
+	function inner = (): Integer => await compute(2) -- error: CONC014
+	console.log(inner())
+}
+async function omitted = (value: Integer = await compute(3)): Integer => value -- error: CONC014
+type Point = { x: Integer = await compute(4) } -- error: CONC014

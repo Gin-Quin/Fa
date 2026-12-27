@@ -1,0 +1,22 @@
+-- A reference into a module value that can change ends at each `await`.
+type Player = { score: Integer }
+mutable players = [Player { score = 1 }]
+async function clear = () mutates players => players.clear()
+async function read = () => {
+	use player = players.get(0)
+	console.log(player?.score)
+	await Task.yield()
+	console.log(player?.score) -- error: REF001
+}
+async function again = () => {
+	use player = players.get(0)
+	console.log(player?.score)
+	await Task.yield()
+	use after = players.get(0)
+	console.log(after?.score)
+}
+async function local = (given: Array<Player>) => {
+	use player = given.get(0)
+	await Task.yield()
+	console.log(player?.score)
+}

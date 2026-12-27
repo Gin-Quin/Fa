@@ -1,0 +1,26 @@
+-- A task has one handle: assigning it, giving it or storing it moves it, and it is never copied.
+async function compute = (value: Integer): Integer => value * 2
+async function finish = (task: Task<Integer>): Integer => await task catch _ => 0
+function assigned = () => {
+	let task = start compute(1)
+	let other = task
+	task.cancel() -- error: MEM002
+	other.cancel()
+}
+async function given = () => {
+	let task = start compute(1)
+	console.log(await finish(task))
+	console.log(await finish(task)) -- error: MEM002
+}
+function stored = (): Integer => {
+	mutable tasks: Array<Task<Integer>> = []
+	let task = start compute(1)
+	tasks.push(task)
+	task.cancel() -- error: MEM002
+	tasks.length
+}
+function copied = () => {
+	let task = start compute(1)
+	let other = copy task -- error: MEM003
+	other.cancel()
+}

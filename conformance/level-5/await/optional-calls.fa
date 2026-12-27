@@ -1,0 +1,33 @@
+-- `?.` skips the call, its arguments and its defaults. An awaited call gives `Result?`, and a
+-- started one gives `Task<Result>?`.
+type Counter = {
+	base: Integer
+	async function add = (self, value: Integer, step: Integer = trace("default", 1)): Integer => {
+		await Task.yield()
+		self.base + value * step
+	}
+}
+function trace = (label: String, value: Integer): Integer => {
+	console.log(label, value)
+	value
+}
+async function run = (counter: Counter?) => {
+	console.log(await counter?.add(trace("awaited", 2)))
+	let task = start counter?.add(trace("started", 3))
+	if task is none {
+		console.log("no task")
+	} else {
+		console.log(await task)
+	}
+}
+
+await run(Counter { base = 10 })
+-- prints: awaited 2
+-- prints: default 1
+-- prints: 12
+-- prints: started 3
+-- prints: default 1
+-- prints: 13
+await run(none)
+-- prints: none
+-- prints: no task

@@ -1,0 +1,13 @@
+-- Tasks without a result: `Task.all` and `Task.any` give nothing, `Task.settled` gives `none`.
+async function log = (label: String) => {
+	await Task.yield()
+	console.log(label)
+}
+
+await Task.all([start log("a"), start log("b")])
+-- prints: a
+-- prints: b
+await Task.any([start log("c"), start log("d")]) -- prints: c
+console.log(await Task.settled([start log("e")]))
+-- prints: e
+-- prints: [none]

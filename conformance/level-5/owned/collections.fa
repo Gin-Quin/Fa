@@ -1,0 +1,35 @@
+-- Tasks leave a collection by `pop`, `take`, or with the whole collection. They are cancelled
+-- in place by a loop.
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("compute", value)
+	value * 2
+}
+async function run = () => {
+	mutable tasks = [start compute(1), start compute(2), start compute(3), start compute(4)]
+	for task, index in tasks {
+		if index == 1 { task.cancel() }
+	}
+	let last = tasks.pop()
+	if last is not none { console.log(await last catch _ => 0) }
+	console.log(await tasks.take(0) catch _ => 0)
+	while let task = tasks.pop() { console.log(await task catch _ => 0) }
+	console.log(tasks.length)
+}
+
+await run()
+-- prints: compute 1
+-- prints: compute 3
+-- prints: compute 4
+-- prints: 8
+-- prints: 2
+-- prints: 6
+-- prints: 0
+-- prints: 0
+mutable named: Map<String, Task<Integer>> = [("a", start compute(5))]
+named["b"] = start compute(6)
+let found = named.take("a")
+if found is not none { console.log(await found catch _ => 0) }
+-- prints: compute 5
+-- prints: 10
+named.clear()

@@ -1,0 +1,22 @@
+-- Code that may run before the `await` can cancel the task: a function that names it, called or
+-- given as a value.
+async function compute = (value: Integer): Integer => value * 2
+function apply = (action: () => Void) => action()
+async function called = (): Integer => {
+	let task = start compute(1)
+	function stop = () => task.cancel()
+	stop()
+	await task -- error: E-ERR-3
+}
+async function given = (): Integer => {
+	let task = start compute(1)
+	apply(() => task.cancel())
+	await task -- error: E-ERR-3
+}
+async function after = (): Integer => {
+	let task = start compute(1)
+	function _stop = () => task.cancel()
+	let result = await task
+	console.log(result)
+	result
+}

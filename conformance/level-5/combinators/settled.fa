@@ -1,0 +1,23 @@
+-- `Task.settled` never fails: each outcome is a result or an error, in the order of the tasks.
+type Failure = Errors { Broken = { code: Integer } }
+async function load = (code: Integer): Integer throws Failure => {
+	await Task.yield()
+	if code < 0 { throw Failure.Broken { code } }
+	code
+}
+async function check = (code: Integer) throws Failure => {
+	if code < 0 { throw Failure.Broken { code } }
+}
+
+let outcomes = await Task.settled([start load(1), start load(-2), start load(3)])
+for outcome in outcomes {
+	when outcome is {
+		Integer => console.log("result", outcome)
+		else => console.log("error", outcome.code)
+	}
+}
+-- prints: result 1
+-- prints: error -2
+-- prints: result 3
+let checks = await Task.settled([start check(1), start check(-1)])
+console.log(checks.map((outcome) => outcome is none)) -- prints: [true, false]

@@ -1,0 +1,28 @@
+-- A task ends with the longest-lived value that may hold it, not with its first name.
+async function show = (scores: Array<Integer>) => console.log(scores)
+async function stored = () => {
+	mutable scores = [1, 2, 3]
+	mutable tasks: Array<Task<Void>> = []
+	do {
+		let task = start show(scores)
+		tasks.push(task)
+	}
+	scores.push(4) -- error: REF013
+	while let task = tasks.pop() { await task catch _ => {} }
+}
+async function holder = () => {
+	mutable scores = [1, 2, 3]
+	let entry = { label = "a", task = start show(scores) }
+	scores.push(4) -- error: REF013
+	console.log(entry.label)
+}
+async function either = (flag: Boolean) => {
+	mutable first = [1]
+	mutable second = [2]
+	let one = start show(first)
+	let two = start show(second)
+	let chosen = if flag { one } else { two }
+	await chosen
+	first.push(3) -- error: REF013
+	second.push(4) -- error: REF013
+}

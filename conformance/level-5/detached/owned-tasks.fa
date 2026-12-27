@@ -1,0 +1,25 @@
+-- A detached task can own another task, which uses only its own data.
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function finish = (label: String, task: Task<Integer>) => {
+	let result = await task catch _ => -1
+	console.log(label, result)
+}
+async function run = () => {
+	let task = start compute(1)
+	start finish("moved", task)
+	start finish("direct", start compute(2))
+	start do {
+		let own = start compute(3)
+		console.log("own", await own)
+	}
+}
+
+await run()
+console.log("end")
+-- prints: end
+-- prints: moved 2
+-- prints: direct 4
+-- prints: own 6

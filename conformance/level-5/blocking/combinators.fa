@@ -1,0 +1,23 @@
+-- Every task is finished when a blocking call combines them.
+type Failure = Errors { Negative }
+async function check = (value: Integer): Integer throws Failure => {
+	if value < 0 { throw Failure.Negative }
+	await Task.yield()
+	value * 10
+}
+async function run = () => {
+	console.log(await Task.all([start check(1), start check(2)]) catch _ => [])
+	console.log(await Task.any([start check(3), start check(4)]) catch _ => 0)
+	console.log(await Task.any([start check(-3), start check(4)]) catch _ => 0)
+	console.log(await Task.all([start check(1), start check(-2)]) catch _ => [-1])
+	let outcomes = await Task.settled([start check(5), start check(-5)])
+	for outcome in outcomes { console.log(if outcome is Integer { outcome } else { -1 }) }
+}
+
+run()
+-- prints: [10, 20]
+-- prints: 30
+-- prints: 0
+-- prints: [-1]
+-- prints: 50
+-- prints: -1

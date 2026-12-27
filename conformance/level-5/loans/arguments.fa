@@ -1,0 +1,25 @@
+-- A task reads and changes the places of its arguments, and copies the numbers and the texts.
+type Player = { name: String, score: Integer }
+async function raise = (player: Player, by: Integer) mutates player.score => {
+	await Task.yield()
+	player.score += by
+}
+async function run = () => {
+	mutable player = Player { name = "ana", score = 1 }
+	mutable by = 10
+	let task = start raise(player, by)
+	by = 20
+	await task
+	console.log(player.score, by)
+	mutable label = "a"
+	async function show = (text: String) => console.log(text)
+	let shown = start show(label)
+	label += "b"
+	await shown
+	console.log(label)
+}
+
+await run()
+-- prints: 11 20
+-- prints: a
+-- prints: ab

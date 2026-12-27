@@ -1,0 +1,21 @@
+-- Detached tasks of a function, a method, a closure and a function value.
+type Box = {
+	label: String
+	async function show = (self) => console.log("method", self.label)
+}
+async function show = (label: String) => console.log("function", label)
+async function run = (action: async (String) => Void) => {
+	let box = Box { label = "box" }
+	start box.show()
+	start action("a")
+	let suffix = "!"
+	function closure = (text: String) => console.log("closure", text + suffix)
+	start closure("b")
+	console.log("left")
+}
+
+await run(show)
+-- prints: left
+-- prints: method box
+-- prints: function a
+-- prints: closure b!

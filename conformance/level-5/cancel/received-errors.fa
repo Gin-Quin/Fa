@@ -1,0 +1,31 @@
+-- Any other task was received: code that the function does not see may have cancelled it.
+type Holder = { task: Task<Integer> }
+async function compute = (value: Integer): Integer => value * 2
+async function parameter = (task: Task<Integer>): Integer => await task -- error: E-ERR-3
+async function field = (holder: Holder): Integer => await holder.task -- error: E-ERR-3
+async function pattern = ({ task }: Holder): Integer => await task -- error: E-ERR-3
+async function value = (make: () => Task<Integer>): Integer => await make() -- error: E-ERR-3
+async function variable = (): Integer => {
+	mutable task = start compute(1)
+	task = start compute(2)
+	await task -- error: E-ERR-3
+}
+async function popped = (): Integer => {
+	mutable tasks = [start compute(1)]
+	mutable total = 0
+	while let task = tasks.pop() {
+		total += await task -- error: E-ERR-3
+	}
+	total
+}
+async function nested = (): Integer => {
+	let outer = start do { start compute(1) }
+	let inner = await outer
+	await inner -- error: E-ERR-3
+}
+async function cancelled = (flag: Boolean): Integer => {
+	let task = start compute(1)
+	if flag { task.cancel() }
+	await task -- error: E-ERR-3
+}
+async function received = (task: Task<Integer>): Integer throws Cancelled => try await task

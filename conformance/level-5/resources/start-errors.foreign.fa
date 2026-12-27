@@ -1,0 +1,29 @@
+-- When a default fails, the arguments already computed are destroyed with the
+-- statement and no task starts.
+type Failure = Errors { Broken }
+type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
+function fail = (flag: Boolean): Integer throws Failure => {
+	if flag { throw Failure.Broken }
+	1
+}
+async function work = (handle: Handle, flag: Boolean, value: Integer = try fail(flag)): Integer throws Failure => {
+	console.log("work", handle.id)
+	value
+}
+async function run = (flag: Boolean) => {
+	let task = start work(Handle { id = "given" }, flag) catch _ => {
+		console.log("not started")
+		return
+	}
+	console.log("started")
+	console.log(await task catch _ => 0)
+}
+
+await run(true)
+-- prints: not started
+-- prints: drop given
+await run(false)
+-- prints: started
+-- prints: work given
+-- prints: drop given
+-- prints: 1

@@ -1,0 +1,20 @@
+-- A detached task changes its own copies, so a change of a place of the starter would be lost.
+type Counter = {
+	count: Integer
+	async function add = (self) mutates self => { self.count += 1 }
+}
+async function bump = (counter: Counter) mutates counter.count => {
+	counter.count += 1
+	console.log("bumped", counter.count)
+}
+async function run = () => {
+	mutable counter = Counter { count = 1 }
+	start bump(counter) -- error: REF021
+	start bump(copy counter)
+	start counter.add() -- error: REF021
+	mutable total = 0
+	start do {
+		total += 1 -- error: REF021
+	}
+	console.log(counter.count, total)
+}

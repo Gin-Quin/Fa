@@ -1,0 +1,19 @@
+-- A detached optional call starts nothing when the receiver is absent.
+type Greeter = {
+	name: String
+	async function greet = (self, text: String) => console.log(text, self.name)
+}
+function text = (): String => {
+	console.log("text")
+	"hello"
+}
+async function run = (greeter: Greeter?) => {
+	start greeter?.greet(text())
+	console.log("started")
+}
+
+await run(none) -- prints: started
+await run(Greeter { name = "ana" })
+-- prints: text
+-- prints: started
+-- prints: hello ana

@@ -1,0 +1,25 @@
+-- `Task.all` gives every result in the order of the tasks, whatever the order of their ends.
+use { sleep } = std.time
+
+async function load = (label: String, delay: Integer): String => {
+	await sleep(delay)
+	console.log("loaded", label)
+	label.toUpperCase()
+}
+async function pages = (names: Array<String>): Array<String> => {
+	mutable tasks: Array<Task<String>> = []
+	for name, index in names { tasks.push(start load(name, 40 - index * 20)) }
+	await Task.all(tasks)
+}
+
+console.log(await Task.all([start load("a", 40), start load("b", 1), start load("c", 20)]))
+-- prints: loaded b
+-- prints: loaded c
+-- prints: loaded a
+-- prints: ["A", "B", "C"]
+console.log(await pages(["d", "e"]))
+-- prints: loaded e
+-- prints: loaded d
+-- prints: ["D", "E"]
+let none_of_them: Array<Task<String>> = []
+console.log(await Task.all(none_of_them)) -- prints: []

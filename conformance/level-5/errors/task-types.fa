@@ -1,0 +1,21 @@
+-- The type of a task lists its errors: a task that fails less fits a type that lists more.
+type First = Errors { First }
+type Second = Errors { Second }
+async function compute = (value: Integer): Integer throws First => {
+	if value < 0 { throw First.First }
+	value
+}
+async function read = (task: Task<Integer> throws First | Second): String => {
+	let value = await task catch error => return when error is {
+		First => "first"
+		Second => "second"
+		Cancelled => "cancelled"
+	}
+	"value {value}"
+}
+
+console.log(await read(start compute(1))) -- prints: value 1
+console.log(await read(start compute(-1))) -- prints: first
+let task = start compute(2)
+task.cancel()
+console.log(await read(task)) -- prints: cancelled

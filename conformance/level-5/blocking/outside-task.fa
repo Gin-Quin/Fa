@@ -1,0 +1,16 @@
+-- A blocking call cannot wait for a task that needs the thread.
+async function compute = (): Integer => {
+	await Task.yield()
+	1
+}
+async function read = (task: Task<Integer>): Integer => await task catch _ => -1
+
+let ended = start compute()
+await Task.yield()
+await Task.yield()
+await Task.yield()
+console.log(read(ended)) -- prints: 1
+let pending = start compute()
+console.log(read(pending))
+-- stderr: stop: a blocking call waits for a task that cannot run
+-- exit: 101

@@ -1,0 +1,8 @@
+-- A task that can fail does not fit a type without errors, nor another result.
+type Failure = Errors { Broken }
+async function check = (): Integer throws Failure => throw Failure.Broken
+async function compute = (): Integer => 1
+let first: Task<Integer> = start check() -- error: E-TYPE-1
+let second: Task<String> = start compute() -- error: E-TYPE-1
+let third: Task<Integer> throws Failure = start compute()
+let fourth: Task = start compute() -- error: TY007

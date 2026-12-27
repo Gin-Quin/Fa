@@ -1,0 +1,12 @@
+-- Code that can wait: an async function, a lambda given to an async function type, a `start do`
+-- block of any function, and the top level.
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value + 1
+}
+async function apply = (action: async (Integer) => Integer): Integer => await action(1)
+function plain = (value: Integer): Task<Integer> => start do { await compute(value) }
+
+console.log(await compute(0)) -- prints: 1
+console.log(await apply((value) => (await compute(value)) * 10)) -- prints: 20
+console.log(await plain(2)) -- prints: 3

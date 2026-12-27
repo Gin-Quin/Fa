@@ -1,0 +1,21 @@
+-- A task is a value of its scope: it ends in its place of the reverse order.
+use { sleep } = std.time
+
+type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
+async function work = (id: String) => {
+	let _own = Handle { id }
+	await sleep(100000)
+}
+async function run = () => {
+	let _before = Handle { id = "before" }
+	let _task = start work("task")
+	let _after = Handle { id = "after" }
+	await Task.yield()
+	console.log("leaving")
+}
+
+await run()
+-- prints: leaving
+-- prints: drop after
+-- prints: drop task
+-- prints: drop before

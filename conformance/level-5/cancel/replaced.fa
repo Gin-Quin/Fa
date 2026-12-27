@@ -1,0 +1,27 @@
+-- A task that another value replaces, or that a collection drops, is cancelled at once.
+use { sleep } = std.time
+
+async function work = (label: String): String => {
+	console.log("begin", label)
+	await sleep(1)
+	console.log("end", label)
+	label
+}
+
+mutable task = start work("a")
+await Task.yield()
+await Task.yield()
+-- prints: begin a
+task = start work("b")
+console.log(await task catch _ => "cancelled")
+-- prints: begin b
+-- prints: end b
+-- prints: b
+mutable tasks = [start work("c"), start work("d")]
+await Task.yield()
+await Task.yield()
+-- prints: begin c
+-- prints: begin d
+tasks.clear()
+await sleep(5)
+console.log("nothing left") -- prints: nothing left

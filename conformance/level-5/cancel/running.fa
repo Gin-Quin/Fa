@@ -1,0 +1,26 @@
+-- A task cancelled by the code it runs goes on to its next wait, or to its end.
+mutable current: Task<Void>? = none
+
+function stop = () => {
+	if current is not none { current.cancel() }
+	console.log("asked")
+}
+async function waits = () => {
+	stop()
+	console.log("still runs")
+	await Task.yield()
+	console.log("never")
+}
+async function ends = () => {
+	stop()
+	console.log("to the end")
+}
+
+current = start waits()
+for _ in 0..3 { await Task.yield() }
+-- prints: asked
+-- prints: still runs
+current = start ends()
+for _ in 0..3 { await Task.yield() }
+-- prints: asked
+-- prints: to the end

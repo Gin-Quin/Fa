@@ -1,0 +1,23 @@
+-- A task cannot last longer than the block that provides its requirements.
+type Logger = { prefix: String }
+async function log = (message: String) requires logger: Logger => console.log(logger.prefix, message)
+function starting = (message: String): Task<Void> requires logger: Logger => start log(message)
+function measured = (): Task<Void> requires logger: Logger => {
+	let length = logger.prefix.length
+	start do { console.log(length) }
+}
+function direct = (): Task<Void> => {
+	let logger = Logger { prefix = "a" }
+	provide Logger = logger
+	start log("text") -- error: CONC018
+}
+function called = (): Task<Void> => {
+	let logger = Logger { prefix = "a" }
+	provide Logger = logger
+	starting("text") -- error: CONC018
+}
+function number = (): Task<Void> => {
+	let logger = Logger { prefix = "a" }
+	provide Logger = logger
+	measured()
+}

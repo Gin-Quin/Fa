@@ -1,0 +1,33 @@
+-- `start do` runs a block, whose value is the result of the task. A `return` in the block ends
+-- the task only.
+function begin = (limit: Integer): Task<String> => start do {
+	mutable total = 0
+	for value in 1..=limit {
+		total += value
+		await Task.yield()
+	}
+	"total {total}"
+}
+async function search = (limit: Integer): String => {
+	let task: Task<String> = start do {
+		for value in 1..=limit {
+			await Task.yield()
+			if value * value > 20 { return "found {value}" }
+		}
+		"nothing"
+	}
+	console.log("searching")
+	"{await task} up to {limit}"
+}
+
+console.log(await begin(3)) -- prints: total 6
+console.log(await search(10))
+-- prints: searching
+-- prints: found 5 up to 10
+console.log(await search(4))
+-- prints: searching
+-- prints: nothing up to 4
+mutable seen = 0
+let changing = start do { seen += 2 }
+await changing
+console.log(seen) -- prints: 2

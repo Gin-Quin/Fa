@@ -1,0 +1,14 @@
+-- Sleeps end in the order of their times, then in the order of the calls.
+use { sleep } = std.time
+
+async function wake = (label: String, delay: Integer) => {
+	await sleep(delay)
+	console.log(label)
+}
+
+await Task.all([start wake("last", 60), start wake("first", 0), start wake("middle", 30)])
+-- prints: first
+-- prints: middle
+-- prints: last
+await sleep(-5)
+console.log("no wait") -- prints: no wait

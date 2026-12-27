@@ -1,0 +1,29 @@
+-- An `await` cannot fail with `Cancelled` when the function made the task in its own flow and
+-- nothing cancelled it.
+async function compute = (value: Integer): Integer => value * 2
+function make = (value: Integer): Task<Integer> => start compute(value)
+function named = (value: Integer): Task<Integer> => {
+	let task = start compute(value)
+	console.log("made", value)
+	task
+}
+async function run = (flag: Boolean): Integer => {
+	let direct = start compute(1)
+	let made = make(2)
+	let chosen = if flag { start compute(3) } else { make(4) }
+	let block = do {
+		console.log("block")
+		start compute(5)
+	}
+	let looped = loop { break start compute(6) }
+	let moved = direct
+	(await moved) + (await made) + (await chosen) + (await block) + (await looped)
+}
+
+console.log(await run(true))
+-- prints: block
+-- prints: 34
+console.log(await named(7))
+-- prints: made 7
+-- prints: 14
+console.log(await start compute(8)) -- prints: 16

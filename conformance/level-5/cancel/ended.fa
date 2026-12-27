@@ -1,0 +1,14 @@
+-- The cancellation of a task that has ended drops its result, and a second one does nothing.
+async function compute = (value: Integer): Integer => {
+	console.log("compute", value)
+	value
+}
+
+let task = start compute(1)
+let other = start compute(2)
+await other
+-- prints: compute 1
+-- prints: compute 2
+task.cancel()
+task.cancel()
+console.log(await task catch _ => -1) -- prints: -1

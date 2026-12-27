@@ -1,0 +1,21 @@
+-- `await` takes the result out of the task, which ends its handle.
+async function compute = (value: Integer): Integer => value * 2
+async function twice = () => {
+	let task = start compute(1)
+	console.log(await task)
+	console.log(await task) -- error: MEM002
+}
+async function branch = (flag: Boolean) => {
+	let task = start compute(1)
+	if flag { console.log(await task) }
+	console.log(await task) -- error: MEM002
+}
+async function cancelled = () => {
+	let task = start compute(1)
+	console.log(await task)
+	task.cancel() -- error: MEM002
+}
+async function loops = () => {
+	let task = start compute(1)
+	for _ in 0..2 { console.log(await task) } -- error: MEM002
+}

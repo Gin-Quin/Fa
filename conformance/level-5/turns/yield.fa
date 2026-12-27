@@ -1,0 +1,19 @@
+-- `Task.yield()` lets the other tasks run, then goes on. Tasks that are ready pass first.
+async function count = (label: String, rounds: Integer) => {
+	for round in 1..=rounds {
+		console.log(label, round)
+		await Task.yield()
+	}
+}
+
+let first = start count("a", 3)
+let second = start count("b", 2)
+console.log("started")
+await first
+await second
+-- prints: started
+-- prints: a 1
+-- prints: b 1
+-- prints: a 2
+-- prints: b 2
+-- prints: a 3

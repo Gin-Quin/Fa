@@ -1,7 +1,11 @@
 -- The results that a combination does not give are destroyed.
 type Failure = Errors { Broken }
 type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
-async function make = (id: String, rounds: Integer, fails: Boolean = false): Handle throws Failure => {
+async function make = (
+	id: String
+	rounds: Integer
+	fails: Boolean = false
+): Handle throws Failure => {
 	let _work = Handle { id = "work " + id }
 	for _ in 0..rounds { await Task.yield() }
 	if fails { throw Failure.Broken }
@@ -12,11 +16,17 @@ async function all = () => {
 	console.log("all", handles.length)
 }
 async function first = () => {
-	let handle = await Task.any([start make("c", 0), start make("d", 9)]) catch _ => Handle { id = "none" }
+	let handle = await Task.any([start make("c", 0), start make("d", 9)]) catch _ => Handle {
+		id = "none"
+	}
 	console.log("first", handle.id)
 }
 async function failed = () => {
-	let handles = await Task.all([start make("e", 0), start make("f", 0, true), start make("g", 9)]) catch _ => []
+	let handles = await Task.all([
+		start make("e", 0)
+		start make("f", 0, true)
+		start make("g", 9)
+	]) catch _ => []
 	console.log("failed", handles.length)
 }
 

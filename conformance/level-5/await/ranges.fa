@@ -14,7 +14,7 @@ console.log(r, r == -2..3, r == -2..4)
 -- prints: -2..3 true false
 
 function change = <Item>(item: Item, bound: Integer?): Range => {
-	mutable box = { item = item, range = 1..5 }
+	mutable box = { item, range = 1..5 }
 	box.range.start = bound
 	box.range.end = none
 	box.range.includesEnd = true

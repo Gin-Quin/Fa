@@ -12,8 +12,7 @@ async function usedAfter = (): Void => {
 	console.log(kept.value) -- error: MEM002
 }
 -- a source that can't give it up
-async function borrowed = (resource: Resource): Integer =>
-	await last(resource) -- error: MEM002
+async function borrowed = (resource: Resource): Integer => await last(resource) -- error: MEM002
 async function looped = (resources: Array<Resource>): Void => {
 	for resource in resources {
 		console.log(await last(resource)) -- error: MEM002

@@ -44,8 +44,8 @@ async function each = (seed: Integer, label: String?): Integer => {
 	let _unused = start both(place, Point { x = seed, y = 2 }, "b", seed + 1)
 	let _optional = start both(place, place, label, seed)
 	let _loaded = start double(seed + 1)
-	let _member = start shape(Shaped { color = Color.red, x = 5 }) -- error: CONC018
-	let _shorthand = start shape(Shaped { color = .green, x = 5 }) -- error: CONC018
+	let _member = start shape(Shaped { color = Color.red, x = 5 })      -- error: CONC018
+	let _shorthand = start shape(Shaped { color = .green, x = 5 })      -- error: CONC018
 	let _computed = start shape(Shaped { color = Color.red, x = seed }) -- error: CONC018
 	let source = Shaped { color = Color.red, x = seed }
 	if source.color is Color.red {

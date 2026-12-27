@@ -5,7 +5,8 @@ async function leaf = (label: String): String => {
 	label
 }
 async function middle = (label: String): String => "<{await leaf(label)}>"
-async function outer = (label: String): String => (await middle(label + "1")) + (await middle(label + "2"))
+async function outer = (label: String): String =>
+	(await middle(label + "1")) + (await middle(label + "2"))
 
 let first = start outer("a")
 let second = start outer("b")

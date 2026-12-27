@@ -9,7 +9,8 @@ async function reset = (score: Score) mutates score => {
 	score.value = 0
 }
 function spawn = (item: Resource): Task<Integer> => start measure(item)
-function spawnGeneric = <Item: { value: Integer }>(item: Item): Task<Integer> => start measureGeneric(item)
+function spawnGeneric = <Item: { value: Integer }>(item: Item): Task<Integer> =>
+	start measureGeneric(item)
 function spawnScores = (scores: Array<Integer>): Task<Integer> => start upload(scores)
 function spawnReset = (score: Score): Task<Void> mutates score => start reset(score)
 function spawnTwice = (item: Resource): Task<Integer> => {
@@ -140,7 +141,11 @@ async function throughLocals = () => {
 	await returned
 }
 -- a cycle's parameters swap: the task may modify either
-function spawnSwapped = (first: Score, second: Score, depth: Integer): Task<Void> mutates first, second => {
+function spawnSwapped = (
+	first: Score
+	second: Score
+	depth: Integer
+): Task<Void> mutates first, second => {
 	if depth == 0 {
 		start reset(first)
 	} else {
@@ -155,7 +160,11 @@ async function swapped = () => {
 	await task catch _error => return
 }
 -- a cycle: every value its task may use is checked, not the last one only
-function spawnFirst = (first: Array<Integer>, _unused: Array<Integer>, depth: Integer): Task<Integer> => {
+function spawnFirst = (
+	first: Array<Integer>
+	_unused: Array<Integer>
+	depth: Integer
+): Task<Integer> => {
 	if depth == 0 {
 		start upload(first)
 	} else {
@@ -203,7 +212,7 @@ async function loopFact = () => {
 	console.log(await task)
 }
 -- an omitted default is a temporary of the call
-function spawnDefault = (item: Resource = Resource { value = 8 }): Task<Integer> => start measure(item)
+function spawnDefault = (item: Resource = { value = 8 }): Task<Integer> => start measure(item)
 async function defaulted = () => {
 	let task = spawnDefault() -- error: CONC018
 	console.log(await task)
@@ -223,7 +232,10 @@ function spawnLocal = (scores: Array<Integer>, depth: Integer): Task<Integer> mu
 	} else {
 		mutable index = 0
 		while index < 3 {
-			function local = (values: Array<Integer>, remaining: Integer): Task<Integer> mutates values => {
+			function local = (
+				values: Array<Integer>
+				remaining: Integer
+			): Task<Integer> mutates values => {
 				let task = spawnLocal(values, remaining)
 				values.push(4) -- error: REF013
 				task

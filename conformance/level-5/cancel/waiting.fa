@@ -23,9 +23,11 @@ await Task.yield()
 -- prints: begin
 task.cancel()
 console.log("cancelled") -- prints: cancelled
-console.log(await task catch error => {
-	console.log("caught", error)
-	-1
-})
+console.log(
+	await task catch error => {
+		console.log("caught", error)
+		-1
+	}
+)
 -- prints: caught Cancelled
 -- prints: -1

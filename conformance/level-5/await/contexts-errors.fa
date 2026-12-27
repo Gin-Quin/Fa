@@ -9,4 +9,4 @@ async function outer = () => {
 	console.log(inner())
 }
 async function omitted = (value: Integer = await compute(3)): Integer => value -- error: CONC014
-type Point = { x: Integer = await compute(4) } -- error: CONC014
+type Point = { x: Integer = await compute(4) }                                 -- error: CONC014

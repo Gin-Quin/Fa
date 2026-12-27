@@ -50,7 +50,7 @@ async function copied_beside_task = (values: Array<Integer>): Integer => {
 }
 
 console.log(after_loop([Holder { tasks = [start compute(1)] }])) -- prints: 2
-console.log(after_operand([start compute(1)])) -- prints: 2
+console.log(after_operand([start compute(1)]))                   -- prints: 2
 console.log(after_reference([start compute(1)]))
 -- prints: 1
 -- prints: 1
@@ -59,5 +59,5 @@ console.log(after_function([start compute(1)]))
 -- prints: 1
 -- prints: 1
 console.log(await after_block([start compute(1), start compute(2)])) -- prints: 4
-console.log(await after_started_function([start compute(1)])) -- prints: 2
-console.log(await copied_beside_task([1, 2, 3])) -- prints: 7
+console.log(await after_started_function([start compute(1)]))        -- prints: 2
+console.log(await copied_beside_task([1, 2, 3]))                     -- prints: 7

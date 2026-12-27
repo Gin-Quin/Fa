@@ -25,6 +25,6 @@ async function greet = (): String => {
 	await exclaim(() => name)
 }
 
-console.log(await item()) -- prints: 48
-console.log(await each()) -- prints: 72
+console.log(await item())  -- prints: 48
+console.log(await each())  -- prints: 72
 console.log(await greet()) -- prints: world!

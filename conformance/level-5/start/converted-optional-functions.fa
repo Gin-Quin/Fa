@@ -27,8 +27,8 @@ export async function = () => {
 	let launcher: Launcher = launch
 	let throughLocal = start launcher(decorate, text)
 	let noise = [
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{suffix}",
-		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{suffix}",
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{suffix}"
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{suffix}"
 	]
 	console.log("{noise.length} {await declared}")
 	console.log(await local)

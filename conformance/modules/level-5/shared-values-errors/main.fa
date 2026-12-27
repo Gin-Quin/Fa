@@ -5,7 +5,7 @@ async function show = (items: Array<String>) => {
 	console.log(items.length)
 }
 let clearing = start clear()
-await show(names) -- error: REF013
+await show(names)              -- error: REF013
 await show(folder.store.names) -- error: REF013
 for name in names {
 	await show([name]) -- error: REF012

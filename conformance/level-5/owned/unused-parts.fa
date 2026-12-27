@@ -15,11 +15,15 @@ async function compute = (value: Integer): Integer => value + 1
 type Holder = { tasks: Array<Task<Integer>>, count: Integer }
 type Bag = { items: Array<Integer>, size: Integer }
 function consumed = ({ tasks, count }: Holder): Integer => count -- warning: W-DECL-2
-function borrowed = ({ items, size }: Bag): Integer => size -- warning: W-DECL-2
+function borrowed = ({ items, size }: Bag): Integer => size      -- warning: W-DECL-2
 function arm = (value: Bag | Integer): Integer => {
 	when value is {
 		Bag as { items, size } => size -- warning: W-DECL-2
 		Integer => 0
 	}
 }
-console.log(consumed(Holder { tasks = [start compute(1)], count = 1 }), borrowed(Bag { items = [], size = 2 }), arm(3)) -- prints: 1 2 0
+console.log(
+	consumed(Holder { tasks = [start compute(1)], count = 1 })
+	borrowed(Bag { items = [], size = 2 })
+	arm(3)
+) -- prints: 1 2 0

@@ -22,10 +22,10 @@ async function show = (path: String): String => {
 	}
 }
 
-console.log(await show("/ana")) -- prints: profile ana
-console.log(await show("ana")) -- prints: no ana
+console.log(await show("/ana"))  -- prints: profile ana
+console.log(await show("ana"))   -- prints: no ana
 console.log(await show("/late")) -- prints: late
-console.log(await show("/")) -- prints: empty
+console.log(await show("/"))     -- prints: empty
 let task = start profile("bob")
-console.log("started") -- prints: started
+console.log("started")                          -- prints: started
 console.log(await task catch error => "failed") -- prints: failed

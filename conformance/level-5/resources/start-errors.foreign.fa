@@ -6,7 +6,11 @@ function fail = (flag: Boolean): Integer throws Failure => {
 	if flag { throw Failure.Broken }
 	1
 }
-async function work = (handle: Handle, flag: Boolean, value: Integer = try fail(flag)): Integer throws Failure => {
+async function work = (
+	handle: Handle
+	flag: Boolean
+	value: Integer = try fail(flag)
+): Integer throws Failure => {
 	console.log("work", handle.id)
 	value
 }

@@ -7,7 +7,10 @@ function choose = <Item>(optional: Item?, fallback: Item): Item => {
 }
 console.log(choose<Integer>(none, 4), choose<Integer>(7, 4))
 console.log(choose<String>(none, "fallback"), choose<String>("given", "fallback"))
-console.log(choose<Array<String>>(none, ["fallback"]), choose<Array<String>>(["given"], ["fallback"]))
+console.log(
+	choose<Array<String>>(none, ["fallback"])
+	choose<Array<String>>(["given"], ["fallback"])
+)
 -- prints: 4 7
 -- prints: fallback given
 -- prints: ["fallback"] ["given"]

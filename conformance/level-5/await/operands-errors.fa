@@ -3,10 +3,10 @@ async function compute = (value: Integer): Integer => value + 1
 function plain = (value: Integer): Integer => value + 1
 function perhaps = (flag: Boolean): Task<Integer>? => if flag { start compute(1) } else { none }
 
-console.log(await plain(1)) -- error: CONC015
-console.log(await 3) -- error: CONC015
-console.log(await compute) -- error: CONC015
+console.log(await plain(1))           -- error: CONC015
+console.log(await 3)                  -- error: CONC015
+console.log(await compute)            -- error: CONC015
 console.log(await [start compute(2)]) -- error: CONC015
-console.log(await perhaps(true)) -- error: CONC015
+console.log(await perhaps(true))      -- error: CONC015
 let action: (Integer) => Integer = plain
 console.log(await action(1)) -- error: CONC015

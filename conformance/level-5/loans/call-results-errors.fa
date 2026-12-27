@@ -14,8 +14,8 @@ async function throughValue = () => {
 }
 -- and through a function given as a parameter
 function apply = (
-	make: (values: Array<Integer>) => Task<Integer>,
-	values: Array<Integer>,
+	make: (values: Array<Integer>) => Task<Integer>
+	values: Array<Integer>
 ): Task<Integer> => make(values)
 async function throughParameter = () => {
 	mutable scores = [1, 2, 3]
@@ -49,12 +49,8 @@ async function callbackTasks = () => {
 }
 -- a temporary given to a call that stores it in a module value
 mutable kept: Array<Task<Integer>> = []
-function keep = (task: Task<Integer>): Void
-	mutates kept
-=> kept.push(task)
-async function keptTemporary = ()
-	mutates kept
-=> {
+function keep = (task: Task<Integer>): Void mutates kept => kept.push(task)
+async function keptTemporary = () mutates kept => {
 	do {
 		let local = [1]
 		keep(start upload(local)) -- error: CONC018

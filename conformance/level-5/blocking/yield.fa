@@ -3,6 +3,6 @@ async function tick = () => console.log("tick")
 let ticking = start tick()
 Task.yield()
 console.log("blocking") -- prints: blocking
-await Task.yield() -- prints: tick
-console.log("awaited") -- prints: awaited
+await Task.yield()      -- prints: tick
+console.log("awaited")  -- prints: awaited
 await ticking

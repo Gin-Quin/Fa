@@ -6,7 +6,9 @@ export namespace = {
 			"{label}: {self.name}"
 		}
 	}
-	async function describe = <Item: { describe: async (self) => String }>(item: Item): String => await item.describe()
-	async function describe_optional = <Item: { describe: async (self) => String }>(item: Item?): String? =>
-		await item?.describe()
+	async function describe = <Item: { describe: async (self) => String }>(item: Item): String =>
+		await item.describe()
+	async function describe_optional = <Item: { describe: async (self) => String }>(
+		item: Item?
+	): String? => await item?.describe()
 }

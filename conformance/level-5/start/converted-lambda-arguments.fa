@@ -9,20 +9,24 @@ async function through = (callback: async (text: String?) => String): String => 
 	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"}"
 }
 let suffix = "s{1}"
-console.log(await through(async (text: String?): String => {
-	await Task.yield()
-	"{text ?? "none"}{suffix}"
-}))
+console.log(
+	await through(async (text: String?): String => {
+		await Task.yield()
+		"{text ?? "none"}{suffix}"
+	})
+)
 -- its parameter's type inferred
-console.log(await through(async (text) => {
-	await Task.yield()
-	"{text ?? "none"}"
-}))
+console.log(
+	await through(async (text) => {
+		await Task.yield()
+		"{text ?? "none"}"
+	})
+)
 
 -- changing a parameter through a call or a method, lent a view for another
 type Counter = {
-	label: String,
-	count: Integer,
+	label: String
+	count: Integer
 	function grow = (self, by: Integer): Void mutates self => {
 		self.count += by
 	}
@@ -42,14 +46,18 @@ async function counted = (callback: Callback): String => {
 	}
 	result
 }
-console.log(await counted(async (counter, text) => {
-	await Task.yield()
-	add(counter, (text ?? "").length)
-}))
-console.log(await counted(async (counter, text) => {
-	await Task.yield()
-	counter.grow((text ?? "").length)
-}))
+console.log(
+	await counted(async (counter, text) => {
+		await Task.yield()
+		add(counter, (text ?? "").length)
+	})
+)
+console.log(
+	await counted(async (counter, text) => {
+		await Task.yield()
+		counter.grow((text ?? "").length)
+	})
+)
 
 -- prints: v0s1 v1s1 v2s1
 -- prints: v0 v1 v2

@@ -45,5 +45,5 @@ console.log(await finish()) -- prints: Cancelled
 workers.push(start cancels_itself())
 for _ in 0..3 { await Task.yield() }
 -- prints: cancelled itself
-console.log(await finish()) -- prints: Cancelled
+console.log(await finish())                   -- prints: Cancelled
 console.log(await field(), await reference()) -- prints: -1 -2

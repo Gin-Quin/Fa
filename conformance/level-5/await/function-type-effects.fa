@@ -2,7 +2,8 @@
 type Failure = Errors { Broken }
 type Loader = async (value: Integer) => Integer throws Failure
 type Change = async (values: Array<Integer>) => Void mutates values
-async function load = (value: Integer): Integer throws Failure => if value < 0 { throw Failure.Broken } else { value }
+async function load = (value: Integer): Integer throws Failure =>
+	if value < 0 { throw Failure.Broken } else { value }
 async function add = (values: Array<Integer>) mutates values => {
 	await Task.yield()
 	values.push(1)

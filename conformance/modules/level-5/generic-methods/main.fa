@@ -5,7 +5,10 @@ type Wrapped<Item: { describe: async (self) => String }> = {
 	value: Item
 	async function describe = (self): String => await self.value.describe()
 }
-async function repeat = <Item: { describe: async (self) => String }>(item: Item, count: Integer): String => {
+async function repeat = <Item: { describe: async (self) => String }>(
+	item: Item
+	count: Integer
+): String => {
 	if count == 0 { return await item.describe() }
 	await repeat(item, count - 1)
 }
@@ -14,11 +17,11 @@ async function started = <Item: { describe: async (self) => String }>(value: Ite
 	if task is none { console.log("none") } else { console.log(await task) }
 }
 let value = Labeled<"first"> { name = "Ada" }
-console.log(await value.describe()) -- prints: first: Ada
-console.log(await describe(value)) -- prints: first: Ada
+console.log(await value.describe())                              -- prints: first: Ada
+console.log(await describe(value))                               -- prints: first: Ada
 console.log(await describe(Wrapped<Labeled<"first">> { value })) -- prints: first: Ada
-console.log(await repeat(value, 2)) -- prints: first: Ada
-console.log(await describe_optional(value)) -- prints: first: Ada
-console.log(await describe_optional<Labeled<"first">>(none)) -- prints: none
-await started(value = Labeled<"second"> { name = "Bo" }) -- prints: second: Bo
-await started<Labeled<"second">>(none) -- prints: none
+console.log(await repeat(value, 2))                              -- prints: first: Ada
+console.log(await describe_optional(value))                      -- prints: first: Ada
+console.log(await describe_optional<Labeled<"first">>(none))     -- prints: none
+await started(value = Labeled<"second"> { name = "Bo" })         -- prints: second: Bo
+await started<Labeled<"second">>(none)                           -- prints: none

@@ -37,9 +37,9 @@ async function escaping = (): String => {
 	let task = await launch(text)
 	let seed = 7
 	let noise = [
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
-		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
-		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}"
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}"
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}"
 	]
 	"launched {noise.length} {await task}"
 }
@@ -120,14 +120,18 @@ async function counted = (callback: Callback): String => {
 	}
 	result
 }
-console.log(await counted(async (counter: Counter, text: String?): Void mutates counter => {
-	await Task.yield()
-	counter.count += (text ?? "").length
-}))
-console.log(await counted(async (counter, text) => {
-	await Task.yield()
-	counter.count += (text ?? "").length
-}))
+console.log(
+	await counted(async (counter: Counter, text: String?): Void mutates counter => {
+		await Task.yield()
+		counter.count += (text ?? "").length
+	})
+)
+console.log(
+	await counted(async (counter, text) => {
+		await Task.yield()
+		counter.count += (text ?? "").length
+	})
+)
 
 -- prints: t0 t1 t2
 -- prints: v0 v1 v2

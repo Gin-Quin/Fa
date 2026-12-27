@@ -6,7 +6,8 @@ async function compute = (value: Integer): Integer => {
 	value * 2
 }
 async function announce = (): String requires logger: Logger => logger.prefix
-async function finish = (label: String, task: Task<Integer>) => console.log(label, await task catch _ => -1)
+async function finish = (label: String, task: Task<Integer>) =>
+	console.log(label, await task catch _ => -1)
 async function run = () requires logger: Logger => {
 	start finish("computed", start compute(3))
 	let prefix = logger.prefix

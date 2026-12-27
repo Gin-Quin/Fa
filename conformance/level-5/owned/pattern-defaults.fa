@@ -4,5 +4,7 @@ type Holder = { task: Task<Integer>, other: Task<Integer>? }
 function sum = ({ task, other = start compute(10) }: Holder): Array<Task<Integer>> => [task, other]
 console.log(await Task.all(sum(Holder { task = start compute(1), other = none })) catch _ => [])
 -- prints: [2, 11]
-console.log(await Task.all(sum(Holder { task = start compute(1), other = start compute(2) })) catch _ => [])
+console.log(
+	await Task.all(sum(Holder { task = start compute(1), other = start compute(2) })) catch _ => []
+)
 -- prints: [2, 3]

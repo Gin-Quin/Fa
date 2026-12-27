@@ -1,8 +1,10 @@
 -- A detached task changes the copies that it owns, and its starter changes the originals.
 type Point = { x: Integer, y: Integer }
-async function later = (items: Array<String>, counts: Map<String, Integer>, point: Point)
-	mutates items, counts, point
-=> {
+async function later = (
+	items: Array<String>
+	counts: Map<String, Integer>
+	point: Point
+) mutates items, counts, point => {
 	await Task.yield()
 	items.push("b")
 	counts["b"] = 2

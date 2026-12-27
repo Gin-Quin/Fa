@@ -14,7 +14,7 @@ async function awaited = (callback: async (Task<Integer>) => Void) => {
 	let task = start compute(2)
 	await callback(task)
 }
-await awaited(read) -- prints: read 4
-await started(read) -- prints: read 2
+await awaited(read)  -- prints: read 4
+await started(read)  -- prints: read 2
 await awaited(plain) -- prints: plain
 await started(plain) -- prints: plain

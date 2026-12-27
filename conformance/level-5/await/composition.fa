@@ -16,7 +16,10 @@ function shout = (text: String): String => "{text}!"
 
 function measure = fetchLength then double
 function measureBoth = fetchLength then slowDouble then describe
-async function composeAt = (first: async (text: String) => Integer, second: (value: Integer) => String) => {
+async function composeAt = (
+	first: async (text: String) => Integer
+	second: (value: Integer) => String
+) => {
 	let both = first then second
 	console.log(both("hello"))
 }

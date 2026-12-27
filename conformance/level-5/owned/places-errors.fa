@@ -1,7 +1,9 @@
 -- A task cannot leave a place that its function only borrows, nor go twice.
 type Table = Map<String, Array<Task<Integer>>>
 async function compute = (value: Integer): Integer => value + 1
-function first = (rows: Array<Array<Task<Integer>>>): Array<Task<Integer>> in rows throws IndexError => try rows[0]
+function first = (
+	rows: Array<Array<Task<Integer>>>
+): Array<Task<Integer>> in rows throws IndexError => try rows[0]
 function entry = (table: Table): Array<Task<Integer>> in table throws KeyNotFound => try table["a"]
 function returned_item = (flag: Boolean): Integer throws IndexError => {
 	let rows = [[start compute(1)]]

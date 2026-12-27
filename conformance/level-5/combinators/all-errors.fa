@@ -9,7 +9,12 @@ async function load = (code: Integer, delay: Integer): Integer throws Failure =>
 	code
 }
 
-let task = Task.all([start load(1, 1), start load(-2, 60), start load(-3, 20), start load(4, 100000)])
+let task = Task.all([
+	start load(1, 1)
+	start load(-2, 60)
+	start load(-3, 20)
+	start load(4, 100000)
+])
 console.log("kept") -- prints: kept
 console.log(await task catch error => [error.code])
 -- prints: loaded 1

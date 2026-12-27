@@ -23,6 +23,6 @@ async function either = (flag: Boolean) => {
 	let two = start show(second)
 	let chosen = if flag { one } else { two }
 	await chosen
-	first.push(3) -- error: REF013
+	first.push(3)  -- error: REF013
 	second.push(4) -- error: REF013
 }

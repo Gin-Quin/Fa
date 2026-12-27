@@ -10,7 +10,7 @@ async function wait = (task: Task<Integer>, more: Integer): Integer =>
 
 -- more errors
 async function throwing = (
-	callback: async (task: Task<Integer>, more: Integer) => Integer throws Failure,
+	callback: async (task: Task<Integer>, more: Integer) => Integer throws Failure
 ): String => {
 	let first = (await callback(start work(2), 10)) catch _error => 0
 	"{first}"
@@ -19,7 +19,7 @@ console.log(await throwing(wait))
 
 -- a wider result
 async function wider = (
-	callback: async (task: Task<Integer>, more: Integer) => Integer?,
+	callback: async (task: Task<Integer>, more: Integer) => Integer?
 ): String => {
 	let first = await callback(start work(3), 10)
 	"{first}"
@@ -28,7 +28,7 @@ console.log(await wider(wait))
 
 -- started, then awaited
 async function started = (
-	callback: async (task: Task<Integer>, more: Integer) => Integer?,
+	callback: async (task: Task<Integer>, more: Integer) => Integer?
 ): String => {
 	let given = start work(4)
 	let task = start callback(given, 10)

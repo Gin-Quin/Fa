@@ -47,5 +47,9 @@ console.log(await lookup(texts, 0), await lookup(texts, 1), await lookup(texts, 
 -- prints: a text that is longer than a short text none none
 let make = distinct<Integer>
 let numbers = await make([1, 2, 2])
-let records = await distinct([{ id = 1, name = "a" }, { id = 1, name = "b" }, { id = 1, name = "a" }])
+let records = await distinct([
+	{ id = 1, name = "a" }
+	{ id = 1, name = "b" }
+	{ id = 1, name = "a" }
+])
 console.log(numbers.size, records.size, records.includes({ id = 1, name = "b" })) -- prints: 2 2 true

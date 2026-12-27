@@ -78,10 +78,10 @@ async function make = (): Task<Integer> => start work()
 async function fresh = (flag: Boolean): Integer => {
 	let first = await spawn() catch _error => -1 -- warning: W-ERR-2
 	let task = spawn()
-	let second = await task catch _error => -1 -- warning: W-ERR-2
+	let second = await task catch _error => -1          -- warning: W-ERR-2
 	let third = await do { spawn() } catch _error => -1 -- warning: W-ERR-2
 	let chosen = if flag { start work() } else { spawn() }
-	let fourth = await chosen catch _error => -1 -- warning: W-ERR-2
+	let fourth = await chosen catch _error => -1        -- warning: W-ERR-2
 	let fifth = await (await make()) catch _error => -1 -- warning: W-ERR-2
 	first + second + third + fourth + fifth
 }

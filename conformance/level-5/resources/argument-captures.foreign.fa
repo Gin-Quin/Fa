@@ -6,7 +6,10 @@ type Holder = { pair: Pair, other: Resource }
 function run = (read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
 function borrow = (read: () => Integer, resource: Resource): Integer => read() + resource.value
 function main = () => {
-	let holder = Holder { pair = Pair { task = start compute(), resource = Resource { value = 1 } }, other = Resource { value = 10 } }
+	let holder = Holder {
+		pair = Pair { task = start compute(), resource = Resource { value = 1 } }
+		other = Resource { value = 10 }
+	}
 	console.log(run(() => holder.other.value, holder.pair))
 	let resource = Resource { value = 2 }
 	console.log(borrow(() => resource.value, resource))
@@ -14,14 +17,17 @@ function main = () => {
 	let before = pair.resource.value
 	console.log(run(() => before, pair))
 	let given = Pair { task = start compute(), resource = Resource { value = 4 } }
-	function take = (pair: Pair, offset: Integer = given.resource.value): Integer => pair.resource.value + offset
+	function take = (pair: Pair, offset: Integer = given.resource.value): Integer =>
+		pair.resource.value + offset
 	console.log(take(given, 40))
 	let outer = Pair { task = start compute(), resource = Resource { value = 6 } }
-	console.log(run(() => {
-		let local = Pair { task = start compute(), resource = Resource { value = 7 } }
-		let value = local.resource.value
-		value + run(() => 0, local)
-	}, outer))
+	console.log(
+		run(() => {
+			let local = Pair { task = start compute(), resource = Resource { value = 7 } }
+			let value = local.resource.value
+			value + run(() => 0, local)
+		}, outer)
+	)
 }
 main()
 -- prints: drop 1

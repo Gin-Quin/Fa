@@ -5,7 +5,8 @@ async function read = (values: Array<Integer>): Integer => {
 	values.length
 }
 async function make = (values: Array<Integer>): Task<Integer> => start read(values)
-async function unwrap = (task: Task<Task<Integer>>): Task<Integer> throws Cancelled => try await task
+async function unwrap = (task: Task<Task<Integer>>): Task<Integer> throws Cancelled =>
+	try await task
 -- a local that may hold either of two tasks
 async function cancelEither = (flag: Boolean) => {
 	mutable values = [1, 2, 3]

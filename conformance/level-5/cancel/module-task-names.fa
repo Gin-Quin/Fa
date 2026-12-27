@@ -12,5 +12,5 @@ console.log(await first) -- prints: 5
 let sum = start compute(6)
 console.log(await sum) -- prints: 6
 let held = start compute(7)
-console.log(await held) -- prints: 7
+console.log(await held)                                             -- prints: 7
 console.log(await local(), member([1]), field(Holder { held = 2 })) -- prints: 1 1 2

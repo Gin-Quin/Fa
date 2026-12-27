@@ -4,10 +4,13 @@ function owns = (_task: Task<Integer>): Boolean => false
 async function stored = () => {
 	let tasks = [start compute(1)]
 	mutable kept: Array<Task<Integer>> = []
-	console.log(tasks.some((task) => {
-		kept.push(task) -- error: MEM002
-		false
-	}), kept.length)
+	console.log(
+		tasks.some((task) => {
+			kept.push(task) -- error: MEM002
+			false
+		})
+		kept.length
+	)
 }
 async function returned = () => {
 	let tasks = [start compute(1)]

@@ -2,8 +2,8 @@
 async function compute = (): Integer => 1
 let task = start compute()
 let other = start compute()
-console.log(task) -- error: E-STR-12
+console.log(task)     -- error: E-STR-12
 console.log("{task}") -- error: E-STR-12
 let optional: Task<Integer>? = start compute()
-console.log("{optional}") -- error: E-STR-12
+console.log("{optional}")    -- error: E-STR-12
 console.log(task.toString()) -- error: E-STR-12

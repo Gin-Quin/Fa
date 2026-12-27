@@ -5,8 +5,8 @@ async function upload = (scores: Array<Integer>): Integer => {
 }
 function spawn = (values: Array<Integer>): Task<Integer> => start upload(values)
 function mapAll = <Item, Result>(
-	items: Array<Item>,
-	transform: (item: Item) => Result,
+	items: Array<Item>
+	transform: (item: Item) => Result
 ): Array<Result> => {
 	mutable results: Array<Result> = []
 	for item in items {

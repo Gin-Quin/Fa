@@ -26,8 +26,7 @@ console.log(nested(good), nested(fail) catch _error => 99)
 -- prints: 3 99
 
 -- Errors declared by the callback type can be intercepted or rethrown.
-function handled = (action: () => Integer throws E): Integer =>
-	action() catch _error => 5
+function handled = (action: () => Integer throws E): Integer => action() catch _error => 5
 function rethrown = (action: () => Integer throws E): Integer throws E =>
 	action() catch error => throw error
 console.log(handled(fail), rethrown(fail) catch _error => 99)

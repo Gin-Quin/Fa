@@ -9,5 +9,5 @@ let resource = Resource { value = 7 }
 console.log([1, 2].map((other) => other + resource.value).sum()) -- prints: 17
 let holder = Holder { label = 10, task = start compute(4) }
 console.log([1].map((other) => other + holder.label).sum()) -- prints: 11
-console.log(await holder.task catch _ => 0) -- prints: 5
+console.log(await holder.task catch _ => 0)                 -- prints: 5
 -- prints: drop 7

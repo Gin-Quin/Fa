@@ -4,5 +4,5 @@ async function work = (label: String) => console.log("work", label)
 let first = start work("a")
 let second = start work("b")
 first.cancel()
-await second -- prints: work b
+await second                                          -- prints: work b
 await first catch _ => console.log("a was cancelled") -- prints: a was cancelled

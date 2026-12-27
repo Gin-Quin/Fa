@@ -34,8 +34,8 @@ export async function = () => {
 	let local = start launch(decorate, text)
 	let unchanged = start same(decorate, text)
 	let noise = [
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{suffix}",
-		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{suffix}",
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{suffix}"
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{suffix}"
 	]
 	console.log("{noise.length} {await declared}")
 	console.log(await synchronous)

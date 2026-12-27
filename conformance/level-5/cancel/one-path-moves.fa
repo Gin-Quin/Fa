@@ -6,11 +6,9 @@ async function count = (value: Integer, delay: Integer): Integer => {
 	console.log("computed", value)
 	value
 }
-async function keep = (task: Task<Integer>): Void =>
-	console.log("kept", await task catch _ => 0)
+async function keep = (task: Task<Integer>): Void => console.log("kept", await task catch _ => 0)
 function give = (_task: Task<Integer>): Void => console.log("given")
-function read = (value: { value: Integer }): Void =>
-	console.log("read", value.value)
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
 function own = (value: Holder): Void => console.log("own", value.value)
 async function main = (flag: Boolean): Void => {
 	let task = start count(1, 10)

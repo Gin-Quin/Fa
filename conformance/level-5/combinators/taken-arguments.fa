@@ -27,8 +27,8 @@ async function mapEntries = (): Integer => {
 	let map: Map<String, Array<Integer>> = [(key, values)]
 	map.get("a key longer than the inline storage of a string")?.length ?? 0
 }
-console.log(await fromField()) -- prints: 24
-console.log(await fromParameter([start compute(40)])) -- prints: 41
+console.log(await fromField())                               -- prints: 24
+console.log(await fromParameter([start compute(40)]))        -- prints: 41
 console.log(await fromBranch(true), await fromBranch(false)) -- prints: 6 8
-console.log(await anyOfLocal()) -- prints: 21
-console.log(await mapEntries()) -- prints: 3
+console.log(await anyOfLocal())                              -- prints: 21
+console.log(await mapEntries())                              -- prints: 3

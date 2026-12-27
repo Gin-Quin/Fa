@@ -1,9 +1,14 @@
 -- One call takes several fields of a value, or the value and a number read from it.
 type Holder = { tasks: Array<Task<Integer>>, more: Array<Task<Integer>>, count: Integer }
 async function compute = (value: Integer): Integer => value + 1
-function both = (first: Array<Task<Integer>>, second: Array<Task<Integer>>): Integer => first.length + second.length
+function both = (first: Array<Task<Integer>>, second: Array<Task<Integer>>): Integer =>
+	first.length + second.length
 function counted = (count: Integer, holder: Holder): Integer => count + holder.tasks.length
-let holder = Holder { tasks = [start compute(1)], more = [start compute(2), start compute(3)], count = 5 }
+let holder = Holder {
+	tasks = [start compute(1)]
+	more = [start compute(2), start compute(3)]
+	count = 5
+}
 console.log(both(holder.tasks, holder.more)) -- prints: 3
 let other = Holder { tasks = [start compute(1)], more = [], count = 5 }
 console.log(counted(other.count, other)) -- prints: 6

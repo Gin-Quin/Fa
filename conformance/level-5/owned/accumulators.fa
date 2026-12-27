@@ -1,6 +1,9 @@
 -- `reduce` gives its callback an accumulator that it owns, and takes the initial value.
 async function compute = (value: Integer): Integer => value + 1
 type Holder = { task: Task<Integer>, total: Integer }
-function step = (holder: Holder, item: Integer): Holder => Holder { task = holder.task, total = holder.total + item }
+function step = (holder: Holder, item: Integer): Holder => Holder {
+	task = holder.task
+	total = holder.total + item
+}
 let holder = [1, 2].reduce(step, Holder { task = start compute(1), total = 0 })
 console.log(await holder.task catch _ => 0, holder.total) -- prints: 2 3

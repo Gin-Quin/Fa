@@ -17,10 +17,7 @@ async function views = (): String => {
 console.log(await views())
 
 -- a number and a function value, given by value
-async function numbered = (
-	number: Integer,
-	shown: (number: Integer) => String,
-): Task<String> => {
+async function numbered = (number: Integer, shown: (number: Integer) => String): Task<String> => {
 	await Task.yield()
 	start do {
 		await Task.yield()
@@ -63,9 +60,9 @@ console.log(await changed())
 function member = (value: (String | Integer)?): Task<String> => start do {
 	await Task.yield()
 	when value is {
-		String => "s:{value}",
-		Integer => "i:{value}",
-		None => "none",
+		String => "s:{value}"
+		Integer => "i:{value}"
+		None => "none"
 	}
 }
 async function blocks = (): String => {

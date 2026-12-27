@@ -13,7 +13,7 @@ async function started = (value: Integer): Integer throws Failure => {
 	try await task
 }
 
-console.log(check(1) catch _ => 0) -- prints: 1
+console.log(check(1) catch _ => 0)                -- prints: 1
 console.log(check(-1) catch error => error.value) -- prints: -1
 console.log(started(-2) catch error => error.value)
 -- prints: started -2

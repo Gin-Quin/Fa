@@ -5,9 +5,9 @@ function trace = (label: String, value: Integer): Integer => {
 	value
 }
 async function add = (
-	first: Integer,
-	second: Integer = trace("second", 20),
-	third: Integer = second + trace("third", 1),
+	first: Integer
+	second: Integer = trace("second", 20)
+	third: Integer = second + trace("third", 1)
 ): Integer => {
 	console.log("body")
 	first + second + third

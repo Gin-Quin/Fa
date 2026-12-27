@@ -1,11 +1,16 @@
 -- A function that waits receives the inline array of its caller, through a function value too.
 function read = (items: InlineArray<String, 1>): String => "{items}"
-async function asyncAppend = <capacity: UInt32>(items: InlineArray<String, capacity>, pause: Boolean = true)
-	throws CapacityError mutates items.length => {
+async function asyncAppend = <capacity: UInt32>(
+	items: InlineArray<String, capacity>
+	pause: Boolean = true
+) throws CapacityError mutates items.length => {
 	if pause { await Task.yield() }
 	try items.push("async")
 }
-async function invoke = (items: InlineArray<String, 1>, callback: async (InlineArray<String, 1>) => String): String => {
+async function invoke = (
+	items: InlineArray<String, 1>
+	callback: async (InlineArray<String, 1>) => String
+): String => {
 	await callback(items)
 }
 let syncItems: InlineArray<String, 1> = ["sync"]

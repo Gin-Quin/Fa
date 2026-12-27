@@ -11,20 +11,17 @@ async function count = (value: Integer): Integer => {
 	value
 }
 function hold = <Item>(_value: Item): Void => console.log("held")
-function read = (value: { value: Integer }): Void =>
-	console.log("read", value.value)
+function read = (value: { value: Integer }): Void => console.log("read", value.value)
 function own = (value: Holder): Void => console.log("own", value.value)
 function wrapRead = (value: Holder): Void => read(value)
 function wrapBlock = (value: Holder): Void => {
 	read(value)
 	console.log("after")
 }
-function applyUnion = (
-	callback: (value: Task<Integer> | Resource) => Void,
-	value: Integer,
-): Void => callback(Resource { value = value })
+function applyUnion = (callback: (value: Task<Integer> | Resource) => Void, value: Integer): Void =>
+	callback(Resource { value })
 async function applyHolder = (callback: (value: Holder) => Void, value: Integer): Void =>
-	callback(Holder { value = value, task = start count(value) })
+	callback(Holder { value, task = start count(value) })
 function wrapGeneric = (value: Task<Integer> | Resource): Void => hold(value)
 async function locals = (): Void => {
 	let task = start count(8)

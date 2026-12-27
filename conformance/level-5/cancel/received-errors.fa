@@ -1,9 +1,9 @@
 -- Any other task was received: code that the function does not see may have cancelled it.
 type Holder = { task: Task<Integer> }
 async function compute = (value: Integer): Integer => value * 2
-async function parameter = (task: Task<Integer>): Integer => await task -- error: E-ERR-3
-async function field = (holder: Holder): Integer => await holder.task -- error: E-ERR-3
-async function pattern = ({ task }: Holder): Integer => await task -- error: E-ERR-3
+async function parameter = (task: Task<Integer>): Integer => await task     -- error: E-ERR-3
+async function field = (holder: Holder): Integer => await holder.task       -- error: E-ERR-3
+async function pattern = ({ task }: Holder): Integer => await task          -- error: E-ERR-3
 async function value = (make: () => Task<Integer>): Integer => await make() -- error: E-ERR-3
 async function variable = (): Integer => {
 	mutable task = start compute(1)

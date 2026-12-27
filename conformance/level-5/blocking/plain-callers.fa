@@ -11,4 +11,4 @@ async function tick = () => console.log("tick")
 
 let ticking = start tick()
 console.log(await report()) -- prints: item 1, item 2
-await ticking -- prints: tick
+await ticking               -- prints: tick

@@ -8,8 +8,8 @@ async function starter = () => {
 
 let task = start report("first")
 console.log(await double(21)) -- prints: 42
-await starter() -- prints: after the start
-console.log("still here") -- prints: still here
+await starter()               -- prints: after the start
+console.log("still here")     -- prints: still here
 await task
 -- prints: first
 await Task.yield()

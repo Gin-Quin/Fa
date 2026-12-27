@@ -59,7 +59,12 @@ async function local = (): Integer => {
 	let tripled = start twice(2)
 	let tasks = start gather(doubled, tripled)
 	console.log(clobber(5))
-	(await direct) + (await indirect) + (await owned) + (await start read(held, 4)) + (await tasks) + (await valued)
+	(await direct)
+		+ (await indirect)
+		+ (await owned)
+		+ (await start read(held, 4))
+		+ (await tasks)
+		+ (await valued)
 }
 console.log(await local())
 console.log("end", kept.value, other.value)

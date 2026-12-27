@@ -72,10 +72,10 @@ async function main = () => {
 	-- the task given to `replace` ends in the call
 	let next = replace(start upload(values))
 	values.push(5)
-	console.log(await next) -- prints: 7
+	console.log(await next)                         -- prints: 7
 	console.log(await finish(start upload(values))) -- prints: 5
 	values.push(6)
-	console.log(values.length) -- prints: 6
+	console.log(values.length)                                       -- prints: 6
 	console.log(absent()?.run(cancelThenGrow()) ?? cancelThenGrow()) -- prints: 4
 	-- a field of a call's reference result is not a temporary
 	let holders = [Holder { values = [1, 2, 3] }]

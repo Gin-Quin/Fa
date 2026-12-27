@@ -28,9 +28,8 @@ console.log("maybe", maybe(present), maybe(none), read(other))
 
 type Small = { item: Short | Integer }
 type Big = { item: Long | Integer }
-function nested = (box: Small): Integer =>
-	if box.item is Short { box.item.value } else { 0 }
-let box = Big { item = item }
+function nested = (box: Small): Integer => if box.item is Short { box.item.value } else { 0 }
+let box = Big { item }
 let second = Big { item = number }
 console.log("nested", nested(box), nested(second))
 let stored: Small = box
@@ -43,7 +42,7 @@ type Entry = { item: (Long | Integer)?, count: Integer }
 function change = (box: Label) mutates box.count => {
 	box.count = read(box.item)
 }
-mutable record = Entry { item = item, count = 0 }
+mutable record = Entry { item, count = 0 }
 change(record)
 if record.item is Long { console.log("sibling", record.count, record.item.first) }
 record.item = none
@@ -64,7 +63,7 @@ if record.item is Long { console.log("awaited", prepared.count, record.item.firs
 
 type Pending = { item: Long | Integer, pending: Task<Void> }
 async function later = () => { await Task.yield() }
-let pending = Pending { item = item, pending = start later() }
+let pending = Pending { item, pending = start later() }
 console.log("reader", nested(box = pending))
 await pending.pending catch _ => {}
 -- prints: reader 42

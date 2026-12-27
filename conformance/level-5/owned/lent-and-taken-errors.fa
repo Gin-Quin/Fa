@@ -2,9 +2,11 @@
 type Holder = {
 	tasks: Array<Task<Integer>>
 	values: Array<Integer>
-	function count = (self, tasks: Array<Task<Integer>>): Integer => self.tasks.length + tasks.length
+	function count = (self, tasks: Array<Task<Integer>>): Integer =>
+		self.tasks.length + tasks.length
 }
-function read = (values: Array<Integer>, holder: Holder): Integer => values.length + holder.tasks.length
+function read = (values: Array<Integer>, holder: Holder): Integer =>
+	values.length + holder.tasks.length
 function borrowedField = (holder: Holder): Integer => {
 	read(holder.values, holder) -- error: REF013
 }

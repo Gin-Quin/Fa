@@ -17,5 +17,5 @@ async function run = (first: Boolean, second: Boolean): Array<Integer | String> 
 }
 
 console.log(await run(false, false)) -- prints: [1, "one"]
-console.log(await run(true, false)) -- prints: ["first"]
-console.log(await run(false, true)) -- prints: ["second"]
+console.log(await run(true, false))  -- prints: ["first"]
+console.log(await run(false, true))  -- prints: ["second"]

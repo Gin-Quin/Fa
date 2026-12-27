@@ -36,12 +36,12 @@ async function taken = (): Array<Integer> => {
 	await Task.all(other) catch _ => [-1]
 }
 async function main = () => {
-	console.log(await parenthesized()) -- prints: [2]
+	console.log(await parenthesized())      -- prints: [2]
 	console.log(await parenthesizedField()) -- prints: [3]
-	console.log(await eachBranch(true)) -- prints: [4]
-	console.log(await eachBranch(false)) -- prints: []
-	console.log(await narrowedOptional()) -- prints: [5]
-	console.log(await popped()) -- prints: [6]
-	console.log(await taken()) -- prints: [7]
+	console.log(await eachBranch(true))     -- prints: [4]
+	console.log(await eachBranch(false))    -- prints: []
+	console.log(await narrowedOptional())   -- prints: [5]
+	console.log(await popped())             -- prints: [6]
+	console.log(await taken())              -- prints: [7]
 }
 await main()

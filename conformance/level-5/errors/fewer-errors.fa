@@ -5,12 +5,14 @@ type Step = (value: Integer) => Integer throws Failure
 type Pending = Task<Integer> throws Failure
 type Holder = { run: Step, task: Task<Integer> throws Failure }
 
-function check = (value: Integer): Integer throws Failure => if value %% 2 == 1 { throw Failure.Odd { value = value } } else { value }
+function check = (value: Integer): Integer throws Failure =>
+	if value %% 2 == 1 { throw Failure.Odd { value } } else { value }
 function double = (value: Integer): Integer => value * 2
 function apply = (step: Step, value: Integer): Integer => step(value) catch error => -1
 function pick = (flag: Boolean): Step => if flag { check } else { double }
 async function compute = (value: Integer): Integer => value + 1
-async function fail = (value: Integer): Integer throws Failure => if value > 0 { throw Failure.Odd { value = value } } else { value }
+async function fail = (value: Integer): Integer throws Failure =>
+	if value > 0 { throw Failure.Odd { value } } else { value }
 function accept = (task: Pending): Pending => task
 async function wait = (task: Pending): Integer => await task catch error => -1
 function give = (): Pending => start compute(1)

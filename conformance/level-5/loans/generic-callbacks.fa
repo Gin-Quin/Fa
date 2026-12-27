@@ -6,8 +6,8 @@ async function upload = (scores: Array<Integer>): Integer => {
 }
 -- generic helpers calling a function-value parameter in a loop
 function mapAll = <Item, Result>(
-	items: Array<Item>,
-	transform: (item: Item) => Result,
+	items: Array<Item>
+	transform: (item: Item) => Result
 ): Array<Result> => {
 	mutable results: Array<Result> = []
 	for item in items {
@@ -16,9 +16,9 @@ function mapAll = <Item, Result>(
 	results
 }
 function lastMade = <Item, Result>(
-	items: Array<Item>,
-	transform: (item: Item) => Result,
-	fallback: Result,
+	items: Array<Item>
+	transform: (item: Item) => Result
+	fallback: Result
 ): Result => {
 	mutable last = fallback
 	for item in items {
@@ -26,13 +26,10 @@ function lastMade = <Item, Result>(
 	}
 	last
 }
-console.log(mapAll([[1], [2, 3]], (row) => row.length)) -- prints: [1, 2]
+console.log(mapAll([[1], [2, 3]], (row) => row.length))  -- prints: [1, 2]
 console.log(lastMade([1, 2], (number) => number * 2, 0)) -- prints: 4
 -- a pending task of the function, while the loop gives its items away
-async function eachPending = <Item>(
-	items: Array<Item>,
-	visit: (item: Item) => Void,
-): Integer => {
+async function eachPending = <Item>(items: Array<Item>, visit: (item: Item) => Void): Integer => {
 	mutable scores = [1]
 	let task = start upload(scores)
 	for item in items {

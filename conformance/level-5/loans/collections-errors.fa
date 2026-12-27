@@ -84,12 +84,8 @@ async function fieldStored = () => {
 }
 -- a collection of the block given to a function that keeps it
 mutable kept: Array<Array<Task<Integer>>> = []
-function keep = (tasks: Array<Task<Integer>>): Void
-	mutates kept
-=> kept.push(tasks)
-async function keptCollection = ()
-	mutates kept
-=> {
+function keep = (tasks: Array<Task<Integer>>): Void mutates kept => kept.push(tasks)
+async function keptCollection = () mutates kept => {
 	let scores = [1, 2, 3]
 	do {
 		mutable inner: Array<Task<Integer>> = []
@@ -99,12 +95,8 @@ async function keptCollection = ()
 }
 -- a task of the block given to a function that may keep it
 mutable keptTasks: Array<Task<Integer>> = []
-function keepTask = (task: Task<Integer>): Void
-	mutates keptTasks
-=> keptTasks.push(task)
-async function keptTask = ()
-	mutates keptTasks
-=> {
+function keepTask = (task: Task<Integer>): Void mutates keptTasks => keptTasks.push(task)
+async function keptTask = () mutates keptTasks => {
 	let scores = [1, 2, 3]
 	do {
 		let task = start upload(scores) -- error: CONC018
@@ -141,9 +133,7 @@ async function takenByFunction = () => {
 }
 -- a temporary given to a keeping call is not placed by a later name
 --
-async function temporaryKept = ()
-	mutates keptTasks
-=> {
+async function temporaryKept = () mutates keptTasks => {
 	let scores = [1, 2, 3]
 	keepTask(start upload(scores)) -- error: CONC018
 	let other = [1]

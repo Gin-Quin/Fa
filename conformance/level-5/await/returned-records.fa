@@ -33,10 +33,10 @@ function failedObject = (text: String): Data throws ParseError => Data {
 	text = "first field {text} with an owned payload beyond the inline limit"
 	value = try Integer.parse(text)
 }
-function failedTuple = (text: String): Tuple<String, Integer> throws ParseError => (
-	"first tuple item {text} with an owned payload beyond the inline limit",
-	try Integer.parse(text)
-)
+function failedTuple = (text: String): Tuple<String, Integer> throws ParseError =>
+	("first tuple item {text} with an owned payload beyond the inline limit", try Integer.parse(
+		text
+	))
 for 0..100 {
 	assert (failedObject("bad") catch error => make(-1)).value == -1
 	assert (failedTuple("bad") catch error => ("failed", -1))[1] == -1
@@ -88,8 +88,13 @@ type EarlyNode = { value: Integer, next: EarlyNode? }
 function makeEarly = (n: Integer): EarlyNode => if n > 0 {
 	EarlyNode { value = n, next = makeEarly(n - 1) }
 } else { EarlyNode { value = 0 } }
-function detachedValue = (node: EarlyNode?): EarlyNode => EarlyNode { value = (node?.value ?? 0) + 10 }
-function composed = (n: Integer): EarlyNode => EarlyNode { value = n, next = detachedValue(makeEarly(n)) }
+function detachedValue = (node: EarlyNode?): EarlyNode => EarlyNode {
+	value = (node?.value ?? 0) + 10
+}
+function composed = (n: Integer): EarlyNode => EarlyNode {
+	value = n
+	next = detachedValue(makeEarly(n))
+}
 for 0..100 {
 	assert (composed(3).next?.value ?? 0) == 13
 }

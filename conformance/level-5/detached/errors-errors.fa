@@ -6,7 +6,7 @@ async function check = (value: Integer): Integer throws Failure => {
 }
 async function run = () => {
 	start check(1) -- error: CONC016
-	start do { -- error: CONC016
+	start do {     -- error: CONC016
 		console.log(try await check(2))
 	}
 	start do {

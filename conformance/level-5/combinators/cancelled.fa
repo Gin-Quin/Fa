@@ -12,16 +12,20 @@ async function tasks = (): Array<Task<Integer>> => {
 	[start load(1), second]
 }
 
-console.log(await Task.all(await tasks()) catch error => {
-	console.log("all", error)
-	[]
-})
+console.log(
+	await Task.all(await tasks()) catch error => {
+		console.log("all", error)
+		[]
+	}
+)
 -- prints: all Cancelled
 -- prints: []
-console.log(await Task.any(await tasks()) catch error => {
-	console.log("any", error)
-	0
-})
+console.log(
+	await Task.any(await tasks()) catch error => {
+		console.log("any", error)
+		0
+	}
+)
 -- prints: any Cancelled
 -- prints: 0
 let outcomes = await Task.settled(await tasks())
@@ -29,10 +33,12 @@ for outcome in outcomes { console.log(if outcome is Integer { outcome } else { "
 -- prints: 1
 -- prints: cancelled
 let empty: Array<Task<Integer>> = []
-console.log(await Task.any(empty) catch error => {
-	console.log("empty", error)
-	0
-})
+console.log(
+	await Task.any(empty) catch error => {
+		console.log("empty", error)
+		0
+	}
+)
 -- prints: empty Cancelled
 -- prints: 0
 let settled: Array<Task<Integer>> = []

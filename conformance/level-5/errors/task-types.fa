@@ -15,7 +15,7 @@ async function read = (task: Task<Integer> throws First | Second): String => {
 	"value {value}"
 }
 
-console.log(await read(start compute(1))) -- prints: value 1
+console.log(await read(start compute(1)))  -- prints: value 1
 console.log(await read(start compute(-1))) -- prints: first
 let task: Task<Integer> throws First | Second = start compute(2)
 task.cancel()

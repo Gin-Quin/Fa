@@ -1,7 +1,7 @@
 -- A generic function that copies its values, or gives away what it borrows, refuses tasks.
 async function compute = (value: Integer): Integer => value + 1
 type Reader = () => Integer
-function same = <Item>(item: Item): Item => item -- error: MEM002
+function same = <Item>(item: Item): Item => item           -- error: MEM002
 function duplicate = <Item>(item: Item): Item => copy item -- error: MEM003
 function gather = <Item>(items: Array<Item>): Array<Item> => {
 	mutable copied: Array<Item> = []
@@ -18,7 +18,7 @@ function payloads = <Item>(choice: Choice<Item>): Array<Item> => when choice is 
 	Choice<Item>.Some as value => [value.item] -- error: MEM002
 	Choice<Item>.Empty => []
 }
-function pair = <Item>(item: Item): Array<Item> => [item] -- error: MEM002
+function pair = <Item>(item: Item): Array<Item> => [item]                   -- error: MEM002
 function counter = <Item>(items: Array<Item>): Reader => () => items.length -- error: MEM003
 function count = <Item>(items: Array<Item>): Integer => items.length
 console.log(await same(start compute(1)) catch _ => 0)

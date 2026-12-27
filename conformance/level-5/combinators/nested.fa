@@ -9,5 +9,8 @@ let pairs = await Task.all([
 	Task.all([start compute(3)])
 ])
 console.log(pairs) -- prints: [[2, 4], [6]]
-let fastest = await Task.any([Task.all([start compute(4)]), Task.all([start compute(5), start compute(6)])])
+let fastest = await Task.any([
+	Task.all([start compute(4)])
+	Task.all([start compute(5), start compute(6)])
+])
 console.log(fastest) -- prints: [8]

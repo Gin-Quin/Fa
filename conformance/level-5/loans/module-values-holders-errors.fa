@@ -14,7 +14,7 @@ async function keptInArgument = () mutates total => {
 	mutable tasks: Array<Task<Void>> = []
 	add(tasks)
 	console.log(total) -- error: REF013
-	total = 3 -- error: REF013
+	total = 3          -- error: REF013
 }
 
 async function keptInReceiver = () mutates total => {

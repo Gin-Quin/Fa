@@ -5,7 +5,8 @@ async function log = (message: String) requires logger: Logger mutates logger.li
 	logger.lines += 1
 	console.log(logger.prefix, message)
 }
-function starting = (message: String): Task<Void> requires logger: Logger mutates logger.lines => start log(message)
+function starting = (message: String): Task<Void> requires logger: Logger mutates logger.lines =>
+	start log(message)
 async function run = () => {
 	mutable first = Logger { prefix = "first", lines = 0 }
 	provide Logger = first

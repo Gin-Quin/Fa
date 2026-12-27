@@ -8,9 +8,13 @@ async function count = (point: Point): Integer => {
 
 function make = (point: Point): Task<Integer> => start count(point)
 function direct = (point: Point): Task<Integer> => make(point)
-function pass = (point: Point, maker: (point: Point) => Task<Integer>): Task<Integer> => maker(point)
+function pass = (point: Point, maker: (point: Point) => Task<Integer>): Task<Integer> =>
+	maker(point)
 
-async function suspended = (point: Point, maker: (point: Point) => Task<Integer>): Task<Integer> => {
+async function suspended = (
+	point: Point
+	maker: (point: Point) => Task<Integer>
+): Task<Integer> => {
 	await Task.yield()
 	maker(point)
 }

@@ -39,7 +39,9 @@ console.log(await labeled(Labeled { task = start compute(6), label = "given" }) 
 -- a field the pattern doesn't bind is dropped by the function
 type Unbound = { kept: Task<Integer>, dropped: Task<Integer> }
 function keepOne = ({ kept }: Unbound): Task<Integer> => kept
-console.log(await keepOne(Unbound { kept = start compute(9), dropped = start compute(10) }) catch _ => 0) -- prints: 10
+console.log(
+	await keepOne(Unbound { kept = start compute(9), dropped = start compute(10) }) catch _ => 0
+) -- prints: 10
 
 -- a binding read, then moved at its last use
 function readThenKeep = ({ tasks }: Holder): Array<Task<Integer>> => {

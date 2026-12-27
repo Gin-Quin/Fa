@@ -5,7 +5,10 @@ type Pair = { task: Task<Integer>, resource: Resource }
 type Holder = { pair: Pair, other: Resource }
 function run = (read: () => Integer, pair: Pair): Integer => read() + pair.resource.value
 function runAfter = (pair: Pair, read: () => Integer): Integer => read() + pair.resource.value
-function make = (value: Integer): Pair => Pair { task = start compute(), resource = Resource { value } }
+function make = (value: Integer): Pair => Pair {
+	task = start compute()
+	resource = Resource { value }
+}
 function lambdaBefore = (): Integer => {
 	let pair = make(1)
 	run(() => pair.resource.value, pair) -- error: MEM002

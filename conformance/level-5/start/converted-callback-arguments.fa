@@ -51,14 +51,14 @@ console.log(await counted(bump))
 async function member = (value: (String | Integer)?): String => {
 	await Task.yield()
 	when value is {
-		String => "s:{value}",
-		Integer => "i:{value}",
-		None => "none",
+		String => "s:{value}"
+		Integer => "i:{value}"
+		None => "none"
 	}
 }
 async function unions = (
-	callback: async (value: (String | Integer)?) => String?,
-	union: async (value: String | Integer) => String?,
+	callback: async (value: (String | Integer)?) => String?
+	union: async (value: String | Integer) => String?
 ): String => {
 	let texts = ["a0", "a1", "a2"]
 	mutable tasks: Array<Task<String?>> = []

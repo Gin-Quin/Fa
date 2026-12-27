@@ -27,7 +27,7 @@ async function changeLater = (...all: Holder): Integer mutates all => {
 	}
 	all.length
 }
-function make = (value: Integer): Holder => Holder { resource = Resource { value = value }, values = [] }
+function make = (value: Integer): Holder => Holder { resource = Resource { value }, values = [] }
 let reader: Reader = count
 let numbers = [3, 4, 5]
 console.log(reader(1, 2), reader(), reader(...numbers, 6))
@@ -35,7 +35,12 @@ let changer: Changer = changeAll
 mutable first = make(1)
 mutable many = [make(2), make(3)]
 changer(first, many[0], many[1])
-console.log(first.resource.value, first.values.length, many[1].resource.value, many[1].values.length)
+console.log(
+	first.resource.value
+	first.values.length
+	many[1].resource.value
+	many[1].values.length
+)
 let failing: Failing = changeThenFail
 failing(first, many[0]) catch _error => console.log("failed")
 console.log(first.values.length, many[0].values.length)

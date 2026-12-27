@@ -1,0 +1,22 @@
+-- The locals of a `do` end before the value that it gives, also when nothing follows it.
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function last = (flag: Boolean) => {
+	let _held: Resource? = do {
+		let _inner = Resource { value = 1 }
+		if flag { Resource { value = 2 } } else { none }
+	}
+}
+function middle = (flag: Boolean) => {
+	let _held: Resource? = do {
+		let _inner = Resource { value = 1 }
+		if flag { Resource { value = 2 } } else { none }
+	}
+	console.log("after")
+}
+last(true)
+middle(true)
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 1
+-- prints: after
+-- prints: drop 2

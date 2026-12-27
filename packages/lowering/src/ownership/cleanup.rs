@@ -138,6 +138,12 @@ struct Ends<'a> {
 	lent: &'a [bool],
 }
 
+impl Ends<'_> {
+	fn has(&self, local: LocalId) -> bool {
+		self.destructors[local.index()].is_some() || self.lent[local.index()]
+	}
+}
+
 impl Plans<'_> {
 	fn destructor(&mut self, ty: Type) -> Option<FunctionId> {
 		self.remainder(ty, None)
@@ -178,6 +184,8 @@ impl Plans<'_> {
 	fn block(&mut self, block: &mut Block, ends: Ends<'_>, sites: &mut std::vec::IntoIter<Site>) {
 		let mut statements = mem::take(&mut block.statements).into_iter();
 		let out = &mut block.statements;
+		// The locals of this block that its end drops, in the order of their declarations.
+		let mut kept = Vec::new();
 		while let Some(mut statement) = statements.next() {
 			match &mut statement {
 				Statement::If {
@@ -232,18 +240,21 @@ impl Plans<'_> {
 			if let Some((local, destructor)) = declared.zip(destructor) {
 				out.push(Statement::Defer { local, destructor });
 			}
+			kept.extend(declared.filter(|&local| ends.has(local)));
 			// The end of the block drops the last registration first.
-			if destructor.is_some() || !statements.as_slice().is_empty() {
-				for &local in &site.ends {
-					let destructor = ends.destructors[local.index()];
-					if destructor.is_some() || ends.lent[local.index()] {
-						out.push(Statement::Drop {
-							local,
-							destructor,
-							conditional: true,
-						});
-					}
+			let mut last = kept
+				.iter()
+				.rev()
+				.skip_while(|local| site.ends.contains(local));
+			if !statements.as_slice().is_empty() || last.any(|local| site.ends.contains(local)) {
+				for &local in site.ends.iter().filter(|&&local| ends.has(local)) {
+					out.push(Statement::Drop {
+						local,
+						destructor: ends.destructors[local.index()],
+						conditional: true,
+					});
 				}
+				kept.retain(|local| !site.ends.contains(local));
 			}
 			let added = out.len() - after;
 			let beside = site.beside();

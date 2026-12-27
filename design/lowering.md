@@ -393,7 +393,7 @@ A type that contains resources gets one generated destructor, `%cleanup`, which 
 
 **An `await`** takes the task from its place. The builder borrows the handle, waits, then reads its outcome. The pass treats this read as the move of the whole place, which stays where it is.
 
-**The end of a scope.** A block that ends with the declaration of an owner [drops the locals that the lowering flattened into it](../packages/lowering/src/ownership/cleanup.rs) before this owner starts to exist.
+**The end of a scope.** The end of a block drops its last local first. A local that the lowering flattened into the block, like one of a `do`, can end before another that stays: the block then [drops it explicitly](../packages/lowering/src/ownership/cleanup.rs), even after its last statement.
 
 ### Loans of tasks
 

@@ -473,10 +473,13 @@ impl Analysis<'_> {
 
 	fn taken_with(&self, owner: &Place, lent: Place, span: SourceSpan) -> Diagnostic {
 		let owner = places::name(self.function, owner);
+		let is_unique = self.category(&lent, None) == Category::Unique;
 		let lent = places::name(self.function, &lent);
-		let message = format!(
-			"The call takes `{owner}`, so it can't use `{lent}` too. Give it a copy (`copy {lent}`)"
-		);
+		let advice = match is_unique {
+			true => "Read what it needs before the call".to_owned(),
+			false => format!("Give it a copy (`copy {lent}`)"),
+		};
+		let message = format!("The call takes `{owner}`, so it can't use `{lent}` too. {advice}");
 		Diagnostic::error(message, span).with_code(codes::ARGUMENT_ALIAS)
 	}
 

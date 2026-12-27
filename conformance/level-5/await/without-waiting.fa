@@ -1,0 +1,16 @@
+-- An awaited call that never waits is a plain call: no other task runs meanwhile.
+async function double = (value: Integer): Integer => value * 2
+async function report = (label: String) => console.log(label)
+async function starter = () => {
+	start report("task")
+	console.log("after the start")
+}
+
+let task = start report("first")
+console.log(await double(21)) -- prints: 42
+await starter()               -- prints: after the start
+console.log("still here")     -- prints: still here
+await task
+-- prints: first
+await Task.yield()
+-- prints: task

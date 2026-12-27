@@ -1,0 +1,45 @@
+-- A cancelled task counts as an error of each combination. An empty array gives an empty
+-- result, and `Cancelled` for `Task.any`.
+use { sleep } = std.time
+
+async function load = (value: Integer): Integer => {
+	await sleep(1)
+	value
+}
+async function tasks = (): Array<Task<Integer>> => {
+	let second = start load(2)
+	second.cancel()
+	[start load(1), second]
+}
+
+console.log(
+	await Task.all(await tasks()) catch error => {
+		console.log("all", error)
+		[]
+	}
+)
+-- prints: all Cancelled
+-- prints: []
+console.log(
+	await Task.any(await tasks()) catch error => {
+		console.log("any", error)
+		0
+	}
+)
+-- prints: any Cancelled
+-- prints: 0
+let outcomes = await Task.settled(await tasks())
+for outcome in outcomes { console.log(if outcome is Integer { outcome } else { "cancelled" }) }
+-- prints: 1
+-- prints: cancelled
+let empty: Array<Task<Integer>> = []
+console.log(
+	await Task.any(empty) catch error => {
+		console.log("empty", error)
+		0
+	}
+)
+-- prints: empty Cancelled
+-- prints: 0
+let settled: Array<Task<Integer>> = []
+console.log((await Task.settled(settled)).length) -- prints: 0

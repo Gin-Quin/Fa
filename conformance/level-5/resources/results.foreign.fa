@@ -1,0 +1,42 @@
+-- The result of a task belongs to who awaits it. Without an `await`, it is destroyed when the
+-- task is cancelled or leaves its scope.
+type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
+async function make = (id: String): Handle => {
+	console.log("make", id)
+	Handle { id }
+}
+async function taken = () => {
+	let task = start make("taken")
+	let handle = await task
+	console.log("has", handle.id)
+}
+async function cancelled = () => {
+	let task = start make("cancelled")
+	await Task.yield()
+	console.log("ended")
+	task.cancel()
+	console.log("after")
+}
+async function left = () => {
+	let _task = start make("left")
+	await Task.yield()
+	console.log("leaving")
+}
+
+await taken()
+-- prints: make taken
+-- prints: has taken
+-- prints: drop taken
+await cancelled()
+-- prints: make cancelled
+-- prints: ended
+-- prints: drop cancelled
+-- prints: after
+await left()
+-- prints: make left
+-- prints: leaving
+-- prints: drop left
+await start make("discarded")
+-- prints: make discarded
+-- prints: drop discarded
+console.log("end") -- prints: end

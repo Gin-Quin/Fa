@@ -1,0 +1,32 @@
+-- The places of a task are free once it ends: awaited, cancelled, replaced or out of scope.
+use { sleep } = std.time
+
+async function show = (scores: Array<Integer>) => {
+	await Task.yield()
+	console.log("show", scores)
+}
+async function run = () => {
+	mutable scores = [1]
+	let first = start show(scores)
+	await first
+	scores.push(2)
+	let second = start show(scores)
+	second.cancel()
+	scores.push(3)
+	do {
+		let _third = start show(scores)
+		console.log("inner", scores.length)
+	}
+	scores.push(4)
+	mutable fourth = start show(scores)
+	fourth = start show([9])
+	scores.push(5)
+	await fourth catch _ => {}
+	console.log("end", scores)
+}
+
+await run()
+-- prints: show [1]
+-- prints: inner 3
+-- prints: show [9]
+-- prints: end [1, 2, 3, 4, 5]

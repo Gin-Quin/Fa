@@ -1,0 +1,21 @@
+-- A detached task cannot start while the program destroys its module values.
+async function work = (label: String) => console.log("work", label)
+type Handle = {
+	id: String
+	function destroy = (self) => {
+		console.log("drop", self.id)
+		start work(self.id)
+	}
+}
+let shared = Handle { id = "module" }
+do {
+	let _local = Handle { id = "local" }
+}
+console.log("end", shared.id)
+-- prints: drop local
+-- prints: end module
+-- prints: work local
+-- prints: drop module
+-- stderr: stop: a detached task cannot start here
+-- stderr:   at start-while-closing.foreign.fa:7:3
+-- exit: 101

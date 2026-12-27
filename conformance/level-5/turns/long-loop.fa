@@ -1,0 +1,16 @@
+-- A loop of async code lets the other tasks run when its turn lasts. Without it, the first loop
+-- would never end.
+mutable stopped = false
+async function stop = () mutates stopped => {
+	stopped = true
+}
+async function spin = (): String => {
+	mutable rounds = 0
+	while not stopped { rounds = (rounds + 1) %% 1000 }
+	"spun"
+}
+
+let spinning = start spin()
+let stopping = start stop()
+console.log(await spinning) -- prints: spun
+await stopping

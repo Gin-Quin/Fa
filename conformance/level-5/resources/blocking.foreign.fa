@@ -1,0 +1,21 @@
+-- In a blocking call a started task runs at once, so its values are destroyed at once.
+type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
+async function work = (id: String): Handle => {
+	let _own = Handle { id = "own " + id }
+	await Task.yield()
+	Handle { id }
+}
+async function run = () => {
+	let _task = start work("a")
+	console.log("started")
+	let handle = await start work("b")
+	console.log("has", handle.id)
+}
+
+run()
+-- prints: drop own a
+-- prints: started
+-- prints: drop own b
+-- prints: has b
+-- prints: drop b
+-- prints: drop a

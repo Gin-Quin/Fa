@@ -1,0 +1,23 @@
+-- A stop in one task ends the program at once: no other task goes on, and none begins.
+async function work = (label: String) => console.log("never", label)
+async function halfway = () => {
+	console.log("halfway")
+	await Task.yield()
+	await Task.yield()
+	console.log("never")
+}
+function check = (value: Integer) => { assert value > 0 }
+
+start halfway()
+await Task.yield()
+let _kept = start work("kept")
+start work("detached")
+console.log("entry")
+check(0)
+-- prints: halfway
+-- prints: entry
+-- exit: 101
+-- stderr: stop: assertion failed: value > 0
+-- stderr:   left: 0
+-- stderr:   right: 0
+-- stderr:   at stops.fa:9:40

@@ -1,0 +1,17 @@
+-- The result of an awaited call that can fail belongs to the caller. `catch` can leave the function.
+type Failure = Errors { Failed }
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function later = (value: Integer): Resource throws Failure => {
+	if value > 5 { throw Failure.Failed }
+	Resource { value }
+}
+function show = (resource: Resource) => console.log("show", resource.value)
+async function run = (value: Integer) => {
+	show(await later(value) catch _ => return)
+	console.log("shown")
+}
+await run(2)
+await run(7)
+-- prints: show 2
+-- prints: drop 2
+-- prints: shown

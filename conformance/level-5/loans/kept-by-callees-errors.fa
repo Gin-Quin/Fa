@@ -1,0 +1,23 @@
+-- A call that keeps a task in a module value leaves the changes of this task to come.
+-- a callee keeping a task in a module value: the caller's task changes
+-- what the call's effects change until the end
+mutable total = 0
+mutable kept: Array<Task<Void>> = []
+async function increment = () mutates total => { total += 1 }
+function spawnKept = (): Void mutates total, kept => { kept.push(start increment()) }
+async function keptFactory = () mutates total, kept => {
+	spawnKept()
+	console.log(total) -- error: REF013
+}
+-- through a function value
+async function keptThroughValue = () mutates total, kept => {
+	let keep = spawnKept
+	keep()
+	console.log(total) -- error: REF013
+}
+-- through a callback given to a declared function
+function callIt = (run: () => Void): Void => run()
+async function keptByCallback = () mutates total, kept => {
+	callIt(() => spawnKept())
+	console.log(total) -- error: REF013
+}

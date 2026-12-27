@@ -1,0 +1,19 @@
+-- A detached task cannot take a reference parameter, nor a requirement of its starter.
+type Item = { id: Integer, name: String }
+async function rename = (items: Array<Item>, item: Item in items): String =>
+	items.length.toString() + item.name
+async function show = (label: String) requires prefix: { text: String } =>
+	console.log(prefix.text, label)
+async function reference = () => {
+	let items = [Item { id = 1, name = "a" }]
+	use first = items[0]
+	start rename(items, first) -- error: CONC017
+}
+async function requirement = () => {
+	provide { text: String } = { text = "a" }
+	start show("b") -- error: CONC017
+}
+async function requirement_in_block = () => {
+	provide { text: String } = { text = "a" }
+	start do { await show("b") } -- error: CONC017
+}

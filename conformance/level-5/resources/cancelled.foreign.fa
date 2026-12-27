@@ -1,0 +1,27 @@
+-- A cancelled task destroys what it holds, from the last value to the first, before `cancel()`
+-- returns.
+type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
+async function inner = () => {
+	let _third = Handle { id = "third" }
+	for round in 0..3 {
+		let _fourth = Handle { id = "fourth {round}" }
+		await Task.yield()
+	}
+}
+async function outer = () => {
+	let _first = Handle { id = "first" }
+	let _second = Handle { id = "second" }
+	await inner()
+	console.log("never")
+}
+
+let task = start outer()
+await Task.yield()
+await Task.yield()
+-- prints: drop fourth 0
+task.cancel()
+-- prints: drop fourth 1
+-- prints: drop third
+-- prints: drop second
+-- prints: drop first
+console.log("cancelled") -- prints: cancelled

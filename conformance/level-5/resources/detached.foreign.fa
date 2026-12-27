@@ -1,0 +1,14 @@
+-- The module values are destroyed once every detached task has ended.
+type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
+let shared = Handle { id = "module" }
+async function work = (handle: Handle) => {
+	await Task.yield()
+	console.log("work", handle.id, shared.id)
+}
+
+start work(Handle { id = "own" })
+console.log("end")
+-- prints: end
+-- prints: work own module
+-- prints: drop own
+-- prints: drop module

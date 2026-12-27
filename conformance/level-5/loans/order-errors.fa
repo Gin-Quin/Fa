@@ -1,0 +1,22 @@
+-- Values are destroyed in reverse order: what a task uses is declared before what holds it.
+async function show = (scores: Array<Integer>) => console.log(scores)
+async function before = () => {
+	let scores = [1, 2]
+	mutable tasks: Array<Task<Void>> = []
+	tasks.push(start show(scores))
+	await Task.all(tasks)
+}
+async function cancelled = () => {
+	mutable tasks: Array<Task<Void>> = []
+	let scores = [1, 2]
+	let task = start show(scores)
+	task.cancel()
+	tasks.push(task)
+	console.log(tasks.length)
+}
+async function after = () => {
+	mutable tasks: Array<Task<Void>> = []
+	let scores = [1, 2]
+	tasks.push(start show(scores)) -- error: CONC018
+	await Task.all(tasks)
+}

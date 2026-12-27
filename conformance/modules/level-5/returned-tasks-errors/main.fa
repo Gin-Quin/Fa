@@ -1,0 +1,22 @@
+-- A task returned by a function of another file holds the places that the function gave it.
+use { upload, spawn, relay, replace, keep } = folder.uploads
+async function run = () => {
+	let relayed = do {
+		let scores = [1, 2, 3]
+		relay(scores) -- error: CONC018
+	}
+	console.log(await relayed)
+	let given = do {
+		let scores = [1, 2, 3]
+		keep(start upload(scores)) -- error: CONC018
+	}
+	console.log(await given catch _ => 0)
+	mutable kept = [1, 2]
+	let pending = spawn(kept)
+	kept.push(3) -- error: REF013
+	console.log(await pending)
+	let next = keep(start upload(kept))
+	kept.push(4) -- error: REF013
+	console.log(await next catch _ => 0)
+}
+await run()

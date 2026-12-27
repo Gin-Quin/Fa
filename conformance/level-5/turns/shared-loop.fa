@@ -1,0 +1,26 @@
+-- A loop over a module value that other tasks can change keeps the thread, with the loops
+-- inside it.
+mutable names = ["a", "b", "c"]
+function busy = (rounds: Integer): Integer => {
+	mutable total = 0
+	for round in 0..rounds { total = (total + round) %% 1000 }
+	total
+}
+async function clear = () mutates names => {
+	console.log("clear", names.length)
+	names.clear()
+}
+async function read = () => {
+	mutable seen = 0
+	for name in names {
+		for round in 0..5000 { seen += busy(20 + round %% 2) %% 2 + name.length }
+	}
+	console.log("read", seen > 0)
+}
+
+let reading = start read()
+let clearing = start clear()
+await reading
+await clearing
+-- prints: read true
+-- prints: clear 3

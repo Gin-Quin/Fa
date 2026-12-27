@@ -1,0 +1,33 @@
+-- In a blocking call every wait keeps the thread, and a `start` runs its call to the end at once.
+async function count = (label: String, rounds: Integer): Integer => {
+	for round in 1..=rounds {
+		console.log(label, round)
+		await Task.yield()
+	}
+	rounds
+}
+async function run = (label: String): Integer => {
+	let first = start count(label + "a", 2)
+	let second = start count(label + "b", 2)
+	console.log("started")
+	(await first) + (await second)
+}
+async function tick = () => console.log("tick")
+
+let ticking = start tick()
+console.log(run("x"))
+-- prints: xa 1
+-- prints: xa 2
+-- prints: xb 1
+-- prints: xb 2
+-- prints: started
+-- prints: 4
+console.log(await run("y"))
+-- prints: started
+-- prints: tick
+-- prints: ya 1
+-- prints: yb 1
+-- prints: ya 2
+-- prints: yb 2
+-- prints: 4
+await ticking

@@ -1,0 +1,86 @@
+-- A returned block copies the texts, the numbers and the functions that its function received.
+async function launch = (text: String?): Task<String> => {
+	await Task.yield()
+	start do {
+		await Task.yield()
+		"{text ?? "none"}"
+	}
+}
+async function views = (): String => {
+	let texts = ["b0", "b1", "b2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(await launch(texts[index]))
+	}
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"}"
+}
+console.log(await views())
+
+-- a number and a function value, given by value
+async function numbered = (number: Integer, shown: (number: Integer) => String): Task<String> => {
+	await Task.yield()
+	start do {
+		await Task.yield()
+		shown(number)
+	}
+}
+async function values = (): String => {
+	function shown = (number: Integer): String => "n{number}"
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(await numbered(index, shown))
+	}
+	let noise = [1, 2, 3, 4, 5, 6, 7, 8]
+	"{await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {await tasks.take(0) catch _ => "cancelled"} {noise.length}"
+}
+console.log(await values())
+
+-- a block still changes the parameter its function changes
+type Counter = { label: String, count: Integer }
+async function bump = (counter: Counter, text: String?): Void mutates counter => {
+	let task = start do {
+		await Task.yield()
+		counter.count += (text ?? "").length
+	}
+	await task
+}
+async function changed = (): String => {
+	mutable counter = Counter { label = "c{1}", count = 1 }
+	let texts = ["a{1}", "bb{2}"]
+	mutable result = ""
+	for index in 0..2 {
+		await bump(counter, texts[index])
+		result += "{counter.count};"
+	}
+	result
+}
+console.log(await changed())
+
+-- an optional union given a converted text
+function member = (value: (String | Integer)?): Task<String> => start do {
+	await Task.yield()
+	when value is {
+		String => "s:{value}"
+		Integer => "i:{value}"
+		None => "none"
+	}
+}
+async function blocks = (): String => {
+	let texts = ["u0", "u1", "u2"]
+	mutable tasks: Array<Task<String>> = []
+	for index in 0..3 {
+		tasks.push(member(texts[index]))
+	}
+	let noise = ["x{3}", "y{4}", "z{5}", "q{6}"]
+	mutable result = ""
+	for _ in 0..3 {
+		result += "{await tasks.take(0) catch _ => "cancelled"} "
+	}
+	"{result}{noise.length}"
+}
+console.log(await blocks())
+
+-- prints: b0 b1 b2
+-- prints: n0 n1 n2 8
+-- prints: 3;6;
+-- prints: s:u0 s:u1 s:u2 4

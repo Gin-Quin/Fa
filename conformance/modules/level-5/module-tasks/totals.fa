@@ -1,0 +1,13 @@
+export namespace = {
+	mutable sum = 2
+	async function add = (value: Integer) mutates sum => {
+		console.log("adding")
+		await Task.yield()
+		sum += value
+	}
+	async function begin = () mutates sum => {
+		let task = start add(3)
+		await task
+	}
+	function total = (): Integer => sum
+}

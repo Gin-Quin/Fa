@@ -1,0 +1,27 @@
+-- A variadic parameter changes the places of its arguments, called or awaited. A copy keeps the
+-- original.
+type Counter = { count: Integer, label: String }
+function bumpAll = (...values: Counter): Integer mutates values => {
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+async function later = (...values: Counter): Integer mutates values => {
+	await Task.yield()
+	for value in values {
+		value.count += 1
+	}
+	values.length
+}
+async function exercise = (): Void => {
+	mutable temporary = Counter { count = 5, label = "t{1}" }
+	bumpAll(temporary)
+	mutable kept = Counter { count = 5, label = "kept" }
+	await later(kept)
+	console.log(temporary.count, kept.count) -- prints: 6 6
+	mutable original = Counter { count = 1, label = "original" }
+	let counted = bumpAll(copy original)
+	console.log(original.count, counted + original.count) -- prints: 1 2
+}
+await exercise()

@@ -1,0 +1,10 @@
+-- The program waits for a detached task before it destroys the module values of another file.
+use { check } = folder
+start do {
+	await Task.yield()
+	console.log("read", check())
+}
+console.log("end")
+-- prints: end
+-- prints: read 7
+-- prints: drop 7

@@ -1,0 +1,8 @@
+-- A detached task can start another one: the program waits for both.
+start do {
+	await Task.yield()
+	start do { console.log("child") }
+}
+console.log("end")
+-- prints: end
+-- prints: child

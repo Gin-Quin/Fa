@@ -1,0 +1,69 @@
+-- Moving a value that holds tasks ends the references into it. A stored function cannot copy it.
+type Holder = { tasks: Array<Task<Integer>> }
+async function compute = (value: Integer): Integer => value + 1
+function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
+function run = (work: () => Integer): Integer => work()
+function takeHolders = (holders: Array<Holder>): Integer => holders.length
+function aliasBefore = (tasks: Array<Task<Integer>>): Integer => {
+	use view = tasks
+	let other = tasks
+	console.log(other.length)
+	view.length -- error: REF001
+}
+function aliasOfLocal = (): Integer => {
+	let tasks = [start compute(1)]
+	use view = tasks
+	let holder = Holder { tasks }
+	holder.tasks.length + view.length -- error: REF001
+}
+function aliasOfArgument = (tasks: Array<Task<Integer>>): Integer => {
+	use view = tasks
+	console.log(take(tasks))
+	view.length -- error: REF001
+}
+function aliasOfField = (holder: Holder): Integer => {
+	use view = holder.tasks
+	let other = holder.tasks
+	other.length + view.length -- error: REF001
+}
+type Empty = { count: Integer }
+function matched = (either: Holder | Empty): Integer => {
+	when either is {
+		Holder as present => {
+			let _other = either
+			present.tasks.length -- error: MEM002
+		}
+		Empty => 0
+	}
+}
+function aliasOnOneBranch = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
+	use view = tasks
+	if flag {
+		console.log(take(tasks))
+	}
+	view.length -- error: REF001
+}
+function loopItem = (holders: Array<Holder>): Integer => {
+	for holder in holders {
+		let count = takeHolders(holders)
+		return count + holder.tasks.length -- error: REF001
+	}
+	0
+}
+async function combinator = (): Integer => {
+	let pending = [start compute(1), start compute(2)]
+	use view = pending
+	let all = await Task.all(pending)
+	all.length + view.length -- error: REF001
+}
+function functionValueBefore = (tasks: Array<Task<Integer>>): Integer => {
+	function count = (): Integer => tasks.length -- error: MEM003
+	let counter = count
+	let other = tasks
+	console.log(other.length)
+	run(counter)
+}
+let moduleTasks = [start compute(1)]
+function countModuleTasks = (): Integer => moduleTasks.length
+let movedModuleTasks = moduleTasks -- error: MEM002
+console.log(movedModuleTasks.length, countModuleTasks())

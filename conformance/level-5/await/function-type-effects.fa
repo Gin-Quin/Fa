@@ -1,0 +1,19 @@
+-- The type of a function that waits declares its errors and its changes.
+type Failure = Errors { Broken }
+type Loader = async (value: Integer) => Integer throws Failure
+type Change = async (values: Array<Integer>) => Void mutates values
+async function load = (value: Integer): Integer throws Failure =>
+	if value < 0 { throw Failure.Broken } else { value }
+async function add = (values: Array<Integer>) mutates values => {
+	await Task.yield()
+	values.push(1)
+}
+async function run = (loader: Loader, change: Change) => {
+	console.log(await loader(1) catch _ => -1, await loader(-1) catch _ => -1)
+	mutable values: Array<Integer> = []
+	await change(values)
+	console.log(values)
+}
+await run(load, add)
+-- prints: 1 -1
+-- prints: [1]

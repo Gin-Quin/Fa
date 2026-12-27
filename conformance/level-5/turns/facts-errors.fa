@@ -1,0 +1,41 @@
+-- After an `await`, nothing more is known of a module value that can change: other tasks may
+-- have run. A parameter and a local keep their facts.
+mutable current: String? = "a"
+mutable items = [1, 2]
+async function wait = () => await Task.yield()
+async function change = () mutates current, items => {
+	current = none
+	items.clear()
+}
+async function narrowed = () => {
+	if current is not none {
+		console.log(current.length)
+		await wait()
+		console.log(current.length) -- error: E-OPT-1
+	}
+}
+async function indexed = () => {
+	if items.length > 0 {
+		console.log(items[0])
+		await wait()
+		console.log(items[0]) -- error: E-ERR-3
+	}
+}
+async function rounds = () => {
+	if current is not none {
+		for _ in 0..3 {
+			console.log(current.length) -- error: E-OPT-1
+		}
+	}
+}
+function synchronous = () => {
+	if current is not none {
+		for _ in 0..3 { console.log(current.length) }
+	}
+}
+async function local = (given: String?, values: Array<Integer>) => {
+	if given is not none and values.length > 0 {
+		await wait()
+		console.log(given.length, values[0])
+	}
+}

@@ -1,0 +1,37 @@
+-- A union can hold a task. The test selects it, and its owner awaits it.
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("compute", value)
+	value * 2
+}
+async function read = (value: Task<Integer> | Integer): Integer =>
+	if value is Integer { value } else { await value catch _ => -1 }
+function perhaps = (flag: Boolean): Task<Integer>? => if flag { start compute(1) } else { none }
+async function wide = (value: Task<Integer> | Integer | String): String =>
+	if value is String { "text {value}" } else { "other" }
+async function dropped = () => {
+	let either: Task<Integer> | Integer = start compute(7)
+	console.log(either is Integer)
+}
+
+console.log(await read(start compute(4)), await read(5))
+-- prints: compute 4
+-- prints: 8 5
+let started = start read(start compute(6))
+console.log(await started)
+-- prints: compute 6
+-- prints: 12
+let kept: Integer | String = "kept"
+let widen: async (value: Task<Integer> | Integer | String) => String = wide
+console.log(await wide(kept), await widen(kept), kept) -- prints: text kept text kept kept
+let first = perhaps(true)
+if first is not none { console.log(await first) }
+-- prints: compute 1
+-- prints: 2
+let second = perhaps(false) ?? start compute(2)
+console.log(await second)
+-- prints: compute 2
+-- prints: 4
+await dropped() -- prints: false
+await Task.yield()
+await Task.yield()

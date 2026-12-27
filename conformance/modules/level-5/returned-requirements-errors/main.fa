@@ -1,0 +1,16 @@
+-- A task that uses a provided value cannot leave the block that provides it.
+use { Logger, make } = folder.logging
+async function relay = (task: Task<Integer>) => console.log("relayed", await task catch _ => -1)
+function escape = (): Task<Integer> => {
+	provide Logger = Logger { value = 7 }
+	make() -- error: CONC018
+}
+async function run = () => {
+	provide Logger = Logger { value = 9 }
+	start relay(make()) -- error: CONC017
+	let inner = make()
+	start relay(inner) -- error: CONC017
+	console.log(await make())
+}
+await run()
+console.log(await escape())

@@ -1,0 +1,27 @@
+-- A function can return a task that uses its parameters: the caller lends its arguments until
+-- the task ends.
+async function show = (scores: Array<Integer>) => {
+	await Task.yield()
+	console.log(scores)
+}
+function showing = (scores: Array<Integer>): Task<Void> => start show(scores)
+async function run = () => {
+	mutable scores = [1, 2]
+	let task = showing(scores)
+	console.log(scores.length)
+	await task
+	scores.push(3)
+	await showing(scores)
+	let tasks = [showing(scores), showing(scores)]
+	await Task.all(tasks)
+	scores.push(4)
+	console.log(scores.length)
+}
+
+await run()
+-- prints: 2
+-- prints: [1, 2]
+-- prints: [1, 2, 3]
+-- prints: [1, 2, 3]
+-- prints: [1, 2, 3]
+-- prints: 4

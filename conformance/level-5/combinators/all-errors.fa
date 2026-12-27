@@ -1,0 +1,24 @@
+-- The first error to come ends `Task.all`: the other tasks are cancelled.
+use { sleep } = std.time
+
+type Failure = Errors { Broken = { code: Integer } }
+async function load = (code: Integer, delay: Integer): Integer throws Failure => {
+	await sleep(delay)
+	console.log("loaded", code)
+	if code < 0 { throw Failure.Broken { code } }
+	code
+}
+
+let task = Task.all([
+	start load(1, 1)
+	start load(-2, 60)
+	start load(-3, 20)
+	start load(4, 100000)
+])
+console.log("kept") -- prints: kept
+console.log(await task catch error => [error.code])
+-- prints: loaded 1
+-- prints: loaded -3
+-- prints: [-3]
+await sleep(80)
+console.log("nothing more") -- prints: nothing more

@@ -1,0 +1,43 @@
+-- A loop can wait when it iterates over a local value, over a copy, or over a value that only the top
+-- level uses. `while let` takes the next item at each round.
+mutable names = ["a", "b"]
+mutable queue = ["one", "three"]
+mutable own = ["c", "d"]
+async function clear = () mutates names => {
+	console.log("clear")
+	names.clear()
+}
+async function run = () mutates queue => {
+	for name in copy names {
+		await Task.yield()
+		console.log("copy", name)
+	}
+	console.log("left", names.length)
+	let local = ["e", "f"]
+	for name in local {
+		await Task.yield()
+		console.log("local", name)
+	}
+	while let word = queue.pop() {
+		await Task.yield()
+		console.log("popped", word)
+	}
+}
+
+let clearing = start clear()
+await run()
+for name in own {
+	await Task.yield()
+	console.log("own", name)
+}
+await clearing
+-- prints: clear
+-- prints: copy a
+-- prints: copy b
+-- prints: left 0
+-- prints: local e
+-- prints: local f
+-- prints: popped three
+-- prints: popped one
+-- prints: own c
+-- prints: own d

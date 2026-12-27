@@ -1,0 +1,16 @@
+-- `while let` takes a task only once from a place that nothing fills again.
+async function slow = (label: String): String => label
+async function element = () => {
+	mutable tasks: Array<Task<String>> = [start slow("a")]
+	while let task = tasks.get(0) { -- error: MEM002
+		console.log(await task catch _ => "cancelled")
+	}
+}
+async function local = () => {
+	mutable waiting: Task<String>? = start slow("b")
+	while let task = waiting { -- error: MEM002
+		console.log(await task catch _ => "cancelled")
+	}
+}
+await element()
+await local()

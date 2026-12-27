@@ -1,0 +1,26 @@
+-- A detached task changes the values that it owns: a copy, a new value or a resource that moves in.
+type Counter = { value: Integer }
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function make = (): Counter => Counter { value = 7 }
+async function bump = (counter: Counter) mutates counter.value => {
+	counter.value += 1
+	console.log("bumped", counter.value)
+}
+async function raise = (resource: Resource) mutates resource.value => {
+	resource.value += 1
+	console.log("raised", resource.value)
+}
+async function run = () => {
+	mutable counter = Counter { value = 1 }
+	start bump(copy counter)
+	start bump(make())
+	mutable resource = Resource { value = 5 }
+	start raise(resource)
+	console.log("end", counter.value)
+}
+await run()
+-- prints: end 1
+-- prints: bumped 2
+-- prints: bumped 8
+-- prints: raised 6
+-- prints: drop 6

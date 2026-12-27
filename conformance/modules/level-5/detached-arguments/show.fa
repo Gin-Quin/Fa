@@ -1,0 +1,5 @@
+use { Resource } = folder
+export async function = (resource: Resource) => {
+	await Task.yield()
+	console.log("shown", resource.value)
+}

@@ -1,0 +1,42 @@
+-- A place is free again when the task that uses it has ended, wherever that task went.
+use { sleep } = std.time
+async function count = (values: Array<Integer>): Integer => {
+	await Task.yield()
+	values.length
+}
+type Stopper = { name: String, function show = (self) => console.log(self.name) }
+function stop = (task: Task<Integer>): Stopper? => {
+	task.cancel()
+	none
+}
+async function gathered = () => {
+	mutable values = [1, 2, 3]
+	mutable tasks: Array<Task<Integer>> = []
+	for index in 0..3 {
+		let task = start count(values)
+		if index == 1 { task.cancel() }
+		tasks.push(task)
+	}
+	console.log(await Task.all(tasks) catch _ => [-1])
+	values.push(4)
+	console.log(values.length)
+}
+async function given_away = () => {
+	mutable values = [1, 2, 3]
+	let task = start count(values)
+	stop(task)?.show()
+	values.push(4)
+	console.log(values.length)
+}
+mutable stored: Array<Task<Integer>> = []
+async function store = () mutates stored => {
+	await sleep(1)
+	stored.push(start count([1]))
+}
+await gathered()
+-- prints: [-1]
+-- prints: 4
+await given_away() -- prints: 4
+let storing = start store()
+await storing
+console.log(stored.length) -- prints: 1

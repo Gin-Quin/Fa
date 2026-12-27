@@ -27,6 +27,20 @@ At level 3, each folder covers one part of the ownership rules:
 
 The [IR programs](ir/level-3/) exercise the same instructions without the checker.
 
+At level 5, each folder covers one part of [tasks and cancellation](../documentation/advanced/concurrency.md):
+
+| Folder | Behavior |
+| --- | --- |
+| [`await`](level-5/await/), [`blocking`](level-5/blocking/) | Async calls and values, awaited or run to their end by synchronous code |
+| [`start`](level-5/start/), [`detached`](level-5/detached/) | Tasks that a value keeps, and tasks that nothing keeps |
+| [`cancel`](level-5/cancel/), [`errors`](level-5/errors/) | Cancellation, cleanup, and the errors that a waiter receives |
+| [`combinators`](level-5/combinators/), [`generics`](level-5/generics/) | `Task.all`, `Task.any`, `Task.settled`, and types inferred from tasks |
+| [`loans`](level-5/loans/), [`turns`](level-5/turns/) | Places used by a pending task, module values between two turns, and the order of turns |
+| [`owned`](level-5/owned/) | Moves of tasks, and of the values that hold one |
+| [`resources`](level-5/resources/) | When a task destroys what it owns, in `.foreign.fa` files |
+
+The [IR programs](ir/level-5/) check the scheduler alone.
+
 ## Programs with several files
 
 Start with the [scoreboard](modules/level-2/scoreboard/main.fa). Its [records](modules/level-2/scoreboard/records.fa) file exports a generic type and a partially applied function. Its [standings](modules/level-2/scoreboard/standings.fa) file loads a map once, filters it and finds a winner. Run it from the repository root with `cargo run -p fa -- run conformance/modules/level-2/scoreboard/main.fa`.

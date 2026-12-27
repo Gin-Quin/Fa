@@ -1,0 +1,5 @@
+-- The end of the program cancels a kept task before its first turn.
+await Task.yield()
+let pending = start do { console.log("unexpected turn") }
+console.log("end")
+-- prints: end

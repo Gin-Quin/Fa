@@ -1,0 +1,13 @@
+-- A value of another file can change at each wait: a task receives a copy, and a test is made again.
+use { names, clear } = folder.store
+async function show = (items: Array<String>) => {
+	for _ in 0..2 { await Task.yield() }
+	console.log(items.length)
+}
+start clear()
+if names.length > 0 {
+	await show(copy names)
+	if names.length > 0 { console.log(names[0]) } else { console.log("empty") }
+}
+-- prints: 2
+-- prints: empty

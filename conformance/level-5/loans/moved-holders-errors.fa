@@ -1,0 +1,11 @@
+-- A record that holds a place lent to a task cannot move before the task ends.
+type Holder = { items: Array<Integer> }
+async function count = (values: Array<Integer>): Integer => values.length
+async function run = (): Integer => {
+	let holder = Holder { items = [1, 2, 3] }
+	let task = start count(holder.items)
+	mutable other = holder -- error: REF013
+	other.items.push(4)
+	await task
+}
+console.log(await run())

@@ -1,0 +1,28 @@
+-- A generic function of another file borrows its argument. A method of another file owns the argument
+-- of a parameter whose type holds a task, and borrows the one before it.
+use { Resource, Adder, hold } = folder
+function run = () => {
+	let kept = Resource { value = 2 }
+	hold<Task<Integer> | Resource>(kept)
+	console.log("after")
+}
+function add = () => {
+	let adder = Adder { base = 100 }
+	console.log("sum", adder.add(Resource { value = 1 }, Resource { value = 2 }))
+	let three = Resource { value = 3 }
+	let four = Resource { value = 4 }
+	console.log("sum", adder.add(three, four))
+	console.log("three", three.value)
+}
+run()
+-- prints: held
+-- prints: after
+-- prints: drop 2
+add()
+-- prints: drop 2
+-- prints: sum 103
+-- prints: drop 1
+-- prints: drop 4
+-- prints: sum 107
+-- prints: three 3
+-- prints: drop 3

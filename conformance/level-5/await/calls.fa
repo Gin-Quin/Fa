@@ -1,0 +1,25 @@
+-- The caller decides: a blocking call keeps the thread, an awaited call lets the other tasks
+-- run while it waits, and a started call begins once its starter waits.
+use { sleep } = std.time
+
+async function fetch = (name: String): String => {
+	await sleep(1)
+	console.log("fetched", name)
+	name.toUpperCase()
+}
+async function tick = () => console.log("tick")
+
+let ticking = start tick()
+console.log(fetch("blocking"))
+-- prints: fetched blocking
+-- prints: BLOCKING
+console.log(await fetch("awaited"))
+-- prints: tick
+-- prints: fetched awaited
+-- prints: AWAITED
+let task = start fetch("started")
+console.log("before") -- prints: before
+console.log(await task)
+-- prints: fetched started
+-- prints: STARTED
+await ticking

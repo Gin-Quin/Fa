@@ -1,0 +1,27 @@
+-- The task that a call returns uses the arguments of the call.
+async function show = (scores: Array<Integer>) => console.log(scores)
+function showing = (scores: Array<Integer>): Task<Void> => start show(scores)
+function counting = (scores: Array<Integer>): Task<Void> => {
+	let count = scores.length
+	start do { console.log(count) }
+}
+async function lent = () => {
+	mutable scores = [1, 2]
+	let task = showing(scores)
+	scores.push(3) -- error: REF013
+	await task
+}
+function escaped = (): Task<Void> => {
+	let scores = [1, 2]
+	showing(scores) -- error: CONC018
+}
+async function temporary = () => {
+	let task = showing([1, 2]) -- error: CONC018
+	await task
+}
+async function independent = () => {
+	mutable scores = [1, 2]
+	let task = counting(scores)
+	scores.push(3)
+	await task
+}

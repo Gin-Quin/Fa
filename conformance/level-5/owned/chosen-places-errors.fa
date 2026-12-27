@@ -1,0 +1,9 @@
+-- A field cannot leave a record that a condition chooses, because the record has no single owner.
+type Holder = { tasks: Array<Task<Integer>> }
+async function compute = (value: Integer): Integer => value + 1
+function chosen = (flag: Boolean): Integer => {
+	let holder = Holder { tasks = [start compute(1)] }
+	let other = (if flag { holder } else { Holder { tasks = [] } }).tasks -- error: MEM003
+	other.length
+}
+console.log(chosen(true))

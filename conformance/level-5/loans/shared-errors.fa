@@ -1,0 +1,33 @@
+-- A module value that can change is not given to code that waits: other tasks could change it
+-- meanwhile. A copy, a local or a number can be.
+mutable names = ["a"]
+mutable count = 1
+function change = () mutates names, count => {
+	names.clear()
+	count += 1
+}
+async function show = (list: Array<String>, value: Integer = 0) => console.log(list, value)
+type Cache = {
+	entries: Array<String>
+	async function reload = (self) mutates self => {
+		await Task.yield()
+		self.entries.push("loaded")
+	}
+}
+mutable cache = Cache { entries = [] }
+async function reload = () mutates cache => {
+	await cache.reload() -- error: REF013
+}
+async function awaited = () => {
+	await show(names) -- error: REF013
+	await show(copy names, count)
+	let mine = copy names
+	await show(mine)
+}
+async function kept = () => {
+	let task = start show(names) -- error: REF013
+	await task
+}
+
+await show(names) -- error: REF013
+await reload()

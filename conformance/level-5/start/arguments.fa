@@ -1,0 +1,31 @@
+-- The arguments and the omitted defaults are computed when the task is created, in source
+-- order. Only the body waits for the first turn.
+function trace = (label: String, value: Integer): Integer => {
+	console.log(label)
+	value
+}
+async function add = (
+	first: Integer
+	second: Integer = trace("second", 20)
+	third: Integer = second + trace("third", 1)
+): Integer => {
+	console.log("body")
+	first + second + third
+}
+
+let task = start add(trace("first", 100))
+console.log("created")
+console.log(await task)
+-- prints: first
+-- prints: second
+-- prints: third
+-- prints: created
+-- prints: body
+-- prints: 141
+let cancelled = start add(trace("again", 1))
+cancelled.cancel()
+console.log("cancelled")
+-- prints: again
+-- prints: second
+-- prints: third
+-- prints: cancelled

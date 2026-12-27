@@ -1,0 +1,35 @@
+-- Leaving the scope of a task cancels it, on every exit.
+use { sleep } = std.time
+
+type Failure = Errors { Stopped }
+async function work = (label: String) => {
+	console.log("begin", label)
+	await sleep(100000)
+	console.log("never", label)
+}
+async function leave = (how: Integer): Integer throws Failure => {
+	for round in 0..2 {
+		let _inner = start work("loop {how} {round}")
+		await Task.yield()
+		await Task.yield()
+		if how == 1 { break }
+		if how == 2 { return 20 }
+		if how == 3 { throw Failure.Stopped }
+	}
+	let _outer = start work("end {how}")
+	how
+}
+
+console.log(await leave(0) catch _ => -1)
+-- prints: begin loop 0 0
+-- prints: begin loop 0 1
+-- prints: 0
+console.log(await leave(1) catch _ => -1)
+-- prints: begin loop 1 0
+-- prints: 1
+console.log(await leave(2) catch _ => -1)
+-- prints: begin loop 2 0
+-- prints: 20
+console.log(await leave(3) catch _ => -1)
+-- prints: begin loop 3 0
+-- prints: -1

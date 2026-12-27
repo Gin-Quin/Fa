@@ -1,0 +1,10 @@
+-- A call through a type without `async` would keep the thread, which its caller did not ask for.
+async function fetch = (id: Integer): String => "item {id}"
+function apply = (action: (Integer) => String): String => action(1)
+
+let reader: (Integer) => String = fetch -- error: FN063
+console.log(reader(1))
+console.log(apply(fetch))      -- error: FN063
+console.log([1, 2].map(fetch)) -- error: FN063
+console.log([1, 2].map((id) => fetch(id)))
+console.log([1, 2].map(async (id) => id)) -- error: FN063

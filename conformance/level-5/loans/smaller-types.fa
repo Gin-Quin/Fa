@@ -1,0 +1,13 @@
+-- A function that receives a record as a smaller type changes the fields of the caller's record.
+type List = { values: Array<Integer> }
+type Named = { label: String, values: Array<Integer> }
+async function change = (item: List) mutates item => {
+	await Task.yield()
+	item.values.push(8)
+}
+async function run = () => {
+	mutable item = Named { label = "kept", values = [] }
+	await change(item)
+	console.log(item.label, item.values)
+}
+await run() -- prints: kept [8]

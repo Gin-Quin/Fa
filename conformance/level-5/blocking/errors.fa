@@ -1,0 +1,20 @@
+-- The errors of a blocking call reach its caller as those of any function.
+use { sleep } = std.time
+
+type Failure = Errors { Negative = { value: Integer } }
+async function check = (value: Integer): Integer throws Failure => {
+	await sleep(1)
+	if value < 0 { throw Failure.Negative { value } }
+	value
+}
+async function started = (value: Integer): Integer throws Failure => {
+	let task = start check(value)
+	console.log("started", value)
+	try await task
+}
+
+console.log(check(1) catch _ => 0)                -- prints: 1
+console.log(check(-1) catch error => error.value) -- prints: -1
+console.log(started(-2) catch error => error.value)
+-- prints: started -2
+-- prints: -2

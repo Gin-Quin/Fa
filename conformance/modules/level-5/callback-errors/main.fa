@@ -1,0 +1,14 @@
+-- The errors of a callback leave the function of another file that calls it, and the task that runs it.
+use { run, guarded, run_later } = folder.tools
+type First = Errors { One }
+type Second = Errors { Two }
+function first = (): Integer throws First => throw First.One
+function second = (): Integer throws Second => throw Second.Two
+async function later = (): Integer throws First => {
+	await Task.yield()
+	throw First.One
+}
+console.log(run(() => 4), run(first) catch _ => 101, run(second) catch _ => 202)    -- prints: 4 101 202
+console.log(guarded(first, "x") catch _ => 101, guarded(first, "1") catch _ => 101) -- prints: 7 101
+let task = start run_later(later)
+console.log(await task catch _ => 303) -- prints: 303

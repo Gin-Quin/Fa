@@ -1,0 +1,47 @@
+-- `async` belongs to a function type. Such a type also holds a function that never waits.
+use { sleep } = std.time
+
+type Greeter = async (name: String, delay: Integer) => String
+
+async function greet = (name: String, delay: Integer): String => {
+	await sleep(delay)
+	console.log("greet", name)
+	"hello {name}"
+}
+function plain = (name: String, _delay: Integer): String => "plain {name}"
+async function tick = () => console.log("tick")
+
+async function run = (greeter: Greeter) => {
+	let slow = start greeter("slow", 40)
+	let fast = start greeter("fast", 1)
+	console.log(await slow, await fast)
+	let ticking = start tick()
+	console.log(await greeter("awaited", 1))
+	await ticking
+}
+
+await run(greet)
+-- prints: greet fast
+-- prints: greet slow
+-- prints: hello slow hello fast
+-- prints: tick
+-- prints: greet awaited
+-- prints: hello awaited
+
+await run(plain)
+-- prints: plain slow plain fast
+-- prints: plain awaited
+-- prints: tick
+
+await run((name, delay) => {
+	await sleep(delay)
+	"lambda {name}"
+})
+-- prints: lambda slow lambda fast
+-- prints: tick
+-- prints: lambda awaited
+
+let handler: Greeter = greet
+console.log(await handler("stored", 0))
+-- prints: greet stored
+-- prints: hello stored

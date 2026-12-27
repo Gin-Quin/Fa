@@ -1,0 +1,18 @@
+-- Each wait of a callee is a wait of all its callers.
+async function leaf = (label: String): String => {
+	console.log("leaf", label)
+	await Task.yield()
+	label
+}
+async function middle = (label: String): String => "<{await leaf(label)}>"
+async function outer = (label: String): String =>
+	(await middle(label + "1")) + (await middle(label + "2"))
+
+let first = start outer("a")
+let second = start outer("b")
+console.log(await first, await second)
+-- prints: leaf a1
+-- prints: leaf b1
+-- prints: leaf a2
+-- prints: leaf b2
+-- prints: <a1><a2> <b1><b2>

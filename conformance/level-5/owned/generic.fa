@@ -1,0 +1,26 @@
+-- A generic function that only reads or moves its values accepts tasks.
+async function compute = (value: Integer): Integer => value + 1
+function count = <Item>(items: Array<Item>): Integer => items.length
+function once = <Item>(make: () => Item): Item => {
+	let first = make()
+	let second = first
+	second
+}
+function apply = <Item>(callback: (value: Item) => Integer, make: () => Item): Integer =>
+	callback(make())
+function make = (): Task<Integer> => start compute(4)
+type Box<Item> = { item: Item, label: String }
+type Store<Item> = {
+	items: Array<Item>
+	function add = (self, make: () => Item) mutates self => self.items.push(make())
+}
+console.log(count([start compute(1), start compute(2)])) -- prints: 2
+let groups: Array<Array<Task<Integer>>> = [[start compute(3)]]
+console.log(count(groups))                 -- prints: 1
+console.log(await once(make) catch _ => 0) -- prints: 5
+let box = Box { item = start compute(5), label = "box" }
+console.log(await box.item catch _ => 0, box.label) -- prints: 6 box
+mutable store: Store<Task<Integer>> = { items = [] }
+store.add(make)
+store.add(() => start compute(9))
+console.log(await Task.all(store.items) catch _ => []) -- prints: [5, 10]

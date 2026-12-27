@@ -1,0 +1,25 @@
+-- `start` takes a method, a function value, a function with a generic type, a lambda or a
+-- function declared in a block.
+type Box = {
+	label: String
+	async function read = (self, suffix: String): String => {
+		await Task.yield()
+		self.label + suffix
+	}
+}
+async function pair = <Item>(first: Item, second: Item): Array<Item> => {
+	await Task.yield()
+	[copy first, copy second]
+}
+
+let box = Box { label = "box" }
+let method = start box.read("!")
+let value: async (String, String) => Array<String> = pair
+let indirect = start value("a", "b")
+let generic = start pair(1, 2)
+function local = (value: Integer): String => "{box.label} {value}"
+let declared = start local(3)
+console.log(await method, await indirect, await generic, await declared)
+-- prints: box! ["a", "b"] [1, 2] box 3
+let built = start Array<Integer>.from([4, 5])
+console.log(await built) -- prints: [4, 5]

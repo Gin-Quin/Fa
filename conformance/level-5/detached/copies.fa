@@ -1,0 +1,27 @@
+-- A detached task owns its arguments and what its block uses: numbers and texts are copied, a
+-- collection moves at its last use or is copied explicitly.
+async function report = (label: String, values: Array<Integer>) => {
+	await Task.yield()
+	console.log(label, values)
+}
+async function run = () => {
+	mutable numbers = [1, 2, 3]
+	mutable count = 1
+	start report("call", copy numbers)
+	start do {
+		await Task.yield()
+		console.log("block", count)
+	}
+	numbers.push(4)
+	count += 1
+	console.log("now", numbers, count)
+	start report("moved", numbers)
+}
+
+await run()
+console.log("end")
+-- prints: now [1, 2, 3, 4] 2
+-- prints: end
+-- prints: call [1, 2, 3]
+-- prints: block 1
+-- prints: moved [1, 2, 3, 4]

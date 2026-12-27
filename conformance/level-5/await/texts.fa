@@ -1,0 +1,44 @@
+-- The parts of a text computed before an `await` stay valid when the function resumes.
+async function later = (value: Integer): Integer => {
+	await Task.yield()
+	value
+}
+function join = (left: String, right: Integer): String => "{left}/{right}"
+async function describe = (value: Integer): String => {
+	let text = "{value}:{await later(value + 1)}:{value * 2}"
+	let called = join(value.toString(), await later(value))
+	"{text} {called}"
+}
+async function append = (value: Integer, flag: Boolean): String => {
+	mutable text = "t"
+	for index in 0..3 { text += "{index * value}" }
+	await Task.yield()
+	text += "{value}!"
+	text += "x{value}y{await later(value + 1)}"
+	text += value.toString()
+	text += "{flag}"
+	text
+}
+async function kept = (prefix: String): String => {
+	mutable text = "{prefix}: a text that is longer than a short text"
+	await Task.yield()
+	let first = text
+	text = "changed"
+	await Task.yield()
+	first + "!"
+}
+
+let first = start describe(5)
+let second = start describe(-1_234_567)
+console.log(await first)            -- prints: 5:6:10 5/5
+console.log(await second)           -- prints: -1234567:-1234566:-2469134 -1234567/-1234567
+console.log(await append(12, true)) -- prints: t0122412!x12y1312true
+console.log(await append(123_456_789_012_345, false))
+-- prints: t0123456789012345246913578024690123456789012345!x123456789012345y123456789012346123456789012345false
+let accented = start kept("é")
+let plain = start kept("xyz")
+console.log(await accented) -- prints: é: a text that is longer than a short text!
+console.log(await plain)    -- prints: xyz: a text that is longer than a short text!
+mutable buffer = "a text that the next line replaces"
+buffer = "{buffer.length}:{await later(42)}"
+console.log(buffer) -- prints: 34:42

@@ -1,0 +1,8 @@
+-- A callback can read a field of the record that holds the argument taken by the call.
+type Pair = { tasks: Array<Task<Integer>>, count: Integer }
+type Holder = { pair: Pair, others: Array<Integer> }
+async function compute = (): Integer => 1
+function run = (read: () => Integer, pair: Pair): Integer => read() + pair.tasks.length
+function main = (holder: Holder): Integer => run(() => holder.others.length, holder.pair)
+let holder = Holder { pair = Pair { tasks = [start compute()], count = 1 }, others = [1, 2] }
+console.log(main(holder)) -- prints: 3

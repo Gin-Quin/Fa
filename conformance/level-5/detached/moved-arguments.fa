@@ -1,0 +1,13 @@
+-- A detached task takes an argument at its last use, with or without the defaults.
+type Pair = { name: String, values: Array<Integer> }
+async function show = (pair: Pair, suffix: String = "!") =>
+	console.log(pair.name, pair.values, suffix)
+function begin = () => {
+	let first = Pair { name = "first", values = [1] }
+	start show(first, "?")
+	let second = Pair { name = "second", values = [2] }
+	start show(second)
+}
+begin()
+-- prints: first [1] ?
+-- prints: second [2] !

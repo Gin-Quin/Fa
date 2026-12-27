@@ -1,0 +1,10 @@
+export namespace = {
+	function run = (action: () => Integer): Integer => action()
+	function guarded = (action: () => Integer, text: String): Integer => do {
+		Integer.parse(text) + action()
+	} catch _ => 7
+	async function run_later = (action: async () => Integer): Integer => do {
+		let result = await action()
+		result + Integer.parse("0")
+	} catch _ => 7
+}

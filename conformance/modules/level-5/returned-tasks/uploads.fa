@@ -1,0 +1,11 @@
+export namespace = {
+	async function upload = (scores: Array<Integer>): Integer => scores.length
+	async function work = (): Integer => 7
+	function spawn = (scores: Array<Integer>): Task<Integer> => start upload(scores)
+	function relay = (scores: Array<Integer>): Task<Integer> => spawn(scores)
+	function replace = (task: Task<Integer>): Task<Integer> => {
+		task.cancel()
+		start work()
+	}
+	function keep = (task: Task<Integer>): Task<Integer> => task
+}

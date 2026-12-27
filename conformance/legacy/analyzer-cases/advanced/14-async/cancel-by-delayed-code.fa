@@ -1,37 +1,11 @@
--- A task cancelled by code that may run before its `await` (a `watch`
--- body, a `derived` value, a local function or a callback that may be
--- called, a started block) may be cancelled: its `await` can fail with
--- `Cancelled` (A11), as after a direct `task.cancel()`.
+-- a task cancelled by a `watch` body or a `derived` value; `Type<stop>` does not run `stop`
 async function compute = (): Integer => 8
-
 async function inWatch = (): Integer => {
 	let task = start compute()
 	watch { task.cancel() }
 	await task catch _error => -1
 }
-
-async function inLocalFunction = (): Integer => {
-	let task = start compute()
-	function stop = () => task.cancel()
-	stop()
-	await task catch _error => -1
-}
-
 function runNow = (action: () => Void) => action()
-
-async function inCallback = (): Integer => {
-	let task = start compute()
-	runNow(() => task.cancel())
-	await task catch _error => -1
-}
-
-async function inLocalFunctionGiven = (): Integer => {
-	let task = start compute()
-	function stop = () => task.cancel()
-	runNow(stop)
-	await task catch _error => -1
-}
-
 async function inDerived = (): Integer => {
 	let task = start compute()
 	derived stopped = do {
@@ -41,21 +15,12 @@ async function inDerived = (): Integer => {
 	console.log(stopped)
 	await task catch _error => -1
 }
-
-async function inStartedBlock = (): Integer => {
-	let task = start compute()
-	let other = start do { task.cancel() }
-	await other
-	await task catch _error => -1
-}
-
 -- a callback in a watch body
 async function nested = (): Integer => {
 	let task = start compute()
 	watch { runNow(() => task.cancel()) }
 	await task catch _error => -1
 }
-
 -- `Type<stop>` doesn't evaluate `stop`: it can't run, the task isn't cancelled
 async function typeOnly = (): Integer => {
 	let task = start compute()
@@ -63,7 +28,6 @@ async function typeOnly = (): Integer => {
 	console.log(@typeToString(Type<stop>))
 	await task
 }
-
 -- in parentheses, in a function that only names it in a type
 async function typeOnlyGrouped = (): Integer => {
 	let task = start compute()
@@ -72,14 +36,9 @@ async function typeOnlyGrouped = (): Integer => {
 	inspect()
 	await task
 }
-
 console.log(await inWatch()) -- prints: -1
-console.log(await inLocalFunction()) -- prints: -1
-console.log(await inCallback()) -- prints: -1
-console.log(await inLocalFunctionGiven()) -- prints: -1
 console.log(await inDerived()) -- prints: true
 -- prints: -1
-console.log(await inStartedBlock()) -- prints: -1
 console.log(await nested()) -- prints: -1
 console.log(await typeOnly()) -- prints: () => Void
 -- prints: 8

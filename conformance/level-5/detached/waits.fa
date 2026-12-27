@@ -1,0 +1,20 @@
+-- The program waits for its detached tasks, and for those that they start.
+use { sleep } = std.time
+
+async function chain = (count: Integer) => {
+	await sleep(1)
+	console.log("chain", count)
+	if count > 0 { start chain(count - 1) }
+}
+async function leave = () => {
+	start chain(2)
+	console.log("left")
+}
+
+await leave()
+console.log("end")
+-- prints: left
+-- prints: end
+-- prints: chain 2
+-- prints: chain 1
+-- prints: chain 0

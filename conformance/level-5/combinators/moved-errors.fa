@@ -1,0 +1,11 @@
+-- The tasks move into the combination.
+async function compute = (value: Integer): Integer => value * 2
+async function all = () => {
+	let first = start compute(1)
+	let tasks = [start compute(2), first]
+	console.log(await first) -- error: MEM002
+	let joined = Task.all(tasks)
+	console.log(tasks.length) -- error: MEM002
+	console.log(await joined)
+	console.log(await joined) -- error: MEM002
+}

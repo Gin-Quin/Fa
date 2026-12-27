@@ -1,0 +1,26 @@
+-- Cancelling a combination that waits cancels the tasks that it owns.
+async function wait = (label: String): Integer => {
+	console.log("begin", label)
+	for _ in 0..100 { await Task.yield() }
+	console.log("never", label)
+	1
+}
+async function run = () => {
+	let all = Task.all([start wait("a"), start wait("b")])
+	await Task.yield()
+	await Task.yield()
+	all.cancel()
+	console.log(await all catch _ => [-1])
+	let any = Task.any([start wait("c")])
+	await Task.yield()
+	await Task.yield()
+	any.cancel()
+	console.log(await any catch _ => -2)
+}
+
+await run()
+-- prints: begin a
+-- prints: begin b
+-- prints: [-1]
+-- prints: begin c
+-- prints: -2

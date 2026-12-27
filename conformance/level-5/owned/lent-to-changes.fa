@@ -1,0 +1,26 @@
+-- A function that changes a collection of tasks borrows it: the caller keeps the tasks.
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+type Queue = {
+	tasks: Array<Task<Integer>>
+	function add = (self, value: Integer) mutates self => self.tasks.push(start compute(value))
+	async function next = (self): Integer? mutates self => {
+		let task = self.tasks.pop()
+		if task is none { none } else { await task catch _ => 0 }
+	}
+}
+function fill = (tasks: Array<Task<Integer>>, count: Integer) mutates tasks => {
+	for value in 0..count { tasks.push(start compute(value)) }
+}
+
+mutable tasks: Array<Task<Integer>> = []
+fill(tasks, 2)
+fill(tasks, 1)
+console.log(tasks.length)                        -- prints: 3
+console.log(await Task.all(tasks) catch _ => []) -- prints: [0, 2, 0]
+mutable queue = Queue { tasks = [] }
+queue.add(5)
+queue.add(6)
+console.log(await queue.next(), await queue.next(), await queue.next()) -- prints: 12 10 none

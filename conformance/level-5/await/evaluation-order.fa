@@ -1,0 +1,28 @@
+-- The parts of an expression keep their order and their values around an `await`.
+async function next = (value: Integer): Integer => {
+	await Task.yield()
+	console.log("next", value)
+	value + 1
+}
+function join = (left: String, middle: Integer, right: String): String => "{left}|{middle}|{right}"
+
+mutable items = [1, 2]
+function grow = (): Integer mutates items => {
+	items.push(3)
+	items.length
+}
+console.log("{items} {await next(5)} {grow()} {items}")
+-- prints: next 5
+-- prints: [1, 2] 6 3 [1, 2, 3]
+console.log(join(7.toString(), await next(7), (await next(8)).toString()))
+-- prints: next 7
+-- prints: next 8
+-- prints: 7|8|9
+console.log((await next(1)) + (await next(2)) * (await next(3)))
+-- prints: next 1
+-- prints: next 2
+-- prints: next 3
+-- prints: 14
+console.log((await next(0)) > 5 and (await next(9)) > 5)
+-- prints: next 0
+-- prints: false

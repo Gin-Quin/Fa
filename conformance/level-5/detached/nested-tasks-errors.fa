@@ -1,0 +1,15 @@
+-- A task given to a detached task cannot use a place of the starter either.
+async function relay = (task: Task<Void>) => await task catch _ => {}
+async function print = (values: Array<Integer>) => console.log(values)
+async function nested = () => {
+	let values = [1, 2]
+	start relay(start print(values)) -- error: CONC017
+}
+async function given = () => {
+	let values = [1, 2]
+	let task = start print(values)
+	start relay(task) -- error: CONC017
+}
+async function independent = () => {
+	start relay(start print([1, 2]))
+}

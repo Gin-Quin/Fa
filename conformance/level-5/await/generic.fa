@@ -1,0 +1,20 @@
+-- A generic async function: called, started, and named with its type arguments.
+async function distinct = <Item>(items: Array<Item>): Set<Item> => {
+	await Task.yield()
+	Set.from(items)
+}
+async function visit = <Item>(items: Array<Item>, action: async (Item) => Void) => {
+	for item in items { await action(item) }
+}
+
+console.log((await distinct([1, 2, 2])).size) -- prints: 2
+let make = distinct<String>
+console.log(await make(["a", "a"])) -- prints: ["a"]
+let task = start distinct([(1, "a"), (1, "b"), (1, "a")])
+console.log((await task).size) -- prints: 2
+await visit(["x", "y"], (item) => {
+	await Task.yield()
+	console.log("visit", item)
+})
+-- prints: visit x
+-- prints: visit y

@@ -1,0 +1,33 @@
+-- A cancelled task stops where it waits. Nothing after this place runs, nor any handler.
+use { sleep } = std.time
+
+type Failure = Errors { Late }
+async function slow = (): Integer throws Failure => {
+	console.log("begin")
+	await sleep(100000)
+	console.log("never")
+	throw Failure.Late
+}
+async function guarded = (): Integer => {
+	let value = await slow() catch _ => {
+		console.log("no handler")
+		0
+	}
+	console.log("not after", value)
+	value
+}
+
+let task = start guarded()
+await Task.yield()
+await Task.yield()
+-- prints: begin
+task.cancel()
+console.log("cancelled") -- prints: cancelled
+console.log(
+	await task catch error => {
+		console.log("caught", error)
+		-1
+	}
+)
+-- prints: caught Cancelled
+-- prints: -1

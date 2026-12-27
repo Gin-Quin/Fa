@@ -1,0 +1,11 @@
+-- The changes of a started function apply to the references of the caller at the `start`.
+type Player = { score: Integer }
+async function clear = (players: Array<Player>) mutates players => players.clear()
+async function run = () => {
+	mutable players = [Player { score = 1 }]
+	use player = players[0]
+	console.log(player.score)
+	let task = start clear(players)
+	await task
+	console.log(player.score) -- error: REF001
+}

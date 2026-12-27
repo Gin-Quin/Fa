@@ -1,0 +1,43 @@
+-- While a task runs, a value that it reads cannot change, and a value that it changes cannot be
+-- used.
+type Player = { name: String, score: Integer }
+async function show = (scores: Array<Integer>) => console.log(scores)
+async function raise = (player: Player) mutates player.score => { player.score += 1 }
+async function reads = () => {
+	mutable scores = [1, 2, 3]
+	let task = start show(scores)
+	console.log(scores.length)
+	scores.push(4) -- error: REF013
+	await task
+	scores.push(5)
+}
+async function changes = () => {
+	mutable player = Player { name = "ana", score = 1 }
+	let task = start raise(player)
+	console.log(player.name)
+	console.log(player.score) -- error: REF013
+	await task
+	console.log(player.score)
+}
+async function combined = () => {
+	mutable scores = [1]
+	let all = Task.all([start show(scores), start show(scores)])
+	scores.push(2) -- error: REF013
+	await all
+	scores.push(3)
+}
+async function branch = (flag: Boolean) => {
+	mutable scores = [1]
+	let task = start show(scores)
+	if flag { await task }
+	scores.push(2) -- error: REF013
+}
+async function both = () => {
+	mutable scores = [1]
+	let first = start show(scores)
+	let second = start show(scores)
+	let third = start do { scores.push(2) } -- error: REF013
+	await first
+	await second
+	await third
+}

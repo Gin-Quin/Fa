@@ -1,0 +1,26 @@
+-- A combination is a task: discarding it, or leaving its scope, cancels the tasks it owns.
+use { sleep } = std.time
+
+async function load = (label: String): String => {
+	console.log("begin", label)
+	await sleep(20)
+	console.log("end", label)
+	label
+}
+async function run = () => {
+	let _kept = Task.all([start load("a"), start load("b")])
+	await Task.yield()
+	await Task.yield()
+	console.log("leaving")
+}
+
+await run()
+-- prints: begin a
+-- prints: begin b
+-- prints: leaving
+Task.settled([start load("c")])
+await sleep(40)
+console.log("done") -- prints: done
+let joined = Task.any([start load("d")])
+joined.cancel()
+console.log(await joined catch _ => "cancelled") -- prints: cancelled

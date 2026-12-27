@@ -1,0 +1,32 @@
+-- One call cannot take the same value twice, whole or in part.
+type Holder = { tasks: Array<Task<Integer>>, values: Array<Integer> }
+async function compute = (value: Integer): Integer => value + 1
+function both = (first: Array<Task<Integer>>, second: Array<Task<Integer>>): Integer =>
+	first.length + second.length
+function pair = (tasks: Array<Task<Integer>>, holder: Holder): Integer =>
+	tasks.length + holder.tasks.length
+function reversed = (holder: Holder, tasks: Array<Task<Integer>>): Integer =>
+	tasks.length + holder.tasks.length
+function twice = (tasks: Array<Task<Integer>>): Integer => {
+	both(tasks, tasks) -- error: MEM002
+}
+function fieldAndWhole = (holder: Holder): Integer => {
+	pair(holder.tasks, holder) -- error: MEM002
+}
+function wholeAndField = (holder: Holder): Integer => {
+	reversed(holder, holder.tasks) -- error: MEM002
+}
+function local = (): Integer => {
+	let tasks = [start compute(1)]
+	both(tasks, tasks) -- error: MEM002
+}
+-- a variadic parameter takes its items
+function all = (...lists: Array<Task<Integer>>): Integer => lists.length
+function firstAndAll = (first: Array<Task<Integer>>, ...lists: Array<Task<Integer>>): Integer =>
+	first.length + lists.length
+function variadicTwice = (tasks: Array<Task<Integer>>): Integer => {
+	all(tasks, tasks) -- error: MEM002
+}
+function fixedAndVariadic = (tasks: Array<Task<Integer>>): Integer => {
+	firstAndAll(tasks, tasks) -- error: MEM002
+}

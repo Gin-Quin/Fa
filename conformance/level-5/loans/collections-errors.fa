@@ -1,0 +1,160 @@
+-- Each value whose type can hold a task keeps the places of its tasks.
+async function upload = (scores: Array<Integer>): Integer => {
+	await Task.yield()
+	scores.length
+}
+type Holder = { task: Task<Integer> }
+-- a collection of tasks returned over a parameter borrows it
+function spawn = (values: Array<Integer>): Array<Task<Integer>> => [start upload(values)]
+async function spawnedThenWritten = () => {
+	mutable values = [1, 2, 3]
+	let tasks = spawn(values)
+	values.push(4) -- error: REF013
+	console.log(tasks.length)
+}
+-- so does a collection filled in the function, then returned
+function spawnFilled = (values: Array<Integer>): Array<Task<Integer>> => {
+	mutable tasks: Array<Task<Integer>> = []
+	tasks.push(start upload(values))
+	tasks
+}
+async function filledThenWritten = () => {
+	mutable values = [1, 2, 3]
+	let tasks = spawnFilled(values)
+	values.push(4) -- error: REF013
+	console.log(tasks.length)
+}
+-- a collection filled with a task over a local, returned
+function spawnLocal = (): Array<Task<Integer>> => {
+	let local = [1]
+	mutable tasks: Array<Task<Integer>> = []
+	tasks.push(start upload(local)) -- error: CONC018
+	tasks
+}
+-- a record holding a task, returned over a parameter
+function hold = (values: Array<Integer>): Holder => Holder { task = start upload(values) }
+async function heldThenWritten = () => {
+	mutable values = [1, 2, 3]
+	let _holder = hold(values)
+	values.push(4) -- error: REF013
+}
+-- a block's value holding a task over a local of the block
+async function blockCollection = () => {
+	let held = do {
+		let inner = [1]
+		[start upload(inner)] -- error: CONC018
+	}
+	console.log(held.length)
+}
+async function blockRecord = () => {
+	let held = do {
+		let inner = [1]
+		Holder { task = start upload(inner) } -- error: CONC018
+	}
+	held.task.cancel()
+}
+async function blockOptional = (flag: Boolean) => {
+	let _held: Task<Integer>? = do {
+		let inner = [1]
+		if flag { start upload(inner) } else { none } -- error: CONC018
+	}
+}
+-- taken out of a collection of the block, then stored outside
+async function popped = () => {
+	mutable outer: Array<Task<Integer>> = []
+	do {
+		let local = [1]
+		mutable inner: Array<Task<Integer>> = [start upload(local)] -- error: CONC018
+		let task = inner.pop()
+		if task is Task<Integer> {
+			outer.push(task)
+		}
+	}
+	console.log(outer.length)
+}
+-- a field of a record of the block, stored outside
+async function fieldStored = () => {
+	mutable outer: Array<Task<Integer>> = []
+	do {
+		let local = [1]
+		let holder = Holder { task = start upload(local) } -- error: CONC018
+		outer.push(holder.task)
+	}
+	console.log(outer.length)
+}
+-- a collection of the block given to a function that keeps it
+mutable kept: Array<Array<Task<Integer>>> = []
+function keep = (tasks: Array<Task<Integer>>): Void mutates kept => kept.push(tasks)
+async function keptCollection = () mutates kept => {
+	let scores = [1, 2, 3]
+	do {
+		mutable inner: Array<Task<Integer>> = []
+		inner.push(start upload(scores)) -- error: CONC018
+		keep(inner)
+	}
+}
+-- a task of the block given to a function that may keep it
+mutable keptTasks: Array<Task<Integer>> = []
+function keepTask = (task: Task<Integer>): Void mutates keptTasks => keptTasks.push(task)
+async function keptTask = () mutates keptTasks => {
+	let scores = [1, 2, 3]
+	do {
+		let task = start upload(scores) -- error: CONC018
+		keepTask(task)
+	}
+}
+-- taken out of a collection of the block by a `while let`
+async function whileLetTaken = () => {
+	mutable scores = [1, 2, 3]
+	mutable outer: Array<Task<Integer>> = []
+	do {
+		mutable inner: Array<Task<Integer>> = [start upload(scores)]
+		while let task = inner.pop() {
+			outer.push(task)
+			break
+		}
+	}
+	scores.push(4) -- error: REF013
+}
+-- taken out by a local function declared before the store
+async function takenByFunction = () => {
+	mutable scores = [1, 2, 3]
+	mutable outer: Array<Task<Integer>> = []
+	do {
+		mutable inner: Array<Task<Integer>> = []
+		function take = (): Task<Integer>? => inner.pop()
+		inner.push(start upload(scores))
+		let task = take()
+		if task is Task<Integer> {
+			outer.push(task)
+		}
+	}
+	scores.push(4) -- error: REF013
+}
+-- a temporary given to a keeping call is not placed by a later name
+--
+async function temporaryKept = () mutates keptTasks => {
+	let scores = [1, 2, 3]
+	keepTask(start upload(scores)) -- error: CONC018
+	let other = [1]
+	do {
+		let holder = Holder { task = start upload(other) }
+		holder.task.cancel()
+	}
+}
+-- taken out by a local function declared after the collection
+async function takenByLaterFunction = () => {
+	mutable scores = [1, 2, 3]
+	mutable outer: Array<Task<Integer>> = []
+	do {
+		mutable inner: Array<Task<Integer>> = [start upload(scores)]
+		function stash = () => {
+			while let task = inner.pop() {
+				outer.push(task)
+				break
+			}
+		}
+		stash()
+	}
+	scores.push(4) -- error: REF013
+}

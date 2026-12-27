@@ -1,0 +1,13 @@
+-- A value of another file that can change cannot be lent to code that waits, even by the top level.
+use { names, clear } = folder.store
+async function show = (items: Array<String>) => {
+	await Task.yield()
+	console.log(items.length)
+}
+let clearing = start clear()
+await show(names)              -- error: REF013
+await show(folder.store.names) -- error: REF013
+for name in names {
+	await show([name]) -- error: REF012
+}
+await clearing

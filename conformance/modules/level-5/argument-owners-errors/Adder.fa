@@ -1,0 +1,6 @@
+use { Resource } = folder
+export type = {
+	base: Integer
+	function add = (self, borrowed: Resource, owned: Task<Integer> | Resource): Integer =>
+		if owned is Resource { self.base + borrowed.value + owned.value } else { -1 }
+}

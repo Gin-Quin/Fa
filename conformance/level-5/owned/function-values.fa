@@ -1,0 +1,20 @@
+-- A task moves through a function value too, even when the function that it holds does not wait.
+async function compute = (value: Integer): Integer => value * 2
+async function read = (task: Task<Integer>) => console.log("read", await task catch _ => -1)
+function plain = (task: Task<Integer>) => {
+	task.cancel()
+	console.log("plain")
+}
+async function started = (callback: async (Task<Integer>) => Void) => {
+	let task = start compute(1)
+	let calling = start callback(task)
+	await calling
+}
+async function awaited = (callback: async (Task<Integer>) => Void) => {
+	let task = start compute(2)
+	await callback(task)
+}
+await awaited(read)  -- prints: read 4
+await started(read)  -- prints: read 2
+await awaited(plain) -- prints: plain
+await started(plain) -- prints: plain

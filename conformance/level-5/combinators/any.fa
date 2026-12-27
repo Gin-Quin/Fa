@@ -1,0 +1,20 @@
+-- `Task.any` gives the outcome of the first task to end, a result or an error, and cancels the
+-- others.
+use { sleep } = std.time
+
+type Failure = Errors { Broken = { code: Integer } }
+async function load = (code: Integer, delay: Integer): Integer throws Failure => {
+	await sleep(delay)
+	console.log("loaded", code)
+	if code < 0 { throw Failure.Broken { code } }
+	code
+}
+
+console.log(await Task.any([start load(1, 60), start load(2, 1), start load(-3, 30)]) catch _ => 0)
+-- prints: loaded 2
+-- prints: 2
+console.log(await Task.any([start load(4, 40), start load(-5, 1)]) catch error => error.code)
+-- prints: loaded -5
+-- prints: -5
+await sleep(80)
+console.log("nothing more") -- prints: nothing more

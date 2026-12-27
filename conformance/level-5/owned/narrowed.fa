@@ -1,0 +1,15 @@
+-- A conversion to a smaller type drops the other parts at once, so a task in them is cancelled.
+type Full = { label: String, task: Task<Void> }
+type Small = { label: String }
+async function work = (label: String) => {
+	await Task.yield()
+	console.log("work", label)
+}
+
+function make = (label: String): Full => Full { label, task = start work(label) }
+
+let small: Small = make("small")
+let full = make("full")
+for _ in 0..3 { await Task.yield() }
+-- prints: work full
+console.log(small.label, full.label) -- prints: small full

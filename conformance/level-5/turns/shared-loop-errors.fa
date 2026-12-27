@@ -1,0 +1,29 @@
+-- A loop over a module value that other tasks can change cannot wait.
+mutable names = ["a", "b"]
+async function clear = () mutates names => names.clear()
+async function show = (name: String) => console.log(name)
+async function waits = () => {
+	for name in names {
+		await show(name) -- error: REF012
+	}
+}
+async function yields = () => {
+	for name in names {
+		console.log(name)
+		await Task.yield() -- error: REF012
+	}
+}
+type Roster = { members: Array<String> }
+mutable roster = Roster { members = ["c"] }
+async function leave = () mutates roster => roster.members.clear()
+async function member = () => {
+	for name, position in roster.members {
+		if position > 0 { await show(name) } -- error: REF012
+	}
+}
+async function copied = () => {
+	for name in copy names { await show(name) }
+}
+for name in names {
+	await show(name) -- error: REF012
+}

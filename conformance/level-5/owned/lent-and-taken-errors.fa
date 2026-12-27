@@ -1,0 +1,23 @@
+-- One call cannot take a value and lend a part of it.
+type Holder = {
+	tasks: Array<Task<Integer>>
+	values: Array<Integer>
+	function count = (self, tasks: Array<Task<Integer>>): Integer =>
+		self.tasks.length + tasks.length
+}
+function read = (values: Array<Integer>, holder: Holder): Integer =>
+	values.length + holder.tasks.length
+function borrowedField = (holder: Holder): Integer => {
+	read(holder.values, holder) -- error: REF013
+}
+function borrowedAlias = (holder: Holder): Integer => {
+	use view = holder.values
+	read(view, holder) -- error: REF013
+}
+function borrowedReceiver = (holder: Holder): Integer => {
+	holder.count(holder.tasks) -- error: REF013
+}
+type Outer = { holder: Holder, count: Integer }
+function nestedReceiver = (outer: Outer): Integer => {
+	outer.holder.count(outer.holder.tasks) -- error: REF013
+}

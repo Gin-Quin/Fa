@@ -1,0 +1,21 @@
+-- A literal combines tasks with different results and errors: the outcome is a union of them.
+type First = Errors { First }
+type Second = Errors { Second }
+async function number = (fails: Boolean): Integer throws First => {
+	if fails { throw First.First }
+	1
+}
+async function text = (fails: Boolean): String throws Second => {
+	if fails { throw Second.Second }
+	"one"
+}
+async function run = (first: Boolean, second: Boolean): Array<Integer | String> => {
+	await Task.all([start number(first), start text(second)]) catch error => when error is {
+		First => ["first"]
+		Second => ["second"]
+	}
+}
+
+console.log(await run(false, false)) -- prints: [1, "one"]
+console.log(await run(true, false))  -- prints: ["first"]
+console.log(await run(false, true))  -- prints: ["second"]

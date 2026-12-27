@@ -1,0 +1,35 @@
+-- A task cannot last longer than the values it uses.
+type Point = { x: Integer, y: Integer }
+async function show = (scores: Array<Integer>) => console.log(scores)
+async function read = (point: Point): Integer => point.x
+function returned = (): Task<Void> => {
+	let scores = [1, 2, 3]
+	start show(scores) -- error: CONC018
+}
+function named = (): Task<Void> => {
+	let scores = [1, 2, 3]
+	let task = start show(scores) -- error: CONC018
+	task
+}
+async function block = () => {
+	let task = do {
+		let scores = [1, 2, 3]
+		start show(scores) -- error: CONC018
+	}
+	await task
+}
+async function stored = () => {
+	mutable tasks: Array<Task<Integer>> = []
+	do {
+		let point = Point { x = 1, y = 2 }
+		tasks.push(start read(point)) -- error: CONC018
+	}
+	console.log(tasks.length)
+}
+async function assigned = () => {
+	mutable _task: Task<Void>? = none
+	do {
+		let scores = [1, 2, 3]
+		_task = start show(scores) -- error: CONC018
+	}
+}

@@ -1,0 +1,7 @@
+export namespace = {
+	type Logger = { value: Integer }
+	async function announce = (): Integer requires logger: Logger => logger.value
+	function make = (): Task<Integer> requires logger: Logger => start announce()
+	async function compute = (value: Integer): Integer => value * 2
+	function independent = (): Task<Integer> requires logger: Logger => start compute(logger.value)
+}

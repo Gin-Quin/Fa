@@ -1,0 +1,16 @@
+-- Nobody awaits a detached task: it handles its own errors.
+type Failure = Errors { Broken }
+async function check = (value: Integer): Integer throws Failure => {
+	if value < 0 { throw Failure.Broken }
+	value
+}
+async function run = () => {
+	start check(1) -- error: CONC016
+	start do {     -- error: CONC016
+		console.log(try await check(2))
+	}
+	start do {
+		console.log(await check(3) catch _ => 0)
+	}
+	let _task = start check(4)
+}

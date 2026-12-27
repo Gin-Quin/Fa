@@ -1,0 +1,19 @@
+-- An error of a task or of an awaited call is handled where it is awaited.
+type Failure = Errors { Broken }
+async function check = (value: Integer): Integer throws Failure => {
+	if value < 0 { throw Failure.Broken }
+	value
+}
+async function direct = (): Integer => await check(1) -- error: E-ERR-3
+async function started = (): Integer => {
+	let task = start check(1)
+	await task -- error: E-ERR-3
+}
+async function propagated = (): Integer => {
+	let task = start check(1)
+	try await task -- error: E-ERR-4
+}
+async function declared = (): Integer throws Failure => {
+	let task = start check(1)
+	try await task
+}

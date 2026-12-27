@@ -1,0 +1,23 @@
+-- A record converted to a smaller member of a union destroys the fields that the member does not name.
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Large = { first: Handle, kept: Handle }
+type Small = { kept: Handle }
+function make = (id: Integer): Large => Large {
+	first = Handle { id }
+	kept = Handle { id = id + 1 }
+}
+function plain = (item: Small | Integer) => {
+	if item is Small { console.log("plain", item.kept.id) }
+}
+function consume = (item: Small | Task<Integer>) => {
+	if item is Small { console.log("consumed", item.kept.id) }
+}
+plain(make(10))
+-- prints: plain 11
+-- prints: drop 11
+-- prints: drop 10
+consume(make(20))
+-- prints: drop 20
+-- prints: consumed 21
+-- prints: drop 21
+console.log("end") -- prints: end

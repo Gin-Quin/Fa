@@ -1,0 +1,8 @@
+-- A generic function type promises nothing about copies, so it accepts no task.
+async function compute = (value: Integer): Integer => value + 1
+function same = <Item>(item: Item): Item => item
+async function apply = (transform: <Value>(value: Value) => Value): Integer => {
+	let task = transform(start compute(1)) -- error: MEM003
+	await task catch _ => 0
+}
+console.log(await apply(same))

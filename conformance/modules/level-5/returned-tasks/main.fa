@@ -1,0 +1,30 @@
+-- The interface of a file says which parameters the task returned by a function uses, and whether a
+-- function keeps the task given to it.
+use { upload, spawn, relay, replace } = folder.uploads
+async function run = () => {
+	let count = do {
+		let scores = [1, 2, 3]
+		let task = relay(scores)
+		await task
+	}
+	console.log(count)
+	mutable kept = [1, 2]
+	let pending = spawn(kept)
+	console.log(await pending)
+	kept.push(3)
+	console.log(kept.length)
+	let replaced = do {
+		let values = [1, 2, 3]
+		replace(start upload(values))
+	}
+	console.log(await replaced)
+	let next = replace(start upload(kept))
+	kept.push(4)
+	console.log(await next, kept.length)
+}
+await run()
+-- prints: 3
+-- prints: 2
+-- prints: 3
+-- prints: 7
+-- prints: 7 4

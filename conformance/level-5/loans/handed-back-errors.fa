@@ -1,0 +1,55 @@
+-- A value computed for a `start` belongs to the task, so the task that this one gives cannot use it.
+type Point = { x: Integer, y: Integer }
+type Color = Enum { red, green }
+type Shaped = { color: Color, x: Integer }
+async function count = (point: Point): Integer => point.x + point.y
+async function width = (shaped: Shaped): Integer => shaped.x
+async function length = (label: String?): Integer => (label ?? "none").length
+async function pass = (point: Point): Task<Integer> => {
+	await Task.yield()
+	start count(point)
+}
+async function both = (
+	used: Point
+	point: Point
+	label: String?
+	extra: Integer?
+): Task<Integer> => {
+	await Task.yield()
+	console.log("{used.x} {point.x} {extra ?? 0}")
+	await Task.yield()
+	start length(label)
+}
+async function double = (value: Integer): Task<Integer> => {
+	await Task.yield()
+	start count(Point { x = value, y = value })
+}
+async function shape = (shaped: Shaped): Task<Integer> => {
+	await Task.yield()
+	start width(shaped)
+}
+async function fill = (seed: Integer): Task<Task<Integer>> => start pass(Point { x = seed, y = 2 }) -- error: CONC018
+async function run = (): Integer => {
+	mutable tasks: Array<Task<Task<Integer>>> = []
+	for index in 0..3 {
+		tasks.push(start pass(Point { x = index, y = 10 })) -- error: CONC018
+	}
+	tasks.length
+}
+-- a place, a number and a parameter that the second task does not use are accepted
+async function each = (seed: Integer, label: String?): Integer => {
+	let place = Point { x = seed, y = 1 }
+	let _literal = start pass(Point { x = 1, y = 2 }) -- error: CONC018
+	let _named = start pass(place)
+	let _unused = start both(place, Point { x = seed, y = 2 }, "b", seed + 1)
+	let _optional = start both(place, place, label, seed)
+	let _loaded = start double(seed + 1)
+	let _member = start shape(Shaped { color = Color.red, x = 5 })      -- error: CONC018
+	let _shorthand = start shape(Shaped { color = .green, x = 5 })      -- error: CONC018
+	let _computed = start shape(Shaped { color = Color.red, x = seed }) -- error: CONC018
+	let source = Shaped { color = Color.red, x = seed }
+	if source.color is Color.red {
+		let _narrowed = start shape(Shaped { color = source.color, x = 5 }) -- error: CONC018
+	}
+	0
+}

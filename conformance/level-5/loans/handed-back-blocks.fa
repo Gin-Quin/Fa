@@ -1,0 +1,23 @@
+-- A started function can hand back a block that reads what its caller lent.
+async function launch = (text: String?): Task<String> => {
+	await Task.yield()
+	start do {
+		await Task.yield()
+		"{text ?? "none"}!"
+	}
+}
+async function escaping = (): String => {
+	let text = "e{1}eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	let launched = start launch(text)
+	let task = await launched
+	let seed = 7
+	let noise = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
+		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
+	]
+	"launched {noise.length} {await task catch _error => "cancelled"}"
+}
+console.log(await escaping())
+-- prints: launched 3 e1eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee!
+-- opt-level: 0

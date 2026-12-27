@@ -1,0 +1,18 @@
+-- A detached task that receives a smaller type copies its fields. The resource ends at once.
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+type Plain = { value: Integer }
+async function show = (plain: Plain) => console.log("show", plain.value)
+function run = () => {
+	start show(Resource { value = 1 })
+	console.log("new value")
+	let named = Resource { value = 2 }
+	start show(named)
+	console.log("named")
+}
+run()
+-- prints: drop 1
+-- prints: new value
+-- prints: drop 2
+-- prints: named
+-- prints: show 1
+-- prints: show 2

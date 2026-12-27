@@ -1,0 +1,16 @@
+-- Another declaration, member or field with the name of a module task does not cancel this task.
+type Holder = { held: Integer }
+async function compute = (value: Integer): Integer => value
+async function local = (): Integer => {
+	let first = 1
+	first
+}
+function member = (values: Array<Integer>): Integer => values.sum()
+function field = (holder: Holder): Integer => holder.held
+let first = start compute(5)
+console.log(await first) -- prints: 5
+let sum = start compute(6)
+console.log(await sum) -- prints: 6
+let held = start compute(7)
+console.log(await held) -- prints: 7
+console.log(await local(), member([1]), field(Holder { held = 2 })) -- prints: 1 1 2

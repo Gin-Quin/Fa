@@ -1,8 +1,0 @@
--- With no module values to destroy, a detached task can start a descendant.
-start do {
-	await Task.yield()
-	start do { console.log("child") }
-}
-console.log("end")
--- prints: end
--- prints: child

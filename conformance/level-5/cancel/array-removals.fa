@@ -1,0 +1,28 @@
+-- `clear`, `delete` and `deleteWhere` cancel the tasks that they remove from an array.
+use { sleep } = std.time
+
+mutable workers: Array<Task<Void>> = []
+
+async function work = (name: String) => {
+	await sleep(20)
+	console.log("{name} ends")
+}
+
+workers.push(start work("cleared"))
+await sleep(1)
+workers.clear()
+workers.push(start work("deleted"))
+workers.push(start work("kept"))
+workers.push(start work("matched"))
+await sleep(1)
+workers.delete(0)
+mutable seen = 0
+workers.deleteWhere((_worker) => {
+	seen += 1
+	seen == 2
+})
+console.log(workers.length) -- prints: 1
+await sleep(60)
+console.log("slept")
+-- prints: kept ends
+-- prints: slept

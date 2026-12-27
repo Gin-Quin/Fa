@@ -12,6 +12,7 @@ use fa_ir::{
 
 use crate::calls::Ending;
 use crate::convention::{Convention, Return, Slots};
+use crate::coroutines;
 use crate::function::Body;
 use crate::layout::{Layout, field_offset};
 use crate::llvm::{Code, Machine, Word};
@@ -208,6 +209,15 @@ impl Writer<'_, '_> {
 			is_async: function.is_async,
 		};
 		let entry = Convention::of_value(symbol, &signature);
+		let callee = self.module.convention(id);
+		// Without anything to do after the call, the answer of the function is that of the entry.
+		let waits = callee.waits
+			&& (captured.iter().zip(captures)).any(|(parameter, capture)| {
+				matches!(capture, Capture::Place(stored) if *stored != parameter.value_type)
+			});
+		if waits {
+			self.open_coroutine(&coroutines::waits());
+		}
 		let offsets = Environment::of(function, captures).offsets;
 		let (mut arguments, mut endings) = (Vec::new(), Vec::new());
 		for ((parameter, capture), offset) in captured.iter().zip(captures).zip(offsets) {
@@ -216,23 +226,41 @@ impl Writer<'_, '_> {
 		}
 		arguments.extend(entry.own_arguments());
 
-		let callee = self.module.convention(id);
-		let call = callee.call(Convention::own_slots(), arguments);
-		let status = match callee.result {
-			_ if callee.fails => self.result(Machine::Pointer, call),
+		let status = self.call_for_status(&callee, Convention::own_slots(), arguments);
+		if waits {
+			let cancelled = self.label();
+			let status = self.wait_for(&status, &cancelled);
+			self.end_loans(&endings)?;
+			self.return_status(&status);
+			self.place(&cancelled);
+			self.end_loans(&endings)?;
+			self.free_frame();
+			self.close_coroutine();
+		} else {
+			self.end_loans(&endings)?;
+			self.close(format_args!("ret {status}"));
+		}
+		Ok(entry.parameters())
+	}
+
+	/// Calls a function whose result goes to a slot in any case. Gives the status of the call.
+	pub fn call_for_status(
+		&mut self,
+		callee: &Convention,
+		slots: Slots,
+		arguments: Vec<Word>,
+	) -> Word {
+		let target = slots.result.clone();
+		let call = callee.call(slots, arguments);
+		match callee.result {
+			_ if callee.fails => return self.result(Machine::Pointer, call),
 			Return::Register(machine) => {
 				let result = self.result(machine, call);
-				self.store(&result, &Convention::result_slot());
-				Word::null()
+				self.store(&result, &target);
 			}
-			Return::Nothing | Return::Slot => {
-				self.emit(call);
-				Word::null()
-			}
-		};
-		(endings.iter()).try_for_each(|ending| self.end_loan(ending))?;
-		self.close(format_args!("ret {status}"));
-		Ok(entry.parameters())
+			Return::Nothing | Return::Slot => self.emit(call),
+		}
+		Word::null()
 	}
 
 	/// What the function receives for an argument that stands at a place of the environment.

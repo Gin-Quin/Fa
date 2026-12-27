@@ -7,6 +7,7 @@ mod cleanup;
 mod closures;
 mod comparison;
 mod convention;
+mod coroutines;
 mod entry;
 mod floats;
 mod function;
@@ -23,6 +24,7 @@ mod references;
 mod runtime;
 mod strings;
 mod tables;
+mod tasks;
 mod toolchain;
 mod type_functions;
 mod unsupported;
@@ -63,7 +65,9 @@ fn write(program: &Program, file: Option<&str>) -> Result<String, Unsupported> {
 	let mut module = Module::new(program, file);
 	for (index, function) in program.functions.iter().enumerate() {
 		if module.contains(function) {
-			function::write(&mut module, FunctionId(index as u32))?;
+			let id = FunctionId(index as u32);
+			function::write(&mut module, id)?;
+			tasks::write_discard(&mut module, id)?;
 		}
 	}
 	if module.contains(program.function(program.entry)) {

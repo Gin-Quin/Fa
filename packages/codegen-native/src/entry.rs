@@ -1,7 +1,7 @@
 //! The function that the runtime calls. It runs the program or one of its tests and gives the
 //! status.
 
-use fa_ir::FunctionId;
+use fa_ir::{FunctionId, Type};
 
 use crate::convention::Return;
 use crate::llvm::{BOOLEAN, Machine, Word};
@@ -48,27 +48,30 @@ impl Writer<'_, '_> {
 		let convention = self.module.convention(entry);
 		let entry = self.module.program.function(entry);
 		let symbol = &convention.symbol;
-		let status = match (&entry.errors, convention.result) {
-			(Some(errors), result) => {
-				let error = self.temporary(errors);
+		if convention.waits {
+			self.call(&runtime::OPEN_TASKS, &[]);
+		}
+		let status = match convention.result {
+			result if convention.fails => {
+				let error = match &entry.errors {
+					Some(errors) => self.temporary(errors),
+					None => Word::null(),
+				};
 				let slot = self.temporary(&entry.result);
 				let call = format!("call ptr {symbol}({slot}, {error})");
-				let failure = self.result(Machine::Pointer, call);
-				let [success, failed] = [(); 2].map(|()| self.label());
-				let succeeded = self.result(BOOLEAN, format_args!("icmp eq {failure}, null"));
-				self.branch(&succeeded, &success, &failed);
-				self.place(&failed);
-				self.print_literal("error: ");
-				self.print(Context::Alone, errors, &error)?;
-				self.call(&runtime::WRITE_LINE, &[Word::boolean(true)]);
-				self.close("ret i32 1");
-				self.place(&success);
+				let mut failure = self.result(Machine::Pointer, call);
+				if convention.waits {
+					failure = self.compute(&runtime::RUN_TASKS, &[]);
+				}
+				if let Some(errors) = &entry.errors {
+					self.report_failure(&failure, errors, &error)?;
+				}
 				(result == Return::Slot).then(|| self.load(Machine::Integer(64), &slot))
 			}
-			(None, Return::Register(machine)) => {
+			Return::Register(machine) => {
 				Some(self.result(machine, format_args!("call {machine} {symbol}()")))
 			}
-			(None, _) => {
+			Return::Nothing | Return::Slot => {
 				self.emit(format_args!("call void {symbol}()"));
 				None
 			}
@@ -78,6 +81,20 @@ impl Writer<'_, '_> {
 			None => Word::new(STATUS, 0),
 		};
 		self.close(format_args!("ret {status}"));
+		Ok(())
+	}
+
+	/// Prints the error of an entry that failed, and ends the program.
+	fn report_failure(&mut self, failure: &Word, errors: &Type, error: &Word) -> Result<()> {
+		let [success, failed] = [(); 2].map(|()| self.label());
+		let succeeded = self.result(BOOLEAN, format_args!("icmp eq {failure}, null"));
+		self.branch(&succeeded, &success, &failed);
+		self.place(&failed);
+		self.print_literal("error: ");
+		self.print(Context::Alone, errors, error)?;
+		self.call(&runtime::WRITE_LINE, &[Word::boolean(true)]);
+		self.close("ret i32 1");
+		self.place(&success);
 		Ok(())
 	}
 }

@@ -1,6 +1,8 @@
 //! The operations of the IR: the right side of a declaration or of an assignment.
 
-use fa_ir::{BinaryOperator, Integer, Kind, Operand, Overflow, Type, UnaryOperator, Value};
+use fa_ir::{
+	BinaryOperator, Callee, Integer, Kind, Operand, Overflow, TaskType, Type, UnaryOperator, Value,
+};
 use fa_operations::integers::Operator;
 
 use crate::comparison::Equality;
@@ -34,6 +36,18 @@ impl Body<'_, '_> {
 			Value::Use(operand) => self.store_operand(operand, to, target),
 			Value::Call(call) if let Some(change) = call.array_change() => {
 				self.change_array(&change, Some((to, target)))
+			}
+			Value::Call(call) if let Callee::Builtin(_) = call.callee => {
+				self.task_call(call, Some((to, target)))
+			}
+			Value::Start(start) => {
+				let handle = self.start(start, false)?;
+				let function = self.writer.module.program.function(start.function);
+				let handle_type = Type::Task(Box::new(TaskType {
+					result: function.result.clone(),
+					errors: function.errors.clone(),
+				}));
+				(self.writer).store_as(handle, &handle_type, to, target)
 			}
 			Value::Call(call) => {
 				let from = self.result_type(call);

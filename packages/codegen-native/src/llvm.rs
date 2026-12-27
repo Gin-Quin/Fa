@@ -69,6 +69,13 @@ impl Display for Word {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Label(String);
 
+impl Label {
+	/// The label of a block that a function has once.
+	pub fn named(name: &str) -> Self {
+		Self(name.into())
+	}
+}
+
 /// The instructions of one function, in order.
 ///
 /// An instruction after a jump, a return or a stop is not written: nothing reaches it. Placing a
@@ -80,6 +87,7 @@ pub struct Code {
 	instructions: String,
 	closed: bool,
 	names: usize,
+	pub is_coroutine: bool,
 }
 
 impl Code {
@@ -116,6 +124,12 @@ impl Code {
 		)
 		.expect("text grows");
 		slot
+	}
+
+	/// A slot for an address, which stays out of the frame of a coroutine.
+	pub fn slot_outside_frame(&mut self, slot: &Word) {
+		let slot = format!("{} = alloca ptr, align 8", slot.name);
+		writeln!(self.slots, "\t{slot}, !coro.outside.frame !0").expect("text grows");
 	}
 
 	/// A slot for a value that the source does not name.

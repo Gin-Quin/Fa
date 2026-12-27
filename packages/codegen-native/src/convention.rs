@@ -18,6 +18,8 @@ pub struct Convention {
 	/// Whether a failure of another call can cross this one: the function can receive a callback
 	/// that brings it.
 	pub is_crossed: bool,
+	/// Whether the function can answer that it waits, instead of its status.
+	pub waits: bool,
 	parameters: Vec<Machine>,
 }
 
@@ -41,16 +43,29 @@ impl Convention {
 	pub fn of(function: &Function) -> Self {
 		let parameters = function.parameters().iter();
 		let is_crossed = (parameters.clone()).any(|local| holds_function(&local.value_type));
-		let fails = is_crossed || function.errors.is_some();
+		let fails = is_crossed || function.errors.is_some() || function.is_async;
 		Self {
 			symbol: quoted("@", &format!("fa.{}", function.name)),
 			has_environment: false,
 			result: Return::of(&function.result, fails),
 			fails,
 			is_crossed,
+			waits: function.is_async,
 			parameters: parameters
 				.map(|local| parameter(local.ownership, &local.value_type))
 				.collect(),
+		}
+	}
+
+	/// The function that destroys the arguments of a call that never runs.
+	pub fn discard(function: &Function) -> Self {
+		Self {
+			symbol: quoted("@", &format!("discard {}", function.name)),
+			result: Return::Nothing,
+			fails: false,
+			is_crossed: false,
+			waits: false,
+			..Self::of(function)
 		}
 	}
 
@@ -63,6 +78,7 @@ impl Convention {
 			result: Return::of(&signature.result, true),
 			fails: true,
 			is_crossed: true,
+			waits: signature.is_async,
 			parameters: parameters
 				.map(|given| parameter(given.ownership, &given.value_type))
 				.collect(),

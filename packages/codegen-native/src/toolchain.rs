@@ -11,6 +11,7 @@ use std::{env, fs, io};
 use fa_ir::Program;
 use fa_parallel::in_parallel;
 
+use crate::coroutines::COROUTINE;
 use crate::unsupported::Unsupported;
 use crate::{files, write};
 
@@ -172,18 +173,27 @@ fn compile(unit: &str, options: Options, tools: &Path, object: &Path) -> Result<
 	// The target gives the alignments that the layouts rely on.
 	let target = env!("FA_TARGET");
 	fs::write(&text, format!("target triple = \"{target}\"\n{unit}"))?;
-	let (tool, arguments) = if options.optimize {
-		("opt", "-passes=thinlto-pre-link<O2> -thinlto-bc")
-	} else {
-		let arguments = "-O0 -filetype=obj -relocation-model=pic -function-sections";
-		("llc", arguments)
+	let transform = |tool: &str, arguments: &str, input: &Path, output: &Path| {
+		let mut tool = Command::new(tools.join(tool));
+		if !options.checked {
+			tool.arg("-disable-verify");
+		}
+		let arguments = arguments.split(' ');
+		run(tool.args(arguments).arg("-o").args([output, input]))
 	};
-	let mut compiler = Command::new(tools.join(tool));
-	if !options.checked {
-		compiler.arg("-disable-verify");
+	if options.optimize {
+		let arguments = "-passes=thinlto-pre-link<O2> -thinlto-bc";
+		return transform("opt", arguments, &text, object);
 	}
-	let arguments = arguments.split(' ');
-	run(compiler.args(arguments).arg("-o").args([object, &text]))
+	let arguments = "-O0 -filetype=obj -relocation-model=pic -function-sections";
+	if !unit.contains(COROUTINE) {
+		return transform("llc", arguments, &text, object);
+	}
+	// `llc` does not know coroutines.
+	let split = object.with_extension("bc");
+	let passes = "-passes=coro-early,cgscc(coro-split),coro-cleanup";
+	transform("opt", passes, &text, &split)?;
+	transform("llc", arguments, &split, object)
 }
 
 fn prefixed(option: &str, path: &Path) -> std::ffi::OsString {

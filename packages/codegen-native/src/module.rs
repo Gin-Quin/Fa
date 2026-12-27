@@ -33,6 +33,7 @@ pub struct Module<'a> {
 	/// The addresses of the functions of types.
 	type_functions: HashMap<TypeFunction, Word>,
 	module_values: HashSet<ModuleId>,
+	has_coroutines: bool,
 }
 
 impl<'a> Module<'a> {
@@ -46,6 +47,7 @@ impl<'a> Module<'a> {
 			declarations: BTreeMap::new(),
 			type_functions: HashMap::new(),
 			module_values: HashSet::new(),
+			has_coroutines: false,
 		}
 	}
 
@@ -55,8 +57,17 @@ impl<'a> Module<'a> {
 
 	/// How to call a function of the program, which another unit can contain.
 	pub fn convention(&mut self, function: FunctionId) -> Convention {
-		let function = self.program.function(function);
-		let convention = Convention::of(function);
+		self.declared(function, Convention::of)
+	}
+
+	/// How to call the function that destroys the arguments of another one.
+	pub fn discard_convention(&mut self, function: FunctionId) -> Convention {
+		self.declared(function, Convention::discard)
+	}
+
+	fn declared(&mut self, id: FunctionId, of: fn(&Function) -> Convention) -> Convention {
+		let function = self.program.function(id);
+		let convention = of(function);
 		if !self.contains(function) {
 			let declaration = || format!("declare {HIDDEN} {convention}");
 			let symbol = convention.symbol.clone();
@@ -85,7 +96,13 @@ impl<'a> Module<'a> {
 	}
 
 	pub fn add_function(&mut self, header: impl Display, code: &Code) {
-		writeln!(self.functions, "\ndefine {header} #0 {{\n{code}}}").expect("text grows");
+		self.has_coroutines |= code.is_coroutine;
+		let attributes = u8::from(code.is_coroutine);
+		writeln!(
+			self.functions,
+			"\ndefine {header} #{attributes} {{\n{code}}}"
+		)
+		.expect("text grows");
 	}
 
 	fn constant(&mut self, definition: String) -> Word {
@@ -127,6 +144,14 @@ impl<'a> Module<'a> {
 			file.len(),
 			location.line,
 			location.column
+		))
+	}
+
+	/// What the task of a function gives, `Outcome` in the runtime.
+	pub fn outcome(&mut self, size: u64, functions: &[Word; 3]) -> Word {
+		let functions = list(functions);
+		self.constant(format!(
+			"{{ i64, ptr, ptr, ptr }} {{ i64 {size}, {functions} }}"
 		))
 	}
 
@@ -188,7 +213,14 @@ impl Display for Module<'_> {
 			output,
 			"{}\nattributes #0 = {{ {attributes} }}",
 			self.functions
-		)
+		)?;
+		if self.has_coroutines {
+			writeln!(
+				output,
+				"attributes #1 = {{ {attributes} presplitcoroutine }}\n\n!0 = !{{}}"
+			)?;
+		}
+		Ok(())
 	}
 }
 

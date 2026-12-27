@@ -10,6 +10,7 @@ use fa_ir::{
 use crate::calls::Ending;
 use crate::cleanup::Lives;
 use crate::convention::{Convention, Return};
+use crate::coroutines;
 use crate::layout::Layout;
 use crate::llvm::{Label, Word};
 use crate::module::{HIDDEN, Module, Writer};
@@ -56,22 +57,45 @@ enum Target {
 /// Writes a function of the program.
 pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	let function = module.program.function(id);
+	write_body(
+		module,
+		id,
+		Convention::of(function),
+		&function.body.statements,
+	)
+}
+
+/// Writes a function that receives the parameters of a function of the program and runs these
+/// statements.
+pub fn write_body<'a>(
+	module: &mut Module<'a>,
+	id: FunctionId,
+	convention: Convention,
+	statements: &'a [Statement],
+) -> Result<()> {
+	let function = module.program.function(id);
 	let mut body = Body {
 		writer: module.writer(),
 		function,
-		convention: Convention::of(function),
+		convention,
 		slots: vec![None; function.locals.len()],
 		references: HashMap::new(),
 		exposed: exposed(&function.body),
 		lives: Lives::default(),
 		scopes: vec![Scope::default()],
 	};
+	if body.convention.waits {
+		body.writer.open_coroutine(&coroutines::waits());
+	}
 	body.prepare_destructors(id)?;
 	body.receive_parameters()?;
-	body.statements(&function.body)?;
+	(statements.iter()).try_for_each(|statement| body.statement(statement))?;
 	body.leave(0)?;
 	if body.convention.result == Return::Nothing {
 		body.close_success();
+	}
+	if body.convention.waits {
+		body.writer.close_coroutine();
 	}
 	let header = format!("{HIDDEN} {}", body.convention);
 	body.writer.finish(header);
@@ -176,7 +200,11 @@ impl<'a> Body<'_, 'a> {
 
 	fn statement(&mut self, statement: &Statement) -> Result<()> {
 		match statement {
-			Statement::DeferDrain | Statement::Start(_) => todo!("tasks"),
+			Statement::Start(start) => self.start(start, true).map(|_| ()),
+			Statement::DeferDrain => {
+				self.at_exit(Ending::Drain);
+				Ok(())
+			}
 			Statement::Declare { local, value } => self.declare(*local, value.as_ref()),
 			Statement::Assign { place, value } => {
 				let value_type = self.stored_type(place);
@@ -396,12 +424,20 @@ impl<'a> Body<'_, 'a> {
 
 	/// Returns without a register for the result.
 	fn close_success(&mut self) {
-		let instruction = if self.convention.fails {
-			"ret ptr null"
+		if self.convention.fails {
+			self.give_status(&Word::null());
 		} else {
-			"ret void"
-		};
-		self.writer.close(instruction);
+			self.writer.close("ret void");
+		}
+	}
+
+	/// Returns the status of the call.
+	pub fn give_status(&mut self, status: &Word) {
+		if self.convention.waits {
+			self.writer.return_status(status);
+		} else {
+			self.writer.close(format_args!("ret {status}"));
+		}
 	}
 
 	fn catch(&mut self, body: &Block, error: LocalId, handler: &Block) -> Result<()> {
@@ -457,8 +493,7 @@ impl<'a> Body<'_, 'a> {
 			}
 			None => {
 				self.leave(0)?;
-				self.writer
-					.close(format_args!("ret {}", Convention::error_slot()));
+				self.give_status(&Convention::error_slot());
 			}
 		}
 		Ok(())

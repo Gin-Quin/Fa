@@ -97,6 +97,36 @@ pub const ENVIRONMENT_CREATE: Function =
 pub const ENVIRONMENT_COPY: Function = function("fa_environment_copy", Some(POINTER), &[POINTER]);
 pub const ENVIRONMENT_RELEASE: Function = function("fa_environment_release", None, &[POINTER]);
 
+pub const OPEN_TASKS: Function = function("fa_open_tasks", None, &[]);
+pub const RUN_TASKS: Function = function("fa_run_tasks", Some(POINTER), &[]);
+pub const OPEN_BLOCKING_CALL: Function = function("fa_open_blocking_call", None, &[]);
+pub const CLOSE_BLOCKING_CALL: Function = function("fa_close_blocking_call", None, &[]);
+
+pub const TASK_START: Function =
+	function("fa_task_start", Some(POINTER), &[POINTER, POINTER, BOOLEAN]);
+pub const TASK_COPY: Function = function("fa_task_copy", Some(POINTER), &[POINTER]);
+pub const TASK_RELEASE: Function = function("fa_task_release", None, &[POINTER]);
+pub const TASK_CANCEL: Function = function("fa_task_cancel", None, &[POINTER]);
+pub const TASK_IS_CANCELLED: Function = function("fa_task_is_cancelled", Some(BOOLEAN), &[POINTER]);
+pub const TASK_IS_CLOSING: Function = function("fa_task_is_closing", Some(BOOLEAN), &[]);
+pub const TASK_RESULT: Function = function("fa_task_result", Some(POINTER), &[POINTER]);
+pub const TASK_BLOCK: Function = function("fa_task_block", Some(POINTER), &[POINTER]);
+pub const RUNNING_TASK_BLOCK: Function = function("fa_running_task_block", Some(POINTER), &[]);
+
+pub const TASK_AWAIT: Function = function("fa_task_await", None, &[POINTER]);
+pub const TASK_RETURN: Function = function("fa_task_return", None, &[POINTER]);
+pub const TASK_STATUS: Function = function("fa_task_status", Some(POINTER), &[]);
+
+/// The last argument of a function that can wait is the frame of its caller. The answer says
+/// whether the caller has to suspend itself.
+pub const TASK_WAIT: Function = function("fa_task_wait", Some(BOOLEAN), &[POINTER, POINTER]);
+pub const TASK_FIRST: Function =
+	function("fa_task_first", Some(WORD), &[POINTER, BOOLEAN, POINTER]);
+pub const TASK_YIELD: Function = function("fa_task_yield", Some(BOOLEAN), &[POINTER]);
+pub const TASK_TURN: Function = function("fa_task_turn", Some(BOOLEAN), &[POINTER]);
+pub const TASK_SLEEP: Function = function("fa_task_sleep", Some(BOOLEAN), &[WORD, POINTER]);
+pub const TASK_DRAIN: Function = function("fa_task_drain", Some(BOOLEAN), &[POINTER]);
+
 pub const TEXT_COPY: Function = function("fa_text_copy", Some(POINTER), &[POINTER]);
 pub const TEXT_RELEASE: Function = function("fa_text_release", None, &[POINTER]);
 pub const TEXT_CONCATENATE: Function =

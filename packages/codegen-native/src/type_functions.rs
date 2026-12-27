@@ -47,6 +47,9 @@ pub enum TypeFunction {
 	Destroy(FunctionId),
 	/// The entry of a forwarded callback, which has this type.
 	Forward(FunctionType),
+	/// The coroutine of the task that calls a function with these arguments. It answers its frame
+	/// before the call.
+	Start(FunctionId, Vec<Capture>),
 	/// Ends the program after an operation on two integers with these registers.
 	/// `void (i32 operator, left, right, ptr type name, ptr location)`.
 	StopOverflow([Number; 2]),
@@ -88,6 +91,9 @@ impl Display for TypeFunction {
 			}
 			Self::Forward(signature) => {
 				format!("forward {}", Type::Function(Box::new(signature.clone())))
+			}
+			Self::Start(function, captures) => {
+				format!("start {} with ({})", function.0, list(captures))
 			}
 			Self::StopOverflow([left, right]) => format!("stop overflow {left} {right}"),
 		};
@@ -148,6 +154,7 @@ impl TypeFunction {
 				("ptr", writer.enter_closure(self, *function, captured)?)
 			}
 			Self::Forward(signature) => ("ptr", writer.enter_forward(self, signature)),
+			Self::Start(function, captures) => ("ptr", writer.enter_task(*function, captures)?),
 			Self::StopOverflow(sides) => ("void", writer.stop_overflow_parts(*sides)),
 		};
 		writer.finish(format_args!("{SHARED} {result} {self}({parameters})"));
@@ -161,6 +168,7 @@ impl Writer<'_, '_> {
 		match value_type {
 			Type::String => Ok(self.compute(&runtime::TEXT_COPY, &[value])),
 			Type::BigInt => Ok(self.compute(&runtime::BIG_COPY, &[value])),
+			Type::Task(_) => Ok(self.compute(&runtime::TASK_COPY, &[value])),
 			_ if Layout::of(value_type).managed => {
 				unsupported(format_args!("a copy of {value_type}"))
 			}
@@ -185,6 +193,7 @@ impl Writer<'_, '_> {
 		match value_type {
 			Type::String => self.call(&runtime::TEXT_RELEASE, &[value]),
 			Type::BigInt => self.call(&runtime::BIG_RELEASE, &[value]),
+			Type::Task(_) => self.call(&runtime::TASK_RELEASE, &[value]),
 			_ if Layout::of(value_type).managed => {
 				return unsupported(format_args!("the release of {value_type}"));
 			}
@@ -222,7 +231,13 @@ impl Writer<'_, '_> {
 				let view = self.offset(address, VIEW_OFFSET);
 				self.release(&selection.item, &view)
 			}
-			_ => unsupported(format_args!("the release of {value_type}")),
+			_ => match Layout::of(value_type).scalar {
+				Some(machine) => {
+					let value = self.load(machine, address);
+					self.release_scalar(value, value_type)
+				}
+				None => unsupported(format_args!("the release of {value_type}")),
+			},
 		}
 	}
 

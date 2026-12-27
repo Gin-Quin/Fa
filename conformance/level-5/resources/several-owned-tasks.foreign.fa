@@ -1,4 +1,4 @@
--- A call owns every task that it receives. A failed start cancels the ones computed before the error.
+-- A call owns every task that it receives. A start that fails leaves the ones in variables where they are.
 type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Missing }
 async function make = (value: Integer): Ticket => Ticket { value }
@@ -35,5 +35,5 @@ await partial()
 -- prints: called
 -- prints: drop 5
 -- prints: drop 3
--- prints: drop 7
 -- prints: caught
+-- prints: drop 7

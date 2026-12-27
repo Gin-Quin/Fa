@@ -134,7 +134,7 @@ Whether a function can be called blocking on a target is part of its **interface
 
 ## Tasks
 
-`start` evaluates the written arguments and omitted parameter defaults when the task is created, in source order; only its body waits for the task's first turn. An error from a default is an error of the `start` expression, and already evaluated owned arguments are destroyed if creation fails. Cancelling before the first turn does not undo defaults that already ran.
+`start` evaluates the written arguments and omitted parameter defaults when the task is created, in source order; only its body waits for the task's first turn. An error from an argument or a default is an error of the `start` expression. No task is then created: the values already made for it are destroyed, and a variable written before the error keeps its value, as in any call that fails. Cancelling before the first turn does not undo defaults that already ran.
 
 ```fa
 async function greet = (name: String = "Ana"): String => name

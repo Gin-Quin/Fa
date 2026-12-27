@@ -1,16 +1,19 @@
--- A detached block cannot use a reference, even through a function that reads it.
+-- A function that a detached block keeps has copied the number behind the reference that it reads.
 function run = () => {
 	mutable values = [10]
 	use value = values[0]
 	function read = (): Integer => value
 	values[0] = 20
-	start do { -- error: CONC017
+	start do {
 		let results = [1].map((item) => item + read())
 		console.log(results)
 	}
-	start do { -- error: CONC017
+	start do {
 		let results = [1].map((item) => [2].map((other) => item + other + read()))
-		console.log(results)
+		console.log(results, value)
 	}
 	values.clear()
 }
+run()
+-- prints: [11]
+-- prints: [[13]] 20

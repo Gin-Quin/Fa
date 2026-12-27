@@ -1,7 +1,5 @@
--- design/decisions.md, "native-started-union-argument": a started call
--- changing a union argument changes the starter's place, directly, through
--- a function value or an adapter, kept, moved or dropped before its first
--- turn
+-- A started call that changes a union changes the starter's place: directly, through a function value, and
+-- when the task is kept, moved or dropped before its first turn.
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Point = { x: Integer }
 type Bump = async (item: Lists | Point) => Integer mutates item
@@ -27,7 +25,7 @@ export async function = () => {
 	mutable plain: Lists | Point = Lists { text = [], other = [] }
 	let task = start bump(plain)
 	show("plain", await task, plain)
-	mutable optional: Lists | Point | none = Lists { text = [], other = [] }
+	mutable optional: (Lists | Point)? = Lists { text = [], other = [] }
 	if optional != none {
 		let started = start bump(optional)
 		let total = await started

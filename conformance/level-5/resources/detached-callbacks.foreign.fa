@@ -1,4 +1,4 @@
--- Detached calls through values bind arguments now and run on their own turn.
+-- A detached start through a function value owns its arguments, and runs on its own turn.
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failed = Errors { No }
 function make = (value: Integer): Resource throws Failed => {

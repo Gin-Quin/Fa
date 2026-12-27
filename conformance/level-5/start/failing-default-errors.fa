@@ -1,0 +1,6 @@
+-- A default is computed at the `start`, so its error is an error of the `start`.
+type Failure = Errors { Failed }
+function fail = (): Integer throws Failure => throw Failure.Failed
+async function run = (read: () => Integer, value: Integer = read()): Integer => value
+let child = start run(fail) -- error: E-ERR-3
+console.log(await child catch _ => 0)

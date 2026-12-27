@@ -1,3 +1,4 @@
+-- The default of a pattern keeps its value while an async function waits.
 type Option<Item> = { value: Item? }
 function choose = <Item>(optional: Item?, fallback: Item): Item => {
 	let option: Option<Item> = { value = copy optional }

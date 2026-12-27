@@ -1,4 +1,4 @@
--- skip-target: native wasm native-freestanding (calling an optional async function field is unsupported)
+-- An async function of an optional record is awaited when the record is there. It can return a reference.
 type Holder = {
 	name: String
 	function destroy = (self) => console.log("destroy", self.name)

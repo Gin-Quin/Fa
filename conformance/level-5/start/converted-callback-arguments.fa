@@ -1,7 +1,5 @@
--- A task started through an adapter (a function given as a function type of
--- a wider result or a narrower parameter) given a converted place reads its
--- own view of it, at its first turn
-
+-- A task started through a converted function reads its own copy of a converted argument, at its first
+-- turn.
 async function describe = (text: String?): String => {
 	await Task.yield()
 	"{text ?? "none"}"
@@ -29,7 +27,7 @@ async function narrow = (callback: async (text: String) => String): String => {
 }
 console.log(await narrow(describe))
 
--- the adapter's task still changes the place it is given
+-- the task still changes the place that it receives
 type Counter = { label: String, count: Integer }
 async function bump = (counter: Counter, text: String?): String mutates counter => {
 	await Task.yield()
@@ -70,7 +68,7 @@ async function unions = (
 	}
 	let noise = ["x{3}", "y{4}", "z{5}"]
 	mutable result = ""
-	for index in 0..6 {
+	for _ in 0..6 {
 		result += "{(await tasks.take(0) catch _ => "cancelled") ?? "-"} "
 	}
 	"{result}{noise.length}"

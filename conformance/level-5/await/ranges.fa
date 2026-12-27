@@ -1,4 +1,4 @@
--- Range fields preserve value semantics, including absent bounds.
+-- A range keeps its bounds, present or absent, while a task waits.
 mutable r = 1..=4
 let saved = r
 r.start = none

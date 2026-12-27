@@ -1,6 +1,5 @@
--- A started task given a place converted to its parameter's type (a
--- `String` given to `String?`) reads its own view of it, at its first turn
-
+-- A started task that receives a value converted to the type of its parameter reads its own copy, at its
+-- first turn.
 async function describe = (text: String?): String => {
 	await Task.yield()
 	"{text ?? "none"}"

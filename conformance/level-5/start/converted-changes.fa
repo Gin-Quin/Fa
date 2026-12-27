@@ -1,5 +1,5 @@
--- The adapter for a function value whose type takes the wider object
--- lends the view and writes it back when the call ends.
+-- A started function converted to a type with a larger parameter changes the fields of the starter's
+-- record.
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
 type Wide = async (item: Named) => Integer mutates item

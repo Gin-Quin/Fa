@@ -1,6 +1,5 @@
--- A function converted to a function type with a wider `mutates` parameter
--- (an adapter) gives the function a view of the wider object's fields,
--- written back after the call: the caller's object keeps the change.
+-- A function converted to a type with a larger `mutates` parameter changes the fields of the caller's
+-- record, called or awaited.
 use { sleep } = std.time
 
 type Lists = { text: Array<Integer>, other: Array<Integer> }

@@ -1,3 +1,4 @@
+-- A large inline array returned by an async function, directly or through a value, serves as a key.
 type List = InlineArray<String, 512>
 async function make = (text: String): List => {
 	await Task.yield()

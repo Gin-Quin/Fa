@@ -1,6 +1,4 @@
--- A call through a function value gives a wider object to a `mutates`
--- parameter as a direct call does: a view of its fields, written back after
--- the call (also when the call throws, and when it is awaited).
+-- A call through a function value changes the fields of a larger record, also when it fails or waits.
 type Lists = { text: Array<Integer>, other: Array<Integer> }
 type Named = { text: Array<Integer>, other: Array<Integer>, name: String }
 type Change = (item: Lists) => Void mutates item

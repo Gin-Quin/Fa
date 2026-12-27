@@ -1,7 +1,5 @@
--- A local function using a local around it, given as a function value that
--- changes its array parameter: synchronous, async awaited and started, held
--- in a record, converted to a type whose result is optional, and a generic
--- one given as a generic function value
+-- A local function given as a value changes its array parameter: called, awaited, started, held in a
+-- record, converted or generic.
 type Callback = (items: Array<String>) => Integer mutates items
 type Later = async (items: Array<String>) => Integer mutates items
 type Holder = { callback: Later }

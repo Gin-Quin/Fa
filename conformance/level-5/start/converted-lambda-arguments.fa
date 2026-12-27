@@ -1,7 +1,5 @@
--- An async lambda started through a function value and given a converted
--- place reads its own view of it, at its first turn, and still changes the
--- places it changes (its effects inferred)
-
+-- An async lambda started through a function value reads its own copy of a converted argument, and
+-- changes the places that its type allows.
 async function through = (callback: async (text: String?) => String): String => {
 	let texts = ["v0", "v1", "v2"]
 	mutable tasks: Array<Task<String>> = []

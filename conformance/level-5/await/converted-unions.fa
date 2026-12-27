@@ -1,19 +1,20 @@
+-- A union of larger records is read as a union of smaller ones, in calls, fields, stores and awaited calls.
 type Short = { value: Integer }
 type Long = { first: Integer, value: Integer }
-type Read = (item: Short | Integer | none) => Integer
-type Give = () => Short | Integer | none
+type Read = (item: (Short | Integer)?) => Integer
+type Give = () => (Short | Integer)?
 
-function read = (item: Short | Integer | none): Integer =>
+function read = (item: (Short | Integer)?): Integer =>
 	if item is Short { item.value } else if item is Integer { item } else { -1 }
-function optional = (item: Long | Integer | none): Integer => read(item)
-function source = (): Long | Integer | none => Long { first = 999, value = 42 }
+function optional = (item: (Long | Integer)?): Integer => read(item)
+function source = (): (Long | Integer)? => Long { first = 999, value = 42 }
 let item: Long | Integer = Long { first = 999, value = 42 }
 let number: Long | Integer = 7
 let indirect: Read = read
 let give: Give = source
 console.log("optional", read(item), read(number), optional(item), optional(number), optional(none))
 console.log("function", indirect(item), read(give()))
-let assigned: Short | Integer | none = item
+let assigned: (Short | Integer)? = item
 console.log("stored", read(assigned))
 -- prints: optional 42 7 42 7 -1
 -- prints: function 42 42
@@ -21,7 +22,7 @@ console.log("stored", read(assigned))
 
 function maybe = (value: Long?): Integer => read(value)
 let present: Long? = Long { first = 999, value = 42 }
-let other: Short | Integer | none = present
+let other: (Short | Integer)? = present
 console.log("maybe", maybe(present), maybe(none), read(other))
 -- prints: maybe 42 -1 42
 
@@ -37,12 +38,12 @@ console.log("nested store", nested(stored), nested(box))
 -- prints: nested 42 0
 -- prints: nested store 42 42
 
-type Label = { item: Short | Integer | none, count: Integer }
-type Record = { item: Long | Integer | none, count: Integer }
+type Label = { item: (Short | Integer)?, count: Integer }
+type Entry = { item: (Long | Integer)?, count: Integer }
 function change = (box: Label) mutates box.count => {
 	box.count = read(box.item)
 }
-mutable record = Record { item = item, count = 0 }
+mutable record = Entry { item = item, count = 0 }
 change(record)
 if record.item is Long { console.log("sibling", record.count, record.item.first) }
 record.item = none

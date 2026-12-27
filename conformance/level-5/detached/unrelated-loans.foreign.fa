@@ -1,0 +1,39 @@
+-- A detached task can own a task that uses nothing of the function, next to another task that does.
+type Logger = { value: Integer }
+type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function double = (value: Integer): Integer => value * 2
+async function read = (item: Resource): Integer => item.value
+async function report = (task: Task<Integer>) => console.log("reported", await task catch _ => -1)
+function compute = (count: Integer): Task<Integer> requires logger: Logger => {
+	if count == 0 { start double(logger.value) } else { compute(count - 1) }
+}
+async function replaced = () => {
+	let local = Resource { value = 2 }
+	mutable task = start read(local)
+	console.log("first", await task catch _ => -1)
+	task = start double(3)
+	start report(task)
+}
+async function popped = () => {
+	let local = Resource { value = 4 }
+	let other = start read(local)
+	mutable tasks = [start double(5)]
+	while let task = tasks.pop() { start report(task) }
+	console.log("other", await other)
+}
+async function required = () => {
+	provide Logger = Logger { value = 7 }
+	start report(compute(2))
+}
+await replaced()
+-- prints: first 2
+-- prints: drop 2
+await popped()
+-- prints: reported 6
+-- prints: reported 10
+-- prints: other 4
+-- prints: drop 4
+await required()
+console.log("end")
+-- prints: end
+-- prints: reported 14

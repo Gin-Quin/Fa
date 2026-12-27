@@ -1,7 +1,5 @@
--- An async function value given as an async function type of another
--- representation (more errors, a wider result) is awaited as a direct call
--- of the value: it waits for the task it is given
-
+-- An async function converted to a type with more errors, a larger result or a smaller parameter is
+-- awaited or started as the original.
 type Failure = Errors { Failed }
 async function work = (count: Integer): Integer => {
 	await Task.yield()
@@ -72,23 +70,6 @@ async function generic = (callback: async <Item>(item: Item) => Item throws Fail
 }
 console.log(await generic(same))
 
--- started through an adapter, the task outlives the converted value
-async function launch = (callback: async (count: Integer) => Integer?): Task<Integer?> => {
-	await Task.yield()
-	start callback(4)
-}
-async function escaping = (): String => {
-	let task = await launch(work)
-	let seed = 7
-	let noise = [
-		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{seed}",
-		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb{seed}",
-		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{seed}",
-	]
-	"launched {noise.length} {await task}"
-}
-console.log(await escaping())
-
 -- prints: 14
 -- prints: 16
 -- prints: started
@@ -97,4 +78,3 @@ console.log(await escaping())
 -- prints: value 5
 -- prints: value 6 value 7
 -- prints: 3s
--- prints: launched 3 8

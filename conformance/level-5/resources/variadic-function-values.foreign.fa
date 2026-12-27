@@ -1,8 +1,5 @@
--- design/decisions.md, "native-variadic-value-calls": a call through a
--- function value whose type has a variadic parameter collects its values
--- (and spreads) into an array as a direct call does; through a `mutates` variadic
--- parameter the items are written back, also when the callee throws or is
--- awaited, the replaced resources destroyed once
+-- A function value collects its variadic arguments as a direct call does. The changed items are written
+-- back, also after an error or an `await`, and each replaced resource is destroyed once.
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Holder = { resource: Resource, values: Array<Integer> }
 type Failure = Errors { Failed }

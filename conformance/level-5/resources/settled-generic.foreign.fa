@@ -1,3 +1,4 @@
+-- `Task.settled` keeps the results and the errors of generic tasks, and destroys each result once.
 type Ticket = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
 type Failure = Errors { Missing = { id: Integer } }
 async function make = (id: Integer): Ticket => Ticket { id }

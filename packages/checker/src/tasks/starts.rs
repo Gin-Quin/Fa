@@ -439,8 +439,15 @@ impl<'tree> Checker<'tree> {
 				task.owned.push(local);
 			}
 			local
+		} else if !task.is_detached && self.matched_in_place(&value) {
+			self.lend_place(body, value, steps)?
 		} else {
-			let local = self.bind_argument(body, parameter.unwrap_or(ty), value, steps)?;
+			// A unique value moves whole. The call in the task then lends the parts that it needs.
+			let declared = match self.types.ownership(ty) {
+				Category::Unique => ty,
+				_ => parameter.unwrap_or(ty),
+			};
+			let local = self.bind_argument(body, declared, value, steps)?;
 			if !self.is_copied(ty) {
 				task.owned.push(local);
 			}
@@ -530,7 +537,13 @@ impl<'tree> Checker<'tree> {
 				inputs.insert(local);
 				continue;
 			};
-			pending.extend(closure.free_locals());
+			let captured = closure.free_locals();
+			let is_variable = |id: &LocalId| body.locals[id.0 as usize].kind == LocalKind::Mutable;
+			if captured.iter().any(is_variable) {
+				body.started_functions.push((local, span));
+			}
+			let closure = &body.closures[&local];
+			pending.extend(captured);
 			functions.insert(
 				local,
 				Statement::Declare {

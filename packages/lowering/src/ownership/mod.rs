@@ -402,6 +402,9 @@ impl Analysis<'_> {
 		let owner = self.function.local(place.local);
 		let mut unit = place.clone();
 		places::whole_collection(&mut unit);
+		if matches!(step, Statement::Start(_)) && owner.ownership != Ownership::Owned {
+			return Err(self.lent_to_detached(place, span));
+		}
 		if self.slot(place).1
 			|| self.places.modules[place.local.index()]
 			|| owner.ownership != Ownership::Owned
@@ -477,7 +480,7 @@ impl Analysis<'_> {
 		Diagnostic::error(message, span).with_code(codes::ARGUMENT_ALIAS)
 	}
 
-	/// Report at the later use, with the move beside it.
+	/// Report at the later use, with the move beside it. The next round of a loop has no source.
 	fn used_after_move(
 		&self,
 		place: &Place,
@@ -486,6 +489,10 @@ impl Analysis<'_> {
 		reader: Point,
 		alias: Option<LocalId>,
 	) -> Diagnostic {
+		let used = self.notes.statements[reader].span();
+		if used.end == 0 {
+			return self.cannot_take(place, moved, unique);
+		}
 		let name = places::name(self.function, place);
 		let position = self.map.line_col(moved.start);
 		let line = position.map_or(0, |(line, _)| line + 1);
@@ -510,7 +517,7 @@ impl Analysis<'_> {
 				format!("`{name}` may have moved on line {line}. {fix}"),
 			)
 		};
-		Diagnostic::error(message, self.notes.statements[reader].span())
+		Diagnostic::error(message, used)
 			.with_code(code)
 			.with_related(moved, format!("`{name}` moves here"))
 	}
@@ -536,6 +543,14 @@ impl Analysis<'_> {
 			)
 		};
 		Diagnostic::error(message, span).with_code(codes::REQUIRED_COPY)
+	}
+
+	fn lent_to_detached(&self, place: &Place, span: SourceSpan) -> Diagnostic {
+		let name = places::name(self.function, place);
+		let message = format!(
+			"A task that nothing keeps can't use `{name}`. Keep the task and await it, or give it a value that it owns"
+		);
+		Diagnostic::error(message, span).with_code(codes::DETACHED_LOAN)
 	}
 
 	fn unique_copy(&self, place: &Place, span: SourceSpan) -> Diagnostic {

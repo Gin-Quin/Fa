@@ -1313,6 +1313,7 @@ impl<'tree> Checker<'tree> {
 	/// without error: in a body with one, a use may be missing because of it.
 	pub fn report_unused(&mut self, body: &Body<'tree>) {
 		self.escaping_writes(body);
+		self.kept_functions(body);
 		for local in body.unused() {
 			let message = format!(
 				"`{}` is never used: remove it, or start its name with `_`",

@@ -188,6 +188,21 @@ impl Checker<'_> {
 		}
 	}
 
+	/// A task reads the variables of a function when it starts. A function that is also kept saved
+	/// them where it is declared.
+	pub(crate) fn kept_functions(&mut self, body: &Body) {
+		for &(local, span) in &body.started_functions {
+			let Some(state) = body.local(local).filter(|state| !state.direct_function) else {
+				continue;
+			};
+			let name = &state.name;
+			let message = format!(
+				"The task would read other values than `{name}`, which is also kept with a copy of its variables. Start a kept one: `let kept = {name}`, then `start kept(…)`"
+			);
+			self.error(codes::CAPTURE_WRITE, message, span);
+		}
+	}
+
 	/// A bound callback changes a provider as if it had captured it.
 	pub(super) fn provided_writes(
 		&mut self,

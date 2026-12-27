@@ -114,12 +114,13 @@ impl<'tree> Checker<'tree> {
 		result: Type,
 	) -> Option<DefaultArgument> {
 		// A default has the same owner contract as an explicit argument.
-		let dependent = match syntax::parameter(self.tree, pending[0]) {
+		let written = match syntax::parameter(self.tree, pending[0]) {
 			syntax::Parameter::Typed {
 				type_expression, ..
-			} => Some(type_expression).filter(|&written| self.dependent_type(written).is_some()),
+			} => Some(type_expression),
 			_ => None,
 		};
+		let dependent = written.filter(|&written| self.dependent_type(written).is_some());
 		// An expression that names nothing needs no argument, not even one that is not known.
 		let mut body = if dependent.is_none() && syntax::identifiers(self.tree, index).is_empty() {
 			Body::new(ReturnRule::FieldDefault)
@@ -171,6 +172,16 @@ impl<'tree> Checker<'tree> {
 			.access
 			.default_changes(&body.access.interface, self.span(index));
 		if let Some(place) = place {
+			if self.types.takes(result)
+				&& written.is_some_and(|written| self.takes_always(start, written))
+			{
+				self.error(
+					codes::MOVED_VALUE,
+					"The function takes this argument already, so a default can't give it again. Test the parameter in the body instead",
+					self.span(index),
+				);
+				return None;
+			}
 			return Some(DefaultArgument::Place(place));
 		}
 		let result = if value.effects.completes {
@@ -1023,6 +1034,15 @@ impl<'tree> Checker<'tree> {
 			self.refuse_change(&value);
 			return None;
 		}
+		self.lend_place(body, value, statements)
+	}
+
+	pub(crate) fn lend_place(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: Value,
+		statements: &mut Vec<Statement>,
+	) -> Option<LocalId> {
 		let (binding, _) = self.borrow_place(body, None, None, value, false)?;
 		let Statement::Borrow { local, .. } = binding else {
 			unreachable!()

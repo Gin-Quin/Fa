@@ -207,6 +207,8 @@ pub struct Body<'tree> {
 	pub borrowed_captures: HashMap<LocalId, Vec<LocalId>>,
 	/// The closures that each use builds again: of the local functions, and of the lent arguments.
 	pub closures: HashMap<LocalId, Expression>,
+	/// The local functions that a task runs, with the variables that they capture.
+	pub started_functions: Vec<(LocalId, SourceSpan)>,
 	/// The functions captured by each local function.
 	pub captured_functions: HashMap<LocalId, Vec<LocalId>>,
 	pub literal_parts: LiteralParts,
@@ -284,6 +286,7 @@ impl<'tree> Body<'tree> {
 			observations: Vec::new(),
 			borrowed_captures: HashMap::default(),
 			closures: HashMap::default(),
+			started_functions: Vec::new(),
 			captured_functions: HashMap::default(),
 			literal_parts: LiteralParts::default(),
 			literal_tests: Vec::new(),

@@ -364,7 +364,7 @@ fn parse_left_expression<'source>(
 		TokenKind::Function => parse_function_declaration(context, false, start),
 		// a generic function, like `<Item>(items: Array<Item>) => …`
 		TokenKind::GenericOpen => parse_generic_function(context, expression_context, stop_at),
-		TokenKind::Async => parse_async(context, stop_at),
+		TokenKind::Async => parse_async(context, expression_context.is_type, stop_at),
 		_ => return None,
 	};
 
@@ -512,7 +512,7 @@ fn parse_provide(context: &mut Context<'_>, stop_at: &[TokenKind]) -> usize {
 
 /// `async function name = ...`, or an asynchronous lambda or function type, like
 /// `async (request: Request) => Response`.
-fn parse_async(context: &mut Context<'_>, stop_at: &[TokenKind]) -> usize {
+fn parse_async(context: &mut Context<'_>, is_type: bool, stop_at: &[TokenKind]) -> usize {
 	let start = context.token().start;
 	context.go_to_next_token();
 
@@ -520,12 +520,11 @@ fn parse_async(context: &mut Context<'_>, stop_at: &[TokenKind]) -> usize {
 		return parse_function_declaration(context, true, start);
 	}
 
-	let expression = parse_expression(
-		context,
-		Priority::Assignment,
-		ExpressionContext::expression(),
-		stop_at,
-	);
+	let expression_context = ExpressionContext {
+		is_type,
+		..ExpressionContext::expression()
+	};
+	let expression = parse_expression(context, Priority::Assignment, expression_context, stop_at);
 	if let Node::ArrowFunction { signature, .. } = context.tree.at_mutable(expression) {
 		signature.is_async = true;
 		context.tree.spans[expression].start = start;

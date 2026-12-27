@@ -1,0 +1,45 @@
+-- The result of a task that has ended waits for its owner: an `await`, a cancellation or a combination.
+type Ticket = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+}
+type Shelf = { name: String, running: Task<Ticket> }
+type Pair = { left: Task<Ticket>, right: Shelf }
+
+async function make = (value: Integer): Ticket => Ticket { value }
+
+async function ready = (value: Integer) => {
+	let pair = Pair {
+		left = start make(value)
+		right = Shelf { name = "right", running = start make(value + 1) }
+	}
+	await Task.yield()
+	await Task.yield()
+	pair.right.running.cancel()
+	pair.right.running.cancel()
+	let first = pair.left
+	let owner = await first catch _ => Ticket { value = -1 }
+	console.log("read", owner.value, pair.right.name)
+}
+
+async function all = (value: Integer) => {
+	let first = start make(value)
+	await Task.yield()
+	await Task.yield()
+	let second = start make(value + 1)
+	let group = Task.all([first, second])
+	console.log("awaiting")
+	let tickets = await group
+	for ticket in tickets { console.log("read", ticket.value) }
+}
+
+await ready(10)
+await all(40)
+-- prints: drop 11
+-- prints: read 10 right
+-- prints: drop 10
+-- prints: awaiting
+-- prints: read 40
+-- prints: read 41
+-- prints: drop 40
+-- prints: drop 41

@@ -1,0 +1,13 @@
+-- A task given to a started call moves, whatever the arguments computed after it.
+type Point = { x: Integer, y: Integer }
+async function compute = (value: Integer): Integer => value * 2
+async function report = (task: Task<Integer>, point: Point): Integer => (await task catch _ => -1) + point.x
+async function number = (task: Task<Integer>, value: Integer): Integer => (await task catch _ => -1) + value
+async function run = (seed: Integer): Integer => {
+	let first = start compute(seed)
+	let one = start number(first, seed + 1)
+	let second = start compute(seed)
+	let two = start report(second, Point { x = seed, y = 1 })
+	(await one) * 1000 + await two
+}
+console.log(await run(21)) -- prints: 64063

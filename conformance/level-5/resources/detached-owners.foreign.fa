@@ -1,0 +1,20 @@
+-- A resource used as a receiver or as a variadic argument of a detached start moves into the task.
+type Resource = {
+	value: Integer
+	function destroy = (self) => console.log("drop", self.value)
+	async function show = (self) => console.log("show", self.value)
+}
+async function count = (...values: Resource | Integer) => console.log("count", values.length)
+function run = () => {
+	let first = Resource { value = 1 }
+	start first.show()
+	let second = Resource { value = 2 }
+	start count(second, 3)
+	console.log("end")
+}
+run()
+-- prints: end
+-- prints: show 1
+-- prints: drop 1
+-- prints: count 2
+-- prints: drop 2

@@ -1,26 +1,20 @@
--- A detached task uses the module values themselves: it sees the changes of other code after
--- each `await`, and other code sees its own.
-type Stats = { visits: Integer, names: Array<String> }
-mutable stats = Stats { visits = 0, names = [] }
-async function visit = (name: String) mutates stats => {
-	stats.visits += 1
+-- The module values live until the last detached task ends, after the last statement of the program.
+mutable names = ["a {1}", "b {2}"]
+let label = "label {3}"
+async function clear = () mutates names => {
 	await Task.yield()
-	stats.names.push(name)
-	console.log(name, stats.visits)
+	console.log(label, names)
+	names.clear()
+	console.log(names.length)
 }
-
-start visit("a")
-start visit("b")
-stats.visits = 10
-await Task.yield()
-await Task.yield()
-await Task.yield()
--- prints: a 12
--- prints: b 12
-console.log(stats.names, stats.visits) -- prints: ["a", "b"] 12
+start clear()
 start do {
-	stats.visits += 1
-	console.log("block", stats.visits)
+	for _ in 0..3 { await Task.yield() }
+	names.push("c {4}")
+	console.log(names)
 }
-stats.visits = 20
--- prints: block 21
+console.log("end")
+-- prints: end
+-- prints: label 3 ["a 1", "b 2"]
+-- prints: 0
+-- prints: ["c 4"]

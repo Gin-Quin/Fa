@@ -5,7 +5,7 @@
 
 use fa_ir::{ArrayStorage, Type};
 
-use crate::arrays::{CAPACITY, item_type, size};
+use crate::arrays::{CAPACITY, VIEW, item_type, size};
 use crate::layout::stored;
 use crate::llvm::{Machine, Word};
 use crate::module::Writer;
@@ -30,6 +30,7 @@ impl Writer<'_, '_> {
 	/// segment. The first segment has several, which `or 4` brings to one.
 	pub fn growing_item(&mut self, array_type: &Type, array: &Word, position: &Word) -> Word {
 		let position = self.segment_position(array, position);
+		let position = self.result(WORD, format_args!("and {position}, {}", VIEW - 1));
 		let marked = self.result(WORD, format_args!("or {position}, 4"));
 		let zeros = format!("call i64 @llvm.ctlz.i64({marked}, i1 true)");
 		let zeros = self.result(WORD, zeros);
@@ -48,9 +49,10 @@ impl Writer<'_, '_> {
 
 	/// The first and the last part of the header of a view that starts at a position.
 	pub fn segments_from(&mut self, array: &Word, start: &Word) -> [Word; 2] {
+		let start = self.segment_position(array, start);
 		[
 			self.load(Machine::Pointer, array),
-			self.segment_position(array, start),
+			self.result(WORD, format_args!("or {start}, {VIEW}")),
 		]
 	}
 

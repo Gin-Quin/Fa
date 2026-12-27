@@ -96,7 +96,7 @@ A new empty array has no block. Another new array and a copy take a block of the
 
 An **inline array** has the same header. Its block takes the whole capacity with the first item, so it never moves and a reference to an item survives a `push`.
 
-A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity of zero. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
+A **view** is the temporary header of some items of another array: the address of the first one, their number and a capacity that no array has, 2⁶², which marks it. It owns nothing and is never released. A function borrows it like any array, and an item can be written through it. A slice is a copy of a view.
 
 Generated code finds, copies, moves, releases and compares the items. The runtime moves them as bytes: it opens and closes the room of an item, swaps, reverses and sorts. The sort calls the generated function that gives the order of two items, and it is stable.
 
@@ -108,7 +108,7 @@ A [growing array](decisions.md#growingarray-keeps-stable-segments) never moves a
 | --- | --- |
 | 0 | Where the last segment holds the addresses of the segments, null without a segment |
 | 8 | Length, which also gives the number of segments |
-| 16 | Position of the first item, zero except in a view |
+| 16 | Zero, or for a view the position of its first item with the mark of a view |
 
 The highest bit of a position gives the segment of an item. A `push` that needs a new segment leaves the previous ones as they were. A view therefore stays valid after it, with the addresses that it read.
 

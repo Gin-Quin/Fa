@@ -198,17 +198,6 @@ impl<'a> Body<'_, 'a> {
 		})
 	}
 
-	/// Whether the address that a place designates is that of a view.
-	pub fn is_view(&mut self, place: &Place, address: &Word) -> Word {
-		let reference = self.references.get(&place.local);
-		match reference.and_then(|reference| reference.view.clone()) {
-			Some(view) if place.path.is_empty() => {
-				(self.writer).result(BOOLEAN, format_args!("icmp eq {address}, {}", view.name))
-			}
-			_ => Word::boolean(matches!(place.path.last(), Some(PathStep::View(_)))),
-		}
-	}
-
 	/// Replaces the view of a reference by the one at an address.
 	fn keep_view(&mut self, value_type: &Type, view: &Word, slot: &Word) -> Result<()> {
 		let new = self.writer.temporary(value_type);

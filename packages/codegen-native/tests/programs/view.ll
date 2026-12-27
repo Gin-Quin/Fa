@@ -145,7 +145,7 @@ define hidden void @"fa.main"() #0 {
 	%.14 = getelementptr inbounds i8, ptr %".13", i64 8
 	store i64 %.12, ptr %.14
 	%.15 = getelementptr inbounds i8, ptr %".13", i64 16
-	store i64 0, ptr %.15
+	store i64 4611686018427387904, ptr %.15
 	call void @"fa.show"(ptr %".13")
 	store ptr @.7, ptr %".16"
 	%.17 = load ptr, ptr %"items"
@@ -155,7 +155,7 @@ define hidden void @"fa.main"() #0 {
 	%.21 = getelementptr inbounds i8, ptr %".20", i64 8
 	store i64 %.19, ptr %.21
 	%.22 = getelementptr inbounds i8, ptr %".20", i64 16
-	store i64 0, ptr %.22
+	store i64 4611686018427387904, ptr %.22
 	%.23 = load ptr, ptr %".20"
 	%.24 = getelementptr inbounds ptr, ptr %.23, i64 0
 	%.25 = load ptr, ptr %.24
@@ -168,7 +168,7 @@ define hidden void @"fa.main"() #0 {
 	%.30 = getelementptr inbounds i8, ptr %".29", i64 8
 	store i64 %.28, ptr %.30
 	%.31 = getelementptr inbounds i8, ptr %".29", i64 16
-	store i64 0, ptr %.31
+	store i64 4611686018427387904, ptr %.31
 	call void @"copy Array<String> to Array<String>"(ptr %".29", ptr %"part")
 	call void @"print Array<String>"(ptr %"part")
 	call void @fa_print_literal(ptr @.3, i64 1)

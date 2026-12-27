@@ -47,12 +47,6 @@ fn owns_arguments(function: &Function) -> bool {
 	(function.parameters().iter()).any(|parameter| parameter.ownership == Ownership::Owned)
 }
 
-/// Whether the address of a place can be that of a view, which belongs to a reference or to a
-/// statement of the function that starts the task.
-fn can_be_view(stored: &Type) -> bool {
-	matches!(stored, Type::Array(..) | Type::Bytes)
-}
-
 /// Whether a call that lasts more than one turn keeps its own copy of an argument that it only
 /// reads: a value without places.
 pub fn is_copied(value_type: &Type) -> bool {
@@ -81,10 +75,7 @@ impl<'a> Body<'_, 'a> {
 						|| !is_copied(value_type) && !is_copied(self.stored_type(place)) =>
 				{
 					let (address, stored) = self.designate(place)?;
-					let is_view =
-						(is_mutable && can_be_view(stored)).then(|| self.is_view(place, &address));
 					arguments.push(address);
-					arguments.extend(is_view);
 					Capture::Place(stored.clone())
 				}
 				_ => {
@@ -350,8 +341,9 @@ impl Writer<'_, '_> {
 			}
 			Capture::Place(stored) if ownership == Ownership::Mutable => {
 				let mut address = receive(Machine::Pointer);
-				if can_be_view(stored) {
-					let is_view = receive(BOOLEAN);
+				// A view belongs to a function that can end before the task.
+				if let Type::Array(..) | Type::Bytes = stored {
+					let is_view = self.is_view(&address);
 					let view = self.temporary(stored);
 					self.copy_bytes(&address, &view, Layout::of(stored).size);
 					let place = format!("select {is_view}, {view}, {address}");

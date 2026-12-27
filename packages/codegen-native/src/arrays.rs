@@ -22,6 +22,9 @@ use crate::values::moves_last;
 /// The parts of a header, which starts with the address of the items.
 const LENGTH: u64 = 8;
 pub const CAPACITY: u64 = 16;
+/// The capacity of a view, more than any array has. A view of a growing array adds it to the
+/// position of its first item.
+pub const VIEW: u64 = 1 << 62;
 
 /// The least number of items that the new block of a full array can hold.
 const LEAST_CAPACITY: u32 = 4;
@@ -47,7 +50,7 @@ impl<'a> Body<'_, 'a> {
 			true => self.writer.segments_from(array, &start),
 			false => [
 				self.writer.item(value_type, array, &start),
-				Word::new(WORD, 0),
+				Word::new(WORD, VIEW),
 			],
 		};
 		let length = (self.writer).result(WORD, format_args!("sub {end}, {}", start.name));
@@ -298,6 +301,13 @@ impl Writer<'_, '_> {
 			let place = self.offset(target, part);
 			self.store(value, &place);
 		}
+	}
+
+	/// Whether a header is that of a view, which stands in a reference or in a statement.
+	pub fn is_view(&mut self, header: &Word) -> Word {
+		let capacity = self.offset(header, CAPACITY);
+		let capacity = self.load(WORD, &capacity);
+		self.result(BOOLEAN, format_args!("icmp uge {capacity}, {VIEW}"))
 	}
 
 	/// Writes a new array whose items hold anything.

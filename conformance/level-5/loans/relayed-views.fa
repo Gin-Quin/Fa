@@ -1,0 +1,40 @@
+-- A slice given on by functions that end stays lent to the task that changes it.
+use { sleep } = std.time
+
+function begin = (part: Array<Integer>): Task<Void> mutates part[..] => {
+	start change(part)
+}
+
+function outer = (numbers: Array<Integer>): Task<Void> mutates numbers[..] => {
+	if 1 <= numbers.length {
+		mutable use part = numbers[1..]
+		return begin(part)
+	}
+	begin(numbers)
+}
+
+async function change = (part: Array<Integer>) mutates part[..] => {
+	await sleep(1)
+	if 0 < part.length {
+		part[0] = 10
+	}
+	console.log(part)
+}
+
+function noise = (depth: Integer): Integer => {
+	let numbers = [depth, depth, depth]
+	if depth <= 0 { return 0 }
+	noise(depth - 1) + numbers.length
+}
+
+async function main = () => {
+	mutable numbers = [1, 2, 3, 4]
+	let task = outer(numbers)
+	console.log(noise(9))
+	await task
+	console.log(numbers)
+}
+await main()
+-- prints: 27
+-- prints: [10, 3, 4]
+-- prints: [1, 10, 3, 4]

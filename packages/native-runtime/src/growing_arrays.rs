@@ -13,7 +13,7 @@ pub struct GrowingArray {
 	segments: *mut *mut u8,
 	/// Every segment that these items need exists, and no other one.
 	length: usize,
-	/// The position of the first item, for a view.
+	/// The position of the first item, for a view, with the mark of a view.
 	start: usize,
 }
 

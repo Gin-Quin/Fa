@@ -1,0 +1,8 @@
+-- A generic function of another file that copies its values refuses a task.
+use { same, count } = folder.generic
+async function compute = (value: Integer): Integer => value + 1
+function forward = <Value>(value: Value): Value => same(value)
+console.log(same(1), forward(2))
+console.log(count([start compute(1)]))
+console.log(await same(start compute(1)) catch _ => 0)
+console.log(await forward(start compute(1)) catch _ => 0)

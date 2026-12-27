@@ -13,6 +13,11 @@ function twice = <Item>(make: () => Item): Item => {
 	let _second = first
 	first -- error: MEM002
 }
+type Choice<Item> = Union { Some = { item: Item }, Empty }
+function payloads = <Item>(choice: Choice<Item>): Array<Item> => when choice is {
+	Choice<Item>.Some as value => [value.item] -- error: MEM002
+	Choice<Item>.Empty => []
+}
 function pair = <Item>(item: Item): Array<Item> => [item] -- error: MEM002
 function counter = <Item>(items: Array<Item>): Reader => () => items.length -- error: MEM003
 function count = <Item>(items: Array<Item>): Integer => items.length
@@ -21,5 +26,6 @@ console.log(await duplicate(start compute(1)) catch _ => 0)
 console.log(gather([start compute(1)]).length)
 console.log(count([start compute(1)]))
 console.log(await twice(() => start compute(1)) catch _ => 0)
+console.log(payloads(Choice<Task<Integer>>.Some { item = start compute(1) }).length)
 console.log(pair(start compute(1)).length)
 console.log(counter([start compute(1)])())

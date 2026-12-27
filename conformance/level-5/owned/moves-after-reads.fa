@@ -1,0 +1,63 @@
+-- A value that holds tasks moves once its references and the tasks that read it have ended. A copy
+-- is independent of the tasks that read the first value.
+type Holder = { tasks: Array<Task<Integer>> }
+type Counted = { tasks: Array<Task<Integer>>, count: Integer, names: Array<String> }
+async function compute = (value: Integer): Integer => value + 1
+function take = (tasks: Array<Task<Integer>>): Integer => tasks.length
+function take_holders = (holders: Array<Holder>): Integer => holders.length
+function run = (work: () => Integer): Integer => work()
+function after_loop = (holders: Array<Holder>): Integer => {
+	mutable count = 0
+	for holder in holders { count += holder.tasks.length }
+	count + take_holders(holders)
+}
+function after_operand = (tasks: Array<Task<Integer>>): Integer => tasks.length + take(tasks)
+function after_reference = (tasks: Array<Task<Integer>>): Integer => {
+	use view = tasks
+	console.log(view.length)
+	let other = tasks
+	other.length
+}
+function beside_reference = (counted: Counted): Integer => {
+	use names = counted.names
+	let tasks = counted.tasks
+	tasks.length + names.length + counted.count
+}
+function after_function = (tasks: Array<Task<Integer>>): Integer => {
+	function count = (): Integer => tasks.length
+	console.log(run(count))
+	let other = tasks
+	other.length
+}
+async function after_block = (tasks: Array<Task<Integer>>): Integer => {
+	let counter = start do { tasks.length }
+	let counted = await counter
+	let other = tasks
+	counted + other.length
+}
+async function after_started_function = (tasks: Array<Task<Integer>>): Integer => {
+	async function count = (): Integer => tasks.length
+	let counter = start count()
+	let counted = await counter
+	let other = tasks
+	counted + other.length
+}
+async function copied_beside_task = (values: Array<Integer>): Integer => {
+	let counter = start do { values.length }
+	mutable other = copy values
+	other.push(4)
+	other.length + await counter
+}
+
+console.log(after_loop([Holder { tasks = [start compute(1)] }])) -- prints: 2
+console.log(after_operand([start compute(1)])) -- prints: 2
+console.log(after_reference([start compute(1)]))
+-- prints: 1
+-- prints: 1
+console.log(beside_reference(Counted { tasks = [start compute(1)], count = 3, names = ["a"] })) -- prints: 5
+console.log(after_function([start compute(1)]))
+-- prints: 1
+-- prints: 1
+console.log(await after_block([start compute(1), start compute(2)])) -- prints: 4
+console.log(await after_started_function([start compute(1)])) -- prints: 2
+console.log(await copied_beside_task([1, 2, 3])) -- prints: 7

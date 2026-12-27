@@ -1,0 +1,8 @@
+-- A task declared by another file runs with the others. Its value is read by whoever imports it.
+use { total, begin } = folder.totals
+console.log("main")
+await begin()
+console.log(total())
+-- prints: main
+-- prints: adding
+-- prints: 5

@@ -1,0 +1,1 @@
+export function = <Item>(_value: Item): Void => console.log("held")

@@ -1,0 +1,4 @@
+export namespace = {
+	function same = <Item>(item: Item): Item => item -- error: MEM002
+	function count = <Item>(items: Array<Item>): Integer => items.length
+}

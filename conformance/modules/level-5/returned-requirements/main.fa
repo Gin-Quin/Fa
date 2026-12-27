@@ -1,0 +1,11 @@
+-- A task returned by a function of another file uses the value that its caller provides.
+use { Logger, make, independent } = folder.logging
+async function relay = (task: Task<Integer>) => console.log("relayed", await task catch _ => -1)
+async function run = () => {
+	provide Logger = Logger { value = 9 }
+	start relay(independent())
+	console.log(await make())
+}
+await run()
+-- prints: relayed 18
+-- prints: 9

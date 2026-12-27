@@ -1,0 +1,27 @@
+-- A detached task on a function or a method of another file destroys what it took when it ends.
+use { Resource, show } = folder
+async function local = (resource: Resource) => {
+	await Task.yield()
+	console.log("local", resource.value)
+}
+async function launch = () => {
+	start show(Resource { value = 1 })
+	start local(Resource { value = 2 })
+	start Resource { value = 3 }.show()
+	start show(Resource { value = 4 })
+	await Task.yield()
+	await Task.yield()
+	console.log("launched")
+}
+await launch()
+console.log("end")
+-- prints: shown 1
+-- prints: drop 1
+-- prints: local 2
+-- prints: drop 2
+-- prints: method 3
+-- prints: drop 3
+-- prints: shown 4
+-- prints: drop 4
+-- prints: launched
+-- prints: end

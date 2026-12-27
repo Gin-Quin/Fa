@@ -1,0 +1,8 @@
+-- An argument given to an owned parameter of another file has moved. The one before it has not.
+use { Resource, Adder } = folder
+let adder = Adder { base = 100 }
+let three = Resource { value = 3 }
+let four = Resource { value = 4 }
+console.log("sum", adder.add(three, four))
+console.log(three.value)
+console.log(four.value) -- error: MEM002

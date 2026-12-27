@@ -25,6 +25,8 @@ Seconds on 8 cores, and memory at its peak. `c2046f0a9` is the reference of the 
 | | `fa run --target=native` | 2.77 | 1.69 | ×1.6 | 582 → 1,017 MB |
 | | `fa build --target=native` | 39.6 | 38.5 | ×1.03 | 603 → 1,011 MB |
 
+The processor cools for 8 seconds before each measure. When builds follow each other without a pause, it slows down more with every core at work: the native development build then gains ×1.9, and the other two gain the same.
+
 Two costs remain:
 
 - **Memory.** Each part holds its own types and declarations. This moves ordinary code away from the [goal of 512 MB](compiler-architecture.md#requirements-kept-for-later).

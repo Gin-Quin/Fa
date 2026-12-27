@@ -120,6 +120,12 @@ impl Access {
 			*p = position(*p);
 			true
 		});
+		result
+			.taken
+			.retain(|&p| positions.get(p).is_none_or(Option::is_none));
+		for p in &mut result.taken {
+			*p = position(*p);
+		}
 		for (p, dependent) in &mut result.dependencies {
 			*p = position(*p);
 			if let Owner::Parameter(i) = &mut dependent.owner {

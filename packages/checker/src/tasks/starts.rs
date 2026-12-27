@@ -8,8 +8,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::{Checker, checked_local};
 use crate::checked::{
-	Block, Body as CheckedBody, Callee, Expression, ExpressionKind, FunctionType, Kind, Local,
-	LocalId, Statement, StoredCode, TaskType, Type,
+	Block, Body as CheckedBody, Builtin, Callee, Expression, ExpressionKind, FunctionType, Kind,
+	Local, LocalId, Statement, StoredCode, TaskType, Type,
 };
 use crate::codes;
 use crate::contracts::Contract;
@@ -17,6 +17,8 @@ use crate::iteration::{overlaps, place_root};
 use crate::scopes::{Body, Started};
 use crate::syntax::{self, Step, View};
 use crate::values::{Effects, Value, Wants};
+
+use super::builtins::call;
 
 /// A task under construction.
 struct Launch {
@@ -112,7 +114,14 @@ impl<'tree> Checker<'tree> {
 		let mut expression = self.launch(body, value.expression, &mut launch)?;
 		expression.span = span;
 		let ty = expression.value_type;
-		Some(Value::new(expression.kind, ty, span).with(None, effects))
+		let started = Value::new(expression.kind, ty, span).with(None, effects);
+		if !is_detached {
+			return Some(started);
+		}
+		let mut block = started.into_block();
+		let detach = call(Builtin::TaskDetach, Vec::new(), Type::Void, span).expression;
+		block.prepend(Statement::Expression(detach), Effects::NONE);
+		Some(block.into_value(span))
 	}
 
 	/// Whether a task can give its outcome where the other one is wanted.
@@ -264,6 +273,11 @@ impl<'tree> Checker<'tree> {
 		if !self.starts_directly(body, &call, task) {
 			call = self.started_function(body, call, task)?;
 		}
+		if !task.is_detached {
+			for operand in operands(&call) {
+				self.lend_to_task(body, operand)?;
+			}
+		}
 		let ty = if task.is_detached {
 			Type::Void
 		} else {
@@ -382,7 +396,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Whether a task holds its own copy of such an argument, as every engine does.
-	fn is_copied(&self, ty: Type) -> bool {
+	pub(super) fn is_copied(&self, ty: Type) -> bool {
 		self.types.members(&ty).iter().all(|member| {
 			member.is_number()
 				|| matches!(
@@ -400,30 +414,21 @@ impl<'tree> Checker<'tree> {
 	/// Whether the task can start the function itself: it receives what the caller lends, and gives
 	/// the outcome of the task.
 	fn starts_directly(&self, body: &Body, call: &Expression, task: &Launch) -> bool {
-		let (result, errors, operands) = match &call.kind {
+		let outcome = match &call.kind {
 			ExpressionKind::Call {
 				callee: Callee::Function(id),
-				arguments,
-			} => {
-				let Some((result, errors)) = self.functions[id.0 as usize].outcome() else {
-					return false;
-				};
-				(result, errors, arguments.iter().chain(&[]))
+				..
+			} => self.functions[id.0 as usize].outcome(),
+			ExpressionKind::IndirectCall { callee, .. } => {
+				match (&callee.kind, callee.value_type) {
+					(ExpressionKind::Closure(..), Type::Function(id)) => {
+						let signature = self.types.function(id);
+						Some((signature.result, signature.errors))
+					}
+					_ => None,
+				}
 			}
-			ExpressionKind::IndirectCall { callee, arguments } => {
-				let (ExpressionKind::Closure(_, captures), Type::Function(id)) =
-					(&callee.kind, callee.value_type)
-				else {
-					return false;
-				};
-				let signature = self.types.function(id);
-				(
-					signature.result,
-					signature.errors,
-					captures.iter().chain(arguments),
-				)
-			}
-			_ => return false,
+			_ => None,
 		};
 		let is_lent = |operand: &Expression| {
 			self.is_copied(operand.value_type)
@@ -432,8 +437,8 @@ impl<'tree> Checker<'tree> {
 						if !task.owned.contains(&local) && body.closure(local).is_none())
 		};
 		task.steps.is_empty()
-			&& (result, errors) == (task.gives.result, task.gives.errors)
-			&& operands.into_iter().all(is_lent)
+			&& outcome == Some((task.gives.result, task.gives.errors))
+			&& operands(call).all(is_lent)
 	}
 
 	/// The function that does in the task what is left of the call. What it receives keeps the
@@ -522,6 +527,19 @@ impl<'tree> Checker<'tree> {
 		};
 		Some(Value::new(kind, result, span).expression)
 	}
+}
+
+/// What a call receives: the captures of a function written there come first.
+fn operands(call: &Expression) -> impl Iterator<Item = &Expression> {
+	let (captures, arguments): (&[_], &[_]) = match &call.kind {
+		ExpressionKind::Call { arguments, .. } => (&[], arguments),
+		ExpressionKind::IndirectCall { callee, arguments } => match &callee.kind {
+			ExpressionKind::Closure(_, captures) => (captures, arguments),
+			_ => (&[], arguments),
+		},
+		_ => (&[], &[]),
+	};
+	captures.iter().chain(arguments)
 }
 
 /// Whether the block is the way of an absent receiver.

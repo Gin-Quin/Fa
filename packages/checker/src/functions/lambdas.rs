@@ -238,6 +238,8 @@ impl<'tree> Checker<'tree> {
 					syntax::view(self.tree, signature.body),
 					syntax::View::Block(_)
 				) && signature.postconditions.is_empty();
+			let access = expected.map(|expected| &*expected.contract.access);
+			self.declare_taken(&mut body, signature.parameters, access);
 			self.declare_access(
 				&mut body,
 				parameters.len(),

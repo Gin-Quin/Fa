@@ -27,6 +27,7 @@ mod inputs;
 mod overlap;
 mod requirements;
 mod returns;
+mod taken;
 mod views;
 
 pub(crate) use captures::{Captures, Write};
@@ -46,6 +47,8 @@ pub(crate) struct Access {
 	/// A module value the receiver lends to a callback for writing.
 	/// Check that callback's other accesses once its code is known.
 	loans: Vec<(usize, Name)>,
+	/// The parameters whose type makes them own their argument. Each other one borrows it.
+	taken: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -457,6 +460,14 @@ impl<'tree> Checker<'tree> {
 			self.error(
 				codes::WRONG_OWNER,
 				"The function type names a different owner for a reference",
+				span,
+			);
+			return None;
+		}
+		if !source.takes_like(target) {
+			self.error(
+				codes::TYPE_MISMATCH,
+				"One function owns an argument that the other borrows. Give a lambda that calls it",
 				span,
 			);
 			return None;

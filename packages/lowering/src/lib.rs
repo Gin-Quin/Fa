@@ -1024,6 +1024,21 @@ impl Builder<'_> {
 				let call = self.indirect_call(callee, arguments);
 				self.emit(Statement::Call(call));
 			}
+			ExpressionKind::Call {
+				callee: checked::Callee::Builtin(checked::Builtin::TaskDetach),
+				..
+			} => {
+				let closing = Call::new(Callee::Builtin(fa_ir::Builtin::TaskIsClosing), Vec::new());
+				let closing =
+					self.write(Destination::Temporary, Type::Boolean, Value::Call(closing));
+				let location = self.context.location(expression.span);
+				self.when(closing, |builder| {
+					builder.emit(Statement::Stop {
+						reason: "a detached task cannot start here".into(),
+						location,
+					});
+				});
+			}
 			// Nothing else runs during a blocking call.
 			ExpressionKind::Call {
 				callee: checked::Callee::Builtin(checked::Builtin::TaskYield),
@@ -2358,11 +2373,13 @@ impl Builder<'_> {
 			TaskFirst => fa_ir::Builtin::TaskFirst,
 			TaskFirstFailed => fa_ir::Builtin::TaskFirstFailed,
 			TaskYield => fa_ir::Builtin::TaskYield,
+			TaskTurn => fa_ir::Builtin::TaskTurn,
 			Sleep => fa_ir::Builtin::Sleep,
+			TaskDetach => unreachable!("a check, which has its own statements"),
 		};
 		let arguments = match builtin {
 			ConsoleLog | ConsoleError => self.operands(arguments, true, None),
-			TaskYield | Sleep => self.operands(arguments, false, None),
+			TaskYield | TaskTurn | TaskDetach | Sleep => self.operands(arguments, false, None),
 			_ => {
 				let (receiver, rest) = arguments.split_first().expect("a place");
 				let place = self.project(receiver, Projection::Place);

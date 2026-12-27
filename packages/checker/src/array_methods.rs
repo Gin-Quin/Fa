@@ -393,7 +393,7 @@ impl<'tree> Checker<'tree> {
 		}
 		self.check_change(body, local, &path, span, change)?;
 		if is_fresh {
-			body.facts.receive(local, false);
+			body.facts.set_fresh(local, true);
 		}
 		if !matches!(method, Change::Reserve | Change::Sort | Change::Reverse) {
 			self.change_fields(body, local, &path, FieldChange::Contents, span);

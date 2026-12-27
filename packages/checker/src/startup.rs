@@ -79,6 +79,10 @@ impl Globals {
 		&self.modules[id.0 as usize].code
 	}
 
+	pub(crate) fn kind(&self, id: ModuleId) -> LocalKind {
+		self.values[&self.name_of(id)].kind
+	}
+
 	pub(crate) fn module(&self, id: ModuleId) -> &Module {
 		&self.modules[id.0 as usize].module
 	}
@@ -275,7 +279,7 @@ impl<'tree> Checker<'tree> {
 		let kind = self.globals.values[&name].kind;
 		// Entry sees each freshly initialized value. A function can run
 		// after any number of writes, so only immutable facts carry over.
-		if body.return_rule != ReturnRule::TopLevel && kind != LocalKind::Let {
+		if (body.return_rule != ReturnRule::TopLevel || body.waits) && kind != LocalKind::Let {
 			init.interval = None;
 		}
 		body.locals[local.0 as usize].kind = if !self.modules.can_write(name) {

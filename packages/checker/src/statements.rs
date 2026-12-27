@@ -468,9 +468,15 @@ fn while_statement<'tree>(
 	);
 	body.close_scope();
 	let (condition, block, _) = pass?;
-	let LoopTest { value, binding } = *condition?;
+	let LoopTest { mut value, binding } = *condition?;
 	if !value.effects.completes {
 		return Some(value.into_statement());
+	}
+	if checker.gives_turns(body) {
+		let span = value.span();
+		let mut block = value.into_block();
+		block.prepend(checker.turn(span), Effects::NONE);
+		value = block.into_value(span);
 	}
 	let effects = value.effects.then(AN_EFFECT);
 	let statement = Statement::While {
@@ -495,8 +501,13 @@ fn for_statement<'tree>(
 		let depth = body.iterations.len();
 		body.iterations.extend(count.iteration.take());
 		let pass = repeat(checker, body, &Repetition::For(&count.counter), source.body);
+		let gives_turns = checker.gives_turns(body);
 		body.iterations.truncate(depth);
-		let (_, block, _) = pass?;
+		let (_, mut block, _) = pass?;
+		if gives_turns {
+			let turn = checker.turn(count.counter.range.span());
+			block.block.statements.insert(0, turn);
+		}
 		Some(finish_count(count, block))
 	});
 	body.close_scope();
@@ -554,6 +565,10 @@ pub fn loop_expression<'tree>(
 	let repetition = Repetition::Forever(break_value);
 	repeat(checker, body, &repetition, loop_body).map(|(_, block, value)| {
 		let effects = Effects::effect(false, block.effects.breaks);
+		let mut block = block;
+		if checker.gives_turns(body) {
+			block.block.statements.insert(0, checker.turn(span));
+		}
 		let kind = ExpressionKind::Loop { body: block.block };
 		let value_type = value.map_or(Type::Void, |value| value.value_type());
 		let interval = value.and_then(|value| value.interval());
@@ -755,6 +770,9 @@ fn loop_pass<'tree>(
 ) -> Option<Pass> {
 	let found = checker.loops.found.entry(loop_body).or_default();
 	found.apply(&mut body.facts);
+	if checker.gives_turns(body) {
+		checker.waited(body, checker.span(loop_body))?;
+	}
 	let start = body.facts.clone();
 	let (condition, mut exit) = repetition.test(checker, body)?;
 	if condition

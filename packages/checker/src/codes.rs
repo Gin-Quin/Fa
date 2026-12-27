@@ -227,6 +227,8 @@ pub const ARRAY_LOOP_PATTERN: &str = "E-LOOP-2";
 pub const RANGE_INDEX: &str = "E-LOOP-3";
 /// A write that can invalidate iteration.
 pub const ITERATION_WRITE: &str = "E-LOOP-4";
+/// A loop waits over a collection that other tasks can change.
+pub const ITERATION_WAIT: &str = "REF012";
 /// A noninteger bound on a range value.
 pub const RANGE_BOUND: &str = "E-RNG-2";
 /// A range written in place is a pattern.

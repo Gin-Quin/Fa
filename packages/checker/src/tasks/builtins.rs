@@ -17,7 +17,12 @@ use crate::values::{Effects, Value};
 
 const AN_EFFECT: Effects = Effects::effect(false, true);
 
-fn call(builtin: Builtin, arguments: Vec<Expression>, ty: Type, span: SourceSpan) -> Value {
+pub(super) fn call(
+	builtin: Builtin,
+	arguments: Vec<Expression>,
+	ty: Type,
+	span: SourceSpan,
+) -> Value {
 	let callee = Callee::Builtin(builtin);
 	let kind = ExpressionKind::Call { callee, arguments };
 	Value::new(kind, ty, span).with(None, AN_EFFECT)
@@ -65,7 +70,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		let (root, _) = body.expand_paths(&self.types, local, path);
-		body.facts.receive(root, true);
+		body.facts.set_fresh(root, false);
 		if body.local(local)?.capture_from.is_some() {
 			self.record_change(body, local, path, &Change::Cancel, span)?;
 		}

@@ -594,6 +594,11 @@ impl FunctionType {
 		self.contract.access.returned()
 	}
 
+	/// Whether the function owns the argument of this parameter.
+	pub fn takes(&self, position: usize) -> bool {
+		self.contract.access.takes(position)
+	}
+
 	pub fn mutates(&self, position: usize) -> bool {
 		if position >= self.parameters.len() {
 			return self
@@ -2560,6 +2565,11 @@ pub enum Builtin {
 	/// The position of the first of these tasks to fail or to be cancelled, or -1.
 	TaskFirstFailed,
 	TaskYield,
+	/// A round of a loop: the task yields once its turn has lasted long enough.
+	TaskTurn,
+	/// Stops the program once the values of the modules are being destroyed: no task can start
+	/// without a handle any more.
+	TaskDetach,
 	Sleep,
 }
 
@@ -2568,7 +2578,11 @@ impl Builtin {
 	pub fn can_wait(self) -> bool {
 		matches!(
 			self,
-			Self::TaskFirst | Self::TaskFirstFailed | Self::TaskYield | Self::Sleep
+			Self::TaskFirst
+				| Self::TaskFirstFailed
+				| Self::TaskYield
+				| Self::TaskTurn
+				| Self::Sleep
 		)
 	}
 

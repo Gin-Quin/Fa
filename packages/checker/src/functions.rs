@@ -508,6 +508,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let inferred = !is_predicate && !is_block && signature.postconditions.is_empty();
+		self.declare_taken(&mut start, signature.parameters, None);
 		self.declare_access(
 			&mut start,
 			defaults.len(),
@@ -1828,11 +1829,15 @@ impl<'tree> Checker<'tree> {
 			_ => Type::Never,
 		};
 		let contract = signature.contract.clone();
+		let is_async = signature.start.is_async;
 		let outcome = contract.require(self, body, &inputs.collect::<Vec<_>>(), &sides);
 		self.report_call(outcome, name, span)?;
 		if ordinary {
 			self.apply_access(body, &contract.access, values, span)?;
 			self.exclusive_call(body, &contract.access, values, Code::direct(function), span);
+			if is_async {
+				self.wait_for_call(body, values, span)?;
+			}
 			if values
 				.iter()
 				.any(|v| matches!(v.value_type(), Type::Function(_)))

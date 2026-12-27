@@ -85,6 +85,7 @@ impl Checker<'_> {
 			dependencies.collect::<Vec<_>>(),
 			changes.collect::<Vec<_>>(),
 			loans.collect::<Vec<_>>(),
+			&access.taken,
 		))
 	}
 

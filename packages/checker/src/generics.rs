@@ -66,6 +66,19 @@ enum Argument {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Bindings(Vec<(Name, Argument)>);
 
+impl Bindings {
+	pub(crate) fn with_types(&self, change: impl Fn(Type) -> Type) -> Self {
+		let bindings = self.0.iter().map(|(name, argument)| {
+			let argument = match argument {
+				Argument::Type(ty) => Argument::Type(change(*ty)),
+				argument => argument.clone(),
+			};
+			(*name, argument)
+		});
+		Self(bindings.collect())
+	}
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Instance {
 	Type(usize),

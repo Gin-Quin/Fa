@@ -4,6 +4,9 @@ mod builtins;
 mod combined;
 mod fresh;
 mod starts;
+mod waits;
+
+pub(crate) use waits::Shared;
 
 use fa_parser::SourceSpan;
 
@@ -63,6 +66,7 @@ impl<'tree> Checker<'tree> {
 			return Some(value.at(span));
 		}
 		if is_call && self.mark_awaited(&mut value.expression) {
+			self.waited(body, span)?;
 			return Some(value.at(span));
 		}
 		let Type::Task(_) = value.value_type() else {
@@ -75,6 +79,7 @@ impl<'tree> Checker<'tree> {
 	/// Waits for a task and takes its result. The handle stays in a local until then.
 	fn outcome(&mut self, body: &mut Body<'tree>, value: Value, span: SourceSpan) -> Option<Value> {
 		let can_be_cancelled = !self.is_fresh(body, &value.expression);
+		self.waited(body, span)?;
 		let effects = value.effects;
 		let handle = body.temporary(span, value.value_type())?;
 		let (declaration, _) = initialize(self, body, handle, value, None);

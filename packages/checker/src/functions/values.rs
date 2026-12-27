@@ -94,6 +94,7 @@ impl<'tree> Checker<'tree> {
 			Some(index) => self.declared_errors(index)?,
 			None => Type::Never,
 		};
+		self.declare_taken(&mut start, signature.parameters, None);
 		self.declare_access(
 			&mut start,
 			parameters.len(),
@@ -410,6 +411,9 @@ impl<'tree> Checker<'tree> {
 		let outcome = signature.contract.require(self, body, &inputs, &sides);
 		self.report_call(outcome, site.unwrap_or("function value"), span)?;
 		self.apply_access(body, &signature.contract.access, values, span)?;
+		if signature.is_async {
+			self.wait_for_call(body, values, span)?;
+		}
 		if site.is_some() {
 			self.forwarded_errors(body, values, &signature.parameters, span)?;
 			if signature.errors != Type::Never {

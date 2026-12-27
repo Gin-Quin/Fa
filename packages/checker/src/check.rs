@@ -60,6 +60,9 @@ pub struct Checker<'tree> {
 	pub type_scope: Option<usize>,
 	pub globals: Globals,
 	pub exclusive: Vec<Exclusive>,
+	pub(crate) shared: Vec<crate::tasks::Shared>,
+	/// The names that the code of functions writes, once something needs them.
+	pub(crate) function_names: Option<HashSet<&'tree str>>,
 	pub callbacks: Callbacks,
 	/// The declared types being resolved, the outermost first.
 	pub(crate) open_types: Vec<usize>,
@@ -397,6 +400,8 @@ impl<'tree> Checker<'tree> {
 			reflected_locals: Vec::new(),
 			globals: Default::default(),
 			exclusive: Vec::new(),
+			shared: Vec::new(),
+			function_names: None,
 			callbacks: Default::default(),
 			open_types: Vec::new(),
 			field_defaults: Vec::new(),
@@ -446,6 +451,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let executable = self.finish_functions();
 		self.check_exclusive_calls();
+		self.check_shared();
 		// Only the whole program knows the order of its start.
 		let entry = entry.and_then(|entry| match self.revision.is_part {
 			true => checked_body(Body::new(ReturnRule::TopLevel), Block::default()),
@@ -1424,7 +1430,7 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 		projection: access.projections.get(&id).copied().map(Box::new),
 		dependent: access.interface.dependent(position).cloned().map(Box::new),
 		writes_through,
-		is_taken: false,
+		is_taken: position < access.parameters && access.interface.takes(position),
 		name: state.name.to_string(),
 		is_binding: state.kind == LocalKind::Binding,
 		is_capture: state.capture_from.is_some() && state.is_read,

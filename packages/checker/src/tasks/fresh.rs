@@ -73,25 +73,21 @@ impl Checker<'_> {
 		!body.returns_received && result.is_none_or(|result| self.is_fresh(body, result))
 	}
 
-	/// A variable can hold any task, but a collection only gets those that are stored in it.
 	pub(crate) fn holds_fresh(&self, body: &Body, local: LocalId) -> bool {
-		let is_known = body.local(local).is_some_and(|state| {
-			state.capture_from.is_none()
-				&& state.item_of.is_none()
-				&& match state.kind {
-					LocalKind::Let => true,
-					LocalKind::Mutable => {
-						matches!(state.value_type, Some(Type::Array(_) | Type::Table(_)))
-					}
-					_ => false,
-				}
-		});
-		is_known && !body.facts.has_received(local)
+		body.facts.is_fresh(local)
 	}
 
-	/// The local now holds this value.
+	/// The local now holds this value. A variable can hold any task, but a collection only gets
+	/// those that are stored in it.
 	pub(crate) fn hold_task(&self, body: &mut Body, local: LocalId, value: &Expression) {
-		let is_fresh = self.is_fresh(body, value);
-		body.facts.receive(local, !is_fresh);
+		let Some(ty) = body.local(local).and_then(|state| state.value_type) else {
+			return;
+		};
+		if self.types.holds_task(ty) {
+			let is_variable = body.locals[local.0 as usize].kind == LocalKind::Mutable
+				&& !matches!(ty, Type::Array(_) | Type::Table(_));
+			let is_fresh = !is_variable && self.is_fresh(body, value);
+			body.facts.set_fresh(local, is_fresh);
+		}
 	}
 }

@@ -184,7 +184,9 @@ impl Shapes<'_> {
 						.chain(signature.requirements())
 						.enumerate()
 						.map(|(position, &parameter)| fa_ir::Parameter {
-							ownership: if signature.mutates(position) {
+							ownership: if signature.takes(position) {
+								fa_ir::Ownership::Owned
+							} else if signature.mutates(position) {
 								fa_ir::Ownership::Mutable
 							} else {
 								fa_ir::Ownership::Borrowed

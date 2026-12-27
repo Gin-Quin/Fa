@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use fa_ir::{Function, FunctionId, Layouts, ModuleId, Program, Reference};
+use fa_ir::{Function, FunctionId, Layouts, ModuleId, Program, Reference, Statement};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 /// A program with what another build needs to take functions from it.
@@ -46,6 +46,20 @@ pub(super) struct Module {
 	pub identity: u64,
 	/// Where the source declares it.
 	pub start: usize,
+}
+
+/// The program waits for the tasks without a handle before it destroys any value of the modules.
+fn drain(root: &mut Function) {
+	root.is_async = true;
+	let statements = std::mem::take(&mut root.body.statements);
+	root.body.statements.push(Statement::DeferDrain);
+	for statement in statements {
+		let is_registration = matches!(statement, Statement::Defer { .. });
+		root.body.statements.push(statement);
+		if is_registration {
+			root.body.statements.push(Statement::DeferDrain);
+		}
+	}
 }
 
 /// Where each function and each module value is in the new program, by identity.
@@ -98,6 +112,14 @@ impl Assembly {
 				}
 			}
 			references.push(named);
+		}
+		let mut functions = order
+			.iter()
+			.map(|&position| &self.program.functions[position]);
+		if functions.any(|function| function.detaches()) {
+			for root in &roots {
+				drain(Arc::make_mut(&mut self.program.functions[root.index()]));
+			}
 		}
 		order[declared..].rotate_left(roots.len());
 		references[declared..].rotate_left(roots.len());

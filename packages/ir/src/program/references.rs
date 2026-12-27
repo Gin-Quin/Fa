@@ -106,6 +106,12 @@ impl Block {
 }
 
 impl Function {
+	/// Whether its code starts a task that no handle holds.
+	pub fn detaches(&self) -> bool {
+		let mut statements = self.body.all_statements();
+		statements.any(|statement| matches!(statement, Statement::Start(_)))
+	}
+
 	pub fn references(&self) -> impl Iterator<Item = Reference> {
 		self.body.all_statements().flat_map(Statement::references)
 	}

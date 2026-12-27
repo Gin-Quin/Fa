@@ -294,9 +294,10 @@ fn a_diagnostic_on_a_group_covers_its_parentheses() {
 }
 
 #[test]
-fn a_refused_async_function_points_at_its_declaration() {
-	let (text, message) = pointed_text("async function f = () => 1\n");
-	assert!(text.starts_with("async"), "{text}");
+fn a_misplaced_await_points_at_the_whole_expression() {
+	let (text, message) =
+		pointed_text("async function f = () => 1\nfunction g = () => { await f() }\n");
+	assert_eq!(text, "await f()");
 	assert!(message.contains("`async`"), "{message}");
 }
 
@@ -910,7 +911,6 @@ fn an_explicit_copy_keeps_its_own_node_in_the_checked_program() {
 #[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
 	for (source, feature, level) in [
-		("start example()", "start", 5),
 		("state count = 0", "state", 6),
 		("static count = 1", "static", 7),
 		("use cfg = std.package", "std.package", 7),
@@ -926,8 +926,7 @@ fn a_refusal_names_the_feature_and_its_later_level() {
 		),
 		("type Handle = std.c.Pointer", "std.c", 7),
 		("type Bucket = Pool<Integer>", "Pool", 7),
-		("type Response = Task<String>", "Task", 5),
-		("type Response = Task<Integer> throws ParseError", "Task", 5),
+		("use { Channel } = std.concurrency", "std.concurrency", 7),
 		("type Rows = Columnar<Integer>", "Columnar", 7),
 		("for parallel i in 0..3 { }", "parallel", 7),
 	] {

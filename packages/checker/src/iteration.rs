@@ -42,7 +42,7 @@ pub struct Count {
 pub struct Iteration {
 	/// The name that the loop reads the collection through at each round.
 	pub name: LocalId,
-	root: LocalId,
+	pub(crate) root: LocalId,
 	paths: Vec<FieldPath>,
 	length: Side,
 	/// Each name and the full path from the original collection.
@@ -533,10 +533,7 @@ impl<'tree> Checker<'tree> {
 		if alias {
 			self.record_change(body, local, path, &change, span)?;
 		}
-		let ty = body.local(root)?.value_type;
-		if ty.is_some_and(|ty| self.types.holds_task(ty)) {
-			body.facts.receive(root, true);
-		}
+		body.facts.set_fresh(root, false);
 		for path in paths {
 			self.can_change(body, root, &path, span)?;
 			body.share_write(&self.types, root, &path);

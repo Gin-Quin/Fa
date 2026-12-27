@@ -1,0 +1,51 @@
+-- The values of a function stay intact while it waits, whatever their type and their size.
+type A = { kind: "a", text: String }
+type B = { padding: Integer, kind: "b", text: String }
+async function growing = <Tag>(tag: Tag, count: Integer): Integer => {
+	mutable items: GrowingArray<{ value: Integer, tag: Tag }> = []
+	for i in 0..count {
+		items.push({ value = i, tag })
+		if i %% 32 == 0 { await Task.yield() }
+	}
+	mutable total = 0
+	for item, index in items {
+		if index %% 32 == 0 { await Task.yield() }
+		item.value += 1
+		total += item.value
+	}
+	total
+}
+async function flags = (count: Integer): Integer => {
+	mutable values: GrowingArray<Boolean> = []
+	for _ in 0..count { values.push(true) }
+	await Task.yield()
+	for _ in 0..count { values.push(false) }
+	await Task.yield()
+	values.filter((value) => value).length
+}
+async function read = (value: A | B): String => {
+	await Task.yield()
+	"{value.kind} {value.text}"
+}
+async function lookup = <Item>(items: Array<Item?>, index: Integer): Item? => {
+	await Task.yield()
+	items.get(index)
+}
+async function distinct = <Item>(items: Array<Item>): Set<Item> => {
+	await Task.yield()
+	Set.from(items)
+}
+
+console.log(await growing(1, 130), await growing("a tag that is longer than a short text", 130))
+-- prints: 8515 8515
+console.log(await flags(130)) -- prints: 130
+console.log(await read(A { kind = "a", text = "a text that is longer than a short text" }))
+-- prints: a a text that is longer than a short text
+console.log(await read(B { padding = 9, kind = "b", text = "short" })) -- prints: b short
+let texts: Array<String?> = ["a text that is longer than a short text", none]
+console.log(await lookup(texts, 0), await lookup(texts, 1), await lookup(texts, 9))
+-- prints: a text that is longer than a short text none none
+let make = distinct<Integer>
+let numbers = await make([1, 2, 2])
+let records = await distinct([{ id = 1, name = "a" }, { id = 1, name = "b" }, { id = 1, name = "a" }])
+console.log(numbers.size, records.size, records.includes({ id = 1, name = "b" })) -- prints: 2 2 true

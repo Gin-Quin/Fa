@@ -1,0 +1,30 @@
+-- Tasks can read the captures of a callback that their caller lends until it ends.
+async function show = (handler: () => Integer): Integer => handler()
+async function register = (handler: () => Integer): Integer => {
+	let first = start show(handler)
+	let second = start show(handler)
+	let third = start do { handler() * 10 }
+	(await first) + (await second) + (await third)
+}
+async function item = (): Integer => {
+	let numbers = [1, 2, 3]
+	let first = numbers[0]
+	await register(() => first + numbers.length)
+}
+async function each = (): Integer => {
+	mutable total = 0
+	for value in [1, 2, 3] { total += await register(() => value) }
+	total
+}
+async function exclaim = (handler: () => String): String => {
+	let task = start do { "{handler()}!" }
+	await task
+}
+async function greet = (): String => {
+	let name = "world"
+	await exclaim(() => name)
+}
+
+console.log(await item()) -- prints: 48
+console.log(await each()) -- prints: 72
+console.log(await greet()) -- prints: world!

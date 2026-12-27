@@ -1,8 +1,5 @@
--- design/decisions.md, "conc018-owned-temporary": a kept started call
--- borrows only the arguments its callee doesn't own; a temporary given to a
--- parameter that owns it moves into the task (`Analysis::owns_argument`),
--- as it does into a `let` of the parameter's type, so it is not `CONC018`
--- (one given to a parameter that borrows it is: 14-async/task-temporaries.fa)
+-- A new value given to a started call moves into the task, through a function, a function value or a
+-- method.
 type Resource = {
 	value: Integer
 	function destroy = (self) => console.log("drop", self.value)

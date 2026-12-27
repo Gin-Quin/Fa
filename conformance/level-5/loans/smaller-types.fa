@@ -1,5 +1,4 @@
--- Wasm must pass the result to the visitor by address. One parameter
--- per slot would exceed the limit even with just one pending task.
+-- A task that receives a record as a smaller type changes the fields of the caller's record.
 type List = { values: Array<Integer> }
 type Named = { label: String, values: Array<Integer> }
 async function write = (item: List): Integer mutates item => {
@@ -9,6 +8,11 @@ async function write = (item: List): Integer mutates item => {
 }
 function launch = (item: List): InlineArray<Task<Integer>, 1024> mutates item => [start write(item)]
 
+async function change = (item: List) mutates item => {
+	await Task.yield()
+	item.values.push(8)
+}
+
 export async function = () => {
 	mutable item = Named { label = "kept", values = [] }
 	do {
@@ -17,6 +21,9 @@ export async function = () => {
 		if first is not none { console.log(await first catch _ => -1) }
 	}
 	console.log(item.label, item.values)
+	await change(item)
+	console.log(item.label, item.values)
 }
 -- prints: 1
 -- prints: kept [9]
+-- prints: kept [9, 8]

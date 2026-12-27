@@ -7,6 +7,8 @@ async function compute = (value: Integer): Integer => {
 async function read = (value: Task<Integer> | Integer): Integer =>
 	if value is Integer { value } else { await value catch _ => -1 }
 function perhaps = (flag: Boolean): Task<Integer>? => if flag { start compute(1) } else { none }
+async function wide = (value: Task<Integer> | Integer | String): String =>
+	if value is String { "text {value}" } else { "other" }
 async function dropped = () => {
 	let either: Task<Integer> | Integer = start compute(7)
 	console.log(either is Integer)
@@ -19,6 +21,9 @@ let started = start read(start compute(6))
 console.log(await started)
 -- prints: compute 6
 -- prints: 12
+let kept: Integer | String = "kept"
+let widen: async (value: Task<Integer> | Integer | String) => String = wide
+console.log(await wide(kept), await widen(kept), kept) -- prints: text kept text kept kept
 let first = perhaps(true)
 if first is not none { console.log(await first) }
 -- prints: compute 1

@@ -1,5 +1,4 @@
--- The entry function of a file whose name is not an identifier: JavaScript
--- exports it under an identifier made from the file name.
+-- The entry function of a file can wait.
 async function twice = (value: Integer): Integer => value * 2
 
 export async function = () => {

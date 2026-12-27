@@ -1,6 +1,4 @@
--- a task given to a parameter whose union also holds a resource: awaited
--- through the union, by a started and an awaited call, or dropped unread
--- (cancelled); a local resource given to it moves in, destroyed once
+-- A parameter whose type is a union with a task owns what it receives: a task or a resource.
 type Resource = {
 	value: Integer
 	function destroy = (self) => console.log("drop", self.value)

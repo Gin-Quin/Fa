@@ -1,0 +1,32 @@
+-- A reference to a local value, or to a module value that nothing changes, stays valid during a wait.
+async function run = () => {
+	mutable values = [10, 20]
+	mutable use selected = values.find((value) => value == 10)
+	await Task.yield()
+	if selected is not none { selected += 1 }
+	reuse selected = none
+	await Task.yield()
+	console.log(selected is none)
+	reuse selected = values.get(-1)
+	await Task.yield()
+	if selected is not none { selected += 3 }
+	mutable map: Map<String, String> = [("a", "a text that is longer than a short text")]
+	mutable use text = map.get("a")
+	await Task.yield()
+	console.log(text ?? "absent")
+	reuse text = none
+	await Task.yield()
+	console.log(text ?? "absent", values)
+}
+let frozen: Map<String, String> = [("a", "a module text that is longer than a short text")]
+use found = frozen.get("a")
+async function read = (): String => {
+	await Task.yield()
+	found ?? "absent"
+}
+
+await run()
+-- prints: true
+-- prints: a text that is longer than a short text
+-- prints: absent [11, 23]
+console.log(await read()) -- prints: a module text that is longer than a short text

@@ -1,0 +1,33 @@
+-- prints: yielded after 16
+file "yielded-share.fa"
+module 0: Int53
+module 1: Boolean
+entry main
+
+async function main(): Void {
+	local turns: Int53 = 0
+	expose turns as module 0
+	local done: Boolean = false
+	expose done as module 1
+	defer_drain()
+	start waits()
+	start chain()
+}
+
+async function waits(): Void {
+	call task.yield()
+	local turns: Int53 = module 0
+	call console.log("yielded after", turns)
+	mut done: Boolean = module 1
+	done = true
+}
+
+function chain(): Void {
+	mut turns: Int53 = module 0
+	mut done: Boolean = module 1
+	if done {
+		return
+	}
+	turns = add(turns, 1)
+	start chain()
+}

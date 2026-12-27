@@ -53,6 +53,7 @@ pub enum Rule {
 	ReturnValue,
 	AlwaysReturns,
 	ErrorTypes,
+	ValidWait,
 }
 
 impl Display for Rule {
@@ -402,6 +403,16 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			}
 			self.written_type(&signature.result);
 		}
+		if let Type::Task(task) = value_type {
+			if (task.errors.as_ref()).is_some_and(|errors| !errors.has_values()) {
+				self.report(
+					Rule::ErrorTypes,
+					format!("invalid error type of {value_type}"),
+				);
+			}
+			self.written_type(&task.result);
+			task.errors.iter().for_each(|ty| self.written_type(ty));
+		}
 		if let Type::Map(item) = value_type
 			&& !matches!(item.as_ref(), Type::Record(fields) if fields.len() == 2 && is_tuple(field_names(fields)))
 		{
@@ -505,13 +516,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 		}
 		match statement {
 			Statement::Expose { local, module } => {
-				let entry = self.program.entry == self.identifier
-					|| self
-						.program
-						.tests
-						.iter()
-						.any(|test| test.function == self.identifier);
-				if self.depth != 0 || !entry || !self.exposed.insert(*module) {
+				if !self.is_entry_scope() || !self.exposed.insert(*module) {
 					self.report(
 						Rule::ValidFunction,
 						"expose a module binding once at the top of an entry",
@@ -546,6 +551,14 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			} => self.resolve_selection(*local, owner, selection, *rebind),
 			Statement::ClearReference(local) => self.clear_reference(*local),
 			Statement::Defer { local, destructor } => self.defer(*local, *destructor),
+			Statement::DeferDrain => {
+				if !self.is_entry_scope() || !self.function.is_async {
+					self.report(
+						Rule::ValidWait,
+						"only the outer block of an async entry waits for the other tasks",
+					);
+				}
+			}
 			Statement::DeferChild { place, destructor } => self.defer_child(place, *destructor),
 			Statement::Finalize { place, destructor } => self.finalize(place, *destructor, next),
 			Statement::Drop {
@@ -617,6 +630,16 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 					self.flow.mark_unreachable();
 				}
 			}
+			Statement::Start(start) => {
+				if let Some(Type::Task(task)) = self.start(start)
+					&& (task.result.has_values() || task.errors.is_some())
+				{
+					self.report(
+						Rule::CallResult,
+						"nothing receives the outcome of a task without a handle",
+					);
+				}
+			}
 			Statement::If { condition, .. } => {
 				if self
 					.operand(condition)
@@ -673,6 +696,14 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			}
 			Statement::Stop { .. } => self.flow.mark_unreachable(),
 		}
+	}
+
+	/// Whether the statement is in the outer block of the entry or of a test.
+	fn is_entry_scope(&self) -> bool {
+		let mut tests = self.program.tests.iter();
+		self.depth == 0
+			&& (self.program.entry == self.identifier
+				|| tests.any(|test| test.function == self.identifier))
 	}
 
 	/// Enter the blocks of an `if` or a `loop`: the `else` block is at the depth of the `then` block.

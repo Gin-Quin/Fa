@@ -1,0 +1,30 @@
+-- prints: main 0
+-- prints: worker 1
+-- prints: main 1
+-- prints: worker 12
+-- prints: main 12
+file "module-values.fa"
+module 0: Int53
+entry main
+
+async function main(): Void {
+	local count: Int53 = 0
+	expose count as module 0
+	defer_drain()
+	start work()
+	call console.log("main", count)
+	call task.yield()
+	call console.log("main", count)
+	count = add(count, 10)
+	call task.yield()
+	call console.log("main", count)
+}
+
+async function work(): Void {
+	mut count: Int53 = module 0
+	count = add(count, 1)
+	call console.log("worker", count)
+	call task.yield()
+	count = add(count, 1)
+	call console.log("worker", count)
+}

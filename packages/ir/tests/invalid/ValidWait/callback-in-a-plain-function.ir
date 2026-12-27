@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local callback: Function<async (): Void> = closure wait()
+	call @callback()
+}
+
+async function wait(): Void {
+	call time.sleep(1)
+}

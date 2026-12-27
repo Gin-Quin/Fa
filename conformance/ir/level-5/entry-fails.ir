@@ -1,0 +1,25 @@
+-- prints: works
+-- prints: close
+-- stderr: error: lost
+-- exit: 1
+file "entry-fails.fa"
+entry main
+
+async function main(): Void throws String {
+	defer_drain()
+	local name: String = "resource"
+	defer_drop(name, close)
+	defer_drain()
+	start work()
+	call time.sleep(0)
+	throw "lost"
+}
+
+async function work(): Void {
+	call time.sleep(5)
+	call console.log("works")
+}
+
+function close(name: String): Void {
+	call console.log("close")
+}

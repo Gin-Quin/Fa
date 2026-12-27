@@ -1,0 +1,44 @@
+-- prints: caught first
+-- prints: caught second
+-- prints: no failure
+-- prints: caught direct
+file "failures.fa"
+entry main
+
+async function main(): Void {
+	local first: Task<Void throws String> = start fail("first", true)
+	local second: Task<Void throws String> = start fail("second", true)
+	local third: Task<Void throws String> = start fail("third", false)
+	do {
+		call task.wait(first)
+		call task.result(first)
+		call console.log("unreachable")
+	} catch error: String {
+		call console.log("caught", error)
+	}
+	do {
+		call task.wait(second)
+		call task.result(second)
+	} catch error.1: String {
+		call console.log("caught", error.1)
+	}
+	do {
+		call task.wait(third)
+		call task.result(third)
+		call console.log("no failure")
+	} catch error.2: String {
+		call console.log("caught", error.2)
+	}
+	do {
+		call fail("direct", true)
+	} catch error.3: String {
+		call console.log("caught", error.3)
+	}
+}
+
+async function fail(name: String, fails: Boolean): Void throws String {
+	call task.yield()
+	if fails {
+		throw name
+	}
+}

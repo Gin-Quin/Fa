@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local task: Task<String> = start one()
+}
+
+function one(): Int53 {
+	return 1
+}

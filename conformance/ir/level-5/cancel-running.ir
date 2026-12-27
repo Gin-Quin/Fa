@@ -1,0 +1,69 @@
+-- prints: before
+-- prints: not yet
+-- prints: after a plain call
+-- prints: close waits
+-- prints: waits true
+-- prints: before
+-- prints: not yet
+-- prints: runs to its end
+-- prints: close ends
+-- prints: close 7
+-- prints: ends true
+file "cancel-running.fa"
+module 0: Array<Task<{ number: Int53 }>>
+entry main
+
+async function main(): Void {
+	local tasks: Array<Task<{ number: Int53 }>> = array()
+	expose tasks as module 0
+	defer_drain()
+	local first: Task<{ number: Int53 }> = start waits("waits") finalize close_result
+	call array.push(tasks, move(first))
+	call task.wait(tasks[0])
+	local cancelled: Boolean = call task.is_cancelled(tasks[0])
+	call console.log("waits", cancelled)
+	local second: Task<{ number: Int53 }> = start ends("ends") finalize close_result
+	tasks[0] = move(second)
+	call task.wait(tasks[0])
+	local other: Boolean = call task.is_cancelled(tasks[0])
+	call console.log("ends", other)
+}
+
+async function waits(name: String): { number: Int53 } {
+	local title: String = name
+	defer_drop(title, close)
+	call stop_itself()
+	call plain()
+	call task.yield()
+	call console.log("unreachable")
+	local result: { number: Int53 } = record(1)
+	return move(result)
+}
+
+async function ends(name: String): { number: Int53 } {
+	local title: String = name
+	defer_drop(title, close)
+	call stop_itself()
+	call console.log("runs to its end")
+	local result: { number: Int53 } = record(7)
+	return move(result)
+}
+
+function stop_itself(): Void {
+	call console.log("before")
+	mut tasks: Array<Task<{ number: Int53 }>> = module 0
+	call task.cancel(tasks[0])
+	call console.log("not yet")
+}
+
+async function plain(): Void {
+	call console.log("after a plain call")
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function close_result(value: { number: Int53 }): Void {
+	call console.log("close", value.number)
+}

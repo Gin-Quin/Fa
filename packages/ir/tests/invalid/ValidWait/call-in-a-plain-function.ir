@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	call wait()
+}
+
+async function wait(): Void {
+	call time.sleep(1)
+}

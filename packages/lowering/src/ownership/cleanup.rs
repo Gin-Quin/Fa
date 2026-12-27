@@ -284,10 +284,10 @@ impl Plans<'_> {
 		} else {
 			Statement::Return(Some(Operand::Constant(Constant::Boolean(false))))
 		};
-		let call = Call {
-			callee: Callee::Builtin(Builtin::TablePut),
-			arguments: vec![read(table), Operand::Move(entry.into())],
-		};
+		let call = Call::new(
+			Callee::Builtin(Builtin::TablePut),
+			vec![read(table), Operand::Move(entry.into())],
+		);
 		let body = Block {
 			statements: vec![
 				Statement::Defer {
@@ -330,6 +330,7 @@ impl Plans<'_> {
 			parameter_count: 2,
 			result: fa_ir::Type::Boolean,
 			errors: None,
+			is_async: false,
 			locals,
 			body,
 		}
@@ -343,6 +344,7 @@ impl Plans<'_> {
 			parameter_count: 1,
 			result: fa_ir::Type::Void,
 			errors: None,
+			is_async: false,
 			locals: vec![Local {
 				name: "value".into(),
 				value_type: shape.clone(),
@@ -479,10 +481,10 @@ fn read(local: LocalId) -> Operand {
 }
 
 fn invoke(place: Place, destructor: FunctionId) -> Statement {
-	Statement::Call(Call {
-		callee: Callee::Function(destructor),
-		arguments: vec![Operand::Borrow(place)],
-	})
+	Statement::Call(Call::new(
+		Callee::Function(destructor),
+		vec![Operand::Borrow(place)],
+	))
 }
 
 fn drop_if_live(local: LocalId, destructor: FunctionId) -> Statement {

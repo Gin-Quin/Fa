@@ -1,0 +1,26 @@
+-- prints: rang
+-- prints: loop ends
+file "long-turn.fa"
+module 0: Boolean
+entry main
+
+async function main(): Void {
+	local rings: Boolean = false
+	expose rings as module 0
+	defer_drain()
+	start ring()
+	loop @0 {
+		call task.turn()
+		if rings {
+			break @0
+		}
+	}
+	call console.log("loop ends")
+}
+
+async function ring(): Void {
+	call time.sleep(10)
+	mut rings: Boolean = module 0
+	rings = true
+	call console.log("rang")
+}

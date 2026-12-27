@@ -141,11 +141,15 @@ impl<'text> Parser<'text> {
 						location: self.location()?,
 					});
 				}
-				"function" => {
+				"function" | "async" => {
+					let is_async = keyword.text == "async";
+					if is_async {
+						self.require("function")?;
+					}
 					let Some(file) = &file else {
 						return Err(keyword.expected("a file line before the first function"));
 					};
-					functions.push(Arc::new(self.function(file)?));
+					functions.push(Arc::new(self.function(file, is_async)?));
 				}
 				_ => return Err(keyword.expected("file, entry, test or function")),
 			}
@@ -167,7 +171,7 @@ impl<'text> Parser<'text> {
 			.ok_or_else(|| name.error(format!("unknown {role} {:?}", name.text)))
 	}
 
-	fn function(&mut self, file: &str) -> Parsed<Function> {
+	fn function(&mut self, file: &str, is_async: bool) -> Parsed<Function> {
 		let name = self.function_name()?.text.to_owned();
 		self.require("(")?;
 		self.collect_locals();
@@ -184,11 +188,7 @@ impl<'text> Parser<'text> {
 		let parameter_count = self.declarations.len();
 		self.require(":")?;
 		let result = self.value_type()?;
-		let errors = if self.consume("throws") {
-			Some(self.value_type()?)
-		} else {
-			None
-		};
+		let errors = self.errors()?;
 		let body = self.block(0)?;
 		let locals = std::mem::take(&mut self.declarations);
 		Ok(Function {
@@ -197,6 +197,7 @@ impl<'text> Parser<'text> {
 			parameter_count,
 			result,
 			errors,
+			is_async,
 			locals,
 			body,
 		})
@@ -210,7 +211,9 @@ impl<'text> Parser<'text> {
 		let mut count = 0;
 		let mut parameters = true;
 		let mut after_local = false;
-		while !matches!(self.current().text, "" | "function") {
+		while !matches!(self.current().text, "" | "function")
+			&& !(self.current().text == "async" && self.second() == "function")
+		{
 			let name = self.take();
 			if name.text == ")" {
 				parameters = false;
@@ -350,6 +353,7 @@ impl<'text> Parser<'text> {
 			}
 			"Function" => {
 				self.require("<")?;
+				let is_async = self.consume("async");
 				self.require("(")?;
 				let mut parameters = Vec::new();
 				if !self.consume(")") {
@@ -366,16 +370,21 @@ impl<'text> Parser<'text> {
 				}
 				self.require(":")?;
 				let result = self.value_type()?;
-				let errors = self
-					.consume("throws")
-					.then(|| self.value_type())
-					.transpose()?;
+				let errors = self.errors()?;
 				self.require(">")?;
 				Ok(Type::Function(Box::new(FunctionType {
 					parameters,
 					result,
 					errors,
+					is_async,
 				})))
+			}
+			"Task" => {
+				self.require("<")?;
+				let result = self.value_type()?;
+				let errors = self.errors()?;
+				self.require(">")?;
+				Ok(Type::Task(Box::new(TaskType { result, errors })))
 			}
 			"Array" | "GrowingArray" | "InlineArray" | "Set" | "Map" => {
 				self.require("<")?;
@@ -447,6 +456,12 @@ impl<'text> Parser<'text> {
 				.map(|(_, range)| Type::Integer(range))
 				.ok_or_else(|| token.error(format!("unknown type {name:?}"))),
 		}
+	}
+
+	fn errors(&mut self) -> Parsed<Option<Type>> {
+		self.consume("throws")
+			.then(|| self.value_type())
+			.transpose()
 	}
 
 	/// Fields or enumeration members after the opening brace.
@@ -673,7 +688,14 @@ impl<'text> Parser<'text> {
 				};
 				Ok(Statement::Declare { local, value })
 			}
-			"call" => Ok(Statement::Call(self.call()?)),
+			"defer_drain" => {
+				self.require("(")?;
+				self.require(")")?;
+				Ok(Statement::DeferDrain)
+			}
+			"call" => Ok(Statement::Call(self.call(false)?)),
+			"block" => Ok(Statement::Call(self.call(true)?)),
+			"start" => Ok(Statement::Start(self.start()?)),
 			"break" => Ok(Statement::Break(self.label()?)),
 			"continue" => Ok(Statement::Continue(self.label()?)),
 			"return"
@@ -950,7 +972,25 @@ impl<'text> Parser<'text> {
 		Ok(arguments)
 	}
 
-	fn call(&mut self) -> Parsed<Call> {
+	fn start(&mut self) -> Parsed<Start> {
+		let name = self.function_name()?;
+		let function = self.function_reference(name, "function")?;
+		let arguments = self.arguments()?;
+		let destructor = if self.second() != "(" && self.consume("finalize") {
+			let name = self.function_name()?;
+			Some(self.function_reference(name, "destructor")?)
+		} else {
+			None
+		};
+		self.reject_stop("a start")?;
+		Ok(Start {
+			function,
+			arguments,
+			destructor,
+		})
+	}
+
+	fn call(&mut self, blocks: bool) -> Parsed<Call> {
 		let callee = if self.consume("@") {
 			let name = self.name()?;
 			let (local, _) = self
@@ -967,7 +1007,11 @@ impl<'text> Parser<'text> {
 		};
 		let arguments = self.arguments()?;
 		self.reject_stop("a call")?;
-		Ok(Call { callee, arguments })
+		Ok(Call {
+			callee,
+			arguments,
+			blocks,
+		})
 	}
 
 	fn reject_stop(&self, found: &str) -> Parsed<()> {
@@ -1001,8 +1045,15 @@ impl<'text> Parser<'text> {
 			let function = self.function_reference(name, "function")?;
 			return Ok(Value::Closure(function, self.arguments()?));
 		}
-		if (arguments || self.second() == "@") && self.consume("call") {
-			return Ok(Value::Call(self.call()?));
+		if arguments && self.consume("start") {
+			return Ok(Value::Start(self.start()?));
+		}
+		if arguments || self.second() == "@" {
+			let blocks = self.current().text == "block";
+			if blocks || self.current().text == "call" {
+				self.take();
+				return Ok(Value::Call(self.call(blocks)?));
+			}
 		}
 		let operand = self.operand()?;
 		self.reject_stop("an operand")?;

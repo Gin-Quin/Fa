@@ -1,0 +1,30 @@
+-- prints: yields 1
+-- prints: starts
+-- prints: started
+-- prints: yields 2
+-- prints: yields 3
+file "ready-before-yielded.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	start yields()
+	start starts()
+}
+
+async function yields(): Void {
+	call console.log("yields 1")
+	call task.yield()
+	call console.log("yields 2")
+	call task.yield()
+	call console.log("yields 3")
+}
+
+function starts(): Void {
+	call console.log("starts")
+	start note("started")
+}
+
+function note(text: String): Void {
+	call console.log(text)
+}

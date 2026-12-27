@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start main()
+	local other: Task<Void> = copy(task)
+}

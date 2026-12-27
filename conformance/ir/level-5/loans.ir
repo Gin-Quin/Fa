@@ -1,0 +1,48 @@
+-- prints: lent
+-- prints: 11 [1, 2, 3]
+-- prints: 11 [1, 2, 3]
+-- prints: { x = 5, y = 2 }
+-- prints: [1, 20, 3]
+file "loans.fa"
+entry main
+
+async function main(): Void {
+	local count: Int53 = 1
+	local items: Array<Int53> = array(1, 2)
+	local first: Task<Void> = start change(borrow(count), borrow(items))
+	call console.log("lent")
+	call task.wait(first)
+	call console.log(count, items)
+	local point: { x: Int53, y: Int53 } = record(1, 2)
+	local second: Task<Void> = start assign(borrow(point.x), 5)
+	local third: Task<Void> = start show(count, items)
+	call task.wait(third)
+	call task.wait(second)
+	call console.log(point)
+	local fourth: Task<Void> = start assign(borrow(items[1]), 20)
+	call task.wait(fourth)
+	call console.log(items)
+}
+
+async function change(mut count: Int53, mut items: Array<Int53>): Void {
+	call task.yield()
+	count = add(count, 10)
+	call grow(borrow(items))
+}
+
+async function grow(mut items: Array<Int53>): Void {
+	call task.yield()
+	call array.push(items, 3)
+	call task.yield()
+}
+
+async function assign(mut place: Int53, value: Int53): Void {
+	call task.yield()
+	place = value
+	call task.yield()
+}
+
+async function show(count: Int53, items: Array<Int53>): Void {
+	call task.yield()
+	call console.log(count, items)
+}

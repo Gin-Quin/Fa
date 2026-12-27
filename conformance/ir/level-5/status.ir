@@ -1,0 +1,15 @@
+-- prints: works
+-- exit: 3
+file "status.fa"
+entry main
+
+async function main(): Int53 {
+	defer_drain()
+	start work()
+	return 3
+}
+
+async function work(): Void {
+	call time.sleep(5)
+	call console.log("works")
+}

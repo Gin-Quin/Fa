@@ -1097,6 +1097,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	/// call path. The nesting limit counts blocks, including function bodies.
 	fn control(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
+			Statement::DeferDrain | Statement::Start(_) => todo!("tasks"),
 			Statement::Expose { local, module } => self.exposed.push((*module, *local)),
 			Statement::Borrow {
 				local,
@@ -1141,10 +1142,10 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				{
 					self.drop_local(place.local, Some(*destructor), true)?;
 				} else if !matches!(self.value(place, |_, _| {})?, Datum::None) {
-					self.call(&Call {
-						callee: Callee::Function(*destructor),
-						arguments: vec![Operand::Borrow(place.clone())],
-					})?;
+					self.call(&Call::new(
+						Callee::Function(*destructor),
+						vec![Operand::Borrow(place.clone())],
+					))?;
 				}
 			}
 			Statement::Drop {
@@ -1218,10 +1219,10 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			return Ok(());
 		}
 		if let Some(id) = destructor {
-			self.call(&Call {
-				callee: Callee::Function(id),
-				arguments: vec![Operand::Borrow(local.into())],
-			})?;
+			self.call(&Call::new(
+				Callee::Function(id),
+				vec![Operand::Borrow(local.into())],
+			))?;
 		}
 		self.locals[local.index()] = None;
 		Ok(())
@@ -2090,6 +2091,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		use UnaryOperator::*;
 
 		Ok(match value {
+			Value::Start(_) => todo!("tasks"),
 			Value::Select(Option::None) => Datum::Selection(Option::None),
 			Value::Select(Some(source)) => self.selection(source)?,
 			Value::Is(operand, member) => {

@@ -1,0 +1,66 @@
+-- prints: 1
+-- prints: 20
+-- prints: 2
+-- prints: failed
+-- prints: 2
+-- prints: -1
+-- prints: -1
+-- prints: 1
+file "first.fa"
+entry main
+
+async function main(): Void {
+	local tasks: Array<Task<Int53 throws String>> = array()
+	local a: Task<Int53 throws String> = start after(3, 10, false)
+	call array.push(tasks, move(a))
+	local b: Task<Int53 throws String> = start after(1, 20, false)
+	call array.push(tasks, move(b))
+	local c: Task<Int53 throws String> = start after(2, 30, true)
+	call array.push(tasks, move(c))
+	local first: Int53 = call task.first(tasks)
+	call console.log(first)
+	do {
+		local value: Int53 = call task.result(tasks[first])
+		call console.log(value)
+	} catch error: String {
+		call console.log(error)
+	}
+	local failed: Int53 = call task.first_failed(tasks)
+	call console.log(failed)
+	do {
+		local other: Int53 = call task.result(tasks[failed])
+		call console.log(other)
+	} catch error.1: String {
+		call console.log(error.1)
+	}
+	call task.cancel(tasks[0])
+	local cancelled: Int53 = call task.first_failed(tasks)
+	call console.log(cancelled)
+	local fine: Array<Task<Int53 throws String>> = array()
+	local none_failed: Int53 = call task.first_failed(fine)
+	call console.log(none_failed)
+	local d: Task<Int53 throws String> = start after(2, 1, false)
+	call array.push(fine, move(d))
+	local e: Task<Int53 throws String> = start after(1, 2, false)
+	call array.push(fine, move(e))
+	local still: Int53 = call task.first_failed(fine)
+	call console.log(still)
+	local ended: Int53 = call task.first(fine)
+	call console.log(ended)
+}
+
+async function after(turns: Int53, value: Int53, fails: Boolean): Int53 throws String {
+	local left: Int53 = turns
+	loop @0 {
+		local over: Boolean = equal(left, 0)
+		if over {
+			break @0
+		}
+		call task.yield()
+		left = subtract(left, 1)
+	}
+	if fails {
+		throw "failed"
+	}
+	return value
+}

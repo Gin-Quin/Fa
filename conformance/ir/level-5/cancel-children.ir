@@ -1,0 +1,37 @@
+-- prints: child waits
+-- prints: close child
+-- prints: close parent
+-- prints: cancelled
+file "cancel-children.fa"
+entry main
+
+async function main(): Void {
+	local parent: Task<Void> = start parents()
+	defer_drop(parent, cancel)
+	call time.sleep(20)
+	call task.cancel(parent)
+	call console.log("cancelled")
+}
+
+async function parents(): Void {
+	local name: String = "parent"
+	defer_drop(name, close)
+	local child: Task<Void> = start children()
+	defer_drop(child, cancel)
+	call task.wait(child)
+}
+
+async function children(): Void {
+	local name: String = "child"
+	defer_drop(name, close)
+	call console.log("child waits")
+	call time.sleep(100000)
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

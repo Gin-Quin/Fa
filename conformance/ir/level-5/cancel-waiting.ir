@@ -1,0 +1,51 @@
+-- prints: open outer
+-- prints: open inner
+-- prints: close inner
+-- prints: close outer
+-- prints: cancelled true
+-- prints: still true
+file "cancel-waiting.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start outer()
+	defer_drop(task, cancel)
+	call task.yield()
+	call task.cancel(task)
+	local ended: Boolean = call task.is_cancelled(task)
+	call console.log("cancelled", ended)
+	call task.wait(task)
+	call task.cancel(task)
+	local still: Boolean = call task.is_cancelled(task)
+	call console.log("still", still)
+}
+
+async function outer(): Void {
+	local name: String = "outer"
+	call console.log("open", name)
+	defer_drop(name, close)
+	do {
+		call inner()
+	} catch error: String {
+		call console.log("a handler never runs", error)
+	}
+	call console.log("unreachable")
+}
+
+async function inner(): Void throws String {
+	local name: String = "inner"
+	call console.log("open", name)
+	defer_drop(name, close)
+	loop @0 {
+		call time.sleep(100000)
+		throw "woken"
+	}
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

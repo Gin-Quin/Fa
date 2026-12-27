@@ -17,8 +17,9 @@ pub use program::{
 	Field, FieldOrigin, Float64, FloatFunction, Function, FunctionId, FunctionType, Kind, Label,
 	Layouts, Local, LocalId, Location, MAXIMUM_NESTING, Member, ModuleId, Operand, Overflow,
 	Ownership, Parameter, PathStep, Place, Program, Range, Record, RecordFields, Recursive,
-	Reference, Selected, Selection, Statement, StringOperation, Tagged, Test, TestMode, Type,
-	UnaryOperator, Value, VariadicItem, field_names, is_tuple, step, values_are_positions,
+	Reference, Selected, Selection, Start, Statement, StringOperation, Tagged, TaskType, Test,
+	TestMode, Type, UnaryOperator, Value, VariadicItem, field_names, is_tuple, step,
+	values_are_positions,
 };
 
 /// Display the source name without a root dot or the number of its declaration.

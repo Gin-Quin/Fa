@@ -1,0 +1,42 @@
+-- prints: main ends 0
+-- prints: works 1
+-- prints: nested 2
+-- prints: close resource 2
+-- prints: closing true
+file "detached.fa"
+module 0: Int53
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local count: Int53 = 0
+	expose count as module 0
+	defer_drain()
+	local resource: String = "resource"
+	defer_drop(resource, close)
+	defer_drain()
+	start work()
+	call console.log("main ends", count)
+}
+
+async function work(): Void {
+	mut count: Int53 = module 0
+	call task.yield()
+	count = add(count, 1)
+	call console.log("works", count)
+	start nested()
+}
+
+async function nested(): Void {
+	mut count: Int53 = module 0
+	call time.sleep(5)
+	count = add(count, 1)
+	call console.log("nested", count)
+}
+
+function close(name: String): Void {
+	local count: Int53 = module 0
+	call console.log("close", name, count)
+	local closing: Boolean = call task.is_closing()
+	call console.log("closing", closing)
+}

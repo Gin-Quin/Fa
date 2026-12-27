@@ -72,6 +72,8 @@ A function has a name, a file, parameters, a result type, locals and a body. The
 
 A function that may fail also has an **error type**, written `throws` and a type with values after its result type: `function load(path: String): Int53 throws { path: String, code: Int8 } {`. It is the type of the errors that [leave the function](#34-failures). A function that cannot fail writes nothing. The IR asks nothing of this type but to have values: that an error is a member of an `Errors` type is the business of the checker.
 
+An **async** function can wait, and let other [tasks](#35-tasks) run meanwhile: `async function load(id: Int53): String {`. Only an async function makes a call that waits.
+
 A **local** has a name, a type and an [ownership mode](#ownership-modes). Ordinary declarations and handler bindings own their values. Source names gain `.1`, `.2` and so on when repeated in one function. Temporaries use `%0`, `%1` and so on. Each name is unique in its function.
 
 Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter whose storage the call can change, and `own values: Array<Int53>` for one that takes ownership. An [indirect call](../conformance/ir/level-3/owned-argument.ir) carries the same mode in its signature, as in `Function<(own Array<Int53>): Void>`. The modes of the remaining parameters survive partial application. The [module interface](incremental-compilation.md#what-crosses-a-module-boundary) exposes these modes to callers. The choice of transfer at a particular call and the cleanup needed on each path belong to the calling body.
@@ -98,6 +100,8 @@ Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter w
 | Set | `Set<String>` | Unique items in insertion order |
 | Map | `Map<String, Int53>` | Key and value pairs in insertion order, one pair per key |
 | Function | `Function<(Int53, String): Boolean throws Check.Failed>` | A callable with these remaining parameters, result and optional error type |
+| Async function | `Function<async (Int53): String>` | The same, for a callee that can wait |
+| Task | `Task<String>`, `Task<Void throws Check.Failed>` | The only handle of a [started call](#35-tasks), with the result and the error type of its function |
 | Tagged | `Shape.Point`, `Shape.Labelled(String)`, `Shape.Circle({ radius: Float64 })` | One named union member, with its data if any |
 | Transparent tag | `Greeting.Hello(= String)` | A distinct alternative whose printed form is its data |
 | Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
@@ -132,6 +136,8 @@ A **table** is a set or a map. Its item type is the element type for a set and t
 
 A **function type** describes a call after capture. Its parameter types and ownership modes, result and optional error type must match exactly on a store. Parameter names, defaults, source contracts and generic parameters have no IR representation. The checker specializes generic calls and supplies adapter functions when a conversion is needed.
 
+A **task type** must match exactly on a store too. A handle moves and is never copied. A task has no equality. It prints as `<Task>`, in another value only.
+
 A [byte sequence](../conformance/ir/level-1/bytes.ir) keeps its own kind. It can coexist with an array or tuple in a union. `to_bytes` and `bytes_to_array` explicitly copy between `Array<UInt8>` and `Bytes`. A path to an item can change a byte, and a slice can take any contiguous subsequence. Neither changes the length of the source.
 
 The rule applies to declarations, assignments of locals, fields and items, operands of `record` and `array`, arguments and results. A store keeps just the destination fields in their declared order. For example, storing `{ powers: String, name: String }` in `{ name: String }` keeps only `name`. The interpreter verifies the promises of the retained fields as it selects them. A broken promise reports the offending value and the expected field type.
@@ -149,9 +155,10 @@ A **union** has at least two alternatives, one per kind in the following order. 
 7. A set
 8. A map
 9. A function
-10. An object
-11. Tagged alternatives in lexicographic order of their full tags
-12. `None`
+10. A task
+11. An object
+12. Tagged alternatives in lexicographic order of their full tags
+13. `None`
 
 Both numeric kinds can coexist, as in [`Int53 | BigInt` and `Float64 | UInt64`](../conformance/ir/level-1/numeric-kinds.ir). The runtime representation selects the alternative. With [two fixed integer ranges](../packages/ir/tests/programs/integer-representations.ir), a store of a typed integer preserves its kind. A bare integer constant takes the ordinary kind within `Int53` and the wide kind beyond, unless only the other kind holds it. A constant ending in `n` is a `BigInt`.
 
@@ -462,6 +469,9 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Finalize | `finalize(data.item, finish)` | Destroy a content whose slot survives. |
 | Assign | `x = value`, `line.start.x = value` | Evaluate the value, then replace only the designated place. A field or item assignment requires a local that already holds a value. |
 | Call | `call name(a, b)`, `call @op(a, b)` | Call a function returning `Void` or `Never`. A call returning `Never` ends the path. |
+| Blocking call | `block name(a, b)`, `block @op(a, b)` | Call a function that can wait, and [keep the thread](#blocking-calls) until it ends. Also a value. |
+| Detached start | `start name(a, b)` | [Start a task](#35-tasks) without a handle. Its function returns nothing and cannot fail. |
+| Register drain | `defer_drain()` | At each exit of the outer block of an async entry, wait for the [detached tasks](#the-end-of-a-program) before the drops registered earlier. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
 | Loop | `loop @0 { … }` | Run the block again and again. Only a `break` targeting this loop resumes execution just after it. |
 | Break | `break @0` | Leave the enclosing loop that has this label. |
@@ -491,6 +501,19 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | Array reversal | `call array.reverse(items)` | An array place | Reverses the initialized items and returns `Void` |
 | Array sort | `call array.sort(items)` | An array place with ordered items | Stably sorts the initialized items and returns `Void` |
 
+| Task wait | `call task.wait(t)` | A task place | Waits until the task has ended, for any reason |
+| Task test | `call task.is_cancelled(t)` | A task place | Whether a cancellation ended the task |
+| Task result | `call task.result(t)` | A task that has ended and was not cancelled | Takes its result, or fails with its error. The handle stays, without an outcome. |
+| Task cancel | `call task.cancel(t)` | A task place | [Cancels](#cancellation) the task |
+| First end | `call task.first(tasks)` | A place holding an array of tasks, at least one | Waits for one of them to end. Gives the position of the one that ended first. |
+| First failure | `call task.first_failed(tasks)` | A place holding an array of tasks | Waits for one of them to fail or to be cancelled. Gives the position of the first one, or -1 once all have succeeded. |
+| Yield | `call task.yield()` | None | Lets the other tasks that are ready run |
+| Turn | `call task.turn()` | None | Does it when the turn has lasted too long |
+| Closing | `call task.is_closing()` | None | Whether the [drain](#the-end-of-a-program) of the entry has ended |
+| Sleep | `call time.sleep(ms)`, `block time.sleep(ms)` | An integer | Waits for this number of milliseconds, zero when it is negative |
+
+`task.wait`, `task.first`, `task.first_failed`, `task.yield`, `task.turn` and `time.sleep` can wait, as an async function can. The operations on tasks go through a place and leave the handle in it, so its owner still drops it on every exit.
+
 **A built-in can change its first argument.** The array and [table calls](../conformance/ir/level-2/table-update.ir) write through that place as an item assignment does. The place can cross a union and promises the selected collection at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
 
 ### 2.7 Text form
@@ -500,7 +523,7 @@ The text form is the language of the tests, of the dumps and of the bug reports.
 ```
 program    = { "layout" number "=" type | "module" number ":" type } { "file" string | "entry" function_name | test | function }
 test       = "test" [ "only" | "skip" ] string function_name location
-function   = "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
+function   = [ "async" ] "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
 parameter  = [ mode ] name ":" type
 mode       = "own" | "mut"
 block      = "{" { statement } "}"
@@ -512,8 +535,10 @@ statement  = "expose" name "as" "module" number
            | ( "drop" | "drop_if_live" ) "(" name [ "," function_name ] ")"
            | "defer_drop" "(" name "," function_name ")"
            | ( "defer_child" | "finalize" ) "(" place "," function_name ")"
+           | "defer_drain" "(" ")"
            | place "=" value
-           | "call" callee "(" [ operand { "," operand } ] ")"
+           | ( "call" | "block" ) callee "(" [ operand { "," operand } ] ")"
+           | start
            | "if" operand block [ "else" block ]
            | "loop" label block
            | "break" label | "continue" label
@@ -535,7 +560,9 @@ value      = operand
            | "slice" "(" operand "," operand "," operand ")"
            | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
-           | "call" callee "(" [ operand { "," operand } ] ")"
+           | ( "call" | "block" ) callee "(" [ operand { "," operand } ] ")"
+           | start
+start      = "start" function_name "(" [ operand { "," operand } ] ")" [ "finalize" function_name ]
 overflow   = "or" ( "stop" string location | "wrap" | "saturate" | "none" | "round" )
 location   = "at" [ string ] number ":" number
 place      = name { "." field_name | "[" ( index | "byte:" index | tag ) "]" | shared
@@ -551,7 +578,7 @@ item       = place | "spread" "(" place ")"
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
-alternative = ( named_type | enumeration | flags | array_type | table_type | function_type | record_type | tuple_type | tagged
+alternative = ( named_type | enumeration | flags | array_type | table_type | function_type | task_type | record_type | tuple_type | tagged
               | recursive | selection ) { "?" }
 recursive  = "Rec" "<" number ">"
 selection  = ( "Selection" | "OptionalSelection" ) "<" type "," type ">"
@@ -563,7 +590,8 @@ flags      = "Fields" "{" [ flag_path { "," flag_path } ] "}"
 flag_path  = identifier { "." identifier }
 array_type = ( "Array" | "GrowingArray" ) "<" type ">" | "InlineArray" "<" type "," integer ">"
 table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
-function_type = "Function" "<" "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
+function_type = "Function" "<" [ "async" ] "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
+task_type  = "Task" "<" type [ "throws" type ] ">"
 input_type = [ mode ] type
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
@@ -578,6 +606,8 @@ callee     = function_name | "@" name | "console.log" | "console.error"
            | "table.put" | "table.take"
            | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
            | "array.reverse" | "array.sort" | "array.swap"
+           | "task.wait" | "task.is_cancelled" | "task.result" | "task.cancel" | "task.first"
+           | "task.first_failed" | "task.yield" | "task.turn" | "task.is_closing" | "time.sleep"
 ```
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
@@ -682,6 +712,62 @@ error: { path = "a.txt", code = 2 }
 
 The interpreter verifies the error as any store: when it enters the `error` of a handler and when it leaves a function, by its `throws` type. A broken proof is an internal error (status 70), which no handler catches either.
 
+### 3.5 Tasks
+
+A **task** runs one call beside the others. All tasks share one thread and take turns: a task keeps the thread until it waits or ends. The entry, or a test, is the **root** task.
+
+**`start f(a, b)` creates a task.** The arguments are read, copied, moved or lent at once, by the contract of the parameters. A [lent place](../conformance/ir/level-5/loans.ir) stays lent until the task ends. The body runs from the first turn of the task. `f` is any function, async or not. `finalize g` names the destructor of a result that nobody takes.
+
+**An awaited call is a plain call.** `call f(a)` of an async function runs its body in the same task. It changes no turn unless the body really waits: a [wait for a task that has ended](../conformance/ir/level-5/turns.ir) goes on at once. Each wait of the callee is a wait of all its callers.
+
+#### Turns
+
+Every engine gives the turns in the same order, so a program without a clock prints the same text everywhere.
+
+1. A new task, and a task whose wait has ended, go to the end of the **ready** queue.
+2. A task that yields goes to the end of the **yielded** queue.
+3. A sleep ends at the time of its call plus its duration. Before each turn, the tasks whose sleep has ended become ready, by end time then by order of the calls.
+4. The next turn goes to the first ready task. It goes to the first yielded task when none is ready, or once 16 ready tasks in a row [have run while it waited](../conformance/ir/level-5/yielded-share.ir).
+5. When no task is ready or yielded, the thread sleeps until the first end time. There is always one: a task can only wait for a task it owns, so tasks never wait for each other.
+
+The end of a task makes the task that waits for it ready. A task keeps the way it ended, and its rank among the ends, after its outcome is taken. A handle has one owner, so there is one such task at most. `task.first` and `task.first_failed` wait once for the whole array, and only the end that decides their answer makes them ready.
+
+`task.turn` yields when the current turn has lasted more than 4 milliseconds. The interpreter has no clock: its time advances by a microsecond at each `task.turn`, and jumps to the end of the first sleep when no task can run.
+
+#### Cancellation
+
+`task.cancel(t)` ends a task without an outcome. What it does depends on where the task stands.
+
+| State | Effect |
+| --- | --- |
+| Ended, its outcome not taken | Destroys the result with the destructor of its `start`. The task becomes cancelled. |
+| Cancelled, or its outcome taken | None |
+| Before its first turn | Its body never runs. The [arguments it owns](../conformance/ir/level-5/cancel-before-first-turn.ir) are destroyed by the registrations that open the body of its function: each `defer_drop` of a parameter, before any other statement. |
+| Waits | Leaves its calls from the innermost one, as a `return` leaves a block: the [registered drops](../conformance/ir/level-5/cancel-waiting.ir) run and no handler does. |
+| Runs, or started a task that runs | The cancellation waits for the end of the turn. The task goes on [to its next wait](../conformance/ir/level-5/cancel-running.ir) or to its end, then is left in the same way. |
+
+The last row looks at who started whom, through tasks that have ended too, because a task can read what its starter lent. It also covers a task whose drops are running. A detached task lends nothing from its starter, which does not count. The cancellations that wait are carried out at the end of the turn, in the order of the calls.
+
+`task.cancel` returns once the drops have run, except in the last row. It makes the task that waits for `t` ready. The destructor of a task type cancels it, so the drop of a handle, on any exit, ends the task.
+
+#### Blocking calls
+
+`block f(a)` runs the call to its end without giving the thread to another task. Until it returns or fails, in every function it calls:
+
+- `start` runs the new task to its end at once.
+- `task.yield` and `task.turn` do nothing, and `time.sleep` keeps the thread.
+- A wait for a task that has not ended can never end: `stop: a blocking call waits for a task that cannot run`, on one line with the status 101.
+
+`block time.sleep(ms)` keeps the thread for this time only.
+
+#### The end of a program
+
+A **detached** task has no handle: `start f(a)` as a statement. `defer_drain()` opens the body of an async entry. At each exit of its outer block, it waits for all the detached tasks, including those they start meanwhile. The lowering repeats it after each registration of the outer block, so no module value is destroyed while a detached task can read it. The first drain that ends makes `task.is_closing` true.
+
+Each run of an entry or of a test has its own queues and its own count of detached tasks. A task that still has a handle at the end is cancelled by the drop of this handle.
+
+The interpreter verifies the promises of the checker here too. A second `task.result`, one on a cancelled task or one before the end is an internal error (status 70).
+
 ## 4. Validity
 
 The validator checks a program before any engine reads it. It reports every broken rule with the function and the rule. Functions are checked on every core, and the rules come in the order of the functions. The lowering must never produce an invalid program, so a failure of the validator is a bug of the compiler, not an error of the user.
@@ -722,6 +808,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (an object may have extra fields, a constant must be inside its range or belong to its enumeration), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return`, a `stop` or a `throw`, and never reaches the end of a function that returns `Never`. |
 | `ErrorTypes` | gives an error type with values (never `Void` nor `Never`), and sends the error of each `throw` and of each call of a function that has an error type where the [rule of types](#23-types) accepts it: into the `error` of the innermost `do … catch` whose first block holds the statement, else into the error type of the function. A function without an error type holds no failure that leaves it. |
+| `ValidWait` | makes a call that can wait in an async function only, unless it is a `block`. A `block` names an async callee or `time.sleep`. `defer_drain` stands in the outer block of an async entry or test. |
 
 ## 5. The crate
 
@@ -760,7 +847,6 @@ The IR grows by addition. These four properties of level 0 never change, because
 | Level | Addition |
 | --- | --- |
 | 4 | [Independent native units](incremental-compilation.md#what-crosses-a-module-boundary) identify imported and exported declarations by stable symbols. Each unit carries the signatures and layouts its calls require. |
-| 5 | `await`, `start` with its captures, the cancellation of a task as the drops of the scopes it leaves. |
 | 6 | The read and the write of an observed place as statements. `watch` and `derived` as closures. |
 
 ## 7. Decisions
@@ -782,6 +868,16 @@ Decided by Fable on 2026-12-20:
 - **An operation without a check is a promise, and the interpreter verifies every promise.** The checker proves, the validator and the other engines trust, and the interpreter checks each value where a promise could be broken: an integer or an optional that enters a local, a parameter or a result, a divisor or an exponent, and a plain index. A broken promise is an internal error (status 70), so a wrong proof of the checker fails the conformance programs on the reference engine before it can corrupt a native one. This is the independent check that the [contracts proposal](contracts.md#integration-and-acceptance) asks for, without a second reader of the clauses.
 - **`Never` is a result type, beside `Void`**: `function %fail(): Never {`. A call of such a function is a statement and ends its path, as `return` and `stop` do. The body of such a function never reaches its end and holds no `return`, and no local has the type. The validator checks it all from the shape of the body, without any proof of the checker, so the interpreter has no promise to verify. The JavaScript needs nothing new: the function is an ordinary function, and nothing follows its calls.
 - **The first version of `assert` used an ordinary `stop`.** Level 1 [tests](../documentation/architecture/testing.md#assertions) require the expression and operand values, and a failed assertion allows the next test to run. The dedicated `assertion_failed` statement carries these values and distinguishes the two exits.
+
+### Tasks
+
+Lead, 2026-12-27.
+
+- **One version of an async function.** A blocking call is a mode of the thread, not a second body. A plain function that starts a task behaves correctly under a blocking call without a third version, and a function value keeps one entry. A second body per function would only save the cost of calls that nearly never wait.
+- **The handle stays in its place.** Waiting, taking the result and cancelling go through a place, so the ordinary drop of the handle covers every exit: a failure, a `return` and the cancellation of the task that waits.
+- **Cancellation is the end of scopes.** A cancelled task leaves its blocks as a `return` does. No engine has a second list of what to destroy.
+- **The turns are part of the meaning.** Three schedulers with a free choice would print three orders, and no test could compare them.
+- **The combinators are functions of the IR.** `task.first` and `task.first_failed` are the only waits for several tasks. `Task.all`, `Task.any` and `Task.settled` are written with them once, for every engine.
 
 ### Binary64
 

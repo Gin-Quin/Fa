@@ -1,0 +1,38 @@
+-- prints: hello Ana
+-- prints: hello Bob
+-- prints: 2
+-- prints: hello Cleo
+-- prints: caught refused
+file "callbacks.fa"
+entry main
+
+async function main(): Void {
+	local count: Int53 = 0
+	local greet: Function<async (String): Int53 throws String> = closure greets(borrow(count), "hello")
+	do {
+		local first: Int53 = call twice(forward(greet))
+		call console.log(first)
+		local third: Int53 = block @greet("Cleo")
+		local fourth: Int53 = call @greet("")
+	} catch error: String {
+		call console.log("caught", error)
+	}
+}
+
+async function twice(greet: Function<async (String): Int53>): Int53 {
+	local first: Int53 = call @greet("Ana")
+	call task.yield()
+	local second: Int53 = call @greet("Bob")
+	return second
+}
+
+async function greets(mut count: Int53, word: String, name: String): Int53 throws String {
+	call task.yield()
+	local empty: Boolean = equal(name, "")
+	if empty {
+		throw "refused"
+	}
+	count = add(count, 1)
+	call console.log(word, name)
+	return count
+}

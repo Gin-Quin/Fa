@@ -59,6 +59,19 @@ fn inspect(
 	{
 		pending.push(id);
 	}
+	if let Statement::Start(start)
+	| Statement::Declare {
+		value: Some(Value::Start(start)),
+		..
+	}
+	| Statement::Assign {
+		value: Value::Start(start),
+		..
+	} = statement
+	{
+		pending.push(start.function);
+		pending.extend(start.destructor);
+	}
 	if let Statement::Drop {
 		destructor: Some(id),
 		..

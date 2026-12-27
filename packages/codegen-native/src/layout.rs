@@ -40,6 +40,7 @@ impl Layout {
 			Type::Array(..) | Type::Bytes => Self::header(24),
 			Type::Set(_) | Type::Map(_) => Self::header(32),
 			Type::Function(_) => Self::header(16),
+			Type::Task(_) => todo!("tasks"),
 			Type::Selection(selection) => Self::selection(&selection.item),
 			// A record without data takes a byte, so that two of them never share an address.
 			Type::Record(fields) => {

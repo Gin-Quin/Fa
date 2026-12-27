@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local value: Int53 = 1
+	call task.wait(value)
+}

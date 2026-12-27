@@ -1,0 +1,34 @@
+-- prints: made 1
+-- prints: made 2
+-- prints: close 1
+-- prints: cancelled true
+-- prints: took 2
+-- prints: cancelled false
+-- prints: close 2
+file "cancel-ended.fa"
+entry main
+
+async function main(): Void {
+	local first: Task<{ number: Int53 }> = start make(1) finalize close
+	local second: Task<{ number: Int53 }> = start make(2) finalize close
+	call task.wait(second)
+	call task.cancel(first)
+	local ended: Boolean = call task.is_cancelled(first)
+	call console.log("cancelled", ended)
+	local value: { number: Int53 } = call task.result(second)
+	defer_drop(value, close)
+	call console.log("took", value.number)
+	call task.cancel(second)
+	local other: Boolean = call task.is_cancelled(second)
+	call console.log("cancelled", other)
+}
+
+function make(number: Int53): { number: Int53 } {
+	call console.log("made", number)
+	local result: { number: Int53 } = record(number)
+	return move(result)
+}
+
+function close(value: { number: Int53 }): Void {
+	call console.log("close", value.number)
+}

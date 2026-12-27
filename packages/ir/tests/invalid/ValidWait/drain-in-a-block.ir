@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	if true {
+		defer_drain()
+	}
+}

@@ -203,6 +203,7 @@ impl Shapes<'_> {
 						.errors
 						.has_values()
 						.then(|| self.value_type(signature.errors)),
+					is_async: false,
 				}))
 			}
 			Type::Array(id) => {

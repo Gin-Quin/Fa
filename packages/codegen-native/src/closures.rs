@@ -205,6 +205,7 @@ impl Writer<'_, '_> {
 				.collect(),
 			result: function.result.clone(),
 			errors: function.errors.clone(),
+			is_async: function.is_async,
 		};
 		let entry = Convention::of_value(symbol, &signature);
 		let offsets = Environment::of(function, captures).offsets;

@@ -54,7 +54,17 @@ OperationNames!(Builtin,
 	ArrayPop => "array.pop",
 	ArraySort => "array.sort",
 	ArraySwap => "array.swap",
-	ArrayReverse => "array.reverse"
+	ArrayReverse => "array.reverse",
+	TaskWait => "task.wait",
+	TaskIsCancelled => "task.is_cancelled",
+	TaskResult => "task.result",
+	TaskCancel => "task.cancel",
+	TaskFirst => "task.first",
+	TaskFirstFailed => "task.first_failed",
+	TaskYield => "task.yield",
+	TaskTurn => "task.turn",
+	TaskIsClosing => "task.is_closing",
+	Sleep => "time.sleep"
 );
 
 OperationNames!(StringOperation,

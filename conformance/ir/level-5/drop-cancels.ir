@@ -1,0 +1,68 @@
+-- prints: waits return
+-- prints: close return
+-- prints: 1
+-- prints: waits throw
+-- prints: close throw
+-- prints: caught left
+-- prints: waits break
+-- prints: close break
+-- prints: waits first
+-- prints: close first
+-- prints: waits second
+-- prints: replaced
+-- prints: close second
+file "drop-cancels.fa"
+entry main
+
+async function main(): Void {
+	local one: Int53 = call returns()
+	call console.log(one)
+	do {
+		call throws_out()
+	} catch error: String {
+		call console.log("caught", error)
+	}
+	loop @0 {
+		local task: Task<Void> = start waits("break")
+		defer_drop(task, cancel)
+		call task.yield()
+		break @0
+	}
+	local slot: Task<Void> = start waits("first")
+	defer_drop(slot, cancel)
+	call task.yield()
+	local next: Task<Void> = start waits("second")
+	finalize(slot, cancel)
+	slot = move(next)
+	call task.yield()
+	call console.log("replaced")
+}
+
+async function returns(): Int53 {
+	local task: Task<Void> = start waits("return")
+	defer_drop(task, cancel)
+	call task.yield()
+	return 1
+}
+
+async function throws_out(): Void throws String {
+	local task: Task<Void> = start waits("throw")
+	defer_drop(task, cancel)
+	call task.yield()
+	throw "left"
+}
+
+async function waits(name: String): Void {
+	local title: String = name
+	defer_drop(title, close)
+	call console.log("waits", title)
+	call time.sleep(100000)
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

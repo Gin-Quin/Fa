@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	block print()
+}
+
+function print(): Void {
+	call console.log("text")
+}

@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	start one()
+}
+
+function one(): Int53 {
+	return 1
+}

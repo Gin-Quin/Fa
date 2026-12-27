@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	call wait()
+}
+
+async function wait(): Void {
+	defer_drain()
+}

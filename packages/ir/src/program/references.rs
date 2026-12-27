@@ -1,7 +1,9 @@
 //! What a function names in its program. A build moves these names when the function joins
 //! another program.
 
-use super::{Block, Call, Callee, Function, FunctionId, Layouts, ModuleId, Statement, Type, Value};
+use super::{
+	Block, Call, Callee, Function, FunctionId, Layouts, ModuleId, Start, Statement, Type, Value,
+};
 
 /// A function or a value of a module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,49 +12,68 @@ pub enum Reference<Function = FunctionId, Module = ModuleId> {
 	Module(Module),
 }
 
-macro_rules! reference {
+macro_rules! references {
 	($statement:expr) => {
-		Some(match $statement {
-			Statement::Expose { module, .. } => Reference::Module(module),
+		match $statement {
+			Statement::Expose { module, .. } => [Some(Reference::Module(module)), None],
 			Statement::Defer { destructor, .. }
 			| Statement::DeferChild { destructor, .. }
 			| Statement::Finalize { destructor, .. }
 			| Statement::Drop {
 				destructor: Some(destructor),
 				..
-			} => Reference::Function(destructor),
+			} => [Some(Reference::Function(destructor)), None],
 			Statement::Declare {
 				value: Some(value), ..
 			}
 			| Statement::Assign { value, .. } => match value {
-				Value::Module(module) => Reference::Module(module),
+				Value::Module(module) => [Some(Reference::Module(module)), None],
 				Value::Closure(function, _)
 				| Value::Call(Call {
 					callee: Callee::Function(function),
 					..
-				}) => Reference::Function(function),
-				_ => return None,
+				}) => [Some(Reference::Function(function)), None],
+				Value::Start(start) => references!(start: start),
+				_ => [None, None],
 			},
 			Statement::Call(Call {
 				callee: Callee::Function(function),
 				..
-			}) => Reference::Function(function),
-			_ => return None,
-		})
+			}) => [Some(Reference::Function(function)), None],
+			Statement::Start(start) => references!(start: start),
+			_ => [None, None],
+		}
 	};
+	(start: $start:ident) => {{
+		let Start {
+			function,
+			destructor,
+			..
+		} = $start;
+		let destructor = destructor.into_iter().next();
+		[
+			Some(Reference::Function(function)),
+			destructor.map(Reference::Function),
+		]
+	}};
 }
 
 impl Statement {
-	/// What the statement names, without the blocks inside it. It names one thing at most.
-	pub fn reference(&self) -> Option<Reference> {
-		reference!(self).map(|reference| match reference {
-			Reference::Function(function) => Reference::Function(*function),
-			Reference::Module(module) => Reference::Module(*module),
-		})
+	/// What the statement names, without the blocks inside it.
+	pub fn references(&self) -> impl Iterator<Item = Reference> + use<> {
+		let named = references!(self).map(|named| {
+			named.map(|reference| match reference {
+				Reference::Function(function) => Reference::Function(*function),
+				Reference::Module(module) => Reference::Module(*module),
+			})
+		});
+		named.into_iter().flatten()
 	}
 
-	fn reference_mut(&mut self) -> Option<Reference<&mut FunctionId, &mut ModuleId>> {
-		reference!(self)
+	fn references_mut(
+		&mut self,
+	) -> impl Iterator<Item = Reference<&mut FunctionId, &mut ModuleId>> {
+		references!(self).into_iter().flatten()
 	}
 }
 
@@ -62,7 +83,7 @@ impl Block {
 		visit: &mut impl FnMut(Reference<&mut FunctionId, &mut ModuleId>),
 	) {
 		for statement in &mut self.statements {
-			statement.reference_mut().into_iter().for_each(&mut *visit);
+			statement.references_mut().for_each(&mut *visit);
 			match statement {
 				Statement::If {
 					then_block: first,
@@ -86,7 +107,7 @@ impl Block {
 
 impl Function {
 	pub fn references(&self) -> impl Iterator<Item = Reference> {
-		self.body.all_statements().filter_map(Statement::reference)
+		self.body.all_statements().flat_map(Statement::references)
 	}
 
 	/// Replaces what the function names, in the order of [`Function::references`].

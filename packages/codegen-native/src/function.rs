@@ -176,6 +176,7 @@ impl<'a> Body<'_, 'a> {
 
 	fn statement(&mut self, statement: &Statement) -> Result<()> {
 		match statement {
+			Statement::DeferDrain | Statement::Start(_) => todo!("tasks"),
 			Statement::Declare { local, value } => self.declare(*local, value.as_ref()),
 			Statement::Assign { place, value } => {
 				let value_type = self.stored_type(place);

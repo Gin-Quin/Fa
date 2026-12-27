@@ -26,7 +26,8 @@ impl Display for Type {
 				)
 			}
 			Type::Function(signature) => {
-				output.write_str("Function<(")?;
+				let mode = if signature.is_async { "async " } else { "" };
+				write!(output, "Function<{mode}(")?;
 				for (position, parameter) in signature.parameters.iter().enumerate() {
 					if position > 0 {
 						output.write_str(", ")?;
@@ -36,6 +37,13 @@ impl Display for Type {
 				}
 				write!(output, "): {}", signature.result)?;
 				if let Some(errors) = &signature.errors {
+					write!(output, " throws {errors}")?;
+				}
+				output.write_str(">")
+			}
+			Type::Task(task) => {
+				write!(output, "Task<{}", task.result)?;
+				if let Some(errors) = &task.errors {
 					write!(output, " throws {errors}")?;
 				}
 				output.write_str(">")
@@ -318,7 +326,8 @@ struct Printer<'program> {
 impl Printer<'_> {
 	fn print(&self, output: &mut Formatter<'_>) -> fmt::Result {
 		let function = self.function;
-		write!(output, "function {}(", function.name)?;
+		let mode = if function.is_async { "async " } else { "" };
+		write!(output, "{mode}function {}(", function.name)?;
 		for (index, parameter) in function
 			.locals
 			.iter()
@@ -442,6 +451,7 @@ impl Printer<'_> {
 				self.name(*local),
 				self.program.function_name(*destructor)
 			),
+			Statement::DeferDrain => output.write_str("defer_drain()"),
 			Statement::DeferChild { place, destructor } => write!(
 				output,
 				"defer_child({}, {})",
@@ -483,6 +493,7 @@ impl Printer<'_> {
 				write!(output, "{} = {}", self.place(place), self.value(value))
 			}
 			Statement::Call(call) => output.write_str(&self.call(call)),
+			Statement::Start(start) => output.write_str(&self.start(start)),
 			Statement::If { condition, .. } => write!(output, "if {} {{", self.operand(condition)),
 			Statement::Loop { label, .. } => write!(output, "loop @{} {{", label.0),
 			Statement::Break(label) => write!(output, "break @{}", label.0),
@@ -591,7 +602,18 @@ impl Printer<'_> {
 			Callee::Indirect(local) => format!("@{}", self.name(local)),
 			Callee::Builtin(builtin) => builtin.to_string(),
 		};
-		format!("call {name}({})", self.arguments(&call.arguments))
+		let keyword = if call.blocks { "block" } else { "call" };
+		format!("{keyword} {name}({})", self.arguments(&call.arguments))
+	}
+
+	fn start(&self, start: &Start) -> String {
+		let name = self.program.function_name(start.function);
+		let mut text = format!("start {name}({})", self.arguments(&start.arguments));
+		if let Some(destructor) = start.destructor {
+			text.push_str(" finalize ");
+			text.push_str(&self.program.function_name(destructor));
+		}
+		text
 	}
 
 	fn arguments(&self, arguments: &[Operand]) -> String {
@@ -652,6 +674,7 @@ impl Printer<'_> {
 				format!("record({})", items.join(", "))
 			}
 			Value::Call(call) => self.call(call),
+			Value::Start(start) => self.start(start),
 			Value::Unary {
 				operator,
 				operand,

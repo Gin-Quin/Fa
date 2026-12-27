@@ -1,0 +1,6 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	call task.wait()
+}

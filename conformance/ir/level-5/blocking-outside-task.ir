@@ -1,0 +1,19 @@
+-- prints: waits
+-- stderr: stop: a blocking call waits for a task that cannot run
+-- exit: 101
+file "blocking-outside-task.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start note("never")
+	block waits(task)
+}
+
+async function waits(task: Task<Void>): Void {
+	call console.log("waits")
+	call task.wait(task)
+}
+
+function note(text: String): Void {
+	call console.log(text)
+}

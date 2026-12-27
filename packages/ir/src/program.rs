@@ -100,6 +100,8 @@ pub struct Function {
 	pub result: Type,
 	/// The type of the errors that leave the function, `None` when it cannot fail.
 	pub errors: Option<Type>,
+	/// Whether a call of it can wait, and let other tasks run meanwhile.
+	pub is_async: bool,
 	pub locals: Vec<Local>,
 	pub body: Block,
 }
@@ -281,6 +283,14 @@ pub struct FunctionType {
 	pub parameters: Vec<Parameter>,
 	pub result: Type,
 	pub errors: Option<Type>,
+	pub is_async: bool,
+}
+
+/// What the function run by a task gives.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TaskType {
+	pub result: Type,
+	pub errors: Option<Type>,
 }
 
 /// How an engine keeps the items of an array, and so which changes leave them in their places.
@@ -326,6 +336,8 @@ pub enum Type {
 	/// A map item is a pair of its key and its value.
 	Map(Box<Type>),
 	Function(Box<FunctionType>),
+	/// The only handle of a started call.
+	Task(Box<TaskType>),
 	/// A relative projection, never the contents of the selected slot.
 	Selection(Box<Selection>),
 	Tagged(Tagged),
@@ -352,6 +364,7 @@ pub enum Kind<'a> {
 	Set,
 	Map,
 	Function,
+	Task,
 	Selection,
 	Object,
 	Tagged(&'a str),
@@ -439,6 +452,7 @@ impl Type {
 			Type::Set(_) => Kind::Set,
 			Type::Map(_) => Kind::Map,
 			Type::Function(_) => Kind::Function,
+			Type::Task(_) => Kind::Task,
 			Type::Selection(_) => Kind::Selection,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
@@ -730,7 +744,7 @@ impl Type {
 			};
 			let (target, actual) = (target.unfold(), actual.unfold());
 			let fits = match (target, actual) {
-				(Type::Function(_) | Type::Selection(_), _) if equality => false,
+				(Type::Function(_) | Type::Task(_) | Type::Selection(_), _) if equality => false,
 				(Type::Map(item) | Type::Set(item), _) if equality => {
 					target == actual && item.accepts_pair(item, agreement, active)
 				}
@@ -1230,6 +1244,8 @@ pub enum Value {
 	},
 	/// A call of a function that returns a value.
 	Call(Call),
+	/// A task that runs the call from its first turn. The arguments are read or lent now.
+	Start(Start),
 }
 
 impl Value {
@@ -1238,6 +1254,7 @@ impl Value {
 		match self {
 			Self::Use(operand) => std::slice::from_ref(operand),
 			Self::Call(call) => &call.arguments,
+			Self::Start(start) => &start.arguments,
 			Self::Array(items) | Self::Closure(_, items) => items,
 			Self::Record(fields) => &fields.values,
 			Self::Tag(_, data) => data.as_slice(),
@@ -1454,6 +1471,28 @@ impl Location {
 pub struct Call {
 	pub callee: Callee,
 	pub arguments: Vec<Operand>,
+	/// Keep the thread until the call ends, although its callee can wait. Every other call of
+	/// such a callee makes its caller wait too.
+	pub blocks: bool,
+}
+
+impl Call {
+	pub fn new(callee: Callee, arguments: Vec<Operand>) -> Self {
+		Self {
+			callee,
+			arguments,
+			blocks: false,
+		}
+	}
+}
+
+/// The call that a task runs. A lent argument stays lent until the task ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+	pub function: FunctionId,
+	pub arguments: Vec<Operand>,
+	/// Destroys a result that nobody takes.
+	pub destructor: Option<FunctionId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1489,24 +1528,58 @@ pub enum Builtin {
 	ArrayReverse,
 	TablePut,
 	TableTake,
+	/// Wait until the task has ended, for any reason.
+	TaskWait,
+	/// Whether a cancellation ended the task.
+	TaskIsCancelled,
+	/// Take the result of a task that has ended, or fail with its error.
+	TaskResult,
+	/// End the task at the place where it waits. A task that runs goes on to its next wait.
+	TaskCancel,
+	/// Wait for the first of these tasks to end, and give its position.
+	TaskFirst,
+	/// Wait for a task that fails or is cancelled, and give its position. It is -1 when every
+	/// task succeeds.
+	TaskFirstFailed,
+	/// Let the other tasks that are ready run.
+	TaskYield,
+	/// Do it only when this turn has lasted too long.
+	TaskTurn,
+	/// Whether the values of the modules are being destroyed.
+	TaskIsClosing,
+	/// Wait for a number of milliseconds.
+	Sleep,
 }
 
 impl Builtin {
+	/// Whether other tasks can run before the call ends.
+	pub fn is_async(self) -> bool {
+		matches!(
+			self,
+			Self::TaskWait
+				| Self::TaskFirst
+				| Self::TaskFirstFailed
+				| Self::TaskYield
+				| Self::TaskTurn
+				| Self::Sleep
+		)
+	}
+
 	/// A write through the first argument, including when it names a whole local.
 	pub fn changes_first_argument(self) -> bool {
-		match self {
-			Self::ConsoleLog | Self::ConsoleError => false,
+		matches!(
+			self,
 			Self::ArrayPush
-			| Self::ArrayInsert
-			| Self::ArrayDelete
-			| Self::ArrayTake
-			| Self::ArrayPop
-			| Self::ArraySort
-			| Self::ArraySwap
-			| Self::ArrayReverse
-			| Self::TablePut
-			| Self::TableTake => true,
-		}
+				| Self::ArrayInsert
+				| Self::ArrayDelete
+				| Self::ArrayTake
+				| Self::ArrayPop
+				| Self::ArraySort
+				| Self::ArraySwap
+				| Self::ArrayReverse
+				| Self::TablePut
+				| Self::TableTake
+		)
 	}
 }
 
@@ -1593,6 +1666,9 @@ pub enum Statement {
 		local: LocalId,
 		destructor: FunctionId,
 	},
+	/// At each exit of this block, wait for the tasks that no handle holds, before the drops
+	/// registered earlier. From then on, the values of the modules are being destroyed.
+	DeferDrain,
 	/// Schedule a present child of this destructor's parameter for
 	/// destruction after the function, last scheduled first. Engines
 	/// drain children iteratively, even for arbitrarily deep values.
@@ -1619,6 +1695,8 @@ pub enum Statement {
 	},
 	/// A call of a function that returns nothing.
 	Call(Call),
+	/// A task without a handle, which runs to its end.
+	Start(Start),
 	If {
 		condition: Operand,
 		then_block: Block,
@@ -1658,12 +1736,14 @@ impl Statement {
 			| Self::Assign { value, .. } => match value {
 				Value::Use(operand) => std::slice::from_mut(operand),
 				Value::Call(call) => &mut call.arguments,
+				Value::Start(start) => &mut start.arguments,
 				Value::Array(items) | Value::Closure(_, items) => items,
 				Value::Record(fields) => &mut fields.values,
 				Value::Tag(_, data) => data.as_mut_slice(),
 				_ => &mut [],
 			},
 			Self::Call(call) => &mut call.arguments,
+			Self::Start(start) => &mut start.arguments,
 			Self::Throw(operand) | Self::Return(Some(operand)) => std::slice::from_mut(operand),
 			_ => &mut [],
 		}
@@ -1677,6 +1757,7 @@ impl Statement {
 			}
 			| Self::Assign { value, .. } => value.inputs(),
 			Self::Call(call) => &call.arguments,
+			Self::Start(start) => &start.arguments,
 			Self::Throw(operand) | Self::Return(Some(operand)) => std::slice::from_ref(operand),
 			_ => &[],
 		}

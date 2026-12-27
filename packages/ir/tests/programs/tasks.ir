@@ -1,0 +1,71 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local total: Int53 = 0
+	local callback: Function<async (Int53): Int53 throws String> = closure load()
+	call note("started")
+	start note("detached")
+	local tasks: Array<Task<Int53 throws String>> = array()
+	local task: Task<Int53 throws String> = start load(1)
+	defer_drop(task, cancel)
+	local names: Task<Array<String>> = start list() finalize release
+	defer_drop(names, cancel_names)
+	call task.wait(names)
+	local found: Array<String> = call task.result(names)
+	call task.cancel(task)
+	do {
+		local cancelled: Boolean = call task.is_cancelled(task)
+		if cancelled {
+			throw "cancelled"
+		}
+		total = call task.result(task)
+		total = call @callback(2)
+		total = block @callback(3)
+		local first: Int53 = call task.first(tasks)
+		local failed: Int53 = call task.first_failed(tasks)
+	} catch error: String {
+		call console.log(error)
+	}
+	loop @0 {
+		call task.turn()
+		call task.yield()
+		call time.sleep(5)
+		block time.sleep(5)
+		break @0
+	}
+	local adding: Task<Void> = start add(borrow(total))
+	call task.wait(adding)
+	call task.result(adding)
+	local closing: Boolean = call task.is_closing()
+}
+
+async function load(value: Int53): Int53 throws String {
+	call time.sleep(value)
+	return value
+}
+
+function list(): Array<String> {
+	local result: Array<String> = array("a")
+	return move(result)
+}
+
+async function note(text: String): Void {
+	call console.log(text)
+}
+
+function add(mut total: Int53): Void {
+	total = 1
+}
+
+function cancel(value: Task<Int53 throws String>): Void {
+	call task.cancel(value)
+}
+
+function cancel_names(value: Task<Array<String>>): Void {
+	call task.cancel(value)
+}
+
+function release(value: Array<String>): Void {
+}

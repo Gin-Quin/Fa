@@ -415,6 +415,7 @@ impl<'program> Translator<'program> {
 
 	fn statement(&mut self, statement: &Statement) -> tree::Statement {
 		match statement {
+			Statement::DeferDrain | Statement::Start(_) => todo!("tasks"),
 			Statement::Expose { local, module } => tree::Statement::Expression(Expression::Call {
 				callee: tree::Callee::Expose(*module, *local),
 				arguments: Vec::new(),
@@ -598,6 +599,7 @@ impl<'program> Translator<'program> {
 
 	fn value(&mut self, receiver: Receiver, target: &Type, value: &Value) -> Expression {
 		match value {
+			Value::Start(_) => todo!("tasks"),
 			Value::Is(operand, member) => {
 				let Operand::Place(place) = operand else {
 					unreachable!("union operand")
@@ -2078,6 +2080,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::String => type_of("string"),
 		Kind::Selection => unreachable!("selections cannot appear in Fa unions"),
 		Kind::Function => type_of("function"),
+		Kind::Task => todo!("tasks"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
 		Kind::Bytes => bytes(),

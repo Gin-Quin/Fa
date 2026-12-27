@@ -1,0 +1,29 @@
+-- prints: started
+-- prints: close second
+-- prints: close first
+-- prints: cancelled true
+-- prints: ran third fourth
+-- prints: close fourth
+-- prints: close third
+file "cancel-before-first-turn.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start show("first", "second", "lent")
+	call console.log("started")
+	call task.cancel(task)
+	local ended: Boolean = call task.is_cancelled(task)
+	call console.log("cancelled", ended)
+	local other: Task<Void> = start show("third", "fourth", "lent")
+	call task.wait(other)
+}
+
+function show(own first: String, own second: String, third: String): Void {
+	defer_drop(first, close)
+	defer_drop(second, close)
+	call console.log("ran", first, second)
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}

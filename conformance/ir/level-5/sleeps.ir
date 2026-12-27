@@ -1,0 +1,27 @@
+-- prints: start 90
+-- prints: start 30
+-- prints: start 60
+-- prints: end 30
+-- prints: end 60
+-- prints: end 90
+-- prints: blocked
+file "sleeps.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	start nap(90)
+	start nap(30)
+	start nap(60)
+	call time.sleep(150)
+	block time.sleep(5)
+	call time.sleep(0)
+	call time.sleep(-1)
+	call console.log("blocked")
+}
+
+async function nap(delay: Int53): Void {
+	call console.log("start", delay)
+	call time.sleep(delay)
+	call console.log("end", delay)
+}

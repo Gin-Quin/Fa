@@ -216,6 +216,7 @@ impl Context<'_> {
 			parameter_count: 0,
 			result: storage(function.result),
 			errors: errors.has_values().then(|| storage(errors)),
+			is_async: false,
 			locals: Vec::new(),
 			body: Block::default(),
 		}
@@ -273,10 +274,10 @@ impl Context<'_> {
 			let value = match initializer {
 				// The entry exposes this value once it has declared it.
 				None if root => continue,
-				Some(initializer) if root => Value::Call(Call {
-					callee: Callee::Function(FunctionId(initializer.0)),
-					arguments: vec![],
-				}),
+				Some(initializer) if root => Value::Call(Call::new(
+					Callee::Function(FunctionId(initializer.0)),
+					Vec::new(),
+				)),
 				_ => Value::Module(module),
 			};
 			let local = if let Some(selection) = selection {
@@ -326,6 +327,7 @@ impl Context<'_> {
 				.errors
 				.has_values()
 				.then(|| builder.value_type(body.errors)),
+			is_async: false,
 			locals: builder.locals,
 			body: builder.block,
 		};
@@ -1430,10 +1432,10 @@ impl Builder<'_> {
 				let values = self.operands(items, false, Some(self.context.types.table_item(id)));
 				let target = self.write(destination.stored(), table, Value::Array(vec![]));
 				for (item, value) in items.iter().zip(values) {
-					let call = fa_ir::Call {
-						callee: Callee::Builtin(fa_ir::Builtin::TablePut),
-						arguments: vec![target.clone(), value],
-					};
+					let call = fa_ir::Call::new(
+						Callee::Builtin(fa_ir::Builtin::TablePut),
+						vec![target.clone(), value],
+					);
 					self.write(Destination::Temporary, Type::Boolean, Value::Call(call));
 					self.notes.put(table, item);
 				}
@@ -2248,24 +2250,19 @@ impl Builder<'_> {
 			let Operand::Place(place) = self.current_function(local) else {
 				unreachable!()
 			};
-			return Call {
-				callee: Callee::Indirect(place.local),
-				arguments,
-			};
+			return Call::new(Callee::Indirect(place.local), arguments);
 		}
 		let Operand::Place(place) = self.expression(callee, Destination::Temporary) else {
 			unreachable!("a function value always has storage")
 		};
 		debug_assert!(place.path.is_empty());
-		Call {
-			callee: Callee::Indirect(place.local),
-			arguments: self.user_arguments(
-				arguments,
-				writes,
-				|i| signature.parameter(i),
-				|position| signature.dependent(position),
-			),
-		}
+		let arguments = self.user_arguments(
+			arguments,
+			writes,
+			|i| signature.parameter(i),
+			|position| signature.dependent(position),
+		);
+		Call::new(Callee::Indirect(place.local), arguments)
 	}
 
 	fn call(&mut self, callee: checked::Callee, arguments: &[Expression]) -> Call {
@@ -2287,10 +2284,7 @@ impl Builder<'_> {
 					|position| parameter(position).value_type,
 					|position| parameter(position).dependent.as_deref(),
 				);
-				return Call {
-					callee: Callee::Function(FunctionId(function.0)),
-					arguments,
-				};
+				return Call::new(Callee::Function(FunctionId(function.0)), arguments);
 			}
 			checked::Callee::Builtin(builtin) => {
 				let callee = Callee::Builtin(match builtin {
@@ -2316,13 +2310,13 @@ impl Builder<'_> {
 					};
 					let mut arguments = vec![Operand::Place(place)];
 					arguments.extend(self.operands(rest, false, item));
-					return Call { callee, arguments };
+					return Call::new(callee, arguments);
 				}
 				callee
 			}
 		};
 		let arguments = self.operands(arguments, matches!(callee, Callee::Builtin(_)), None);
-		Call { callee, arguments }
+		Call::new(callee, arguments)
 	}
 
 	/// The operands of an operation, or the parts that a collection of `item` stores.

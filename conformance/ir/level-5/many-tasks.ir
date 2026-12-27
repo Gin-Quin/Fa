@@ -1,0 +1,50 @@
+-- prints: 499500
+-- prints: 500
+file "many-tasks.fa"
+entry main
+
+async function main(): Void {
+	local tasks: Array<Task<Int53>> = array()
+	local index: Int53 = 0
+	loop @0 {
+		local over: Boolean = equal(index, 1000)
+		if over {
+			break @0
+		}
+		local task: Task<Int53> = start same(index)
+		call array.push(tasks, move(task))
+		index = add(index, 1)
+	}
+	local total: Int53 = 0
+	index = 0
+	loop @1 {
+		local over.1: Boolean = equal(index, 1000)
+		if over.1 {
+			break @1
+		}
+		call task.wait(tasks[index])
+		local value: Int53 = call task.result(tasks[index])
+		total = add(total, value)
+		index = add(index, 1)
+	}
+	call console.log(total)
+	local depth: Int53 = call down(500)
+	call console.log(depth)
+}
+
+async function same(value: Int53): Int53 {
+	call task.yield()
+	return value
+}
+
+async function down(level: Int53): Int53 {
+	local over: Boolean = equal(level, 0)
+	if over {
+		call task.yield()
+		return 0
+	}
+	local next: Int53 = subtract(level, 1)
+	local below: Int53 = call down(next)
+	local result: Int53 = add(below, 1)
+	return result
+}

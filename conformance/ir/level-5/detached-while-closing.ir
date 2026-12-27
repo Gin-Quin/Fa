@@ -1,0 +1,35 @@
+-- prints: works
+-- prints: close first false
+-- prints: works
+-- prints: close second true
+-- stderr: stop: a detached task cannot start here
+-- stderr:   at detached-while-closing.fa:9:2
+-- exit: 101
+file "detached-while-closing.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local second: String = "second"
+	defer_drop(second, close)
+	defer_drain()
+	start work()
+	if true {
+		local first: String = "first"
+		defer_drop(first, close)
+		call time.sleep(1)
+	}
+}
+
+function close(name: String): Void {
+	local closing: Boolean = call task.is_closing()
+	call console.log("close", name, closing)
+	if closing {
+		stop "a detached task cannot start here" at 9:2
+	}
+	start work()
+}
+
+function work(): Void {
+	call console.log("works")
+}

@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start main()
+	block task.wait(task)
+}

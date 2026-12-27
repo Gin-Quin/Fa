@@ -1,0 +1,12 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Void throws String> = start fail()
+	call task.wait(task)
+	call task.result(task)
+}
+
+function fail(): Void throws String {
+	throw "failed"
+}

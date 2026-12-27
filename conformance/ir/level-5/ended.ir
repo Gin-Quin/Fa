@@ -1,0 +1,26 @@
+-- prints: other
+-- prints: 5
+-- prints: goes on
+-- prints: later
+file "ended.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local task: Task<Int53> = start five()
+	start note("other")
+	call task.yield()
+	start note("later")
+	call task.wait(task)
+	local value: Int53 = call task.result(task)
+	call console.log(value)
+	call console.log("goes on")
+}
+
+function five(): Int53 {
+	return 5
+}
+
+function note(text: String): Void {
+	call console.log(text)
+}

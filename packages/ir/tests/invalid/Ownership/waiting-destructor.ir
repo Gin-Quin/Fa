@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local value: Int53 = 1
+	defer_drop(value, destroy)
+}
+
+async function destroy(value: Int53): Void {
+	call time.sleep(value)
+}

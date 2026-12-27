@@ -182,6 +182,10 @@ impl Type {
 					.chain(&signature.errors))
 				.for_each(|ty| ty.each_layout(visit));
 			}
+			Self::Task(task) => {
+				([&task.result].into_iter().chain(&task.errors))
+					.for_each(|ty| ty.each_layout(visit));
+			}
 			Self::Selection(selection) => {
 				selection.owner.each_layout(visit);
 				selection.item.each_layout(visit);
@@ -201,6 +205,10 @@ impl Type {
 				(signature.parameters.iter_mut()).for_each(|p| visit(&mut p.value_type));
 				visit(&mut signature.result);
 				signature.errors.iter_mut().for_each(visit);
+			}
+			Self::Task(task) => {
+				visit(&mut task.result);
+				task.errors.iter_mut().for_each(visit);
 			}
 			Self::Selection(selection) => {
 				visit(&mut selection.owner);

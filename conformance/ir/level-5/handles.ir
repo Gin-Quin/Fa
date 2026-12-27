@@ -1,0 +1,44 @@
+-- prints: { name = "load", task = <Task> }
+-- prints: 7
+-- prints: absent
+-- prints: moved 7
+file "handles.fa"
+entry main
+
+async function main(): Void {
+	local task: Task<Int53> = start seven()
+	local job: { name: String, task: Task<Int53> } = record("load", move(task))
+	call console.log(job)
+	call task.wait(job.task)
+	local value: Int53 = call task.result(job.task)
+	call console.log(value)
+	local maybe: Task<Int53>? = none
+	local present: Boolean = is(maybe, Task<Int53>)
+	if present {
+		call console.log("present")
+	} else {
+		call console.log("absent")
+	}
+	local other: Task<Int53> = start seven()
+	maybe = move(other)
+	local again: Boolean = is(maybe, Task<Int53>)
+	if again {
+		local taken: Int53 = call take(move(maybe))
+		call console.log("moved", taken)
+	}
+}
+
+function seven(): Int53 {
+	return 7
+}
+
+async function take(own maybe: Task<Int53>?): Int53 {
+	local present: Boolean = is(maybe, Task<Int53>)
+	if present {
+		borrow task: Task<Int53> = maybe
+		call task.wait(task)
+		local value: Int53 = call task.result(task)
+		return value
+	}
+	return 0
+}

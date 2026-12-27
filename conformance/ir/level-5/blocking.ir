@@ -1,0 +1,64 @@
+-- prints: other starts
+-- prints: inside
+-- prints: child
+-- prints: started
+-- prints: detached
+-- prints: 4
+-- prints: after
+-- prints: caught lost
+-- prints: other goes on
+file "blocking.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	start other()
+	call task.yield()
+	local value: Int53 = block inside(2)
+	call console.log(value)
+	call console.log("after")
+	do {
+		block fail()
+	} catch error: String {
+		call console.log("caught", error)
+	}
+}
+
+async function other(): Void {
+	call console.log("other starts")
+	call task.yield()
+	call console.log("other goes on")
+}
+
+async function inside(value: Int53): Int53 {
+	call console.log("inside")
+	local task: Task<Int53> = start child(value)
+	call console.log("started")
+	call helper()
+	call task.yield()
+	call task.turn()
+	call time.sleep(2)
+	call task.wait(task)
+	local result: Int53 = call task.result(task)
+	return result
+}
+
+async function child(value: Int53): Int53 {
+	call task.yield()
+	call console.log("child")
+	local result: Int53 = multiply(value, 2)
+	return result
+}
+
+function helper(): Void {
+	start note("detached")
+}
+
+function note(text: String): Void {
+	call console.log(text)
+}
+
+async function fail(): Void throws String {
+	call time.sleep(1)
+	throw "lost"
+}

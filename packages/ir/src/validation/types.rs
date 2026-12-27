@@ -60,9 +60,15 @@ impl Validator<'_, '_> {
 
 	/// The result type of the callee, whatever it is.
 	pub(super) fn call(&mut self, call: &Call, as_value: bool) -> Option<Type> {
+		self.waits(call);
 		let result = match call.callee {
 			Callee::Builtin(method) if method.changes_first_argument() => {
 				self.array_call(method, call)?
+			}
+			Callee::Builtin(method)
+				if !matches!(method, Builtin::ConsoleLog | Builtin::ConsoleError) =>
+			{
+				self.task_call(method, &call.arguments)?
 			}
 			Callee::Builtin(_) => {
 				for argument in &call.arguments {
@@ -134,6 +140,118 @@ impl Validator<'_, '_> {
 			self.report(Rule::CallResult, "a call result must be used");
 		}
 		Some(result)
+	}
+
+	/// Only an async function can wait. The others keep the thread until the call ends.
+	fn waits(&mut self, call: &Call) {
+		let is_async = match call.callee {
+			Callee::Builtin(builtin) => builtin.is_async(),
+			Callee::Function(id) => {
+				(self.program.functions.get(id.index())).is_some_and(|function| function.is_async)
+			}
+			Callee::Indirect(local) => {
+				let local = self.function.locals.get(local.index());
+				matches!(local.map(|local| &local.value_type), Some(Type::Function(f)) if f.is_async)
+			}
+		};
+		if call.blocks {
+			let builtin = matches!(call.callee, Callee::Builtin(b) if b != Builtin::Sleep);
+			if !is_async || builtin {
+				self.report(Rule::ValidWait, "a blocking call needs a callee that waits");
+			}
+		} else if is_async && !self.function.is_async {
+			self.report(
+				Rule::ValidWait,
+				"only an async function makes a call that waits",
+			);
+		}
+	}
+
+	/// An operation on tasks, whose handle never moves, or on the time.
+	fn task_call(&mut self, method: Builtin, arguments: &[Operand]) -> Option<Type> {
+		use Builtin::*;
+		let position = Type::Integer(Range::INT53);
+		let (expected, result) = match method {
+			TaskYield | TaskTurn => (None, Type::Void),
+			TaskIsClosing => (None, Type::Boolean),
+			TaskIsCancelled => (Some("a task"), Type::Boolean),
+			TaskWait | TaskCancel | TaskResult => (Some("a task"), Type::Void),
+			TaskFirst | TaskFirstFailed => (Some("an array of tasks"), position),
+			_ => (Some("an integer"), Type::Void),
+		};
+		if arguments.len() != usize::from(expected.is_some()) {
+			self.check_operands(arguments);
+			self.report(
+				Rule::CallArguments,
+				format!("wrong number of arguments for {method}"),
+			);
+			return None;
+		}
+		let Some((argument, expected)) = arguments.first().zip(expected) else {
+			return Some(result);
+		};
+		let given = self.operand(argument)?;
+		let fits = match (method, &given, argument) {
+			(Sleep, _, _) => integer(&given),
+			(TaskFirst | TaskFirstFailed, Type::Array(item, _), Operand::Place(_)) => {
+				matches!(**item, Type::Task(_))
+			}
+			(TaskFirst | TaskFirstFailed, ..) => false,
+			(_, Type::Task(_), Operand::Place(_)) => true,
+			_ => false,
+		};
+		if !fits {
+			self.report(
+				Rule::CallArguments,
+				format!("{method} requires {expected}, found {given}"),
+			);
+			return None;
+		}
+		match given {
+			Type::Task(task) if method == TaskResult => {
+				if let Some(errors) = &task.errors {
+					self.failure(errors, None);
+				}
+				Some(task.result)
+			}
+			_ => Some(result),
+		}
+	}
+
+	/// The task of a call: its arguments follow the contract of the function, for as long as the
+	/// task runs.
+	pub(super) fn start(&mut self, start: &Start) -> Option<Type> {
+		let Some(function) = self.program.functions.get(start.function.index()) else {
+			let message = format!("missing function {}", start.function.0);
+			self.report(Rule::KnownCallee, message);
+			self.check_operands(&start.arguments);
+			return None;
+		};
+		if (start.arguments.iter())
+			.any(|argument| matches!(argument, Operand::Forward(_) | Operand::Gather(_)))
+		{
+			self.report(
+				Rule::CallArguments,
+				"a task cannot receive a gathered or forwarded argument",
+			);
+			return None;
+		}
+		let parameters = function.locals.get(..function.parameter_count)?;
+		self.check_contract(&start.arguments, parameters.iter().map(|p| p.ownership));
+		self.arguments(
+			&start.arguments,
+			parameters
+				.iter()
+				.map(|parameter| (parameter.name.as_str(), &parameter.value_type)),
+			Input::Parameter,
+		);
+		if let Some(destructor) = start.destructor {
+			self.destructor(&function.result, destructor);
+		}
+		Some(Type::Task(Box::new(TaskType {
+			result: function.result.clone(),
+			errors: function.errors.clone(),
+		})))
 	}
 
 	pub(super) fn index(&mut self, operand: &Operand, rule: Rule) {
@@ -307,9 +425,8 @@ impl Validator<'_, '_> {
 					}
 					given
 				}
-				(Input::Parameter | Input::Capture, Operand::Borrow(place)) => {
-					self.place(place, false)
-				}
+				(Input::Parameter, Operand::Place(place))
+				| (Input::Parameter | Input::Capture, Operand::Borrow(place)) => self.place(place, false),
 				_ => self.stored(argument),
 			};
 			let is_lent = match argument {
@@ -422,6 +539,7 @@ impl Validator<'_, '_> {
 			parameters,
 			result: function.result.clone(),
 			errors: function.errors.clone(),
+			is_async: function.is_async,
 		})))
 	}
 
@@ -511,6 +629,7 @@ impl Validator<'_, '_> {
 				}
 			}
 			Value::Call(call) => self.call(call, true).filter(|result| result.has_values()),
+			Value::Start(start) => self.start(start),
 			Value::Unary {
 				operator,
 				operand,

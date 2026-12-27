@@ -1,0 +1,43 @@
+-- prints: before
+-- prints: plain start
+-- prints: plain end
+-- prints: after
+-- prints: first a
+-- prints: first b
+-- prints: second a
+-- prints: second b
+-- prints: 3
+file "turns.fa"
+entry main
+
+async function main(): Void {
+	local first: Task<Int53> = start work("a", 1)
+	defer_drop(first, cancel)
+	local second: Task<Int53> = start work("b", 2)
+	defer_drop(second, cancel)
+	call console.log("before")
+	call plain()
+	call console.log("after")
+	call task.wait(first)
+	local a: Int53 = call task.result(first)
+	call task.wait(second)
+	local b: Int53 = call task.result(second)
+	local total: Int53 = add(a, b)
+	call console.log(total)
+}
+
+async function plain(): Void {
+	call console.log("plain start")
+	call console.log("plain end")
+}
+
+async function work(name: String, value: Int53): Int53 {
+	call console.log("first", name)
+	call task.yield()
+	call console.log("second", name)
+	return value
+}
+
+function cancel(value: Task<Int53>): Void {
+	call task.cancel(value)
+}

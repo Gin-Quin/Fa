@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	start fail()
+}
+
+function fail(): Void throws String {
+	throw "failed"
+}

@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local task: Task<Void> = start print("text")
+}
+
+function print(value: Int53): Void {
+	call console.log(value)
+}

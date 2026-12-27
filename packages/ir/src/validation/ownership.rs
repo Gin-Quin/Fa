@@ -393,7 +393,7 @@ impl Validator<'_, '_> {
 		self.destructor(target, id);
 	}
 
-	fn destructor(&mut self, ty: &Type, id: FunctionId) {
+	pub(super) fn destructor(&mut self, ty: &Type, id: FunctionId) {
 		let Some(function) = self.program.functions.get(id.index()) else {
 			self.report(Rule::KnownCallee, format!("missing destructor {}", id.0));
 			return;
@@ -404,11 +404,12 @@ impl Validator<'_, '_> {
 			})
 			|| function.result != Type::Void
 			|| function.errors.is_some()
+			|| function.is_async
 		{
 			self.report(
 				Rule::Ownership,
 				format!(
-					"{} must borrow one {} and return Void without throwing",
+					"{} must borrow one {} and return Void without throwing or waiting",
 					function.name, ty
 				),
 			);
@@ -455,7 +456,15 @@ impl Validator<'_, '_> {
 				self.consume_place(place);
 				value_type
 			}
-			Operand::Copy(place) => self.place(place, false),
+			Operand::Copy(place) | Operand::Place(place) => {
+				let value_type = self.place(place, false);
+				if (value_type.iter().flat_map(Type::alternatives))
+					.any(|ty| matches!(ty, Type::Task(_)))
+				{
+					self.report(Rule::Ownership, "a task has a single handle, which moves");
+				}
+				value_type
+			}
 			_ => self.operand(operand),
 		}
 	}

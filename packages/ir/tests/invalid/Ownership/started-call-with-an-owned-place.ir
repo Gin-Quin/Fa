@@ -1,0 +1,10 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local items: Array<Int53> = array()
+	local task: Task<Void> = start take(items)
+}
+
+function take(own items: Array<Int53>): Void {
+}

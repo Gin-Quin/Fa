@@ -78,7 +78,7 @@ enum Visit<'a, 'run> {
 	Step(&'run Type, &'a Slots<'run>, usize),
 }
 
-impl<'run> Frame<'run, '_> {
+impl<'run> Frame<'run> {
 	pub(super) fn set(&self, local: LocalId, value: Option<Datum<'run>>) {
 		self.locals.borrow_mut()[local.index()] = value;
 	}
@@ -268,12 +268,13 @@ impl<'run> Frame<'run, '_> {
 	}
 
 	pub(super) fn commit(&self, place: &Place, value: Datum<'run>) -> Result<(), i32> {
-		if !self.is_borrowed(place.local) {
-			if self.function.is_reference(place.local) {
-				return Err(self.internal_error("write through an absent reference"));
-			}
-			if place.path.is_empty() {
-				self.set(place.local, Some(value));
+		if self.absent(place.local) {
+			return Err(self.internal_error("write through an absent reference"));
+		}
+		if place.path.is_empty() {
+			let slot = &mut self.locals.borrow_mut()[place.local.index()];
+			if !matches!(slot, Some(Datum::Live(_))) {
+				*slot = Some(value);
 				return Ok(());
 			}
 		}

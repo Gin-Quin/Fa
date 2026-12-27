@@ -22,16 +22,19 @@ use fa_operations::{big_integers, fields, floats, text};
 mod evaluation;
 mod places;
 mod strings;
+mod tasks;
 
 pub use evaluation::{Evaluated, evaluate};
 use places::{Locals, Reference, Selected};
+use tasks::{Scheduler, Task};
 
 const OUTSIDE_PROOF: &str = "Integer outside the proven range";
 
 const MAXIMUM_DEPTH: usize = 20_000;
-// A level of depth costs at most 4,160 bytes of stack, a call with its body, as measured on x86-64
-// debug frames with objdump; twice that leaves room for other platforms and builds.
-const STACK_SIZE: usize = MAXIMUM_DEPTH * 4_160 * 2;
+// A level of depth costs at most 9,520 bytes of stack, as measured on x86-64 debug frames with
+// objdump: a cancellation that destroys the arguments of a task before its first turn. A call with
+// its body costs 3,760. The rest leaves room for other platforms and builds.
+const STACK_SIZE: usize = MAXIMUM_DEPTH * 12_000;
 /// The bytes of live strings, records, big integers and locals a run may hold. With the stack above, the interpreter
 /// stays under 512 MB of address space.
 const MAXIMUM_MEMORY: usize = 128 << 20;
@@ -116,9 +119,13 @@ fn execute<T: Send>(
 					program,
 					run: &run,
 					modules: RefCell::default(),
+					tasks: RefCell::default(),
+					depth: Cell::new(0),
 				});
-				let mut entry = Frame::new(&shared, function, Vec::new(), 0);
-				match entry.execute() {
+				let outcome = shared.run_root(function);
+				// A task that never ended refers to the scheduler that holds it.
+				shared.tasks.take();
+				match outcome {
 					Ok(Flow::Throw(error)) => {
 						let _ = run.write(Builtin::ConsoleError, format_args!("error: {error}"));
 						Err(1)
@@ -168,6 +175,12 @@ impl Run<'_> {
 	fn stop(&self, message: impl Display) -> i32 {
 		let _ = self.write(Builtin::ConsoleError, format_args!("stop: {message}"));
 		101
+	}
+
+	fn internal_error(&self, reason: impl Display) -> i32 {
+		let message = format_args!("internal error: {reason}");
+		let _ = self.write(Builtin::ConsoleError, message);
+		70
 	}
 
 	/// Counts the bytes of a value, then lets `make` allocate it; stops when the live values
@@ -302,6 +315,8 @@ enum Datum<'run> {
 	/// The place that a borrowing local, capture or gathered item designates. Reading it never
 	/// exposes the loan as Fa data.
 	Live(Rc<Reference<'run>>),
+	/// The handle of a task.
+	Task(Rc<Task<'run>>),
 	/// A callback, with the locals of the activation that receives its extra failures.
 	Forward(*const Locals<'run>, Rc<Datum<'run>>),
 	/// The last typed store selects the numeric kind or the enumeration.
@@ -543,6 +558,7 @@ impl Datum<'_> {
 			Self::Text(_) => Kind::String,
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
 			Self::Forward(..) | Self::Closure(..) => Kind::Function,
+			Self::Task(_) => Kind::Task,
 			Self::Live(_) => unreachable!("a borrowed place is read through"),
 			Self::Selection(_) => Kind::Selection,
 			Self::None => Kind::None,
@@ -583,6 +599,7 @@ impl Datum<'_> {
 			Self::Text(text) => output.write_units(&text.value),
 			Self::Record(..) => value.show(output),
 			Self::Forward(..) | Self::Closure(..) => output.write_str("<function>"),
+			Self::Task(_) => output.write_str("<Task>"),
 			Self::Live(_) => unreachable!("a borrowed place is read through"),
 			Self::Selection(_) => output.write_str("<selection>"),
 			Self::None => output.write_str("none"),
@@ -722,25 +739,48 @@ impl Datum<'_> {
 }
 
 /// What the activations of a run share.
-struct Shared<'run, 'writer> {
+struct Shared<'run> {
 	program: &'run Program,
-	run: &'run Run<'writer>,
+	run: &'run Run<'run>,
 	/// The local of the entry that holds each module value.
 	modules: RefCell<HashMap<fa_ir::ModuleId, Rc<Reference<'run>>>>,
+	tasks: RefCell<Scheduler<'run>>,
+	/// The blocks open on the stack of the thread, in every task that it holds.
+	depth: Cell<usize>,
 }
 
+/// A value to destroy, with its destructor.
+type Child<'run> = Metered<'run, (fa_ir::FunctionId, Datum<'run>)>;
+
+type Target<'run> = (
+	fa_ir::FunctionId,
+	Vec<Option<Datum<'run>>>,
+	Option<*const Locals<'run>>,
+);
+
 /// The run of one call.
-struct Frame<'run, 'writer> {
-	shared: Rc<Shared<'run, 'writer>>,
-	run: &'run Run<'writer>,
+struct Frame<'run> {
+	shared: Rc<Shared<'run>>,
+	run: &'run Run<'run>,
 	function: &'run Function,
 	locals: Rc<Locals<'run>>,
-	children: Vec<Metered<'run, (fa_ir::FunctionId, Datum<'run>)>>,
-	depth: usize,
+	children: Vec<Child<'run>>,
+	/// Where the body waits: the statement of each open block and the branch that it took, the
+	/// innermost first. It is empty while the body runs.
+	position: Vec<usize>,
+	/// The call that waits.
+	callee: Option<Box<Frame<'run>>>,
+	/// The locals of the activation that receives every failure of this forwarded callback.
+	forward: Option<*const Locals<'run>>,
+	/// How the outer block of the entry ends, while its cleanup waits.
+	ending: Option<Flow<'run>>,
+	/// The locals are counted as long as the frame lives: deep calls of a function with many
+	/// locals run out of memory, never out of the memory of the machine.
+	_memory: Metered<'run, ()>,
 }
 
 /// A closure can borrow the locals that hold it. They end here all the same.
-impl Drop for Frame<'_, '_> {
+impl Drop for Frame<'_> {
 	fn drop(&mut self) {
 		self.locals.take();
 	}
@@ -755,33 +795,66 @@ enum Flow<'run> {
 	/// A failure, with its error: it ends each block up to the innermost handler.
 	Throw(Datum<'run>),
 	Forward(*const Locals<'run>, Datum<'run>),
+	/// The end of a cancelled task: it leaves every block, and no handler receives it.
+	Cancelled,
+	/// The body gives the thread back. Each block notes where it stands and goes on from there
+	/// when the task is resumed.
+	Waits,
 }
 
-impl<'run, 'writer> Frame<'run, 'writer> {
+impl<'run> Shared<'run> {
+	/// Calls a destructor, then those of the children that it schedules. They stay on a list, and
+	/// no activation outlives the visit to one node.
+	fn destroy(
+		self: &Rc<Self>,
+		destructor: fa_ir::FunctionId,
+		value: Datum<'run>,
+	) -> Result<(), i32> {
+		let mut children = vec![self.child(destructor, value)?];
+		while let Some(next) = children.pop() {
+			let (destructor, value) = next.value.clone();
+			let mut frame = Frame::new(self, destructor, vec![Some(value)])?;
+			frame.children = children;
+			frame.execute()?;
+			children = std::mem::take(&mut frame.children);
+		}
+		Ok(())
+	}
+
+	fn child(&self, destructor: fa_ir::FunctionId, value: Datum<'run>) -> Result<Child<'run>, i32> {
+		let bytes = size_of::<(fa_ir::FunctionId, Datum)>();
+		self.run.hold(bytes, || (destructor, value))
+	}
+}
+
+impl<'run> Frame<'run> {
 	fn new(
-		shared: &Rc<Shared<'run, 'writer>>,
+		shared: &Rc<Shared<'run>>,
 		function: fa_ir::FunctionId,
 		mut arguments: Vec<Option<Datum<'run>>>,
-		depth: usize,
-	) -> Self {
+	) -> Result<Box<Self>, i32> {
 		let function = shared.program.function(function);
+		let bytes = function.locals.len() * size_of::<Option<Datum>>();
+		let memory = shared.run.hold(bytes, || ())?;
 		arguments.resize(function.locals.len(), None);
-		Frame {
+		let frame = Box::new(Frame {
 			shared: shared.clone(),
 			run: shared.run,
 			function,
 			locals: Rc::new(RefCell::new(arguments)),
 			children: Vec::new(),
-			depth,
-		}
+			position: Vec::new(),
+			callee: None,
+			forward: None,
+			ending: None,
+			_memory: memory,
+		});
+		frame.verify_arguments()?;
+		Ok(frame)
 	}
 
 	/// The flow that ends the body: it completes, returns or fails, never breaks.
 	fn execute(&mut self) -> Result<Flow<'run>, i32> {
-		// The locals are counted as long as the frame lives: deep calls of a function with many
-		// locals run out of memory, never out of the memory of the machine.
-		let bytes = self.function.locals.len() * size_of::<Option<Datum>>();
-		let _locals = self.run.hold(bytes, || ())?;
 		match self.block(&self.function.body)? {
 			Flow::Throw(error) => {
 				let errors = self.function.errors.as_ref().expect("validated failure");
@@ -880,6 +953,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 			}
 			(Datum::Selection(_), Some(Type::Selection(_)))
 			| (Datum::Forward(..) | Datum::Closure(..), Some(Type::Function(_)))
+			| (Datum::Task(_), Some(Type::Task(_)))
 			| (Datum::Big(_), Some(Type::BigInt))
 			| (Datum::Boolean(_), Some(Type::Boolean))
 			| (Datum::Text(_), Some(Type::String))
@@ -895,84 +969,186 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 
 	fn internal_error(&self, reason: impl Display) -> i32 {
 		let (name, file) = (&self.function.name, &self.function.file);
-		let message = format_args!("internal error: {reason} (function {name} of {file})");
-		let _ = self.run.write(Builtin::ConsoleError, message);
-		70
+		(self.run).internal_error(format_args!("{reason} (function {name} of {file})"))
 	}
 
 	/// A block opens one level of depth, the body of a function included.
 	fn block(&mut self, block: &Block) -> Result<Flow<'run>, i32> {
-		if self.depth == MAXIMUM_DEPTH {
+		let depth = self.shared.depth.get();
+		if depth == MAXIMUM_DEPTH {
 			return Err(self.run.stop("stack overflow"));
 		}
-		// An empty loop still takes one step per iteration.
-		if let Some(steps) = &self.run.steps {
-			let next = steps
-				.get()
-				.checked_sub(block.statements.len().max(1))
-				.ok_or_else(|| self.run.stop("compile-time evaluation step limit exceeded"))?;
-			steps.set(next);
-		}
-		self.depth += 1;
-		let mut flow = Flow::Completed;
-		let mut deferred = 0;
-		for (index, statement) in block.statements.iter().enumerate() {
-			if matches!(statement, Statement::Defer { .. }) {
-				deferred = index + 1;
-				continue;
-			}
-			flow = self.statement(statement)?;
-			if !matches!(flow, Flow::Completed) {
+		self.count_steps(block)?;
+		self.shared.depth.set(depth + 1);
+		let start = self.position.pop().unwrap_or(0);
+		let mut registered = start;
+		let mut end = self.ending.take();
+		if end.is_none() {
+			for (index, statement) in (start..).zip(&block.statements[start..]) {
+				if matches!(statement, Statement::Defer { .. } | Statement::DeferDrain) {
+					registered = index + 1;
+					continue;
+				}
+				let flow = self.statement(statement)?;
+				if let Flow::Completed = flow {
+					continue;
+				}
+				// A block that waits has not ended: nothing is destroyed.
+				if let Flow::Waits = flow {
+					self.position.push(index);
+					registered = 0;
+				}
+				end = Some(flow);
 				break;
 			}
 		}
-		if deferred != 0 {
-			self.cleanup(&block.statements[..deferred])?;
+		let mut flow = end.unwrap_or(Flow::Completed);
+		if registered != 0 {
+			flow = self.cleanup(&block.statements[..registered], flow)?;
 		}
-		self.depth -= 1;
+		self.shared.depth.set(depth);
 		Ok(flow)
 	}
 
-	fn cleanup(&mut self, statements: &[Statement]) -> Result<(), i32> {
-		for statement in statements.iter().rev() {
-			if let Statement::Defer { local, destructor } = statement {
-				self.drop_local(*local, Some(*destructor), true)?;
-			}
+	/// An empty loop still takes one step per iteration.
+	fn count_steps(&self, block: &Block) -> Result<(), i32> {
+		if let Some(steps) = &self.run.steps {
+			let left = steps.get().checked_sub(block.statements.len().max(1));
+			let stop = || self.run.stop("compile-time evaluation step limit exceeded");
+			steps.set(left.ok_or_else(stop)?);
 		}
 		Ok(())
 	}
 
+	/// Gives the flow that ends the block, unless the cleanup has to wait.
+	fn cleanup(&mut self, statements: &[Statement], flow: Flow<'run>) -> Result<Flow<'run>, i32> {
+		for (index, statement) in statements.iter().enumerate().rev() {
+			match statement {
+				Statement::Defer { local, destructor } => {
+					self.drop_local(*local, Some(*destructor), true)?;
+				}
+				Statement::DeferDrain if self.waits_for_detached_tasks() => {
+					self.position.push(index + 1);
+					self.ending = Some(flow);
+					return Ok(Flow::Waits);
+				}
+				_ => {}
+			}
+		}
+		Ok(flow)
+	}
+
+	/// Only a call or a nested block can wait. The large temporaries of the other statements stay
+	/// off the recursive path.
 	fn statement(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
+		if let Some(call) = statement.call() {
+			let flow = self.call(call)?;
+			return self.receive(statement, flow);
+		}
 		match statement {
-			Statement::Declare { local, value: None } => self.set(*local, None),
-			Statement::Declare {
+			Statement::If { .. } | Statement::Loop { .. } | Statement::Catch { .. } => {
+				self.nested(statement)
+			}
+			Statement::Finalize { place, destructor } => self.finalize(place, *destructor),
+			Statement::Drop {
 				local,
-				value: Some(value),
+				destructor,
+				conditional,
+			} => self.drop_local(*local, *destructor, *conditional),
+			_ => self.step(statement),
+		}
+	}
+
+	fn nested(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
+		match statement {
+			Statement::If {
+				condition,
+				then_block,
+				else_block,
 			} => {
-				if let Value::Module(id) = value
-					&& self.function.local(*local).ownership == fa_ir::Ownership::Mutable
-				{
-					self.set(*local, Some(Datum::Live(self.module(*id)?)));
-				} else {
-					return self.store(&Place::from(*local), value);
-				}
+				let holds = match self.position.pop() {
+					Some(branch) => branch == 0,
+					None => boolean(&self.read(condition)?),
+				};
+				let flow = self.block(if holds { then_block } else { else_block });
+				self.branch(flow, usize::from(!holds))
 			}
-			Statement::Assign { place, value } => return self.store(place, value),
-			Statement::Call(call) => {
-				if let failure @ (Flow::Throw(_) | Flow::Forward(..)) = self.call(call)? {
-					return Ok(failure);
+			Statement::Loop { label, body } => loop {
+				match self.block(body)? {
+					Flow::Completed => {}
+					Flow::Continue(target) if target == *label => {}
+					Flow::Break(target) if target == *label => return Ok(Flow::Completed),
+					flow => return Ok(flow),
 				}
+			},
+			Statement::Catch {
+				body,
+				error,
+				handler,
+			} => {
+				if self.position.pop().unwrap_or(0) == 0 {
+					let flow = self.block(body);
+					let Ok(Flow::Throw(value)) = flow else {
+						return self.branch(flow, 0);
+					};
+					let error_type = &self.function.local(*error).value_type;
+					self.set(*error, Some(self.project(value, error_type)?));
+				}
+				let flow = self.block(handler);
+				self.branch(flow, 1)
 			}
-			_ => return self.control(statement),
+			_ => unreachable!("a statement without blocks"),
+		}
+	}
+
+	/// Notes which block of a statement waits.
+	fn branch(&mut self, flow: Result<Flow<'run>, i32>, branch: usize) -> Result<Flow<'run>, i32> {
+		if let Ok(Flow::Waits) = flow {
+			self.position.push(branch);
+		}
+		flow
+	}
+
+	/// A failed call leaves its destination untouched. Its arguments can
+	/// already have transferred ownership to the callee.
+	fn receive(&self, statement: &Statement, flow: Flow<'run>) -> Result<Flow<'run>, i32> {
+		let value = match flow {
+			Flow::Return(Some(value)) => value,
+			Flow::Return(None) => return Ok(Flow::Completed),
+			flow => return Ok(flow),
+		};
+		match statement {
+			Statement::Declare { local, .. } => self.keep(&Place::from(*local), value)?,
+			Statement::Assign { place, .. } => self.keep(place, value)?,
+			_ => {}
 		}
 		Ok(Flow::Completed)
 	}
 
-	/// Keep the large branch and handler temporaries off the recursive
-	/// call path. The nesting limit counts blocks, including function bodies.
-	fn control(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
+	fn keep(&self, place: &Place, value: Datum<'run>) -> Result<(), i32> {
+		let target = place.value_type(self.function).expect("validated place");
+		self.commit(place, self.project(value, target)?)
+	}
+
+	/// Runs a statement without a call or a block of its own.
+	fn step(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
-			Statement::DeferDrain | Statement::Start(_) => todo!("tasks"),
+			Statement::Declare { local, value: None } => self.set(*local, None),
+			Statement::Declare {
+				local,
+				value: Some(Value::Module(id)),
+			} if self.function.local(*local).ownership == fa_ir::Ownership::Mutable => {
+				self.set(*local, Some(Datum::Live(self.module(*id)?)));
+			}
+			Statement::Declare {
+				local,
+				value: Some(value),
+			} => self.store(&Place::from(*local), value)?,
+			Statement::Assign { place, value } => self.store(place, value)?,
+			Statement::Start(start) => {
+				self.start(start, true)?;
+				self.release_moves(&start.arguments)?;
+			}
 			Statement::Expose { local, module } => self.expose(*local, *module)?,
 			Statement::Borrow {
 				local,
@@ -1001,54 +1177,21 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				selection,
 				..
 			} => self.resolve_selection(*local, owner, selection)?,
-			Statement::Defer { .. } => unreachable!("registered by the enclosing block"),
+			Statement::Defer { .. } | Statement::DeferDrain => {
+				unreachable!("registered by the enclosing block")
+			}
+			Statement::Finalize { .. }
+			| Statement::Drop { .. }
+			| Statement::Call(_)
+			| Statement::If { .. }
+			| Statement::Loop { .. }
+			| Statement::Catch { .. } => unreachable!("handled above"),
 			Statement::DeferChild { place, destructor } => {
 				let child = self.load(place)?;
 				if !matches!(child, Datum::None) {
-					let bytes = size_of::<(fa_ir::FunctionId, Datum)>();
-					let child = self.run.hold(bytes, || (*destructor, child))?;
-					self.children.push(child);
+					self.children.push(self.shared.child(*destructor, child)?);
 				}
 			}
-			Statement::Finalize { place, destructor } => {
-				if place.path.is_empty()
-					&& self.function.local(place.local).ownership == fa_ir::Ownership::Owned
-				{
-					self.drop_local(place.local, Some(*destructor), true)?;
-				} else if !matches!(self.load(place)?, Datum::None) {
-					self.call(&Call::new(
-						Callee::Function(*destructor),
-						vec![Operand::Borrow(place.clone())],
-					))?;
-				}
-			}
-			Statement::Drop {
-				local,
-				destructor,
-				conditional,
-			} => self.drop_local(*local, *destructor, *conditional)?,
-			Statement::Declare { .. } | Statement::Assign { .. } | Statement::Call(_) => {
-				unreachable!("handled before control flow")
-			}
-			Statement::If {
-				condition,
-				then_block,
-				else_block,
-			} => {
-				return self.block(if boolean(&self.read(condition)?) {
-					then_block
-				} else {
-					else_block
-				});
-			}
-			Statement::Loop { label, body } => loop {
-				match self.block(body)? {
-					Flow::Completed => {}
-					Flow::Continue(target) if target == *label => {}
-					Flow::Break(target) if target == *label => break,
-					flow => return Ok(flow),
-				}
-			},
 			Statement::Break(label) => return Ok(Flow::Break(*label)),
 			Statement::Continue(label) => return Ok(Flow::Continue(*label)),
 			Statement::Return(value) => {
@@ -1066,59 +1209,47 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 				self.release_moves(statement.inputs())?;
 				return Ok(Flow::Throw(error));
 			}
-			Statement::Catch {
-				body,
-				error,
-				handler,
-			} => {
-				let flow = self.block(body)?;
-				let Flow::Throw(value) = flow else {
-					return Ok(flow);
-				};
-				let error_type = &self.function.local(*error).value_type;
-				self.set(*error, Some(self.project(value, error_type)?));
-				return self.block(handler);
-			}
+		}
+		Ok(Flow::Completed)
+	}
+
+	fn finalize(&self, place: &Place, destructor: fa_ir::FunctionId) -> Result<Flow<'run>, i32> {
+		if place.path.is_empty()
+			&& self.function.local(place.local).ownership == fa_ir::Ownership::Owned
+		{
+			return self.drop_local(place.local, Some(destructor), true);
+		}
+		let value = self.load(place)?;
+		if !matches!(value, Datum::None) {
+			self.shared.destroy(destructor, value)?;
 		}
 		Ok(Flow::Completed)
 	}
 
 	fn drop_local(
-		&mut self,
+		&self,
 		local: LocalId,
 		destructor: Option<fa_ir::FunctionId>,
 		conditional: bool,
-	) -> Result<(), i32> {
+	) -> Result<Flow<'run>, i32> {
 		if conditional && !self.is_assigned(local) {
-			return Ok(());
+			return Ok(Flow::Completed);
 		}
 		if let Some(id) = destructor {
-			self.call(&Call::new(
-				Callee::Function(id),
-				vec![Operand::Borrow(local.into())],
-			))?;
+			self.shared.destroy(id, self.load(&local.into())?)?;
 		}
 		self.set(local, None);
-		Ok(())
+		Ok(Flow::Completed)
 	}
 
-	/// A failed call leaves its destination untouched. Its arguments can
-	/// already have transferred ownership to the callee.
-	fn store(&mut self, place: &Place, value: &Value) -> Result<Flow<'run>, i32> {
+	fn store(&self, place: &Place, value: &Value) -> Result<(), i32> {
 		let target = place.value_type(self.function).expect("validated place");
-		let value = match value {
-			Value::Call(call) => match self.call(call)? {
-				Flow::Return(Some(value)) => self.project(value, target)?,
-				failure => return Ok(failure),
-			},
-			value => {
-				let result = self.evaluate(target, value)?;
-				self.release_moves(value.inputs())?;
-				result
-			}
+		let result = match value {
+			Value::Start(start) => Datum::Task(self.start(start, false)?),
+			value => self.evaluate(target, value)?,
 		};
-		self.commit(place, value)?;
-		Ok(Flow::Completed)
+		self.release_moves(value.inputs())?;
+		self.commit(place, result)
 	}
 
 	fn array_index(&self, operand: &Operand, length: usize, allow_end: bool) -> Result<usize, i32> {
@@ -1280,82 +1411,93 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 	}
 
 	fn call(&mut self, call: &Call) -> Result<Flow<'run>, i32> {
+		let mut frame = match (self.callee.take(), call.callee) {
+			(Some(waiting), _) => waiting,
+			(None, Callee::Builtin(builtin)) if builtin.is_async() => {
+				return self.wait(builtin, call);
+			}
+			(None, Callee::Builtin(builtin)) => return self.operate(builtin, call),
+			(None, callee) => {
+				let (function, captures, forward) = self.target(callee)?;
+				let mut frame = self.activate(function, captures, &call.arguments)?;
+				frame.forward = forward;
+				self.release_moves(&call.arguments)?;
+				frame
+			}
+		};
+		let outcome = if call.blocks {
+			self.without_waiting(|| frame.execute())?
+		} else {
+			frame.execute()?
+		};
+		Ok(match (outcome, frame.forward) {
+			(Flow::Waits, _) => {
+				self.callee = Some(frame);
+				Flow::Waits
+			}
+			(Flow::Throw(error), Some(scope)) => Flow::Forward(scope, error),
+			(Flow::Forward(scope, error), _) if scope == Rc::as_ptr(&self.locals) => {
+				Flow::Throw(error)
+			}
+			(outcome, _) => outcome,
+		})
+	}
+
+	/// The function that runs, the values that a closure supplies before the arguments, and the
+	/// receiver of the extra failures of a forwarded callback.
+	fn target(&self, callee: Callee) -> Result<Target<'run>, i32> {
+		let local = match callee {
+			Callee::Function(function) => return Ok((function, Vec::new(), None)),
+			Callee::Indirect(local) => local,
+			Callee::Builtin(_) => unreachable!("handled by the call"),
+		};
+		let mut callback = self.load(&local.into())?;
+		let mut forward = None;
+		if let Datum::Forward(scope, value) = callback {
+			forward = Some(scope);
+			callback = Rc::unwrap_or_clone(value);
+		}
+		let Datum::Closure(function, captures) = callback else {
+			unreachable!("validated indirect call")
+		};
+		let captures = captures.value.iter().cloned().map(Some).collect();
+		Ok((function, captures, forward))
+	}
+
+	/// The activation of a call, before its body runs.
+	fn activate(
+		&self,
+		function: fa_ir::FunctionId,
+		mut values: Vec<Option<Datum<'run>>>,
+		arguments: &[Operand],
+	) -> Result<Box<Self>, i32> {
+		let locals = &self.shared.program.function(function).locals;
+		for argument in arguments {
+			values.push(Some(self.argument(argument, &locals[values.len()])?));
+		}
+		Frame::new(&self.shared, function, values)
+	}
+
+	fn operate(&self, builtin: Builtin, call: &Call) -> Result<Flow<'run>, i32> {
 		if let Some(change) = call.array_change() {
 			let result = self.change_array(change)?;
 			self.release_moves(&call.arguments)?;
 			return Ok(result);
 		}
-		let mut arguments = Vec::new();
-		let mut forward = None;
-		let callee = match call.callee {
-			Callee::Indirect(local) => {
-				let mut callback = self.load(&local.into())?;
-				if let Datum::Forward(scope, value) = callback {
-					forward = Some(scope);
-					callback = Rc::unwrap_or_clone(value);
-				}
-				let Datum::Closure(function, captures) = callback else {
-					unreachable!("validated indirect call")
-				};
-				arguments.extend(captures.value.iter().cloned().map(Some));
-				Callee::Function(function)
-			}
-			other => other,
-		};
-		for argument in &call.arguments {
-			let parameter = match callee {
-				Callee::Function(id) => {
-					Some(&self.shared.program.function(id).locals[arguments.len()])
-				}
-				_ => None,
-			};
-			arguments.push(Some(match parameter {
-				Some(parameter) => self.argument(argument, parameter)?,
-				None => self.read(argument)?,
-			}));
+		if !matches!(builtin, Builtin::ConsoleLog | Builtin::ConsoleError) {
+			return self.task_operation(builtin, call);
 		}
-		self.release_moves(&call.arguments)?;
-		match callee {
-			Callee::Indirect(_) => unreachable!("resolved indirect call"),
-			Callee::Function(identifier) => {
-				let mut frame = Frame::new(&self.shared, identifier, arguments, self.depth);
-				frame.verify_arguments()?;
-				let outcome = frame.execute()?;
-				frame.drain()?;
-				Ok(match (forward, outcome) {
-					(Some(scope), Flow::Throw(error)) => Flow::Forward(scope, error),
-					(_, Flow::Forward(scope, error)) if scope == Rc::as_ptr(&self.locals) => {
-						Flow::Throw(error)
-					}
-					(_, outcome) => outcome,
-				})
+		let arguments = call.arguments.iter().map(|argument| self.read(argument));
+		let arguments = arguments.collect::<Result<Vec<_>, i32>>()?;
+		let line = fmt::from_fn(|formatter| {
+			for (index, argument) in arguments.iter().enumerate() {
+				let separator = if index == 0 { "" } else { " " };
+				write!(formatter, "{separator}{argument}")?;
 			}
-			Callee::Builtin(destination) => {
-				let line = fmt::from_fn(|formatter| {
-					for (index, argument) in arguments.iter().flatten().enumerate() {
-						let separator = if index == 0 { "" } else { " " };
-						write!(formatter, "{separator}{argument}")?;
-					}
-					Ok(())
-				});
-				self.run.write(destination, line)?;
-				Ok(Flow::Completed)
-			}
-		}
-	}
-
-	/// Siblings stay on the explicit stack while a child schedules its
-	/// own children. No activation outlives the visit to one node.
-	fn drain(&mut self) -> Result<(), i32> {
-		while let Some(next) = self.children.pop() {
-			let (id, value) = &next.value;
-			let mut frame = Frame::new(&self.shared, *id, vec![Some(value.clone())], self.depth);
-			frame.children = std::mem::take(&mut self.children);
-			frame.verify_arguments()?;
-			frame.execute()?;
-			self.children = std::mem::take(&mut frame.children);
-		}
-		Ok(())
+			Ok(())
+		});
+		self.run.write(builtin, line)?;
+		Ok(Flow::Completed)
 	}
 
 	/// The contract of the parameter says whether it reads a value or shares a place.
@@ -1412,7 +1554,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		Ok(Datum::Record(list.value_type, items))
 	}
 
-	fn change_array(&mut self, change: ArrayChange) -> Result<Flow<'run>, i32> {
+	fn change_array(&self, change: ArrayChange) -> Result<Flow<'run>, i32> {
 		use Builtin::*;
 		let ArrayChange {
 			method,
@@ -1529,7 +1671,6 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 		use UnaryOperator::*;
 
 		Ok(match value {
-			Value::Start(_) => todo!("tasks"),
 			Value::Select(Option::None) => Datum::Selection(Option::None),
 			Value::Select(Some(source)) => self.selection(source)?,
 			Value::Is(operand, member) => {
@@ -1583,7 +1724,7 @@ impl<'run, 'writer> Frame<'run, 'writer> {
 						}),
 				)?
 			}
-			Value::Call(_) => unreachable!("a call is stored by `store`"),
+			Value::Call(_) | Value::Start(_) => unreachable!("handled by the statement"),
 			Value::Unary {
 				operator,
 				operand,

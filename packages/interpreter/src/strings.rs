@@ -21,7 +21,7 @@ fn utf8_length(text: &[u16]) -> usize {
 		.sum()
 }
 
-impl<'run> Frame<'run, '_> {
+impl<'run> Frame<'run> {
 	pub(super) fn encode_utf8(&self, units: &[u16]) -> Result<Datum<'run>, i32> {
 		let text = self
 			.run

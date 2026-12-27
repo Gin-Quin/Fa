@@ -120,6 +120,14 @@ pub(crate) fn internal_error() -> ! {
 	)
 }
 
+/// A blocking call waits for a task that only another turn could end.
+pub(crate) fn blocked_forever() -> ! {
+	stop_with(
+		b"stop: a blocking call waits for a task that cannot run\n",
+		STOPPED,
+	)
+}
+
 fn exit(status: i32) -> ! {
 	// SAFETY: ends the process at once.
 	unsafe { libc::_exit(status) }

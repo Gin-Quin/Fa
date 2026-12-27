@@ -1,0 +1,699 @@
+//! The tasks of a program: `design/intermediate-representation.md`, section 3.5.
+//!
+//! A task runs coroutines of LLVM. Each call that waits has a frame, and the task keeps the
+//! innermost one. The state of this file is never lent while code of the program runs.
+
+use alloc::collections::VecDeque;
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+use core::cell::Cell;
+use core::mem::MaybeUninit;
+use core::ptr::null_mut;
+
+use fa_operations::turns::{Place, Turns};
+
+use crate::Global;
+use crate::arrays::Array;
+use crate::memory::{fa_allocate, fa_release};
+use crate::stop;
+
+/// The start of the frame of a coroutine. The handles of coroutines of C++ rely on it too.
+#[repr(C)]
+pub struct Frame {
+	/// Goes on until the call waits again or ends, which frees the frame.
+	resume: unsafe extern "C" fn(*mut Frame),
+	/// Leaves the blocks of the call and frees the frame.
+	destroy: unsafe extern "C" fn(*mut Frame),
+	/// The frame of the call that waits for this one, or null. LLVM calls it the promise.
+	caller: *mut Frame,
+}
+
+/// Does something with the value at an address.
+type Function = unsafe extern "C" fn(*mut u8);
+
+/// What a task gives.
+#[repr(C)]
+pub struct Outcome {
+	/// The size of the block that receives the result or the error.
+	size: usize,
+	/// Give back the blocks of the result and of the error.
+	release_result: Option<Function>,
+	release_error: Option<Function>,
+	/// The destructor of a result that nobody takes.
+	finalize: Option<Function>,
+}
+
+#[derive(Clone, Copy)]
+struct End {
+	/// Null after a success, else where the error stands. That of a forwarded callback stands
+	/// outside of the task.
+	status: *mut u8,
+	/// The number of tasks that ended before.
+	rank: u64,
+	is_cancelled: bool,
+	/// Whether the result or the error is still there.
+	is_full: bool,
+}
+
+pub struct Task {
+	/// The innermost frame that waits. Null while the task runs and once it has ended.
+	frame: Cell<*mut Frame>,
+	outcome: &'static Outcome,
+	/// The block of the outcome, or null.
+	block: *mut u8,
+	end: Cell<Option<End>>,
+	/// The task that started this one, which can read what it lent. Nothing for a detached one.
+	starter: Option<Rc<Task>>,
+	is_detached: bool,
+	/// Where the task waits for a turn.
+	place: Cell<Option<Place>>,
+	/// The tasks that this one waits for, and how many successes make it go on.
+	awaited: Cell<Vec<Rc<Task>>>,
+	missing: Cell<usize>,
+	/// The task that waits for this one, or for one that ends after it.
+	waiter: Cell<Option<Rc<Task>>>,
+}
+
+struct Tasks {
+	turns: Turns<Rc<Task>>,
+	/// The task that has the turn, then those that it runs or cancels itself.
+	running: Vec<Rc<Task>>,
+	turn_start: u64,
+	/// The outermost frame that the current wait has suspended so far.
+	suspended: *mut Frame,
+	/// How the last coroutine ended.
+	status: *mut u8,
+	/// The cancellations that wait for the end of the turn.
+	cancellations: VecDeque<Rc<Task>>,
+	/// How many blocking calls are open.
+	blocking_calls: usize,
+	/// How many tasks have ended.
+	ends: u64,
+	/// How many detached tasks have not ended, and the task that waits for them.
+	detached: usize,
+	drain: Option<Rc<Task>>,
+	is_closing: bool,
+}
+
+impl Tasks {
+	const fn new() -> Self {
+		Self {
+			turns: Turns::EMPTY,
+			running: Vec::new(),
+			turn_start: 0,
+			suspended: null_mut(),
+			status: null_mut(),
+			cancellations: VecDeque::new(),
+			blocking_calls: 0,
+			ends: 0,
+			detached: 0,
+			drain: None,
+			is_closing: false,
+		}
+	}
+
+	/// The running task, which waits from now on in the call of a frame. Without any when a
+	/// blocking call keeps the thread.
+	fn suspend(&mut self, frame: *mut Frame) -> Option<Rc<Task>> {
+		if self.blocking_calls > 0 {
+			return None;
+		}
+		let task = self.running.last().expect("a task runs").clone();
+		task.frame.set(frame);
+		self.suspended = frame;
+		Some(task)
+	}
+}
+
+static TASKS: Global<Tasks> = Global::new(Tasks::new());
+
+/// The times are in nanoseconds.
+const MILLISECOND: u64 = 1_000_000;
+const SECOND: u64 = 1000 * MILLISECOND;
+/// How long a turn lasts before `task.turn` ends it.
+const LONG_TURN: u64 = 4 * MILLISECOND;
+
+/// What a wait for several tasks answers before its end.
+const WAITS: i64 = -2;
+
+impl End {
+	fn has_failed(self) -> bool {
+		self.is_cancelled || !self.status.is_null()
+	}
+}
+
+impl Task {
+	fn new(outcome: &'static Outcome, starter: Option<Rc<Task>>, is_detached: bool) -> Rc<Self> {
+		let block = match outcome.size {
+			0 => null_mut(),
+			size => fa_allocate(size),
+		};
+		Rc::new(Self {
+			frame: Cell::new(null_mut()),
+			outcome,
+			block,
+			end: Cell::new(None),
+			starter,
+			is_detached,
+			place: Cell::new(None),
+			awaited: Cell::new(Vec::new()),
+			missing: Cell::new(0),
+			waiter: Cell::new(None),
+		})
+	}
+
+	/// Whether this task is another one, or was started by it, directly or not.
+	fn comes_from(&self, other: &Self) -> bool {
+		let mut task = Some(self);
+		while let Some(current) = task {
+			if core::ptr::eq(current, other) {
+				return true;
+			}
+			task = current.starter.as_deref();
+		}
+		false
+	}
+
+	/// Makes a task ready.
+	fn wake(self: Rc<Self>) {
+		self.stop_waiting();
+		let place = TASKS.with(|tasks| tasks.turns.make_ready(self.clone()));
+		self.place.set(Some(place));
+	}
+
+	/// Forgets what the task waits for.
+	fn stop_waiting(&self) {
+		if let Some(place) = self.place.take() {
+			TASKS.with(|tasks| tasks.turns.remove(place));
+		}
+		for task in self.awaited.take() {
+			task.waiter.take();
+		}
+	}
+
+	/// Gives the task the thread until it waits or ends.
+	fn run(self: Rc<Self>) {
+		self.place.take();
+		TASKS.with(|tasks| tasks.running.push(self.clone()));
+		let mut frame = self.frame.replace(null_mut());
+		// SAFETY: the task keeps the frames of its calls, from the innermost one. Each one is
+		// suspended, and resumed once.
+		let status = unsafe {
+			loop {
+				let Frame { resume, caller, .. } = frame.read();
+				resume(frame);
+				if !self.frame.get().is_null() {
+					break None;
+				}
+				if caller.is_null() {
+					break Some(TASKS.with(|tasks| tasks.status));
+				}
+				frame = caller;
+			}
+		};
+		TASKS.with(|tasks| tasks.running.pop());
+		if let Some(status) = status {
+			self.finish(status, false);
+		}
+	}
+
+	fn finish(&self, status: *mut u8, is_cancelled: bool) {
+		let end = End {
+			status,
+			rank: TASKS.with(|tasks| {
+				tasks.ends += 1;
+				tasks.ends
+			}),
+			is_cancelled,
+			is_full: !is_cancelled,
+		};
+		self.end.set(Some(end));
+		if let Some(waiter) = self.waiter.take() {
+			waiter.missing.update(|missing| missing - 1);
+			if end.has_failed() || waiter.missing.get() == 0 {
+				waiter.wake();
+			} else {
+				self.waiter.set(Some(waiter));
+			}
+		}
+		let drain = TASKS.with(|tasks| {
+			tasks.detached -= usize::from(self.is_detached);
+			tasks.drain.take_if(|_| tasks.detached == 0)
+		});
+		drain.into_iter().for_each(Self::wake);
+	}
+
+	/// `task.cancel`.
+	fn cancel(self: Rc<Self>) {
+		if self.end.get().is_some() {
+			return self.discard_outcome();
+		}
+		let waits_for_turn = TASKS.with(|tasks| {
+			let comes_from = |running: &Rc<Self>| running.comes_from(&self);
+			let runs = tasks.running.iter().any(comes_from);
+			match runs {
+				true => tasks.cancellations.push_back(self.clone()),
+				false => tasks.running.push(self.clone()),
+			}
+			runs
+		});
+		if waits_for_turn {
+			return;
+		}
+		self.stop_waiting();
+		let mut frame = self.frame.replace(null_mut());
+		while !frame.is_null() {
+			// SAFETY: as in `run`. A frame is destroyed after those of the calls that it waits for.
+			unsafe {
+				let Frame {
+					destroy, caller, ..
+				} = frame.read();
+				destroy(frame);
+				frame = caller;
+			}
+		}
+		TASKS.with(|tasks| tasks.running.pop());
+		self.finish(null_mut(), true);
+	}
+
+	/// Cancels a task that has ended.
+	fn discard_outcome(&self) {
+		let Some(end) = self.end.get().filter(|end| end.is_full) else {
+			return;
+		};
+		self.end.set(Some(End {
+			is_cancelled: true,
+			is_full: false,
+			..end
+		}));
+		if let (Some(finalize), true) = (self.outcome.finalize, end.status.is_null()) {
+			// SAFETY: the block holds a result, and `end` says that nobody took it.
+			unsafe { finalize(self.block) };
+		}
+		self.release_outcome(end);
+		// It is now the first of the failures that this task waits for.
+		if let Some(waiter) = self.waiter.take() {
+			waiter.wake();
+		}
+	}
+
+	/// Gives back the blocks of the result or of the error.
+	fn release_outcome(&self, end: End) {
+		let release = match end.status {
+			status if status.is_null() => self.outcome.release_result,
+			status if status == self.block => self.outcome.release_error,
+			_ => None,
+		};
+		if let Some(release) = release {
+			// SAFETY: the block holds what the status says, and nobody took it.
+			unsafe { release(self.block) };
+		}
+	}
+}
+
+impl Drop for Task {
+	fn drop(&mut self) {
+		if let Some(end) = self.end.get().filter(|end| end.is_full) {
+			self.release_outcome(end);
+		}
+		// SAFETY: the task owns its block.
+		unsafe { fa_release(self.block) };
+		// A chain of any length does not use the stack.
+		let mut starter = self.starter.take();
+		while let Some(mut task) = starter.and_then(Rc::into_inner) {
+			starter = task.starter.take();
+		}
+	}
+}
+
+/// Another reference to the task of a live handle.
+///
+/// # Safety
+/// `task` comes from [`fa_task_start`] and its handle was not released.
+unsafe fn shared(task: *const Task) -> Rc<Task> {
+	// SAFETY: the handle holds one reference.
+	unsafe {
+		Rc::increment_strong_count(task);
+		Rc::from_raw(task)
+	}
+}
+
+/// Starts a task whose first frame waits before its call. Gives its handle, or null when it is
+/// detached.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_start(
+	frame: *mut Frame,
+	outcome: &'static Outcome,
+	is_detached: bool,
+) -> *const Task {
+	let (starter, is_blocked) = TASKS.with(|tasks| {
+		tasks.detached += usize::from(is_detached);
+		let starter = tasks.running.last().filter(|_| !is_detached);
+		(starter.cloned(), tasks.blocking_calls > 0)
+	});
+	let task = Task::new(outcome, starter, is_detached);
+	task.frame.set(frame);
+	if is_blocked {
+		task.clone().run();
+	} else {
+		task.clone().wake();
+	}
+	if is_detached {
+		core::ptr::null()
+	} else {
+		Rc::into_raw(task)
+	}
+}
+
+/// Another reference to a task, for the coroutine that borrows its handle. Only the handle
+/// decides when the task ends.
+///
+/// # Safety
+/// `task` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_copy(task: *const Task) -> *const Task {
+	// SAFETY: the caller lends the handle.
+	Rc::into_raw(unsafe { shared(task) })
+}
+
+/// Forgets a handle.
+///
+/// # Safety
+/// `task` is null or a live handle, which is empty afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_release(task: *const Task) {
+	if !task.is_null() {
+		// SAFETY: the handle held this reference.
+		drop(unsafe { Rc::from_raw(task) });
+	}
+}
+
+/// Ends a task, or remembers to do it at the end of the turn.
+///
+/// # Safety
+/// `task` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_cancel(task: *const Task) {
+	// SAFETY: the caller lends the handle.
+	unsafe { shared(task) }.cancel();
+}
+
+/// # Safety
+/// `task` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_is_cancelled(task: *const Task) -> bool {
+	// SAFETY: the caller lends the handle.
+	unsafe { (*task).end.get() }.is_some_and(|end| end.is_cancelled)
+}
+
+/// How a task ended. The caller takes the result or the error out of the block of the task.
+///
+/// # Safety
+/// `task` is a live handle. The task has ended, was not cancelled and is still full.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_result(task: *const Task) -> *mut u8 {
+	// SAFETY: the caller lends the handle.
+	let cell = unsafe { &(*task).end };
+	let end = cell.get().expect("a task that has ended");
+	cell.set(Some(End {
+		is_full: false,
+		..end
+	}));
+	end.status
+}
+
+/// Where a task leaves its result or its error.
+///
+/// # Safety
+/// `task` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_block(task: *const Task) -> *mut u8 {
+	// SAFETY: the caller lends the handle.
+	unsafe { (*task).block }
+}
+
+/// The same for the task that runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_running_task_block() -> *mut u8 {
+	TASKS.with(|tasks| tasks.running.last().expect("a task runs").block)
+}
+
+/// Lets the running task wait until as many of these tasks as `missing` have succeeded, or until
+/// one of them fails.
+fn wait_for(tasks: Vec<Rc<Task>>, missing: usize, frame: *mut Frame) {
+	let Some(waiter) = TASKS.with(|tasks| tasks.suspend(frame)) else {
+		stop::blocked_forever();
+	};
+	for task in &tasks {
+		task.waiter.set(Some(waiter.clone()));
+	}
+	waiter.missing.set(missing);
+	waiter.awaited.set(tasks);
+}
+
+/// Every function that can wait receives the frame of its caller and says whether that caller
+/// has to suspend itself.
+///
+/// # Safety
+/// `task` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_wait(task: *const Task, frame: *mut Frame) -> bool {
+	// SAFETY: the caller lends the handle.
+	let task = unsafe { shared(task) };
+	let waits = task.end.get().is_none();
+	if waits {
+		wait_for([task].into(), 1, frame);
+	}
+	waits
+}
+
+/// The position of the task that ended first, or of the first one that failed. Without any, gives
+/// -1 when all of them have succeeded, else [`WAITS`].
+///
+/// # Safety
+/// `tasks` is an array of live handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_first(
+	tasks: &Array,
+	only_failures: bool,
+	frame: *mut Frame,
+) -> i64 {
+	// SAFETY: the caller lends the array and the handles.
+	let tasks: Vec<_> = unsafe {
+		let handles = tasks.as_slice::<*const Task>().iter();
+		handles.map(|&task| shared(task)).collect()
+	};
+	let ends = (tasks.iter().enumerate())
+		.filter_map(|(position, task)| Some((position, task.end.get()?)))
+		.filter(|(_, end)| end.has_failed() || !only_failures);
+	if let Some((position, _)) = ends.min_by_key(|(_, end)| end.rank) {
+		return position as i64;
+	}
+	let missing = (tasks.iter())
+		.filter(|task| task.end.get().is_none())
+		.count();
+	if missing == 0 {
+		return -1;
+	}
+	wait_for(tasks, if only_failures { missing } else { 1 }, frame);
+	WAITS
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_yield(frame: *mut Frame) -> bool {
+	TASKS.with(|tasks| {
+		let task = tasks.suspend(frame);
+		if let Some(task) = &task {
+			let place = tasks.turns.give_turn(task.clone());
+			task.place.set(Some(place));
+		}
+		task.is_some()
+	})
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_turn(frame: *mut Frame) -> bool {
+	let is_long = now() - TASKS.with(|tasks| tasks.turn_start) > LONG_TURN;
+	is_long && fa_task_yield(frame)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_sleep(milliseconds: i64, frame: *mut Frame) -> bool {
+	let duration = (milliseconds.max(0) as u64).saturating_mul(MILLISECOND);
+	let end = now().saturating_add(duration);
+	let waits = TASKS.with(|tasks| {
+		let task = tasks.suspend(frame);
+		if let Some(task) = &task {
+			let place = tasks.turns.sleep_until(end, task.clone());
+			task.place.set(Some(place));
+		}
+		task.is_some()
+	});
+	if !waits {
+		sleep_until(end);
+	}
+	waits
+}
+
+/// Waits for the detached tasks at the end of the entry.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_drain(frame: *mut Frame) -> bool {
+	TASKS.with(|tasks| {
+		if tasks.detached == 0 {
+			tasks.is_closing = true;
+			return false;
+		}
+		tasks.drain = tasks.suspend(frame);
+		true
+	})
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_is_closing() -> bool {
+	TASKS.with(|tasks| tasks.is_closing)
+}
+
+/// Suspends the caller of a call that waits.
+///
+/// # Safety
+/// `frame` is that of the caller of the last function that suspended itself.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_await(frame: *mut Frame) {
+	let callee = TASKS.with(|tasks| core::mem::replace(&mut tasks.suspended, frame));
+	// SAFETY: the callee is suspended, and nothing else knows its frame.
+	unsafe { (*callee).caller = frame };
+}
+
+/// Remembers how a call that can wait ended, for a caller that waits for it.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_return(status: *mut u8) {
+	TASKS.with(|tasks| tasks.status = status);
+}
+
+/// How the call that the caller waited for ended.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_status() -> *mut u8 {
+	TASKS.with(|tasks| tasks.status)
+}
+
+/// Keeps the thread until [`fa_close_blocking_call`].
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_open_blocking_call() {
+	TASKS.with(|tasks| tasks.blocking_calls += 1);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_close_blocking_call() {
+	TASKS.with(|tasks| tasks.blocking_calls -= 1);
+}
+
+/// Makes the task of the entry, which runs from now on.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_open_tasks() {
+	static NOTHING: Outcome = Outcome {
+		size: 0,
+		release_result: None,
+		release_error: None,
+		finalize: None,
+	};
+	let root = Task::new(&NOTHING, None, false);
+	let turn_start = now();
+	TASKS.with(|tasks| {
+		tasks.running.push(root);
+		tasks.turn_start = turn_start;
+	});
+}
+
+/// Gives the turns until the task of the entry has ended. Gives its status.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_run_tasks() -> *mut u8 {
+	let root = TASKS
+		.with(|tasks| tasks.running.pop())
+		.expect("a task runs");
+	if root.frame.get().is_null() {
+		root.finish(fa_task_status(), false);
+	}
+	loop {
+		while let Some(task) = TASKS.with(|tasks| tasks.cancellations.pop_front()) {
+			task.cancel();
+		}
+		if let Some(end) = root.end.get() {
+			return end.status;
+		}
+		give_turn();
+	}
+}
+
+fn give_turn() {
+	let now = now();
+	while let Some(task) = TASKS.with(|tasks| tasks.turns.wake(now)) {
+		task.wake();
+	}
+	let next = TASKS.with(|tasks| {
+		tasks.turn_start = now;
+		tasks.turns.next_turn().ok_or(tasks.turns.first_end())
+	});
+	match next {
+		Ok(task) => task.run(),
+		Err(end) => sleep_until(end.expect("a task that waits for the time")),
+	}
+}
+
+/// The time of a clock that never goes back.
+fn now() -> u64 {
+	let mut time = MaybeUninit::<libc::timespec>::uninit();
+	// SAFETY: the system fills the time.
+	let time = unsafe {
+		libc::clock_gettime(libc::CLOCK_MONOTONIC, time.as_mut_ptr());
+		time.assume_init()
+	};
+	time.tv_sec as u64 * SECOND + time.tv_nsec as u64
+}
+
+/// Keeps the thread until a time.
+fn sleep_until(end: u64) {
+	let time = libc::timespec {
+		tv_sec: (end / SECOND) as libc::time_t,
+		tv_nsec: (end % SECOND) as libc::c_long,
+	};
+	// SAFETY: the time is readable. A signal ends a sleep too early.
+	while unsafe {
+		libc::clock_nanosleep(
+			libc::CLOCK_MONOTONIC,
+			libc::TIMER_ABSTIME,
+			&time,
+			null_mut(),
+		)
+	} == libc::EINTR
+	{}
+}
+
+/// Forgets every task, for the search of leaks.
+#[cfg(feature = "checked")]
+pub(crate) fn forget() {
+	drop(TASKS.with(|tasks| core::mem::replace(tasks, Tasks::new())));
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_long_chain_of_starters_does_not_use_the_stack() {
+		static NOTHING: Outcome = Outcome {
+			size: 0,
+			release_result: None,
+			release_error: None,
+			finalize: None,
+		};
+		let mut task = Task::new(&NOTHING, None, false);
+		let first = task.clone();
+		for _ in 0..1_000_000 {
+			task = Task::new(&NOTHING, Some(task), false);
+		}
+		assert!(task.comes_from(&first));
+		assert!(!first.comes_from(&task));
+		drop(task);
+		assert_eq!(Rc::strong_count(&first), 1);
+	}
+}

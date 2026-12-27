@@ -1,0 +1,22 @@
+-- A computed argument is a value of its own: the call can change the variable that it reads.
+function make = (text: String): String => "{text} is a long text"
+mutable word: String = make("first")
+function change = (text: String, label: String) mutates word => {
+	word = make(label)
+	let other = make("other")
+	console.log(text, word, other)
+}
+function all = (flag: Boolean) mutates word => {
+	change("{word}", "second")
+	change(do { word }, "third")
+	change(if flag { word } else { "x" }, "fourth")
+	let optional: String? = word
+	change(optional ?? "y", "fifth")
+	change(copy word, "sixth")
+}
+all(true)
+-- prints: first is a long text second is a long text other is a long text
+-- prints: second is a long text third is a long text other is a long text
+-- prints: third is a long text fourth is a long text other is a long text
+-- prints: fourth is a long text fifth is a long text other is a long text
+-- prints: fifth is a long text sixth is a long text other is a long text

@@ -2291,11 +2291,26 @@ impl Builder<'_> {
 				// callback must not cause a snapshot of the collection.
 				Operand::Place(self.project(argument, Projection::SaveIndices))
 			} else {
-				self.before(argument, &arguments[position + 1..])
+				self.lent(argument, &arguments[position + 1..])
 			};
 			operands.push(operand);
 		}
 		operands
+	}
+
+	/// The callee can change the variable that a computed argument only reads.
+	fn lent(&mut self, argument: &Expression, later: &[Expression]) -> Operand {
+		let known = self.locals.len();
+		let operand = self.before(argument, later);
+		match (&argument.kind, &operand) {
+			(ExpressionKind::Template(_) | ExpressionKind::Do(_), Operand::Place(place))
+				if place.local.index() < known && !self.place_type(place).is_immediate() =>
+			{
+				let copy = Value::Use(operand);
+				self.write(Destination::Temporary, argument.value_type, copy)
+			}
+			_ => operand,
+		}
 	}
 
 	/// A call that is not awaited keeps the thread until an async function returns.

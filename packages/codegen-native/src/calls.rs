@@ -194,8 +194,11 @@ impl<'a> Body<'_, 'a> {
 			&& is_copied(value_type)
 			&& (layout.managed || !is_scalar)
 			&& !matches!(operand, Operand::Constant(_));
+		let is_copy = layout.managed && matches!(operand, Operand::Copy(_));
 		match (ownership, operand) {
-			(Ownership::Borrowed, _) if is_scalar && !is_kept => self.read(operand, value_type),
+			(Ownership::Borrowed, _) if is_scalar && !is_kept && !is_copy => {
+				self.read(operand, value_type)
+			}
 			(Ownership::Owned, _) if is_scalar => self.take(operand, value_type),
 			(Ownership::Mutable, Operand::Borrow(place))
 			| (Ownership::Borrowed, Operand::Place(place) | Operand::Borrow(place))

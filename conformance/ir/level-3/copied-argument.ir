@@ -1,0 +1,29 @@
+-- prints: a long word a long word and more another text
+-- prints: 12345678901234567890 12345678901234567891
+-- A copy given to a call stays the same while the callee changes the place that it came from.
+file "copied-argument.fa"
+module 0: String
+module 1: BigInt
+entry main
+
+function main(): Void {
+	local word: String = concatenate("a long ", "word")
+	local big: BigInt = 12345678901234567890n
+	expose word as module 0
+	expose big as module 1
+	call change(copy(word))
+	call grow(copy(big))
+}
+
+function change(text: String): Void {
+	mut word: String = module 0
+	word = concatenate(word, " and more")
+	local other: String = concatenate("another ", "text")
+	call console.log(text, word, other)
+}
+
+function grow(number: BigInt): Void {
+	mut big: BigInt = module 1
+	big = add(big, 1n)
+	call console.log(number, big)
+}

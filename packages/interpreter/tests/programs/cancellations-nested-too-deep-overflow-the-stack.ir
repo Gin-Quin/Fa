@@ -1,0 +1,33 @@
+-- prints: cancels
+-- exit: 101
+-- stderr: stop: stack overflow
+file "main.fa"
+entry main
+
+async function main(): Void {
+	local first: Task<Void> = start nest(5000)
+	call time.sleep(1)
+	call console.log("cancels")
+	call task.cancel(first)
+}
+
+async function nest(level: Int53): Void {
+	local last: Boolean = equal(level, 0)
+	if last {
+		call time.sleep(100000)
+	}
+	local next: Int53 = subtract(level, 1)
+	if true {
+		if true {
+			if true {
+				local child: Task<Void> = start nest(next)
+				defer_drop(child, cancel)
+				call task.wait(child)
+			}
+		}
+	}
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

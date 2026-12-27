@@ -328,3 +328,45 @@ function label(): String {
 	.unwrap();
 	assert_eq!(result, ("calculated".to_owned(), "bun".to_owned()));
 }
+
+#[test]
+fn each_test_has_its_own_tasks_and_time() {
+	let program = validated(
+		r#"
+file "tasks.test.fa"
+entry %entry
+test "first" %test0 at 1:1
+test "second" %test1 at 9:1
+
+async function %test0(): Void {
+	defer_drain()
+	start sleeps("detached", 10)
+	stop "ends early" at 3:2
+}
+
+async function %test1(): Void {
+	defer_drain()
+	start sleeps("later", 20)
+	start sleeps("sooner", 5)
+	local closing: Boolean = call task.is_closing()
+	call console.log("closing", closing)
+}
+
+function %entry(): Void {
+}
+
+async function sleeps(name: String, duration: Int53): Void {
+	call time.sleep(duration)
+	call console.log(name)
+}
+"#,
+	);
+	let outcomes = [0, 1, 1].map(|index| {
+		let mut output = Vec::new();
+		let mut errors = Vec::new();
+		let status = fa_interpreter::run_test(&program, index, &mut output, &mut errors);
+		(status, String::from_utf8(output).unwrap())
+	});
+	let second = || (0, "closing false\nsooner\nlater\n".to_string());
+	assert_eq!(outcomes, [(101, String::new()), second(), second()]);
+}

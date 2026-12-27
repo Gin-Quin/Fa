@@ -123,7 +123,7 @@ fn execute<T: Send>(
 					depth: Cell::new(0),
 				});
 				let outcome = shared.run_root(function);
-				// A task that never ended refers to the scheduler that holds it.
+				// The activations that still wait and what the run shares refer to each other.
 				shared.tasks.take();
 				match outcome {
 					Ok(Flow::Throw(error)) => {

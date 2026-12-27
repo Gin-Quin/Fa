@@ -687,7 +687,7 @@ A limit is the engine's own and is not a rule of the language. A conformance pro
 
 | Engine | Stack | Memory |
 | --- | --- | --- |
-| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. | 128 MiB of live strings (two bytes per code unit), large integers, record field slots, array and byte sequence item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs. The stop comes before the allocation. |
+| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. A blocking call and a cancellation run inside the task that asks for them, so their blocks count with its own. | 128 MiB of live strings (two bytes per code unit), large integers, record field slots, array and byte sequence item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs, or while its task waits. Each task counts until its handle is gone. The stop comes before the allocation. |
 | JavaScript | The host throws a `RangeError` (`Maximum call stack size exceeded`). | The host throws a `RangeError` (`Out of memory`): Bun does it for a string longer than 2^31 − 1. |
 
 The JavaScript catches these errors around the entry of the program: see the [JavaScript output](javascript-output.md). An engine that the system ends before it can answer (the kernel kills a process that asks too much) gives no stop: the limits above are there so that it does not happen in the interpreter.
@@ -878,6 +878,8 @@ Lead, 2026-12-27.
 - **Cancellation is the end of scopes.** A cancelled task leaves its blocks as a `return` does. No engine has a second list of what to destroy.
 - **The turns are part of the meaning.** Three schedulers with a free choice would print three orders, and no test could compare them.
 - **The combinators are functions of the IR.** `task.first` and `task.first_failed` are the only waits for several tasks. `Task.all`, `Task.any` and `Task.settled` are written with them once, for every engine.
+- **The interpreter resumes a task from its position.** A wait leaves the blocks and the calls without ending them, and each one notes the statement where it stands. The next turn runs the same code down to the wait again, so its cost grows with the depth of the awaited calls. A cancelled task goes down the same way, then its wait gives a flow that no handler receives.
+- **A borrower reads and writes the storage of the owner** in the interpreter: a lent place, a capture and a module value are a reference to the locals that hold them. The tasks see each change at once, and a loan outlives the call that relayed it.
 
 ### Binary64
 

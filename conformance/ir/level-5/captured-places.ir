@@ -1,0 +1,46 @@
+-- prints: 1 [1]
+-- prints: 3 [1, 2]
+-- prints: 6 [1, 2, 3]
+-- prints: ends 6 [1, 2, 3]
+-- prints: 10 [1, 2, 3, 4]
+-- prints: cancelled 10 [1, 2, 3, 4]
+file "captured-places.fa"
+entry main
+
+async function main(): Void {
+	local total: Int53 = 0
+	local seen: Array<Int53> = array()
+	local sink: Function<async (Int53): Void> = closure accumulate(borrow(total), borrow(seen))
+	local task: Task<Void> = start feed(sink)
+	call task.wait(task)
+	call console.log("ends", total, seen)
+	local other: Task<Void> = start feeds_once(sink)
+	call task.yield()
+	call task.cancel(other)
+	call console.log("cancelled", total, seen)
+}
+
+async function feed(sink: Function<async (Int53): Void>): Void {
+	call @sink(1)
+	call task.yield()
+	call @sink(2)
+	call relay(sink)
+}
+
+async function relay(sink: Function<async (Int53): Void>): Void {
+	call task.yield()
+	call @sink(3)
+}
+
+async function feeds_once(sink: Function<async (Int53): Void>): Void {
+	call @sink(4)
+	call @sink(5)
+}
+
+async function accumulate(mut total: Int53, mut seen: Array<Int53>, value: Int53): Void {
+	total = add(total, value)
+	call array.push(seen, value)
+	call console.log(total, seen)
+	call task.yield()
+	call task.yield()
+}

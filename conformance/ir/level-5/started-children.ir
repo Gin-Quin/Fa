@@ -1,0 +1,31 @@
+-- prints: call
+-- prints: 1
+-- prints: 2
+-- prints: 3
+-- prints: call ends
+-- prints: start
+-- prints: 1
+-- prints: 2
+-- prints: 3
+-- prints: start ends
+file "started-children.fa"
+layout 0 = { item: Int53, next: Rec<0>? }
+entry main
+
+async function main(): Void {
+	local third: Rec<0> = record(3, none)
+	local second: Rec<0> = record(2, move(third))
+	local first: Rec<0> = record(1, move(second))
+	call console.log("call")
+	call release(first)
+	call console.log("call ends")
+	call console.log("start")
+	local task: Task<Void> = start release(first)
+	call task.wait(task)
+	call console.log("start ends")
+}
+
+function release(node: Rec<0>): Void {
+	call console.log(node.item)
+	defer_child(node.next, release)
+}

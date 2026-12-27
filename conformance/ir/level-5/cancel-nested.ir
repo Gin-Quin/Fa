@@ -1,0 +1,65 @@
+-- prints: close handler attempt
+-- prints: close handler step
+-- prints: caught handler
+-- prints: cancels
+-- prints: close body attempt
+-- prints: close body step
+-- prints: close body round
+-- prints: close body
+-- prints: close handler attempt
+-- prints: close handler handling
+-- prints: close handler round
+-- prints: close handler
+-- prints: cancelled
+file "cancel-nested.fa"
+entry main
+
+async function main(): Void {
+	local first: Task<Void throws String> = start work("body", false)
+	defer_drop(first, cancel)
+	local second: Task<Void throws String> = start work("handler", true)
+	defer_drop(second, cancel)
+	call task.yield()
+	call console.log("cancels")
+	call task.cancel(first)
+	call task.cancel(second)
+	call console.log("cancelled")
+}
+
+async function work(name: String, fails: Boolean): Void throws String {
+	local title: String = name
+	defer_drop(title, close)
+	loop @0 {
+		local round: String = concatenate(name, " round")
+		defer_drop(round, close)
+		do {
+			local step: String = concatenate(name, " step")
+			defer_drop(step, close)
+			call attempt(name, fails)
+		} catch error: String {
+			call console.log("caught", error)
+			local handling: String = concatenate(name, " handling")
+			defer_drop(handling, close)
+			call attempt(name, false)
+		}
+		call console.log("unreachable")
+	}
+}
+
+async function attempt(name: String, fails: Boolean): Void throws String {
+	local title: String = concatenate(name, " attempt")
+	defer_drop(title, close)
+	if fails {
+		throw name
+	}
+	call time.sleep(100000)
+	call console.log("unreachable")
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Void throws String>): Void {
+	call task.cancel(value)
+}

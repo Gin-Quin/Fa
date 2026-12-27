@@ -1,0 +1,82 @@
+-- prints: close b
+-- prints: b 10
+-- prints: [{ name = "a", task = <Task> }, { name = "c", task = <Task> }]
+-- prints: close d
+-- prints: 20 20
+-- prints: cancel a
+-- prints: close a
+-- prints: cancel c
+-- prints: close c
+file "task-collections.fa"
+entry main
+
+async function main(): Void {
+	local jobs: Array<{ name: String, task: Task<Int53> }> = array()
+	defer_drop(jobs, close_jobs)
+	call add_job(borrow(jobs), "a", 9)
+	call add_job(borrow(jobs), "b", 1)
+	call add_job(borrow(jobs), "c", 9)
+	call task.wait(jobs[1].task)
+	local value: Int53 = call task.result(jobs[1].task)
+	call console.log(jobs[1].name, value)
+	call array.delete(jobs, 1)
+	call console.log(jobs)
+	local task: Task<Int53> = start work("d", 2)
+	local slot: Int53 | Task<Int53> = move(task)
+	local first: Int53 = call force(borrow(slot))
+	local second: Int53 = call force(borrow(slot))
+	call console.log(first, second)
+}
+
+function add_job(mut jobs: Array<{ name: String, task: Task<Int53> }>, name: String, turns: Int53): Void {
+	local task: Task<Int53> = start work(name, turns)
+	local job: { name: String, task: Task<Int53> } = record(name, move(task))
+	call array.push(jobs, move(job))
+}
+
+async function work(name: String, turns: Int53): Int53 {
+	local title: String = name
+	defer_drop(title, close)
+	local left: Int53 = turns
+	loop @0 {
+		call task.yield()
+		left = subtract(left, 1)
+		local over: Boolean = equal(left, 0)
+		if over {
+			break @0
+		}
+	}
+	local result: Int53 = multiply(turns, 10)
+	return result
+}
+
+async function force(mut slot: Int53 | Task<Int53>): Int53 {
+	local running: Boolean = is(slot, Task<Int53>)
+	if running {
+		borrow task: Task<Int53> = slot
+		call task.wait(task)
+		local value: Int53 = call task.result(task)
+		slot = value
+	}
+	borrow number: Int53 = slot
+	local result: Int53 = number
+	return result
+}
+
+function close_jobs(jobs: Array<{ name: String, task: Task<Int53> }>): Void {
+	local index: Int53 = 0
+	loop @0 {
+		local count: Int53 = length(jobs)
+		local over: Boolean = equal(index, count)
+		if over {
+			break @0
+		}
+		call console.log("cancel", jobs[index].name)
+		call task.cancel(jobs[index].task)
+		index = add(index, 1)
+	}
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}

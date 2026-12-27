@@ -1,0 +1,68 @@
+-- prints: 1 old true
+-- prints: 2 new false
+-- prints: { name = "ann", score = 7 }
+-- prints: [{ name = "ann", score = 7 }, { name = "bob!", score = 25 }]
+-- prints: [{ name = "ann", score = 7 }, { name = "bob!", score = 125 }]
+-- prints: { points = 3 } { size = 2 }
+-- prints: { points = 13 } { size = 2 }
+file "lent-parts.fa"
+entry main
+
+async function main(): Void {
+	local count: Int53 = 1
+	local label: String = "old"
+	local open: Boolean = true
+	local shown: Task<Void> = start show(count, label, open)
+	count = 2
+	label = "new"
+	open = false
+	call task.wait(shown)
+	call console.log(count, label, open)
+	local ann: { name: String, score: Int53 } = record("ann", 10)
+	local bob: { name: String, score: Int53 } = record("bob", 20)
+	local players: Array<{ name: String, score: Int53 }> = array(move(ann), move(bob))
+	local raised: Task<Void> = start raise(borrow(players[1]), 5)
+	players[0].score = 7
+	call task.yield()
+	call console.log(players[0])
+	call task.wait(raised)
+	call console.log(players)
+	local cancelled: Task<Void> = start keeps_scoring(borrow(players[1]))
+	call task.yield()
+	call task.cancel(cancelled)
+	call console.log(players)
+	local home: { points: Int53 } = record(3)
+	local maybe: { points: Int53 }? = home
+	local away: { size: Int53 } = record(2)
+	call console.log(maybe, away)
+	borrow present: { points: Int53 } = maybe
+	local scored: Task<Void> = start assign(borrow(present.points), 13)
+	call task.wait(scored)
+	call console.log(maybe, away)
+}
+
+async function show(count: Int53, label: String, open: Boolean): Void {
+	call console.log(count, label, open)
+}
+
+async function raise(mut player: { name: String, score: Int53 }, by: Int53): Void {
+	call task.yield()
+	player.score = add(player.score, by)
+	call rename(borrow(player.name))
+}
+
+async function rename(mut name: String): Void {
+	call task.yield()
+	name = concatenate(name, "!")
+}
+
+async function keeps_scoring(mut scored: { score: Int53 }): Void {
+	scored.score = add(scored.score, 100)
+	call time.sleep(100000)
+	scored.score = 0
+}
+
+async function assign(mut place: Int53, value: Int53): Void {
+	call task.yield()
+	place = value
+}

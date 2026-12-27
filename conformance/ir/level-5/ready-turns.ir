@@ -1,0 +1,67 @@
+-- prints: close first
+-- prints: second after 15
+-- prints: close second
+-- prints: third after 35
+-- prints: close third
+file "ready-turns.fa"
+module 0: Int53
+module 1: Array<Task<Void>>
+module 2: Boolean
+entry main
+
+async function main(): Void {
+	local turns: Int53 = 0
+	expose turns as module 0
+	local done: Boolean = false
+	expose done as module 2
+	local tasks: Array<Task<Void>> = array()
+	expose tasks as module 1
+	defer_drain()
+	local first: Task<Void> = start yields("first", false)
+	call array.push(tasks, move(first))
+	local second: Task<Void> = start yields("second", false)
+	call array.push(tasks, move(second))
+	start chain()
+}
+
+function chain(): Void {
+	mut turns: Int53 = module 0
+	mut tasks: Array<Task<Void>> = module 1
+	mut done: Boolean = module 2
+	if done {
+		return
+	}
+	turns = add(turns, 1)
+	local cancels_first: Boolean = equal(turns, 5)
+	if cancels_first {
+		call task.cancel(tasks[0])
+	}
+	local cancels_second: Boolean = equal(turns, 18)
+	if cancels_second {
+		call task.cancel(tasks[1])
+	}
+	local starts_third: Boolean = equal(turns, 19)
+	if starts_third {
+		start yields("third", true)
+	}
+	start chain()
+}
+
+async function yields(name: String, last: Boolean): Void {
+	local title: String = name
+	defer_drop(title, close)
+	call task.yield()
+	mut done: Boolean = module 2
+	local turns: Int53 = module 0
+	call console.log(name, "after", turns)
+	if last {
+		done = true
+		return
+	}
+	call task.yield()
+	call console.log("unreachable")
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}

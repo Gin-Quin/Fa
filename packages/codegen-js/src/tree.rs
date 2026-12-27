@@ -365,57 +365,17 @@ pub enum Helper {
 }
 
 impl Helper {
+	/// Whether the helper can stop the program because a result has no place in its type.
 	pub fn checks_result(self) -> bool {
-		!matches!(
+		matches!(
 			self,
-			Self::FloorDivide
-				| Self::FloorRemainder
-				| Self::Power
-				| Self::Quote
-				| Self::Float32Text
-				| Self::PercentageText
-				| Self::FlagUnion
-				| Self::FlagDifference
-				| Self::FlagSubset
-				| Self::FlagNames
-				| Self::FlagText
-				| Self::Round
-				| Self::BigDivide
-				| Self::BigRemainder
-				| Self::BigPower
-				| Self::ToNumber
-				| Self::ToBigInt
-				| Self::Wrap
-				| Self::WrapPower
-				| Self::Integer
-				| Self::RoundedBigPower
-				| Self::Saturate
-				| Self::BoundedPower
-				| Self::TryInteger
-				| Self::ParseInteger
-				| Self::ParseFloat
-				| Self::Position
-				| Self::Utf8Length
-				| Self::Replacement
-				| Self::FilledBytes
-				| Self::EqualBytes
-				| Self::SameFloat
-				| Self::Table
-				| Self::TablePut
-				| Self::ArraySwap
-				| Self::TableEqual
-				| Self::Drain
-				| Self::TreeCopy
-				| Self::TreeEqual
-				| Self::Parent
-				| Self::TreeText
-				| Self::Forward
-				| Self::KeyIndex
-				| Self::View
-				| Self::BytesText
-				| Self::EncodeUtf8
-				| Self::DecodeUtf8
-				| Self::DecodeUtf8Lossy
+			Self::Add
+				| Self::Subtract
+				| Self::Multiply
+				| Self::Negate
+				| Self::Check
+				| Self::CheckedPower
+				| Self::CheckedBigPower
 		)
 	}
 }

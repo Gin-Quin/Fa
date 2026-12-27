@@ -14,7 +14,7 @@ use crate::codes;
 use crate::contracts::{Contract, Failure};
 use crate::facts::Side;
 use crate::intervals::Interval;
-use crate::scopes::{Body, LocalKind, LocalState, Rehearsal, ReturnRule};
+use crate::scopes::{Body, LocalKind, LocalState, ReturnRule};
 use crate::syntax::{self, Parameter};
 use crate::values::{CallFact, ConditionOf, Effects, Value};
 
@@ -578,7 +578,7 @@ impl<'tree> Checker<'tree> {
 	) -> FunctionId {
 		// The body of a loop rehearsal is discarded together with its closures.
 		// Their captures still need identifiers that no function shares.
-		if self.loops.rehearsing == Some(Rehearsal::Loop) {
+		if self.loops.is_rehearsal() {
 			self.discarded_closures += 1;
 			return FunctionId(u32::MAX - self.discarded_closures);
 		}

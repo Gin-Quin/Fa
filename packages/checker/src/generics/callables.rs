@@ -15,7 +15,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::functions::{LocalDeclaration, LocalFunction};
-use crate::scopes::{Body, ReturnRule};
+use crate::scopes::{Body, Rehearsal, ReturnRule};
 use crate::syntax::{self, Parameter, View};
 use crate::values::{Value, Wants};
 
@@ -83,6 +83,8 @@ pub(super) struct Callback<'tree> {
 	span: SourceSpan,
 	source: Source<'tree>,
 	context: Context,
+	/// The facts around the source are those of a rehearsal.
+	rehearsing: bool,
 	/// The answer for each list of arguments: `None` after an error, which is said once.
 	slots: HashMap<Vec<Argument>, Option<(usize, Type)>>,
 	entries: Vec<Entry>,
@@ -153,7 +155,8 @@ pub(crate) struct Slot {
 }
 
 struct Entry {
-	value: Expression,
+	/// `None` when the code is refused.
+	value: Option<Expression>,
 	writes: Option<(FunctionId, Vec<Write>)>,
 	/// The instances that the value names by locals of a copied body.
 	instances: Vec<(LocalId, Slot)>,
@@ -341,7 +344,7 @@ impl<'tree> Checker<'tree> {
 		for id in tables {
 			let callback = &self.generics.callbacks[&id];
 			let (formal, span) = (callback.formal, callback.span);
-			if formal.parameters.is_empty() {
+			if formal.parameters.is_empty() || callback.rehearsing {
 				continue;
 			}
 			self.in_context(callback.receiver.clone(), |checker| {
@@ -452,12 +455,38 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let id = self.reserve_callback(formal, source, context, span);
+			let id = self.callback_table(formal, source, context, span);
 			let value = Argument::Type(Type::Object(id));
 			self.generics.active.0.push((formal.name, value.clone()));
 			key.push(value);
 		}
 		Some(())
+	}
+
+	/// The table of the code at this place. A later pass of a loop or of a recursive function
+	/// knows other facts, so it checks the code again. The functions that received the table
+	/// name its slots, so it keeps them.
+	fn callback_table(
+		&mut self,
+		formal: Template<'tree>,
+		source: Source<'tree>,
+		context: Context,
+		span: SourceSpan,
+	) -> ObjectId {
+		let place = (formal.name, span.start);
+		if let Some(&id) = self.loops.callbacks.get(&place)
+			&& let Some(callback) = self.generics.callbacks.get_mut(&id)
+			&& callback.receiver.bindings == self.generics.active
+		{
+			(callback.source, callback.context) = (source, context);
+			callback.rehearsing = self.loops.is_rehearsal();
+			callback.captures = Captures::default();
+			self.check_slots(id);
+			return id;
+		}
+		let id = self.reserve_callback(formal, source, context, span);
+		self.loops.callbacks.insert(place, id);
+		id
 	}
 
 	fn reserve_callback(
@@ -467,12 +496,6 @@ impl<'tree> Checker<'tree> {
 		context: Context,
 		span: SourceSpan,
 	) -> ObjectId {
-		let key = (formal.name, span.start);
-		if self.loops.is_walking()
-			&& let Some(&known) = self.loops.callbacks.get(&key)
-		{
-			return known;
-		}
 		let identity = self.generated_identity();
 		let id = self.types.callback_table(identity);
 		let receiver = Context::capture(self);
@@ -484,16 +507,36 @@ impl<'tree> Checker<'tree> {
 				span,
 				source,
 				context,
+				rehearsing: self.loops.is_rehearsal(),
 				slots: HashMap::new(),
 				entries: Vec::new(),
 				captures: Captures::default(),
 				escapes: false,
 			},
 		);
-		if self.loops.is_walking() {
-			self.loops.callbacks.insert(key, id);
-		}
 		id
+	}
+
+	/// Checks again the code of each slot.
+	fn check_slots(&mut self, id: ObjectId) {
+		let callback = &self.generics.callbacks[&id];
+		let (formal, span) = (callback.formal, callback.span);
+		let slots = callback.slots.iter();
+		let slots =
+			slots.filter_map(|(arguments, slot)| Some((slot.as_ref()?.0, arguments.clone())));
+		let mut slots: Vec<_> = slots.collect();
+		slots.sort_unstable_by_key(|&(position, _)| position);
+		self.in_context(callback.receiver.clone(), |checker| {
+			let first = checker.generics.active.0.len();
+			for (_, arguments) in slots {
+				let given = arguments
+					.iter()
+					.map(|argument| Some((argument.clone(), span)));
+				checker.bind_generic_arguments(formal.parameters, given.collect(), span);
+				checker.compile_slot(id, &arguments, span);
+				checker.generics.active.0.truncate(first);
+			}
+		});
 	}
 
 	fn constraint_alternatives(&mut self, bound: usize) -> Option<Vec<Type>> {
@@ -728,7 +771,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(&known) = self.generics.callbacks.get(&id)?.slots.get(&arguments) {
 			return known;
 		}
-		let slot = self.once(None, |checker| checker.compile_slot(id, &arguments, span));
+		let slot = self.compile_slot(id, &arguments, span);
 		let callback = self.generics.callbacks.get_mut(&id)?;
 		callback.slots.insert(arguments, slot);
 		slot
@@ -746,8 +789,13 @@ impl<'tree> Checker<'tree> {
 		};
 		let context = callback.context.clone();
 		let source = callback.source.clone();
+		let rehearsing = callback.rehearsing;
+		let known = callback.slots.get(arguments).copied().flatten();
 		if let Source::Local(body) = source {
-			return self.local_slot(id, arguments, statement, &body, context, span);
+			return self.apart(None, |checker| {
+				checker.loops.rehearsing = rehearsing.then_some(Rehearsal::Loop);
+				checker.local_slot(id, arguments, statement, &body, context, span)
+			});
 		}
 		// A generic function type does not promise a borrow. Its caller
 		// must be safe with every conforming implementation, even if the
@@ -766,7 +814,39 @@ impl<'tree> Checker<'tree> {
 		let Type::Function(expected) = ty else {
 			return None;
 		};
+		if matches!(source, Source::Abstract) {
+			let position = self
+				.types
+				.fields(id)
+				.iter()
+				.position(|field| field.value_type == ty)
+				.unwrap_or_else(|| self.types.callback_slot(id, ty));
+			return Some((position, ty));
+		}
 		let expected = self.types.function(expected).clone();
+		let mut captures = Captures::default();
+		let value = self.apart(None, |checker| {
+			checker.loops.rehearsing = rehearsing.then_some(Rehearsal::Loop);
+			let value =
+				checker.slot_value(source, context, arguments, &expected, &mut captures, span)?;
+			let mut scope = Body::new(ReturnRule::NotWritten);
+			checker.typed(&mut scope, value, Wants::Type(ty), false)
+		});
+		// The signature is enough for the function that receives the table.
+		let value = value.map(|value| value.expression);
+		self.add_slot(id, known, ty, value, None, captures)
+	}
+
+	/// The closure of a slot, whose code is not a local function.
+	fn slot_value(
+		&mut self,
+		source: Source<'tree>,
+		context: Context,
+		arguments: &[Argument],
+		expected: &FunctionType,
+		captures: &mut Captures,
+		span: SourceSpan,
+	) -> Option<Value> {
 		let slots = || {
 			arguments
 				.iter()
@@ -774,18 +854,8 @@ impl<'tree> Checker<'tree> {
 				.map(|value| Some((value, span)))
 				.collect::<Vec<_>>()
 		};
-		let mut captures = Captures::default();
-		let value = match source {
-			Source::Abstract => {
-				let position = self
-					.types
-					.fields(id)
-					.iter()
-					.position(|field| field.value_type == ty)
-					.unwrap_or_else(|| self.types.callback_slot(id, ty));
-				return Some((position, ty));
-			}
-			Source::Local(_) => unreachable!("local slots have a declared signature"),
+		match source {
+			Source::Abstract | Source::Local(_) => unreachable!("they have a declared signature"),
 			Source::Named(template) => self.in_scope(template.scope, |checker| {
 				let mut arguments = checker.fixed_slots(template);
 				let mut supplied = slots().into_iter();
@@ -799,7 +869,7 @@ impl<'tree> Checker<'tree> {
 					return None;
 				};
 				checker.function_value(FunctionId(index as u32), span)
-			})?,
+			}),
 			Source::Forward(local, upstream) => self.in_context(context, |checker| {
 				let mut selected = checker.select_instance(local, upstream, slots(), span)?;
 				if selected.declaration.is_some() {
@@ -810,18 +880,15 @@ impl<'tree> Checker<'tree> {
 					captures.reads.push(local);
 				}
 				checker.public_selection(selected)
-			})?,
+			}),
 			Source::Lambda { index, body } => self.in_context(context, |checker| {
 				let parameters = syntax::function_generics(checker.tree, index);
 				if !parameters.is_empty() {
 					checker.bind_generic_arguments(parameters, slots(), span)?;
 				}
-				checker.lambda_slot(&body, index, &expected, &mut captures)
-			})?,
-		};
-		let mut scope = Body::new(ReturnRule::NotWritten);
-		let value = self.typed(&mut scope, value, Wants::Type(ty), false)?;
-		self.add_slot(id, value, None, captures)
+				checker.lambda_slot(&body, index, expected, captures)
+			}),
+		}
 	}
 
 	/// Only the end of its receiver tells whether the closure of a lambda is stored, so note
@@ -848,23 +915,29 @@ impl<'tree> Checker<'tree> {
 		value
 	}
 
+	/// Adds a closure to the table, or replaces the one that an earlier pass left there.
 	fn add_slot(
 		&mut self,
 		id: ObjectId,
-		value: Value,
+		known: Option<(usize, Type)>,
+		ty: Type,
+		value: Option<Expression>,
 		declaration: Option<LocalFunction>,
 		mut captures: Captures,
 	) -> Option<(usize, Type)> {
-		let ty = value.value_type();
-		let position = self.types.callback_slot(id, ty);
 		let callback = self.generics.callbacks.get_mut(&id)?;
-		callback.entries.push(Entry {
-			value: value.expression,
+		let entry = Entry {
+			value,
 			writes: captures.writes.take(),
 			instances: std::mem::take(&mut captures.instances),
 			declaration,
-		});
+		};
 		callback.captures.add(captures);
-		Some((position, ty))
+		if let Some((position, _)) = known {
+			callback.entries[position] = entry;
+			return known;
+		}
+		callback.entries.push(entry);
+		Some((self.types.callback_slot(id, ty), ty))
 	}
 }

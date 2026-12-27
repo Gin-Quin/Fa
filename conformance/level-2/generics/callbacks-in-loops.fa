@@ -1,0 +1,24 @@
+function first = <T>(value: T, callback: <U>(other: U) => T): T => callback(value)
+mutable value: Integer | String = 1
+mutable round = 0
+while round < 3 {
+	let now = value
+	function local = <T>(item: T): String => "{item}:{now}"
+	console.log(first(now, <U>(_other: U) => now), local(round), local("round"))
+	value = if round == 0 { "text" } else { round }
+	round += 1
+}
+-- prints: 1 0:1 round:1
+-- prints: text 1:text round:text
+-- prints: 1 2:1 round:1
+
+function both = (callback: <T>(value: T) => String): String => callback(1) + callback("a")
+function nested = (levels: Integer, callback: <T>(value: T) => String): String => {
+	mutable result = ""
+	for level in 0..levels {
+		result += both(<T>(value: T): String => callback(value) + both((inner) => "{level}{inner}"))
+	}
+	result
+}
+console.log(nested(2, (value) => "<{value}>"))
+-- prints: <1>010a<a>010a<1>111a<a>111a

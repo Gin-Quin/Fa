@@ -20,7 +20,7 @@ use crate::members::MethodTarget;
 use crate::modules::Reference;
 use crate::names::Home;
 use crate::portable::Portable;
-use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, Rehearsal, ReturnRule};
+use crate::scopes::{Body, LocalKind, LocalState, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, Parameter, View};
 use crate::values::{BlockValue, CallFact, ConditionOf, Effects, Value, Wants};
@@ -1548,7 +1548,7 @@ impl<'tree> Checker<'tree> {
 			}
 			return None;
 		}
-		if self.loops.rehearsing != Some(Rehearsal::Loop)
+		if !self.loops.is_rehearsal()
 			&& let Some(caller) = self
 				.caller
 				.and_then(|caller| self.functions.get_mut(caller))

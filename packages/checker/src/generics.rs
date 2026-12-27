@@ -63,7 +63,7 @@ enum Argument {
 	Supplied(usize),
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Bindings(Vec<(Name, Argument)>);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

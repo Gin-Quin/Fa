@@ -144,7 +144,7 @@ impl<'tree> Checker<'tree> {
 			initialize(self, body, local, value, None);
 			local
 		} else {
-			place(&entry.value, None)?
+			place(entry.value.as_ref()?, None)?
 		};
 		body.instances.insert(slot, local);
 		Some(local)
@@ -158,7 +158,7 @@ impl<'tree> Checker<'tree> {
 		slot: Slot,
 	) -> Option<Expression> {
 		let entry = &self.generics.callbacks.get(&slot.table)?.entries[slot.position];
-		let mut value = entry.value.clone();
+		let mut value = entry.value.clone()?;
 		let mut locals = HashMap::new();
 		for (copied, slot) in entry.instances.clone() {
 			let local = self.instance(body, slot)?;
@@ -222,7 +222,8 @@ impl<'tree> Checker<'tree> {
 				reads: vec![place(&value.expression, None)?],
 				..Captures::default()
 			};
-			let slot = self.add_slot(table, value, None, captures);
+			let ty = value.value_type();
+			let slot = self.add_slot(table, None, ty, Some(value.expression), None, captures);
 			let slots = &mut self.generics.callbacks.get_mut(&table)?.slots;
 			slots.insert(instances.arguments.clone(), slot);
 		}
@@ -265,7 +266,7 @@ impl<'tree> Checker<'tree> {
 						self.error(
 							codes::CAPTURE_WRITE,
 							"This function is also stored, with copies of what is around it, so a call can't lend this place. Give the argument in each call",
-							entry.value.span,
+							entry.value.as_ref()?.span,
 						);
 					}
 					continue;
@@ -352,7 +353,15 @@ impl<'tree> Checker<'tree> {
 				Some(value)
 			})
 		})?;
-		self.add_slot(id, value, declaration.function, captures)
+		let ty = value.value_type();
+		self.add_slot(
+			id,
+			None,
+			ty,
+			Some(value.expression),
+			declaration.function,
+			captures,
+		)
 	}
 }
 

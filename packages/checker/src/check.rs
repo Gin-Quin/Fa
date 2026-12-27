@@ -473,8 +473,15 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A declaration needed on demand is checked only once, even if a loop rehearsal
-	/// needs it first. Its calls and loops are its own. The next pass sees its result.
+	/// needs it first. The next pass sees its result.
 	pub fn once<T>(&mut self, caller: Option<usize>, check: impl FnOnce(&mut Self) -> T) -> T {
+		let result = self.apart(caller, check);
+		self.loops.changed = true;
+		result
+	}
+
+	/// Checks code whose calls and loops are its own.
+	pub fn apart<T>(&mut self, caller: Option<usize>, check: impl FnOnce(&mut Self) -> T) -> T {
 		// Nobody sees what the body of a function with a complete signature uses.
 		let hidden = caller.is_some_and(|caller| {
 			let entry = &self.functions[caller];
@@ -486,10 +493,8 @@ impl<'tree> Checker<'tree> {
 		let result = check(self);
 		self.modules.hidden = hidden;
 		self.caller = caller;
-		self.loops = LoopPass {
-			changed: true,
-			..loops
-		};
+		let changed = std::mem::replace(&mut self.loops, loops).changed;
+		self.loops.changed |= changed;
 		result
 	}
 

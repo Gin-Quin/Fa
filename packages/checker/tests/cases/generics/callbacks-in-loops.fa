@@ -1,0 +1,11 @@
+-- The code of a generic callback or of a generic local function is checked with the facts of
+-- each pass, like any code in the loop.
+function apply = (callback: <T>(value: T) => Int8): Integer => callback("a") + callback(1)
+mutable position = 0
+while position < 400 {
+	let now = position
+	console.log(apply(<U>(_value: U): Int8 => now)) -- error: E-NUM-14
+	function small = <U>(_value: U): Int8 => now -- error: E-NUM-14
+	console.log(small("a") + small(1))
+	position += 100
+}

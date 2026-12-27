@@ -137,8 +137,7 @@ pub struct LoopPass {
 	pub found: HashMap<usize, LoopFacts>,
 	/// Record alternatives need a tag only if another break introduces a second shape.
 	pub results: HashMap<usize, Type>,
-	/// A declaration or callback argument in a loop keeps one specialization
-	/// table through every rehearsal and the final pass.
+	/// The specialization table of each generic callback that a pass met.
 	pub callbacks: HashMap<(fa_parser::Name, usize), ObjectId>,
 	/// Whether the pass changed what the next one reads: loop facts changed or a result was inferred.
 	pub changed: bool,
@@ -149,6 +148,11 @@ impl LoopPass {
 	/// Whether an outermost loop is being walked: it has its facts from its start.
 	pub fn is_walking(&self) -> bool {
 		!self.found.is_empty()
+	}
+
+	/// Whether a later pass checks the same code again.
+	pub fn is_rehearsal(&self) -> bool {
+		self.rehearsing == Some(Rehearsal::Loop)
 	}
 }
 

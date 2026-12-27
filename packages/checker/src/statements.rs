@@ -579,7 +579,6 @@ fn repeat<'tree>(
 		);
 		checker.loops.found.clear();
 		checker.loops.results.clear();
-		checker.loops.callbacks.clear();
 	}
 	result
 }
@@ -768,7 +767,7 @@ fn loop_pass<'tree>(
 		.loops
 		.results
 		.remove(&loop_body)
-		.filter(|_| checker.loops.rehearsing != Some(Rehearsal::Loop));
+		.filter(|_| !checker.loops.is_rehearsal());
 	let enclosing = body
 		.jumps
 		.replace(Jumps::new(repetition.break_value(), destination));
@@ -780,7 +779,7 @@ fn loop_pass<'tree>(
 	body.rejoin(jumps.breaks);
 	let found = checker.loops.found.get_mut(&loop_body)?;
 	checker.loops.changed |= found.update(&start, &back);
-	if checker.loops.rehearsing == Some(Rehearsal::Loop)
+	if checker.loops.is_rehearsal()
 		&& let Some(value) = jumps.value
 		&& checker.types.has_object_choice(value.value_type())
 	{

@@ -125,6 +125,8 @@ impl Builder<'_> {
 				result(handler);
 			}
 			ExpressionKind::Do(block) => result(block),
+			// The awaited call and its `await` are one operation, which gives one value.
+			ExpressionKind::Await(call) => self.parts(call, moved, found),
 			ExpressionKind::Sequence(block) => {
 				for statement in &block.statements {
 					if let Source::Declare { value, .. } | Source::Borrow { value, .. } = statement

@@ -16,7 +16,7 @@ async function wait = (task: Pending): Integer => await task catch error => -1
 function give = (): Pending => start compute(1)
 
 async function main = () => {
-	-- functions: a parameter, an array, a field, a returned value
+	-- a function given as a parameter, in an array, in a field and as a result
 	let offset = 10
 	console.log(apply(check, 2), apply(check, 3), apply(double, 3), apply((x) => x + offset, 3))
 	mutable steps: Array<Step> = [check]

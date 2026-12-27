@@ -31,9 +31,9 @@ use tasks::{Scheduler, Task};
 const OUTSIDE_PROOF: &str = "Integer outside the proven range";
 
 const MAXIMUM_DEPTH: usize = 20_000;
-// A level of depth costs at most 9,520 bytes of stack, as measured on x86-64 debug frames with
+// A level of depth costs at most 9,664 bytes of stack, as measured on x86-64 debug frames with
 // objdump: a cancellation that destroys the arguments of a task before its first turn. A call with
-// its body costs 3,760. The rest leaves room for other platforms and builds.
+// its body costs 4,208. The rest leaves room for other platforms and builds.
 const STACK_SIZE: usize = MAXIMUM_DEPTH * 12_000;
 /// The bytes of live strings, records, big integers and locals a run may hold. With the stack above, the interpreter
 /// stays under 512 MB of address space.
@@ -803,19 +803,22 @@ enum Flow<'run> {
 }
 
 impl<'run> Shared<'run> {
-	/// Calls a destructor, then those of the children that it schedules. They stay on a list, and
-	/// no activation outlives the visit to one node.
 	fn destroy(
 		self: &Rc<Self>,
 		destructor: fa_ir::FunctionId,
 		value: Datum<'run>,
 	) -> Result<(), i32> {
-		let mut children = vec![self.child(destructor, value)?];
+		self.destroy_children(vec![self.child(destructor, value)?])
+	}
+
+	/// Calls each destructor, then those of the children that it schedules. They stay on a list,
+	/// and no activation outlives the visit to one node.
+	fn destroy_children(self: &Rc<Self>, mut children: Vec<Child<'run>>) -> Result<(), i32> {
 		while let Some(next) = children.pop() {
 			let (destructor, value) = next.value.clone();
 			let mut frame = Frame::new(self, destructor, vec![Some(value)])?;
 			frame.children = children;
-			frame.execute()?;
+			frame.body()?;
 			children = std::mem::take(&mut frame.children);
 		}
 		Ok(())
@@ -853,8 +856,17 @@ impl<'run> Frame<'run> {
 		Ok(frame)
 	}
 
-	/// The flow that ends the body: it completes, returns or fails, never breaks.
+	/// Runs the body, then the destructors of the children that it schedules.
 	fn execute(&mut self) -> Result<Flow<'run>, i32> {
+		let flow = self.body()?;
+		if !matches!(flow, Flow::Waits) {
+			(self.shared).destroy_children(std::mem::take(&mut self.children))?;
+		}
+		Ok(flow)
+	}
+
+	/// The flow that ends the body: it completes, returns or fails, never breaks.
+	fn body(&mut self) -> Result<Flow<'run>, i32> {
 		match self.block(&self.function.body)? {
 			Flow::Throw(error) => {
 				let errors = self.function.errors.as_ref().expect("validated failure");

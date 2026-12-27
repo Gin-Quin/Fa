@@ -70,7 +70,7 @@ async function joined = (flag: Boolean): Integer => {
 	first + second
 }
 
--- fresh: the `catch` can't run
+-- the task is fresh, so the `catch` can't run
 function spawn = (): Task<Integer> => start work()
 
 async function make = (): Task<Integer> => start work()

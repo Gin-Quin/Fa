@@ -31,12 +31,12 @@ function aliasOnOneBranch = (tasks: Array<Task<Integer>>, flag: Boolean): Intege
 	if flag {
 		console.log(take(tasks))
 	}
-	view.length -- error: REF002
+	view.length -- error: REF001
 }
 function loopItem = (holders: Array<Holder>): Integer => {
 	for holder in holders {
-		let count = takeHolders(holders) -- error: REF012
-		return count + holder.tasks.length
+		let count = takeHolders(holders)
+		return count + holder.tasks.length -- error: REF001
 	}
 	0
 }

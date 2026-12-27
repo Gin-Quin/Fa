@@ -21,7 +21,7 @@ async function owner = (): Task<Integer> => start do {
 
 let task = await single()
 console.log(await task) -- prints: SINGLE
-console.log(await Task.all(await several()) catch _ => []) -- prints: ["A", "B"]
+console.log(await Task.all(await several())) -- prints: ["A", "B"]
 let holder = await held()
 console.log(await holder.task catch _ => "cancelled", holder.label) -- prints: HELD holder
 let sum = await owner()

@@ -12,8 +12,8 @@ async function readAfter = (): Integer mutates total, counts => {
 	total + counts.length
 }
 console.log(await readAfter()) -- prints: 2
--- a callee changing a field that can't hold a task (review 1; `mutates state`
--- may store a task into `state.worker`)
+-- a callee changing a field that can't hold a task (`mutates state` could
+-- store one into `state.worker`)
 type State = { count: Integer, worker: Task<Void>? }
 mutable state = State { count = 0, worker = none }
 function bump = (): Void mutates state.count => { state.count += 1 }

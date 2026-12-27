@@ -15,7 +15,7 @@ async function keptThroughValue = () mutates total, kept => {
 	keep()
 	console.log(total) -- error: REF013
 }
--- through a callback given to a declared function (review 1)
+-- through a callback given to a declared function
 function callIt = (run: () => Void): Void => run()
 async function keptByCallback = () mutates total, kept => {
 	callIt(() => spawnKept())

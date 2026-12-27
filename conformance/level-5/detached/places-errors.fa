@@ -13,14 +13,18 @@ async function requirement = () => {
 	provide { text: String } = { text = "a" }
 	start show("b") -- error: CONC017
 }
+async function requirement_in_block = () => {
+	provide { text: String } = { text = "a" }
+	start do { await show("b") } -- error: CONC017
+}
 async function nested = () => {
 	let values = [1, 2]
 	start relay(start print(values)) -- error: CONC017
 }
 async function given = () => {
 	let values = [1, 2]
-	let task = start print(values) -- error: CONC017
-	start relay(task)
+	let task = start print(values)
+	start relay(task) -- error: CONC017
 }
 async function reference_in_block = () => {
 	mutable rows = [[1, 2], [3]]

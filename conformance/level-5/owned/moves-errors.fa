@@ -24,7 +24,7 @@ function given_by_default = (task: Task<Integer>, other: Task<Integer> = task) =
 }
 function captured = () => {
 	let task = start compute(1)
-	let stored = [() => task] -- error: MEM002
+	let stored = [() => task] -- error: MEM002, MEM003
 	console.log(stored.length)
 }
 function branch = (flag: Boolean): Array<Task<Integer>> => {

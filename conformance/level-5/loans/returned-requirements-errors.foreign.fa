@@ -12,8 +12,8 @@ function wrap = (): Task<Integer> requires logger: Logger => {
 }
 async function detach = (): Void requires logger: Logger => {
 	start relay(make()) -- error: CONC017
-	let inner = wrap() -- error: CONC017
-	start relay(inner)
+	let inner = wrap()
+	start relay(inner) -- error: CONC017
 }
 function escape = (): Task<Integer> => {
 	provide Logger = Logger { value = 7 }

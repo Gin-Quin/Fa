@@ -1,0 +1,17 @@
+-- A callback given to a detached task escapes, even through the function that starts the task. It
+-- cannot keep a reference.
+async function show = (handler: () => Integer) => console.log(handler())
+function start_block = (handler: () => Integer) => {
+	start do { console.log(handler()) }
+}
+function start_call = (handler: () => Integer) => {
+	start show(handler)
+}
+function run = () => {
+	mutable rows = [[1], [2]]
+	use first = rows[0]
+	start show(() => first.length) -- error: MEM004
+	start_block(() => first.length) -- error: MEM004
+	start_call(() => first.length) -- error: MEM004
+}
+run()

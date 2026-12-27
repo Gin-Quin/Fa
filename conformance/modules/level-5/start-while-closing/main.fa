@@ -1,0 +1,10 @@
+-- A resource of another file cannot start a detached task while the program closes.
+use { make } = folder.resources
+let value = make(7)
+console.log(value.id)
+await Task.yield()
+-- prints: 7
+-- prints: drop 7
+-- exit: 101
+-- stderr: stop: a detached task cannot start here
+-- stderr:   at resources.foreign.fa:6:4

@@ -26,6 +26,16 @@ function aliasOfField = (holder: Holder): Integer => {
 	let other = holder.tasks
 	other.length + view.length -- error: REF001
 }
+type Empty = { count: Integer }
+function matched = (either: Holder | Empty): Integer => {
+	when either is {
+		Holder as present => {
+			let _other = either
+			present.tasks.length -- error: REF001
+		}
+		Empty => 0
+	}
+}
 function aliasOnOneBranch = (tasks: Array<Task<Integer>>, flag: Boolean): Integer => {
 	use view = tasks
 	if flag {

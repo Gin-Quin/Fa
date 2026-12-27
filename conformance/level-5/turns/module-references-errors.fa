@@ -1,0 +1,6 @@
+-- A started block cannot read a module reference that a change of the module value can end.
+mutable numbers: Array<Integer> = [1, 2, 3]
+use first = numbers[0]
+let block = start do { first + 1 } -- error: REF023
+numbers.push(4)
+console.log(await block)

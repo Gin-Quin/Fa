@@ -1,0 +1,8 @@
+-- The default of a part starts a new task when the field is absent. The task given for it moves otherwise.
+async function compute = (value: Integer): Integer => value + 1
+type Holder = { task: Task<Integer>, other: Task<Integer>? }
+function sum = ({ task, other = start compute(10) }: Holder): Array<Task<Integer>> => [task, other]
+console.log(await Task.all(sum(Holder { task = start compute(1), other = none })) catch _ => [])
+-- prints: [2, 11]
+console.log(await Task.all(sum(Holder { task = start compute(1), other = start compute(2) })) catch _ => [])
+-- prints: [2, 3]

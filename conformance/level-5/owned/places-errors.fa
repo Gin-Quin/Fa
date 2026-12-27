@@ -1,0 +1,23 @@
+-- A task cannot leave a place that its function only borrows, nor go twice.
+type Table = Map<String, Array<Task<Integer>>>
+async function compute = (value: Integer): Integer => value + 1
+function first = (rows: Array<Array<Task<Integer>>>): Array<Task<Integer>> in rows throws IndexError => try rows[0]
+function entry = (table: Table): Array<Task<Integer>> in table throws KeyNotFound => try table["a"]
+function returned_item = (flag: Boolean): Integer throws IndexError => {
+	let rows = [[start compute(1)]]
+	let other = if flag { try first(rows) } else { [] } -- error: MEM002
+	other.length
+}
+function returned_value = (table: Table): Integer throws KeyNotFound => {
+	let other = try entry(table) -- error: MEM002
+	other.length
+}
+function kept_collection = (): Integer => {
+	let rows = [[start compute(1)], [start compute(2)]]
+	let other = rows[0]
+	rows.length + other.length -- error: MEM002
+}
+let shared = start compute(1)
+async function module_task = (): Integer => await shared catch _ => 0 -- error: MEM002
+console.log(returned_item(true) catch _ => 0, returned_value([]) catch _ => 0, kept_collection())
+console.log(await module_task())

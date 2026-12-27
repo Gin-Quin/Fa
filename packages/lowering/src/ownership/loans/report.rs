@@ -90,7 +90,8 @@ fn error(
 	// The start is the code to change when the task leaves the scope of a place.
 	let (span, other, label) = match refusal.problem {
 		Problem::Used => (used, began, "The task starts here"),
-		Problem::Outlived | Problem::Detached => (began, used, "The task leaves here"),
+		Problem::Outlived => (began, used, "The task leaves here"),
+		Problem::Detached => (used, began, "The task inside it starts here"),
 	};
 	let error = Diagnostic::error(message, span).with_code(number);
 	if refusal.began == refusal.point {

@@ -2391,7 +2391,14 @@ impl Builder<'_> {
 			TaskYield | TaskTurn | TaskDetach | Sleep => self.operands(arguments, false, None),
 			_ => {
 				let (receiver, rest) = arguments.split_first().expect("a place");
-				let place = self.project(receiver, Projection::Place);
+				let mut place = self.project(receiver, Projection::Place);
+				if let Type::Task(_) = receiver.value_type
+					&& let fa_ir::Type::Union(_) = self.place_type(&place)
+				{
+					let ty = receiver.value_type;
+					let task = self.borrow_at(Destination::Temporary, ty, place, None);
+					place = task.into();
+				}
 				let item = match receiver.value_type {
 					Type::Table(id) => Some(self.context.types.table_item(id)),
 					ty => self.context.types.array_item(ty),

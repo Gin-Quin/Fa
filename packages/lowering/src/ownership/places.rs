@@ -11,6 +11,8 @@ use super::value;
 pub(super) struct Places {
 	aliases: Vec<Option<Place>>,
 	pub modules: Vec<bool>,
+	/// The values of modules that another code declares.
+	received: Vec<LocalId>,
 }
 
 impl Places {
@@ -18,14 +20,18 @@ impl Places {
 		let mut result = Self {
 			aliases: vec![None; function.locals.len()],
 			modules: vec![false; function.locals.len()],
+			received: Vec::new(),
 		};
 		for &statement in &flow.steps {
 			match statement {
 				Statement::Declare {
 					local,
 					value: Some(Value::Module(_)),
+				} => {
+					result.modules[local.index()] = true;
+					result.received.push(*local);
 				}
-				| Statement::Expose { local, .. } => result.modules[local.index()] = true,
+				Statement::Expose { local, .. } => result.modules[local.index()] = true,
 				Statement::Declare {
 					local,
 					value: Some(Value::Use(Operand::Place(place))),
@@ -51,6 +57,15 @@ impl Places {
 			.iter()
 			.enumerate()
 			.filter_map(|(i, alias)| Some((LocalId(i as u32), alias.as_ref()?.local)))
+	}
+
+	/// The place that the local names, when it has none of its own.
+	pub(super) fn source(&self, local: LocalId) -> Option<&Place> {
+		self.aliases[local.index()].as_ref()
+	}
+
+	pub(super) fn is_received(&self, local: LocalId) -> bool {
+		self.received.contains(&local)
 	}
 
 	pub(super) fn resolve(&self, source: &Place) -> Place {

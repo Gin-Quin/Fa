@@ -101,10 +101,11 @@ impl<'ir> Code<'ir> {
 		};
 		code.follow_names();
 		let end = code.scopes(&function.body, &mut 0);
-		for parameter in 0..function.parameter_count {
-			code.scopes[parameter].block = (0, end);
-			code.scopes[parameter].end = end;
-		}
+		code.scopes[..function.parameter_count].fill(Scope {
+			block: (0, end),
+			declared: 0,
+			end,
+		});
 		code.end_transfers();
 		code
 	}
@@ -258,6 +259,17 @@ impl<'ir> Code<'ir> {
 		match root {
 			Root::Local(local) => &self.function.local(local).value_type,
 			Root::Module(module) => &self.program.modules[module.index()],
+		}
+	}
+
+	/// Whether a change of the place reaches the callers.
+	pub fn is_changeable(&self, root: Root) -> bool {
+		match root {
+			Root::Local(local) => {
+				local.index() < self.function.parameter_count
+					&& self.function.local(local).ownership == Ownership::Mutable
+			}
+			Root::Module(_) => true,
 		}
 	}
 

@@ -228,12 +228,12 @@ impl Plans<'_> {
 			(self.sites).extend(std::iter::repeat_with(|| site.beside()).take(added));
 			out.push(statement);
 			let after = out.len();
-			if let Some(local) = declared
-				&& let Some(destructor) = ends.destructors[local.index()]
-			{
+			let destructor = declared.and_then(|local| ends.destructors[local.index()]);
+			if let Some((local, destructor)) = declared.zip(destructor) {
 				out.push(Statement::Defer { local, destructor });
 			}
-			if !statements.as_slice().is_empty() {
+			// The end of the block drops the last registration first.
+			if destructor.is_some() || !statements.as_slice().is_empty() {
 				for &local in &site.ends {
 					let destructor = ends.destructors[local.index()];
 					if destructor.is_some() || ends.lent[local.index()] {

@@ -2,8 +2,10 @@
 //! each task through the whole program, once every function has its final code: a place cannot
 //! change, move or end while a task reads it, nor be used while a task changes it.
 
+mod calls;
 mod code;
 mod report;
+mod uses;
 mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,10 +39,10 @@ type Loans = BTreeMap<Loan, Point>;
 /// The owner of a place with tasks, or `None` for a place that the code cannot name.
 type Holder = Option<Root>;
 
-/// What a call does with tasks and with the values of the modules.
+/// What a call does with tasks, and the places that it changes.
 #[derive(Clone, Default, PartialEq)]
 struct Summary {
-	/// The values of the modules that it changes.
+	/// The parts of the modules and of its mutable parameters that it changes.
 	changes: BTreeSet<Spot>,
 	result: BTreeSet<Loan>,
 	/// The loans of the tasks that it leaves in a parameter, in a module or in an unknown place.

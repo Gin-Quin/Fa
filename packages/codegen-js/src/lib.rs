@@ -9,6 +9,7 @@ mod tree;
 mod unsupported;
 
 use fa_ir::Program;
+use fa_parallel::{BATCH, in_parallel};
 
 pub use unsupported::{Refused, Unsupported};
 
@@ -25,11 +26,15 @@ pub fn generate(program: &Program, style: Style) -> Result<String, Unsupported> 
 	let program = &translate::with_entry_error(program);
 	let mut module = translate::module(program);
 	if let Style::Presented = style {
-		let present = |function: tree::Function| {
-			presentation::present(program.function(function.id), function)
+		let present = |function: &mut tree::Function| {
+			let body = std::mem::take(&mut function.body);
+			let tree = tree::Function { body, ..*function };
+			*function = presentation::present(program.function(function.id), tree);
 		};
-		module.functions = module.functions.into_iter().map(present).collect();
-		module.top_level = present(module.top_level);
+		in_parallel(module.functions.chunks_mut(BATCH), |functions| {
+			functions.iter_mut().for_each(present);
+		});
+		present(&mut module.top_level);
 	}
 	Ok(printer::print(&module, program, &names::Names::of(program)))
 }

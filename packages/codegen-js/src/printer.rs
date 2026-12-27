@@ -8,6 +8,7 @@ use fa_ir::{
 	Builtin, FloatFunction, FunctionId, Kind, Label, LocalId, ModuleId, Place, Program, Type,
 	field_names, is_tuple,
 };
+use fa_parallel::{BATCH, in_parallel};
 
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
@@ -37,8 +38,10 @@ const PRIMARY: u8 = 14;
 pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	let layouts = program.layouts.references().collect::<Vec<_>>();
 	let tables = typed_tables(program);
-	let tree_equalities = tables.iter().copied().flat_map(table_comparisons).collect();
-	let mut printer = Printer {
+	let functions = program.functions.iter();
+	let mutable_modules = functions.flat_map(|f| f.mutable_modules().map(|(_, id)| id));
+	let mutable_modules = mutable_modules.collect();
+	let new_printer = || Printer {
 		layouts: &layouts,
 		tables: &tables,
 		fragments: false,
@@ -51,11 +54,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		calls_stop: false,
 		fails: false,
 		function: module.top_level.id,
-		mutable_modules: program
-			.functions
-			.iter()
-			.flat_map(|f| f.mutable_modules().map(|(_, id)| id))
-			.collect(),
+		mutable_modules: &mutable_modules,
 		imports: BTreeMap::new(),
 		selections: BTreeMap::new(),
 		assigned: Vec::new(),
@@ -67,7 +66,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		callbacks: Vec::new(),
 		tree_copies: Vec::new(),
 		tree_views: Vec::new(),
-		tree_equalities,
+		tree_equalities: tables.iter().copied().flat_map(table_comparisons).collect(),
 		child_equality: helpers::name(Helper::TreeEqual),
 		exact_copies: false,
 	};
@@ -75,9 +74,24 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 	if !program.modules.is_empty() {
 		sections.push("const $modules = [];\n".to_string());
 	}
-	for function in &module.functions {
-		printer.function(function);
-		sections.push(std::mem::take(&mut printer.output));
+	// The pairs of recursive types are numbered: a single printer meets them all.
+	let batch = match layouts.is_empty() {
+		true => BATCH,
+		false => module.functions.len().max(1),
+	};
+	let printed = in_parallel(module.functions.chunks(batch), |functions| {
+		let mut printer = new_printer();
+		let print = |function| {
+			printer.function(function);
+			std::mem::take(&mut printer.output)
+		};
+		let texts: Vec<_> = functions.iter().map(print).collect();
+		(texts, printer)
+	});
+	let mut printer = new_printer();
+	for (texts, other) in printed {
+		sections.extend(texts);
+		printer.include(other);
 	}
 	if module.catch_limits {
 		printer.line("try {");
@@ -173,7 +187,7 @@ struct Printer<'program> {
 	/// The function whose statements are printed, with the locals it assigns again and the
 	/// labels of the loops around the current statement.
 	function: FunctionId,
-	mutable_modules: BTreeSet<ModuleId>,
+	mutable_modules: &'program BTreeSet<ModuleId>,
 	imports: BTreeMap<LocalId, String>,
 	selections: BTreeMap<LocalId, (Place, String)>,
 	assigned: Vec<bool>,
@@ -196,6 +210,19 @@ struct Printer<'program> {
 }
 
 impl<'program> Printer<'program> {
+	/// Adds what the functions of another printer need from the module.
+	fn include(&mut self, other: Self) {
+		for (helper, is_bounded) in other.helpers {
+			*self.helpers.entry(helper).or_default() |= is_bounded;
+		}
+		*self.uses_views.get_mut() |= other.uses_views.get();
+		self.calls_stop |= other.calls_stop;
+		self.fails |= other.fails;
+		self.tree_copies.extend(other.tree_copies);
+		self.tree_views.extend(other.tree_views);
+		self.tree_equalities = other.tree_equalities;
+	}
+
 	/// In a recursive layout, concatenate fragments on the explicit stack in
 	/// `$treeText`. Generate the same field names and scalar formatting as
 	/// for nonrecursive types, with each child deferred until its turn.

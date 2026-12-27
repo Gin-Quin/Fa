@@ -1,6 +1,8 @@
-use std::collections::HashSet;
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
+
+use fa_parallel::{BATCH, in_parallel};
+use rustc_hash::FxHashSet as HashSet;
 
 use crate::names::{identifier, is_name, is_reserved, is_tag};
 use crate::walk::{Step, walk};
@@ -114,61 +116,39 @@ pub fn validate_after(
 			});
 		}
 	}
-	let mut names = HashSet::new();
-	for (index, function) in program.functions.iter().enumerate() {
-		let mut validator = Validator {
-			program,
-			evaluating,
-			function,
-			identifier: FunctionId(index as u32),
-			errors: &mut errors,
-			declared: HashSet::new(),
-			exposed: HashSet::new(),
-			owners: Owners::default(),
-			last_declared: None,
-			depth: 0,
-			names: HashSet::new(),
-			labels: HashSet::new(),
-			flow: Flow::default(),
-		};
-		if index == 0 {
-			for layout in program.layouts.references() {
-				validator.written_type(layout.unfold());
-			}
-			for ty in &program.modules {
-				validator.written_type(ty);
-			}
+	if !program.functions.is_empty() {
+		let mut validator = Validator::new(program, evaluating, FunctionId(0), &mut errors);
+		for layout in program.layouts.references() {
+			validator.written_type(layout.unfold());
 		}
-		if !names.insert(&function.name) {
-			validator.report(
-				Rule::UniqueFunctionNames,
-				format!("duplicate function {:?}", function.name),
-			);
-		}
-		let earlier = previous.and_then(|previous| previous.functions.get(index));
-		if earlier.is_some_and(|earlier| Arc::ptr_eq(earlier, function)) {
-			continue;
-		}
-		if !is_name(&function.name) {
-			validator.report(
-				Rule::ValidNames,
-				format!("invalid function name {:?}", function.name),
-			);
-		}
-		loop {
-			let before = validator.errors.len();
-			validator.validate();
-			if validator.errors.len() != before || !validator.flow.restart() {
-				break;
-			}
-			validator.declared.clear();
-			validator.names.clear();
-			validator.exposed.clear();
-			validator.labels.clear();
-			validator.last_declared = None;
-			validator.owners = Owners::default();
+		for ty in &program.modules {
+			validator.written_type(ty);
 		}
 	}
+	let mut names = HashSet::default();
+	let mut changed = Vec::new();
+	for (id, function) in (0..).map(FunctionId).zip(&program.functions) {
+		if !names.insert(&function.name) {
+			errors.push(ValidationError {
+				rule: Rule::UniqueFunctionNames,
+				function: Some(id),
+				message: format!("duplicate function {:?}", function.name),
+			});
+		}
+		let earlier = previous.and_then(|previous| previous.functions.get(id.index()));
+		if !earlier.is_some_and(|earlier| Arc::ptr_eq(earlier, function)) {
+			changed.push(id);
+		}
+	}
+	let found = in_parallel(changed.chunks(BATCH), |functions| {
+		let mut errors = Vec::new();
+		for &id in functions {
+			Validator::new(program, evaluating, id, &mut errors).check();
+		}
+		errors
+	});
+	errors.extend(found.into_iter().flatten());
+	errors.sort_by_key(|error| error.function);
 	if errors.is_empty() && !program.modules.is_empty() {
 		modules::check(program, &mut errors);
 	}
@@ -185,7 +165,7 @@ struct Validator<'program, 'errors> {
 	function: &'program Function,
 	identifier: FunctionId,
 	errors: &'errors mut Vec<ValidationError>,
-	declared: HashSet<LocalId>,
+	declared: Vec<bool>,
 	exposed: HashSet<ModuleId>,
 	owners: Owners,
 	/// The local of the last `local` statement met: the next one comes after it in the table.
@@ -197,7 +177,51 @@ struct Validator<'program, 'errors> {
 	flow: Flow,
 }
 
-impl<'program> Validator<'program, '_> {
+impl<'program, 'errors> Validator<'program, 'errors> {
+	fn new(
+		program: &'program Program,
+		evaluating: bool,
+		identifier: FunctionId,
+		errors: &'errors mut Vec<ValidationError>,
+	) -> Self {
+		let function = program.function(identifier);
+		Self {
+			program,
+			evaluating,
+			function,
+			identifier,
+			errors,
+			declared: vec![false; function.locals.len()],
+			exposed: HashSet::default(),
+			owners: Owners::default(),
+			last_declared: None,
+			depth: 0,
+			names: HashSet::default(),
+			labels: HashSet::default(),
+			flow: Flow::default(),
+		}
+	}
+
+	fn check(&mut self) {
+		if !is_name(&self.function.name) {
+			let message = format!("invalid function name {:?}", self.function.name);
+			self.report(Rule::ValidNames, message);
+		}
+		loop {
+			let before = self.errors.len();
+			self.validate();
+			if self.errors.len() != before || !self.flow.restart() {
+				break;
+			}
+			self.declared.fill(false);
+			self.names.clear();
+			self.exposed.clear();
+			self.labels.clear();
+			self.last_declared = None;
+			self.owners = Owners::default();
+		}
+	}
+
 	fn report(&mut self, rule: Rule, message: impl Into<String>) {
 		self.errors.push(ValidationError {
 			rule,
@@ -231,7 +255,7 @@ impl<'program> Validator<'program, '_> {
 			.enumerate()
 			.skip(self.function.parameter_count)
 		{
-			if !self.declared.contains(&LocalId(index as u32)) {
+			if !self.declared[index] {
 				self.local_type(local);
 				self.report(
 					Rule::DeclaredInOrder,
@@ -403,7 +427,7 @@ impl<'program> Validator<'program, '_> {
 					format!("{value_type} is a tuple of one item"),
 				);
 			}
-			let mut names = HashSet::new();
+			let mut names = HashSet::default();
 			for field in fields {
 				let name = &field.name;
 				let key = name.strip_prefix('#').unwrap_or(name);
@@ -431,8 +455,8 @@ impl<'program> Validator<'program, '_> {
 			);
 		}
 		if let Type::Enumeration(members) = value_type {
-			let mut names = HashSet::new();
-			let mut values = HashSet::new();
+			let mut names = HashSet::default();
+			let mut values = HashSet::default();
 			if members.is_empty()
 				|| members.iter().any(|member| {
 					!identifier(&member.name)
@@ -673,7 +697,7 @@ impl<'program> Validator<'program, '_> {
 
 	fn declare(&mut self, identifier: LocalId, ownership: Ownership) -> Option<Type> {
 		let local = self.local(identifier)?;
-		if self.declared.insert(identifier) {
+		if !std::mem::replace(&mut self.declared[identifier.index()], true) {
 			if local.ownership != ownership {
 				self.report(
 					Rule::Ownership,
@@ -834,8 +858,8 @@ fn valid_flags(paths: &[String]) -> bool {
 	if paths.len() > 128 {
 		return false;
 	}
-	let mut leaves = HashSet::new();
-	let mut groups = HashSet::new();
+	let mut leaves = HashSet::default();
+	let mut groups = HashSet::default();
 	let mut previous = "";
 	for path in paths {
 		if !path

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use super::{Rule, Validator};
 use crate::walk::Step;
@@ -466,7 +467,7 @@ impl Validator<'_, '_> {
 		arguments: &[Operand],
 		parameters: impl Iterator<Item = Ownership>,
 	) {
-		let mut borrowed = HashSet::new();
+		let mut borrowed = HashSet::default();
 		for (argument, mode) in arguments.iter().zip(parameters) {
 			match (mode, argument) {
 				(

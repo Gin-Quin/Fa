@@ -7,6 +7,7 @@ use fa_ir::{
 	BinaryOperator, Block, Call, Callee, Constant, FloatFunction, FunctionId, Kind, LocalId,
 	Location, Operand, Overflow, Place, Program, Range, Statement, Type, UnaryOperator, Value,
 };
+use fa_parallel::{BATCH, in_parallel};
 
 use crate::tree::{self, Expression, Helper, Iteration, Operator, Read};
 
@@ -16,57 +17,29 @@ pub fn module(program: &Program) -> tree::Module {
 		.functions
 		.iter()
 		.any(|function| rounds(&function.body));
-	let mut functions = Vec::with_capacity(program.functions.len());
-	let mut calls = Vec::with_capacity(program.functions.len());
-	let mut incoming = vec![0; program.functions.len()];
+	let ids: Vec<_> = (0..program.functions.len() as u32)
+		.map(FunctionId)
+		.collect();
+	let translated = in_parallel(ids.chunks(BATCH), |ids| {
+		let translate = |&id| translate(program, id, rounds_integers);
+		ids.iter().map(translate).collect::<Vec<_>>()
+	});
+	let mut functions = Vec::with_capacity(ids.len());
+	let mut calls = Vec::with_capacity(ids.len());
+	let mut incoming = vec![0; ids.len()];
 	let mut entry_returns = false;
 	let mut loops = false;
 	let mut concatenates = false;
 	let mut may_exceed_limit = false;
-	for (index, function) in program.functions.iter().enumerate() {
-		let id = FunctionId(index as u32);
-		let Marks {
-			changed,
-			returned,
-			tracked,
-			hidden_tags,
-			..
-		} = Marks::of(function);
-		let mut translator = Translator {
-			rounds_integers,
-			program,
-			testing: !program.tests.is_empty(),
-			function,
-			changed,
-			returned,
-			tracked,
-			hidden_tags,
-			calls: Vec::new(),
-			returns: false,
-			loops: false,
-			concatenates: false,
-			may_exceed_limit: false,
-			handler: None,
-		};
-		let mut body = Vec::new();
-		for (index, &tracked) in translator.tracked.iter().enumerate() {
-			if tracked {
-				body.push(tree::Statement::Live {
-					local: LocalId(index as u32),
-					declare: true,
-					value: index < function.parameter_count,
-				});
-			}
-		}
-		body.extend(translator.block(&function.body));
-		functions.push(tree::Function { id, body });
-		entry_returns |= id == entry && translator.returns;
+	for (function, translator) in translated.into_iter().flatten() {
+		entry_returns |= function.id == entry && translator.returns;
 		loops |= translator.loops;
 		concatenates |= translator.concatenates;
 		may_exceed_limit |= translator.may_exceed_limit;
 		for &callee in &translator.calls {
 			incoming[callee] += 1;
 		}
+		functions.push(function);
 		calls.push(translator.calls);
 	}
 	// A `return` cannot stand at the top level, and a call needs a function.
@@ -87,6 +60,50 @@ pub fn module(program: &Program) -> tree::Module {
 		top_level,
 		tests,
 	}
+}
+
+/// Gives the function with what its translator found.
+fn translate(
+	program: &Program,
+	id: FunctionId,
+	rounds_integers: bool,
+) -> (tree::Function, Translator<'_>) {
+	let function = program.function(id);
+	let Marks {
+		changed,
+		returned,
+		tracked,
+		hidden_tags,
+		..
+	} = Marks::of(function);
+	let mut translator = Translator {
+		rounds_integers,
+		program,
+		testing: !program.tests.is_empty(),
+		function,
+		changed,
+		returned,
+		tracked,
+		hidden_tags,
+		calls: Vec::new(),
+		returns: false,
+		loops: false,
+		concatenates: false,
+		may_exceed_limit: false,
+		handler: None,
+	};
+	let mut body = Vec::new();
+	for (index, &tracked) in translator.tracked.iter().enumerate() {
+		if tracked {
+			body.push(tree::Statement::Live {
+				local: LocalId(index as u32),
+				declare: true,
+				value: index < function.parameter_count,
+			});
+		}
+	}
+	body.extend(translator.block(&function.body));
+	(tree::Function { id, body }, translator)
 }
 
 /// A rounded Integer can pass through calls and aggregates. Only modules

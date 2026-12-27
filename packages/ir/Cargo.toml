@@ -6,4 +6,6 @@ edition = "2024"
 [dependencies]
 ethnum = "1.5.3"
 fa-operations = { path = "../operations" }
+fa-parallel = { path = "../parallel" }
 num-bigint = "0.4.6"
+rustc-hash = "2.1.3"

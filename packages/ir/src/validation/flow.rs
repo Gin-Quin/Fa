@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
 use std::mem;
+
+use rustc_hash::FxHashMap;
 
 use crate::{Label, LocalId, Place};
 
@@ -7,17 +8,39 @@ use crate::{Label, LocalId, Place};
 /// missing at a join if *any* incoming path gave up that field.
 #[derive(Clone, Default)]
 struct Assigned {
-	roots: HashSet<LocalId>,
+	/// One bit for each local.
+	roots: Vec<u64>,
 	missing: Vec<Place>,
 }
 
+/// The word that holds the bit of this local, and the bit.
+fn bit(local: LocalId) -> (usize, u64) {
+	(local.index() / 64, 1 << (local.index() % 64))
+}
+
 impl Assigned {
+	fn insert(&mut self, local: LocalId) {
+		let (word, bit) = bit(local);
+		if self.roots.len() <= word {
+			self.roots.resize(word + 1, 0);
+		}
+		self.roots[word] |= bit;
+	}
+
+	fn contains(&self, local: LocalId) -> bool {
+		let (word, bit) = bit(local);
+		self.roots.get(word).is_some_and(|word| word & bit != 0)
+	}
+
 	fn intersect(&mut self, incoming: &Self) -> bool {
-		let before = self.roots.len();
-		self.roots.retain(|local| incoming.roots.contains(local));
-		let mut changed = self.roots.len() != before;
+		let mut changed = false;
+		for (index, word) in self.roots.iter_mut().enumerate() {
+			let kept = *word & incoming.roots.get(index).copied().unwrap_or(0);
+			changed |= kept != *word;
+			*word = kept;
+		}
 		for field in &incoming.missing {
-			if self.roots.contains(&field.local) && !self.missing.contains(field) {
+			if self.contains(field.local) && !self.missing.contains(field) {
 				self.missing.push(field.clone());
 				changed = true;
 			}
@@ -26,7 +49,10 @@ impl Assigned {
 	}
 
 	fn remove(&mut self, id: &LocalId) {
-		self.roots.remove(id);
+		let (word, bit) = bit(*id);
+		if let Some(word) = self.roots.get_mut(word) {
+			*word &= !bit;
+		}
 		self.missing.retain(|place| place.local != *id);
 	}
 }
@@ -39,7 +65,7 @@ pub(super) struct Flow {
 	parents: Vec<Parent>,
 	assigned: Assigned,
 	/// The intersection at each loop head, refined when a back edge loses a value.
-	entries: HashMap<Label, Assigned>,
+	entries: FxHashMap<Label, Assigned>,
 	changed: bool,
 	/// No path reaches the next statement.
 	unreachable: bool,
@@ -99,7 +125,7 @@ impl Flow {
 	}
 
 	pub fn assign(&mut self, local: LocalId) {
-		self.assigned.roots.insert(local);
+		self.assigned.insert(local);
 		self.assigned.missing.retain(|place| place.local != local);
 	}
 
@@ -160,7 +186,7 @@ impl Flow {
 	}
 
 	pub fn assigned(&self, local: LocalId) -> bool {
-		self.assigned.roots.contains(&local)
+		self.assigned.contains(local)
 	}
 
 	pub fn is_reachable(&self) -> bool {

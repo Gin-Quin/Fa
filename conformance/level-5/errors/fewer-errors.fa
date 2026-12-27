@@ -32,7 +32,7 @@ async function main = () => {
 		console.log(step(1) catch error => -1)
 	}
 	console.log(pick(false)(7) catch error => -1, pick(true)(7) catch error => -1)
-	-- tasks: an array, a field, a parameter, a returned value
+	-- a task in an array, in a field, given as a parameter and returned
 	mutable tasks: Array<Task<Integer> throws Failure> = []
 	tasks.push(start compute(1))
 	tasks.push(start fail(2))

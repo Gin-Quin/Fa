@@ -391,6 +391,22 @@ A later read counts through an alias, and through a [closure that borrowed the p
 
 A type that contains resources gets one generated destructor, `%cleanup`, which calls the destructor of the type and then those of its fields from the last to the first. An insertion in a table of resources calls a generated `%put`, which also destroys the row that the table does not keep. A recursive type schedules its children with `defer_child`, so the depth of a value never uses the stack of the engine.
 
+**An `await`** takes the task from its place. The builder borrows the handle, waits, then reads its outcome. The pass treats this read as the move of the whole place, which stays where it is.
+
+**The end of a scope.** A block that ends with the declaration of an owner [drops the locals that the lowering flattened into it](../packages/lowering/src/ownership/cleanup.rs) before this owner starts to exist.
+
+### Loans of tasks
+
+A task uses the places that its start lent to it until it ends. A [second pass](../packages/lowering/src/ownership/loans/mod.rs) follows the tasks through the assembled program, when every function has its final code. It reports `REF013` for a use that conflicts with a pending task and `CONC018` for a task that can last longer than a place that it uses. A program that starts no task skips it.
+
+- **The state** before each statement gives, for each owner, the loans of the tasks that it can hold. A loan is a place with its fields, whether the task changes it, and the statement where it began. A task moves with its loans. A record or a collection adds up those of its parts.
+- **A task ends** when its owner is dropped or replaced, or when the code awaits or cancels it. A place that can hold several tasks keeps the loans of all of them, because one end does not say which task it was.
+- **A summary** describes each function to its callers: which arguments the tasks of its result use, which ones it leaves in a parameter or in a module value, and what it changes. The pass repeats each function until no summary grows, so recursive functions need no declaration.
+- **An unknown function**, called through a value, can keep every task that it receives and lend every argument to the task that it gives.
+- **Two tasks can read the same place.** Two tasks that change it conflict, and so does one that changes what the other reads. The values of the modules that both change by name are the exception: each turn sees the current value.
+
+The errors stand at the statement that conflicts, with a note at the start of the task. The sites of the statements come from the notes of the builder. A function that came from an earlier build or from another part of the build has none: the pass then answers with an empty list, and the [driver](../packages/driver/src/project.rs) checks everything again to place the error.
+
 ## 6. Tests
 
 A test is a Fa program and the IR text expected for it, for one target. The program reports no diagnostic but the ones it announces, like `-- warning: W-DO-2` on a statement never reached. The harness also checks that every result passes the validator, on every program the checker accepts in its own cases and in the [conformance programs](../conformance/README.md).

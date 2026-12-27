@@ -184,7 +184,7 @@ Each file sees the same storage, whether a write changes a field or replaces the
 export function = (x: Integer, y: Integer) => x + y
 ```
 
-Level 5 adds `export async function` for asynchronous functions.
+`export async function` declares an [asynchronous function](/advanced/concurrency).
 
 ```fa planned
 use { HttpError } = std.http
@@ -344,7 +344,7 @@ export function = (n: Integer): String => {
 }
 ```
 
-The same rule applies to an anonymous `export mutable` value and a type that refers to itself. These examples also use references, mutation effects and pools, planned for later levels.
+The same rule applies to an anonymous `export mutable` value and a type that refers to itself. These examples also use pools, planned for level 7.
 
 ```fa planned
 -- in "people.fa"
@@ -378,7 +378,7 @@ These are all the forms of `export`:
 | `export mutable = value`, `export mutable: Type = value` | a value that every file can modify |
 | `export function = ...`, `export function = <Item>(...) => ...` | a function, generic or not |
 | `export predicate = (x: Integer) => x > 0` | a [predicate](/functions/contracts#predicates), possibly generic |
-| `export async function = ...` | an asynchronous function (level 5) |
+| `export async function = ...` | an asynchronous function |
 | `export type = ...`, `export type<First, Second> = ...` | a type, generic or not |
 | `export namespace = { ... }` | a namespace |
 
@@ -450,7 +450,7 @@ export namespace = {
 
 Every file sees the **prelude**, the names the compiler provides. It comes last in [name lookup](#name-lookup).
 
-This table describes the full language. Tasks and cancellation arrive at level 5, subscriptions at level 6 and pools, columnars, foreign types and static configuration at level 7. The `std` APIs below are planned.
+This table describes the full language. Subscriptions arrive at level 6 and pools, columnars, foreign types and static configuration at level 7. The `std` APIs below are planned, except `std.time.sleep`.
 
 | Kind | Names |
 | --- | --- |
@@ -578,7 +578,7 @@ export function = (arguments: Array<String>): Integer => {
 
 The compiler infers the `mutates` and `invalidates` effects of the entry function, standalone statements and tests.
 
-Level 5 will allow the entry function to use `await`.
+An `async` entry function can use `await`.
 
 ```fa planned
 -- application/main.fa

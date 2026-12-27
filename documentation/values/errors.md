@@ -40,7 +40,7 @@ A `throw` transfers its error to the handler or caller. Storing an error follows
 
 Under the [ownership rules](/advanced/memory-management#unique-values), an error payload cannot own a unique value. This includes a `Task`, a resource with `destroy`, a built-in lifetime owner such as a `TcpStream` or a `Subscription`, and a value owning one through its fields, tuples, optionals, unions or collections. The compiler reports `MEM005` on the member's payload. The same rule applies at each concrete instantiation of a generic payload. Copies of shared synchronization handles (`Mutex`, `Channel` and the atomics) share the same handle and are allowed.
 
-```fa planned
+```fa
 type Failure = Errors { Bad = { task: Task<Integer> } } -- error: MEM005
 ```
 
@@ -172,7 +172,7 @@ The set is exact down to each variant. With `type E = Errors { Bad, Other }`, a 
 
 ### Errors in function values
 
-A function type gives the set of errors a stored function is allowed to throw. A value of type `(x: Integer) => Integer` satisfies `(x: Integer) => Integer throws E`. The same rule applies in variables, collection items, fields, arguments and return values. For planned asynchronous operations, `Task<T>` satisfies `Task<T> throws E`.
+A function type gives the set of errors a stored function is allowed to throw. A value of type `(x: Integer) => Integer` satisfies `(x: Integer) => Integer throws E`. The same rule applies in variables, collection items, fields, arguments and return values. A [fresh](/advanced/concurrency#cancelling-a-task) `Task<T>` satisfies `Task<T> throws E`.
 
 Calls through a function value use its visible type. In this example, `score` must propagate or handle `ScoreError` even if the caller passes a function that always succeeds.
 
@@ -231,9 +231,9 @@ function printScore = () => {
 
 Write `try loadScore()`. Fa has no postfix `?` operator for propagating errors.
 
-With the planned asynchronous functions, write `try` before `await`.
+With [asynchronous functions](/advanced/concurrency), write `try` before `await`.
 
-```fa planned
+```fa
 let user = try await fetchUser(id)
 ```
 

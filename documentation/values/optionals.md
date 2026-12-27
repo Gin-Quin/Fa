@@ -167,7 +167,7 @@ show(none)                            -- none none
 
 A method that can fail still needs `try` or `catch` when called through `?.`. Only a present receiver can trigger that failure. See [errors](/values/errors).
 
-With the planned [asynchronous calls](/advanced/concurrency), `start user?.load()` has type `Task<Result>?`. An absent receiver skips the task, arguments and defaults. Handle absence before using or awaiting that task. A detached optional start does nothing when absent. `await user?.load()` awaits the call only when present and yields `Result?`.
+With [asynchronous calls](/advanced/concurrency), `start user?.load()` has type `Task<Result>?`. An absent receiver skips the task, arguments and defaults. Handle absence before using or awaiting that task. A detached optional start does nothing when absent. `await user?.load()` awaits the call only when present and yields `Result?`.
 
 Using `?.` on a required value is an error. A safe call to a method that returns nothing can only be a statement.
 

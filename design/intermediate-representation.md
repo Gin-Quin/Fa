@@ -762,7 +762,7 @@ The last row looks at who started whom, through tasks that have ended too, becau
 
 #### The end of a program
 
-A **detached** task has no handle: `start f(a)` as a statement. `defer_drain()` opens the body of an async entry. At each exit of its outer block, it waits for all the detached tasks, including those they start meanwhile. The lowering repeats it after each registration of the outer block, so no module value is destroyed while a detached task can read it. The first drain that ends makes `task.is_closing` true.
+A **detached** task has no handle: `start f(a)` as a statement. `defer_drain()` opens the body of an async entry. At each exit of its outer block, it waits for all the detached tasks, including those they start meanwhile. The entry gets its turn when the last one has ended. It then [counts again](../conformance/ir/level-5/drain-again.ir), because another task can have started one before this turn, and waits again if there is one. The lowering repeats it after each registration of the outer block, so no module value is destroyed while a detached task can read it. The first drain that ends makes `task.is_closing` true.
 
 Each run of an entry or of a test has its own queues and its own count of detached tasks. A task that still has a handle at the end is cancelled by the drop of this handle.
 

@@ -5,7 +5,7 @@
 Declare a named function with `function`. A [predicate](/functions/contracts#predicates) gives a name to a condition.
 
 :::tip
-The compiler supports functions, methods, function values, generic calls, `throws` and [contracts](/functions/contracts) across files. The rules below for `async`, `requires`, `mutates`, `invalidates` and references describe later levels.
+The compiler supports functions, methods, function values, generic calls, `async`, `throws`, [contracts](/functions/contracts), requirements and the effects below across files.
 :::
 
 ```fa
@@ -734,7 +734,7 @@ type Reset = (player: Player) => Void mutates player
 
 Asynchronous function types also carry the `async` modifier.
 
-```fa planned
+```fa
 type Handler = async (request: Request) => Response
 ```
 

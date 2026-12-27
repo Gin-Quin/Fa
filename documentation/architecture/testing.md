@@ -19,7 +19,7 @@ fa test library/math.test.fa  # <-- run a single file
 ```
 
 :::note
-Bun runs synchronous tests, including tests with `provide` and automatic cleanup. Watch mode (`fa test --watch`), coverage, other targets, asynchronous tests and compile-time tests are planned.
+Tests run on Bun or as a native executable, including tests that wait, use `provide` or own resources. Watch mode (`fa test --watch`), coverage, other targets and compile-time tests are planned.
 :::
 
 ## Writing a test
@@ -185,7 +185,7 @@ test "a new user is active" {
 
 A test body is an asynchronous context, like the body of an `async function`: it can use `await`, without any special syntax:
 
-```fa planned
+```fa
 test "fetches a profile" {
 	let profile = try await folder.loadProfile(42)
 

@@ -338,7 +338,7 @@ console.log(checked(4)) -- 4
 
 - A [composition](/functions/function-composition) keeps the first step's preconditions. Check every later step at composition time using the preceding result type and guarantees, just as in a wrapper. Reject a step whose preconditions cannot be proved. Export the last step's guarantees that refer only to its result. Check a slice again as a fresh composition.
 - With [partial application](/functions/defining-functions#partial-application-with-with), substitute bound literals in the clauses. Discharge a precondition on bound arguments alone at binding time. Keep conditions on remaining parameters. Drop guarantees that would need a hidden capture. Reject any remaining precondition that needs such a capture. A wrapper can perform the check at call time.
-- An adapter can forget guarantees. It must still prove every precondition from its own inputs. The same rule will apply to asynchronous callbacks and foreign function pointers.
+- An adapter can forget guarantees. It must still prove every precondition from its own inputs. The same rule applies to asynchronous callbacks and will apply to foreign function pointers.
 
 :::implementation
 ## Implementation details

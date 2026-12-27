@@ -37,7 +37,7 @@ The checker reports a construct outside the current [language level](compiler-ar
 
 [Section 7](#7-level-2) describes the additional scopes, generic declarations, methods, function values, patterns, maps and sets. The level tables describe successive additions. A restriction that a later section lifts applies only to the earlier subset.
 
-A `use` alias can select a namespace or a declaration. [Section 8](#8-level-3) covers references, effects, requirements and recursive types. Tasks, `await` and `start` require level 5. Reactive constructs require level 6. Pools, foreign declarations, `static` and general compile-time calls with `@` require level 7.
+A `use` alias can select a namespace or a declaration. [Section 8](#8-level-3) covers references, effects, requirements and recursive types, and [section 9](#9-level-5) tasks, `await` and `start`. Reactive constructs require level 6. Pools, foreign declarations, `static` and general compile-time calls with `@` require level 7.
 
 ### 2.3 Range analysis
 
@@ -1951,3 +1951,65 @@ A conditional can give a resource of which its reader sees only some fields. The
 | `MEM001` | A recursive type has no finite value. |
 | `MEM002`, `MEM003`, `MEM004` | A value is used after its move, a unique value would be copied, or a structure needs an explicit `copy`. |
 | `MEM005` | An error carries a unique value. |
+
+## 9. Level 5
+
+The [documentation](../documentation/advanced/concurrency.md) gives the rules for the user, and [section 3.5 of the IR](intermediate-representation.md#35-tasks) the turns and the cancellation. The checker decides which calls wait, what each task receives and which errors its outcome has. The places that a task uses until it ends belong to a [later pass](lowering.md#loans-of-tasks), once each function has its final code.
+
+### Async functions and `await`
+
+`async` is a part of a signature and of a function type. A function that never waits [satisfies an async type](../conformance/level-5/await/function-types.fa), and the reverse is `FN063`: a call through the type would block without saying so. A lambda is async when its expected type is.
+
+`await` [marks the calls](../packages/checker/src/tasks.rs) that give its operand: the call itself, or the one of each branch when the receiver is optional or has several types. A call that no `await` marks blocks. An async code is a function, a lambda, a `start do` block, a test or the top level of an entry. Anywhere else, `await` is `CONC014`. An operand that never waits is `CONC015`.
+
+The `await` of a task names it, waits, then takes its outcome. The task leaves its place [without a move](lowering.md#5-ownership), so a field or a variable can be awaited too, and a later use is `MEM002`. A task that belongs to someone else can't be awaited: a loop variable, a borrowed parameter, a module value read by a function.
+
+### Fresh tasks
+
+An `await` can fail with `Cancelled` unless the task is [fresh](../packages/checker/src/tasks/fresh.rs): this code made it and nothing cancelled it. The body remembers which locals hold fresh tasks only. A `mutable` local never does. A collection does while each task stored in it is fresh. A [function that gives fresh tasks only](../conformance/modules/level-5/returned-tasks) tells it to its callers, except in a recursive group. A task of the top level that a function names is received, since this function can cancel it.
+
+### What a task receives
+
+`start` [evaluates its operands](../packages/checker/src/tasks/starts.rs) in the caller, including the omitted defaults. The errors of this part are those of the `start` expression, and those of the call go to the type of the task. The task then starts the function itself when it can receive every operand as it is and give the same outcome. Otherwise the checker writes a function for what is left of the call: the conversion of the result, a call through `?.`, the choice of a method, a closure to build, or a computed value that the task owns.
+
+| Argument | Kept task | Detached task |
+| --- | --- | --- |
+| A number, a Boolean, a text, an enumeration | A copy | A copy |
+| A named structure or resource | Lent by place | Moves or needs `copy` |
+| A computed value | Owned by the task | Owned by the task |
+| A parameter that the function changes | Lent for writing, whatever its type | A unique value moves. Another one is `REF021`, because the change would be lost. |
+| A reference into another argument, a requirement | Lent | `CONC017` |
+
+A detached task handles its own errors (`CONC016`).
+
+### Who owns an argument
+
+A parameter whose written type holds a task [owns its argument](../packages/checker/src/access/taken.rs), unless the function changes it with `mutates`. The positions are a part of the interface of the function. A conversion between two function types that disagree is `E-TYPE-1`, and a lambda takes the owners of its expected type. A type argument never changes who owns a parameter, even through an alias: `(value: Item) => Void` borrows when `Item` is a task. The methods of collections lend their items to a callback, except `reduce`, whose callback owns the accumulator.
+
+A call that takes an owner can't lend a part of it to another argument (`REF013`), nor to the code of a function given to the same call (`MEM002`).
+
+### Module values while a body waits
+
+Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). Which values change is only known once every function is checked, so the top level checks these uses last.
+
+A loop of an async function gives its turn at each round with `task.turn()`. A loop over a module value that can change keeps the thread, and so does a loop of the top level.
+
+### Combined tasks and conversions
+
+`Task.all`, `Task.any` and `Task.settled` are [written in the checked program](../packages/checker/src/tasks/combined.rs): a function takes the tasks, waits with `task.first` or `task.first_failed`, and builds its result. It runs as a task that owns the others, so its end cancels those that still run. The engines have nothing to know about them.
+
+Two task types convert only when they are the same. A fresh task can also become a task of a wider type: another task owns it, waits for it and gives its outcome. An array of tasks never converts.
+
+### Diagnostics of level 5
+
+| Code | Cause |
+| --- | --- |
+| `CONC014` | `await` in code that can't wait |
+| `CONC015` | `await` of a call that never waits, or of a value that is not a task |
+| `CONC016` | A detached task that can fail |
+| `CONC017` | A detached task that would use a place, a reference or a requirement of its starter |
+| `CONC018` | A task that can last longer than a place that it uses |
+| `FN063` | An async function where the type says that calls don't wait |
+| `REF012` | A loop that waits over a module value that other tasks can change |
+| `REF013` | A use that conflicts with a pending task, or a module value lent to code that waits |
+| `E-STR-12` | The text of a task |

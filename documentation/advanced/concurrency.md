@@ -12,6 +12,8 @@ Fa gives you three tools, each suited to a different kind of work:
 - **parallel iterations**, for work that computes,
 - **workers**, for long-running background tasks with their own state.
 
+Async functions, tasks and cancellation work today, on Bun and in native executables, with `sleep` of `std.time` to wait. The rest arrives at level 7 of the compiler: parallel iterations, workers, channels, mutexes, atomics, and the network and file system of `std`.
+
 Since Fa compiles to native code, WebAssembly and JavaScript, some of these tools are only available on specific targets (see [what each target supports](#what-each-target-supports)).
 
 Tasks started with `start` all run on the thread that started them, one at a time, as in JavaScript: they take turns at each `await`. Threads only come from [workers](#2-workers) and [parallel iterations](#1-parallel-iterations).
@@ -24,7 +26,7 @@ One of Fa's most powerful features is its **colorless async** design. Unlike man
 
 Colored async functions divide code in two: an asynchronous function can only be awaited from another asynchronous function, which forces developers to write two versions of the same function, one synchronous and one asynchronous. This leads to code duplication and increased complexity.
 
-Fa handles this natively: the compiler generates the synchronous and/or the asynchronous version of an `async` function, depending on how it is called.
+Fa handles this natively: you write an `async` function once, and each caller chooses whether to wait for it or to block.
 
 ### Defining async functions
 
@@ -39,7 +41,7 @@ async function fetchData = (url: String): Response throws HttpError => {
 }
 ```
 
-Only `async` functions have two versions. A function without `async` is always synchronous: when it calls an `async` function without `await`, it blocks. To let a caller suspend instead of blocking, make it `async` too: `async` goes up the call chain as far as you want the code to suspend, and no further.
+A function without `async` is always synchronous: when it calls an `async` function without `await`, it blocks. To let a caller suspend instead of blocking, make it `async` too: `async` goes up the call chain as far as you want the code to suspend, and no further.
 
 ### Calling async functions
 
@@ -74,7 +76,7 @@ The rules:
 - `await` is only allowed in an **async context**: the body of an `async function`, an async lambda, a `start do` block, a test, and the top level of a standalone file.
 - `await` takes a call of an `async` function, or a `Task` value. Awaiting a call of a function that isn't `async` is an error: call it directly.
 - `start` takes any call, `async` or not, or a `do` block. A started task does not run right away: it starts when the current code waits (an `await` whose result isn't ready yet) or returns to the event loop. Other tasks *may* run at any `await`, and *do* run when the code actually waits: an awaited call that finishes without waiting is a plain call.
-- A **blocking call** runs the synchronous version of the function. While it runs, every `await` inside it blocks, and every `start` runs its call to the end right away and gives a finished task. The whole thread is blocked, including the other tasks of the thread. Awaiting, inside a blocking call, a task that was started outside of it is an error, since that task needs the thread the call blocks.
+- A **blocking call** keeps the thread until the function ends. While it runs, every `await` inside it blocks, and every `start` runs its call to the end right away and gives a finished task. The whole thread is blocked, including the other tasks of the thread. A task that was started outside of the call and still runs needs that thread: awaiting it inside the call stops the program.
 
 `start` also accepts a block, to run several statements in the background. A [`start do`](/control-flow/do#start-do) block is an async context, in any function:
 
@@ -164,7 +166,7 @@ A task is **structured**:
 - A task can't be copied: assigning it, passing it to `Task.all`, storing it in a collection or sending it through a `Channel` moves it, and the previous name can't be used anymore.
 - `await task` waits for the result and consumes the task.
 - **Leaving its scope cancels a task and waits for it.** A task that is still running when the value holding it is destroyed is cancelled, so nothing keeps running unnoticed.
-- A `start` whose task is not kept (a `start` statement) is **detached**: it runs to its end, independently of the scope that started it. Since nobody awaits it, it can't have `throws` (handle its errors with `catch` inside), and like an [escaping closure](/functions/defining-functions#closures), it owns its arguments and captures under the [storage rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles): ordinary values copy, collections move at last use or require explicit `copy`, and unique captures are forbidden (`MEM003`). It owns values, never the starter's places: it can't be given an argument for a reference parameter (`item: Item in items`, `CONC017`: keep the task and await it, or declare the parameter without `in`). So it uses no local value and no requirement, nor owns a task that does (`start relay(start upload(local))`, or `start relay(task)` with `task` started on `local`: the task given moves into it with what it uses, `CONC017`), and doesn't reserve the module-level values it modifies: other code sees its changes after each `await`. Since it changes its own copies, a place given to a parameter its function changes (`start bump(counter)`, `bump` declaring `mutates counter`; a method's `mutates self` receiver too) is refused, the change would be lost (`REF021`): keep the task and await it, or give it its own value (`start bump(copy counter)`); a unique value moves into the task and a `Mutex` or `Channel` is shared, so both are accepted. The program waits for its detached tasks before it exits.
+- A `start` whose task is not kept (a `start` statement) is **detached**: it runs to its end, independently of the scope that started it. Since nobody awaits it, it can't have `throws` (handle its errors with `catch` inside), and like an [escaping closure](/functions/defining-functions#closures), it owns its arguments and captures under the [storage rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles): ordinary values copy, collections move at last use or require explicit `copy`, and a unique value moves in whole: the task destroys it at its end. It owns values, never the starter's places: it can't be given an argument for a reference parameter (`item: Item in items`, `CONC017`: keep the task and await it, or declare the parameter without `in`), nor capture a reference to a value it doesn't copy. So it uses no local value and no requirement, nor owns a task that does (`start relay(start upload(local))`, or `start relay(task)` with `task` started on `local`: the task given moves into it with what it uses, `CONC017`), and doesn't reserve the module-level values it modifies: other code sees its changes after each `await`. Since it changes its own copies, a place given to a parameter its function changes (`start bump(counter)`, `bump` declaring `mutates counter`; a method's `mutates self` receiver too) is refused, the change would be lost (`REF021`): keep the task and await it, or give it its own value (`start bump(copy counter)`); a unique value moves into the task and a `Mutex` or `Channel` is shared, so both are accepted. The program waits for its detached tasks before it exits.
 
 After all detached tasks finish, the program destroys its module values. Starting a detached task during this cleanup stops the program, even when a function called by `destroy` starts it. Start the task earlier, while the module values it may need are still alive. A local value destroyed before cleanup can still start a detached task.
 
@@ -238,7 +240,7 @@ async function main = () => {
 }
 ```
 
-A value computed in the call belongs to the started task, so a task that task hands back can't use it: `start pass(Point { x = seed, y = 2 })` is an error when the task `pass` returns may use its parameter (declare the point first); a literal (`Point { x = 1, y = 2 }`) belongs to the program.
+A value written in the call belongs to the started task, so a task that task hands back can't use it: `start pass(Point { x = 1, y = 2 })` is an error when the task `pass` returns may use its parameter (declare the point first).
 
 A task ends with the longest-lived value that may hold it, not with the name it was first given: a task stored into a collection declared outside its block keeps using its values after the block, until the collection is destroyed or the task is awaited:
 
@@ -258,7 +260,7 @@ A function that returns a task using its parameters lends that task its argument
 
 A task given to a function that only awaits or cancels it ends in the call: the result of the call doesn't hold it, nor what it uses. A task given otherwise (returned, stored, given on) may be held by the result. A function that keeps a task it is given where its caller can't see it (through a `Mutex`, into a `Channel`, to a function value, to a detached `start`) may keep it anywhere: the task can't use the values of the caller's function (`push(channel, start upload(scores))` is an error when `scores` is a local; give the task values it owns).
 
-An `await` or a `cancel()` ends the task its operand certainly gives: a name that may hold either of two tasks (`let either = if flag { first } else { second }`, or a task assigned again in a branch) ends neither. Cancelling one field releases the record’s borrows only when no other field of the original result can hold a task. Awaiting a task whose value may be a task (a `Task<Task<Integer>>`, or a `Task<Item>` in a generic function) ends nothing: the task it gives still uses what the first one was given, until it ends in turn.
+An `await` or a `cancel()` ends the task its operand certainly gives: a name that may hold either of two tasks (`let either = if flag { first } else { second }`, or `current = first` in a branch) ends neither `first` nor `second`. Assigning a new task to a variable cancels the one it held, which then uses nothing. Cancelling one field releases the record’s borrows only when no other field of the original result can hold a task. Awaiting a task whose value may be a task (a `Task<Task<Integer>>`, or a `Task<Item>` in a generic function) ends nothing: the task it gives still uses what the first one was given, until it ends in turn.
 
 ```fa
 function startUploading = (scores: Array<Integer>): Task<Void> => start uploadScores(scores)
@@ -315,7 +317,9 @@ let outcomes = await Task.settled(tasks)    -- the outcome of every task, errors
 | `Task.any` | `Task<T> throws E` | the result or the error of the first task to finish; the other tasks are cancelled |
 | `Task.settled` | `Task<Array<T \| E>>` | never fails: each outcome is a result or an error, checked with `is` |
 
-A cancelled input counts as an error. Add `Cancelled` to `E` unless the compiler can prove the inputs are fresh. A literal of [fresh tasks](#cancelling-a-task) qualifies, as does a local array built from one by pushing only fresh tasks. A collection received as an argument or returned by a call may contain a cancelled task. With `Task.settled`, cancellation appears in that task's position in the result.
+A cancelled input counts as an error. Add `Cancelled` to `E` unless the compiler can prove the inputs are fresh. A literal of [fresh tasks](#cancelling-a-task) qualifies, as do a local array built from one by pushing only fresh tasks and the result of a function whose tasks are all fresh. A collection received as an argument may contain a cancelled task. With `Task.settled`, cancellation appears in that task's position in the result.
+
+When the tasks give no result (`Task<Void>`), `Task.all` gives a `Task<Void>`, and `Task.settled` gives `none` for each success.
 
 `Task.all` and `Task.settled` return an empty array for an empty input. `Task.any` throws `Cancelled` in that case, so handle it unless the compiler can also prove that the array is nonempty.
 
@@ -332,7 +336,9 @@ async function loadPage = (): Array<Response> throws HttpError => {
 
 ### Synchronous programs
 
-A program that never starts a task nor awaits something that may wait doesn't need an event loop: the compiler builds it as one blocking call of its entry, with only the synchronous version of its functions. When the `asynchronous` option of the [build configuration](/architecture/configuration#build) is not set, the compiler decides from the program itself:
+This option is planned: today each program is built with what it uses, so a program that starts no task and never waits has no event loop.
+
+A program that never starts a task nor awaits something that may wait doesn't need an event loop: the compiler builds it as one blocking call of its entry. When the `asynchronous` option of the [build configuration](/architecture/configuration#build) is not set, the compiler decides from the program itself:
 
 - a program that starts a task (`start`), or awaits a call that may wait (a timer, the network, a channel, a mutex, a worker), is asynchronous;
 - a program whose `async` functions never wait (`async function main` that only computes) is not.

@@ -461,9 +461,9 @@ A function is named by its `function` declaration only, generic or not, so there
 
 ### Async generic lambdas
 
-Async functions and tasks are planned for level 5. The `async` keyword precedes `function` in a declaration. It precedes the generic parameters in a lambda or function type.
+The `async` keyword of an [async function](/advanced/concurrency) precedes `function` in a declaration. It precedes the generic parameters in a lambda or function type.
 
-```fa planned
+```fa
 async function fetchAll = <Item>(urls: Array<String>): Array<Item> => ...
 
 function forEach = (

@@ -1,3 +1,4 @@
+-- Cancelling the only task of a record frees its places. The other fields keep theirs.
 type Pair = { first: Task<Integer>, second: Task<Integer> }
 async function count = (values: Array<Integer>): Integer => values.length
 function spawnPair = (values: Array<Integer>): Pair => Pair {

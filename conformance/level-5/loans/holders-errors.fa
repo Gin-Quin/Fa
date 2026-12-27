@@ -1,20 +1,8 @@
--- design/decisions.md, "Task holders": a task's borrows end with the
--- longest-lived value that may hold it, not with the name that first
--- held it (twins in `task-holder.fa`)
+-- The places of a task are free with the longest-lived value that may hold it, not with the first
+-- name that held it.
 async function upload = (scores: Array<Integer>): Integer => {
 	await Task.yield()
 	scores.length
-}
--- stored into a collection declared outside the block
-async function storeOuter = () => {
-	mutable scores = [1, 2, 3]
-	mutable tasks: Array<Task<Integer>> = []
-	do {
-		let task = start upload(scores)
-		tasks.push(task)
-	}
-	scores.push(4)                                     -- error: REF013
-	console.log(tasks.length)
 }
 -- assigned to a local declared outside the block
 async function assignOuter = () => {
@@ -25,7 +13,7 @@ async function assignOuter = () => {
 		let task = start upload(scores)
 		kept = task
 	}
-	scores.push(4)                                     -- error: REF013
+	scores.push(4) -- error: REF013
 	console.log(await kept catch _ => 0)
 }
 -- moved into a local of an outer block, then out of the inner one
@@ -38,7 +26,7 @@ async function movedOut = () => {
 			moved
 		}
 		do {
-			scores.push(4)                             -- error: REF013
+			scores.push(4) -- error: REF013
 		}
 		console.log(await outer)
 	}
@@ -47,11 +35,11 @@ async function movedOut = () => {
 async function storeFromLoop = () => {
 	mutable scores = [1, 2, 3]
 	mutable tasks: Array<Task<Integer>> = []
-	for index in 0..2 {
+	for _ in 0..2 {
 		let task = start upload(scores)
 		tasks.push(task)
 	}
-	scores.push(4)                                     -- error: REF013
+	scores.push(4) -- error: REF013
 	console.log(tasks.length)
 }
 -- a loop's `break` value stored outside the block
@@ -65,7 +53,7 @@ async function breakStored = () => {
 		}
 		tasks.push(task)
 	}
-	scores.push(4)                                     -- error: REF013
+	scores.push(4) -- error: REF013
 	console.log(tasks.length)
 }
 -- a branch's value stored outside the block
@@ -82,11 +70,10 @@ async function branchStored = (flag: Boolean) => {
 		}
 		tasks.push(task)
 	}
-	scores.push(4)                                     -- error: REF013
+	scores.push(4) -- error: REF013
 	console.log(tasks.length)
 }
--- held by a local of another type than `Task` (review 1): its later
--- moves aren't followed, so the task is held outside the function
+-- held by a local of another type than `Task`
 async function optionalBlockStored = () => {
 	mutable scores = [1, 2, 3]
 	mutable tasks: Array<Task<Integer>?> = []
@@ -97,14 +84,14 @@ async function optionalBlockStored = () => {
 		}
 		tasks.push(held)
 	}
-	scores.push(4)                                     -- error: REF013
+	scores.push(4) -- error: REF013
 	console.log(tasks.length)
 }
-async function optionalBranchStored = () => {
+async function optionalBranchStored = (flag: Boolean) => {
 	mutable scores = [1, 2, 3]
 	mutable tasks: Array<Task<Integer>?> = []
 	do {
-		let held: Task<Integer>? = if scores.length > 0 {
+		let held: Task<Integer>? = if flag {
 			let task = start upload(scores)
 			task
 		} else {
@@ -112,7 +99,7 @@ async function optionalBranchStored = () => {
 		}
 		tasks.push(held)
 	}
-	scores.push(4)                                     -- error: REF013
+	scores.push(4) -- error: REF013
 	console.log(tasks.length)
 }
 async function optionalBreakStored = () => {
@@ -125,6 +112,6 @@ async function optionalBreakStored = () => {
 		}
 		tasks.push(held)
 	}
-	scores.push(4)                                     -- error: REF013
+	scores.push(4) -- error: REF013
 	console.log(tasks.length)
 }

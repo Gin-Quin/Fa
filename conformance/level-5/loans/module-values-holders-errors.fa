@@ -1,3 +1,5 @@
+-- A call that stores a task in an argument or in its receiver keeps the module values that the task
+-- changes, until the holder ends.
 mutable total = 0
 async function increment = () mutates total => { total += 1 }
 function add = (tasks: Array<Task<Void>>): Void mutates tasks, total => {
@@ -12,7 +14,7 @@ async function keptInArgument = () mutates total => {
 	mutable tasks: Array<Task<Void>> = []
 	add(tasks)
 	console.log(total) -- error: REF013
-	total = 3          -- error: REF013
+	total = 3 -- error: REF013
 }
 
 async function keptInReceiver = () mutates total => {

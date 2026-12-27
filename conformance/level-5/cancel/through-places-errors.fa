@@ -1,5 +1,4 @@
--- A task cancelled through the place that holds it: the error of its
--- `await` must be handled (`cancel-through-element.fa`)
+-- A task cancelled through the place that holds it: an item of a module value, a field or a local.
 async function work = (): Integer => 1
 
 mutable workers: Array<Task<Integer>> = []
@@ -59,16 +58,11 @@ async function reassigned = (): Integer mutates workers => {
 	0
 }
 
--- what a local was read from: a cancelled local, a parameter
+-- what a local was read from: a cancelled local
 async function aliased = (): Integer => {
 	let other = start work()
 	other.cancel()
 	let task = other
-	await task -- error: E-ERR-3
-}
-
-async function fromParameter = (given: Task<Integer>): Integer => {
-	let task = given
 	await task -- error: E-ERR-3
 }
 

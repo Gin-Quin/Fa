@@ -1,0 +1,26 @@
+-- A function with a requirement can detach a task that does not use it. A task that uses it is
+-- kept.
+type Logger = { prefix: String }
+async function compute = (value: Integer): Integer => {
+	await Task.yield()
+	value * 2
+}
+async function announce = (): String requires logger: Logger => logger.prefix
+async function finish = (label: String, task: Task<Integer>) => console.log(label, await task catch _ => -1)
+async function run = () requires logger: Logger => {
+	start finish("computed", start compute(3))
+	let prefix = logger.prefix
+	start do { console.log("copied", prefix) }
+	let kept = start announce()
+	console.log("kept", await kept)
+}
+
+do {
+	provide Logger = Logger { prefix = "log" }
+	await run()
+}
+console.log("end")
+-- prints: copied log
+-- prints: kept log
+-- prints: end
+-- prints: computed 6

@@ -23,3 +23,12 @@ async function cancelled = (): Array<Integer> => {
 	task.cancel()
 	await Task.all([task, start compute(2)]) -- error: E-ERR-3
 }
+async function item = (): Integer => {
+	let tasks = [start compute(1), start compute(2)]
+	tasks[0].cancel()
+	await Task.any(tasks) -- error: E-ERR-3
+}
+async function empty = (): Integer => {
+	let tasks: Array<Task<Integer>> = []
+	await Task.any(tasks) -- error: E-ERR-3
+}

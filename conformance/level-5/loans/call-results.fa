@@ -1,6 +1,4 @@
--- design/decisions.md, "Task borrows: call outputs": a task given to a call,
--- or made by it, goes where the call's outputs go (refusals in
--- `task-call-outputs-errors.fa`)
+-- The task that a call gives uses the arguments that the function can lend to it, and no other.
 async function upload = (scores: Array<Integer>): Integer => {
 	await Task.yield()
 	scores.length
@@ -18,7 +16,7 @@ async function wrapped = (): Integer => {
 	values.push(4)
 	result + values.length
 }
-console.log(await wrapped())                           -- prints: 8
+console.log(await wrapped()) -- prints: 8
 -- a callback making no task borrows nothing
 async function callbackNumbers = (): Integer => {
 	mutable rows = [1, 2]
@@ -26,7 +24,7 @@ async function callbackNumbers = (): Integer => {
 	rows.push(3)
 	doubled.length + rows.length
 }
-console.log(await callbackNumbers())                   -- prints: 5
+console.log(await callbackNumbers()) -- prints: 5
 -- a task made through a function value, awaited before the write
 async function throughValue = (): Integer throws Cancelled => {
 	mutable scores = [1, 2, 3]
@@ -36,7 +34,7 @@ async function throughValue = (): Integer throws Cancelled => {
 	scores.push(4)
 	length + scores.length
 }
-console.log(await throughValue() catch _ => 0)                   -- prints: 7
+console.log(await throughValue() catch _ => 0) -- prints: 7
 -- a callback's tasks awaited before the write
 async function callbackAwaited = (): Integer => {
 	mutable rows = [[1], [2, 3]]
@@ -44,7 +42,7 @@ async function callbackAwaited = (): Integer => {
 	rows.push([4])
 	lengths.sum() + rows.length
 }
-console.log(await callbackAwaited())                   -- prints: 6
+console.log(await callbackAwaited()) -- prints: 6
 -- a local function's task over its parameter
 async function localParameter = (): Integer => {
 	mutable owner = [1, 2]
@@ -53,7 +51,7 @@ async function localParameter = (): Integer => {
 	owner.push(3)
 	length + owner.length
 }
-console.log(await localParameter())                    -- prints: 5
+console.log(await localParameter()) -- prints: 5
 -- a callback given copies (numbers) borrows nothing of its receiver
 async function uploadPage = (index: Integer): Integer => {
 	await Task.yield()
@@ -64,4 +62,4 @@ async function callbackCopies = (): Integer => {
 	let pages = await Task.all(tasks) catch _ => []
 	pages.sum()
 }
-console.log(await callbackCopies())                    -- prints: 30
+console.log(await callbackCopies()) -- prints: 30

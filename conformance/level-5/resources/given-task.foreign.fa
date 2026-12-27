@@ -1,8 +1,4 @@
--- file: main.foreign.fa
--- A temporary task given to a parameter that owns it moves into the call
--- with what it borrows (design/decisions.md, owned-temporary-borrows): the
--- call's task is awaited inside the scope of what the temporary borrows
--- (the refused forms: owned-temporary-borrows-errors.foreign.fa)
+-- A task given to a parameter that owns it reads a resource of the caller, which outlives both.
 type Resource = {
 	value: Integer
 	function destroy = (self) => console.log("drop", self.value)

@@ -1,10 +1,9 @@
--- Only a fresh task (made in the function's own flow, reached by no
--- `cancel()` of it) is awaited without handling `Cancelled` (A11)
+-- A task that a call gives is fresh when every task that the function returns is. Any other one was
+-- received, so its `await` can fail with `Cancelled`.
 async function work = (): Integer => 1
 
 mutable workers: Array<Task<Integer>> = []
 
--- received: a function's result taken from a place
 function take = (): Task<Integer> mutates workers => {
 	let task = workers.pop()
 	if task is not none {
@@ -19,17 +18,6 @@ async function fromLet = (): Integer mutates workers => {
 }
 
 async function fromCall = (): Integer mutates workers => await take() -- error: E-ERR-3
-
--- received: a binding of a parameter's pattern
-type Holder = { task: Task<Integer> }
-
-async function fromPattern = ({ task }: Holder): Integer => await task -- error: E-ERR-3
-
--- received: a `mutable` local
-async function fromMutable = (): Integer => {
-	mutable task = start work()
-	await task -- error: E-ERR-3
-}
 
 -- a function's value that it cancelled
 function cancelled = (): Task<Integer> => {

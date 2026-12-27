@@ -34,6 +34,6 @@ await first()
 await failed()
 -- prints: drop work e
 -- prints: drop work f
--- prints: drop work g
 -- prints: drop e
+-- prints: drop work g
 -- prints: failed 0

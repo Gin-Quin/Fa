@@ -117,7 +117,6 @@ fn execute<T: Send>(
 					arguments,
 					testing: matches!(entry, Entry::Test(_)),
 					steps: matches!(entry, Entry::Evaluation).then(|| Cell::new(100_000_000)),
-					has_sources: Cell::new(false),
 					has_lost_observer: Cell::new(false),
 				};
 				let shared = Rc::new(Shared {
@@ -163,8 +162,6 @@ struct Run<'writer> {
 	meter: Meter,
 	testing: bool,
 	steps: Option<Cell<usize>>,
-	/// Whether a value can hold a source. A copy looks for them only then.
-	has_sources: Cell<bool>,
 	/// Whether an observer that has code was dropped without its end.
 	has_lost_observer: Cell<bool>,
 }
@@ -1264,7 +1261,7 @@ impl<'run> Frame<'run> {
 			Statement::Stop { reason, location } => return Err(self.stop(reason, location)),
 			Statement::AssertionFailed(assertion) => return self.assertion_failed(assertion),
 			Statement::Throw(operand) => {
-				let error = self.take(operand)?;
+				let error = self.read(operand)?;
 				self.release_moves(statement.inputs())?;
 				return Ok(Flow::Throw(error));
 			}
@@ -1440,17 +1437,8 @@ impl<'run> Frame<'run> {
 		Ok(Rc::new(fields))
 	}
 
-	/// The value that a place keeps, or that a call owns.
-	fn take(&self, operand: &Operand) -> Result<Datum<'run>, i32> {
-		let value = self.read(operand)?;
-		match operand {
-			Operand::Place(_) | Operand::Copy(_) => self.with_own_sources(value),
-			_ => Ok(value),
-		}
-	}
-
 	fn read_as(&self, operand: &Operand, target: &'run Type) -> Result<Datum<'run>, i32> {
-		self.project(self.take(operand)?, target)
+		self.project(self.read(operand)?, target)
 	}
 
 	fn read_field(
@@ -1461,7 +1449,6 @@ impl<'run> Frame<'run> {
 	) -> Result<(Datum<'run>, bool), i32> {
 		if let (FieldOrigin::Spread, Some(place)) = (origin, operand.place()) {
 			let (field, defaulted) = self.load_field(place)?;
-			let field = self.with_own_sources(field)?;
 			return Ok((self.project(field, target)?, defaulted));
 		}
 		Ok((
@@ -1586,7 +1573,6 @@ impl<'run> Frame<'run> {
 		match argument {
 			Operand::Gather(parts) => self.gather(parts, &parameter.value_type, changes),
 			Operand::Borrow(place) if changes => self.lend(place, &parameter.value_type),
-			Operand::Copy(_) => self.take(argument),
 			_ => self.read(argument),
 		}
 	}
@@ -1736,7 +1722,7 @@ impl<'run> Frame<'run> {
 			Datum::Text(text) => self.text(end - start, || text.value[start..end].to_vec()),
 			Datum::Record(shape, items) => {
 				let slice = self.record(shape, items.value[start..end].iter().cloned().map(Ok))?;
-				self.project(self.with_own_sources(slice)?, target)
+				self.project(slice, target)
 			}
 			_ => unreachable!("validated slice"),
 		}
@@ -1770,7 +1756,7 @@ impl<'run> Frame<'run> {
 			}
 			Value::Module(id) => {
 				let reference = self.module(*id)?;
-				self.project(self.with_own_sources(self.follow(&reference)?)?, target)?
+				self.project(self.follow(&reference)?, target)?
 			}
 			Value::Closure(id, captures) => {
 				let parameters = self.shared.program.function(*id).parameters();

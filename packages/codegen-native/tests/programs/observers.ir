@@ -7,27 +7,26 @@ file "observers.fa"
 entry main
 
 async function main(): Void {
-	local %0: Source = source()
-	local numbers: Array<Int64> = array(0)
-	local list: { state items: Array<Int64>, #%source: Source } = record(move(numbers), move(%0))
+	local %items: Source = source()
+	local state items: Array<Int64> = array(0)
 	local log: Observer = observer()
 	defer_drop(log, end)
 	defer_drain()
-	local %1: Source = source(list.#%source, "items")
-	local %2: Function<(): Function<(): Void>?> = closure show(borrow(list), move(%1))
-	call observer.watch(log, move(%2))
-	change(list.#%source, "items", length)
-	change(list.#%source, "items", items, item(1))
-	call array.push(list.items, 0)
+	local %0: Source? = source(%items)
+	local %1: Function<(): Function<(): Void>?> = closure show(move(%0), borrow(items))
+	call observer.watch(log, move(%1))
+	change(%items, length)
+	change(%items, items, item(1))
+	call array.push(items, 0)
 	call task.yield()
 	call console.log("ends")
 }
 
-function show(list: { state items: Array<Int64>, #%source: Source }, items: Source?): Function<(): Void>? {
-	read(items, length)
-	read(items, items, item(0))
-	local count: Int64 = length(list.items)
-	call console.log(count, list.items[0])
+function show(%items: Source?, items: Array<Int64>): Function<(): Void>? {
+	read(%items, length)
+	read(%items, items, item(0))
+	local count: Int64 = length(items)
+	call console.log(count, items[0])
 	local cleanup: Function<(): Void> = closure clean()
 	return move(cleanup)
 }

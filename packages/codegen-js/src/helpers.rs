@@ -258,11 +258,9 @@ const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
 // Keys compare recursively by SameValueZero. For ordinary map equality
 // the values retain IEEE comparison, including through nested records.
 // A record of the searched key can have hidden fields, unlike the key of the table on the left.
-// [`crate::observers::Uses`] selects the lines.
 const TABLE_EQUAL: &str = r#"function $tableEqual(left, right, key = false) {
 	const pending = [[left, right]];
-[no sources]	const visible = field => !field.startsWith('#');
-[sources]	const visible = field => !field.startsWith('#') && field !== "$source";
+	const visible = field => !field.startsWith('#');
 	while (pending.length) {
 		const [a, b] = pending.pop();
 		if (a == null || b == null || typeof a !== "object" || typeof b !== "object") {

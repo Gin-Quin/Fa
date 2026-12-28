@@ -302,7 +302,7 @@ impl Writer<'_, '_> {
 			}
 			return self.store_as(value, from, to, target);
 		}
-		let shares_source = transfer == Transfer::Lend && holds_source(from);
+		let shares_source = transfer == Transfer::Lend && from.alternative(Kind::Source).is_some();
 		if from == to && (transfer != Transfer::Copy || !before.managed) && !shares_source {
 			self.copy_bytes(source, target, before.size);
 			if before.managed && transfer == Transfer::Move {
@@ -576,17 +576,6 @@ fn pair(transfer: Transfer, from: &Type, alternative: &Type, to: &Type) -> Optio
 	};
 	let tag = (to.alternatives().iter()).position(|candidate| candidate == paired);
 	tag.filter(|_| accepted)
-}
-
-/// Whether a source stands in the place of a value, and not in one of its blocks.
-fn holds_source(value_type: &Type) -> bool {
-	match value_type {
-		Type::Source => true,
-		Type::Union(alternatives) => alternatives.iter().any(holds_source),
-		Type::Record(fields) => fields.iter().any(|field| holds_source(&field.value_type)),
-		Type::Tagged(member) => member.data().is_some_and(holds_source),
-		_ => false,
-	}
 }
 
 /// Whether a loan in another type needs blocks of its own: those of an array whose items change.

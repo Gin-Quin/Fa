@@ -484,7 +484,7 @@ impl<'text> Parser<'text> {
 	/// A private field begins with `#`.
 	fn field_name(&mut self) -> Parsed<String> {
 		let text = self.current().text;
-		let is_private = text == Field::SOURCE || text.strip_prefix('#').is_some_and(identifier);
+		let is_private = text.strip_prefix('#').is_some_and(identifier);
 		let name = if is_private {
 			self.take()
 		} else {

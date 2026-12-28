@@ -77,7 +77,6 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		tree_equalities: tables.iter().copied().flat_map(table_comparisons).collect(),
 		child_equality: helpers::name(Helper::TreeEqual),
 		exact_copies: false,
-		renews_sources: false,
 	};
 	let mut sections = Vec::new();
 	if !program.modules.is_empty() {
@@ -152,16 +151,15 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		printer.helpers.entry(Helper::TableEqual).or_default();
 		printer.helpers.entry(Helper::KeyIndex).or_default();
 	}
-	let runtime = printer.runtime();
-	let uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime);
 	for (&helper, &bounded) in &printer.helpers {
 		let text = match helper {
 			Helper::Forward if module.uses_tasks => tasks::FORWARD.to_string(),
-			Helper::TableEqual => uses.select(&helpers::text(helper, bounded)),
 			_ => helpers::text(helper, bounded),
 		};
 		sections.push(text);
 	}
+	let runtime = printer.runtime();
+	let uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime);
 	if !printer.observers.is_empty() {
 		sections.splice(0..0, uses.state());
 		sections.extend(uses.texts(&printer.observers));
@@ -247,14 +245,12 @@ struct Printer<'program> {
 	callbacks: Vec<Vec<(String, &'program Type)>>,
 	/// The recursive types that the copies of the program read and give, then those of its views
 	/// and of its equalities.
-	tree_copies: Vec<(&'program Type, (Type, bool))>,
+	tree_copies: Vec<(&'program Type, Type)>,
 	tree_views: Vec<(&'program Type, Type)>,
 	tree_equalities: Vec<(&'program Type, (&'program Type, bool))>,
 	child_equality: &'static str,
 	/// A generic helper reads every field of these copies: they leave the hidden ones behind.
 	exact_copies: bool,
-	/// The value that is copied stays: its copy has sources of its own.
-	renews_sources: bool,
 }
 
 impl<'program> Printer<'program> {
@@ -327,8 +323,7 @@ impl<'program> Printer<'program> {
 		self.tree_function(
 			"$treeNode($pair, $node, $treeCopy)",
 			|printer| &printer.tree_copies,
-			|printer, (target, renews)| {
-				printer.renews_sources = renews;
+			|printer, target| {
 				let copy = Self::copy_record;
 				printer.members(&ITEM.into(), &target, copy).0
 			},
@@ -393,8 +388,7 @@ impl<'program> Printer<'program> {
 
 	fn copy_tree(&mut self, place: &Place, target: &Type) -> String {
 		let source = self.place_type(place);
-		let target = (target.clone(), self.renews_sources);
-		let pair = tree_pair(&mut self.tree_copies, source, target);
+		let pair = tree_pair(&mut self.tree_copies, source, target.clone());
 		self.helpers.entry(Helper::TreeCopy).or_default();
 		format!("$treeCopy({pair}, {})", self.place(place))
 	}
@@ -666,9 +660,7 @@ impl<'program> Printer<'program> {
 						if !inline_data(record.value_type) {
 							let index = position - record.offset;
 							let field = &record.fields[index];
-							if field.name == fa_ir::Field::SOURCE {
-								text.push_str(".$source");
-							} else if field.is_private() {
+							if field.is_private() {
 								text.push_str(&format!("[{}]", quoted(&field.name)));
 							} else {
 								text.push_str(&fa_ir::step(record.fields, index));
@@ -1375,12 +1367,7 @@ impl<'program> Printer<'program> {
 				let end = self.expression(&bounds[1], CONDITIONAL);
 				let source = format!("{}.slice({start}, {end})", self.place(place));
 				let text = match target.as_ref().and_then(Type::array) {
-					Some((_, item)) => {
-						let outer = std::mem::replace(&mut self.renews_sources, true);
-						let copy = self.copy_array(place, Some(source), item);
-						self.renews_sources = outer;
-						copy
-					}
+					Some((_, item)) => self.copy_array(place, Some(source), item),
 					None => source,
 				};
 				(text, PRIMARY)
@@ -1470,13 +1457,11 @@ impl<'program> Printer<'program> {
 				place,
 				target,
 				exact,
-				renews,
 			} => {
-				let outer = (self.exact_copies, self.renews_sources);
+				let outer = self.exact_copies;
 				self.exact_copies |= exact;
-				self.renews_sources = *renews;
 				let copy = self.copy(place, target);
-				(self.exact_copies, self.renews_sources) = outer;
+				self.exact_copies = outer;
 				copy
 			}
 			Expression::ProjectCall {
@@ -1683,9 +1668,7 @@ impl<'program> Printer<'program> {
 			Callee::Module(id) => return format!("$modules[{}]()", id.index()),
 			Callee::Expose(id, local) => {
 				let ty = &self.program.modules[id.index()];
-				self.renews_sources = true;
 				let (snapshot, _) = self.copy(&local.into(), ty);
-				self.renews_sources = false;
 				if self.mutable_modules.contains(&id) {
 					let name = self.local(local);
 					return format!(
@@ -2145,9 +2128,6 @@ impl<'program> Printer<'program> {
 	}
 
 	fn copy(&mut self, place: &Place, target: &Type) -> (String, u8) {
-		if self.renews_sources && *target == Type::Source {
-			return (self.observers_call(observers::Helper::Source, &[]), PRIMARY);
-		}
 		if target.recursive_member() && self.place_type(place).recursive_member() {
 			return (self.copy_tree(place, target), PRIMARY);
 		}
@@ -2207,7 +2187,6 @@ impl<'program> Printer<'program> {
 			place: ITEM.into(),
 			target: target.clone(),
 			exact: self.exact_copies,
-			renews: self.renews_sources,
 		};
 		self.iterate(
 			place,
@@ -2268,8 +2247,7 @@ impl<'program> Printer<'program> {
 			entries.push(format!("...{source}"));
 		}
 		for (index, field) in fields.iter().enumerate() {
-			let is_renewed = self.renews_sources && field.value_type == Type::Source;
-			if spread && !is_record(field) && !is_renewed {
+			if spread && !is_record(field) {
 				continue;
 			}
 			let position = field
@@ -2375,9 +2353,6 @@ fn tree_pair<'program, Target: PartialEq>(
 }
 
 fn property(name: &str, value: String) -> String {
-	if name == fa_ir::Field::SOURCE {
-		return format!("$source: {value}");
-	}
 	if name.starts_with('#') {
 		return format!("{}: {value}", quoted(name));
 	}

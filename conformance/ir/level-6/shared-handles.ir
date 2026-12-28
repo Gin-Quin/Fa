@@ -1,0 +1,72 @@
+-- Every handle on a source reaches the same source, also when nobody had read it before: a lent
+-- one, a copy, that of a task and that of a closure.
+-- prints: lent 1
+-- prints: lent 2
+-- prints: copied 1
+-- prints: copied 2
+-- prints: started 1
+-- prints: started 2
+-- prints: captured 1
+-- prints: captured 2
+file "shared-handles.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	call try("lent")
+	call try("copied")
+	call try("started")
+	call try("captured")
+}
+
+async function try(label: String): Void {
+	local %count: Source = source()
+	local state count: Int53 = 1
+	local %copy: Source? = copy(%count)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Source? = source(%count)
+	local %1: Function<(): Function<(): Void>?> = closure show(label, borrow(count), move(%0))
+	call observer.watch(log, move(%1))
+	count = 2
+	local is_lent: Boolean = equal(label, "lent")
+	if is_lent {
+		call notify(%count)
+	}
+	local is_copied: Boolean = equal(label, "copied")
+	if is_copied {
+		call notify(%copy)
+	}
+	local is_started: Boolean = equal(label, "started")
+	if is_started {
+		local task: Task<Void> = start notify_later(copy(%count))
+		call task.wait(task)
+		call task.result(task)
+	}
+	local is_captured: Boolean = equal(label, "captured")
+	if is_captured {
+		local %2: Source? = source(%count)
+		local notifies: Function<(): Void> = closure notify(move(%2))
+		call @notifies()
+	}
+	call task.yield()
+}
+
+function show(label: String, count: Int53, %count: Source?): Function<(): Void>? {
+	read(%count)
+	call console.log(label, count)
+	return none
+}
+
+function notify(place: Source?): Void {
+	change(place)
+}
+
+async function notify_later(place: Source?): Void {
+	call task.yield()
+	change(place)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

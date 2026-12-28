@@ -339,6 +339,14 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 		self.written_type(&local.value_type);
 	}
 
+	/// A place has its source beside it, so that no copy or comparison of a value meets one.
+	fn part(&mut self, rule: Rule, value_type: &Type) {
+		if value_type.alternative(Kind::Source).is_some() {
+			self.report(rule, "a source is never a part of a value");
+		}
+		self.written_type(value_type);
+	}
+
 	/// Check every type, including those nested inside a record.
 	fn written_type(&mut self, value_type: &Type) {
 		if let Type::Recursive(edge) = value_type {
@@ -366,7 +374,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 				self.report(Rule::ValidTag, format!("invalid tagged type {value_type}"));
 			}
 			if let Some(data) = member.data() {
-				self.written_type(data);
+				self.part(Rule::ValidTag, data);
 			}
 		}
 		if let Type::Selection(selection) = value_type {
@@ -427,7 +435,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			if !item.has_values() {
 				self.report(Rule::ValidArray, format!("invalid array item type {item}"));
 			}
-			self.written_type(item);
+			self.part(Rule::ValidArray, item);
 		}
 		if let Type::Record(fields) = value_type {
 			// A tuple names its fields by their positions, an object by distinct identifiers.
@@ -442,8 +450,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			for field in fields {
 				let name = &field.name;
 				let key = name.strip_prefix('#').unwrap_or(name);
-				let valid = identifier(key) || name == Field::SOURCE;
-				if !tuple && (!valid || is_reserved(name) || !names.insert(name)) {
+				if !tuple && (!identifier(key) || is_reserved(name) || !names.insert(name)) {
 					self.report(
 						Rule::ValidRecord,
 						format!("invalid or duplicate field {name:?}"),
@@ -455,13 +462,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 						format!("field {name:?} has type {}", field.value_type),
 					);
 				}
-				if (name == Field::SOURCE) != (field.value_type == Type::Source) {
-					self.report(
-						Rule::ValidRecord,
-						format!("only {:?} is the source of a record", Field::SOURCE),
-					);
-				}
-				self.written_type(&field.value_type);
+				self.part(Rule::ValidRecord, &field.value_type);
 			}
 		}
 		if let Type::Fields(paths) = value_type

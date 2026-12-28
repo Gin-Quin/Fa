@@ -277,8 +277,6 @@ pub struct Marks {
 	pub hidden_tags: Vec<bool>,
 	/// Each reference with the local that owns its place, and whether it can give the whole local.
 	references: Vec<(LocalId, LocalId, bool)>,
-	/// Each view with the local that owns its place.
-	views: Vec<(LocalId, LocalId)>,
 }
 
 impl Marks {
@@ -291,7 +289,6 @@ impl Marks {
 			tracked: vec![false; count],
 			hidden_tags: vec![false; count],
 			references: Vec::new(),
-			views: Vec::new(),
 		};
 		marks.block(function, &function.body);
 		// A reference and its owner see the writes made through each other.
@@ -316,12 +313,6 @@ impl Marks {
 		marks
 	}
 
-	/// The local that owns the place of a view, which can be a view too.
-	fn viewed(&self, local: LocalId) -> LocalId {
-		let view = self.views.iter().find(|(view, _)| *view == local);
-		view.map_or(local, |(_, owner)| *owner)
-	}
-
 	fn block(&mut self, function: &fa_ir::Function, block: &Block) {
 		for statement in &block.statements {
 			// Transfers and explicit loans can expose writes by the receiver.
@@ -340,25 +331,6 @@ impl Marks {
 			}
 			match statement {
 				Statement::Expose { local, .. } => self.changed[local.index()] = true,
-				Statement::Declare {
-					local,
-					value: Some(Value::Use(Operand::Place(place))),
-				} if function.local(*local).ownership == fa_ir::Ownership::View => {
-					self.views.push((*local, self.viewed(place.local)));
-				}
-				// Two objects that share a source would tell each other's changes.
-				Statement::Change(path)
-				| Statement::Declare {
-					value: Some(Value::Source(Some(path))),
-					..
-				}
-				| Statement::Assign {
-					value: Value::Source(Some(path)),
-					..
-				} => {
-					let owner = self.viewed(path.source.local);
-					self.changed[owner.index()] = true;
-				}
 				Statement::Resolve { local, owner, .. } => {
 					let object = is_object(&function.local(*local).value_type);
 					self.references.push((*local, owner.local, object));
@@ -727,13 +699,10 @@ impl<'program> Translator<'program> {
 							};
 						}
 						let value = self.argument(operand, ty);
-						match operand {
-							Operand::Move(_) => value,
-							_ if ty.records().next().is_some() => {
-								tree::copied(value, ty, false, true)
-							}
-							Operand::Place(_) => self.renewed(operand, value),
-							_ => value,
+						if !matches!(operand, Operand::Move(_)) && ty.records().next().is_some() {
+							tree::copied(value, ty, false)
+						} else {
+							value
 						}
 					})
 					.collect();
@@ -1440,7 +1409,7 @@ impl<'program> Translator<'program> {
 				if is_bytes {
 					place
 				} else {
-					tree::copied(place, first.value_type, true, false)
+					tree::copied(place, first.value_type, true)
 				}
 			};
 			let mut sides = vec![side(left), side(right)];
@@ -1753,24 +1722,9 @@ impl<'program> Translator<'program> {
 				.next()
 				.is_some()
 		{
-			return tree::copied(value, target, false, true);
+			return tree::copied(value, target, false);
 		}
-		match operand {
-			Operand::Copy(_) => self.renewed(operand, value),
-			_ => value,
-		}
-	}
-
-	/// The copy of a source is a new one, which nobody depends on.
-	fn renewed(&self, operand: &Operand, value: Expression) -> Expression {
-		let source = || observers_call(Observed::Source, Vec::new());
-		match operand.place().map(|place| self.place_type(place)) {
-			Some(Type::Source) => source(),
-			Some(given) if given.alternative(Kind::Source).is_some() => {
-				Expression::binary(Operator::And, value, source())
-			}
-			_ => value,
-		}
+		value
 	}
 
 	/// A part that leaves its owner must not be destroyed again with it.
@@ -1801,7 +1755,6 @@ impl<'program> Translator<'program> {
 				place: place.clone(),
 				target: target.clone(),
 				exact: false,
-				renews: false,
 			};
 		}
 		if let Some(place) = operand.place()
@@ -1832,13 +1785,7 @@ impl<'program> Translator<'program> {
 	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
 		let value = self.argument(operand, target);
 		match operand {
-			Operand::Place(place) => {
-				let value = self.copy_for(receiver, target, place, value);
-				match self.is_view(receiver) {
-					true => value,
-					false => self.renewed(operand, value),
-				}
-			}
+			Operand::Place(place) => self.copy_for(receiver, target, place, value),
 			Operand::Constant(_)
 			| Operand::Gather(_)
 			| Operand::Forward(_)
@@ -1861,15 +1808,9 @@ impl<'program> Translator<'program> {
 			&& (!self.shares(receiver, place.local)
 				|| converts_fields(self.place_type(place), target))
 		{
-			return tree::copied(value, target, false, !self.is_view(receiver));
+			return tree::copied(value, target, false);
 		}
 		value
-	}
-
-	/// A view is another name for its place: it has the sources of this place.
-	fn is_view(&self, receiver: Receiver) -> bool {
-		matches!(receiver, Receiver::Local(local)
-			if self.function.local(local).ownership == fa_ir::Ownership::View)
 	}
 
 	/// The rule of `design/javascript-output.md` (record sharing): a local shares when neither it
@@ -2113,7 +2054,7 @@ fn exact_key(table: &Type, item: &Type, value: Expression) -> Expression {
 		.key()
 		.is_some_and(|key| key.records().next().is_some())
 	{
-		tree::copied(value, item, true, false)
+		tree::copied(value, item, true)
 	} else {
 		value
 	}

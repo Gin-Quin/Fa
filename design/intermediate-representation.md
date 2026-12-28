@@ -140,9 +140,9 @@ A **function type** describes a call after capture. Its parameter types and owne
 
 A **task type** must match exactly on a store too. A handle moves and is never copied. A task has no equality. It prints as `<Task>`, in another value only. An **observer** follows the same rules and prints as `<Subscription>`.
 
-A **source** can have several handles, which `source(path)` makes. A copy of a value that holds a source holds a new one instead, because nobody depends on the copy. A source has no equality and is never printed.
+A **source** can have several handles, which `source(path)` and `copy` make. It stands in a local, a parameter, a module value or a closure, beside the place that it follows, and is never a part of a record, a collection or a member. So a copy, a move or a comparison of a value never meets one. A source has no equality and is never printed.
 
-A field or a local marked `state`, as in `{ state name: String, #%source: Source }`, is a note of the lowering for the [reactivity pass](lowering.md). It is part of the type of the record, and means nothing to an engine. The private field `#%source` is the only field of a record of type `Source`: the [sources of its `state` fields](#sources) are below it.
+A field or a local marked `state`, as in `{ state name: String }`, is a note of the lowering for the [reactivity pass](lowering.md#reactivity-pass). It is part of the type of the record, and means nothing to an engine.
 
 A [byte sequence](../conformance/ir/level-1/bytes.ir) keeps its own kind. It can coexist with an array or tuple in a union. `to_bytes` and `bytes_to_array` explicitly copy between `Array<UInt8>` and `Bytes`. A path to an item can change a byte, and a slice can take any contiguous subsequence. Neither changes the length of the source.
 
@@ -619,7 +619,7 @@ input_type = [ mode ] type
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = [ "state" ] field_name ":" type
-field_name = [ "#" ] identifier | "#%source"
+field_name = [ "#" ] identifier
 named_type = "Observer" | "Source" | "Float32" | "Float64" | "BigInt" | "Percentage" | "Boolean" | "String" | "Bytes"
            | "None" | "Void" | "Never" | ( "Integer" | "WideInteger" ) "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
@@ -808,11 +808,13 @@ The steps of a path lead from a source to that of a part of its place.
 | `length` | The number of items of a collection |
 | `items` | All the items of a collection, without their number |
 | `item(i)`, after `items` | An item: the position is an integer in an array, the key an integer or a string in a table |
-| `present`, after an item | Whether the item is there, and not what it holds |
+| `present`, after an item or a value with parts | Whether the item is there, or which kind of value it is, and not what it holds |
 
-`source(path)` gives a handle on a part, so that a function reads and changes a place of its caller through a parameter of type `Source` or `Source?`. The end of a handle changes nothing. A source exists as long as a handle or an observer needs it.
+The entry of a map is a pair, so its value is the field `"1"` of the item.
 
-**`read(path)` makes the observer that runs depend on the part**, and does nothing when none runs. **`change(path)` puts out of date each observer whose last run read the part, something that contains it or something in it.** It runs no code. Both do nothing on a place that holds `none`.
+`source(path)` gives a handle on a part, so that a function reads and changes a place of its caller through a parameter of type `Source` or `Source?`. The end of a handle changes nothing. A source exists as long as a handle or an observer needs it. See [handles on one source](../conformance/ir/level-6/shared-handles.ir).
+
+**`read(path)` makes the observer that runs depend on the part**, and does nothing when none runs. **`change(path)` puts out of date each observer whose last run read the part, something that contains it or something in it.** It runs no code, so it can stand before or after the write that it tells, as long as no other task runs in between. Both do nothing on a place that holds `none`.
 
 #### Observers
 
@@ -864,7 +866,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidTag` | uses a root member such as `.IndexError` or a qualified tag, with an optional generated declaration number on a qualified tag. Any data type must have values. |
 | `ValidLayout` | gives each entry of the [layout table](#recursive-types) a value of finite size, and names only entries of the table. |
-| `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct identifiers with an optional `#` prefix, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). `#%source` is the field of type `Source`. The same rules apply inside each field type. |
+| `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct identifiers with an optional `#` prefix, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). No field holds a source, nor does an item (`ValidArray`) or the data of a member (`ValidTag`). The same rules apply inside each field type. |
 | `ValidArray` | gives an array or table an item type with values. A map entry must be a two-item tuple. Set items and map keys must support equality. |
 | `ValidFunction` | gives each function type valid parameter and error types with values and a valid result type. An entry can expose a module value once at its outer level, before any reachable read. |
 | `ValidPath` | Each step selects a field, tuple item, collection alternative or item, byte or member data. A write through a table preserves its keys. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
@@ -963,12 +965,12 @@ Lead, 2026-12-27.
 
 Lead, 2026-12-28.
 
-- **The engines know sources, not reactive places.** The [reactivity pass](lowering.md) writes every read and every change as a statement, once for the three engines. An engine that guessed them from the storage would need the whole analysis, and three of them would disagree.
-- **A handle is a value.** A function that receives an observed place takes its source as one more argument, so a function has at most two versions and the call of a function value follows its type.
+- **The engines know sources, not reactive places.** The [reactivity pass](lowering.md#reactivity-pass) writes every read and every change as a statement, once for the three engines. An engine that guessed them from the storage would need the whole analysis, and three of them would disagree.
+- **A handle is a value.** A function that receives an observed place takes its source as one more argument, so a function has one version and the call of a function value follows its type.
 - **The length and the items are two parts.** A loop over a list depends on both, a counter on the length only and a lookup on one item only. The `bound` of an index test says that the code depends on the item that it looks for, not on the length.
 - **A change marks, a read computes.** Between the two, any number of changes costs one run, and the order of the declarations gives the order of the runs in every engine.
 - **The interpreter and the native runtime share the [graph](../packages/operations/src/observers.rs).** It never runs the code of an observer: it says which one must run next. A long chain of derived values uses no stack, and a runtime never calls a program while it holds its own state.
-- **The interpreter makes a source with its value.** The holders of a value share it there, so a source needs an allocation of its own even before someone observes it. A copy goes through the whole value to give it other sources, once the program has made one.
+- **A source stands beside its place, never in a value.** Being reactive is a property of a place. A source in each object would need a walk for each copy, each comparison and each replacement of an object that holds others, and each engine would do it.
 - **The tasks of a run are found when they start.** A function that a block calls can start a task, and its author does not know that a block calls it.
 
 ### Binary64

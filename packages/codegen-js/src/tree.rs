@@ -190,13 +190,11 @@ pub enum Expression {
 		target: Type,
 	},
 	/// Copy the record alternatives that can reach the receiver of type `target`. An exact copy
-	/// leaves out the fields that a shared object hides, for a helper that reads every field. A
-	/// copy that `renews` has sources of its own, and one that converts a moved record keeps them.
+	/// leaves out the fields that a shared object hides, for a helper that reads every field.
 	Copy {
 		place: Place,
 		target: Type,
 		exact: bool,
-		renews: bool,
 	},
 	/// Convert fields in a returned aggregate after evaluating the call once.
 	ProjectCall {
@@ -458,23 +456,17 @@ pub fn has_hidden_tag(place: &Place, root: &Type, reference: bool) -> bool {
 /// The value, copied for a receiver of the type `target` around each place it may give. An
 /// object is new, but a record that it holds may be a place: each is copied for its field. The
 /// left side of `??` keeps `none`, which tells `??` to give its right side.
-pub fn copied(value: Expression, target: &Type, exact: bool, renews: bool) -> Expression {
+pub fn copied(value: Expression, target: &Type, exact: bool) -> Expression {
 	match value {
 		Expression::Place(place) | Expression::View { place, .. } => Expression::Copy {
 			place,
 			target: target.clone(),
 			exact,
-			renews,
 		},
-		Expression::Copy {
-			place,
-			renews: already,
-			..
-		} => Expression::Copy {
+		Expression::Copy { place, .. } => Expression::Copy {
 			place,
 			target: target.clone(),
 			exact,
-			renews: renews || already,
 		},
 		Expression::Slice { place, bounds, .. } => Expression::Slice {
 			place,
@@ -496,7 +488,7 @@ pub fn copied(value: Expression, target: &Type, exact: bool, renews: bool) -> Ex
 					});
 					let value = values[position].take();
 					if target.records().next().is_some() {
-						copied(value, target, exact, renews)
+						copied(value, target, exact)
 					} else {
 						value
 					}
@@ -510,8 +502,8 @@ pub fn copied(value: Expression, target: &Type, exact: bool, renews: bool) -> Ex
 			else_value,
 		} => Expression::Conditional {
 			condition,
-			then_value: Box::new(copied(*then_value, target, exact, renews)),
-			else_value: Box::new(copied(*else_value, target, exact, renews)),
+			then_value: Box::new(copied(*then_value, target, exact)),
+			else_value: Box::new(copied(*else_value, target, exact)),
 		},
 		Expression::Binary {
 			operator: Operator::Coalesce,
@@ -525,8 +517,8 @@ pub fn copied(value: Expression, target: &Type, exact: bool, renews: bool) -> Ex
 			};
 			Expression::binary(
 				Operator::Coalesce,
-				copied(*left, &left_target, exact, renews),
-				copied(*right, target, exact, renews),
+				copied(*left, &left_target, exact),
+				copied(*right, target, exact),
 			)
 		}
 		new => new,
@@ -591,12 +583,7 @@ impl Expression {
 	pub fn replaced_by(&self, value: Expression) -> Expression {
 		match self {
 			Expression::Not(read) => read.replaced_by(value).negated(),
-			Expression::Copy {
-				target,
-				exact,
-				renews,
-				..
-			} => copied(value, target, *exact, *renews),
+			Expression::Copy { target, exact, .. } => copied(value, target, *exact),
 			_ => value,
 		}
 	}

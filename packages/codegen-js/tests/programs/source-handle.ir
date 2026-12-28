@@ -1,39 +1,35 @@
 -- A function changes a place of its caller, and tells it to those who read this place.
 -- prints: Ada has 0 points
 -- prints: Ada has 5 points
--- prints: renames a copy
 file "game.fa"
 entry main
 
 async function main(): Void {
 	defer_drain()
-	local %0: Source = source()
-	local player: { state name: String, state points: Int53, #%source: Source } = record("Ada", 0, move(%0))
+	local %player: Source = source()
+	local state player: { name: String, points: Int53 } = record("Ada", 0)
 	local log: Observer = observer()
 	defer_drop(log, end)
 	defer_drain()
-	local %1: Function<(): Function<(): Void>?> = closure show(borrow(player))
+	local %0: Source? = source(%player)
+	local %1: Function<(): Function<(): Void>?> = closure show(move(%0), borrow(player))
 	call observer.watch(log, move(%1))
-	local %2: Source = source(player.#%source, "points")
-	call win(borrow(player.points), %2)
+	local %2: Source? = source(%player, "points")
+	call win(%2, borrow(player.points))
 	call task.yield()
-	call console.log("renames a copy")
-	local other: { state name: String, state points: Int53, #%source: Source } = copy(player)
-	change(other.#%source, "name")
-	other.name = "Bob"
 }
 
-function show(player: { state name: String, state points: Int53, #%source: Source }): Function<(): Void>? {
-	read(player.#%source, "name")
-	read(player.#%source, "points")
+function show(%player: Source?, player: { name: String, points: Int53 }): Function<(): Void>? {
+	read(%player, "name")
+	read(%player, "points")
 	call console.log(player.name, "has", player.points, "points")
 	return none
 }
 
-function win(mut points: Int53, %points: Source?): Void {
+function win(%points: Source?, mut points: Int53): Void {
 	local %0: Int53 = add(points, 5) or stop "integer overflow" at 9:2
-	change(%points)
 	points = %0
+	change(%points)
 }
 
 function end(value: Observer): Void {

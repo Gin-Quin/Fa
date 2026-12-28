@@ -161,11 +161,6 @@ impl Type {
 		self.holds(|ty| matches!(ty, Type::Task(_) | Type::Observer))
 	}
 
-	/// Whether a value of the type can hold a source, at any depth.
-	pub fn holds_source(&self) -> bool {
-		self.holds(|ty| matches!(ty, Type::Source))
-	}
-
 	/// Whether a value of the type can hold a `state` field, at any depth.
 	pub fn holds_state(&self) -> bool {
 		self.holds(|ty| matches!(ty, Type::Record(fields) if fields.iter().any(|f| f.is_state)))

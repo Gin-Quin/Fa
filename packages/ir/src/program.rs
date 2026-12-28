@@ -184,15 +184,11 @@ pub enum Ownership {
 pub struct Field {
 	pub name: String,
 	pub value_type: Type,
-	/// Declared with `state`: its source is below the one that the record holds in
-	/// [`Field::SOURCE`].
+	/// Declared with `state`: the reactivity pass follows it in every place that holds the record.
 	pub is_state: bool,
 }
 
 impl Field {
-	/// The private slot that a record with `state` fields has for their sources.
-	pub const SOURCE: &str = "#%source";
-
 	pub fn new(name: impl Into<String>, value_type: Type) -> Self {
 		Self {
 			name: name.into(),

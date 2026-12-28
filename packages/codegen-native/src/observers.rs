@@ -136,13 +136,15 @@ impl Body<'_, '_> {
 }
 
 impl Writer<'_, '_> {
-	/// Nobody depends on a copy, so its source is a new one. A loan shares the node.
+	/// Both places share the node, and a copy is a handle that has its own end.
 	pub fn transfer_source(&mut self, transfer: Transfer, source: &Word, target: &Word) {
-		let size = Layout::of(&Type::Source).size;
 		if transfer == Transfer::Copy {
-			return self.clear(target, size);
+			// A path without a step: any address does for the array of its steps.
+			let path = [source.clone(), source.clone(), Word::new(WORD, 0)];
+			let copy = self.compute(&runtime::SOURCE_PART, &path);
+			return self.store(&copy, target);
 		}
 		self.call(&runtime::SOURCE_OPEN, std::slice::from_ref(source));
-		self.copy_bytes(source, target, size);
+		self.copy_bytes(source, target, Layout::of(&Type::Source).size);
 	}
 }

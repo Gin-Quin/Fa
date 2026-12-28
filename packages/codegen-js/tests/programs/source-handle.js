@@ -7,18 +7,15 @@ function* main() {
 	let deferred = 1;
 	let log;
 	try {
-		let player = {name: "Ada", points: 0, $source: $source()};
+		const $player = $source();
+		let player = {name: "Ada", points: 0};
 		log = new $Observer();
 		$live$2 = true;
 		deferred = 2;
 		deferred = 3;
-		$watch(log, () => show(player));
-		win({ get value() { return player.points; }, set value($v) { player.points = $v; } }, $part(player.$source, "points"));
+		$watch(log, () => show($player, player));
+		win($part($player, "points"), { get value() { return player.points; }, set value($v) { player.points = $v; } });
 		yield* $yield();
-		console.log("renames a copy");
-		const other = {...player, $source: $source()};
-		$change(other.$source, "name");
-		other.name = "Bob";
 	} catch (error) {
 		$limit(error);
 	} finally {
@@ -28,16 +25,16 @@ function* main() {
 	}
 }
 
-function show(player) {
-	$read(player.$source, "name");
-	$read(player.$source, "points");
+function show($player, player) {
+	$read($player, "name");
+	$read($player, "points");
 	console.log(`${player.name} has ${player.points} points`);
 	return undefined;
 }
 
-function win(points, $points) {
-	$change($points);
+function win($points, points) {
 	points.value = $add(points.value, 5, "integer overflow", "game.fa:9:2");
+	$change($points);
 }
 
 function end(value) {

@@ -6,7 +6,7 @@ function main(): Void {
 	local %people: Source = source()
 	expose %people as module 0
 	defer_drain()
-	local state people: Array<{ state name: String, #%source: Source }> = array()
+	local state people: Array<{ state name: String }> = array()
 	local state state: Boolean = false
 	local %0: Observer = observer()
 	local names: { value: Array<String>?, observer: Observer } = record(none, move(%0))

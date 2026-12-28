@@ -1,6 +1,0 @@
-file "main.fa"
-entry main
-
-function main(): Void {
-	local user: { #%source: Int53 } = record(1)
-}

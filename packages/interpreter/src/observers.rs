@@ -65,16 +65,6 @@ impl Drop for Subscription<'_> {
 	}
 }
 
-impl Datum<'_> {
-	fn holds_source(&self) -> bool {
-		match self {
-			Datum::Source(_) => true,
-			Datum::Record(shape, _) => shape.holds_source(),
-			_ => false,
-		}
-	}
-}
-
 impl<'run> Shared<'run> {
 	/// Runs the pending `watch` blocks until none is left.
 	pub(super) fn run_pending(self: &Rc<Self>) -> Result<(), i32> {
@@ -236,7 +226,6 @@ impl<'run> Frame<'run> {
 	}
 
 	pub(super) fn new_source(&self) -> Result<Datum<'run>, i32> {
-		self.run.has_sources.set(true);
 		self.source(Rc::default())
 	}
 
@@ -284,22 +273,5 @@ impl<'run> Frame<'run> {
 			self.shared.graph.borrow_mut().change(&source, steps);
 		}
 		Ok(())
-	}
-
-	/// Nobody depends on a copy: it has sources of its own.
-	pub(super) fn with_own_sources(&self, mut value: Datum<'run>) -> Result<Datum<'run>, i32> {
-		let mut pending = Vec::new();
-		if self.run.has_sources.get() && value.holds_source() {
-			pending.push(&mut value);
-		}
-		while let Some(value) = pending.pop() {
-			if let Datum::Record(_, items) = value {
-				let items = self.run.make_mut(items)?.value.iter_mut();
-				pending.extend(items.filter(|item| item.holds_source()));
-			} else {
-				*value = self.new_source()?;
-			}
-		}
-		Ok(value)
 	}
 }

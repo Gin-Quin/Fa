@@ -196,10 +196,10 @@ The runtime keeps the state of a task: the innermost frame, how the task ended, 
 
 **A source is one word in its owner**, so a program pays for a source only once an observer reads it:
 
-- A new source is a zero, and an array of records with sources is made without the runtime.
-- The first `read` during a run, or the first `source(path)`, writes the address of a new node there.
+- A new source is a zero, made without the runtime.
+- The first `read` during a run, the first `source(path)` or the first `copy` writes the address of a new node there.
 - `change` tests the word in place, and calls the runtime only when there is a node.
-- A copy writes zeros, since nobody depends on it. A move keeps the word. A release gives the handle back.
+- A move keeps the word. A release gives the handle back.
 
 A path is an array of steps in the frame, each with its kind and the address of its name or of its integer. The runtime walks it as far as nodes exist. Names are compared by their bytes, since each unit has its own constants.
 
@@ -223,7 +223,7 @@ The [ownership pass](lowering.md#5-ownership) writes every copy, move and destru
 
 - **Copy.** A plain read of a stored value and `copy` give an independent value. An unmanaged value is copied bit by bit.
 - **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item. A constructor [reads its other operands first](../conformance/ir/level-3/move-beside-read.ir). An array that changes its item type and a `Rec<n>` that becomes a `Rec<m>` get new blocks, and the source keeps the old ones until its release.
-- **Lend.** A borrowed argument and a view give the address of the value when both sides have the same type. For another type, a temporary shares the blocks of the value: only these two changes need new ones, released when the loan ends. A source that stands in the value itself, and not in one of its blocks, gets its node first, so that both share it.
+- **Lend.** A borrowed argument and a view give the address of the value when both sides have the same type. For another type, a temporary shares the blocks of the value: only these two changes need new ones, released when the loan ends. A source gets its node first, so that both share it.
 - **Parameter given another value.** A borrowed parameter that the body [assigns as a whole](../conformance/ir/level-0/parameters-are-copies.ir) starts as a copy that the function owns.
 - **Release.** At each exit of a block, each owned managed local declared so far is released, last first. An assignment releases the previous value after it has computed the new one.
 

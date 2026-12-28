@@ -2,7 +2,7 @@
 
 The native engine turns the [IR](intermediate-representation.md) into an executable. Like the other engines it reads only the IR and decides nothing about the language. This page specifies how values are stored, how functions call each other and who releases memory.
 
-The engine opens with [level 4](tasks/Implement%20language%20level%204.md) and covers the programs of levels 0 to 3, and the [tasks](#tasks) of level 5. Its crates are `fa-codegen-native` (`packages/codegen-native`), which writes the code, and `fa-native-runtime` (`packages/native-runtime`), which is linked into each program.
+The engine opens with [level 4](tasks/Implement%20language%20level%204.md) and covers the programs of levels 0 to 3, the [tasks](#tasks) of level 5, and the [sources and observers](#sources-and-observers) of level 6. Its crates are `fa-codegen-native` (`packages/codegen-native`), which writes the code, and `fa-native-runtime` (`packages/native-runtime`), which is linked into each program.
 
 ## 1. Principles
 
@@ -54,12 +54,14 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |
 | Function | `{ code, environment }` |
 | Task | A pointer to its [state](#tasks), in the runtime |
+| Source | A pointer to its [node](#sources-and-observers), in the runtime, or null while nobody needs one |
+| Observer | A pointer to its [node](#sources-and-observers) |
 | `Rec<n>` | A pointer to a heap block that holds the entry `n` of the layout table |
 | Selection | [Where the selected place stands](#references), in an `i64`, then the value of a view when the item can be one |
 
-A **scalar** is a number, a Boolean, a string, a `BigInt` or a task: a value that one register holds. Every other value is an **aggregate** and is always handled through its address. So is a `Rec<n>`, because a change of its type, its equality and its printing go through its contents as those of a record do.
+A **scalar** is a number, a Boolean, a string, a `BigInt`, a task or an observer: a value that one register holds. Every other value is an **aggregate** and is always handled through its address. So is a `Rec<n>`, because a change of its type, its equality and its printing go through its contents as those of a record do. So is a source, because its first reader writes the node in its place.
 
-A type is **managed** when a value of it can own a block: strings, big integers, collections, functions, tasks, recursive types and everything that contains one. The others are copied bit by bit and never released.
+A type is **managed** when a value of it can own a block: strings, big integers, collections, functions, tasks, sources, observers, recursive types and everything that contains one. The others are copied bit by bit and never released.
 
 ### Text
 
@@ -188,6 +190,25 @@ The runtime keeps the state of a task: the innermost frame, how the task ended, 
 
 [`turns.rs`](../packages/operations/src/turns.rs) decides the [order of the turns](intermediate-representation.md#turns). The runtime reads the monotonic clock before each turn, and sleeps once until the first end time when no task can run.
 
+### Sources and observers
+
+[`observers.rs`](../packages/operations/src/observers.rs) of `fa-operations` holds the graph: who depends on what, and which observer runs next. The runtime keeps one for the program and calls the code of the observers. It never borrows the graph while this code runs.
+
+**A source is one word in its owner**, so a program pays for a source only once an observer reads it:
+
+- A new source is a zero, and an array of records with sources is made without the runtime.
+- The first `read` during a run, or the first `source(path)`, writes the address of a new node there.
+- `change` tests the word in place, and calls the runtime only when there is a node.
+- A copy writes zeros, since nobody depends on it. A move keeps the word. A release gives the handle back.
+
+A path is an array of steps in the frame, each with its kind and the address of its name or of its integer. The runtime walks it as far as nodes exist. Names are compared by their bytes, since each unit has its own constants.
+
+An observer holds its code, its cleanup function, the detached tasks of its last run and the task that declared it. A captured place stands in the frame of this task, which [never moves](#functions-that-wait). The runtime counts the task as one that runs during a call of the code or of the cleanup function, so a cancellation from there [waits for the end of the turn](intermediate-representation.md#when-pending-blocks-run) and the places stay.
+
+A closure [reads a borrowed scalar when a call starts](#closures). A block that lends such a place on to its cleanup function therefore receives it [through a `mut` parameter](../conformance/ir/level-6/drain.ir), which has the address of the place and not a slot in the frame of the call.
+
+The end of a turn runs the pending blocks through functions that the first `observer()` gives to the scheduler. The linker thus leaves the graph out of a program with tasks and without observers. The entry of a program that is not async has no turn, so its `defer_drain` runs the pending blocks.
+
 ### Entries and module values
 
 The runtime calls one generated function, which runs the entry and gives the status. In a [test file](driver.md) it runs the test whose position is the first argument, so each test has a process of its own and none has arguments. A failed assertion then exits with 1 instead of 101.
@@ -202,7 +223,7 @@ The [ownership pass](lowering.md#5-ownership) writes every copy, move and destru
 
 - **Copy.** A plain read of a stored value and `copy` give an independent value. An unmanaged value is copied bit by bit.
 - **Move.** The bits go to the destination and the source is filled with zeros, whether it is a local, a field or an item. A constructor [reads its other operands first](../conformance/ir/level-3/move-beside-read.ir). An array that changes its item type and a `Rec<n>` that becomes a `Rec<m>` get new blocks, and the source keeps the old ones until its release.
-- **Lend.** A borrowed argument and a view give the address of the value when both sides have the same type. For another type, a temporary shares the blocks of the value: only these two changes need new ones, released when the loan ends.
+- **Lend.** A borrowed argument and a view give the address of the value when both sides have the same type. For another type, a temporary shares the blocks of the value: only these two changes need new ones, released when the loan ends. A source that stands in the value itself, and not in one of its blocks, gets its node first, so that both share it.
 - **Parameter given another value.** A borrowed parameter that the body [assigns as a whole](../conformance/ir/level-0/parameters-are-copies.ir) starts as a copy that the function owns.
 - **Release.** At each exit of a block, each owned managed local declared so far is released, last first. An assignment releases the previous value after it has computed the new one.
 

@@ -441,3 +441,57 @@ pub unsafe extern "C" fn fa_observer_end(observer: *const Observer) {
 pub(crate) fn forget() {
 	drop(GRAPH.with(core::mem::take));
 }
+
+#[cfg(test)]
+mod tests {
+	use core::ptr::null;
+
+	use super::*;
+	use crate::text::join;
+
+	#[test]
+	fn a_name_is_the_same_at_two_addresses() {
+		let [first, second] = [join([b"na", b"me"]), join([b"n", b"ame"])];
+		assert_ne!(first, second);
+		assert!(Name(first) == Name(second));
+	}
+
+	/// The only test with the graph of the program, which belongs to one thread.
+	#[test]
+	fn a_source_has_a_node_once_a_run_reads_it() {
+		let mut place = null();
+		let read = |place: &mut *const Source| {
+			// SAFETY: a path without steps.
+			unsafe { fa_source_read(place, [].as_ptr(), 0) };
+		};
+		read(&mut place);
+		assert!(place.is_null());
+
+		let observer = GRAPH.with(|graph| {
+			let observer = graph.observer(Code {
+				function: RefCell::default(),
+				declarer: None,
+				cleanup: Cell::default(),
+				tasks: RefCell::default(),
+			});
+			graph.begin(Some(&observer));
+			observer
+		});
+		read(&mut place);
+		assert!(!place.is_null());
+		GRAPH.with(|graph| graph.finish(false));
+		let is_pending = || {
+			GRAPH
+				.with(Graph::next_pending)
+				.is_ok_and(|next| next.is_some())
+		};
+		assert!(!is_pending());
+		// SAFETY: a live handle and a path without steps, then the last use of the handle.
+		unsafe {
+			fa_source_change(place, [].as_ptr(), 0);
+			fa_source_release(place);
+		}
+		assert!(is_pending());
+		GRAPH.with(|graph| graph.end(&observer));
+	}
+}

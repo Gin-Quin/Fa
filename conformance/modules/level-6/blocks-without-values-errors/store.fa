@@ -1,4 +1,0 @@
-state total = 1
-watch { console.log(total) }
-watch { console.log("lost") } -- error: MOD006
-export namespace = { function count = (): Integer => total }

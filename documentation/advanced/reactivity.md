@@ -130,7 +130,7 @@ The end of a statement, of a loop or of a call is not such a point: the same cha
 
 Each pending `watch` block runs once, however many of its dependencies changed, in the order the blocks were declared. When it runs, every `derived` value it reads is up to date: a `watch` block never sees a mix of old and new values.
 
-A `watch` block can write `state` values: the blocks that depend on them become pending, and run after it. A block that writes a value it reads itself, or that a `derived` value it reads depends on, is a compile error (`REA003`). If the pending blocks keep scheduling each other more than 100 times in a row, the program stops.
+A `watch` block can write `state` values: the blocks that depend on them become pending, and run after it. A block that writes a value it reads itself, or that a `derived` value it reads depends on, is a compile error (`REA003`). The compiler does not know what a function received as a parameter changes: when such a function changes a value that the block has read, this run doesn't put its own block back on the list. If the pending blocks keep scheduling each other more than 100 times in a row, the program stops.
 
 A `watch` block is not an async context, and can't throw: handle errors with `catch` inside it. To wait for something, `start` a task inside the block: the task belongs to this run of the block, and is cancelled when the block runs again or is destroyed.
 
@@ -220,7 +220,7 @@ await Task.yield() -- logs `names: ["Eve"]`
 
 An index is read at the call: after `logNames(rows[index])`, a change of `index` changes nothing. The array of a [variadic parameter](/functions/defining-functions#variadic-parameters) belongs to the call, so a block that reads it can't outlive the call.
 
-In a file that is not an entry, a `watch` block at the top starts with the first module-level value that it reads. It must read one.
+In a file that is not an entry, a `watch` block at the top starts with the first module-level value that it reads. It must read one, and it can't change one (`EFF003`): the values of the files start in an order that the code doesn't show.
 
 `Subscription` is a type of the prelude, and a [unique value](/advanced/memory-management#unique-values): it moves, `copy` is `MEM003`, a parameter borrows it, and `stop()` consumes it.
 

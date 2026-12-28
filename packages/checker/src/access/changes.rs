@@ -233,6 +233,9 @@ impl<'tree> Checker<'tree> {
 			)
 		} else {
 			let message = match root {
+				Root::Module(_) if body.return_rule == ReturnRule::Initializer => {
+					"This runs while the values of the files start, in an order that the code around it doesn't give, so it can't change one of them. Change it in a function, which the entry code calls"
+				}
 				Root::Module(name) if !self.modules.can_name(name) => {
 					"This changes a private value of another file, which `mutates` can't name. Write the body as one expression, `() => do { … }`: its changes are inferred"
 				}

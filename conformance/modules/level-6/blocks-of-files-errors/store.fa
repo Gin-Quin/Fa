@@ -1,0 +1,6 @@
+state total = 1
+mutable copied = 0
+watch { console.log(total) }
+watch { console.log("lost") } -- error: MOD006
+watch { copied = total }      -- error: EFF003
+export namespace = { function count = (): Integer => total + copied }

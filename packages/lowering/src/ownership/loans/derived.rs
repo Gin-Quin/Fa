@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fa_ir::{Callee, FunctionId, LocalId, ModuleId, Operand, Statement, Value};
+use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Statement, Value};
 
 use super::super::value;
 use super::code::{Closure, Code, Root};
@@ -51,6 +51,7 @@ fn given(code: &Code<'_>) -> Vec<(FunctionId, LocalId, LocalId)> {
 	if !locals.any(|local| code.is_derived(Root::Local(local))) {
 		return found;
 	}
+	let computations = computations(code).collect();
 	for step in &code.flow.steps {
 		let Some((callee, operands)) = operands(step) else {
 			continue;
@@ -64,7 +65,7 @@ fn given(code: &Code<'_>) -> Vec<(FunctionId, LocalId, LocalId)> {
 				continue;
 			};
 			let mut read = BTreeSet::new();
-			find_read(code, root, &mut read);
+			find_read(code, &computations, root, &mut read);
 			let sources = roots
 				.iter()
 				.filter(|(_, root)| root.is_some_and(|root| read.contains(&root)));
@@ -75,40 +76,30 @@ fn given(code: &Code<'_>) -> Vec<(FunctionId, LocalId, LocalId)> {
 }
 
 /// The function that receives the operands of the statement as its first parameters.
-fn operands<'ir>(statement: &'ir Statement) -> Option<(FunctionId, &'ir [Operand])> {
+fn operands(statement: &Statement) -> Option<(FunctionId, &[Operand])> {
 	if let Some(Value::Closure(id, captures)) = value(statement) {
 		return Some((*id, captures));
 	}
-	if let Some(start) = statement.start() {
-		return Some((start.function, &start.arguments));
-	}
-	let call = statement.call()?;
-	match call.callee {
-		Callee::Function(id) => Some((id, &call.arguments)),
-		Callee::Indirect(_) | Callee::Builtin(_) => None,
-	}
+	statement.known_call()
 }
 
 /// Adds the places that a derived value of this function reads.
-fn find_read(code: &Code<'_>, value: Root, read: &mut BTreeSet<Root>) {
+fn find_read(
+	code: &Code<'_>,
+	computations: &BTreeMap<Root, Closure<'_>>,
+	value: Root,
+	read: &mut BTreeSet<Root>,
+) {
 	if let Root::Local(local) = value
 		&& let Some(sources) = code.sources.get(&local)
 	{
 		read.extend(sources.iter().map(|&source| Root::Local(source)));
 	}
-	let mut captures: Vec<_> = computations(code)
-		.filter(|&(root, _)| root == value)
-		.flat_map(|(_, (_, captures))| captures)
-		.collect();
-	while let Some(capture) = captures.pop() {
-		let Some(place) = capture.place() else {
-			continue;
-		};
+	let captures = computations.get(&value).map(|&(_, captures)| captures);
+	for place in captures.into_iter().flatten().filter_map(Operand::place) {
 		let root = code.spot(place).root;
-		if let Some((_, (_, inner))) = code.closure(place) {
-			captures.extend(inner);
-		} else if root != value && read.insert(root) && code.is_derived(root) {
-			find_read(code, root, read);
+		if root != value && read.insert(root) && code.is_derived(root) {
+			find_read(code, computations, root, read);
 		}
 	}
 }

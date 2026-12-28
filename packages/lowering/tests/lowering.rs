@@ -129,6 +129,43 @@ fn the_deepest_accepted_code_lowers_to_valid_intermediate_representation() {
 	}
 }
 
+/// Each function uses the previous one twice. What one level needs is known once, whatever the number
+/// of ways that lead to it: with a cost that doubles at each level, this test would never end.
+#[test]
+fn functions_that_use_another_one_twice_lower_without_doubling_the_work() {
+	let levels = 1..40;
+	let mut nested = String::from(
+		"function run = () => {\nstate rows = [0]\nfunction f0 = () => rows.push(1)\n",
+	);
+	for level in levels.clone() {
+		let previous = level - 1;
+		nested.push_str(&format!(
+			"function f{level} = () => {{\nf{previous}()\nf{previous}()\n}}\n"
+		));
+	}
+	nested.push_str("watch { f39() }\n}\nrun()\n");
+	let mut parts = String::from(
+		"type Node = { state count: Integer, left: Array<Node>, right: Array<Node> }\n",
+	);
+	parts.push_str(
+		"function f0 = (node: Node): Subscription => watch { console.log(node.count) }\n",
+	);
+	for level in levels {
+		let previous = level - 1;
+		parts.push_str(&format!(
+			"function f{level} = (node: Node): Subscription => {{\n\
+			for child in node.left {{ return f{previous}(child) }}\n\
+			for child in node.right {{ return f{previous}(child) }}\n\
+			f0(node)\n}}\n"
+		));
+	}
+	parts
+		.push_str("let node = Node { count = 0, left = [], right = [] }\nlet _block = f39(node)\n");
+	for source in [nested, parts] {
+		assert!(lowered(&source, "levels.fa", Target::JavaScript, true).is_some());
+	}
+}
+
 #[test]
 fn each_example_lowers_exactly_as_written() {
 	let files = programs(Path::new("tests/programs"));

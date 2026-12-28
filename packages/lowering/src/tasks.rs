@@ -3,6 +3,7 @@
 use fa_checker::checked::{self, Expression, ExpressionKind, Type};
 use fa_ir::{Builtin, Call, Callee, FunctionId, Operand, Start, Statement, Value};
 
+use super::closures::Lent;
 use super::{Builder, Destination, Projection};
 
 impl Builder<'_> {
@@ -12,42 +13,26 @@ impl Builder<'_> {
 			ExpressionKind::Call {
 				callee: checked::Callee::Function(function),
 				arguments,
-			} => (*function, self.function_arguments(*function, arguments)),
+			} => {
+				let arguments = self.function_arguments(*function, arguments);
+				(FunctionId(function.0), arguments)
+			}
 			ExpressionKind::IndirectCall { callee, arguments } => {
-				let ExpressionKind::Closure(function, captures) = &callee.kind else {
+				let (ExpressionKind::Closure(function, _), Lent::Closure(closure)) =
+					(&callee.kind, self.lend(callee, false))
+				else {
 					unreachable!("the checker names the function of a task")
 				};
-				let mut operands = self.captures(*function, captures);
-				operands.append(&mut self.function_arguments(*function, arguments));
-				(*function, operands)
+				let arguments = self.function_arguments(*function, arguments);
+				self.enter_call(closure, arguments)
 			}
 			_ => unreachable!("the checker gives a task one call"),
 		};
 		Start {
-			function: FunctionId(function.0),
+			function,
 			arguments,
 			destructor: None,
 		}
-	}
-
-	/// A task reads or changes the places around its block.
-	fn captures(&mut self, function: checked::FunctionId, captures: &[Expression]) -> Vec<Operand> {
-		let context = self.context;
-		let inputs = context.functions[function.0 as usize].inputs();
-		let inputs = inputs.zip(captures).map(|(input, capture)| {
-			if let ExpressionKind::Local(local) = capture.kind
-				&& input.is_derived
-			{
-				return self.followed(local);
-			}
-			let place = self.project(capture, Projection::Place);
-			if input.is_place() {
-				Operand::Borrow(place)
-			} else {
-				Operand::Place(place)
-			}
-		});
-		inputs.collect()
 	}
 
 	pub(super) fn throw(&mut self, error: &Expression) {

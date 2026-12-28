@@ -1,0 +1,76 @@
+-- A local function uses others through any number of functions, blocks of code and callbacks. Each
+-- call reads the places as they are then.
+function apply = (action: () => Integer): Integer => action()
+function counter = () => {
+	mutable count = 1
+	let step = 10
+	function add = (): Integer => {
+		count += step
+		count
+	}
+	function twice = (): Integer => {
+		add()
+		add()
+	}
+	function relay = (): Integer => {
+		function deep = (): Integer => twice() + apply(add) + apply(() => twice())
+		deep()
+	}
+	console.log(relay(), count)
+	count = 0
+	console.log([1, 2].map((factor) => factor * twice()), count)
+}
+function kept = () => {
+	mutable count = 1
+	function show = () => console.log("show", count)
+	function both = () => {
+		show()
+		console.log("both", count)
+	}
+	let shown = show
+	count = 2
+	both()
+	shown()
+}
+function generic = () => {
+	mutable names = ["a"]
+	function add = (name: String) => names.push(name)
+	function describe = <T>(value: T) => {
+		add("b")
+		console.log(value, names)
+	}
+	function _unused = () => describe(0)
+	describe(1)
+	describe("x")
+}
+-- Each function calls the previous one twice.
+function chain = () => {
+	mutable count = 0
+	function a = () => { count += 1 }
+	function b = () => {
+		a()
+		a()
+	}
+	function c = () => {
+		b()
+		b()
+	}
+	function d = () => {
+		c()
+		c()
+	}
+	d()
+	console.log(count)
+}
+counter()
+kept()
+generic()
+chain()
+-- prints: 103 51
+-- prints: [20, 80] 40
+-- prints: show 1
+-- prints: both 2
+-- prints: show 1
+-- prints: 1 ["a", "b"]
+-- prints: x ["a", "b", "b"]
+-- prints: 8

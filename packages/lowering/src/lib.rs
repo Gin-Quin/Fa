@@ -22,6 +22,7 @@ use fa_parallel::in_parallel;
 mod assembly;
 mod borrows;
 mod branches;
+mod closures;
 mod observers;
 mod order;
 mod ownership;
@@ -33,6 +34,7 @@ mod types;
 
 pub use assembly::Lowered;
 use assembly::{Assembly, Piece, Placed};
+use closures::{Environment, Lent};
 pub use reactivity::observe;
 
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
@@ -111,68 +113,65 @@ fn assemble(
 		types,
 		functions: &program.functions,
 		source_map,
-		file,
 	};
-	let mut functions = Vec::new();
 	let mut pieces = Vec::new();
-	let mut notes = Vec::new();
+	let mut functions = Vec::new();
+	let mut sources = Vec::new();
 	for function in &program.functions {
-		let identity = function.identity;
-		if function.is_reused {
-			let found = assembly::find(&previous, identity);
-			pieces.push(Piece {
-				identity,
-				source: found.as_ref().map(|&(source, _)| source),
-				sites: None,
-			});
-			let absent = || Arc::new(context.absent(function));
-			functions.push(found.map_or_else(absent, |(_, function)| function));
-			notes.push(None);
-			continue;
-		}
+		let found = (function.is_reused).then(|| assembly::find(&previous, function.identity));
+		let (source, earlier) = found.clone().flatten().unzip();
 		pieces.push(Piece {
-			identity,
-			source: None,
+			identity: function.identity,
+			source,
 			sites: None,
 		});
-		let (function, note) = context.function(
-			&function.name,
-			source_map.file_position(file, function.span.start).0,
-			function.parameter_count,
-			function.result,
-			&function.body,
-			false,
-		);
-		functions.push(Arc::new(function));
-		notes.push(Some(note));
+		functions.push(earlier.or_else(|| found.map(|_| Arc::new(context.absent(function)))));
+		sources.push(Source {
+			name: function.name.clone(),
+			file: source_map.file_position(file, function.span.start).0,
+			parameter_count: function.parameter_count,
+			result: function.result,
+			body: &function.body,
+			is_root: false,
+		});
 	}
-	let mut tests = Vec::new();
-	let mut root = |name: &str, result, body| {
-		let (function, note) = context.function(name, file, 0, result, body, true);
-		functions.push(Arc::new(function));
-		notes.push(Some(note));
+	let mut root = |name: String, result, body| {
 		pieces.push(Piece {
 			identity: 0,
 			source: None,
 			sites: None,
 		});
+		functions.push(None);
+		sources.push(Source {
+			name,
+			file,
+			parameter_count: 0,
+			result,
+			body,
+			is_root: true,
+		});
 		FunctionId(functions.len() as u32 - 1)
 	};
-	for (index, test) in program.tests.iter().enumerate() {
-		tests.push(fa_ir::Test {
+	let tests = program
+		.tests
+		.iter()
+		.enumerate()
+		.map(|(index, test)| fa_ir::Test {
 			name: test.name.clone(),
 			mode: match test.mode {
 				checked::TestMode::Run => fa_ir::TestMode::Run,
 				checked::TestMode::Skip => fa_ir::TestMode::Skip,
 				checked::TestMode::Only => fa_ir::TestMode::Only,
 			},
-			location: context.location(test.span),
-			function: root(&format!("%test{index}"), Type::Void, &test.body),
+			location: context.location(file, test.span),
+			function: root(format!("%test{index}"), Type::Void, &test.body),
 		});
-	}
+	let tests = tests.collect();
 	let result = &program.entry.block.result;
 	let result = (result.as_ref()).map_or(Type::Void, |expression| expression.value_type);
-	let entry = root("%entry", result, &program.entry);
+	let entry = root("%entry".to_owned(), result, &program.entry);
+	let (functions, notes) = context.functions(&sources, functions);
+	let contracts = ownership::Contracts::new(&program.functions, &functions);
 	let modules = program.modules.iter();
 	let mut assembly = Assembly {
 		program: Program {
@@ -194,7 +193,6 @@ fn assemble(
 		previous,
 	};
 	let checks = program.executable..program.functions.len();
-	let contracts = ownership::Contracts::new(&program.functions);
 	ownership::analyze(&mut assembly, notes, &contracts, types, source_map, checks)?;
 	Ok(assembly)
 }
@@ -207,15 +205,24 @@ struct Context<'source> {
 	types: &'source checked::Types,
 	functions: &'source [checked::Function],
 	source_map: &'source SourceMap,
-	file: &'source str,
 }
 
-impl Context<'_> {
+/// The code of a function, of a test or of the entry.
+struct Source<'source> {
+	name: String,
+	file: &'source str,
+	parameter_count: usize,
+	result: Type,
+	body: &'source checked::Body,
+	is_root: bool,
+}
+
+impl<'source> Context<'source> {
 	/// The first character of the span, its line and its column counted from 1.
-	fn location(&self, span: SourceSpan) -> Location {
-		let (file, line, column) = self.source_map.file_position(self.file, span.start);
+	fn location(&self, around: &str, span: SourceSpan) -> Location {
+		let (file, line, column) = self.source_map.file_position(around, span.start);
 		Location {
-			file: (file != self.file).then(|| file.into()),
+			file: (file != around).then(|| file.into()),
 			line: (line + 1) as u32,
 			column: (column + 1) as u32,
 		}
@@ -237,19 +244,53 @@ impl Context<'_> {
 		}
 	}
 
+	/// Lowers the functions that no earlier build has. One that captures something comes after the
+	/// code that creates it, which knows what it receives.
+	fn functions(
+		&'source self,
+		sources: &[Source<'source>],
+		mut functions: Vec<Option<Arc<Function>>>,
+	) -> (Vec<Arc<Function>>, Vec<Option<ownership::Notes>>) {
+		let mut notes: Vec<_> = sources.iter().map(|_| None).collect();
+		let pending = sources
+			.iter()
+			.map(|source| Environment::unknown(source.body));
+		let mut pending: Vec<_> = pending.enumerate().collect();
+		pending.sort_by_key(|(_, environment)| environment.is_empty());
+		while let Some((index, environment)) = pending.pop() {
+			if functions[index].is_some() {
+				continue;
+			}
+			let (function, note, inner) = self.function(&sources[index], environment);
+			functions[index] = Some(Arc::new(function));
+			notes[index] = Some(note);
+			pending.extend((inner.into_iter()).map(|(id, environment)| (id.index(), environment)));
+		}
+		(functions.into_iter().flatten().collect(), notes)
+	}
+
 	fn function(
-		&self,
-		name: &str,
-		file: &str,
-		parameter_count: usize,
-		result: Type,
-		body: &checked::Body,
-		root: bool,
-	) -> (Function, ownership::Notes) {
+		&'source self,
+		source: &Source<'source>,
+		environment: Environment<'source>,
+	) -> (
+		Function,
+		ownership::Notes,
+		Vec<(FunctionId, Environment<'source>)>,
+	) {
+		let &Source {
+			ref name,
+			file,
+			parameter_count,
+			result,
+			body,
+			is_root: root,
+		} = source;
 		let mut builder = Builder {
 			// A returned selection carries its path, without transferring its payload.
 			notes: ownership::Notes::new(body.returned.is_none().then_some(result)),
-			context: &Context { file, ..*self },
+			context: self,
+			file,
 			source: &body.locals,
 			parameters: &body.locals[..parameter_count],
 			modules: &body.modules,
@@ -257,8 +298,8 @@ impl Context<'_> {
 			names: HashMap::default(),
 			locals: Vec::new(),
 			bindings: HashMap::default(),
-			direct: HashMap::default(),
 			lent: HashMap::default(),
+			environments: Vec::new(),
 			empty_item: fa_ir::Type::None,
 			temporary_count: 0,
 			label_count: 0,
@@ -272,7 +313,8 @@ impl Context<'_> {
 			is_async: body.is_async,
 			awaits: false,
 		};
-		for input in body.inputs(parameter_count) {
+		builder.enter(environment);
+		for input in body.parameters(parameter_count) {
 			builder.parameter(input);
 		}
 		let visible = parameter_count;
@@ -346,7 +388,7 @@ impl Context<'_> {
 		builder.resolve_parameters(visible);
 		builder.statements(&body.block, None);
 		let function = Function {
-			name: name.to_owned(),
+			name: name.clone(),
 			file: file.to_owned(),
 			parameter_count,
 			result: builder.returned.map_or_else(
@@ -361,13 +403,14 @@ impl Context<'_> {
 			locals: builder.locals,
 			body: builder.block,
 		};
-		(function, builder.notes)
+		(function, builder.notes, builder.environments)
 	}
 }
 
 struct Builder<'source> {
 	notes: ownership::Notes,
 	context: &'source Context<'source>,
+	file: &'source str,
 	source: &'source [checked::Local],
 	parameters: &'source [checked::Local],
 	modules: &'source [(checked::LocalId, checked::ModuleId)],
@@ -375,10 +418,10 @@ struct Builder<'source> {
 	names: HashMap<&'source str, usize>,
 	locals: Vec<Local>,
 	bindings: HashMap<checked::LocalId, Place>,
-	/// A nonescaping local function takes these current locals at each use.
-	direct: HashMap<checked::LocalId, (FunctionId, Vec<checked::LocalId>)>,
-	/// The other lent callbacks: an adapter, or the closures of a generic one.
-	lent: HashMap<checked::LocalId, Expression>,
+	/// The functions that no value keeps: each use builds them from the current locals.
+	lent: HashMap<checked::LocalId, Lent<'source>>,
+	/// What the code gives to the functions that it creates.
+	environments: Vec<(FunctionId, Environment<'source>)>,
 	/// Representation of an uninhabited item in the current expression.
 	empty_item: fa_ir::Type,
 	temporary_count: usize,
@@ -440,11 +483,19 @@ impl Destination {
 	}
 }
 
-impl Builder<'_> {
+impl<'source> Builder<'source> {
+	fn location(&self, span: SourceSpan) -> Location {
+		self.context.location(self.file, span)
+	}
+
 	fn named(&mut self, local: checked::LocalId) -> Destination {
-		let name = self.source[local.0 as usize].name.as_str();
+		let name = self.unique(&self.source[local.0 as usize].name);
+		Destination::Declare(local, name)
+	}
+
+	fn unique(&mut self, name: &'source str) -> String {
 		if name.is_empty() {
-			return Destination::Declare(local, self.temporary_name());
+			return self.temporary_name();
 		}
 		let count = self.names.entry(name).or_default();
 		let unique = match *count {
@@ -452,7 +503,7 @@ impl Builder<'_> {
 			number => format!("{name}.{number}"),
 		};
 		*count += 1;
-		Destination::Declare(local, unique)
+		unique
 	}
 
 	/// A function or handler receives this local from its caller.
@@ -862,7 +913,8 @@ impl Builder<'_> {
 			}
 			Declare { local, value } => {
 				if self.source[local.0 as usize].direct_function {
-					self.lend(*local, value);
+					let lent = self.lend(value, false);
+					self.lent.insert(*local, lent);
 					return;
 				}
 				let source = &self.source[local.0 as usize];
@@ -926,7 +978,7 @@ impl Builder<'_> {
 				condition,
 				text,
 				span,
-			} => self.assertion(condition, text, self.context.location(*span)),
+			} => self.assertion(condition, text, self.location(*span)),
 		}
 	}
 
@@ -1100,7 +1152,7 @@ impl Builder<'_> {
 				let closing = Call::new(Callee::Builtin(fa_ir::Builtin::TaskIsClosing), Vec::new());
 				let closing =
 					self.write(Destination::Temporary, Type::Boolean, Value::Call(closing));
-				let location = self.context.location(expression.span);
+				let location = self.location(expression.span);
 				self.when(closing, |builder| {
 					builder.emit(Statement::Stop {
 						reason: "a detached task cannot start here".into(),
@@ -1173,7 +1225,7 @@ impl Builder<'_> {
 				self.operand(expression);
 				self.emit(Statement::Stop {
 					reason: "A place of type Never was read".into(),
-					location: self.context.location(expression.span),
+					location: self.location(expression.span),
 				});
 			}
 			_ => {}
@@ -1397,12 +1449,12 @@ impl Builder<'_> {
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
 			ReadView { value, .. } => return self.expression(value, destination),
-			Local(local) if self.direct.contains_key(local) => {
-				let value = self.current_function(*local, false);
-				return self.write(destination, expression.value_type, Value::Use(value));
-			}
 			Local(local) if let Some(value) = self.lent.get(local) => {
-				return self.expression(&value.clone(), destination);
+				let built = self.build(value.clone(), destination);
+				self.notes
+					.direct
+					.extend(built.place().map(|place| place.local));
+				return built;
 			}
 			Local(local) => {
 				let place = self.binding(*local);
@@ -1589,16 +1641,9 @@ impl Builder<'_> {
 				let place = self.place(expression);
 				return self.read(place, expression.value_type, destination);
 			}
-			Closure(id, captures) => {
-				let inputs = self.context.functions[id.0 as usize].inputs();
-				let values = inputs
-					.zip(captures)
-					.map(|(input, capture)| match capture.kind {
-						Local(local) if input.is_derived => self.followed(local),
-						_ => self.operand(capture),
-					});
-				let values = values.collect();
-				self.closure(FunctionId(id.0), values)
+			Closure(..) => {
+				let closure = self.lend(expression, false);
+				return self.build(closure, destination);
 			}
 			IndirectCall { callee, arguments } => {
 				Value::Call(self.indirect_call(callee, arguments))
@@ -1801,7 +1846,7 @@ impl Builder<'_> {
 		{
 			Overflow::Stop {
 				type_name: "Integer".to_owned(),
-				location: self.context.location(expression.span),
+				location: self.location(expression.span),
 			}
 		} else {
 			Overflow::Impossible
@@ -2228,84 +2273,8 @@ impl Builder<'_> {
 		}
 		Overflow::Stop {
 			type_name: integer.name(self.context.target),
-			location: self.context.location(expression.span),
+			location: self.location(expression.span),
 		}
-	}
-
-	fn closure(&mut self, function: FunctionId, mut values: Vec<Operand>) -> Value {
-		let context = self.context;
-		let captures = context.functions[function.index()]
-			.body
-			.locals
-			.iter()
-			.filter(|state| state.is_capture);
-		for (value, capture) in values.iter_mut().zip(captures) {
-			// An item of a loop is a place inside its collection. The closure
-			// needs a name for it, to read and change it when it runs.
-			if let Operand::Place(place) | Operand::Borrow(place) = value
-				&& !place.path.is_empty()
-			{
-				let named = mem::replace(place, LocalId(0).into());
-				let alias = self.borrow_at(Destination::Temporary, capture.value_type, named, None);
-				*place = alias.into();
-			}
-			if capture.is_place() {
-				*value = Operand::Borrow(value.place().expect("writable capture").clone());
-			}
-		}
-		Value::Closure(function, values)
-	}
-
-	/// A closure that only runs during a call is built where the call uses it.
-	fn lend(&mut self, local: checked::LocalId, value: &Expression) {
-		if let ExpressionKind::Closure(function, captures) = &value.kind {
-			let sources = captures.iter().map(|capture| match capture.kind {
-				ExpressionKind::Local(source) => Some(source),
-				_ => None,
-			});
-			if let Some(sources) = sources.collect() {
-				self.direct.insert(local, (FunctionId(function.0), sources));
-				return;
-			}
-		}
-		self.lent.insert(local, value.clone());
-	}
-
-	/// Local functions may call other local functions. Resolve their captures
-	/// in declaration order, sharing any common dependencies for this use.
-	fn current_function(&mut self, root: checked::LocalId, is_observed: bool) -> Operand {
-		let mut pending = vec![root];
-		let mut needed = std::collections::BTreeSet::new();
-		while let Some(local) = pending.pop() {
-			if let Some((_, captures)) = self.direct.get(&local)
-				&& needed.insert(local)
-			{
-				pending.extend(captures);
-			}
-		}
-		let mut built = HashMap::default();
-		for local in needed {
-			let (function, captures) = self.direct[&local].clone();
-			let values = captures.iter().map(|id| match built.get(id) {
-				Some(function) => Operand::clone(function),
-				None if is_observed => self.followed(*id),
-				None => Operand::Place(self.bindings[id].clone()),
-			});
-			let values = values.collect();
-			let ty = self.source[local.0 as usize].value_type;
-			let types = captures
-				.iter()
-				.map(|id| self.source[id.0 as usize].value_type);
-			let previous = self.notes.enter_captures(types);
-			let value = self.closure(function, values);
-			let result = self.write(Destination::Temporary, ty, value);
-			self.notes.leave(previous);
-			self.notes
-				.direct
-				.extend(result.place().map(|place| place.local));
-			built.insert(local, result);
-		}
-		built.remove(&root).expect("a direct function")
 	}
 
 	/// Select mutable places in evaluation order. A later argument may
@@ -2383,7 +2352,7 @@ impl Builder<'_> {
 		let blocks = self.mode(signature.is_async);
 		let writes = |position| signature.mutates(position);
 		if let ExpressionKind::Local(local) = callee.kind
-			&& self.direct.contains_key(&local)
+			&& let Some(Lent::Closure(closure)) = self.lent.get(&local).cloned()
 		{
 			let arguments = self.user_arguments(
 				arguments,
@@ -2391,12 +2360,10 @@ impl Builder<'_> {
 				|i| signature.parameter(i),
 				|position| signature.dependent(position),
 			);
-			let Operand::Place(place) = self.current_function(local, false) else {
-				unreachable!()
-			};
+			let (function, arguments) = self.enter_call(closure, arguments);
 			return Call {
 				blocks,
-				..Call::new(Callee::Indirect(place.local), arguments)
+				..Call::new(Callee::Function(function), arguments)
 			};
 		}
 		let Operand::Place(place) = self.expression(callee, Destination::Temporary) else {

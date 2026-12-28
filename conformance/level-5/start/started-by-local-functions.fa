@@ -1,0 +1,35 @@
+-- A local function starts another one, or itself: the task uses the places around them.
+async function run = () => {
+	let values = ["one"]
+	mutable count = 0
+	async function show = (index: Integer) => {
+		await Task.yield()
+		count += index
+		console.log(index, values.length, count)
+	}
+	function launch = (): Task<Void> => start show(1)
+	let first = launch()
+	await first
+	async function twice = (index: Integer) => {
+		let task = start show(index)
+		await task
+		await start show(index + 1)
+	}
+	await start twice(5)
+	async function again = (index: Integer) => {
+		if index == 0 { return }
+		await start again(index - 1)
+		count += index
+		console.log("again", index, count)
+	}
+	await start again(3)
+	console.log(count)
+}
+await run()
+-- prints: 1 1 1
+-- prints: 5 1 6
+-- prints: 6 1 12
+-- prints: again 1 13
+-- prints: again 2 15
+-- prints: again 3 18
+-- prints: 18

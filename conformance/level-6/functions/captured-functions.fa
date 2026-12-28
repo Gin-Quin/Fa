@@ -1,0 +1,85 @@
+-- The local functions that a block calls read the places around them at each run, however many
+-- functions relay them. The block follows what they read.
+async function blocks = () => {
+	state count = 1
+	state names = ["x"]
+	mutable plain = 5
+	function sum = (): Integer => count + plain
+	function label = (): String => "{sum()}:{names.length}"
+	function deep = (): Array<Subscription> => {
+		function first = (): Subscription => watch { console.log("first", label()) }
+		derived text = label() + "!"
+		watch { console.log("text", text) }
+		[first(), watch { console.log("second", label()) }]
+	}
+	let kept = deep()
+	count = 2
+	await Task.yield()
+	plain = 50
+	names.push("y")
+	await Task.yield()
+	console.log(kept.length)
+}
+async function tasks = () => {
+	state count = 0
+	mutable plain = 1
+	function add = () => { count += plain }
+	function twice = () => {
+		add()
+		add()
+	}
+	watch { console.log("tasks", count) }
+	async function later = (extra: Integer): Integer => {
+		await Task.yield()
+		twice()
+		count + extra
+	}
+	await start do { twice() }
+	plain = 10
+	console.log(await later(100))
+	console.log(await start later(200))
+}
+async function changes = () => {
+	state names: Array<String> = []
+	state rounds = 0
+	function add = () => names.push("name")
+	function twice = () => {
+		add()
+		add()
+	}
+	watch { console.log("names", names.length) }
+	watch {
+		console.log("round", rounds)
+		if rounds > 0 { twice() }
+	}
+	rounds = 1
+	await Task.yield()
+	console.log(
+		[1, 2].map((factor) => {
+			twice()
+			factor * names.length
+		})
+	)
+}
+await blocks()
+await tasks()
+await changes()
+-- prints: text 6:1!
+-- prints: first 6:1
+-- prints: second 6:1
+-- prints: first 7:1
+-- prints: second 7:1
+-- prints: first 52:2
+-- prints: second 52:2
+-- prints: 2
+-- prints: tasks 0
+-- prints: tasks 2
+-- prints: 122
+-- prints: tasks 22
+-- prints: tasks 42
+-- prints: 242
+-- prints: names 0
+-- prints: round 0
+-- prints: round 1
+-- prints: names 2
+-- prints: [4, 12]

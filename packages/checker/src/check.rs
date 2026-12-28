@@ -1444,6 +1444,7 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 		name: state.name.to_string(),
 		is_binding: state.kind == LocalKind::Binding,
 		is_capture: state.capture_from.is_some() && state.is_read,
+		is_snapshot: state.is_snapshot,
 		direct_function: state.direct_function && state.capture_from.is_none(),
 		item_of: state.item_of,
 		is_state: state.kind == LocalKind::State,

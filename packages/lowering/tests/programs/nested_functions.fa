@@ -1,0 +1,15 @@
+-- A function receives the places that the local functions which it uses need, and calls them
+-- directly. Only a callback is a value.
+function apply = (action: () => Void) => action()
+function run = () => {
+	mutable names = ["a"]
+	let suffix = "!"
+	function add = (name: String) => names.push(name + suffix)
+	function both = () => {
+		add("b")
+		apply(() => add("c"))
+	}
+	both()
+	console.log(names)
+}
+run()

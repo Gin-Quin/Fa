@@ -12,7 +12,7 @@ use fa_ir::{
 use rustc_hash::FxHashMap as HashMap;
 
 use super::code::{Access, Code, Selections, is_selection, selections};
-use super::frame::{Closure, Frame, Modules, Spot};
+use super::frame::{Closure, Frame, Meaning, Modules, Spot};
 use super::parts::{Part, Reach};
 use super::sources::{import, reaching};
 use crate::ownership::{Site, span, written_name};
@@ -118,7 +118,7 @@ impl<'a> Observers<'a> {
 		let mut blocks = Vec::new();
 		let program = self.program;
 		let declares = reaching(program, |statement| statement.observation().is_some());
-		// A function comes after the one that creates it.
+		// A function comes after the first one that uses it.
 		let mut captured = HashMap::default();
 		for (id, function) in (0..).map(FunctionId).zip(&program.functions) {
 			if !declares[id.index()] {
@@ -129,7 +129,8 @@ impl<'a> Observers<'a> {
 			let given = captured.remove(&id).unwrap_or_default();
 			let mut frame = Frame::declaring(&code, &modules, id, given);
 			for statement in function.body.all_statements() {
-				frame.name(statement, &code.accesses(statement));
+				let accesses = code.accesses(statement);
+				frame.name(statement, &accesses);
 				if let Statement::Declare {
 					local,
 					value: Some(Value::Closure(created, _)),
@@ -137,6 +138,23 @@ impl<'a> Observers<'a> {
 					&& let Some(closure) = frame.closure(&Operand::Place((*local).into()))
 				{
 					captured.insert(*created, closure.given.clone());
+				}
+				if let Some((called, arguments)) = statement.known_call() {
+					let parameters = program.function(called).parameters();
+					let given = || {
+						let given = frame.given(arguments, &accesses).into_iter();
+						let given = given.zip(arguments.iter().zip(parameters));
+						let given = given.map(|(meaning, (argument, parameter))| {
+							let place = argument.place();
+							let given = place.map(|place| function.local(place.local));
+							// The errors name a place as the code of the function does.
+							given
+								.filter(|given| written_name(given) == written_name(parameter))
+								.map_or_else(Meaning::default, |_| meaning)
+						});
+						given.collect()
+					};
+					captured.entry(called).or_insert_with(given);
 				}
 				let Some(observation) = statement.observation() else {
 					continue;

@@ -1987,6 +1987,18 @@ impl Statement {
 			_ => None,
 		}
 	}
+
+	/// The function that the statement or its task runs, with the arguments.
+	pub fn known_call(&self) -> Option<(FunctionId, &[Operand])> {
+		if let Some(start) = self.start() {
+			return Some((start.function, &start.arguments));
+		}
+		let call = self.call()?;
+		match call.callee {
+			Callee::Function(function) => Some((function, &call.arguments)),
+			Callee::Indirect(_) | Callee::Builtin(_) => None,
+		}
+	}
 }
 
 /// The condition as written, and its already evaluated value or pair of operands.

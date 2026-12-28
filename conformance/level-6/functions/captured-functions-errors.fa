@@ -1,0 +1,44 @@
+-- A block that calls a local function changes what this one changes, and follows what it reads,
+-- however many functions relay it.
+async function show = (rows: Array<String>) => {
+	await Task.yield()
+	console.log(rows)
+}
+function follow = (rows: Array<String>): Subscription => watch { console.log(rows) }
+async function lent = () => {
+	state names = ["one", "b"]
+	derived long = names.filter((name) => name.length > 2)
+	function add = () => names.push("x")
+	async function both = () => {
+		let task = start show(long)
+		add() -- error: REF013
+		await task
+	}
+	await both()
+}
+async function lentByBlock = () => {
+	state names = ["one", "b"]
+	state go = 0
+	derived long = names.filter((name) => name.length > 2)
+	function add = () => names.push("x")
+	function relay = () => add()
+	watch {
+		let _task = start show(long)
+		if go > 0 { relay() } -- error: REF013
+	}
+	go += 1
+	await Task.yield()
+}
+function outlived = () => {
+	mutable list: Array<Subscription> = []
+	do {
+		state names = ["one"]
+		function attach = () => list.push(follow(names))
+		function both = () => attach()
+		both() -- error: REA006
+	}
+	console.log(list.length)
+}
+await lent()
+await lentByBlock()
+outlived()

@@ -555,12 +555,28 @@ impl<'tree> Checker<'tree> {
 		if !is_typed {
 			return None;
 		}
-		let mut arguments = Vec::new();
-		for &id in &inputs {
+		// The lowering gives the task what the local functions around the call need.
+		let is_captured = |id: LocalId| {
+			let state = &body.locals[id.0 as usize];
+			state.direct_function && state.local_function.is_some()
+		};
+		let (captures, inputs): (Vec<_>, Vec<_>) =
+			inputs.into_iter().partition(|&id| is_captured(id));
+		let given = |ids: &[LocalId], locals: &[Local]| {
+			let given = ids.iter().map(|id| {
+				let ty = locals[id.0 as usize].value_type;
+				Value::new(ExpressionKind::Local(*id), ty, span).expression
+			});
+			given.collect::<Vec<_>>()
+		};
+		for id in &captures {
+			locals[id.0 as usize].is_capture = true;
+		}
+		for id in &inputs {
 			let local = &mut locals[id.0 as usize];
-			let (root, paths) = body.expand_paths(&self.types, id, &[]);
-			local.is_taken = task.owned.contains(&id)
-				|| task.taken.contains(&id)
+			let (root, paths) = body.expand_paths(&self.types, *id, &[]);
+			local.is_taken = task.owned.contains(id)
+				|| task.taken.contains(id)
 				|| task.is_detached && !self.is_copied(local.value_type);
 			let is_changed = task.started.writes.iter().any(|(changed, path)| {
 				*changed == root && paths.iter().any(|lent| overlaps(path, lent))
@@ -572,12 +588,11 @@ impl<'tree> Checker<'tree> {
 			local.is_capture = false;
 			local.dependent = None;
 			local.projection = None;
-			let argument = Value::new(ExpressionKind::Local(id), local.value_type, span);
-			arguments.push(argument.expression);
 		}
+		let (captures, arguments) = (given(&captures, &locals), given(&inputs, &locals));
 		let checked = CheckedBody {
 			is_async,
-			requirements: inputs.into_iter().collect(),
+			requirements: inputs,
 			returned: None,
 			modules: Vec::new(),
 			stored_code: StoredCode::default(),
@@ -587,8 +602,14 @@ impl<'tree> Checker<'tree> {
 			gives_fresh: false,
 		};
 		let function = self.generated_function("start", span, 0, result, checked);
-		let kind = ExpressionKind::Call {
-			callee: Callee::Function(function),
+		let ty = self.add_signature(FunctionType {
+			is_async,
+			errors: task.gives.errors,
+			..FunctionType::of_block(result)
+		});
+		let callee = Value::new(ExpressionKind::Closure(function, captures), ty, span);
+		let kind = ExpressionKind::IndirectCall {
+			callee: Box::new(callee.expression),
 			arguments,
 		};
 		Some(Value::new(kind, result, span).expression)

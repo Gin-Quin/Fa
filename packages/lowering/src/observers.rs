@@ -1,10 +1,8 @@
 //! Observers: the code of a `watch` block and that of a `derived` value run again. This code keeps
 //! the places that it follows, so nothing here says what makes it run: a later pass does.
 
-use fa_checker::checked::{self, Category, Expression, ExpressionKind, Type};
-use fa_ir::{
-	Builtin, Call, Callee, Constant, FieldOrigin, FunctionId, Operand, Place, Statement, Value,
-};
+use fa_checker::checked::{self, Expression, Type};
+use fa_ir::{Builtin, Call, Callee, Constant, FieldOrigin, Operand, Place, Statement, Value};
 
 use super::{Builder, Destination};
 
@@ -84,8 +82,7 @@ impl Builder<'_> {
 		kept: Option<Place>,
 	) {
 		let previous = self.notes.enter(self.context.types, code);
-		let code = self.observing(code, kept);
-		let Operand::Place(code) = code else {
+		let Operand::Place(code) = self.observer(code, kept) else {
 			unreachable!("a closure has a place")
 		};
 		let arguments = vec![observer, Operand::Move(code)];
@@ -94,45 +91,5 @@ impl Builder<'_> {
 			arguments,
 		)));
 		self.notes.leave(previous);
-	}
-
-	/// A closure that runs again after the code around it has gone on.
-	fn observing(&mut self, code: &Expression, kept: Option<Place>) -> Operand {
-		let ExpressionKind::Closure(function, captures) = &code.kind else {
-			unreachable!("the checker gives an observer its own function")
-		};
-		let function = FunctionId(function.0);
-		let captures = captures.iter().map(|capture| self.observed(capture));
-		let mut values: Vec<_> = captures.collect();
-		values.extend(kept.map(Operand::Borrow));
-		let value = self.closure(function, values);
-		self.write(Destination::Temporary, code.value_type, value)
-	}
-
-	/// What a name around the code gives it: the place itself, or a copy that never changes.
-	fn observed(&mut self, capture: &Expression) -> Operand {
-		match &capture.kind {
-			ExpressionKind::Copy(source) => match self.operand(source) {
-				Operand::Place(place)
-					if self.context.types.ownership(source.value_type) != Category::Ordinary =>
-				{
-					Operand::Copy(place)
-				}
-				value => value,
-			},
-			ExpressionKind::Local(local) => self.followed(*local),
-			_ => self.observing(capture, None),
-		}
-	}
-
-	/// The observer and the local functions that it calls read the same place.
-	pub(super) fn followed(&mut self, local: checked::LocalId) -> Operand {
-		if self.direct.contains_key(&local) {
-			self.current_function(local, true)
-		} else if let Some(value) = self.lent.get(&local).cloned() {
-			self.observing(&value, None)
-		} else {
-			Operand::Borrow(self.bindings[&local].clone())
-		}
 	}
 }

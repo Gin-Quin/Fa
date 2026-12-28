@@ -202,7 +202,7 @@ impl Builder<'_> {
 				self.when(absent, |builder| {
 					builder.emit(Statement::Stop {
 						reason: "range has no start".to_string(),
-						location: builder.context.location(source.span),
+						location: builder.location(source.span),
 					})
 				});
 				self.write(destination, self.integer(), Value::Use(start));
@@ -282,7 +282,7 @@ impl Builder<'_> {
 			Limit::Bound { .. } => Overflow::Impossible,
 			Limit::Open | Limit::Stored(_) => Overflow::Stop {
 				type_name: "Integer".to_owned(),
-				location: self.context.location(counter.span),
+				location: self.location(counter.span),
 			},
 		};
 		let step = match counter.code_point {

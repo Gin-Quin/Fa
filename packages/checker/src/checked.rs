@@ -150,7 +150,7 @@ impl Function {
 	}
 
 	/// Whether the body only calls or lends each function that it receives.
-	pub fn lent(&self) -> Vec<bool> {
+	pub(crate) fn lent(&self) -> Vec<bool> {
 		self.inputs().map(|input| input.direct_function).collect()
 	}
 }
@@ -158,15 +158,20 @@ impl Function {
 impl Body {
 	/// What a call gives to the code: its captures, its parameters, then its requirements.
 	pub fn inputs(&self, parameter_count: usize) -> impl Iterator<Item = LocalId> {
-		let ids = (0..).map(LocalId);
-		let captures = ids.clone().zip(&self.locals);
-		let captures = captures
-			.filter(|(_, local)| local.is_capture)
-			.map(|(id, _)| id);
-		let parameters = ids.take(parameter_count);
-		captures
-			.chain(parameters)
-			.chain(self.requirements.iter().copied())
+		let captures = self.captures().map(|(id, _)| id);
+		captures.chain(self.parameters(parameter_count))
+	}
+
+	/// What the code around a function gives to it.
+	pub fn captures(&self) -> impl Iterator<Item = (LocalId, &Local)> {
+		let locals = (0..).map(LocalId).zip(&self.locals);
+		locals.filter(|(_, local)| local.is_capture)
+	}
+
+	/// What each call gives to the code: its parameters, then its requirements.
+	pub fn parameters(&self, parameter_count: usize) -> impl Iterator<Item = LocalId> {
+		let parameters = (0..).map(LocalId).take(parameter_count);
+		parameters.chain(self.requirements.iter().copied())
 	}
 
 	/// The module values that this code changes.
@@ -205,6 +210,8 @@ pub struct Local {
 	pub is_binding: bool,
 	/// A read of an outer local bound before the visible parameters.
 	pub is_capture: bool,
+	/// A capture that keeps the value of the outer local, and does not follow its place.
+	pub is_snapshot: bool,
 	/// A non-stored function parameter, or a local declaration that takes its captures afresh at each use.
 	pub direct_function: bool,
 	/// An iteration binding or reference names a place in this root.
@@ -240,6 +247,7 @@ impl Local {
 			name: String::new(),
 			is_binding: false,
 			is_capture: false,
+			is_snapshot: false,
 			direct_function: false,
 			item_of: None,
 			is_state: false,
@@ -2240,7 +2248,7 @@ impl Expression {
 	}
 
 	/// A lent callback, or the closures of a generic one, can be built where the call runs.
-	pub(crate) fn is_lent_closure(&self) -> bool {
+	pub fn is_lent_closure(&self) -> bool {
 		let builds_late =
 			|part: &Self| matches!(part.kind, ExpressionKind::Local(_)) || part.is_lent_closure();
 		match &self.kind {

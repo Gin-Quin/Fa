@@ -1,0 +1,75 @@
+-- A local function that another one calls, lends or keeps still uses the places around it: a task
+-- that reads one of them is lent for as long.
+async function show = (rows: Array<String>) => {
+	await Task.yield()
+	console.log(rows)
+}
+function apply = (action: () => Void) => action()
+async function called = () => {
+	mutable names = ["one"]
+	function replace = () => { names = ["two"] }
+	async function both = () => {
+		let task = start show(names)
+		replace() -- error: REF013
+		await task
+	}
+	await both()
+}
+async function through = () => {
+	mutable names = ["one"]
+	function replace = () => { names = ["two"] }
+	function relay = () => replace()
+	async function both = () => {
+		function deep = () => relay()
+		let task = start show(names)
+		deep() -- error: REF013
+		await task
+	}
+	await both()
+}
+async function lent = () => {
+	mutable names = ["one"]
+	function replace = () => { names = ["two"] }
+	async function both = () => {
+		let task = start show(names)
+		apply(replace) -- error: REF013
+		await task
+	}
+	await both()
+}
+async function wrapped = () => {
+	mutable names = ["one"]
+	function replace = () => { names = ["two"] }
+	async function both = () => {
+		let task = start show(names)
+		apply(() => replace()) -- error: REF013
+		await task
+	}
+	await both()
+}
+async function outlived = () => {
+	mutable tasks: Array<Task<Void>> = []
+	do {
+		let names = ["one"]
+		function attach = () => tasks.push(start show(names))
+		function both = () => attach()
+		both() -- error: CONC018
+	}
+	console.log(tasks.length)
+}
+async function ended = () => {
+	mutable names = ["one"]
+	function replace = () => { names = ["two"] }
+	async function both = () => {
+		await start show(names)
+		replace()
+		await start show(names)
+	}
+	await both()
+}
+await called()
+await through()
+await lent()
+await wrapped()
+await outlived()
+await ended()

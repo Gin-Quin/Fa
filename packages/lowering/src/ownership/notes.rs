@@ -60,7 +60,6 @@ impl Site {
 		use ExpressionKind::*;
 		let inputs = match &value.kind {
 			Array(items)
-			| Closure(_, items)
 			| Call {
 				arguments: items, ..
 			}
@@ -102,13 +101,7 @@ impl Site {
 				vec![Source::from(data.as_ref())]
 			}
 			Await(call) => return Self::at(call, types),
-			Start(call) => {
-				let captures = match &call.kind {
-					IndirectCall { callee, .. } => Self::at(callee, types).inputs,
-					_ => Vec::new(),
-				};
-				[captures, Self::at(call, types).inputs].concat()
-			}
+			Start(call) => Self::at(call, types).inputs,
 			_ => Vec::new(),
 		};
 		Self {
@@ -180,12 +173,19 @@ impl Notes {
 		std::mem::replace(&mut self.current, Site::at(value, types))
 	}
 
-	/// A name used as a function stands for its captures.
-	pub(crate) fn enter_captures(&mut self, types: impl Iterator<Item = Type>) -> Site {
+	/// A closure stands for its captures.
+	pub(crate) fn enter_captures(&mut self, types: Vec<Type>) -> Site {
+		let previous = self.current.clone();
+		self.current.inputs.clear();
+		self.capture(types);
+		previous
+	}
+
+	/// The function that the statement calls receives its captures first.
+	pub(crate) fn capture(&mut self, types: Vec<Type>) {
 		let span = self.current.span();
-		let mut site = self.current.clone();
-		site.inputs = types.map(|ty| Source { span, ty }).collect();
-		std::mem::replace(&mut self.current, site)
+		let captures = types.into_iter().map(|ty| Source { span, ty });
+		self.current.inputs.splice(0..0, captures);
 	}
 
 	pub(crate) fn leave(&mut self, previous: Site) {

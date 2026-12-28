@@ -34,7 +34,7 @@ function givenByName = (): Integer => {
 function calledCapturing = (): Integer => {
 	let pair = make(7)
 	function take = (given: Pair): Integer => given.resource.value + pair.resource.value
-	take(pair) -- error: MEM002
+	take(pair) -- error: REF013
 }
 function method = (): Integer => {
 	let pair = make(8)

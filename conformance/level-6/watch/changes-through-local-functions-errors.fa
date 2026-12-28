@@ -1,0 +1,45 @@
+-- A block can't change what it reads through the local functions that it calls either, however many
+-- functions relay them.
+function collections = () => {
+	state names = ["a"]
+	function add = () => names.push("x")
+	function both = () => {
+		watch {
+			console.log(names)
+			add() -- error: REA003
+		}
+	}
+	both()
+}
+function values = () => {
+	state count = 1
+	derived double = count * 2
+	function add = () => { count += 1 }
+	function show = () => console.log(double)
+	function both = () => {
+		function deep = () => {
+			watch {
+				show()
+				add() -- error: REA003
+			}
+		}
+		deep()
+	}
+	both()
+}
+function parameters = () => {
+	state names = ["a"]
+	state others = ["b"]
+	function fillAfter = (list: Array<String>) mutates list => {
+		function fill = () => list.push("x")
+		watch {
+			console.log(list)
+			fill() -- error: REA003
+		}
+	}
+	fillAfter(names)
+	fillAfter(others)
+}
+collections()
+values()
+parameters()

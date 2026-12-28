@@ -1,0 +1,33 @@
+file "nested_functions.fa"
+entry %entry
+
+function apply(action: Function<(): Void>): Void {
+	local %0: Function<(): Void> = action
+	call @%0()
+}
+
+function run(): Void {
+	local names: Array<String> = array("a")
+	local suffix: String = "!"
+	call %both(suffix, borrow(names))
+	call console.log(names)
+}
+
+function %both(suffix: String, mut names: Array<String>): Void {
+	call %add(suffix, borrow(names), "b")
+	local %0: Function<(): Void> = closure %lambda(borrow(suffix), borrow(names))
+	call apply(%0)
+}
+
+function %add(suffix: String, mut names: Array<String>, name: String): Void {
+	local %0: String = concatenate(name, suffix)
+	call array.push(names, %0)
+}
+
+function %lambda(suffix: String, mut names: Array<String>): Void {
+	call %add(suffix, borrow(names), "c")
+}
+
+function %entry(): Void {
+	call run()
+}

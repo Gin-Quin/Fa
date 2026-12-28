@@ -31,33 +31,56 @@ use places::{Access, Places, contains, overlap};
 use crate::assembly::Assembly;
 
 /// What each function does with its inputs, including one that an earlier build lowered.
-pub(super) struct Contracts {
-	/// It only calls or lends this callback.
-	lent: Vec<Vec<bool>>,
+pub(super) struct Contracts(Vec<Contract>);
+
+struct Contract {
+	/// What the function takes from the code around it, which only lends it.
+	captured: usize,
+	parameters: Vec<Parameter>,
+}
+
+struct Parameter {
+	/// The function only calls or lends this callback.
+	is_lent: bool,
 	/// The type of the value that it owns.
-	taken: Vec<Vec<Option<checked::Type>>>,
+	taken: Option<checked::Type>,
 }
 
 impl Contracts {
-	pub(super) fn new(functions: &[checked::Function]) -> Self {
-		let taken = |function: &checked::Function| {
-			let inputs = function.inputs();
-			inputs
-				.map(|input| input.is_taken.then_some(input.value_type))
-				.collect()
+	pub(super) fn new(functions: &[checked::Function], lowered: &[Arc<Function>]) -> Self {
+		let contract = |(function, lowered): (&checked::Function, &Arc<Function>)| {
+			let body = &function.body;
+			let parameters = body.parameters(function.parameter_count).map(|id| {
+				let parameter = &body.locals[id.0 as usize];
+				Parameter {
+					is_lent: parameter.direct_function,
+					taken: parameter.is_taken.then_some(parameter.value_type),
+				}
+			});
+			let parameters: Vec<_> = parameters.collect();
+			Contract {
+				captured: lowered.parameter_count.saturating_sub(parameters.len()),
+				parameters,
+			}
 		};
-		Self {
-			lent: functions.iter().map(checked::Function::lent).collect(),
-			taken: functions.iter().map(taken).collect(),
-		}
+		Self(functions.iter().zip(lowered).map(contract).collect())
+	}
+
+	/// Gives nothing for a capture.
+	fn parameter(&self, function: FunctionId, index: usize) -> Option<&Parameter> {
+		let contract = &self.0[function.index()];
+		contract
+			.parameters
+			.get(index.checked_sub(contract.captured)?)
 	}
 
 	fn lends(&self, callee: Callee, index: usize) -> bool {
-		matches!(callee, Callee::Function(id) if self.lent[id.index()].get(index) == Some(&true))
+		matches!(callee, Callee::Function(id)
+			if self.parameter(id, index).is_none_or(|parameter| parameter.is_lent))
 	}
 
 	fn owned(&self, function: FunctionId, index: usize) -> Option<checked::Type> {
-		self.taken[function.index()].get(index).copied().flatten()
+		self.parameter(function, index)?.taken
 	}
 
 	/// Whether the code that this statement runs owns the argument.

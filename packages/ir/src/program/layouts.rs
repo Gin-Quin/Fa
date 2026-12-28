@@ -166,10 +166,16 @@ impl Type {
 		self.holds(|ty| matches!(ty, Type::Source))
 	}
 
+	/// Whether a value of the type can hold a `state` field, at any depth.
+	pub fn holds_state(&self) -> bool {
+		self.holds(|ty| matches!(ty, Type::Record(fields) if fields.iter().any(|f| f.is_state)))
+	}
+
 	fn holds(&self, is_wanted: fn(&Type) -> bool) -> bool {
 		fn holds(ty: &Type, is_wanted: fn(&Type) -> bool, open: &mut Vec<u64>) -> bool {
 			let mut inside = |ty: &Type| holds(ty, is_wanted, open);
 			match ty {
+				_ if is_wanted(ty) => true,
 				Type::Record(fields) => fields.iter().any(|field| inside(&field.value_type)),
 				Type::Tagged(tag) => tag.data().is_some_and(inside),
 				Type::Union(types) => types.iter().any(inside),
@@ -178,7 +184,7 @@ impl Type {
 					open.push(edge.key());
 					holds(edge.expand(), is_wanted, open)
 				}
-				_ => is_wanted(ty),
+				_ => false,
 			}
 		}
 		holds(self, is_wanted, &mut Vec::new())
@@ -223,7 +229,7 @@ impl Type {
 	}
 
 	/// The types written directly inside this one. A reference has none.
-	pub(crate) fn each_part(&mut self, visit: &mut impl FnMut(&mut Type)) {
+	pub fn each_part(&mut self, visit: &mut impl FnMut(&mut Type)) {
 		match self {
 			Self::Record(fields) => fields.iter_mut().for_each(|f| visit(&mut f.value_type)),
 			Self::Union(items) => items.iter_mut().for_each(visit),

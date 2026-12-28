@@ -2,6 +2,7 @@
 //! file, section by section.
 
 mod layouts;
+mod locals;
 mod references;
 pub use layouts::{Layouts, Recursive};
 pub use references::Reference;

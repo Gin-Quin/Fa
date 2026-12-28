@@ -9,7 +9,7 @@ async function deep = (depth: Integer): Integer throws Failure => {
 }
 async function beside = () => {
 	console.log("beside")
-	await sleep(1)
+	await sleep(100)
 	console.log("never")
 }
 async function owner = (): Integer throws Failure => {
@@ -22,5 +22,5 @@ let task = start owner()
 console.log(await task catch error => error.depth * 10)
 -- prints: beside
 -- prints: 30
-await sleep(10)
+await sleep(150)
 console.log("end") -- prints: end

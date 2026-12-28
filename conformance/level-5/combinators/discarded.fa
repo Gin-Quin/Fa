@@ -3,7 +3,7 @@ use { sleep } = std.time
 
 async function load = (label: String): String => {
 	console.log("begin", label)
-	await sleep(20)
+	await sleep(200)
 	console.log("end", label)
 	label
 }
@@ -19,7 +19,7 @@ await run()
 -- prints: begin b
 -- prints: leaving
 Task.settled([start load("c")])
-await sleep(40)
+await sleep(250)
 console.log("done") -- prints: done
 let joined = Task.any([start load("d")])
 joined.cancel()

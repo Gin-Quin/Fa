@@ -12,7 +12,7 @@ function plain = (name: String, _delay: Integer): String => "plain {name}"
 async function tick = () => console.log("tick")
 
 async function run = (greeter: Greeter) => {
-	let slow = start greeter("slow", 40)
+	let slow = start greeter("slow", 100)
 	let fast = start greeter("fast", 1)
 	console.log(await slow, await fast)
 	let ticking = start tick()

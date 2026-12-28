@@ -6,7 +6,7 @@ async function wake = (label: String, delay: Integer) => {
 	console.log(label)
 }
 
-await Task.all([start wake("last", 60), start wake("first", 0), start wake("middle", 30)])
+await Task.all([start wake("last", 200), start wake("first", 0), start wake("middle", 100)])
 -- prints: first
 -- prints: middle
 -- prints: last

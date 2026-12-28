@@ -8,11 +8,11 @@ async function load = (label: String, delay: Integer): String => {
 }
 async function pages = (names: Array<String>): Array<String> => {
 	mutable tasks: Array<Task<String>> = []
-	for name, index in names { tasks.push(start load(name, 40 - index * 20)) }
+	for name, index in names { tasks.push(start load(name, 100 - index * 100)) }
 	await Task.all(tasks)
 }
 
-console.log(await Task.all([start load("a", 40), start load("b", 1), start load("c", 20)]))
+console.log(await Task.all([start load("a", 200), start load("b", 1), start load("c", 100)]))
 -- prints: loaded b
 -- prints: loaded c
 -- prints: loaded a

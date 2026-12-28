@@ -6,7 +6,7 @@ type Holder = { task: Task<Void> }
 mutable workers: Array<Task<Void>> = []
 
 async function work = (name: String) => {
-	await sleep(20)
+	await sleep(100)
 	console.log("{name} ends")
 }
 
@@ -15,7 +15,7 @@ async function replaceLast = () => {
 	mutable items: Array<Task<Void>> = [start work("first")]
 	await sleep(1)
 	items[-1] = start work("last")
-	await sleep(30)
+	await sleep(200)
 }
 
 await replaceLast() -- prints: last ends
@@ -35,7 +35,7 @@ await sleep(1)
 holder.task = start work("second field")
 holder = Holder { task = holder.task }
 await moved catch _ => console.log("cancelled")
-await sleep(60)
+await sleep(200)
 console.log("slept {workers.length}")
 -- prints: reassigned ends
 -- prints: second slot ends

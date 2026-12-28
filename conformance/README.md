@@ -41,7 +41,11 @@ At level 5, each folder covers one part of [tasks and cancellation](../documenta
 
 The [IR programs](ir/level-5/) check the scheduler alone.
 
-A program must print the same lines on a slow machine. The end of a task, `await`, `cancel()` and `Task.yield()` give a certain order. Two timers do not, and neither does [a loop of an async function](../documentation/advanced/concurrency.md#letting-other-tasks-run), which can let the other tasks run at any round. Put such a loop in a function that is not async, or make the output independent of its turns.
+A program must print the same lines on a slow machine:
+
+- The end of a task, `await`, `cancel()` and `Task.yield()` give a certain order.
+- Two timers need about 100 ms between their ends. A task that is cancelled while it sleeps needs as much time left.
+- [A loop of an async function](../documentation/advanced/concurrency.md#letting-other-tasks-run) can let the other tasks run at any round. Put it in a function that is not async, or make the output independent of its turns.
 
 ## Programs with several files
 

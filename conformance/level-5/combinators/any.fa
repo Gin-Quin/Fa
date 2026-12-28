@@ -10,11 +10,11 @@ async function load = (code: Integer, delay: Integer): Integer throws Failure =>
 	code
 }
 
-console.log(await Task.any([start load(1, 60), start load(2, 1), start load(-3, 30)]) catch _ => 0)
+console.log(await Task.any([start load(1, 200), start load(2, 1), start load(-3, 200)]) catch _ => 0)
 -- prints: loaded 2
 -- prints: 2
-console.log(await Task.any([start load(4, 40), start load(-5, 1)]) catch error => error.code)
+console.log(await Task.any([start load(4, 200), start load(-5, 1)]) catch error => error.code)
 -- prints: loaded -5
 -- prints: -5
-await sleep(80)
+await sleep(250)
 console.log("nothing more") -- prints: nothing more

@@ -74,6 +74,8 @@ pub struct LocalState<'tree> {
 	pub capture_from: Option<LocalId>,
 	/// The capture holds the value that its source had when the function was made.
 	pub is_snapshot: bool,
+	/// The capture names a place that the caller of an enclosing function gave.
+	pub is_given: bool,
 	/// A local function used only as a callee can read its captures at each call.
 	pub direct_function: bool,
 	pub local_function: Option<Box<LocalFunction>>,
@@ -488,6 +490,7 @@ impl<'tree> Body<'tree> {
 			discriminant: None,
 			capture_from: None,
 			is_snapshot: false,
+			is_given: false,
 			direct_function: kind == LocalKind::Parameter
 				&& matches!(value_type, Some(Type::Function(_))),
 			local_function: None,
@@ -662,6 +665,11 @@ impl<'tree> Body<'tree> {
 
 	pub(crate) fn is_parameter(&self, local: LocalId) -> bool {
 		(local.0 as usize) < self.access.parameters
+	}
+
+	/// Whether this is a parameter of this body or of an enclosing one.
+	pub(crate) fn is_given(&self, local: LocalId) -> bool {
+		self.is_parameter(local) || self.local(local).is_some_and(|state| state.is_given)
 	}
 
 	pub(crate) fn is_module(&self, local: LocalId) -> bool {

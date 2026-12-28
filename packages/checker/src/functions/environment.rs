@@ -187,6 +187,7 @@ fn capture<'tree>(
 	let inner = &mut body.locals[local.0 as usize];
 	inner.capture_from = Some(source);
 	inner.is_snapshot = is_snapshot;
+	inner.is_given = !is_snapshot && outer.is_given(source);
 	inner.kind = match state.kind {
 		kind if kind.is_reactive() && !is_snapshot => kind,
 		kind if kind.is_mutable() => LocalKind::Mutable,

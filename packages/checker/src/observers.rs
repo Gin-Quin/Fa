@@ -197,7 +197,7 @@ impl<'tree> Checker<'tree> {
 		}
 		if body.return_rule == ReturnRule::Derived
 			&& state.kind == LocalKind::Mutable
-			&& !outer.is_parameter(place)
+			&& !outer.is_given(place)
 			&& state.value_type.map(|ty| self.types.ownership(ty)) == Some(Category::Unique)
 		{
 			let message = format!(
@@ -219,12 +219,10 @@ impl<'tree> Checker<'tree> {
 		let Some(ty) = state.value_type else {
 			return false;
 		};
-		let is_given = body.is_parameter(root) && self.types.may_have_places(ty);
-		let is_shared = match state.kind {
-			kind if kind.is_reactive() => true,
-			LocalKind::Mutable => is_given || self.types.holds_state(ty),
-			_ => false,
-		};
-		is_shared || state.direct_function || self.types.ownership(ty) == Category::Unique
+		state.kind.is_reactive()
+			|| state.kind == LocalKind::Mutable && self.types.holds_state(ty)
+			|| body.is_given(root) && self.types.may_have_places(ty)
+			|| state.direct_function
+			|| self.types.ownership(ty) == Category::Unique
 	}
 }

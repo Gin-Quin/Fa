@@ -41,6 +41,7 @@ type Counter = {
 	}
 }
 mutable counter = Counter { value = [1], format = () => { console.log(0) } }
+function counted = (): Integer => counter.value.length
 counter.increment() -- error: REF013
 
 function throughCapture = (items: Array<Integer>) mutates items => {

@@ -327,10 +327,13 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> bool {
 		let module = body.modules.iter().find(|(id, _)| *id == root).copied();
-		let shared = module.is_some()
-			|| body
-				.local(root)
-				.is_some_and(|s| s.is_module_value && !s.name.is_empty());
+		let name = match module {
+			Some((_, owner)) => Some(self.text(self.globals.name_of(owner))),
+			None => (body.local(root))
+				.filter(|local| local.is_module_value)
+				.map(|local| &*local.name),
+		};
+		let shared = name.is_some_and(|name| self.is_named_by_functions(name));
 		// Callers learn of a loan only to a parameter that is itself a function.
 		let stored = code.parameters.iter().any(|&parameter| {
 			(body.locals[parameter].value_type).is_some_and(|ty| !self.types.is_callback(ty))

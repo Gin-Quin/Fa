@@ -1,0 +1,16 @@
+-- A function that the checker does not know can't reach a value of the top level that no function names.
+type Box = { count: Integer }
+type Change = (box: Box) => Void mutates box.count
+
+function fill = (box: Box) mutates box.count => { box.count = 3 }
+function make = (): Change => fill
+
+let change = make()
+mutable alone = Box { count = 0 }
+change(alone)
+console.log(alone.count)
+
+mutable shared = Box { count = 0 }
+function read = (): Integer => shared.count
+change(shared) -- error: REF013
+console.log(read())

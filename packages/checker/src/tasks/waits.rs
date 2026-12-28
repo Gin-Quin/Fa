@@ -157,7 +157,7 @@ impl<'tree> Checker<'tree> {
 
 	/// Whether the code of a function of the program can designate this value. Its body can use a
 	/// local of the same name instead.
-	pub(super) fn is_named_by_functions(&self, name: &str) -> bool {
+	pub(crate) fn is_named_by_functions(&self, name: &str) -> bool {
 		let names = || function_names(self.tree, |name| self.text(name));
 		self.function_names.get_or_init(names).contains(name)
 	}

@@ -1,0 +1,122 @@
+-- A field, the length and an item of the same name are three parts. Two keys are the same item only
+-- when they are equal, also beyond the integers that a float holds.
+-- prints: field length
+-- prints: length
+-- prints: field items
+-- prints: item zero
+-- prints: item minus one
+-- prints: item 4294967296
+-- prints: item "0"
+-- prints: item 18446744073709551615
+-- prints: -- field length
+-- prints: field length
+-- prints: -- length
+-- prints: length
+-- prints: -- items
+-- prints: item zero
+-- prints: item minus one
+-- prints: item 4294967296
+-- prints: -- item 4294967296
+-- prints: item 4294967296
+-- prints: -- item minus one
+-- prints: item minus one
+-- prints: -- item "00"
+-- prints: -- item "0"
+-- prints: item "0"
+-- prints: -- item 18446744073709551614
+-- prints: -- item 18446744073709551615
+-- prints: item 18446744073709551615
+file "steps.fa"
+entry main
+
+async function main(): Void {
+	local place: Source = source()
+	local names: Source = source()
+	local wide: Source = source()
+	local logs: Array<Observer> = array()
+	defer_drop(logs, end_all)
+	defer_drain()
+	local part: Source = source(place, "length")
+	call observe(borrow(logs), "field length", part)
+	part = source(place, length)
+	call observe(borrow(logs), "length", part)
+	part = source(place, "items")
+	call observe(borrow(logs), "field items", part)
+	part = source(place, items, item(0))
+	call observe(borrow(logs), "item zero", part)
+	part = source(place, items, item(-1))
+	call observe(borrow(logs), "item minus one", part)
+	local large: Int53 = 4294967296
+	part = source(place, items, item(large))
+	call observe(borrow(logs), "item 4294967296", part)
+	part = source(names, items, item("0"))
+	call observe(borrow(logs), "item \"0\"", part)
+	local last: UInt64 = 18446744073709551615
+	part = source(wide, items, item(last))
+	call observe(borrow(logs), "item 18446744073709551615", part)
+	call console.log("-- field length")
+	change(place, "length")
+	call task.yield()
+	call console.log("-- length")
+	change(place, length)
+	call task.yield()
+	call console.log("-- items")
+	change(place, items)
+	call task.yield()
+	call console.log("-- item 4294967296")
+	local count: Int53 = 4294967295
+	count = add(count, 1)
+	change(place, items, item(count))
+	call task.yield()
+	call console.log("-- item minus one")
+	count = subtract(0, 1)
+	change(place, items, item(count))
+	call task.yield()
+	call console.log("-- item \"00\"")
+	local zero: String = "0"
+	local zeros: String = concatenate(zero, zero)
+	change(names, items, item(zeros))
+	call task.yield()
+	call console.log("-- item \"0\"")
+	change(names, items, item(zero))
+	call task.yield()
+	call console.log("-- item 18446744073709551614")
+	local before: UInt64 = subtract(last, 1)
+	change(wide, items, item(before))
+	call task.yield()
+	call console.log("-- item 18446744073709551615")
+	local same: UInt64 = add(before, 1)
+	change(wide, items, item(same))
+	call task.yield()
+}
+
+function observe(mut logs: Array<Observer>, label: String, part: Source): Void {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Source = source(part)
+	local %1: Function<(): Function<(): Void>?> = closure note(label, move(%0))
+	call observer.watch(log, move(%1))
+	call array.push(logs, move(log))
+}
+
+function note(label: String, part: Source): Function<(): Void>? {
+	read(part)
+	call console.log(label)
+	return none
+}
+
+function end_all(value: Array<Observer>): Void {
+	local count: Int53 = length(value)
+	loop @0 {
+		local done: Boolean = equal(count, 0)
+		if done {
+			break @0
+		}
+		count = subtract(count, 1)
+		call observer.end(value[count])
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

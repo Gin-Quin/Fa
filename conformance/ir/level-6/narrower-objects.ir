@@ -1,0 +1,58 @@
+-- A function that takes an object with fewer fields, or in another order, reaches the same source.
+-- A view does too.
+-- prints: block Ada
+-- prints: renames
+-- prints: block Bob
+-- prints: changes the age
+-- prints: renames through a view
+-- prints: block Cid
+-- prints: ends
+file "narrower-objects.fa"
+entry main
+
+async function main(): Void {
+	local %0: Source = source()
+	local person: { state age: Int53, state name: String, #%source: Source } = record(36, "Ada", move(%0))
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(person))
+	call observer.watch(log, move(%1))
+	call console.log("renames")
+	call rename(borrow(person), "Bob")
+	call task.yield()
+	call console.log("changes the age")
+	change(person.#%source, "age")
+	person.age = 37
+	call task.yield()
+	call console.log("renames through a view")
+	call notify(person)
+	person.name = "Cid"
+	call task.yield()
+	call console.log("ends")
+}
+
+function run(person: { state age: Int53, state name: String, #%source: Source }): Function<(): Void>? {
+	view named: { #%source: Source, state name: String } = person
+	call show(named)
+	return none
+}
+
+function show(named: { #%source: Source, state name: String }): Void {
+	read(named.#%source, "name")
+	call console.log("block", named.name)
+}
+
+function rename(mut named: { state name: String, #%source: Source }, name: String): Void {
+	change(named.#%source, "name")
+	named.name = name
+}
+
+function notify(named: { state name: String, #%source: Source }): Void {
+	view narrow: { #%source: Source } = named
+	change(narrow.#%source, "name")
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

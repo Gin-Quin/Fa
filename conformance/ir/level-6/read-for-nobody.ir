@@ -1,0 +1,83 @@
+-- A cleanup function and the destructors of a cancelled task read for nobody, even during a run.
+-- What the run reads after them counts.
+-- prints: block
+-- prints: inner
+-- prints: cleans
+-- prints: gone
+-- prints: changes what they read
+-- prints: changes what the block reads
+-- prints: block
+-- prints: inner
+-- prints: cleans
+-- prints: gone
+-- prints: ends
+file "read-for-nobody.fa"
+module 0: Source
+module 1: Source
+entry main
+
+async function main(): Void {
+	local unread: Source = source()
+	expose unread as module 0
+	local read_last: Source = source()
+	expose read_last as module 1
+	defer_drain()
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	call observer.watch(log, move(%0))
+	call console.log("changes what they read")
+	change(unread)
+	call task.yield()
+	call console.log("changes what the block reads")
+	change(read_last)
+	call task.yield()
+	call console.log("ends")
+}
+
+function run(): Function<(): Void>? {
+	call console.log("block")
+	local inner: Observer = observer()
+	defer_drop(inner, end)
+	local %0: Function<(): Function<(): Void>?> = closure run_inner()
+	call observer.watch(inner, move(%0))
+	drop(inner, end)
+	local task: Task<Void> = start hold(0)
+	defer_drop(task, cancel)
+	drop(task, cancel)
+	mut read_last: Source = module 1
+	read(read_last)
+	return none
+}
+
+function run_inner(): Function<(): Void>? {
+	call console.log("inner")
+	local cleanup: Function<(): Void> = closure clean()
+	return move(cleanup)
+}
+
+function clean(): Void {
+	mut unread: Source = module 0
+	read(unread)
+	call console.log("cleans")
+}
+
+async function hold(own label: Int53): Void {
+	defer_drop(label, gone)
+	call console.log("never")
+}
+
+function gone(label: Int53): Void {
+	mut unread: Source = module 0
+	read(unread)
+	call console.log("gone")
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

@@ -1,0 +1,63 @@
+-- The end of the entry runs a block whose tasks make it run again. The drain goes on until nothing
+-- is left.
+-- prints: block 0
+-- prints: ends
+-- prints: tick 1
+-- prints: block 1
+-- prints: tick 2
+-- prints: block 2
+-- prints: tick 3
+-- prints: block 3
+-- prints: closing false
+-- prints: closing true
+file "drain-again.fa"
+module 0: Int53
+module 1: Source
+entry main
+
+async function main(): Void {
+	local state number: Int53 = 0
+	expose number as module 0
+	local %number: Source = source()
+	expose %number as module 1
+	local last: Int53 = 1
+	defer_drop(last, tell)
+	defer_drain()
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	call observer.watch(log, move(%0))
+	call console.log("ends")
+}
+
+function run(): Function<(): Void>? {
+	mut number: Int53 = module 0
+	mut %number: Source = module 1
+	read(%number)
+	call console.log("block", number)
+	local goes_on: Boolean = less(number, 3)
+	if goes_on {
+		start tick()
+	} else {
+		call tell(0)
+	}
+	return none
+}
+
+async function tick(): Void {
+	mut number: Int53 = module 0
+	mut %number: Source = module 1
+	change(%number)
+	number = add(number, 1)
+	call console.log("tick", number)
+}
+
+function tell(value: Int53): Void {
+	local closing: Boolean = call task.is_closing()
+	call console.log("closing", closing)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

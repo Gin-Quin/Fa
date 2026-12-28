@@ -1,0 +1,63 @@
+-- The cleanup function of a block ends its own observer. It runs once, and no run follows.
+-- prints: block 0
+-- prints: changes
+-- prints: cleans 0
+-- prints: goes on
+-- prints: after
+file "end-in-its-cleanup.fa"
+module 0: { log: Observer? }
+entry main
+
+async function main(): Void {
+	local holder: { log: Observer? } = record(none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	defer_drain()
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local log: Observer = observer()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%0))
+	call observer.watch(log, move(%1))
+	mut held: { log: Observer? } = module 0
+	held.log = move(log)
+	call console.log("changes")
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("after")
+	change(%number)
+	number = 2
+	call task.yield()
+}
+
+function run(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("block", number)
+	local cleanup: Function<(): Void> = closure clean(number)
+	return move(cleanup)
+}
+
+function clean(number: Int53): Void {
+	call console.log("cleans", number)
+	call forget()
+	call console.log("goes on")
+}
+
+function forget(): Void {
+	mut holder: { log: Observer? } = module 0
+	finalize(holder.log, end_optional)
+	holder.log = none
+}
+
+function end_holder(value: { log: Observer? }): Void {
+	call end_optional(value.log)
+}
+
+function end_optional(value: Observer?): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.end(log)
+	}
+}

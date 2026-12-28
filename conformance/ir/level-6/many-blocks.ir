@@ -1,0 +1,72 @@
+-- Two thousand blocks read one place. Those that ended do not run.
+-- prints: 2000
+-- prints: 4000
+-- prints: 4001
+file "many-blocks.fa"
+module 0: Int53
+module 1: Source
+entry main
+
+async function main(): Void {
+	local runs: Int53 = 0
+	expose runs as module 0
+	local %place: Source = source()
+	expose %place as module 1
+	local logs: Array<Observer> = array()
+	defer_drop(logs, end_all)
+	defer_drain()
+	local count: Int53 = 0
+	loop @0 {
+		local done: Boolean = equal(count, 2000)
+		if done {
+			break @0
+		}
+		count = add(count, 1)
+		local log: Observer = observer()
+		defer_drop(log, end)
+		local %0: Function<(): Function<(): Void>?> = closure run()
+		call observer.watch(log, move(%0))
+		call array.push(logs, move(log))
+	}
+	call console.log(runs)
+	change(%place)
+	call task.yield()
+	call console.log(runs)
+	loop @1 {
+		local length: Int53 = length(logs)
+		local done.1: Boolean = equal(length, 1)
+		if done.1 {
+			break @1
+		}
+		local middle: Int53 = floor_divide(length, 2)
+		local ended: Observer = call array.take(logs, middle)
+		drop(ended, end)
+	}
+	change(%place)
+	call task.yield()
+	call console.log(runs)
+}
+
+function run(): Function<(): Void>? {
+	mut runs: Int53 = module 0
+	mut %place: Source = module 1
+	read(%place)
+	runs = add(runs, 1)
+	return none
+}
+
+function end_all(value: Array<Observer>): Void {
+	local count: Int53 = length(value)
+	loop @0 {
+		local done: Boolean = equal(count, 0)
+		if done {
+			break @0
+		}
+		count = subtract(count, 1)
+		call observer.end(value[count])
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

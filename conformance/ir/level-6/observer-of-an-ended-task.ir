@@ -1,0 +1,78 @@
+-- A task gives its observer as its result. The block goes on after the task that declared it, and
+-- ends when nobody takes the result.
+-- prints: kept 0
+-- prints: lost 0
+-- prints: tick 0
+-- prints: tick 0
+-- prints: cancels
+-- prints: cleans lost 0
+-- prints: takes
+-- prints: cleans kept 0
+-- prints: kept 1
+-- prints: tick 1
+-- prints: ends
+-- prints: cleans kept 1
+file "observer-of-an-ended-task.fa"
+module 0: Int53
+module 1: Source
+entry main
+
+async function main(): Void {
+	local state number: Int53 = 0
+	expose number as module 0
+	local %number: Source = source()
+	expose %number as module 1
+	defer_drain()
+	local first: Task<Observer> = start observe("kept") finalize end
+	defer_drop(first, cancel)
+	defer_drain()
+	local second: Task<Observer> = start observe("lost") finalize end
+	defer_drop(second, cancel)
+	defer_drain()
+	call task.yield()
+	call console.log("cancels")
+	call task.cancel(second)
+	call console.log("takes")
+	call task.wait(first)
+	local log: Observer = call task.result(first)
+	defer_drop(log, end)
+	defer_drain()
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("ends")
+}
+
+async function observe(label: String): Observer {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Function<(): Function<(): Void>?> = closure run(label)
+	call observer.watch(log, move(%0))
+	return move(log)
+}
+
+function run(label: String): Function<(): Void>? {
+	mut number: Int53 = module 0
+	mut %number: Source = module 1
+	read(%number)
+	call console.log(label, number)
+	start tick(number)
+	local cleanup: Function<(): Void> = closure clean(label, number)
+	return move(cleanup)
+}
+
+function tick(number: Int53): Void {
+	call console.log("tick", number)
+}
+
+function clean(label: String, number: Int53): Void {
+	call console.log("cleans", label, number)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function cancel(value: Task<Observer>): Void {
+	call task.cancel(value)
+}

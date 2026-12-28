@@ -1,0 +1,98 @@
+-- The derived values that a block read are checked in the order of the reads, up to the first that
+-- changed. The one behind it, which the new run does not need, is not computed.
+-- prints: tests 4
+-- prints: divides by 4
+-- prints: shows 25
+-- prints: changes to zero
+-- prints: tests 0
+-- prints: shows nothing
+-- prints: changes back
+-- prints: tests 5
+-- prints: divides by 5
+-- prints: shows 20
+-- prints: changes to another one
+-- prints: tests 7
+-- prints: divides by 7
+-- prints: shows 14
+-- prints: ends
+file "guards.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 4
+	local %0: Observer = observer()
+	local guard: { value: Boolean?, observer: Observer } = record(none, move(%0))
+	defer_drop(guard, end_guard)
+	defer_drain()
+	local %1: Source = source(%number)
+	local %2: Function<(): Boolean> = closure test(borrow(number), move(%1), borrow(guard))
+	call observer.derive(guard.observer, move(%2))
+	local %3: Observer = observer()
+	local share: { value: Int53?, observer: Observer } = record(none, move(%3))
+	defer_drop(share, end_derived)
+	defer_drain()
+	local %4: Source = source(%number)
+	local %5: Function<(): Boolean> = closure divide_all(borrow(number), move(%4), borrow(share))
+	call observer.derive(share.observer, move(%5))
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %6: Function<(): Function<(): Void>?> = closure show(borrow(guard), borrow(share))
+	call observer.watch(log, move(%6))
+	call console.log("changes to zero")
+	change(%number)
+	number = 0
+	call task.yield()
+	call console.log("changes back")
+	change(%number)
+	number = 5
+	call task.yield()
+	call console.log("changes to another one")
+	change(%number)
+	number = 7
+	call task.yield()
+	call console.log("ends")
+}
+
+function test(number: Int53, %number: Source, mut guard: { value: Boolean?, observer: Observer }): Boolean {
+	read(%number)
+	call console.log("tests", number)
+	local next: Boolean = not_equal(number, 0)
+	local changed: Boolean = not_equal(guard.value, next)
+	guard.value = next
+	return changed
+}
+
+function divide_all(number: Int53, %number: Source, mut share: { value: Int53?, observer: Observer }): Boolean {
+	read(%number)
+	call console.log("divides by", number)
+	local next: Int53 = floor_divide(100, number)
+	local changed: Boolean = not_equal(share.value, next)
+	share.value = next
+	return changed
+}
+
+function show(mut guard: { value: Boolean?, observer: Observer }, mut share: { value: Int53?, observer: Observer }): Function<(): Void>? {
+	call observer.refresh(guard.observer)
+	local present: Boolean = equal(guard.value, true)
+	if present {
+		call observer.refresh(share.observer)
+		call console.log("shows", share.value)
+	} else {
+		call console.log("shows nothing")
+	}
+	return none
+}
+
+function end_guard(value: { value: Boolean?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end_derived(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

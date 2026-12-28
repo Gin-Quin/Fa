@@ -1,0 +1,110 @@
+-- Observers in the records of an array. The order of the runs is that of the declarations, wherever
+-- the observers are.
+-- prints: a 0
+-- prints: b 0
+-- prints: c 0
+-- prints: changes
+-- prints: cleans a 0
+-- prints: a 1
+-- prints: cleans b 0
+-- prints: b 1
+-- prints: cleans c 0
+-- prints: c 1
+-- prints: takes
+-- prints: cleans b 1
+-- prints: exchanges
+-- prints: cleans a 1
+-- prints: a 2
+-- prints: cleans c 1
+-- prints: c 2
+-- prints: replaces
+-- prints: cleans c 2
+-- prints: cleans a 2
+-- prints: a 3
+-- prints: ends
+-- prints: cleans a 3
+file "held-observers.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local entries: Array<{ name: String, log: Observer | { count: Int53 } | None }> = array()
+	defer_drop(entries, end_all)
+	defer_drain()
+	local %0: { name: String, log: Observer | { count: Int53 } | None } = call observe(borrow(number), %number, "a")
+	call array.push(entries, move(%0))
+	local %1: { name: String, log: Observer | { count: Int53 } | None } = call observe(borrow(number), %number, "b")
+	call array.push(entries, move(%1))
+	local %2: { name: String, log: Observer | { count: Int53 } | None } = call observe(borrow(number), %number, "c")
+	call array.push(entries, move(%2))
+	call console.log("changes")
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("takes")
+	local taken: { name: String, log: Observer | { count: Int53 } | None } = call array.take(entries, 1)
+	drop(taken, end_entry)
+	call console.log("exchanges")
+	call array.swap(entries, 0, 1)
+	change(%number)
+	number = 2
+	call task.yield()
+	call console.log("replaces")
+	finalize(entries[0].log, end_one)
+	entries[0].log = record(1)
+	change(%number)
+	number = 3
+	call task.yield()
+	call console.log("ends")
+}
+
+function observe(mut number: Int53, %number: Source, name: String): { name: String, log: Observer | { count: Int53 } | None } {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%0), name)
+	call observer.watch(log, move(%1))
+	local result: { name: String, log: Observer | { count: Int53 } | None } = record(name, move(log))
+	return move(result)
+}
+
+function run(number: Int53, %number: Source, name: String): Function<(): Void>? {
+	read(%number)
+	call console.log(name, number)
+	local cleanup: Function<(): Void> = closure clean(name, number)
+	return move(cleanup)
+}
+
+function clean(name: String, number: Int53): Void {
+	call console.log("cleans", name, number)
+}
+
+function end_all(value: Array<{ name: String, log: Observer | { count: Int53 } | None }>): Void {
+	local index: Int53 = 0
+	loop @0 {
+		local length: Int53 = length(value)
+		local done: Boolean = equal(index, length)
+		if done {
+			break @0
+		}
+		call end_one(value[index].log)
+		index = add(index, 1)
+	}
+}
+
+function end_entry(value: { name: String, log: Observer | { count: Int53 } | None }): Void {
+	call end_one(value.log)
+}
+
+function end_one(value: Observer | { count: Int53 } | None): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.end(log)
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

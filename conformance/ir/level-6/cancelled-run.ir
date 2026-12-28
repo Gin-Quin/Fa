@@ -1,0 +1,73 @@
+-- A block ends with the task that declared it. The tasks of its last run end in the order of their
+-- start, before their first turn too.
+-- prints: block early
+-- prints: ends
+-- prints: cleans early
+-- prints: gone early one
+-- prints: gone early two
+-- prints: block late
+-- prints: begins late one
+-- prints: begins late two
+-- prints: cancels
+-- prints: cleans late
+-- prints: gone late one
+-- prints: gone late two
+-- prints: after
+file "cancelled-run.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local log: Observer = observer()
+	local %0: Function<(): Function<(): Void>?> = closure run("early")
+	call observer.watch(log, move(%0))
+	call console.log("ends")
+	drop(log, end)
+	local task: Task<Void> = start observe()
+	defer_drop(task, cancel)
+	call time.sleep(100)
+	call console.log("cancels")
+	call task.cancel(task)
+	call console.log("after")
+}
+
+async function observe(): Void {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Function<(): Function<(): Void>?> = closure run("late")
+	call observer.watch(log, move(%0))
+	call time.sleep(1000000)
+}
+
+function run(label: String): Function<(): Void>? {
+	call console.log("block", label)
+	local first: String = concatenate(label, " one")
+	start hold(move(first))
+	local second: String = concatenate(label, " two")
+	start hold(move(second))
+	local cleanup: Function<(): Void> = closure clean(label)
+	return move(cleanup)
+}
+
+async function hold(own label: String): Void {
+	defer_drop(label, gone)
+	call console.log("begins", label)
+	call time.sleep(1000000)
+	call console.log("never")
+}
+
+function gone(label: String): Void {
+	call console.log("gone", label)
+}
+
+function clean(label: String): Void {
+	call console.log("cleans", label)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

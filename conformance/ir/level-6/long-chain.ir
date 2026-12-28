@@ -1,0 +1,98 @@
+-- Thirty thousand derived values, each made from the one before it. A change of the first reaches
+-- the last without a call inside each other. They end from the first to the last.
+-- prints: computed 30000
+-- prints: block 30000
+-- prints: changes
+-- prints: block 30005
+-- prints: the same
+-- prints: ends
+file "long-chain.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 1
+	local chain: GrowingArray<{ value: Int53?, observer: Observer }> = array()
+	defer_drop(chain, end_all)
+	defer_drain()
+	local count: Int53 = 0
+	loop @0 {
+		local done: Boolean = equal(count, 30000)
+		if done {
+			break @0
+		}
+		local %0: Observer = observer()
+		local derived: { value: Int53?, observer: Observer } = record(none, move(%0))
+		defer_drop(derived, end_derived)
+		call array.push(chain, move(derived))
+		local %1: Source = source(%number)
+		local %2: Function<(): Boolean> = closure follow(borrow(number), move(%1), borrow(chain), count)
+		call observer.derive(chain[count].observer, move(%2))
+		call observer.refresh(chain[count].observer)
+		count = add(count, 1)
+	}
+	local last: Int53 = subtract(count, 1)
+	call console.log("computed", chain[last].value)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %3: Function<(): Function<(): Void>?> = closure show(borrow(chain), last)
+	call observer.watch(log, move(%3))
+	call console.log("changes")
+	change(%number)
+	number = 6
+	call task.yield()
+	call console.log("the same")
+	change(%number)
+	number = 6
+	call task.yield()
+	call console.log("ends")
+}
+
+function follow(number: Int53, %number: Source, mut chain: GrowingArray<{ value: Int53?, observer: Observer }>, index: Int53): Boolean {
+	local next: Int53 = 0
+	local first: Boolean = equal(index, 0)
+	if first {
+		read(%number)
+		next = number
+	} else {
+		local before: Int53 = subtract(index, 1)
+		call observer.refresh(chain[before].observer)
+		local value: Int53? = chain[before].value
+		local found: Boolean = is(value, Int53)
+		if found {
+			borrow previous: Int53 = value
+			next = add(previous, 1)
+		}
+	}
+	local changed: Boolean = not_equal(chain[index].value, next)
+	chain[index].value = next
+	return changed
+}
+
+function show(mut chain: GrowingArray<{ value: Int53?, observer: Observer }>, index: Int53): Function<(): Void>? {
+	call observer.refresh(chain[index].observer)
+	call console.log("block", chain[index].value)
+	return none
+}
+
+function end_all(value: GrowingArray<{ value: Int53?, observer: Observer }>): Void {
+	local index: Int53 = 0
+	loop @0 {
+		local length: Int53 = length(value)
+		local done: Boolean = equal(index, length)
+		if done {
+			break @0
+		}
+		call observer.end(value[index].observer)
+		index = add(index, 1)
+	}
+}
+
+function end_derived(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

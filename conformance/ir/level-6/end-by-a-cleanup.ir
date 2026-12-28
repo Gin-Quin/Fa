@@ -1,0 +1,87 @@
+-- The cleanup function of a block ends another observer, which is pending. What the last run of
+-- this one left ends there, and it does not run any more.
+-- prints: first 0
+-- prints: second 0
+-- prints: changes
+-- prints: cleans the first 0
+-- prints: cleans the second 0
+-- prints: goes on
+-- prints: first 1
+-- prints: after
+-- prints: cleans the first 1
+-- prints: goes on
+file "end-by-a-cleanup.fa"
+module 0: { log: Observer? }
+entry main
+
+async function main(): Void {
+	local holder: { log: Observer? } = record(none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	defer_drain()
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run_first(borrow(number), move(%0))
+	call observer.watch(first, move(%1))
+	local second: Observer = observer()
+	local %2: Source = source(%number)
+	local %3: Function<(): Function<(): Void>?> = closure run_second(borrow(number), move(%2))
+	call observer.watch(second, move(%3))
+	mut held: { log: Observer? } = module 0
+	held.log = move(second)
+	call console.log("changes")
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("after")
+}
+
+function run_first(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("first", number)
+	local cleanup: Function<(): Void> = closure end_other(number)
+	return move(cleanup)
+}
+
+function end_other(number: Int53): Void {
+	call console.log("cleans the first", number)
+	call forget()
+	call console.log("goes on")
+}
+
+function run_second(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("second", number)
+	local cleanup: Function<(): Void> = closure clean(number)
+	return move(cleanup)
+}
+
+function clean(number: Int53): Void {
+	call console.log("cleans the second", number)
+}
+
+function forget(): Void {
+	mut holder: { log: Observer? } = module 0
+	finalize(holder.log, end_optional)
+	holder.log = none
+}
+
+function end_holder(value: { log: Observer? }): Void {
+	call end_optional(value.log)
+}
+
+function end_optional(value: Observer?): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.end(log)
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

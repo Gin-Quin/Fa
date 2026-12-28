@@ -1,0 +1,102 @@
+-- The blocks of two tasks read the same derived value. It is computed once for both, and only when
+-- something reads it.
+-- prints: computes 1
+-- prints: a 2
+-- prints: b 2
+-- prints: changes
+-- prints: computes 2
+-- prints: a 4
+-- prints: b 4
+-- prints: cancels a
+-- prints: computes 3
+-- prints: b 6
+-- prints: the same
+-- prints: computes 3
+-- prints: cancels b
+-- prints: nobody reads
+-- prints: computes 4
+-- prints: the entry reads 8
+file "shared-value.fa"
+module 0: { value: Int53?, observer: Observer }
+module 1: Int53
+module 2: Source
+entry main
+
+async function main(): Void {
+	local state number: Int53 = 1
+	local %number: Source = source()
+	expose number as module 1
+	expose %number as module 2
+	local %0: Observer = observer()
+	local double: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(double, end_derived)
+	expose double as module 0
+	defer_drain()
+	local %1: Function<(): Boolean> = closure compute()
+	call observer.derive(double.observer, move(%1))
+	local first: Task<Void> = start observe("a")
+	defer_drop(first, cancel)
+	local second: Task<Void> = start observe("b")
+	defer_drop(second, cancel)
+	call task.yield()
+	call console.log("changes")
+	change(%number)
+	number = 2
+	call task.yield()
+	call console.log("cancels a")
+	call task.cancel(first)
+	change(%number)
+	number = 3
+	call task.yield()
+	call console.log("the same")
+	change(%number)
+	number = 3
+	call task.yield()
+	call console.log("cancels b")
+	call task.cancel(second)
+	change(%number)
+	number = 4
+	call task.yield()
+	call console.log("nobody reads")
+	call observer.refresh(double.observer)
+	call console.log("the entry reads", double.value)
+}
+
+async function observe(label: String): Void {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Function<(): Function<(): Void>?> = closure show(label)
+	call observer.watch(log, move(%0))
+	call time.sleep(1000000)
+}
+
+function show(label: String): Function<(): Void>? {
+	mut double: { value: Int53?, observer: Observer } = module 0
+	call observer.refresh(double.observer)
+	call console.log(label, double.value)
+	return none
+}
+
+function compute(): Boolean {
+	mut double: { value: Int53?, observer: Observer } = module 0
+	mut number: Int53 = module 1
+	mut %number: Source = module 2
+	read(%number)
+	call console.log("computes", number)
+	local next: Int53 = multiply(number, 2) or stop "integer overflow" at 5:1
+	local changed: Boolean = not_equal(double.value, next)
+	double.value = next
+	return changed
+}
+
+function end_derived(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

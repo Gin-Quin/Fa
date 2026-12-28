@@ -491,7 +491,7 @@ count = 2;
 
 **The steps of a path are the keys of maps.** A field is its name. `"$length"`, `"$items"` and `"$present"` never meet one, because no identifier of Fa contains `$`. A map tells `5` from `5n`, so `$key` gives an item of a wide type [its number when there is one](../conformance/ir/level-6/key-types.ir).
 
-**The field `#%source` is `$source`.** A copy of a record writes `$source: $source()` and a move keeps the object. The copy that only [converts the fields](#33-statements-and-values) of a moved or lent record, and a view, keep the source. The tree has a flag for it, `renews`. `change` and `source` count as changes of the record for the [sharing rule](#record-sharing): two names of one object would share its source.
+**The field `#%source` is `$source`.** A copy of a record writes `$source: $source()` and a move keeps the object. The copy that only [converts the fields](#33-statements-and-values) of a moved or lent record, and a view, keep the source. The tree has a flag for it, `renews`. `change` and `source` count as changes of the record for the [sharing rule](#record-sharing): two names of one object would share its source. `$tableEqual` leaves the field out, as it does for private ones.
 
 **The code of an observer takes no argument**, so its closure is `() => show(count, $count)` when nothing that it captures can change. Otherwise it follows the rule of the other closures.
 

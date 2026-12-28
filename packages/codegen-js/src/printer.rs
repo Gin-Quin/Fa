@@ -152,15 +152,16 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		printer.helpers.entry(Helper::TableEqual).or_default();
 		printer.helpers.entry(Helper::KeyIndex).or_default();
 	}
+	let runtime = printer.runtime();
+	let uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime);
 	for (&helper, &bounded) in &printer.helpers {
 		let text = match helper {
 			Helper::Forward if module.uses_tasks => tasks::FORWARD.to_string(),
+			Helper::TableEqual => uses.select(&helpers::text(helper, bounded)),
 			_ => helpers::text(helper, bounded),
 		};
 		sections.push(text);
 	}
-	let runtime = printer.runtime();
-	let uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime);
 	if !printer.observers.is_empty() {
 		sections.splice(0..0, uses.state());
 		sections.extend(uses.texts(&printer.observers));

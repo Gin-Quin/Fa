@@ -25,6 +25,7 @@ pub enum Helper {
 /// What decides the lines of the helpers.
 #[derive(Clone, Copy, Default)]
 pub struct Uses {
+	pub sources: bool,
 	/// A path has steps.
 	pub parts: bool,
 	pub observers: bool,
@@ -38,6 +39,7 @@ pub struct Uses {
 impl Uses {
 	pub fn of(called: &BTreeSet<Helper>, parts: bool, runtime: &BTreeSet<tasks::Helper>) -> Self {
 		Self {
+			sources: called.contains(&Helper::Source),
 			parts,
 			observers: called.contains(&Helper::Observer),
 			derived: called.contains(&Helper::Derive),
@@ -72,6 +74,7 @@ impl Uses {
 
 	fn has(self, name: &str) -> bool {
 		match name {
+			"sources" => self.sources,
 			"parts" => self.parts,
 			"observers" => self.observers,
 			// Without any observer, a change still needs one of the two texts.

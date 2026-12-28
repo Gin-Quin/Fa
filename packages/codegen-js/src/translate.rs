@@ -727,12 +727,13 @@ impl<'program> Translator<'program> {
 							};
 						}
 						let value = self.argument(operand, ty);
-						if matches!(operand, Operand::Move(_)) {
-							value
-						} else if ty.records().next().is_some() {
-							tree::copied(value, ty, false, true)
-						} else {
-							self.renewed(operand, value)
+						match operand {
+							Operand::Move(_) => value,
+							_ if ty.records().next().is_some() => {
+								tree::copied(value, ty, false, true)
+							}
+							Operand::Place(_) => self.renewed(operand, value),
+							_ => value,
 						}
 					})
 					.collect();

@@ -108,9 +108,9 @@ impl Checker<'_> {
 				shape.push(ErrorMember {
 					name: member,
 					literal: definition.filter(|_| matches!(payload, Some(Payload::Literal(_)))),
-					carries_function: payload
+					lacks_equality: payload
 						.as_ref()
-						.is_some_and(|data| self.contains_function(data.data())),
+						.is_some_and(|data| self.lacks_equality(data.data())),
 				});
 			}
 			members.push((text.to_owned(), payload));

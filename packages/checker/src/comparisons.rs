@@ -136,7 +136,7 @@ impl<'tree> Checker<'tree> {
 	pub fn comparable(&self, first: Type, second: Type) -> bool {
 		if first != Type::None
 			&& second != Type::None
-			&& (self.contains_function(first) || self.contains_function(second))
+			&& (self.lacks_equality(first) || self.lacks_equality(second))
 		{
 			return false;
 		}
@@ -326,11 +326,18 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let message = format!(
-				"This compares {} with {}: compare two values of the same type",
-				self.describe(first_type),
-				self.describe(other.value_type())
-			);
+			let message = if self.lacks_equality(first_type) {
+				format!(
+					"This compares {}: a function, a task and a subscription have no equality",
+					self.describe(first_type)
+				)
+			} else {
+				format!(
+					"This compares {} with {}: compare two values of the same type",
+					self.describe(first_type),
+					self.describe(other.value_type())
+				)
+			};
 			self.error(codes::INCOMPATIBLE_COMPARISON, message, span);
 			return None;
 		}

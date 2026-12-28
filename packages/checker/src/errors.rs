@@ -39,7 +39,7 @@ pub(crate) struct ErrorShape {
 pub(crate) struct ErrorMember {
 	pub name: Name,
 	pub literal: Option<usize>,
-	pub carries_function: bool,
+	pub lacks_equality: bool,
 }
 
 #[derive(Default)]
@@ -48,7 +48,7 @@ pub(crate) struct ErrorTypes {
 	/// Whether the check of a body declares or specializes an error.
 	pub is_specialized: bool,
 	builtins: [Option<TaggedId>; BUILTINS.len()],
-	with_functions: Vec<Type>,
+	without_equality: Vec<Type>,
 	expected: Vec<ErrorShape>,
 	pub found: Vec<ErrorShape>,
 	reserved: Vec<Type>,
@@ -63,8 +63,8 @@ impl ErrorTypes {
 		}
 	}
 
-	pub fn carries_function(&self, ty: Type) -> bool {
-		self.with_functions.contains(&ty)
+	pub fn lacks_equality(&self, ty: Type) -> bool {
+		self.without_equality.contains(&ty)
 	}
 
 	pub fn complete(&self) -> bool {
@@ -181,8 +181,8 @@ impl<'tree> Checker<'tree> {
 		let shape = &self.error_types.expected[position];
 		let union = (self.types).add_named_union(name, shape.declaration, members, true);
 		for (&tag, member) in self.types.members(&union).iter().zip(&shape.members) {
-			if member.carries_function {
-				self.error_types.with_functions.push(tag);
+			if member.lacks_equality {
+				self.error_types.without_equality.push(tag);
 			}
 		}
 		self.error_types.reserved.push(union);

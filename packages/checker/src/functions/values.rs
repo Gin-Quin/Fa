@@ -173,36 +173,33 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn printable(&mut self, value: &Value) -> Option<()> {
-		if self
-			.types
-			.alternative(value.value_type(), Kind::Task)
-			.is_some()
-		{
-			self.error(
-				codes::PRINT_VOID,
+		let without_text = [
+			(
+				Kind::Task,
 				"A task has no text. Await it and print its result",
-				value.span(),
-			);
-			return None;
-		}
-		if self
-			.types
-			.alternative(value.value_type(), Kind::Function)
-			.is_some()
-		{
-			self.error(
-				codes::PRINT_VOID,
+			),
+			(
+				Kind::Function,
 				"A function has no text. Call it and print its result",
-				value.span(),
-			);
-			return None;
-		}
-		Some(())
+			),
+			(Kind::Subscription, "A subscription has no text"),
+		];
+		let ty = value.value_type();
+		let mut without_text = without_text.into_iter();
+		let Some((_, message)) =
+			without_text.find(|&(kind, _)| self.types.alternative(ty, kind).is_some())
+		else {
+			return Some(());
+		};
+		self.error(codes::PRINT_VOID, message, value.span());
+		None
 	}
 
-	pub fn contains_function(&self, ty: Type) -> bool {
+	/// Whether the type holds a function, a task or a subscription, which are no data.
+	pub fn lacks_equality(&self, ty: Type) -> bool {
 		self.types.contains_type([ty], |item| {
-			matches!(item, Type::Function(_)) || self.error_types.carries_function(item)
+			matches!(item, Type::Function(_) | Type::Task(_) | Type::Subscription)
+				|| self.error_types.lacks_equality(item)
 		})
 	}
 

@@ -15,3 +15,8 @@ console.log(kept.length)
 kept.clear()
 subscription.pause() -- error: E-OBJ-5
 subscription.stop(1) -- error: FN025
+let other = watch { console.log(count) }
+console.log(other) -- error: E-STR-12
+console.log("{other}") -- error: E-STR-12
+console.log(other == other) -- error: E-CMP-1
+console.log(maybe is none)

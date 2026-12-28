@@ -72,11 +72,11 @@ impl Checker<'_> {
 		let ty = self.types.table(item, kind);
 		let Type::Table(id) = ty else { unreachable!() };
 		let key = self.types.table_key(id);
-		if self.contains_function(key) {
+		if self.lacks_equality(key) {
 			self.error(
 				codes::INCOMPARABLE_KEY,
 				format!(
-					"A key needs equality. {} contains a function",
+					"A key needs equality. {} holds a function, a task or a subscription",
 					self.describe(key)
 				),
 				span,

@@ -24,6 +24,8 @@ pub struct Source<Step: Ord, Code> {
 pub struct Observer<Step: Ord, Code> {
 	/// In the order of the declarations.
 	number: u64,
+	/// The number of the last run that had begun when it was declared.
+	declared: u64,
 	is_derived: Cell<bool>,
 	freshness: Cell<Freshness>,
 	/// The number of its last run.
@@ -60,6 +62,14 @@ enum Dependency<Step: Ord, Code> {
 	Derived(Rc<Observer<Step, Code>>),
 }
 
+/// What runs, and who it reads for.
+enum Activity<Step: Ord, Code> {
+	Run(Running<Step, Code>),
+	/// Code that reads for nobody. It belongs to the runs up to this number, which had begun when
+	/// the observer that it cleans was declared.
+	Unobserved(u64),
+}
+
 struct Running<Step: Ord, Code> {
 	observer: Rc<Observer<Step, Code>>,
 	/// What the run before this one read.
@@ -69,8 +79,8 @@ struct Running<Step: Ord, Code> {
 pub struct Graph<Step: Ord, Code> {
 	observers: u64,
 	runs: u64,
-	/// The innermost run is the last. Code that no observer runs for has `None`.
-	running: Vec<Option<Running<Step, Code>>>,
+	/// The innermost activity is the last.
+	running: Vec<Activity<Step, Code>>,
 	/// The `watch` blocks to run, by number.
 	pending: BTreeMap<u64, Rc<Observer<Step, Code>>>,
 	/// The number of the last pending block that ran, and how many times the blocks started again.
@@ -142,6 +152,15 @@ impl<Step: Ord, Code> Dependency<Step, Code> {
 	}
 }
 
+impl<Step: Ord, Code> Activity<Step, Code> {
+	fn observer(&self) -> Option<&Rc<Observer<Step, Code>>> {
+		match self {
+			Self::Run(running) => Some(&running.observer),
+			Self::Unobserved(_) => None,
+		}
+	}
+}
+
 impl<Step: Ord, Code> Observer<Step, Code> {
 	fn record(self: &Rc<Self>, dependency: Dependency<Step, Code>) {
 		if self.joins(&dependency) {
@@ -189,6 +208,7 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 		self.observers += 1;
 		Rc::new(Observer {
 			number: self.observers,
+			declared: self.runs,
 			is_derived: Cell::new(false),
 			freshness: Cell::new(Freshness::Fresh),
 			run: Cell::new(0),
@@ -208,20 +228,29 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 	/// The code that runs from now on reads for this observer, or for none.
 	pub fn begin(&mut self, observer: Option<&Rc<Observer<Step, Code>>>) {
 		self.runs += 1;
-		self.running.push(observer.map(|observer| {
-			observer.run.set(self.runs);
-			observer.freshness.set(Freshness::Fresh);
-			Running {
-				observer: observer.clone(),
-				previous: observer.dependencies.take(),
+		self.running.push(match observer {
+			Some(observer) => {
+				observer.run.set(self.runs);
+				observer.freshness.set(Freshness::Fresh);
+				Activity::Run(Running {
+					observer: observer.clone(),
+					previous: observer.dependencies.take(),
+				})
 			}
-		}));
+			None => Activity::Unobserved(0),
+		});
+	}
+
+	/// The code that runs from now on is the cleanup function of this observer, until
+	/// [`Graph::finish`]. It reads for nobody.
+	pub fn begin_cleanup(&mut self, observer: &Observer<Step, Code>) {
+		self.running.push(Activity::Unobserved(observer.declared));
 	}
 
 	/// Ends the innermost run, which changed the derived value or not. The answer is whether the
 	/// observer ended meanwhile: nothing refers to it any more.
 	pub fn finish(&mut self, changed: bool) -> bool {
-		let Some(Running { observer, previous }) = self.running.pop().flatten() else {
+		let Some(Activity::Run(Running { observer, previous })) = self.running.pop() else {
 			return false;
 		};
 		for dependency in previous {
@@ -244,15 +273,19 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 
 	/// The current observer.
 	fn observing(&self) -> Option<&Rc<Observer<Step, Code>>> {
-		Some(&self.running.last()?.as_ref()?.observer)
+		self.running.last()?.observer()
 	}
 
-	/// Whether the code that runs now runs for this observer. An observer never reads what its own
-	/// code changes, except a value that exists only during its run.
+	/// Whether the code that runs now belongs to the run of this observer. An observer never reads
+	/// what its own code changes, except a value that exists only during its run.
 	fn observes(&self, observer: &Rc<Observer<Step, Code>>) -> bool {
 		(self.running.iter().rev())
-			.map_while(Option::as_ref)
-			.any(|running| Rc::ptr_eq(&running.observer, observer))
+			.take_while(|activity| match activity {
+				Activity::Run(_) => true,
+				Activity::Unobserved(declared) => *declared >= observer.run.get(),
+			})
+			.filter_map(Activity::observer)
+			.any(|running| Rc::ptr_eq(running, observer))
 	}
 
 	/// The current observer depends on the part of the source at the end of the steps.
@@ -388,8 +421,8 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 	/// can end its code. When it is running, [`Graph::finish`] says it instead.
 	pub fn end(&mut self, observer: &Rc<Observer<Step, Code>>) -> bool {
 		observer.ended.set(true);
-		let mut running = self.running.iter().flatten();
-		let ends = !running.any(|running| Rc::ptr_eq(&running.observer, observer));
+		let mut running = self.running.iter().filter_map(Activity::observer);
+		let ends = !running.any(|running| Rc::ptr_eq(running, observer));
 		if ends {
 			self.detach(observer);
 		}
@@ -832,6 +865,29 @@ mod tests {
 		assert_eq!(world.done(), [0, 1]);
 		world.write(&other, 1);
 		assert_eq!(world.done(), []);
+	}
+
+	/// The cleanup function belongs to the run that declared its observer, and to no other.
+	#[test]
+	fn a_cleanup_spares_only_the_run_that_declared_its_observer() {
+		for (is_inner, expected) in [(true, vec![0]), (false, vec![0, 1])] {
+			let world = &mut World::default();
+			let number = State::default();
+			let earlier = world.watch(|_| {});
+			world.watch(move |world| {
+				let value = world.read(&number);
+				world.log.push(value);
+				if value == 0 {
+					let inner = world.watch(|_| {});
+					world.graph.end(&inner);
+					let cleaned = if is_inner { &inner } else { &earlier };
+					world.graph.begin_cleanup(cleaned);
+					world.write(&number, 1);
+					world.graph.finish(false);
+				}
+			});
+			assert_eq!(world.done(), expected, "{is_inner}");
+		}
 	}
 
 	#[test]

@@ -1,0 +1,104 @@
+-- The cleanup function of a block that a run declares belongs to this run, which does not start
+-- again for what it changes. That of a block declared before the run does not.
+-- prints: other
+-- prints: outer 0 0
+-- prints: cleans the other
+-- prints: cleans the inner
+-- prints: declared
+-- prints: outer 1 0
+-- prints: cleans the inner
+-- prints: ends
+file "cleanup-of-an-inner-block.fa"
+module 0: { log: Observer? }
+module 1: Int53
+module 2: Source
+entry main
+
+async function main(): Void {
+	local holder: { log: Observer? } = record(none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	local state number: Int53 = 0
+	expose number as module 1
+	local %number: Source = source()
+	expose %number as module 2
+	defer_drain()
+	local other: Observer = observer()
+	local %0: Function<(): Function<(): Void>?> = closure run_other()
+	call observer.watch(other, move(%0))
+	mut held: { log: Observer? } = module 0
+	held.log = move(other)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure run_outer()
+	call observer.watch(log, move(%1))
+	call console.log("declared")
+	call task.yield()
+	call console.log("ends")
+}
+
+function run_other(): Function<(): Void>? {
+	call console.log("other")
+	local cleanup: Function<(): Void> = closure clean_other()
+	return move(cleanup)
+}
+
+function clean_other(): Void {
+	call console.log("cleans the other")
+	mut number: Int53 = module 1
+	mut %number: Source = module 2
+	change(%number)
+	number = 1
+}
+
+function run_outer(): Function<(): Void>? {
+	mut number: Int53 = module 1
+	mut %number: Source = module 2
+	local %own: Source = source()
+	local state own: Int53 = 0
+	read(%number)
+	read(%own)
+	call console.log("outer", number, own)
+	local inner: Observer = observer()
+	defer_drop(inner, end)
+	local %0: Source = source(%own)
+	local %1: Function<(): Function<(): Void>?> = closure run_inner(borrow(own), move(%0))
+	call observer.watch(inner, move(%1))
+	call forget()
+	return none
+}
+
+function run_inner(mut own: Int53, %own: Source): Function<(): Void>? {
+	local %0: Source = source(%own)
+	local cleanup: Function<(): Void> = closure clean_inner(borrow(own), move(%0))
+	return move(cleanup)
+}
+
+function clean_inner(mut own: Int53, %own: Source): Void {
+	call console.log("cleans the inner")
+	change(%own)
+	own = 1
+}
+
+function forget(): Void {
+	mut holder: { log: Observer? } = module 0
+	finalize(holder.log, end_optional)
+	holder.log = none
+}
+
+function end_holder(value: { log: Observer? }): Void {
+	call end_optional(value.log)
+}
+
+function end_optional(value: Observer?): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.end(log)
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

@@ -57,8 +57,8 @@ numbers.push(4) -- runs the `watch` block again
 Reactivity is fine-grained: a read depends on the path it reads.
 
 - Reading `numbers.length` depends on the length, `numbers[2]` on that element, and `settings.database.connections` on that field. A read that fails depends on the element too: adding the missing element or key is a change.
-- An index counted from the end, like `numbers[-1]`, also depends on the length.
-- Reading a whole value (iterating over it, interpolating it, copying it) depends on all of it.
+- An index counted from the end, like `numbers[-1]`, also depends on the length. So does a block that looks at the `IndexError` of a missing element, which holds the length.
+- Reading a whole value (iterating over it, interpolating it, copying it) depends on all of it. A pattern reads only the parts that it names: `let { x } = point` depends on `point.x`.
 - A write changes the path it writes and everything below it. Adding or removing elements also changes the length (or the size).
 
 So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a number, a string, a boolean, a member of an enumeration or `none` changes nothing when the current value is equal: over `0.0`, `-0.0` leaves `0.0`. A collection or an object is not compared: assigning one is always a change.
@@ -206,6 +206,21 @@ function follow = (): Subscription => {
 }
 ```
 
+A local function whose block follows such a value can be called, and not kept as a value: it could last longer too. A lambda that is kept copies the values that it reads, so its blocks follow nothing around it, but it can't call such a function:
+
+```fa
+function makeLoggers = (): Array<() => Subscription> => {
+	state count = 0
+	function logCount = (): Subscription => watch { console.log(count) }
+	let log = logCount()
+	count += 1
+	[
+		() => logCount() -- error: REA006, `logCount` follows `count`
+		() => watch { console.log(count) } -- logs 1
+	]
+}
+```
+
 A parameter that receives a collection or an object is the place that the caller gave, and stays so after the call. The block follows this place, which its subscription can't outlive either:
 
 ```fa
@@ -219,7 +234,7 @@ names = ["Eve"]
 await Task.yield() -- logs `names: ["Eve"]`
 ```
 
-When the argument is a part that can go away (an item, the value of an optional, an alternative of a union), nothing may take it away after the call. Changing what is inside stays possible:
+When the argument is a part that can go away (an item, the value of an optional, an alternative of a union), nothing may take it away after the call. A `push` can move all the items of an array, so it takes them away too, but it moves none in a map, an [`InlineArray`](/collections/inline-arrays) or a [growing collection](/collections/growing-collections). Changing what is inside stays possible:
 
 ```fa
 type Todo = { title: String, state isDone: Boolean }

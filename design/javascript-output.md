@@ -489,7 +489,7 @@ count = 2;
 
 **A source has nothing until someone reads it.** `$source()` is an object with one empty field. Without parts, this field receives the readers. With parts, it receives the root of a tree of nodes, made by the reads: a node has readers and parts, and leaves the tree when it has neither. `$part` gives a handle, which is the way from its source and makes no node.
 
-**The steps of a path are the keys of maps.** A field is its name. `"$length"`, `"$items"` and `"$present"` never meet one, because no identifier of Fa contains `$`. A map tells `5` from `5n`, so `$key` gives an item of a wide type [its number when there is one](../conformance/ir/level-6/key-types.ir).
+**The steps of a path are the keys of maps.** A field is its name. `"$length"`, `"$items"` and `"$present"` never meet one, because no identifier of Fa contains `$`. A map tells `5` from `5n`, so `$key` gives an item of a wide type [its number when there is one](../conformance/ir/level-6/integer-items.ir).
 
 **The field `#%source` is `$source`.** A copy of a record writes `$source: $source()` and a move keeps the object. The copy that only [converts the fields](#33-statements-and-values) of a moved or lent record, and a view, keep the source. The tree has a flag for it, `renews`. `change` and `source` count as changes of the record for the [sharing rule](#record-sharing): two names of one object would share its source. `$tableEqual` leaves the field out, as it does for private ones.
 

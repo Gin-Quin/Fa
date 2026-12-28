@@ -1,0 +1,31 @@
+-- An awaited call runs a function that captured a reference into a module value, even to a number:
+-- other tasks could change the value first.
+type Row = { cells: Array<Integer> }
+mutable rows = [Row { cells = [1, 2] }]
+mutable numbers = [11, 12]
+async function change = () mutates rows, numbers => {
+	rows.clear()
+	numbers = []
+}
+async function run = (action: () => Integer): Integer => {
+	await Task.yield()
+	action()
+}
+async function lambda = () throws IndexError => {
+	use row = try rows[0]
+	console.log(await run(() => row.cells.length)) -- error: REF013
+}
+async function number = () throws IndexError => {
+	use first = try numbers[0]
+	console.log(await run(() => first)) -- error: REF013
+}
+async function declared = () throws IndexError => {
+	use first = try numbers[0]
+	function look = (): Integer => first
+	console.log(await run(look)) -- error: REF013
+}
+async function started = () throws IndexError => {
+	use row = try rows[0]
+	let task = start run(() => row.cells.length) -- error: REF013
+	console.log(await task)
+}

@@ -6,6 +6,7 @@ use std::rc::Rc;
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 use rustc_hash::FxHashSet as HashSet;
 
+use crate::access::Code;
 use crate::check::Checker;
 use crate::checked::{Builtin, Expression, LocalId, ModuleId, Statement, Type};
 use crate::codes;
@@ -108,24 +109,30 @@ impl<'tree> Checker<'tree> {
 		self.waited(body, span)
 	}
 
-	/// Code that waits, or that runs later, borrows this value.
+	/// Code that waits, or that runs later, borrows this value, or the places that a function
+	/// captured, whatever their types.
 	pub(crate) fn lend_to_task(&mut self, body: &Body<'tree>, value: &Expression) -> Option<()> {
-		if self.is_copied(value.value_type) {
-			return Some(());
+		let mut lent = Vec::new();
+		if self.types.is_callback(value.value_type) {
+			lent.extend(Code::of(body, &self.types, value).captures());
+		} else if !self.is_copied(value.value_type) {
+			lent.extend(place(value, None));
 		}
-		let root = place(value, None).map(|local| body.expand_paths(&self.types, local, &[]).0);
-		let Some(module) = root.and_then(|root| self.changing_module(body, root)) else {
-			return Some(());
-		};
-		self.refuse_shared(
-			body,
-			Shared {
-				module,
-				code: codes::ARGUMENT_ALIAS,
-				message: "Other tasks could change this module value while the function waits. Give a copy (`copy value`), or read it in the function",
-				span: value.span,
-			},
-		)
+		for local in lent {
+			let root = body.expand_paths(&self.types, local, &[]).0;
+			if let Some(module) = self.changing_module(body, root) {
+				self.refuse_shared(
+					body,
+					Shared {
+						module,
+						code: codes::ARGUMENT_ALIAS,
+						message: "Other tasks could change this module value while the function waits. Give a copy (`copy value`), or read it in the function",
+						span: value.span,
+					},
+				)?;
+			}
+		}
+		Some(())
 	}
 
 	/// A function names the value itself. The top level can be the only code that does.

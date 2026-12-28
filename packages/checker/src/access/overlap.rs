@@ -37,6 +37,10 @@ impl Code {
 		}
 	}
 
+	pub(crate) fn captures(&self) -> impl Iterator<Item = LocalId> {
+		self.captures.iter().copied()
+	}
+
 	fn include(&mut self, other: Self) {
 		self.functions.extend(other.functions);
 		self.parameters.extend(other.parameters);

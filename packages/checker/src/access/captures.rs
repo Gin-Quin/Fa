@@ -19,7 +19,7 @@ use crate::references::{Change, detach};
 use crate::scopes::{Body, LocalKind};
 use crate::values::Value;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Write {
 	/// A place of the body that declares the function.
 	pub(crate) source: LocalId,
@@ -109,13 +109,25 @@ impl Captures {
 		self.live.contains(&local)
 	}
 
-	/// The writes of a closure body, for the body that creates the closure.
+	/// The writes of a closure body, for the body that creates the closure. One that several calls
+	/// repeat counts once, where the last of them runs.
 	pub(crate) fn outward(body: &Body, outer: &Body) -> Vec<Write> {
-		let mut writes = body.access.captures.writes.clone();
-		for write in &mut writes {
-			write.detach(outer, |local| body.source_of(local));
+		let mut known: Vec<(&Write, bool)> = Vec::new();
+		for write in body.access.captures.writes.iter().rev() {
+			match known.iter_mut().find(|(other, _)| *other == write) {
+				Some((_, is_repeated)) => *is_repeated = true,
+				None => known.push((write, false)),
+			}
 		}
-		writes
+		let writes = known.into_iter().rev().map(|(write, is_repeated)| {
+			let mut write = match is_repeated {
+				true => write.repeated(),
+				false => write.clone(),
+			};
+			write.detach(outer, |local| body.source_of(local));
+			write
+		});
+		writes.collect()
 	}
 
 	pub(crate) fn register(&mut self, function: FunctionId, writes: Vec<Write>) {

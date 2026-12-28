@@ -1,0 +1,48 @@
+-- A block runs again when a value changes, not when it receives an equal one. The first value of a
+-- local is no change.
+-- prints: block one 1
+-- prints: equal
+-- prints: different
+-- prints: block one 2
+-- prints: moved
+-- prints: block two 2
+file "scalars.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local state count: Int53
+	if true {
+		count = 1
+	} else {
+		count = 2
+	}
+	local state name: String = "one"
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show(borrow(count), borrow(name))
+	call observer.watch(block, move(%0))
+	call console.log("equal")
+	count = call one()
+	call task.yield()
+	call console.log("different")
+	count = add(count, 1) or stop "Integer" at 9:2
+	call task.yield()
+	call console.log("moved")
+	name = "two"
+	call task.yield()
+}
+
+function one(): Int53 {
+	return 1
+}
+
+function show(count: Int53, name: String): Function<(): Void>? {
+	call console.log("block", name, count)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

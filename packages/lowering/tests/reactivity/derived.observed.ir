@@ -1,0 +1,34 @@
+file "derived.fa"
+entry main
+
+function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 1
+	local %0: Observer = observer()
+	local double: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(double, end)
+	local %5: Source? = source(%number)
+	local %1: Function<(): Boolean> = closure compute(move(%5), borrow(number), borrow(double))
+	call observer.derive(double.observer, move(%1))
+	call observer.refresh(double.observer)
+	call console.log(double.value)
+	local %6: Boolean = not_equal(number, 3)
+	if %6 {
+		number = 3
+		change(%number)
+	}
+	call observer.refresh(double.observer)
+	call console.log(double.value)
+}
+
+function compute(%number: Source?, number: Int53, mut double: { value: Int53?, observer: Observer }): Boolean {
+	read(%number)
+	local next: Int53 = multiply(number, 2) or stop "Integer" at 5:1
+	local changed: Boolean = not_equal(double.value, next)
+	double.value = next
+	return changed
+}
+
+function end(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}

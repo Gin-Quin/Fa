@@ -1,0 +1,51 @@
+file "optional-names.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %numbers: Source = source()
+	local state numbers: Array<Int53> = array(1, 2)
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %4: Source? = source(%numbers)
+	local %0: Function<(): Function<(): Void>?> = closure show(move(%4), borrow(numbers))
+	call observer.watch(block, move(%0))
+	call console.log("writes")
+	call write(%numbers, borrow(numbers), 1)
+	call task.yield()
+	call console.log("ignored")
+	call write(%numbers, borrow(numbers), 2)
+	call task.yield()
+}
+
+function show(%numbers: Source?, numbers: Array<Int53>): Function<(): Void>? {
+	borrow last: Int53 = numbers[1]
+	read(%numbers, items, item(1))
+	local is_large: Boolean = greater(last, 5)
+	borrow shown: Int53? = guarded(is_large, numbers[1])
+	call console.log(shown)
+	return none
+}
+
+function write(%numbers: Source?, mut numbers: Array<Int53>, index: Int53): Void {
+	local count: Int53 = bound(numbers)
+	local is_there: Boolean = less(index, count)
+	borrow number: Int53? = guarded(is_there, numbers[index])
+	local %number: Source? = none
+	if is_there {
+		%number = source(%numbers, items, item(index))
+	}
+	local %0: Boolean = is(number, Int53)
+	if %0 {
+		local %8: Boolean = not_equal(number, 7)
+		if %8 {
+			number = 7
+			change(%number)
+		}
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

@@ -1,10 +1,17 @@
 file "derived_order.fa"
 module 0: Int53
+module 1: Source
 entry %entry
 
 function raise(): Int53 {
 	mut %0: Int53 = module 0
-	%0 = add(%0, 1) or stop "Integer" at 5:2
+	mut %1: Source = module 1
+	local %2: Int53 = add(%0, 1) or stop "Integer" at 5:2
+	local %3: Boolean = not_equal(%0, %2)
+	if %3 {
+		%0 = %2
+		change(%1)
+	}
 	return %0
 }
 
@@ -18,6 +25,8 @@ function %cleanup(value: { value: Int53?, observer: Observer }): Void {
 
 function %derived(mut double: { value: Int53?, observer: Observer }): Boolean {
 	mut %0: Int53 = module 0
+	mut %4: Source = module 1
+	read(%4)
 	local %1: Int53 = multiply(%0, 2) or stop "Integer" at 3:18
 	local %2: Boolean = not_equal(double.value, %1)
 	double.value = %1
@@ -29,8 +38,10 @@ function %cleanup.1(value: Observer): Void {
 }
 
 function %entry(): Void {
+	local %count: Source = source()
 	local state count: Int53 = call %init()
 	expose count as module 0
+	expose %count as module 1
 	local %0: Observer = observer()
 	local double: { value: Int53?, observer: Observer } = record(none, move(%0))
 	defer_drop(double, %cleanup)

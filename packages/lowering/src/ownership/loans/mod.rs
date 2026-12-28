@@ -17,7 +17,7 @@ use fa_ir::{Builtin, Callee, LocalId, Program, Reference, Statement};
 
 use super::flow::Point;
 use super::notes::Site;
-pub(super) use code::is_scalar;
+pub(crate) use code::is_scalar;
 use code::{Code, Root, Spot};
 use walk::Walk;
 

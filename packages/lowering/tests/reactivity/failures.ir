@@ -1,0 +1,36 @@
+-- A place has its source in a handler too, and a failure leaves a change that came before it.
+-- prints: 1
+-- prints: caught 2
+-- prints: 2
+file "failures.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local state count: Int53 = 1
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show(borrow(count))
+	call observer.watch(block, move(%0))
+	do {
+		call raise(borrow(count))
+	} catch error: String {
+		call console.log(error, count)
+	}
+	call task.yield()
+}
+
+function show(count: Int53): Function<(): Void>? {
+	call console.log(count)
+	return none
+}
+
+function raise(mut count: Int53): Void throws String {
+	count = 2
+	throw "caught"
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

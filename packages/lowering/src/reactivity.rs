@@ -1,0 +1,65 @@
+//! Adds to a whole program the sources of the places that an observer can follow, what each
+//! observer reads and what the program changes. `design/lowering.md` gives the rules.
+
+mod known;
+mod parts;
+mod signatures;
+mod sources;
+mod writer;
+
+use std::sync::Arc;
+
+use fa_ir::{FunctionId, ModuleId, Program, Type};
+use fa_parallel::{BATCH, in_parallel};
+
+use signatures::Signatures;
+use sources::Sources;
+use writer::Writer;
+
+/// The program for the engines, or none when nothing in it can observe a place. A function that
+/// the pass does not change is the same in both.
+pub fn observe(program: &Program) -> Option<Program> {
+	let mut locals = program
+		.functions
+		.iter()
+		.flat_map(|function| &function.locals);
+	if !locals.any(|local| local.value_type == Type::Observer) {
+		return None;
+	}
+	let sources = Sources::new(program);
+	let signatures = Signatures::new(&sources);
+	let mut modules = program.modules.clone();
+	let module_sources: Vec<_> = (0..program.modules.len() as u32)
+		.map(|module| {
+			sources.module_has_source(ModuleId(module)).then(|| {
+				modules.push(Type::Source);
+				ModuleId(modules.len() as u32 - 1)
+			})
+		})
+		.collect();
+	let functions: Vec<_> = (0..).map(FunctionId).zip(&program.functions).collect();
+	let write = |batch: &[(FunctionId, &Arc<_>)]| {
+		let functions = batch.iter().map(|&(id, function)| {
+			let written = Writer::new(&sources, &signatures, &module_sources, id).function();
+			match written == **function && signatures.layouts.is_none() {
+				true => function.clone(),
+				false => Arc::new(written),
+			}
+		});
+		functions.collect::<Vec<_>>()
+	};
+	let written = in_parallel(functions.chunks(BATCH), write);
+	Some(Program {
+		layouts: signatures
+			.layouts
+			.clone()
+			.unwrap_or_else(|| program.layouts.clone()),
+		modules: modules
+			.into_iter()
+			.map(|ty| signatures.written(ty))
+			.collect(),
+		functions: written.into_iter().flatten().collect(),
+		entry: program.entry,
+		tests: program.tests.clone(),
+	})
+}

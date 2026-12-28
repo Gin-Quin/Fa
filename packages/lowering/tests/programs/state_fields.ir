@@ -1,20 +1,30 @@
 file "state_fields.fa"
 entry %entry
 
-function raise(mut counter: { state count: Int53, label: String }): Void {
-	counter.count = add(counter.count, 1) or stop "Integer" at 4:58
+function raise(%counter: Source?, mut counter: { state count: Int53, label: String }): Void {
+	local %2: Int53 = add(counter.count, 1) or stop "Integer" at 4:58
+	local %3: Boolean = not_equal(counter.count, %2)
+	if %3 {
+		counter.count = %2
+		change(%counter, "count")
+	}
 }
 
 function show(): Void {
 	local %0: Array<{ state count: Int53, label: String }> = array()
 	local %1: { state count: Int53, label: String } = record(1, "main")
+	local %page: Source = source()
 	local page: { counters: Array<{ state count: Int53, label: String }>, main: { state count: Int53, label: String } } = record(move(%0), %1)
 	local %2: Observer = observer()
 	defer_drop(%2, %cleanup)
-	local %3: Function<(): Function<(): Void>?> = closure %watch(borrow(page))
+	local %7: Source? = source(%page)
+	local %3: Function<(): Function<(): Void>?> = closure %watch(move(%7), borrow(page))
 	call observer.watch(%2, move(%3))
-	call raise(borrow(page.main))
+	local %8: Source? = source(%page, "main")
+	call raise(%8, borrow(page.main))
 	local %4: { state count: Int53, label: String } = record(2, "other")
+	local %9: Int53 = length(page.counters)
+	change(%page, "counters", items, item(%9))
 	call array.push(page.counters, %4)
 }
 
@@ -22,7 +32,8 @@ function %cleanup(value: Observer): Void {
 	call observer.end(value)
 }
 
-function %watch(page: { counters: Array<{ state count: Int53, label: String }>, main: { state count: Int53, label: String } }): Function<(): Void>? {
+function %watch(%page: Source?, page: { counters: Array<{ state count: Int53, label: String }>, main: { state count: Int53, label: String } }): Function<(): Void>? {
+	read(%page, "main", "count")
 	call console.log(page.main.count)
 	return none
 }

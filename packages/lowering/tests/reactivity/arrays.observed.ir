@@ -1,0 +1,73 @@
+file "arrays.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %numbers: Source = source()
+	local state numbers: Array<Int53> = array(1)
+	local length: Observer = observer()
+	defer_drop(length, end)
+	defer_drain()
+	local %7: Source? = source(%numbers)
+	local %0: Function<(): Function<(): Void>?> = closure show_length(move(%7), borrow(numbers))
+	call observer.watch(length, move(%0))
+	local second: Observer = observer()
+	defer_drop(second, end)
+	defer_drain()
+	local %8: Source? = source(%numbers)
+	local %1: Function<(): Function<(): Void>?> = closure show_second(move(%8), borrow(numbers))
+	call observer.watch(second, move(%1))
+	call console.log("first")
+	local %9: Boolean = not_equal(numbers[0], 9)
+	if %9 {
+		numbers[0] = 9
+		change(%numbers, items, item(0))
+	}
+	call task.yield()
+	call console.log("push")
+	local %10: Int53 = length(numbers)
+	change(%numbers, length)
+	change(%numbers, items, item(%10))
+	call array.push(numbers, 2)
+	call task.yield()
+	call console.log("swap")
+	change(%numbers, items, item(0))
+	change(%numbers, items, item(1))
+	call array.swap(numbers, 0, 1)
+	call task.yield()
+	call console.log("pop")
+	local %11: Int53 = length(numbers)
+	local %12: Boolean = greater(%11, 0)
+	if %12 {
+		local %13: Int53 = subtract(%11, 1)
+		change(%numbers, length)
+		change(%numbers, items, item(%13))
+	}
+	local %2: Int53? = call array.pop(numbers)
+	call task.yield()
+}
+
+function show_length(%numbers: Source?, numbers: Array<Int53>): Function<(): Void>? {
+	read(%numbers, length)
+	local %0: Int53 = length(numbers)
+	call console.log("length", %0)
+	return none
+}
+
+function show_second(%numbers: Source?, numbers: Array<Int53>): Function<(): Void>? {
+	local index: Int53 = 1
+	local %0: Int53 = bound(numbers)
+	read(%numbers, items, item(index), present)
+	local %1: Boolean = less(index, %0)
+	if %1 {
+		read(%numbers, items, item(index))
+		call console.log("second", numbers[index])
+	} else {
+		call console.log("second", none)
+	}
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

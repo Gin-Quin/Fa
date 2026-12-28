@@ -1,0 +1,45 @@
+-- Nothing says which item a returned path selects, nor which one a function changes among several
+-- places given as one array: the program reads or changes all that they can be.
+-- prints: 1 2
+-- prints: selected
+-- prints: 1 5
+-- prints: gathered
+-- prints: 9 5
+file "unknown-places.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local state numbers: Array<Int53> = array(1, 2)
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show(borrow(numbers))
+	call observer.watch(block, move(%0))
+	call console.log("selected")
+	local path: Selection<Array<Int53>, Int53> = call last(numbers)
+	resolve chosen: Int53 = numbers from path
+	chosen = 5
+	call task.yield()
+	call console.log("gathered")
+	call reset(gather(spread(numbers)))
+	call task.yield()
+}
+
+function show(numbers: Array<Int53>): Function<(): Void>? {
+	call console.log(numbers[0], numbers[1])
+	return none
+}
+
+function last(numbers: Array<Int53>): Selection<Array<Int53>, Int53> {
+	local selected: Selection<Array<Int53>, Int53> = select(numbers, numbers[1])
+	return selected
+}
+
+function reset(mut numbers: Array<Int53>): Void {
+	numbers[0] = 9
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

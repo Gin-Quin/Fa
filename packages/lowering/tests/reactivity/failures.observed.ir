@@ -1,0 +1,39 @@
+file "failures.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %count: Source = source()
+	local state count: Int53 = 1
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %5: Source? = source(%count)
+	local %0: Function<(): Function<(): Void>?> = closure show(move(%5), borrow(count))
+	call observer.watch(block, move(%0))
+	do {
+		call raise(%count, borrow(count))
+	} catch error: String {
+		call console.log(error, count)
+	}
+	call task.yield()
+}
+
+function show(%count: Source?, count: Int53): Function<(): Void>? {
+	read(%count)
+	call console.log(count)
+	return none
+}
+
+function raise(%count: Source?, mut count: Int53): Void throws String {
+	local %2: Boolean = not_equal(count, 2)
+	if %2 {
+		count = 2
+		change(%count)
+	}
+	throw "caught"
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

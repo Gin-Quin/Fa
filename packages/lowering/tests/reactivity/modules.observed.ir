@@ -1,0 +1,54 @@
+file "modules.fa"
+module 0: Int53
+module 1: Int53
+module 2: Source
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %count: Source = source()
+	local state count: Int53 = 1
+	expose count as module 0
+	expose %count as module 2
+	local state total: Int53 = 0
+	expose total as module 1
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show()
+	call observer.watch(block, move(%0))
+	call raise()
+	call task.yield()
+	call console.log("count", count, total)
+}
+
+function show(): Function<(): Void>? {
+	mut count: Int53 = module 0
+	mut %count: Source = module 2
+	read(%count)
+	call console.log("count", count)
+	return none
+}
+
+function raise(): Void {
+	mut count: Int53 = module 0
+	mut %count: Source = module 2
+	mut total: Int53 = module 1
+	total = 10
+	local %3: Int53 = add(count, 0) or stop "Integer" at 12:2
+	local %4: Boolean = not_equal(count, %3)
+	if %4 {
+		count = %3
+		change(%count)
+	}
+	local %5: Int53 = add(count, 1) or stop "Integer" at 13:2
+	local %6: Boolean = not_equal(count, %5)
+	if %6 {
+		count = %5
+		change(%count)
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

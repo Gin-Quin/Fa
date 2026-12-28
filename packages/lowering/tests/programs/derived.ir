@@ -2,11 +2,13 @@ file "derived.fa"
 entry %entry
 
 function show(names: Array<String>): Void {
+	local %extra: Source = source()
 	local state extra: Int53 = 1
 	local %0: Observer = observer()
 	local total: { value: Int53?, observer: Observer } = record(none, move(%0))
 	defer_drop(total, %cleanup)
-	local %1: Function<(): Boolean> = closure %derived(borrow(extra), borrow(names), borrow(total))
+	local %20: Source? = source(%extra)
+	local %1: Function<(): Boolean> = closure %derived(move(%20), borrow(extra), borrow(names), borrow(total))
 	call observer.derive(total.observer, move(%1))
 	local %2: Observer = observer()
 	local upper: { value: Array<String>?, observer: Observer } = record(none, move(%2))
@@ -18,7 +20,11 @@ function show(names: Array<String>): Void {
 	defer_drop(long, %cleanup.2)
 	local %5: Function<(): Boolean> = closure %derived.2(borrow(total), borrow(long))
 	call observer.derive(long.observer, move(%5))
-	extra = 2
+	local %21: Boolean = not_equal(extra, 2)
+	if %21 {
+		extra = 2
+		change(%extra)
+	}
 	call observer.refresh(total.observer)
 	local %6: Int53 = total.value
 	call observer.refresh(total.observer)
@@ -51,8 +57,9 @@ function %cleanup(value: { value: Int53?, observer: Observer }): Void {
 	finalize(value.observer, %cleanup.3)
 }
 
-function %derived(extra: Int53, names: Array<String>, mut total: { value: Int53?, observer: Observer }): Boolean {
+function %derived(%extra: Source?, extra: Int53, names: Array<String>, mut total: { value: Int53?, observer: Observer }): Boolean {
 	local %1: Int53 = length(names)
+	read(%extra)
 	local %0: Int53 = add(%1, extra) or stop "Integer" at 4:18
 	local %2: Boolean = not_equal(total.value, %0)
 	total.value = %0

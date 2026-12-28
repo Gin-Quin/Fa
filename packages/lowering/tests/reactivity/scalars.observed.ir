@@ -1,0 +1,62 @@
+file "scalars.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %count: Source = source()
+	local state count: Int53
+	if true {
+		count = 1
+		change(%count)
+	} else {
+		count = 2
+		change(%count)
+	}
+	local %name: Source = source()
+	local state name: String = "one"
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %6: Source? = source(%count)
+	local %7: Source? = source(%name)
+	local %0: Function<(): Function<(): Void>?> = closure show(move(%6), borrow(count), move(%7), borrow(name))
+	call observer.watch(block, move(%0))
+	call console.log("equal")
+	local %8: Int53 = call one()
+	local %9: Boolean = not_equal(count, %8)
+	if %9 {
+		count = %8
+		change(%count)
+	}
+	call task.yield()
+	call console.log("different")
+	local %10: Int53 = add(count, 1) or stop "Integer" at 9:2
+	local %11: Boolean = not_equal(count, %10)
+	if %11 {
+		count = %10
+		change(%count)
+	}
+	call task.yield()
+	call console.log("moved")
+	local %12: Boolean = not_equal(name, "two")
+	if %12 {
+		name = "two"
+		change(%name)
+	}
+	call task.yield()
+}
+
+function one(): Int53 {
+	return 1
+}
+
+function show(%count: Source?, count: Int53, %name: Source?, name: String): Function<(): Void>? {
+	read(%name)
+	read(%count)
+	call console.log("block", name, count)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

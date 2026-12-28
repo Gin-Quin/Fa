@@ -1,0 +1,23 @@
+file "unobserved.fa"
+entry main
+
+function main(): Void {
+	defer_drain()
+	local state names: Array<String> = array("Ada")
+	local state count: Int53 = 1
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show(borrow(names))
+	call observer.watch(block, move(%0))
+	count = 2
+}
+
+function show(names: Array<String>): Function<(): Void>? {
+	call console.log("names", names)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

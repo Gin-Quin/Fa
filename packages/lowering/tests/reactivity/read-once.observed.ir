@@ -1,0 +1,61 @@
+file "read-once.fa"
+entry main
+
+function main(): Void {
+	defer_drain()
+	local %count: Source = source()
+	local state count: Int53 = 1
+	local %numbers: Source = source()
+	local state numbers: Array<Int53> = array(2, 3)
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %6: Source? = source(%count)
+	local %7: Source? = source(%numbers)
+	local %0: Function<(): Function<(): Void>?> = closure show(move(%6), borrow(count), move(%7), borrow(numbers))
+	call observer.watch(block, move(%0))
+	call console.log(numbers[0], numbers[1])
+	local %8: Boolean = not_equal(count, 2)
+	if %8 {
+		count = 2
+		change(%count)
+	}
+	local %9: Boolean = not_equal(numbers[1], 4)
+	if %9 {
+		numbers[1] = 4
+		change(%numbers, items, item(1))
+	}
+}
+
+function show(%count: Source?, count: Int53, %numbers: Source?, numbers: Array<Int53>): Function<(): Void>? {
+	local first: Int53
+	read(%count)
+	local is_one: Boolean = equal(count, 1)
+	if is_one {
+		first = count
+	} else {
+		read(%numbers, items, item(0))
+		first = numbers[0]
+	}
+	call console.log(first, count, 1)
+	local index: Int53 = 0
+	read(%numbers, items, item(index))
+	local last: Int53 = numbers[index]
+	last = numbers[index]
+	index = 1
+	read(%numbers, items, item(index))
+	last = numbers[index]
+	if is_one {
+		read(%numbers, items, item(0))
+		first = numbers[0]
+	} else {
+		read(%numbers, items, item(0))
+		first = numbers[0]
+	}
+	first = numbers[0]
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

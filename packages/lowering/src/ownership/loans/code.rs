@@ -338,7 +338,7 @@ impl<'ir> Code<'ir> {
 }
 
 /// A task has its own copy of such a value when it only reads it.
-pub(in crate::ownership) fn is_scalar(ty: &Type) -> bool {
+pub(crate) fn is_scalar(ty: &Type) -> bool {
 	ty.alternatives().iter().all(|ty| {
 		matches!(
 			ty,

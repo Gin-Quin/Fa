@@ -1,0 +1,47 @@
+-- A function receives the source of a place that it reads for an observer or that it changes. The
+-- caller of `show` reads the number that it gives by value, and `log` needs no source.
+-- prints: names ["Ada"] 1
+-- prints: log ["Ada"]
+-- prints: names ["Ada", "Bob"] 1
+-- prints: names ["Ada", "Bob"] 2
+file "arguments.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local state names: Array<String> = array("Ada")
+	local state count: Int53 = 1
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure block(borrow(names), borrow(count))
+	call observer.watch(log, move(%0))
+	local plain: Array<String> = array("Zoe")
+	call push(borrow(plain), "Yan")
+	call log(borrow(names))
+	call push(borrow(names), "Bob")
+	call task.yield()
+	count = 2
+	call task.yield()
+}
+
+function block(names: Array<String>, count: Int53): Function<(): Void>? {
+	call show(names, count)
+	return none
+}
+
+function show(names: Array<String>, count: Int53): Void {
+	call console.log("names", names, count)
+}
+
+function log(names: Array<String>): Void {
+	call console.log("log", names)
+}
+
+function push(mut names: Array<String>, name: String): Void {
+	call array.push(names, name)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

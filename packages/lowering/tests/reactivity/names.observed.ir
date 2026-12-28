@@ -1,0 +1,57 @@
+file "names.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %0: { name: String, age: Int53 } = record("Ada", 1)
+	local %1: { name: String, age: Int53 } = record("Bob", 2)
+	local %people: Source = source()
+	local state people: Array<{ name: String, age: Int53 }> = array(%0, %1)
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %13: Source? = source(%people)
+	local %2: Function<(): Function<(): Void>?> = closure show(move(%13), borrow(people), "first", 0)
+	call observer.watch(first, move(%2))
+	local second: Observer = observer()
+	defer_drop(second, end)
+	defer_drain()
+	local %14: Source? = source(%people)
+	local %3: Function<(): Function<(): Void>?> = closure show(move(%14), borrow(people), "second", 1)
+	call observer.watch(second, move(%3))
+	call console.log("older")
+	local index: Int53 = 1
+	borrow person: { name: String, age: Int53 } = people[index]
+	local %person: Source? = source(%people, items, item(index))
+	index = 0
+	borrow age: Int53 = person.age
+	local %age: Source? = source(%person, "age")
+	local %15: Boolean = not_equal(age, 3)
+	if %15 {
+		age = 3
+		change(%age)
+	}
+	call task.yield()
+	call console.log("renamed")
+	reborrow person = people[index]
+	%person = source(%people, items, item(index))
+	local %16: Boolean = not_equal(person.name, "Eve")
+	if %16 {
+		person.name = "Eve"
+		change(%person, "name")
+	}
+	call task.yield()
+}
+
+function show(%people: Source?, people: Array<{ name: String, age: Int53 }>, label: String, index: Int53): Function<(): Void>? {
+	borrow person: { name: String, age: Int53 } = people[index]
+	local %person: Source? = source(%people, items, item(index))
+	read(%person, "name")
+	read(%person, "age")
+	call console.log(label, person.name, person.age)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

@@ -1,0 +1,48 @@
+-- A local name of a place reads and changes the place. One that follows an index has its own source,
+-- which moves with it.
+-- prints: first Ada 1
+-- prints: second Bob 2
+-- prints: older
+-- prints: second Bob 3
+-- prints: renamed
+-- prints: first Eve 1
+file "names.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %0: { name: String, age: Int53 } = record("Ada", 1)
+	local %1: { name: String, age: Int53 } = record("Bob", 2)
+	local state people: Array<{ name: String, age: Int53 }> = array(%0, %1)
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %2: Function<(): Function<(): Void>?> = closure show(borrow(people), "first", 0)
+	call observer.watch(first, move(%2))
+	local second: Observer = observer()
+	defer_drop(second, end)
+	defer_drain()
+	local %3: Function<(): Function<(): Void>?> = closure show(borrow(people), "second", 1)
+	call observer.watch(second, move(%3))
+	call console.log("older")
+	local index: Int53 = 1
+	borrow person: { name: String, age: Int53 } = people[index]
+	index = 0
+	borrow age: Int53 = person.age
+	age = 3
+	call task.yield()
+	call console.log("renamed")
+	reborrow person = people[index]
+	person.name = "Eve"
+	call task.yield()
+}
+
+function show(people: Array<{ name: String, age: Int53 }>, label: String, index: Int53): Function<(): Void>? {
+	borrow person: { name: String, age: Int53 } = people[index]
+	call console.log(label, person.name, person.age)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

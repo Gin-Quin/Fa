@@ -1,0 +1,48 @@
+-- A plain local is followed where a field has the mark, and in what contains such a field. A
+-- function that sees the object without the mark follows its fields all the same.
+-- prints: a 1
+-- prints: label
+-- prints: count
+-- prints: b 2
+-- prints: plain
+-- prints: b 3
+-- prints: object
+-- prints: c 1
+file "state-fields.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local counter: { label: String, state count: Int53 } = record("a", 1)
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show(borrow(counter))
+	call observer.watch(block, move(%0))
+	call console.log("label")
+	counter.label = "b"
+	call task.yield()
+	call console.log("count")
+	counter.count = 2
+	call task.yield()
+	call console.log("plain")
+	call grow(borrow(counter))
+	call task.yield()
+	call console.log("object")
+	local %1: { label: String, state count: Int53 } = record("c", 1)
+	counter = %1
+	call task.yield()
+}
+
+function show(counter: { label: String, state count: Int53 }): Function<(): Void>? {
+	call console.log(counter.label, counter.count)
+	return none
+}
+
+function grow(mut plain: { label: String, count: Int53 }): Void {
+	plain.count = add(plain.count, 1) or stop "Integer" at 20:2
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

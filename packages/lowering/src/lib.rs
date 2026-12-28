@@ -26,12 +26,14 @@ mod observers;
 mod order;
 mod ownership;
 mod ranges;
+mod reactivity;
 mod selections;
 mod tasks;
 mod types;
 
 pub use assembly::Lowered;
 use assembly::{Assembly, Piece, Placed};
+pub use reactivity::observe;
 
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
 /// runtime checks; `source_map` gives the line and the column of a span.
@@ -63,6 +65,10 @@ pub fn lower_after(
 	};
 	let mut errors = Vec::new();
 	let mut previous: Vec<_> = previous.into_iter().collect();
+	let written = previous
+		.first_mut()
+		.map(Lowered::restore)
+		.unwrap_or_default();
 	for part in in_parallel(parts, lower_part) {
 		match part {
 			Ok(lowered) => previous.push(lowered),
@@ -74,6 +80,7 @@ pub fn lower_after(
 			let Placed { mut lowered, sites } = assembly.finish(program.declared);
 			ownership::check_loans(&lowered.program, &sites, source_map)?;
 			assembly::drain(&mut lowered.program);
+			lowered.observe(&written);
 			return Ok(lowered);
 		}
 		Ok(_) => {}

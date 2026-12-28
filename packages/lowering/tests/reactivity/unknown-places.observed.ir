@@ -1,0 +1,48 @@
+file "unknown-places.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %numbers: Source = source()
+	local state numbers: Array<Int53> = array(1, 2)
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %6: Source? = source(%numbers)
+	local %0: Function<(): Function<(): Void>?> = closure show(move(%6), borrow(numbers))
+	call observer.watch(block, move(%0))
+	call console.log("selected")
+	local path: Selection<Array<Int53>, Int53> = call last(numbers)
+	resolve chosen: Int53 = numbers from path
+	local %7: Boolean = not_equal(chosen, 5)
+	if %7 {
+		chosen = 5
+		change(%numbers)
+	}
+	call task.yield()
+	call console.log("gathered")
+	change(%numbers)
+	call reset(gather(spread(numbers)))
+	change(%numbers)
+	call task.yield()
+}
+
+function show(%numbers: Source?, numbers: Array<Int53>): Function<(): Void>? {
+	read(%numbers, items, item(0))
+	read(%numbers, items, item(1))
+	call console.log(numbers[0], numbers[1])
+	return none
+}
+
+function last(numbers: Array<Int53>): Selection<Array<Int53>, Int53> {
+	local selected: Selection<Array<Int53>, Int53> = select(numbers, numbers[1])
+	return selected
+}
+
+function reset(mut numbers: Array<Int53>): Void {
+	numbers[0] = 9
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

@@ -1,0 +1,75 @@
+file "tables.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %0: (String, Int53) = record("Ada", 1)
+	local %ages: Source = source()
+	local state ages: Map<String, Int53> = array(%0)
+	local ada: Observer = observer()
+	defer_drop(ada, end)
+	defer_drain()
+	local %8: Source? = source(%ages)
+	local %1: Function<(): Function<(): Void>?> = closure show(move(%8), borrow(ages), "Ada")
+	call observer.watch(ada, move(%1))
+	local length: Observer = observer()
+	defer_drop(length, end)
+	defer_drain()
+	local %9: Source? = source(%ages)
+	local %2: Function<(): Function<(): Void>?> = closure show_length(move(%9), borrow(ages))
+	call observer.watch(length, move(%2))
+	call console.log("equal")
+	call put(%ages, borrow(ages), "Ada", 1)
+	call task.yield()
+	call console.log("different")
+	call put(%ages, borrow(ages), "Ada", 2)
+	call task.yield()
+	call console.log("new")
+	call put(%ages, borrow(ages), "Bob", 1)
+	call task.yield()
+	call console.log("take")
+	change(%ages, length)
+	change(%ages, items, item(ages[0][0]))
+	local %3: (String, Int53) = call table.take(ages, 0)
+	call task.yield()
+}
+
+function show(%ages: Source?, ages: Map<String, Int53>, name: String): Function<(): Void>? {
+	read(%ages, items, item(name), present)
+	local index: Int53 = key_index(ages, name)
+	local %0: Boolean = greater_or_equal(index, 0)
+	if %0 {
+		read(%ages, items, item(ages[index][0]), "1")
+		call console.log(name, ages[index][1])
+	} else {
+		call console.log(name, none)
+	}
+	return none
+}
+
+function show_length(%ages: Source?, ages: Map<String, Int53>): Function<(): Void>? {
+	read(%ages, length)
+	local %0: Int53 = length(ages)
+	call console.log("length", %0)
+	return none
+}
+
+function put(%ages: Source?, mut ages: Map<String, Int53>, name: String, age: Int53): Void {
+	local %0: (String, Int53) = record(name, age)
+	local %6: Int53 = key_index(ages, %0[0])
+	local %7: Boolean = less(%6, 0)
+	if %7 {
+		change(%ages, length)
+		change(%ages, items, item(%0[0]))
+	} else {
+		local %8: Boolean = not_equal(ages[%6][1], %0[1])
+		if %8 {
+			change(%ages, items, item(%0[0]), "1")
+		}
+	}
+	local %1: Boolean = call table.put(ages, %0)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

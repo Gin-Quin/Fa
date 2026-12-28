@@ -1,0 +1,46 @@
+-- The functions that one call can run receive the same sources, so their type says it: here also in
+-- a recursive type.
+-- prints: long false
+-- prints: rename
+-- prints: long true
+file "function-values.fa"
+layout 0 = { test: Function<(String): Boolean>, next: Rec<0>? }
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local state names: Array<String> = array("Ada")
+	local %0: Function<(String): Boolean> = closure is_long(3)
+	local rule: Rec<0> = record(move(%0), none)
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure show(borrow(names), move(rule))
+	call observer.watch(block, move(%1))
+	call console.log("rename")
+	names[0] = "Adelaide"
+	call task.yield()
+	local %2: Function<(String): Boolean> = closure is_short()
+	local %3: Boolean = call @%2("text")
+}
+
+function show(names: Array<String>, rule: Rec<0>): Function<(): Void>? {
+	local test: Function<(String): Boolean> = copy(rule.test)
+	local %0: Boolean = call @test(names[0])
+	call console.log("long", %0)
+	return none
+}
+
+function is_long(limit: Int53, name: String): Boolean {
+	local %0: Int53 = length(name)
+	local %1: Boolean = greater(%0, limit)
+	return %1
+}
+
+function is_short(name: String): Boolean {
+	return false
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

@@ -2,12 +2,14 @@ file "observed_functions.fa"
 entry %entry
 
 function show(names: Array<String>): Void {
+	local %count: Source = source()
 	local state count: Int53 = 1
 	local calls: Int53 = 0
 	local %0: Observer = observer()
 	local last: { value: Int53?, observer: Observer } = record(none, move(%0))
 	defer_drop(last, %cleanup)
-	local %1: Function<(): Boolean> = closure %derived(borrow(count), borrow(names), borrow(last))
+	local %12: Source? = source(%count)
+	local %1: Function<(): Boolean> = closure %derived(move(%12), borrow(count), borrow(names), borrow(last))
 	call observer.derive(last.observer, move(%1))
 	local %2: Observer = observer()
 	defer_drop(%2, %cleanup.1)
@@ -16,7 +18,11 @@ function show(names: Array<String>): Void {
 	local %5: Function<(): String> = closure %label(borrow(last), borrow(names))
 	local %6: Function<(): Function<(): Void>?> = closure %watch(%4, %5)
 	call observer.watch(%2, move(%6))
-	count = 2
+	local %13: Boolean = not_equal(count, 2)
+	if %13 {
+		count = 2
+		change(%count)
+	}
 	call console.log(calls)
 }
 
@@ -24,8 +30,9 @@ function %cleanup(value: { value: Int53?, observer: Observer }): Void {
 	finalize(value.observer, %cleanup.1)
 }
 
-function %derived(count: Int53, names: Array<String>, mut last: { value: Int53?, observer: Observer }): Boolean {
+function %derived(%count: Source?, count: Int53, names: Array<String>, mut last: { value: Int53?, observer: Observer }): Boolean {
 	local %1: Int53 = length(names)
+	read(%count)
 	local %0: Int53 = subtract(%1, count) or stop "Integer" at 5:17
 	local %2: Boolean = not_equal(last.value, %0)
 	last.value = %0

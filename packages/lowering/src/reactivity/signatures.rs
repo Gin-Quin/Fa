@@ -1,0 +1,77 @@
+//! The types of the functions that receive the source of a parameter.
+
+use fa_ir::{FunctionType, Layouts, Ownership, Parameter, Type};
+
+use super::sources::Sources;
+
+pub(super) struct Signatures<'a> {
+	sources: &'a Sources<'a>,
+	/// Whether a type of the program changes.
+	is_needed: bool,
+	/// Those of the output, when one of them changes.
+	pub layouts: Option<Layouts>,
+}
+
+pub(super) fn optional_source() -> Type {
+	Type::Union(vec![Type::Source, Type::None])
+}
+
+impl<'a> Signatures<'a> {
+	pub fn new(sources: &'a Sources<'a>) -> Self {
+		let mut signatures = Self {
+			sources,
+			is_needed: sources.changes_signatures(),
+			layouts: None,
+		};
+		let layouts = &sources.program.layouts;
+		let definitions = layouts.definitions().cloned();
+		let written: Vec<_> = definitions.map(|ty| signatures.written(ty)).collect();
+		if !layouts.definitions().eq(&written) {
+			let keys = layouts.references().map(|reference| match reference {
+				Type::Recursive(edge) => edge.key(),
+				_ => unreachable!("a reference to a layout"),
+			});
+			signatures.layouts = Some(Layouts::new(keys.zip(written).collect()));
+		}
+		signatures
+	}
+
+	pub fn written(&self, mut ty: Type) -> Type {
+		if self.is_needed {
+			self.write(&mut ty);
+		}
+		ty
+	}
+
+	fn write(&self, ty: &mut Type) {
+		if let (Type::Recursive(edge), Some(layouts)) = (&*ty, &self.layouts) {
+			*ty = layouts.reference(edge.key());
+			return;
+		}
+		let with_source = match ty {
+			Type::Function(signature) => self.with_source(signature),
+			_ => Vec::new(),
+		};
+		ty.each_part(&mut |part| self.write(part));
+		if let Type::Function(signature) = ty {
+			let parameters = std::mem::take(&mut signature.parameters).into_iter();
+			let source = || Parameter {
+				ownership: Ownership::Borrowed,
+				value_type: optional_source(),
+			};
+			let parameters = parameters
+				.zip(with_source)
+				.flat_map(|(parameter, has_source)| {
+					has_source.then(source).into_iter().chain([parameter])
+				});
+			signature.parameters = parameters.collect();
+		}
+	}
+
+	fn with_source(&self, signature: &FunctionType) -> Vec<bool> {
+		let parameters = 0..signature.parameters.len();
+		parameters
+			.map(|parameter| self.sources.signature_has_source(signature, parameter))
+			.collect()
+	}
+}

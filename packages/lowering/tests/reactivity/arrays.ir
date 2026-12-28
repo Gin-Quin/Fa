@@ -1,0 +1,63 @@
+-- The length of an array, one of its items and a missing item are different parts.
+-- prints: length 1
+-- prints: second none
+-- prints: first
+-- prints: push
+-- prints: length 2
+-- prints: second 2
+-- prints: swap
+-- prints: second 9
+-- prints: pop
+-- prints: length 1
+-- prints: second none
+file "arrays.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local state numbers: Array<Int53> = array(1)
+	local length: Observer = observer()
+	defer_drop(length, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show_length(borrow(numbers))
+	call observer.watch(length, move(%0))
+	local second: Observer = observer()
+	defer_drop(second, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure show_second(borrow(numbers))
+	call observer.watch(second, move(%1))
+	call console.log("first")
+	numbers[0] = 9
+	call task.yield()
+	call console.log("push")
+	call array.push(numbers, 2)
+	call task.yield()
+	call console.log("swap")
+	call array.swap(numbers, 0, 1)
+	call task.yield()
+	call console.log("pop")
+	local %2: Int53? = call array.pop(numbers)
+	call task.yield()
+}
+
+function show_length(numbers: Array<Int53>): Function<(): Void>? {
+	local %0: Int53 = length(numbers)
+	call console.log("length", %0)
+	return none
+}
+
+function show_second(numbers: Array<Int53>): Function<(): Void>? {
+	local index: Int53 = 1
+	local %0: Int53 = bound(numbers)
+	local %1: Boolean = less(index, %0)
+	if %1 {
+		call console.log("second", numbers[index])
+	} else {
+		call console.log("second", none)
+	}
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

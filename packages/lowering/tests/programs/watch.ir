@@ -2,20 +2,28 @@ file "watch.fa"
 entry %entry
 
 function show(step: Int53): Void {
+	local %count: Source = source()
 	local state count: Int53 = step
 	local tags: Array<String> = array("a")
 	local %0: Observer = observer()
 	defer_drop(%0, %cleanup)
-	local %1: Function<(): Function<(): Void>?> = closure %watch(step, borrow(count), copy(tags))
+	local %6: Source? = source(%count)
+	local %1: Function<(): Function<(): Void>?> = closure %watch(step, move(%6), borrow(count), copy(tags))
 	call observer.watch(%0, move(%1))
-	count = add(count, 1) or stop "Integer" at 10:2
+	local %7: Int53 = add(count, 1) or stop "Integer" at 10:2
+	local %8: Boolean = not_equal(count, %7)
+	if %8 {
+		count = %7
+		change(%count)
+	}
 }
 
 function %cleanup(value: Observer): Void {
 	call observer.end(value)
 }
 
-function %watch(step: Int53, count: Int53, tags: Array<String>): Function<(): Void>? {
+function %watch(step: Int53, %count: Source?, count: Int53, tags: Array<String>): Function<(): Void>? {
+	read(%count)
 	call console.log(tags, count)
 	local %0: Function<(): Void> = closure %lambda(step)
 	return %0

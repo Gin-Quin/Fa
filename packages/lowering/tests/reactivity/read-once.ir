@@ -1,0 +1,47 @@
+-- A part read on every path to an instruction is not read again, unless its index moved.
+-- prints: 1 1 1
+-- prints: 2 3
+-- prints: 2 2 1
+file "read-once.fa"
+entry main
+
+function main(): Void {
+	defer_drain()
+	local state count: Int53 = 1
+	local state numbers: Array<Int53> = array(2, 3)
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show(borrow(count), borrow(numbers))
+	call observer.watch(block, move(%0))
+	call console.log(numbers[0], numbers[1])
+	count = 2
+	numbers[1] = 4
+}
+
+function show(count: Int53, numbers: Array<Int53>): Function<(): Void>? {
+	local first: Int53
+	local is_one: Boolean = equal(count, 1)
+	if is_one {
+		first = count
+	} else {
+		first = numbers[0]
+	}
+	call console.log(first, count, 1)
+	local index: Int53 = 0
+	local last: Int53 = numbers[index]
+	last = numbers[index]
+	index = 1
+	last = numbers[index]
+	if is_one {
+		first = numbers[0]
+	} else {
+		first = numbers[0]
+	}
+	first = numbers[0]
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

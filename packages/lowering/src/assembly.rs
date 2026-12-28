@@ -10,16 +10,56 @@ use fa_ir::{
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use super::ownership::Site;
+use super::reactivity;
 
 /// A program with what another build needs to take functions from it.
 #[derive(Clone, Debug)]
 pub struct Lowered {
+	/// What the engines read.
 	pub program: Program,
+	/// The program before the reactivity pass, when the pass changed it. The other functions decide
+	/// what the pass writes in each one, so the next build takes the functions of this program.
+	unobserved: Option<Program>,
 	/// The identities of its functions and of its module values, in its order.
 	functions: Vec<u64>,
 	modules: Vec<u64>,
 	/// The places of the functions whose code it holds.
 	places: HashMap<u64, usize>,
+}
+
+impl Lowered {
+	/// Puts back the program before the reactivity pass. Gives the functions that the pass wrote.
+	pub(super) fn restore(&mut self) -> HashMap<u64, Arc<Function>> {
+		let Some(unobserved) = self.unobserved.take() else {
+			return HashMap::default();
+		};
+		let observed = std::mem::replace(&mut self.program, unobserved);
+		if observed.layouts != self.program.layouts {
+			return HashMap::default();
+		}
+		let functions = self.functions.iter().copied().zip(observed.functions);
+		let unobserved = self.program.functions.iter();
+		(functions.zip(unobserved))
+			.filter(|((_, written), function)| !Arc::ptr_eq(written, function))
+			.map(|(written, _)| written)
+			.collect()
+	}
+
+	/// Runs the reactivity pass. A function that it writes as in the earlier build is that one.
+	pub(super) fn observe(&mut self, written: &HashMap<u64, Arc<Function>>) {
+		let Some(mut observed) = reactivity::observe(&self.program) else {
+			return;
+		};
+		if observed.layouts == self.program.layouts {
+			for (function, identity) in observed.functions.iter_mut().zip(&self.functions) {
+				if let Some(earlier) = written.get(identity).filter(|earlier| *earlier == function)
+				{
+					*function = earlier.clone();
+				}
+			}
+		}
+		self.unobserved = Some(std::mem::replace(&mut self.program, observed));
+	}
 }
 
 /// The code of a function, with the program that holds it.
@@ -108,6 +148,7 @@ impl Assembly {
 			functions,
 			modules: self.modules.iter().map(|module| module.identity).collect(),
 			program: self.program,
+			unobserved: None,
 		}
 	}
 
@@ -249,6 +290,7 @@ impl Assembly {
 				entry: functions[self.program.entry.index()],
 				tests,
 			},
+			unobserved: None,
 		};
 		Placed { lowered, sites }
 	}

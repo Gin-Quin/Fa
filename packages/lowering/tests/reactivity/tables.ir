@@ -1,0 +1,67 @@
+-- The items of a table have the names of their keys. Another value for a key leaves the length.
+-- prints: Ada 1
+-- prints: length 1
+-- prints: equal
+-- prints: different
+-- prints: Ada 2
+-- prints: new
+-- prints: length 2
+-- prints: take
+-- prints: Ada none
+-- prints: length 1
+file "tables.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %0: (String, Int53) = record("Ada", 1)
+	local state ages: Map<String, Int53> = array(%0)
+	local ada: Observer = observer()
+	defer_drop(ada, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure show(borrow(ages), "Ada")
+	call observer.watch(ada, move(%1))
+	local length: Observer = observer()
+	defer_drop(length, end)
+	defer_drain()
+	local %2: Function<(): Function<(): Void>?> = closure show_length(borrow(ages))
+	call observer.watch(length, move(%2))
+	call console.log("equal")
+	call put(borrow(ages), "Ada", 1)
+	call task.yield()
+	call console.log("different")
+	call put(borrow(ages), "Ada", 2)
+	call task.yield()
+	call console.log("new")
+	call put(borrow(ages), "Bob", 1)
+	call task.yield()
+	call console.log("take")
+	local %3: (String, Int53) = call table.take(ages, 0)
+	call task.yield()
+}
+
+function show(ages: Map<String, Int53>, name: String): Function<(): Void>? {
+	local index: Int53 = key_index(ages, name)
+	local %0: Boolean = greater_or_equal(index, 0)
+	if %0 {
+		call console.log(name, ages[index][1])
+	} else {
+		call console.log(name, none)
+	}
+	return none
+}
+
+function show_length(ages: Map<String, Int53>): Function<(): Void>? {
+	local %0: Int53 = length(ages)
+	call console.log("length", %0)
+	return none
+}
+
+function put(mut ages: Map<String, Int53>, name: String, age: Int53): Void {
+	local %0: (String, Int53) = record(name, age)
+	local %1: Boolean = call table.put(ages, %0)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

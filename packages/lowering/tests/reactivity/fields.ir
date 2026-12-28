@@ -1,0 +1,47 @@
+-- A read depends on the field that it reads. A change is one of the field and of what is in it.
+-- prints: width 1
+-- prints: all a { width = 1, height = 1 }
+-- prints: height
+-- prints: all a { width = 1, height = 2 }
+-- prints: size
+-- prints: width 3
+-- prints: all a { width = 3, height = 3 }
+file "fields.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %0: { width: Int53, height: Int53 } = record(1, 1)
+	local state box: { name: String, size: { width: Int53, height: Int53 } } = record("a", %0)
+	local width: Observer = observer()
+	defer_drop(width, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure show_width(borrow(box))
+	call observer.watch(width, move(%1))
+	local all: Observer = observer()
+	defer_drop(all, end)
+	defer_drain()
+	local %2: Function<(): Function<(): Void>?> = closure show_all(borrow(box))
+	call observer.watch(all, move(%2))
+	call console.log("height")
+	box.size.height = 2
+	call task.yield()
+	call console.log("size")
+	local %3: { width: Int53, height: Int53 } = record(3, 3)
+	box.size = %3
+	call task.yield()
+}
+
+function show_width(box: { name: String, size: { width: Int53, height: Int53 } }): Function<(): Void>? {
+	call console.log("width", box.size.width)
+	return none
+}
+
+function show_all(box: { name: String, size: { width: Int53, height: Int53 } }): Function<(): Void>? {
+	call console.log("all", box.name, box.size)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

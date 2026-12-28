@@ -11,4 +11,5 @@ rustc-hash = "2.1.3"
 
 [dev-dependencies]
 fa-conformance = { path = "../conformance" }
+fa-interpreter = { path = "../interpreter" }
 fa-parser = { path = "../parser" }

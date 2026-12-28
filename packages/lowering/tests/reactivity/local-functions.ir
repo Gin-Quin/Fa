@@ -1,0 +1,35 @@
+-- A function value that a block captures keeps the sources that it needs itself.
+-- prints: 1 names
+-- prints: push
+-- prints: 2 names
+file "local-functions.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local state names: Array<String> = array("Ada")
+	local %0: Function<(): Int53> = closure count(borrow(names))
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure show(move(%0))
+	call observer.watch(block, move(%1))
+	call console.log("push")
+	call array.push(names, "Bob")
+	call task.yield()
+}
+
+function count(names: Array<String>): Int53 {
+	local %0: Int53 = length(names)
+	return %0
+}
+
+function show(count: Function<(): Int53>): Function<(): Void>? {
+	local %0: Int53 = call @count()
+	call console.log(%0, "names")
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

@@ -1,0 +1,61 @@
+-- A task reads a place, and the function that started it changes this place by another name.
+async function show = (rows: Array<String>) => {
+	await Task.yield()
+	console.log(rows)
+}
+async function whole = () => {
+	mutable names = ["one"]
+	use same = names
+	async function both = () => {
+		let task = start show(same)
+		names.push("two") -- error: REF013
+		await task
+	}
+	await both()
+}
+async function fields = () => {
+	mutable box = { rows = ["one"], others = ["two"] }
+	use one = box.rows
+	use two = box.rows
+	use others = box.others
+	async function apart = () => {
+		let task = start show(one)
+		others.push("three")
+		await task
+	}
+	async function both = () => {
+		let task = start show(one)
+		two.push("three") -- error: REF013
+		await task
+	}
+	await apart()
+	await both()
+}
+async function items = () => {
+	mutable list = [["one"], ["two"]]
+	for row in list {
+		function push = () => {
+			for other in list { other.push("three") }
+		}
+		async function both = () => {
+			let task = start show(row)
+			push() -- error: REF013
+			await task
+		}
+		await both()
+	}
+}
+async function blocks = () => {
+	mutable box = { rows = ["one"] }
+	use rows = box.rows
+	async function read = () => await show(rows)
+	await start do {
+		let task = start read()
+		box = { rows = ["two"] } -- error: REF013
+		await task
+	}
+}
+await whole()
+await fields()
+await items()
+await blocks()

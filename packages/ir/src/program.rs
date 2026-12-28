@@ -156,6 +156,9 @@ pub struct Local {
 	pub is_state: bool,
 	/// A parameter whose place an observer can look at after the call.
 	pub is_followed: bool,
+	/// A parameter of a local function that can also change the place by the name of its owner:
+	/// another parameter or a module value.
+	pub is_shared: bool,
 }
 
 impl Local {
@@ -166,6 +169,7 @@ impl Local {
 			value_type,
 			is_state: false,
 			is_followed: false,
+			is_shared: false,
 		}
 	}
 }

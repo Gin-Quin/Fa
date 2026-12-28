@@ -18,7 +18,8 @@ use fa_ir::{LocalId, ModuleId, Program, Reference};
 
 use super::flow::Point;
 use super::notes::Site;
-use code::{Code, Root, Spot};
+pub(crate) use code::Root;
+use code::{Code, Spot};
 use walk::Walk;
 
 /// How a task or an observer uses a place.
@@ -225,7 +226,18 @@ fn name_places(codes: &mut [Code<'_>], order: &[usize]) {
 			slicing.extend(codes[function].returns_slice().then_some(function));
 		}
 		if slicing.len() == known {
-			return;
+			break;
+		}
+	}
+	// Only the code around a local function knows which of the places that it gives are the same.
+	for &function in order.iter().rev() {
+		let code = &mut codes[function];
+		let mut parameters = code.function.parameters().iter();
+		if parameters.any(|parameter| parameter.is_shared) {
+			code.follow_names(&slicing);
+		}
+		for (callee, parameter, spot) in code.shared_places() {
+			codes[callee.index()].name(parameter, spot);
 		}
 	}
 }

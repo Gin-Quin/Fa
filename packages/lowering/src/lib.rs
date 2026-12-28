@@ -34,7 +34,8 @@ mod types;
 
 pub use assembly::Lowered;
 use assembly::{Assembly, Piece, Placed};
-use closures::{Environment, Lent};
+use closures::{Capture, Environment, Lent};
+use ownership::Root;
 pub use reactivity::observe;
 
 /// Lowers a checked program. `file` is the name written in the IR and in the messages of the
@@ -261,7 +262,8 @@ impl<'source> Context<'source> {
 			if functions[index].is_some() {
 				continue;
 			}
-			let (function, note, inner) = self.function(&sources[index], environment);
+			let id = FunctionId(index as u32);
+			let (function, note, inner) = self.function(id, &sources[index], environment);
 			functions[index] = Some(Arc::new(function));
 			notes[index] = Some(note);
 			pending.extend((inner.into_iter()).map(|(id, environment)| (id.index(), environment)));
@@ -271,6 +273,7 @@ impl<'source> Context<'source> {
 
 	fn function(
 		&'source self,
+		id: FunctionId,
 		source: &Source<'source>,
 		environment: Environment<'source>,
 	) -> (
@@ -290,6 +293,7 @@ impl<'source> Context<'source> {
 			// A returned selection carries its path, without transferring its payload.
 			notes: ownership::Notes::new(body.returned.is_none().then_some(result)),
 			context: self,
+			id,
 			file,
 			source: &body.locals,
 			parameters: &body.locals[..parameter_count],
@@ -299,6 +303,8 @@ impl<'source> Context<'source> {
 			locals: Vec::new(),
 			bindings: HashMap::default(),
 			lent: HashMap::default(),
+			received: Vec::new(),
+			owners: HashMap::default(),
 			environments: Vec::new(),
 			empty_item: fa_ir::Type::None,
 			temporary_count: 0,
@@ -410,6 +416,7 @@ impl<'source> Context<'source> {
 struct Builder<'source> {
 	notes: ownership::Notes,
 	context: &'source Context<'source>,
+	id: FunctionId,
 	file: &'source str,
 	source: &'source [checked::Local],
 	parameters: &'source [checked::Local],
@@ -420,6 +427,10 @@ struct Builder<'source> {
 	bindings: HashMap<checked::LocalId, Place>,
 	/// The functions that no value keeps: each use builds them from the current locals.
 	lent: HashMap<checked::LocalId, Lent<'source>>,
+	/// What the code around this function gives it, for a recursive call.
+	received: Vec<Capture<'source>>,
+	/// The owner of the place that each other name designates.
+	owners: HashMap<LocalId, Root>,
 	/// What the code gives to the functions that it creates.
 	environments: Vec<(FunctionId, Environment<'source>)>,
 	/// Representation of an uninhabited item in the current expression.
@@ -519,7 +530,7 @@ impl<'source> Builder<'source> {
 		}
 		self.lend_from(
 			id,
-			match source.writes_through || source.is_derived {
+			match source.is_changed() {
 				true => fa_ir::Ownership::Mutable,
 				false => fa_ir::Ownership::Borrowed,
 			},
@@ -572,6 +583,7 @@ impl<'source> Builder<'source> {
 
 	fn emit(&mut self, statement: Statement) {
 		self.notes.emit(&statement);
+		self.follow_owner(&statement);
 		self.block.statements.push(statement);
 	}
 

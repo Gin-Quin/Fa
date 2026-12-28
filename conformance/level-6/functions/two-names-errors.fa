@@ -1,0 +1,33 @@
+-- A block follows a part of a value by one name, and the function that keeps the block takes this
+-- part away by another name.
+type Item = { text: String }
+function follow = (item: Item): Subscription => watch { console.log(item.text) }
+function made = (): Array<Item> => [Item { text = "a text of the heap" }]
+async function parts = () => {
+	state items = made()
+	if 0 < items.length {
+		use item = items[0]
+		function both = (): Subscription => {
+			let kept = follow(item) -- error: REA006
+			items = []
+			kept
+		}
+		let _kept = both()
+		await Task.yield()
+	}
+}
+state shelf = [Item { text = "a" }]
+async function modules = () mutates shelf => {
+	if 0 < shelf.length {
+		use item = shelf[0]
+		function both = (): Subscription mutates shelf => {
+			let kept = follow(item) -- error: REA006
+			shelf = []
+			kept
+		}
+		let _kept = both()
+		await Task.yield()
+	}
+}
+await parts()
+await modules()

@@ -76,7 +76,7 @@ fn given(code: &Code<'_>) -> Vec<(FunctionId, LocalId, LocalId)> {
 }
 
 /// The function that receives the operands of the statement as its first parameters.
-fn operands(statement: &Statement) -> Option<(FunctionId, &[Operand])> {
+pub(super) fn operands(statement: &Statement) -> Option<(FunctionId, &[Operand])> {
 	if let Some(Value::Closure(id, captures)) = value(statement) {
 		return Some((*id, captures));
 	}

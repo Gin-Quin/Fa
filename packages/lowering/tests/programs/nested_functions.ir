@@ -13,10 +13,22 @@ function run(): Void {
 	call console.log(names)
 }
 
+function parts(): Void {
+	local %0: Array<String> = array("a")
+	local box: { rows: Array<String>, count: Int53 } = record(move(%0), 1)
+	borrow one: Array<String> = box.rows
+	borrow two: Array<String> = box.rows
+	call %relay(borrow(two), borrow(box), borrow(one))
+}
+
 function %both(suffix: String, mut names: Array<String>): Void {
 	call %add(suffix, borrow(names), "b")
 	local %0: Function<(): Void> = closure %lambda(borrow(suffix), borrow(names))
 	call apply(%0)
+}
+
+function %relay(mut shared two: Array<String>, mut box: { rows: Array<String>, count: Int53 }, mut shared one: Array<String>): Void {
+	call %change(borrow(two), borrow(box), borrow(one))
 }
 
 function %add(suffix: String, mut names: Array<String>, name: String): Void {
@@ -28,6 +40,16 @@ function %lambda(suffix: String, mut names: Array<String>): Void {
 	call %add(suffix, borrow(names), "c")
 }
 
+function %change(mut shared two: Array<String>, mut box: { rows: Array<String>, count: Int53 }, mut shared one: Array<String>): Void {
+	two = array("b")
+	call %show(box, one)
+}
+
+function %show(box: { rows: Array<String>, count: Int53 }, one: Array<String>): Void {
+	call console.log(one, box.count)
+}
+
 function %entry(): Void {
 	call run()
+	call parts()
 }

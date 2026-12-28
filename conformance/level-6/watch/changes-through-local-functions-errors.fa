@@ -40,6 +40,17 @@ function parameters = () => {
 	fillAfter(names)
 	fillAfter(others)
 }
+function names = () => {
+	state box = { count = 1 }
+	use count = box.count
+	function add = () => { box.count += 1 }
+	function show = () => console.log(count)
+	watch {
+		show()
+		add() -- error: REA003
+	}
+}
 collections()
 values()
 parameters()
+names()

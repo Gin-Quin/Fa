@@ -1,0 +1,24 @@
+-- A task changes a place, and calls local functions that read it by another name.
+async function run = () => {
+	mutable box = { count = 1, rows = ["a"] }
+	use count = box.count
+	use rows = box.rows
+	function read = () => console.log(count, rows)
+	async function later = () => {
+		box.count += 1
+		await Task.yield()
+		read()
+	}
+	await later()
+	await start later()
+	await start do {
+		box = { count = 10, rows = ["b"] }
+		read()
+	}
+	read()
+}
+await run()
+-- prints: 2 ["a"]
+-- prints: 3 ["a"]
+-- prints: 10 ["b"]
+-- prints: 10 ["b"]

@@ -3,8 +3,11 @@
 //! The arguments of each call then tell what it reads and what it changes.
 
 use fa_checker::checked::{self, Category, Expression, ExpressionKind, ObjectPart, Type};
-use fa_ir::{Constant, FieldOrigin, FunctionId, Local, LocalId, Operand, Ownership, Place, Value};
+use fa_ir::{
+	Constant, FieldOrigin, FunctionId, Local, LocalId, Operand, Ownership, Place, Statement, Value,
+};
 
+use super::ownership::Root;
 use super::{Builder, Destination};
 
 /// What the code around a function gives it.
@@ -38,18 +41,22 @@ pub(super) struct Closure<'source> {
 pub(super) struct Capture<'source> {
 	/// The place or the value, for the code that builds the closure.
 	given: Operand,
+	/// The name of the place in this code, for the checker. A generated function has none.
+	known: Option<checked::LocalId>,
 	name: &'source str,
 	value_type: Type,
 	is_changed: bool,
 	is_followed: bool,
+	/// The owner of the place, when the function can also change it by this other name.
+	shared: Option<Root>,
 }
 
 impl<'source> Environment<'source> {
 	/// That of a function which no code creates.
 	pub fn unknown(body: &'source checked::Body) -> Self {
-		let captures = body
-			.captures()
-			.map(|(name, local)| (name, Capture::of(Operand::Constant(Constant::None), local)));
+		let none = || Operand::Constant(Constant::None);
+		let captures = body.captures();
+		let captures = captures.map(|(name, local)| (name, Capture::of(none(), None, local)));
 		let (names, captures) = captures.unzip();
 		Self {
 			names,
@@ -64,36 +71,56 @@ impl<'source> Environment<'source> {
 }
 
 impl<'source> Capture<'source> {
-	fn of(given: Operand, local: &'source checked::Local) -> Self {
+	fn of(given: Operand, known: Option<checked::LocalId>, local: &'source checked::Local) -> Self {
 		Self {
 			given,
+			known,
 			name: &local.name,
 			value_type: local.value_type,
-			is_changed: local.writes_through || local.is_derived,
+			is_changed: local.is_changed(),
 			is_followed: local.is_followed,
+			shared: None,
 		}
 	}
 
 	fn value(given: Operand, value_type: Type) -> Self {
 		Self {
 			given,
+			known: None,
 			name: "",
 			value_type,
 			is_changed: false,
 			is_followed: false,
+			shared: None,
 		}
 	}
 
-	/// The same place among those that a function receives, which gain what this one needs.
-	fn enter(&mut self, received: &mut Vec<Self>, is_followed: bool) {
-		let known = received.iter().position(|other| other.given == self.given);
-		let position = known.unwrap_or(received.len());
-		if known.is_none() {
-			received.push(self.clone());
-		}
-		received[position].is_changed |= self.is_changed;
+	/// The name of the place in a function that receives it, when the checker read its code.
+	fn known_in(&self, locals: &[checked::Local]) -> Option<checked::LocalId> {
+		let known = self.known?;
+		let mut locals = (0..).map(checked::LocalId).zip(locals);
+		locals.find_map(|(id, local)| (local.names == Some(known)).then_some(id))
+	}
+
+	/// The same place among those that a function receives, which gain what this one needs. The
+	/// checker knows what the function changes, by any name. A generated one calls all that it uses.
+	fn enter(&mut self, received: &mut Vec<Self>, locals: &[checked::Local], is_followed: bool) {
+		let known = self.known_in(locals);
+		let is_changed = known.map_or(self.is_changed, |known| {
+			locals[known.0 as usize].is_changed()
+		});
+		let position = received.iter().position(|other| other.given == self.given);
+		let position = position.unwrap_or_else(|| {
+			received.push(Self {
+				is_changed,
+				..self.clone()
+			});
+			received.len() - 1
+		});
+		received[position].is_changed |= is_changed;
 		received[position].is_followed |= self.is_followed || is_followed;
 		self.given = Operand::Place(LocalId(position as u32).into());
+		self.known = known;
 	}
 
 	/// The function reads the place each time that an observer runs it.
@@ -140,8 +167,9 @@ impl<'source> Builder<'source> {
 	/// The code receives what the code around it gives.
 	pub(super) fn enter(&mut self, environment: Environment<'source>) {
 		let mut names = environment.names.into_iter();
-		for capture in environment.captures {
-			let local = match names.next() {
+		for mut capture in environment.captures {
+			let name = names.next();
+			let local = match name {
 				Some(name) => self.parameter(name),
 				None => self.receive(&capture),
 			};
@@ -150,7 +178,13 @@ impl<'source> Builder<'source> {
 				false => Ownership::Borrowed,
 			};
 			self.lend_from(local, ownership);
-			self.locals[local.index()].is_followed = capture.is_followed;
+			let parameter = &mut self.locals[local.index()];
+			parameter.is_followed = capture.is_followed;
+			parameter.is_shared = capture.shared.is_some();
+			(self.owners).extend(capture.shared.map(|owner| (local, owner)));
+			capture.known = name.or_else(|| capture.known_in(self.source));
+			capture.given = Operand::Place(local.into());
+			self.received.push(capture);
 		}
 		self.lent.extend(environment.functions);
 	}
@@ -173,7 +207,7 @@ impl<'source> Builder<'source> {
 				let source = &self.source[local.0 as usize];
 				let mut lent = self.lent.get(local).cloned().unwrap_or_else(|| {
 					let place = self.bindings[local].clone();
-					Lent::Value(Capture::of(Operand::Place(place), source))
+					Lent::Value(Capture::of(Operand::Place(place), Some(*local), source))
 				});
 				if is_observed {
 					lent.captures_mut().into_iter().for_each(Capture::follow);
@@ -252,34 +286,46 @@ impl<'source> Builder<'source> {
 		values: Vec<Lent<'source>>,
 		value_type: Type,
 	) -> Closure<'source> {
+		if function.0 == self.id.0 {
+			let values = self.received.iter().cloned().map(Lent::Value);
+			return Closure {
+				function: self.id,
+				value_type,
+				values: values.collect(),
+			};
+		}
 		let code = &self.context.functions[function.0 as usize];
+		let locals = &code.body.locals;
 		let mut values = values.into_iter();
 		let mut environment = Environment::default();
 		for ((name, local), value) in code.body.captures().zip(&mut values) {
-			let given = match value {
-				Lent::Value(capture) => capture.given,
-				built if local.is_snapshot => self.build(built, Destination::Temporary),
+			let (given, known) = match value {
+				Lent::Value(capture) => (capture.given, capture.known),
+				built if local.is_snapshot => (self.build(built, Destination::Temporary), None),
 				built => {
 					environment.functions.push((name, built));
 					continue;
 				}
 			};
+			let capture = Capture::of(given, known, local);
 			environment.names.push(name);
-			environment.captures.push(Capture::of(given, local));
+			environment.captures.push(capture);
 		}
 		for (name, function) in &mut environment.functions {
-			let is_observed = code.body.locals[name.0 as usize].is_followed;
+			let is_observed = locals[name.0 as usize].is_followed;
 			for capture in function.captures_mut() {
 				// The value of a number would be that of the call which declares the observer.
 				let is_number = !self.context.types.may_have_places(capture.value_type);
-				capture.enter(&mut environment.captures, is_observed && is_number);
+				let received = &mut environment.captures;
+				capture.enter(received, locals, is_observed && is_number);
 			}
 		}
+		self.share(&mut environment.captures);
 		let arguments = code.body.parameters(code.parameter_count).zip(values);
 		let arguments = arguments.map(|(local, value)| match value {
 			Lent::Value(argument) => {
-				let local = &code.body.locals[local.0 as usize];
-				Lent::Value(Capture::of(argument.given, local))
+				let local = &locals[local.0 as usize];
+				Lent::Value(Capture::of(argument.given, argument.known, local))
 			}
 			built => built,
 		});
@@ -294,6 +340,72 @@ impl<'source> Builder<'source> {
 			value_type,
 			values,
 		}
+	}
+
+	/// Finds the places that the function can change by two names, which its own code can't see. It
+	/// receives their owner too.
+	fn share(&self, captures: &mut Vec<Capture<'source>>) {
+		let owners = captures.iter().map(|capture| {
+			let place = capture.given.place().filter(|_| capture.is_changed)?;
+			Some(self.owner(place.local))
+		});
+		let owners: Vec<_> = owners.collect();
+		for (position, &owner) in owners.iter().enumerate() {
+			let Some(Root::Local(local)) = owner else {
+				captures[position].shared = owner;
+				continue;
+			};
+			let whole = Place::from(local);
+			let is_whole = |capture: &Capture| capture.given.place() == Some(&whole);
+			let names = owners.iter().filter(|other| **other == owner).count();
+			if names == 1 || is_whole(&captures[position]) {
+				continue;
+			}
+			let received = captures.iter().position(is_whole);
+			let received = received.unwrap_or_else(|| {
+				captures.push(self.whole(local));
+				captures.len() - 1
+			});
+			captures[position].shared = Some(Root::Local(LocalId(received as u32)));
+		}
+	}
+
+	/// The owner of a place, which the function changes by the names of its parts.
+	fn whole(&self, local: LocalId) -> Capture<'source> {
+		let place = Place::from(local);
+		let names = self.bindings.iter().filter(|(_, named)| **named == place);
+		let known = names.map(|(name, _)| *name).min();
+		Capture {
+			known,
+			name: known.map_or("", |known| &self.source[known.0 as usize].name),
+			is_changed: true,
+			..Capture::value(Operand::Place(place), self.notes.locals[local.index()])
+		}
+	}
+
+	/// The owner of the place that the local names.
+	fn owner(&self, local: LocalId) -> Root {
+		let owner = self.owners.get(&local).copied();
+		owner.unwrap_or(Root::Local(local))
+	}
+
+	/// Notes the place that a local of this statement names.
+	pub(super) fn follow_owner(&mut self, statement: &Statement) {
+		let (local, owner) = match statement {
+			Statement::Borrow { local, place, .. }
+			| Statement::Resolve {
+				local,
+				owner: place,
+				..
+			} => (local, self.owner(place.local)),
+			Statement::Declare {
+				local,
+				value: Some(Value::Module(module)),
+			}
+			| Statement::Expose { local, module } => (local, Root::Module(*module)),
+			_ => return,
+		};
+		self.owners.insert(*local, owner);
 	}
 
 	pub(super) fn build(&mut self, lent: Lent<'source>, destination: Destination) -> Operand {

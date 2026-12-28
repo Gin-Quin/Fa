@@ -4,10 +4,11 @@ use std::fmt::{self, Display, Formatter, Write};
 use crate::walk::{Step, walk};
 use crate::*;
 
-fn permission(ownership: Ownership, is_followed: bool) -> impl Display {
+fn permission(ownership: Ownership, is_shared: bool, is_followed: bool) -> impl Display {
 	let permission = match ownership {
 		Ownership::Borrowed => "",
 		Ownership::View => "view ",
+		Ownership::Mutable if is_shared => "mut shared ",
 		Ownership::Mutable => "mut ",
 		Ownership::Owned => "own ",
 	};
@@ -34,7 +35,7 @@ impl Display for Type {
 					if position > 0 {
 						output.write_str(", ")?;
 					}
-					let permission = permission(parameter.ownership, parameter.is_followed);
+					let permission = permission(parameter.ownership, false, parameter.is_followed);
 					write!(output, "{permission}{}", parameter.value_type)?;
 				}
 				write!(output, "): {}", signature.result)?;
@@ -345,7 +346,11 @@ impl Printer<'_> {
 			write!(
 				output,
 				"{}{}: {}",
-				permission(parameter.ownership, parameter.is_followed),
+				permission(
+					parameter.ownership,
+					parameter.is_shared,
+					parameter.is_followed
+				),
 				parameter.name,
 				self.names.shorten(&parameter.value_type)
 			)?;

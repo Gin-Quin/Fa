@@ -111,9 +111,11 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	}
 
 	/// Keeps the refusals about a part that a change of this function takes away. Those about a
-	/// part of a module value wait for the changes of the other functions.
+	/// part of a module value wait for the changes of the other functions. The callers don't repeat
+	/// an error of this function.
 	fn removed_places(&mut self) {
 		let (code, changes) = (self.code, &self.changes);
+		let mut removed = Vec::new();
 		self.refusals.retain_mut(|refusal| {
 			let Some(part) = refusal
 				.spot
@@ -127,8 +129,15 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 				|change: &&(Spot, Point)| change.0.root == part.root && change.0.removes(part);
 			let change = changes.find(removes);
 			refusal.point = change.map_or(refusal.began, |&(_, point)| point);
+			if change.is_some() {
+				removed.push(Loan::given(part.clone(), Access::Follow));
+			}
 			change.is_some() || code.module(part.root).is_some()
 		});
+		self.summary.result.retain(|loan| !removed.contains(loan));
+		for loans in self.summary.kept.values_mut() {
+			loans.retain(|loan| !removed.contains(loan));
+		}
 	}
 
 	/// Whether a callee can leave a handle in a value of a module.
@@ -145,15 +154,17 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		let mut states: Vec<Option<State>> = vec![None; code.flow.steps.len()];
 		let parameters = code.function.parameters().iter().zip(0..);
 		let parameters = parameters.filter(|(parameter, _)| handles(&parameter.value_type) > 0);
-		let held = parameters.map(|(_, position)| {
+		let mut held = BTreeMap::new();
+		for (_, position) in parameters {
 			let local = LocalId(position);
-			let loans = Loans::from([(Loan::Held(local), 0)]);
-			(Some(Root::Local(local)), Rc::new(loans))
-		});
+			let holder = Some(code.spot(&local.into()).root);
+			let loans: &mut Rc<Loans> = held.entry(holder).or_default();
+			Rc::make_mut(loans).insert(Loan::Held(local), 0);
+		}
 		let Some(first) = code.flow.first else {
 			return states;
 		};
-		states[first] = Some(Rc::new(held.collect()));
+		states[first] = Some(Rc::new(held));
 		let mut pending = BTreeSet::from([first]);
 		while let Some(point) = pending.pop_first() {
 			let state = states[point].clone().expect("a reached statement");

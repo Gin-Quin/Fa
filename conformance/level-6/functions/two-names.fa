@@ -1,0 +1,28 @@
+-- A block follows a place by one name, and other code changes this place by another name.
+async function run = () => {
+	state box = { count = 1, name = "a" }
+	use count = box.count
+	derived double = count * 2
+	function read = (): String => "{count} {double}"
+	function follow = (): Subscription => {
+		let kept = watch { console.log(count, read()) }
+		box.count = 2
+		kept
+	}
+	function replace = () => {
+		box = { count = 3, name = "b" }
+		console.log("now", read())
+	}
+	let _kept = follow()
+	await Task.yield()
+	replace()
+	await Task.yield()
+	count = 4
+	await Task.yield()
+}
+await run()
+-- prints: 1 1 2
+-- prints: 2 2 4
+-- prints: now 3 6
+-- prints: 3 3 6
+-- prints: 4 4 8

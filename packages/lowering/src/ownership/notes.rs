@@ -120,7 +120,7 @@ pub(crate) struct Notes {
 	pub(super) transferred: Vec<bool>,
 	/// The locals that a task may use. Their end needs a statement when the block goes on.
 	pub(super) lent: Vec<bool>,
-	pub(super) locals: Vec<Type>,
+	pub(crate) locals: Vec<Type>,
 	pub(super) temporary: Vec<bool>,
 	/// Sources consumed by a collection operation even when the loop
 	/// over their items only reads the temporary itself.

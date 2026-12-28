@@ -1,5 +1,5 @@
 -- A function receives the places that the local functions which it uses need, and calls them
--- directly. Only a callback is a value.
+-- directly. Only a callback is a value. A place that it can change by two names is `shared`.
 function apply = (action: () => Void) => action()
 function run = () => {
 	mutable names = ["a"]
@@ -12,4 +12,17 @@ function run = () => {
 	both()
 	console.log(names)
 }
+function parts = () => {
+	mutable box = { rows = ["a"], count = 1 }
+	use one = box.rows
+	use two = box.rows
+	function show = () => console.log(one, box.count)
+	function change = () => {
+		two = ["b"]
+		show()
+	}
+	function relay = () => change()
+	relay()
+}
 run()
+parts()

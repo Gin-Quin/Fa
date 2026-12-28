@@ -208,6 +208,9 @@ pub struct Local {
 	pub name: String,
 	/// A pattern binds a place for the duration of its branch.
 	pub is_binding: bool,
+	/// The local around the function whose place this one names. When it is not a capture, only the
+	/// functions that the code uses need the place.
+	pub names: Option<LocalId>,
 	/// A read of an outer local bound before the visible parameters.
 	pub is_capture: bool,
 	/// A capture that keeps the value of the outer local, and does not follow its place.
@@ -233,7 +236,12 @@ pub const OBSERVER_FIELD: &str = "watch";
 impl Local {
 	/// Whether the code receives the place of this input: its value alone would not do.
 	pub fn is_place(&self) -> bool {
-		self.writes_through || self.is_derived || self.is_followed
+		self.is_changed() || self.is_followed
+	}
+
+	/// Whether the code can change the place, or compute its derived value again.
+	pub fn is_changed(&self) -> bool {
+		self.writes_through || self.is_derived
 	}
 
 	/// A local without a name, which only its type describes.
@@ -246,6 +254,7 @@ impl Local {
 			is_taken: false,
 			name: String::new(),
 			is_binding: false,
+			names: None,
 			is_capture: false,
 			is_snapshot: false,
 			direct_function: false,

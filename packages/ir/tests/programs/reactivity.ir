@@ -30,6 +30,10 @@ function print(name: String, %name: Source?, own list: Source): Void {
 	part = source_among(either)
 }
 
+function rename(mut person: { state name: String }, mut shared followed name: String, mut shared: String): Void {
+	name = shared
+}
+
 function observe(mut watched: { observer: Observer }, own code: Function<(): Function<(): Void>?>, own compute: Function<(): Boolean>): Void {
 	local first: Observer = observer()
 	defer_drop(first, end)

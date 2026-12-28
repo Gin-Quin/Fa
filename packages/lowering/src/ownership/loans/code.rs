@@ -11,10 +11,11 @@ use rustc_hash::FxHashMap as HashMap;
 
 use super::super::flow::{Flow, Point};
 use super::super::places::is_derived;
+use super::derived::operands;
 
 /// The owner of a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) enum Root {
+pub(crate) enum Root {
 	Local(LocalId),
 	Module(ModuleId),
 }
@@ -306,6 +307,39 @@ impl<'ir> Code<'ir> {
 			&& returned.any(|place| self.is_slice(place))
 	}
 
+	/// The places of the shared parameters of each function that this one creates or calls, from the
+	/// parameters of that function.
+	pub fn shared_places(&self) -> Vec<(FunctionId, LocalId, Spot)> {
+		let mut found = Vec::new();
+		for (callee, operands) in self.flow.steps.iter().filter_map(|step| operands(step)) {
+			let parameters = self.program.function(callee).parameters();
+			let given = operands.iter().zip(parameters).map(|(operand, parameter)| {
+				let place = operand.place()?;
+				Some(self.given(place, &parameter.value_type))
+			});
+			let given: Vec<_> = given.collect();
+			for (position, (spot, parameter)) in (0..).zip(given.iter().zip(parameters)) {
+				let Some(spot) = spot.clone().filter(|_| parameter.is_shared) else {
+					continue;
+				};
+				let is_owner = |given: &Spot| given.is_whole() && given.root == spot.root;
+				let mut owners = (0..).map(LocalId).zip(&given);
+				let owner = owners.find(|(_, given)| given.as_ref().is_some_and(is_owner));
+				let root = match spot.root {
+					Root::Module(_) => Some(spot.root),
+					Root::Local(_) => owner.map(|(owner, _)| Root::Local(owner)),
+				};
+				found.extend(root.map(|root| (callee, LocalId(position), Spot { root, ..spot })));
+			}
+		}
+		found
+	}
+
+	/// The parameter names this place, whose owner has another name in the function.
+	pub fn name(&mut self, parameter: LocalId, spot: Spot) {
+		self.spots[parameter.index()] = spot;
+	}
+
 	fn alias(&mut self, local: LocalId, place: &Place) {
 		self.spots[local.index()] = self.given(place, &self.function.local(local).value_type);
 	}
@@ -429,7 +463,7 @@ impl<'ir> Code<'ir> {
 
 	/// The local that names the value of a module.
 	pub fn name_of(&self, module: ModuleId) -> Option<LocalId> {
-		let imported = |spot: &Spot| spot.root == Root::Module(module);
+		let imported = |spot: &Spot| spot.is_whole() && spot.root == Root::Module(module);
 		let imported = self.spots.iter().position(imported);
 		let imported = imported.map(|local| LocalId(local as u32));
 		self.exposed.get(&module).copied().or(imported)

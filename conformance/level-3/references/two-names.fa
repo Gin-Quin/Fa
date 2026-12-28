@@ -1,0 +1,130 @@
+-- Two local functions can use one place by two names. Each call sees what the other one changed.
+function apply = (action: () => Void) => action()
+function scalars = () => {
+	mutable value = 1
+	use same = value
+	function read = () => console.log(value, same)
+	function both = () => {
+		value = 2
+		read()
+		same = 3
+		read()
+	}
+	both()
+	apply(() => {
+		value = 4
+		read()
+	})
+}
+function parts = (size: Integer) => {
+	mutable box = { text = "a text of the heap {size}", rows = [["a"]], count = 1 }
+	use text = box.text
+	use rows = box.rows
+	use count = box.count
+	function read = () => console.log(text, rows, count)
+	function change = () => {
+		box.text = "short"
+		rows.push(["b"])
+		read()
+		box = { text = "another text of the heap {size}", rows = [], count = 2 }
+		read()
+	}
+	change()
+	change()
+}
+-- Neither function names the owner of the place.
+function siblings = () => {
+	mutable box = { rows = ["a"], count = 1 }
+	use one = box.rows
+	use two = box.rows
+	function read = () => console.log(one)
+	function both = () => {
+		two = ["b"]
+		read()
+	}
+	both()
+	console.log(box)
+}
+function items = () => {
+	mutable numbers = [1, 2]
+	for number in numbers {
+		function read = () => console.log(number)
+		function both = () => {
+			for other in numbers { other += 10 }
+			read()
+		}
+		both()
+	}
+}
+function recursive = () => {
+	mutable value = 0
+	use same = value
+	function count = (times: Integer): Integer => {
+		function again = (): Integer => count(times - 1)
+		value += times
+		if times == 0 { return same }
+		again()
+	}
+	console.log(count(3))
+}
+mutable shelf = { count = 1, name = "a" }
+function grow = () mutates shelf => { shelf.count += 1 }
+function modules = () mutates shelf => {
+	use count = shelf.count
+	function read = () => console.log(count, shelf.count)
+	function both = () mutates shelf => {
+		shelf.count = 5
+		read()
+		grow()
+		read()
+	}
+	both()
+}
+-- Only a function that nothing calls would change the place: this one keeps the value that it had.
+function reader = (first: Integer): (() => Integer) => {
+	mutable count = first
+	function set = () => { count = 5 }
+	function read = (): Integer => {
+		function _unused = () => set()
+		count
+	}
+	read
+}
+function unused = () => {
+	mutable count = 1
+	function middle = () => {
+		function add = () => { count += 5 }
+		function show = () => {
+			function _unused = () => add()
+			console.log(count)
+		}
+		show()
+	}
+	middle()
+}
+scalars()
+parts(1)
+siblings()
+items()
+recursive()
+modules()
+let one = reader(1)
+let two = reader(2)
+console.log(one(), two())
+unused()
+-- prints: 2 2
+-- prints: 3 3
+-- prints: 4 4
+-- prints: short [["a"], ["b"]] 1
+-- prints: another text of the heap 1 [] 2
+-- prints: short [["b"]] 2
+-- prints: another text of the heap 1 [] 2
+-- prints: ["b"]
+-- prints: { rows = ["b"], count = 1 }
+-- prints: 11
+-- prints: 22
+-- prints: 6
+-- prints: 5 5
+-- prints: 6 6
+-- prints: 1 2
+-- prints: 1

@@ -559,16 +559,48 @@ impl<'tree> Checker<'tree> {
 		if !is_typed {
 			return None;
 		}
-		// The lowering gives the task what these local functions need. A task that is kept can also
-		// compute a derived value: a detached one has the present value.
-		let is_captured = |id: LocalId| {
+		// A kept task uses the places of the caller, itself or through a local function, and can
+		// compute a derived value. A detached one receives the present values.
+		let is_given = |id: &LocalId| task.owned.contains(id) || task.taken.contains(id);
+		let is_captured = |id: &LocalId| {
 			let state = &body.locals[id.0 as usize];
-			body.closure(id).is_some()
-				|| state.direct_function && state.local_function.is_some()
-				|| state.kind == LocalKind::Derived && !task.is_detached
+			let is_function = state.direct_function && state.local_function.is_some();
+			is_function || !task.is_detached && !is_given(id)
 		};
-		let (captures, inputs): (Vec<_>, Vec<_>) =
-			inputs.into_iter().partition(|&id| is_captured(id));
+		let (captures, inputs): (Vec<_>, Vec<_>) = inputs.into_iter().partition(is_captured);
+		let used = (captures.iter()).filter_map(|id| body.borrowed_captures.get(id));
+		let used: BTreeSet<_> = used.flatten().chain(&captures).collect();
+		for &id in &used {
+			locals[id.0 as usize] = checked_local(body, *id)?;
+		}
+		for (id, local) in (0..).map(LocalId).zip(&mut locals) {
+			local.names = Some(id);
+			local.is_capture = false;
+			local.dependent = None;
+			local.projection = None;
+		}
+		for &id in used {
+			let (root, paths) = body.expand_paths(&self.types, id, &[]);
+			locals[id.0 as usize].writes_through =
+				task.started.writes.iter().any(|(changed, path)| {
+					*changed == root && paths.iter().any(|lent| overlaps(path, lent))
+				});
+		}
+		for id in &captures {
+			let local = &mut locals[id.0 as usize];
+			local.is_capture = true;
+			// Only the handle of the task gives the blocks that it leaves.
+			local.is_followed = body.locals[id.0 as usize].is_followed;
+		}
+		for id in &inputs {
+			let local = &mut locals[id.0 as usize];
+			if std::mem::take(&mut local.is_derived) {
+				local.value_type = body.locals[id.0 as usize].value_type?;
+			}
+			local.is_taken = is_given(id) || !self.is_copied(local.value_type);
+			local.writes_through = false;
+			local.is_followed = false;
+		}
 		let given = |ids: &[LocalId], locals: &[Local]| {
 			let given = ids.iter().map(|id| {
 				let ty = locals[id.0 as usize].value_type;
@@ -576,29 +608,6 @@ impl<'tree> Checker<'tree> {
 			});
 			given.collect::<Vec<_>>()
 		};
-		for id in &captures {
-			locals[id.0 as usize].is_capture = true;
-		}
-		for id in &inputs {
-			let local = &mut locals[id.0 as usize];
-			if std::mem::take(&mut local.is_derived) {
-				local.value_type = body.locals[id.0 as usize].value_type?;
-			}
-			let (root, paths) = body.expand_paths(&self.types, *id, &[]);
-			local.is_taken = task.owned.contains(id)
-				|| task.taken.contains(id)
-				|| task.is_detached && !self.is_copied(local.value_type);
-			let is_changed = task.started.writes.iter().any(|(changed, path)| {
-				*changed == root && paths.iter().any(|lent| overlaps(path, lent))
-			});
-			local.writes_through = is_changed && !local.is_taken;
-			// Only the handle of the task gives the blocks that it leaves.
-			local.is_followed =
-				body.locals[id.0 as usize].is_followed && !local.is_taken && !task.is_detached;
-			local.is_capture = false;
-			local.dependent = None;
-			local.projection = None;
-		}
 		let (captures, arguments) = (given(&captures, &locals), given(&inputs, &locals));
 		let checked = CheckedBody {
 			is_async,

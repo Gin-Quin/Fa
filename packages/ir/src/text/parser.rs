@@ -178,9 +178,13 @@ impl<'text> Parser<'text> {
 		if !self.consume(")") {
 			loop {
 				let ownership = self.parameter_ownership();
+				let is_shared = ownership == Ownership::Mutable
+					&& self.second() != ":"
+					&& self.consume("shared");
 				let is_followed = self.second() != ":" && self.consume("followed");
 				let local = self.declaration(ownership)?;
-				self.declarations[local.index()].is_followed = is_followed;
+				let parameter = &mut self.declarations[local.index()];
+				(parameter.is_shared, parameter.is_followed) = (is_shared, is_followed);
 				if !self.consume(",") {
 					break;
 				}

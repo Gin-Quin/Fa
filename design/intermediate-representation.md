@@ -80,6 +80,8 @@ Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter w
 
 The word `followed` before a parameter, as in `followed items: Array<Int53>` or `Function<(mut followed Array<Int53>): Observer>`, says that an [observer](#36-reactivity) can look at the place of the argument [after the call](../conformance/ir/level-6/followed-parameters.ir). The caller then lends the place itself, with the indices that it has at the call, whatever the engine does for the other parameters. Before a number, the function receives [the place and not its value](../conformance/ir/level-6/followed-numbers.ir), and changes it only if the parameter is also `mut`. The [builder](lowering.md#observers) writes this word before the numbers that a local function captures, and the [reactivity pass](lowering.md#reactivity-pass) before the other parameters.
 
+The word `shared` after `mut`, as in `mut shared one: Array<String>`, says that a local function can also change the place [by the name of its owner](../packages/lowering/tests/programs/nested_functions.ir): another parameter, such as `mut box: { rows: Array<String> }`, or a module value. The engines need nothing more. The [loans](lowering.md#loans-of-tasks-and-observers) then count both names as one place.
+
 ### 2.3 Types
 
 | Type | Text form | Values |
@@ -546,7 +548,7 @@ The text form is the language of the tests, of the dumps and of the bug reports.
 program    = { "layout" number "=" type | "module" number ":" type } { "file" string | "entry" function_name | test | function }
 test       = "test" [ "only" | "skip" ] string function_name location
 function   = [ "async" ] "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
-parameter  = [ mode ] [ "followed" ] name ":" type
+parameter  = [ mode | "mut" "shared" ] [ "followed" ] name ":" type
 mode       = "own" | "mut"
 block      = "{" { statement } "}"
 statement  = "expose" name "as" "module" number

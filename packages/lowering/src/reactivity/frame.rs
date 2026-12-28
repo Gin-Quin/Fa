@@ -5,7 +5,8 @@ use std::rc::Rc;
 use fa_ir::{Function, FunctionId, LocalId, ModuleId, Operand, SourceStep, Statement, Value};
 use rustc_hash::FxHashMap as HashMap;
 
-use super::parts::{Access, Code, Part, Reach, Receiver, is_name};
+use super::code::{Access, Code, Receiver, is_name};
+use super::parts::{Part, Reach};
 use super::sources::import;
 
 /// A part of a place that exists before the run.

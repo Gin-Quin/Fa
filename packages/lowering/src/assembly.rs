@@ -4,9 +4,7 @@
 
 use std::sync::Arc;
 
-use fa_ir::{
-	Builtin, Callee, Function, FunctionId, Layouts, ModuleId, Program, Reference, Statement,
-};
+use fa_ir::{Function, FunctionId, Layouts, ModuleId, Program, Reference, Statement};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use super::ownership::Site;
@@ -116,8 +114,9 @@ pub(super) fn drain(program: &mut Program) {
 }
 
 fn watches(function: &Function) -> bool {
-	let mut calls = function.body.all_statements().filter_map(Statement::call);
-	calls.any(|call| call.callee == Callee::Builtin(Builtin::ObserverWatch))
+	let statements = function.body.all_statements();
+	let mut observations = statements.filter_map(Statement::observation);
+	observations.any(|observation| !observation.is_derived)
 }
 
 /// The values of a scope inside the outer one end before the pending blocks run.

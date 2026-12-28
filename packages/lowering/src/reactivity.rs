@@ -1,6 +1,7 @@
 //! Adds to a whole program the sources of the places that an observer can follow, what each
 //! observer reads and what the program changes. `design/lowering.md` gives the rules.
 
+mod code;
 mod conflicts;
 mod frame;
 mod known;

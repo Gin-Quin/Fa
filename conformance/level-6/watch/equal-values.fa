@@ -1,5 +1,5 @@
 -- Assigning a number, a string, a Boolean, a member of an enumeration or `none` equal to the current
--- value changes nothing, in a field or an item too.
+-- value changes nothing, in a field or an item too. The negative zero equals the other one.
 type Level = Enum { Low, High }
 type Settings = { name: String, state volume: Integer }
 state count = 1
@@ -9,6 +9,8 @@ state size: "small" | "large" = "small"
 state level = Level.Low
 state selected: Integer? = none
 state ages: Map<String, Integer> = [("Ada", 36)]
+state balance = 0.0
+derived inverse = 1.0 / balance
 mutable settings = Settings { name = "sound", volume = 5 }
 watch { console.log("count {count}") }
 watch { console.log("name {name}") }
@@ -18,6 +20,7 @@ watch { console.log("level {level}") }
 watch { console.log("selected {selected}") }
 watch { console.log("ages {ages}") }
 watch { console.log("volume {settings.volume}") }
+watch { console.log("balance {balance}") }
 
 count = 1
 name = "A{"da"}"
@@ -27,8 +30,9 @@ level = Level.Low
 selected = none
 ages["Ada"] = 36
 settings.volume = 5
+balance = -0.0
 await Task.yield()
-console.log("nothing ran")
+console.log("nothing ran {1.0 / balance} {inverse}")
 count += 1
 name += "!"
 isOpen = not isOpen
@@ -45,7 +49,8 @@ settings.volume = 6
 -- prints: selected none
 -- prints: ages [("Ada", 36)]
 -- prints: volume 5
--- prints: nothing ran
+-- prints: balance 0
+-- prints: nothing ran Infinity Infinity
 -- prints: count 2
 -- prints: name Ada!
 -- prints: open false

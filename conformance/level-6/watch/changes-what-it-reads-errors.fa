@@ -11,7 +11,7 @@ function reset = () mutates count => { count = 0 }
 derived double = count * 2
 derived quadruple = double * 2
 watch { count = count + 1 } -- error: REA003
-watch { count += 1 } -- error: REA003
+watch { count += 1 }        -- error: REA003
 watch {
 	count = 1 -- error: REA003
 	console.log(quadruple)
@@ -75,13 +75,17 @@ watch {
 -- A function that gives itself new functions, which name one another.
 function visit = (depth: Integer, first: () => Void, second: () => Void) => {
 	if depth > 0 {
-		visit(depth - 1, () => {
-			first()
-			second()
-		}, () => {
-			second()
-			first()
-		})
+		visit(
+			depth - 1
+			() => {
+				first()
+				second()
+			}
+			() => {
+				second()
+				first()
+			}
+		)
 		visit(depth - 1, () => first(), () => second())
 	} else { first() }
 }

@@ -2,7 +2,7 @@
 
 use fa_ir::{Layouts, Ownership, Parameter, Type};
 
-use super::parts::is_selection;
+use super::code::is_selection;
 use super::sources::Sources;
 
 pub(super) struct Signatures<'a> {

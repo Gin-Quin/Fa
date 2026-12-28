@@ -6,13 +6,15 @@ use std::rc::Rc;
 
 use fa_checker::{Diagnostic, codes};
 use fa_ir::{
-	Builtin, Call, Callee, FunctionId, LocalId, Operand, Ownership, Program, SourceStep, Statement,
+	Builtin, Call, Callee, FunctionId, LocalId, Operand, Ownership, Place, Program, SourceStep,
+	Statement,
 };
 use rustc_hash::FxHashMap as HashMap;
 
+use super::code::{Access, Code, Selections, is_selection, selections};
 use super::frame::{Closure, Frame, Modules, Spot};
-use super::parts::{Access, Code, Part, Reach, Selections, is_selection, selections};
-use super::sources::{import, observer_code, reaching};
+use super::parts::{Part, Reach};
+use super::sources::{import, reaching};
 use crate::ownership::{Site, span, written_name};
 
 /// How many times one block enters the same function, so its check costs at most this number of
@@ -116,7 +118,7 @@ impl<'a> Observers<'a> {
 		let mut blocks = Vec::new();
 		for (id, function) in (0..).map(FunctionId).zip(&self.program.functions) {
 			let mut statements = function.body.all_statements();
-			if !statements.any(|statement| observer_code(statement).is_some()) {
+			if !statements.any(|statement| statement.observation().is_some()) {
 				continue;
 			}
 			let code = self.code(id);
@@ -124,17 +126,18 @@ impl<'a> Observers<'a> {
 			let mut frame = Frame::declaring(&code, &modules, id);
 			for statement in function.body.all_statements() {
 				frame.name(statement, &code.accesses(statement));
-				let code = observer_code(statement)
-					.and_then(|local| frame.closure(&Operand::Place(local.into())));
-				let Some((code, call)) = code.zip(statement.call()) else {
+				let Some(observation) = statement.observation() else {
 					continue;
 				};
-				if call.callee == Callee::Builtin(Builtin::ObserverWatch) {
-					blocks.push(code);
-				} else {
-					let places = observed(&frame, call);
+				let Some(code) = frame.closure(&Operand::Place(observation.code.into())) else {
+					continue;
+				};
+				if observation.is_derived {
+					let places = observed(&frame, observation.observer);
 					self.derived
 						.extend(places.map(|place| (place, code.clone())));
+				} else {
+					blocks.push(code);
 				}
 			}
 		}
@@ -142,10 +145,9 @@ impl<'a> Observers<'a> {
 	}
 }
 
-/// The places that the observer of the call belongs to.
-fn observed(frame: &Frame, call: &Call) -> impl Iterator<Item = (FunctionId, LocalId)> {
-	let place = call.arguments[0].place().expect("the place of an observer");
-	let owners = frame.owners(place.local);
+/// The places that the observer belongs to.
+fn observed(frame: &Frame, observer: &Place) -> impl Iterator<Item = (FunctionId, LocalId)> {
+	let owners = frame.owners(observer.local);
 	owners.map(|owner| (owner.function, owner.part.root))
 }
 
@@ -305,8 +307,9 @@ impl<'c, 'a> Run<'c, 'a> {
 				Some((Rc::new(Closure { function, given }), role))
 			}
 			Callee::Builtin(Builtin::ObserverRefresh) => {
-				let code = |place| self.observers.derived.get(&place);
-				Some((observed(frame, call).find_map(code)?.clone(), derived))
+				let mut places = observed(frame, call.arguments[0].place()?);
+				let code = places.find_map(|place| self.observers.derived.get(&place))?;
+				Some((code.clone(), derived))
 			}
 			Callee::Builtin(Builtin::ObserverDerive) => {
 				Some((frame.closure(&call.arguments[1])?, derived))

@@ -1,106 +1,17 @@
 //! Which places have a source, and which functions receive the source of a place of their caller.
 
-use std::cmp::max;
+mod levels;
 
 use fa_ir::{
-	Builtin, Callee, Function, FunctionId, FunctionType, Kind, LocalId, ModuleId, Ownership,
+	Callee, Function, FunctionId, FunctionType, Kind, LocalId, ModuleId, Observation, Ownership,
 	Program, Reference, Statement, Type, Value,
 };
 use fa_parallel::{BATCH, in_parallel};
 use rustc_hash::FxHashMap as HashMap;
 
-use super::parts::{Access, Code, Part, Reach, Receiver, is_name, selections};
-
-/// Which parts of a place an observer can follow.
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-enum Level {
-	#[default]
-	None,
-	/// What is in a `state` field or holds one: the place itself is not declared with `state`.
-	Marked,
-	Full,
-}
-
-impl Level {
-	fn follows(self, reach: Reach) -> bool {
-		match self {
-			Self::None => false,
-			Self::Marked => reach != Reach::Beside,
-			Self::Full => true,
-		}
-	}
-}
-
-/// A place that a name of the program designates: a local, a module value, or a parameter of the
-/// functions of one signature.
-#[derive(Clone, Copy, Default)]
-struct Node {
-	level: Level,
-	/// The part nearest to a `state` field that an observer reads.
-	read: Option<Reach>,
-	/// The same for what the program changes.
-	change: Option<Reach>,
-	/// Whether something follows a change of the place.
-	is_live: bool,
-	/// Whether the function makes the source of its parameter when its caller gives none.
-	is_own: bool,
-	/// Whether an observer can look at the place of the parameter after the call.
-	is_followed: bool,
-	/// Whether the parameter is the place where a computation stores its `derived` value.
-	is_derived: bool,
-}
-
-impl Node {
-	/// Whether the program reads or changes a part that this level follows.
-	fn uses(&self, level: Level) -> bool {
-		max(self.read, self.change).is_some_and(|reach| level.follows(reach))
-	}
-
-	fn has_source(&self) -> bool {
-		self.is_live && self.uses(self.level)
-	}
-}
-
-/// A part of the first place is what the second one designates.
-struct Edge {
-	owner: usize,
-	name: usize,
-	reach: Reach,
-}
-
-impl Edge {
-	/// The level of the name, from the one of the owner.
-	fn lend(&self, owner: Level) -> Level {
-		match self.reach {
-			reach if !owner.follows(reach) => Level::None,
-			Reach::Inside => Level::Full,
-			_ => owner,
-		}
-	}
-
-	/// The part of the owner that a use of this part of the name is.
-	fn give_back(&self, used: Option<Reach>) -> Option<Reach> {
-		match self.reach {
-			Reach::Inside => used.and(Some(Reach::Inside)),
-			_ => used,
-		}
-	}
-}
-
-/// In which direction something goes along the edges.
-struct Way {
-	from: fn(&Edge) -> usize,
-	to: fn(&Edge) -> usize,
-}
-
-const DOWN: Way = Way {
-	from: |edge| edge.owner,
-	to: |edge| edge.name,
-};
-const UP: Way = Way {
-	from: |edge| edge.name,
-	to: |edge| edge.owner,
-};
+use super::code::{Access, Code, Receiver, is_name, selections};
+use super::parts::{Part, Reach};
+use levels::{DOWN, Edge, Level, Node, UP, raise, until_settled};
 
 pub(super) struct Sources<'a> {
 	pub program: &'a Program,
@@ -231,10 +142,10 @@ impl<'a> Sources<'a> {
 				if let Some((member, _, signature)) = closure(function, statement) {
 					let signature = self.signature(signature);
 					members.entry(signature).or_default().push(member);
-				} else if let Some(local) = observer_code(statement) {
-					match self.codes[index].closure(local) {
+				} else if let Some(Observation { code, .. }) = statement.observation() {
+					match self.codes[index].closure(code) {
 						Some(function) => pending.push(function),
-						None => unknown.push(self.signature(function.signature(local))),
+						None => unknown.push(self.signature(function.signature(code))),
 					}
 				} else if let Some(Callee::Indirect(local)) = statement.call().map(|c| c.callee) {
 					indirect[index].push(self.signature(function.signature(local)));
@@ -310,7 +221,7 @@ impl<'a> Sources<'a> {
 	/// own when the place of the caller has no source.
 	fn own_parameters(&mut self) {
 		let program = self.program;
-		let observes = reaching(program, |statement| observer_code(statement).is_some());
+		let observes = reaching(program, |statement| statement.observation().is_some());
 		let functions = program.functions.iter().zip(&self.functions);
 		for ((function, first), _) in functions.zip(observes).filter(|(_, observes)| *observes) {
 			for (parameter, node) in function.parameters().iter().zip(&mut self.nodes[*first..]) {
@@ -407,11 +318,16 @@ impl<'a> Sources<'a> {
 				let node = self.local(id, local);
 				self.nodes[node] = Node::default();
 				same(self.modules + module.index(), node);
-			} else if let Some((value, compute)) = derivation(statement) {
-				let node = self.local(id, value);
+			} else if let Some(Observation {
+				observer,
+				code,
+				is_derived: true,
+			}) = statement.observation()
+			{
+				let node = self.local(id, observer.local);
 				self.nodes[node] = Node::default();
 				// The computation stores the value in its last capture.
-				if let Some(compute) = self.codes[id.index()].closure(compute) {
+				if let Some(compute) = self.codes[id.index()].closure(code) {
 					let parameters = self.program.function(compute).parameter_count;
 					self.nodes[self.functions[compute.index()] + parameters - 1].is_derived = true;
 				}
@@ -487,29 +403,6 @@ pub(super) fn reaching(program: &Program, is_one: impl Fn(&Statement) -> bool) -
 	reaching
 }
 
-/// Raises the value when the other one is greater, and says whether it did.
-fn raise<Value: Ord>(value: &mut Value, other: Value) -> bool {
-	let is_raised = other > *value;
-	if is_raised {
-		*value = other;
-	}
-	is_raised
-}
-
-/// Follows each edge, then again those that leave a place which moved.
-fn until_settled(edges: &mut [Edge], Way { from, to }: Way, mut follow: impl FnMut(&Edge) -> bool) {
-	edges.sort_unstable_by_key(from);
-	let mut pending: Vec<_> = (0..edges.len()).rev().collect();
-	while let Some(index) = pending.pop() {
-		if follow(&edges[index]) {
-			let place = to(&edges[index]);
-			let first = edges.partition_point(|edge| from(edge) < place);
-			let leaving = edges[first..].iter().take_while(|edge| from(edge) == place);
-			pending.extend((first..).zip(leaving).map(|(index, _)| index));
-		}
-	}
-}
-
 fn each_function<'a, Output: Send>(
 	program: &'a Program,
 	work: impl Fn(&'a Function) -> Output + Sync,
@@ -556,28 +449,6 @@ fn closure<'a>(
 		return None;
 	};
 	Some((*closure, captures.len(), signature))
-}
-
-/// The local that keeps a `derived` value, and the one that holds the code that computes it.
-fn derivation(statement: &Statement) -> Option<(LocalId, LocalId)> {
-	let call = statement.call()?;
-	let (Callee::Builtin(Builtin::ObserverDerive), [observer, compute]) =
-		(call.callee, call.arguments.as_slice())
-	else {
-		return None;
-	};
-	Some((observer.place()?.local, compute.place()?.local))
-}
-
-/// The local that holds the code that the statement gives to an observer.
-pub(super) fn observer_code(statement: &Statement) -> Option<LocalId> {
-	let call = statement.call()?;
-	let (Callee::Builtin(Builtin::ObserverWatch | Builtin::ObserverDerive), [_, code]) =
-		(call.callee, call.arguments.as_slice())
-	else {
-		return None;
-	};
-	Some(code.place()?.local)
 }
 
 /// What the functions that one call can run have in common. A call can lend a function that fails

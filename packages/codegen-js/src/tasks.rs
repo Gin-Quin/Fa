@@ -225,13 +225,18 @@ const START: &str = r#"function $start(run, inputs, destroy, abandon) {
 }
 "#;
 
-const DETACH: &str = r#"function $detach(run, inputs) {
-	const task = new $Task(run, inputs);
+// The run of an observer ends the tasks that it started, and a task that has ended can be cancelled.
+const DETACH: &str = r#"[no observers]function $detach(run, inputs) {
+[no observers]	const task = new $Task(run, inputs);
+[observers]function $detach(run, inputs, abandon) {
+[observers]	const task = new $Task(run, inputs, undefined, undefined, abandon);
 	task.onEnd = () => {
+[observers]		task.onEnd = undefined;
 		$tasks.detached -= 1;
 		if ($tasks.detached === 0) $tasks.onJoined?.();
 	};
 	$tasks.detached += 1;
+[observers]	$tasks.current?.reader?.tasks.push(task);
 	$begin(task);
 }
 "#;
@@ -354,6 +359,7 @@ const BLOCK: &str = r#"function $block(calls) {
 "#;
 
 const JOIN: &str = r#"function* $join() {
+[watch]	$flush();
 	const task = $tasks.current;
 	while ($tasks.detached > 0) {
 		$tasks.onJoined = () => $wake(task);
@@ -394,7 +400,12 @@ const RUN: &str = r#"function $run(entry, finish) {
 					return;
 				}
 				$advance(task);
-				for (const cancelled of cancellations) $cancel(cancelled);
+[no watch]				for (const cancelled of cancellations) $cancel(cancelled);
+[watch]				$flush();
+[watch]				for (const cancelled of cancellations) {
+[watch]					$cancel(cancelled);
+[watch]					$flush();
+[watch]				}
 				cancellations.length = 0;
 			}
 			finish?.(root);
@@ -433,7 +444,7 @@ pub const FORWARD: &str = r#"function $forward(invoke, positions, ...args) {
 }
 "#;
 
-/// The text of a helper, and the ones that it needs.
+/// The text of a helper, and the ones that it needs. [`crate::observers::Uses`] selects its lines.
 pub fn text(helper: Helper) -> (&'static str, &'static [Helper]) {
 	match helper {
 		Helper::Core => (CORE, &[]),

@@ -5,7 +5,7 @@ use fa_ir::{
 	Record, Type,
 };
 
-use crate::tasks;
+use crate::{observers, tasks};
 
 /// A function of the program, or the statements of the entry written at the top level.
 pub struct Function {
@@ -17,6 +17,10 @@ pub struct Module {
 	pub rounds_integers: bool,
 	/// The module holds the runtime of the tasks.
 	pub uses_tasks: bool,
+	/// A function asks whether the program closes, which the last wait of the entry decides.
+	pub reads_closing: bool,
+	/// The module holds the runtime of the observers.
+	pub uses_observers: bool,
 	/// Catch the limits of the host around the top-level statements.
 	pub catch_limits: bool,
 	/// The functions written as JavaScript functions, in the order of the program.
@@ -186,11 +190,13 @@ pub enum Expression {
 		target: Type,
 	},
 	/// Copy the record alternatives that can reach the receiver of type `target`. An exact copy
-	/// leaves out the fields that a shared object hides, for a helper that reads every field.
+	/// leaves out the fields that a shared object hides, for a helper that reads every field. A
+	/// copy that `renews` has sources of its own, and one that converts a moved record keeps them.
 	Copy {
 		place: Place,
 		target: Type,
 		exact: bool,
+		renews: bool,
 	},
 	/// Convert fields in a returned aggregate after evaluating the call once.
 	ProjectCall {
@@ -281,6 +287,8 @@ pub enum Callee {
 		is_detached: bool,
 	},
 	Task(tasks::Helper),
+	/// A read and a change have the source, then the steps from it to the part.
+	Observers(observers::Helper),
 	/// `$result(task)`, at the end of the task that runs the entry.
 	Outcome,
 	Transform(fa_ir::StringOperation),
@@ -450,14 +458,23 @@ pub fn has_hidden_tag(place: &Place, root: &Type, reference: bool) -> bool {
 /// The value, copied for a receiver of the type `target` around each place it may give. An
 /// object is new, but a record that it holds may be a place: each is copied for its field. The
 /// left side of `??` keeps `none`, which tells `??` to give its right side.
-pub fn copied(value: Expression, target: &Type, exact: bool) -> Expression {
+pub fn copied(value: Expression, target: &Type, exact: bool, renews: bool) -> Expression {
 	match value {
-		Expression::Place(place)
-		| Expression::View { place, .. }
-		| Expression::Copy { place, .. } => Expression::Copy {
+		Expression::Place(place) | Expression::View { place, .. } => Expression::Copy {
 			place,
 			target: target.clone(),
 			exact,
+			renews,
+		},
+		Expression::Copy {
+			place,
+			renews: already,
+			..
+		} => Expression::Copy {
+			place,
+			target: target.clone(),
+			exact,
+			renews: renews || already,
 		},
 		Expression::Slice { place, bounds, .. } => Expression::Slice {
 			place,
@@ -479,7 +496,7 @@ pub fn copied(value: Expression, target: &Type, exact: bool) -> Expression {
 					});
 					let value = values[position].take();
 					if target.records().next().is_some() {
-						copied(value, target, exact)
+						copied(value, target, exact, renews)
 					} else {
 						value
 					}
@@ -493,8 +510,8 @@ pub fn copied(value: Expression, target: &Type, exact: bool) -> Expression {
 			else_value,
 		} => Expression::Conditional {
 			condition,
-			then_value: Box::new(copied(*then_value, target, exact)),
-			else_value: Box::new(copied(*else_value, target, exact)),
+			then_value: Box::new(copied(*then_value, target, exact, renews)),
+			else_value: Box::new(copied(*else_value, target, exact, renews)),
 		},
 		Expression::Binary {
 			operator: Operator::Coalesce,
@@ -508,8 +525,8 @@ pub fn copied(value: Expression, target: &Type, exact: bool) -> Expression {
 			};
 			Expression::binary(
 				Operator::Coalesce,
-				copied(*left, &left_target, exact),
-				copied(*right, target, exact),
+				copied(*left, &left_target, exact, renews),
+				copied(*right, target, exact, renews),
 			)
 		}
 		new => new,
@@ -574,7 +591,12 @@ impl Expression {
 	pub fn replaced_by(&self, value: Expression) -> Expression {
 		match self {
 			Expression::Not(read) => read.replaced_by(value).negated(),
-			Expression::Copy { target, exact, .. } => copied(value, target, *exact),
+			Expression::Copy {
+				target,
+				exact,
+				renews,
+				..
+			} => copied(value, target, *exact, *renews),
 			_ => value,
 		}
 	}
@@ -823,7 +845,13 @@ impl Expression {
 				| Callee::Power
 				| Callee::RoundToFloat32
 				| Callee::FromCodePoint
-				| Callee::Task(tasks::Helper::IsTask) => false,
+				| Callee::Task(tasks::Helper::IsTask)
+				| Callee::Observers(
+					observers::Helper::Source
+					| observers::Helper::Part
+					| observers::Helper::Key
+					| observers::Helper::IsObserver,
+				) => false,
 				Callee::Transform(operation) => grows_string(*operation),
 				Callee::Helper { helper, .. } => {
 					helper.checks_result()

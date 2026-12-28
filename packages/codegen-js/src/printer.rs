@@ -12,11 +12,11 @@ use fa_parallel::{BATCH, in_parallel};
 
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
-use crate::tasks;
 use crate::tree::{
 	Callee, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read, Source,
 	Statement, TemplatePart, inline_data,
 };
+use crate::{observers, tasks};
 
 /// The precedence levels of the operators the output uses, from the loosest.
 const CONDITIONAL: u8 = 1;
@@ -47,11 +47,16 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		tables: &tables,
 		fragments: false,
 		rounds_integers: module.rounds_integers,
+		catch_limits: module.catch_limits,
+		uses_observers: module.uses_observers,
+		reads_closing: module.reads_closing,
 		program,
 		names,
 		output: String::new(),
 		helpers: BTreeMap::new(),
 		tasks: BTreeSet::new(),
+		observers: BTreeSet::new(),
+		observes_parts: false,
 		uses_views: Cell::new(false),
 		saved_indices: RefCell::new(None),
 		calls_stop: false,
@@ -72,6 +77,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		tree_equalities: tables.iter().copied().flat_map(table_comparisons).collect(),
 		child_equality: helpers::name(Helper::TreeEqual),
 		exact_copies: false,
+		renews_sources: false,
 	};
 	let mut sections = Vec::new();
 	if !program.modules.is_empty() {
@@ -154,14 +160,15 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		sections.push(text);
 	}
 	let runtime = printer.runtime();
+	let uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime);
+	if !printer.observers.is_empty() {
+		sections.splice(0..0, uses.state());
+		sections.extend(uses.texts(&printer.observers));
+	}
 	if runtime.contains(&tasks::Helper::Core) {
 		sections.insert(0, tasks::STATE.to_string());
 	}
-	sections.extend(
-		runtime
-			.iter()
-			.map(|&helper| tasks::text(helper).0.to_string()),
-	);
+	sections.extend((runtime.iter()).map(|&helper| uses.select(tasks::text(helper).0)));
 	if printer.helpers.keys().any(|helper| helper.checks_result()) {
 		sections.push(helpers::overflow(printer.calls_stop));
 	}
@@ -201,6 +208,9 @@ struct Printer<'program> {
 	tables: &'program [&'program Type],
 	fragments: bool,
 	rounds_integers: bool,
+	catch_limits: bool,
+	uses_observers: bool,
+	reads_closing: bool,
 	program: &'program Program,
 	names: &'program Names,
 	output: String,
@@ -208,6 +218,10 @@ struct Printer<'program> {
 	helpers: BTreeMap<Helper, bool>,
 	/// The parts of the runtime of the tasks that the program calls.
 	tasks: BTreeSet<tasks::Helper>,
+	/// The parts of the runtime of the observers that the program calls, and whether a path to
+	/// what it reads or changes has steps.
+	observers: BTreeSet<observers::Helper>,
+	observes_parts: bool,
 	/// Whether a place shows a part of a collection. A cell, because a place only reads the printer.
 	uses_views: Cell<bool>,
 	/// The names given to the indices of a place that a task uses later, with their values now.
@@ -232,12 +246,14 @@ struct Printer<'program> {
 	callbacks: Vec<Vec<(String, &'program Type)>>,
 	/// The recursive types that the copies of the program read and give, then those of its views
 	/// and of its equalities.
-	tree_copies: Vec<(&'program Type, Type)>,
+	tree_copies: Vec<(&'program Type, (Type, bool))>,
 	tree_views: Vec<(&'program Type, Type)>,
 	tree_equalities: Vec<(&'program Type, (&'program Type, bool))>,
 	child_equality: &'static str,
 	/// A generic helper reads every field of these copies: they leave the hidden ones behind.
 	exact_copies: bool,
+	/// The value that is copied stays: its copy has sources of its own.
+	renews_sources: bool,
 }
 
 impl<'program> Printer<'program> {
@@ -247,6 +263,8 @@ impl<'program> Printer<'program> {
 			*self.helpers.entry(helper).or_default() |= is_bounded;
 		}
 		self.tasks.extend(other.tasks);
+		self.observers.extend(other.observers);
+		self.observes_parts |= other.observes_parts;
 		*self.uses_views.get_mut() |= other.uses_views.get();
 		self.calls_stop |= other.calls_stop;
 		self.fails |= other.fails;
@@ -267,6 +285,11 @@ impl<'program> Printer<'program> {
 		// A task keeps the failure that ends it.
 		self.fails |= found.contains(&tasks::Helper::Core);
 		found
+	}
+
+	fn observers_helper(&mut self, helper: observers::Helper) -> &'static str {
+		self.observers.insert(helper);
+		observers::name(helper)
 	}
 
 	fn task_helper(&mut self, helper: tasks::Helper) -> &'static str {
@@ -303,7 +326,8 @@ impl<'program> Printer<'program> {
 		self.tree_function(
 			"$treeNode($pair, $node, $treeCopy)",
 			|printer| &printer.tree_copies,
-			|printer, target| {
+			|printer, (target, renews)| {
+				printer.renews_sources = renews;
 				let copy = Self::copy_record;
 				printer.members(&ITEM.into(), &target, copy).0
 			},
@@ -368,7 +392,8 @@ impl<'program> Printer<'program> {
 
 	fn copy_tree(&mut self, place: &Place, target: &Type) -> String {
 		let source = self.place_type(place);
-		let pair = tree_pair(&mut self.tree_copies, source, target.clone());
+		let target = (target.clone(), self.renews_sources);
+		let pair = tree_pair(&mut self.tree_copies, source, target);
 		self.helpers.entry(Helper::TreeCopy).or_default();
 		format!("$treeCopy({pair}, {})", self.place(place))
 	}
@@ -640,7 +665,9 @@ impl<'program> Printer<'program> {
 						if !inline_data(record.value_type) {
 							let index = position - record.offset;
 							let field = &record.fields[index];
-							if field.is_private() {
+							if field.name == fa_ir::Field::SOURCE {
+								text.push_str(".$source");
+							} else if field.is_private() {
 								text.push_str(&format!("[{}]", quoted(&field.name)));
 							} else {
 								text.push_str(&fa_ir::step(record.fields, index));
@@ -797,7 +824,8 @@ impl<'program> Printer<'program> {
 			}
 		}
 		self.depth -= 1;
-		if registered.contains(&None) {
+		let is_async = self.program.function(self.function).is_async;
+		if registered.contains(&None) && (is_async || self.catch_limits) {
 			// A limit of the engine ends the program before the other tasks go on.
 			self.line("} catch (error) {");
 			self.line("\t$limit(error);");
@@ -815,7 +843,16 @@ impl<'program> Printer<'program> {
 					let destructor = self.names.function(destructor);
 					format!("{destructor}({});", self.local(local))
 				}
-				None => format!("yield* {}();", self.task_helper(tasks::Helper::Join)),
+				None if is_async => {
+					format!("yield* {}();", self.task_helper(tasks::Helper::Join))
+				}
+				None => {
+					let flush = self.observers_helper(observers::Helper::Flush);
+					match self.reads_closing {
+						true => format!("{{ {flush}(); $tasks.isClosing = true; }}"),
+						false => format!("{flush}();"),
+					}
+				}
 			};
 			self.line(&match conditions.is_empty() {
 				true => action,
@@ -1337,7 +1374,12 @@ impl<'program> Printer<'program> {
 				let end = self.expression(&bounds[1], CONDITIONAL);
 				let source = format!("{}.slice({start}, {end})", self.place(place));
 				let text = match target.as_ref().and_then(Type::array) {
-					Some((_, item)) => self.copy_array(place, Some(source), item),
+					Some((_, item)) => {
+						let outer = std::mem::replace(&mut self.renews_sources, true);
+						let copy = self.copy_array(place, Some(source), item);
+						self.renews_sources = outer;
+						copy
+					}
 					None => source,
 				};
 				(text, PRIMARY)
@@ -1427,11 +1469,13 @@ impl<'program> Printer<'program> {
 				place,
 				target,
 				exact,
+				renews,
 			} => {
-				let outer = self.exact_copies;
+				let outer = (self.exact_copies, self.renews_sources);
 				self.exact_copies |= exact;
+				self.renews_sources = *renews;
 				let copy = self.copy(place, target);
-				self.exact_copies = outer;
+				(self.exact_copies, self.renews_sources) = outer;
 				copy
 			}
 			Expression::ProjectCall {
@@ -1638,7 +1682,9 @@ impl<'program> Printer<'program> {
 			Callee::Module(id) => return format!("$modules[{}]()", id.index()),
 			Callee::Expose(id, local) => {
 				let ty = &self.program.modules[id.index()];
+				self.renews_sources = true;
 				let (snapshot, _) = self.copy(&local.into(), ty);
+				self.renews_sources = false;
 				if self.mutable_modules.contains(&id) {
 					let name = self.local(local);
 					return format!(
@@ -1648,7 +1694,7 @@ impl<'program> Printer<'program> {
 				}
 				return format!("$modules[{}] = () => ({snapshot})", id.index());
 			}
-			Callee::Capture(function) => return self.capture(function, arguments),
+			Callee::Capture(function) => return self.capture(function, arguments, false),
 			Callee::Bind(function) => {
 				let name = self.names.function(function);
 				if arguments.is_empty() {
@@ -1671,6 +1717,7 @@ impl<'program> Printer<'program> {
 				is_detached,
 			} => return self.start(function, destructor, is_detached, arguments),
 			Callee::Task(helper) => self.task_helper(helper),
+			Callee::Observers(helper) => return self.observers_call(helper, arguments),
 			Callee::Outcome => {
 				let task = self.parameter("task");
 				return format!("{}({task})", self.task_helper(tasks::Helper::Result));
@@ -1776,6 +1823,34 @@ impl<'program> Printer<'program> {
 		format!("{callee}({})", arguments.join(", "))
 	}
 
+	fn observers_call(&mut self, helper: observers::Helper, arguments: &[Expression]) -> String {
+		use observers::Helper;
+		let name = self.observers_helper(helper);
+		self.observes_parts |=
+			matches!(helper, Helper::Part | Helper::Read | Helper::Change) && arguments.len() > 1;
+		let mut texts = Vec::new();
+		for argument in arguments {
+			texts.push(match argument {
+				Expression::Call {
+					callee: Callee::Capture(function),
+					arguments,
+				} => self.capture(*function, arguments, true),
+				Expression::Call {
+					callee: Callee::Bind(function),
+					arguments,
+				} if !arguments.is_empty() && self.are_settled(arguments) => {
+					self.capture(*function, arguments, true)
+				}
+				_ => self.expression(argument, CONDITIONAL),
+			});
+		}
+		let new = match helper {
+			Helper::Observer => "new ",
+			_ => "",
+		};
+		format!("{new}{name}({})", texts.join(", "))
+	}
+
 	/// The task that calls the function with these arguments from its first turn.
 	fn start(
 		&mut self,
@@ -1791,6 +1866,9 @@ impl<'program> Printer<'program> {
 		let name = self.names.function(function);
 		let mut inputs = vec![name.to_owned(), format!("[{}]", values.join(", "))];
 		if is_detached {
+			// Only the run of an observer cancels a task without a handle.
+			let abandon = self.abandon(function).filter(|_| self.uses_observers);
+			inputs.extend(abandon);
 			let detach = self.task_helper(tasks::Helper::Detach);
 			return format!("{detach}({})", inputs.join(", "));
 		}
@@ -1852,12 +1930,18 @@ impl<'program> Printer<'program> {
 		(count > 0).then(|| format!("({}) => {{ {drops} }}", parameters.join(", ")))
 	}
 
-	/// A closure that reads what it borrows at each call, and the rest when it is made.
-	fn capture(&mut self, function: FunctionId, arguments: &[Expression]) -> String {
+	/// A closure that reads what it borrows at each call, and the rest when it is made. The code
+	/// of an observer has no parameters, and also reads later what cannot change until then.
+	fn capture(
+		&mut self,
+		function: FunctionId,
+		arguments: &[Expression],
+		is_observed: bool,
+	) -> String {
 		let (mut names, mut values, mut captures) = (Vec::new(), Vec::new(), Vec::new());
 		for argument in arguments {
 			let value = self.expression(argument, CONDITIONAL);
-			if matches!(argument, Expression::Lent(_)) {
+			if matches!(argument, Expression::Lent(_)) || is_observed && self.is_settled(argument) {
 				captures.push(value);
 				continue;
 			}
@@ -1866,14 +1950,43 @@ impl<'program> Printer<'program> {
 			names.push(name);
 			values.push(value);
 		}
-		let rest = self.parameter("args");
-		captures.push(format!("...{rest}"));
 		let function = self.names.function(function);
-		let call = format!("(...{rest}) => {function}({})", captures.join(", "));
+		let mut parameters = String::new();
+		if !is_observed {
+			parameters = format!("...{}", self.parameter("args"));
+			captures.push(parameters.clone());
+		}
+		let call = format!("({parameters}) => {function}({})", captures.join(", "));
 		if names.is_empty() {
-			return format!("({call})");
+			return if is_observed {
+				call
+			} else {
+				format!("({call})")
+			};
 		}
 		format!("(({}) => {call})({})", names.join(", "), values.join(", "))
+	}
+
+	fn are_settled(&self, values: &[Expression]) -> bool {
+		values.iter().all(|value| self.is_settled(value))
+	}
+
+	/// Whether the expression gives the same thing at any time.
+	fn is_settled(&self, value: &Expression) -> bool {
+		match value {
+			Expression::Loan { .. } => true,
+			Expression::Place(place) => {
+				place.path.is_empty()
+					&& !self.assigned[place.local.index()]
+					&& !self.imports.contains_key(&place.local)
+					&& self.references[place.local.index()].is_none()
+			}
+			Expression::Call {
+				callee: Callee::Observers(observers::Helper::Part | observers::Helper::Key),
+				arguments,
+			} => self.are_settled(arguments),
+			_ => value.is_constant(),
+		}
 	}
 
 	/// A template without a value is written as the string it is.
@@ -2031,6 +2144,9 @@ impl<'program> Printer<'program> {
 	}
 
 	fn copy(&mut self, place: &Place, target: &Type) -> (String, u8) {
+		if self.renews_sources && *target == Type::Source {
+			return (self.observers_call(observers::Helper::Source, &[]), PRIMARY);
+		}
 		if target.recursive_member() && self.place_type(place).recursive_member() {
 			return (self.copy_tree(place, target), PRIMARY);
 		}
@@ -2090,6 +2206,7 @@ impl<'program> Printer<'program> {
 			place: ITEM.into(),
 			target: target.clone(),
 			exact: self.exact_copies,
+			renews: self.renews_sources,
 		};
 		self.iterate(
 			place,
@@ -2150,7 +2267,8 @@ impl<'program> Printer<'program> {
 			entries.push(format!("...{source}"));
 		}
 		for (index, field) in fields.iter().enumerate() {
-			if spread && !is_record(field) {
+			let is_renewed = self.renews_sources && field.value_type == Type::Source;
+			if spread && !is_record(field) && !is_renewed {
 				continue;
 			}
 			let position = field
@@ -2256,6 +2374,9 @@ fn tree_pair<'program, Target: PartialEq>(
 }
 
 fn property(name: &str, value: String) -> String {
+	if name == fa_ir::Field::SOURCE {
+		return format!("$source: {value}");
+	}
 	if name.starts_with('#') {
 		return format!("{}: {value}", quoted(name));
 	}

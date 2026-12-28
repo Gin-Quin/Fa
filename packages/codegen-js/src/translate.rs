@@ -5,11 +5,12 @@ use std::borrow::Cow;
 
 use fa_ir::{
 	BinaryOperator, Block, Builtin, Call, Callee, Constant, FloatFunction, FunctionId, Kind,
-	LocalId, Location, Operand, Overflow, Place, Program, Range, Start, Statement, TaskType, Type,
-	UnaryOperator, Value,
+	LocalId, Location, Operand, Overflow, Place, Program, Range, SourcePath, SourceStep, Start,
+	Statement, TaskType, Type, UnaryOperator, Value,
 };
 use fa_parallel::{BATCH, in_parallel};
 
+use crate::observers::Helper as Observed;
 use crate::tasks;
 use crate::tree::{self, Expression, Helper, Iteration, Operator, Read};
 
@@ -34,12 +35,16 @@ pub fn module(program: &Program) -> tree::Module {
 	let mut concatenates = false;
 	let mut may_exceed_limit = false;
 	let mut uses_tasks = false;
+	let mut uses_observers = false;
+	let mut reads_closing = false;
 	for (function, translator) in translated.into_iter().flatten() {
 		entry_returns |= function.id == entry && translator.returns;
 		loops |= translator.loops;
 		concatenates |= translator.concatenates;
 		may_exceed_limit |= translator.may_exceed_limit;
 		uses_tasks |= translator.uses_tasks;
+		uses_observers |= translator.uses_observers;
+		reads_closing |= translator.reads_closing;
 		for &callee in &translator.calls {
 			incoming[callee] += 1;
 		}
@@ -61,6 +66,8 @@ pub fn module(program: &Program) -> tree::Module {
 	tree::Module {
 		rounds_integers,
 		uses_tasks,
+		uses_observers,
+		reads_closing,
 		catch_limits: may_exceed_limit || (loops && concatenates) || has_cycle(&calls, incoming),
 		functions,
 		top_level,
@@ -97,6 +104,8 @@ fn translate(
 		concatenates: false,
 		may_exceed_limit: false,
 		uses_tasks: function.is_async,
+		uses_observers: false,
+		reads_closing: false,
 		handler: None,
 	};
 	let mut body = Vec::new();
@@ -268,6 +277,8 @@ pub struct Marks {
 	pub hidden_tags: Vec<bool>,
 	/// Each reference with the local that owns its place, and whether it can give the whole local.
 	references: Vec<(LocalId, LocalId, bool)>,
+	/// Each view with the local that owns its place.
+	views: Vec<(LocalId, LocalId)>,
 }
 
 impl Marks {
@@ -280,6 +291,7 @@ impl Marks {
 			tracked: vec![false; count],
 			hidden_tags: vec![false; count],
 			references: Vec::new(),
+			views: Vec::new(),
 		};
 		marks.block(function, &function.body);
 		// A reference and its owner see the writes made through each other.
@@ -304,6 +316,12 @@ impl Marks {
 		marks
 	}
 
+	/// The local that owns the place of a view, which can be a view too.
+	fn viewed(&self, local: LocalId) -> LocalId {
+		let view = self.views.iter().find(|(view, _)| *view == local);
+		view.map_or(local, |(_, owner)| *owner)
+	}
+
 	fn block(&mut self, function: &fa_ir::Function, block: &Block) {
 		for statement in &block.statements {
 			// Transfers and explicit loans can expose writes by the receiver.
@@ -322,6 +340,25 @@ impl Marks {
 			}
 			match statement {
 				Statement::Expose { local, .. } => self.changed[local.index()] = true,
+				Statement::Declare {
+					local,
+					value: Some(Value::Use(Operand::Place(place))),
+				} if function.local(*local).ownership == fa_ir::Ownership::View => {
+					self.views.push((*local, self.viewed(place.local)));
+				}
+				// Two objects that share a source would tell each other's changes.
+				Statement::Change(path)
+				| Statement::Declare {
+					value: Some(Value::Source(Some(path))),
+					..
+				}
+				| Statement::Assign {
+					value: Value::Source(Some(path)),
+					..
+				} => {
+					let owner = self.viewed(path.source.local);
+					self.changed[owner.index()] = true;
+				}
 				Statement::Resolve { local, owner, .. } => {
 					let object = is_object(&function.local(*local).value_type);
 					self.references.push((*local, owner.local, object));
@@ -393,6 +430,8 @@ pub struct Translator<'program> {
 	concatenates: bool,
 	may_exceed_limit: bool,
 	uses_tasks: bool,
+	uses_observers: bool,
+	reads_closing: bool,
 	/// The error of the innermost `do … catch` whose first block is being translated.
 	handler: Option<LocalId>,
 }
@@ -436,7 +475,12 @@ impl<'program> Translator<'program> {
 
 	fn statement(&mut self, statement: &Statement) -> tree::Statement {
 		match statement {
-			Statement::Read(_) | Statement::Change(_) => todo!("reactivity"),
+			Statement::Read(path) => {
+				tree::Statement::Expression(self.observed(Observed::Read, path))
+			}
+			Statement::Change(path) => {
+				tree::Statement::Expression(self.observed(Observed::Change, path))
+			}
 			Statement::DeferDrain => tree::Statement::DeferDrain,
 			Statement::Start(start) => tree::Statement::Expression(self.start(start, true)),
 			Statement::Expose { local, module } => tree::Statement::Expression(Expression::Call {
@@ -622,7 +666,12 @@ impl<'program> Translator<'program> {
 
 	fn value(&mut self, receiver: Receiver, target: &Type, value: &Value) -> Expression {
 		match value {
-			Value::Observer | Value::Source(_) => todo!("reactivity"),
+			Value::Observer => self.observers(Observed::Observer, Vec::new()),
+			Value::Source(None) => self.observers(Observed::Source, Vec::new()),
+			Value::Source(Some(path)) if path.steps.is_empty() => {
+				Expression::Place(path.source.clone())
+			}
+			Value::Source(Some(path)) => self.observed(Observed::Part, path),
 			Value::Start(start) => self.start(start, false),
 			Value::Is(operand, member) => {
 				let Operand::Place(place) = operand else {
@@ -678,10 +727,12 @@ impl<'program> Translator<'program> {
 							};
 						}
 						let value = self.argument(operand, ty);
-						if !matches!(operand, Operand::Move(_)) && ty.records().next().is_some() {
-							tree::copied(value, ty, false)
-						} else {
+						if matches!(operand, Operand::Move(_)) {
 							value
+						} else if ty.records().next().is_some() {
+							tree::copied(value, ty, false, true)
+						} else {
+							self.renewed(operand, value)
 						}
 					})
 					.collect();
@@ -1388,7 +1439,7 @@ impl<'program> Translator<'program> {
 				if is_bytes {
 					place
 				} else {
-					tree::copied(place, first.value_type, true)
+					tree::copied(place, first.value_type, true, false)
 				}
 			};
 			let mut sides = vec![side(left), side(right)];
@@ -1535,8 +1586,13 @@ impl<'program> Translator<'program> {
 			}
 			Callee::Builtin(builtin) if let Some(callee) = task_callee(builtin) => {
 				self.uses_tasks = true;
+				self.reads_closing |= builtin == Builtin::TaskIsClosing;
 				let arguments = operands.iter().map(|operand| self.operand(operand));
 				(callee, arguments.collect())
+			}
+			Callee::Builtin(builtin) if let Some(helper) = observers_helper(builtin) => {
+				let arguments = operands.iter().map(|operand| self.operand(operand));
+				return self.observers(helper, arguments.collect());
 			}
 			Callee::Builtin(builtin) => {
 				let arguments = if self.needs_template(operands) {
@@ -1561,6 +1617,29 @@ impl<'program> Translator<'program> {
 			};
 		}
 		Expression::Wait(Box::new(result))
+	}
+
+	fn observers(&mut self, helper: Observed, arguments: Vec<Expression>) -> Expression {
+		self.uses_observers = true;
+		observers_call(helper, arguments)
+	}
+
+	/// The call receives the source of the path, then the steps from it. No identifier of Fa holds
+	/// a `$`, so a step that is not a field has a name of its own.
+	fn observed(&mut self, helper: Observed, path: &SourcePath) -> Expression {
+		let mut arguments = vec![Expression::Place(path.source.clone())];
+		arguments.extend(path.steps.iter().map(|step| match step {
+			SourceStep::Field(name) => Expression::String(name.clone()),
+			SourceStep::Length => Expression::String("$length".into()),
+			SourceStep::Items => Expression::String("$items".into()),
+			SourceStep::Present => Expression::String("$present".into()),
+			SourceStep::Item(item @ Operand::Constant(_)) => self.operand(item),
+			SourceStep::Item(item) if wide(&self.value_type(item)) => {
+				observers_call(Observed::Key, vec![self.operand(item)])
+			}
+			SourceStep::Item(item) => self.operand(item),
+		}));
+		self.observers(helper, arguments)
 	}
 
 	fn can_wait(&self, callee: Callee) -> bool {
@@ -1673,9 +1752,24 @@ impl<'program> Translator<'program> {
 				.next()
 				.is_some()
 		{
-			return tree::copied(value, target, false);
+			return tree::copied(value, target, false, true);
 		}
-		value
+		match operand {
+			Operand::Copy(_) => self.renewed(operand, value),
+			_ => value,
+		}
+	}
+
+	/// The copy of a source is a new one, which nobody depends on.
+	fn renewed(&self, operand: &Operand, value: Expression) -> Expression {
+		let source = || observers_call(Observed::Source, Vec::new());
+		match operand.place().map(|place| self.place_type(place)) {
+			Some(Type::Source) => source(),
+			Some(given) if given.alternative(Kind::Source).is_some() => {
+				Expression::binary(Operator::And, value, source())
+			}
+			_ => value,
+		}
 	}
 
 	/// A part that leaves its owner must not be destroyed again with it.
@@ -1706,6 +1800,7 @@ impl<'program> Translator<'program> {
 				place: place.clone(),
 				target: target.clone(),
 				exact: false,
+				renews: false,
 			};
 		}
 		if let Some(place) = operand.place()
@@ -1736,7 +1831,13 @@ impl<'program> Translator<'program> {
 	fn store(&self, receiver: Receiver, target: &Type, operand: &Operand) -> Expression {
 		let value = self.argument(operand, target);
 		match operand {
-			Operand::Place(place) => self.copy_for(receiver, target, place, value),
+			Operand::Place(place) => {
+				let value = self.copy_for(receiver, target, place, value);
+				match self.is_view(receiver) {
+					true => value,
+					false => self.renewed(operand, value),
+				}
+			}
 			Operand::Constant(_)
 			| Operand::Gather(_)
 			| Operand::Forward(_)
@@ -1759,9 +1860,15 @@ impl<'program> Translator<'program> {
 			&& (!self.shares(receiver, place.local)
 				|| converts_fields(self.place_type(place), target))
 		{
-			return tree::copied(value, target, false);
+			return tree::copied(value, target, false, !self.is_view(receiver));
 		}
 		value
+	}
+
+	/// A view is another name for its place: it has the sources of this place.
+	fn is_view(&self, receiver: Receiver) -> bool {
+		matches!(receiver, Receiver::Local(local)
+			if self.function.local(local).ownership == fa_ir::Ownership::View)
 	}
 
 	/// The rule of `design/javascript-output.md` (record sharing): a local shares when neither it
@@ -1816,6 +1923,23 @@ pub fn task_type(value_type: &Type) -> &TaskType {
 		Type::Task(task) => task,
 		_ => unreachable!("validated task"),
 	}
+}
+
+fn observers_call(helper: Observed, arguments: Vec<Expression>) -> Expression {
+	Expression::Call {
+		callee: tree::Callee::Observers(helper),
+		arguments,
+	}
+}
+
+fn observers_helper(builtin: Builtin) -> Option<Observed> {
+	Some(match builtin {
+		Builtin::ObserverWatch => Observed::Watch,
+		Builtin::ObserverDerive => Observed::Derive,
+		Builtin::ObserverRefresh => Observed::Refresh,
+		Builtin::ObserverEnd => Observed::Dispose,
+		_ => return None,
+	})
 }
 
 /// What an operation on tasks or on the turns calls.
@@ -1988,7 +2112,7 @@ fn exact_key(table: &Type, item: &Type, value: Expression) -> Expression {
 		.key()
 		.is_some_and(|key| key.records().next().is_some())
 	{
-		tree::copied(value, item, true)
+		tree::copied(value, item, true, false)
 	} else {
 		value
 	}
@@ -2173,6 +2297,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		callee: tree::Callee::Task(tasks::Helper::IsTask),
 		arguments: vec![value()],
 	};
+	let is_observer = || observers_call(Observed::IsObserver, vec![value()]);
 	let type_of = |name: &str| {
 		Expression::binary(
 			Operator::Equal,
@@ -2198,9 +2323,9 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::String => type_of("string"),
 		Kind::Selection => unreachable!("selections cannot appear in Fa unions"),
 		Kind::Function => type_of("function"),
-		Kind::Observer | Kind::Source => todo!("reactivity"),
-		Kind::Task if value_type.records().next().is_some() => is_task(),
-		Kind::Task => type_of("object"),
+		Kind::Task if value_type.records().next().is_some() || has(Kind::Observer) => is_task(),
+		Kind::Observer if value_type.records().next().is_some() || has(Kind::Task) => is_observer(),
+		Kind::Task | Kind::Observer | Kind::Source => type_of("object"),
 		Kind::Boolean => type_of("boolean"),
 		Kind::None => test_none(place, Operator::Equal),
 		Kind::Bytes => bytes(),
@@ -2220,12 +2345,19 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			],
 			true,
 		),
-		Kind::Tuple if has(Kind::Object) || has(Kind::Bytes) || has(Kind::Task) || tagged => {
+		Kind::Tuple
+			if has(Kind::Object)
+				|| has(Kind::Bytes)
+				|| has(Kind::Task)
+				|| has(Kind::Observer)
+				|| tagged =>
+		{
 			array()
 		}
 		Kind::Object
 			if tagged
 				|| has(Kind::Task)
+				|| has(Kind::Observer)
 				|| has(Kind::Bytes)
 				|| has(Kind::Tuple)
 				|| has(Kind::Set)
@@ -2254,6 +2386,9 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			}
 			if has(Kind::Task) {
 				tests.push(is_task().negated());
+			}
+			if has(Kind::Observer) {
+				tests.push(is_observer().negated());
 			}
 			if has(Kind::Tuple) || has(Kind::Set) || has(Kind::Map) {
 				tests.push(array().negated());
@@ -2351,6 +2486,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 		|| value_type.alternatives().iter().any(|member| match member {
 			Type::Function(_)
 			| Type::Task(_)
+			| Type::Observer
 			| Type::Fields(_)
 			| Type::Enumeration(_)
 			| Type::Float32
@@ -2377,6 +2513,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 		match number {
 			Type::Function(_) => branch(Kind::Function, Expression::String("<function>".into())),
 			Type::Task(_) => branch(Kind::Task, Expression::String("<Task>".into())),
+			Type::Observer => branch(Kind::Observer, Expression::String("<Subscription>".into())),
 			flags @ Type::Fields(paths) => branch(
 				flags.kind().unwrap(),
 				helper_call(

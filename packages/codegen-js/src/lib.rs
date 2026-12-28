@@ -2,6 +2,7 @@
 
 mod helpers;
 mod names;
+mod observers;
 mod presentation;
 mod printer;
 mod tasks;
@@ -37,6 +38,6 @@ pub fn generate(program: &Program, style: Style) -> Result<String, Unsupported> 
 		});
 		present(&mut module.top_level);
 	}
-	let names = names::Names::of(program, module.uses_tasks);
+	let names = names::Names::of(program, &module);
 	Ok(printer::print(&module, program, &names))
 }

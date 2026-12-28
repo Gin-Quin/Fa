@@ -260,9 +260,11 @@ A destructor can reach a detached start through an ordinary call, including one 
 
 ### One async declaration supports two calling modes
 
-Lead, 2026-11-05. See [async instances](../documentation/advanced/concurrency.md#instances-of-an-async-function).
+Lead, 2026-11-05 and 2026-12-27. See [async functions](../documentation/advanced/concurrency.md#async-functions).
 
-An awaited call can suspend its caller. A plain call uses the blocking instance where the target supports it. A function that only starts tasks can return without suspending, so inserting a wait at every async call would change when those tasks begin. Keep the distinction through generic functions, adapters and indirect calls.
+An awaited call can suspend its caller. A plain call blocks where the target supports it. A function that only starts tasks can return without suspending, so inserting a wait at every async call would change when those tasks begin. Keep the distinction through generic functions, adapters and indirect calls.
+
+An async function has a single body in the IR, and blocking is a mode of the thread. Two bodies would double the code of every async function, and every function value would carry two entries.
 
 ### Make waits in started call arguments explicit
 
@@ -282,11 +284,30 @@ A kept task borrows only the arguments its callee does not own. A task moved int
 
 A constant can live for the program. A computed temporary needs an owner that outlives every reader. Reject lending it when a returned task could still use it (`CONC018`). Moving a temporary into a consuming parameter already provides an owner.
 
+Lead, 2026-12-27 and 2026-12-28:
+
+- Two pending tasks can read the same place. When one of them changes it, the second start is refused (`REF013`), even if the turns would give a fixed order today. An `await` added later to a callee would change this order without any error. Changes made by name to a module value are the exception, since each turn reads the current value.
+- A literal gets no exception as an argument (`CONC018`). Otherwise the same call would be accepted or refused according to how its argument is written.
+- An error of a `start` leaves the variables of the caller as they were and destroys the values made for the call. This is what an ordinary call does.
+- A failure that a parameter does not declare crosses the callee and arrives where the function was given. A task has no call to cross, so a function that can fail is refused when a task could call it (`E-ERR-3`).
+
+### Await a task where it stands
+
+Lead, 2026-12-27.
+
+`await holder.task` waits for the task in its place, then takes its outcome. Moving the task out first would leave the holder without a field during the wait, while other tasks run. A later use of the place is `MEM002`, as after a move. A loop variable or a borrowed parameter names the task of someone else, who will still destroy it, so awaiting it is refused.
+
+### Only a fresh task changes its type
+
+Lead, 2026-12-27.
+
+A task writes its result for one type. Giving it another type takes a second task, which owns the first, waits for it and converts its outcome. This is right only for a task that nobody has cancelled or shared yet, so other tasks keep their type. An array never converts, because this would start one hidden task for each item.
+
 ### A detached task owns values
 
 Fable, 2026-12-10 and 2026-12-11.
 
-A [detached start](../documentation/advanced/concurrency.md#tasks) can outlive its starter. Store its arguments and captures under the ordinary ownership rules. Reject reference parameters and tasks that still need a local or requirement of the starter (`CONC017`). Reject a mutation that would silently affect only a private copy (`REF021`). A transferred unique value or a shared synchronization handle preserves the intended effect.
+A [detached start](../documentation/advanced/concurrency.md#tasks) can outlive its starter. Store its arguments and captures under the ordinary ownership rules. Reject reference parameters and tasks that still need a local or requirement of the starter (`CONC017`). Reject a mutation that would silently affect only a private copy (`REF021`). A transferred unique value or a shared synchronization handle preserves the intended effect. A function given to a detached task has copied its captured numbers when it was created, like any function that is kept (lead, 2026-12-28).
 
 Module values accessed by name remain shared. A detached call passes no reactive source from an argument's original place. A kept call can retain the source while the argument remains lent.
 
@@ -297,6 +318,8 @@ Fable, 2026-12-10.
 Another task can change a module-level `mutable` or `state` value during a wait. Refuse lending such a place to a kept task or awaited async call at the caller, including through a method receiver. A copied value, a shared handle and a value accessible only to the top level do not create this conflict.
 
 Suppress cooperative yields throughout a loop that must keep access to a shared collection, including nested loops. The compiler decides once where tasks can interleave, and every engine uses that answer, so facts about a live reference remain valid.
+
+A loop of the top level gives no turn either (lead, 2026-12-27). The top level reads module values freely between its waits, and a hidden turn in a loop would end its references without any visible `await`.
 
 ### Cancellation unwinds the cancelled task's scopes
 
@@ -310,7 +333,7 @@ On native targets a cancellation can occur while a task is running code that bor
 
 Lead, after the B2 benchmarks.
 
-Serve woken tasks before tasks that voluntarily yielded or exhausted their budget. With a single queue, a timer could wait behind every CPU-bound task. Give yielded tasks a guaranteed share when both queues have work, and check timers during a tick.
+Serve woken tasks before tasks that voluntarily yielded or exhausted their budget. With a single queue, a timer could wait behind every CPU-bound task. Give yielded tasks a guaranteed share when both queues have work, and check timers during a tick. The share is one turn after 16 ready tasks, on every engine, so that a program prints the same lines everywhere (lead, 2026-12-27).
 
 ### WorkerPool state must survive a restart
 

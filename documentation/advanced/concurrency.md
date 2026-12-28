@@ -149,7 +149,7 @@ An optional call stays optional when started: `start receiver?.method()` gives
 fallback before awaiting the task. An awaited optional call, `await receiver?.method()`,
 gives `Result?`. Both forms skip arguments and defaults when absent.
 
-A `Task` is the handle of a computation started with `start`. Its type declares its result and its errors, like a function type: starting `fetchData` gives a `Task<Response> throws HttpError`.
+A `Task` is the handle of a computation started with `start`. Its type declares its result and its errors, like a function type: starting `fetchData` gives a `Task<Response> throws HttpError`. A [fresh](#cancelling-a-task) task also fits a wider type, such as `Task<Response | String>`. Any other task keeps its exact type, and so does an array of tasks.
 
 ```fa
 async function loadAll = (urls: Array<String>): Array<Response> throws HttpError => {
@@ -164,7 +164,7 @@ async function loadAll = (urls: Array<String>): Array<Response> throws HttpError
 A task is **structured**:
 
 - A task can't be copied: assigning it, passing it to `Task.all`, storing it in a collection or sending it through a `Channel` moves it, and the previous name can't be used anymore.
-- `await task` waits for the result and consumes the task.
+- `await task` waits for the result and consumes the task. A loop variable, or a module-level value read by a function, only borrows its task and can't be awaited: take the task out of its collection first (`while let task = tasks.pop()`).
 - **Leaving its scope cancels a task and waits for it.** A task that is still running when the value holding it is destroyed is cancelled, so nothing keeps running unnoticed.
 - A `start` whose task is not kept (a `start` statement) is **detached**: it runs to its end, independently of the scope that started it. Since nobody awaits it, it can't have `throws` (handle its errors with `catch` inside), and like an [escaping closure](/functions/defining-functions#closures), it owns its arguments and captures under the [storage rules](/advanced/memory-management#copies-moves-unique-values-and-shared-handles): ordinary values copy, collections move at last use or require explicit `copy`, and a unique value moves in whole: the task destroys it at its end. It owns values, never the starter's places: it can't be given an argument for a reference parameter (`item: Item in items`, `CONC017`: keep the task and await it, or declare the parameter without `in`), nor capture a reference to a value it doesn't copy. So it uses no local value and no requirement, nor owns a task that does (`start relay(start upload(local))`, or `start relay(task)` with `task` started on `local`: the task given moves into it with what it uses, `CONC017`), and doesn't reserve the module-level values it modifies: other code sees its changes after each `await`. Since it changes its own copies, a place given to a parameter its function changes (`start bump(counter)`, `bump` declaring `mutates counter`; a method's `mutates self` receiver too) is refused, the change would be lost (`REF021`): keep the task and await it, or give it its own value (`start bump(copy counter)`); a unique value moves into the task and a `Mutex` or `Channel` is shared, so both are accepted. The program waits for its detached tasks before it exits.
 
@@ -819,77 +819,39 @@ All links must point inside the received owner before it becomes available to yo
 :::implementation
 ## Implementation details
 
-### Instances of an `async` function
+The [checker](../../design/checker.md#9-level-5) decides which calls wait and what each task receives. The [loans pass](../../design/lowering.md#loans-of-tasks) follows the places that a task uses until it ends. The [intermediate representation](../../design/intermediate-representation.md#35-tasks) gives the order of the turns and of a cancellation. The [conformance programs](../../conformance/level-5/) compare the engines.
 
-Generate and cache only the blocking and suspending instances that callers need. A plain function has one instance. An async function value carries both entry points. The checker rejects calls to unavailable entries. Forming or specializing a function value adds no call to the enclosing function.
+### Async functions
 
-Compute blocking availability per target across the call graph. Include only constraint methods actually called by a generic body. Identify them by declaring owner, parameter position and method name. Resolve forwarded and phantom arguments at specialization. Iterate local and imported requirements to a fixed point and publish them in the interface hash.
+An async function has one body in the intermediate representation, and each call says how it uses it. An awaited call runs in the task of its caller. It only suspends when something inside waits, so awaiting a function that never waits costs no turn.
 
-In blocking mode, `await f()` calls the blocking entry and `start f()` immediately produces a finished task containing a result or error. A thread-local blocking depth extends this rule through synchronous helpers. An outside task may still need the executor, so it cannot be awaited this way. Native channel, mutex and worker waits can park the thread. JavaScript lacks blocking versions of those operations.
+Blocking is a mode of the thread. A blocking call runs the same function while the other tasks stand still, and a `start` inside it runs its call to the end at once. Awaiting a task that was started outside stops the program, because this task needs the thread.
 
 ### Tasks
 
-Bind written arguments and omitted defaults when creating a task. If binding fails, release earlier owned inputs. Only the body waits for its turn. A kept task owns its frame. A detached task belongs to the executor, which waits for detached tasks before exit. `Task.all`, `Task.any` and `Task.settled` take ownership of their input tasks and register for completion. Register members when the call executes, including for a kept join. A cancelled member is a completed error. The checker uses the array's prior uses and length facts to include cancellation in the join's errors or settled outcomes. The result is a temporary until an owner takes it. A discarded join runs the ordinary task cleanup at statement end.
+`start` binds the arguments and the omitted defaults, then puts the task in the queue. The task owns its frame, its result and the arguments that move into it. The rest stays with its owner, and `CONC018` or `REF013` keeps these places alive and unchanged for long enough.
 
-**Borrows.** Track the places a kept task reads and changes at its creation. Check them when the task leaves a scope through a result, return or store (`CONC018`). At a store, also compare the declaration order of the destination and the values still borrowed in its scope. A loaded scalar is copied into the frame. A spread borrows from its source and a field or item from its base. A computed temporary cannot support a longer-lived borrow. Stores through references, shared handles or unnamed guards can escape the function.
+**Turns.** The [ready tasks](../../packages/operations/src/turns.rs) run in the order in which they became ready. A task that yielded runs after 16 ready tasks at most. A sleeping task becomes ready at the end of its time. A loop of an async function yields once its turn has lasted 4 ms.
 
-Publish two facts with each parameter in the interface hash.
+**Cancellation.** The wait of the task ends, then its live scopes run their cleanup from the inside out. This cancels the tasks that it owns. No handler of the cancelled task runs. A task that still runs, or that lent a place to one that runs, is cancelled at the end of the turn.
 
-- `Parameter::borrowed` distinguishes an independent result from a returned task that reads or modifies an argument. During recursive analysis, hold arguments until the group's facts stabilize. Apply the result to ordinary and started calls. For an indirect call without a summary, use the function type's declared changes, excluding effects of evaluating arguments.
-- `Parameter::ends_in_call` records tasks the body and defaults only cancel or await without forwarding another task. Release those borrows only when the call definitely runs to completion. A started or possibly skipped call gives no such proof. Awaiting a named task releases the same borrows on success and in its handler.
+**Combined tasks.** `Task.all`, `Task.any` and `Task.settled` are [functions of the checked program](../../packages/checker/src/tasks/combined.rs) that own the tasks they receive. Their end cancels the tasks that still run, like the end of any scope.
 
-Publish the hidden parameter positions a returned task may borrow in `AsyncSummary::result_requirements`. Match each position to the call's provider or the caller's own requirement. Use all positions when the summary is unavailable, including recursive calls still being checked.
+**Detached tasks.** The entry waits for them, then destroys the module values in reverse order. An error that leaves the entry follows the same order and exits with status 1 after the cleanup. A detached `start` checks first whether this cleanup has begun.
 
-A call that may store a task in module storage, an argument or a method receiver leaves its potential module changes pending in the caller. Track a local destination through stores until its holder is destroyed. A detached call owns its arguments, receivers, spread items and captures. Apply ordinary copy and move checks at the boundary. Calls evaluating the arguments retain their ordinary borrowing rules. Shared handles preserve identity and module values accessed by name remain shared.
+### Targets
 
-**Cancellation.** End the current wait and run the live scope cleanups, including cancellation of owned tasks. Skip handlers inside the cancelled task. A waiter can catch `Cancelled`. If the task or a borrower is running, defer frame destruction until the running chain stops. A suspended lender leaves its wait queue immediately. A running borrower that awaits a finished task yields until the pending cleanups decide whether it can continue. Effects of work already running on another thread can still occur.
+- [Native code](../../design/native-code.md) uses the coroutines of LLVM. An awaited call that ends without waiting returns like any other call, and the queue learns nothing of it.
+- The [JavaScript](../../design/javascript-output.md) uses generators and a queue of its own, without a `Promise` for each call. A program without tasks holds none of this code.
+- WebAssembly is planned, with the representation of native code. The host will drive the queue from its event loop.
 
-Before evaluating a detached start, including its receiver and arguments, check whether module cleanup has begun. Stop at the start site if so. This check also applies in blocking mode.
+### Threads
 
-### Native
+Workers, channels, locks, atomics and parallel iterations are planned for level 7.
 
-LLVM switched-resume coroutines keep a task header and result in the frame. A direct await can finish without visiting the executor. A started task begins suspended. A detached start through a function value uses the same scheduling and ownership rules as a direct start. When a plain function is given as an async callback, its adapter supplies the suspending entry. A writable view with a different layout stays alive until its last user ends. Apply pending writes before waking waiters. On cancellation, unwind the frame and its children before writing back changes.
-
-The top level waits for detached tasks before dropping initialized module values in reverse order. A typed error escaping the entry follows the same sequence. Report the error after cleanup, then exit with code 1. A detached task can still read or replace a module value by name. When there are no detached tasks, cleanup proceeds immediately, cancelling any remaining kept tasks as their owners are dropped.
-
-Each thread has an executor. Woken tasks have priority over yielded tasks, with a share reserved for yields. Timers use a four-way heap. Linux uses `epoll` for readiness. Only loops marked `NodeFlags::YIELDS` can yield at a back-edge. An iteration that must retain access to shared module storage also suppresses yields in nested loops.
-
-`for parallel` outlines disjoint ranges for a fork-join pool. The caller participates and the smallest failing index wins. A worker runs one call at a time across waits. Pools need copyable initial state even for one worker, including implicit defaults (`MEM003`). Shared handles use atomic reference counts. Atomic operations use the requested ordering.
-
-### JavaScript
-
-The async entry takes its task first. The blocking entry is a plain function. Exports also expose a Promise API. Bun and Node use synchronous host APIs where available. Ready locks and channels can avoid waiting.
-
-Ready local and shared locks spend the same budget. At the limit, check
-cancellation before trying the lock and yield with the guard on success.
-Only a failed shared attempt waits for the lock word to change. Check
-cancellation before each retry. A lock wait owns its guard from handoff or
-acquisition, including across a budget yield. Resolving the helper only
-notifies the caller. The caller checks that the wait still belongs to the
-live task and takes the guard synchronously before storing the temporary.
-Withdrawal unlinks a queued waiter or releases its grant immediately through
-the ordinary unlock path. A stale continuation leaves a newer wait intact.
-
-Sharing a locked mutex preserves its local queue. Unlock hands the guard
-to the oldest local waiter without releasing the shared word. Only after
-the queue drains does unlock publish the value and wake shared contenders.
-
-- `faStart` schedules the bound body in a microtask. The task tracks its outcome, current wait and owned children. It holds consumed inputs until the body takes them. Cancellation before the first turn releases those inputs. A moved task follows its new owner. A lambda also drops consumed task arguments it leaves unnamed. A successful result needing cleanup stays owned until an await or join takes it. Cancellation, discarding the task and detached completion release an unclaimed result. Cancellation ends the wait and propagates an internal signal through `finally`. Ordinary Fa errors remain values.
-- In a generic `Task.settled` outcome, the result type parameter is the only alternative that can own a resource or task. The generated cleanup uses `faIsError` to skip thrown errors and cancellation. When the result needs no cleanup, the caller supplies `faDropNone` and the array cleanup skips the traversal.
-- Before dropping module values, flush pending watches and wait while detached tasks remain. Recheck after each wake. When the count is zero, begin cleanup without yielding. Module initializers, including the top level before an exported entry, register their drops in initialization order. The entry runs them in reverse after it returns or throws.
-- Replacing or removing a task drops it at that point. Destruction runs `destroy` before visiting fields in reverse order. A bound guard unlocks at scope exit, a temporary at statement end and a discarded fresh guard immediately. Cleanup also runs on failure.
-- Check cancellation in the caller when it resumes from `Task.yield()`. The cooperative budget periodically yields to a macrotask so timers and I/O can run. Both backends respect the analyzer's loop markers.
-- Worker state and calls use structured clone directly when the compiler proves the message needs no runtime reconstruction. Otherwise, flatten the state, arguments, result or thrown fields into shallow entries. Each entry records its runtime kind and destination slots separately from user fields. Restore children before constructing collections. Send each shared handle once per message with its memory views and constructor argument. Give it fresh wait queues in the receiving thread.
-- Workers receive prepared messages. Commit one live call after the previous answer. Discard a queued cancellation and recheck cancellation after an import. Shared synchronization uses `SharedArrayBuffer` and atomics. `for parallel` and `parallel()` are unavailable.
-
-WebAssembly uses the native coroutine representation. The host drives `fa_run` from its event loop while work is ready and when a requested timer fires.
-
-### Analysis
-
-A file depends on the target when it reads a static `std` namespace, uses a target-specific primitive or requires a blocking call that some target lacks. An `await` or `start` alone does not establish target dependence.
-
-### Closed graph transport
-
-Generate transfer operations and binary codecs from analyzed types. Preserve complete owners and validate incoming ordinals before publication. JavaScript copies allocate destinations before resolving edges. Serialization must preserve ownership categories. The interpreter exports immutable graphs symbolically. Tasks, guards and individual links cannot cross this boundary.
-
+- `for parallel` splits its range between threads, and the caller takes a part. The error of the smallest index wins.
+- A worker runs one call at a time, even while this call waits. A message copies its complete owners or takes them from the sender. The state of a pool must be copyable, even with one worker.
+- A shared handle has an atomic count. It arrives once in each message, with wait queues of its own in the thread that receives it. A lock goes to its oldest local waiter before the other threads can take it.
+- A task, a guard and a link never cross a thread.
+- A target can lack a blocking version of a primitive. The checker will follow the calls that block to report it.
 :::

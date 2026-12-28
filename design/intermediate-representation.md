@@ -252,7 +252,7 @@ The owner of `select` and that of `resolve` are the same storage: an argument le
 | Statement | When the destructor runs |
 | --- | --- |
 | `defer_drop(x, f)` | At each exit of the block that holds the statement, when `x` still owns a value. The registrations of a block run in reverse order. |
-| `drop(x, f)`, `drop_if_live(x, f)` | Now, which consumes `x`. The conditional form does nothing when no value is left. It [ends early](../conformance/ir/level-3/defer.ir) the lifetime of a local with a registration. |
+| `drop(x, f)`, `drop_if_live(x, f)` | Now, which consumes `x`. Without `f`, no destructor runs. The conditional form does nothing when no value is left. It [ends early](../conformance/ir/level-3/defer.ir) the lifetime of a local with a registration. |
 | `finalize(place, f)` | Now, on the previous content of a field, an item or a local that [the next statement replaces](../conformance/ir/level-3/replace.ir). The slot itself survives, with the references to it. |
 | `defer_child(place, f)` | After the current destructor, last scheduled first. The engines keep a [list of pending children](../conformance/ir/level-3/children.ir) instead of calling deeper, so a chain of any length can be destroyed. The place is a field or an item of the parameter, or the alternative that a union holds. |
 
@@ -466,7 +466,7 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Reborrow | `reborrow item = items[j]`, `reborrow item = guarded(found, items[j])` | Select a new location for this alias. Earlier aliases keep their location. |
 | Clear reference | `reborrow item = none` | Remove the designation of an optional reference. Its owner stays unchanged. |
 | Resolve | `resolve item: Int53 = items from path`, `reselect item = items from path` | Declare or reseat an alias by applying a [selection](#references-returned-by-a-function) to an owner. |
-| Drop | `drop(x)`, `drop(x, finish)`, `drop_if_live(x, finish)` | Optionally call a destructor and consume the value. The conditional form skips an uninitialized or consumed local. |
+| Drop | `drop(x)`, `drop(x, finish)`, `drop_if_live(x)`, `drop_if_live(x, finish)` | Optionally call a destructor and consume the value. The conditional form skips an uninitialized or consumed local. |
 | Register cleanup | `defer_drop(x, finish)`, `defer_child(node.next, finish)` | Destroy a local at the exits of its block, or a child after the current destructor. See [cleanup](#cleanup). |
 | Finalize | `finalize(data.item, finish)` | Destroy a content whose slot survives. |
 | Assign | `x = value`, `line.start.x = value` | Evaluate the value, then replace only the designated place. A field or item assignment requires a local that already holds a value. |

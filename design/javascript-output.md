@@ -458,7 +458,7 @@ $run(main);
 
 **A lent place keeps the indices of the start.** Its accessor receives by value [each index that can change](../packages/codegen-js/tests/programs/lent-items.js) while the task runs.
 
-**`$cancel` calls `return()` on the generator.** It leaves the suspended calls through their `finally` blocks, innermost first, and skips every `catch`. The drops need no other code. `$tasks.current` and `outer` give the tasks whose code runs, `starter` the ones that lent them something.
+**`$cancel` calls `return()` on the generator.** It leaves the suspended calls through their `finally` blocks, innermost first, and skips every `catch`. The drops need no other code. `$tasks.current` and `outer` give the tasks whose code runs, `starter` the ones that lent them something. A task forgets the starters that have ended, so a [long chain of starts](../packages/codegen-js/src/tasks.rs) keeps no task that has nothing left to cancel.
 
 **A queue is a ring of tasks**, so a cancelled task leaves it at once, wherever it stands. A sleep finds its place from the end of its queue: many sleeps that each end before the previous ones cost a long walk.
 

@@ -405,6 +405,8 @@ A task uses the places that its start lent to it until it ends. A [second pass](
 - **An unknown function**, called through a value, can keep every task that it receives and lend every argument to the task that it gives.
 - **Two tasks can read the same place.** Two tasks that change it conflict, and so does one that changes what the other reads. The values of the modules that both change by name are the exception: each turn sees the current value.
 
+The pass also follows the functions given to a parameter that [declares no error](intermediate-representation.md#24-operands-and-constants). A failure crosses the functions in between and arrives at the call that gave the function, but a task has no such call. So a function that can fail is refused where [a task could call it](../packages/lowering/src/ownership/loans/callbacks.rs) (`E-ERR-3`).
+
 The errors stand at the statement that conflicts, with a note at the start of the task. The sites of the statements come from the notes of the builder. A function that came from an earlier build or from another part of the build has none: the pass then answers with an empty list, and the [driver](../packages/driver/src/project.rs) checks everything again to place the error.
 
 ## 6. Tests

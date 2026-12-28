@@ -10,7 +10,7 @@ depends-on: ["[[Implement language level 6]]"]
 
 # Implement language level 7
 
-Add pools, relations, columnar collections, [foreign code](../../documentation/advanced/foreign-code.md), workers and compile-time evaluation.
+Add pools, relations, columnar collections, [foreign code](../../documentation/advanced/foreign-code.md), [workers, channels, locks and parallel iterations](../../documentation/advanced/concurrency.md#multithreading) and compile-time evaluation.
 
 ## When the level opens
 

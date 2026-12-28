@@ -37,18 +37,18 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-parser` | `packages/parser` | Tokenizer, parser, syntax tree, syntax errors | Kept |
 | `fa-formatter` | `packages/formatter` | `fa format` | Kept |
 | `fa-codebase-parser` | `packages/codebase-parser` | The files and folders of a package or a workspace | Kept |
-| `fa-native-runtime` | `packages/native-runtime` | The runtime linked into each [native program](native-code.md#7-the-runtime) | Level 4 |
-| `fa-operations` | `packages/operations` | The algorithms that the interpreter and the native runtime share, without the standard library | Level 4 |
+| `fa-native-runtime` | `packages/native-runtime` | The runtime linked into each [native program](native-code.md#7-the-runtime) | Level 5 |
+| `fa-operations` | `packages/operations` | The algorithms that the interpreter and the native runtime share, without the standard library | Level 5 |
 | `fa-parallel` | `packages/parallel` | Shares the inputs of a stage between the cores and keeps their order | After level 4 |
-| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 3 |
-| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 3 |
-| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 3 |
-| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 3 |
-| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 3 |
-| `fa-codegen-native` | `packages/codegen-native` | IR to [native code](native-code.md) through LLVM | Level 4 |
-| `fa-driver` | `packages/driver` | Loads reachable files, chains the stages and runs the conformance programs | Level 3 |
-| `fa-conformance` | `packages/conformance` | Discovers single-file and multi-file cases and compares runs with their expectations | Level 3 |
-| `fa` | `packages/cli` | The `fa` command, workspace selection, build output and test discovery | Level 3 |
+| `fa-ir` | `packages/ir` | IR types, text format and validation | Level 5 |
+| `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 5 |
+| `fa-lowering` | `packages/lowering` | Checked program to IR | Level 5 |
+| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 5 |
+| `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 5 |
+| `fa-codegen-native` | `packages/codegen-native` | IR to [native code](native-code.md) through LLVM | Level 5 |
+| `fa-driver` | `packages/driver` | Loads reachable files, chains the stages and runs the conformance programs | Level 5 |
+| `fa-conformance` | `packages/conformance` | Discovers single-file and multi-file cases and compares runs with their expectations | Level 5 |
+| `fa` | `packages/cli` | The `fa` command, workspace selection, build output and test discovery | Level 5 |
 | `website` | `packages/website` | The documentation site | Kept |
 
 An engine depends on `fa-ir`, on helpers that know nothing of the language, and on nothing else of the compiler. It cannot read the syntax tree, so it cannot decide the meaning of a program again. The dependencies between crates enforce it.
@@ -76,15 +76,15 @@ An engine depends on `fa-ir`, on helpers that know nothing of the language, and 
 | 3 | Ownership, references, destructors and effects across module boundaries | [Runs on every engine](tasks/Implement%20language%20level%203.md) |
 | 4 | Native engine for levels 1 to 3 with independently generated units | [Complete](tasks/Implement%20language%20level%204.md) |
 | After 4 | [Incremental builds](incremental-compilation.md) in one process, checked against clean builds | [Complete](tasks/Reuse%20compilation%20results%20across%20edits.md) |
-| 5 | Tasks and cancellation | [Backlog](tasks/Implement%20language%20level%205.md) |
+| 5 | Tasks and cancellation | [Runs on every engine](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity and components | [Backlog](tasks/Implement%20language%20level%206.md) |
-| 7 | Pools, relations, columnars, foreign code, workers, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
+| 7 | Pools, relations, columnars, foreign code, workers, channels, locks, parallel loops, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
 | After 4 | [Clean builds on every core](incremental-compilation.md#a-clean-build-in-parts) | Complete |
 | After 7 | Peak memory, throughput and generated code optimizations | Planned |
 
 The [journal](journal.md) records integrated work and dated checks. The [task views](tasks.base) track individual changes and their prerequisites.
 
-The [level 1 review](tasks/Review%20the%20level%201%20implementation%20notes.md) covers single-file programs. The [level 2 review](tasks/Review%20level%202%20diagnostics%20and%20implementation%20notes.md) covers modules, generics, function values, patterns, collections and project commands. The [level 3 review](tasks/Review%20level%203%20diagnostics%20and%20implementation%20notes.md) covers ownership, references, effects and destruction. The [review of the native engine](tasks/Review%20the%20native%20engine.md) closes level 4. [Later implementation notes](tasks/Revise%20the%20implementation%20notes%20of%20the%20documentation.md) are reviewed as each level opens.
+The [level 1 review](tasks/Review%20the%20level%201%20implementation%20notes.md) covers single-file programs. The [level 2 review](tasks/Review%20level%202%20diagnostics%20and%20implementation%20notes.md) covers modules, generics, function values, patterns, collections and project commands. The [level 3 review](tasks/Review%20level%203%20diagnostics%20and%20implementation%20notes.md) covers ownership, references, effects and destruction. The [review of the native engine](tasks/Review%20the%20native%20engine.md) closes level 4. The notes about [tasks](../documentation/advanced/concurrency.md#implementation-details) were rewritten with level 5. [Later implementation notes](tasks/Revise%20the%20implementation%20notes%20of%20the%20documentation.md) are reviewed as each level opens.
 
 ## Requirements kept for later
 

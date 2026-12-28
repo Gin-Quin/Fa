@@ -50,6 +50,17 @@ function ended = (numbers: Array<Integer>): Subscription => {
 		list(part) -- error: REA006
 	} else { list(numbers) }
 }
+function pushed = () => {
+	state rows: Array<Row> = [Row { name = "one", tags = [] }]
+	let _item = follow(rows[0]) -- error: REA006
+	rows.push(Row { name = "two", tags = [] })
+	state log: GrowingArray<Row> = [Row { name = "one", tags = [] }]
+	let _growing = follow(log[0]) -- error: REA006
+	log = []
+	state lists: InlineArray<Array<Row>, 4> = [[Row { name = "one", tags = [] }]]
+	let _inner = lists[0].map((row) => watch { console.log(row.name) }) -- error: REA006
+	lists[0] = []
+}
 state table: Map<String, Row> = []
 use entry = table.getOrInsert("a", Row { name = "a", tags = [] })
 let _entry = follow(entry) -- error: REA006
@@ -58,5 +69,6 @@ items()
 await returned()
 values()
 slices()
+pushed()
 let _ended = ended([1, 2, 3])
 forget()

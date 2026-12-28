@@ -1,0 +1,49 @@
+-- A block follows an item of a collection that receives others, when they don't move it.
+type Row = { state value: Integer, tags: Array<String> }
+function follow = (name: String, row: Row): Subscription => watch {
+	console.log("{name} {row.value} {row.tags}")
+}
+function add = (log: GrowingArray<Row>, value: Integer) mutates log.length => {
+	log.push(Row { value, tags = [] })
+}
+async function growing = () => {
+	state log: GrowingArray<Row> = [Row { value = 1, tags = ["a"] }]
+	let _block = follow("growing", log[0])
+	for value in 10..200 { add(log, value) }
+	await Task.yield()
+	if log.length > 0 { log[0].value = 2 }
+	await Task.yield()
+	if log.length > 0 { log[0] = Row { value = 3, tags = ["b"] } }
+	await Task.yield()
+}
+async function inline = () => {
+	state log: InlineArray<Row, 300> = [Row { value = 1, tags = ["a"] }]
+	let _block = follow("inline", log[0])
+	log.push(Row { value = 7, tags = [] })
+	log[0].value = 2
+	await Task.yield()
+	log[0] = Row { value = 3, tags = ["b"] }
+	await Task.yield()
+}
+async function maps = () => {
+	state rows: Map<String, Row> = [("a", Row { value = 1, tags = ["a"] })]
+	use row = rows.getOrInsert("a", Row { value = 1, tags = [] })
+	let _block = follow("map", row)
+	for value in 10..200 { rows["{value}"] = Row { value, tags = [] } }
+	row.value = 2
+	await Task.yield()
+	rows["a"] = Row { value = 3, tags = ["b"] }
+	await Task.yield()
+}
+await growing()
+await inline()
+await maps()
+-- prints: growing 1 ["a"]
+-- prints: growing 2 ["a"]
+-- prints: growing 3 ["b"]
+-- prints: inline 1 ["a"]
+-- prints: inline 2 ["a"]
+-- prints: inline 3 ["b"]
+-- prints: map 1 ["a"]
+-- prints: map 2 ["a"]
+-- prints: map 3 ["b"]

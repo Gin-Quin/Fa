@@ -1,6 +1,9 @@
 //! The places that a statement uses, and those that a pending task or an observer forbids.
 
-use fa_ir::{Callee, FunctionId, LocalId, Operand, Ownership, Place, Statement, Value};
+use fa_ir::{
+	ArrayStorage, Builtin, Callee, FunctionId, LocalId, Operand, Ownership, Place, Statement, Type,
+	Value,
+};
 
 use super::super::flow::Point;
 use super::super::{places, value};
@@ -29,6 +32,8 @@ type Use = (Spot, Act, Option<usize>);
 pub(super) enum Changes {
 	None,
 	All,
+	/// A new item, or the replacement of one: the others stay in their place.
+	Item,
 	/// Those of the parameter that receives it.
 	Of(FunctionId, usize),
 }
@@ -36,8 +41,10 @@ pub(super) enum Changes {
 impl Walk<'_, '_> {
 	pub fn changed(&self, place: &Place, changes: Changes) -> impl Iterator<Item = Spot> {
 		let lent = self.code.spot(place);
-		let whole = (changes == Changes::All).then(|| lent.clone());
 		let parts = match changes {
+			Changes::None => Vec::new(),
+			Changes::All => vec![lent],
+			Changes::Item => vec![lent.content()],
 			Changes::Of(function, position) => {
 				let expected = &self.code.program.function(function).locals[position].value_type;
 				let given = self.code.given(place, expected);
@@ -47,9 +54,8 @@ impl Walk<'_, '_> {
 				let changes = changes.map(|spot| self.part(function, given.clone(), spot));
 				changes.collect()
 			}
-			_ => Vec::new(),
 		};
-		whole.into_iter().chain(parts)
+		parts.into_iter()
 	}
 
 	/// The uses that a pending task or an observer forbids.
@@ -196,7 +202,7 @@ impl Walk<'_, '_> {
 				_ => {
 					let changes = match callee {
 						Some(callee) if code.mode(statement, position) == Ownership::Mutable => {
-							self.argument_changes(callee, position)
+							self.argument_changes(callee, position, input)
 						}
 						_ => Changes::None,
 					};
@@ -243,14 +249,30 @@ impl Walk<'_, '_> {
 		}
 	}
 
+	/// Whether the array never moves its items when it receives another one.
+	fn keeps_items(&self, array: &Operand) -> bool {
+		let ty = array
+			.place()
+			.and_then(|place| place.value_type(self.code.function));
+		let mut alternatives = ty.into_iter().flat_map(Type::alternatives);
+		alternatives.any(|ty| {
+			matches!(
+				ty,
+				Type::Array(_, ArrayStorage::Growing | ArrayStorage::Inline(_))
+			)
+		})
+	}
+
 	/// What the callee does to the place of an argument that it can change.
-	fn argument_changes(&self, callee: Callee, position: usize) -> Changes {
+	fn argument_changes(&self, callee: Callee, position: usize, input: &Operand) -> Changes {
 		match callee {
 			Callee::Function(id) => Changes::Of(id, position),
 			Callee::Indirect(local) => match self.code.closure(&local.into()) {
 				Some((_, (id, captures))) => Changes::Of(id, captures.len() + position),
 				None => Changes::All,
 			},
+			Callee::Builtin(Builtin::TablePut) => Changes::Item,
+			Callee::Builtin(Builtin::ArrayPush) if self.keeps_items(input) => Changes::Item,
 			Callee::Builtin(_) => Changes::All,
 		}
 	}

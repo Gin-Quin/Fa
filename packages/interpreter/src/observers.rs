@@ -133,15 +133,17 @@ impl<'run> Shared<'run> {
 		Ok(())
 	}
 
-	/// Ends what the last run left.
+	/// Ends what the last run left. The cleanup function can end its own observer: the tasks still
+	/// wait for the end of this function.
 	fn end_run(self: &Rc<Self>, observer: &Observer<'run>) -> Result<(), i32> {
 		let code = &observer.code;
-		if let Some(cleanup) = code.cleanup.take() {
+		let (cleanup, tasks) = (code.cleanup.take(), code.tasks.take());
+		if let Some(cleanup) = cleanup {
 			self.graph.borrow_mut().begin_cleanup(observer);
 			self.call_code(code, cleanup)?;
 			self.graph.borrow_mut().finish(false);
 		}
-		for task in code.tasks.take() {
+		for task in tasks {
 			self.cancel(&task)?;
 		}
 		Ok(())

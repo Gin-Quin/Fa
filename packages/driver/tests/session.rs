@@ -98,6 +98,19 @@ impl Program {
 		text.replace(&folder, "")
 	}
 
+	/// The output of the executable, and how many units of machine code it needed.
+	fn run_native(&mut self) -> (String, usize) {
+		let executable = self.folder.path().join("program");
+		let compilation = self.compile(Target::Native, true).unwrap();
+		let native = compilation.program.unwrap();
+		(self.session.executable(&native, false, &executable)).unwrap();
+		let output = Command::new(&executable).output().unwrap().stdout;
+		(
+			String::from_utf8(output).unwrap(),
+			self.session.work.generated,
+		)
+	}
+
 	/// The files whose bodies the last compilation checked.
 	fn checked(&self) -> Vec<&str> {
 		let relative = |path: &PathBuf| path.strip_prefix(self.folder.path()).unwrap().to_owned();
@@ -158,22 +171,13 @@ fn a_private_function_changes_without_a_check_of_its_callers() {
 #[test]
 fn an_executable_keeps_the_objects_of_unchanged_files() {
 	let mut program = Program::conformance("private-helpers");
-	let executable = program.folder.path().join("program");
-	let run = |program: &mut Program| {
-		let compilation = program.compile(Target::Native, true).unwrap();
-		let native = compilation.program.unwrap();
-		(program.session.executable(&native, false, &executable)).unwrap();
-		let output = Command::new(&executable).output().unwrap().stdout;
-		let generated = program.session.work.generated;
-		(String::from_utf8(output).unwrap(), generated)
-	};
-	assert_eq!(run(&mut program), ("1 21 3\n".to_owned(), 3));
+	assert_eq!(program.run_native(), ("1 21 3\n".to_owned(), 3));
 	let changed = program.files["first.fa"].replace("=> 1", "=> 2");
 	program.write("first.fa", &changed);
-	assert_eq!(run(&mut program), ("2 22 3\n".to_owned(), 1));
-	assert_eq!(run(&mut program), ("2 22 3\n".to_owned(), 0));
+	assert_eq!(program.run_native(), ("2 22 3\n".to_owned(), 1));
+	assert_eq!(program.run_native(), ("2 22 3\n".to_owned(), 0));
 	program.restore("first.fa");
-	assert_eq!(run(&mut program), ("1 21 3\n".to_owned(), 0));
+	assert_eq!(program.run_native(), ("1 21 3\n".to_owned(), 0));
 }
 
 #[test]
@@ -343,6 +347,73 @@ fn a_task_that_reads_more_is_refused_in_an_unchanged_caller() {
 	assert!(refusal.starts_with(expected), "{refusal}");
 	program.restore("wrap.fa");
 	assert_eq!(program.run(), "2 3\n");
+}
+
+#[test]
+fn an_unchanged_function_follows_what_its_caller_makes_reactive() {
+	let mut program = Program::of(
+		[
+			(
+				"grow.fa",
+				"export function = (numbers: Array<Integer>) mutates numbers => { numbers.push(1) }\n",
+			),
+			(
+				"size.fa",
+				"export function = (numbers: Array<Integer>): Integer => 0\n",
+			),
+			(
+				"main.fa",
+				"mutable numbers = [1]\nstate count = 1\n\
+				watch { console.log(count, numbers.length, folder.size(numbers)) }\n\
+				folder.grow(numbers)\n",
+			),
+		]
+		.map(|(name, text)| (name.to_owned(), text.to_owned()))
+		.into_iter(),
+	);
+	assert_eq!(program.run(), "1 1 0\n");
+	let reactive = program.files["main.fa"].replace("mutable", "state");
+	program.write("main.fa", &reactive);
+	assert_eq!(program.run(), "1 1 0\n1 2 0\n");
+	assert_eq!(program.checked(), ["main.fa"]);
+	assert_eq!(program.run_native().0, "1 1 0\n1 2 0\n");
+	// The functions that receive the same sources keep their machine code.
+	program.write("main.fa", &reactive.replace("[1]", "[1, 2]"));
+	assert_eq!(program.run_native(), ("1 2 0\n1 3 0\n".to_owned(), 1));
+	program.restore("main.fa");
+	assert_eq!(program.run(), "1 1 0\n");
+	assert_eq!(program.checked(), ["main.fa"]);
+}
+
+#[test]
+fn a_function_that_reads_more_refuses_the_block_of_an_unchanged_file() {
+	let mut program = Program::of(
+		[
+			(
+				"grow.fa",
+				"export function = (numbers: Array<Integer>) mutates numbers => { numbers.push(1) }\n",
+			),
+			(
+				"size.fa",
+				"export function = (numbers: Array<Integer>): Integer => 0\n",
+			),
+			(
+				"main.fa",
+				"state numbers = [1]\nwatch {\n\tfolder.grow(numbers)\n\
+				\tconsole.log(folder.size(numbers))\n}\n",
+			),
+		]
+		.map(|(name, text)| (name.to_owned(), text.to_owned()))
+		.into_iter(),
+	);
+	assert_eq!(program.run(), "0\n");
+	let reading = program.files["size.fa"].replace("=> 0", "=> numbers.length");
+	program.write("size.fa", &reading);
+	let refusal = program.run();
+	let expected = "main.fa:3:2: error[REA003]: This `watch` block changes `numbers` that it reads";
+	assert!(refusal.starts_with(expected), "{refusal}");
+	program.restore("size.fa");
+	assert_eq!(program.run(), "0\n");
 }
 
 #[test]

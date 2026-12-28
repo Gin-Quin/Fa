@@ -269,7 +269,9 @@ impl<'c, 'a> Run<'c, 'a> {
 			frame.name(statement, &accesses);
 			for access in &accesses {
 				let (uses, part) = match access {
-					Access::Read(part) if role.reads => (&mut self.reads, part),
+					Access::Read(part) | Access::ReadFromEnd(part, _) if role.reads => {
+						(&mut self.reads, part)
+					}
 					Access::Store(part) if role.changes => (&mut self.changes, part),
 					_ => continue,
 				};

@@ -1,0 +1,64 @@
+-- A position whose sign is known only when the block runs depends on the length when it counts from
+-- the end. The error of a missing item holds the length, for a block that looks at it.
+state names = ["a"]
+state position = 0
+function read = (index: Integer): String throws IndexError => try names[index]
+watch { console.log("item {names[position] catch _ => "nobody"}") }
+watch { console.log("length {names[position] catch error => "{error.length}"}") }
+watch { console.log("call {read(position) catch error => "{error.index} {error.length}"}") }
+async function push = (name: String) mutates names => {
+	console.log("push {name}")
+	names.push(name)
+	await Task.yield()
+}
+async function move = (next: Integer) mutates position => {
+	console.log("move {next}")
+	position = next
+	await Task.yield()
+}
+await push("b")
+await move(-1)
+await push("c")
+await move(-5)
+await push("d")
+await push("e")
+await move(6)
+await push("f")
+await push("g")
+await push("h")
+-- prints: item a
+-- prints: length a
+-- prints: call a
+-- prints: push b
+-- prints: move -1
+-- prints: item b
+-- prints: length b
+-- prints: call b
+-- prints: push c
+-- prints: item c
+-- prints: length c
+-- prints: call c
+-- prints: move -5
+-- prints: item nobody
+-- prints: length 3
+-- prints: call -5 3
+-- prints: push d
+-- prints: item nobody
+-- prints: length 4
+-- prints: call -5 4
+-- prints: push e
+-- prints: item a
+-- prints: length a
+-- prints: call a
+-- prints: move 6
+-- prints: item nobody
+-- prints: length 5
+-- prints: call 6 5
+-- prints: push f
+-- prints: length 6
+-- prints: call 6 6
+-- prints: push g
+-- prints: item g
+-- prints: length g
+-- prints: call g
+-- prints: push h

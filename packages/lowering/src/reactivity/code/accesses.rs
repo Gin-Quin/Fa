@@ -9,6 +9,8 @@ use super::{Argument, Code, Part, Taking, compares};
 
 pub enum Access {
 	Read(Part),
+	/// The statement looks at the part when this index counts from the end.
+	ReadFromEnd(Part, Operand),
 	/// The statement itself changes the part.
 	Store(Part),
 	/// Something else names the part from now on, or during a call.
@@ -159,7 +161,12 @@ impl Accesses<'_, '_> {
 				let callee = Callee::Function(start.function);
 				self.arguments(callee, &start.arguments, Taking::Start);
 			}
-			Value::Record(_) | Value::Array(_) | Value::Tag(..) => self.read_all(value.inputs()),
+			Value::Record(_) | Value::Array(_) | Value::Tag(..) => {
+				self.read_all(value.inputs());
+				if target.is_none_or(|local| !self.code.ignored.contains(&local)) {
+					value.inputs().iter().for_each(|input| self.count(input));
+				}
+			}
 			Value::Select(_)
 			| Value::Arguments
 			| Value::Module(_)
@@ -176,12 +183,39 @@ impl Accesses<'_, '_> {
 			return self.read(operand);
 		}
 		self.way(place);
-		// The test of the index reads the item instead.
-		let is_tested = target.is_some_and(|local| {
-			self.code.tests.contains(&local) && !self.code.counts.contains(&local)
-		});
-		if purpose == LengthUse::Value || !is_tested {
+		// The test of an index reads the item instead, and what counts with the length reads it.
+		let is_given = target.is_none_or(|local| self.code.given.contains(&local));
+		if purpose == LengthUse::Value || is_given {
 			self.look(self.code.part(place).with([SourceStep::Length]));
+		}
+	}
+
+	/// Looks at the length that the operand holds for the test of an index.
+	fn count(&mut self, operand: &Operand) {
+		if let Some(place) = operand.place()
+			&& let Some(collection) = self.code.bounds.get(&place.local)
+		{
+			self.look(self.code.part(collection).with([SourceStep::Length]));
+		}
+	}
+
+	/// The test of an index looks at the item, and at the length for an index that counts from the
+	/// end.
+	fn compare(&mut self, bound: &Operand, index: &Operand) {
+		let Some(bound) = bound.place().filter(|place| place.path.is_empty()) else {
+			return;
+		};
+		if let Some(collection) = self.code.bounds.get(&bound.local) {
+			let item = self.code.part(collection).item(Some(index.clone()));
+			self.look(item.with([SourceStep::Present]));
+		} else if let Some(&length) = self.code.lowest.get(&bound.local) {
+			if let Operand::Constant(_) = index {
+				self.count(&Operand::Place(length.into()));
+			} else if self.code.is_observed {
+				let part = self.code.part(self.code.bounds[&length]);
+				let part = part.with([SourceStep::Length]);
+				self.found.push(Access::ReadFromEnd(part, index.clone()));
+			}
 		}
 	}
 
@@ -202,11 +236,15 @@ impl Accesses<'_, '_> {
 			return self.test(right);
 		}
 		if compares(operator) {
-			for (bound, index) in [(left, right), (right, left)] {
-				let bound = bound.place().filter(|place| place.path.is_empty());
-				if let Some(place) = bound.and_then(|place| self.code.bounds.get(&place.local)) {
-					let item = self.code.part(place).item(Some(index.clone()));
-					self.look(item.with([SourceStep::Present]));
+			self.compare(left, right);
+			self.compare(right, left);
+		} else {
+			for operand in [left, right] {
+				// The test of an index that counts from the end has looked at the length.
+				let is_tested =
+					|length: &LocalId| operand.place().is_some_and(|place| place.local == *length);
+				if !self.code.lowest.values().any(is_tested) {
+					self.count(operand);
 				}
 			}
 		}

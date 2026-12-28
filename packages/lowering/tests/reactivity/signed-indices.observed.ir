@@ -1,0 +1,133 @@
+file "signed-indices.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %numbers: Source = source()
+	local state numbers: Array<Int53> = array(7)
+	local %index: Source = source()
+	local state index: Int53 = 0
+	local ignored: Observer = observer()
+	defer_drop(ignored, end)
+	defer_drain()
+	local %8: Source? = source(%numbers)
+	local %9: Source? = source(%index)
+	local %0: Function<(): Function<(): Void>?> = closure show_ignored(move(%8), borrow(numbers), move(%9), borrow(index))
+	call observer.watch(ignored, move(%0))
+	local named: Observer = observer()
+	defer_drop(named, end)
+	defer_drain()
+	local %10: Source? = source(%numbers)
+	local %11: Source? = source(%index)
+	local %1: Function<(): Function<(): Void>?> = closure show_named(move(%10), borrow(numbers), move(%11), borrow(index))
+	call observer.watch(named, move(%1))
+	call console.log("push")
+	local %12: Int53 = length(numbers)
+	change(%numbers, length)
+	change(%numbers, items, item(%12))
+	call array.push(numbers, 8)
+	call task.yield()
+	call console.log("from the end")
+	local %13: Boolean = not_equal(index, -1)
+	if %13 {
+		index = -1
+		change(%index)
+	}
+	call task.yield()
+	call console.log("push")
+	local %14: Int53 = length(numbers)
+	change(%numbers, length)
+	change(%numbers, items, item(%14))
+	call array.push(numbers, 9)
+	call task.yield()
+	call console.log("missing")
+	local %15: Boolean = not_equal(index, 10)
+	if %15 {
+		index = 10
+		change(%index)
+	}
+	call task.yield()
+	call console.log("push")
+	local %16: Int53 = length(numbers)
+	change(%numbers, length)
+	change(%numbers, items, item(%16))
+	call array.push(numbers, 10)
+}
+
+function item(%numbers: Source?, numbers: Array<Int53>, index: Int53): Int53 throws .IndexError({ index: Int53, length: Int53 }) {
+	local %0: Int53 = bound(numbers)
+	local %1: Int53 = negate(%0)
+	local %10: Boolean = less(index, 0)
+	if %10 {
+		read(%numbers, length)
+	}
+	local %2: Boolean = less_or_equal(%1, index)
+	if %2 {
+		read(%numbers, items, item(index), present)
+		%2 = less(index, %0)
+	}
+	if %2 {
+		local position: Int53 = index
+		local %3: Boolean = less(index, 0)
+		if %3 {
+			position = add(%0, index)
+		}
+		read(%numbers, items, item(position))
+		return numbers[position]
+	}
+	read(%numbers, length)
+	local %4: { index: Int53, length: Int53 } = record(index, %0)
+	local %5: .IndexError({ index: Int53, length: Int53 }) = tag(.IndexError, %4)
+	throw %5
+}
+
+function show_ignored(%numbers: Source?, numbers: Array<Int53>, %index: Source?, index: Int53): Function<(): Void>? {
+	local result: Int53
+	do {
+		local %0: Int53 = bound(numbers)
+		local %1: Int53 = negate(%0)
+		local %13: Boolean = less(index, 0)
+		if %13 {
+			read(%numbers, length)
+		}
+		read(%index)
+		local %2: Boolean = less_or_equal(%1, index)
+		if %2 {
+			read(%numbers, items, item(index), present)
+			%2 = less(index, %0)
+		}
+		if %2 {
+			local position: Int53 = index
+			local %3: Boolean = less(index, 0)
+			if %3 {
+				position = add(%0, index)
+			}
+			read(%numbers, items, item(position))
+			result = numbers[position]
+		} else {
+			local %4: { index: Int53, length: Int53 } = record(index, %0)
+			local %5: .IndexError({ index: Int53, length: Int53 }) = tag(.IndexError, %4)
+			throw %5
+		}
+	} catch _: .IndexError({ index: Int53, length: Int53 }) {
+		result = -1
+	}
+	call console.log("ignored", result)
+	return none
+}
+
+function show_named(%numbers: Source?, numbers: Array<Int53>, %index: Source?, index: Int53): Function<(): Void>? {
+	local result: Int53
+	do {
+		read(%index)
+		result = call item(%numbers, numbers, index)
+	} catch error: .IndexError({ index: Int53, length: Int53 }) {
+		result = error[.IndexError].length
+	}
+	call console.log("named", result)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

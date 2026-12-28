@@ -218,8 +218,10 @@ impl<'a> Writer<'a> {
 
 	fn statement(&mut self, statement: &Statement) {
 		for access in self.code.accesses(statement) {
-			if let Access::Read(part) = access {
-				self.read(part);
+			match access {
+				Access::Read(part) => self.read(part),
+				Access::ReadFromEnd(part, index) => self.read_from_end(&part, index),
+				Access::Store(_) | Access::Lend(..) => {}
 			}
 		}
 		match statement {
@@ -386,19 +388,31 @@ impl<'a> Writer<'a> {
 		}
 	}
 
+	/// The statement that looks at the part, unless one before it always does.
+	fn reading(&self, part: &Part) -> Option<Statement> {
+		let is_new = self.code.is_observed && !self.known.as_ref()?.has_read(part);
+		self.path(part).filter(|_| is_new).map(Statement::Read)
+	}
+
 	fn read(&mut self, part: Part) {
-		if !self.code.is_observed {
+		let Some(read) = self.reading(&part) else {
 			return;
-		}
-		let Some(path) = self.path(&part) else { return };
-		let Some(known) = &mut self.known else { return };
-		if known.has_read(&part) {
-			return;
-		}
-		if self.code.is_lasting(&part) {
+		};
+		self.statements.push(read);
+		if let Some(known) = &mut self.known
+			&& self.code.is_lasting(&part)
+		{
 			known.read(part);
 		}
-		self.statements.push(Statement::Read(path));
+	}
+
+	fn read_from_end(&mut self, part: &Part, index: Operand) {
+		let Some(read) = self.reading(part) else {
+			return;
+		};
+		let zero = Operand::Constant(Constant::Integer(0.into()));
+		let is_from_end = self.compute(Type::Boolean, BinaryOperator::Less, index, zero);
+		self.when(is_from_end, |writer| writer.statements.push(read), |_| {});
 	}
 
 	fn change(&mut self, part: &Part) {

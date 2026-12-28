@@ -3,9 +3,9 @@
 mod accesses;
 
 use fa_ir::{
-	BinaryOperator, Call, Callee, Constant, Function, FunctionId, Kind, LengthUse, Local, LocalId,
-	Operand, Ownership, PathStep, Place, Program, SourceStep, Statement, Type, UnaryOperator,
-	Value,
+	BinaryOperator, Block, Call, Callee, Constant, Function, FunctionId, Kind, LengthUse, Local,
+	LocalId, Operand, Ownership, PathStep, Place, Program, SourceStep, Statement, Type,
+	UnaryOperator, Value,
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -70,10 +70,12 @@ pub(super) struct Code<'a> {
 	names: Vec<Option<Part>>,
 	/// The collections whose length tests an index, by the local that holds this length.
 	bounds: HashMap<LocalId, &'a Place>,
-	/// The lengths that test an index.
-	tests: HashSet<LocalId>,
-	/// Those that the code also counts with.
-	counts: HashSet<LocalId>,
+	/// The lengths that test an index counted from the end, by the local with the opposite number.
+	lowest: HashMap<LocalId, LocalId>,
+	/// The locals that the code gives to something else than a comparison or a calculation.
+	given: HashSet<LocalId>,
+	/// The data of the errors that no handler looks at.
+	ignored: HashSet<LocalId>,
 	definitions: Vec<Definition<'a>>,
 	/// How many times the code names what a built-in that changes a collection gives back.
 	results: HashMap<LocalId, usize>,
@@ -110,8 +112,9 @@ impl<'a> Code<'a> {
 			shared: HashSet::default(),
 			names: vec![None; function.locals.len()],
 			bounds: HashMap::default(),
-			tests: HashSet::default(),
-			counts: HashSet::default(),
+			lowest: HashMap::default(),
+			given: HashSet::default(),
+			ignored: HashSet::default(),
 			definitions: vec![Definition::None; function.locals.len()],
 			results: HashMap::default(),
 		};
@@ -130,7 +133,44 @@ impl<'a> Code<'a> {
 			code.note(statement, &moved);
 		}
 		code.count_results();
+		if !code.bounds.is_empty() {
+			code.note_ignored(&function.body, false);
+		}
 		code
+	}
+
+	fn note_ignored(&mut self, block: &Block, is_ignored: bool) {
+		for statement in &block.statements {
+			match statement {
+				Statement::If {
+					then_block,
+					else_block,
+					..
+				} => {
+					self.note_ignored(then_block, is_ignored);
+					self.note_ignored(else_block, is_ignored);
+				}
+				Statement::Loop { body, .. } => self.note_ignored(body, is_ignored),
+				Statement::Catch {
+					body,
+					error,
+					handler,
+				} => {
+					let mut is_named = false;
+					let mut code = handler.clone();
+					code.each_local(&mut |local| is_named |= local == error);
+					self.note_ignored(body, !is_named);
+					self.note_ignored(handler, is_ignored);
+				}
+				Statement::Throw(error) if is_ignored => {
+					let error = error.place().and_then(|place| self.definition(place.local));
+					if let Some(Value::Tag(_, Some(data))) = error {
+						self.ignored.extend(data.place().map(|place| place.local));
+					}
+				}
+				_ => {}
+			}
+		}
 	}
 
 	fn count_results(&mut self) {
@@ -228,20 +268,18 @@ impl<'a> Code<'a> {
 			} if place.value_type(self.function) != Some(&Type::String) => {
 				self.bounds.insert(target, place);
 			}
-			Value::Binary {
-				operator,
-				left,
-				right,
+			Value::Unary {
+				operator: UnaryOperator::Negate,
+				operand: Operand::Place(length),
 				..
-			} => {
-				let used = match compares(*operator) {
-					true => &mut self.tests,
-					false => &mut self.counts,
-				};
-				let named = [left, right].into_iter().filter_map(Operand::place);
-				used.extend(named.map(|place| place.local));
+			} if self.bounds.contains_key(&length.local) => {
+				self.lowest.insert(target, length.local);
 			}
-			_ => {}
+			Value::Record(_) => {}
+			_ => {
+				let given = value.inputs().iter().filter_map(Operand::place);
+				self.given.extend(given.map(|place| place.local));
+			}
 		}
 	}
 

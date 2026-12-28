@@ -493,6 +493,8 @@ Each test of a file makes the module values again, for the same functions. So th
 | Uses a value or a field | This value or this field |
 | Uses `names.length` | `length` |
 | Tests an index, or searches a key | Whether this item is there: `present` |
+| Tests an index that [counts from the end](../packages/lowering/tests/reactivity/signed-indices.observed.ir) | `length`. The code tests the sign first when only the run knows it |
+| Gives the length to the error of a missing item | `length`, unless the handler doesn't use its error |
 | Tests `is none`, or the kind of a value | `present` |
 | Goes over a collection, or gives it to a built-in | The whole collection |
 

@@ -366,7 +366,7 @@ impl<'a> Sources<'a> {
 
 	fn access(&mut self, id: FunctionId, access: Access, edges: &mut Vec<Edge>) {
 		match access {
-			Access::Read(part) => self.read(id, &part),
+			Access::Read(part) | Access::ReadFromEnd(part, _) => self.read(id, &part),
 			Access::Store(part) => self.change(id, &part),
 			Access::Lend(part, receiver) => {
 				let name = match receiver {

@@ -1,0 +1,105 @@
+-- A block, or its cleanup function, can cancel the task that declared it. This task counts as one
+-- that runs, so its places stay until the end of the turn.
+-- prints: block 0
+-- prints: changes
+-- prints: cleans 0 of the task
+-- prints: block 1
+-- prints: cancels
+-- prints: goes on of the task
+-- prints: cleans 1 of the task
+-- prints: gone of the task
+-- prints: after
+-- prints: block 0
+-- prints: changes
+-- prints: cleans 0 of the task
+-- prints: cancels
+-- prints: goes on of the task
+-- prints: block 1
+-- prints: cleans 1 of the task
+-- prints: gone of the task
+-- prints: after
+file "cancel-from-a-block.fa"
+module 0: { work: Task<Void>? }
+entry main
+
+async function main(): Void {
+	local holder: { work: Task<Void>? } = record(none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	defer_drain()
+	call try(1, 100)
+	call try(100, 0)
+}
+
+async function try(in_block: Int53, in_cleanup: Int53): Void {
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local work: Task<Void> = start observe(borrow(number), %number, in_block, in_cleanup)
+	mut held: { work: Task<Void>? } = module 0
+	held.work = move(work)
+	call task.yield()
+	call console.log("changes")
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("after")
+}
+
+async function observe(mut number: Int53, %number: Source, in_block: Int53, in_cleanup: Int53): Void {
+	local label: String = concatenate("of the", " task")
+	defer_drop(label, gone)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%0), borrow(label), in_block, in_cleanup)
+	call observer.watch(log, move(%1))
+	call time.sleep(1000000)
+}
+
+function run(number: Int53, %number: Source, mut label: String, in_block: Int53, in_cleanup: Int53): Function<(): Void>? {
+	read(%number)
+	call console.log("block", number)
+	call cancel_at(number, in_block, label)
+	local cleanup: Function<(): Void> = closure clean(number, borrow(label), in_cleanup)
+	return move(cleanup)
+}
+
+function clean(number: Int53, label: String, in_cleanup: Int53): Void {
+	call console.log("cleans", number, label)
+	call cancel_at(number, in_cleanup, label)
+}
+
+function cancel_at(number: Int53, expected: Int53, label: String): Void {
+	local cancels: Boolean = equal(number, expected)
+	if cancels {
+		call console.log("cancels")
+		call cancel_held()
+		call console.log("goes on", label)
+	}
+}
+
+function cancel_held(): Void {
+	mut holder: { work: Task<Void>? } = module 0
+	finalize(holder.work, cancel_optional)
+	holder.work = none
+}
+
+function gone(label: String): Void {
+	call console.log("gone", label)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function end_holder(value: { work: Task<Void>? }): Void {
+	call cancel_optional(value.work)
+}
+
+function cancel_optional(value: Task<Void>?): Void {
+	local found: Boolean = is(value, Task<Void>)
+	if found {
+		borrow work: Task<Void> = value
+		call task.cancel(work)
+	}
+}

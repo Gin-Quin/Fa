@@ -1,0 +1,94 @@
+-- The cancellation of a task ends its block, then the tasks that the run started. The one that
+-- asked for it goes on to its next wait, and the one that has not begun never runs.
+-- prints: block
+-- prints: tick 0
+-- prints: tick 1
+-- prints: cancels
+-- prints: cleans
+-- prints: gone 0
+-- prints: left
+-- prints: goes on
+-- prints: gone 1
+-- prints: ends
+file "cancelled-run.fa"
+module 0: { work: Task<Void>? }
+entry main
+
+async function main(): Void {
+	local holder: { work: Task<Void>? } = record(none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	defer_drain()
+	local work: Task<Void> = start observe()
+	mut held: { work: Task<Void>? } = module 0
+	held.work = move(work)
+	call task.yield()
+	call console.log("ends")
+}
+
+async function observe(): Void {
+	local label: Int53 = 0
+	defer_drop(label, left)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	call observer.watch(log, move(%0))
+	call time.sleep(1000000)
+}
+
+function run(): Function<(): Void>? {
+	call console.log("block")
+	start tick(0)
+	start tick(1)
+	start tick(2)
+	local cleanup: Function<(): Void> = closure clean()
+	return move(cleanup)
+}
+
+async function tick(number: Int53): Void {
+	local label: Int53 = number
+	defer_drop(label, gone)
+	call console.log("tick", number)
+	local cancels: Boolean = equal(number, 1)
+	if cancels {
+		call console.log("cancels")
+		call cancel_held()
+		call console.log("goes on")
+	}
+	call time.sleep(1000000)
+	call console.log("never")
+}
+
+function cancel_held(): Void {
+	mut holder: { work: Task<Void>? } = module 0
+	finalize(holder.work, cancel_optional)
+	holder.work = none
+}
+
+function clean(): Void {
+	call console.log("cleans")
+}
+
+function gone(number: Int53): Void {
+	call console.log("gone", number)
+}
+
+function left(number: Int53): Void {
+	call console.log("left")
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function end_holder(value: { work: Task<Void>? }): Void {
+	call cancel_optional(value.work)
+}
+
+function cancel_optional(value: Task<Void>?): Void {
+	local found: Boolean = is(value, Task<Void>)
+	if found {
+		borrow work: Task<Void> = value
+		call task.cancel(work)
+	}
+}

@@ -1,0 +1,61 @@
+-- A block that a loop declares ends with its round, whatever ends this round. Its code reads the
+-- places of this round.
+-- prints: block 0 0
+-- prints: cleans 0
+-- prints: block 0 1
+-- prints: cleans 0
+-- prints: block 1 1
+-- prints: cleans 1
+-- prints: block 2 1
+-- prints: cleans 2
+-- prints: block 2 2
+-- prints: cleans 2
+-- prints: ends
+file "blocks-in-a-loop.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local next: Int53 = 0
+	loop @0 {
+		local round: Int53 = next
+		next = add(next, 1) or stop "integer overflow" at 5:1
+		local log: Observer = observer()
+		defer_drop(log, end)
+		local %0: Source = source(%number)
+		local %1: Function<(): Function<(): Void>?> = closure run(borrow(round), borrow(number), move(%0))
+		call observer.watch(log, move(%1))
+		local skips: Boolean = equal(round, 1)
+		if skips {
+			continue @0
+		}
+		change(%number)
+		number = add(number, 1) or stop "integer overflow" at 6:1
+		call task.yield()
+		local last: Boolean = equal(round, 2)
+		if last {
+			break @0
+		}
+	}
+	change(%number)
+	number = 10
+	call task.yield()
+	call console.log("ends")
+}
+
+function run(round: Int53, number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("block", round, number)
+	local cleanup: Function<(): Void> = closure clean(round)
+	return move(cleanup)
+}
+
+function clean(round: Int53): Void {
+	call console.log("cleans", round)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

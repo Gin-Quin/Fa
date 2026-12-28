@@ -1,0 +1,110 @@
+-- A cleanup function can end another observer, even a pending one, and its own. The tasks of a run
+-- are cancelled after its cleanup function.
+-- prints: first 0
+-- prints: second 0
+-- prints: tick 0
+-- prints: changes
+-- prints: cleans the first 0
+-- prints: cleans the second 0
+-- prints: cleaned
+-- prints: gone 0
+-- prints: first 1
+-- prints: tick 1
+-- prints: changes
+-- prints: cleans the first 1
+-- prints: cleaned
+-- prints: gone 1
+-- prints: after
+file "end-in-a-cleanup.fa"
+module 0: { first: Observer?, second: Observer? }
+entry main
+
+async function main(): Void {
+	local holder: { first: Observer?, second: Observer? } = record(none, none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	defer_drain()
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local first: Observer = observer()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run_first(borrow(number), move(%0))
+	call observer.watch(first, move(%1))
+	mut held: { first: Observer?, second: Observer? } = module 0
+	held.first = move(first)
+	local second: Observer = observer()
+	local %2: Source = source(%number)
+	local %3: Function<(): Function<(): Void>?> = closure run_second(borrow(number), move(%2))
+	call observer.watch(second, move(%3))
+	held.second = move(second)
+	call task.yield()
+	call console.log("changes")
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("changes")
+	change(%number)
+	number = 2
+	call task.yield()
+	call console.log("after")
+	change(%number)
+	number = 3
+	call task.yield()
+}
+
+function run_first(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("first", number)
+	start tick(number)
+	local cleanup: Function<(): Void> = closure clean_first(number)
+	return move(cleanup)
+}
+
+function run_second(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("second", number)
+	local cleanup: Function<(): Void> = closure clean_second(number)
+	return move(cleanup)
+}
+
+function clean_first(number: Int53): Void {
+	call console.log("cleans the first", number)
+	mut holder: { first: Observer?, second: Observer? } = module 0
+	local first_time: Boolean = equal(number, 0)
+	if first_time {
+		finalize(holder.second, end_optional)
+		holder.second = none
+	} else {
+		finalize(holder.first, end_optional)
+		holder.first = none
+	}
+	call console.log("cleaned")
+}
+
+function clean_second(number: Int53): Void {
+	call console.log("cleans the second", number)
+}
+
+async function tick(number: Int53): Void {
+	local label: Int53 = number
+	defer_drop(label, gone)
+	call console.log("tick", number)
+	call time.sleep(1000000)
+}
+
+function gone(number: Int53): Void {
+	call console.log("gone", number)
+}
+
+function end_holder(value: { first: Observer?, second: Observer? }): Void {
+	call end_optional(value.first)
+	call end_optional(value.second)
+}
+
+function end_optional(value: Observer?): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.end(log)
+	}
+}

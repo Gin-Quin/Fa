@@ -1,0 +1,72 @@
+-- A thousand blocks read one place. Each change makes all of them run, in the order of their
+-- declarations.
+-- prints: declared 1000
+-- prints: changed 2000
+-- prints: ended 2000
+file "many-observers.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local runs: Int53 = 0
+	local previous: Int53 = -1
+	call observe(borrow(number), %number, borrow(runs), borrow(previous))
+	change(%number)
+	number = 3
+	call task.yield()
+	call console.log("ended", runs)
+}
+
+async function observe(mut number: Int53, %number: Source, mut runs: Int53, mut previous: Int53): Void {
+	local logs: Array<Observer> = array()
+	defer_drop(logs, end_list)
+	local position: Int53 = 0
+	loop @0 {
+		local done: Boolean = equal(position, 1000)
+		if done {
+			break @0
+		}
+		local log: Observer = observer()
+		local %0: Source = source(%number)
+		local %1: Function<(): Function<(): Void>?> = closure count(position, borrow(number), move(%0), borrow(runs), borrow(previous))
+		call observer.watch(log, move(%1))
+		call array.push(logs, move(log))
+		position = add(position, 1) or stop "integer overflow" at 5:1
+	}
+	call console.log("declared", runs)
+	previous = -1
+	change(%number)
+	number = 1
+	change(%number)
+	number = 2
+	call task.yield()
+	call console.log("changed", runs)
+}
+
+function count(position: Int53, number: Int53, %number: Source, mut runs: Int53, mut previous: Int53): Function<(): Void>? {
+	read(%number)
+	local expected: Int53 = subtract(position, 1) or stop "integer overflow" at 5:1
+	local is_next: Boolean = equal(previous, expected)
+	if is_next {
+	} else {
+		call console.log("block", position, "after", previous, number)
+	}
+	previous = position
+	runs = add(runs, 1) or stop "integer overflow" at 6:1
+	return none
+}
+
+function end_list(value: Array<Observer>): Void {
+	local position: Int53 = 0
+	local count: Int53 = length(value)
+	loop @0 {
+		local done: Boolean = equal(position, count)
+		if done {
+			break @0
+		}
+		call observer.end(value[position])
+		position = add(position, 1) or stop "integer overflow" at 5:1
+	}
+}

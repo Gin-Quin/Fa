@@ -1,0 +1,73 @@
+-- The same number names the same item, whatever its type.
+-- prints: one
+-- prints: minus one
+-- prints: large
+-- prints: -- a byte
+-- prints: one
+-- prints: -- a wide one
+-- prints: one
+-- prints: -- the last byte
+-- prints: -- minus one
+-- prints: minus one
+-- prints: -- the large one
+-- prints: large
+-- prints: -- beside it
+file "integer-items.fa"
+entry main
+
+async function main(): Void {
+	local items: Source = source()
+	local large: Int128 = 170141183460469231731687303715884105727
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %0: Source = source(items, items, item(1))
+	local %1: Function<(): Function<(): Void>?> = closure note("one", move(%0))
+	call observer.watch(first, move(%1))
+	local second: Observer = observer()
+	defer_drop(second, end)
+	defer_drain()
+	local %2: Source = source(items, items, item(-1))
+	local %3: Function<(): Function<(): Void>?> = closure note("minus one", move(%2))
+	call observer.watch(second, move(%3))
+	local third: Observer = observer()
+	defer_drop(third, end)
+	defer_drain()
+	local %4: Source = source(items, items, item(large))
+	local %5: Function<(): Function<(): Void>?> = closure note("large", move(%4))
+	call observer.watch(third, move(%5))
+	call console.log("-- a byte")
+	local byte: UInt8 = 1
+	change(items, items, item(byte))
+	call task.yield()
+	call console.log("-- a wide one")
+	local wide: UInt128 = 1
+	change(items, items, item(wide))
+	call task.yield()
+	call console.log("-- the last byte")
+	byte = 255
+	change(items, items, item(byte))
+	call task.yield()
+	call console.log("-- minus one")
+	local small: Int8 = -1
+	change(items, items, item(small))
+	call task.yield()
+	call console.log("-- the large one")
+	wide = 170141183460469231731687303715884105727
+	change(items, items, item(wide))
+	call task.yield()
+	call console.log("-- beside it")
+	wide = 170141183460469231731687303715884105728
+	change(items, items, item(wide))
+	call task.yield()
+}
+
+function note(label: String, part: Source): Function<(): Void>? {
+	read(part)
+	call console.log(label)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

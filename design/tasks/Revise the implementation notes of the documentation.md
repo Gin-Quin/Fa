@@ -17,6 +17,7 @@ Review each `:::implementation` section as its [language level](../compiler-arch
 - [Level 2](Review%20level%202%20diagnostics%20and%20implementation%20notes.md) covers modules, generics, methods, function values, patterns, collections and project commands.
 - [Level 3](Review%20level%203%20diagnostics%20and%20implementation%20notes.md) covers ownership, references, effects, requirements, destruction and recursive types.
 - [Level 5](Implement%20language%20level%205.md) covers async functions, tasks and cancellation. The notes about threads describe level 7.
+- [Level 6](Implement%20language%20level%206.md) covers reactivity. The notes about components wait for [their task](Implement%20components.md).
 
 ## Acceptance
 

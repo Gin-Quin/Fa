@@ -167,7 +167,7 @@ just test
 
 ## Browsing tasks
 
-The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 4, the native engine, is complete, and so are the [incremental builds](design/incremental-compilation.md) in one process. [Level 5](design/tasks/Implement%20language%20level%205.md) comes next. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
+The [rebuild](design/compiler-architecture.md) proceeds one language level at a time. Level 4, the native engine, is complete, and so are the [incremental builds](design/incremental-compilation.md) in one process. [Tasks](design/tasks/Implement%20language%20level%205.md) and [reactivity](design/tasks/Implement%20language%20level%206.md) run on every engine, and [components](design/tasks/Implement%20components.md) come next. Each [task note](design/tasks/) holds one action, its priority and its direct prerequisites.
 
 | Find | Command |
 | --- | --- |

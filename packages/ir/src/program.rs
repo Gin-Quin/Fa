@@ -1767,6 +1767,15 @@ impl Call {
 	}
 }
 
+/// The code that a statement gives to an observer.
+pub struct Observation<'a> {
+	pub observer: &'a Place,
+	/// The local that holds the code.
+	pub code: LocalId,
+	/// Whether the code computes a `derived` value.
+	pub is_derived: bool,
+}
+
 /// A scope: the locals declared in a block live until it ends.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Block {
@@ -1913,6 +1922,23 @@ impl Statement {
 			Self::Throw(operand) | Self::Return(Some(operand)) => std::slice::from_ref(operand),
 			_ => &[],
 		}
+	}
+
+	pub fn observation(&self) -> Option<Observation<'_>> {
+		let call = self.call()?;
+		let is_derived = match call.callee {
+			Callee::Builtin(Builtin::ObserverWatch) => false,
+			Callee::Builtin(Builtin::ObserverDerive) => true,
+			_ => return None,
+		};
+		let [observer, code] = call.arguments.as_slice() else {
+			return None;
+		};
+		Some(Observation {
+			observer: observer.place()?,
+			code: code.place()?.local,
+			is_derived,
+		})
 	}
 
 	/// Like a call, a start is a statement or the whole right side of one.

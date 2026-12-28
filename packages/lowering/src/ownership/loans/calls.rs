@@ -15,7 +15,7 @@ use super::{Access, Loan, Loans, Problem, Refusal};
 
 impl<'ir> Walk<'_, 'ir> {
 	/// The task or the observer uses the place of the operand, with the handles inside it. A task
-	/// can change some parts of it.
+	/// can change some parts of it, and compute a derived value again.
 	fn lend(&mut self, here: Point, operand: &Operand, changes: Changes, state: &State) -> Loans {
 		let mut loans = self.held(operand, state);
 		let access = match changes {
@@ -23,11 +23,18 @@ impl<'ir> Walk<'_, 'ir> {
 			_ => Access::Read,
 		};
 		for place in lent(operand) {
-			let used = (self.code.spot(place), access);
-			self.share(here, &used.0, access);
+			let spot = self.code.spot(place);
+			self.share(here, &spot, access);
+			let mut used = vec![(spot.clone(), access)];
+			if access == Access::Follow {
+				used.extend(self.bounds(place).map(|bounds| (bounds, access)));
+			} else {
+				let sources = self.sources(spot.root, state).into_iter();
+				used.extend(sources.map(|source| (source, access)));
+			}
 			let changed = self.changed(place, changes);
-			let spots = iter::once(used).chain(changed.map(|spot| (spot, Access::Change)));
-			loans.extend(spots.map(|(spot, access)| {
+			used.extend(changed.map(|spot| (spot, Access::Change)));
+			loans.extend(used.into_iter().map(|(spot, access)| {
 				let loan = Loan::Place {
 					spot,
 					access,
@@ -37,6 +44,12 @@ impl<'ir> Walk<'_, 'ir> {
 			}));
 		}
 		loans
+	}
+
+	/// The local whose slice an observer follows: it reads the bounds there, and a task has its own.
+	fn bounds(&self, place: &Place) -> Option<Spot> {
+		let is_slice = self.code.is_slice(place);
+		is_slice.then(|| Spot::whole(Root::Local(place.local)))
 	}
 
 	/// The task or the observer can call the function: it uses the places that the function
@@ -127,7 +140,6 @@ impl<'ir> Walk<'_, 'ir> {
 			let is_same = given == Some(expected);
 			let is_lent_itself = !matches!(argument, Operand::Gather(_))
 				&& given.is_some_and(|given| given.alternatives().contains(expected));
-			let spot = self.code.spot(place).join(&spot.path, is_same);
 			if !is_same && !is_lent_itself {
 				self.refusals.push(Refusal {
 					problem: Problem::Converted,
@@ -137,14 +149,19 @@ impl<'ir> Walk<'_, 'ir> {
 					access,
 					began: here,
 				});
+				continue;
 			}
-			self.share(here, &spot, access);
-			let loan = Loan::Place {
-				spot,
-				access,
-				by_name: false,
-			};
-			loans.insert(loan, here);
+			let given_spot = self.code.given(place, expected).join(spot);
+			self.share(here, &given_spot, access);
+			let bounds = (access == Access::Follow).then(|| self.bounds(place));
+			for spot in iter::once(given_spot).chain(bounds.flatten()) {
+				let loan = Loan::Place {
+					spot,
+					access,
+					by_name: false,
+				};
+				loans.insert(loan, here);
+			}
 		}
 		Some(loans)
 	}
@@ -266,10 +283,12 @@ impl<'ir> Walk<'_, 'ir> {
 			}
 			return self.held(&call.arguments[0], state);
 		}
-		let gives_handle = matches!(
-			receiver.value_type(self.code.function).map(Type::unfold),
-			Some(Type::Task(task)) if handles(&task.result) > 0
-		);
+		let result = match receiver.value_type(self.code.function).map(Type::unfold) {
+			Some(Type::Task(task)) => Some(&task.result),
+			_ => None,
+		};
+		let gives_handle = result.is_some_and(|result| handles(result) > 0);
+		let gives_task = result.is_some_and(Type::holds_task);
 		match builtin {
 			Builtin::ObserverWatch | Builtin::ObserverDerive => {
 				self.observe(here, receiver, &call.arguments[1], state);
@@ -282,8 +301,13 @@ impl<'ir> Walk<'_, 'ir> {
 				Loans::new()
 			}
 			Builtin::TaskResult if gives_handle => {
-				let loans = self.held(&call.arguments[0], state);
+				let mut loans = self.held(&call.arguments[0], state);
 				self.release(receiver, state);
+				// The task has ended: its places are free again, except those of its result.
+				if !gives_task {
+					let is_free = |loan: &Loan| matches!(loan, Loan::Place { access, .. } if *access != Access::Follow);
+					loans.retain(|loan, _| !is_free(loan));
+				}
 				loans
 			}
 			_ => Loans::new(),

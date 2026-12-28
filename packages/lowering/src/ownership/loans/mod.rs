@@ -13,7 +13,7 @@ mod walk;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_checker::{Diagnostic, SourceMap};
-use fa_ir::{Builtin, Callee, LocalId, Program, Reference, Statement};
+use fa_ir::{LocalId, Program, Reference};
 
 use super::flow::Point;
 use super::notes::Site;
@@ -80,6 +80,8 @@ enum Problem {
 	Failing,
 	/// Other tasks can change this value of a module while the task uses it.
 	Shared,
+	/// A change above the place can take it away while an observer follows it.
+	Removed,
 }
 
 struct Refusal {
@@ -101,7 +103,8 @@ pub(crate) fn check(
 	map: &SourceMap,
 ) -> Result<(), Vec<Diagnostic>> {
 	let mut statements = (program.functions.iter()).flat_map(|f| f.body.all_statements());
-	if !statements.any(|statement| statement.start().is_some() || observes(statement)) {
+	if !statements.any(|statement| statement.start().is_some() || statement.observation().is_some())
+	{
 		return Ok(());
 	}
 	let codes: Vec<_> = (program.functions.iter())
@@ -118,49 +121,48 @@ pub(crate) fn check(
 	let mut summaries = vec![Summary::default(); codes.len()];
 	let mut refusals: Vec<_> = codes.iter().map(|_| Vec::new()).collect();
 	let mut pending: BTreeSet<_> = (0..codes.len()).collect();
-	while let Some(function) = pending.pop_first() {
-		let (summary, found) = Walk::run(&codes[function], &summaries);
-		refusals[function] = found;
-		if summary.started != summaries[function].started {
-			// A function that is called through a value has callers that nothing lists.
-			pending.extend(0..codes.len());
-		}
-		if summary != summaries[function] {
-			summaries[function] = summary;
-			pending.extend(&callers[function]);
+	while !pending.is_empty() {
+		// A closure comes after the function that creates it, which waits for the next round.
+		for function in std::mem::take(&mut pending).into_iter().rev() {
+			let (summary, found) = Walk::run(&codes[function], &summaries);
+			refusals[function] = found;
+			if summary.started != summaries[function].started {
+				// A function that is called through a value has callers that nothing lists.
+				pending.extend(0..codes.len());
+			}
+			if summary != summaries[function] {
+				summaries[function] = summary;
+				pending.extend(&callers[function]);
+			}
 		}
 	}
 	for (function, refusals) in refusals.iter_mut().enumerate() {
-		refusals.retain(|refusal| {
-			refusal.problem != Problem::Shared || is_changed(&codes, &summaries, function, refusal)
-		});
+		refusals.retain(|refusal| is_certain(&codes, &summaries, function, refusal));
 	}
 	report::errors(&codes, &refusals, sites, map)
 }
 
-/// Whether the statement gives its code to an observer.
-fn observes(statement: &Statement) -> bool {
-	let callee = statement.call().map(|call| call.callee);
-	matches!(
-		callee,
-		Some(Callee::Builtin(
-			Builtin::ObserverWatch | Builtin::ObserverDerive
-		))
-	)
-}
-
-/// Whether the code of another task can change the value of a module that the refusal names. The
-/// entry runs once, so its own changes are in the order of its statements.
-fn is_changed(
+/// Whether some code changes the value of a module that the refusal names. The entry runs once, so
+/// for a task its own changes are in the order of its statements.
+fn is_certain(
 	codes: &[Code<'_>],
 	summaries: &[Summary],
 	function: usize,
 	refusal: &Refusal,
 ) -> bool {
-	let module = (refusal.spot.as_ref()).and_then(|spot| codes[function].module(spot.root));
+	let (Problem::Shared | Problem::Removed, Some(spot)) = (refusal.problem, &refusal.spot) else {
+		return true;
+	};
+	let Some(module) = codes[function].module(spot.root) else {
+		return true;
+	};
 	(codes.iter().zip(summaries).enumerate()).any(|(other, (code, summary))| {
-		let is_entry = code.exposes_modules();
-		(other != function || !is_entry)
-			&& (summary.changes.iter()).any(|spot| code.module(spot.root) == module)
+		let is_own = other == function && code.exposes_modules();
+		(summary.changes.iter())
+			.filter(|change| code.module(change.root) == Some(module))
+			.any(|change| match refusal.problem {
+				Problem::Shared => !is_own,
+				_ => change.removes(spot),
+			})
 	})
 }

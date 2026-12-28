@@ -687,8 +687,12 @@ impl Builder<'_> {
 		for statement in &block.statements {
 			let start = self.block.statements.len();
 			if let checked::Statement::Declare { local, value } = statement
-				&& let Some(place) = self.bound_place(block, *local, value)
-			{
+				&& let Some(place) = {
+					let previous = self.notes.enter(self.context.types, value);
+					let place = self.bound_place(block, *local, value);
+					self.notes.leave(previous);
+					place
+				} {
 				self.bindings.insert(*local, place);
 			} else {
 				self.statement(statement);

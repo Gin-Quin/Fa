@@ -5,7 +5,7 @@ use fa_ir::{Callee, FunctionId, LocalId, Operand, Ownership, Place, Statement, V
 use super::super::flow::Point;
 use super::super::{places, value};
 use super::calls::lent;
-use super::code::{Root, Spot};
+use super::code::{Root, Spot, Step};
 use super::walk::{State, Walk};
 use super::{Access, Loan, Problem, Refusal};
 
@@ -40,13 +40,11 @@ impl Walk<'_, '_> {
 		let parts = match changes {
 			Changes::Of(function, position) => {
 				let expected = &self.code.program.function(function).locals[position].value_type;
-				let is_same = place.value_type(self.code.function) == Some(expected);
+				let given = self.code.given(place, expected);
 				let parameter = Root::Local(LocalId(position as u32));
 				let changes = self.summaries[function.index()].changes.iter();
 				let changes = changes.filter(|spot| spot.root == parameter);
-				changes
-					.map(|spot| lent.clone().join(&spot.path, is_same))
-					.collect()
+				changes.map(|spot| given.clone().join(spot)).collect()
 			}
 			_ => Vec::new(),
 		};
@@ -58,7 +56,18 @@ impl Walk<'_, '_> {
 		if state.is_empty() {
 			return;
 		}
-		let accesses = self.accesses(statement);
+		let mut accesses = self.accesses(statement);
+		if accesses.is_empty() {
+			return;
+		}
+		// Who has a derived value with its observer can compute it again.
+		let value = Step::Field(0);
+		let computed = accesses
+			.iter()
+			.filter(|(spot, ..)| spot.path.first() != Some(&value));
+		let sources = computed.flat_map(|(spot, ..)| self.sources(spot.root, state));
+		let sources: Vec<_> = sources.map(|source| (source, Act::Read, None)).collect();
+		accesses.extend(sources);
 		for (loan, &began) in state.values().flatten() {
 			let Loan::Place { spot, access, .. } = loan else {
 				continue;
@@ -89,6 +98,22 @@ impl Walk<'_, '_> {
 				});
 			}
 		}
+	}
+
+	/// The places of this function that a derived value reads. One that comes from the code around
+	/// the function can read any of its captures.
+	pub fn sources(&self, value: Root, state: &State) -> Vec<Spot> {
+		if !self.code.is_derived(value) {
+			return Vec::new();
+		}
+		let loans = state.get(&Some(value)).into_iter().flatten();
+		let sources = loans.flat_map(|(loan, _)| match loan {
+			Loan::Place { spot, .. } => vec![spot.clone()],
+			Loan::Held(_) => (0..self.code.function.parameter_count as u32)
+				.map(|parameter| Spot::whole(Root::Local(LocalId(parameter))))
+				.collect(),
+		});
+		sources.collect()
 	}
 
 	/// The places that the statement uses, what it does with them, and the input that names each

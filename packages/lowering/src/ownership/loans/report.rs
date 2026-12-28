@@ -3,11 +3,11 @@
 use std::collections::HashSet;
 
 use fa_checker::{Diagnostic, SourceMap, codes};
-use fa_ir::{Builtin, Callee, PathStep, Place, Statement};
+use fa_ir::{PathStep, Place};
 
 use super::super::notes::Site;
 use super::super::places;
-use super::code::{Code, Root, Spot};
+use super::code::{Code, Root, Spot, Step};
 use super::{Access, Problem, Refusal};
 
 pub(super) fn errors(
@@ -55,7 +55,8 @@ fn error(
 	let name = name.filter(|name| name != places::UNNAMED);
 	let place = name.map(|name| format!("`{name}`"));
 	let is_followed = refusal.access == Access::Follow;
-	let is_derived = is_derive(code.flow.steps[refusal.began]);
+	let observation = code.flow.steps[refusal.began].observation();
+	let is_derived = observation.is_some_and(|observation| observation.is_derived);
 	let observer = match is_derived {
 		true => "`derived` value",
 		false => "`watch` block",
@@ -86,6 +87,22 @@ fn error(
 				),
 				None => format!(
 					"This {observer} reads a value that ends with the statement. Declare the value first with `let`"
+				),
+			};
+			(codes::OBSERVER_ESCAPE, message)
+		}
+		Problem::Removed => {
+			let is_derived = refusal
+				.spot
+				.as_ref()
+				.is_some_and(|spot| code.is_derived(spot.root));
+			let place = place.unwrap_or("this value".to_owned());
+			let message = match is_derived {
+				true => format!(
+					"This `watch` block would keep the present value of {place}, which is computed again after a change. Read {place} inside the block, or give a function that reads it"
+				),
+				false => format!(
+					"This `watch` block reads a part of {place}, which a change of {place} can take away. Give the whole value, and select the part inside the block"
 				),
 			};
 			(codes::OBSERVER_ESCAPE, message)
@@ -148,6 +165,7 @@ fn error(
 		Problem::Copied => (used, began, "It reads the value here"),
 		Problem::Used if is_followed => (used, began, "It reads the value here"),
 		Problem::Outlived if is_followed => (began, used, "Its subscription leaves here"),
+		Problem::Removed => (began, used, "This changes the value"),
 		Problem::Used | Problem::Converted | Problem::Failing | Problem::Shared => {
 			(used, began, "The task starts here")
 		}
@@ -159,11 +177,6 @@ fn error(
 		return error;
 	}
 	error.with_related(other, label)
-}
-
-fn is_derive(statement: &Statement) -> bool {
-	let callee = statement.call().map(|call| call.callee);
-	callee == Some(Callee::Builtin(Builtin::ObserverDerive))
 }
 
 fn is_parameter(code: &Code<'_>, refusal: &Refusal) -> bool {
@@ -185,10 +198,10 @@ fn name(codes: &[Code<'_>], code: &Code<'_>, spot: &Spot) -> String {
 			}
 		}
 	};
-	let path = spot
-		.path
-		.iter()
-		.map(|&position| PathStep::Position(position));
+	let path = spot.path.iter().map_while(|step| match step {
+		Step::Field(position) if !code.is_derived(spot.root) => Some(PathStep::Position(*position)),
+		_ => None,
+	});
 	let place = Place {
 		local,
 		path: path.collect(),

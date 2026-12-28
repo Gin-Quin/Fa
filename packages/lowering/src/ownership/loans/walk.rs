@@ -1,15 +1,17 @@
 //! Follows the tasks and the observers of a function through its statements.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use fa_ir::{LocalId, Operand, Place, Statement};
 
 use super::super::flow::Point;
-use super::code::{Code, Root, handles};
+use super::code::{Code, Root, Spot, handles};
 use super::uses::Act;
-use super::{Holder, Loan, Loans, Problem, Refusal, Summary};
+use super::{Access, Holder, Loan, Loans, Problem, Refusal, Summary};
 
-pub(super) type State = BTreeMap<Holder, Loans>;
+/// The loans of the handles that each owner can hold. The statements that change none share it.
+pub(super) type State = Rc<BTreeMap<Holder, Loans>>;
 
 /// Where the loans of a handle go.
 #[derive(Clone, Copy, PartialEq)]
@@ -23,6 +25,8 @@ pub(super) struct Walk<'a, 'ir> {
 	pub summaries: &'a [Summary],
 	pub summary: Summary,
 	pub refusals: Vec<Refusal>,
+	/// The places that the function changes, and where.
+	changes: Vec<(Spot, Point)>,
 }
 
 impl<'a, 'ir> Walk<'a, 'ir> {
@@ -33,8 +37,9 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			summaries,
 			summary: Summary::default(),
 			refusals: Vec::new(),
+			changes: Vec::new(),
 		};
-		walk.changes();
+		walk.find_changes();
 		walk.started_callbacks();
 		if !code.has_handles() && !walk.receives_handles() {
 			return (walk.summary, walk.refusals);
@@ -47,22 +52,48 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 				walk.step(point, state);
 			}
 		}
+		walk.removed_places();
 		(walk.summary, walk.refusals)
 	}
 
-	/// The places of others that the function changes, before any task that it starts and forgets.
-	fn changes(&mut self) {
-		for statement in &self.code.flow.steps {
-			if !matches!(statement, Statement::Start(_)) {
-				for (spot, act, _) in self.accesses(statement) {
-					let is_seen =
-						self.code.is_changeable(spot.root) || self.code.module(spot.root).is_some();
-					if act != Act::Read && is_seen {
-						self.summary.changes.insert(spot);
-					}
+	/// The places that the function changes, before any task that it starts and forgets. The callers
+	/// see those that are not its own.
+	fn find_changes(&mut self) {
+		for (point, statement) in self.code.flow.steps.iter().enumerate() {
+			if matches!(statement, Statement::Start(_)) {
+				continue;
+			}
+			for (spot, act, _) in self.accesses(statement) {
+				if act == Act::Read {
+					continue;
 				}
+				if self.code.is_changeable(spot.root) || self.code.module(spot.root).is_some() {
+					self.summary.changes.insert(spot.clone());
+				}
+				self.changes.push((spot, point));
 			}
 		}
+	}
+
+	/// Keeps the refusals about a part that a change of this function takes away. Those about a
+	/// part of a module value wait for the changes of the other functions.
+	fn removed_places(&mut self) {
+		let (code, changes) = (self.code, &self.changes);
+		self.refusals.retain_mut(|refusal| {
+			let Some(part) = refusal
+				.spot
+				.as_ref()
+				.filter(|_| refusal.problem == Problem::Removed)
+			else {
+				return true;
+			};
+			let mut changes = changes.iter();
+			let removes =
+				|change: &&(Spot, Point)| change.0.root == part.root && change.0.removes(part);
+			let change = changes.find(removes);
+			refusal.point = change.map_or(refusal.began, |&(_, point)| point);
+			change.is_some() || code.module(part.root).is_some()
+		});
 	}
 
 	/// Whether a callee can leave a handle in a value of a module.
@@ -87,8 +118,8 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		let Some(first) = code.flow.first else {
 			return states;
 		};
-		states[first] = Some(held.collect());
-		let mut pending = std::collections::BTreeSet::from([first]);
+		states[first] = Some(Rc::new(held.collect()));
+		let mut pending = BTreeSet::from([first]);
 		while let Some(point) = pending.pop_first() {
 			let state = states[point].clone().expect("a reached statement");
 			let [success, failure] = self.step(point, state);
@@ -105,21 +136,32 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	}
 
 	/// Adds the handles that reach a statement. A local that its block drops holds none.
-	fn join(&self, point: Point, known: &mut Option<State>, state: State) -> bool {
-		let mut is_new = known.is_none();
-		let known = known.get_or_insert_default();
-		for (holder, loans) in state {
-			if let Some(Root::Local(local)) = holder
-				&& !self.code.exists_at(local, point)
-			{
-				continue;
-			}
-			let kept = known.entry(holder).or_default();
-			for (loan, began) in loans {
-				kept.entry(loan).or_insert_with(|| {
+	fn join(&self, point: Point, known: &mut Option<State>, mut state: State) -> bool {
+		let exists = |holder: &Holder| match holder {
+			Some(Root::Local(local)) => self.code.exists_at(*local, point),
+			_ => true,
+		};
+		if !state.keys().all(exists) {
+			Rc::make_mut(&mut state).retain(|holder, _| exists(holder));
+		}
+		let Some(known) = known else {
+			*known = Some(state);
+			return true;
+		};
+		if Rc::ptr_eq(known, &state) {
+			return false;
+		}
+		let mut is_new = false;
+		for (holder, loans) in state.iter() {
+			for (loan, &began) in loans {
+				if known
+					.get(holder)
+					.is_none_or(|loans| !loans.contains_key(loan))
+				{
+					let kept = Rc::make_mut(known).entry(*holder).or_default();
+					kept.insert(loan.clone(), began);
 					is_new = true;
-					began
-				});
+				}
 			}
 		}
 		is_new
@@ -150,7 +192,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		match statement {
 			Statement::Declare { local, .. } if self.code.is_owner(*local) => {
 				let holder = Some(Root::Local(*local));
-				state.remove(&holder);
+				remove(&mut state, &holder);
 				if handles(&self.code.function.local(*local).value_type) > 0 {
 					self.keep(here, Destination::Holder(holder), loans, &mut state);
 				}
@@ -169,7 +211,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 				self.keep(here, Destination::Holder(None), loans, &mut state);
 			}
 			Statement::Drop { local, .. } => {
-				state.remove(&Some(Root::Local(*local)));
+				remove(&mut state, &Some(Root::Local(*local)));
 			}
 			Statement::Finalize { place, .. } => self.release(place, &mut state),
 			_ => {}
@@ -187,7 +229,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		if self.place_handles(place) > 0
 			&& (spot.is_whole() || handles(self.code.root_type(spot.root)) == 1)
 		{
-			state.remove(&Some(spot.root));
+			remove(state, &Some(spot.root));
 		}
 	}
 
@@ -221,10 +263,26 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					access: *access,
 					began,
 				});
-				state.values_mut().for_each(|loans| {
+				for loans in Rc::make_mut(state).values_mut() {
 					loans.remove(&loan);
-				});
+				}
 				continue;
+			}
+			if let Loan::Place {
+				spot,
+				access: Access::Follow,
+				..
+			} = &loan
+				&& spot.can_be_removed()
+			{
+				self.refusals.push(Refusal {
+					problem: Problem::Removed,
+					point: here,
+					input: None,
+					spot: Some(spot.clone()),
+					access: Access::Follow,
+					began,
+				});
 			}
 			let holder = match destination {
 				Destination::Result => {
@@ -241,7 +299,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 				let kept = self.summary.kept.entry(holder).or_default();
 				kept.insert(loan.clone());
 			}
-			let kept = state.entry(holder).or_default();
+			let kept = Rc::make_mut(state).entry(holder).or_default();
 			kept.entry(loan).or_insert(began);
 		}
 	}
@@ -258,5 +316,11 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			Destination::Holder(Some(Root::Local(_))) => !self.code.is_lent(used),
 			Destination::Holder(_) => true,
 		}
+	}
+}
+
+fn remove(state: &mut State, holder: &Holder) {
+	if state.contains_key(holder) {
+		Rc::make_mut(state).remove(holder);
 	}
 }

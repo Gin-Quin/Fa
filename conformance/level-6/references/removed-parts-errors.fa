@@ -1,0 +1,62 @@
+-- A block kept after a call can't follow a part that a change around it takes away.
+type Row = { name: String, state tags: Array<String> }
+type Circle = { points: Array<Integer> }
+type Square = { size: Integer }
+function follow = (row: Row): Subscription => watch { console.log(row.name, row.tags) }
+function list = (items: Array<Integer>): Subscription => watch { console.log(items) }
+function clear = (rows: Array<Row>) mutates rows => rows.clear()
+function change = (rows: Array<Row>): Subscription? mutates rows => {
+	if rows.length is 0 { return none }
+	let block = follow(rows[0]) -- error: REA006
+	clear(rows)
+	block
+}
+async function waits = (rows: Array<Row>): Subscription? => {
+	await Task.yield()
+	if rows.length > 0 { follow(rows[0]) } else { none }
+}
+function items = () => {
+	state rows = [Row { name = "one", tags = [] }]
+	let _item = follow(rows[0])                                      -- error: REA006
+	let _mapped = rows.map((row) => watch { console.log(row.name) }) -- error: REA006
+	rows = []
+}
+async function returned = () => {
+	state rows = [Row { name = "one", tags = [] }]
+	let _waited = await waits(rows) -- error: REA006
+	rows = []
+}
+function values = () => {
+	state numbers: Array<Integer>? = [1]
+	state shape: Circle | Square = Circle { points = [1] }
+	if numbers is not none {
+		let _value = list(numbers) -- error: REA006
+		numbers = none
+	}
+	if shape is Circle {
+		let _alternative = list(shape.points) -- error: REA006
+		shape = Square { size = 1 }
+	}
+}
+function slices = () => {
+	state numbers = [1, 2, 3]
+	use part = numbers[0..2]
+	let _slice = list(part) -- error: REA006
+	numbers.push(4)
+}
+function ended = (numbers: Array<Integer>): Subscription => {
+	if numbers.length > 2 {
+		use part = numbers[0..2]
+		list(part) -- error: REA006
+	} else { list(numbers) }
+}
+state table: Map<String, Row> = []
+use entry = table.getOrInsert("a", Row { name = "a", tags = [] })
+let _entry = follow(entry) -- error: REA006
+function forget = () mutates table => { table.delete("a") }
+items()
+await returned()
+values()
+slices()
+let _ended = ended([1, 2, 3])
+forget()

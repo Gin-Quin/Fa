@@ -1,0 +1,39 @@
+-- A block kept after a call follows a part that no change around it takes away.
+type Row = { name: String, state tags: Array<String> }
+type Page = { title: String, state rows: Array<Row> }
+function follow = (row: Row): Subscription => watch { console.log("{row.name} {row.tags}") }
+function title = (page: Page): Subscription => watch {
+	console.log("{page.title} {page.rows.length}")
+}
+state rows = [Row { name = "one", tags = [] }, Row { name = "two", tags = [] }]
+let _blocks = rows.map((row) => watch { console.log("block {row.name} {row.tags}") })
+let _second = follow(rows[1])
+rows[1].tags.push("a")
+await Task.yield()
+rows[1].tags = ["b", "c"]
+rows[0].tags.push("d")
+await Task.yield()
+async function field = () => {
+	state pages: { first: Page, others: Array<Page> } = {
+		first = Page { title = "home", rows = [] }
+		others = []
+	}
+	let _title = title(pages.first)
+	pages.others.push(Page { title = "about", rows = [] })
+	pages.first.rows.push(Row { name = "three", tags = [] })
+	await Task.yield()
+	pages.first = Page { title = "new", rows = [] }
+	await Task.yield()
+}
+await field()
+-- prints: block one []
+-- prints: block two []
+-- prints: two []
+-- prints: block two ["a"]
+-- prints: two ["a"]
+-- prints: block one ["d"]
+-- prints: block two ["b", "c"]
+-- prints: two ["b", "c"]
+-- prints: home 0
+-- prints: home 1
+-- prints: new 0

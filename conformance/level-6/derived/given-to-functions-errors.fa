@@ -1,0 +1,57 @@
+-- The value of a derived value lasts until the next read after a change: a block kept after a call
+-- can't follow it, and a task that uses it needs the values that it reads.
+type Row = { name: String }
+function follow = (items: Array<Integer>): Subscription => watch { console.log(items) }
+function name = (row: Row): Subscription => watch { console.log(row.name) }
+async function show = (items: Array<Integer>) => {
+	await Task.yield()
+	console.log(items)
+}
+state numbers = [1, 2]
+derived positive = numbers.filter((number) => number > 0)
+let _whole = follow(positive) -- error: REA006
+function parts = () => {
+	state count = 1
+	derived rows = [Row { name = "row {count}" }]
+	derived chosen: Row? = if count > 0 { Row { name = "chosen {count}" } } else { none }
+	if rows.length > 0 {
+		let _item = name(rows[0]) -- error: REA006
+	}
+	if chosen is not none {
+		let _value = name(chosen) -- error: REA006
+	}
+	count += 1
+}
+async function given = () => {
+	state count = 1
+	derived counts = [count]
+	let task = start show(counts)
+	count += 1 -- error: REF013
+	await task
+}
+async function captured = () => {
+	state items = [1]
+	derived large = items.filter((item) => item > 0)
+	let task = start do {
+		await Task.yield()
+		console.log(large)
+	}
+	items.clear() -- error: REF013
+	await task
+}
+async function changed = () => {
+	state items = [1]
+	derived large = items.filter((item) => item > 0)
+	let task = start do {
+		await Task.yield()
+		items.clear()
+	}
+	console.log(large) -- error: REF013
+	await show(large)  -- error: REF013
+	await task
+	console.log(large)
+}
+parts()
+await given()
+await captured()
+await changed()

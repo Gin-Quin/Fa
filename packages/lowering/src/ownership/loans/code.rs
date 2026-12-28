@@ -1,5 +1,5 @@
-//! What the loans of tasks and observers need to know about the code of a function: where each name leads and
-//! how long it lasts.
+//! What the loans of tasks and observers need to know about the code of a function: where each
+//! name leads and how long it lasts.
 
 use fa_ir::{
 	Block, FunctionId, LocalId, ModuleId, Operand, Ownership, PathStep, Place, Program, Statement,
@@ -16,12 +16,19 @@ pub(super) enum Root {
 	Module(ModuleId),
 }
 
-/// An owner, or the fields that lead to a part of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Step {
+	Field(usize),
+	/// An item, or the value of an optional or of another union. A change above can take it away.
+	Content,
+}
+
+/// An owner, or a part of it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Spot {
 	pub root: Root,
-	pub path: Vec<usize>,
-	/// Whether nothing else than fields separates it from its owner.
+	pub path: Vec<Step>,
+	/// Whether it is the place where the path leads, and not some part of this place.
 	is_exact: bool,
 }
 
@@ -39,25 +46,66 @@ impl Spot {
 	}
 
 	pub fn overlaps(&self, other: &Self) -> bool {
-		let shared = self.path.len().min(other.path.len());
-		self.root == other.root && self.path[..shared] == other.path[..shared]
+		self.root == other.root && self.shares(other)
 	}
 
-	/// The same path below it. A value of another type numbers its fields differently.
-	pub fn join(mut self, path: &[usize], same_type: bool) -> Self {
-		self.is_exact &= same_type || path.is_empty();
+	/// Whether both paths can lead to a common part, each one from the same owner.
+	fn shares(&self, other: &Self) -> bool {
+		let mut steps = self.path.iter().zip(&other.path);
+		steps.all(|steps| !matches!(steps, (Step::Field(one), Step::Field(other)) if one != other))
+	}
+
+	/// Whether a change of this part can take away another part of the same owner.
+	pub fn removes(&self, part: &Self) -> bool {
+		let below = part.path.get(self.path.len()..).unwrap_or_default();
+		self.shares(part) && (!part.is_exact || below.contains(&Step::Content))
+	}
+
+	/// Whether a change can take the place away while its owner stays.
+	pub fn can_be_removed(&self) -> bool {
+		!self.is_exact || self.path.contains(&Step::Content)
+	}
+
+	/// The part of this place that has the other path from a place of the same type.
+	pub fn join(mut self, part: &Self) -> Self {
 		if self.is_exact {
-			self.path.extend(path);
+			self.path.extend(&part.path);
+			self.is_exact = part.is_exact;
 		}
 		self
 	}
 
-	fn enter(mut self, steps: &[PathStep]) -> Self {
+	/// This place as the value of another type: a member of the union that it holds, or else a
+	/// value that numbers its fields differently.
+	fn narrow(mut self, from: Option<&Type>, to: &Type) -> Self {
+		if self.is_exact && from != Some(to) {
+			self.is_exact = from.is_some_and(|from| from.alternatives().contains(to));
+			self.path.extend(self.is_exact.then_some(Step::Content));
+		}
+		self
+	}
+
+	fn enter(mut self, ty: &Type, steps: &[PathStep]) -> Self {
+		let mut ty = ty.unfold();
 		for step in steps {
-			match step {
-				PathStep::Position(position) if self.is_exact => self.path.push(*position),
-				_ => self.is_exact = false,
-			}
+			let is_union = matches!(ty, Type::Union(_));
+			let selected = step.resolve(ty).filter(|_| self.is_exact);
+			let part = match step {
+				PathStep::Position(position) => Some(Step::Field(*position)),
+				PathStep::Index(_) | PathStep::Byte(_) | PathStep::View(_) => Some(Step::Content),
+				PathStep::AsArray | PathStep::AsSet | PathStep::AsMap => None,
+				PathStep::Shared { .. } => {
+					self.is_exact = false;
+					break;
+				}
+			};
+			let Some((_, next)) = selected else {
+				self.is_exact = false;
+				break;
+			};
+			self.path.extend(is_union.then_some(Step::Content));
+			self.path.extend(part);
+			ty = next.unfold();
 		}
 		self
 	}
@@ -80,8 +128,11 @@ pub(super) struct Code<'ir> {
 	pub flow: Flow<'ir>,
 	/// The place that each local names.
 	spots: Vec<Spot>,
+	/// Whether each local names a slice: its bounds are its own.
+	slices: Vec<bool>,
 	/// The local of the entry or of a test that holds each value of the modules.
 	exposed: HashMap<ModuleId, LocalId>,
+	modules: HashMap<LocalId, ModuleId>,
 	closures: Vec<Option<Closure<'ir>>>,
 	scopes: Vec<Scope>,
 }
@@ -95,7 +146,9 @@ impl<'ir> Code<'ir> {
 			function,
 			flow: Flow::new(program, function),
 			spots: (0..count).map(own).collect(),
+			slices: vec![false; count],
 			exposed: HashMap::default(),
+			modules: HashMap::default(),
 			closures: vec![None; count],
 			scopes: vec![Scope::default(); count],
 		};
@@ -115,6 +168,7 @@ impl<'ir> Code<'ir> {
 			match self.flow.steps[step] {
 				Statement::Expose { local, module } => {
 					self.exposed.insert(*module, *local);
+					self.modules.insert(*local, *module);
 				}
 				Statement::Declare {
 					local,
@@ -133,12 +187,24 @@ impl<'ir> Code<'ir> {
 				{
 					self.alias(*local, place);
 				}
-				Statement::Borrow { local, place, .. }
-				| Statement::Resolve {
-					local,
-					owner: place,
-					..
-				} => self.alias(*local, place),
+				Statement::Borrow { local, place, .. } => {
+					self.alias(*local, place);
+					self.slices[local.index()] = self.is_slice(place);
+				}
+				Statement::Resolve { local, owner, .. } => {
+					let owner_type = owner.value_type(self.function);
+					let ty = &self.function.local(*local).value_type;
+					let mut paths = Vec::new();
+					if let Some(owner_type) = owner_type {
+						paths_to(ty, owner_type, &mut Vec::new(), &mut paths);
+					}
+					let part = Spot {
+						root: Root::Local(*local),
+						is_exact: paths.len() == 1,
+						path: paths.pop().filter(|_| paths.is_empty()).unwrap_or_default(),
+					};
+					self.spots[local.index()] = self.spot(owner).join(&part);
+				}
 				Statement::Assign { place, .. } if place.path.is_empty() => {
 					self.closures[place.local.index()] = None;
 				}
@@ -148,10 +214,20 @@ impl<'ir> Code<'ir> {
 	}
 
 	fn alias(&mut self, local: LocalId, place: &Place) {
-		let mut spot = self.spot(place);
-		let source = place.value_type(self.function);
-		spot.is_exact &= source == Some(&self.function.local(local).value_type);
-		self.spots[local.index()] = spot;
+		self.spots[local.index()] = self.given(place, &self.function.local(local).value_type);
+	}
+
+	/// The place under a name or a parameter of this type.
+	pub fn given(&self, place: &Place, ty: &Type) -> Spot {
+		self.spot(place).narrow(place.value_type(self.function), ty)
+	}
+
+	/// Whether the place is a slice, whose bounds are those of a local.
+	pub fn is_slice(&self, place: &Place) -> bool {
+		match place.path.last() {
+			Some(step) => matches!(step, PathStep::View(_)),
+			None => self.slices[place.local.index()],
+		}
 	}
 
 	/// The end of the block, whose statements have the numbers of the flow.
@@ -176,7 +252,7 @@ impl<'ir> Code<'ir> {
 				Statement::Loop { body, .. } => {
 					self.scopes(body, next);
 				}
-				Statement::Declare { local, .. } => {
+				Statement::Declare { local, .. } | Statement::Borrow { local, .. } => {
 					self.scopes[local.index()].declared = *next;
 					declared.push(*local);
 				}
@@ -219,7 +295,9 @@ impl<'ir> Code<'ir> {
 	}
 
 	pub fn spot(&self, place: &Place) -> Spot {
-		self.spots[place.local.index()].clone().enter(&place.path)
+		let ty = &self.function.local(place.local).value_type;
+		let spot = self.spots[place.local.index()].clone();
+		spot.enter(ty, &place.path)
 	}
 
 	/// Whether the local is a place of its own, and not another name.
@@ -242,8 +320,7 @@ impl<'ir> Code<'ir> {
 	pub fn module(&self, root: Root) -> Option<ModuleId> {
 		match root {
 			Root::Module(module) => Some(module),
-			Root::Local(local) => (self.exposed.iter())
-				.find_map(|(&module, &exposed)| (exposed == local).then_some(module)),
+			Root::Local(local) => self.modules.get(&local).copied(),
 		}
 	}
 
@@ -274,6 +351,16 @@ impl<'ir> Code<'ir> {
 			Root::Local(local) => &self.function.local(local).value_type,
 			Root::Module(module) => &self.program.modules[module.index()],
 		}
+	}
+
+	/// Whether the owner keeps a derived value beside the observer that computes it: see
+	/// [`fa_checker::checked::Local::is_derived`].
+	pub fn is_derived(&self, root: Root) -> bool {
+		let Type::Record(fields) = self.root_type(root) else {
+			return false;
+		};
+		matches!(&fields[..], [value, observer]
+			if value.name == "value" && observer.value_type == Type::Observer)
 	}
 
 	/// Whether a change of the place reaches the callers.
@@ -334,6 +421,41 @@ impl<'ir> Code<'ir> {
 	pub fn has_handles(&self) -> bool {
 		let mut locals = self.function.locals.iter();
 		locals.any(|local| handles(&local.value_type) > 0) || self.function.detaches()
+	}
+}
+
+/// Finds the paths from a value of a type to its parts of another type. A part inside a type that
+/// contains itself, or inside a tagged value, counts as several.
+fn paths_to(wanted: &Type, ty: &Type, path: &mut Vec<Step>, found: &mut Vec<Vec<Step>>) {
+	if ty == wanted {
+		found.push(path.clone());
+	}
+	let parts: Vec<_> = match ty {
+		Type::Record(fields) => (fields.iter().enumerate())
+			.map(|(position, field)| (Step::Field(position), &field.value_type))
+			.collect(),
+		Type::Union(types) => types.iter().map(|ty| (Step::Content, ty)).collect(),
+		Type::Array(item, _) | Type::Set(item) | Type::Map(item) => {
+			vec![(Step::Content, item.as_ref())]
+		}
+		Type::Tagged(member) => {
+			let known = found.len();
+			member
+				.data()
+				.inspect(|data| paths_to(wanted, data, path, found));
+			found.extend_from_within(known..);
+			return;
+		}
+		Type::Recursive(_) => {
+			found.extend([path.clone(), path.clone()]);
+			return;
+		}
+		_ => return,
+	};
+	for (step, ty) in parts {
+		path.push(step);
+		paths_to(wanted, ty, path, found);
+		path.pop();
 	}
 }
 

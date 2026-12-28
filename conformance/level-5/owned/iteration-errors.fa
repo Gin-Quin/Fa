@@ -1,8 +1,8 @@
 -- An iteration lends its items. An awaited element leaves its collection, which cannot be used again.
 async function compute = (value: Integer): Integer => value * 2
 async function loop_over = (tasks: Array<Task<Integer>>) => {
-	for task in tasks {
-		console.log(await task catch _ => 0) -- error: MEM002
+	for task in tasks { -- error: MEM002
+		console.log(await task catch _ => 0)
 	}
 }
 async function element = () => {

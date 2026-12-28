@@ -1,0 +1,19 @@
+-- A loop of an async function lets other tasks run at each round, so a reference into a module value that can change ends there.
+mutable names = ["Ada", "Lin"]
+async function clear = () mutates names => names.clear()
+async function show = () => {
+	use name = names.get(0)
+	mutable round = 0
+	while round < 3 {
+		console.log(name) -- error: REF001
+		round += 1
+	}
+}
+function showAtOnce = () => {
+	use name = names.get(0)
+	mutable round = 0
+	while round < 3 {
+		console.log(name)
+		round += 1
+	}
+}

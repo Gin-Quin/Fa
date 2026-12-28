@@ -770,7 +770,10 @@ fn loop_pass<'tree>(
 	let found = checker.loops.found.entry(loop_body).or_default();
 	found.apply(&mut body.facts);
 	if checker.gives_turns(body) {
-		checker.waited(body, checker.span(loop_body))?;
+		// Nothing written there changes anything, so the messages find an empty text.
+		let mut round = checker.span(loop_body);
+		round.end = round.start;
+		checker.waited(body, round)?;
 	}
 	let start = body.facts.clone();
 	let (condition, mut exit) = repetition.test(checker, body)?;

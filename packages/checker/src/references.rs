@@ -1064,8 +1064,9 @@ impl<'tree> Checker<'tree> {
 			.get(change.operation.start..change.operation.end)
 			.unwrap_or("a write");
 		let operation = match operation.split_once('\n') {
-			Some((first, _)) => format!("{first} …"),
-			None => operation.to_string(),
+			Some((first, _)) => format!("`{first} …`"),
+			None if operation.is_empty() => "the other tasks that the loop lets run".to_string(),
+			None => format!("`{operation}`"),
 		};
 		let (_, line, _) = self
 			.tree
@@ -1092,7 +1093,7 @@ impl<'tree> Checker<'tree> {
 		self.error(
 			code,
 			format!(
-				"{subject} {reason} by `{operation}` on line {}. {repair}",
+				"{subject} {reason} by {operation} on line {}. {repair}",
 				line + 1
 			),
 			span,

@@ -26,7 +26,8 @@ function main(): Void {
 }
 
 function run(mut number: Int53, %number: Source): Function<(): Void>? {
-	local cleanup: Function<(): Void> = closure finish(borrow(number), %number)
+	local %0: Source = source(%number)
+	local cleanup: Function<(): Void> = closure finish(borrow(number), move(%0))
 	return move(cleanup)
 }
 

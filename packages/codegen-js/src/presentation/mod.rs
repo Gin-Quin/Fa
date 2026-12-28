@@ -224,6 +224,9 @@ impl<'program> Presenter<'program> {
 	}
 
 	fn join(&mut self, presented: &mut Vec<Statement>, mut statement: Statement) {
+		if statement.is_observed() {
+			return self.join_observed(presented, statement);
+		}
 		// A loop reads its condition at every round.
 		while !matches!(statement, Statement::While { .. })
 			&& let Some(previous) = presented.last_mut()
@@ -241,6 +244,40 @@ impl<'program> Presenter<'program> {
 			}
 			None => presented.extend(self.drop_unused(statement)),
 		}
+	}
+
+	/// A read or a change of an observed place runs no code of the program, so it goes before the
+	/// temporaries that it does not need. They still fold into the statement after it.
+	fn join_observed(&mut self, presented: &mut Vec<Statement>, mut statement: Statement) {
+		let mut later = Vec::new();
+		while let Some(mut previous) = presented.pop() {
+			if fold::into(&mut previous, &mut statement, self) {
+				continue;
+			}
+			if !self.can_follow(&previous, &statement) {
+				presented.push(previous);
+				break;
+			}
+			later.push(previous);
+		}
+		presented.push(statement);
+		presented.extend(later.into_iter().rev());
+	}
+
+	/// Whether the declaration can go after the read or the change of an observed place.
+	fn can_follow(&self, declaration: &Statement, observed: &Statement) -> bool {
+		let Statement::Declare {
+			local,
+			value: Some(value),
+		} = declaration
+		else {
+			return false;
+		};
+		let mut needed = Vec::new();
+		if let Some(call) = observed.expression() {
+			call.reads(&mut needed);
+		}
+		self.read_once(*local) && !needed.contains(local) && !value.contains(Expression::runs_code)
 	}
 
 	/// Drop unread constants. A temporary with effects loses only its name.

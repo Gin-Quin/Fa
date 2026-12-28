@@ -1,0 +1,52 @@
+-- A state variable, a value derived from it, and a block that shows both.
+-- prints: 1 doubles to 2
+-- prints: changes
+-- prints: 3 doubles to 6
+file "counter.fa"
+entry main
+
+function main(): Void {
+	local %count: Source = source()
+	local state count: Int53 = 1
+	local %0: Observer = observer()
+	local double: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(double, end_derived)
+	local %1: Source = source(%count)
+	local %2: Function<(): Boolean> = closure compute(borrow(count), move(%1), borrow(double))
+	call observer.derive(double.observer, move(%2))
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %3: Source = source(%count)
+	local %4: Function<(): Function<(): Void>?> = closure show(borrow(count), move(%3), borrow(double))
+	call observer.watch(log, move(%4))
+	call console.log("changes")
+	change(%count)
+	count = 2
+	local %5: Int53 = add(count, 1) or stop "integer overflow" at 7:2
+	change(%count)
+	count = %5
+}
+
+function compute(count: Int53, %count: Source, mut double: { value: Int53?, observer: Observer }): Boolean {
+	read(%count)
+	local %0: Int53 = multiply(count, 2) or stop "integer overflow" at 3:12
+	local %1: Boolean = not_equal(double.value, %0)
+	double.value = %0
+	return %1
+}
+
+function show(count: Int53, %count: Source, double: { value: Int53?, observer: Observer }): Function<(): Void>? {
+	read(%count)
+	call observer.refresh(double.observer)
+	call console.log(count, "doubles to", double.value)
+	return none
+}
+
+function end_derived(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

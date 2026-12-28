@@ -866,6 +866,18 @@ impl Expression {
 		}
 	}
 
+	/// Whether the expression is itself a call that can do more than compute its value or stop.
+	pub fn runs_code(&self) -> bool {
+		let computes = matches!(
+			self,
+			Expression::Call {
+				callee: Callee::Helper { .. } | Callee::Transform(_),
+				..
+			}
+		);
+		self.is_seen_call() && !computes
+	}
+
 	/// The number of nested operations. A local or literal has depth zero.
 	pub fn depth(&self) -> usize {
 		match self {
@@ -915,6 +927,15 @@ impl Statement {
 			},
 		);
 		Statement::Try { body, handler }
+	}
+
+	/// Whether the statement reads or changes an observed place for the observers alone.
+	pub fn is_observed(&self) -> bool {
+		use observers::Helper::{Change, Read};
+		let Statement::Expression(Expression::Call { callee, .. }) = self else {
+			return false;
+		};
+		matches!(callee, Callee::Observers(Read | Change))
 	}
 
 	/// The expression of the statement itself, without those of its blocks.

@@ -144,11 +144,11 @@ const HELPERS: [(&str, &str); 25] = [
 	("$depend", DEPEND),
 	("$forget", FORGET),
 	("$outdate", OUTDATE),
-	("$observes", OBSERVES),
+	("$runsFor", RUNS_FOR),
 	("$pend", PEND),
 	("$update", UPDATE),
 	("$rerun", RERUN),
-	("$observe", OBSERVE),
+	("$execute", EXECUTE),
 	("$release", RELEASE),
 	("$bequeath", BEQUEATH),
 	("$leave", LEAVE),
@@ -320,14 +320,14 @@ const FORGET: &str = "function $forget(node, reader) {
 // What reads a derived value out of date is doubtful until this one has run again.
 const OUTDATE: &str = "function $outdate(node) {
 [no derived]	for (const reader of node.readers.keys()) {
-[no derived]		if (reader.freshness === \"stale\" || $observes(reader)) continue;
+[no derived]		if (reader.freshness === \"stale\" || $runsFor(reader)) continue;
 [no derived]		reader.freshness = \"stale\";
 [no derived]		$pend(reader);
 [no derived]	}
 [derived]	const outdated = [node];
 [derived]	for (const { readers } of outdated) {
 [derived]		for (const reader of readers.keys()) {
-[derived]			if ($observes(reader)) continue;
+[derived]			if ($runsFor(reader)) continue;
 [derived]			const wasFresh = reader.freshness === \"fresh\";
 [derived]			if (readers === node.readers) reader.freshness = \"stale\";
 [derived]			else if (wasFresh) reader.freshness = \"doubtful\";
@@ -341,7 +341,7 @@ const OUTDATE: &str = "function $outdate(node) {
 
 // Whether the code that runs now is part of the run of the observer. A cleanup function is part of
 // the run that declared its observer, and the turn of a task is part of none.
-const OBSERVES: &str = "function $observes(observer) {
+const RUNS_FOR: &str = "function $runsFor(observer) {
 	for (let run = $observers.current; run !== undefined; run = run.outer) {
 		if (run.reader === observer) return true;
 [no watch]		if (run.reader === undefined) return false;
@@ -386,7 +386,7 @@ const RERUN: &str = "function $rerun(observer) {
 	observer.freshness = \"fresh\";
 	observer.isRunning = true;
 [watch]	observer.started = $observers.declared;
-	$observe(observer, observer.code, observer);
+	$execute(observer, observer.code, observer);
 	observer.isRunning = isRunning;
 	for (const node of dependencies) {
 		if (node.readers.get(observer) !== observer.dependencies) $forget(node, observer);
@@ -396,7 +396,7 @@ const RERUN: &str = "function $rerun(observer) {
 ";
 
 // The run stands for a task that never ends: its starter is the task that declared the observer.
-const OBSERVE: &str = "function $observe(owner, code, reader) {
+const EXECUTE: &str = "function $execute(owner, code, reader) {
 [no tasks]	const run = { owner, reader, outer: $observers.current };
 [tasks]	const run = { owner, reader, outer: $observers.current, starter: owner.starter, rank: 0 };
 	$observers.current = run;
@@ -433,7 +433,7 @@ const BEQUEATH: &str = "function $bequeath(derived) {
 const LEAVE: &str = "function $leave(observer) {
 [watch]	const { cleanup } = observer;
 [watch]	observer.cleanup = undefined;
-[watch]	if (cleanup !== undefined) $observe(observer, cleanup);
+[watch]	if (cleanup !== undefined) $execute(observer, cleanup);
 [detached]	for (const task of observer.tasks.splice(0)) $cancel(task);
 }
 ";

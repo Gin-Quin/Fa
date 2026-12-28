@@ -391,11 +391,11 @@ impl<'tree> Checker<'tree> {
 		let power = operator == ArithmeticOperator::Power;
 		if body.cover.is_none() {
 			let test = if power { ">= 0" } else { "!= 0" };
+			let subject = self.subject(span);
 			let name = match right.expression.kind {
-				ExpressionKind::Local(local) => body.local(local)?.name.as_ref(),
+				ExpressionKind::Local(_) => subject.trim_matches('`'),
 				_ => role,
 			};
-			let subject = self.subject(span);
 			self.error(
 				codes::UNHANDLED_ERROR,
 				format!(

@@ -554,6 +554,9 @@ impl<'tree> Body<'tree> {
 			for field in &self.observations {
 				field.include(&self.facts, &mut ways);
 			}
+			for &(module, _) in &self.modules {
+				ways.include_module(module, &self.facts);
+			}
 			for (&(source, _), &payload) in &self.integer_payloads {
 				ways.include_payload(source, payload);
 			}

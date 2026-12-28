@@ -298,11 +298,16 @@ impl<'tree> Checker<'tree> {
 
 	pub fn module_local(&mut self, body: &mut Body<'tree>, name: Name) -> Option<LocalId> {
 		let mut init = self.initializer(name)?;
+		let kind = self.globals.values[&name].kind;
 		if let Some(&(local, _)) = body.modules.iter().find(|(_, id)| *id == init.id) {
+			// A join forgets the facts of a value first read on one way.
+			if body.facts.read(local).is_none() {
+				init.interval = init.interval.filter(|_| kind == LocalKind::Let);
+				self.know_module(body, local, init);
+			}
 			return Some(local);
 		}
 		let local = body.temporary(name.span(), init.ty)?;
-		let kind = self.globals.values[&name].kind;
 		// Entry sees each freshly initialized value. A function can run
 		// after any number of writes, so only immutable facts carry over.
 		if (body.return_rule != ReturnRule::TopLevel || body.waits) && kind != LocalKind::Let {
@@ -337,13 +342,17 @@ impl<'tree> Checker<'tree> {
 		if let Some(derivation) = self.globals.derivation(init.id) {
 			body.derived.insert(local, derivation.clone());
 		}
+		self.know_module(body, local, init);
+	}
+
+	fn know_module(&self, body: &mut Body, local: LocalId, init: Initializer) {
 		if let Some(range) = self.fact_range(init.ty) {
 			let union = matches!(init.ty, Type::Union(_));
-			let start = if union {
-				range
-			} else {
-				init.interval.unwrap_or(range)
-			};
+			let start = init.interval.filter(|_| !union).unwrap_or(range);
+			let name = self.globals.name_of(init.id);
+			let declared = self.globals.values.get(&name);
+			let is_constant = declared.is_some_and(|value| value.kind == LocalKind::Let);
+			let range = if is_constant { start } else { range };
 			body.facts.declare(local, range, Side::within(start), union);
 		}
 	}

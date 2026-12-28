@@ -1,0 +1,58 @@
+-- A module value read for the first time on one way keeps facts after the ways join again.
+let limit = 3
+mutable flag = true
+mutable names = ["Ada"]
+mutable owner: String? = "Ada"
+
+function afterABranch = () => {
+	if flag { console.log(names.length) }
+	if names.length > 0 { console.log(names[0]) }
+}
+
+function rightOfAnd = () => {
+	if flag and names.length > 0 { console.log(names[0]) }
+	if flag and owner is not none { console.log(owner.length) }
+}
+
+function rightOfOr = () => {
+	if flag or names.length == 0 { return }
+	console.log(names[0])
+}
+
+-- The other way knows nothing of the value.
+function skipped = () => {
+	if flag and names.length > 0 { console.log("one") }
+	console.log(names[0]) -- error: E-ERR-3
+}
+
+function eitherWay = () => {
+	if flag or names.length > 0 {
+		console.log(names[0]) -- error: E-ERR-3
+	}
+}
+
+-- A write on the right of `and` leaves no fact of the old value.
+function clear = (): Boolean mutates names => {
+	names = []
+	true
+}
+
+function written = () mutates names => {
+	if flag and names.length > 0 and clear() {
+		console.log(names[0]) -- error: E-ERR-3
+	}
+}
+
+-- A constant keeps its value on every way.
+function constant = (value: Integer): Integer => {
+	if flag and limit > value { console.log("low") }
+	value %% limit
+}
+
+afterABranch()
+rightOfAnd()
+rightOfOr()
+skipped()
+eitherWay()
+written()
+console.log(constant(4))

@@ -545,6 +545,26 @@ impl Facts {
 		}
 	}
 
+	/// A module value read for the first time on one side of a short circuit has any value of
+	/// its range on the other side.
+	pub fn include_module(&mut self, place: LocalId, read: &Self) {
+		let Some(named) = read.place(place).filter(|_| self.place(place).is_none()) else {
+			return;
+		};
+		let Origin { value, offset } = named.origin;
+		if offset == Integer::ZERO && !self.has_value(value) {
+			self.set_interval(value, named.range);
+			self.name(place, named);
+		} else {
+			self.declare(
+				place,
+				named.range,
+				Side::within(named.range),
+				named.positions,
+			);
+		}
+	}
+
 	pub fn declare(&mut self, place: LocalId, range: Interval, initial: Side, positions: bool) {
 		let origin = self.origin(initial);
 		self.name(

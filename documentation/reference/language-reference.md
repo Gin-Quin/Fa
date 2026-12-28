@@ -573,7 +573,7 @@ See [memory management](/advanced/memory-management), [owned references](/advanc
 
 ## Reactivity
 
-```fa planned
+```fa
 state count = 0
 derived doubled = count * 2
 
@@ -581,11 +581,11 @@ watch {
 	console.log(count)
 }
 
-let subscription = watch { ... }
+let subscription = watch { console.log(doubled) }
 subscription.stop()
 ```
 
-Dependencies are tracked automatically, at runtime. A `derived` expression must be pure; it is computed when it is read, and is always up to date. `watch` blocks run when the running code gives the thread back: before each wait and when it ends (the program, a task, a test), each at most once per change (`await Task.yield()` runs them); a watch also runs once where it is declared, so the declaring code has its effects (`mutates`); a watch can't throw, and can't write a value it reads. Reactiveness belongs to places, not types: a copy of a reactive value is a plain value, and a `derived` value is not a place (`use alias = doubled` is an error, `let alias = doubled` keeps its current value). An observer copies the other local values it reads when it is declared; a `mutates` parameter is tracked when given a reactive place, copied otherwise. `state` is part of a field, like `readonly`. `state` and `derived` values can't be exported.
+Dependencies are tracked automatically, at runtime. A `derived` expression must be pure; it is computed when it is read, and is always up to date. `watch` blocks run when the running code gives the thread back: before each wait and when it ends (the program, a task, a test), each at most once per change (`await Task.yield()` runs them); a watch also runs once where it is declared, so the declaring code has its effects (`mutates`); a watch can't throw, and can't write a value it reads. Reactiveness belongs to places, not types: a copy of a reactive value is a plain value, and a `derived` value is not a place (`use alias = doubled` is an error, `let alias = doubled` keeps its current value). An observer copies the other local values it reads when it is declared; a parameter is read in place, and the changes that the function makes in it are followed. A subscription can't outlive a local value that its block reads in place (`REA006`). `state` is part of a field, like `readonly`. `state` and `derived` values can't be exported.
 
 See [reactivity](/advanced/reactivity).
 

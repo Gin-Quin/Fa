@@ -13,8 +13,8 @@ A declaration introduces a name. The keyword determines what the name can design
 | `use` | Refer to a place, a lookup or a slice | Available |
 | `mutable use` | Redirect a reference within its owner with `reuse` | Available |
 | `use` | Bind a reference returned by a user function | Available |
-| `state` | Maintain a mutable value whose changes can be observed | Level 6 |
-| `derived` | Compute a value from reactive dependencies | Level 6 |
+| `state` | Maintain a mutable value whose changes can be observed | Available |
+| `derived` | Compute a value from reactive dependencies | Available |
 | `static` | Compute a value at compile time | Level 7 |
 
 The basic declaration form is `<declaration> <identifier>[: <type>] = <value>`. An initializer is required. For example, `let total: Integer` is incomplete. If present, a type annotation constrains the initializer and gives the binding its declared type. See [inferred types](#inferred-types).
@@ -256,11 +256,11 @@ Functions at the top level of a file and inside `type` declarations are [hoisted
 
 ## Reactive values
 
-At level 6 a **state value** is a mutable value that can trigger side effects when it changes. Declare it with `state`.
+A **state value** is a mutable value that can trigger side effects when it changes. Declare it with `state`.
 
 `derived` declares a read-only value computed from state values and other derived values. It is always up to date when read. A read triggers recomputation if a dependency changed.
 
-```fa planned
+```fa
 state x = 12
 
 -- derived from a state value

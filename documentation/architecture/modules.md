@@ -388,9 +388,11 @@ These are all the forms of `export`:
 
 A module-level value is a value declared at the top of a file, or as a member of a namespace, exported or not. It lives as long as the program (see [module-level values](/values/declaring-values#module-level-values)).
 
-Files in `library/` and `application/` contain declarations. The compiler accepts `let`, `mutable`, namespace aliases and references with `use`, `function`, `predicate`, `type`, `namespace` and `export`. Top-level calls and assignments belong in [standalone files](/architecture/overview#standalone-files) and [scripts](/architecture/packages#what-each-part-is-for).
+Files in `library/` and `application/` contain declarations. The compiler accepts `let`, `mutable`, `state`, `derived`, `watch`, namespace aliases and references with `use`, `function`, `predicate`, `type`, `namespace` and `export`. Top-level calls and assignments belong in [standalone files](/architecture/overview#standalone-files) and [scripts](/architecture/packages#what-each-part-is-for).
 
-Later levels add `state`, `derived`, `watch`, `static`, `@if` around declarations and `@for` around declarations without a name. The last group includes `watch` blocks and tests in test files. A top-level `watch` lives as long as a module-level value.
+A `watch` block at the top of a file lives as long as a module-level value. It starts with the first of these values that it reads.
+
+Later levels add `static`, `@if` around declarations and `@for` around declarations without a name. The last group includes `watch` blocks and tests in test files.
 
 Module-level values are initialized once, before the program starts:
 
@@ -450,7 +452,7 @@ export namespace = {
 
 Every file sees the **prelude**, the names the compiler provides. It comes last in [name lookup](#name-lookup).
 
-This table describes the full language. Subscriptions arrive at level 6 and pools, columnars, foreign types and static configuration at level 7. The `std` APIs below are planned, except `std.time.sleep`.
+This table describes the full language. Pools, columnars, foreign types and static configuration arrive at level 7. The `std` APIs below are planned, except `std.time.sleep`.
 
 | Kind | Names |
 | --- | --- |

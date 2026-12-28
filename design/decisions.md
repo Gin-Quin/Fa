@@ -359,12 +359,13 @@ Owner, 2026-12-13. Keep observation of pending effects asynchronous. Code that n
 
 ### A reactive source belongs to the place it observes
 
-Fable, 2026-12-10 and 2026-12-11.
+Fable, 2026-12-10 and 2026-12-11. One source for each root: lead, 2026-12-28.
 
-An address can be reused or change during growth. A field's source therefore belongs to the object. Moving the object carries the source, copying starts without observers, and replacing the object leaves the old subscriptions behind. To observe replacement, read the containing state. Free a source with its place, preserving any change a reader has yet to see.
+A source belongs to a variable or to a module value, and the parts of its value are paths from there. A `state` field is such a path, so an object keeps nothing for it: a move or a copy of the object has nothing to carry, and replacing the object changes the field like any write above it. An address could be reused, or change when a collection grows.
 
 - Reading an element depends on that element, even when the lookup fails. Creating it must notify readers of its absence. Track size separately.
-- A reference or parameter carries the source of the place it designates. A variadic parameter uses a list whose children are the supplied arguments' sources. A plain argument captured by an observer is copied even when the parameter permits mutation.
+- A reference or parameter carries the source of the place it designates.
+- A parameter that an observer reads is followed during the call, even when the caller gave a plain place. Copying it instead would make the same body give an old value or a new one depending on its caller.
 - An observer reading a derived value it created follows that value's own reads on every run. This keeps dependencies current even when the derived value is cached and its defining frame ends.
 
 ### Observers must have a way to see a change
@@ -372,6 +373,24 @@ An address can be reused or change during growth. A field's source therefore bel
 Owner, 2026-12-10.
 
 Reject a derived value that depends on a noncopyable ordinary mutable local. Reassigning that local would leave the cache stale. Use an immutable binding or state. A watch block must read a collection element inside the block when an outside reference would silently capture a snapshot.
+
+### Compare the results that cannot hold a collection
+
+Lead, 2026-12-28.
+
+A derived value wakes its readers when its new result differs from the previous one. Comparing two collections can cost as much as reading them, at a place where the code shows no cost. So only numbers, strings, Booleans, enumerations and unions of these are compared, and any other result counts as a change. An assignment to a state value follows the same rule.
+
+### An observer reads places, so it cannot outlive them
+
+Lead, 2026-12-28.
+
+A block reads the local state values of its function where they are. Its subscription can leave the function, but these values cannot follow it, so this is an error (`REA006`). Moving them to a shared place would hide an allocation and a lifetime behind a `return`. Pass the state as a parameter, or keep it at the top of a module.
+
+### Refuse effects that run at the end of a scope without a trace
+
+Lead, 2026-12-28.
+
+A cleanup function runs when its block ends, often at the closing brace of a scope. A change of a module value there would end facts that the code around it relies on, with nothing written at this place. Only a block of the top level, which ends with the program, can have such a cleanup function. A cleanup function can still print, call a function and use its own copies.
 
 ### Components separate elements from mounted instances
 

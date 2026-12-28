@@ -34,7 +34,7 @@ derived label = if showFull { "{firstName} {lastName}" } else { firstName }
 
 When `showFull` is `false`, the last computation of `label` did not read `lastName`, so changing `lastName` recomputes nothing.
 
-`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version, nor declared in a namespace, exported or not.
+`state` and `derived` values are declared in a function body or at the top of a module. They can't be exported in this version, nor declared in a namespace, exported or not. A file exports a function that reads or changes them.
 
 :::note
 A `watch` block is code that reacts to changes. Not to be confused with the effects of a [function signature](/functions/defining-functions) (`throws`, `requires`, `mutates`, `invalidates`).
@@ -56,16 +56,17 @@ numbers.push(4) -- runs the `watch` block again
 
 Reactivity is fine-grained: a read depends on the path it reads.
 
-- Reading `numbers.length` depends on the length, `numbers[2]` on that element (existing or not: a read that fails is computed again when the element is created), `numbers[-1]` on the end of the array (an index counted from the end names its element through the length: every write of an element or of the length changes the end, and a write of the end changes every element; a map's negative key is a key like the others), `settings.database.connections` on that field.
+- Reading `numbers.length` depends on the length, `numbers[2]` on that element, and `settings.database.connections` on that field. A read that fails depends on the element too: adding the missing element or key is a change.
+- An index counted from the end, like `numbers[-1]`, also depends on the length.
 - Reading a whole value (iterating over it, interpolating it, copying it) depends on all of it.
-- A write changes the path it writes and everything below it. Adding or removing elements also changes the length (or the size); an addition also changes the element it creates.
+- A write changes the path it writes and everything below it. Adding or removing elements also changes the length (or the size).
 
-So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a flat value (a number, a boolean, a union of literals) that is equal to the current one changes nothing.
+So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a number, a string, a boolean, a member of an enumeration or `none` changes nothing when the current value is equal. A collection or an object is not compared: assigning one is always a change.
 
 Being reactive is a property of a place, not of a type: `state count = 0` is an `Integer`. What depends on where the value is used:
 
-- A copy is a plain value: `let snapshot = count` reads `count` once, and `snapshot` is not reactive.
-- A reference keeps the place reactive: a `use` alias of a reactive value, and a parameter that receives one, are tracked when they are read, and notify when they are written. A function declared with `mutates numbers` that pushes into a reactive array runs the `watch` blocks that read it.
+- A copy is a plain value: `let snapshot = count` reads `count` once, and `snapshot` is not reactive. A collection needs `copy`, as [everywhere](/advanced/memory-management#copies-moves-unique-values-and-shared-handles).
+- A reference keeps the place reactive: reading a `use` alias of a reactive value, or a parameter that receives one, depends on this value, and writing it changes this value. A function declared with `mutates numbers` that pushes into a reactive array runs the `watch` blocks that read it.
 - A `derived` value is not a place: it is computed when it is read. A reference can't designate it nor a part of it (`use alias = doubled` is an error); `let alias = doubled` keeps its current value.
 
 ## State fields
@@ -96,11 +97,19 @@ A `derived` value is computed when it is read, and is **always up to date**: rea
 
 A `derived` value declared in a `watch` block, in a `derived` value or in a function they call ends with that run: the block or value that runs reads what it read, so it runs again whenever one of those values changes, even when the `derived` value's result stays the same. To run a block only when a computed value changes, declare the `derived` value where it lives as long as the block.
 
-A `derived` value refers to the reactive values it reads. The other local values it uses are copied when it is declared, like the values used by an [escaping closure](/functions/defining-functions#closures): a later change to them is never seen. A `mutable` local holding a [unique value](/advanced/memory-management#unique-values), which can't be copied, can't be read by a `derived` value: a reassignment of it is not a reactive change, so declare it with `let` or `state`. A parameter its function may change (declared `mutates`) is the place it was given: tracked when that place is reactive, otherwise copied like such a local, so the same body follows a `state` argument and keeps the value a plain one had when the `derived` value was declared (a `watch` block does the same). A `derived` value can't read such a parameter holding a unique value. In a generic function, copying a local or parameter for a `derived` value requires a [copyable type argument](/advanced/memory-management#unique-values) for each type parameter the copy owns.
+When a `derived` value runs again, its readers run again only if its result changed. Numbers, strings, booleans, members of enumerations and unions of these are compared. Any other result counts as a change, because comparing two collections would cost more than reading them.
+
+A `derived` value refers to the reactive values it reads. The other local values are copied when it is declared, like those of an [escaping closure](/functions/defining-functions#closures): it never sees a later change to them.
+
+- **A parameter** is the place that the caller gave. During the call, the `derived` value follows what the function changes in it, as it follows a `state` value.
+- **A field without `state`** of a local object that has `state` fields can be read. A change of this field alone doesn't run the `derived` value again.
+- **A [unique value](/advanced/memory-management#unique-values)** can't be copied, so it is read in place. When it is `mutable`, a `derived` value can't read it, since it wouldn't see it change: declare it with `let` or `state`.
+
+A `watch` block follows the same rules, but can also read a `mutable` unique value. In a generic function, copying a local for one of them needs a [copyable type argument](/advanced/memory-management#unique-values).
 
 ## Watch blocks
 
-A `watch` block runs once when it is declared, and again after a value it read has changed. Since it runs where it is declared, the code that declares it has its effects: a function with a block body declares `mutates` for the module-level values its blocks change, as for a direct write (a one-expression function, a lambda and the top level infer them).
+A `watch` block runs once when it is declared, and again after a value it read has changed. Since it runs where it is declared, the code that declares it has its effects: a function declares `mutates` for the module-level values that its blocks change, as for a direct write.
 
 ```fa
 state query = ""
@@ -121,15 +130,19 @@ The end of a statement, of a loop or of a call is not such a point: the same cha
 
 Each pending `watch` block runs once, however many of its dependencies changed, in the order the blocks were declared. When it runs, every `derived` value it reads is up to date: a `watch` block never sees a mix of old and new values.
 
-A `watch` block can write `state` values: the blocks that depend on them become pending, and run after it. A block that writes a value it reads itself is a compile error. If the pending blocks keep scheduling each other more than 100 times in a row, the program stops.
+A `watch` block can write `state` values: the blocks that depend on them become pending, and run after it. A block that writes a value it reads itself, or that a `derived` value it reads depends on, is a compile error (`REA003`). If the pending blocks keep scheduling each other more than 100 times in a row, the program stops.
 
 A `watch` block is not an async context, and can't throw: handle errors with `catch` inside it. To wait for something, `start` a task inside the block: the task belongs to this run of the block, and is cancelled when the block runs again or is destroyed.
 
-A [local function](/functions/defining-functions#closures) called by a `derived` value or a `watch` block keeps its own captures. A nonescaping function reads a `mutable` local at each call, even if the observer also reads its own copy of the local. Changing the local alone does not trigger a new run. The restriction on reading unique mutable locals in a `derived` value also applies through a function call, including at a generic instantiation.
+### What a block sees
 
-Like a `derived` value, a `watch` block refers to the reactive values it reads, and copies the other local values it uses when it is declared. A [unique value](/advanced/memory-management#unique-values) can't be copied: the block refers to it, and it can't be moved while the block may run. A [reference](/advanced/owned-references) made outside the block into a value that other code can change, a `use` or the variable of a `for` over a collection, can't be read in it, since the value may change before the block runs again: write `use head = values[0]`, or the `for` loop, in the block instead. A function it calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the block of code that provides them.
+A `watch` block refers to the reactive values it reads, and copies the other local values when it is declared, like a [`derived` value](#derived-values). A [local function](/functions/defining-functions#closures) that it calls keeps its own access to the locals: it reads the current value of a `mutable` one, even if the block also has its own copy. Changing this local alone doesn't run the block again.
 
-What the compiler knows about a reactive value (its length, the member a check narrowed it to) lasts until the pending `watch` blocks may run, at an `await`: check it again after it; the same holds for a module-level `mutable` value, which a `watch` block may change. The declaration of a block changes only what that block changes, as a call of it would. A [reference](/advanced/owned-references) below a value that a `watch` block of the file changes ends at an `await` too: declare it again after it. A loop can't go on over a collection that a `watch` block of the file changes across an `await`, as across a call that changes it, nor over a `derived` value that reads what such a block changes. A function keeps what it knows about a parameter while it waits: an `async` function can't be called, nor started, with a value that a `watch` block of the file changes, nor with a module-level value that can change, which [another task](/advanced/concurrency#tasks-and-references) may change too (`REF013`: give it a copy). A `derived` value changes as soon as a value it reads is written: check it again after the write. A `watch` block or a `derived` value runs again after later changes, so it knows nothing about the reactive values, the module-level values and the unique values it refers to, only about the values it copies:
+A [reference](/advanced/owned-references) made outside the block into a value that other code can change, a `use` or the variable of a `for` over a collection, can't be read in it (`REF023`), since the value may change before the block runs again. Write `use head = values[0]`, or the `for` loop, in the block instead.
+
+A function that the block calls with [requirements](/advanced/requirements) receives the values provided where the block is declared, and the block can't outlive the code that provides them.
+
+The block runs again after later changes, so it knows nothing yet about the reactive values, the module-level values and the unique values that it reads. It keeps what is known of the values that it copies:
 
 ```fa
 state names = ["first", "second"]
@@ -139,6 +152,17 @@ watch {
 }
 names.clear()
 ```
+
+### What the code around it knows
+
+A block can change what the compiler knows of a value: the length of an array, the type to which a check narrowed it, the element that a reference names.
+
+- **Its declaration** runs it, so it ends the facts and the references that a call of the same code would end.
+- **An `await`** can run it again. The code after it checks again the values that the block changes, and takes its references again. For a module-level value, [another task](/advanced/concurrency#tasks-and-references) can change it too.
+- **A loop** can't wait while it goes over a value that a block changes (`REF012`), nor over a `derived` value that reads one. Go over a copy.
+- **An `async` function** keeps what it knows of its parameters while it waits, so it can't receive a value that a block changes (`REF013`). Give it a copy.
+
+A `derived` value changes as soon as a value that it reads is written. Check it again after the write, and don't write this value in a loop over the `derived` value (`E-LOOP-4`).
 
 ### Cleanup
 
@@ -156,6 +180,8 @@ watch {
 
 Like every escaping closure, the cleanup function captures `channelName` by copy: it leaves the channel that was joined, even after `channelName` has changed.
 
+The end of a scope runs a cleanup function without a word in the code. So a cleanup function can change a module-level value only when its block is a statement of the top level, which ends with the program.
+
 ### Lifetime
 
 A `watch` block lives as long as the scope that declared it: like every value, it is destroyed at the end of its scope, and a `watch` block declared at the top of a module lives as long as the program. To stop it earlier, keep its subscription and stop it:
@@ -170,7 +196,18 @@ let subscription = watch {
 subscription.stop() -- runs the cleanup; `subscription` can't be used afterwards
 ```
 
-The subscription is a `Subscription`, from the prelude. It is a [unique built-in owner](/advanced/memory-management#unique-values): it moves, `copy` is `MEM003`, parameters borrow, and `stop()` consumes it. A copied counted subscription handle is not part of the language.
+A subscription can be stored, returned or given, and its block lives as long as it does. A block reads the local reactive values of its function in place, so its subscription can't outlive them (`REA006`), and a value that it reads can't be moved meanwhile (`MEM002`):
+
+```fa
+function follow = (): Subscription => {
+	state count = 0
+	watch { console.log(count) } -- error: REA006, `count` ends with `follow`
+}
+```
+
+In a file that is not an entry, a `watch` block at the top starts with the first module-level value that it reads. It must read one.
+
+`Subscription` is a type of the prelude, and a [unique value](/advanced/memory-management#unique-values): it moves, `copy` is `MEM003`, a parameter borrows it, and `stop()` consumes it.
 
 ## Batching
 
@@ -206,7 +243,7 @@ The compiler checks every branch of a `derived` expression, even a branch that c
 
 ## Reactivity and purity
 
-A `derived` expression must be [pure](/functions/defining-functions#pure-functions): the compiler may recompute it, skip it, or evaluate it in a different order. So it can't log, throw, use requirements, modify anything but its own local values, or read a module-level `mutable` value that isn't reactive. Put side effects in a `watch` block, which is the only place where they are guaranteed to run exactly once per change.
+A `derived` expression must be [pure](/functions/defining-functions#pure-functions): the compiler may recompute it, skip it, or evaluate it in a different order. So it can't log, throw, use requirements, modify anything but its own local values, or read a module-level `mutable` value that isn't reactive, directly or through the functions that it calls (`REA002`). The type of a stored function doesn't tell what it prints, so the compiler can't check this one. Put side effects in a `watch` block, which is the only place where they are guaranteed to run exactly once per change.
 
 ```fa
 derived total = items.length -- fine
@@ -244,40 +281,17 @@ Because reactivity is part of the language, you can use it on the backend too, t
 :::implementation
 ## Implementation details
 
-Reactivity is push-pull signals, implemented by a small runtime library, the same on every target. Values that are not reactive never carry reactive metadata, and code that never touches a reactive place is compiled as if reactivity did not exist.
+An observed place has a **source**, which knows who read each of its parts. A `derived` value or a `watch` block is an **observer**, which knows the parts that its last run read. A place that no observer can read has no source, and a program without observers pays nothing.
 
-### The graph
+| Question | Where |
+| --- | --- |
+| What an observer reads and copies, the facts that a block ends, purity, cycles, the comparison of two results | [Checker](../../design/checker.md#10-level-6) |
+| The code of an observer, subscriptions that last too long | [Lowering](../../design/lowering.md#observers) |
+| Which places get a source, which part each operation reads or changes, `REA003` | [Reactivity pass](../../design/lowering.md#reactivity-pass) |
+| The order of the runs, cleanup, tasks of a run, the end of an observer | [IR](../../design/intermediate-representation.md#36-reactivity) |
+| Observers in the generated code | [JavaScript](../../design/javascript-output.md#38-observers), [native code](../../design/native-code.md#sources-and-observers) |
 
-- **Source**: each reactive place has a version number and a list of observers. A reactive collection or object has one source for the whole value and, created on the first read that needs them, sources for its length or size, for each element or key read individually, for each field, and for the end of an array (every element read through a negative position: `FaSource.position`, natively `fa_source_child` of kind 3, which gives the element's source for a position from the start). A write bumps the version of the source it writes, of the sources below it, of the length when it adds or removes elements, and of the whole value; a write of an element or of the length of an array bumps its end, a write of its end bumps every element (`faNotify`, `fa_notify`). The analyzer says which index steps are positions (`ReactiveStep::Position`: an `Array`, `InlineArray`, `GrowingArray` or `OrderedColumnar`) and which are keys.
-- **Field sources**: the source of a `state` field belongs to its object (natively a child of the object's source, which the object holds in a hidden last field that a move carries, a copy starts null and the object's drop frees; on JavaScript by the object in a weak map), created on demand (natively, by a read or a write only while an observer is computed, outside one a read tracking nothing and a write having no dependents; and when given to a parameter its function mutates or to a loop's element). A relation side's source is a child of its object's source too, natively (in a program with reactivity, every type with relation sides has the slot). A `use` of a `state` field, or of a place below one, reaches it again from the value of its declaration: `use count = counter.count` tracks and notifies the source of `count` in `counter`.
-- **Derived**: a node with a cached value, a `dirty` flag and the list of the sources it read during its last computation, with their versions. A source lists its observers; an observer is in that list exactly when the source is in its own, so natively a tracked read tests the shorter of the two lists before recording the source in both (`subscribe`). Each entry records its position in the other list. Removing an entry moves the last one into its place and updates the opposite index in constant time.
-- **Watch**: a node with the same list of dependencies, a cleanup function, and the tasks started by its last run.
-- **Tracking**: a thread-local "current observer". The compiler instruments every read of a reactive place with `track(source)`, which records the source in the current observer (a read of an element tracks the element's source, created on demand even when the read fails), and every write with `notify(source)` (a `push`, an ordered columnar's `add` or a `getOrInsert` also notifies the source of the element it creates, found by an existing-only lookup, `FaSource.item` and `fa_source_item`: none is created per addition). Since functions are monomorphized, a function that receives a reactive place gets its own instance, instrumented for it; the instances for plain values are untouched. On JavaScript, where a function is otherwise emitted once, a function that receives a reactive place (or a value with reactive fields) is emitted once per combination of reactive parameters.
-- **A reference to an element**: the variable of a `for` over a reactive array that the loop writes through has a source of its own, as a parameter has, held beside it: the child of its collection's source (evaluated once, before the loop) at the round's index, made by the first write of the round (JavaScript: `lists$s?.index(position)`; natively `fa_source_child(<collection's source>, 2, position)` at the write, from the collection's source evaluated before the loop and the slot of the position; a lambda or a kept `start do` of the body that captures the variable gets the child in a slot of its environment, as a parameter's source). Its reads are not tracked: the loop already read the collection whole.
-- **Local calls in observers**: a native observer borrows the slots a local function needs, including its source slots. If a function also reads mutable captures, the observer keeps the function’s borrowed environment separate from its own copies. A function that already copied its captures lends its existing closure.
-- **Observers over a `mutates` parameter**: in the instance for plain values it is copied when the observer is declared, like a `mutable` local; in an instance that may receive a reactive place the copy is made only when the parameter has no source (JavaScript: `value$s ? value : copy`; native: the environment holds the address of the place or of the copy, which its release destroys only if it was made).
+A write tells the observers of the part that they are out of date, and runs nothing. Reading a `derived` value then computes it again if a value that it read has really changed. The pending `watch` blocks run at the end of the turn, in the order of their declarations. More than 100 rounds in a row stop the program.
 
-### Push, then pull
-
-- **Push**: `notify` walks the observers transitively. A derived node is only marked `dirty` (its value is not computed); a watch node is added to the thread's pending queue, once.
-- **Pull**: reading a derived value that is `dirty` checks the versions of its recorded sources (recursively pulling the derived ones); if one changed, it recomputes, recording a fresh dependency list. This is what makes `derived` values always fresh and computed at most once per change.
-- **Flush**: the pending queue runs in declaration order (each node has a sequence number). Natively each pending block records its queue position. The flush takes a batch and uses the array merge sort if the batch is out of order. Each run first calls the cleanup and cancels the tasks of the previous run, then runs the block under tracking. The flush repeats while blocks become pending, and stops the program after 100 rounds.
-
-### When the flush happens
-
-The flush points are lexical, at any depth, and a statement end is none of them: before each wait of an async instance (an awaited task once evaluated, except a task awaited at once, whose first wait or end flushes, a primitive's wait after its arguments, before the runtime attempts it; a worker call and `WorkerPool.submit` when they return), when a task's body ends, by returning or by an error (native: before `fa_task_finish`, when the coroutine's `mode` says it is a task; JavaScript: `faRunTask`, a microtask after the body ends), and when the entry code or a test ends, by returning or by an error, a stop excepted (native: before the end of `main` or of a test releases the sources, and before an uncaught error is reported; JavaScript: `faRun`, and `faRunTask` for the root task of an asynchronous program). The `watch` blocks of the scope that ends are destroyed first, so only blocks that outlive it run there. An awaited call, and a task awaited at once as a direct call (`await start f()`), are not flush points. A blocking instance doesn't flush at its `await`s, `cancel()` and the drop of a task don't flush. On JavaScript, a program without `watch` blocks doesn't carry `faFlush`: these points call `faFlushed()`, which calls `faReactive.flush`, set by `faWatch`.
-
-### Scope cleanup
-
-During a native flush, the watch block and its previous cleanup borrow the frame of the task that declared the block. If either cancels that task, the executor defers its destruction until the end of the turn, when the new cleanup can run with the locals still alive.
-
-At the end of the scope of a `watch` block, or on `stop()`, the generated code calls `dispose(node)`: run the cleanup, cancel its tasks, remove the node from the observer lists of its sources. A derived node is disposed the same way. A derived node remembers the observer being computed when it was declared (`owner`): a read of it by that observer records what the node read, at the versions it saw (natively, its staleness too), instead of the node. The `followed` mark skips repeated reads until the node recomputes. On JavaScript, the mark also expires when the owner starts another run, so a closure that kept the node renews its dependencies (`faTrack`). On native, this is the ordinary destruction at scope exit (`Cleanup::Release`, `fa_reactive_drop`), which also frees the sources of the scope's `state` values, its derived values and its `watch` blocks written as statements: a freed source leaves the reads of its observers (one that hadn't seen its last version stays outdated until its next run), its children go with it, and a block the runtime is using (pending in the flush's batch, or running) is freed when the runtime lets go of it. A `watch` whose `Subscription` is used (kept, returned, stored) is disposed there and freed at the program's end, after the module's values are dropped (`fa_reactive_release`, after the detached tasks of an asynchronous program ended). A variadic parameter's list source (`faListSource`, natively `fa_list_source`) takes the full length of the argument array, including plain arguments and spreads. In a call mixing arguments and spreads, only positions before the first spread have sources. A negative position counts from that length to reach the given argument's own source. The list source is freed at the end of the call's statement. If a started or returned task borrows the items, the last such task releases the source when it ends. On JavaScript, which has no destructors, the compiler emits the `dispose` calls explicitly at every exit of the scope (end of block, `return`, `break`, error propagation), and on the cancellation stack of the task that owns the scope.
-
-### Compile-time checks
-
-The checker records the copyability conditions for a `derived` value and the ordinary mutable captures of local functions it calls before propagating generic copy conditions (`finish_copied_params`). A unique type argument for a copied parameter gives `MEM003` at instantiation.
-
-The cycle check on `derived` values and the check that a `watch` block doesn't write what it reads use the static "may read" and "may write" sets of each expression, over every branch and every function it may call.
-
-At each `await`, the facts of every reactive place (`state` and `derived` values) and of every module-level `mutable` value (which a `watch` block may write) are forgotten, whatever the depth. The declaration of a `watch` block applies the block's effects there, as a call of its body (`check/reactivity.rs`): they are effects of the declaring code, so its callers forget what they change by the ordinary effects of the call; a statement end and a call are no flush points. A write of a reactive place forgets the facts of the `derived` values at once. The body of a `watch` block or of a `derived` value starts without the facts of the reactive places, the module-level values and the unique locals it refers to. The facts of a parameter stay at an `await`: a place given to an awaited call of an `async` function or to a kept task (a `start`, or a call whose result is a task that borrows it: `borrow_arguments`) is lent when it is reactive or module-level (`place_kinds`), and refused (`REF013`) when the file's walk ends if an effect of a `watch` block of the file may overlap it, or always when it is below a module-level `mutable` or `state` value (`is_shared_place`: another task may change it), unless the top level of a program or a test lends a value of the file that only it names (`top_level_only`; another file's value and an export always count) (`Tasks::lent`, `finish_flushed_references`). Only a place lends (a name, a member, an item; a spread its source), not a loaded value (a number), a `copy` nor a shared handle (`SyncKind::is_handle`); a detached `start` and a worker's call copy their arguments.
+The programs of [`conformance/level-6/`](../../conformance/level-6/) show each rule.
 :::

@@ -2364,8 +2364,9 @@ impl<'source> Builder<'source> {
 		let blocks = self.mode(signature.is_async);
 		let writes = |position| signature.mutates(position);
 		if let ExpressionKind::Local(local) = callee.kind
-			&& let Some(Lent::Closure(closure)) = self.lent.get(&local).cloned()
+			&& let Some(Lent::Closure(mut closure)) = self.lent.get(&local).cloned()
 		{
+			closure.lend_state();
 			let arguments = self.user_arguments(
 				arguments,
 				writes,

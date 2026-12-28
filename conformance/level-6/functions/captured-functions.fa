@@ -61,9 +61,26 @@ async function changes = () => {
 		})
 	)
 }
+-- A block follows what the function reads, and not all that it could read.
+async function branches = () => {
+	state count = 0
+	state other = 5
+	mutable limit = 1
+	function chosen = (): Integer => if count < limit { count } else { other }
+	function lent = (): Integer => [1].map((_one) => chosen()).length + chosen()
+	watch { console.log("chosen", chosen(), lent()) }
+	other = 6
+	await Task.yield()
+	count = 1
+	await Task.yield()
+	other = 7
+	await Task.yield()
+	limit = 2
+}
 await blocks()
 await tasks()
 await changes()
+await branches()
 -- prints: text 6:1!
 -- prints: first 6:1
 -- prints: second 6:1
@@ -83,3 +100,6 @@ await changes()
 -- prints: round 1
 -- prints: names 2
 -- prints: [4, 12]
+-- prints: chosen 0 1
+-- prints: chosen 6 7
+-- prints: chosen 7 8

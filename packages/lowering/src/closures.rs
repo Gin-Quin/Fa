@@ -47,6 +47,8 @@ pub(super) struct Capture<'source> {
 	value_type: Type,
 	is_changed: bool,
 	is_followed: bool,
+	/// Observers follow the place.
+	is_state: bool,
 	/// The owner of the place, when the function can also change it by this other name.
 	shared: Option<Root>,
 }
@@ -79,6 +81,7 @@ impl<'source> Capture<'source> {
 			value_type: local.value_type,
 			is_changed: local.is_changed(),
 			is_followed: local.is_followed,
+			is_state: local.is_state,
 			shared: None,
 		}
 	}
@@ -91,6 +94,7 @@ impl<'source> Capture<'source> {
 			value_type,
 			is_changed: false,
 			is_followed: false,
+			is_state: false,
 			shared: None,
 		}
 	}
@@ -141,6 +145,14 @@ impl<'source> Capture<'source> {
 impl Closure<'_> {
 	fn types(&self) -> Vec<Type> {
 		self.values.iter().map(Lent::value_type).collect()
+	}
+
+	/// Lends the `state` values to a call: an observer that makes it follows those that the
+	/// function reads, and not all that it receives.
+	pub(super) fn lend_state(&mut self) {
+		let captures = self.values.iter_mut().flat_map(Lent::captures_mut);
+		let states = captures.filter(|capture| capture.is_state);
+		states.for_each(Capture::follow);
 	}
 }
 

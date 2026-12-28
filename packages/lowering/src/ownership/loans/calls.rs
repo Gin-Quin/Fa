@@ -1,9 +1,12 @@
 //! What a call or a start lends to tasks, and the tasks that it gives or leaves.
 
-use fa_ir::{Builtin, Call, Callee, FunctionId, LocalId, Operand, Ownership, Place, Start, Type};
+use fa_ir::{
+	Builtin, Call, Callee, FunctionId, FunctionType, LocalId, Operand, Ownership, Place, Start,
+	Type,
+};
 
 use super::super::flow::Point;
-use super::code::{Closure, Root, is_scalar, tasks};
+use super::code::{Closure, Root, Spot, is_scalar, tasks};
 use super::uses::Changes;
 use super::walk::{Destination, State, Walk};
 use super::{Loan, Loans, Problem, Refusal};
@@ -11,10 +14,11 @@ use super::{Loan, Loans, Problem, Refusal};
 impl<'ir> Walk<'_, 'ir> {
 	/// The task reads the place of the operand, with the tasks inside it, and can change some
 	/// parts of it.
-	fn lend(&self, here: Point, operand: &Operand, changes: Changes, state: &State) -> Loans {
+	fn lend(&mut self, here: Point, operand: &Operand, changes: Changes, state: &State) -> Loans {
 		let mut loans = self.held(operand, state);
 		for place in lent(operand) {
 			let read = [(self.code.spot(place), false)];
+			self.share(here, &read[0].0);
 			let changed = self.changed(place, changes);
 			let spots = read.into_iter().chain(changed.map(|spot| (spot, true)));
 			loans.extend(spots.map(|(spot, changes)| {
@@ -121,6 +125,7 @@ impl<'ir> Walk<'_, 'ir> {
 					began: here,
 				});
 			}
+			self.share(here, &spot);
 			let loan = Loan::Place {
 				spot,
 				changes,
@@ -129,6 +134,21 @@ impl<'ir> Walk<'_, 'ir> {
 			loans.insert(loan, here);
 		}
 		Some(loans)
+	}
+
+	/// Finds a value of a module that a task is given. Whether other tasks can change it is known
+	/// once every function is.
+	fn share(&mut self, here: Point, spot: &Spot) {
+		if self.code.module(spot.root).is_some() {
+			self.refusals.push(Refusal {
+				problem: Problem::Shared,
+				point: here,
+				input: None,
+				spot: Some(spot.clone()),
+				changes: false,
+				began: here,
+			});
+		}
 	}
 
 	pub fn start(
@@ -323,12 +343,23 @@ impl<'ir> Walk<'_, 'ir> {
 		arguments: &[&Operand],
 		state: &mut State,
 	) -> Loans {
-		let parameters = &self.code.function.signature(function).parameters;
-		let mut loans = self.lend(here, &Operand::Place(function.into()), Changes::None, state);
+		let FunctionType {
+			parameters, result, ..
+		} = self.code.function.signature(function);
+		let gives_task = tasks(result) > 0
+			|| (parameters.iter()).any(|parameter| {
+				parameter.ownership == Ownership::Mutable && tasks(&parameter.value_type) > 0
+			});
+		let mut loans = Loans::new();
+		if gives_task {
+			loans = self.lend(here, &Operand::Place(function.into()), Changes::None, state);
+		}
 		for (&argument, parameter) in arguments.iter().zip(parameters) {
 			if parameter.ownership == Ownership::Owned {
 				let given = self.held(argument, state);
 				self.keep(here, Destination::Holder(None), given, state);
+			} else if !gives_task {
+				// Nothing uses the argument after the call.
 			} else if let Some(closure) = argument.place().and_then(|p| self.code.closure(p)) {
 				loans.extend(self.lend_closure(here, closure, false, state));
 			} else {

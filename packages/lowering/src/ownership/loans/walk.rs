@@ -54,7 +54,9 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		for statement in &self.code.flow.steps {
 			if !matches!(statement, Statement::Start(_)) {
 				for (spot, changes, _) in self.accesses(statement) {
-					if changes && self.code.is_changeable(spot.root) {
+					let is_seen =
+						self.code.is_changeable(spot.root) || self.code.module(spot.root).is_some();
+					if changes && is_seen {
 						self.summary.changes.insert(spot);
 					}
 				}

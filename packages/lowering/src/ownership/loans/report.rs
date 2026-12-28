@@ -86,6 +86,13 @@ fn error(
 			);
 			(codes::TASK_ESCAPE, message)
 		}
+		Problem::Shared => {
+			let place = place.unwrap_or("a value of a module".to_owned());
+			let message = format!(
+				"The task of this call uses {place}, which other tasks could change meanwhile. Give a copy, or let the task read the value itself"
+			);
+			(codes::ARGUMENT_ALIAS, message)
+		}
 		Problem::Failing => {
 			let message = "This function can fail, and a task calls it, where nothing receives the error. Handle the error inside this function, or declare it in the type of the parameter with `throws`";
 			(codes::UNHANDLED_ERROR, message.to_owned())
@@ -100,7 +107,7 @@ fn error(
 	};
 	// The start is the code to change when the task leaves the scope of a place.
 	let (span, other, label) = match refusal.problem {
-		Problem::Used | Problem::Converted | Problem::Failing => {
+		Problem::Used | Problem::Converted | Problem::Failing | Problem::Shared => {
 			(used, began, "The task starts here")
 		}
 		Problem::Outlived => (began, used, "The task leaves here"),

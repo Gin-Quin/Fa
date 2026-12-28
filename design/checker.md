@@ -1990,7 +1990,7 @@ A call that takes an owner can't lend a part of it to another argument (`REF013`
 
 ### Module values while a body waits
 
-Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). Which values change is only known once every function is checked, so the top level checks these uses last.
+Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). A function that captured a reference into such a value lends it too, even for a number. Which values change is only known once every function is checked, so the top level checks these uses last. A call that gives the value to a task of its result says nothing here: the [loans](lowering.md#loans-of-tasks) refuse it.
 
 A loop of an async function gives its turn at each round with `task.turn()`. A loop over a module value that can change keeps the thread, and so does a loop of the top level.
 

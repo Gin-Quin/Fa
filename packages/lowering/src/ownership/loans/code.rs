@@ -238,6 +238,19 @@ impl<'ir> Code<'ir> {
 		}
 	}
 
+	/// The value of a module that this root names, if it does.
+	pub fn module(&self, root: Root) -> Option<ModuleId> {
+		match root {
+			Root::Module(module) => Some(module),
+			Root::Local(local) => (self.exposed.iter())
+				.find_map(|(&module, &exposed)| (exposed == local).then_some(module)),
+		}
+	}
+
+	pub fn exposes_modules(&self) -> bool {
+		!self.exposed.is_empty()
+	}
+
 	/// The local that names the value of a module.
 	pub fn name_of(&self, module: ModuleId) -> Option<LocalId> {
 		let imported = |spot: &Spot| spot.root == Root::Module(module);

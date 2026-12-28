@@ -43,7 +43,8 @@ type Holder = Option<Root>;
 /// What a call does with tasks, and the places that it changes.
 #[derive(Clone, Default, PartialEq)]
 struct Summary {
-	/// The parts of the modules and of its mutable parameters that it changes.
+	/// The parts of the modules and of its mutable parameters that it changes. For the entry, those
+	/// of the modules are its own locals.
 	changes: BTreeSet<Spot>,
 	result: BTreeSet<Loan>,
 	/// The loans of the tasks that it leaves in a parameter, in a module or in an unknown place.
@@ -64,6 +65,8 @@ enum Problem {
 	Converted,
 	/// A task can call the function, whose failure would arrive nowhere.
 	Failing,
+	/// Other tasks can change this value of a module while the task uses it.
+	Shared,
 }
 
 struct Refusal {
@@ -114,5 +117,26 @@ pub(crate) fn check(
 			pending.extend(&callers[function]);
 		}
 	}
+	for (function, refusals) in refusals.iter_mut().enumerate() {
+		refusals.retain(|refusal| {
+			refusal.problem != Problem::Shared || is_changed(&codes, &summaries, function, refusal)
+		});
+	}
 	report::errors(&codes, &refusals, sites, map)
+}
+
+/// Whether the code of another task can change the value of a module that the refusal names. The
+/// entry runs once, so its own changes are in the order of its statements.
+fn is_changed(
+	codes: &[Code<'_>],
+	summaries: &[Summary],
+	function: usize,
+	refusal: &Refusal,
+) -> bool {
+	let module = (refusal.spot.as_ref()).and_then(|spot| codes[function].module(spot.root));
+	(codes.iter().zip(summaries).enumerate()).any(|(other, (code, summary))| {
+		let is_entry = code.exposes_modules();
+		(other != function || !is_entry)
+			&& (summary.changes.iter()).any(|spot| code.module(spot.root) == module)
+	})
 }

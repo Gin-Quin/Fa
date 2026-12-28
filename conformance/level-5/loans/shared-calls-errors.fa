@@ -1,0 +1,52 @@
+-- A call can give a module value to the task that it returns or keeps. Other tasks could change
+-- the value meanwhile, as when the function starts the task itself.
+mutable shared = [1, 2]
+async function change = () mutates shared => { shared.push(7) }
+async function sum = (items: Array<Integer>): Integer => {
+	await Task.yield()
+	items.reduce((left, right) => left + right, 0)
+}
+function launch = (items: Array<Integer>): Task<Integer> => start sum(items)
+function relay = (items: Array<Integer>): Task<Integer> => launch(items)
+type Jobs = { tasks: Array<Task<Integer>> }
+function keep = (jobs: Jobs, items: Array<Integer>): Void mutates jobs => {
+	jobs.tasks.push(start sum(items))
+}
+
+async function returned = () => {
+	let task = launch(shared) -- error: REF013
+	console.log(await task)
+}
+async function awaited = () => {
+	console.log(await relay(shared)) -- error: REF013
+}
+async function through_value = () => {
+	let run = launch
+	console.log(await run(shared) catch _ => 0) -- error: REF013
+}
+async function kept = () => {
+	mutable jobs = Jobs { tasks = [] }
+	keep(jobs, shared) -- error: REF013
+	console.log(jobs.tasks.length)
+}
+async function copied = () => {
+	let mine = copy shared
+	console.log(await launch(mine))
+}
+
+-- The function value itself can change while the task uses what the function captured.
+function build = (size: Integer): (() => Task<Integer>) => {
+	let items = [size, size + 1]
+	return () => start sum(items)
+}
+mutable make: () => Task<Integer> = build(1)
+async function replace = () mutates make => { make = build(10) }
+async function made = () => {
+	let task = make() -- error: REF013
+	console.log(await task catch _ => 0)
+}
+
+start change()
+let task = launch(shared) -- error: REF013
+console.log(await task)
+await replace()

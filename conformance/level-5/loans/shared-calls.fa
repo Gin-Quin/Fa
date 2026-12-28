@@ -1,0 +1,55 @@
+-- A call gives a module value to the task that it returns when no other task can change it.
+let fixed = [1, 2]
+mutable constant = [3, 4]
+mutable owned = [5, 6]
+mutable shared = [7, 8]
+async function sum = (items: Array<Integer>): Integer => {
+	await Task.yield()
+	items.reduce((left, right) => left + right, 0)
+}
+function launch = (items: Array<Integer>): Task<Integer> => start sum(items)
+
+async function run = () => {
+	console.log(await launch(fixed), await launch(constant))
+	let mine = copy shared
+	console.log(await launch(mine))
+}
+await run()
+-- prints: 3 7
+-- prints: 15
+
+-- Only the top level changes this one, in the order of its statements.
+owned.push(7)
+let task = launch(owned)
+console.log(await task)
+owned.push(8)
+console.log(await launch(owned))
+-- prints: 18
+-- prints: 26
+
+async function change = () mutates shared => { shared = [] }
+
+-- The function reads the module value itself, after any change.
+async function late = (size: () => Integer): Integer => {
+	await Task.yield()
+	size()
+}
+async function by_name = () mutates shared => {
+	let task = start late(() => shared.length)
+	start change()
+	console.log(await late(() => shared.length), await task)
+}
+await by_name()
+-- prints: 0 0
+
+-- A task has its own copy of a number.
+mutable numbers = [9]
+async function clear = () mutates numbers => { numbers.clear() }
+async function number = () throws IndexError mutates numbers => {
+	use first = try numbers[0]
+	let task = start late(() => first)
+	start clear()
+	console.log(await task)
+}
+await number() catch _ => console.log("none")
+-- prints: 9

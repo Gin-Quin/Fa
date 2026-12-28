@@ -15,6 +15,18 @@ function bump = (counter: Counter) mutates counter => {
 function clearAll = (...all: Array<Integer>) mutates all => {
 	for list in all { list.clear() }
 }
+function nested = () => {
+	state total = 0
+	state items = [0]
+	function increase = () => { total += 1 }
+	function report = (): Subscription => watch { if total < 3 { increase() } } -- error: REA003
+	function grow = (): Subscription => {
+		function push = () => items.push(1)
+		watch { if items.length < 3 { push() } } -- error: REA003
+	}
+	let _total = report()
+	let _items = grow()
+}
 watch { increment() } -- error: REA003
 watch {
 	show()

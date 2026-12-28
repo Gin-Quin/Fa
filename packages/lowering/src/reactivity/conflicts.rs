@@ -7,7 +7,7 @@ use std::rc::Rc;
 use fa_checker::{Diagnostic, codes};
 use fa_ir::{
 	Builtin, Call, Callee, FunctionId, LocalId, Operand, Ownership, Place, Program, SourceStep,
-	Statement,
+	Statement, Value,
 };
 use rustc_hash::FxHashMap as HashMap;
 
@@ -116,16 +116,28 @@ impl<'a> Observers<'a> {
 	/// Notes the code of the derived values, and gives that of the `watch` blocks.
 	fn declare(&mut self) -> Vec<Rc<Closure>> {
 		let mut blocks = Vec::new();
-		for (id, function) in (0..).map(FunctionId).zip(&self.program.functions) {
-			let mut statements = function.body.all_statements();
-			if !statements.any(|statement| statement.observation().is_some()) {
+		let program = self.program;
+		let declares = reaching(program, |statement| statement.observation().is_some());
+		// A function comes after the one that creates it.
+		let mut captured = HashMap::default();
+		for (id, function) in (0..).map(FunctionId).zip(&program.functions) {
+			if !declares[id.index()] {
 				continue;
 			}
 			let code = self.code(id);
 			let modules = self.modules.clone();
-			let mut frame = Frame::declaring(&code, &modules, id);
+			let given = captured.remove(&id).unwrap_or_default();
+			let mut frame = Frame::declaring(&code, &modules, id, given);
 			for statement in function.body.all_statements() {
 				frame.name(statement, &code.accesses(statement));
+				if let Statement::Declare {
+					local,
+					value: Some(Value::Closure(created, _)),
+				} = statement
+					&& let Some(closure) = frame.closure(&Operand::Place((*local).into()))
+				{
+					captured.insert(*created, closure.given.clone());
+				}
 				let Some(observation) = statement.observation() else {
 					continue;
 				};

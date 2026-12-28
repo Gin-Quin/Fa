@@ -505,7 +505,7 @@ The [reactivity pass](../packages/lowering/src/reactivity.rs) runs last, on the 
 
 #### Blocks that change what they read
 
-A [check](../packages/lowering/src/reactivity/conflicts.rs) before the pass refuses them (`REA003`). It follows the code of each `watch` block through the functions that it calls, with the place or the function that each parameter stands for.
+A [check](../packages/lowering/src/reactivity/conflicts.rs) before the pass refuses them (`REA003`). It follows the code of each `watch` block through the functions that it calls, with the place or the function that each parameter and each captured value stands for.
 
 - The code of a derived value that the block reads counts for its reads.
 - The cleanup function counts for its changes, and so does another block that the run declares.

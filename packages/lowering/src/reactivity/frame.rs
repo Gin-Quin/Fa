@@ -84,20 +84,28 @@ impl<'c, 'a> Frame<'c, 'a> {
 		}
 	}
 
-	/// Those of a function that declares observers: its places exist before their runs.
-	pub fn declaring(code: &'c Code<'a>, modules: &'c Modules, id: FunctionId) -> Self {
+	/// Those of a function that declares observers: its places exist before their runs. The first
+	/// parameters are what the function captured.
+	pub fn declaring(
+		code: &'c Code<'a>,
+		modules: &'c Modules,
+		id: FunctionId,
+		captured: Vec<Meaning>,
+	) -> Self {
 		let Function {
 			locals,
 			parameter_count,
 			..
 		} = code.function;
+		let mut captured = captured.into_iter();
 		let names = (0..).map(LocalId).zip(locals).map(|(local, declared)| {
 			let is_place = local.index() < *parameter_count
 				|| !is_name(declared.ownership, &declared.value_type);
-			Meaning {
-				spots: Vec::from_iter(is_place.then(|| Spot::of(id, local))),
-				closure: None,
+			let mut name = captured.next().unwrap_or_default();
+			if name.spots.is_empty() && is_place {
+				name.spots.push(Spot::of(id, local));
 			}
+			name
 		});
 		Self::new(code, modules, names.collect())
 	}

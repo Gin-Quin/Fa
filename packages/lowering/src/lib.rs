@@ -14,8 +14,8 @@ use fa_checker::checked::{
 use fa_checker::{Diagnostic, SourceMap, SourceSpan};
 use fa_ir::{
 	BinaryOperator, Block, Call, Callee, Constant, FieldOrigin, FloatFunction, Function,
-	FunctionId, Label, Local, LocalId, Location, ModuleId, Operand, Overflow, PathStep, Place,
-	Program, Statement, UnaryOperator, Value,
+	FunctionId, Label, LengthUse, Local, LocalId, Location, ModuleId, Operand, Overflow, PathStep,
+	Place, Program, Statement, UnaryOperator, Value,
 };
 use fa_parallel::in_parallel;
 
@@ -482,11 +482,8 @@ impl Builder<'_> {
 			self.notes.providers.push(local);
 		}
 		let value_type = self.storage_type(value_type);
-		self.locals.push(Local {
-			name,
-			ownership: fa_ir::Ownership::Owned,
-			value_type,
-		});
+		self.locals
+			.push(Local::new(name, fa_ir::Ownership::Owned, value_type));
 		local
 	}
 
@@ -2112,7 +2109,10 @@ impl Builder<'_> {
 						self.bindings.insert(*local, place.clone());
 					}
 					Some(checked::IndexInput::Length(local)) => {
-						let length = unary(UnaryOperator::Length, Operand::Place(place.clone()));
+						let length = unary(
+							UnaryOperator::Length(LengthUse::Value),
+							Operand::Place(place.clone()),
+						);
 						let destination = self.named(*local);
 						self.write(
 							destination,
@@ -2789,7 +2789,7 @@ fn unary_operator(kind: &ExpressionKind) -> UnaryOperator {
 		ExpressionKind::DecodeUtf8Lossy(_) => return UnaryOperator::DecodeUtf8Lossy,
 		ExpressionKind::ToBytes(_) => return UnaryOperator::ToBytes,
 		ExpressionKind::BytesToArray(_) => return UnaryOperator::BytesToArray,
-		ExpressionKind::Length(_) => return UnaryOperator::Length,
+		ExpressionKind::Length(_) => return UnaryOperator::Length(LengthUse::Value),
 		ExpressionKind::FloatFunction { function, .. } => function,
 		_ => unreachable!("an expression of one operand"),
 	};

@@ -1,0 +1,70 @@
+-- A task of a run that ends the observer goes on to the end of its turn, as any task that ends
+-- its own starter.
+-- prints: block
+-- prints: waits
+-- prints: task
+-- prints: cleans 0
+-- prints: goes on
+-- prints: gone
+-- prints: after
+file "end-by-its-task.fa"
+module 0: { log: Observer? }
+entry main
+
+async function main(): Void {
+	local holder: { log: Observer? } = record(none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	defer_drain()
+	local log: Observer = observer()
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	call observer.watch(log, move(%0))
+	mut held: { log: Observer? } = module 0
+	held.log = move(log)
+	call console.log("waits")
+	call task.yield()
+	call console.log("after")
+}
+
+function run(): Function<(): Void>? {
+	call console.log("block")
+	start work()
+	local cleanup: Function<(): Void> = closure clean(0)
+	return move(cleanup)
+}
+
+async function work(): Void {
+	local label: Int53 = 0
+	defer_drop(label, gone)
+	call console.log("task")
+	call forget()
+	call console.log("goes on")
+	call task.yield()
+	call console.log("never")
+}
+
+function gone(label: Int53): Void {
+	call console.log("gone")
+}
+
+function forget(): Void {
+	mut holder: { log: Observer? } = module 0
+	finalize(holder.log, end_optional)
+	holder.log = none
+}
+
+function end_holder(value: { log: Observer? }): Void {
+	call end_optional(value.log)
+}
+
+function end_optional(value: Observer?): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.end(log)
+	}
+}
+
+function clean(number: Int53): Void {
+	call console.log("cleans", number)
+}

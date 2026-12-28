@@ -39,6 +39,7 @@ impl Layout {
 			Type::Recursive(_) => Self::header(8),
 			Type::Array(..) | Type::Bytes => Self::header(24),
 			Type::Set(_) | Type::Map(_) => Self::header(32),
+			Type::Observer | Type::Source => todo!("reactivity"),
 			Type::Function(_) => Self::header(16),
 			Type::Selection(selection) => Self::selection(&selection.item),
 			// A record without data takes a byte, so that two of them never share an address.
@@ -296,10 +297,7 @@ mod tests {
 
 	#[test]
 	fn aggregates_follow_the_alignment_of_their_parts() {
-		let field = |name: &str, value_type| Field {
-			name: name.into(),
-			value_type,
-		};
+		let field = |name: &str, value_type| Field::new(name, value_type);
 		let record = Type::Record(vec![
 			field("a", Type::Boolean),
 			field("b", Type::Integer(Range::INT64)),

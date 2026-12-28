@@ -209,8 +209,8 @@ impl Body<'_, '_> {
 						Type::String,
 					))
 				}
-				UnaryOperator::Length if self.is_text(operand) => self.text_length(operand),
-				UnaryOperator::Length => self.length(operand),
+				UnaryOperator::Length(_) if self.is_text(operand) => self.text_length(operand),
+				UnaryOperator::Length(_) => self.length(operand),
 				UnaryOperator::DecodeUtf8Lossy => {
 					let (bytes, _) = self.sequence(operand)?;
 					let text = (self.writer).compute(&runtime::DECODE_UTF8_LOSSY, &[bytes]);

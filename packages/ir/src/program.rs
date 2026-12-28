@@ -151,6 +151,19 @@ pub struct Local {
 	pub name: String,
 	pub ownership: Ownership,
 	pub value_type: Type,
+	/// Declared with `state`: the reactivity pass gives the local a source.
+	pub is_state: bool,
+}
+
+impl Local {
+	pub fn new(name: impl Into<String>, ownership: Ownership, value_type: Type) -> Self {
+		Self {
+			name: name.into(),
+			ownership,
+			value_type,
+			is_state: false,
+		}
+	}
 }
 
 /// A borrowed parameter or place never transfers ownership of its contents.
@@ -170,9 +183,23 @@ pub enum Ownership {
 pub struct Field {
 	pub name: String,
 	pub value_type: Type,
+	/// Declared with `state`: its source is below the one that the record holds in
+	/// [`Field::SOURCE`].
+	pub is_state: bool,
 }
 
 impl Field {
+	/// The private slot that a record with `state` fields has for their sources.
+	pub const SOURCE: &str = "#%source";
+
+	pub fn new(name: impl Into<String>, value_type: Type) -> Self {
+		Self {
+			name: name.into(),
+			value_type,
+			is_state: false,
+		}
+	}
+
 	/// A private slot is stored and copied, but omitted from equality and display.
 	pub fn is_private(&self) -> bool {
 		self.name.starts_with('#')
@@ -243,12 +270,7 @@ impl Tagged {
 		Self {
 			tag,
 			transparent: false,
-			data: data.map(|value_type| {
-				Box::new(Field {
-					name: "value".into(),
-					value_type,
-				})
-			}),
+			data: data.map(|value_type| Box::new(Field::new("value", value_type))),
 		}
 	}
 
@@ -338,6 +360,10 @@ pub enum Type {
 	Function(Box<FunctionType>),
 	/// The only handle of a started call.
 	Task(Box<TaskType>),
+	/// The only handle of a derived value or of a `watch` block.
+	Observer,
+	/// Who depends on a place, or on a place below it.
+	Source,
 	/// A relative projection, never the contents of the selected slot.
 	Selection(Box<Selection>),
 	Tagged(Tagged),
@@ -365,6 +391,8 @@ pub enum Kind<'a> {
 	Map,
 	Function,
 	Task,
+	Observer,
+	Source,
 	Selection,
 	Object,
 	Tagged(&'a str),
@@ -453,6 +481,8 @@ impl Type {
 			Type::Map(_) => Kind::Map,
 			Type::Function(_) => Kind::Function,
 			Type::Task(_) => Kind::Task,
+			Type::Observer => Kind::Observer,
+			Type::Source => Kind::Source,
 			Type::Selection(_) => Kind::Selection,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
@@ -758,7 +788,14 @@ impl Type {
 			};
 			let (target, actual) = (target.unfold(), actual.unfold());
 			let fits = match (target, actual) {
-				(Type::Function(_) | Type::Task(_) | Type::Selection(_), _) if equality => false,
+				(
+					Type::Function(_)
+					| Type::Task(_)
+					| Type::Observer
+					| Type::Source
+					| Type::Selection(_),
+					_,
+				) if equality => false,
 				(Type::Map(item) | Type::Set(item), _) if equality => {
 					target == actual && item.accepts_pair(item, agreement, active)
 				}
@@ -768,7 +805,11 @@ impl Type {
 				{
 					false
 				}
-				_ => target.compatible(actual, |a, b| a.accepts_pair(b, agreement, active)),
+				_ => target.compatible(
+					actual,
+					|field| !equality || !field.is_private(),
+					|a, b| a.accepts_pair(b, agreement, active),
+				),
 			};
 			if edge {
 				active.pop();
@@ -802,8 +843,13 @@ impl Type {
 		shared.peek().is_some() && shared.all(|(left, right)| compare(left, right))
 	}
 
-	/// Compare two alternatives of the same kind.
-	fn compatible(&self, other: &Type, mut accepts: impl FnMut(&Type, &Type) -> bool) -> bool {
+	/// Compare two alternatives of the same kind, by the fields that count.
+	fn compatible(
+		&self,
+		other: &Type,
+		counts: impl Fn(&Field) -> bool,
+		mut accepts: impl FnMut(&Type, &Type) -> bool,
+	) -> bool {
 		match (self, other) {
 			(Type::Tagged(left), Type::Tagged(right))
 				if left.is_transparent() != right.is_transparent() =>
@@ -819,11 +865,13 @@ impl Type {
 				if let (Some(expected), Some(given)) = (left.fields(), right.fields()) =>
 			{
 				(left.kind() == Some(Kind::Object) || expected.len() == given.len())
-					&& expected.iter().enumerate().all(|(index, field)| {
-						field.position_in(given, index).is_some_and(|position| {
-							accepts(&field.value_type, &given[position].value_type)
+					&& (expected.iter().enumerate())
+						.filter(|(_, field)| counts(field))
+						.all(|(index, field)| {
+							field.position_in(given, index).is_some_and(|position| {
+								accepts(&field.value_type, &given[position].value_type)
+							})
 						})
-					})
 			}
 			_ => self == other,
 		}
@@ -1260,6 +1308,41 @@ pub enum Value {
 	Call(Call),
 	/// A task that runs the call from its first turn. The arguments are read or lent now.
 	Start(Start),
+	/// An observer that observes nothing yet.
+	Observer,
+	/// A new source, or another handle on an existing one. The second gives none when the place
+	/// holds none.
+	Source(Option<SourcePath>),
+}
+
+/// The place of a source, then the way from it to the source of a place below.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourcePath {
+	/// It holds a source, or none for a place that nothing can observe.
+	pub source: Place,
+	pub steps: Vec<SourceStep>,
+}
+
+/// The items of a collection have a source of their own beside that of its length, so what
+/// changes one of them leaves alone who only reads the other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceStep {
+	Field(String),
+	Length,
+	Items,
+	/// One of the items: its position in an array, its key in a table.
+	Item(Operand),
+	/// Whether an item is there, whatever it holds.
+	Present,
+}
+
+impl SourcePath {
+	pub fn operands(&self) -> impl Iterator<Item = &Operand> {
+		self.steps.iter().filter_map(|step| match step {
+			SourceStep::Item(item) => Some(item),
+			_ => None,
+		})
+	}
 }
 
 impl Value {
@@ -1327,7 +1410,7 @@ pub enum UnaryOperator {
 	DecodeUtf8Lossy,
 	ToBytes,
 	BytesToArray,
-	Length,
+	Length(LengthUse),
 	Negate,
 	BitNot,
 	Not,
@@ -1344,6 +1427,17 @@ pub enum UnaryOperator {
 	FlagBits,
 	FlagNames,
 	FloatFunction(FloatFunction),
+}
+
+/// Why the program reads a length. It is the same number for the engines, but what the code then
+/// depends on differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LengthUse {
+	Value,
+	/// To test a position: the code depends on the item that it looks for.
+	Bound,
+	/// To go over the items: the code depends on all of them.
+	Walk,
 }
 
 /// A function of one float. Each result is exact or correctly rounded, so every engine gives the
@@ -1563,9 +1657,25 @@ pub enum Builtin {
 	TaskIsClosing,
 	/// Wait for a number of milliseconds.
 	Sleep,
+	/// Give an observer the code of a `watch` block, and run it.
+	ObserverWatch,
+	/// Give an observer the code that computes a derived value. It runs before the first read.
+	ObserverDerive,
+	/// Bring a derived value up to date, for a read of it.
+	ObserverRefresh,
+	/// End an observer: the cleanup of a `watch` block runs, and its tasks are cancelled.
+	ObserverEnd,
 }
 
 impl Builtin {
+	/// An operation on an observer, which is its first argument.
+	pub fn observes(self) -> bool {
+		matches!(
+			self,
+			Self::ObserverWatch | Self::ObserverDerive | Self::ObserverRefresh | Self::ObserverEnd
+		)
+	}
+
 	/// Whether other tasks can run before the call ends.
 	pub fn is_async(self) -> bool {
 		matches!(
@@ -1680,8 +1790,9 @@ pub enum Statement {
 		local: LocalId,
 		destructor: FunctionId,
 	},
-	/// At each exit of this block, wait for the tasks that no handle holds, before the drops
-	/// registered earlier. From then on, the values of the modules are being destroyed.
+	/// At each exit of this block, run the pending observers and wait for the tasks that no handle
+	/// holds, before the drops registered earlier. From then on, the values of the modules are
+	/// being destroyed.
 	DeferDrain,
 	/// Schedule a present child of this destructor's parameter for
 	/// destruction after the function, last scheduled first. Engines
@@ -1711,6 +1822,10 @@ pub enum Statement {
 	Call(Call),
 	/// A task without a handle, which runs to its end.
 	Start(Start),
+	/// The observer that runs now depends on this source.
+	Read(SourcePath),
+	/// The observers of this source, of those above it and of those below it are out of date.
+	Change(SourcePath),
 	If {
 		condition: Operand,
 		then_block: Block,

@@ -1,0 +1,79 @@
+-- A pending block that another one ends does not run.
+-- prints: first 0
+-- prints: block 0
+-- prints: changes
+-- prints: first 1
+-- prints: cleans 0
+-- prints: after
+file "end-while-pending.fa"
+module 0: { log: Observer? }
+entry main
+
+async function main(): Void {
+	local holder: { log: Observer? } = record(none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	defer_drain()
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure end_other(borrow(number), move(%0))
+	call observer.watch(first, move(%1))
+	local log: Observer = observer()
+	local %2: Source = source(%number)
+	local %3: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%2))
+	call observer.watch(log, move(%3))
+	mut held: { log: Observer? } = module 0
+	held.log = move(log)
+	call console.log("changes")
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("after")
+}
+
+function end_other(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("first", number)
+	local last: Boolean = equal(number, 1)
+	if last {
+		call forget()
+	}
+	return none
+}
+
+function run(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("block", number)
+	local cleanup: Function<(): Void> = closure clean(number)
+	return move(cleanup)
+}
+
+function forget(): Void {
+	mut holder: { log: Observer? } = module 0
+	finalize(holder.log, end_optional)
+	holder.log = none
+}
+
+function end_holder(value: { log: Observer? }): Void {
+	call end_optional(value.log)
+}
+
+function end_optional(value: Observer?): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.end(log)
+	}
+}
+
+function clean(number: Int53): Void {
+	call console.log("cleans", number)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

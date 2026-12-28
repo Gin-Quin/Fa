@@ -1,0 +1,12 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local total: Observer = observer()
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	call observer.derive(total, move(%0))
+}
+
+function run(): Function<(): Void>? {
+	return none
+}

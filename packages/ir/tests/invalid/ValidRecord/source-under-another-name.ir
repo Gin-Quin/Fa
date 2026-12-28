@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local %0: Source = source()
+	local user: { origin: Source } = record(move(%0))
+}

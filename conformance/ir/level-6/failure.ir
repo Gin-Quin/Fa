@@ -1,0 +1,31 @@
+-- The pending blocks run when the entry fails too.
+-- prints: block 0
+-- prints: block 1
+-- stderr: error: lost
+-- exit: 1
+file "failure.fa"
+entry main
+
+function main(): Void throws String {
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure show(borrow(number), move(%0))
+	call observer.watch(log, move(%1))
+	change(%number)
+	number = 1
+	throw "lost"
+}
+
+function show(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("block", number)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

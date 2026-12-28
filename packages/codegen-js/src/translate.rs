@@ -204,11 +204,11 @@ pub fn with_entry_error(source: &Program) -> Cow<'_, Program> {
 		}
 		let locals = &mut program.to_mut().function_mut(id).locals;
 		if locals.len() == entry.locals.len() {
-			locals.push(fa_ir::Local {
-				ownership: fa_ir::Ownership::Owned,
+			locals.push(fa_ir::Local::new(
 				name,
-				value_type: errors.clone(),
-			});
+				fa_ir::Ownership::Owned,
+				errors.clone(),
+			));
 		}
 	}
 	program
@@ -436,6 +436,7 @@ impl<'program> Translator<'program> {
 
 	fn statement(&mut self, statement: &Statement) -> tree::Statement {
 		match statement {
+			Statement::Read(_) | Statement::Change(_) => todo!("reactivity"),
 			Statement::DeferDrain => tree::Statement::DeferDrain,
 			Statement::Start(start) => tree::Statement::Expression(self.start(start, true)),
 			Statement::Expose { local, module } => tree::Statement::Expression(Expression::Call {
@@ -621,6 +622,7 @@ impl<'program> Translator<'program> {
 
 	fn value(&mut self, receiver: Receiver, target: &Type, value: &Value) -> Expression {
 		match value {
+			Value::Observer | Value::Source(_) => todo!("reactivity"),
 			Value::Start(start) => self.start(start, false),
 			Value::Is(operand, member) => {
 				let Operand::Place(place) = operand else {
@@ -902,7 +904,7 @@ impl<'program> Translator<'program> {
 				},
 				arguments: vec![value],
 			},
-			UnaryOperator::Length => represent(
+			UnaryOperator::Length(_) => represent(
 				Expression::Length(Box::new(value)),
 				&Type::Integer(Range::INT53),
 				wide(target),
@@ -2196,6 +2198,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 		Kind::String => type_of("string"),
 		Kind::Selection => unreachable!("selections cannot appear in Fa unions"),
 		Kind::Function => type_of("function"),
+		Kind::Observer | Kind::Source => todo!("reactivity"),
 		Kind::Task if value_type.records().next().is_some() => is_task(),
 		Kind::Task => type_of("object"),
 		Kind::Boolean => type_of("boolean"),

@@ -1,0 +1,40 @@
+-- A block runs where it is declared, then once at the end of the turn. Its cleanup function runs
+-- before the next run, and when the block ends.
+-- prints: runs 1
+-- prints: changed
+-- prints: cleans 1
+-- prints: runs 3
+-- prints: cleans 3
+file "watch.fa"
+entry main
+
+function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 1
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%0))
+	call observer.watch(log, move(%1))
+	change(%number)
+	number = 2
+	change(%number)
+	number = 3
+	call console.log("changed")
+}
+
+function run(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("runs", number)
+	local cleanup: Function<(): Void> = closure clean(number)
+	return move(cleanup)
+}
+
+function clean(number: Int53): Void {
+	call console.log("cleans", number)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

@@ -1,0 +1,64 @@
+-- The pending blocks run in the order of their declarations. A block declared before the one that
+-- changes a place waits for the next round.
+-- prints: declared
+-- prints: first 0
+-- prints: copies 0
+-- prints: last 0
+-- prints: changed
+-- prints: copies 1
+-- prints: last 1
+-- prints: first 1
+file "order.fa"
+entry main
+
+function main(): Void {
+	local %from: Source = source()
+	local state from: Int53 = 0
+	local %to: Source = source()
+	local state to: Int53 = 0
+	call console.log("declared")
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %0: Source = source(%to)
+	local %1: Function<(): Function<(): Void>?> = closure show(borrow(to), move(%0), "first")
+	call observer.watch(first, move(%1))
+	local second: Observer = observer()
+	defer_drop(second, end)
+	defer_drain()
+	local %2: Source = source(%from)
+	local %3: Source = source(%to)
+	local %4: Function<(): Function<(): Void>?> = closure relay(borrow(from), move(%2), borrow(to), move(%3))
+	call observer.watch(second, move(%4))
+	local third: Observer = observer()
+	defer_drop(third, end)
+	defer_drain()
+	local %5: Source = source(%to)
+	local %6: Function<(): Function<(): Void>?> = closure show(borrow(to), move(%5), "last")
+	call observer.watch(third, move(%6))
+	change(%from)
+	from = 1
+	call console.log("changed")
+}
+
+function show(place: Int53, %place: Source, label: String): Function<(): Void>? {
+	read(%place)
+	call console.log(label, place)
+	return none
+}
+
+function relay(from: Int53, %from: Source, mut to: Int53, %to: Source): Function<(): Void>? {
+	read(%from)
+	call console.log("copies", from)
+	local same: Boolean = equal(to, from)
+	if same {
+	} else {
+		change(%to)
+		to = from
+	}
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

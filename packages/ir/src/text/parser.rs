@@ -214,6 +214,9 @@ impl<'text> Parser<'text> {
 		while !matches!(self.current().text, "" | "function")
 			&& !(self.current().text == "async" && self.second() == "function")
 		{
+			if after_local {
+				self.state();
+			}
 			let name = self.take();
 			if name.text == ")" {
 				parameters = false;
@@ -248,16 +251,21 @@ impl<'text> Parser<'text> {
 	}
 
 	fn declaration(&mut self, ownership: Ownership) -> Parsed<LocalId> {
+		let is_state = self.state();
 		let name = self.name()?.text.to_owned();
 		self.require(":")?;
 		let value_type = self.value_type()?;
 		let local = LocalId(self.declarations.len() as u32);
 		self.declarations.push(Local {
-			name,
-			ownership,
-			value_type,
+			is_state,
+			..Local::new(name, ownership, value_type)
 		});
 		Ok(local)
+	}
+
+	/// The word before the name of an observed place.
+	fn state(&mut self) -> bool {
+		self.second() != ":" && self.consume("state")
 	}
 
 	fn value_type(&mut self) -> Parsed<Type> {
@@ -277,11 +285,21 @@ impl<'text> Parser<'text> {
 		let token = self.take();
 		match token.text {
 			"{" => {
-				let fields = self.named_items(true, |parser, name, _| {
-					parser.require(":")?;
-					let value_type = parser.value_type()?;
-					Ok(Field { name, value_type })
-				})?;
+				let mut fields = Vec::new();
+				while self.current().text != "}" {
+					let is_state = self.state();
+					let name = self.field_name()?;
+					self.require(":")?;
+					let value_type = self.value_type()?;
+					fields.push(Field {
+						is_state,
+						..Field::new(name, value_type)
+					});
+					if !self.consume(",") {
+						break;
+					}
+				}
+				self.require("}")?;
 				Ok(Type::Record(fields))
 			}
 			"Rec" => {
@@ -311,15 +329,21 @@ impl<'text> Parser<'text> {
 			"Enum" => {
 				self.require("{")?;
 				let pinned = self.second() == "=";
-				let members = self.named_items(false, |parser, name, position| {
+				let mut members = Vec::new();
+				while self.current().text != "}" {
+					let name = self.name()?.text.to_owned();
 					let value = if pinned {
-						parser.require("=")?;
-						parser.integer()?
+						self.require("=")?;
+						self.integer()?
 					} else {
-						Integer::new(position as i128)
+						Integer::new(members.len() as i128)
 					};
-					Ok(Member { name, value })
-				})?;
+					members.push(Member { name, value });
+					if !self.consume(",") {
+						break;
+					}
+				}
+				self.require("}")?;
 				Ok(Type::Enumeration(members))
 			}
 			// A tuple is the record whose fields are named by their positions. One item parses,
@@ -328,10 +352,7 @@ impl<'text> Parser<'text> {
 				let mut fields = Vec::new();
 				loop {
 					let value_type = self.value_type()?;
-					fields.push(Field {
-						name: fields.len().to_string(),
-						value_type,
-					});
+					fields.push(Field::new(fields.len().to_string(), value_type));
 					if !self.consume(",") {
 						break;
 					}
@@ -395,14 +416,8 @@ impl<'text> Parser<'text> {
 						self.require(",")?;
 						let value = self.value_type()?;
 						Type::Map(Box::new(Type::Record(vec![
-							Field {
-								name: "0".into(),
-								value_type: item,
-							},
-							Field {
-								name: "1".into(),
-								value_type: value,
-							},
+							Field::new("0", item),
+							Field::new("1", value),
 						])))
 					}
 					"GrowingArray" => Type::Array(Box::new(item), ArrayStorage::Growing),
@@ -418,6 +433,8 @@ impl<'text> Parser<'text> {
 			"Float32" => Ok(Type::Float32),
 			"Float64" => Ok(Type::Float64),
 			"BigInt" => Ok(Type::BigInt),
+			"Observer" => Ok(Type::Observer),
+			"Source" => Ok(Type::Source),
 			"Percentage" => Ok(Type::Percentage),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),
@@ -464,36 +481,16 @@ impl<'text> Parser<'text> {
 			.transpose()
 	}
 
-	/// Fields or enumeration members after the opening brace.
-	fn named_items<Item>(
-		&mut self,
-		fields: bool,
-		mut read: impl FnMut(&mut Self, String, usize) -> Parsed<Item>,
-	) -> Parsed<Vec<Item>> {
-		let mut items = Vec::new();
-		if !self.consume("}") {
-			loop {
-				let name = if fields
-					&& self
-						.current()
-						.text
-						.strip_prefix('#')
-						.is_some_and(identifier)
-				{
-					self.take()
-				} else {
-					self.name()?
-				}
-				.text
-				.to_owned();
-				items.push(read(self, name, items.len())?);
-				if !self.consume(",") {
-					break;
-				}
-			}
-			self.require("}")?;
-		}
-		Ok(items)
+	/// A private field begins with `#`.
+	fn field_name(&mut self) -> Parsed<String> {
+		let text = self.current().text;
+		let is_private = text == Field::SOURCE || text.strip_prefix('#').is_some_and(identifier);
+		let name = if is_private {
+			self.take()
+		} else {
+			self.name()?
+		};
+		Ok(name.text.to_owned())
 	}
 
 	fn integer(&mut self) -> Parsed<Integer> {
@@ -696,6 +693,8 @@ impl<'text> Parser<'text> {
 			"call" => Ok(Statement::Call(self.call(false)?)),
 			"block" => Ok(Statement::Call(self.call(true)?)),
 			"start" => Ok(Statement::Start(self.start()?)),
+			"read" => Ok(Statement::Read(self.source_path()?)),
+			"change" => Ok(Statement::Change(self.source_path()?)),
 			"break" => Ok(Statement::Break(self.label()?)),
 			"continue" => Ok(Statement::Continue(self.label()?)),
 			"return"
@@ -1083,6 +1082,18 @@ impl<'text> Parser<'text> {
 			self.require(")")?;
 			self.reject_stop("the program arguments")?;
 			Ok(Value::Arguments)
+		} else if name == "observer" {
+			self.require("(")?;
+			self.require(")")?;
+			Ok(Value::Observer)
+		} else if name == "source" {
+			if self.second() == ")" {
+				self.require("(")?;
+				self.require(")")?;
+				Ok(Value::Source(None))
+			} else {
+				Ok(Value::Source(Some(self.source_path()?)))
+			}
 		} else if name == "is" {
 			self.require("(")?;
 			let operand = self.operand()?;
@@ -1157,6 +1168,31 @@ impl<'text> Parser<'text> {
 		} else {
 			Err(token.error(format!("unknown operation {name:?}")))
 		}
+	}
+
+	/// The place of a source and the steps from it, between parentheses.
+	fn source_path(&mut self) -> Parsed<SourcePath> {
+		self.require("(")?;
+		let source = self.place()?;
+		let mut steps = Vec::new();
+		while self.consume(",") {
+			let token = self.take();
+			steps.push(match token.text {
+				"length" => SourceStep::Length,
+				"items" => SourceStep::Items,
+				"present" => SourceStep::Present,
+				"item" => {
+					self.require("(")?;
+					let item = self.operand()?;
+					self.require(")")?;
+					SourceStep::Item(item)
+				}
+				text if text.starts_with('"') => SourceStep::Field(token.string()?),
+				_ => return Err(token.expected("a step of a source")),
+			});
+		}
+		self.require(")")?;
+		Ok(SourcePath { source, steps })
 	}
 
 	fn overflow(&mut self) -> Parsed<Overflow> {

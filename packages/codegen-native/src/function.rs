@@ -208,6 +208,7 @@ impl<'a> Body<'_, 'a> {
 
 	fn statement(&mut self, statement: &Statement) -> Result<()> {
 		match statement {
+			Statement::Read(_) | Statement::Change(_) => todo!("reactivity"),
 			Statement::Start(start) => self.start(start, true).map(|_| ()),
 			Statement::DeferDrain => {
 				self.at_exit(Ending::Drain);

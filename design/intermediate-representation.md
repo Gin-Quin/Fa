@@ -102,6 +102,8 @@ Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter w
 | Function | `Function<(Int53, String): Boolean throws Check.Failed>` | A callable with these remaining parameters, result and optional error type |
 | Async function | `Function<async (Int53): String>` | The same, for a callee that can wait |
 | Task | `Task<String>`, `Task<Void throws Check.Failed>` | The only handle of a [started call](#35-tasks), with the result and the error type of its function |
+| Observer | `Observer` | The only handle of a [derived value or a `watch` block](#36-reactivity) |
+| Source | `Source` | A handle on [who depends on a place](#36-reactivity) |
 | Tagged | `Shape.Point`, `Shape.Labelled(String)`, `Shape.Circle({ radius: Float64 })` | One named union member, with its data if any |
 | Transparent tag | `Greeting.Hello(= String)` | A distinct alternative whose printed form is its data |
 | Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
@@ -136,7 +138,11 @@ A **table** is a set or a map. Its item type is the element type for a set and t
 
 A **function type** describes a call after capture. Its parameter types and ownership modes, result and optional error type must match exactly on a store. Parameter names, defaults, source contracts and generic parameters have no IR representation. The checker specializes generic calls and supplies adapter functions when a conversion is needed.
 
-A **task type** must match exactly on a store too. A handle moves and is never copied. A task has no equality. It prints as `<Task>`, in another value only.
+A **task type** must match exactly on a store too. A handle moves and is never copied. A task has no equality. It prints as `<Task>`, in another value only. An **observer** follows the same rules and prints as `<Subscription>`.
+
+A **source** can have several handles, which `source(path)` makes. A copy of a value that holds a source holds a new one instead, because nobody depends on the copy. A source has no equality and is never printed.
+
+A field or a local marked `state`, as in `{ state name: String, #%source: Source }`, is a note of the lowering for the [reactivity pass](lowering.md). It is part of the type of the record, and means nothing to an engine. The private field `#%source` is the only field of a record of type `Source`: the [sources of its `state` fields](#sources) are below it.
 
 A [byte sequence](../conformance/ir/level-1/bytes.ir) keeps its own kind. It can coexist with an array or tuple in a union. `to_bytes` and `bytes_to_array` explicitly copy between `Array<UInt8>` and `Bytes`. A path to an item can change a byte, and a slice can take any contiguous subsequence. Neither changes the length of the source.
 
@@ -156,9 +162,11 @@ A **union** has at least two alternatives, one per kind in the following order. 
 8. A map
 9. A function
 10. A task
-11. An object
-12. Tagged alternatives in lexicographic order of their full tags
-13. `None`
+11. An observer
+12. A source
+13. An object
+14. Tagged alternatives in lexicographic order of their full tags
+15. `None`
 
 Both numeric kinds can coexist, as in [`Int53 | BigInt` and `Float64 | UInt64`](../conformance/ir/level-1/numeric-kinds.ir). The runtime representation selects the alternative. With [two fixed integer ranges](../packages/ir/tests/programs/integer-representations.ir), a store of a typed integer preserves its kind. A bare integer constant takes the ordinary kind within `Int53` and the wide kind beyond, unless only the other kind holds it. A constant ending in `n` is a `BigInt`.
 
@@ -288,6 +296,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Array or table | `array(a, b)`, `array()` | Zero or more operands fitting the destination item type | A new array, set or map |
 | Key lookup | `key_index(scores, name)` | A set or map and a key | The zero-based position or `-1` if absent |
 | Length | `length(items)`, `length(text)` | A plain array, table, byte sequence or string | `Integer<0, 281474976710656>` for the number of items, bytes or code units |
+| Bound, walk | `bound(items)`, `walk(items)` | The same | The same number, read [to test an index or to go over the items](#36-reactivity) |
 | Slice | `slice(items, start, end)`, `slice(text, start, end)` | A plain array, byte sequence or string and two integers with `0 <= start <= end <= length` | A value of the same type with the items, bytes or UTF-16 units from `start` up to but excluding `end` |
 | To bytes | `to_bytes(items)` | An array of bytes | `Bytes` |
 | Filled bytes | `filled_bytes(count, value)` | A nonnegative length and a byte | `Bytes` |
@@ -339,6 +348,8 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Code unit at | `code_unit_at(text, index)` | The same | `UInt16`: the code unit as a number, stored by the integer rule |
 | Code point at | `code_point_at(text, index)` | The same | String: the code point that starts at the index, two units when the unit at the index is a high surrogate (`D800` to `DBFF`) followed by a low one (`DC00` to `DFFF`), else one unit |
 | To text | `to_text(a)` | Any type with values, including records and unions | String |
+| Observer | `observer()` | None | An [observer](#observers) without code |
+| Source | `source()`, `source(people, items, item(0))` | None, or a [path](#sources) from a source | A new source, or another handle on an existing one. A path from `none` gives `none`. |
 | Call | `call name(a, b)`, `call @op(a, b)` | The arguments of the direct or indirect call | Its result, which is neither `Void` nor `Never` |
 
 **A record takes its shape from the destination**, which must contain exactly one record alternative. If both an object and a tuple are possible, construct the record in a local of its own type first. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first.
@@ -473,7 +484,9 @@ There is no `and`, no `or` and no conditional value. Each one is an `if` that as
 | Call | `call name(a, b)`, `call @op(a, b)` | Call a function returning `Void` or `Never`. A call returning `Never` ends the path. |
 | Blocking call | `block name(a, b)`, `block @op(a, b)` | Call a function that can wait, and [keep the thread](#blocking-calls) until it ends. Also a value. |
 | Detached start | `start name(a, b)` | [Start a task](#35-tasks) without a handle. Its function returns nothing and cannot fail. |
-| Register drain | `defer_drain()` | At each exit of the outer block of an async entry, wait for the [detached tasks](#the-end-of-a-program) before the drops registered earlier. |
+| Read | `read(people, items, item(0), "name")` | The observer that runs depends on this part of the [source](#sources). |
+| Change | `change(people, length)` | What depends on this part of the source is out of date. |
+| Register drain | `defer_drain()` | At each exit of the outer block of an entry, run the [pending blocks](#when-pending-blocks-run) and wait for the [detached tasks](#the-end-of-a-program) before the drops registered earlier. |
 | If | `if c { … } else { … }` | Run one of the two blocks. `c` is a Boolean operand. An empty `else` is not written. |
 | Loop | `loop @0 { … }` | Run the block again and again. Only a `break` targeting this loop resumes execution just after it. |
 | Break | `break @0` | Leave the enclosing loop that has this label. |
@@ -513,8 +526,12 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | Turn | `call task.turn()` | None | Does it when the turn has lasted too long |
 | Closing | `call task.is_closing()` | None | Whether the [drain](#the-end-of-a-program) of the entry has ended |
 | Sleep | `call time.sleep(ms)`, `block time.sleep(ms)` | An integer | Waits for this number of milliseconds, zero when it is negative |
+| Watch | `call observer.watch(w, move(f))` | The place of an [observer](#observers) without code, and a `Function<(): Function<(): Void>?>` | Gives the observer the code of a `watch` block and runs it |
+| Derive | `call observer.derive(d, move(f))` | The same place, and a `Function<(): Boolean>` | Gives the observer the code that computes a derived value |
+| Refresh | `call observer.refresh(d)` | The place of the observer of a derived value | Brings the value up to date. The observer that runs depends on it. |
+| End | `call observer.end(w)` | The place of an observer | [Ends](#observers) it |
 
-`task.wait`, `task.first`, `task.first_failed`, `task.yield`, `task.turn` and `time.sleep` can wait, as an async function can. The operations on tasks go through a place and leave the handle in it, so its owner still drops it on every exit.
+`task.wait`, `task.first`, `task.first_failed`, `task.yield`, `task.turn` and `time.sleep` can wait, as an async function can. The operations on tasks go through a place and leave the handle in it, so its owner still drops it on every exit. The same holds for an observer.
 
 **A built-in can change its first argument.** The array and [table calls](../conformance/ir/level-2/table-update.ir) write through that place as an item assignment does. The place can cross a union and promises the selected collection at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
 
@@ -530,7 +547,7 @@ parameter  = [ mode ] name ":" type
 mode       = "own" | "mut"
 block      = "{" { statement } "}"
 statement  = "expose" name "as" "module" number
-           | ( "local" | "mut" | "view" ) name ":" type [ "=" value ]
+           | ( "local" [ "state" ] | "mut" | "view" ) name ":" type [ "=" value ]
            | "borrow" name ":" type "=" reference
            | "reborrow" name "=" ( reference | "none" )
            | ( "resolve" name ":" type | "reselect" name ) "=" place "from" operand
@@ -538,6 +555,7 @@ statement  = "expose" name "as" "module" number
            | "defer_drop" "(" name "," function_name ")"
            | ( "defer_child" | "finalize" ) "(" place "," function_name ")"
            | "defer_drain" "(" ")"
+           | ( "read" | "change" ) source_path
            | place "=" value
            | ( "call" | "block" ) callee "(" [ operand { "," operand } ] ")"
            | start
@@ -558,12 +576,15 @@ value      = operand
            | "is" "(" operand "," type ")"
            | "tag" "(" tag [ "," operand ] ")"
            | "array" "(" [ operand { "," operand } ] ")"
-           | "length" "(" operand ")"
+           | ( "length" | "bound" | "walk" ) "(" operand ")"
+           | "observer" "(" ")"
+           | "source" ( "(" ")" | source_path )
            | "slice" "(" operand "," operand "," operand ")"
            | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
            | ( "call" | "block" ) callee "(" [ operand { "," operand } ] ")"
            | start
+source_path = "(" place { "," ( string | "length" | "items" | "item" "(" operand ")" | "present" ) } ")"
 start      = "start" function_name "(" [ operand { "," operand } ] ")" [ "finalize" function_name ]
 overflow   = "or" ( "stop" string location | "wrap" | "saturate" | "none" | "round" )
 location   = "at" [ string ] number ":" number
@@ -597,9 +618,9 @@ task_type  = "Task" "<" type [ "throws" type ] ">"
 input_type = [ mode ] type
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
-field      = field_name ":" type
-field_name = [ "#" ] identifier
-named_type = "Float32" | "Float64" | "BigInt" | "Percentage" | "Boolean" | "String" | "Bytes"
+field      = [ "state" ] field_name ":" type
+field_name = [ "#" ] identifier | "#%source"
+named_type = "Observer" | "Source" | "Float32" | "Float64" | "BigInt" | "Percentage" | "Boolean" | "String" | "Bytes"
            | "None" | "Void" | "Never" | ( "Integer" | "WideInteger" ) "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )
@@ -610,6 +631,7 @@ callee     = function_name | "@" name | "console.log" | "console.error"
            | "array.reverse" | "array.sort" | "array.swap"
            | "task.wait" | "task.is_cancelled" | "task.result" | "task.cancel" | "task.first"
            | "task.first_failed" | "task.yield" | "task.turn" | "task.is_closing" | "time.sleep"
+           | "observer.watch" | "observer.derive" | "observer.refresh" | "observer.end"
 ```
 
 An `identifier` is ASCII letters, digits and `_`, not starting with a digit. A `number` is decimal digits, an `integer` a number with an optional `-` before it. A `string` stands on one line, with the escapes of [constants](#24-operands-and-constants).
@@ -762,13 +784,66 @@ The last row looks at who started whom, through tasks that have ended too, becau
 
 `block time.sleep(ms)` keeps the thread for this time only.
 
+The end of a blocking call, of a task that it starts or of a wait inside it is not the end of a turn.
+
 #### The end of a program
 
-A **detached** task has no handle: `start f(a)` as a statement. `defer_drain()` opens the body of an async entry. At each exit of its outer block, it waits for all the detached tasks, including those they start meanwhile. The entry gets its turn when the last one has ended. It then [counts again](../conformance/ir/level-5/drain-again.ir), because another task can have started one before this turn, and waits again if there is one. The lowering repeats it after each registration of the outer block, so no module value is destroyed while a detached task can read it. The first drain that ends makes `task.is_closing` true.
+A **detached** task has no handle: `start f(a)` as a statement. `defer_drain()` opens the body of an entry that detaches tasks or has a [`watch` block](#36-reactivity). At each exit of its outer block, it runs the pending blocks. In an async entry, it then waits for all the detached tasks, including those they start meanwhile. The entry gets its turn when the last one has ended. It then [counts again](../conformance/ir/level-5/drain-again.ir), because another task can have started one before this turn, and waits again if there is one. The lowering repeats it after each registration of the outer block, so no module value is destroyed while a detached task can read it. The first drain that ends makes `task.is_closing` true.
 
 Each run of an entry or of a test has its own queues and its own count of detached tasks. A task that still has a handle at the end is cancelled by the drop of this handle.
 
 The interpreter verifies the promises of the checker here too. A second `task.result`, one on a cancelled task or one before the end is an internal error (status 70).
+
+### 3.6 Reactivity
+
+A **source** knows who depends on a place. An **observer** is code to run again: that of a derived value or of a `watch` block. A program writes every read and every change of an observed place, beside the instruction that reads or writes the storage. A place without a source costs nothing.
+
+#### Sources
+
+The steps of a path lead from a source to that of a part of its place.
+
+| Step | Part |
+| --- | --- |
+| `"name"` | A field |
+| `length` | The number of items of a collection |
+| `items` | All the items of a collection, without their number |
+| `item(i)`, after `items` | An item: the position is an integer in an array, the key an integer or a string in a table |
+| `present`, after an item | Whether the item is there, and not what it holds |
+
+`source(path)` gives a handle on a part, so that a function reads and changes a place of its caller through a parameter of type `Source` or `Source?`. The end of a handle changes nothing. A source exists as long as a handle or an observer needs it.
+
+**`read(path)` makes the observer that runs depend on the part**, and does nothing when none runs. **`change(path)` puts out of date each observer whose last run read the part, something that contains it or something in it.** It runs no code. Both do nothing on a place that holds `none`.
+
+#### Observers
+
+`observer()` declares an observer, and the declarations order them. Its code is a function without parameters that cannot wait.
+
+**A derived value** is a local for the value and an observer. `observer.derive` gives it the code, which computes the value, stores it and returns whether it changed. The code runs at the first `observer.refresh`, then at a refresh that comes after a change of what its last run read. A refresh first brings up to date the derived values that the last run read, in the order of the reads, and stops at the first one that changed. When none has, the code does not run.
+
+**A `watch` block** runs in `observer.watch`, then each time it is [pending](#when-pending-blocks-run). Its code returns its **cleanup function** or `none`. What a run leaves ends before the next run and at the end of the observer:
+
+1. The cleanup function runs, then is dropped.
+2. The detached tasks that the run started are cancelled, in the order of their `start`. They are those of the block and of what it calls, and not those of its cleanup function.
+
+**The code that runs reads for one observer**, through every call. A refresh or an `observer.watch` inside it reads for the inner observer until it ends. The cleanup function, the destructors that a cancellation runs and the turn of another task read for nobody.
+
+**A run never puts its own observer out of date.** The checker refuses a block that changes what it reads (`REA003`), so such a change is one of a value that exists only during the run, which a new run would create again.
+
+`observer.end` ends an observer, once:
+
+- A pending block does not run any more, and what its last run left ends.
+- An observer that read a derived value depends on what this value read, from then on.
+- Its code is dropped, with what it captured. The code of an observer that ends during its own run goes on to its end first.
+
+#### When pending blocks run
+
+A `watch` block out of date, or that read a derived value which may be, is **pending**. The pending blocks run at the end of each turn, when the task waits, ends or fails, and before any other task gets a turn. An awaited call that returns, a wait for a task that has ended and a [blocking call](#blocking-calls) are not such a point.
+
+The next block to run is the first pending one declared after the last one that ran, then the first of all, which starts a new round. A block whose derived values have not changed is brought up to date without a run. A round that would be the 101st in a row stops the program: `stop: the watch blocks keep running each other`, on one line with the status 101.
+
+The end of a turn runs the pending blocks, carries out one of the [cancellations that wait](#cancellation), and repeats both until nothing is left.
+
+A block runs in no turn. The starter of its tasks is the task that declared it.
 
 ## 4. Validity
 
@@ -787,7 +862,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidUnion` | gives a union at least two alternatives with values, each a single kind in strictly increasing [kind order](#23-types). This rejects nested unions in memory, repeated tags even with different data, repeated kinds (including `T??` and `None?`), `Void` and `Never`. |
 | `ValidTag` | uses a root member such as `.IndexError` or a qualified tag, with an optional generated declaration number on a qualified tag. Any data type must have values. |
 | `ValidLayout` | gives each entry of the [layout table](#recursive-types) a value of finite size, and names only entries of the table. |
-| `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct identifiers with an optional `#` prefix, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). The same rules apply inside each field type. |
+| `ValidRecord` | gives each field a type with values, and names the fields of a record by distinct identifiers with an optional `#` prefix, or by exactly the positions `0` to `n − 1` with `n >= 2` (a tuple). `#%source` is the field of type `Source`. The same rules apply inside each field type. |
 | `ValidArray` | gives an array or table an item type with values. A map entry must be a two-item tuple. Set items and map keys must support equality. |
 | `ValidFunction` | gives each function type valid parameter and error types with values and a valid result type. An entry can expose a module value once at its outer level, before any reachable read. |
 | `ValidPath` | Each step selects a field, tuple item, collection alternative or item, byte or member data. A write through a table preserves its keys. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
@@ -796,12 +871,12 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
 | `AssignedBeforeRead` | reads a local only when it holds a value on every incoming path. A move or drop consumes a binding and any references into it. A field moved on one path is missing after the paths meet, and its siblings stay readable. A handler retains only entry assignments still live at every failure. Loop entries include back edges and `continue` paths until no further assignment is lost. |
-| `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor do `Float32` and `Float64`. A float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array, byte sequence or string. `length` also accepts a table. `key_index` requires a table and a compatible key. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, tables, functions, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
+| `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor do `Float32` and `Float64`. A float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array, byte sequence or string. `length` also accepts a table, and `bound` and `walk` follow it. A path starts at a place of type `Source` or `Source?`, and an `item` is an integer or a string. `key_index` requires a table and a compatible key. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, tables, functions, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
 | `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array, byte sequence or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires a single array or table alternative and checks each argument against its item type. An exposed local must have the exact type of its module value. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
 | `OverflowOnArithmeticOnly` | writes `or stop`, `or wrap`, `or saturate`, `or none` or `or round` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | names existing functions for direct calls, closures and module bindings. An indirect call requires a local of plain function type. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A growing array accepts `array.push` alone. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. A function argument follows the [rule of types](#23-types), including an object with more fields. A borrowed one keeps the storage of its arrays. A constant must be inside its range or belong to its enumeration. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A growing array accepts `array.push` alone. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. An observer call requires the place of an observer, and `watch` and `derive` a moved function of their exact type. A function argument follows the [rule of types](#23-types), including an object with more fields. A borrowed one keeps the storage of its arrays. A constant must be inside its range or belong to its enumeration. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
@@ -810,7 +885,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ReturnValue` | returns a value that the [rule of types](#23-types) accepts for the result type (an object may have extra fields, a constant must be inside its range or belong to its enumeration), no value from a function that returns `Void`, and never returns from a function that returns `Never`. |
 | `AlwaysReturns` | ends every path of a function that returns a value with a `return`, a `stop` or a `throw`, and never reaches the end of a function that returns `Never`. |
 | `ErrorTypes` | gives an error type with values (never `Void` nor `Never`), and sends the error of each `throw` and of each call of a function that has an error type where the [rule of types](#23-types) accepts it: into the `error` of the innermost `do … catch` whose first block holds the statement, else into the error type of the function. A function without an error type holds no failure that leaves it. |
-| `ValidWait` | makes a call that can wait in an async function only, unless it is a `block`. A `block` names an async callee or `time.sleep`. `defer_drain` stands in the outer block of an async entry or test. |
+| `ValidWait` | makes a call that can wait in an async function only, unless it is a `block`. A `block` names an async callee or `time.sleep`. `defer_drain` stands in the outer block of an entry or test. |
 
 ## 5. The crate
 
@@ -849,7 +924,6 @@ The IR grows by addition. These four properties of level 0 never change, because
 | Level | Addition |
 | --- | --- |
 | 4 | [Independent native units](incremental-compilation.md#what-crosses-a-module-boundary) identify imported and exported declarations by stable symbols. Each unit carries the signatures and layouts its calls require. |
-| 6 | The read and the write of an observed place as statements. `watch` and `derived` as closures. |
 
 ## 7. Decisions
 
@@ -882,6 +956,17 @@ Lead, 2026-12-27.
 - **The combinators are functions of the IR.** `task.first` and `task.first_failed` are the only waits for several tasks. `Task.all`, `Task.any` and `Task.settled` are written with them once, for every engine.
 - **The interpreter resumes a task from its position.** A wait leaves the blocks and the calls without ending them, and each one notes the statement where it stands. The next turn runs the same code down to the wait again, so its cost grows with the depth of the awaited calls. A cancelled task goes down the same way, then its wait gives a flow that no handler receives.
 - **A borrower reads and writes the storage of the owner** in the interpreter: a lent place, a capture and a module value are a reference to the locals that hold them. The tasks see each change at once, and a loan outlives the call that relayed it.
+
+### Reactivity
+
+Lead, 2026-12-28.
+
+- **The engines know sources, not reactive places.** The [reactivity pass](lowering.md) writes every read and every change as a statement, once for the three engines. An engine that guessed them from the storage would need the whole analysis, and three of them would disagree.
+- **A handle is a value.** A function that receives an observed place takes its source as one more argument, so a function has at most two versions and the call of a function value follows its type.
+- **The length and the items are two parts.** A loop over a list depends on both, a counter on the length only and a lookup on one item only. The `bound` of an index test says that the code depends on the item that it looks for, not on the length.
+- **A change marks, a read computes.** Between the two, any number of changes costs one run, and the order of the declarations gives the order of the runs in every engine.
+- **The interpreter and the native runtime share the [graph](../packages/operations/src/observers.rs).** It never runs the code of an observer: it says which one must run next. A long chain of derived values uses no stack, and a runtime never calls a program while it holds its own state.
+- **The tasks of a run are found when they start.** A function that a block calls can start a task, and its author does not know that a block calls it.
 
 ### Binary64
 

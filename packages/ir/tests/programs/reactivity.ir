@@ -1,0 +1,49 @@
+file "main.fa"
+module 0: Source
+entry main
+
+function main(): Void {
+	local %people: Source = source()
+	expose %people as module 0
+	defer_drain()
+	local state people: Array<{ state name: String, #%source: Source }> = array()
+	local state state: Boolean = false
+	local %0: Observer = observer()
+	local names: { value: Array<String>?, observer: Observer } = record(none, move(%0))
+	local %1: Source = source(%people, items)
+	call print("Ada", none, move(%1))
+}
+
+function print(name: String, %name: Source?, own list: Source): Void {
+	mut %people: Source = module 0
+	read(%name)
+	read(%people, length)
+	read(%people, items)
+	read(%people, items, item(0), present)
+	read(list, items, item("a \"quoted\" key"), "name")
+	change(%people, items, item(name), "name", "length")
+	local whole: Source = source(%people)
+	local part: Source? = source(%name, "first")
+	part = none
+	whole = source(list, items, item(-1))
+}
+
+function observe(mut watched: { observer: Observer }, own code: Function<(): Function<(): Void>?>, own compute: Function<(): Boolean>): Void {
+	local first: Observer = observer()
+	defer_drop(first, end)
+	call observer.watch(first, move(code))
+	call observer.derive(watched.observer, move(compute))
+	call observer.refresh(watched.observer)
+}
+
+function lengths(names: Array<String>): Boolean {
+	local all: Int53 = length(names)
+	local bound: Int53 = bound(names)
+	local walk: Int53 = walk(names)
+	local same: Boolean = equal(all, bound)
+	return same
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

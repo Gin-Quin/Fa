@@ -1145,6 +1145,7 @@ impl<'run> Frame<'run> {
 	/// Runs a statement without a call or a block of its own.
 	fn step(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
+			Statement::Read(_) | Statement::Change(_) => todo!("reactivity"),
 			Statement::Declare { local, value: None } => self.set(*local, None),
 			Statement::Declare {
 				local,
@@ -1683,6 +1684,7 @@ impl<'run> Frame<'run> {
 		use UnaryOperator::*;
 
 		Ok(match value {
+			Value::Observer | Value::Source(_) => todo!("reactivity"),
 			Value::Select(Option::None) => Datum::Selection(Option::None),
 			Value::Select(Some(source)) => self.selection(source)?,
 			Value::Is(operand, member) => {
@@ -1763,10 +1765,10 @@ impl<'run> Frame<'run> {
 					let (array, _) = target.array().expect("validated byte array");
 					Record(array.value_type, items)
 				}
-				(Length, Record(_, items)) => {
+				(Length(_), Record(_, items)) => {
 					self.integer_result(target, (items.value.len() as i128).into(), overflow)?
 				}
-				(Length, Text(text)) => {
+				(Length(_), Text(text)) => {
 					self.integer_result(target, (text.value.len() as i128).into(), overflow)?
 				}
 				(Not, Boolean(value)) => Boolean(!value),

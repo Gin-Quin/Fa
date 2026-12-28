@@ -1,0 +1,85 @@
+-- The pending blocks run when a task waits or ends, before the turn of another one. A call that
+-- returns, a blocking call and a wait for a task that has ended are not such a point.
+-- prints: block 0
+-- prints: returns
+-- prints: after the call 1
+-- prints: after the blocking call 1
+-- prints: yields
+-- prints: block 2
+-- prints: other 2
+-- prints: block 10
+-- prints: entry 10
+-- prints: block 3
+-- prints: other ends 3
+-- prints: block 11
+-- prints: entry 11
+-- prints: after the wait 12
+-- prints: block 12
+file "turns.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure show(borrow(number), move(%0))
+	call observer.watch(log, move(%1))
+	change(%number)
+	number = 1
+	call returns()
+	call console.log("after the call", number)
+	block pause()
+	call console.log("after the blocking call", number)
+	local other: Task<Void> = start count(borrow(number), %number)
+	defer_drop(other, cancel)
+	defer_drain()
+	change(%number)
+	number = 2
+	call console.log("yields")
+	call task.yield()
+	call console.log("entry", number)
+	change(%number)
+	number = 3
+	call task.wait(other)
+	call console.log("entry", number)
+	change(%number)
+	number = 12
+	call task.wait(other)
+	call console.log("after the wait", number)
+}
+
+async function returns(): Void {
+	call console.log("returns")
+}
+
+async function pause(): Void {
+	call task.yield()
+	call time.sleep(1)
+}
+
+async function count(mut number: Int53, %number: Source): Void {
+	call console.log("other", number)
+	change(%number)
+	number = 10
+	call task.yield()
+	call console.log("other ends", number)
+	change(%number)
+	number = 11
+}
+
+function show(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("block", number)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

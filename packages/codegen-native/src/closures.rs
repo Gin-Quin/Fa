@@ -67,10 +67,7 @@ impl Environment {
 		let arguments = captures.iter().zip(function.parameters());
 		let fields: Vec<_> = (arguments.clone())
 			.filter(|(capture, _)| **capture == Capture::Value)
-			.map(|(_, parameter)| Field {
-				name: parameter.name.clone(),
-				value_type: parameter.value_type.clone(),
-			})
+			.map(|(_, parameter)| Field::new(&parameter.name, parameter.value_type.clone()))
 			.collect();
 		let mut positions = 0..fields.len();
 		let values = Type::Record(fields.clone());

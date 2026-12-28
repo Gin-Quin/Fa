@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Source = source()
+	local second: Source = source()
+	local same: Boolean = equal(first, second)
+}

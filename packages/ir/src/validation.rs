@@ -442,7 +442,8 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			for field in fields {
 				let name = &field.name;
 				let key = name.strip_prefix('#').unwrap_or(name);
-				if !tuple && (!identifier(key) || is_reserved(name) || !names.insert(name)) {
+				let valid = identifier(key) || name == Field::SOURCE;
+				if !tuple && (!valid || is_reserved(name) || !names.insert(name)) {
 					self.report(
 						Rule::ValidRecord,
 						format!("invalid or duplicate field {name:?}"),
@@ -452,6 +453,12 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 					self.report(
 						Rule::ValidRecord,
 						format!("field {name:?} has type {}", field.value_type),
+					);
+				}
+				if (name == Field::SOURCE) != (field.value_type == Type::Source) {
+					self.report(
+						Rule::ValidRecord,
+						format!("only {:?} is the source of a record", Field::SOURCE),
 					);
 				}
 				self.written_type(&field.value_type);
@@ -552,10 +559,10 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			Statement::ClearReference(local) => self.clear_reference(*local),
 			Statement::Defer { local, destructor } => self.defer(*local, *destructor),
 			Statement::DeferDrain => {
-				if !self.is_entry_scope() || !self.function.is_async {
+				if !self.is_entry_scope() {
 					self.report(
 						Rule::ValidWait,
-						"only the outer block of an async entry waits for the other tasks",
+						"only the outer block of an entry runs what is left to run",
 					);
 				}
 			}
@@ -639,6 +646,9 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 						"nothing receives the outcome of a task without a handle",
 					);
 				}
+			}
+			Statement::Read(path) | Statement::Change(path) => {
+				self.source(path);
 			}
 			Statement::If { condition, .. } => {
 				if self

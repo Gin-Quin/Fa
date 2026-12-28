@@ -66,6 +66,10 @@ impl Validator<'_, '_> {
 			Callee::Builtin(method) if method.changes_first_argument() => {
 				self.array_call(method, call)?
 			}
+			Callee::Builtin(method) if method.observes() => {
+				self.observer_call(method, &call.arguments);
+				Type::Void
+			}
 			Callee::Builtin(method)
 				if !matches!(method, Builtin::ConsoleLog | Builtin::ConsoleError) =>
 			{
@@ -217,6 +221,67 @@ impl Validator<'_, '_> {
 			}
 			_ => Some(result),
 		}
+	}
+
+	/// An operation on an observer, which keeps the closure that it receives.
+	fn observer_call(&mut self, method: Builtin, arguments: &[Operand]) {
+		let closure = |result| {
+			Type::Function(Box::new(FunctionType {
+				parameters: Vec::new(),
+				result,
+				errors: None,
+				is_async: false,
+			}))
+		};
+		let expected = match method {
+			Builtin::ObserverWatch => Some(closure(Type::union([closure(Type::Void), Type::None]))),
+			Builtin::ObserverDerive => Some(closure(Type::Boolean)),
+			_ => None,
+		};
+		let valid = match (arguments, &expected) {
+			([Operand::Place(observer)], None) => self
+				.place(observer, false)
+				.is_none_or(|ty| ty == Type::Observer),
+			([Operand::Place(observer), code @ Operand::Move(_)], Some(expected)) => {
+				let observer = self.place(observer, false);
+				let code = self.stored(code);
+				observer.is_none_or(|ty| ty == Type::Observer)
+					&& code.is_none_or(|given| given == *expected)
+			}
+			_ => {
+				self.check_operands(arguments);
+				false
+			}
+		};
+		if !valid {
+			let code = expected.map_or(String::new(), |code| format!(" and a moved {code}"));
+			self.report(
+				Rule::CallArguments,
+				format!("{method} requires the place of an observer{code}"),
+			);
+		}
+	}
+
+	/// The type of the place, which holds a source or none.
+	pub(super) fn source(&mut self, path: &SourcePath) -> Option<Type> {
+		for item in path.operands() {
+			let given = self.operand(item);
+			if given.is_some_and(|given| !integer(&given) && given != Type::String) {
+				self.report(
+					Rule::OperandTypes,
+					"an item of a source is an integer or a string",
+				);
+			}
+		}
+		let given = self.place(&path.source, false)?;
+		if given != Type::Source && !given.is_optional_of(&Type::Source) {
+			self.report(
+				Rule::OperandTypes,
+				format!("expected a source, found {given}"),
+			);
+			return None;
+		}
+		Some(given)
 	}
 
 	/// The task of a call: its arguments follow the contract of the function, for as long as the
@@ -639,6 +704,9 @@ impl Validator<'_, '_> {
 			}
 			Value::Call(call) => self.call(call, true).filter(|result| result.has_values()),
 			Value::Start(start) => self.start(start),
+			Value::Observer => Some(Type::Observer),
+			Value::Source(None) => Some(Type::Source),
+			Value::Source(Some(path)) => self.source(path),
 			Value::Unary {
 				operator,
 				operand,
@@ -737,7 +805,7 @@ impl Validator<'_, '_> {
 				given.is_none_or(|given| *given == Type::Bytes),
 				Output::ByteArray,
 			),
-			UnaryOperator::Length => (
+			UnaryOperator::Length(_) => (
 				given.is_none_or(|given| {
 					matches!(
 						given,

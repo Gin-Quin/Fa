@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local count: Source = source()
+	change(count, items, item(true))
+}

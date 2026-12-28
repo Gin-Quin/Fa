@@ -1,0 +1,39 @@
+-- An observer prints as a subscription. The bound and the walk of a collection are its length.
+-- prints: true { log = <Subscription> }
+-- prints: [<Subscription>]
+-- prints: false { count = 1 }
+-- prints: 2 2 2
+-- prints: 3 3 3
+file "values.fa"
+entry main
+
+function main(): Void {
+	local %0: Observer = observer()
+	local log: Observer | { count: Int53 } | None = move(%0)
+	local found: Boolean = is(log, Observer)
+	local %1: { log: Observer | { count: Int53 } | None } = record(move(log))
+	call console.log(found, %1)
+	local %2: Observer = observer()
+	local logs: Array<Observer> = array(move(%2))
+	call console.log(logs)
+	local other: Observer | { count: Int53 } | None = record(1)
+	found = is(other, Observer)
+	call console.log(found, other)
+	local names: Array<String> = array("Ada", "Bob")
+	local ages: Map<String, Int53> = array()
+	local lengths: { length: Int53, bound: Int53, walk: Int53 } = call lengths(names)
+	call console.log(lengths.length, lengths.bound, lengths.walk)
+	local text: String = "Ada"
+	local length: Int53 = length(text)
+	local bound: Int53 = bound(text)
+	local walk: Int53 = walk(text)
+	call console.log(length, bound, walk)
+}
+
+function lengths(names: Array<String>): { length: Int53, bound: Int53, walk: Int53 } {
+	local length: Int53 = length(names)
+	local bound: Int53 = bound(names)
+	local walk: Int53 = walk(names)
+	local result: { length: Int53, bound: Int53, walk: Int53 } = record(length, bound, walk)
+	return result
+}

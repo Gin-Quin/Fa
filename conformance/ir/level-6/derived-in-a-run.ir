@@ -1,0 +1,76 @@
+-- A derived value declared during a run ends with it. The observer then depends on what this
+-- value read, and not on what existed only during the run.
+-- prints: adds 0 0
+-- prints: adds 0 7
+-- prints: block 7
+-- prints: changes
+-- prints: adds 1 0
+-- prints: adds 1 7
+-- prints: block 8
+-- prints: ends
+file "derived-in-a-run.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%0))
+	call observer.watch(log, move(%1))
+	call task.yield()
+	call console.log("changes")
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("ends")
+}
+
+function run(number: Int53, %number: Source): Function<(): Void>? {
+	local total: Int53 = call total_of(number, %number)
+	call console.log("block", total)
+	return none
+}
+
+function total_of(number: Int53, %number: Source): Int53 {
+	local %own: Source = source()
+	local state own: Int53 = 0
+	local %0: Observer = observer()
+	local sum: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(sum, end_derived)
+	local %1: Source = source(%number)
+	local %2: Source = source(%own)
+	local %3: Function<(): Boolean> = closure add_both(borrow(number), move(%1), borrow(own), move(%2), borrow(sum))
+	call observer.derive(sum.observer, move(%3))
+	call observer.refresh(sum.observer)
+	change(%own)
+	own = 7
+	call observer.refresh(sum.observer)
+	local value: Int53? = sum.value
+	local found: Boolean = is(value, Int53)
+	if found {
+		borrow result: Int53 = value
+		return result
+	}
+	return -1
+}
+
+function add_both(number: Int53, %number: Source, own: Int53, %own: Source, mut sum: { value: Int53?, observer: Observer }): Boolean {
+	read(%number)
+	read(%own)
+	call console.log("adds", number, own)
+	local next: Int53 = add(number, own) or stop "integer overflow" at 5:1
+	local changed: Boolean = not_equal(sum.value, next)
+	sum.value = next
+	return changed
+}
+
+function end_derived(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

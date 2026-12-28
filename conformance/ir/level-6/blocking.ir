@@ -1,0 +1,63 @@
+-- A block can make a blocking call. The tasks of this call read for nobody.
+-- prints: loads 0
+-- prints: peeks 0
+-- prints: loaded
+-- prints: changes the other
+-- prints: changes the number
+-- prints: loads 1
+-- prints: peeks 5
+-- prints: loaded
+-- prints: ends
+file "blocking.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local %other: Source = source()
+	local state other: Int53 = 0
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Source = source(%other)
+	local %2: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%0), borrow(other), move(%1))
+	call observer.watch(log, move(%2))
+	call console.log("changes the other")
+	change(%other)
+	other = 5
+	call task.yield()
+	call console.log("changes the number")
+	change(%number)
+	number = 1
+	call task.yield()
+	call console.log("ends")
+}
+
+function run(number: Int53, %number: Source, other: Int53, %other: Source): Function<(): Void>? {
+	block load(number, %number, other, %other)
+	call console.log("loaded")
+	return none
+}
+
+async function load(number: Int53, %number: Source, other: Int53, %other: Source): Void {
+	call time.sleep(1)
+	read(%number)
+	call console.log("loads", number)
+	local task: Task<Void> = start peek(other, %other)
+	defer_drop(task, cancel)
+	call task.wait(task)
+}
+
+async function peek(other: Int53, %other: Source): Void {
+	read(%other)
+	call console.log("peeks", other)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

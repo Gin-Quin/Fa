@@ -1,0 +1,52 @@
+-- A function reads and changes a place of its caller through a handle on its source. A handle
+-- outlives the others, and a place without a source is not observed.
+-- prints: 1
+-- prints: changed
+-- prints: 2
+-- prints: 3
+-- prints: 4
+file "handles.fa"
+entry main
+
+async function main(): Void {
+	local %pair: Source = source()
+	local state pair: { left: Int53, right: Int53 } = record(1, 10)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Source? = source(%pair, "left")
+	local %1: Function<(): Function<(): Void>?> = closure show(borrow(pair), move(%0))
+	call observer.watch(log, move(%1))
+	call console.log("changed")
+	local left: Source? = source(%pair, "left")
+	pair.left = 2
+	call notify(left)
+	call task.yield()
+	local moved: Source? = move(left)
+	left = none
+	call notify(left)
+	pair.left = 3
+	call notify(moved)
+	call task.yield()
+	local part: Source? = source(left, "left", items)
+	call notify(part)
+	local right: Source? = source(%pair, "right")
+	call notify(right)
+	call task.yield()
+	pair.left = 4
+	change(%pair)
+}
+
+function show(pair: { left: Int53, right: Int53 }, %left: Source?): Function<(): Void>? {
+	read(%left)
+	call console.log(pair.left)
+	return none
+}
+
+function notify(place: Source?): Void {
+	change(place)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

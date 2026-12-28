@@ -1,0 +1,47 @@
+-- The blocks of an entry end one after the other. What the cleanup function of the last one
+-- changes makes the first one run again.
+-- prints: block 0
+-- prints: ends
+-- prints: cleans
+-- prints: block 1
+file "drain.fa"
+entry main
+
+function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure show(borrow(number), move(%0))
+	call observer.watch(log, move(%1))
+	local other: Observer = observer()
+	defer_drop(other, end)
+	defer_drain()
+	local %2: Source = source(%number)
+	local %3: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%2))
+	call observer.watch(other, move(%3))
+	call console.log("ends")
+}
+
+function run(mut number: Int53, %number: Source): Function<(): Void>? {
+	local cleanup: Function<(): Void> = closure finish(borrow(number), %number)
+	return move(cleanup)
+}
+
+function finish(mut number: Int53, %number: Source): Void {
+	call console.log("cleans")
+	change(%number)
+	number = 1
+}
+
+function show(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("block", number)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

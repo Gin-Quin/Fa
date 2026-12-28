@@ -156,11 +156,11 @@ impl Type {
 		}
 	}
 
-	/// Whether a value of the type can hold a task, at any depth.
-	pub(crate) fn holds_task(&self) -> bool {
+	/// Whether a value of the type can hold a task or an observer, at any depth.
+	pub(crate) fn holds_handle(&self) -> bool {
 		fn holds(ty: &Type, open: &mut Vec<u64>) -> bool {
 			match ty {
-				Type::Task(_) => true,
+				Type::Task(_) | Type::Observer => true,
 				Type::Record(fields) => fields.iter().any(|field| holds(&field.value_type, open)),
 				Type::Tagged(tag) => tag.data().is_some_and(|data| holds(data, open)),
 				Type::Union(types) => types.iter().any(|ty| holds(ty, open)),

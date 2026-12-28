@@ -1,0 +1,72 @@
+-- Every function of a program reaches the sources of the modules.
+-- prints: block []
+-- prints: length 0
+-- prints: adds
+-- prints: block ["Ada"]
+-- prints: length 1
+-- prints: renames
+-- prints: block ["Bob"]
+file "module-state.fa"
+module 0: Array<String>
+module 1: Source
+entry main
+
+async function main(): Void {
+	local state names: Array<String> = array()
+	local %names: Source = source()
+	expose names as module 0
+	expose %names as module 1
+	defer_drain()
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Function<(): Function<(): Void>?> = closure show()
+	call observer.watch(log, move(%0))
+	local count: Observer = observer()
+	defer_drop(count, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure show_length()
+	call observer.watch(count, move(%1))
+	call console.log("adds")
+	call push("Ada")
+	call task.yield()
+	call console.log("renames")
+	call rename("Bob")
+}
+
+function show(): Function<(): Void>? {
+	mut names: Array<String> = module 0
+	mut %names: Source = module 1
+	read(%names)
+	call console.log("block", names)
+	return none
+}
+
+function show_length(): Function<(): Void>? {
+	mut names: Array<String> = module 0
+	mut %names: Source = module 1
+	read(%names, length)
+	local length: Int53 = length(names)
+	call console.log("length", length)
+	return none
+}
+
+function push(name: String): Void {
+	mut names: Array<String> = module 0
+	mut %names: Source = module 1
+	local length: Int53 = length(names)
+	change(%names, length)
+	change(%names, items, item(length))
+	call array.push(names, name)
+}
+
+function rename(name: String): Void {
+	mut names: Array<String> = module 0
+	mut %names: Source = module 1
+	change(%names, items, item(0))
+	names[0] = name
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

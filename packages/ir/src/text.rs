@@ -1,6 +1,6 @@
 use std::fmt::{self, Display, Formatter};
 
-use crate::{BinaryOperator, Builtin, FloatFunction, StringOperation, UnaryOperator};
+use crate::{BinaryOperator, Builtin, FloatFunction, LengthUse, StringOperation, UnaryOperator};
 
 mod parser;
 mod printer;
@@ -64,7 +64,11 @@ OperationNames!(Builtin,
 	TaskYield => "task.yield",
 	TaskTurn => "task.turn",
 	TaskIsClosing => "task.is_closing",
-	Sleep => "time.sleep"
+	Sleep => "time.sleep",
+	ObserverWatch => "observer.watch",
+	ObserverDerive => "observer.derive",
+	ObserverRefresh => "observer.refresh",
+	ObserverEnd => "observer.end"
 );
 
 OperationNames!(StringOperation,
@@ -87,7 +91,9 @@ OperationNames!(StringOperation,
 );
 
 OperationNames!(UnaryOperator,
-	Length => "length",
+	Length(LengthUse::Value) => "length",
+	Length(LengthUse::Bound) => "bound",
+	Length(LengthUse::Walk) => "walk",
 	EncodeUtf8 => "encode_utf8",
 	DecodeUtf8 => "decode_utf8",
 	DecodeUtf8Lossy => "decode_utf8_lossy",

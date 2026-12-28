@@ -1,0 +1,8 @@
+-- error: 7:14: expected a step of a source, found "first"
+file "main.fa"
+entry main
+
+function main(): Void {
+	local count: Source = source()
+	read(count, first)
+}

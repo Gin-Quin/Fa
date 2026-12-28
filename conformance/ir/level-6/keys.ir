@@ -1,0 +1,60 @@
+-- The items of a table have the names of their keys. A path can start at any handle.
+-- prints: Ada 1
+-- prints: Bob none
+-- prints: Bob 2
+-- prints: Ada 3
+-- prints: Ada none
+-- prints: Bob none
+file "keys.fa"
+entry main
+
+async function main(): Void {
+	local %ages: Source = source()
+	local state ages: Map<String, Int53> = array()
+	local %0: (String, Int53) = record("Ada", 1)
+	local %1: Boolean = call table.put(ages, %0)
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %2: Source = source(%ages)
+	local %3: Function<(): Function<(): Void>?> = closure find(borrow(ages), move(%2), "Ada")
+	call observer.watch(first, move(%3))
+	local second: Observer = observer()
+	defer_drop(second, end)
+	defer_drain()
+	local %4: Source = source(%ages)
+	local %5: Function<(): Function<(): Void>?> = closure find(borrow(ages), move(%4), "Bob")
+	call observer.watch(second, move(%5))
+	call set(borrow(ages), %ages, "Bob", 2)
+	call task.yield()
+	call set(borrow(ages), %ages, "Ada", 3)
+	call task.yield()
+	change(%ages)
+	ages = array()
+}
+
+function find(ages: Map<String, Int53>, %ages: Source, name: String): Function<(): Void>? {
+	read(%ages, items, item(name))
+	local %0: Int53 = key_index(ages, name)
+	local found: Boolean = greater_or_equal(%0, 0)
+	if found {
+		call console.log(name, ages[%0][1])
+	} else {
+		call console.log(name, none)
+	}
+	return none
+}
+
+function set(mut ages: Map<String, Int53>, %ages: Source, name: String, age: Int53): Void {
+	local %0: (String, Int53) = record(name, age)
+	local items: Source = source(%ages, items)
+	change(items, item(name))
+	local %1: Boolean = call table.put(ages, %0)
+	if %1 {
+		change(%ages, length)
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

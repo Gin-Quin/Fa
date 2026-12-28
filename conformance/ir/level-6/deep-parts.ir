@@ -1,0 +1,47 @@
+-- A part of a part, a hundred thousand times.
+-- prints: block
+-- prints: root
+-- prints: block
+-- prints: last
+-- prints: block
+-- prints: ends
+file "deep-parts.fa"
+entry main
+
+async function main(): Void {
+	local root: Source = source()
+	local last: Source = source(root)
+	local count: Int53 = 0
+	loop @0 {
+		local done: Boolean = greater_or_equal(count, 100000)
+		if done {
+			break @0
+		}
+		count = add(count, 1)
+		local next: Source = source(last, "next")
+		last = move(next)
+	}
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %1: Source = source(last)
+	local %0: Function<(): Function<(): Void>?> = closure note("block", move(%1))
+	call observer.watch(log, move(%0))
+	call console.log("root")
+	change(root)
+	call task.yield()
+	call console.log("last")
+	change(last, "value")
+	call task.yield()
+	call console.log("ends")
+}
+
+function note(label: String, part: Source): Function<(): Void>? {
+	read(part)
+	call console.log(label)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

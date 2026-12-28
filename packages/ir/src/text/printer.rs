@@ -60,6 +60,8 @@ impl Display for Type {
 				}
 				_ => write!(output, "Map<{item}>"),
 			},
+			Type::Observer => output.write_str("Observer"),
+			Type::Source => output.write_str("Source"),
 			Type::BigInt => output.write_str("BigInt"),
 			Type::Float32 => output.write_str("Float32"),
 			Type::Float64 => output.write_str("Float64"),
@@ -102,7 +104,8 @@ impl Display for Type {
 					if index > 0 {
 						output.write_str(",")?;
 					}
-					write!(output, " {}: {}", field.name, field.value_type)?;
+					let state = if field.is_state { "state " } else { "" };
+					write!(output, " {state}{}: {}", field.name, field.value_type)?;
 				}
 				output.write_str(" }")
 			}
@@ -482,7 +485,10 @@ impl Printer<'_> {
 					Some(Ownership::View) => "view",
 					_ => "local",
 				};
-				write!(output, "{keyword} {}", self.name(*local))?;
+				let is_state =
+					(self.function.locals.get(local.index())).is_some_and(|l| l.is_state);
+				let state = if is_state { "state " } else { "" };
+				write!(output, "{keyword} {state}{}", self.name(*local))?;
 				self.annotation(output, *local)?;
 				if let Some(value) = value {
 					write!(output, " = {}", self.value(value))?;
@@ -494,6 +500,8 @@ impl Printer<'_> {
 			}
 			Statement::Call(call) => output.write_str(&self.call(call)),
 			Statement::Start(start) => output.write_str(&self.start(start)),
+			Statement::Read(path) => write!(output, "read({})", self.source(path)),
+			Statement::Change(path) => write!(output, "change({})", self.source(path)),
 			Statement::If { condition, .. } => write!(output, "if {} {{", self.operand(condition)),
 			Statement::Loop { label, .. } => write!(output, "loop @{} {{", label.0),
 			Statement::Break(label) => write!(output, "break @{}", label.0),
@@ -616,6 +624,21 @@ impl Printer<'_> {
 		text
 	}
 
+	fn source(&self, path: &SourcePath) -> String {
+		let mut text = self.place(&path.source);
+		for step in &path.steps {
+			text.push_str(", ");
+			match step {
+				SourceStep::Field(name) => text.push_str(&Quoted(name).to_string()),
+				SourceStep::Length => text.push_str("length"),
+				SourceStep::Items => text.push_str("items"),
+				SourceStep::Item(item) => text.push_str(&format!("item({})", self.operand(item))),
+				SourceStep::Present => text.push_str("present"),
+			}
+		}
+		text
+	}
+
 	fn arguments(&self, arguments: &[Operand]) -> String {
 		arguments
 			.iter()
@@ -638,6 +661,9 @@ impl Printer<'_> {
 				format!("select({}, {place})", self.place(&source.owner))
 			}
 			Value::Arguments => "arguments()".to_owned(),
+			Value::Observer => "observer()".to_owned(),
+			Value::Source(None) => "source()".to_owned(),
+			Value::Source(Some(path)) => format!("source({})", self.source(path)),
 			Value::Module(id) => format!("module {}", id.0),
 			Value::Closure(id, captures) => format!(
 				"closure {}({})",

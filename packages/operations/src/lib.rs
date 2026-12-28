@@ -10,5 +10,6 @@ pub mod big_integers;
 pub mod fields;
 pub mod floats;
 pub mod integers;
+pub mod observers;
 pub mod text;
 pub mod turns;

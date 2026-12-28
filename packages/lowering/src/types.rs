@@ -233,10 +233,7 @@ impl Shapes<'_> {
 				let fields = self.types.fields(object).iter();
 				fa_ir::Type::Record(
 					fields
-						.map(|field| Field {
-							name: field.name.clone(),
-							value_type: self.storage_type(field.value_type),
-						})
+						.map(|field| Field::new(&field.name, self.storage_type(field.value_type)))
 						.collect(),
 				)
 			}

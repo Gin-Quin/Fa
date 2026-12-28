@@ -10,7 +10,8 @@ use fa_checker::checked::{Category, Cleanup, Field, ObjectId, Type, Types};
 use fa_checker::identity;
 use fa_ir::{
 	BinaryOperator, Block, Builtin, Call, Callee, Constant, Function, FunctionId, Label, Layouts,
-	Local, LocalId, Operand, Ownership, PathStep, Place, Range, Statement, UnaryOperator, Value,
+	LengthUse, Local, LocalId, Operand, Ownership, PathStep, Place, Range, Statement,
+	UnaryOperator, Value,
 };
 use rustc_hash::FxHashMap as HashMap;
 
@@ -306,16 +307,8 @@ impl Plans<'_> {
 		let item = self.types.table_item(id);
 		let destructor = self.destructor(item).unwrap();
 		let mut locals = vec![
-			Local {
-				name: "table".into(),
-				value_type: self.storage(ty),
-				ownership: Ownership::Mutable,
-			},
-			Local {
-				name: "entry".into(),
-				value_type: self.storage(item),
-				ownership: Ownership::Owned,
-			},
+			Local::new("table", Ownership::Mutable, self.storage(ty)),
+			Local::new("entry", Ownership::Owned, self.storage(item)),
 		];
 		let table = LocalId(0);
 		let entry = LocalId(1);
@@ -392,11 +385,7 @@ impl Plans<'_> {
 			result: fa_ir::Type::Void,
 			errors: None,
 			is_async: false,
-			locals: vec![Local {
-				name: "value".into(),
-				value_type: shape.clone(),
-				ownership: Ownership::Borrowed,
-			}],
+			locals: vec![Local::new("value", Ownership::Borrowed, shape.clone())],
 			body: Block::default(),
 		};
 		let recursive = self.types.contains_recursion(ty);
@@ -520,11 +509,11 @@ impl Plans<'_> {
 
 fn add(locals: &mut Vec<Local>, value_type: fa_ir::Type) -> LocalId {
 	let local = LocalId(locals.len() as u32);
-	locals.push(Local {
-		name: format!("%{}", local.0),
+	locals.push(Local::new(
+		format!("%{}", local.0),
+		Ownership::Owned,
 		value_type,
-		ownership: Ownership::Owned,
-	});
+	));
 	local
 }
 
@@ -558,7 +547,7 @@ fn collection(function: &mut Function, destructor: FunctionId, recursive: bool) 
 	let limit = add(&mut function.locals, number);
 	let end = add(&mut function.locals, fa_ir::Type::Boolean);
 	let out = &mut function.body.statements;
-	let length = unary(UnaryOperator::Length, read(array));
+	let length = unary(UnaryOperator::Length(LengthUse::Value), read(array));
 	let zero = Value::Use(Operand::Constant(Constant::Integer(0.into())));
 	let (initial, stop) = if recursive {
 		(length, zero)

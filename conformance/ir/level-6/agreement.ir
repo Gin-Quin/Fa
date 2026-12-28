@@ -1,0 +1,102 @@
+-- A block reads derived values that agree with each other, and runs once. It does not run when
+-- none of them has changed.
+-- prints: tests 1
+-- prints: large false, next 2
+-- prints: only false
+-- prints: tests 5
+-- prints: large false, next 6
+-- prints: tests 20
+-- prints: large true, next 21
+-- prints: only true
+-- prints: tests 20
+-- prints: ends
+file "agreement.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 1
+	local %0: Observer = observer()
+	local large: { value: Boolean?, observer: Observer } = record(none, move(%0))
+	defer_drop(large, end_large)
+	defer_drain()
+	local %1: Source = source(%number)
+	local %2: Function<(): Boolean> = closure test(borrow(number), move(%1), borrow(large))
+	call observer.derive(large.observer, move(%2))
+	local %3: Observer = observer()
+	local next: { value: Int53?, observer: Observer } = record(none, move(%3))
+	defer_drop(next, end_derived)
+	defer_drain()
+	local %4: Source = source(%number)
+	local %5: Function<(): Boolean> = closure follow(borrow(number), move(%4), borrow(next))
+	call observer.derive(next.observer, move(%5))
+	local both: Observer = observer()
+	defer_drop(both, end)
+	defer_drain()
+	local %6: Function<(): Function<(): Void>?> = closure show(borrow(large), borrow(next))
+	call observer.watch(both, move(%6))
+	local only: Observer = observer()
+	defer_drop(only, end)
+	defer_drain()
+	local %7: Function<(): Function<(): Void>?> = closure show_large(borrow(large))
+	call observer.watch(only, move(%7))
+	change(%number)
+	number = 5
+	call task.yield()
+	change(%number)
+	number = 20
+	call task.yield()
+	change(%number)
+	number = 1
+	change(%number)
+	number = 20
+	call task.yield()
+	call console.log("ends")
+}
+
+function test(number: Int53, %number: Source, mut large: { value: Boolean?, observer: Observer }): Boolean {
+	read(%number)
+	call console.log("tests", number)
+	local next: Boolean = greater(number, 10)
+	local changed: Boolean = not_equal(large.value, next)
+	large.value = next
+	return changed
+}
+
+function follow(number: Int53, %number: Source, mut next: { value: Int53?, observer: Observer }): Boolean {
+	read(%number)
+	local value: Int53 = add(number, 1) or stop "integer overflow" at 5:1
+	local changed: Boolean = not_equal(next.value, value)
+	next.value = value
+	return changed
+}
+
+function show(mut large: { value: Boolean?, observer: Observer }, mut next: { value: Int53?, observer: Observer }): Function<(): Void>? {
+	call observer.refresh(large.observer)
+	call observer.refresh(next.observer)
+	local %0: String = to_text(large.value)
+	local %1: String = to_text(next.value)
+	local text: String = concatenate("large ", %0)
+	text = concatenate(text, ", next ")
+	text = concatenate(text, %1)
+	call console.log(text)
+	return none
+}
+
+function show_large(mut large: { value: Boolean?, observer: Observer }): Function<(): Void>? {
+	call observer.refresh(large.observer)
+	call console.log("only", large.value)
+	return none
+}
+
+function end_large(value: { value: Boolean?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end_derived(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local count: Int53 = 1
+	read(count)
+}

@@ -1,0 +1,126 @@
+-- A change reaches who read the part, something that contains it or something in it. Each block
+-- prints the part that it reads.
+-- prints: all
+-- prints: length
+-- prints: items
+-- prints: first
+-- prints: first is there
+-- prints: name of the first
+-- prints: second
+-- prints: -- name of the first
+-- prints: all
+-- prints: items
+-- prints: first
+-- prints: name of the first
+-- prints: -- push
+-- prints: all
+-- prints: length
+-- prints: items
+-- prints: second
+-- prints: -- presence of the first
+-- prints: all
+-- prints: items
+-- prints: first
+-- prints: first is there
+-- prints: -- items
+-- prints: all
+-- prints: items
+-- prints: first
+-- prints: first is there
+-- prints: name of the first
+-- prints: second
+-- prints: -- everything
+-- prints: all
+-- prints: length
+-- prints: items
+-- prints: first
+-- prints: first is there
+-- prints: name of the first
+-- prints: second
+-- prints: -- another field
+-- prints: all
+-- prints: items
+-- prints: first
+-- prints: -- a third item
+-- prints: all
+-- prints: items
+file "parts.fa"
+entry main
+
+async function main(): Void {
+	local people: Source = source()
+	local observer.0: Observer = observer()
+	defer_drop(observer.0, end)
+	defer_drain()
+	local part.0: Source = source(people)
+	local note.0: Function<(): Function<(): Void>?> = closure note("all", move(part.0))
+	call observer.watch(observer.0, move(note.0))
+	local observer.1: Observer = observer()
+	defer_drop(observer.1, end)
+	defer_drain()
+	local part.1: Source = source(people, length)
+	local note.1: Function<(): Function<(): Void>?> = closure note("length", move(part.1))
+	call observer.watch(observer.1, move(note.1))
+	local observer.2: Observer = observer()
+	defer_drop(observer.2, end)
+	defer_drain()
+	local part.2: Source = source(people, items)
+	local note.2: Function<(): Function<(): Void>?> = closure note("items", move(part.2))
+	call observer.watch(observer.2, move(note.2))
+	local observer.3: Observer = observer()
+	defer_drop(observer.3, end)
+	defer_drain()
+	local part.3: Source = source(people, items, item(0))
+	local note.3: Function<(): Function<(): Void>?> = closure note("first", move(part.3))
+	call observer.watch(observer.3, move(note.3))
+	local observer.4: Observer = observer()
+	defer_drop(observer.4, end)
+	defer_drain()
+	local part.4: Source = source(people, items, item(0), present)
+	local note.4: Function<(): Function<(): Void>?> = closure note("first is there", move(part.4))
+	call observer.watch(observer.4, move(note.4))
+	local observer.5: Observer = observer()
+	defer_drop(observer.5, end)
+	defer_drain()
+	local part.5: Source = source(people, items, item(0), "name")
+	local note.5: Function<(): Function<(): Void>?> = closure note("name of the first", move(part.5))
+	call observer.watch(observer.5, move(note.5))
+	local observer.6: Observer = observer()
+	defer_drop(observer.6, end)
+	defer_drain()
+	local part.6: Source = source(people, items, item(1))
+	local note.6: Function<(): Function<(): Void>?> = closure note("second", move(part.6))
+	call observer.watch(observer.6, move(note.6))
+	call console.log("-- name of the first")
+	change(people, items, item(0), "name")
+	call task.yield()
+	call console.log("-- push")
+	change(people, length)
+	change(people, items, item(1))
+	call task.yield()
+	call console.log("-- presence of the first")
+	change(people, items, item(0), present)
+	call task.yield()
+	call console.log("-- items")
+	change(people, items)
+	call task.yield()
+	call console.log("-- everything")
+	change(people)
+	call task.yield()
+	call console.log("-- another field")
+	change(people, items, item(0), "age")
+	call task.yield()
+	call console.log("-- a third item")
+	change(people, items, item(2))
+	call task.yield()
+}
+
+function note(label: String, part: Source): Function<(): Void>? {
+	read(part)
+	call console.log(label)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

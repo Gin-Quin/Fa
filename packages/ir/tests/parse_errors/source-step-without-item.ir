@@ -1,0 +1,8 @@
+-- error: 7:25: expected "(", found ")"
+file "main.fa"
+entry main
+
+function main(): Void {
+	local count: Source = source()
+	read(count, items, item)
+}

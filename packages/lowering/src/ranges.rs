@@ -3,8 +3,8 @@
 
 use fa_checker::checked::{self, Expression, IntegerBase, Type};
 use fa_ir::{
-	BinaryOperator, Constant, Label, Operand, Overflow, PathStep, Place, Statement, UnaryOperator,
-	Value,
+	BinaryOperator, Constant, Label, LengthUse, Operand, Overflow, PathStep, Place, Statement,
+	UnaryOperator, Value,
 };
 
 use super::{Builder, Counter, Destination, Enclosing, binary, unary};
@@ -81,7 +81,10 @@ impl Builder<'_> {
 		let Operand::Place(index) = self.write(Destination::Temporary, self.integer(), zero) else {
 			unreachable!("a temporary is a place")
 		};
-		let length = unary(UnaryOperator::Length, Operand::Place(element.clone()));
+		let length = unary(
+			UnaryOperator::Length(LengthUse::Value),
+			Operand::Place(element.clone()),
+		);
 		let end = self.write(Destination::Temporary, self.integer(), length);
 		let counter = Counter {
 			local: index.local,
@@ -286,7 +289,10 @@ impl Builder<'_> {
 			Some(point) => self.write(
 				Destination::Temporary,
 				self.integer(),
-				unary(UnaryOperator::Length, Operand::Place(self.binding(point))),
+				unary(
+					UnaryOperator::Length(LengthUse::Value),
+					Operand::Place(self.binding(point)),
+				),
 			),
 			None => Operand::Constant(Constant::Integer(1.into())),
 		};

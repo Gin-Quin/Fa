@@ -1,0 +1,49 @@
+-- The cancellation of a task ends its blocks, even pending ones.
+-- prints: block 0
+-- prints: cancels
+-- prints: cleans 0
+-- prints: ends
+file "cancelled-task.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 0
+	local task: Task<Void> = start observe(borrow(number), %number)
+	defer_drop(task, cancel)
+	call task.yield()
+	call console.log("cancels")
+	change(%number)
+	number = 1
+	call task.cancel(task)
+	call task.yield()
+	call console.log("ends")
+}
+
+async function observe(mut number: Int53, %number: Source): Void {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%0))
+	call observer.watch(log, move(%1))
+	call time.sleep(1000000)
+}
+
+function run(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("block", number)
+	local cleanup: Function<(): Void> = closure clean(number)
+	return move(cleanup)
+}
+
+function clean(number: Int53): Void {
+	call console.log("cleans", number)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}

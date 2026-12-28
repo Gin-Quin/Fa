@@ -1,0 +1,48 @@
+-- Two blocks that make each other pending a hundred and one times in a row stop the program.
+-- prints: ends
+-- stderr: stop: the watch blocks keep running each other
+-- exit: 101
+file "endless-rounds.fa"
+entry main
+
+function main(): Void {
+	local %there: Source = source()
+	local state there: Int53 = 0
+	local %back: Source = source()
+	local state back: Int53 = 0
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %0: Source = source(%there)
+	local %1: Source = source(%back)
+	local %2: Function<(): Function<(): Void>?> = closure send(borrow(there), move(%0), borrow(back), move(%1), 0)
+	call observer.watch(first, move(%2))
+	local second: Observer = observer()
+	defer_drop(second, show)
+	defer_drain()
+	local %3: Source = source(%back)
+	local %4: Source = source(%there)
+	local %5: Function<(): Function<(): Void>?> = closure send(borrow(back), move(%3), borrow(there), move(%4), 1)
+	call observer.watch(second, move(%5))
+	call console.log("ends")
+}
+
+function send(from: Int53, %from: Source, mut to: Int53, %to: Source, added: Int53): Function<(): Void>? {
+	read(%from)
+	local next: Int53 = add(from, added) or stop "integer overflow" at 5:1
+	local goes_on: Boolean = less_or_equal(next, 101)
+	if goes_on {
+		change(%to)
+		to = next
+	}
+	return none
+}
+
+function show(value: Observer): Void {
+	call console.log("stable")
+	call observer.end(value)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

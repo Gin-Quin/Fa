@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local log: Observer = observer()
+	call observer.watch(log)
+}

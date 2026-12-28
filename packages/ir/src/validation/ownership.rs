@@ -455,16 +455,19 @@ impl Validator<'_, '_> {
 		}
 	}
 
-	/// Only a move gives a task to a place that can hold one, at any depth.
+	/// Only a move gives a task or an observer to a place that can hold one, at any depth.
 	pub(super) fn check_handle(&mut self, operand: &Operand, target: &Type) {
 		let (Operand::Copy(place) | Operand::Place(place)) = operand else {
 			return;
 		};
-		let copies_task = |source: &Type| {
-			(target.shared(source)).any(|(kept, given)| given.holds_task() && kept.holds_task())
+		let copies_handle = |source: &Type| {
+			(target.shared(source)).any(|(kept, given)| given.holds_handle() && kept.holds_handle())
 		};
-		if place.value_type(self.function).is_some_and(copies_task) {
-			self.report(Rule::Ownership, "a task has a single handle, which moves");
+		if place.value_type(self.function).is_some_and(copies_handle) {
+			self.report(
+				Rule::Ownership,
+				"a task or an observer has a single handle, which moves",
+			);
 		}
 	}
 

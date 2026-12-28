@@ -15,11 +15,11 @@ pub use num_bigint::BigInt;
 pub use program::{
 	ArrayChange, ArrayStorage, Assertion, BinaryOperator, Block, Builtin, Call, Callee, Constant,
 	Field, FieldOrigin, Float64, FloatFunction, Function, FunctionId, FunctionType, Kind, Label,
-	Layouts, Local, LocalId, Location, MAXIMUM_NESTING, Member, ModuleId, Operand, Overflow,
-	Ownership, Parameter, PathStep, Place, Program, Range, Record, RecordFields, Recursive,
-	Reference, Selected, Selection, Start, Statement, StringOperation, Tagged, TaskType, Test,
-	TestMode, Type, UnaryOperator, Value, VariadicItem, field_names, is_tuple, step,
-	values_are_positions,
+	Layouts, LengthUse, Local, LocalId, Location, MAXIMUM_NESTING, Member, ModuleId, Operand,
+	Overflow, Ownership, Parameter, PathStep, Place, Program, Range, Record, RecordFields,
+	Recursive, Reference, Selected, Selection, SourcePath, SourceStep, Start, Statement,
+	StringOperation, Tagged, TaskType, Test, TestMode, Type, UnaryOperator, Value, VariadicItem,
+	field_names, is_tuple, step, values_are_positions,
 };
 
 /// Display the source name without a root dot or the number of its declaration.

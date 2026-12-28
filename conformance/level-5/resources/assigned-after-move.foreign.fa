@@ -58,12 +58,14 @@ async function replaced = () => {
 	console.log(await task catch _error => "cancelled")
 }
 
+async function give = (label: String): String => label
+
 async function awaited = (first: String, second: String) => {
-	mutable waiting = start work(first)
+	mutable waiting = start give(first)
 	mutable count = 0
 	while count < 2 {
 		console.log(await waiting catch _error => "cancelled")
-		waiting = start work(second)
+		waiting = start give(second)
 		count += 1
 	}
 }
@@ -95,7 +97,5 @@ await replaced()
 -- prints: ran kept
 -- prints: kept
 await awaited("first", "second")
--- prints: ran first
 -- prints: first
--- prints: ran second
 -- prints: second

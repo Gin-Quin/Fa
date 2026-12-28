@@ -3,10 +3,12 @@
 type Handle = { id: String, function destroy = (self) => console.log("drop", self.id) }
 async function inner = () => {
 	let _third = Handle { id = "third" }
-	for round in 0..3 {
-		let _fourth = Handle { id = "fourth {round}" }
+	do {
+		let _fourth = Handle { id = "fourth" }
 		await Task.yield()
 	}
+	let _fifth = Handle { id = "fifth" }
+	await Task.yield()
 }
 async function outer = () => {
 	let _first = Handle { id = "first" }
@@ -18,9 +20,9 @@ async function outer = () => {
 let task = start outer()
 await Task.yield()
 await Task.yield()
--- prints: drop fourth 0
+-- prints: drop fourth
 task.cancel()
--- prints: drop fourth 1
+-- prints: drop fifth
 -- prints: drop third
 -- prints: drop second
 -- prints: drop first

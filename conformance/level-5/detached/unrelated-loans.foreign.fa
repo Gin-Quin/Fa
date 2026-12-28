@@ -18,7 +18,8 @@ async function popped = () => {
 	let local = Resource { value = 4 }
 	let other = start read(local)
 	mutable tasks = [start double(5)]
-	while let task = tasks.pop() { start report(task) }
+	let last = tasks.pop()
+	if last is not none { start report(last) }
 	console.log("other", await other)
 }
 async function required = () => {

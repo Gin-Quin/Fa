@@ -7,9 +7,12 @@ async function compute = (value: Integer): Integer => {
 }
 async function run = () => {
 	mutable tasks = [start compute(1), start compute(2), start compute(3), start compute(4)]
-	for task, index in tasks {
-		if index == 1 { task.cancel() }
+	function cancelSecond = () => {
+		for task, index in tasks {
+			if index == 1 { task.cancel() }
+		}
 	}
+	cancelSecond()
 	let last = tasks.pop()
 	if last is not none { console.log(await last catch _ => 0) }
 	console.log(await tasks.take(0) catch _ => 0)

@@ -5,15 +5,22 @@ async function make = (value: Integer): Ticket => {
 	Ticket { value }
 }
 async function skip = (_input: Task<Ticket>) => console.log("called")
-async function run = () => {
+function begin = (): Array<Task<Void>> => {
 	mutable pending: Array<Task<Void>> = []
 	for index in 0..3 {
 		pending.push(start skip(start make(index)))
 	}
+	pending
+}
+function stop = (pending: Array<Task<Void>>) mutates pending => {
 	for _ in 0..3 {
 		let task = pending.take(0) catch _ => break
 		task.cancel()
 	}
+}
+async function run = () => {
+	mutable pending = begin()
+	stop(pending)
 	console.log("cancelled")
 	await Task.yield()
 }

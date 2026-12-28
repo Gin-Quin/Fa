@@ -10,11 +10,7 @@ async function show = (...values: Resource | Integer): Void => {
 }
 async function add = (...values: Integer): Void => {
 	await Task.yield()
-	mutable total = 0
-	for value in values {
-		total += value
-	}
-	console.log("added", total)
+	console.log("added", values.reduce((total, value) => total + value, 0))
 }
 async function count = (values: Array<Integer>, label: String): Void => {
 	await Task.yield()

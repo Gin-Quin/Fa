@@ -41,6 +41,8 @@ At level 5, each folder covers one part of [tasks and cancellation](../documenta
 
 The [IR programs](ir/level-5/) check the scheduler alone.
 
+A program must print the same lines on a slow machine. The end of a task, `await`, `cancel()` and `Task.yield()` give a certain order. Two timers do not, and neither does [a loop of an async function](../documentation/advanced/concurrency.md#letting-other-tasks-run), which can let the other tasks run at any round. Put such a loop in a function that is not async, or make the output independent of its turns.
+
 ## Programs with several files
 
 Start with the [scoreboard](modules/level-2/scoreboard/main.fa). Its [records](modules/level-2/scoreboard/records.fa) file exports a generic type and a partially applied function. Its [standings](modules/level-2/scoreboard/standings.fa) file loads a map once, filters it and finds a winner. Run it from the repository root with `cargo run -p fa -- run conformance/modules/level-2/scoreboard/main.fa`.

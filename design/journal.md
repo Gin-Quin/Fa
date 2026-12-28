@@ -4,19 +4,19 @@
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
-## 2026-12-28
+## 2026-12-29
 
 ### Reactivity of level 6 complete
 
-**Checkpoint** `COMMIT` · Rust formatting and Clippy passed · TESTS tests passed
+**Checkpoint** `856d09760` · Rust formatting and Clippy passed · 1,034 tests passed
 
 The [level 6 record](tasks/Implement%20language%20level%206.md) says where each part is described. `state`, `derived`, `watch`, subscriptions, `state` fields and cleanup functions run on the interpreter, on Bun and in native code, in the same order. Components are the other half of the level and are not started.
 
 | Suite | Verified at this checkpoint |
 | --- | --- |
-| [Fa conformance](../conformance/README.md) | Level 6 adds 183 single-file programs and 7 projects. The accepted ones run on the interpreter, on Bun in both JavaScript styles and in native code, without and with optimization. 36 of them check errors at the expected line. |
-| [IR conformance](../conformance/ir/level-6/) | The 51 new programs bring the total to 418. Each one also runs with a [runtime that finds leaks](native-code.md#7-the-runtime). |
-| Generated programs | 10,239 random Fa programs give the output of a model written from the documentation, on the three engines. |
+| [Fa conformance](../conformance/README.md) | Level 6 adds 198 single-file programs and 7 projects. The accepted ones run on the interpreter, on Bun in both JavaScript styles and in native code, without and with optimization. 38 of them check errors at the expected line. |
+| [IR conformance](../conformance/ir/level-6/) | The 53 new programs bring the total to 420. Each one also runs with a [runtime that finds leaks](native-code.md#7-the-runtime). |
+| Generated programs | 13,660 random Fa programs about observers and 13,898 about local functions that use each other or are kept give the output of a model written from the documentation, on the three engines. |
 | [Legacy review](../conformance/README.md#admitting-a-legacy-program) | 442 files left `legacy/`: the programs of this level cover them. The files about reactivity that stay there also need components, workers, locks, iterators or `OrderedColumnar`. |
 | [Documentation](../documentation/advanced/reactivity.md) | The page describes the reactivity of the new compiler. The website passed type, snippet and article checks and built. |
 
@@ -25,13 +25,19 @@ Reviews, generated programs and the comparison of the engines found these defect
 | Area | Corrected |
 | --- | --- |
 | Tasks | A cancelled task destroys [what it would have moved later](../conformance/level-5/resources/moved-after-a-wait.foreign.fa). A reference and a derived value are lost [when a wait can change their place](../conformance/level-5/loans/held-across-waits-errors.fa). |
-| Loans of observers | A block kept after a call is refused when [the part it follows can go away](../conformance/level-6/references/removed-parts-errors.fa), and accepted when [nothing removes it](../conformance/level-6/references/kept-parts.fa). What a block [keeps elsewhere](../conformance/level-6/subscriptions/kept-by-blocks-errors.fa) counts too, and so does [a slice that a function returns](../conformance/level-6/references/returned-slices-errors.fa). |
-| Loans of tasks | A block can't [change what a task uses](../conformance/level-6/watch/changes-what-a-task-uses-errors.fa). A task that receives a derived value [through another function](../conformance/level-6/derived/relayed-to-tasks-errors.fa) needs what this value reads. |
-| Places | A block can follow [a constant given to a function](../conformance/level-6/functions/constant-arguments.fa) and [a number around a local function](../conformance/level-6/functions/followed-numbers.fa). |
+| Loans of observers | A block kept after a call is refused when [the part it follows can go away](../conformance/level-6/references/removed-parts-errors.fa), and accepted when [nothing removes it](../conformance/level-6/references/kept-parts.fa): a new item in a map or in a [growing collection](../conformance/level-6/references/growing-collections.fa) moves no other one. What a block [keeps elsewhere](../conformance/level-6/subscriptions/kept-by-blocks-errors.fa) counts too, and so does [a slice that a function returns](../conformance/level-6/references/returned-slices-errors.fa). |
+| Loans of tasks | A block can't [change what a task uses](../conformance/level-6/watch/changes-what-a-task-uses-errors.fa). A task that receives a derived value [through another function](../conformance/level-6/derived/relayed-to-tasks-errors.fa) needs what this value reads, also through another derived value. |
+| Places | A block can follow [a constant given to a function](../conformance/level-6/functions/constant-arguments.fa) and [a number around a local function](../conformance/level-6/functions/followed-numbers.fa), also an item or a field of a parameter, and [a named union that holds a collection](../conformance/level-6/functions/named-unions.fa). |
 | Unknown functions | A function received as a parameter can [keep blocks in a list of its caller](../conformance/level-6/functions/unknown-functions.fa). |
-| Local functions | A block that changes what it reads is refused [inside a local function](../conformance/level-6/watch/changes-through-calls-errors.fa) too. A local `async` function [counts what it captured](../conformance/level-6/functions/local-async-functions-errors.fa) at its waits. |
-| Files | A block at the top of an imported file [can't change a module value](../conformance/modules/level-6/blocks-of-files-errors/). |
-| Cost | The loans of 160 groups of local functions with blocks take 0.23 s instead of 9.9 s. Those of [functions that go down a tree](../conformance/level-6/functions/recursive-values.fa) no longer make the compiler endless. |
+| Local functions | A local function that another one uses was an opaque value there: a task could read a list [that it changes](../conformance/level-5/loans/captured-functions-errors.fa), and native code read freed memory. Each function now [builds the local functions that it uses](lowering.md#3-expressions) from their places, and calls them directly. A block that changes what it reads is refused [behind such calls](../conformance/level-6/watch/changes-through-local-functions-errors.fa) too. A local `async` function [counts what it captured](../conformance/level-6/functions/local-async-functions-errors.fa) at its waits, can [start itself](../conformance/level-5/start/started-by-local-functions.fa) and can receive [a derived value](../conformance/level-6/derived/given-to-tasks.fa). |
+| Names of a place | After `use names = box.names`, a task or a block that uses the place by one name forbids [a change by the other](../conformance/level-5/loans/two-names-errors.fa), also when [each name is in another function](../conformance/level-6/functions/two-names-errors.fa). |
+| Kept functions | A function or a lambda can't be kept when [the blocks of a function that it calls](../packages/checker/tests/cases/reactivity/kept-functions.fa) follow a number that ends before it. One that only reads the number [can be kept](../conformance/level-6/functions/kept-functions.fa). A function without captures that is given to a call [never ends](../conformance/level-6/functions/function-arguments.fa), so the blocks of the callee can use it later. |
+| Missed runs | A derived value follows [a `state` field that its code reads by another name](../conformance/level-6/fields/of-the-module.fa). A block that prints [the length in an `IndexError`](../conformance/level-6/collections/signed-positions.fa) follows it. |
+| Useless runs | A block follows [what a local function read](../conformance/level-6/functions/captured-functions.fa), and not all that it could read. It follows a length [only when its code uses it](../conformance/level-6/collections/signed-positions.fa), and only [the parts that a pattern names](../conformance/level-6/fields/patterns.fa). |
+| Files | A block at the top of an imported file [can't change a module value](../conformance/modules/level-6/blocks-of-files-errors/). In a test file, [each test notifies the code shared with the others](../packages/driver/tests/tests.rs). |
+| Cost | The loans of 160 groups of local functions with blocks take 0.23 s instead of 9.9 s. Those of [functions that go down a tree](../conformance/level-6/functions/recursive-values.fa) no longer make the compiler endless, and the time of functions that each use another one twice [no longer doubles](../packages/lowering/tests/lowering.rs) at each level. |
+
+## 2026-12-28
 
 ### Level 5 complete
 

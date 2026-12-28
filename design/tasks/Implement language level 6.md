@@ -10,7 +10,7 @@ depends-on: ["[[Implement language level 5]]"]
 
 # Implement language level 6
 
-**Completed on 28 December 2026** · [Verification](../journal.md#reactivity-of-level-6-complete) · [Language](../../documentation/advanced/reactivity.md)
+**Completed on 29 December 2026** · [Verification](../journal.md#reactivity-of-level-6-complete) · [Language](../../documentation/advanced/reactivity.md)
 
 [State, derived values and `watch` blocks](../../conformance/level-6/) run in the interpreter, on Bun and in native code. [Components](Implement%20components.md), the other half of the level, come next.
 

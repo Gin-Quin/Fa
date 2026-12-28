@@ -34,9 +34,24 @@ function given = () mutates names => {
 	let action: () => Void = install -- error: EFF004
 	action()
 }
+function keeps = () mutates names => {
+	if names.length < 2 { return }
+	let subscriptions = [1, 2].map((_item) => watch { if trigger > 0 { names.clear() } })
+	console.log(names[1], subscriptions.length) -- error: E-ERR-3
+}
+async function local = () => {
+	state values = ["first", "second"]
+	let _subscriptions = [1, 2].map((_item) => watch { if trigger > 0 { values.clear() } })
+	if values.length < 2 { return }
+	console.log(values[1])
+	await Task.yield()
+	console.log(values[1]) -- error: E-ERR-3
+}
 silent()
 kept().stop()
 caller()
 knows()
 lambda()
+keeps()
+await local()
 given()

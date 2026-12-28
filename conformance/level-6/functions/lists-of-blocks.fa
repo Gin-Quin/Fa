@@ -1,0 +1,33 @@
+-- No block changes the list that keeps it: a function can wait with this list, and still knows its
+-- length afterwards.
+state count = 0
+async function add = (list: Array<Subscription>) mutates list => {
+	list.push(watch { console.log("first {count}") })
+	await Task.yield()
+	list.push(watch { console.log("second {count}") })
+}
+async function show = (list: Array<Subscription>) => {
+	await Task.yield()
+	console.log("{list.length} blocks")
+}
+async function run = () mutates count => {
+	mutable list: Array<Subscription> = []
+	await add(list)
+	count = 1
+	await show(list)
+	if list.length > 1 {
+		await Task.yield()
+		let _last = list.pop()
+		console.log("{list.length} block")
+	}
+	count = 2
+	await Task.yield()
+}
+await run()
+-- prints: first 0
+-- prints: second 0
+-- prints: first 1
+-- prints: second 1
+-- prints: 2 blocks
+-- prints: 1 block
+-- prints: first 2

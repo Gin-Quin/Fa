@@ -269,7 +269,8 @@ impl Checker<'_> {
 	}
 
 	/// Applies the effects of a call. A call that gives a subscription, or puts one in a place,
-	/// leaves `watch` blocks that can make its changes again at each wait.
+	/// leaves `watch` blocks that can make its changes again at each wait. No block changes the
+	/// local value that keeps it: it would outlive this value.
 	pub(crate) fn leaves_blocks<'body, T>(
 		&mut self,
 		body: &mut Body<'body>,
@@ -279,11 +280,16 @@ impl Checker<'_> {
 		body.called = self.types.has_subscriptions.then(Vec::new);
 		let applied = apply(self, body)?;
 		let writes = body.called.take().unwrap_or_default();
-		let written = writes.iter().filter_map(|w| self.changed_type(body, w));
-		let mut given = written.chain([result]);
-		if given.any(|ty| self.types.holds_subscription(ty)) {
-			self.hold_writes(body, &writes);
-		}
+		let holds = |ty| self.types.holds_subscription(ty);
+		let root = |write: &Write| write.places(body, &self.types).0;
+		let keepers = writes
+			.iter()
+			.filter(|w| self.changed_type(body, w).is_some_and(holds));
+		let keepers: Vec<_> = keepers.map(root).collect();
+		let is_left =
+			|write: &&Write| holds(result) || keepers.iter().any(|&keeper| keeper != root(write));
+		let left: Vec<_> = writes.iter().filter(is_left).cloned().collect();
+		self.hold_writes(body, &left);
 		Some(applied)
 	}
 

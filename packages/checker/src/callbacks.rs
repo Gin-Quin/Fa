@@ -484,8 +484,10 @@ impl<'tree> Checker<'tree> {
 		let value = self.typed(body, value, Wants::Type(target), false)?;
 		// The call holds its receiver while the callback runs.
 		let values: Vec<_> = receiver.into_iter().chain([&value]).cloned().collect();
-		self.apply_access(body, &contract.access, &values, span)?;
-		self.check_repeated(body, &value, span)?;
+		self.leaves_blocks(body, result, |checker, body| {
+			checker.apply_access(body, &contract.access, &values, span)?;
+			checker.check_repeated(body, &value, span)
+		})?;
 		Some(value)
 	}
 }

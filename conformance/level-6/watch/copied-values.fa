@@ -1,0 +1,30 @@
+-- A block copies the local values around it that are not reactive when it is declared.
+function show = () => {
+	state tick = 0
+	mutable count = 1
+	mutable names = ["a"]
+	watch { console.log("{tick} {count} {names}") }
+	count = 2
+	names.push("b")
+	tick = 1
+	console.log("changed {count} {names}")
+}
+async function wait = () => {
+	state tick = 0
+	mutable count = 1
+	watch { console.log("{tick} {count}") }
+	count = 2
+	await Task.yield()
+	console.log("a change of a copied value runs nothing")
+	tick = 1
+	await Task.yield()
+	console.log("changed {count}")
+}
+show()
+await wait()
+-- prints: 0 1 ["a"]
+-- prints: changed 2 ["a", "b"]
+-- prints: 0 1
+-- prints: a change of a copied value runs nothing
+-- prints: 1 1
+-- prints: changed 2

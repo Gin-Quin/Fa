@@ -1,0 +1,16 @@
+-- A run that changes a value that it has made does not run again: another run would make it again.
+state trigger = 0
+watch {
+	state local = 1
+	derived double = local * 2
+	let before = double
+	local = 5
+	console.log("{trigger} {before} {double}")
+}
+await Task.yield()
+trigger = 1
+await Task.yield()
+console.log("end")
+-- prints: 0 2 10
+-- prints: 1 2 10
+-- prints: end

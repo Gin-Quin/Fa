@@ -1,0 +1,57 @@
+-- A block ends with its scope, on every way out. The last block declared ends first.
+type Failure = Errors { Stopped }
+function follow = (name: String): Subscription => {
+	watch {
+		console.log("start {name}")
+
+		() => console.log("end {name}")
+	}
+}
+function leave = (isEarly: Boolean): Integer => {
+	let _first = follow("first")
+	watch {
+		console.log("start second {isEarly}")
+
+		() => console.log("end second {isEarly}")
+	}
+	if isEarly {
+		let _inner = follow("inner")
+		return 1
+	}
+	console.log("last statement")
+	2
+}
+function fail = () throws Failure => {
+	let _held = follow("failing")
+	throw Failure.Stopped
+}
+console.log(leave(true))
+console.log(leave(false))
+for round in 0..3 {
+	let _round = follow("round {round}")
+	if round == 0 { continue }
+	console.log("in round {round}")
+	break
+}
+fail() catch error => console.log(error)
+-- prints: start first
+-- prints: start second true
+-- prints: start inner
+-- prints: end inner
+-- prints: end second true
+-- prints: end first
+-- prints: 1
+-- prints: start first
+-- prints: start second false
+-- prints: last statement
+-- prints: end second false
+-- prints: end first
+-- prints: 2
+-- prints: start round 0
+-- prints: end round 0
+-- prints: start round 1
+-- prints: in round 1
+-- prints: end round 1
+-- prints: start failing
+-- prints: end failing
+-- prints: Failure.Stopped

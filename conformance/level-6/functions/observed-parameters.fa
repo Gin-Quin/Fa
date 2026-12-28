@@ -1,0 +1,48 @@
+-- A function can observe its parameter: it follows what it changes in the place that it was given,
+-- reactive or not.
+type Counter = { label: String, count: Integer }
+function follow = (numbers: Array<Integer>): String mutates numbers => {
+	derived size = numbers.length
+	let before = size
+	numbers.push(0)
+	"{before} then {size}"
+}
+function followField = (counter: Counter): String mutates counter => {
+	state tick = 0
+	derived double = counter.count * 2 + tick
+	counter.count = 5
+	let first = double
+	counter.count = 7
+	tick = 100
+	"{first} then {double}"
+}
+async function watched = (numbers: Array<Integer>) mutates numbers => {
+	state tick = 0
+	watch { console.log("tick {tick} of {numbers.length}") }
+	numbers.push(0)
+	await Task.yield()
+	tick = 1
+	await Task.yield()
+}
+mutable plain = [1]
+state reactive = [1]
+mutable plainCounter = Counter { label = "plain", count = 1 }
+state counter = Counter { label = "reactive", count = 1 }
+console.log("plain {follow(plain)}")
+console.log("reactive {follow(reactive)}")
+console.log("plain {followField(plainCounter)}")
+console.log("reactive {followField(counter)}")
+await watched(plain)
+await watched(reactive)
+console.log("{plain.length} {reactive.length}")
+-- prints: plain 1 then 2
+-- prints: reactive 1 then 2
+-- prints: plain 10 then 114
+-- prints: reactive 10 then 114
+-- prints: tick 0 of 2
+-- prints: tick 0 of 3
+-- prints: tick 1 of 3
+-- prints: tick 0 of 2
+-- prints: tick 0 of 3
+-- prints: tick 1 of 3
+-- prints: 3 3

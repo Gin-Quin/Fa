@@ -1,0 +1,19 @@
+-- `return` ends the run. What was read before it counts, and the block can go further another time.
+state isReady = false
+state count = 0
+watch {
+	if not isReady {
+		console.log("not ready")
+		return
+	}
+	console.log("count {count}")
+}
+
+count = 1
+await Task.yield()
+isReady = true
+await Task.yield()
+count = 2
+-- prints: not ready
+-- prints: count 1
+-- prints: count 2

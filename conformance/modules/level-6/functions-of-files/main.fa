@@ -1,0 +1,41 @@
+-- A function or a method of another file tells the readers of the reactive values that it is given,
+-- as one of the same file does.
+use { add, addAll, addDefault, relay } = folder.lists
+async function run = () => {
+	state bag = folder.Bag { items = [1] }
+	state box = folder.Box<String> { items = [] }
+	state first = [0]
+	state second = [0]
+	mutable plain = [0]
+	watch { console.log("bag {bag.size()}") }
+	watch { console.log("box {box.items.length}") }
+	watch { console.log("first {first}") }
+	watch { console.log("second {second.length}") }
+	bag.add(5)
+	await Task.yield()
+	box.put("a")
+	await Task.yield()
+	relay(first)
+	relay(plain)
+	await Task.yield()
+	addAll(4, plain, second)
+	await Task.yield()
+	addDefault(first)
+	await Task.yield()
+	bag.fill(second)
+	add(plain, 5)
+	await Task.yield()
+	console.log("end {plain}")
+}
+await run()
+-- prints: bag 1
+-- prints: box 0
+-- prints: first [0]
+-- prints: second 1
+-- prints: bag 2
+-- prints: box 1
+-- prints: first [0, 1, 2]
+-- prints: second 2
+-- prints: first [0, 1, 2, 7]
+-- prints: second 4
+-- prints: end [0, 1, 2, 4, 5]

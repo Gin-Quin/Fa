@@ -1,8 +1,6 @@
 -- Only data has a text (`design/decisions.md`): a built-in owner or
--- handle and a subscription printed by themselves are refused (`E-STR-12`).
+-- handle printed by itself is refused (`E-STR-12`).
 use { AtomicBoolean, AtomicInteger, Channel, Mutex } = std.concurrency
-
-state count = 0
 
 async function main = () => {
 	mutable channel = Channel<Integer> { capacity = 2 }
@@ -18,10 +16,5 @@ async function main = () => {
 	console.log(counter) -- error: E-STR-12
 	mutable flag = AtomicBoolean { value = false }
 	console.log("{flag}") -- error: E-STR-12
-	let subscription = watch {
-		console.log(count)
-	}
-	console.log(subscription) -- error: E-STR-12
-	subscription.stop()
 }
 await main()

@@ -1,0 +1,19 @@
+-- A block can change a state value. The blocks that read this value run after it, before the wait.
+state count = 1
+state doubled = 0
+watch { console.log("above {doubled}") }
+watch { doubled = count * 2 }
+watch { console.log("below {count} {doubled}") }
+
+await Task.yield()
+console.log("first wait")
+count = 5
+await Task.yield()
+console.log("second wait")
+-- prints: above 0
+-- prints: below 1 2
+-- prints: above 2
+-- prints: first wait
+-- prints: below 5 10
+-- prints: above 10
+-- prints: second wait

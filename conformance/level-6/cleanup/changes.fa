@@ -1,0 +1,28 @@
+-- The cleanup function of a block of the top level can change module values, the reactive ones
+-- through a function. The blocks that read them run after it.
+state query = "a"
+state isSearching = false
+mutable log: Array<String> = []
+function endSearch = () mutates isSearching => {
+	isSearching = false
+}
+watch { console.log("searching {isSearching}") }
+watch {
+	let current = query
+	log.push("start {current}")
+	isSearching = true
+
+	() => {
+		endSearch()
+		log.push("stop {current}")
+	}
+}
+await Task.yield()
+query = "b"
+await Task.yield()
+console.log(log)
+-- prints: searching false
+-- prints: searching true
+-- prints: searching true
+-- prints: ["start a", "stop a", "start b"]
+-- prints: searching false

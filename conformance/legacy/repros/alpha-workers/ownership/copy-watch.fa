@@ -1,8 +1,0 @@
-state count = 0
-let observer = watch {
-	console.log(count)
-}
-let other = copy observer
-other.stop()
-count = 1
-observer.stop()

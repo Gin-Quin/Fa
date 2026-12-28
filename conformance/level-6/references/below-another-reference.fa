@@ -1,0 +1,16 @@
+-- A reference to a `state` field keeps its place when the reference it was taken through designates
+-- another object.
+type Counter = { state count: Integer }
+mutable pair = { first = Counter { count = 1 }, second = Counter { count = 10 } }
+mutable use whole = pair.first
+use field = whole.count
+watch { console.log("first {pair.first.count}") }
+watch { console.log("second {pair.second.count}") }
+reuse whole = pair.second
+field = 2
+await Task.yield()
+whole.count = 20
+-- prints: first 1
+-- prints: second 10
+-- prints: first 2
+-- prints: second 20

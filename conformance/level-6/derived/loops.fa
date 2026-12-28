@@ -1,0 +1,31 @@
+-- A loop over a derived value walks its value of now. It can change what the value does not read.
+state names = ["first", "second", "third"]
+state total = 0
+derived long = names.filter((name) => name.length > 5)
+type Registry = {
+	items: Array<String>
+	function fill = (self) mutates self => {
+		for name in long { self.items.push(name) }
+	}
+}
+for name in long { total += name.length }
+for name in copy long { names.push("{name}!") }
+for name, index in long { console.log("{index} {name}") }
+mutable registry = Registry { items = [] }
+registry.fill()
+names.clear()
+console.log("{total} {long.length} {registry.items.length}")
+
+for item, index in ["a", "b"] {
+	derived label = "{item} {index} {total}"
+	console.log(label)
+	total += 1
+	console.log(label)
+}
+-- prints: 0 second
+-- prints: 1 second!
+-- prints: 6 0 2
+-- prints: a 0 6
+-- prints: a 0 7
+-- prints: b 1 7
+-- prints: b 1 8

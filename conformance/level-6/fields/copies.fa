@@ -1,0 +1,19 @@
+-- A copy has the same reactive fields, and nobody depends on it yet.
+type Counter = {
+	label: String
+	state count: Integer
+}
+mutable original = Counter { label = "a", count = 1 }
+watch { console.log("original {original.count}") }
+mutable copied = copy original
+copied.count = 2
+await Task.yield()
+console.log("the copy changed alone: {copied == original}")
+watch { console.log("copied {copied.count}") }
+copied.count = 3
+original.count = 4
+-- prints: original 1
+-- prints: the copy changed alone: false
+-- prints: copied 2
+-- prints: original 4
+-- prints: copied 3

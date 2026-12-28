@@ -1,0 +1,38 @@
+-- A local function reads and changes the reactive values around it. It reads a `mutable` local at
+-- each call, which nobody follows.
+function apply = (action: () => Void) => action()
+function run = () => {
+	state count = 1
+	state items = [1]
+	mutable factor = 2
+	function scaled = (): Integer => count * factor
+	function change = () => {
+		count += 1
+		apply(() => { items.push(count) })
+	}
+	derived result = scaled() + items.length
+	console.log(result)
+	factor = 10
+	console.log("not followed {result}")
+	change()
+	console.log("{result} {items}")
+}
+async function follow = () => {
+	state count = 1
+	mutable factor = 2
+	function scaled = (): Integer => count * factor
+	watch { console.log("called {scaled()} copied {factor}") }
+	factor = 10
+	await Task.yield()
+	console.log("the block did not run")
+	count = 2
+	await Task.yield()
+}
+run()
+await follow()
+-- prints: 3
+-- prints: not followed 3
+-- prints: 22 [1, 2]
+-- prints: called 2 copied 2
+-- prints: the block did not run
+-- prints: called 20 copied 2

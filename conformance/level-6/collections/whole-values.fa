@@ -1,0 +1,37 @@
+-- A loop, a text, a copy, a comparison or a method over the items reads the whole list.
+type Point = { x: Integer, y: Integer }
+state points = [Point { x = 1, y = 1 }, Point { x = 2, y = 2 }]
+let start = [Point { x = 1, y = 1 }, Point { x = 2, y = 2 }]
+watch {
+	mutable sum = 0
+	for point in points { sum += point.x }
+	console.log("loop {sum}")
+}
+watch { console.log("text {points}") }
+watch {
+	let kept = copy points
+	console.log("copy {kept.length}")
+}
+watch { console.log("equal {points == start}") }
+watch { console.log("method {points.map((point) => "{point.y}").join(" ")}") }
+
+points[1].x = 5
+await Task.yield()
+console.log("a new point")
+points.push({ x = 0, y = 7 })
+-- prints: loop 3
+-- prints: text [{ x = 1, y = 1 }, { x = 2, y = 2 }]
+-- prints: copy 2
+-- prints: equal true
+-- prints: method 1 2
+-- prints: loop 6
+-- prints: text [{ x = 1, y = 1 }, { x = 5, y = 2 }]
+-- prints: copy 2
+-- prints: equal false
+-- prints: method 1 2
+-- prints: a new point
+-- prints: loop 6
+-- prints: text [{ x = 1, y = 1 }, { x = 5, y = 2 }, { x = 0, y = 7 }]
+-- prints: copy 3
+-- prints: equal false
+-- prints: method 1 2 7

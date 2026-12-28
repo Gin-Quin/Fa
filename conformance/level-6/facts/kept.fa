@@ -1,0 +1,37 @@
+-- A change keeps what is known until the blocks may run, at a wait. A block that changes nothing
+-- known, or a function that declares one, loses nothing.
+state names = ["first", "second"]
+state trigger = 0
+state seen = 0
+watch { if trigger > 0 { names.clear() } }
+function show = () => {
+	watch { console.log("names {names.length}") }
+}
+function component = (): Integer mutates seen => {
+	state count = 0
+	watch { seen = count }
+	count = 3
+	seen
+}
+async function run = () mutates trigger, seen => {
+	if names.length < 2 { return }
+	use first = names[0]
+	trigger = 1
+	show()
+	console.log("{component()} {first} {names[1]}")
+	await Task.yield()
+	console.log("cleared {names.length}")
+	if names.length > 0 { console.log(names[0]) }
+}
+async function lent = (list: Array<String>) => {
+	if list.length < 2 { return }
+	await Task.yield()
+	await Task.yield()
+	console.log("{list[1]} {list.length}")
+}
+await lent(copy names)
+await run()
+-- prints: second 2
+-- prints: names 2
+-- prints: 0 first second
+-- prints: cleared 0

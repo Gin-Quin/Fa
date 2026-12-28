@@ -1,0 +1,15 @@
+-- The other local values are copied when the derived value is declared.
+function product = (numbers: Array<Integer>) => {
+	state base = 3
+	mutable factor = 2
+	mutable plain = copy numbers
+	derived result = base * factor + plain.length
+	factor = 10
+	plain.push(0)
+	console.log("{result} {factor} {plain.length}")
+	base = 4
+	console.log(result)
+}
+product([1])
+-- prints: 7 10 2
+-- prints: 9

@@ -1,9 +1,0 @@
--- a loop over a module `state` value cannot wait
-use { sleep } = std.time
-state visible = ["first", "second"]
-async function run = () => {
-	for name in visible {
-		await sleep(5) -- error: REF012
-		console.log(name)
-	}
-}

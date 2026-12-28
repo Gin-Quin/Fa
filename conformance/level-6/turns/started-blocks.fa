@@ -1,0 +1,32 @@
+-- A kept started block changes the reactive values of its function. A detached one has a copy, which
+-- nobody follows.
+function apply = (action: () => Void) => action()
+async function kept = () => {
+	state count = 1
+	derived double = count * 2
+	watch { console.log("count {count}") }
+	let task = start do {
+		count = 2
+		apply(() => { count += 1 })
+		count
+	}
+	console.log("result {await task} {double}")
+}
+async function detached = () => {
+	state name = "kept"
+	start do {
+		await Task.yield()
+		apply(() => console.log("copy of {name}"))
+	}
+	name = "changed"
+	await Task.yield()
+	await Task.yield()
+	console.log(name)
+}
+await kept()
+await detached()
+-- prints: count 1
+-- prints: count 3
+-- prints: result 3 6
+-- prints: copy of kept
+-- prints: changed

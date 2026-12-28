@@ -1,0 +1,29 @@
+-- A method reads and changes the reactive fields of its object, like any function.
+type Counter = {
+	label: String
+	state count: Integer = 0
+	function shown = (self): String => "{self.label} {self.count}"
+	function isLarge = (self): Boolean => self.count > 10
+	function add = (self, amount: Integer) mutates self => {
+		self.count += amount
+	}
+	function rename = (self, label: String) mutates self => {
+		self.label = label
+	}
+}
+mutable counter = Counter { label = "a" }
+derived isLarge = counter.isLarge()
+watch { console.log(counter.shown()) }
+watch { console.log("large {isLarge}") }
+counter.add(5)
+await Task.yield()
+counter.rename("b")
+await Task.yield()
+console.log("the label is not reactive")
+counter.add(10)
+-- prints: a 0
+-- prints: large false
+-- prints: a 5
+-- prints: the label is not reactive
+-- prints: b 15
+-- prints: large true

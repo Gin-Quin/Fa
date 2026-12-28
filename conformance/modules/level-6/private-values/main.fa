@@ -1,0 +1,11 @@
+-- A callback given to a function of another file can change the reactive values that this function
+-- does not read.
+use { names, labels } = folder
+names.each(() => labels.add("tag"))
+labels.each(() => names.clear())
+console.log(names.count(), labels.count())
+-- prints: first
+-- prints: second
+-- prints: tag
+-- prints: tag
+-- prints: 0 2

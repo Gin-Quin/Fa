@@ -1,0 +1,14 @@
+-- A block never sees a mix of old and new values, and runs once when several values that it reads
+-- come from the same change.
+state number = 1
+derived next = number + 1
+derived double = number * 2
+derived sum = next + double
+watch {
+	console.log("{number} {next} {double} {sum}")
+	assert sum == number * 3 + 1
+}
+number = 5
+number = 10
+-- prints: 1 2 2 4
+-- prints: 10 11 20 31

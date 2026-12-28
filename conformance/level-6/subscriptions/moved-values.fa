@@ -1,0 +1,32 @@
+-- A value moves once the blocks that refer to it have ended. A block that has a copy of a field
+-- leaves the value free to move.
+type Shelf = { tasks: Array<Task<Integer>>, label: String }
+state count = 0
+async function compute = (value: Integer): Integer => value + 1
+function make = (label: String): Shelf => Shelf { tasks = [start compute(1)], label }
+function ended = (shelf: Shelf): Shelf => {
+	do {
+		watch { console.log("{shelf.label} has {shelf.tasks.length}") }
+	}
+	shelf
+}
+function stopped = (shelf: Shelf): Shelf => {
+	let subscription = watch { console.log("{shelf.label} has {shelf.tasks.length}") }
+	subscription.stop()
+	shelf
+}
+function copied = (shelf: Shelf): Integer => {
+	let length = shelf.tasks.length
+	watch { console.log("{length} at {count}") }
+	let tasks = shelf.tasks
+	tasks.length
+}
+console.log(ended(make("ended")).label)
+console.log(stopped(make("stopped")).label)
+console.log(copied(make("copied")))
+-- prints: ended has 1
+-- prints: ended
+-- prints: stopped has 1
+-- prints: stopped
+-- prints: 1 at 0
+-- prints: 1

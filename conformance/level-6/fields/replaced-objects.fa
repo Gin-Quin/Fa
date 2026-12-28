@@ -1,0 +1,16 @@
+-- A change of the whole object is a change of the fields below it.
+type Counter = {
+	label: String
+	state count: Integer
+}
+mutable counter = Counter { label = "a", count = 1 }
+watch { console.log("{counter.label} {counter.count}") }
+counter = Counter { label = "b", count = 8 }
+await Task.yield()
+counter.count = 9
+await Task.yield()
+console.log("end")
+-- prints: a 1
+-- prints: b 8
+-- prints: b 9
+-- prints: end

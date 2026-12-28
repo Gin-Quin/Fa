@@ -1,0 +1,34 @@
+-- A derived value, or a part of one, given to a function is read for the call.
+type Labelled = { name: String, tags: Array<String> }
+function measure = (text: String): Integer => text.length
+function count = (items: Array<String>): Integer => items.length
+function describe = (labelled: Labelled): String => "{labelled.name} {labelled.tags}"
+function grow = (items: Array<String>): Array<String> => {
+	mutable result = copy items
+	result.push("more")
+	result
+}
+function apply = (handler: () => String): String => handler()
+
+state name = "first"
+derived labelled = Labelled { name, tags = [name] }
+derived tags = [name, "b"]
+console.log(measure(labelled.name), count(tags), describe(labelled), grow(tags), tags)
+watch { console.log("watch", measure(labelled.name), describe(labelled)) }
+name = "second"
+console.log(measure(labelled.name), count(tags), describe(labelled), grow(tags), tags)
+
+function local = () => {
+	state text = "y"
+	derived double = "{text}{text}"
+	function read = (): String => "{double}!"
+	let before = apply(() => double)
+	text = "z"
+	console.log(before, apply(() => double), read(), measure(double))
+}
+local()
+-- prints: 5 2 first ["first"] ["first", "b", "more"] ["first", "b"]
+-- prints: watch 5 first ["first"]
+-- prints: 6 2 second ["second"] ["second", "b", "more"] ["second", "b"]
+-- prints: yy zz zz! 2
+-- prints: watch 6 second ["second"]

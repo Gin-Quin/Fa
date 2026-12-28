@@ -1,0 +1,29 @@
+-- A parameter that designates an item of another one reads and changes this item: the readers of the
+-- others don't wake.
+type Item = { count: Integer }
+function double = (items: Array<Item>, item: Item in items): Integer => {
+	derived value = item.count * items.length
+	value
+}
+function raise = (items: Array<Item>, item: Item in items) mutates item.count => {
+	item.count += 10
+}
+async function run = (given: Array<Item>) => {
+	state items = copy given
+	watch { console.log("first {items[0].count catch _ => 0}") }
+	watch {
+		if items.length > 1 { console.log("double {double(items, items[1])}") }
+	}
+	if items.length < 2 { return }
+	raise(items, items[1])
+	await Task.yield()
+	raise(items, items[0])
+	await Task.yield()
+	console.log(items)
+}
+await run([Item { count = 1 }, Item { count = 2 }])
+-- prints: first 1
+-- prints: double 4
+-- prints: double 24
+-- prints: first 11
+-- prints: [{ count = 11 }, { count = 12 }]

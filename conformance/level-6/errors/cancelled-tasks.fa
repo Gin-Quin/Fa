@@ -1,0 +1,20 @@
+-- A block can cancel the task that the code around it waits for.
+async function compute = (): Integer => 8
+function run = (action: () => Void) => action()
+async function cancelled = (): Integer => {
+	let task = start compute()
+	watch { run(() => task.cancel()) }
+	await task catch _ => -1
+}
+async function later = (): Integer => {
+	state isLate = false
+	let task = start do {
+		await std.time.sleep(10_000)
+		8
+	}
+	watch { if isLate { task.cancel() } }
+	isLate = true
+	await task catch _ => -2
+}
+console.log(await cancelled(), await later())
+-- prints: -1 -2

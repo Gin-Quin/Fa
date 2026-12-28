@@ -1,0 +1,27 @@
+-- The pending blocks run once each, in the order of their declarations, whatever changed first.
+state first = 1
+state second = 2
+mutable kept: Array<Subscription> = []
+
+watch { console.log("both {first} {second}") }
+watch { console.log("second {second}") }
+for name in ["a", "b"] {
+	kept.push(watch { console.log("{name} {first}") })
+}
+watch { console.log("last {first}") }
+
+second = 20
+first = 10
+await Task.yield()
+console.log("{kept.length} blocks in a list")
+-- prints: both 1 2
+-- prints: second 2
+-- prints: a 1
+-- prints: b 1
+-- prints: last 1
+-- prints: both 10 20
+-- prints: second 20
+-- prints: a 10
+-- prints: b 10
+-- prints: last 10
+-- prints: 2 blocks in a list

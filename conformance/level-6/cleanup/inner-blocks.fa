@@ -1,0 +1,25 @@
+-- What a run declares ends with the run. Its own cleanup function waits for the next run.
+state count = 1
+watch {
+	let current = count
+	watch {
+		console.log("inner {current}")
+
+		() => console.log("inner cleanup {current}")
+	}
+	console.log("outer {current}")
+
+	() => console.log("outer cleanup {current}")
+}
+count = 2
+await Task.yield()
+console.log("end")
+-- prints: inner 1
+-- prints: outer 1
+-- prints: inner cleanup 1
+-- prints: outer cleanup 1
+-- prints: inner 2
+-- prints: outer 2
+-- prints: inner cleanup 2
+-- prints: end
+-- prints: outer cleanup 2

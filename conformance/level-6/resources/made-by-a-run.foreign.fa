@@ -1,0 +1,23 @@
+-- What a run makes ends with the run. Its cleanup function runs before the next one.
+type Handle = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+state count = 1
+async function run = () mutates count => {
+	watch {
+		let handle = Handle { value = count }
+		console.log("run", handle.value)
+		let value = handle.value
+
+		() => console.log("clean", value)
+	}
+	count = 2
+	await Task.yield()
+	console.log("end")
+}
+await run()
+-- prints: run 1
+-- prints: drop 1
+-- prints: clean 1
+-- prints: run 2
+-- prints: drop 2
+-- prints: end
+-- prints: clean 2

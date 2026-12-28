@@ -1,0 +1,37 @@
+-- A function that changes its parameter changes the reactive value that it is given, through any
+-- number of calls. Given a plain value, it wakes nobody.
+type Counter = { label: String, count: Integer }
+function push = (numbers: Array<Integer>, number: Integer) mutates numbers => {
+	numbers.push(number)
+}
+function pushTwice = (numbers: Array<Integer>) mutates numbers => {
+	use all = numbers
+	push(all, 1)
+	push(numbers, 2)
+}
+function raise = (counter: Counter) mutates counter => {
+	counter.count += 100
+}
+function keep = (counter: Counter) mutates counter => {
+	counter.count = counter.count + 0
+}
+state values = [0]
+state counter = Counter { label = "a", count = 1 }
+watch { console.log("values {values}") }
+watch { console.log("count {counter.count}") }
+
+pushTwice(values)
+raise(counter)
+await Task.yield()
+keep(counter)
+mutable plain = [0]
+mutable plainCounter = Counter { label = "b", count = 1 }
+pushTwice(plain)
+raise(plainCounter)
+await Task.yield()
+console.log("{plain} {plainCounter.count}")
+-- prints: values [0]
+-- prints: count 1
+-- prints: values [0, 1, 2]
+-- prints: count 101
+-- prints: [0, 1, 2] 101

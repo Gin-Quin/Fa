@@ -1,0 +1,52 @@
+-- A parameter can name an item of another one. A change through this name is a change of the
+-- collection, for a `derived` value of the function as for the observers of the caller.
+type Item = { count: Integer }
+type Shop = { items: Array<Item>, name: String }
+function total = (items: Array<Item>): Integer => items.reduce((sum, item) => sum + item.count, 0)
+function raise = (items: Array<Item>, item: Item in items) mutates item.count => {
+	derived sum = total(items)
+	console.log("before {sum}")
+	item.count += 10
+	console.log("after {sum}")
+}
+function relay = (items: Array<Item>, item: Item in items) mutates item.count => {
+	raise(items, item)
+}
+function stock = (shop: Shop, item: Item in shop.items) mutates item.count => {
+	derived sum = total(shop.items)
+	item.count += 100
+	console.log("shop {sum}")
+	raise(shop.items, item)
+	console.log("shop {sum}")
+}
+async function run = (given: Array<Item>) => {
+	mutable plain = copy given
+	state watched = copy given
+	mutable shop = Shop { items = copy given, name = "corner" }
+	let _log = watch { console.log("watched {total(watched)}") }
+	if plain.length > 1 {
+		raise(plain, plain[0])
+		relay(plain, plain[1])
+	}
+	if watched.length > 1 {
+		raise(watched, watched[0])
+		relay(watched, watched[1])
+	}
+	await Task.yield()
+	if shop.items.length > 0 { stock(shop, shop.items[0]) }
+}
+await run([Item { count = 1 }, Item { count = 2 }])
+-- prints: watched 3
+-- prints: before 3
+-- prints: after 13
+-- prints: before 13
+-- prints: after 23
+-- prints: before 3
+-- prints: after 13
+-- prints: before 13
+-- prints: after 23
+-- prints: watched 23
+-- prints: shop 103
+-- prints: before 103
+-- prints: after 113
+-- prints: shop 113

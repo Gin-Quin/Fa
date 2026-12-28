@@ -1,0 +1,45 @@
+-- An awaited call that returns is not a wait, nor is the wait of a task that has ended. Each wait
+-- in the call is one.
+state count = 0
+watch { console.log("count {count}") }
+async function direct = () mutates count => {
+	count += 1
+	console.log("direct returns")
+}
+async function late = () mutates count => {
+	count += 10
+	console.log("late waits")
+	await Task.yield()
+	count += 10
+	console.log("late returns")
+}
+async function nested = () mutates count => {
+	await late()
+	console.log("nested returns")
+}
+
+await direct()
+console.log("after direct")
+await nested()
+console.log("after nested")
+let task = start direct()
+await Task.yield()
+await task
+count += 100
+await start direct()
+console.log("end")
+-- prints: count 0
+-- prints: direct returns
+-- prints: after direct
+-- prints: late waits
+-- prints: count 11
+-- prints: late returns
+-- prints: nested returns
+-- prints: after nested
+-- prints: count 21
+-- prints: direct returns
+-- prints: count 22
+-- prints: count 122
+-- prints: direct returns
+-- prints: count 123
+-- prints: end

@@ -1,0 +1,29 @@
+-- A function that is kept copies the derived value, like any value around it.
+state x = 1
+state y = 1
+mutable kept: Array<() => Integer> = []
+watch {
+	derived double = x * 2
+	if kept.length == 0 { kept.push(() => double) }
+	console.log("run {y} kept {kept[0]()}")
+}
+y = 2
+await Task.yield()
+x = 5
+await Task.yield()
+console.log("the second run did not read `x`")
+
+function make = (): Array<() => Integer> => {
+	state count = 1
+	derived double = count * 2
+	let readers = [() => double + count]
+	count = 5
+	console.log(double)
+	readers
+}
+for read in make() { console.log(read()) }
+-- prints: run 1 kept 2
+-- prints: run 2 kept 2
+-- prints: the second run did not read `x`
+-- prints: 10
+-- prints: 3

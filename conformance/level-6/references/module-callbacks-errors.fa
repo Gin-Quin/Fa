@@ -1,0 +1,31 @@
+-- A function that receives another one is checked with the changes of this one: its loops, its
+-- references and what it knows of the values that change. A derived value counts too.
+state names = ["first", "second"]
+derived long = names.filter((name) => name.length > 3)
+function loopOver = (action: () => Void) => {
+	for name in long {
+		action() -- error: E-LOOP-4
+		console.log(name)
+	}
+}
+function refer = (action: () => Void) => {
+	if names.length > 0 {
+		use first = names[0]
+		action()
+		console.log(first) -- error: REF001
+	}
+}
+function know = (action: () => Void) => {
+	if long.length > 0 {
+		action()
+		console.log(long[0]) -- error: E-ERR-3
+	}
+}
+function read = (action: () => Void) => {
+	action()
+	console.log(names.length, long.length)
+}
+loopOver(() => names.clear())
+refer(() => names.clear())
+know(() => names.clear())
+read(() => names.clear())

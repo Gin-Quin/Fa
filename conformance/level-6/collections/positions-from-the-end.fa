@@ -1,0 +1,38 @@
+-- A position counted from the end goes through the length: each change of the length or of an item
+-- can change it. A negative key of a map is a key like the others.
+type Person = { name: String }
+state names = ["a", "b", "c"]
+state position = -1
+state people = [Person { name = "Ada" }, Person { name = "Bob" }]
+state levels: Map<Integer, String> = [(-1, "basement"), (0, "ground")]
+derived last = names[-1] catch _ => "nobody"
+derived third = names[2] catch _ => "nobody"
+derived chosen = names[position] catch _ => "nobody"
+derived lastPerson = people[-1].name catch _ => "nobody"
+watch { console.log("below {levels[-1] catch _ => "none"}") }
+
+console.log("{last} {third} {chosen}")
+names[2] = "x"
+console.log("{last} {third} {chosen}")
+names[-1] = "y"
+console.log("{last} {third} {chosen}")
+names.push("d")
+console.log("{last} {third} {chosen}")
+position = 0
+console.log("{chosen} {lastPerson}")
+people[1].name = "Cy"
+console.log(lastPerson)
+people.push({ name = "Dan" })
+console.log(lastPerson)
+levels[0] = "hall"
+await Task.yield()
+levels[-1] = "cellar"
+-- prints: below basement
+-- prints: c c c
+-- prints: x x x
+-- prints: y y y
+-- prints: d y d
+-- prints: a Bob
+-- prints: Cy
+-- prints: Dan
+-- prints: below cellar

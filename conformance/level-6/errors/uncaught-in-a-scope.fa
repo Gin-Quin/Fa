@@ -1,0 +1,18 @@
+-- An error that leaves the program from an inner scope destroys the blocks of this scope first. The
+-- blocks that a module value holds still run.
+type Failure = Errors { Boom }
+state count = 0
+let kept = [watch { console.log("kept {count}") }]
+function fail = (): Integer throws Failure => throw Failure.Boom
+do {
+	watch { console.log("inner {count}") }
+	count = 1
+	console.log("before {kept.length}")
+	console.log(try fail())
+}
+-- prints: kept 0
+-- prints: inner 0
+-- prints: before 1
+-- prints: kept 1
+-- exit: 1
+-- stderr: error: Failure.Boom

@@ -1,0 +1,26 @@
+-- An error that leaves the entry function runs the pending blocks, and the detached tasks still
+-- wake them.
+type Failure = Errors { Boom }
+state count = 0
+watch { console.log("count {count}") }
+async function later = () mutates count => {
+	await Task.yield()
+	count = 2
+	console.log("later")
+}
+export async function = () throws Failure mutates count => {
+	start later()
+	count = 1
+	await Task.yield()
+	count = 5
+	console.log("before")
+	throw Failure.Boom
+}
+-- prints: count 0
+-- prints: count 1
+-- prints: before
+-- prints: count 5
+-- prints: later
+-- prints: count 2
+-- exit: 1
+-- stderr: error: Failure.Boom

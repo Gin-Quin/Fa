@@ -1,0 +1,42 @@
+-- A block can cancel a task, even the one that declared it: this one goes on to the end of the
+-- turn. The blocks of a cancelled task do not run again.
+state trigger = 0
+mutable workers: Array<Task<Void>> = []
+async function work = (name: String) => {
+	state local = 1
+	derived double = local * 2
+	watch {
+		console.log("{name} sees {trigger} {double}")
+
+		() => console.log("{name} cleans")
+	}
+	await std.time.sleep(10_000)
+	console.log("never")
+}
+watch {
+	if trigger == 1 {
+		console.log("cancelling")
+		if workers.length > 0 { workers[0].cancel() }
+		console.log("cancelled")
+	}
+}
+workers.push(start work("first"))
+workers.push(start work("second"))
+await Task.yield()
+trigger = 1
+await Task.yield()
+trigger = 2
+await Task.yield()
+workers.clear()
+console.log("end")
+-- prints: first sees 0 2
+-- prints: second sees 0 2
+-- prints: cancelling
+-- prints: first cleans
+-- prints: cancelled
+-- prints: second cleans
+-- prints: second sees 1 2
+-- prints: second cleans
+-- prints: second sees 2 2
+-- prints: second cleans
+-- prints: end

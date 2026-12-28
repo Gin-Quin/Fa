@@ -1,0 +1,8 @@
+export type = {
+	items: Array<Integer>
+	function add = (self, item: Integer) mutates self => self.items.push(item)
+	function size = (self): Integer => self.items.length
+	function fill = (self, target: Array<Integer>) mutates target => {
+		for item in self.items { folder.lists.add(target, item) }
+	}
+}

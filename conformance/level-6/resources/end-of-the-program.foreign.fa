@@ -1,0 +1,34 @@
+-- The pending blocks run before the module values are destroyed. A destructor reads the last values,
+-- and can have reactive values of its own.
+type Counter = { state count: Integer }
+type Handle = {
+	name: String
+	function destroy = (self) => {
+		state added = 1
+		derived total = added + counter.count
+		watch {
+			console.log("destroy {self.name} {total}")
+
+			() => console.log("destroyed")
+		}
+		added = 10
+		console.log("total {total}")
+	}
+}
+mutable counter = Counter { count = 1 }
+watch {
+	console.log("count {counter.count}")
+
+	() => console.log("clean")
+}
+let _handle = Handle { name = "last" }
+counter.count = 2
+console.log("end")
+-- prints: count 1
+-- prints: end
+-- prints: clean
+-- prints: count 2
+-- prints: destroy last 3
+-- prints: total 12
+-- prints: destroyed
+-- prints: clean

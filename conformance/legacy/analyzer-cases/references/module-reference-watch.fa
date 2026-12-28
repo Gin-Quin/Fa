@@ -1,8 +1,0 @@
--- A `watch` block runs again after the change of what it reads: `push` may
--- have moved the element.
-state numbers: Array<Integer> = [1, 2, 3]
-use first = numbers[0]
-watch {
-	console.log(first) -- error: REF023
-}
-numbers.push(4)

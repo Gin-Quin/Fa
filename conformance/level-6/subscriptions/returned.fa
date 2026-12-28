@@ -1,0 +1,23 @@
+-- A function can return its block. The caller decides how long it lives.
+state count = 0
+function follow = (label: String): Subscription => {
+	let subscription = watch { console.log("{label} {count}") }
+	subscription
+}
+function followNow = (label: String): Subscription => watch { console.log("{label} {count}") }
+
+let first = follow("first")
+do {
+	let _second = followNow("second")
+	count = 1
+	await Task.yield()
+}
+count = 2
+await Task.yield()
+first.stop()
+count = 3
+-- prints: first 0
+-- prints: second 0
+-- prints: first 1
+-- prints: second 1
+-- prints: first 2

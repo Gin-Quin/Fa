@@ -1,0 +1,30 @@
+-- What the methods of a list change: the length, the items, or both.
+state numbers = [3, 1, 2]
+watch { console.log("length {numbers.length}") }
+watch { console.log("first {numbers[0] catch _ => -1}") }
+
+numbers.sortInPlace()
+await Task.yield()
+numbers.reverseInPlace()
+await Task.yield()
+numbers.insert(0, 9)
+await Task.yield()
+console.log(numbers.pop())
+await Task.yield()
+console.log("the last one is not read")
+console.log(numbers.take(0) catch _ => -1)
+await Task.yield()
+console.log(numbers)
+-- prints: length 3
+-- prints: first 3
+-- prints: first 1
+-- prints: first 3
+-- prints: length 4
+-- prints: first 9
+-- prints: 1
+-- prints: length 3
+-- prints: the last one is not read
+-- prints: 9
+-- prints: length 2
+-- prints: first 3
+-- prints: [3, 2]

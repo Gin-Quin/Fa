@@ -1,0 +1,54 @@
+-- A reference to a `state` field, or to the object around it, reads and changes this field.
+type Counter = {
+	label: String
+	state count: Integer
+}
+type Holder = { counter: Counter }
+function apply = (action: () => Void) => action()
+function run = () => {
+	mutable holder = Holder { counter = { label = "a", count = 1 } }
+	use counter = holder.counter
+	use count = counter.count
+	derived double = count * 2
+	mutable kept = [watch { console.log("field {holder.counter.count}") }]
+	kept.push(watch { console.log("reference {count} {double}") })
+	count = 2
+	console.log("{holder.counter.count} {double}")
+	counter.count += 1
+	apply(() => { count += 1 })
+	console.log("{holder.counter.count} {double}")
+	let snapshot = count
+	count = 10
+	console.log("{snapshot} {kept.length}")
+}
+async function follow = () => {
+	mutable counter = Counter { label = "a", count = 1 }
+	use count = counter.count
+	watch { console.log("direct {counter.count}") }
+	watch { console.log("alias {count}") }
+	count = 5
+	await Task.yield()
+	counter.count = 6
+	await Task.yield()
+	apply(() => { count = 7 })
+	await Task.yield()
+	counter.label = "b"
+	await Task.yield()
+	console.log("end")
+}
+run()
+await follow()
+-- prints: field 1
+-- prints: reference 1 2
+-- prints: 2 4
+-- prints: 4 8
+-- prints: 4 2
+-- prints: direct 1
+-- prints: alias 1
+-- prints: direct 5
+-- prints: alias 5
+-- prints: direct 6
+-- prints: alias 6
+-- prints: direct 7
+-- prints: alias 7
+-- prints: end

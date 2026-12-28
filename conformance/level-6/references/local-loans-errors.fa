@@ -1,0 +1,38 @@
+-- The same holds for local values, and for what a local function captures.
+function walk = (list: Array<String>, target: Array<String>) mutates target => {
+	for name in list {
+		target.clear()
+		console.log(name)
+	}
+}
+function each = (list: Array<String>, action: () => Void) => {
+	for name in list {
+		action()
+		console.log(name)
+	}
+}
+function run = () => {
+	state values = ["one", "two"]
+	derived short = values.filter((value) => value.length > 0)
+	derived shorter = short.filter((value) => value.length > 1)
+	walk(short, values)               -- error: REF013
+	walk(shorter, values)             -- error: REF013
+	each(short, () => values.clear()) -- error: REF013
+	function runShort = (action: () => Void) => {
+		for name in short {
+			action()
+			console.log(name)
+		}
+	}
+	runShort(() => values.clear()) -- error: REF013
+	function clearValues = (list: Array<String>) => {
+		for name in list {
+			values.clear()
+			console.log(name)
+		}
+	}
+	clearValues(short)  -- error: REF013
+	clearValues(values) -- error: REF013
+	clearValues(copy short)
+}
+run()

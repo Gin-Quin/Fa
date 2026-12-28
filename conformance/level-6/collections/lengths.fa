@@ -1,0 +1,21 @@
+-- A read of the length depends on the length alone. A change of an item does not wake it.
+state numbers = [1, 2, 3]
+watch { console.log("length {numbers.length}") }
+watch { console.log("list {numbers}") }
+
+numbers[0] = 10
+await Task.yield()
+numbers.push(4)
+await Task.yield()
+numbers = [5, 6]
+await Task.yield()
+numbers.clear()
+-- prints: length 3
+-- prints: list [1, 2, 3]
+-- prints: list [10, 2, 3]
+-- prints: length 4
+-- prints: list [10, 2, 3, 4]
+-- prints: length 2
+-- prints: list [5, 6]
+-- prints: length 0
+-- prints: list []

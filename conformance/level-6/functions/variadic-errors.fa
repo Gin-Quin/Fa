@@ -1,0 +1,21 @@
+-- A variadic parameter collects its arguments in an array that belongs to the call. A block can't
+-- follow an argument through it after the call, nor while the function waits.
+function follow = (...lists: Array<Integer>): Subscription => watch { console.log(lists) }
+async function pushEach = (...lists: Array<Integer>) mutates lists => {
+	for list in lists {
+		list.push(5)
+		await Task.yield()
+		list.push(6)
+	}
+}
+async function run = () => {
+	state numbers = [0]
+	mutable plain = [0]
+	let kept = follow(plain, numbers) -- error: REA006
+	kept.stop()
+	await pushEach(numbers, plain)
+	watch { console.log("length {numbers.length}") }
+	await pushEach(plain)
+	await pushEach(numbers, plain) -- error: REF013
+}
+await run()

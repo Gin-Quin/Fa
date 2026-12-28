@@ -1,0 +1,32 @@
+-- The tasks of the thread read and change the same reactive values. The blocks run between the
+-- turns, so each task finds the values up to date.
+state log: Array<String> = []
+state step = 0
+watch { log.push("block {step}") }
+async function advance = (name: String, round: Integer) mutates step, log => {
+	step += 1
+	log.push("{name} {round}")
+	await Task.yield()
+	log.push("{name} goes on")
+}
+async function work = (name: String) mutates step, log => {
+	await advance(name, 0)
+	await advance(name, 1)
+}
+start work("a")
+start work("b")
+for 0..5 { await Task.yield() }
+for line in log { console.log(line) }
+-- prints: block 0
+-- prints: a 0
+-- prints: block 1
+-- prints: b 0
+-- prints: block 2
+-- prints: a goes on
+-- prints: a 1
+-- prints: block 3
+-- prints: b goes on
+-- prints: b 1
+-- prints: block 4
+-- prints: a goes on
+-- prints: b goes on

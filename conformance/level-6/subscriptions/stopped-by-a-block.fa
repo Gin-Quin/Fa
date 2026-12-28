@@ -1,0 +1,28 @@
+-- A block can end another one, which is pending or not. This one does not run again.
+state count = 0
+mutable kept: Array<Subscription> = []
+function follow = (label: String): Subscription => {
+	watch {
+		console.log("{label} {count}")
+
+		() => console.log("{label} ends")
+	}
+}
+watch {
+	if count == 1 {
+		console.log("ending the others")
+		kept.clear()
+	}
+}
+kept.push(follow("first"))
+kept.push(follow("second"))
+count = 1
+await Task.yield()
+console.log("{kept.length} left")
+count = 2
+-- prints: first 0
+-- prints: second 0
+-- prints: ending the others
+-- prints: first ends
+-- prints: second ends
+-- prints: 0 left

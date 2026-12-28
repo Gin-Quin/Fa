@@ -1,0 +1,39 @@
+-- What is known of a module value ends at a wait, and with the declaration of a block that changes
+-- it.
+type Holder = { label: String, state current: String? }
+state trigger = 0
+mutable label: String? = "label"
+mutable other: String? = "other"
+mutable holder = Holder { label = "holder", current = "current" }
+watch {
+	if trigger > 0 {
+		label = none
+		holder.current = none
+	}
+}
+async function wait = () mutates trigger => {
+	if label is none { return }
+	trigger = 1
+	console.log(label.length)
+	await Task.yield()
+	console.log(label.length) -- error: E-OPT-1
+}
+async function field = () => {
+	if holder.current is none { return }
+	console.log(holder.current.length)
+	await Task.yield()
+	console.log(holder.current.length) -- error: E-OPT-1
+}
+function declare = () mutates other => {
+	if other is none { return }
+	watch { if trigger > 1 { other = none } }
+	console.log(other.length) -- error: E-OPT-1
+}
+function observe = () => {
+	if label is none { return }
+	watch { console.log(trigger, label.length) } -- error: E-OPT-1
+}
+await wait()
+await field()
+declare()
+observe()

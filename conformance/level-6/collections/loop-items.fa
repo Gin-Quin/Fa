@@ -1,0 +1,41 @@
+-- The variable of a loop is the item itself: a change through it wakes who reads this item, and not
+-- who reads the length or another item.
+function apply = (action: () => Void) => action()
+state numbers = [1, 2]
+state grid = [[1, 2], [3, 4]]
+watch { console.log("first {numbers[0] catch _ => -1}") }
+watch { console.log("length {numbers.length}") }
+watch { console.log("corner {grid[1][1] catch _ => -1}") }
+watch { console.log("row {grid[0].length catch _ => -1}") }
+watch { console.log("rows {grid.length}") }
+
+for number, index in numbers {
+	if index == 1 { number += 10 }
+}
+await Task.yield()
+console.log("the second number is not read")
+for number in numbers { number += 1 }
+await Task.yield()
+for row in grid {
+	for cell in row { cell *= 10 }
+}
+await Task.yield()
+console.log("a push in a callback")
+for row, index in grid {
+	apply(() => {
+		if index == 0 { row.push(5) }
+	})
+}
+await Task.yield()
+console.log("{numbers} {grid}")
+-- prints: first 1
+-- prints: length 2
+-- prints: corner 4
+-- prints: row 2
+-- prints: rows 2
+-- prints: the second number is not read
+-- prints: first 2
+-- prints: corner 40
+-- prints: a push in a callback
+-- prints: row 3
+-- prints: [2, 13] [[10, 20, 5], [30, 40]]

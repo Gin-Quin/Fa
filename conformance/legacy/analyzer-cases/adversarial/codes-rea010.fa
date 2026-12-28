@@ -1,5 +1,0 @@
--- writing a derived value (reactivity.md)
-state count = 0
-derived double = count * 2
-double = 3 -- error: REA010
-count = 2

@@ -1,0 +1,32 @@
+-- A block follows the place that a function designates, through a parameter, a new reference or a
+-- task that changes it later.
+type Row = { name: String, items: Array<Integer> }
+function last = (rows: Array<Row>): Row in rows
+	where rows.length > 0
+=> rows[rows.length - 1]
+function follow = (row: Row): Subscription => watch { console.log("{row.name} {row.items}") }
+async function pushLater = (row: Row) mutates row => {
+	await Task.yield()
+	row.items.push(4)
+}
+async function run = (given: Array<Row>) => {
+	state rows = copy given
+	if rows.length == 0 { return }
+	let kept = follow(last(rows))
+	if rows.length < 2 { return }
+	rows[1].items.push(2)
+	await Task.yield()
+	use found = last(rows)
+	found.items.push(3)
+	await Task.yield()
+	await pushLater(last(rows))
+	console.log("changed")
+	await Task.yield()
+	kept.stop()
+}
+await run([Row { name = "a", items = [] }, Row { name = "b", items = [1] }])
+-- prints: b [1]
+-- prints: b [1, 2]
+-- prints: b [1, 2, 3]
+-- prints: changed
+-- prints: b [1, 2, 3, 4]

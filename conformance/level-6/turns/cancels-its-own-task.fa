@@ -1,0 +1,33 @@
+-- A block that cancels the task that declared it goes on to its end, and reads the values of this
+-- task. The task then ends, with the block.
+state trigger = 0
+mutable workers: Array<Task<Void>> = []
+async function work = () => {
+	state local = 1
+	derived double = local * 2
+	watch {
+		let current = trigger
+		console.log("sees {current} {double}")
+		if current == 1 {
+			if workers.length > 0 { workers[0].cancel() }
+			console.log("goes on {double} {local}")
+		}
+
+		() => console.log("cleans {current}")
+	}
+	await std.time.sleep(10_000)
+	console.log("never")
+}
+workers.push(start work())
+await Task.yield()
+trigger = 1
+await Task.yield()
+trigger = 2
+await Task.yield()
+console.log("end")
+-- prints: sees 0 2
+-- prints: cleans 0
+-- prints: sees 1 2
+-- prints: goes on 2 1
+-- prints: cleans 1
+-- prints: end

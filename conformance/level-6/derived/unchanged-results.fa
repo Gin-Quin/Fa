@@ -1,0 +1,37 @@
+-- A result equal to the one before does not wake its readers when it holds no place: a number, a
+-- string, a Boolean, an enumeration, or a union of these.
+type Level = Enum { Low, High }
+state count = 1
+derived isPositive = count > 0
+derived digits = "{count}".length
+derived text = if count > 5 { "many" } else { "few" }
+derived level = if count > 5 { Level.High } else { Level.Low }
+derived optional: Integer? = if count > 5 { count } else { none }
+derived either: Integer | String = if count > 5 { count } else { "few" }
+derived isLow = level == Level.Low
+watch { console.log("positive {isPositive}") }
+watch { console.log("digits {digits}") }
+watch { console.log("text {text}") }
+watch { console.log("level {level}") }
+watch { console.log("optional {optional}") }
+watch { console.log("either {either}") }
+watch { console.log("low {isLow}") }
+
+count = 2
+await Task.yield()
+console.log("nothing ran")
+count = 10
+-- prints: positive true
+-- prints: digits 1
+-- prints: text few
+-- prints: level Low
+-- prints: optional none
+-- prints: either few
+-- prints: low true
+-- prints: nothing ran
+-- prints: digits 2
+-- prints: text many
+-- prints: level High
+-- prints: optional 10
+-- prints: either 10
+-- prints: low false

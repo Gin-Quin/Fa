@@ -1,0 +1,44 @@
+-- Each value given to a variadic parameter stays the caller's. A block that reads one of them runs
+-- again when any of them changes.
+function pushEach = (value: Integer, ...lists: Array<Integer>) mutates lists => {
+	for list in lists { list.push(value) }
+}
+function relay = (...lists: Array<Integer>) mutates lists => {
+	if lists.length > 0 { pushEach(9, lists[0]) }
+}
+function lengthAt = (position: Integer, ...lists: Array<Integer>): Integer =>
+	lists[position].length catch _ => -1
+function total = (...lists: Array<Integer>): Integer => {
+	mutable sum = 0
+	for list in lists { sum += list.length }
+	sum
+}
+async function run = () => {
+	state first = [0]
+	state second = [0]
+	mutable plain = [0]
+	watch { console.log("first {first.length}") }
+	watch { console.log("at 1: {lengthAt(1, first, second)}") }
+	derived middle = lengthAt(-2, [1, 2, 3], first, second)
+	watch { console.log("total {total(first, second)}") }
+	pushEach(1, first, second)
+	await Task.yield()
+	pushEach(2, plain, second)
+	await Task.yield()
+	relay(first, second)
+	await Task.yield()
+	console.log("{first} {second} {plain} {middle}")
+}
+await run()
+-- prints: first 1
+-- prints: at 1: 1
+-- prints: total 2
+-- prints: first 2
+-- prints: at 1: 2
+-- prints: total 4
+-- prints: at 1: 3
+-- prints: total 5
+-- prints: first 3
+-- prints: at 1: 3
+-- prints: total 6
+-- prints: [0, 1, 9] [0, 1, 2] [0, 2] 3

@@ -1,0 +1,26 @@
+-- A block keeps the values provided where it is declared, and gives them to what it calls.
+type Settings = { factor: Integer }
+state count = 1
+function scale = (value: Integer): Integer requires settings: Settings => value * settings.factor
+function follow = () requires settings: Settings => {
+	watch { console.log("inside {scale(count)}") }
+}
+do {
+	provide Settings = Settings { factor = 2 }
+	watch { console.log("scaled {scale(count)}") }
+	do {
+		provide Settings = Settings { factor = 10 }
+		follow()
+		count = 2
+		await Task.yield()
+	}
+	count = 3
+	await Task.yield()
+}
+count = 4
+console.log("end")
+-- prints: scaled 2
+-- prints: inside 10
+-- prints: scaled 4
+-- prints: scaled 6
+-- prints: end

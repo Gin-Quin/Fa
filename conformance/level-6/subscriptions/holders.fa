@@ -1,0 +1,47 @@
+-- A list, an object, a map or a tuple can hold blocks. A block ends with the value that holds it.
+type Holder = { name: String, subscription: Subscription }
+state count = 0
+function follow = (label: String): Subscription => {
+	watch {
+		console.log("{label} {count}")
+
+		() => console.log("{label} ends")
+	}
+}
+mutable list = [follow("a"), follow("b")]
+mutable holder = Holder { name = "holder", subscription = follow("c") }
+mutable map: Map<String, Subscription> = [("d", follow("d"))]
+let pair = (follow("e"), 1)
+mutable optional: Subscription? = follow("f")
+
+console.log("removals")
+let removed = list.pop()
+if removed is not none { removed.stop() }
+map.delete("d")
+optional = none
+holder.subscription = follow("g")
+count = 1
+await Task.yield()
+console.log("end {list.length} {map.size} {holder.name} {pair[1]} {optional}")
+-- prints: a 0
+-- prints: b 0
+-- prints: c 0
+-- prints: d 0
+-- prints: e 0
+-- prints: f 0
+-- prints: removals
+-- prints: b ends
+-- prints: d ends
+-- prints: f ends
+-- prints: g 0
+-- prints: c ends
+-- prints: a ends
+-- prints: a 1
+-- prints: e ends
+-- prints: e 1
+-- prints: g ends
+-- prints: g 1
+-- prints: end 1 0 holder 1 none
+-- prints: e ends
+-- prints: g ends
+-- prints: a ends

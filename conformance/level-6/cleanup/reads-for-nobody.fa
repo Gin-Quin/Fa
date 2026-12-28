@@ -1,0 +1,20 @@
+-- A cleanup function reads for nobody: what it reads does not make a block pending.
+state query = "a"
+state language = "en"
+function describe = (): String => "in {language}"
+watch {
+	let current = query
+	console.log("search {current}")
+
+	() => console.log("stop {current} {describe()}")
+}
+query = "b"
+await Task.yield()
+language = "fr"
+await Task.yield()
+console.log("the language was read by the cleanup only")
+-- prints: search a
+-- prints: stop a in en
+-- prints: search b
+-- prints: the language was read by the cleanup only
+-- prints: stop b in fr

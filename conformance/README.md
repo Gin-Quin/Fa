@@ -41,17 +41,26 @@ At level 5, each folder covers one part of [tasks and cancellation](../documenta
 
 The [IR programs](ir/level-5/) check the scheduler alone.
 
-At level 6, each folder covers one part of [reactivity](../documentation/advanced/reactivity.md):
-
-| Folder | Behavior |
-| --- | --- |
-| [`watch`](level-6/watch/) | What a block can change without running itself again |
-
 A program must print the same lines on a slow machine:
 
 - The end of a task, `await`, `cancel()` and `Task.yield()` give a certain order.
 - Two timers need about 100 ms between their ends. A task that is cancelled while it sleeps needs as much time left.
 - [A loop of an async function](../documentation/advanced/concurrency.md#letting-other-tasks-run) can let the other tasks run at any round. Put it in a function that is not async, or make the output independent of its turns.
+
+At level 6, each folder covers one part of [reactivity](../documentation/advanced/reactivity.md):
+
+| Folder | Behavior |
+| --- | --- |
+| [`watch`](level-6/watch/), [`cleanup`](level-6/cleanup/) | When blocks run and in which order, and what each run leaves to its cleanup function |
+| [`derived`](level-6/derived/) | Values computed when they are read, at most once per change |
+| [`subscriptions`](level-6/subscriptions/) | Blocks that a value holds, stops or moves |
+| [`fields`](level-6/fields/), [`collections`](level-6/collections/) | The part of an object or of a collection that a read follows and that a write changes |
+| [`functions`](level-6/functions/), [`references`](level-6/references/) | Reactive values behind parameters, closures and references |
+| [`turns`](level-6/turns/), [`errors`](level-6/errors/) | Pending blocks at a wait, at the end of a task, after an error and at a stop |
+| [`facts`](level-6/facts/) | What the compiler still knows after a wait or the declaration of a block |
+| [`resources`](level-6/resources/) | Resources that blocks and derived values refer to, in `.foreign.fa` files |
+
+A block prints at each of its runs, so that a missing run and a run too many both show.
 
 ## Programs with several files
 

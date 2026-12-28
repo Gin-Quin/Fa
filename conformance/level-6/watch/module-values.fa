@@ -1,0 +1,16 @@
+-- A block can change a module value that nobody observes. Its declaration has already done so.
+state numbers = [1, 2]
+mutable runs = 0
+mutable seen: Array<Integer> = []
+watch {
+	runs += 1
+	seen.push(numbers.length)
+}
+console.log("{runs} {seen}")
+numbers.push(3)
+console.log("{runs} {seen}")
+await Task.yield()
+console.log("{runs} {seen}")
+-- prints: 1 [2]
+-- prints: 1 [2]
+-- prints: 2 [2, 3]

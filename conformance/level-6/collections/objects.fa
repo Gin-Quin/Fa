@@ -1,0 +1,27 @@
+-- A field of a reactive object is reactive, at any depth. A change of a field wakes those who read
+-- it, something in it, or something around it.
+type Database = { host: String, connections: Integer }
+type Settings = { name: String, database: Database }
+state settings = Settings { name = "test", database = { host = "local", connections = 5 } }
+watch { console.log("connections {settings.database.connections}") }
+watch { console.log("database {settings.database}") }
+watch { console.log("name {settings.name}") }
+
+settings.database.connections = 6
+await Task.yield()
+settings.name = "production"
+await Task.yield()
+settings.database = { host = "remote", connections = 6 }
+await Task.yield()
+settings = { name = "other", database = { host = "none", connections = 0 } }
+-- prints: connections 5
+-- prints: database { host = "local", connections = 5 }
+-- prints: name test
+-- prints: connections 6
+-- prints: database { host = "local", connections = 6 }
+-- prints: name production
+-- prints: connections 6
+-- prints: database { host = "remote", connections = 6 }
+-- prints: connections 0
+-- prints: database { host = "none", connections = 0 }
+-- prints: name other

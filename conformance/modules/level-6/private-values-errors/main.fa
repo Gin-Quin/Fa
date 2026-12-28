@@ -1,0 +1,6 @@
+-- A function of another file is checked with the changes of the callback that it receives, also when
+-- they reach its private values.
+use { clear, count, each, know } = folder.names
+count(() => clear())
+each(() => clear())
+know(() => clear())

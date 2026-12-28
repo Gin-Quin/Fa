@@ -1,0 +1,13 @@
+-- A subscription has one owner: `stop()` and a move take it.
+type Holder = { subscription: Subscription }
+state count = 0
+let first = watch { console.log(count) }
+first.stop()
+first.stop() -- error: MEM002
+let second = watch { console.log(count) }
+let holder = Holder { subscription = second }
+second.stop() -- error: MEM002
+holder.subscription.stop()
+let third = watch { console.log(count) }
+let again = copy third -- error: MEM003
+again.stop()

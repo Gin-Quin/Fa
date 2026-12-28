@@ -1,0 +1,33 @@
+-- Each call of a recursive function has its own reactive values.
+type Node = { label: String, children: Array<Node> }
+state isLoud = false
+function visit = (node: Node, onEnd: () => Void) => {
+	state visited = 0
+	derived text = if isLoud { "{node.label}! {visited}" } else { "{node.label} {visited}" }
+	for child in node.children {
+		visit(child, () => { visited += 1 })
+	}
+	console.log(text)
+	onEnd()
+}
+let tree = Node {
+	label = "root"
+	children = [
+		{ label = "left", children = [{ label = "leaf", children = [] }] }
+		{ label = "right", children = [] }
+	]
+}
+mutable ends = 0
+visit(tree, () => { ends += 1 })
+isLoud = true
+visit(tree, () => { ends += 1 })
+console.log(ends)
+-- prints: leaf 0
+-- prints: left 1
+-- prints: right 0
+-- prints: root 2
+-- prints: leaf! 0
+-- prints: left! 1
+-- prints: right! 0
+-- prints: root! 2
+-- prints: 2

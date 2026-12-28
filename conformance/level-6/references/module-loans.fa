@@ -1,0 +1,30 @@
+-- A function can be given what changes other reactive values than those it reads.
+state names = ["first", "second", "third"]
+state others = ["other"]
+derived long = names.filter((name) => name.length > 5)
+function readLong = (action: () => Void) => {
+	for name in long {
+		action()
+		console.log(name)
+	}
+}
+function collect = (target: Array<String>) mutates target => {
+	for name in long { target.push(name) }
+}
+function each = (list: Array<String>, action: () => Void) => {
+	for name in list {
+		action()
+		console.log(name)
+	}
+}
+function walk = (list: Array<String>) mutates others => {
+	for name in list { others.push("{name}!") }
+}
+readLong(() => others.clear())
+collect(others)
+walk(long)
+each(long, () => others.push("last"))
+console.log(names.length, others)
+-- prints: second
+-- prints: second
+-- prints: 3 ["second", "second!", "last"]

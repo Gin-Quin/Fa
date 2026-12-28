@@ -1,0 +1,23 @@
+-- A result with places, such as an object or a list, is another one at each computation.
+type Point = { x: Integer, y: Integer }
+state names = ["a", "bb", "ccc"]
+derived long = names.filter((name) => name.length > 1)
+derived point = Point { x = long.length, y = 0 }
+derived count = long.length
+watch { console.log("long {long}") }
+watch { console.log("point {point.x}") }
+watch { console.log("count {count}") }
+
+names.push("d")
+await Task.yield()
+console.log("wait")
+names.push("ee")
+-- prints: long ["bb", "ccc"]
+-- prints: point 2
+-- prints: count 2
+-- prints: long ["bb", "ccc"]
+-- prints: point 2
+-- prints: wait
+-- prints: long ["bb", "ccc", "ee"]
+-- prints: point 3
+-- prints: count 3

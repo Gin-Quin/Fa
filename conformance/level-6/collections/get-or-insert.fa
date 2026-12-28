@@ -1,0 +1,16 @@
+-- `getOrInsert` creates an entry when the key is absent.
+state counts: Map<String, Integer> = []
+derived a = counts["a"] catch _ => -1
+watch { console.log("size {counts.size}") }
+console.log(a)
+console.log(counts.getOrInsert("a", 3), a)
+await Task.yield()
+console.log(counts.getOrInsert("a", 4), a)
+await Task.yield()
+console.log("nothing was added")
+-- prints: size 0
+-- prints: -1
+-- prints: 3 3
+-- prints: size 1
+-- prints: 3 3
+-- prints: nothing was added

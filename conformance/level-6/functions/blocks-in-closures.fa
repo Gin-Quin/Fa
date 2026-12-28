@@ -1,0 +1,45 @@
+-- A closure follows the places that its caller gave, and those given to the functions around it,
+-- as a declared function does.
+function outside = (items: Array<Integer>): Subscription => {
+	mutable logs: Array<Subscription> = []
+	function inside = () => {
+		logs.push(watch { console.log("inside {items}") })
+	}
+	inside()
+	logs.pop() ?? watch {}
+}
+function make = (
+	create: (items: Array<Integer>) => Subscription
+	items: Array<Integer>
+): Subscription => create(items)
+async function names = () => {
+	state items = [1]
+	mutable logs: Array<Subscription> = []
+	function add = (items: Array<Integer>) => {
+		let log = watch { console.log("local {items}") }
+		logs.push(log)
+	}
+	add(items)
+	logs.push(make((items) => watch { console.log("lambda {items}") }, items))
+	logs.push(outside(items))
+	console.log("replaced")
+	items = [7, 8]
+	await Task.yield()
+	console.log("changed")
+	items.push(9)
+	await Task.yield()
+	console.log(logs.length)
+}
+await names()
+-- prints: local [1]
+-- prints: lambda [1]
+-- prints: inside [1]
+-- prints: replaced
+-- prints: local [7, 8]
+-- prints: lambda [7, 8]
+-- prints: inside [7, 8]
+-- prints: changed
+-- prints: local [7, 8, 9]
+-- prints: lambda [7, 8, 9]
+-- prints: inside [7, 8, 9]
+-- prints: 3

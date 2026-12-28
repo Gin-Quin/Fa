@@ -1,0 +1,39 @@
+-- A detached task has a copy of its arguments: its blocks do not follow the value of the caller. A
+-- kept task borrows the place, so its blocks and those of the caller follow it.
+state total = 0
+async function follow = (items: Array<Integer>) => {
+	watch { console.log("detached {items.length} of total {total}") }
+	for 0..3 { await Task.yield() }
+	console.log("detached ends")
+}
+async function grow = (items: Array<Integer>) mutates items => {
+	watch { console.log("kept {items.length}") }
+	items.push(0)
+	await Task.yield()
+	items.push(0)
+}
+async function run = () mutates total => {
+	state items = [1]
+	watch { console.log("caller {items.length}") }
+	start follow(copy items)
+	await Task.yield()
+	items.push(2)
+	total = 1
+	await Task.yield()
+	let task = start grow(items)
+	await task
+	console.log("run ends")
+}
+await run()
+console.log("end")
+-- prints: caller 1
+-- prints: detached 1 of total 0
+-- prints: caller 2
+-- prints: detached 1 of total 1
+-- prints: kept 2
+-- prints: caller 3
+-- prints: kept 3
+-- prints: caller 4
+-- prints: run ends
+-- prints: end
+-- prints: detached ends

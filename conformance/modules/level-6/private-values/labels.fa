@@ -1,0 +1,11 @@
+state values: Array<String> = []
+export namespace = {
+	function add = (value: String) mutates values => values.push(value)
+	function count = (): Integer => values.length
+	function each = (action: () => Void) => {
+		for value in values {
+			action()
+			console.log(value)
+		}
+	}
+}

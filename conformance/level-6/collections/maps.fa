@@ -1,0 +1,44 @@
+-- A block that reads the size, an entry or the presence of a key of a map depends on this alone.
+state scores: Map<String, Integer> = []
+watch { console.log("size {scores.size}") }
+watch { console.log("a {scores.get("a")}") }
+watch { console.log("has b {scores.includes("b")}") }
+watch {
+	mutable total = 0
+	for (_, score) in scores { total += score }
+	console.log("total {total}")
+}
+
+scores["a"] = 1
+await Task.yield()
+scores["b"] = 2
+await Task.yield()
+scores["a"] = 3
+await Task.yield()
+scores.delete("b")
+await Task.yield()
+scores["b"] = 4
+await Task.yield()
+scores.clear()
+-- prints: size 0
+-- prints: a none
+-- prints: has b false
+-- prints: total 0
+-- prints: size 1
+-- prints: a 1
+-- prints: total 1
+-- prints: size 2
+-- prints: has b true
+-- prints: total 3
+-- prints: a 3
+-- prints: total 5
+-- prints: size 1
+-- prints: has b false
+-- prints: total 3
+-- prints: size 2
+-- prints: has b true
+-- prints: total 7
+-- prints: size 0
+-- prints: a none
+-- prints: has b false
+-- prints: total 0

@@ -1,0 +1,56 @@
+-- Assigning a number, a string, a Boolean, a member of an enumeration or `none` equal to the current
+-- value changes nothing, in a field or an item too.
+type Level = Enum { Low, High }
+type Settings = { name: String, state volume: Integer }
+state count = 1
+state name = "Ada"
+state isOpen = true
+state size: "small" | "large" = "small"
+state level = Level.Low
+state selected: Integer? = none
+state ages: Map<String, Integer> = [("Ada", 36)]
+mutable settings = Settings { name = "sound", volume = 5 }
+watch { console.log("count {count}") }
+watch { console.log("name {name}") }
+watch { console.log("open {isOpen}") }
+watch { console.log("size {size}") }
+watch { console.log("level {level}") }
+watch { console.log("selected {selected}") }
+watch { console.log("ages {ages}") }
+watch { console.log("volume {settings.volume}") }
+
+count = 1
+name = "A{"da"}"
+isOpen = true
+size = "small"
+level = Level.Low
+selected = none
+ages["Ada"] = 36
+settings.volume = 5
+await Task.yield()
+console.log("nothing ran")
+count += 1
+name += "!"
+isOpen = not isOpen
+size = "large"
+level = Level.High
+selected = 0
+ages["Ada"] = 37
+settings.volume = 6
+-- prints: count 1
+-- prints: name Ada
+-- prints: open true
+-- prints: size small
+-- prints: level Low
+-- prints: selected none
+-- prints: ages [("Ada", 36)]
+-- prints: volume 5
+-- prints: nothing ran
+-- prints: count 2
+-- prints: name Ada!
+-- prints: open false
+-- prints: size large
+-- prints: level High
+-- prints: selected 0
+-- prints: ages [("Ada", 37)]
+-- prints: volume 6

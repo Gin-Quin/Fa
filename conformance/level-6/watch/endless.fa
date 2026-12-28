@@ -1,0 +1,11 @@
+-- Two blocks that make each other pending more than 100 times in a row stop the program.
+state ping = 0
+state pong = 0
+watch { pong = ping + 1 }
+watch { ping = pong + 1 }
+console.log("declared")
+await Task.yield()
+console.log("unreachable")
+-- prints: declared
+-- stderr: stop: the watch blocks keep running each other
+-- exit: 101

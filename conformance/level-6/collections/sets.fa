@@ -1,0 +1,22 @@
+-- The test of a value of a set depends on this value alone.
+state tags: Set<String> = []
+watch { console.log("size {tags.size}") }
+watch { console.log("red {tags.includes("red")}") }
+watch { console.log("blue {"blue" is in tags}") }
+tags.add("red")
+await Task.yield()
+tags.add("red")
+await Task.yield()
+console.log("nothing new")
+tags.add("green")
+await Task.yield()
+tags.delete("red")
+-- prints: size 0
+-- prints: red false
+-- prints: blue false
+-- prints: size 1
+-- prints: red true
+-- prints: nothing new
+-- prints: size 2
+-- prints: size 1
+-- prints: red false

@@ -1,0 +1,21 @@
+-- A derived value refers to a resource that `let` keeps, and destroys at each computation those
+-- that it makes.
+type Resource = { value: Integer, function destroy = (self) => {} }
+function run = () => {
+	state step = 0
+	let resource = Resource { value = 1 }
+	mutable count = 5
+	derived total = resource.value + count + step
+	derived own = do {
+		mutable inner = Resource { value = 7 }
+		inner = Resource { value = 8 }
+		inner.value + step
+	}
+	console.log(total, own)
+	count = 100
+	step = 1
+	console.log(total, own)
+}
+run()
+-- prints: 6 8
+-- prints: 7 9

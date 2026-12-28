@@ -1,0 +1,22 @@
+-- A `state` field is reactive on its own. The other fields of the object are not.
+type Counter = {
+	label: String
+	state count: Integer
+}
+mutable counter = Counter { label = "clicks", count = 1 }
+derived next = counter.count + 1
+watch { console.log("{counter.label} {counter.count}") }
+
+counter.count = 5
+console.log(next)
+await Task.yield()
+counter.label = "taps"
+counter.count = 5
+await Task.yield()
+console.log("nothing ran")
+counter.count += 1
+-- prints: clicks 1
+-- prints: 6
+-- prints: clicks 5
+-- prints: nothing ran
+-- prints: taps 6

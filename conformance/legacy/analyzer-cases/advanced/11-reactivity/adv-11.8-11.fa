@@ -1,2 +1,0 @@
-derived a = b + 1 -- error REA001
-derived b = a + 1

@@ -1,0 +1,28 @@
+-- The changes made between two waits are applied together, in one function or in several.
+state width = 10
+state height = 20
+derived area = width * height
+watch { console.log("area {area}") }
+function resize = () mutates width, height => {
+	width = 1
+	height = 2
+}
+
+width = 30
+height = 40
+assert area == 1200
+await Task.yield()
+resize()
+height = 3
+width = 5
+console.log("derived {area}")
+await Task.yield()
+width = 3
+height = 5
+await Task.yield()
+console.log("the same area")
+-- prints: area 200
+-- prints: area 1200
+-- prints: derived 15
+-- prints: area 15
+-- prints: the same area

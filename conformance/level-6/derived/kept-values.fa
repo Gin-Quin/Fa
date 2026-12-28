@@ -1,0 +1,18 @@
+-- `let` keeps the value of now. `copy` keeps that of a list or of an object.
+type Labelled = { name: String, tags: Array<String> }
+state name = "a"
+derived text = "{name}!"
+derived labelled = Labelled { name, tags = [name, "tag"] }
+let kept = text
+let keptObject = copy labelled
+let keptField = labelled.name
+let keptTags = copy labelled.tags
+mutable changed = copy labelled.tags
+changed.push("mine")
+name = "b"
+console.log("{kept} {text}")
+console.log("{keptObject} {keptField} {keptTags}")
+console.log("{labelled} {changed}")
+-- prints: a! b!
+-- prints: { name = "a", tags = ["a", "tag"] } a ["a", "tag"]
+-- prints: { name = "b", tags = ["b", "tag"] } ["a", "tag", "mine"]

@@ -1,0 +1,20 @@
+-- The end of the entry function runs the pending blocks of the module, and not its own, which have
+-- ended with it.
+state count = 0
+mutable kept: Array<Subscription> = []
+watch { console.log("module {count}") }
+export function = (): Integer mutates count, kept => {
+	watch { console.log("own {count}") }
+	kept.push(watch { console.log("kept {count}") })
+	count = 1
+	count = 2
+	console.log("the entry returns")
+	3
+}
+-- prints: module 0
+-- prints: own 0
+-- prints: kept 0
+-- prints: the entry returns
+-- prints: module 2
+-- prints: kept 2
+-- exit: 3

@@ -1,0 +1,31 @@
+-- The path of a read can go through items and fields.
+type Item = { name: String, tags: Array<String> }
+state items = [Item { name = "a", tags = [] }, Item { name = "b", tags = ["x"] }]
+watch { console.log("name {items[1].name catch _ => "none"}") }
+watch { console.log("tags {items[1].tags.length catch _ => -1}") }
+watch { console.log("tag {items[1].tags[0] catch _ => "none"}") }
+function rename = (position: Integer<min = 0>, name: String) mutates items => {
+	if position < items.length { items[position].name = name }
+}
+function tag = (position: Integer<min = 0>, name: String) mutates items => {
+	if position < items.length { items[position].tags.push(name) }
+}
+
+rename(0, "z")
+tag(0, "y")
+await Task.yield()
+console.log("the first item is not read")
+tag(1, "w")
+await Task.yield()
+rename(1, "c")
+await Task.yield()
+if items.length > 1 { items[1] = { name = "d", tags = [] } }
+-- prints: name b
+-- prints: tags 1
+-- prints: tag x
+-- prints: the first item is not read
+-- prints: tags 2
+-- prints: name c
+-- prints: name d
+-- prints: tags 0
+-- prints: tag none

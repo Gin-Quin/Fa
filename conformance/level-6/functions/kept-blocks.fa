@@ -1,0 +1,92 @@
+-- A block that a function gives back follows the place of the caller, and not the value that it held
+-- at the call: the caller can replace this value, or change the index that designated it.
+type Row = { items: Array<Integer> }
+type Log = { subscription: Subscription, name: String }
+function optional = (items: Array<Integer>?): Subscription => watch {
+	console.log("optional {items}")
+}
+function follow = (items: Array<Integer>): Subscription => watch { console.log("follow {items}") }
+function relay = (items: Array<Integer>): Subscription => follow(items)
+function log = (name: String, items: Array<Integer>): Log => {
+	let subscription = watch { console.log("{name} {items}") }
+	Log { subscription, name }
+}
+function attach = (log: Log, row: Row) mutates log => {
+	log.subscription = watch { console.log("attached {row.items}") }
+}
+async function later = (items: Array<Integer>): Subscription => {
+	await Task.yield()
+	watch { console.log("later {items}") }
+}
+function make = (
+	create: (items: Array<Integer>) => Subscription
+	items: Array<Integer>
+): Subscription => create(items)
+async function places = () => {
+	state items: Array<Integer>? = none
+	state row = Row { items = [1] }
+	let whole = optional(items)
+	let absent = optional(none)
+	let part = relay(row.items)
+	console.log("replaced")
+	items = [2]
+	row = Row { items = [3] }
+	await Task.yield()
+	console.log("changed")
+	row.items.push(4)
+	items = none
+	await Task.yield()
+	whole.stop()
+	absent.stop()
+	part.stop()
+}
+async function owners = () => {
+	state row = Row { items = [1] }
+	mutable kept = log("log", row.items)
+	attach(kept, row)
+	let last = await later(row.items)
+	let made = make((items) => watch { console.log("made {items}") }, row.items)
+	console.log("replaced")
+	row = Row { items = [5] }
+	await Task.yield()
+	last.stop()
+	made.stop()
+}
+async function indices = () => {
+	state rows = [[1], [2]]
+	mutable logs: Array<Subscription> = []
+	mutable index = 0
+	while index < rows.length {
+		logs.push(relay(rows[index]))
+		index += 1
+	}
+	console.log("replaced")
+	rows[1] = [7]
+	await Task.yield()
+	console.log(logs.length)
+}
+await places()
+await owners()
+await indices()
+-- prints: optional none
+-- prints: optional none
+-- prints: follow [1]
+-- prints: replaced
+-- prints: optional [2]
+-- prints: follow [3]
+-- prints: changed
+-- prints: optional none
+-- prints: follow [3, 4]
+-- prints: log [1]
+-- prints: attached [1]
+-- prints: later [1]
+-- prints: made [1]
+-- prints: replaced
+-- prints: attached [5]
+-- prints: later [5]
+-- prints: made [5]
+-- prints: follow [1]
+-- prints: follow [2]
+-- prints: replaced
+-- prints: follow [7]
+-- prints: 2

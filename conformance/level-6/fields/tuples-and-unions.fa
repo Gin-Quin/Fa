@@ -1,0 +1,25 @@
+-- The objects of a tuple or of a union keep their reactive fields.
+type Counter = { label: String, state count: Integer }
+mutable pair = (Counter { label = "p", count = 5 }, 4)
+watch { console.log("pair {pair[0].count}") }
+pair[0].count = 9
+pair[1] = 5
+await Task.yield()
+
+function choose = (isCounter: Boolean): Counter | String =>
+	if isCounter { Counter { label = "u", count = 1 } } else { "text" }
+mutable either = choose(true)
+watch {
+	when either is {
+		Counter as counter => console.log("counter {counter.count}")
+		String as text => console.log(text)
+	}
+}
+if either is Counter { either.count = 2 }
+await Task.yield()
+console.log("end {pair[1]}")
+-- prints: pair 5
+-- prints: pair 9
+-- prints: counter 1
+-- prints: counter 2
+-- prints: end 5

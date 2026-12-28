@@ -1,0 +1,3 @@
+-- A block of a module file starts with the values that it reads: one that reads no value of the
+-- modules never would.
+console.log(folder.store.count())

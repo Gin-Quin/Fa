@@ -1,4 +1,4 @@
--- a parallel body, a `watch` block and a `derived` value are not asynchronous contexts
+-- a parallel body is not an asynchronous context
 async function work = (): Integer => 1
 async function asynchronous = () => {
 	mutable results = [0, 0]
@@ -6,9 +6,3 @@ async function asynchronous = () => {
 		slot = await work() -- error CONC014
 	}
 }
-state count = 0
-watch {
-	let value = await work() -- error CONC014
-	console.log("{count + value}")
-}
-derived doubled = count + await work() -- error CONC014

@@ -1,0 +1,30 @@
+-- An error destroys the blocks of the scopes that it leaves: what they had to run is lost, their
+-- cleanup functions run.
+type Failure = Errors { Boom }
+state total = 0
+watch { console.log("total {total}") }
+function add = (amount: Integer): Integer throws Failure mutates total => {
+	state count = 0
+	watch {
+		console.log("count {count}")
+
+		() => console.log("clean")
+	}
+	count = amount
+	total += amount
+	if amount > 1 { throw Failure.Boom }
+	total
+}
+for amount in [1, 2] {
+	console.log(add(amount) catch _ => "caught")
+}
+console.log("end")
+-- prints: total 0
+-- prints: count 0
+-- prints: clean
+-- prints: 1
+-- prints: count 0
+-- prints: clean
+-- prints: caught
+-- prints: end
+-- prints: total 3

@@ -1,0 +1,24 @@
+-- What a function reads for a block counts, at any depth.
+state number = 1
+state unit = "kg"
+function withUnit = (value: Integer): String => "{value} {unit}"
+function describe = (): String => "weight {withUnit(number)}"
+namespace labels = {
+	function short = (): String => "short {number}"
+}
+derived text = describe()
+watch { console.log(describe()) }
+watch { console.log(labels.short()) }
+watch { console.log("derived {text}") }
+
+unit = "g"
+await Task.yield()
+number = 1000
+-- prints: weight 1 kg
+-- prints: short 1
+-- prints: derived weight 1 kg
+-- prints: weight 1 g
+-- prints: derived weight 1 g
+-- prints: weight 1000 g
+-- prints: short 1000
+-- prints: derived weight 1000 g

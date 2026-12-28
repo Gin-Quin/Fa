@@ -1,0 +1,18 @@
+-- A derived value copies a `mutable` local, which a resource refuses. The error of a call is on the
+-- line of the generic function that cannot accept its type.
+type Handle = { value: Integer, function destroy = (self) => {} }
+function local = <Item>(make: () => Item): Integer => {
+	mutable values: Array<Item> = [make()]
+	derived size = values.length -- error: REA002
+	values.clear()
+	size
+}
+function indirect = <Item>(make: () => Item): Integer => {
+	mutable values: Array<Item> = [make()]
+	function length = (): Integer => values.length
+	derived size = length() -- error: REA002
+	values.clear()
+	size
+}
+console.log(local(() => 1), indirect(() => 1))
+console.log(local(() => Handle { value = 2 }), indirect(() => Handle { value = 2 }))

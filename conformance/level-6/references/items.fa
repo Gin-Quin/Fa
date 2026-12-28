@@ -1,0 +1,22 @@
+-- A write through a reference to an item wakes the readers of this item, not those of another one
+-- or of the length.
+async function run = (given: Array<Integer>) => {
+	state values = copy given
+	watch { console.log("length {values.length}") }
+	watch { console.log("first {values[0] catch _ => 0}") }
+	watch { console.log("second {values[1] catch _ => 0}") }
+	if values.length < 2 { return }
+	use head = values[0]
+	head = 5
+	await Task.yield()
+	values[1] = 9
+	await Task.yield()
+	console.log(values)
+}
+await run([1, 2])
+-- prints: length 2
+-- prints: first 1
+-- prints: second 2
+-- prints: first 5
+-- prints: second 9
+-- prints: [5, 9]

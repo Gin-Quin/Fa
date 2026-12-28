@@ -1,0 +1,30 @@
+-- The derived values of a function that a block calls can read each other. The block depends on what
+-- they all read.
+state number = 1
+function sign = (): Integer => {
+	derived isPositive = number > 0
+	derived value = if isPositive { 1 } else { -1 }
+	watch { console.log("inner {value}") }
+	value
+}
+derived scaled = signOf() * 10
+function signOf = (): Integer => {
+	derived isPositive = number > 0
+	if isPositive { 1 } else { -1 }
+}
+watch { console.log("sign {sign()}") }
+watch { console.log("scaled {scaled}") }
+
+number = 2
+await Task.yield()
+console.log("wait")
+number = -2
+-- prints: inner 1
+-- prints: sign 1
+-- prints: scaled 10
+-- prints: inner 1
+-- prints: sign 1
+-- prints: wait
+-- prints: inner -1
+-- prints: sign -1
+-- prints: scaled -10

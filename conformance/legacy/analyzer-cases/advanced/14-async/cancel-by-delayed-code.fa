@@ -1,27 +1,5 @@
--- a task cancelled by a `watch` body or a `derived` value; `Type<stop>` does not run `stop`
-async function compute = (): Integer => 8
-async function inWatch = (): Integer => {
-	let task = start compute()
-	watch { task.cancel() }
-	await task catch _error => -1
-}
-function runNow = (action: () => Void) => action()
-async function inDerived = (): Integer => {
-	let task = start compute()
-	derived stopped = do {
-		task.cancel()
-		true
-	}
-	console.log(stopped)
-	await task catch _error => -1
-}
--- a callback in a watch body
-async function nested = (): Integer => {
-	let task = start compute()
-	watch { runNow(() => task.cancel()) }
-	await task catch _error => -1
-}
 -- `Type<stop>` doesn't evaluate `stop`: it can't run, the task isn't cancelled
+async function compute = (): Integer => 8
 async function typeOnly = (): Integer => {
 	let task = start compute()
 	function stop = () => task.cancel()
@@ -36,10 +14,6 @@ async function typeOnlyGrouped = (): Integer => {
 	inspect()
 	await task
 }
-console.log(await inWatch()) -- prints: -1
-console.log(await inDerived()) -- prints: true
--- prints: -1
-console.log(await nested()) -- prints: -1
 console.log(await typeOnly()) -- prints: () => Void
 -- prints: 8
 console.log(await typeOnlyGrouped()) -- prints: () => Void

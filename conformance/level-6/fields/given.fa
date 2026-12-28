@@ -1,0 +1,23 @@
+-- A function that changes its parameter changes the `state` field that it is given. Its own derived
+-- values and blocks follow this place, and so they do for a plain one.
+type Basket = { owner: String, state items: Array<Integer> }
+mutable basket = Basket { owner = "a", items = [1] }
+watch { console.log("basket {basket.items}") }
+function fill = (list: Array<Integer>) mutates list => {
+	derived size = list.length
+	watch { console.log("size {size}") }
+	list.push(2)
+	console.log("after the push {size}")
+}
+fill(basket.items)
+await Task.yield()
+mutable plain = [1]
+fill(plain)
+console.log("end {basket.items.length} {plain.length}")
+-- prints: basket [1]
+-- prints: size 1
+-- prints: after the push 2
+-- prints: basket [1, 2]
+-- prints: size 1
+-- prints: after the push 2
+-- prints: end 2 2

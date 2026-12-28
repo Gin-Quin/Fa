@@ -1,0 +1,19 @@
+-- A block that its caller keeps follows a collection given to the function that made it. A number is
+-- read when the function is called.
+function follow = (label: String, count: Integer, items: Array<Integer>): Subscription => watch {
+	console.log("{label} {count} {items.length}")
+}
+state count = 1
+state items = [1]
+let fixed = [1, 2]
+let first = follow("first", count, items)
+let second = follow("second", 7, fixed)
+count = 2
+await Task.yield()
+items.push(2)
+await Task.yield()
+first.stop()
+second.stop()
+-- prints: first 1 1
+-- prints: second 7 2
+-- prints: first 1 2

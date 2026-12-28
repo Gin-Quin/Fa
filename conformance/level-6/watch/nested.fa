@@ -1,0 +1,21 @@
+-- A block declared by a run of another one ends with this run.
+state outer = 1
+state inner = 1
+watch {
+	let current = outer
+	console.log("outer {current}")
+	watch { console.log("inner {inner} of {current}") }
+	console.log("outer ends")
+}
+
+inner = 2
+await Task.yield()
+console.log("only the outer block is left")
+outer = 2
+-- prints: outer 1
+-- prints: inner 1 of 1
+-- prints: outer ends
+-- prints: only the outer block is left
+-- prints: outer 2
+-- prints: inner 2 of 2
+-- prints: outer ends

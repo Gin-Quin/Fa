@@ -1,0 +1,26 @@
+-- The cleanup function of a run is called before the next run, and when the block ends with its
+-- scope.
+function join = (name: String) => console.log("join {name}")
+function leave = (name: String) => console.log("leave {name}")
+async function follow = () => {
+	state channelName = "general"
+	watch {
+		join(channelName)
+
+		() => leave(channelName)
+	}
+	channelName = "random"
+	console.log("changed")
+	await Task.yield()
+	channelName = "last"
+	console.log("never joined {channelName}")
+}
+await follow()
+console.log("end")
+-- prints: join general
+-- prints: changed
+-- prints: leave general
+-- prints: join random
+-- prints: never joined last
+-- prints: leave random
+-- prints: end

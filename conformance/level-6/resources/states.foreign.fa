@@ -1,0 +1,30 @@
+-- A reactive value owns its resource: a replacement destroys the previous one, the end of the scope
+-- the last one. The blocks end before what they refer to.
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+async function run = () => {
+	state ticket = Ticket { value = 1 }
+	state others = [Ticket { value = 20 }, Ticket { value = 30 }]
+	watch {
+		console.log("ticket {ticket.value}")
+
+		() => console.log("clean")
+	}
+	watch { console.log("others {others.length}") }
+	ticket = Ticket { value = 2 }
+	others.pop()
+	await Task.yield()
+	ticket.value += 1
+	console.log("end")
+}
+await run()
+-- prints: ticket 1
+-- prints: others 2
+-- prints: drop 1
+-- prints: drop 30
+-- prints: clean
+-- prints: ticket 2
+-- prints: others 1
+-- prints: end
+-- prints: clean
+-- prints: drop 20
+-- prints: drop 3

@@ -1,0 +1,20 @@
+-- A block that moves keeps its place in the order, and is still pending.
+state count = 0
+mutable kept: Array<Subscription> = []
+let subscription = watch { console.log("moved {count}") }
+watch { console.log("fixed {count}") }
+count = 1
+kept.push(subscription)
+console.log("kept {kept.length}")
+await Task.yield()
+count = 2
+kept.clear()
+await Task.yield()
+console.log("end")
+-- prints: moved 0
+-- prints: fixed 0
+-- prints: kept 1
+-- prints: moved 1
+-- prints: fixed 1
+-- prints: fixed 2
+-- prints: end

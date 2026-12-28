@@ -1,0 +1,16 @@
+-- Each call of a recursive function has its own reactive values: a callback changes those of its own
+-- call.
+type Node = { label: String, children: Array<Node> }
+function visitChildren = (node: Node, onDone: () => Void) => {
+	for child in node.children { visit(child) }
+	onDone()
+}
+function visit = (node: Node) => {
+	state visited = 0
+	derived label = "{node.label} {visited}"
+	visitChildren(node, () => { visited += 1 })
+	console.log(label)
+}
+visit(Node { label = "root", children = [Node { label = "leaf", children = [] }] })
+-- prints: leaf 1
+-- prints: root 1

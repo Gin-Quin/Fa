@@ -1,0 +1,40 @@
+-- A generic function follows its parameters, of any type. A derived value copies a local, when the
+-- type of the call can be copied. A block refers to a resource, and copies a number.
+type Handle = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
+function observe = <Item>(values: Array<Item>): Integer mutates values => {
+	derived size = values.length
+	values.clear()
+	size
+}
+function read = <Item>(values: Array<Item>): Integer => {
+	derived size = values.length
+	size
+}
+function local = <Item>(make: () => Item): Integer => {
+	mutable values: Array<Item> = [make()]
+	derived size = values.length
+	values.clear()
+	size
+}
+async function run = <Item>(make: () => Item) => {
+	state step = 0
+	mutable values: Array<Item> = [make()]
+	watch { console.log("length", values.length, step) }
+	values.clear()
+	step = 1
+	await Task.yield()
+}
+mutable integers = [1]
+mutable handles = [Handle { value = 2 }]
+console.log(read(integers), read(handles), local(() => 1))
+console.log(observe(integers), observe(handles))
+await run(() => 1)
+await run(() => Handle { value = 4 })
+-- prints: 1 1 1
+-- prints: drop 2
+-- prints: 0 0
+-- prints: length 1 0
+-- prints: length 1 1
+-- prints: length 1 0
+-- prints: drop 4
+-- prints: length 0 1

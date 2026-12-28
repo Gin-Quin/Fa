@@ -1,0 +1,20 @@
+-- Code that ends by an error runs the pending blocks too, then their cleanup functions.
+type Failure = Errors { Boom }
+state count = 0
+function fail = (): Integer throws Failure => throw Failure.Boom
+watch {
+	console.log("count {count}")
+
+	() => console.log("clean")
+}
+count = 1
+console.log("before")
+let value = try fail()
+console.log("never", value)
+-- prints: count 0
+-- prints: before
+-- prints: clean
+-- prints: count 1
+-- prints: clean
+-- exit: 1
+-- stderr: error: Failure.Boom

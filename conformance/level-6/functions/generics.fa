@@ -1,0 +1,31 @@
+-- A generic function observes and changes the values of each of its type arguments.
+type Box<Item> = { state item: Item, name: String }
+function sizeOf = <Item>(items: Array<Item>): Integer => items.length
+function add = <Item>(items: Array<Item>, item: Item) mutates items => {
+	derived size = items.length
+	let before = size
+	items.push(copy item)
+	console.log("{before} then {size}")
+}
+function replace = <Item>(box: Box<Item>, item: Item) mutates box => {
+	box.item = copy item
+}
+state numbers = [1]
+state names = ["a"]
+mutable box = Box<Array<Integer>> { item = [1], name = "box" }
+watch { console.log("numbers {sizeOf(numbers)}") }
+watch { console.log("names {sizeOf(names)}") }
+watch { console.log("box {box.item}") }
+add(numbers, 2)
+await Task.yield()
+add(names, "b")
+await Task.yield()
+replace(box, [2, 3])
+-- prints: numbers 1
+-- prints: names 1
+-- prints: box [1]
+-- prints: 1 then 2
+-- prints: numbers 2
+-- prints: 1 then 2
+-- prints: names 2
+-- prints: box [2, 3]

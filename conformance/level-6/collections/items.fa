@@ -1,0 +1,33 @@
+-- A read of an item depends on this item alone.
+state numbers = [10, 20, 30]
+state index = 1
+watch { console.log("first {numbers[0] catch _ => -1}") }
+watch { console.log("chosen {numbers[index] catch _ => -1}") }
+function set = (position: Integer<min = 0>, value: Integer) mutates numbers => {
+	if position < numbers.length { numbers[position] = value }
+}
+
+set(0, 11)
+await Task.yield()
+set(1, 21)
+set(2, 31)
+await Task.yield()
+console.log("the third number is not read")
+index = 2
+await Task.yield()
+set(1, 22)
+await Task.yield()
+set(2, 32)
+await Task.yield()
+console.log("another list")
+numbers = [1, 2, 3]
+-- prints: first 10
+-- prints: chosen 20
+-- prints: first 11
+-- prints: chosen 21
+-- prints: the third number is not read
+-- prints: chosen 31
+-- prints: chosen 32
+-- prints: another list
+-- prints: first 1
+-- prints: chosen 3

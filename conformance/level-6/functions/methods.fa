@@ -1,0 +1,39 @@
+-- A method declared with `mutates self` changes the reactive object that it is called on.
+type Bag<Item> = {
+	items: Array<Item> = []
+	name: String
+	function add = (self, item: Item) mutates self => {
+		self.items.push(item)
+	}
+	function size = (self): Integer => self.items.length
+	async function addLater = (self, item: Item): Integer mutates self => {
+		await Task.yield()
+		self.items.push(item)
+		self.items.length
+	}
+	function pour = (self, target: Array<Item>) mutates target => {
+		for item in self.items { target.push(copy item) }
+	}
+}
+async function run = () => {
+	state bag = Bag<String> { name = "bag" }
+	state target = ["t"]
+	watch { console.log("bag {bag.size()}") }
+	watch { console.log("target {target}") }
+	bag.add("a")
+	await Task.yield()
+	console.log(await bag.addLater("b"))
+	bag.pour(target)
+	await Task.yield()
+	mutable plain = Bag<Integer> { name = "plain" }
+	plain.add(1)
+	console.log(plain.size())
+}
+await run()
+-- prints: bag 0
+-- prints: target ["t"]
+-- prints: bag 1
+-- prints: 2
+-- prints: bag 2
+-- prints: target ["t", "a", "b"]
+-- prints: 1

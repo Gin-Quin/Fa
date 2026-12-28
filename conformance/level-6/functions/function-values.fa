@@ -1,0 +1,34 @@
+-- A function called through a value reads and changes the reactive value that it is given.
+type Change = (numbers: Array<Integer>) => Integer mutates numbers
+type Count = (numbers: Array<Integer>) => Integer
+function grow = (numbers: Array<Integer>): Integer mutates numbers => {
+	numbers.push(numbers.length)
+	numbers.length
+}
+function apply = (numbers: Array<Integer>, change: Change): Integer mutates numbers =>
+	change(numbers)
+async function run = (count: Count) => {
+	state numbers = [5]
+	mutable plain = [5]
+	watch { console.log("count {count(numbers)}") }
+	console.log(apply(numbers, grow))
+	await Task.yield()
+	console.log(
+		apply(numbers, (list) mutates list => {
+			list.push(9)
+			0
+		})
+	)
+	await Task.yield()
+	console.log(apply(plain, grow))
+	await Task.yield()
+	console.log("{numbers} {plain}")
+}
+await run((numbers) => numbers.length)
+-- prints: count 1
+-- prints: 2
+-- prints: count 2
+-- prints: 0
+-- prints: count 3
+-- prints: 2
+-- prints: [5, 1, 9] [5, 1]

@@ -1,0 +1,17 @@
+-- A derived value is up to date as soon as a value that it reads has changed.
+state width = 10
+state height = 20
+derived area = width * height
+derived twice = area * 2
+
+console.log(area)
+width = 30
+console.log(area)
+height = 40
+assert twice == 2400
+width = 1
+height = 1
+console.log("{area} {twice}")
+-- prints: 200
+-- prints: 600
+-- prints: 1 2

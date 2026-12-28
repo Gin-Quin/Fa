@@ -1,0 +1,51 @@
+-- A reference into a value ends where the blocks that change this value may run: at a wait, or with
+-- the declaration of a block.
+state names = ["first", "second"]
+state trigger = 0
+watch { if trigger > 0 { names.clear() } }
+function install = () mutates names => {
+	watch { if trigger > 1 { names.clear() } }
+}
+async function wait = () mutates trigger => {
+	if names.length < 2 { return }
+	use first = names[0]
+	trigger = 1
+	console.log(first)
+	await Task.yield()
+	console.log(first) -- error: REF001
+}
+function declare = () mutates names => {
+	if names.length < 2 { return }
+	use first = names[0]
+	install()
+	console.log(first) -- error: REF001
+}
+async function local = () => {
+	state values = ["one"]
+	state limit = 0
+	function wipe = () => values.clear()
+	watch { if limit > 0 { wipe() } }
+	if values.length < 1 { return }
+	use first = values[0]
+	for round in 0..2 {
+		console.log(first, round) -- error: REF001
+		await Task.yield()
+	}
+}
+async function two = (): Integer => {
+	await Task.yield()
+	2
+}
+function show = (text: String, extra: Integer) => console.log(text, extra)
+async function held = () => {
+	state values = ["one"]
+	state limit = 0
+	watch { if limit > 0 { values.clear() } }
+	if values.length < 1 { return }
+	use first = values[0]
+	show(first, await two()) -- error: REF001
+}
+await wait()
+declare()
+await local()
+await held()

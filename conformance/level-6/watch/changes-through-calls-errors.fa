@@ -1,0 +1,28 @@
+-- The functions that a block calls count, and the derived values that it reads.
+type Counter = { count: Integer }
+state count = 0
+state counter = Counter { count = 1 }
+state lists = [0]
+derived double = count * 2
+derived isLarge = double > 4
+function increment = () mutates count => {
+	count += 1
+}
+function show = () => console.log(count)
+function bump = (counter: Counter) mutates counter => {
+	counter.count = counter.count + 1
+}
+function clearAll = (...all: Array<Integer>) mutates all => {
+	for list in all { list.clear() }
+}
+watch { increment() } -- error: REA003
+watch {
+	show()
+	count = 3 -- error: REA003
+}
+watch { bump(counter) }            -- error: REA003
+watch { if isLarge { count = 1 } } -- error: REA003
+watch {
+	clearAll(lists) -- error: REA003
+	console.log(lists.length)
+}

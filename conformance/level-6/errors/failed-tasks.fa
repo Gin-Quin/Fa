@@ -1,0 +1,27 @@
+-- A task that fails runs the pending blocks before the code that waits for it receives its error.
+type Failure = Errors { Boom = { count: Integer } }
+state count = 0
+watch { console.log("count {count}") }
+async function fail = () throws Failure mutates count => {
+	count += 1
+	await Task.yield()
+	count += 1
+	throw Failure.Boom { count }
+}
+async function call = () mutates count => {
+	await fail() catch error => console.log(error)
+	console.log("called")
+	let task = start fail()
+	await task catch error => console.log(error)
+	console.log("awaited")
+}
+await call()
+-- prints: count 0
+-- prints: count 1
+-- prints: Failure.Boom { count = 2 }
+-- prints: called
+-- prints: count 2
+-- prints: count 3
+-- prints: count 4
+-- prints: Failure.Boom { count = 4 }
+-- prints: awaited

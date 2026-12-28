@@ -1,0 +1,47 @@
+-- A reference of the module names a part of a reactive value. A change through it reaches who reads
+-- this part, and a block that changes it can read the other parts.
+type Counter = { state label: String, state count: Integer }
+type Row = { name: String, tags: Array<String> }
+mutable counter = Counter { label = "a", count = 1 }
+state row = Row { name = "first", tags = ["x"] }
+use count = counter.count
+use tags = row.tags
+function advance = () mutates count => { count += 1 }
+function add = (tag: String) mutates tags => { tags.push(tag) }
+watch { console.log("count {counter.count}") }
+watch { console.log("tags {row.tags}") }
+watch { console.log("names {counter.label} {row.name}") }
+watch {
+	console.log("follows {tags.length}")
+	count = tags.length * 10
+}
+await Task.yield()
+console.log("label")
+counter.label = "b"
+await Task.yield()
+console.log("count")
+advance()
+await Task.yield()
+console.log("tags")
+add("y")
+await Task.yield()
+console.log("row")
+row = Row { name = "second", tags = [] }
+-- prints: count 1
+-- prints: tags ["x"]
+-- prints: names a first
+-- prints: follows 1
+-- prints: count 10
+-- prints: label
+-- prints: names b first
+-- prints: count
+-- prints: count 11
+-- prints: tags
+-- prints: tags ["x", "y"]
+-- prints: follows 2
+-- prints: count 20
+-- prints: row
+-- prints: tags []
+-- prints: names b second
+-- prints: follows 0
+-- prints: count 0

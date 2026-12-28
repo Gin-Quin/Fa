@@ -1,0 +1,42 @@
+-- A resource can hold the subscriptions of its blocks: their blocks end after its destructor.
+type Bag = {
+	items: Array<Subscription>
+	name: String
+	function destroy = (self) => console.log("destroy", self.name, self.items.length)
+}
+state count = 0
+async function run = () mutates count => {
+	mutable bag = Bag { items = [], name = "bag" }
+	bag.items.push(
+		watch {
+			console.log("first", count)
+
+			() => console.log("clean first")
+		}
+	)
+	bag.items.push(
+		watch {
+			console.log("second", count)
+
+			() => console.log("clean second")
+		}
+	)
+	count += 1
+	await Task.yield()
+	count += 1
+	console.log("return")
+}
+await run()
+count += 1
+console.log("end")
+-- prints: first 0
+-- prints: second 0
+-- prints: clean first
+-- prints: first 1
+-- prints: clean second
+-- prints: second 1
+-- prints: return
+-- prints: destroy bag 2
+-- prints: clean first
+-- prints: clean second
+-- prints: end

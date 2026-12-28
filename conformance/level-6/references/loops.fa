@@ -1,0 +1,25 @@
+-- A loop over a derived value can change what this value doesn't read, and what it reads after the
+-- loop or while it goes over a copy.
+state seen = 0
+async function run = () mutates seen => {
+	state names = ["first", "second", "third"]
+	state count = 0
+	derived kept = names.filter((name) => name.length == 5)
+	watch { seen = count }
+	for name in kept {
+		count += name.length
+		await Task.yield()
+		console.log(name, seen)
+	}
+	for name in copy kept {
+		names.push("{name}!")
+	}
+	console.log(names)
+	names.clear()
+	console.log(kept.length)
+}
+await run()
+-- prints: first 5
+-- prints: third 10
+-- prints: ["first", "second", "third", "first!", "third!"]
+-- prints: 0

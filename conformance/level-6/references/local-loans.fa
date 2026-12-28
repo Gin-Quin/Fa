@@ -1,0 +1,32 @@
+-- A local function can change a local value that its arguments and its callbacks don't read.
+function walk = (list: Array<String>, target: Array<String>) mutates target => {
+	for name in list {
+		target.clear()
+		console.log(name)
+	}
+}
+function run = () => {
+	state values = ["first", "second"]
+	state others = ["other"]
+	derived long = values.filter((value) => value.length > 5)
+	walk(long, others)
+	others.push("again")
+	function readLong = (action: () => Void) => {
+		for name in long {
+			action()
+			console.log(name)
+		}
+	}
+	readLong(() => others.clear())
+	function clearOthers = (list: Array<String>) => {
+		for name in list {
+			others.push(name)
+			console.log("{values.length} {others.length}")
+		}
+	}
+	clearOthers(long)
+}
+run()
+-- prints: second
+-- prints: second
+-- prints: 2 1

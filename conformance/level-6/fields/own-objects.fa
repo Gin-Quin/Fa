@@ -1,0 +1,25 @@
+-- The objects of a run are new ones. What a function does with its own does not wake its caller.
+type Counter = { label: String, state count: Integer }
+state trigger = 0
+function build = (): Integer => {
+	mutable counter = Counter { label = "a", count = 1 }
+	let before = counter.count
+	counter.count = 2
+	before + counter.count
+}
+function sum = (size: Integer): Integer => {
+	mutable counters: Array<Counter> = []
+	for index in 0..size { counters.push(Counter { label = "x", count = index }) }
+	mutable total = 0
+	for counter in counters { total += counter.count }
+	total
+}
+watch { console.log("{trigger} {build()} {sum(4)}") }
+console.log(build(), sum(5))
+await Task.yield()
+console.log("nothing ran")
+trigger = 1
+-- prints: 0 3 6
+-- prints: 3 10
+-- prints: nothing ran
+-- prints: 1 3 6

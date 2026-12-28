@@ -1,0 +1,19 @@
+-- The cleanup function sees the reactive values of the run that it ends, even after they have
+-- changed. It reads a `mutable` value as it is when it runs.
+state channelName = "general"
+derived title = "#{channelName}"
+mutable joined = 0
+watch {
+	joined += 1
+	console.log("join {channelName} {title}")
+
+	() => console.log("leave {channelName} {title} {joined}")
+}
+channelName = "random"
+console.log("end")
+joined = 10
+-- prints: join general #general
+-- prints: end
+-- prints: leave general #general 10
+-- prints: join random #random
+-- prints: leave random #random 11

@@ -1,0 +1,36 @@
+-- A write through a reference that designates another place tells the readers of the place it
+-- designates at that time.
+async function choose = (isSecond: Boolean) => {
+	state pair = { first = 1, second = 1 }
+	watch { console.log("first {pair.first}") }
+	watch { console.log("second {pair.second}") }
+	mutable use chosen = pair.first
+	if isSecond { reuse chosen = pair.second }
+	chosen = 9
+	await Task.yield()
+	console.log("chose {pair}")
+}
+function rounds = () => {
+	state pair = { first = 1, second = 1 }
+	derived both = pair.first * 10 + pair.second
+	mutable use chosen = pair.first
+	for index in 0..3 {
+		chosen += 1
+		console.log(both)
+		if index == 0 { reuse chosen = pair.second }
+	}
+}
+await choose(true)
+await choose(false)
+rounds()
+-- prints: first 1
+-- prints: second 1
+-- prints: second 9
+-- prints: chose { first = 1, second = 9 }
+-- prints: first 1
+-- prints: second 1
+-- prints: first 9
+-- prints: chose { first = 9, second = 1 }
+-- prints: 21
+-- prints: 22
+-- prints: 23

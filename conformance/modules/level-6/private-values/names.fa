@@ -1,0 +1,12 @@
+state values = ["first", "second"]
+derived shown = values.filter((value) => value.length > 0)
+export namespace = {
+	function clear = () mutates values => values.clear()
+	function count = (): Integer => shown.length
+	function each = (action: () => Void) => {
+		for value in shown {
+			action()
+			console.log(value)
+		}
+	}
+}

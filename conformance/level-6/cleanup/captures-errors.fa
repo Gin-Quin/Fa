@@ -1,0 +1,28 @@
+-- A cleanup function does not copy a collection without a word in the code: the block copies what it
+-- needs.
+state names = ["Ada"]
+derived long = names.filter((name) => name.length > 3)
+watch {
+	console.log(names.length)
+
+	() => console.log("left", names) -- error: MEM004
+}
+watch {
+	console.log(names.length)
+
+	() => console.log("left", long) -- error: MEM004
+}
+watch {
+	let previous = copy names
+
+	() => console.log("left", previous)
+}
+function show = () => {
+	state numbers = [1]
+	watch {
+		console.log(numbers.length)
+
+		() => console.log("left", numbers) -- error: MEM004
+	}
+}
+show()

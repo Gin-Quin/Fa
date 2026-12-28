@@ -1,0 +1,30 @@
+-- A blocking call never gives the thread back: its waits, and the ends of the tasks that it starts,
+-- run no block.
+state count = 0
+async function add = (amount: Integer) mutates count => {
+	await Task.yield()
+	count += amount
+	console.log("added {amount}")
+}
+async function both = () mutates count => {
+	start add(1)
+	await add(10)
+	await start add(100)
+}
+function run = () mutates count => {
+	both()
+	console.log("run ends")
+}
+watch { console.log("count {count}") }
+run()
+console.log("after the call")
+await Task.yield()
+console.log("end")
+-- prints: count 0
+-- prints: added 1
+-- prints: added 10
+-- prints: added 100
+-- prints: run ends
+-- prints: after the call
+-- prints: count 111
+-- prints: end

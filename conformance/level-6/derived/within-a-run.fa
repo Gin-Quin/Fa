@@ -1,0 +1,35 @@
+-- A derived value declared in a run ends with it. The block then depends on what the value read,
+-- and runs again even when the result would be the same.
+state count = 1
+derived isPositive = count > 0
+function isLarge = (): Boolean => {
+	derived isLarge = count > 100
+	isLarge
+}
+derived sign = do {
+	derived isNegative = count < 0
+	if isNegative { -1 } else { 1 }
+}
+watch { console.log("outside {isPositive}") }
+watch {
+	derived isEven = count %% 2 == 0
+	console.log("even {isEven}")
+}
+watch { console.log("large {isLarge()}") }
+watch { console.log("sign {sign}") }
+
+count = 3
+await Task.yield()
+console.log("wait")
+count = -3
+-- prints: outside true
+-- prints: even false
+-- prints: large false
+-- prints: sign 1
+-- prints: even false
+-- prints: large false
+-- prints: wait
+-- prints: outside false
+-- prints: even false
+-- prints: large false
+-- prints: sign -1

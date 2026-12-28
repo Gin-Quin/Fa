@@ -1,0 +1,36 @@
+-- A loop over a derived value cannot change what this value reads, even through a call.
+state names = ["first", "second"]
+derived kept = names.filter((name) => name.length > 3)
+derived longer = kept.filter((name) => name.length > 5)
+function run = (action: () => Void) => action()
+function empty = () mutates names => names.clear()
+function install = () mutates names => {
+	watch { names.clear() }
+}
+for name in kept {
+	names = ["other"] -- error: E-LOOP-4
+	console.log(name)
+}
+for name in kept {
+	empty() -- error: E-LOOP-4
+	console.log(name)
+}
+for name in longer {
+	names.push("third") -- error: E-LOOP-4
+	console.log(name)
+}
+for name in kept {
+	install() -- error: E-LOOP-4
+	console.log(name)
+}
+function local = () => {
+	state values = ["one", "two"]
+	derived short = values.filter((value) => value.length > 0)
+	run(() => {
+		for value in short {
+			values.clear() -- error: E-LOOP-4
+			console.log(value)
+		}
+	})
+}
+local()

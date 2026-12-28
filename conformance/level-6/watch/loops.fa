@@ -1,0 +1,22 @@
+-- Each round of a loop declares its own block, which ends with the round. It keeps the index and
+-- the item of the round.
+state tick = 0
+let names = ["first", "second"]
+for name, index in names {
+	watch { console.log("{name} {index} {tick}") }
+	await Task.yield()
+	tick += 1
+	await Task.yield()
+}
+for index in 0..2 {
+	watch { console.log("round {index}") }
+	tick += 1
+}
+console.log("end")
+-- prints: first 0 0
+-- prints: first 0 1
+-- prints: second 1 1
+-- prints: second 1 2
+-- prints: round 0
+-- prints: round 1
+-- prints: end

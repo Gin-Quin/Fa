@@ -1,0 +1,25 @@
+-- The blocks of a file that the program uses start with the values that they read, before the first
+-- statement. They live as long as the program. A file that nothing uses starts nothing.
+use { add, count } = folder.store
+console.log("main")
+watch { console.log("main sees {count()}") }
+add("second")
+console.log("changed {count()}")
+await Task.yield()
+add("third")
+console.log("end")
+-- prints: store has 1
+-- prints: last first
+-- prints: main
+-- prints: main sees 1
+-- prints: changed 2
+-- prints: leave 1
+-- prints: store has 2
+-- prints: last second
+-- prints: main sees 2
+-- prints: end
+-- prints: leave 2
+-- prints: store has 3
+-- prints: last third
+-- prints: main sees 3
+-- prints: leave 3

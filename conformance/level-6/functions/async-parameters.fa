@@ -1,0 +1,39 @@
+-- An async function changes the reactive value that it is given before and after its waits, and so do
+-- the tasks that it starts.
+async function pushTwice = (numbers: Array<Integer>) mutates numbers => {
+	numbers.push(1)
+	await Task.yield()
+	numbers.push(2)
+}
+async function nested = (numbers: Array<Integer>) mutates numbers => {
+	let outer = start do {
+		let inner = start do { numbers.push(3) }
+		await inner
+		numbers.push(4)
+	}
+	await outer
+}
+async function run = () => {
+	state numbers = [0]
+	watch { console.log("length {numbers.length}") }
+	await pushTwice(numbers)
+	console.log("awaited")
+	let task = start pushTwice(numbers)
+	await task
+	console.log("started")
+	await nested(numbers)
+	console.log("nested")
+	console.log("end {numbers}")
+}
+await run()
+-- prints: length 1
+-- prints: length 2
+-- prints: awaited
+-- prints: length 3
+-- prints: length 4
+-- prints: length 5
+-- prints: started
+-- prints: length 6
+-- prints: length 7
+-- prints: nested
+-- prints: end [0, 1, 2, 1, 2, 3, 4]

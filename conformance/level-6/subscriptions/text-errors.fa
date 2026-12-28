@@ -1,0 +1,11 @@
+-- A subscription has no text of its own and cannot be compared, like a task.
+async function compute = (): Integer => 8
+state count = 0
+let subscription = watch { console.log(count) }
+let task = start compute()
+console.log(subscription)                 -- error: E-STR-12
+console.log("{subscription}")             -- error: E-STR-12
+console.log(subscription == subscription) -- error: E-CMP-1
+console.log(task == task)                 -- error: E-CMP-1
+subscription.stop()
+console.log(await task)

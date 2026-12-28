@@ -1,0 +1,31 @@
+-- A derived value given to a function counts as the values that it reads: the call cannot change
+-- them.
+type View = { items: Array<String> }
+state names = ["first name", "second"]
+derived long = names.filter((name) => name.length > 3)
+derived longer = long.filter((name) => name.length > 6)
+derived view = View { items = names.filter((name) => name.length > 3) }
+function clearInLong = (target: Array<String>) mutates target => {
+	for name in long {
+		target.clear()
+		console.log(name)
+	}
+}
+function each = (list: Array<String>, action: () => Void) => {
+	for name in list {
+		action()
+		console.log(name)
+	}
+}
+function clearNames = (list: Array<String>) mutates names => {
+	for name in list {
+		names.clear()
+		console.log(name)
+	}
+}
+clearInLong(names)              -- error: REF013
+each(long, () => names.clear()) -- error: REF013
+clearNames(long)                -- error: REF013
+clearNames(longer)              -- error: REF013
+clearNames(view.items)          -- error: REF013
+clearNames(copy long)

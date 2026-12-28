@@ -1,0 +1,38 @@
+-- A block handles the errors of the code that it runs. A block of a handler reads the error.
+type Failure = Errors { First, Second }
+state text = "1"
+watch {
+	let number = Integer.parse(text) catch _ => {
+		console.log("not a number: {text}")
+		return
+	}
+	console.log("number {number}")
+}
+function fail = (isSecond: Boolean): Integer throws Failure =>
+	if isSecond { throw Failure.Second } else { throw Failure.First }
+async function run = () mutates text => {
+	text = "two"
+	await Task.yield()
+	text = "3"
+	await Task.yield()
+	state tick = 0
+	for isSecond in [false, true] {
+		let value = fail(isSecond) catch error => {
+			watch { console.log("caught {error} {tick}") }
+			tick += 1
+			await Task.yield()
+			tick
+		}
+		console.log("value {value}")
+	}
+}
+await run()
+-- prints: number 1
+-- prints: not a number: two
+-- prints: number 3
+-- prints: caught Failure.First 0
+-- prints: caught Failure.First 1
+-- prints: value 1
+-- prints: caught Failure.Second 1
+-- prints: caught Failure.Second 2
+-- prints: value 2

@@ -1,0 +1,26 @@
+-- A block depends on what its last run read, and on nothing else.
+state firstName = "Ada"
+state lastName = "Lovelace"
+state showsAll = false
+watch {
+	console.log(if showsAll { "{firstName} {lastName}" } else { firstName })
+}
+
+lastName = "Byron"
+await Task.yield()
+console.log("the last name was not read")
+showsAll = true
+await Task.yield()
+lastName = "King"
+await Task.yield()
+showsAll = false
+await Task.yield()
+lastName = "Noel"
+await Task.yield()
+console.log("end")
+-- prints: Ada
+-- prints: the last name was not read
+-- prints: Ada Byron
+-- prints: Ada King
+-- prints: Ada
+-- prints: end

@@ -1,0 +1,35 @@
+-- A block or a derived value follows what its function changes in the resource that it was given.
+type Handle = { value: Integer, function destroy = (self) => {} }
+async function observe = (handle: Handle) mutates handle => {
+	state tick = 0
+	watch { console.log(handle.value, tick) }
+	handle.value += 4
+	await Task.yield()
+	tick = 1
+	await Task.yield()
+}
+function change = (handle: Handle): String mutates handle => {
+	derived double = handle.value * 2
+	let before = double
+	handle.value = 50
+	"{before} {double}"
+}
+function read = (handle: Handle): Integer => {
+	derived double = handle.value * 2
+	double
+}
+async function run = () => {
+	mutable plain = Handle { value = 1 }
+	await observe(plain)
+	state followed = Handle { value = 2 }
+	await observe(followed)
+	console.log(change(plain), change(followed), read(plain))
+}
+await run()
+-- prints: 1 0
+-- prints: 5 0
+-- prints: 5 1
+-- prints: 2 0
+-- prints: 6 0
+-- prints: 6 1
+-- prints: 10 100 12 100 100

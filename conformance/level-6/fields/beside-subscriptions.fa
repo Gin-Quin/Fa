@@ -1,0 +1,33 @@
+-- An object that holds a subscription beside other fields has readers as any other object.
+type Follower = { observer: Subscription, value: Array<Integer> }
+type Counter = { subscription: Subscription, state count: Integer }
+function show = (follower: Follower): Subscription => watch {
+	console.log("shown {follower.value}")
+}
+async function run = () => {
+	state follower = Follower { observer = watch {}, value = [1] }
+	mutable counter = Counter { subscription = watch {}, count = 0 }
+	let _first = watch { console.log("value {follower.value}") }
+	let _second = watch { console.log("count {counter.count}") }
+	let _third = show(follower)
+	follower.value.push(2)
+	counter.count += 1
+	await Task.yield()
+	follower.value = [3]
+	counter.count += 1
+	await Task.yield()
+	follower = Follower { observer = watch {}, value = [4] }
+	await Task.yield()
+}
+await run()
+-- prints: value [1]
+-- prints: count 0
+-- prints: shown [1]
+-- prints: value [1, 2]
+-- prints: count 1
+-- prints: shown [1, 2]
+-- prints: value [3]
+-- prints: count 2
+-- prints: shown [3]
+-- prints: value [4]
+-- prints: shown [4]

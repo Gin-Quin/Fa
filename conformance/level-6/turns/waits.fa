@@ -1,0 +1,30 @@
+-- The pending blocks run before each wait of a task: a yield, a sleep, a wait for another task.
+use { sleep } = std.time
+state count = 0
+watch { console.log("count {count}") }
+async function other = () => {
+	console.log("other sees {count}")
+}
+
+count = 1
+console.log("before the yield")
+await Task.yield()
+count = 2
+console.log("before the sleep")
+await sleep(1)
+let task = start other()
+count = 3
+console.log("before the wait")
+await task
+count = 4
+console.log("end")
+-- prints: count 0
+-- prints: before the yield
+-- prints: count 1
+-- prints: before the sleep
+-- prints: count 2
+-- prints: before the wait
+-- prints: count 3
+-- prints: other sees 3
+-- prints: end
+-- prints: count 4

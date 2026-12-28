@@ -1,0 +1,39 @@
+-- An alias of a reactive value is this value: a read through it is followed, a write tells the
+-- readers.
+function apply = (action: () => Void) => action()
+function add = (numbers: Array<Integer>) mutates numbers => {
+	use all = numbers
+	all.push(1)
+}
+async function run = () => {
+	state count = 1
+	derived double = count * 2
+	use alias = count
+	watch { console.log("count {count}") }
+	watch { console.log("alias {alias}") }
+	alias = 5
+	console.log("now {count} {double}")
+	await Task.yield()
+	apply(() => { alias = 7 })
+	await Task.yield()
+	alias = 7
+	await Task.yield()
+	console.log("same")
+	state numbers = [1]
+	watch { console.log("length {numbers.length}") }
+	add(numbers)
+	await Task.yield()
+	console.log("end")
+}
+await run()
+-- prints: count 1
+-- prints: alias 1
+-- prints: now 5 10
+-- prints: count 5
+-- prints: alias 5
+-- prints: count 7
+-- prints: alias 7
+-- prints: same
+-- prints: length 1
+-- prints: length 2
+-- prints: end

@@ -1,15 +1,5 @@
--- a module task cancelled by a `watch` body, a `derived` value or a function named in a type
+-- a module task named by a function that is named in a type only
 async function compute = (): Integer => 8
-let inWatch = start compute()
-watch { inWatch.cancel() }
-console.log(await inWatch catch _error => -1) -- prints: -1
-let inDerived = start compute()
-derived stopped = do {
-	inDerived.cancel()
-	true
-}
-console.log(stopped) -- prints: true
-console.log(await inDerived catch _error => -1) -- prints: -1
 let named = start compute()
 console.log(@typeToString(Type<stopNamed>)) -- prints: () => Void
 stopNamed()

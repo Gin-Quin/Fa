@@ -1,0 +1,38 @@
+-- The name that a branch gives to a part of a derived value lasts while what the value reads does
+-- not change.
+type View = { label: String | Integer }
+state names = ["first", "second"]
+state others = ["other"]
+derived view = View { label = "{names.length} names" }
+function show = (name: String) mutates others => {
+	others.clear()
+	console.log(name, others.length)
+}
+function clear = (before: Integer, target: Array<String>) mutates target => {
+	target.clear()
+	console.log(before, target.length)
+}
+function run = () mutates names, others => {
+	when view.label is {
+		String as text => show(text)
+		Integer => {}
+	}
+	state values = ["one", "two"]
+	derived size = View { label = values.length }
+	when size.label is {
+		Integer as number => clear(number, values)
+		String => {}
+	}
+	when view.label is {
+		String as text => {
+			let saved = text
+			names.clear()
+			console.log(saved, view.label)
+		}
+		Integer => {}
+	}
+}
+run()
+-- prints: 2 names 0
+-- prints: 2 0
+-- prints: 2 names 0 names

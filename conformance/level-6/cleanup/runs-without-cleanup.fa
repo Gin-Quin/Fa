@@ -1,0 +1,24 @@
+-- A run can leave no cleanup function: it returns before its last expression.
+state count = 1
+watch {
+	if count %% 2 == 0 {
+		console.log("even {count}")
+		return
+	}
+	let current = count
+	console.log("odd {current}")
+
+	() => console.log("cleanup {current}")
+}
+for value in [2, 4, 5, 7] {
+	count = value
+	await Task.yield()
+}
+-- prints: odd 1
+-- prints: cleanup 1
+-- prints: even 2
+-- prints: even 4
+-- prints: odd 5
+-- prints: cleanup 5
+-- prints: odd 7
+-- prints: cleanup 7

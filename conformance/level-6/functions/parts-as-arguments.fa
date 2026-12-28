@@ -1,0 +1,31 @@
+-- A function can be given a part of a reactive value: a field, an item, an item of an item.
+type Team = { name: String, members: Array<String> }
+function add = (names: Array<String>, name: String) mutates names => {
+	names.push(name)
+}
+function rename = (team: Team, name: String) mutates team => {
+	team.name = name
+}
+function size = (names: Array<String>): Integer => names.length
+state teams = [Team { name = "red", members = ["a"] }, Team { name = "blue", members = [] }]
+watch { console.log("red {size(teams[0].members) catch _ => -1}") }
+watch { console.log("blue {size(teams[1].members) catch _ => -1}") }
+watch { console.log("first name {teams[0].name catch _ => "none"}") }
+
+for team in teams {
+	if team.name == "blue" { add(team.members, "b") }
+}
+await Task.yield()
+if teams.length > 0 {
+	rename(teams[0], "green")
+	add(teams[0].members, "c")
+}
+await Task.yield()
+console.log(teams)
+-- prints: red 1
+-- prints: blue 0
+-- prints: first name red
+-- prints: blue 1
+-- prints: red 2
+-- prints: first name green
+-- prints: [{ name = "green", members = ["a", "c"] }, { name = "blue", members = ["b"] }]

@@ -1,0 +1,21 @@
+state values = ["first", "second"]
+derived shown = values.filter((value) => value.length > 5)
+export namespace = {
+	function clear = () mutates values => values.clear()
+	function count = (action: () => Void) => {
+		action()
+		console.log(values.length, shown.length)
+	}
+	function each = (action: () => Void) => {
+		for value in shown {
+			action() -- error: E-LOOP-4
+			console.log(value)
+		}
+	}
+	function know = (action: () => Void) => {
+		if values.length > 0 {
+			action()
+			console.log(values[0]) -- error: E-ERR-3
+		}
+	}
+}

@@ -1,0 +1,27 @@
+-- The end of a statement, of a loop or of a call runs no block. One run shows all the changes.
+state count = 0
+watch { console.log("count {count}") }
+function add = (amount: Integer) mutates count => {
+	count += amount
+	count += amount
+}
+
+count = 1
+console.log("after a statement {count}")
+for _ in 0..3 { count += 1 }
+console.log("after a loop {count}")
+add(10)
+console.log("after a call {count}")
+await Task.yield()
+console.log("after a wait")
+count = 0
+add(1)
+console.log("end")
+-- prints: count 0
+-- prints: after a statement 1
+-- prints: after a loop 4
+-- prints: after a call 24
+-- prints: count 24
+-- prints: after a wait
+-- prints: end
+-- prints: count 2

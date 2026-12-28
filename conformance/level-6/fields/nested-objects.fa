@@ -1,0 +1,29 @@
+-- A `state` field can hold an object, and be in an object: what is below it is reactive, what is
+-- beside it is not.
+type Point = { x: Integer, y: Integer }
+type Shape = { name: String, state center: Point }
+type Drawing = { title: String, shape: Shape }
+mutable drawing = Drawing {
+	title = "drawing"
+	shape = Shape { name = "circle", center = { x = 1, y = 2 } }
+}
+watch { console.log("x {drawing.shape.center.x}") }
+watch { console.log("center {drawing.shape.center}") }
+watch { console.log("names {drawing.title} {drawing.shape.name}") }
+
+drawing.shape.center.y = 3
+await Task.yield()
+console.log("a point")
+drawing.shape.center = { x = 5, y = 5 }
+await Task.yield()
+console.log("names")
+drawing.title = "other"
+drawing.shape.name = "square"
+-- prints: x 1
+-- prints: center { x = 1, y = 2 }
+-- prints: names drawing circle
+-- prints: center { x = 1, y = 3 }
+-- prints: a point
+-- prints: x 5
+-- prints: center { x = 5, y = 5 }
+-- prints: names

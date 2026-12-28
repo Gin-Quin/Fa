@@ -1,0 +1,20 @@
+-- An object with `state` fields goes where the same fields without `state` are expected. Reads and
+-- changes through this view count.
+type Counter = {
+	label: String
+	state count: Integer
+}
+type Plain = { count: Integer }
+function show = (plain: Plain): String => "shown {plain.count}"
+function grow = (plain: Plain) mutates plain => {
+	plain.count += 1
+}
+mutable counter = Counter { label = "a", count = 1 }
+watch { console.log(show(counter)) }
+grow(counter)
+await Task.yield()
+grow(counter)
+grow(counter)
+-- prints: shown 1
+-- prints: shown 2
+-- prints: shown 4

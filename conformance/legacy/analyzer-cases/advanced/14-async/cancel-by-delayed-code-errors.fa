@@ -1,28 +1,5 @@
--- a task cancelled by a `watch` body
+-- a function named in a type only cancels nothing: the task can't fail
 async function compute = (): Integer => 8
-function runNow = (action: () => Void) => action()
-async function inWatch = (): Integer => {
-	let task = start compute()
-	watch { task.cancel() }
-	await task -- error: E-ERR-3
-}
--- a local function calling another one, in a callback of a watch body
-async function nested = (): Integer => {
-	let task = start compute()
-	function stop = () => task.cancel()
-	function stopLater = () => stop()
-	watch { runNow(() => stopLater()) }
-	await task -- error: E-ERR-3
-}
--- the twins: the cancelling code is created after the `await`, or cancels
--- another task: the awaited result can't fail
-async function watchAfter = (): Integer => {
-	let task = start compute()
-	let result = await task catch _error => -1 -- warning: W-ERR-2
-	let other = start compute()
-	watch { other.cancel() }
-	result
-}
 async function typeOnly = (): Integer => {
 	let task = start compute()
 	function stop = () => task.cancel()
@@ -36,13 +13,3 @@ async function typeOnlyNested = (): Integer => {
 	inspect()
 	await task catch _error => -1 -- warning: W-ERR-2
 }
-async function otherTask = (): Integer => {
-	let task = start compute()
-	let other = start compute()
-	watch { other.cancel() }
-	let result = await task catch _error => -1 -- warning: W-ERR-2
-	result + (await other catch _error => 0)
-}
-let moduleTask = start compute()
-watch { moduleTask.cancel() }
-let moduleResult = await moduleTask -- error: E-ERR-3

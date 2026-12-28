@@ -1,0 +1,13 @@
+state names = ["first"]
+derived last = names[-1] catch _ => "none"
+watch {
+	let size = names.length
+	console.log("store has {size}")
+
+	() => console.log("leave {size}")
+}
+watch { console.log("last {last}") }
+export namespace = {
+	function add = (name: String) mutates names => names.push(name)
+	function count = (): Integer => names.length
+}

@@ -1,0 +1,17 @@
+-- A stop in a derived value ends the program when the value is read.
+state count = 1
+derived half = do {
+	assert count > 0
+	100 // count
+}
+console.log(half)
+count = 0
+console.log("changed")
+console.log(half)
+-- prints: 100
+-- prints: changed
+-- exit: 101
+-- stderr: stop: assertion failed: count > 0
+-- stderr:   left: 0
+-- stderr:   right: 0
+-- stderr:   at stop-in-a-derived-value.fa:4:2

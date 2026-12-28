@@ -1,0 +1,26 @@
+-- A block cannot change what it reads, on any path: it would run forever. Another field is not what
+-- it reads.
+type Counter = { label: String, state count: Integer }
+state count = 0
+state isReady = false
+state size = { width = 1, height = 1 }
+mutable counter = Counter { label = "a", count = 1 }
+use referenced = counter.count
+watch { count = count + 1 } -- error: REA003
+watch { count += 1 }        -- error: REA003
+watch {
+	if isReady {
+		count = 0 -- error: REA003
+	} else {
+		console.log(count)
+	}
+}
+watch {
+	console.log(counter.count)
+	referenced = 5 -- error: REA003
+}
+watch {
+	console.log(size)
+	size.width = 2 -- error: REA003
+}
+watch { size.width = size.height }

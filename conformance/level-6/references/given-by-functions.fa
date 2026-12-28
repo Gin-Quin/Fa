@@ -1,0 +1,52 @@
+-- A function that returns a place says which one when it always gives the same. The readers of the other
+-- places wake only when nothing says it, and those of the length never do.
+type Row = { count: Integer, name: String }
+function first = (rows: Array<Row>): Row in rows
+	where rows.length > 1
+=> rows[0]
+function last = (rows: Array<Row>): Row in rows
+	where rows.length > 1
+=> rows[rows.length - 1]
+async function run = (given: Array<Row>) => {
+	state rows = copy given
+	if rows.length < 2 { return }
+	watch { console.log("first {(rows[0] catch _ => return).count}") }
+	watch { console.log("second {(rows[1] catch _ => return).count}") }
+	watch { console.log("length {rows.length}") }
+	use one = first(rows)
+	one.count += 10
+	await Task.yield()
+	console.log("last")
+	use two = last(rows)
+	two.count += 10
+	await Task.yield()
+	console.log("again")
+	mutable use current = first(rows)
+	current.count += 10
+	await Task.yield()
+	reuse current = last(rows)
+	current.count += 10
+	await Task.yield()
+	console.log("direct")
+	reuse current = rows[1]
+	current.count += 1
+	await Task.yield()
+	reuse current = first(rows)
+	current.count += 1
+	await Task.yield()
+}
+await run([Row { count = 1, name = "a" }, Row { count = 2, name = "b" }])
+-- prints: first 1
+-- prints: second 2
+-- prints: length 2
+-- prints: first 11
+-- prints: last
+-- prints: first 11
+-- prints: second 12
+-- prints: again
+-- prints: first 21
+-- prints: first 21
+-- prints: second 22
+-- prints: direct
+-- prints: second 23
+-- prints: first 22

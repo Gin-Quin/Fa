@@ -1,0 +1,16 @@
+-- A program that stops runs neither the pending blocks nor their cleanup functions.
+state count = 0
+watch {
+	console.log("count {count}")
+
+	() => console.log("clean")
+}
+function check = (value: Integer) => { assert value == 0 }
+count = 1
+check(count)
+-- prints: count 0
+-- exit: 101
+-- stderr: stop: assertion failed: value == 0
+-- stderr:   left: 1
+-- stderr:   right: 0
+-- stderr:   at stop-before-the-blocks.fa:8:40

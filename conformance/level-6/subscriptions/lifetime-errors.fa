@@ -1,0 +1,37 @@
+-- A block that other code keeps cannot outlive a reactive value of a function that it reads.
+type Counter = { state count: Integer }
+state total = 0
+mutable kept: Array<Subscription> = []
+function fromModule = (): Subscription => watch { console.log(total) }
+function fromLocal = (): Subscription => {
+	state count = 0
+	let subscription = watch { console.log(count) } -- error: REA006
+	count += 1
+	subscription
+}
+function fromField = (): Subscription => {
+	mutable counter = Counter { count = 0 }
+	let subscription = watch { console.log(counter.count) } -- error: REA006
+	counter.count += 1
+	subscription
+}
+function throughDerived = () mutates kept => {
+	state count = 0
+	derived double = count * 2               -- error: REA006
+	kept.push(watch { console.log(double) }) -- error: REA006
+	count += 1
+}
+function fromBlock = () => {
+	mutable outer: Array<Subscription> = []
+	do {
+		state count = 0
+		outer.push(watch { console.log(count) }) -- error: REA006
+		count += 1
+	}
+	console.log(outer.length)
+}
+kept.push(fromModule())
+kept.push(fromLocal())
+kept.push(fromField())
+throughDerived()
+fromBlock()

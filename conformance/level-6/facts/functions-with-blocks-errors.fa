@@ -1,0 +1,42 @@
+-- The code that declares a block has its effects: a function declares what its blocks change, and
+-- its callers lose what they knew.
+state names = ["first", "second"]
+state trigger = 0
+function silent = () => {
+	watch { names.clear() } -- error: EFF003
+}
+function kept = (): Subscription => {
+	let subscription = watch { if trigger > 0 { names.clear() } } -- error: EFF003
+	subscription
+}
+function install = () mutates names => {
+	watch { if trigger > 0 { names.clear() } }
+}
+function caller = () => {
+	install() -- error: EFF003
+}
+function knows = () mutates names => {
+	if names.length < 2 { return }
+	install()
+	console.log(names[1]) -- error: E-ERR-3
+}
+function lambda = () mutates names => {
+	if names.length < 2 { return }
+	[1, 2].map((item) => {
+		watch { names.clear() }
+		item
+	})
+	console.log(names[1]) -- error: E-ERR-3
+}
+function run = (action: () => Void) => action()
+function given = () mutates names => {
+	run(install)
+	let action: () => Void = install -- error: EFF004
+	action()
+}
+silent()
+kept().stop()
+caller()
+knows()
+lambda()
+given()

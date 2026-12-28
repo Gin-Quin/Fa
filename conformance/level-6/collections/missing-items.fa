@@ -1,0 +1,27 @@
+-- A read that fails is made again when the item is created, and not when another one is.
+type Person = { name: String }
+state names: Array<String> = []
+state people: Array<Person> = []
+derived first: String? = names[0] catch _ => none
+derived firstPerson = people[0].name catch _ => "nobody"
+watch { console.log("first {names[0] catch _ => "none"}") }
+watch { console.log("third {names[2] catch _ => "none"}") }
+console.log("{first} {firstPerson}")
+names.push("a")
+people.push({ name = "Ada" })
+console.log("{first} {firstPerson}")
+await Task.yield()
+names.push("b")
+await Task.yield()
+console.log("nobody read the second name")
+names.push("c")
+await Task.yield()
+names.pop()
+-- prints: first none
+-- prints: third none
+-- prints: none nobody
+-- prints: a Ada
+-- prints: first a
+-- prints: nobody read the second name
+-- prints: third c
+-- prints: third none

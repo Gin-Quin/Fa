@@ -1,0 +1,14 @@
+state name = "sizes"
+export namespace = {
+	function show = (items: Array<Integer>): Subscription => watch {
+		console.log("{name} {items.length}")
+	}
+	function rename = (text: String) mutates name => {
+		name = text
+	}
+	function total = (items: Array<Integer>): Integer => {
+		mutable sum = 0
+		for item in items { sum += item }
+		sum
+	}
+}

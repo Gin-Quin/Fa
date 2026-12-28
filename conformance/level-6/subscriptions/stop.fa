@@ -1,0 +1,24 @@
+-- `stop()` ends the block at once: its cleanup function runs, and the block does not run again.
+state count = 0
+let subscription = watch {
+	let current = count
+	console.log("count {current}")
+
+	() => console.log("cleanup {current}")
+}
+count = 1
+await Task.yield()
+count = 2
+console.log("stopping a pending block")
+subscription.stop()
+console.log("stopped")
+count = 3
+await Task.yield()
+console.log("end")
+-- prints: count 0
+-- prints: cleanup 0
+-- prints: count 1
+-- prints: stopping a pending block
+-- prints: cleanup 1
+-- prints: stopped
+-- prints: end

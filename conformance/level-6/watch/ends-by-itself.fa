@@ -1,0 +1,16 @@
+-- Blocks that make each other pending stop by themselves when nothing changes any more.
+state ping = 0
+state pong = 0
+watch {
+	if ping < 5 { pong = ping + 1 }
+}
+watch {
+	if pong < 5 { ping = pong + 1 }
+}
+watch { console.log("{ping} {pong}") }
+await Task.yield()
+console.log("end")
+-- prints: 2 1
+-- prints: 4 3
+-- prints: 4 5
+-- prints: end

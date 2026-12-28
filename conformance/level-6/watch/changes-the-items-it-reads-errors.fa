@@ -1,0 +1,29 @@
+-- What a block reads of a collection it cannot change: the length, an item that an addition can
+-- create, or any item once it counts from the end.
+state log = ["start"]
+state sizes = [1, 2, 3]
+state ages: Map<String, Integer> = [("Ada", 36)]
+watch {
+	console.log(log.length)
+	log.push("again") -- error: REA003
+}
+watch {
+	let first = log[0] catch _ => "none"
+	log.push("seen {first}") -- error: REA003
+}
+watch {
+	console.log(sizes[-1] catch _ => 0)
+	if sizes.length > 0 { sizes[0] = 4 } -- error: REA003
+}
+watch {
+	console.log(sizes[0] catch _ => 0)
+	if sizes.length > 0 { sizes[-1] = 4 } -- error: REA003
+}
+watch {
+	for size in sizes { console.log(size) }
+	sizes.clear() -- error: REA003
+}
+watch {
+	console.log(ages.size)
+	ages.delete("Ada") -- error: REA003
+}

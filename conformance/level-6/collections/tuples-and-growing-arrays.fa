@@ -1,0 +1,31 @@
+-- The items of a tuple, of an inline array and of a growing array are followed one by one.
+state pair = (1, "a")
+state inline: InlineArray<Integer, 2> = [1, 2]
+state growing: GrowingArray<Integer> = []
+watch { console.log("number {pair[0]}") }
+watch { console.log("text {pair[1]}") }
+watch { console.log("inline {inline[1] catch _ => -1}") }
+watch { console.log("growing {growing[0] catch _ => -1}") }
+watch { console.log("length {growing.length}") }
+
+pair[1] = "b"
+inline[0] = 5
+await Task.yield()
+growing.push(7)
+await Task.yield()
+growing.push(8)
+if inline.length > 1 { inline[1] = 6 }
+await Task.yield()
+pair = (2, "c")
+-- prints: number 1
+-- prints: text a
+-- prints: inline 2
+-- prints: growing -1
+-- prints: length 0
+-- prints: text b
+-- prints: growing 7
+-- prints: length 1
+-- prints: inline 6
+-- prints: length 2
+-- prints: number 2
+-- prints: text c

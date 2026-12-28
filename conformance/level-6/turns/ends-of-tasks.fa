@@ -1,0 +1,41 @@
+-- The pending blocks run when a task ends, by a return or by an error, before any other task gets
+-- a turn.
+type Failure = Errors { Stopped }
+state count = 0
+watch { console.log("count {count}") }
+async function add = (amount: Integer) mutates count => {
+	count += amount
+	console.log("added {amount}")
+}
+async function fail = () throws Failure mutates count => {
+	await Task.yield()
+	count += 100
+	console.log("failing")
+	throw Failure.Stopped
+}
+async function show = (name: String, turns: Integer) => {
+	for 0..turns { await Task.yield() }
+	console.log("{name} sees {count}")
+}
+
+start add(1)
+start show("second", 0)
+start add(10)
+start show("fourth", 0)
+await Task.yield()
+console.log("all four have ended")
+start show("last", 2)
+let failing = start fail()
+await failing catch error => console.log(error)
+-- prints: count 0
+-- prints: added 1
+-- prints: count 1
+-- prints: second sees 1
+-- prints: added 10
+-- prints: count 11
+-- prints: fourth sees 11
+-- prints: all four have ended
+-- prints: failing
+-- prints: count 111
+-- prints: Failure.Stopped
+-- prints: last sees 111

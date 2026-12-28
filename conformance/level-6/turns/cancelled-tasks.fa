@@ -1,0 +1,37 @@
+-- What a cancelled task has changed stays changed. Its blocks end with it, even a pending one.
+state count = 0
+state total = 0
+watch { console.log("count {count}") }
+async function work = () mutates count => {
+	watch {
+		let current = total
+		console.log("total {current}")
+
+		() => console.log("cleans {current}")
+	}
+	count += 1
+	await Task.yield()
+	count += 1
+	await std.time.sleep(10_000)
+	console.log("never")
+}
+let task = start work()
+await Task.yield()
+total = 1
+await Task.yield()
+total = 2
+task.cancel()
+console.log("cancelled")
+count += 10
+await Task.yield()
+console.log("end")
+-- prints: count 0
+-- prints: total 0
+-- prints: count 1
+-- prints: cleans 0
+-- prints: total 1
+-- prints: count 2
+-- prints: cleans 1
+-- prints: cancelled
+-- prints: count 12
+-- prints: end

@@ -1,0 +1,44 @@
+-- The objects of a plain list keep their reactive fields when the list grows or is reordered. A loop
+-- reads every object, the new ones included. The length of the list has grown.
+type Counter = {
+	label: String
+	state count: Integer
+}
+mutable counters = [Counter { label = "a", count = 1 }, Counter { label = "b", count = 2 }]
+function set = (label: String, count: Integer) mutates counters => {
+	for counter in counters {
+		if counter.label == label { counter.count = count }
+	}
+}
+watch {
+	for counter in counters {
+		if counter.label == "a" { console.log("a {counter.count}") }
+	}
+}
+watch { console.log("length {counters.length}") }
+set("a", 10)
+await Task.yield()
+set("b", 20)
+await Task.yield()
+console.log("both are read")
+for index in 0..100 {
+	counters.push(Counter { label = "{index}", count = index })
+}
+await Task.yield()
+console.log("the list has grown")
+set("a", 30)
+await Task.yield()
+counters.reverseInPlace()
+set("a", 40)
+await Task.yield()
+console.log("{counters.length}")
+-- prints: a 1
+-- prints: length 2
+-- prints: a 10
+-- prints: a 10
+-- prints: both are read
+-- prints: a 10
+-- prints: the list has grown
+-- prints: a 30
+-- prints: a 40
+-- prints: 102

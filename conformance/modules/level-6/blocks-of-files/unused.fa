@@ -1,0 +1,3 @@
+state total = 1
+watch { console.log("never {total}") }
+export namespace = { function read = (): Integer => total }

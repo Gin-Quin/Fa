@@ -1,0 +1,15 @@
+-- A block runs where it is declared, then again when something that it read has changed.
+let multiplier = 2
+state number = 3
+derived multiplied = number * multiplier
+
+watch {
+	console.log("Multiplied is {multiplied}")
+}
+console.log("declared")
+number = 5
+console.log("the code ends")
+-- prints: Multiplied is 6
+-- prints: declared
+-- prints: the code ends
+-- prints: Multiplied is 10

@@ -1,0 +1,19 @@
+-- The default value of a parameter can read a reactive value. The call reads it for the block.
+state step = 1
+state numbers = [0]
+function next = (value: Integer, amount: Integer = step): Integer => value + amount
+function push = (list: Array<Integer>, value: Integer = next(10)) mutates list => {
+	list.push(value)
+}
+watch { console.log("next {next(1)}") }
+watch { console.log("given {next(1, 5)}") }
+watch { console.log("numbers {numbers}") }
+step = 2
+await Task.yield()
+push(numbers)
+push(numbers, 3)
+-- prints: next 2
+-- prints: given 6
+-- prints: numbers [0]
+-- prints: next 3
+-- prints: numbers [0, 12, 3]

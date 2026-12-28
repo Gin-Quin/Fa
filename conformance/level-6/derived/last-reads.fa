@@ -1,0 +1,18 @@
+-- A derived value depends on what its last computation read, and is not computed for another change.
+state names = ["a", "b"]
+state isShown = true
+derived first = if isShown { names[0] catch _ => "none" } else { "hidden" }
+derived length = if isShown { names.length } else { 0 }
+watch { console.log("{first} {length}") }
+
+isShown = false
+names.clear()
+await Task.yield()
+names.push("c")
+await Task.yield()
+console.log("the names were not read")
+isShown = true
+-- prints: a 2
+-- prints: hidden 0
+-- prints: the names were not read
+-- prints: c 1

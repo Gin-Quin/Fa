@@ -1,0 +1,33 @@
+-- A collection or an object is not compared: assigning one is always a change, even with equal
+-- contents.
+type Point = { x: Integer, y: Integer }
+state names = ["Ada"]
+state point = Point { x = 1, y = 2 }
+state pair = (1, "one")
+state maybe: Point? = Point { x = 3, y = 4 }
+watch { console.log("names {names}") }
+watch { console.log("point {point}") }
+watch { console.log("x {point.x}") }
+watch { console.log("pair {pair}") }
+watch { console.log("maybe {maybe}") }
+
+names = ["Ada"]
+await Task.yield()
+point = Point { x = 1, y = 2 }
+await Task.yield()
+pair = (1, "one")
+await Task.yield()
+maybe = Point { x = 3, y = 4 }
+await Task.yield()
+console.log("end")
+-- prints: names ["Ada"]
+-- prints: point { x = 1, y = 2 }
+-- prints: x 1
+-- prints: pair (1, "one")
+-- prints: maybe { x = 3, y = 4 }
+-- prints: names ["Ada"]
+-- prints: point { x = 1, y = 2 }
+-- prints: x 1
+-- prints: pair (1, "one")
+-- prints: maybe { x = 3, y = 4 }
+-- prints: end

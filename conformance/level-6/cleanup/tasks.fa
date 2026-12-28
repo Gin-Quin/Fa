@@ -1,0 +1,43 @@
+-- A task started in a block belongs to the run: it is cancelled before the next run, after the
+-- cleanup function, and when the block ends.
+state query = "a"
+async function search = (text: String) => {
+	watch {
+		console.log("searching {text}")
+
+		() => console.log("search of {text} ends")
+	}
+	await Task.yield()
+	console.log("half of {text}")
+	await std.time.sleep(10_000)
+	console.log("never")
+}
+function begin = (text: String) => {
+	start search(text)
+}
+do {
+	watch {
+		let current = query
+		begin(current)
+		console.log("started {current}")
+
+		() => console.log("cleanup {current}")
+	}
+	await Task.yield()
+	await Task.yield()
+	query = "b"
+	await Task.yield()
+	console.log("leaving")
+}
+console.log("end")
+-- prints: started a
+-- prints: searching a
+-- prints: half of a
+-- prints: cleanup a
+-- prints: search of a ends
+-- prints: started b
+-- prints: searching b
+-- prints: leaving
+-- prints: cleanup b
+-- prints: search of b ends
+-- prints: end

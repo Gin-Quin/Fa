@@ -1,0 +1,29 @@
+-- A started block, and a callback that a task calls, read the derived values of their function and
+-- of the module.
+state global = 10
+derived shifted = global + 2
+async function later = (action: () => Integer): Integer => {
+	let task = start do { action() }
+	await task
+}
+async function run = (seed: Integer) => {
+	state count = seed
+	derived double = count * 2
+	let task = start do {
+		console.log(double, shifted)
+		derived inner = double + shifted
+		console.log(inner)
+	}
+	await task
+	count += 1
+	console.log(await later(() => double), shifted)
+}
+await run(3)
+global = 20
+await run(5)
+-- prints: 6 12
+-- prints: 18
+-- prints: 8 12
+-- prints: 10 22
+-- prints: 32
+-- prints: 12 22

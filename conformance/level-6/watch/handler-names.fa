@@ -1,0 +1,20 @@
+-- A block in a `catch` handler or in a `when` arm can read the name that these give.
+type Failure = Errors { First, Second }
+function fail = (isFirst: Boolean): Integer throws Failure =>
+	if isFirst { throw Failure.First } else { throw Failure.Second }
+state tick = 0
+for isFirst in [true, false] {
+	let value = fail(isFirst) catch error => {
+		watch { console.log("{error} {tick}") }
+		tick += 1
+		await Task.yield()
+		-1
+	}
+	console.log(value)
+}
+-- prints: Failure.First 0
+-- prints: Failure.First 1
+-- prints: -1
+-- prints: Failure.Second 1
+-- prints: Failure.Second 2
+-- prints: -1

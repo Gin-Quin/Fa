@@ -1,0 +1,30 @@
+-- A task that ends before the next run is not cancelled. What it reads is not read by the block.
+state count = 1
+state other = 1
+async function report = (value: Integer) => {
+	console.log("task {value} {other}")
+	await Task.yield()
+	console.log("task {value} ends")
+}
+watch {
+	start report(count)
+	console.log("run {count}")
+}
+await Task.yield()
+await Task.yield()
+other = 2
+await Task.yield()
+console.log("the block did not read `other`")
+count = 2
+await Task.yield()
+await Task.yield()
+await Task.yield()
+console.log("end")
+-- prints: run 1
+-- prints: task 1 1
+-- prints: task 1 ends
+-- prints: the block did not read `other`
+-- prints: run 2
+-- prints: task 2 2
+-- prints: task 2 ends
+-- prints: end

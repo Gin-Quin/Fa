@@ -1,0 +1,17 @@
+-- A block that reads a field of an optional object follows the object and the field.
+type Counter = { state count: Integer }
+state current: Counter? = none
+watch { console.log(current?.count) }
+
+current = Counter { count = 1 }
+await Task.yield()
+if current is not none { current.count = 2 }
+await Task.yield()
+current = none
+await Task.yield()
+console.log("end")
+-- prints: none
+-- prints: 1
+-- prints: 2
+-- prints: none
+-- prints: end

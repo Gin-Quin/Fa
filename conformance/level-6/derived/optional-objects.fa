@@ -1,0 +1,13 @@
+-- A derived value can hold an object or nothing: `?.` reads a field when the object is there.
+type Point = { x: Integer, label: String }
+state count = 1
+derived point: Point? = if count > 1 { Point { x = count, label = "many" } } else { none }
+console.log(point?.label ?? "nothing", point?.x)
+count = 2
+console.log(point?.label ?? "nothing", point?.x)
+watch { console.log("label {point?.label}") }
+count = 0
+-- prints: nothing none
+-- prints: many 2
+-- prints: label many
+-- prints: label none

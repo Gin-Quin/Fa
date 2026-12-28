@@ -1,8 +1,0 @@
-function bump = (numbers: Array<Integer>) mutates numbers => numbers.push(0)
-state values = [1]
-watch {
-	console.log(values.length)
-}
-bump(values) -- a parameter receiving a reactive place notifies
--- prints: 1
--- prints: 2

@@ -1,0 +1,43 @@
+-- A value that a block or a derived value refers to cannot move while this one can run, not even
+-- another field than the one that it reads.
+type Shelf = { tasks: Array<Task<Integer>>, label: String }
+state count = 0
+function before = (tasks: Array<Task<Integer>>): Shelf => {
+	watch { console.log(tasks.length, count) }
+	Shelf { tasks, label = "before" } -- error: MEM002
+}
+function derivedBefore = (tasks: Array<Task<Integer>>): Shelf => {
+	derived total = tasks.length + count
+	let shelf = Shelf { tasks, label = "derived" } -- error: MEM002
+	console.log(total)
+	shelf
+}
+function sibling = (shelf: Shelf): Integer => {
+	watch { console.log(shelf.label) }
+	let tasks = shelf.tasks -- error: MEM002
+	tasks.length
+}
+function ended = (tasks: Array<Task<Integer>>): Shelf => {
+	do {
+		watch { console.log(tasks.length, count) }
+	}
+	Shelf { tasks, label = "ended" }
+}
+function kept = (tasks: Array<Task<Integer>>): Shelf => {
+	let subscription = watch { console.log(tasks.length, count) }
+	let shelf = Shelf { tasks, label = "kept" } -- error: MEM002
+	subscription.stop()
+	shelf
+}
+function stopped = (tasks: Array<Task<Integer>>, isEarly: Boolean): Shelf => {
+	let subscription = watch { console.log(tasks.length, count) }
+	if isEarly {
+		subscription.stop()
+		return Shelf { tasks, label = "early" }
+	}
+	let shelf = Shelf { tasks, label = "late" } -- error: MEM002
+	subscription.stop()
+	shelf
+}
+console.log(before([]).label, derivedBefore([]).label, sibling(before([])))
+console.log(ended([]).label, kept([]).label, stopped([], true).label)

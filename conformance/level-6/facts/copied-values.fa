@@ -1,0 +1,11 @@
+-- A block knows what it copies, whatever happens to the value around it. It checks what it follows.
+function run = () => {
+	mutable labels = ["one", "two"]
+	state names = ["first", "second"]
+	watch { console.log(labels[1], names[0] catch _ => "none") }
+	labels.clear()
+	console.log(labels.length, names[1])
+}
+run()
+-- prints: two first
+-- prints: 0 second

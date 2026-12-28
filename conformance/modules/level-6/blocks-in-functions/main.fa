@@ -1,0 +1,24 @@
+-- A block of a function of another file follows the reactive values that this function is given, and
+-- those of its own file. A function without block body can change them: its effects are inferred.
+use { rename, show, total } = folder.reports
+function renameLater = () => do {
+	rename("lengths")
+	rename("widths")
+}
+state sizes = [1, 2]
+derived sum = total(sizes)
+let subscription = show(sizes)
+sizes.push(3)
+console.log("sum {sum}")
+await Task.yield()
+renameLater()
+await Task.yield()
+subscription.stop()
+sizes.push(4)
+await Task.yield()
+console.log("sum {sum}")
+-- prints: sizes 2
+-- prints: sum 6
+-- prints: sizes 3
+-- prints: widths 3
+-- prints: sum 10

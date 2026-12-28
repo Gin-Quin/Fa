@@ -1,0 +1,13 @@
+export namespace = {
+	function add = (items: Array<Integer>, item: Integer) mutates items => items.push(item)
+	function relay = (items: Array<Integer>) mutates items => {
+		add(items, 1)
+		add(items, 2)
+	}
+	function addDefault = (items: Array<Integer>, item: Integer = 7) mutates items => {
+		items.push(item)
+	}
+	function addAll = (item: Integer, ...lists: Array<Integer>) mutates lists => {
+		for list in lists { list.push(item) }
+	}
+}

@@ -1,0 +1,10 @@
+-- A block cannot outlive the block of code that provides its values.
+type Settings = { factor: Integer }
+state count = 1
+function scale = (): Integer requires settings: Settings => settings.factor * count
+function follow = (): Subscription => {
+	provide Settings = Settings { factor = 2 }
+	watch { console.log(scale()) } -- error: REA006
+}
+let kept = follow()
+kept.stop()

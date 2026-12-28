@@ -2,3 +2,8 @@ type Bad = { function destroy = (self, id: Integer) => console.log(id) } -- erro
 type Value = { function destroy = (self): Integer => 1 }                 -- error: FFI011
 type Problem = Errors { Bad }
 type Fails = { function destroy = (self) throws Problem => throw Problem.Bad } -- error: FFI011
+-- Nothing shows where a destructor runs, so it can't change what the code around it knows.
+mutable closed = 0
+type Counted = { function destroy = (self) mutates closed => { closed += 1 } } -- error: FFI011
+function close = () mutates closed => { closed += 1 }
+type Closed = { function destroy = (self) mutates closed => close() } -- error: FFI011

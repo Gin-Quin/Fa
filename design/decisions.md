@@ -390,7 +390,7 @@ A block reads the local state values of its function where they are. Its subscri
 
 Lead, 2026-12-28.
 
-A cleanup function runs when its block ends, often at the closing brace of a scope. A change of a module value there would end facts that the code around it relies on, with nothing written at this place. Only a block of the top level, which ends with the program, can have such a cleanup function. A cleanup function can still print, call a function and use its own copies.
+The cleanup function of a `watch` block runs when the block ends, and a destructor when its value ends, often at the closing brace of a scope. A change of a module value there would end facts that the code around it relies on, with nothing written at this place. So a destructor changes no module value (`FFI011`). A cleanup function can change one only when its block is a statement of the top level, which ends with the program (`EFF003`).
 
 ### Components separate elements from mounted instances
 

@@ -167,7 +167,7 @@ impl<'tree> Checker<'tree> {
 	pub(super) fn bad_destructor(&mut self, span: SourceSpan) {
 		self.error(
 			codes::DESTRUCTOR_SIGNATURE,
-			"Write `function destroy = (self) => { … }`. It takes only `self`, returns `Void` and cannot throw",
+			"Write `function destroy = (self) => { … }`. It takes only `self`, returns `Void`, cannot throw and changes neither `self` nor a module value",
 			span,
 		);
 	}

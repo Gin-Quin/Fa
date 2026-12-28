@@ -2,12 +2,6 @@
 state query = ""
 mutable log = ["a", "b"]
 mutable searches = 0
-type Handle = {
-	id: Integer
-	function destroy = (self) mutates log => {
-		log.push("destroyed")
-	}
-}
 watch {
 	console.log(query)
 	searches += 1
@@ -68,5 +62,3 @@ function leave = () => { console.log("left") }
 watch {
 	leave -- warning: W-DO-1
 }
-let handle: Handle = { id = 1 }
-console.log(handle.id)

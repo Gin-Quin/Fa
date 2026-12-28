@@ -192,7 +192,7 @@ function sort: (base: Pointer<Void>, count: c.SizeT, size: c.SizeT, compare: (a:
 In a foreign file, a type other than a [`CStruct`](#cstruct) can declare a `destroy` function. It runs when a value of the type is destroyed: at the end of its scope, when it is replaced, or when the collection holding it removes it.
 
 - A type with `destroy`, and every type that contains one, is **move-only**, like a [`Task`](/advanced/concurrency#tasks): assigning it moves it, and using the source afterwards is a compile error. A C resource is therefore released exactly once.
-- `destroy` takes only `self`, returns `Void` and can't throw or be `async`.
+- `destroy` takes only `self`, returns `Void` and can't throw or be `async`. It changes neither `self` nor a module-level value (`FFI011`): nothing in the code shows where it runs, so the code around it would not expect the change.
 
 A Fa body can show the order of destruction without a C library. Replacing `file` closes the first handle. Transferring the second one leaves `owner` responsible for its cleanup.
 

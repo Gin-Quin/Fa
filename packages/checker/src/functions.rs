@@ -992,12 +992,16 @@ impl<'tree> Checker<'tree> {
 			};
 			Some(self.with_entry_defaults(function, &defaults))
 		});
+		let declaration = &self.functions[function];
+		// Nothing shows where a destructor runs, so it changes nothing that the code around it
+		// knows.
 		if name == "destroy"
-			&& self.functions[function].owner.is_some()
-			&& checked.as_ref().is_some_and(|f| {
-				f.result != Type::Void
-					|| f.body.errors != Type::Never
-					|| f.body.locals[0].writes_through
+			&& declaration.owner.is_some()
+			&& checked.as_ref().is_some_and(|function| {
+				let signature = declaration.signature.as_ref();
+				function.result != Type::Void
+					|| function.body.errors != Type::Never
+					|| signature.is_some_and(|s| !s.contract.access.changes_nothing())
 			}) {
 			self.bad_destructor(span);
 		}

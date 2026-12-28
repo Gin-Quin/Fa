@@ -1,0 +1,40 @@
+-- A task that is cancelled while it waits ends its blocks, also one that it would have stopped or
+-- given later.
+state count = 0
+async function never = () => { await std.time.sleep(10_000) }
+async function stops = () => {
+	state names = ["Ana", "Bob"]
+	let subscription = watch {
+		console.log("stops {count} {names}")
+
+		() => console.log("end of stops")
+	}
+	await Task.yield()
+	subscription.stop()
+}
+async function gives = (): Subscription => {
+	let pending = start never()
+	let subscription = watch {
+		console.log("gives {count}")
+
+		() => console.log("end of gives")
+	}
+	await pending
+	subscription
+}
+
+let stopped = start stops()
+let given = start gives()
+await Task.yield()
+stopped.cancel()
+given.cancel()
+console.log("cancelled")
+count = 1
+await Task.yield()
+console.log("end")
+-- prints: stops 0 ["Ana", "Bob"]
+-- prints: gives 0
+-- prints: end of stops
+-- prints: end of gives
+-- prints: cancelled
+-- prints: end

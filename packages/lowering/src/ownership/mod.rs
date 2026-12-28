@@ -216,10 +216,18 @@ fn value(statement: &Statement) -> Option<&Value> {
 	}
 }
 
+/// Whether the function can end during the call: it fails, or its task is cancelled while it waits.
+fn can_end(callee: Callee) -> bool {
+	match callee {
+		Callee::Function(_) | Callee::Indirect(_) => true,
+		Callee::Builtin(builtin) => builtin.is_async(),
+	}
+}
+
 impl Analysis<'_> {
 	/// A declaration followed unconditionally by its whole transfer has
 	/// no exit where cleanup runs. Split at joins, branches and calls
-	/// that could interrupt a sequence, including an uncaught failure.
+	/// that could interrupt a sequence, by a failure or a cancellation.
 	fn transferred(&self, decisions: &[Decisions]) -> Vec<bool> {
 		let mut result = vec![false; self.function.locals.len()];
 		let mut assigned = vec![false; result.len()];
@@ -238,9 +246,7 @@ impl Analysis<'_> {
 			let edges = self.flow.edges[i];
 			if edges.success != Some(i + 1)
 				|| edges.other.is_some()
-				|| step
-					.call()
-					.is_some_and(|call| !matches!(call.callee, Callee::Builtin(_)))
+				|| step.call().is_some_and(|call| can_end(call.callee))
 			{
 				start = i + 1;
 			}

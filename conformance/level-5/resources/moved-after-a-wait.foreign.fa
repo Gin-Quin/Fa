@@ -1,0 +1,32 @@
+-- A task that is cancelled while it waits destroys what it would have moved later.
+type Handle = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+async function never = () => { await std.time.sleep(10_000) }
+async function moves = (value: Integer) => {
+	let handle = Handle { value }
+	let kept = Handle { value = value + 1 }
+	if value == 1 {
+		await Task.yield()
+	} else {
+		await never()
+	}
+	let list = [handle]
+	console.log("not reached {list.length} {kept.value}")
+}
+async function waits = () => {
+	let pending = start never()
+	let handle = Handle { value = 5 }
+	await pending
+	let list = [handle]
+	console.log("not reached {list.length}")
+}
+
+let tasks = [start moves(1), start moves(3), start waits()]
+await Task.yield()
+for task in tasks { task.cancel() }
+console.log("end")
+-- prints: drop 2
+-- prints: drop 1
+-- prints: drop 4
+-- prints: drop 3
+-- prints: drop 5
+-- prints: end

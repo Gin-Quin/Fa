@@ -158,7 +158,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		if self.types.is_callback(value.value_type) {
 			for local in Code::of(body, &self.types, value).captures() {
-				let name = &body.locals[local.0 as usize].name;
+				let name = self.written_name(&body.locals[local.0 as usize]);
 				let message = format!(
 					"The function uses `{name}`, which a `watch` block could change while it waits. Make it use a copy (`copy {name}`)"
 				);

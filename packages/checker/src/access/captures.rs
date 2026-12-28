@@ -220,7 +220,7 @@ impl Checker<'_> {
 				continue;
 			}
 			for source in captures.iter().filter_map(|&source| body.local(source)) {
-				let (function, name) = (&state.name, &source.name);
+				let (function, name) = (&state.name, self.written_name(source));
 				let message = if source.kind == LocalKind::Derived {
 					format!(
 						"`{function}` is kept as a value, and can last longer than the `derived` value `{name}` that it reads. Declare `let value = {name}` before it, and read `value`"

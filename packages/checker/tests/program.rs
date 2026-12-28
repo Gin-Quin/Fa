@@ -302,6 +302,38 @@ fn a_misplaced_await_points_at_the_whole_expression() {
 }
 
 #[test]
+fn a_place_that_only_another_function_names_has_its_name() {
+	let kept = "\
+function _run = () => {
+	state items = [1]
+	derived size = items.length
+	function read = (): Integer => size
+	function _outer = () => {
+		function relay = (): Integer => read()
+		let _kept = [relay]
+	}
+}";
+	let waiting = "\
+async function _run = () => {
+	state items = [1]
+	state isEmpty = false
+	function clear = (): Subscription => watch { if isEmpty { items = [] } }
+	async function show = () => {
+		await Task.yield()
+		console.log(items)
+	}
+	async function _outer = () => {
+		let _block = clear()
+		await show()
+	}
+}";
+	for (source, name) in [(kept, "`size`"), (waiting, "`items`")] {
+		let (_, message) = pointed_text(source);
+		assert!(message.contains(name), "{message}");
+	}
+}
+
+#[test]
 fn an_integer_type_is_named_as_the_documentation_writes_it() {
 	let source = "let a: Int8 = 1\nlet b: Integer<min = 0> = 1\nlet c: UInt8<max = 100> = 1\nlet d: Int16<min = -32768> = 1\nconsole.log(a, b, c, d)\n";
 	for target in [Target::JavaScript, Target::Native] {

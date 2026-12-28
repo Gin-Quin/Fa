@@ -8,7 +8,7 @@ use crate::check::Checker;
 use crate::checked::{Integer, LocalId};
 use crate::facts::Side;
 use crate::intervals::Interval;
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::{Body, LocalKind, LocalState};
 
 impl<'tree> Checker<'tree> {
 	/// Resolve candidates in the enclosing lexical scope. Only reads in
@@ -169,6 +169,11 @@ impl<'tree> Checker<'tree> {
 				false,
 			)
 		})
+	}
+
+	/// The name in the source, also of a place that this code only gives to another function.
+	pub(crate) fn written_name(&self, state: &LocalState) -> &'tree str {
+		&self.tree.source[state.name_span.start..state.name_span.end]
 	}
 }
 

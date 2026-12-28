@@ -239,6 +239,12 @@ fn an_ownership_error_names_a_place_as_written() {
 			"function read = (table: Map<String, Array<Integer>>): Array<Integer> => table.get(\"a\") ?? []",
 			"`copy table[…]`",
 		),
+		(
+			"function read = (items: Array<Integer>): Array<Integer> => {\n\
+			\tderived doubled = items.map((item) => item * 2)\n\
+			\tmutable first = doubled\n\tfirst.push(0)\n\tdoubled\n}",
+			"`copy doubled`",
+		),
 	];
 	for (source, name) in cases {
 		let tree = parse(source);

@@ -1,0 +1,37 @@
+-- An observer follows a parameter that the call changes, whatever place the caller gives. It is a
+-- state place during the call.
+-- prints: 1 2
+-- prints: 2 3
+file "plain-arguments.fa"
+entry main
+
+function main(): Void {
+	local values: Array<Int53> = array(5)
+	call grow(borrow(values))
+	local state followed: Array<Int53> = array(5, 5)
+	call grow(borrow(followed))
+}
+
+function grow(mut values: Array<Int53>): Void {
+	local %0: Observer = observer()
+	local size: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(size, end)
+	local %1: Function<(): Boolean> = closure compute(borrow(values), borrow(size))
+	call observer.derive(size.observer, move(%1))
+	call observer.refresh(size.observer)
+	local before: Int53? = size.value
+	call array.push(values, 1)
+	call observer.refresh(size.observer)
+	call console.log(before, size.value)
+}
+
+function compute(values: Array<Int53>, mut size: { value: Int53?, observer: Observer }): Boolean {
+	local next: Int53 = length(values)
+	local changed: Boolean = not_equal(size.value, next)
+	size.value = next
+	return changed
+}
+
+function end(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}

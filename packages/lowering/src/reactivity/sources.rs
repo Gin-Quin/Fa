@@ -1,6 +1,7 @@
 //! Which places have a source, and which functions receive the source of a place of their caller.
 
 use std::cmp::max;
+use std::sync::Arc;
 
 use fa_ir::{
 	Builtin, Callee, Function, FunctionId, FunctionType, Kind, LocalId, ModuleId, Ownership,
@@ -42,6 +43,8 @@ struct Node {
 	change: Option<Reach>,
 	/// Whether something follows a change of the place.
 	is_live: bool,
+	/// Whether the function makes the source of its parameter when its caller gives none.
+	is_own: bool,
 }
 
 impl Node {
@@ -125,6 +128,11 @@ impl<'a> Sources<'a> {
 
 	pub fn has_source(&self, function: FunctionId, local: LocalId) -> bool {
 		self.nodes[self.local(function, local)].has_source()
+	}
+
+	/// Whether the function follows its parameter whatever the caller gives.
+	pub fn owns_source(&self, function: FunctionId, parameter: LocalId) -> bool {
+		self.nodes[self.local(function, parameter)].is_own
 	}
 
 	pub fn module_has_source(&self, module: ModuleId) -> bool {
@@ -225,14 +233,15 @@ impl<'a> Sources<'a> {
 				.for_each(|access| self.access(id, access, &mut edges));
 		}
 		until_settled(&edges, |edge| {
-			let level = edge.lend(self.nodes[edge.owner].level);
-			raise(&mut self.nodes[edge.name].level, level)
-		});
-		until_settled(&edges, |edge| {
 			let name = self.nodes[edge.name];
 			let owner = &mut self.nodes[edge.owner];
 			raise(&mut owner.read, edge.give_back(name.read))
 				| raise(&mut owner.change, edge.give_back(name.change))
+		});
+		self.own_parameters();
+		until_settled(&edges, |edge| {
+			let level = edge.lend(self.nodes[edge.owner].level);
+			raise(&mut self.nodes[edge.name].level, level)
 		});
 		for node in &mut self.nodes {
 			let follows =
@@ -246,14 +255,32 @@ impl<'a> Sources<'a> {
 		});
 	}
 
+	/// A parameter that an observer of the call reads and that the call changes is a place of its
+	/// own when the place of the caller has no source.
+	fn own_parameters(&mut self) {
+		let program = self.program;
+		let observes = observing(program);
+		let functions = program.functions.iter().zip(&self.functions);
+		for ((function, first), _) in functions.zip(observes).filter(|(_, observes)| *observes) {
+			for (parameter, node) in function.parameters().iter().zip(&mut self.nodes[*first..]) {
+				if parameter.ownership == Ownership::Mutable
+					&& !is_derived(&parameter.value_type)
+					&& node.read.is_some()
+					&& node.change.is_some()
+				{
+					node.level = Level::Full;
+					node.is_live = true;
+					node.is_own = true;
+				}
+			}
+		}
+	}
+
 	/// The locals that are places of their own.
 	fn own(&mut self, id: FunctionId) {
 		let function = self.program.function(id);
 		for (index, local) in (0..).zip(&function.locals) {
-			// The compiler computes a derived value again: nothing else changes it.
-			let is_derived = (local.value_type.fields())
-				.is_some_and(|fields| fields.iter().any(|f| f.value_type == Type::Observer));
-			if local.ownership == Ownership::Owned && !is_derived {
+			if local.ownership == Ownership::Owned && !is_derived(&local.value_type) {
 				self.root(id, LocalId(index));
 			}
 		}
@@ -332,6 +359,34 @@ impl<'a> Sources<'a> {
 			}
 		}
 	}
+}
+
+/// The compiler computes a derived value again: nothing else changes it.
+fn is_derived(ty: &Type) -> bool {
+	let mut fields = ty.fields().into_iter().flatten();
+	fields.any(|field| field.value_type == Type::Observer)
+}
+
+/// Which functions can declare an observer, themselves or through what they name.
+fn observing(program: &Program) -> Vec<bool> {
+	let declares = |function: &Arc<Function>| {
+		let mut statements = function.body.all_statements();
+		statements.any(|statement| observer_code(statement).is_some())
+	};
+	let mut observing: Vec<_> = program.functions.iter().map(declares).collect();
+	let mut is_settled = false;
+	while !is_settled {
+		is_settled = true;
+		for (index, function) in program.functions.iter().enumerate() {
+			let names_one =
+				|name: Reference| matches!(name, Reference::Function(id) if observing[id.index()]);
+			if !observing[index] && function.references().any(names_one) {
+				observing[index] = true;
+				is_settled = false;
+			}
+		}
+	}
+	observing
 }
 
 /// Raises the value when the other one is greater, and says whether it did.

@@ -68,6 +68,9 @@ impl<'a> Writer<'a> {
 					self.declare(handle, Value::Source(None));
 				} else if is_parameter {
 					parameters.push(handle);
+					if self.sources.owns_source(self.id, local) {
+						self.handles[local.index()] = Some(self.own_source(handle));
+					}
 				}
 			}
 			if is_parameter {
@@ -93,6 +96,25 @@ impl<'a> Writer<'a> {
 		};
 		written.order_locals(parameters);
 		written
+	}
+
+	/// The source that the caller gives, or a new one.
+	fn own_source(&mut self, given: LocalId) -> LocalId {
+		let path = SourcePath {
+			source: given.into(),
+			steps: Vec::new(),
+		};
+		let own = self.temporary(optional_source(), Value::Source(Some(path)));
+		let is_absent = Value::Is(Operand::Place(own.into()), Type::None);
+		let is_absent = self.temporary(Type::Boolean, is_absent);
+		let make = |writer: &mut Self| {
+			writer.statements.push(Statement::Assign {
+				place: own.into(),
+				value: Value::Source(None),
+			});
+		};
+		self.when(is_absent, make, |_| {});
+		own
 	}
 
 	/// The local for the source of this one.

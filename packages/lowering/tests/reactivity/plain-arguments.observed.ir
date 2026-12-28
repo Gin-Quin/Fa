@@ -1,0 +1,44 @@
+file "plain-arguments.fa"
+entry main
+
+function main(): Void {
+	local values: Array<Int53> = array(5)
+	call grow(none, borrow(values))
+	local %followed: Source = source()
+	local state followed: Array<Int53> = array(5, 5)
+	call grow(%followed, borrow(followed))
+}
+
+function grow(%values: Source?, mut values: Array<Int53>): Void {
+	local %6: Source? = source(%values)
+	local %7: Boolean = is(%6, None)
+	if %7 {
+		%6 = source()
+	}
+	local %0: Observer = observer()
+	local size: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(size, end)
+	local %8: Source? = source(%6)
+	local %1: Function<(): Boolean> = closure compute(move(%8), borrow(values), borrow(size))
+	call observer.derive(size.observer, move(%1))
+	call observer.refresh(size.observer)
+	local before: Int53? = size.value
+	local %9: Int53 = length(values)
+	change(%6, length)
+	change(%6, items, item(%9))
+	call array.push(values, 1)
+	call observer.refresh(size.observer)
+	call console.log(before, size.value)
+}
+
+function compute(%values: Source?, values: Array<Int53>, mut size: { value: Int53?, observer: Observer }): Boolean {
+	read(%values, length)
+	local next: Int53 = length(values)
+	local changed: Boolean = not_equal(size.value, next)
+	size.value = next
+	return changed
+}
+
+function end(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}

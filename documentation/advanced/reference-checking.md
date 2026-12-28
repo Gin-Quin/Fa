@@ -306,7 +306,23 @@ The declared effects are still checked: `befriend` declares `mutates person.best
 
 A function can also change a value by its own name, when it captures it or finds it in the module. If it clears `values`, it cannot borrow `values` as an argument in the same call. A callback given to that call can read `values`, because both use the same name. The callback must account for the change. For example, it must handle a missing element even if the index was in range before the call.
 
-A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument nor a module-level value the callee uses: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
+A function given to a call counts the other way too: the places it changes through what it captures are changed by the call, since the callee may run it while it uses its other arguments. They must not overlap another argument: `runWith(items, () => items.push(4))` is an error when `runWith` also takes `items`; change `items` after the call instead.
+
+The callee may use a module-level value that the function given changes. It is then checked with these changes at each place where it runs this function: a loop over the value can't contain that place (`E-LOOP-4`), a reference taken before it can't be used after it (`REF001`), and what was known of the value has to be tested again.
+
+```fa
+mutable names = ["Ana", "Bao"]
+
+function run = (action: () => Void) => {
+	if names.length > 0 {
+		action()
+		console.log(names[0]) -- error, `action` can clear `names`
+	}
+	console.log(names.length) -- valid
+}
+
+run(() => names.clear())
+```
 
 While a call changes a place through an argument, the code it runs reaches that place only through the parameter: the callee and every function given to the call must not use it by another name, whether they name it, capture it, or call a function that does (an engine may work on a copy of the argument during the call, as JavaScript doesn't). Reading only its length counts too:
 
@@ -350,7 +366,7 @@ function runAll = (handlers: Array<Show>) mutates named => {
 }
 ```
 
-A module-level [`state`](/advanced/reactivity) value is a module-level value here, and a callee that reads a `derived` value reads the `state` values it reads: `run(() => names.clear())` is an error when `run` reads `names`, or a `derived` value computed from `names`. A `derived` value given as an argument counts as the `state` values it reads too: `walk(long)` is an error when `walk` changes `names`. This includes a part borrowed through a `when … as` binding, such as a string from a field. A binding that loads a number keeps no reference. A union such as `Integer | Boolean` still borrows its storage. A plain local copied by a `derived` declaration is independent of its snapshot. The same holds for a `derived` value declared in a function, over the `state` values of that function it reads: `walk(short, values)` is an error when `walk` changes its second parameter while it reads its first, and so is a local function reading `short` given a function that changes `values`.
+A module-level [`state`](/advanced/reactivity) value is a module-level value here, and a callee that reads a `derived` value reads the `state` values it reads: with `run(() => names.clear())`, a loop of `run` over `names`, or over a `derived` value computed from `names`, can't run the function that it receives. A `derived` value given as an argument counts as the `state` values it reads too: `walk(long)` is an error when `walk` changes `names`. This includes a part borrowed through a `when … as` binding, such as a string from a field. A binding that loads a number keeps no reference. A union such as `Integer | Boolean` still borrows its storage. A plain local copied by a `derived` declaration is independent of its snapshot. The same holds for a `derived` value declared in a function, over the `state` values of that function it reads: `walk(short, values)` is an error when `walk` changes its second parameter while it reads its first, and so is a local function reading `short` given a function that changes `values`.
 
 A named callback and a lambda follow the same rule for borrowed captures. If the callee can change a cached result before the callback reads a borrowed part, copy that part first. This check also includes private module values reached through calls in other files and the methods selected for a generic constraint. Every method supplied for that constraint counts, even when the body never calls it. Other methods on the type do not count. A callback that can receive a module-level `let` cannot mutate it through its parameter. If several callbacks accept the same type, the checker assumes each can receive the values lent to any of them.
 

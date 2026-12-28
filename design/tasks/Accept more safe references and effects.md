@@ -29,3 +29,4 @@ The checker refuses these programs although they are safe. Each one has a short 
 | `(try picker?.pick(handles))?.name`, where `pick` returns a `Handle in handles` and `Handle` has a destructor. The optional call gives a value, not a place. | `MEM003` | Test `picker is not none`, then use the call. |
 | `function add = () mutates folder.value`, where `value.fa` holds `export mutable`. An effect names a value of its own file or an alias. | `EFF008` | `use value = folder.value`, then `mutates value`. |
 | `run(() => work())`, where `run` is `<E: Error>(action: () => Void throws E) throws E` and `work` cannot fail. Nothing gives a type to `E`, and `Never` is refused there. | `GN015` | Give an error type, `run<Failure>(…)`, and handle it. |
+| `let tasks = shelf.tasks` while a `watch` block or a started block reads `shelf.count`. This code uses the whole value that it names. | `MEM002`, or `REF013` with a task | `let count = shelf.count` before the block. |

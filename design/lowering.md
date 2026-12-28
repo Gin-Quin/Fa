@@ -434,9 +434,76 @@ The pass also follows the functions given to a parameter that [declares no error
 
 The errors stand at the statement that conflicts, with a note at the start of the task. The sites of the statements come from the notes of the builder. A function that came from an earlier build or from another part of the build has none: the pass then answers with an empty list, and the [driver](../packages/driver/src/project.rs) checks everything again to place the error.
 
+### Reactivity pass
+
+The [reactivity pass](../packages/lowering/src/reactivity.rs) runs last, on the whole program. It adds the [sources](intermediate-representation.md#36-reactivity) of the places that an observer can follow, what each observer reads and what the program changes. An engine then runs these statements and guesses nothing. A program without an observer skips the pass.
+
+**Places.** A place has one source, in a local just before it. A path of steps leads from there to each part, so an object never holds a source.
+
+| Place | What an observer can follow |
+| --- | --- |
+| A local with `state` | All of it |
+| Another local whose type has `state` fields | These fields, and the values that hold them: `todos` when `todos[0].done` is a `state` field, but not `todos.length` |
+| A parameter that is no copy | What the place of the caller allows |
+| A parameter that the function changes and that an observer of the call reads | All of it. It behaves as a `state` value during the call: the function makes a source when the caller gives none. |
+| A value of a module | What the local that it comes from allows. Its source is another value of the module. |
+| A derived value | Nothing: the engine knows its readers |
+
+**Names.** A name with a fixed path stands for this path from its owner. One that moves, or that goes through a variable index, has a [handle](../packages/lowering/tests/reactivity/names.observed.ir) of its own. A function receives the handle of a place in a parameter just before it. The call gives `none` for a [plain place](../packages/lowering/tests/reactivity/plain-arguments.observed.ir). Each function has one version, and all the functions of one type receive the same handles.
+
+**Who has a source.** The pass draws an edge from each place to the names that a statement or a call gives it, then follows the edges until nothing moves:
+
+1. Upwards, which parts the names read for an observer, and which ones they change. Only the functions that the code of an observer can reach read for it.
+2. Downwards, which parts of the place are reactive.
+3. Downwards, whether the place is both read and changed. A constant `state` value costs nothing.
+
+**Reads.** `read` stands before the statement that looks at the part, once until the part can be another one.
+
+| The code | It reads |
+| --- | --- |
+| Uses a value or a field | This value or this field |
+| Uses `names.length` | `length` |
+| Tests an index, or searches a key | Whether this item is there: `present` |
+| Tests `is none`, or the kind of a value | `present` |
+| Goes over a collection, or gives it to a built-in | The whole collection |
+
+**Changes.** An assignment of a number, a text, a Boolean or a choice between these compares first, and an equal value changes nothing.
+
+| The code | It changes |
+| --- | --- |
+| Assigns a place | This place |
+| `push`, `pop` | `length` and the last item. An empty `pop` changes nothing. |
+| `swap` | The two items |
+| `sort`, `reverse` | `items` |
+| `insert`, `delete`, `take` | `length` and `items` |
+| Puts an entry in a table | The value of the entry, or `length` and the item when it is new |
+| Removes an entry | `length` and the item |
+
+**Coarse parts.** An observer can run once too often there, and never misses a change:
+
+- A part that no path names stands for its whole owner. This is what a [function that returns a reference](../packages/lowering/tests/reactivity/unknown-places.observed.ir) gives, or a slice, or a key that is neither an integer nor a text.
+- A function that receives such a part gets `none`. The caller tells the changes, before and after the call. An observer that the function declares does not follow the part, nor does one follow a task that changes it after the call.
+- A function that receives `state` places, and also plain ones that have `state` fields, follows every part of both.
+
+**Incremental builds.** What a caller gives can change without a change of the function. So a lowered program [keeps its form before the pass](../packages/lowering/src/assembly.rs), from which the next build takes its functions. A function that the pass writes as in the earlier build is the same object, so the engines reuse their work.
+
+#### Blocks that change what they read
+
+A [check](../packages/lowering/src/reactivity/conflicts.rs) before the pass refuses them (`REA003`). It follows the code of each `watch` block through the functions that it calls, with the place or the function that each parameter stands for.
+
+- The code of a derived value that the block reads counts for its reads.
+- The cleanup function counts for its changes, and so does another block that the run declares.
+- What the run creates does not count, nor what a task that it starts does later.
+
+Two uses conflict when the parts can be the same: two items, unless their indices are different constants, but not an item and `length`. To replace an item does not change whether there is one.
+
+The check says nothing where it does not know which function a value holds, such as one stored in an object. It enters each function at most 16 times for one block, so its cost is bounded by the code that the block reaches. A missed error does no harm: a run [never puts its own observer out of date](intermediate-representation.md#observers).
+
 ## 6. Tests
 
 A test is a Fa program and the IR text expected for it, for one target. The program reports no diagnostic but the ones it announces, like `-- warning: W-DO-2` on a statement never reached. The harness also checks that every result passes the validator, on every program the checker accepts in its own cases and in the [conformance programs](../conformance/README.md).
+
+A test of the reactivity pass is an [IR program without sources](../packages/lowering/tests/reactivity/) and the text expected after the pass. Its comments say what the program prints when it runs with its sources.
 
 ## 7. Decisions
 

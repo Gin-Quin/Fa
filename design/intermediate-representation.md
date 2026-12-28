@@ -829,7 +829,7 @@ The entry of a map is a pair, so its value is the field `"1"` of the item.
 
 **The code that runs reads for one observer**, through every call. A refresh or an `observer.watch` inside it reads for the inner observer until it ends. The cleanup function, the destructors that a cancellation runs and the turn of another task read for nobody.
 
-**A run never puts its own observer out of date.** The checker refuses a block that changes what it reads (`REA003`), so such a change is one of a value that exists only during the run, which a new run would create again. The cleanup function of an observer declared during a run belongs to this run: what it changes does not put the observer of the run out of date.
+**A run never puts its own observer out of date.** The [lowering](lowering.md#blocks-that-change-what-they-read) refuses a block that changes what it reads (`REA003`), where it can see the change. Most of the others are changes of a value that exists only during the run, which a new run would create again. The cleanup function of an observer declared during a run belongs to this run: what it changes does not put the observer of the run out of date.
 
 `observer.end` ends an observer, once:
 

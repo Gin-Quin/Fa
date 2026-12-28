@@ -35,6 +35,11 @@ impl Builder<'_> {
 		let context = self.context;
 		let inputs = context.functions[function.0 as usize].inputs();
 		let inputs = inputs.zip(captures).map(|(input, capture)| {
+			if let ExpressionKind::Local(local) = capture.kind
+				&& input.is_derived
+			{
+				return self.followed(local);
+			}
 			let place = self.project(capture, Projection::Place);
 			if input.writes_through {
 				Operand::Borrow(place)

@@ -13,7 +13,7 @@ use fa_operations::turns::WAITS;
 use crate::arrays::POSITION;
 use crate::calls::Ending;
 use crate::closures::Capture;
-use crate::convention::{Convention, Slots};
+use crate::convention::{Convention, Slots, passing};
 use crate::coroutines::frame;
 use crate::function::{Body, write_body};
 use crate::integers::{Bounded, Operation};
@@ -62,7 +62,8 @@ impl<'a> Body<'_, 'a> {
 		let (mut arguments, mut captures) = (Vec::new(), Vec::new());
 		for (operand, parameter) in start.arguments.iter().zip(function.parameters()) {
 			let value_type = &parameter.value_type;
-			let is_mutable = parameter.ownership == Ownership::Mutable;
+			let ownership = passing(parameter.ownership, parameter.is_followed, value_type);
+			let is_mutable = ownership == Ownership::Mutable;
 			captures.push(match operand {
 				_ if !is_mutable && Layout::of(value_type).scalar.is_some() => {
 					arguments.push(self.take(operand, value_type)?);
@@ -325,7 +326,8 @@ impl Writer<'_, '_> {
 		received: &mut Vec<Word>,
 		endings: &mut Vec<Ending<'t>>,
 	) -> Result<Word> {
-		let (ownership, value_type) = (parameter.ownership, &parameter.value_type);
+		let value_type = &parameter.value_type;
+		let ownership = passing(parameter.ownership, parameter.is_followed, value_type);
 		let mut receive = |machine| {
 			let argument = Word::new(machine, Convention::argument(received.len()));
 			received.push(argument.clone());

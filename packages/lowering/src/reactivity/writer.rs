@@ -76,7 +76,7 @@ impl<'a> Writer<'a> {
 				}
 			}
 			if is_parameter {
-				self.locals[local.index()].is_followed = self.sources.is_followed(self.id, local);
+				self.locals[local.index()].is_followed |= self.sources.is_followed(self.id, local);
 				parameters.push(local);
 			}
 		}

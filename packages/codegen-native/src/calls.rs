@@ -2,7 +2,7 @@
 
 use fa_ir::{Builtin, Call, Callee, FunctionId, LocalId, Operand, Ownership, Type};
 
-use crate::convention::{Convention, Return, Slots};
+use crate::convention::{Convention, Return, Slots, passing};
 use crate::function::Body;
 use crate::layout::Layout;
 use crate::llvm::{BOOLEAN, Machine, Word};
@@ -70,7 +70,11 @@ impl<'a> Body<'_, 'a> {
 					environment: Word::null(),
 					parameters: parameters
 						.map(|local| Expected {
-							ownership: local.ownership,
+							ownership: passing(
+								local.ownership,
+								local.is_followed,
+								&local.value_type,
+							),
 							value_type: &local.value_type,
 							is_followed: local.is_followed,
 						})
@@ -89,7 +93,11 @@ impl<'a> Body<'_, 'a> {
 					environment,
 					parameters: parameters
 						.map(|parameter| Expected {
-							ownership: parameter.ownership,
+							ownership: passing(
+								parameter.ownership,
+								parameter.is_followed,
+								&parameter.value_type,
+							),
 							value_type: &parameter.value_type,
 							is_followed: parameter.is_followed,
 						})

@@ -123,6 +123,7 @@ impl<'a> Code<'a> {
 		let shared = parameters.filter(|(_, parameter)| {
 			parameter.ownership != Ownership::Owned && !parameter.value_type.is_immediate()
 				|| parameter.ownership == Ownership::Mutable
+				|| parameter.is_followed
 		});
 		code.shared.extend(shared.map(|(local, _)| local));
 		for statement in function.body.all_statements() {

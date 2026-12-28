@@ -468,11 +468,12 @@ impl Builder<'_> {
 		}
 		self.lend_from(
 			id,
-			match source.is_place() {
+			match source.writes_through || source.is_derived {
 				true => fa_ir::Ownership::Mutable,
 				false => fa_ir::Ownership::Borrowed,
 			},
 		);
+		self.locals[id.index()].is_followed = source.is_followed;
 		id
 	}
 
@@ -845,22 +846,9 @@ impl Builder<'_> {
 		use checked::Statement::*;
 		match statement {
 			Reuse { local, value } => {
-				if !matches!(value.kind, ExpressionKind::None)
-					&& self.project_reference(*local, value, true)
-				{
-					return;
-				}
-				let local = self.binding(*local).local;
-				if matches!(value.kind, ExpressionKind::None) {
-					self.emit(Statement::ClearReference(local));
-				} else {
-					let (place, guard) = self.reference(value);
-					self.emit(Statement::Reborrow {
-						local,
-						place,
-						guard,
-					});
-				}
+				let previous = self.notes.enter(self.context.types, value);
+				self.reuse(*local, value);
+				self.notes.leave(previous);
 			}
 			Borrow { local, value } => {
 				if self.project_reference(*local, value, false) {
@@ -940,6 +928,25 @@ impl Builder<'_> {
 				span,
 			} => self.assertion(condition, text, self.context.location(*span)),
 		}
+	}
+
+	/// Gives another place to a reference.
+	fn reuse(&mut self, local: checked::LocalId, value: &Expression) {
+		let is_cleared = matches!(value.kind, ExpressionKind::None);
+		if !is_cleared && self.project_reference(local, value, true) {
+			return;
+		}
+		let local = self.binding(local).local;
+		if is_cleared {
+			self.emit(Statement::ClearReference(local));
+			return;
+		}
+		let (place, guard) = self.reference(value);
+		self.emit(Statement::Reborrow {
+			local,
+			place,
+			guard,
+		});
 	}
 
 	fn return_value(&mut self, expression: Option<&Expression>) {

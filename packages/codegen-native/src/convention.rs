@@ -52,7 +52,10 @@ impl Convention {
 			is_crossed,
 			waits: function.is_async,
 			parameters: parameters
-				.map(|local| parameter(local.ownership, &local.value_type))
+				.map(|local| {
+					let ownership = passing(local.ownership, local.is_followed, &local.value_type);
+					parameter(ownership, &local.value_type)
+				})
 				.collect(),
 		}
 	}
@@ -80,7 +83,10 @@ impl Convention {
 			is_crossed: true,
 			waits: signature.is_async,
 			parameters: parameters
-				.map(|given| parameter(given.ownership, &given.value_type))
+				.map(|given| {
+					let ownership = passing(given.ownership, given.is_followed, &given.value_type);
+					parameter(ownership, &given.value_type)
+				})
 				.collect(),
 		}
 	}
@@ -161,6 +167,15 @@ impl Return {
 			Some(machine) if !fails => Self::Register(machine),
 			_ => Self::Slot,
 		}
+	}
+}
+
+/// How a function receives a parameter. A number or a text that an observer reads after the call stays
+/// where the caller has it, as if the function changed it.
+pub fn passing(ownership: Ownership, is_followed: bool, value_type: &Type) -> Ownership {
+	match is_followed && value_type.is_scalar() {
+		true => Ownership::Mutable,
+		false => ownership,
 	}
 }
 

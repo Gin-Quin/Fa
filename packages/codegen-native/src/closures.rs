@@ -11,7 +11,7 @@ use fa_ir::{
 };
 
 use crate::calls::Ending;
-use crate::convention::{Convention, Return, Slots};
+use crate::convention::{Convention, Return, Slots, passing};
 use crate::coroutines;
 use crate::function::Body;
 use crate::layout::{Layout, field_offset};
@@ -263,7 +263,8 @@ impl Writer<'_, '_> {
 		mut place: Word,
 		endings: &mut Vec<Ending<'t>>,
 	) -> Result<Word> {
-		let (ownership, value_type) = (parameter.ownership, &parameter.value_type);
+		let value_type = &parameter.value_type;
+		let ownership = passing(parameter.ownership, parameter.is_followed, value_type);
 		if let Capture::Place(stored) = capture {
 			let address = self.load(Machine::Pointer, &place);
 			place = self.lend_argument(address, stored, (ownership, value_type), endings)?;

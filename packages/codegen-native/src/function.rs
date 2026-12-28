@@ -9,7 +9,7 @@ use fa_ir::{
 
 use crate::calls::Ending;
 use crate::cleanup::Lives;
-use crate::convention::{Convention, Return};
+use crate::convention::{Convention, Return, passing};
 use crate::coroutines;
 use crate::layout::Layout;
 use crate::llvm::{Label, Word};
@@ -111,16 +111,14 @@ impl<'a> Body<'_, 'a> {
 			let layout = Layout::of(value_type);
 			let argument = Convention::argument(index);
 			let mut slot = Word::pointer(&argument);
-			if let (Some(machine), true) =
-				(layout.scalar, parameter.ownership != Ownership::Mutable)
-			{
+			let ownership = passing(parameter.ownership, parameter.is_followed, value_type);
+			if let (Some(machine), true) = (layout.scalar, ownership != Ownership::Mutable) {
 				slot = self.reserve(local);
 				self.writer.store(&Word::new(machine, argument), &slot);
 			}
 			let lent = layout.managed || layout.scalar.is_none();
-			let rebound = parameter.ownership == Ownership::Borrowed
-				&& lent
-				&& rebinds(&self.function.body, local);
+			let rebound =
+				ownership == Ownership::Borrowed && lent && rebinds(&self.function.body, local);
 			if rebound {
 				let copy = self.writer.temporary(value_type);
 				(self.writer).transfer(Transfer::Copy, value_type, &slot, value_type, &copy)?;

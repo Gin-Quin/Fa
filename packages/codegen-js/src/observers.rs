@@ -10,6 +10,7 @@ use crate::tasks;
 pub enum Helper {
 	Source,
 	Part,
+	Among,
 	Key,
 	IsObserver,
 	Read,
@@ -25,8 +26,10 @@ pub enum Helper {
 /// What decides the lines of the helpers.
 #[derive(Clone, Copy, Default)]
 pub struct Uses {
-	/// A path has steps.
+	/// A path has steps, or a source can stand for a part.
 	pub parts: bool,
+	/// A source stands for other ones.
+	pub among: bool,
 	pub observers: bool,
 	pub derived: bool,
 	pub watch: bool,
@@ -37,8 +40,10 @@ pub struct Uses {
 
 impl Uses {
 	pub fn of(called: &BTreeSet<Helper>, parts: bool, runtime: &BTreeSet<tasks::Helper>) -> Self {
+		let among = called.contains(&Helper::Among);
 		Self {
-			parts,
+			parts: parts || among,
+			among,
 			observers: called.contains(&Helper::Observer),
 			derived: called.contains(&Helper::Derive),
 			watch: called.contains(&Helper::Watch),
@@ -73,6 +78,7 @@ impl Uses {
 	fn has(self, name: &str) -> bool {
 		match name {
 			"parts" => self.parts,
+			"among" => self.among,
 			"observers" => self.observers,
 			// Without any observer, a change still needs one of the two texts.
 			"derived" => self.derived || !self.watch,
@@ -126,9 +132,10 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 }
 
 /// The helpers of [`Helper`], then the others.
-const HELPERS: [(&str, &str); 25] = [
+const HELPERS: [(&str, &str); 26] = [
 	("$source", SOURCE),
 	("$part", PART),
+	("$among", AMONG),
 	("$key", KEY),
 	("$isObserver", IS_OBSERVER),
 	("$read", READ),
@@ -168,6 +175,14 @@ const PART: &str = "function $part(source, ...steps) {
 }
 ";
 
+// The sources of `places` are never of this kind themselves.
+const AMONG: &str = "function $among(...sources) {
+	sources = sources.filter(source => source !== undefined);
+	const places = new Set(sources.flatMap(source => $root(source, []).places ?? [source]));
+	return places.size === 0 ? $source() : { places: [...places] };
+}
+";
+
 // The same item can be written with a number or with a bigint, which a map tells apart.
 const KEY: &str = "function $key(position) {
 	const number = Number(position);
@@ -181,6 +196,7 @@ const READ: &str = "[parts]function $read(source, ...steps) {
 	const reader = $observers.current?.reader;
 	if (reader === undefined || source === undefined) return;
 [parts]	const root = $root(source, steps);
+[among]	if (root.places !== undefined) return root.places.forEach(place => $read(place));
 [parts]	let node = root.node ??= $node();
 [parts]	while (steps.length > 0 && node.readers.get(reader) !== reader.dependencies) {
 [parts]		const step = steps.pop();
@@ -196,7 +212,10 @@ const READ: &str = "[parts]function $read(source, ...steps) {
 const CHANGE: &str = "[parts]function $change(source, ...steps) {
 [no parts]function $change(source) {
 [parts]	if (source === undefined) return;
-[parts]	let { node } = $root(source, steps);
+[parts][no among]	let { node } = $root(source, steps);
+[among]	const root = $root(source, steps);
+[among]	if (root.places !== undefined) return root.places.forEach(place => $change(place));
+[among]	let { node } = root;
 [parts]	while (node !== undefined && steps.length > 0) {
 [parts]		$outdate(node);
 [parts]		node = node.parts.get(steps.pop());

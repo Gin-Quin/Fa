@@ -9,7 +9,7 @@ use fa_ir::{
 use fa_parallel::{BATCH, in_parallel};
 use rustc_hash::FxHashMap as HashMap;
 
-use super::parts::{Access, Code, Part, Reach, Receiver};
+use super::parts::{Access, Code, Part, Reach, Receiver, is_name, selections};
 
 /// Which parts of a place an observer can follow.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,6 +44,10 @@ struct Node {
 	is_live: bool,
 	/// Whether the function makes the source of its parameter when its caller gives none.
 	is_own: bool,
+	/// Whether an observer can look at the place of the parameter after the call.
+	is_followed: bool,
+	/// Whether the parameter is the place where a computation stores its `derived` value.
+	is_derived: bool,
 }
 
 impl Node {
@@ -111,7 +115,10 @@ pub(super) struct Sources<'a> {
 
 impl<'a> Sources<'a> {
 	pub fn new(program: &'a Program) -> Self {
-		let codes = each_function(program, |function| Code::new(program, function));
+		let selections = selections(program);
+		let codes = each_function(program, |function| {
+			Code::new(program, function, &selections)
+		});
 		let mut nodes = 0;
 		let mut functions = Vec::with_capacity(codes.len());
 		for function in &program.functions {
@@ -144,13 +151,13 @@ impl<'a> Sources<'a> {
 		self.nodes[self.local(function, local)].has_source()
 	}
 
-	/// Whether the function has a source, or gives one.
+	/// Whether the function has a source, gives one, or follows a parameter.
 	pub fn uses_source(&self, id: FunctionId) -> bool {
 		let has_source = |id: FunctionId, count: usize| {
 			let first = self.functions[id.index()];
 			self.nodes[first..first + count]
 				.iter()
-				.any(Node::has_source)
+				.any(|node| node.has_source() || node.is_followed)
 		};
 		let function = self.program.function(id);
 		let mut names = function.references();
@@ -168,20 +175,30 @@ impl<'a> Sources<'a> {
 		self.nodes[self.local(function, parameter)].is_own
 	}
 
+	/// Whether an observer that the call leaves can look at the place of the parameter.
+	pub fn is_followed(&self, function: FunctionId, parameter: LocalId) -> bool {
+		self.nodes[self.local(function, parameter)].is_followed
+	}
+
 	pub fn module_has_source(&self, module: ModuleId) -> bool {
 		self.nodes[self.modules + module.index()].has_source()
 	}
 
-	/// Whether a function receives a source through its type.
+	/// Whether the type of a function changes.
 	pub fn changes_signatures(&self) -> bool {
 		let first = self.modules + self.program.modules.len();
-		self.nodes[first..].iter().any(Node::has_source)
+		let mut nodes = self.nodes[first..].iter();
+		nodes.any(|node| node.has_source() || node.is_followed)
 	}
 
-	/// Whether the functions of this signature receive a source for the parameter.
-	pub fn signature_has_source(&self, signature: &FunctionType, parameter: usize) -> bool {
-		let first = self.signatures.get(&class(signature));
-		first.is_some_and(|first| self.nodes[first + parameter].has_source())
+	/// Whether the functions of this signature receive a source for the parameter, and whether an
+	/// observer can look at its place after the call.
+	pub fn of_signature(&self, signature: &FunctionType, parameter: usize) -> (bool, bool) {
+		let Some(first) = self.signatures.get(&class(signature)) else {
+			return (false, false);
+		};
+		let node = self.nodes[first + parameter];
+		(node.has_source(), node.is_followed)
 	}
 
 	fn local(&self, function: FunctionId, local: LocalId) -> usize {
@@ -272,6 +289,7 @@ impl<'a> Sources<'a> {
 				| raise(&mut owner.change, edge.give_back(name.change))
 		});
 		self.own_parameters();
+		self.follow_parameters();
 		until_settled(&mut edges, DOWN, |edge| {
 			let level = edge.lend(self.nodes[edge.owner].level);
 			raise(&mut self.nodes[edge.name].level, level)
@@ -297,7 +315,7 @@ impl<'a> Sources<'a> {
 		for ((function, first), _) in functions.zip(observes).filter(|(_, observes)| *observes) {
 			for (parameter, node) in function.parameters().iter().zip(&mut self.nodes[*first..]) {
 				if parameter.ownership == Ownership::Mutable
-					&& !is_derived(&parameter.value_type)
+					&& !node.is_derived
 					&& node.read.is_some()
 					&& node.change.is_some()
 				{
@@ -309,11 +327,53 @@ impl<'a> Sources<'a> {
 		}
 	}
 
+	/// The parameters that an observer reads, when the function can leave this observer to its
+	/// caller: in its result or in what it changes.
+	fn follow_parameters(&mut self) {
+		let mut closures = Vec::new();
+		for (function, &first) in self.program.functions.iter().zip(&self.functions) {
+			let parameters = function.parameters();
+			let mut nodes = parameters.iter().zip(&self.nodes[first..]);
+			if function.result.holds_observer()
+				|| nodes.any(|(parameter, node)| {
+					let is_changed = node.change.is_some() && !node.is_derived;
+					is_changed && parameter.value_type.holds_observer()
+				}) {
+				for (parameter, node) in parameters.iter().zip(&mut self.nodes[first..]) {
+					let is_followed = match parameter.ownership {
+						Ownership::Mutable => true,
+						Ownership::Borrowed => !parameter.value_type.is_scalar(),
+						_ => false,
+					};
+					node.is_followed = is_followed && node.read.is_some();
+				}
+			}
+			for statement in function.body.all_statements() {
+				if let Some((target, captured, signature)) = closure(function, statement) {
+					let ty = self.signatures[&class(signature)];
+					let own = self.functions[target.index()] + captured;
+					closures.extend((0..signature.parameters.len()).map(|i| (ty + i, own + i)));
+				}
+			}
+		}
+		// All the functions of one type receive the same thing.
+		let mut is_settled = false;
+		while !is_settled {
+			is_settled = true;
+			for &(ty, own) in &closures {
+				let is_followed = self.nodes[ty].is_followed || self.nodes[own].is_followed;
+				for node in [ty, own] {
+					is_settled &= !raise(&mut self.nodes[node].is_followed, is_followed);
+				}
+			}
+		}
+	}
+
 	/// The locals that are places of their own.
 	fn own(&mut self, id: FunctionId) {
 		let function = self.program.function(id);
 		for (index, local) in (0..).zip(&function.locals) {
-			if local.ownership == Ownership::Owned && !is_derived(&local.value_type) {
+			if !is_name(local.ownership, &local.value_type) {
 				self.root(id, LocalId(index));
 			}
 		}
@@ -331,8 +391,8 @@ impl<'a> Sources<'a> {
 		self.nodes[node].is_live = true;
 	}
 
-	/// The names that a function shares with the others: those of the modules, and the parameters
-	/// of its closures.
+	/// The names that a function shares with the others: those of the modules, of its `derived`
+	/// values, and the parameters of its closures.
 	fn name(&mut self, id: FunctionId, edges: &mut Vec<Edge>) {
 		let function = self.program.function(id);
 		let mut same = |owner, name| {
@@ -347,12 +407,20 @@ impl<'a> Sources<'a> {
 				let node = self.local(id, local);
 				self.nodes[node] = Node::default();
 				same(self.modules + module.index(), node);
+			} else if let Some((value, compute)) = derivation(statement) {
+				let node = self.local(id, value);
+				self.nodes[node] = Node::default();
+				// The computation stores the value in its last capture.
+				if let Some(compute) = self.codes[id.index()].closure(compute) {
+					let parameters = self.program.function(compute).parameter_count;
+					self.nodes[self.functions[compute.index()] + parameters - 1].is_derived = true;
+				}
 			} else if let Some((target, captured, signature)) = closure(function, statement) {
 				let first = self.signature(signature);
 				let remaining = self.functions[target.index()] + captured;
 				for (position, parameter) in signature.parameters.iter().enumerate() {
 					// The function that owns a value makes its source itself.
-					if parameter.ownership != Ownership::Owned {
+					if is_name(parameter.ownership, &parameter.value_type) {
 						same(first + position, remaining + position);
 						same(remaining + position, first + position);
 					}
@@ -375,16 +443,6 @@ impl<'a> Sources<'a> {
 		match access {
 			Access::Read(part) => self.read(id, &part),
 			Access::Store(part) => self.change(id, &part),
-			Access::Give(part, receiver) => {
-				let code = &self.codes[id.index()];
-				let (is_observed, can_change) = (code.is_observed, code.can_change(receiver));
-				if is_observed {
-					self.read(id, &part);
-				}
-				if can_change {
-					self.change(id, &part);
-				}
-			}
 			Access::Lend(part, receiver) => {
 				let name = match receiver {
 					Receiver::Alias(local) => self.local(id, local),
@@ -404,12 +462,6 @@ impl<'a> Sources<'a> {
 			}
 		}
 	}
-}
-
-/// The compiler computes a derived value again: nothing else changes it.
-fn is_derived(ty: &Type) -> bool {
-	let mut fields = ty.fields().into_iter().flatten();
-	fields.any(|field| field.value_type == Type::Observer)
 }
 
 /// Which functions have such a statement, themselves or through what they name.
@@ -504,6 +556,17 @@ fn closure<'a>(
 		return None;
 	};
 	Some((*closure, captures.len(), signature))
+}
+
+/// The local that keeps a `derived` value, and the one that holds the code that computes it.
+fn derivation(statement: &Statement) -> Option<(LocalId, LocalId)> {
+	let call = statement.call()?;
+	let (Callee::Builtin(Builtin::ObserverDerive), [observer, compute]) =
+		(call.callee, call.arguments.as_slice())
+	else {
+		return None;
+	};
+	Some((observer.place()?.local, compute.place()?.local))
 }
 
 /// The local that holds the code that the statement gives to an observer.

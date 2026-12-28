@@ -8,7 +8,7 @@ use fa_ir::{
 };
 
 use super::super::flow::Point;
-use super::code::{Closure, Root, Spot, handles, is_scalar};
+use super::code::{Closure, Root, Spot, handles};
 use super::uses::Changes;
 use super::walk::{Destination, State, Walk};
 use super::{Access, Loan, Loans, Problem, Refusal};
@@ -184,10 +184,10 @@ impl<'ir> Walk<'_, 'ir> {
 			loans.extend(match parameter.ownership {
 				Ownership::Owned => self.held(argument, state),
 				Ownership::Borrowed
-					if is_scalar(&parameter.value_type)
+					if parameter.value_type.is_scalar()
 						|| place
 							.and_then(|place| place.value_type(self.code.function))
-							.is_some_and(is_scalar) =>
+							.is_some_and(Type::is_scalar) =>
 				{
 					Loans::new()
 				}
@@ -361,8 +361,8 @@ impl<'ir> Walk<'_, 'ir> {
 		}
 	}
 
-	/// A function that the code does not know can give each argument to the task of its result,
-	/// and keep each task that it receives.
+	/// A function that the code does not know can give each argument to the task or to the observer
+	/// of its result, and keep each task that it receives.
 	fn unknown_call(
 		&mut self,
 		here: Point,
@@ -373,13 +373,19 @@ impl<'ir> Walk<'_, 'ir> {
 		let FunctionType {
 			parameters, result, ..
 		} = self.code.function.signature(function);
-		let gives_handle = handles(result) > 0
-			|| (parameters.iter()).any(|parameter| {
-				parameter.ownership == Ownership::Mutable && handles(&parameter.value_type) > 0
-			});
+		let changed = parameters.iter().filter_map(|parameter| {
+			(parameter.ownership == Ownership::Mutable).then_some(&parameter.value_type)
+		});
+		let holders = Vec::from_iter(iter::once(result).chain(changed));
+		let gives_handle = holders.iter().any(|ty| handles(ty) > 0);
+		let is_followed = !holders.iter().any(|ty| ty.holds_task());
 		let mut loans = Loans::new();
+		let used = match is_followed {
+			true => Changes::Followed,
+			false => Changes::None,
+		};
 		if gives_handle {
-			loans = self.lend(here, &Operand::Place(function.into()), Changes::None, state);
+			loans = self.lend(here, &Operand::Place(function.into()), used, state);
 		}
 		for (&argument, parameter) in arguments.iter().zip(parameters) {
 			if parameter.ownership == Ownership::Owned {
@@ -388,15 +394,12 @@ impl<'ir> Walk<'_, 'ir> {
 			} else if !gives_handle {
 				// Nothing uses the argument after the call.
 			} else if let Some(closure) = argument.place().and_then(|p| self.code.closure(p)) {
-				loans.extend(self.lend_closure(here, closure, (false, false), state));
-			} else {
-				let changes = match parameter.ownership {
-					Ownership::Mutable => Changes::All,
-					_ => Changes::None,
-				};
-				if changes == Changes::All || !is_scalar(&parameter.value_type) {
-					loans.extend(self.lend(here, argument, changes, state));
-				}
+				loans.extend(self.lend_closure(here, closure, (false, is_followed), state));
+			} else if parameter.ownership == Ownership::Mutable {
+				let changes = if is_followed { used } else { Changes::All };
+				loans.extend(self.lend(here, argument, changes, state));
+			} else if !parameter.value_type.is_scalar() {
+				loans.extend(self.lend(here, argument, used, state));
 			}
 			self.callback(here, argument, state);
 		}

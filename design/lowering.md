@@ -424,11 +424,11 @@ A task uses the places that its start lent to it until it ends. An observer does
 - **The state** before each statement gives, for each owner, the loans of the tasks that it can hold. A loan is a place with its fields, whether the task changes it, and the statement where it began. A task moves with its loans. A record or a collection adds up those of its parts.
 - **A task ends** when its owner is dropped or replaced, or when the code awaits or cancels it. A place that can hold several tasks keeps the loans of all of them, because one end does not say which task it was.
 - **A summary** describes each function to its callers: which arguments the tasks of its result use, which ones it leaves in a parameter or in a module value, and what it changes. The pass repeats each function until no summary grows, so recursive functions need no declaration.
-- **An unknown function**, called through a value, can keep every task that it receives and lend every argument to the task that it gives.
+- **An unknown function**, called through a value, can keep every task that it receives and lend every argument to the task that it gives. When its result holds observers and no task, these follow the arguments instead.
 - **A module value that a call gives to a task** can change under the other tasks, which this function does not see. The pass refuses it (`REF013`) when any function changes the value, once every summary is known. The entry runs once, so its own changes follow the order of its statements and only count for the functions.
 - **Two tasks can read the same place.** Two tasks that change it conflict, and so does one that changes what the other reads. The values of the modules that both change by name are the exception: each turn sees the current value.
 
-The points above hold for an observer too: its subscription is its owner, and the end of the subscription frees the places. A call that converts an argument to another type lends a copy that ends with the statement, so a function that gives back an observer of this argument is refused (`REA006`).
+The points above hold for an observer too: its subscription is its owner, and the end of the subscription frees the places. A call that converts an argument to another type lends a copy that ends with the statement, so a function that gives back an observer of this argument is refused (`REA006`). So does a call that gathers arguments: the native code copies them into an array, and back into their places at the end of the call. A function that waits and changes these items is therefore refused when an observer [follows one of them](../conformance/level-6/functions/variadic-errors.fa) (`REF013`), because the observer would read the old value of the place meanwhile.
 
 The pass also follows the functions given to a parameter that [declares no error](intermediate-representation.md#24-operands-and-constants). A failure crosses the functions in between and arrives at the call that gave the function, but a task has no such call. So a function that can fail is refused where [a task could call it](../packages/lowering/src/ownership/loans/callbacks.rs) (`E-ERR-3`).
 
@@ -447,9 +447,16 @@ The [reactivity pass](../packages/lowering/src/reactivity.rs) runs last, on the 
 | A parameter that is no copy | What the place of the caller allows |
 | A parameter that the function changes and that an observer of the call reads | All of it. It behaves as a `state` value during the call: the function makes a source when the caller gives none. |
 | A value of a module | What the local that it comes from allows. Its source is another value of the module. |
-| A derived value | Nothing: the engine knows its readers |
+| A derived value | Nothing: only its computation changes it, and the engine knows its readers |
 
 **Names.** A name with a fixed path stands for this path from its owner. One that moves, or that goes through a variable index, has a [handle](../packages/lowering/tests/reactivity/names.observed.ir) of its own. A function receives the handle of a place in a parameter just before it. The call gives `none` for a [plain place](../packages/lowering/tests/reactivity/plain-arguments.observed.ir). Each function has one version, and all the functions of one type receive the same handles.
+
+**Selections.** A [selection](intermediate-representation.md#references-returned-by-a-function) is a name like the others, and its handle goes with it.
+
+- One that a caller gives leads to a part of a parameter. When the function makes the source of this parameter itself, the handle [stands for both](../packages/lowering/tests/reactivity/selections.observed.ir).
+- One that a function returns leads to the part that this function selects, when it is always the same: `counter.count` for a [reference of a module](../packages/lowering/tests/reactivity/module-selections.observed.ir), `rows[0]` for a function that gives the first item. An index that the function computes means nothing to its caller, for whom the part is an unknown item.
+
+**Followed parameters.** A function can leave an observer in its result or in a parameter that it changes. The pass writes [`followed`](intermediate-representation.md#22-function) before each parameter that an observer reads and whose value has parts, in this function and in [all those of its type](../packages/lowering/tests/reactivity/followed-parameters.observed.ir). A number or a text is read at the call.
 
 **Who has a source.** The pass draws an edge from each place to the names that a statement or a call gives it, then follows the edges until nothing moves:
 
@@ -481,8 +488,8 @@ The [reactivity pass](../packages/lowering/src/reactivity.rs) runs last, on the 
 
 **Coarse parts.** An observer can run once too often there, and never misses a change:
 
-- A part that no path names stands for its whole owner. This is what a [function that returns a reference](../packages/lowering/tests/reactivity/unknown-places.observed.ir) gives, or a slice, or a key that is neither an integer nor a text.
-- A function that receives such a part gets `none`. The caller tells the changes, before and after the call. An observer that the function declares does not follow the part, nor does one follow a task that changes it after the call.
+- A part that no path names stands for the nearest part around it that has a path. This is what a [computed index](../packages/lowering/tests/reactivity/unknown-places.observed.ir) of a returned reference gives, or a slice, or a key that is neither an integer nor a text.
+- A function that receives such a part gets a [source among others](intermediate-representation.md#sources), and so does one that receives several places in a variadic parameter: a change of one item is a change of all these places.
 - A function that receives `state` places, and also plain ones that have `state` fields, follows every part of both.
 
 **Incremental builds.** What a caller gives can change without a change of the function. So a lowered program [keeps its form before the pass](../packages/lowering/src/assembly.rs), from which the next build takes its functions. A function that the pass writes as in the earlier build is the same object, so the engines reuse their work.

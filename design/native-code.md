@@ -200,6 +200,7 @@ The runtime keeps the state of a task: the innermost frame, how the task ended, 
 - The first `read` during a run, the first `source(path)` or the first `copy` writes the address of a new node there.
 - `change` tests the word in place, and calls the runtime only when there is a node.
 - A move keeps the word. A release gives the handle back.
+- `source_among` always makes a node, which holds the ones of its places.
 
 A path is an array of steps in the frame, each with its kind and the address of its name or of its integer. The runtime walks it as far as nodes exist. Names are compared by their bytes, since each unit has its own constants.
 
@@ -229,7 +230,7 @@ The [ownership pass](lowering.md#5-ownership) writes every copy, move and destru
 
 A `mut` parameter of another type receives a temporary too. The owner [takes its contents back](../conformance/ir/level-3/lent-changes.ir) when the call ends, whether it succeeds or fails, and keeps the fields that the parameter does not have. An array takes its items back one by one, because the checker refuses a change of its length through another item type. The [exclusive access](decisions.md#mutating-a-member-through-a-wider-union-parameter-2026-12-12) of the argument makes this temporary invisible.
 
-A [variadic parameter](../conformance/ir/level-3/gathered-items.ir) receives a temporary array. Each place lends its value to one item, and each item of a `spread` collection lends its own. When the call ends, the places of a `mut` parameter take their items back, then the block of the array is released. The number of items cannot change in between: the checker refuses it (`EFF016`).
+A [variadic parameter](../conformance/ir/level-3/gathered-items.ir) receives a temporary array. Each place lends its value to one item, and each item of a `spread` collection lends its own. When the call ends, the places of a `mut` parameter take their items back, then the block of the array is released. The number of items cannot change in between: the checker refuses it (`EFF016`). No observer looks at the places in between: the lowering [refuses it](lowering.md#loans-of-tasks-and-observers).
 
 ### Destructors
 

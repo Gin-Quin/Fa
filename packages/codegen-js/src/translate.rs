@@ -12,7 +12,7 @@ use fa_parallel::{BATCH, in_parallel};
 
 use crate::observers::Helper as Observed;
 use crate::tasks;
-use crate::tree::{self, Expression, Helper, Iteration, Operator, Read};
+use crate::tree::{self, Duration, Expression, Helper, Iteration, Operator, Read};
 
 pub fn module(program: &Program) -> tree::Module {
 	let entry = program.entry;
@@ -282,7 +282,6 @@ pub struct Marks {
 impl Marks {
 	pub fn of(function: &fa_ir::Function) -> Self {
 		let count = function.locals.len();
-		let is_mutable = |local: &fa_ir::Local| local.ownership == fa_ir::Ownership::Mutable;
 		let mut marks = Self {
 			changed: function.locals.iter().map(is_mutable).collect(),
 			returned: vec![false; count],
@@ -644,6 +643,10 @@ impl<'program> Translator<'program> {
 				Expression::Place(path.source.clone())
 			}
 			Value::Source(Some(path)) => self.observed(Observed::Part, path),
+			Value::SourceAmong(places) => {
+				let places = places.iter().cloned().map(Expression::Place);
+				self.observers(Observed::Among, places.collect())
+			}
 			Value::Start(start) => self.start(start, false),
 			Value::Is(operand, member) => {
 				let Operand::Place(place) = operand else {
@@ -679,30 +682,32 @@ impl<'program> Translator<'program> {
 			}
 			Value::Closure(id, captures) => {
 				self.calls.push(id.index());
-				let parameters = self.program.function(*id).parameters();
+				let function = self.program.function(*id);
+				let parameters = function.parameters();
 				let live = captures.iter().zip(parameters).any(|(arg, parameter)| {
 					matches!(arg, Operand::Borrow(_))
 						&& parameter.ownership == fa_ir::Ownership::Borrowed
+						&& !parameter.is_followed
 				});
 				let arguments = captures
 					.iter()
 					.zip(parameters)
 					.map(|(operand, parameter)| {
 						let ty = &parameter.value_type;
-						if let Operand::Borrow(place) = operand {
-							if parameter.ownership == fa_ir::Ownership::Borrowed {
-								return Expression::Lent(Box::new(self.argument(operand, ty)));
-							}
-							return Expression::Loan {
-								place: place.clone(),
-								target: ty.clone(),
+						let duration = duration(parameter.ownership, parameter.is_followed);
+						if matches!(operand, Operand::Borrow(_)) {
+							return match duration {
+								Some(_) => self.passed(operand, ty, duration),
+								None => Expression::Lent(Box::new(self.argument(operand, ty))),
 							};
 						}
-						let value = self.argument(operand, ty);
+						let mut value = self.argument(operand, ty);
 						if !matches!(operand, Operand::Move(_)) && ty.records().next().is_some() {
-							tree::copied(value, ty, false)
-						} else {
-							value
+							value = tree::copied(value, ty, false);
+						}
+						match duration {
+							Some(_) => Expression::Boxed(Box::new(value)),
+							None => value,
 						}
 					})
 					.collect();
@@ -1530,19 +1535,21 @@ impl<'program> Translator<'program> {
 		let (callee, arguments) = match call.callee {
 			Callee::Indirect(local) => {
 				self.may_exceed_limit = true;
-				let parameters = &self.function.signature(local).parameters;
+				let signature = self.function.signature(local);
+				let pass = |(operand, parameter): (&Operand, &fa_ir::Parameter)| {
+					let duration = duration(parameter.ownership, parameter.is_followed);
+					self.passed(operand, &parameter.value_type, duration)
+				};
 				let arguments = operands
 					.iter()
-					.zip(parameters)
-					.map(|(operand, parameter)| {
-						self.passed(operand, &parameter.value_type, parameter.ownership)
-					})
+					.zip(&signature.parameters)
+					.map(pass)
 					.collect();
 				(tree::Callee::Indirect(local), arguments)
 			}
 			Callee::Function(function) => {
 				self.calls.push(function.index());
-				let arguments = self.arguments(function, operands);
+				let arguments = self.arguments(function, operands, false);
 				(tree::Callee::Function(function), arguments)
 			}
 			Callee::Builtin(Builtin::Sleep) => {
@@ -1626,7 +1633,7 @@ impl<'program> Translator<'program> {
 		self.calls.push(start.function.index());
 		(self.calls).extend(start.destructor.iter().map(|destructor| destructor.index()));
 		Expression::Call {
-			arguments: self.arguments(start.function, &start.arguments),
+			arguments: self.arguments(start.function, &start.arguments, true),
 			callee: tree::Callee::Start {
 				function: start.function,
 				destructor: start.destructor,
@@ -1635,12 +1642,19 @@ impl<'program> Translator<'program> {
 		}
 	}
 
-	fn arguments(&self, function: FunctionId, operands: &[Operand]) -> Vec<Expression> {
-		let parameters = &self.program.function(function).locals;
+	fn arguments(
+		&self,
+		function: FunctionId,
+		operands: &[Operand],
+		is_task: bool,
+	) -> Vec<Expression> {
+		let function = self.program.function(function);
 		let pass = |(operand, parameter): (&Operand, &fa_ir::Local)| {
-			self.passed(operand, &parameter.value_type, parameter.ownership)
+			let lasts = parameter.is_followed || is_task && is_mutable(parameter);
+			let duration = duration(parameter.ownership, lasts);
+			self.passed(operand, &parameter.value_type, duration)
 		};
-		operands.iter().zip(parameters).map(pass).collect()
+		operands.iter().zip(&function.locals).map(pass).collect()
 	}
 
 	fn console_argument(&self, operand: &Operand) -> Expression {
@@ -1698,20 +1712,22 @@ impl<'program> Translator<'program> {
 		}
 	}
 
-	fn passed(&self, operand: &Operand, target: &Type, ownership: fa_ir::Ownership) -> Expression {
-		let mutable = ownership == fa_ir::Ownership::Mutable;
-		match operand {
-			Operand::Gather(parts) => Expression::Gather {
+	/// The callee receives a place when it uses one for this duration, and a value otherwise.
+	fn passed(&self, operand: &Operand, target: &Type, duration: Option<Duration>) -> Expression {
+		match (operand, duration) {
+			(Operand::Gather(parts), _) => Expression::Gather {
 				parts: parts.clone(),
 				item: target.sequence_item().expect("variadic items").clone(),
-				mutable,
+				mutable: duration.is_some(),
 			},
-			Operand::Forward(place) => Expression::Forward(place.clone()),
-			_ if mutable => Expression::Loan {
-				place: operand.place().expect("mutable place").clone(),
+			(Operand::Forward(place), _) => Expression::Forward(place.clone()),
+			(Operand::Borrow(place) | Operand::Place(place), Some(duration)) => Expression::Loan {
+				place: place.clone(),
 				target: target.clone(),
+				duration,
 			},
-			_ => self.argument(operand, target),
+			(_, Some(_)) => Expression::Boxed(Box::new(self.argument(operand, target))),
+			(_, None) => self.argument(operand, target),
 		}
 	}
 
@@ -1864,6 +1880,20 @@ pub fn task_type(value_type: &Type) -> &TaskType {
 	match value_type.unfold() {
 		Type::Task(task) => task,
 		_ => unreachable!("validated task"),
+	}
+}
+
+fn is_mutable(local: &fa_ir::Local) -> bool {
+	local.ownership == fa_ir::Ownership::Mutable
+}
+
+/// How long a call uses the place of an argument. `None` when it receives the value.
+fn duration(ownership: fa_ir::Ownership, lasts: bool) -> Option<Duration> {
+	match (ownership, lasts) {
+		(fa_ir::Ownership::Mutable, true) => Some(Duration::Later),
+		(fa_ir::Ownership::Mutable, false) => Some(Duration::Call),
+		(_, true) => Some(Duration::ReadLater),
+		(_, false) => None,
 	}
 }
 

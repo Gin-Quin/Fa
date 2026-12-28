@@ -301,6 +301,22 @@ pub unsafe extern "C" fn fa_source_part(
 	Rc::into_raw(steps.fold(node(place), |source, step| source.part(step)))
 }
 
+/// A handle on what stands for a part of one of these places.
+///
+/// # Safety
+/// `places` holds `count` addresses, each one that of the place of a source or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_source_among(
+	places: *const *mut *const Source,
+	count: usize,
+) -> *const Source {
+	// SAFETY: the caller lends the addresses.
+	let places = unsafe { slice::from_raw_parts(places, count) }.iter();
+	// SAFETY: nothing else uses a place while its node is made. Two addresses can be the same.
+	let nodes = places.filter_map(|place| unsafe { place.as_mut() }.map(node));
+	Rc::into_raw(Source::among(nodes))
+}
+
 /// The observer that runs, if there is one, depends on the source at the end of a path.
 ///
 /// # Safety

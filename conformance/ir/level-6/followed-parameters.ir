@@ -1,0 +1,76 @@
+-- An observer that a call leaves looks at the place of a followed parameter: it sees the value that
+-- the caller puts there later. The index that selected the place is the one of the call.
+-- prints: list [1]
+-- prints: list [2]
+-- prints: list [3]
+-- prints: replaced
+-- prints: list [7]
+-- prints: list [8]
+-- prints: ends
+file "followed-parameters.fa"
+entry main
+
+async function main(): Void {
+	local %rows: Source = source()
+	local %0: Array<Int53> = array(1)
+	local %1: Array<Int53> = array(2)
+	local state rows: Array<Array<Int53>> = array(%0, %1)
+	local %list: Source = source()
+	local state list: Array<Int53> = array(3)
+	local index: Int53 = 0
+	local %2: Source? = source(%rows, items, item(index))
+	local first: Observer = call follow(%2, rows[index])
+	defer_drop(first, end)
+	index = 1
+	local %3: Source? = source(%rows, items, item(index))
+	local make: Function<(Source?, followed Array<Int53>): Observer> = closure follow()
+	local second: Observer = call @make(%3, rows[index])
+	defer_drop(second, end)
+	index = 0
+	local logs: Array<Observer> = array()
+	defer_drop(logs, end_all)
+	local %4: Source? = source(%list)
+	call attach(borrow(logs), %4, list)
+	call console.log("replaced")
+	change(%rows, items, item(1))
+	rows[1] = array(7)
+	change(%list)
+	list = array(8)
+	call task.yield()
+	call console.log("ends")
+}
+
+function follow(%list: Source?, followed list: Array<Int53>): Observer {
+	local log: Observer = observer()
+	local %0: Source? = source(%list)
+	local %1: Function<(): Function<(): Void>?> = closure show(move(%0), borrow(list))
+	call observer.watch(log, move(%1))
+	return move(log)
+}
+
+function attach(mut logs: Array<Observer>, %list: Source?, followed list: Array<Int53>): Void {
+	local log: Observer = call follow(%list, list)
+	call array.push(logs, move(log))
+}
+
+function show(%list: Source?, list: Array<Int53>): Function<(): Void>? {
+	read(%list)
+	call console.log("list", list)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function end_all(value: Array<Observer>): Void {
+	local count: Int53 = length(value)
+	loop @0 {
+		local done: Boolean = equal(count, 0)
+		if done {
+			break @0
+		}
+		count = subtract(count, 1)
+		call observer.end(value[count])
+	}
+}

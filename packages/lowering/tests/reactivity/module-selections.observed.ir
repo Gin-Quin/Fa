@@ -1,0 +1,71 @@
+file "module-selections.fa"
+module 0: { count: Int53, name: String }
+module 1: Selection<{ count: Int53, name: String }, Int53>
+module 2: Source
+module 3: Source?
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %counter: Source = source()
+	local state counter: { count: Int53, name: String } = record(1, "Ada")
+	expose counter as module 0
+	expose %counter as module 2
+	local %count: Source? = none
+	local count: Selection<{ count: Int53, name: String }, Int53> = call select_count()
+	expose count as module 1
+	expose %count as module 3
+	resolve %0: Int53 = counter from count
+	%count = source(%counter, "count")
+	local first: Observer = observer()
+	defer_drop(first, end)
+	defer_drain()
+	local %1: Function<(): Function<(): Void>?> = closure show_count()
+	call observer.watch(first, move(%1))
+	local second: Observer = observer()
+	defer_drop(second, end)
+	defer_drain()
+	local %2: Function<(): Function<(): Void>?> = closure show_name()
+	call observer.watch(second, move(%2))
+	call advance()
+	call task.yield()
+}
+
+function select_count(): Selection<{ count: Int53, name: String }, Int53> {
+	mut counter: { count: Int53, name: String } = module 0
+	local selected: Selection<{ count: Int53, name: String }, Int53> = select(counter, counter.count)
+	return selected
+}
+
+function advance(): Void {
+	local count: Selection<{ count: Int53, name: String }, Int53> = module 1
+	mut %count: Source? = module 3
+	mut counter: { count: Int53, name: String } = module 0
+	resolve %0: Int53 = counter from count
+	local %4: Int53 = add(%0, 1) or stop "Integer" at 4:2
+	local %5: Boolean = not_equal(%0, %4)
+	if %5 {
+		%0 = %4
+		change(%count)
+	}
+}
+
+function show_count(): Function<(): Void>? {
+	mut counter: { count: Int53, name: String } = module 0
+	mut %counter: Source = module 2
+	read(%counter, "count")
+	call console.log("count", counter.count)
+	return none
+}
+
+function show_name(): Function<(): Void>? {
+	mut counter: { count: Int53, name: String } = module 0
+	mut %counter: Source = module 2
+	read(%counter, "name")
+	call console.log("name", counter.name)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

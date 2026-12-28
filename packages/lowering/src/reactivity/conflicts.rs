@@ -11,7 +11,7 @@ use fa_ir::{
 use rustc_hash::FxHashMap as HashMap;
 
 use super::frame::{Closure, Frame, Modules, Spot};
-use super::parts::{Access, Code, Part, Reach};
+use super::parts::{Access, Code, Part, Reach, Selections, is_selection, selections};
 use super::sources::{import, observer_code, reaching};
 use crate::ownership::{Site, span, written_name};
 
@@ -60,6 +60,7 @@ pub(crate) fn check(program: &Program, sites: &[Option<Vec<Site>>]) -> Result<()
 /// ones: it comes after statements without a site are added.
 struct Observers<'a> {
 	program: &'a Program,
+	selections: Selections,
 	codes: HashMap<FunctionId, Rc<Code<'a>>>,
 	modules: Rc<Modules>,
 	/// Whether each function can name a value of a module.
@@ -70,28 +71,43 @@ struct Observers<'a> {
 
 impl<'a> Observers<'a> {
 	fn new(program: &'a Program) -> Self {
+		let mut observers = Self {
+			program,
+			selections: selections(program),
+			codes: HashMap::default(),
+			modules: Rc::default(),
+			names_module: reaching(program, |statement| import(statement).is_some()),
+			derived: HashMap::default(),
+		};
 		let mut modules = Modules::default();
 		for (id, function) in (0..).map(FunctionId).zip(&program.functions) {
 			for statement in function.body.all_statements() {
 				if let Statement::Expose { local, module } = statement {
-					modules
-						.entry(*module)
-						.or_insert_with(|| Spot::of(id, *local));
+					let spots = || observers.exposed(id, *local);
+					modules.entry(*module).or_insert_with(spots);
 				}
 			}
 		}
-		Self {
-			program,
-			codes: HashMap::default(),
-			modules: Rc::new(modules),
-			names_module: reaching(program, |statement| import(statement).is_some()),
-			derived: HashMap::default(),
+		observers.modules = Rc::new(modules);
+		observers
+	}
+
+	/// What a value of a module stands for: its own place, or those that a reference designates.
+	fn exposed(&mut self, id: FunctionId, local: LocalId) -> Vec<Spot> {
+		let function = self.program.function(id);
+		if !is_selection(&function.local(local).value_type) {
+			return vec![Spot::of(id, local)];
 		}
+		let code = self.code(id);
+		let names = function.body.all_statements().filter_map(|s| code.alias(s));
+		let named = names.filter(|(name, _)| *name == local);
+		named.map(|(_, part)| Spot { function: id, part }).collect()
 	}
 
 	fn code(&mut self, id: FunctionId) -> Rc<Code<'a>> {
 		let program = self.program;
-		let new = || Rc::new(Code::new(program, program.function(id)));
+		let selections = &self.selections;
+		let new = || Rc::new(Code::new(program, program.function(id), selections));
 		self.codes.entry(id).or_insert_with(new).clone()
 	}
 

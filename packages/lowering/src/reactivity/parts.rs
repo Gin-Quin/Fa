@@ -1,5 +1,7 @@
 //! What each statement looks at and changes, as parts of the places that can have a source.
 
+use std::cmp::max;
+
 use fa_ir::{
 	BinaryOperator, Builtin, Call, Callee, Constant, Function, FunctionId, Kind, LengthUse, Local,
 	LocalId, Operand, Ownership, PathStep, Place, Program, SourceStep, Statement, Type,
@@ -7,8 +9,6 @@ use fa_ir::{
 };
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
-
-use crate::ownership::is_scalar;
 
 /// A place or a part of it, from the local that has the source.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +39,14 @@ impl Part {
 		}
 	}
 
+	/// Something in this place.
+	fn within(root: LocalId) -> Self {
+		Self {
+			is_exact: false,
+			..Self::of(root)
+		}
+	}
+
 	pub fn contains(&self, other: &Self) -> bool {
 		self.root == other.root && other.steps.starts_with(&self.steps)
 	}
@@ -60,6 +68,30 @@ impl Part {
 			part.is_exact = named.is_exact;
 		}
 		part
+	}
+
+	/// What leads to this part from another one that contains it, for a function that does not see
+	/// the locals of this one.
+	fn below(mut self, owner: &Self) -> Self {
+		let is_below = owner.is_exact && owner.contains(&self);
+		let steps = match is_below {
+			true => self.steps.split_off(owner.steps.len()),
+			false => Vec::new(),
+		};
+		let is_fixed = |step: &SourceStep| !matches!(step, SourceStep::Item(Operand::Place(_)));
+		self.is_exact &= is_below && steps.iter().all(is_fixed);
+		self.steps = steps.into_iter().take_while(is_fixed).collect();
+		self
+	}
+
+	/// What contains both parts of one place.
+	fn common(mut self, other: &Self) -> Self {
+		let steps = self.steps.iter().zip(&other.steps);
+		let count = steps.take_while(|(first, second)| first == second).count();
+		self.is_exact &= other.is_exact && self.steps == other.steps;
+		self.steps.truncate(count);
+		self.reach = max(self.reach, other.reach);
+		self
 	}
 
 	/// A part of this collection or of this value which is no place.
@@ -100,9 +132,6 @@ pub(super) enum Access {
 	Store(Part),
 	/// Something else names the part from now on, or during a call.
 	Lend(Part, Receiver),
-	/// A call lends something in the part. Nothing says what the function reads or changes there,
-	/// nor when.
-	Give(Part, Receiver),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,10 +164,27 @@ pub(super) enum Taking {
 
 pub(super) enum Argument {
 	Value,
-	/// The function follows the part.
-	Followed(Part),
-	/// The function receives these places, but nothing says which parts of them it uses.
-	Unknown(Vec<Part>),
+	Part(Part),
+	/// The function receives a collection of parts.
+	Gathered(Vec<Part>),
+}
+
+/// Whether a local or a parameter names a place, which something else holds.
+pub(super) fn is_name(ownership: Ownership, value_type: &Type) -> bool {
+	ownership != Ownership::Owned || is_selection(value_type)
+}
+
+/// A selection leads to a part of its owner, or to nothing.
+pub(super) fn is_selection(value_type: &Type) -> bool {
+	matches!(value_type, Type::Selection(_))
+}
+
+/// The type of the part that a name of this type leads to.
+fn designated(value_type: &Type) -> &Type {
+	match value_type {
+		Type::Selection(selection) => &selection.item,
+		_ => value_type,
+	}
 }
 
 /// The code of a function, with what its names stand for.
@@ -163,19 +209,32 @@ pub(super) struct Code<'a> {
 	shared: HashSet<LocalId>,
 	/// Whether a value of the local can hold a `state` field.
 	holds_state: Vec<bool>,
-	/// The aliases whose path nothing says: they stand for the whole owner.
-	unknown: HashSet<LocalId>,
+	/// The selections that a function returns, each with the part of its owner that it leads to.
+	returned: HashMap<LocalId, Part>,
+}
+
+/// What the functions that return a selection select, as a part of its owner.
+pub(super) type Selections = HashMap<FunctionId, Part>;
+
+pub(super) fn selections(program: &Program) -> Selections {
+	let functions = (0..).map(FunctionId).zip(&program.functions);
+	let selecting = functions.filter(|(_, function)| is_selection(&function.result));
+	let selected = selecting.filter_map(|(id, function)| {
+		let code = Code::new(program, function, &HashMap::default());
+		Some((id, code.selects()?))
+	});
+	selected.collect()
 }
 
 impl<'a> Code<'a> {
-	pub fn new(program: &'a Program, function: &'a Function) -> Self {
-		let holds_state = |local: &Local| local.value_type.holds_state();
+	pub fn new(program: &'a Program, function: &'a Function, selections: &Selections) -> Self {
+		let holds_state = |local: &Local| designated(&local.value_type).holds_state();
 		let mut code = Self {
 			program,
 			function,
 			is_observed: true,
 			holds_state: function.locals.iter().map(holds_state).collect(),
-			unknown: HashSet::default(),
+			returned: HashMap::default(),
 			shared: HashSet::default(),
 			names: vec![None; function.locals.len()],
 			bounds: HashMap::default(),
@@ -186,16 +245,7 @@ impl<'a> Code<'a> {
 		};
 		let mut moved = HashSet::default();
 		for statement in function.body.all_statements() {
-			if let Statement::Reborrow { local, .. }
-			| Statement::Resolve {
-				local,
-				rebind: true,
-				..
-			}
-			| Statement::ClearReference(local) = statement
-			{
-				moved.insert(*local);
-			}
+			code.note_name(statement, selections, &mut moved);
 		}
 		let parameters = (0..).map(LocalId).zip(function.parameters());
 		let shared = parameters.filter(|(_, parameter)| {
@@ -222,6 +272,55 @@ impl<'a> Code<'a> {
 		});
 	}
 
+	/// Notes a name that moves, and a selection that a function returns.
+	fn note_name(
+		&mut self,
+		statement: &Statement,
+		selections: &Selections,
+		moved: &mut HashSet<LocalId>,
+	) {
+		let function = self.function;
+		let selects = |local: LocalId| is_selection(&function.local(local).value_type);
+		match statement {
+			Statement::Expose { local, .. } if selects(*local) => _ = moved.insert(*local),
+			Statement::Reborrow { local, .. }
+			| Statement::Resolve {
+				local,
+				rebind: true,
+				..
+			}
+			| Statement::ClearReference(local) => _ = moved.insert(*local),
+			Statement::Assign { place, value } if selects(place.local) => {
+				let local = place.local;
+				let is_known = matches!(value, Value::Select(_));
+				if is_known {
+					moved.insert(local);
+				}
+				// Nothing says which of the values leads to the place.
+				if !is_known || self.returned.contains_key(&local) {
+					self.returned.insert(local, Part::within(local));
+				}
+			}
+			Statement::Declare {
+				local,
+				value: Some(value),
+			} if selects(*local) => {
+				let selected = match value {
+					Value::Select(_) | Value::Module(_) => return,
+					Value::Call(Call {
+						callee: Callee::Function(callee),
+						..
+					}) => selections.get(callee),
+					_ => None,
+				};
+				let selected = selected.cloned();
+				self.returned
+					.insert(*local, selected.unwrap_or_else(|| Part::within(*local)));
+			}
+			_ => {}
+		}
+	}
+
 	fn note(&mut self, statement: &'a Statement, moved: &HashSet<LocalId>) {
 		self.note_shared(statement);
 		self.results
@@ -229,10 +328,10 @@ impl<'a> Code<'a> {
 		if let Some((local, part)) = self.alias(statement) {
 			let is_fixed = |step: &SourceStep| !matches!(step, SourceStep::Item(item) if !matches!(item, Operand::Constant(_)));
 			let is_moved = moved.contains(&local) || moved.contains(&part.root);
-			if !is_moved && part.steps.iter().all(is_fixed) {
+			// What a caller selects is also a part of the owner that it gives.
+			let has_owner = self.selected(statement).is_some();
+			if !is_moved && !has_owner && part.steps.iter().all(is_fixed) {
 				self.names[local.index()] = Some(part);
-			} else if !part.is_exact {
-				self.unknown.insert(local);
 			}
 		}
 		let (target, value) = match statement {
@@ -294,33 +393,108 @@ impl<'a> Code<'a> {
 
 	/// The alias that the statement binds, with what it names.
 	pub fn alias(&self, statement: &Statement) -> Option<(LocalId, Part)> {
+		let mut returned = None;
 		let (local, place) = match statement {
-			Statement::Borrow { local, place, .. }
-			| Statement::Reborrow { local, place, .. }
-			| Statement::Resolve {
+			Statement::Borrow { local, place, .. } | Statement::Reborrow { local, place, .. } => {
+				(*local, place)
+			}
+			Statement::Resolve {
 				local,
-				owner: place,
+				owner,
+				selection,
 				..
-			} => (*local, place),
+			} => {
+				let selection = selection.place()?;
+				let selected = self.returned.get(&selection.local);
+				returned = selected.map(|selected| self.part(owner).join(selected));
+				(*local, selection)
+			}
+			Statement::Declare {
+				local,
+				value: Some(Value::Select(Some(selected))),
+			} => (*local, &selected.place),
+			Statement::Assign {
+				place,
+				value: Value::Select(Some(selected)),
+			} => (place.local, &selected.place),
 			Statement::Declare {
 				local,
 				value: Some(Value::Use(Operand::Place(place))),
 			} if self.function.local(*local).ownership == Ownership::View => (*local, place),
 			_ => return None,
 		};
-		let mut part = self.part(place);
+		let mut part = returned.unwrap_or_else(|| self.part(place));
 		if let Some(given) = place.value_type(self.function) {
-			part = part.seen_as(given, &self.function.local(local).value_type);
+			let seen = &self.function.local(local).value_type;
+			part = part.seen_as(designated(given), designated(seen));
 		}
-		// The path that a function returns says nothing to its caller.
-		part.is_exact &= !matches!(statement, Statement::Resolve { .. });
 		Some((local, part))
+	}
+
+	/// The selection that a function has returned, when the statement says what its owner is.
+	pub fn returned(&self, statement: &Statement) -> Option<LocalId> {
+		let Statement::Resolve { selection, .. } = statement else {
+			return None;
+		};
+		let selection = selection.place()?.local;
+		self.returned.contains_key(&selection).then_some(selection)
+	}
+
+	/// The part of its owner that the function selects, for a caller, which has other locals. None
+	/// when something else gives the selection.
+	fn selects(&self) -> Option<Part> {
+		let mut found: Option<Part> = None;
+		for statement in self.function.body.all_statements() {
+			let selected = match statement {
+				Statement::Declare {
+					value: Some(Value::Select(selected)),
+					..
+				}
+				| Statement::Assign {
+					value: Value::Select(selected),
+					..
+				} => selected,
+				Statement::Return(Some(operand)) => {
+					let local = operand.place()?.local;
+					let is_given = local.index() < self.function.parameter_count;
+					if is_given || self.returned.contains_key(&local) {
+						return None;
+					}
+					continue;
+				}
+				_ => continue,
+			};
+			if let Some(selected) = selected {
+				let part = self
+					.part(&selected.place)
+					.below(&self.part(&selected.owner));
+				found = Some(match found {
+					Some(other) => other.common(&part),
+					None => part,
+				});
+			}
+		}
+		found
+	}
+
+	/// What the statement names through a selection that a caller gives, as a part of its owner.
+	pub fn selected(&self, statement: &Statement) -> Option<Part> {
+		let Statement::Resolve {
+			owner, selection, ..
+		} = statement
+		else {
+			return None;
+		};
+		let selection = selection.place()?.local;
+		(selection.index() < self.function.parameter_count).then(|| Part {
+			is_exact: false,
+			..self.part(owner)
+		})
 	}
 
 	pub fn part(&self, place: &Place) -> Part {
 		let named = self.names[place.local.index()].clone();
 		let mut part = named.unwrap_or_else(|| Part::of(place.local));
-		part.is_exact &= !self.unknown.contains(&part.root);
 		let mut is_entry = false;
 		let mut position = 0;
 		let selected = place.resolve(self.function, |record, step| {
@@ -452,40 +626,28 @@ impl<'a> Code<'a> {
 		}
 	}
 
-	pub fn can_change(&self, receiver: Receiver) -> bool {
-		match receiver {
-			Receiver::Alias(_) => true,
-			Receiver::Parameter(callee, position) => {
-				self.parameter(callee, position).0 == Ownership::Mutable
-			}
-		}
-	}
-
 	/// What a parameter of this type receives.
 	pub fn argument(&self, operand: &Operand, taking: Taking, seen: &Type) -> Argument {
 		let is_lent = |place: &Place| {
 			let ty = place.value_type(self.function).expect("a valid place");
 			match taking {
 				Taking::Call => !ty.is_immediate(),
-				Taking::Start => !is_scalar(ty),
+				Taking::Start => !ty.is_scalar(),
 				Taking::Detached | Taking::Closure => false,
 			}
 		};
 		let place = match operand {
 			Operand::Gather(items) => {
 				let places = items.iter().map(|item| self.part(&item.place));
-				return Argument::Unknown(places.collect());
+				return Argument::Gathered(places.collect());
 			}
 			Operand::Borrow(place) | Operand::Forward(place) if taking != Taking::Detached => place,
 			Operand::Place(place) if is_lent(place) => place,
 			_ => return Argument::Value,
 		};
 		let given = place.value_type(self.function).expect("a valid place");
-		let part = self.part(place).seen_as(given, seen);
-		match part.is_exact {
-			true => Argument::Followed(part),
-			false => Argument::Unknown(vec![part]),
-		}
+		let part = self.part(place);
+		Argument::Part(part.seen_as(designated(given), designated(seen)))
 	}
 }
 
@@ -513,10 +675,10 @@ fn name(collection: &Type, mut item: Place, index: &Operand) -> Option<Operand> 
 	if matches!(collection, Type::Map(_)) {
 		item.push_field(0);
 	}
-	is_name(key).then_some(Operand::Place(item))
+	names_item(key).then_some(Operand::Place(item))
 }
 
-fn is_name(key: &Type) -> bool {
+fn names_item(key: &Type) -> bool {
 	matches!(key, Type::Integer(_) | Type::String)
 }
 
@@ -568,7 +730,7 @@ impl Accesses<'_, '_> {
 		self.way(place);
 		let part = self.code.part(place);
 		let ty = place.value_type(self.code.function);
-		self.look(match ty.is_some_and(is_scalar) {
+		self.look(match ty.is_some_and(Type::is_scalar) {
 			true => part,
 			false => part.with([SourceStep::Present]),
 		});
@@ -576,22 +738,41 @@ impl Accesses<'_, '_> {
 
 	fn statement(&mut self, statement: &Statement) {
 		if let Some((local, part)) = self.code.alias(statement) {
+			let returned = self.code.returned(statement);
+			let returned = returned.map(|selection| (part.clone(), Receiver::Alias(selection)));
+			self.found
+				.extend(returned.map(|(part, receiver)| Access::Lend(part, receiver)));
 			if self.code.names[local.index()].is_none() {
-				self.found.push(Access::Lend(part, Receiver::Alias(local)));
+				let owner = self.code.selected(statement);
+				let named = [Some(part), owner].into_iter().flatten();
+				let lent = named.map(|part| Access::Lend(part, Receiver::Alias(local)));
+				self.found.extend(lent);
 			}
-			if let Statement::Borrow { place, guard, .. }
-			| Statement::Reborrow { place, guard, .. } = statement
-			{
-				self.way(place);
-				self.read_all(guard.as_slice());
-			}
-			return;
+			let (place, guard) = match statement {
+				Statement::Borrow { place, guard, .. }
+				| Statement::Reborrow { place, guard, .. } => (place, guard),
+				Statement::Declare {
+					value: Some(Value::Select(Some(selected))),
+					..
+				}
+				| Statement::Assign {
+					value: Value::Select(Some(selected)),
+					..
+				} => (&selected.place, &selected.guard),
+				_ => return,
+			};
+			self.way(place);
+			return self.read_all(guard.as_slice());
 		}
 		match statement {
 			Statement::Declare {
 				local,
 				value: Some(value),
 			} => self.value(value, Some(*local)),
+			Statement::Assign {
+				value: Value::Select(_),
+				..
+			} => {}
 			Statement::Assign { place, value } => {
 				self.value(value, None);
 				self.way(place);
@@ -613,10 +794,6 @@ impl Accesses<'_, '_> {
 		match value {
 			Value::Use(operand) => self.read(operand),
 			Value::Is(operand, _) => self.test(operand),
-			Value::Select(Some(selected)) => {
-				self.way(&selected.place);
-				self.read_all(selected.guard.as_slice());
-			}
 			Value::Closure(function, captures) => {
 				self.arguments(Callee::Function(*function), captures, Taking::Closure);
 			}
@@ -640,11 +817,12 @@ impl Accesses<'_, '_> {
 				self.arguments(callee, &start.arguments, Taking::Start);
 			}
 			Value::Record(_) | Value::Array(_) | Value::Tag(..) => self.read_all(value.inputs()),
-			Value::Select(None)
+			Value::Select(_)
 			| Value::Arguments
 			| Value::Module(_)
 			| Value::Observer
-			| Value::Source(_) => {}
+			| Value::Source(_)
+			| Value::SourceAmong(_) => {}
 		}
 	}
 
@@ -713,17 +891,19 @@ impl Accesses<'_, '_> {
 		for (position, operand) in arguments.iter().enumerate() {
 			let (_, seen) = self.code.parameter(callee, position);
 			let receiver = Receiver::Parameter(callee, position);
-			match self.code.argument(operand, taking, seen) {
-				Argument::Value => self.read(operand),
-				Argument::Followed(part) => {
+			let parts = match self.code.argument(operand, taking, seen) {
+				Argument::Value => {
+					self.read(operand);
+					continue;
+				}
+				Argument::Part(part) => {
 					self.way(operand.place().expect("a lent place"));
-					self.found.push(Access::Lend(part, receiver));
+					vec![part]
 				}
-				Argument::Unknown(parts) => {
-					let given = parts.into_iter().map(|part| Access::Give(part, receiver));
-					self.found.extend(given);
-				}
-			}
+				Argument::Gathered(parts) => parts,
+			};
+			let lent = parts.into_iter().map(|part| Access::Lend(part, receiver));
+			self.found.extend(lent);
 		}
 	}
 
@@ -781,10 +961,10 @@ impl Code<'_> {
 	/// The item of a table with this key.
 	fn keyed(&self, table: &Place, key: &Operand) -> Part {
 		let is_named = match key {
-			Operand::Constant(constant) => is_name(&constant.value_type()),
+			Operand::Constant(constant) => names_item(&constant.value_type()),
 			_ => (key.place())
 				.and_then(|place| place.value_type(self.function))
-				.is_some_and(is_name),
+				.is_some_and(names_item),
 		};
 		self.part(table).item(is_named.then(|| key.clone()))
 	}
@@ -806,11 +986,16 @@ impl Code<'_> {
 
 	/// The value of the item of a map at this index, and the one of the entry that replaces it. The
 	/// items of a set have none.
-	pub fn values(&self, table: &Place, index: LocalId, entry: &Operand) -> Option<(Place, Place)> {
+	pub fn values(
+		&self,
+		table: &Place,
+		index: &Operand,
+		entry: &Operand,
+	) -> Option<(Place, Place)> {
 		let (record, _) = table.value_type(self.function).and_then(Type::sequence)?;
 		let mut new = entry.place()?.clone();
 		let mut old = table.clone();
-		old.path.push(PathStep::Index(Operand::Place(index.into())));
+		old.path.push(PathStep::Index(index.clone()));
 		old.push_field(1);
 		new.push_field(1);
 		matches!(record.value_type, Type::Map(_)).then_some((old, new))

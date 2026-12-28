@@ -13,8 +13,8 @@ use fa_parallel::{BATCH, in_parallel};
 use crate::helpers::{self, CAUGHT, FAILURE};
 use crate::names::Names;
 use crate::tree::{
-	Callee, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read, Source,
-	Statement, TemplatePart, inline_data,
+	Callee, Duration, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read,
+	Source, Statement, TemplatePart, inline_data,
 };
 use crate::{observers, tasks};
 
@@ -496,7 +496,7 @@ impl<'program> Printer<'program> {
 			.map(|(local, id)| (local, format!("$modules[{}].value", id.index())))
 			.collect();
 		for (i, parameter) in source.parameters().iter().enumerate() {
-			if parameter.ownership == fa_ir::Ownership::Mutable {
+			if parameter.ownership == fa_ir::Ownership::Mutable || parameter.is_followed {
 				let local = LocalId(i as u32);
 				self.imports.insert(
 					local,
@@ -1436,22 +1436,14 @@ impl<'program> Printer<'program> {
 					(format!("[{items}]"), PRIMARY)
 				}
 			}
-			Expression::Loan { place, target } => {
-				let destination = self.destination(place);
-				let (view, _) = self.writable_view(place, target);
-				// A slice has a fixed extent: only its elements are written.
-				if self.is_slice(place) {
-					return format!("{{ get value() {{ return {view}; }} }}");
-				}
-				let write = if self.has_hidden_tag(place) {
-					format!("Object.assign({destination}, $v)")
-				} else {
-					format!("{destination} = $v")
-				};
-				(
-					format!("{{ get value() {{ return {view}; }}, set value($v) {{ {write}; }} }}"),
-					PRIMARY,
-				)
+			Expression::Loan {
+				place,
+				target,
+				duration,
+			} => (self.loan(place, target, *duration), PRIMARY),
+			Expression::Boxed(value) => {
+				let value = self.expression(value, CONDITIONAL);
+				(format!("{{ value: {value} }}"), PRIMARY)
 			}
 			Expression::Copy {
 				place,
@@ -1845,7 +1837,7 @@ impl<'program> Printer<'program> {
 	) -> String {
 		let values: Vec<_> = arguments
 			.iter()
-			.map(|argument| self.input(argument))
+			.map(|argument| self.expression(argument, CONDITIONAL))
 			.collect();
 		let name = self.names.function(function);
 		let mut inputs = vec![name.to_owned(), format!("[{}]", values.join(", "))];
@@ -1866,17 +1858,17 @@ impl<'program> Printer<'program> {
 		format!("{start}({})", inputs.join(", "))
 	}
 
-	/// An argument of a task. A lent place keeps the indices that it has now, because the task uses
-	/// it while its starter goes on.
-	fn input(&mut self, argument: &Expression) -> String {
-		let Expression::Loan { place, .. } = argument else {
-			return self.expression(argument, CONDITIONAL);
-		};
+	/// A place that a callee uses. When it does so after the call, the place keeps the indices that
+	/// it has now.
+	fn loan(&mut self, place: &Place, target: &Type, duration: Duration) -> String {
+		if duration == Duration::Call {
+			return self.accessor(place, target, false);
+		}
 		let selection = self.selections.get(&place.local);
 		let keys = selection.filter(|_| self.rebound[place.local.index()]);
 		let keys = keys.map(|(_, name)| (name.clone(), name.clone()));
 		self.saved_indices.replace(Some(Vec::from_iter(keys)));
-		let loan = self.expression(argument, CONDITIONAL);
+		let loan = self.accessor(place, target, duration == Duration::ReadLater);
 		let saved = self.saved_indices.take().unwrap_or_default();
 		if saved.is_empty() {
 			return loan;
@@ -1887,6 +1879,20 @@ impl<'program> Printer<'program> {
 			names.join(", "),
 			values.join(", ")
 		)
+	}
+
+	fn accessor(&mut self, place: &Place, target: &Type, is_read_only: bool) -> String {
+		let destination = self.destination(place);
+		let (view, _) = self.writable_view(place, target);
+		// A slice has a fixed extent: only its elements are written.
+		if is_read_only || self.is_slice(place) {
+			return format!("{{ get value() {{ return {view}; }} }}");
+		}
+		let write = match self.has_hidden_tag(place) {
+			true => format!("Object.assign({destination}, $v)"),
+			false => format!("{destination} = $v"),
+		};
+		format!("{{ get value() {{ return {view}; }}, set value($v) {{ {write}; }} }}")
 	}
 
 	/// A task cancelled before its first turn destroys the arguments that it owns, as the
@@ -1966,7 +1972,10 @@ impl<'program> Printer<'program> {
 					&& self.references[place.local.index()].is_none()
 			}
 			Expression::Call {
-				callee: Callee::Observers(observers::Helper::Part | observers::Helper::Key),
+				callee:
+					Callee::Observers(
+						observers::Helper::Part | observers::Helper::Among | observers::Helper::Key,
+					),
 				arguments,
 			} => self.are_settled(arguments),
 			_ => value.is_constant(),

@@ -69,6 +69,13 @@ fn error(
 			);
 			(codes::MOVED_VALUE, message)
 		}
+		Problem::Copied => {
+			let place = place.unwrap_or("This value".to_owned());
+			let message = format!(
+				"The function changes {place} through a variadic parameter while it waits, and the {observer} of line {line} reads it meanwhile. Give {place} to a parameter of its own"
+			);
+			(codes::ARGUMENT_ALIAS, message)
+		}
 		Problem::Outlived if is_followed => {
 			let message = match place {
 				Some(place) if is_parameter(code, refusal) => format!(
@@ -113,7 +120,7 @@ fn error(
 				false => ("The task", codes::TASK_ESCAPE),
 			};
 			let message = format!(
-				"{user} uses {place} after the call, which only lends a copy of another type. Declare a value of the type that the function takes"
+				"{user} uses {place} after the call, which only lends a copy: the parameter has another type or is variadic. Give a value of the same type to a parameter of its own"
 			);
 			(number, message)
 		}
@@ -138,6 +145,7 @@ fn error(
 	};
 	// The start is the code to change when the task leaves the scope of a place.
 	let (span, other, label) = match refusal.problem {
+		Problem::Copied => (used, began, "It reads the value here"),
 		Problem::Used if is_followed => (used, began, "It reads the value here"),
 		Problem::Outlived if is_followed => (began, used, "Its subscription leaves here"),
 		Problem::Used | Problem::Converted | Problem::Failing | Problem::Shared => {

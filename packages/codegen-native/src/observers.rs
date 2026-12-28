@@ -64,6 +64,25 @@ impl Body<'_, '_> {
 		})
 	}
 
+	/// Writes what stands for a part of one of the places. A place that holds `none` gives a null
+	/// address.
+	pub fn source_among(&mut self, places: &[Place], to: &Type, target: &Word) -> Result<()> {
+		let count = places.len();
+		let sources = Code::temporary(&mut self.writer, &format!("[{count} x ptr]"), 8);
+		for (place, offset) in places.iter().zip((0..).step_by(8)) {
+			self.find_source(place, |body, source| {
+				let entry = body.writer.offset(&sources, offset);
+				body.writer.store(source.unwrap_or(&Word::null()), &entry);
+				Ok(())
+			})?;
+		}
+		let count = Word::new(WORD, count);
+		let among = (self.writer).compute(&runtime::SOURCE_AMONG, &[sources, count]);
+		let place = self.writer.select(to, Kind::Source, target);
+		self.writer.store(&among, &place);
+		Ok(())
+	}
+
 	/// Runs `write` with the address of a source, or without any when its place holds `none`.
 	fn find_source(
 		&mut self,

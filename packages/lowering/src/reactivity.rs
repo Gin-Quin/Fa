@@ -15,7 +15,7 @@ use fa_ir::{Function, FunctionId, ModuleId, Program, Type};
 use fa_parallel::{BATCH, in_parallel};
 
 pub(crate) use conflicts::check;
-use signatures::Signatures;
+use signatures::{Signatures, source_type};
 use sources::Sources;
 use writer::Writer;
 
@@ -31,7 +31,7 @@ pub fn observe(program: &Program) -> Option<Program> {
 	let module_sources: Vec<_> = (0..program.modules.len() as u32)
 		.map(|module| {
 			sources.module_has_source(ModuleId(module)).then(|| {
-				modules.push(Type::Source);
+				modules.push(source_type(&program.modules[module as usize]));
 				ModuleId(modules.len() as u32 - 1)
 			})
 		})

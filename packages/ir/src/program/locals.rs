@@ -154,6 +154,9 @@ impl Value {
 			}
 			Self::Start(start) => each_operand(&mut start.arguments, visit),
 			Self::Source(path) => path.iter_mut().for_each(|path| path.each_local(visit)),
+			Self::SourceAmong(places) => {
+				places.iter_mut().for_each(|place| place.each_local(visit))
+			}
 			Self::Select(None) | Self::Arguments | Self::Module(_) | Self::Observer => {}
 		}
 	}

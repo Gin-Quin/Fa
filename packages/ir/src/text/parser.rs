@@ -178,7 +178,9 @@ impl<'text> Parser<'text> {
 		if !self.consume(")") {
 			loop {
 				let ownership = self.parameter_ownership();
-				self.declaration(ownership)?;
+				let is_followed = self.second() != ":" && self.consume("followed");
+				let local = self.declaration(ownership)?;
+				self.declarations[local.index()].is_followed = is_followed;
 				if !self.consume(",") {
 					break;
 				}
@@ -381,6 +383,7 @@ impl<'text> Parser<'text> {
 					loop {
 						parameters.push(Parameter {
 							ownership: self.parameter_ownership(),
+							is_followed: self.consume("followed"),
 							value_type: self.value_type()?,
 						});
 						if !self.consume(",") {
@@ -1094,6 +1097,14 @@ impl<'text> Parser<'text> {
 			} else {
 				Ok(Value::Source(Some(self.source_path()?)))
 			}
+		} else if name == "source_among" {
+			self.require("(")?;
+			let mut places = vec![self.place()?];
+			while self.consume(",") {
+				places.push(self.place()?);
+			}
+			self.require(")")?;
+			Ok(Value::SourceAmong(places))
 		} else if name == "is" {
 			self.require("(")?;
 			let operand = self.operand()?;

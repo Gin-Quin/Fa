@@ -195,6 +195,7 @@ impl Shapes<'_> {
 								|| self.storage_type(parameter),
 								|d| self.selection_type(d.input()),
 							),
+							is_followed: false,
 						})
 						.collect(),
 					result: signature.returned().map_or_else(

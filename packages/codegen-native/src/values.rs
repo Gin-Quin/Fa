@@ -64,6 +64,7 @@ impl Body<'_, '_> {
 				(self.writer).store_as(observer, &Type::Observer, to, target)
 			}
 			Value::Source(path) => self.source(path.as_ref(), to, target),
+			Value::SourceAmong(places) => self.source_among(places, to, target),
 			Value::Closure(id, captures) => {
 				let function = self.writer.select(to, Kind::Function, target);
 				self.create_closure(*id, captures, &function)

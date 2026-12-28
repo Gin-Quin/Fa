@@ -154,6 +154,8 @@ pub struct Local {
 	pub value_type: Type,
 	/// Declared with `state`: the reactivity pass gives the local a source.
 	pub is_state: bool,
+	/// A parameter whose place an observer can look at after the call.
+	pub is_followed: bool,
 }
 
 impl Local {
@@ -163,6 +165,7 @@ impl Local {
 			ownership,
 			value_type,
 			is_state: false,
+			is_followed: false,
 		}
 	}
 }
@@ -294,6 +297,18 @@ impl Tagged {
 pub struct Parameter {
 	pub ownership: Ownership,
 	pub value_type: Type,
+	/// The same as [`Local::is_followed`].
+	pub is_followed: bool,
+}
+
+impl From<&Local> for Parameter {
+	fn from(local: &Local) -> Self {
+		Self {
+			ownership: local.ownership,
+			value_type: local.value_type.clone(),
+			is_followed: local.is_followed,
+		}
+	}
 }
 
 /// The signature after the captured parameters have been bound.
@@ -720,6 +735,14 @@ impl Type {
 				.find(|candidate| candidate.kind() == record.kind())?;
 			Some((record, other))
 		})
+	}
+
+	/// A number, a text, a Boolean, a member of an enumeration, `none` or a choice between these:
+	/// no part of such a value is a place.
+	pub fn is_scalar(&self) -> bool {
+		self.alternatives()
+			.iter()
+			.all(|ty| ty.is_immediate() || matches!(ty, Type::BigInt | Type::String | Type::None))
 	}
 
 	/// Whether a call receives the value itself: a number of fixed size, a Boolean or an
@@ -1310,6 +1333,9 @@ pub enum Value {
 	/// A new source, or another handle on an existing one. The second gives none when the place
 	/// holds none.
 	Source(Option<SourcePath>),
+	/// What stands for a part of one of the places of these sources, when nothing says which part of
+	/// which one. The places that hold none do not count.
+	SourceAmong(Vec<Place>),
 }
 
 /// The place of a source, then the way from it to the source of a place below.

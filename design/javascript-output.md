@@ -121,6 +121,7 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `block load(id)`, `block time.sleep(ms)` | `$block(load(id))`, `$pause(ms)` |
 | `observer()`, `source()` | `new $Observer()`, `$source()`: see [observers](#38-observers) |
 | `source(%people)`, `copy(%people)`, `source(%people, items, item(0))` | `$people`, `$people`, `$part($people, "$items", 0)` |
+| `source_among(%first, %second)` | `$among($first, $second)` |
 | `read(%count)`, `change(%people, items, item(i), "name")` | `$read($count);`, `$change($people, "$items", i, "name");` |
 | `call observer.watch(log, %1)`, `call observer.derive(double.observer, %2)` | `$watch(log, () => show(count, $count));`, `$derive(double.observer, () => compute(…));` |
 | `call observer.refresh(double.observer)`, `call observer.end(log)` | `$refresh(double.observer);`, `$dispose(log);` |
@@ -223,7 +224,7 @@ match receiver {
 
 **Views.** `$view` returns a slice of a string, a `subarray` of bytes, and a proxy of an array that forwards its items. The checker has already excluded a change of length.
 
-**Loans.** A `mut` parameter that receives a whole local gets an [accessor object](../packages/codegen-js/tests/programs/mutable-capture.js) with a `value` that reads and writes this local. A field or an item passes an accessor of its place in the same way. An array or an object that the callee only changes inside passes directly. When the parameter reads a number in another representation, the accessor gives a [view](../conformance/ir/level-3/wider-places.ir) of the place: each field, tuple item or datum of a member converts on a read and changes its original on a write. A part without such a number is the original itself. The [items of a variadic argument](../conformance/ir/level-3/variadic-views.ir) are views in the same way. An exposed module value has one accessor in `$modules`. `$forward` calls a function whose callback can throw errors that the function does not declare. It marks them so that handlers in between let them pass.
+**Loans.** A `mut` parameter that receives a whole local gets an [accessor object](../packages/codegen-js/tests/programs/mutable-capture.js) with a `value` that reads and writes this local. A field or an item passes an accessor of its place in the same way. An array or an object that the callee only changes inside passes directly. When the parameter reads a number in another representation, the accessor gives a [view](../conformance/ir/level-3/wider-places.ir) of the place: each field, tuple item or datum of a member converts on a read and changes its original on a write. A part without such a number is the original itself. The [items of a variadic argument](../conformance/ir/level-3/variadic-views.ir) are views in the same way. A [followed parameter](../packages/codegen-js/tests/programs/followed-parameters.js) that only reads receives an accessor without `set`. An exposed module value has one accessor in `$modules`. `$forward` calls a function whose callback can throw errors that the function does not declare. It marks them so that handlers in between let them pass.
 
 **Destruction.** Only a local with a registration or a `drop_if_live` needs a [liveness flag](../packages/codegen-js/tests/programs/conditional-cleanup.js). A move clears the flag before entering a call that might throw. A successful store sets it after the right side completes. A drop calls the named destructor if supplied, releases the value and clears the flag. The [registrations of a block](../packages/codegen-js/tests/programs/defer.js) share one `try … finally`. A counter tells which were reached when there are several. A destructor of a recursive type takes a [list of pending children](../packages/codegen-js/tests/programs/children.js), which `$drain` empties in a loop.
 
@@ -461,7 +462,7 @@ $run(main);
 
 **`$start` receives the function and its arguments apart.** The arguments are evaluated at the start, and the function is called at the first turn, async or not. A function whose body opens with registrations of its parameters owns these arguments: `$start` then also receives the function that destroys them, for a [cancellation before the first turn](../packages/codegen-js/tests/programs/cancel-before-first-turn.js). The body of the function needs nothing for it.
 
-**A lent place keeps the indices of the start.** Its accessor receives by value [each index that can change](../packages/codegen-js/tests/programs/lent-items.js) while the task runs.
+**A lent place keeps the indices of the start.** Its accessor receives by value [each index that can change](../packages/codegen-js/tests/programs/lent-items.js) while the task runs. That of a followed parameter does the same, for the observer that the call leaves.
 
 **`$cancel` calls `return()` on the generator.** It leaves the suspended calls through their `finally` blocks, innermost first, and skips every `catch`. The drops need no other code. `$tasks.current` and `outer` give the tasks whose code runs, `starter` the ones that lent them something. A task forgets the starters that have ended, so a [long chain of starts](../packages/codegen-js/src/tasks.rs) keeps no task that has nothing left to cancel.
 
@@ -487,7 +488,7 @@ count = 2;
 
 **A module holds only the lines that it needs.** The text of a helper marks the lines that serve parts of a place, derived values, `watch` blocks or tasks, and `Uses::select` leaves out the others. The texts of the tasks have such lines too, so the scheduler of a program without observers knows nothing of them.
 
-**A source has nothing until someone reads it.** `$source()` is an object with one empty field. Without parts, this field receives the readers. With parts, it receives the root of a tree of nodes, made by the reads: a node has readers and parts, and leaves the tree when it has neither. `$part` gives a handle, which is the way from its source and makes no node.
+**A source has nothing until someone reads it.** `$source()` is an object with one empty field. Without parts, this field receives the readers. With parts, it receives the root of a tree of nodes, made by the reads: a node has readers and parts, and leaves the tree when it has neither. `$part` gives a handle, which is the way from its source and makes no node. `$among` gives an object that holds [the handles of its places](../packages/codegen-js/tests/programs/sources-among.js): `$read` and `$change` go on with each of them.
 
 **The steps of a path are the keys of maps.** A field is its name. `"$length"`, `"$items"` and `"$present"` never meet one, because no identifier of Fa contains `$`. A map tells `5` from `5n`, so `$key` gives an item of a wide type [its number when there is one](../conformance/ir/level-6/integer-items.ir).
 

@@ -8,6 +8,7 @@ use alloc::collections::BTreeMap;
 use alloc::rc::{Rc, Weak};
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
+use core::slice;
 
 /// How many times in a row the pending `watch` blocks can run, from the first declared to the last.
 const ROUNDS: u32 = 100;
@@ -30,6 +31,8 @@ pub struct Source<Step: Ord, Code> {
 	parent: Option<(Rc<Self>, Step)>,
 	/// A part exists as long as someone reads it or has a handle on it.
 	parts: RefCell<BTreeMap<Step, Weak<Self>>>,
+	/// The places that this source stands for, when it is no place of its own.
+	places: Vec<Rc<Self>>,
 	readers: Readers<Step, Code>,
 }
 
@@ -113,6 +116,7 @@ impl<Step: Ord, Code> Default for Source<Step, Code> {
 		Self {
 			parent: None,
 			parts: RefCell::default(),
+			places: Vec::new(),
 			readers: RefCell::default(),
 		}
 	}
@@ -130,8 +134,29 @@ impl<Step: Ord, Code> Drop for Source<Step, Code> {
 }
 
 impl<Step: Ord + Clone, Code> Source<Step, Code> {
+	/// What stands for a part of one of these places, when nothing says which part of which one. Who
+	/// reads it depends on all of them.
+	pub fn among(sources: impl IntoIterator<Item = Rc<Self>>) -> Rc<Self> {
+		let mut among = Self::default();
+		for source in sources {
+			let places = match source.places.is_empty() {
+				true => slice::from_ref(&source),
+				false => &source.places,
+			};
+			for place in places {
+				if !among.places.iter().any(|known| Rc::ptr_eq(known, place)) {
+					among.places.push(place.clone());
+				}
+			}
+		}
+		Rc::new(among)
+	}
+
 	/// The source of a part, made when nobody has it.
 	pub fn part(self: &Rc<Self>, step: Step) -> Rc<Self> {
+		if !self.places.is_empty() {
+			return self.clone();
+		}
 		if let Some(part) = self.existing(&step) {
 			return part;
 		}
@@ -315,6 +340,9 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 		let Some(observer) = self.observing() else {
 			return;
 		};
+		if !source.places.is_empty() {
+			return (source.places.iter()).for_each(|place| self.read(place, None));
+		}
 		let mut source = source.clone();
 		let mut steps = steps.into_iter();
 		while !observer.has_read(&source) {
@@ -339,6 +367,9 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 		source: &Rc<Source<Step, Code>>,
 		steps: impl IntoIterator<Item = Step>,
 	) {
+		if !source.places.is_empty() {
+			return (source.places.iter()).for_each(|place| self.change(place, None));
+		}
 		let mut found = Vec::new();
 		let mut above = source.parent.as_ref();
 		while let Some((source, _)) = above {
@@ -719,6 +750,38 @@ mod tests {
 				usize::from(expected),
 				"{read:?} {change:?}"
 			);
+		}
+	}
+
+	/// A function knows that it has one of two places, and not which one.
+	#[test]
+	fn a_source_among_others_stands_for_each_of_them() {
+		let world = &mut World::default();
+		let [first, second, other] = [(); 3].map(|()| Source::default());
+		let among = super::Source::among([
+			super::Source::among([first.part("items"), second.clone()]),
+			second,
+		]);
+		assert_eq!(among.places.len(), 2);
+		let name = among.part("name");
+		let place = first.clone();
+		world.watch(move |world| {
+			world.graph.read(&name, ["length"]);
+			world.log.push(0);
+		});
+		world.watch(move |world| {
+			world.graph.read(&place, ["items", "0"]);
+			world.log.push(1);
+		});
+		assert_eq!(world.done(), [0, 1]);
+		for (source, step, expected) in [
+			(&first, "items", &[0, 1][..]),
+			(&first, "length", &[]),
+			(&among, "length", &[0, 1]),
+			(&other, "items", &[]),
+		] {
+			world.graph.change(source, [step]);
+			assert_eq!(world.done(), expected, "{step}");
 		}
 	}
 

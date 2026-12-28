@@ -17,7 +17,6 @@ use fa_ir::{Builtin, Callee, LocalId, Program, Reference, Statement};
 
 use super::flow::Point;
 use super::notes::Site;
-pub(crate) use code::is_scalar;
 use code::{Code, Root, Spot};
 use walk::Walk;
 
@@ -69,6 +68,8 @@ enum Problem {
 	/// The statement uses a place that a task changes, or changes a place that a task reads. It
 	/// can also move a place that an observer follows.
 	Used,
+	/// The place does not show its changes before the end of the call, and an observer follows it.
+	Copied,
 	/// The task or the observer can last longer than the place.
 	Outlived,
 	/// A task without a handle can last longer than any place.

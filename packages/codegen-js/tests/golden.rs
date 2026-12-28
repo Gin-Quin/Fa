@@ -162,6 +162,8 @@ fn every_program_generates_exactly_the_javascript_beside_it() {
 		"first",
 		"lent-items",
 		"unions",
+		"sources-among",
+		"followed-parameters",
 	] {
 		let file = format!("{name}.ir");
 		let path = levels

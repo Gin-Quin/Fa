@@ -1,0 +1,57 @@
+-- An object that holds an observer beside a value is a place as any other, even with the fields of
+-- a `derived` value. Only the computation changes a `derived` value, which tells its readers itself.
+-- prints: value [1]
+-- prints: count 1
+-- prints: value [1, 2]
+-- prints: count 2
+-- prints: value [3]
+-- prints: count 1
+file "values-beside-observers.fa"
+entry main
+
+async function main(): Void {
+	local %0: Observer = observer()
+	local %1: Array<Int53> = array(1)
+	local state kept: { value: Array<Int53>, observer: Observer } = record(%1, move(%0))
+	defer_drop(kept, end_kept)
+	local %2: Observer = observer()
+	local count: { value: Int53?, observer: Observer } = record(none, move(%2))
+	defer_drop(count, end_count)
+	local %3: Function<(): Boolean> = closure compute(borrow(kept), borrow(count))
+	call observer.derive(count.observer, move(%3))
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %4: Function<(): Function<(): Void>?> = closure show(borrow(kept), borrow(count))
+	call observer.watch(block, move(%4))
+	call array.push(kept.value, 2)
+	call task.yield()
+	kept.value = array(3)
+	call task.yield()
+}
+
+function compute(kept: { value: Array<Int53>, observer: Observer }, mut count: { value: Int53?, observer: Observer }): Boolean {
+	local next: Int53 = length(kept.value)
+	local changed: Boolean = not_equal(count.value, next)
+	count.value = next
+	return changed
+}
+
+function show(kept: { value: Array<Int53>, observer: Observer }, mut count: { value: Int53?, observer: Observer }): Function<(): Void>? {
+	call console.log("value", kept.value)
+	call observer.refresh(count.observer)
+	call console.log("count", count.value)
+	return none
+}
+
+function end_kept(value: { value: Array<Int53>, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end_count(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

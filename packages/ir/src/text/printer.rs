@@ -4,13 +4,15 @@ use std::fmt::{self, Display, Formatter, Write};
 use crate::walk::{Step, walk};
 use crate::*;
 
-fn permission(ownership: Ownership) -> &'static str {
-	match ownership {
+fn permission(ownership: Ownership, is_followed: bool) -> impl Display {
+	let permission = match ownership {
 		Ownership::Borrowed => "",
 		Ownership::View => "view ",
 		Ownership::Mutable => "mut ",
 		Ownership::Owned => "own ",
-	}
+	};
+	let followed = if is_followed { "followed " } else { "" };
+	fmt::from_fn(move |output| write!(output, "{permission}{followed}"))
 }
 
 impl Display for Type {
@@ -32,8 +34,8 @@ impl Display for Type {
 					if position > 0 {
 						output.write_str(", ")?;
 					}
-					output.write_str(permission(parameter.ownership))?;
-					write!(output, "{}", parameter.value_type)?;
+					let permission = permission(parameter.ownership, parameter.is_followed);
+					write!(output, "{permission}{}", parameter.value_type)?;
 				}
 				write!(output, "): {}", signature.result)?;
 				if let Some(errors) = &signature.errors {
@@ -340,10 +342,10 @@ impl Printer<'_> {
 			if index > 0 {
 				output.write_str(", ")?;
 			}
-			output.write_str(permission(parameter.ownership))?;
 			write!(
 				output,
-				"{}: {}",
+				"{}{}: {}",
+				permission(parameter.ownership, parameter.is_followed),
 				parameter.name,
 				self.names.shorten(&parameter.value_type)
 			)?;
@@ -664,6 +666,10 @@ impl Printer<'_> {
 			Value::Observer => "observer()".to_owned(),
 			Value::Source(None) => "source()".to_owned(),
 			Value::Source(Some(path)) => format!("source({})", self.source(path)),
+			Value::SourceAmong(places) => {
+				let places = Vec::from_iter(places.iter().map(|place| self.place(place)));
+				format!("source_among({})", places.join(", "))
+			}
 			Value::Module(id) => format!("module {}", id.0),
 			Value::Closure(id, captures) => format!(
 				"closure {}({})",

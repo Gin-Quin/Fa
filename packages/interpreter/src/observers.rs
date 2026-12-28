@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use fa_ir::{Builtin, Call, Integer, SourcePath, SourceStep};
+use fa_ir::{Builtin, Call, Integer, Place, SourcePath, SourceStep};
 use fa_operations::observers::{self, Endless};
 
 use crate::tasks::Task;
@@ -259,6 +259,17 @@ impl<'run> Frame<'run> {
 		};
 		let part = (steps.into_iter()).fold(source, |source, step| source.part(step));
 		self.source(part)
+	}
+
+	pub(super) fn source_among(&self, places: &[Place]) -> Result<Datum<'run>, i32> {
+		let places = places.iter().map(|place| self.load(place));
+		let places = places.collect::<Result<Vec<_>, i32>>()?;
+		self.source(Source::among(places.into_iter().filter_map(
+			|place| match place {
+				Datum::Source(source) => Some(source.value.clone()),
+				_ => None,
+			},
+		)))
 	}
 
 	pub(super) fn read_source(&self, path: &SourcePath) -> Result<(), i32> {

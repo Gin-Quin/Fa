@@ -128,6 +128,16 @@ pub enum Read {
 	LastIndexOf,
 }
 
+/// How long a callee uses a place that it is lent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Duration {
+	Call,
+	/// A task or an observer uses it after the call. Its indices are those of the call.
+	Later,
+	/// The same for a callee that only reads.
+	ReadLater,
+}
+
 pub enum Expression {
 	/// The payload of the failure in the current handler.
 	Caught,
@@ -185,10 +195,14 @@ pub enum Expression {
 	},
 	/// The argument of a closure that borrows it, which each of its calls reads.
 	Lent(Box<Expression>),
+	/// The place itself, which the callee reads and writes through `value`.
 	Loan {
 		place: Place,
 		target: Type,
+		duration: Duration,
 	},
+	/// An object with one `value`, for a callee that expects a place.
+	Boxed(Box<Expression>),
 	/// Copy the record alternatives that can reach the receiver of type `target`. An exact copy
 	/// leaves out the fields that a shared object hides, for a helper that reads every field.
 	Copy {
@@ -635,6 +649,7 @@ impl Expression {
 			| Expression::Undefined => Vec::new(),
 			Expression::Take(operand, _)
 			| Expression::Lent(operand)
+			| Expression::Boxed(operand)
 			| Expression::Wait(operand)
 			| Expression::ProjectCall { value: operand, .. }
 			| Expression::Optional { base: operand, .. }
@@ -688,6 +703,7 @@ impl Expression {
 			| Expression::Undefined => Vec::new(),
 			Expression::Take(operand, _)
 			| Expression::Lent(operand)
+			| Expression::Boxed(operand)
 			| Expression::Wait(operand)
 			| Expression::ProjectCall { value: operand, .. }
 			| Expression::Optional { base: operand, .. }
@@ -836,6 +852,7 @@ impl Expression {
 				| Callee::Observers(
 					observers::Helper::Source
 					| observers::Helper::Part
+					| observers::Helper::Among
 					| observers::Helper::Key
 					| observers::Helper::IsObserver,
 				) => false,

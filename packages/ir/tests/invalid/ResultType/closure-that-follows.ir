@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local make: Function<(Array<Int53>): Observer> = closure follow()
+}
+
+function follow(followed items: Array<Int53>): Observer {
+	local log: Observer = observer()
+	return move(log)
+}

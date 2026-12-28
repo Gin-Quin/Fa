@@ -6,8 +6,6 @@ use fa_checker::SourceSpan;
 use fa_checker::checked::{Category, Expression, ExpressionKind, ObjectPart, Type, Types};
 use fa_ir::{Function, LocalId, Operand, Place, Statement, Value};
 
-use super::loans;
-
 #[derive(Clone, Copy)]
 pub(super) struct Source {
 	pub span: SourceSpan,
@@ -318,7 +316,7 @@ impl Notes {
 					let owner = places.resolve(place).local;
 					lent[owner.index()] |= is_closure
 						|| matches!(input, Operand::Borrow(_))
-						|| !loans::is_scalar(&function.local(owner).value_type);
+						|| !function.local(owner).value_type.is_scalar();
 				}
 			}
 		}

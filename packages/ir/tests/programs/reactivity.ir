@@ -26,6 +26,8 @@ function print(name: String, %name: Source?, own list: Source): Void {
 	local part: Source? = source(%name, "first")
 	part = none
 	whole = source(list, items, item(-1))
+	local either: Source? = source_among(part, whole)
+	part = source_among(either)
 }
 
 function observe(mut watched: { observer: Observer }, own code: Function<(): Function<(): Void>?>, own compute: Function<(): Boolean>): Void {
@@ -34,6 +36,16 @@ function observe(mut watched: { observer: Observer }, own code: Function<(): Fun
 	call observer.watch(first, move(code))
 	call observer.derive(watched.observer, move(compute))
 	call observer.refresh(watched.observer)
+}
+
+function follow(%items: Source?, followed items: Array<Int53>, mut followed followed: Boolean): Observer {
+	local log: Observer = observer()
+	return move(log)
+}
+
+function make(create: Function<(Source?, followed Array<Int53>, mut followed Boolean): Observer>, mut items: Array<Int53>, mut changed: Boolean): Observer {
+	local log: Observer = call @create(none, items, borrow(changed))
+	return move(log)
 }
 
 function lengths(names: Array<String>): Boolean {

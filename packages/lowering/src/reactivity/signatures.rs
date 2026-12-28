@@ -1,7 +1,8 @@
 //! The types of the functions that receive the source of a parameter.
 
-use fa_ir::{FunctionType, Layouts, Ownership, Parameter, Type};
+use fa_ir::{Layouts, Ownership, Parameter, Type};
 
+use super::parts::is_selection;
 use super::sources::Sources;
 
 pub(super) struct Signatures<'a> {
@@ -14,6 +15,14 @@ pub(super) struct Signatures<'a> {
 
 pub(super) fn optional_source() -> Type {
 	Type::Union(vec![Type::Source, Type::None])
+}
+
+/// The type of the source of a module value of this type. What a reference leads to can have none.
+pub(super) fn source_type(module: &Type) -> Type {
+	match is_selection(module) {
+		true => optional_source(),
+		false => Type::Source,
+	}
 }
 
 impl<'a> Signatures<'a> {
@@ -48,8 +57,11 @@ impl<'a> Signatures<'a> {
 			*ty = layouts.reference(edge.key());
 			return;
 		}
-		let with_source = match ty {
-			Type::Function(signature) => self.with_source(signature),
+		let given = match ty {
+			Type::Function(signature) => {
+				let parameters = 0..signature.parameters.len();
+				Vec::from_iter(parameters.map(|i| self.sources.of_signature(signature, i)))
+			}
 			_ => Vec::new(),
 		};
 		ty.each_part(&mut |part| self.write(part));
@@ -58,20 +70,17 @@ impl<'a> Signatures<'a> {
 			let source = || Parameter {
 				ownership: Ownership::Borrowed,
 				value_type: optional_source(),
+				is_followed: false,
 			};
-			let parameters = parameters
-				.zip(with_source)
-				.flat_map(|(parameter, has_source)| {
-					has_source.then(source).into_iter().chain([parameter])
-				});
+			let parameters = parameters.zip(given);
+			let parameters = parameters.flat_map(|(parameter, (has_source, is_followed))| {
+				let parameter = Parameter {
+					is_followed,
+					..parameter
+				};
+				has_source.then(source).into_iter().chain([parameter])
+			});
 			signature.parameters = parameters.collect();
 		}
-	}
-
-	fn with_source(&self, signature: &FunctionType) -> Vec<bool> {
-		let parameters = 0..signature.parameters.len();
-		parameters
-			.map(|parameter| self.sources.signature_has_source(signature, parameter))
-			.collect()
 	}
 }

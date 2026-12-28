@@ -14,6 +14,8 @@ use super::{Access, Loan, Problem, Refusal};
 pub(super) enum Act {
 	Read,
 	Change,
+	/// A variadic call that waits changes its own copy, which the place takes back at the end.
+	ChangeCopy,
 	Move,
 }
 
@@ -65,13 +67,20 @@ impl Walk<'_, '_> {
 				Access::Read => act != Act::Read,
 				Access::Change => true,
 				// Nothing runs an observer of this function after its result.
-				Access::Follow => act == Act::Move && !matches!(statement, Statement::Return(_)),
+				Access::Follow => match act {
+					Act::Read | Act::Change => false,
+					Act::ChangeCopy => true,
+					Act::Move => !matches!(statement, Statement::Return(_)),
+				},
 			};
 			let mut accesses = accesses.iter();
 			let conflict = accesses.find(|(used, act, _)| is_refused(*act) && used.overlaps(spot));
-			if let Some((_, _, input)) = conflict {
+			if let Some((_, act, input)) = conflict {
 				self.refusals.push(Refusal {
-					problem: Problem::Used,
+					problem: match (access, act) {
+						(Access::Follow, Act::ChangeCopy) => Problem::Copied,
+						_ => Problem::Used,
+					},
 					point: here,
 					input: *input,
 					spot: Some(spot.clone()),
@@ -132,10 +141,14 @@ impl Walk<'_, '_> {
 						Operand::Copy(place) => vec![place],
 						_ => lent(input),
 					};
+					let act = match input {
+						Operand::Gather(_) if self.waits(statement) => Act::ChangeCopy,
+						_ => Act::Change,
+					};
 					for place in places {
 						add(place, Act::Read, Some(position));
 						let parts = self.changed(place, changes);
-						changed.extend(parts.map(|spot| (spot, Act::Change, Some(position))));
+						changed.extend(parts.map(|spot| (spot, act, Some(position))));
 					}
 				}
 			}
@@ -153,6 +166,18 @@ impl Walk<'_, '_> {
 			found.extend(changes.map(|spot| (spot, Act::Change, None)));
 		}
 		found
+	}
+
+	/// Whether other code can run during the call of the statement.
+	fn waits(&self, statement: &Statement) -> bool {
+		let Some(call) = statement.call().filter(|call| !call.blocks) else {
+			return false;
+		};
+		match call.callee {
+			Callee::Function(id) => self.code.program.function(id).is_async,
+			Callee::Indirect(local) => self.code.function.signature(local).is_async,
+			Callee::Builtin(_) => false,
+		}
 	}
 
 	/// What the callee does to the place of an argument that it can change.

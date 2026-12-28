@@ -1534,9 +1534,16 @@ impl<'run> Frame<'run> {
 		mut values: Vec<Option<Datum<'run>>>,
 		arguments: &[Operand],
 	) -> Result<Box<Self>, i32> {
-		let locals = &self.shared.program.function(function).locals;
+		let callee = self.shared.program.function(function);
 		for argument in arguments {
-			values.push(Some(self.argument(argument, &locals[values.len()])?));
+			let parameter = &callee.locals[values.len()];
+			let is_place =
+				parameter.ownership == fa_ir::Ownership::Mutable || parameter.is_followed;
+			values.push(Some(self.argument(
+				argument,
+				&parameter.value_type,
+				is_place,
+			)?));
 		}
 		Frame::new(&self.shared, function, values)
 	}
@@ -1567,12 +1574,14 @@ impl<'run> Frame<'run> {
 	fn argument(
 		&self,
 		argument: &Operand,
-		parameter: &'run fa_ir::Local,
+		value_type: &'run Type,
+		is_place: bool,
 	) -> Result<Datum<'run>, i32> {
-		let changes = parameter.ownership == fa_ir::Ownership::Mutable;
 		match argument {
-			Operand::Gather(parts) => self.gather(parts, &parameter.value_type, changes),
-			Operand::Borrow(place) if changes => self.lend(place, &parameter.value_type),
+			Operand::Gather(parts) => self.gather(parts, value_type, is_place),
+			Operand::Borrow(place) | Operand::Place(place) if is_place => {
+				self.lend(place, value_type)
+			}
 			_ => self.read(argument),
 		}
 	}
@@ -1583,14 +1592,14 @@ impl<'run> Frame<'run> {
 		&self,
 		parts: &[fa_ir::VariadicItem],
 		ty: &'run Type,
-		changes: bool,
+		is_place: bool,
 	) -> Result<Datum<'run>, i32> {
 		let (list, item) = ty.array().expect("checked variadic type");
 		let mut values = Vec::new();
 		for part in parts {
 			let value = self.load(&part.place)?;
 			let mut push = |place: &Place, value| {
-				values.push(if changes {
+				values.push(if is_place {
 					self.lend(place, item)?
 				} else {
 					self.project(value, item)?
@@ -1613,7 +1622,7 @@ impl<'run> Frame<'run> {
 		}
 		let values = values.into_iter().map(|value| Ok((value, false)));
 		let mut items = self.stored(None, values)?;
-		Rc::get_mut(&mut items).expect("a new list").value.gathered = changes;
+		Rc::get_mut(&mut items).expect("a new list").value.gathered = is_place;
 		Ok(Datum::Record(list.value_type, items))
 	}
 
@@ -1737,6 +1746,7 @@ impl<'run> Frame<'run> {
 			Value::Observer => self.observer()?,
 			Value::Source(Option::None) => self.new_source()?,
 			Value::Source(Some(path)) => self.part_of_source(path)?,
+			Value::SourceAmong(places) => self.source_among(places)?,
 			Value::Select(Option::None) => Datum::Selection(Option::None),
 			Value::Select(Some(source)) => self.selection(source)?,
 			Value::Is(operand, member) => {

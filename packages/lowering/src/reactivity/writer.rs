@@ -8,10 +8,9 @@ use fa_ir::{
 use rustc_hash::FxHashSet as HashSet;
 
 use super::known::Known;
-use super::parts::{Access, Argument, Code, Part, Taking};
-use super::signatures::{Signatures, optional_source};
+use super::parts::{Access, Argument, Code, Part, Taking, is_name, is_selection};
+use super::signatures::{Signatures, optional_source, source_type};
 use super::sources::{Sources, import};
-use crate::ownership::is_scalar;
 
 pub(super) struct Writer<'a> {
 	sources: &'a Sources<'a>,
@@ -64,7 +63,7 @@ impl<'a> Writer<'a> {
 			if self.sources.has_source(self.id, local) {
 				let handle = self.handle(local, declared, is_parameter);
 				self.handles[local.index()] = Some(handle);
-				if is_parameter && declared.ownership == Ownership::Owned {
+				if is_parameter && !is_name(declared.ownership, &declared.value_type) {
 					self.declare(handle, Value::Source(None));
 				} else if is_parameter {
 					parameters.push(handle);
@@ -74,6 +73,7 @@ impl<'a> Writer<'a> {
 				}
 			}
 			if is_parameter {
+				self.locals[local.index()].is_followed = self.sources.is_followed(self.id, local);
 				parameters.push(local);
 			}
 		}
@@ -106,7 +106,7 @@ impl<'a> Writer<'a> {
 		};
 		let own = self.temporary(optional_source(), Value::Source(Some(path)));
 		let is_absent = Value::Is(Operand::Place(own.into()), Type::None);
-		let is_absent = self.temporary(Type::Boolean, is_absent);
+		let is_absent = Operand::Place(self.temporary(Type::Boolean, is_absent).into());
 		let make = |writer: &mut Self| {
 			writer.statements.push(Statement::Assign {
 				place: own.into(),
@@ -121,11 +121,11 @@ impl<'a> Writer<'a> {
 	fn handle(&mut self, local: LocalId, declared: &Local, is_parameter: bool) -> LocalId {
 		let mut statements = self.code.function.body.statements.iter();
 		let is_import = statements.any(|s| import(s).is_some_and(|(import, _)| import == local));
-		let (ownership, value_type) = match declared.ownership {
-			_ if is_import => (Ownership::Mutable, Type::Source),
-			Ownership::Owned => (Ownership::Owned, Type::Source),
-			_ if is_parameter => (Ownership::Borrowed, optional_source()),
-			_ => (Ownership::Owned, optional_source()),
+		let (ownership, value_type) = match is_name(declared.ownership, &declared.value_type) {
+			_ if is_import => (Ownership::Mutable, source_type(&declared.value_type)),
+			false => (Ownership::Owned, Type::Source),
+			true if is_parameter => (Ownership::Borrowed, optional_source()),
+			true => (Ownership::Owned, optional_source()),
 		};
 		let name = format!("%{}", declared.name);
 		if declared.name.starts_with('%') || !self.names.insert(name.clone()) {
@@ -166,23 +166,20 @@ impl<'a> Writer<'a> {
 		operator: BinaryOperator,
 		left: Operand,
 		right: Operand,
-	) -> LocalId {
-		let overflow = Overflow::Impossible;
-		self.temporary(
-			ty,
-			Value::Binary {
-				operator,
-				left,
-				right,
-				overflow,
-			},
-		)
+	) -> Operand {
+		let value = Value::Binary {
+			operator,
+			left,
+			right,
+			overflow: Overflow::Impossible,
+		};
+		Operand::Place(self.temporary(ty, value).into())
 	}
 
 	/// Writes a block that runs in some cases only, beside the one of the other cases.
 	fn when(
 		&mut self,
-		condition: LocalId,
+		condition: Operand,
 		write: impl FnOnce(&mut Self),
 		write_else: impl FnOnce(&mut Self),
 	) {
@@ -192,7 +189,7 @@ impl<'a> Writer<'a> {
 		write_else(self);
 		let else_block = std::mem::replace(&mut self.statements, before);
 		self.statements.push(Statement::If {
-			condition: Operand::Place(condition.into()),
+			condition,
 			then_block: Block {
 				statements: then_block,
 			},
@@ -217,17 +214,9 @@ impl<'a> Writer<'a> {
 	}
 
 	fn statement(&mut self, statement: &Statement) {
-		let mut changed = Vec::new();
 		for access in self.code.accesses(statement) {
-			match access {
-				Access::Read(part) => self.read(part),
-				Access::Give(part, receiver) => {
-					self.read(part.clone());
-					if self.code.can_change(receiver) {
-						changed.push(part);
-					}
-				}
-				Access::Store(_) | Access::Lend(..) => {}
+			if let Access::Read(part) = access {
+				self.read(part);
 			}
 		}
 		match statement {
@@ -282,7 +271,7 @@ impl<'a> Writer<'a> {
 				});
 			}
 			_ => {
-				self.simple(statement, changed);
+				self.simple(statement);
 				if let Some(known) = &mut self.known {
 					known.pass(statement);
 				}
@@ -315,9 +304,8 @@ impl<'a> Writer<'a> {
 		}
 	}
 
-	/// A statement that holds no block. `changed` are the parts that a function which it calls can
-	/// change without their sources, until it ends or fails.
-	fn simple(&mut self, statement: &Statement, changed: Vec<Part>) {
+	/// A statement that holds no block.
+	fn simple(&mut self, statement: &Statement) {
 		if let Statement::Finalize { .. } = statement {
 			self.finalize = Some(statement.clone());
 			return;
@@ -326,31 +314,28 @@ impl<'a> Writer<'a> {
 			self.collection(call);
 		}
 		let written = self.with_arguments(statement);
-		changed.iter().for_each(|part| self.change(part));
-		match (statement, written) {
-			(Statement::Declare { local, .. }, written) => {
-				self.root(*local, statement);
-				self.statements.push(written);
-			}
-			(Statement::Assign { place, .. }, Statement::Assign { value, .. }) => {
-				self.assign(place, value);
-			}
-			(_, written) => self.statements.push(written),
+		if let Statement::Declare { local, .. } = statement {
+			self.root(*local, statement);
 		}
-		if !self.never_completes(statement) {
-			changed.iter().for_each(|part| self.change(part));
+		match written {
+			Statement::Assign { place, value } if !matches!(value, Value::Select(_)) => {
+				self.assign(&place, value);
+			}
+			written => self.statements.push(written),
 		}
 		self.name(statement);
 	}
 
 	/// The source of a place starts before the place.
 	fn root(&mut self, local: LocalId, statement: &Statement) {
-		let is_owned = self.code.function.local(local).ownership == Ownership::Owned;
+		let declared = self.code.function.local(local);
 		if let Some(handle) = self.handles[local.index()]
-			&& is_owned
+			&& declared.ownership == Ownership::Owned
+			&& self.code.alias(statement).is_none()
 			&& import(statement).is_none()
 		{
-			self.declare(handle, Value::Source(None));
+			let is_name = is_selection(&declared.value_type);
+			self.declare(handle, if is_name { none() } else { Value::Source(None) });
 		}
 	}
 
@@ -372,19 +357,26 @@ impl<'a> Writer<'a> {
 					self.statements.push(Statement::Expose { local, module });
 				}
 			}
-			Statement::ClearReference(local) => {
+			Statement::ClearReference(local)
+			| Statement::Assign {
+				place: Place { local, .. },
+				value: Value::Select(None),
+			} => {
 				if let Some(handle) = self.handles[local.index()] {
-					let value = none();
-					self.statements.push(Statement::Assign {
-						place: handle.into(),
-						value,
-					});
+					self.store(handle, none());
 				}
 			}
 			_ => {
-				if let Some((local, part)) = self.code.alias(statement)
-					&& let Some(handle) = self.handles[local.index()]
+				let Some((local, part)) = self.code.alias(statement) else {
+					return;
+				};
+				if let Some(selection) = self.code.returned(statement)
+					&& let Some(handle) = self.handles[selection.index()]
+					&& let Some(source) = self.source_of(&part)
 				{
+					self.store(handle, source);
+				}
+				if let Some(handle) = self.handles[local.index()] {
 					self.alias(handle, &part, statement);
 				}
 			}
@@ -392,37 +384,64 @@ impl<'a> Writer<'a> {
 	}
 
 	fn alias(&mut self, handle: LocalId, part: &Part, statement: &Statement) {
-		let source = match self.path(part) {
-			Some(path) => Value::Source(Some(path)),
-			None => none(),
-		};
 		let (is_new, guard) = match statement {
 			Statement::Borrow { guard, .. } => (true, guard.as_ref()),
 			Statement::Reborrow { guard, .. } => (false, guard.as_ref()),
 			Statement::Resolve { rebind, .. } => (!rebind, None),
+			Statement::Declare {
+				value: Some(Value::Select(Some(selected))),
+				..
+			} => (true, selected.guard.as_ref()),
+			Statement::Assign {
+				value: Value::Select(Some(selected)),
+				..
+			} => (false, selected.guard.as_ref()),
 			_ => (true, None),
 		};
-		let assign = |value| Statement::Assign {
-			place: handle.into(),
-			value,
+		// The function makes the source of the owner when its caller gives none.
+		let owner = self.code.selected(statement);
+		let own = owner.filter(|owner| self.sources.owns_source(self.id, owner.root));
+		let source = match (guard, own) {
+			(Some(_), _) => None,
+			(None, Some(owner)) => self.among(&[part.clone(), owner]),
+			(None, None) => self.source_of(part),
 		};
-		let Some(guard) = guard else {
-			return match is_new {
-				true => self.declare(handle, source),
-				false => self.statements.push(assign(source)),
-			};
-		};
+		let source = source.unwrap_or_else(none);
 		match is_new {
-			true => self.declare(handle, none()),
-			false => self.statements.push(assign(none())),
+			true => self.declare(handle, source),
+			false => self.store(handle, source),
 		}
-		self.statements.push(Statement::If {
-			condition: guard.clone(),
-			then_block: Block {
-				statements: vec![assign(source)],
-			},
-			else_block: Block::default(),
+		if let Some(guard) = guard {
+			let select = |writer: &mut Self| {
+				if let Some(source) = writer.source_of(part) {
+					writer.store(handle, source);
+				}
+			};
+			self.when(guard.clone(), select, |_| {});
+		}
+	}
+
+	fn store(&mut self, local: LocalId, value: Value) {
+		let place = local.into();
+		self.statements.push(Statement::Assign { place, value });
+	}
+
+	/// The source of a part, or what stands for the part when nothing says which one it is.
+	fn source_of(&mut self, part: &Part) -> Option<Value> {
+		match part.is_exact {
+			true => self.path(part).map(|path| Value::Source(Some(path))),
+			false => self.among(std::slice::from_ref(part)),
+		}
+	}
+
+	fn among(&mut self, parts: &[Part]) -> Option<Value> {
+		let paths: Vec<_> = parts.iter().filter_map(|part| self.path(part)).collect();
+		let places = paths.into_iter().map(|path| match path.steps.is_empty() {
+			true => path.source,
+			false => (self.temporary(optional_source(), Value::Source(Some(path)))).into(),
 		});
+		let places: Vec<Place> = places.collect();
+		(!places.is_empty()).then_some(Value::SourceAmong(places))
 	}
 
 	fn path(&self, part: &Part) -> Option<SourcePath> {
@@ -500,11 +519,11 @@ impl<'a> Writer<'a> {
 			let has_source = match callee {
 				Callee::Function(function) => {
 					let parameter = LocalId(position as u32);
-					ownership != Ownership::Owned && self.sources.has_source(function, parameter)
+					is_name(ownership, seen) && self.sources.has_source(function, parameter)
 				}
 				Callee::Indirect(local) => {
 					let signature = self.code.function.signature(local);
-					self.sources.signature_has_source(signature, position)
+					self.sources.of_signature(signature, position).0
 				}
 				Callee::Builtin(_) => false,
 			};
@@ -519,16 +538,19 @@ impl<'a> Writer<'a> {
 
 	/// The source to give with an argument: none for a value, which nothing else can change.
 	fn source(&mut self, argument: Argument, taking: Taking) -> Operand {
-		let path = match argument {
-			Argument::Followed(part) => self.path(&part),
-			Argument::Value | Argument::Unknown(_) => None,
+		let source = match argument {
+			Argument::Value => None,
+			Argument::Part(part) => self.source_of(&part),
+			Argument::Gathered(parts) => self.among(&parts),
 		};
-		let handle: Place = match path {
+		let handle = match source {
 			None => return Operand::Constant(Constant::None),
-			Some(path) if path.steps.is_empty() && taking != Taking::Closure => path.source,
-			Some(path) => self
-				.temporary(optional_source(), Value::Source(Some(path)))
-				.into(),
+			Some(Value::Source(Some(path)))
+				if path.steps.is_empty() && taking != Taking::Closure =>
+			{
+				path.source
+			}
+			Some(source) => self.temporary(optional_source(), source).into(),
 		};
 		match taking {
 			Taking::Call => Operand::Place(handle),
@@ -544,7 +566,7 @@ impl<'a> Writer<'a> {
 		let ty = place.value_type(self.code.function).expect("a valid place");
 		let is_empty = place.path.is_empty()
 			&& (self.known.as_ref()).is_some_and(|known| known.is_empty(place.local));
-		if self.path(&part).is_none() || is_empty || !is_scalar(ty) {
+		if self.path(&part).is_none() || is_empty || !ty.is_scalar() {
 			self.statements.extend(self.finalize.take());
 			let place = place.clone();
 			self.statements.push(Statement::Assign { place, value });
@@ -581,7 +603,7 @@ impl<'a> Writer<'a> {
 		}
 	}
 
-	fn differ(&mut self, place: Place, value: Operand) -> LocalId {
+	fn differ(&mut self, place: Place, value: Operand) -> Operand {
 		let value = match value {
 			Operand::Constant(constant) => Operand::Constant(constant),
 			value => Operand::Place(value.place().expect("a scalar").clone()),
@@ -640,7 +662,7 @@ impl<'a> Writer<'a> {
 					let ty = Type::Integer(Range::INT53);
 					let last = writer.compute(ty, BinaryOperator::Subtract, count, integer(1));
 					writer.change(&length);
-					writer.change(&collection.item(Some(Operand::Place(last.into()))));
+					writer.change(&collection.item(Some(last)));
 				};
 				self.when(is_filled, pop, |_| {});
 			}
@@ -668,21 +690,23 @@ impl<'a> Writer<'a> {
 			Operand::Place(table.clone()),
 			key,
 		);
-		let is_new = {
-			let found = Operand::Place(found.into());
-			self.compute(Type::Boolean, BinaryOperator::Less, found, integer(0))
-		};
+		let is_new = self.compute(
+			Type::Boolean,
+			BinaryOperator::Less,
+			found.clone(),
+			integer(0),
+		);
 		let add = |writer: &mut Self| {
 			writer.change(&code.part(table).with([SourceStep::Length]));
 			writer.change(&item);
 		};
 		let replace = |writer: &mut Self| {
-			let Some((old, new)) = code.values(table, found, entry) else {
+			let Some((old, new)) = code.values(table, &found, entry) else {
 				return;
 			};
 			let value = item.with([SourceStep::Field("1".into())]);
 			let ty = new.value_type(code.function).expect("a valid entry");
-			if !is_scalar(ty) {
+			if !ty.is_scalar() {
 				return writer.change(&value);
 			}
 			let is_different = writer.differ(old, Operand::Place(new));

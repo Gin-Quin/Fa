@@ -1,0 +1,58 @@
+file "values-beside-observers.fa"
+entry main
+
+async function main(): Void {
+	local %0: Observer = observer()
+	local %1: Array<Int53> = array(1)
+	local %kept: Source = source()
+	local state kept: { value: Array<Int53>, observer: Observer } = record(%1, move(%0))
+	defer_drop(kept, end_kept)
+	local %2: Observer = observer()
+	local count: { value: Int53?, observer: Observer } = record(none, move(%2))
+	defer_drop(count, end_count)
+	local %9: Source? = source(%kept)
+	local %3: Function<(): Boolean> = closure compute(move(%9), borrow(kept), borrow(count))
+	call observer.derive(count.observer, move(%3))
+	local block: Observer = observer()
+	defer_drop(block, end)
+	defer_drain()
+	local %10: Source? = source(%kept)
+	local %4: Function<(): Function<(): Void>?> = closure show(move(%10), borrow(kept), borrow(count))
+	call observer.watch(block, move(%4))
+	local %11: Int53 = length(kept.value)
+	change(%kept, "value", length)
+	change(%kept, "value", items, item(%11))
+	call array.push(kept.value, 2)
+	call task.yield()
+	kept.value = array(3)
+	change(%kept, "value")
+	call task.yield()
+}
+
+function compute(%kept: Source?, kept: { value: Array<Int53>, observer: Observer }, mut count: { value: Int53?, observer: Observer }): Boolean {
+	read(%kept, "value", length)
+	local next: Int53 = length(kept.value)
+	local changed: Boolean = not_equal(count.value, next)
+	count.value = next
+	return changed
+}
+
+function show(%kept: Source?, kept: { value: Array<Int53>, observer: Observer }, mut count: { value: Int53?, observer: Observer }): Function<(): Void>? {
+	read(%kept, "value")
+	call console.log("value", kept.value)
+	call observer.refresh(count.observer)
+	call console.log("count", count.value)
+	return none
+}
+
+function end_kept(value: { value: Array<Int53>, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end_count(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

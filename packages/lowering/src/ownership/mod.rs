@@ -23,7 +23,7 @@ use fa_ir::{
 };
 
 use flow::{Flow, Point};
-pub(super) use loans::{check as check_loans, is_scalar};
+pub(super) use loans::check as check_loans;
 pub(super) use notes::{Notes, Site};
 pub(super) use places::written_name;
 use places::{Access, Places, contains, overlap};

@@ -17,13 +17,12 @@ async function main(): Void {
 	local %7: Boolean = not_equal(chosen, 5)
 	if %7 {
 		chosen = 5
-		change(%numbers)
+		change(%numbers, items)
 	}
 	call task.yield()
 	call console.log("gathered")
-	change(%numbers)
-	call reset(gather(spread(numbers)))
-	change(%numbers)
+	local %8: Source? = source_among(%numbers)
+	call reset(%8, gather(spread(numbers)))
 	call task.yield()
 }
 
@@ -35,12 +34,18 @@ function show(%numbers: Source?, numbers: Array<Int53>): Function<(): Void>? {
 }
 
 function last(numbers: Array<Int53>): Selection<Array<Int53>, Int53> {
-	local selected: Selection<Array<Int53>, Int53> = select(numbers, numbers[1])
+	local length: Int53 = length(numbers)
+	local index: Int53 = subtract(length, 1)
+	local selected: Selection<Array<Int53>, Int53> = select(numbers, numbers[index])
 	return selected
 }
 
-function reset(mut numbers: Array<Int53>): Void {
-	numbers[0] = 9
+function reset(%numbers: Source?, mut numbers: Array<Int53>): Void {
+	local %2: Boolean = not_equal(numbers[0], 9)
+	if %2 {
+		numbers[0] = 9
+		change(%numbers, items, item(0))
+	}
 }
 
 function end(value: Observer): Void {

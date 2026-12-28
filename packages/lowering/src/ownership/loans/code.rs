@@ -293,7 +293,7 @@ impl<'ir> Code<'ir> {
 		local.index() < self.function.parameter_count
 			&& match parameter.ownership {
 				Ownership::Mutable => true,
-				Ownership::Borrowed => !is_scalar(&parameter.value_type),
+				Ownership::Borrowed => !parameter.value_type.is_scalar(),
 				Ownership::Owned | Ownership::View => false,
 			}
 	}
@@ -335,25 +335,6 @@ impl<'ir> Code<'ir> {
 		let mut locals = self.function.locals.iter();
 		locals.any(|local| handles(&local.value_type) > 0) || self.function.detaches()
 	}
-}
-
-/// A task has its own copy of such a value when it only reads it.
-pub(crate) fn is_scalar(ty: &Type) -> bool {
-	ty.alternatives().iter().all(|ty| {
-		matches!(
-			ty,
-			Type::Integer(_)
-				| Type::BigInt
-				| Type::Enumeration(_)
-				| Type::Fields(_)
-				| Type::Float32
-				| Type::Float64
-				| Type::Percentage
-				| Type::Boolean
-				| Type::String
-				| Type::None
-		)
-	})
 }
 
 /// The tasks and the observers that a value can hold at once: none, one, or 2 for any other number.

@@ -131,6 +131,8 @@ pub const TASK_DRAIN: Function = function("fa_task_drain", Some(BOOLEAN), &[POIN
 pub const SOURCE_OPEN: Function = function("fa_source_open", None, &[POINTER]);
 pub const SOURCE_PART: Function =
 	function("fa_source_part", Some(POINTER), &[POINTER, POINTER, WORD]);
+/// The addresses of the sources stand side by side, with their number after their address.
+pub const SOURCE_AMONG: Function = function("fa_source_among", Some(POINTER), &[POINTER, WORD]);
 pub const SOURCE_READ: Function = function("fa_source_read", None, &[POINTER, POINTER, WORD]);
 pub const SOURCE_CHANGE: Function = function("fa_source_change", None, &[POINTER, POINTER, WORD]);
 pub const SOURCE_RELEASE: Function = function("fa_source_release", None, &[POINTER]);

@@ -195,12 +195,7 @@ impl Writer<'_, '_> {
 		let function = self.module.program.function(id);
 		let (captured, others) = function.parameters().split_at(captures.len());
 		let signature = FunctionType {
-			parameters: (others.iter())
-				.map(|local| Parameter {
-					value_type: local.value_type.clone(),
-					ownership: local.ownership,
-				})
-				.collect(),
+			parameters: others.iter().map(Parameter::from).collect(),
 			result: function.result.clone(),
 			errors: function.errors.clone(),
 			is_async: function.is_async,

@@ -1,0 +1,8 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local first: Source = source()
+	local count: Int53 = 1
+	local %0: Source = source_among(first, count)
+}

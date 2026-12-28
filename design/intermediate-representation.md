@@ -78,6 +78,8 @@ A **local** has a name, a type and an [ownership mode](#ownership-modes). Ordina
 
 Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter whose storage the call can change, and `own values: Array<Int53>` for one that takes ownership. An [indirect call](../conformance/ir/level-3/owned-argument.ir) carries the same mode in its signature, as in `Function<(own Array<Int53>): Void>`. The modes of the remaining parameters survive partial application. The [module interface](incremental-compilation.md#what-crosses-a-module-boundary) exposes these modes to callers. The choice of transfer at a particular call and the cleanup needed on each path belong to the calling body.
 
+The word `followed` before a parameter, as in `followed items: Array<Int53>` or `Function<(mut followed Array<Int53>): Observer>`, says that an [observer](#36-reactivity) can look at the place of the argument [after the call](../conformance/ir/level-6/followed-parameters.ir). The caller then lends the place itself, with the indices that it has at the call, whatever the engine does for the other parameters. The [reactivity pass](lowering.md#reactivity-pass) writes this word.
+
 ### 2.3 Types
 
 | Type | Text form | Values |
@@ -136,7 +138,7 @@ The **storage** of an array (`Array`, `GrowingArray` or `InlineArray`) decides w
 
 A **table** is a set or a map. Its item type is the element type for a set and the tuple `(K, V)` for a map. Its key is the whole element or the first tuple item, respectively. Table stores require identical table types. Every key must support equality.
 
-A **function type** describes a call after capture. Its parameter types and ownership modes, result and optional error type must match exactly on a store. Parameter names, defaults, source contracts and generic parameters have no IR representation. The checker specializes generic calls and supplies adapter functions when a conversion is needed.
+A **function type** describes a call after capture. Its parameters with their types, ownership modes and `followed` words, its result and its optional error type must match exactly on a store. Parameter names, defaults, source contracts and generic parameters have no IR representation. The checker specializes generic calls and supplies adapter functions when a conversion is needed.
 
 A **task type** must match exactly on a store too. A handle moves and is never copied. A task has no equality. It prints as `<Task>`, in another value only. An **observer** follows the same rules and prints as `<Subscription>`.
 
@@ -350,6 +352,7 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | To text | `to_text(a)` | Any type with values, including records and unions | String |
 | Observer | `observer()` | None | An [observer](#observers) without code |
 | Source | `source()`, `source(people, items, item(0))` | None, or a [path](#sources) from a source | A new source, or another handle on an existing one. A path from `none` gives `none`. |
+| Source among others | `source_among(%a, %b)` | Places of sources | A source for [a part of one of these places](#sources) |
 | Call | `call name(a, b)`, `call @op(a, b)` | The arguments of the direct or indirect call | Its result, which is neither `Void` nor `Never` |
 
 **A record takes its shape from the destination**, which must contain exactly one record alternative. If both an object and a tuple are possible, construct the record in a local of its own type first. Each operand fits its field as an argument fits a parameter. A constant must fit exactly. Build a nested record in its own local first.
@@ -543,7 +546,7 @@ The text form is the language of the tests, of the dumps and of the bug reports.
 program    = { "layout" number "=" type | "module" number ":" type } { "file" string | "entry" function_name | test | function }
 test       = "test" [ "only" | "skip" ] string function_name location
 function   = [ "async" ] "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
-parameter  = [ mode ] name ":" type
+parameter  = [ mode ] [ "followed" ] name ":" type
 mode       = "own" | "mut"
 block      = "{" { statement } "}"
 statement  = "expose" name "as" "module" number
@@ -579,6 +582,7 @@ value      = operand
            | ( "length" | "bound" | "walk" ) "(" operand ")"
            | "observer" "(" ")"
            | "source" ( "(" ")" | source_path )
+           | "source_among" "(" place { "," place } ")"
            | "slice" "(" operand "," operand "," operand ")"
            | "record" "(" [ operand { "," operand } ] ")"
            | operation "(" operand { "," operand } ")" [ overflow ]
@@ -615,7 +619,7 @@ array_type = ( "Array" | "GrowingArray" ) "<" type ">" | "InlineArray" "<" type 
 table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
 function_type = "Function" "<" [ "async" ] "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
 task_type  = "Task" "<" type [ "throws" type ] ">"
-input_type = [ mode ] type
+input_type = [ mode ] [ "followed" ] type
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = [ "state" ] field_name ":" type
@@ -814,6 +818,8 @@ The entry of a map is a pair, so its value is the field `"1"` of the item.
 
 `source(path)` gives a handle on a part, so that a function reads and changes a place of its caller through a parameter of type `Source` or `Source?`. The end of a handle changes nothing. A source exists as long as a handle or an observer needs it. See [handles on one source](../conformance/ir/level-6/shared-handles.ir).
 
+`source_among(%a, %b)` stands for a part of one of the places, when nothing says [which part of which one](../conformance/ir/level-6/sources-among.ir). A part of it is this source itself. To read it is to read each of the places whole, and a change of it is a change of each of them. A place that holds `none` does not count. When none counts, the result is a new source.
+
 **`read(path)` makes the observer that runs depend on the part**, and does nothing when none runs. **`change(path)` puts out of date each observer whose last run read the part, something that contains it or something in it.** It runs no code, so it can stand before or after the write that it tells, as long as no other task runs in between. Both do nothing on a place that holds `none`.
 
 #### Observers
@@ -967,6 +973,7 @@ Lead, 2026-12-28.
 
 - **The engines know sources, not reactive places.** The [reactivity pass](lowering.md#reactivity-pass) writes every read and every change as a statement, once for the three engines. An engine that guessed them from the storage would need the whole analysis, and three of them would disagree.
 - **A handle is a value.** A function that receives an observed place takes its source as one more argument, so a function has one version and the call of a function value follows its type.
+- **An unknown part has a source too.** The function that receives it reads and changes it as any other one, and no call needs to know what its function does with it. Only the runtime knows that several places wake.
 - **The length and the items are two parts.** A loop over a list depends on both, a counter on the length only and a lookup on one item only. The `bound` of an index test says that the code depends on the item that it looks for, not on the length.
 - **A change marks, a read computes.** Between the two, any number of changes costs one run, and the order of the declarations gives the order of the runs in every engine.
 - **The interpreter and the native runtime share the [graph](../packages/operations/src/observers.rs).** It never runs the code of an observer: it says which one must run next. A long chain of derived values uses no stack, and a runtime never calls a program while it holds its own state.

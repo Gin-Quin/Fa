@@ -2,12 +2,10 @@
 
 use std::rc::Rc;
 
-use fa_ir::{
-	Function, FunctionId, LocalId, ModuleId, Operand, Ownership, SourceStep, Statement, Value,
-};
+use fa_ir::{Function, FunctionId, LocalId, ModuleId, Operand, SourceStep, Statement, Value};
 use rustc_hash::FxHashMap as HashMap;
 
-use super::parts::{Access, Code, Part, Reach, Receiver};
+use super::parts::{Access, Code, Part, Reach, Receiver, is_name};
 use super::sources::import;
 
 /// A part of a place that exists before the run.
@@ -65,8 +63,8 @@ impl Closure {
 	}
 }
 
-/// The local that holds each value of the modules.
-pub(super) type Modules = HashMap<ModuleId, Spot>;
+/// The local that holds each value of the modules, or the places that it designates.
+pub(super) type Modules = HashMap<ModuleId, Vec<Spot>>;
 
 pub(super) struct Frame<'c, 'a> {
 	code: &'c Code<'a>,
@@ -93,8 +91,8 @@ impl<'c, 'a> Frame<'c, 'a> {
 			..
 		} = code.function;
 		let names = (0..).map(LocalId).zip(locals).map(|(local, declared)| {
-			let is_place =
-				local.index() < *parameter_count || declared.ownership == Ownership::Owned;
+			let is_place = local.index() < *parameter_count
+				|| !is_name(declared.ownership, &declared.value_type);
 			Meaning {
 				spots: Vec::from_iter(is_place.then(|| Spot::of(id, local))),
 				closure: None,
@@ -116,7 +114,8 @@ impl<'c, 'a> Frame<'c, 'a> {
 			_ => import(statement),
 		};
 		if let Some((local, module)) = module {
-			self.names[local.index()].spots = Vec::from_iter(self.modules.get(&module).cloned());
+			self.names[local.index()].spots =
+				self.modules.get(&module).cloned().unwrap_or_default();
 		}
 		match statement {
 			Statement::Declare {
@@ -167,9 +166,7 @@ impl<'c, 'a> Frame<'c, 'a> {
 		});
 		let mut given: Vec<_> = given.collect();
 		for access in accesses {
-			if let Access::Lend(part, Receiver::Parameter(_, position))
-			| Access::Give(part, Receiver::Parameter(_, position)) = access
-			{
+			if let Access::Lend(part, Receiver::Parameter(_, position)) = access {
 				given[*position].spots.extend(self.spots(part));
 			}
 		}

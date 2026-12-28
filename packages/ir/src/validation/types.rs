@@ -273,7 +273,11 @@ impl Validator<'_, '_> {
 				);
 			}
 		}
-		let given = self.place(&path.source, false)?;
+		self.source_place(&path.source)
+	}
+
+	fn source_place(&mut self, place: &Place) -> Option<Type> {
+		let given = self.place(place, false)?;
 		if given != Type::Source && !given.is_optional_of(&Type::Source) {
 			self.report(
 				Rule::OperandTypes,
@@ -601,10 +605,7 @@ impl Validator<'_, '_> {
 		let parameters = parameters
 			.get(captures.len()..)?
 			.iter()
-			.map(|local| Parameter {
-				value_type: local.value_type.clone(),
-				ownership: local.ownership,
-			})
+			.map(Parameter::from)
 			.collect();
 		Some(Type::Function(Box::new(FunctionType {
 			parameters,
@@ -707,6 +708,12 @@ impl Validator<'_, '_> {
 			Value::Observer => Some(Type::Observer),
 			Value::Source(None) => Some(Type::Source),
 			Value::Source(Some(path)) => self.source(path),
+			Value::SourceAmong(places) => {
+				for place in places {
+					self.source_place(place);
+				}
+				Some(Type::Source)
+			}
 			Value::Unary {
 				operator,
 				operand,

@@ -1,0 +1,78 @@
+-- A source among several stands for an unknown part of one of them. To read it is to read each of
+-- them, and a change of it reaches who reads any part of them. Without any place, it is a source of
+-- its own.
+-- prints: name of the first
+-- prints: second
+-- prints: either
+-- prints: neither
+-- prints: -- either
+-- prints: name of the first
+-- prints: second
+-- prints: either
+-- prints: -- a part of either
+-- prints: name of the first
+-- prints: second
+-- prints: either
+-- prints: neither
+-- prints: -- age of the first
+-- prints: either
+-- prints: -- second
+-- prints: second
+-- prints: either
+file "sources-among.fa"
+entry main
+
+async function main(): Void {
+	local first: Source = source()
+	local second: Source = source()
+	local absent: Source? = none
+	local either: Source? = source_among(first, absent, second, first)
+	local neither: Source? = source_among(absent)
+	local observer.0: Observer = observer()
+	defer_drop(observer.0, end)
+	defer_drain()
+	local part.0: Source? = source(first, "name")
+	local note.0: Function<(): Function<(): Void>?> = closure note("name of the first", move(part.0))
+	call observer.watch(observer.0, move(note.0))
+	local observer.1: Observer = observer()
+	defer_drop(observer.1, end)
+	defer_drain()
+	local part.1: Source? = source(second)
+	local note.1: Function<(): Function<(): Void>?> = closure note("second", move(part.1))
+	call observer.watch(observer.1, move(note.1))
+	local observer.2: Observer = observer()
+	defer_drop(observer.2, end)
+	defer_drain()
+	local part.2: Source? = source(either, items, item(0))
+	local note.2: Function<(): Function<(): Void>?> = closure note("either", move(part.2))
+	call observer.watch(observer.2, move(note.2))
+	local observer.3: Observer = observer()
+	defer_drop(observer.3, end)
+	defer_drain()
+	local part.3: Source? = source(neither)
+	local note.3: Function<(): Function<(): Void>?> = closure note("neither", move(part.3))
+	call observer.watch(observer.3, move(note.3))
+	call console.log("-- either")
+	change(either)
+	call task.yield()
+	call console.log("-- a part of either")
+	change(either, "age")
+	change(neither)
+	call task.yield()
+	call console.log("-- age of the first")
+	change(first, "age")
+	call task.yield()
+	call console.log("-- second")
+	change(second)
+	call task.yield()
+}
+
+function note(label: String, part: Source?): Function<(): Void>? {
+	read(part)
+	call console.log(label)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

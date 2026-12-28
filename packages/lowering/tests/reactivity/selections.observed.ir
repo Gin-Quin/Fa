@@ -1,0 +1,44 @@
+file "selections.fa"
+entry main
+
+async function main(): Void {
+	local plain: Array<Int53> = array(1, 2)
+	local %0: Selection<Array<Int53>, Int53> = select(plain, plain[1])
+	call replace("plain", none, borrow(plain), none, %0, 6)
+	local %watched: Source = source()
+	local state watched: Array<Int53> = array(1, 2)
+	local %1: Selection<Array<Int53>, Int53> = select(watched, watched[1])
+	local %5: Source? = source(%watched, items, item(1))
+	call replace("watched", %watched, borrow(watched), %5, %1, 7)
+}
+
+async function replace(label: String, %numbers: Source?, mut numbers: Array<Int53>, %item: Source?, item: Selection<Array<Int53>, Int53>, value: Int53): Void {
+	local %8: Source? = source(%numbers)
+	local %9: Boolean = is(%8, None)
+	if %9 {
+		%8 = source()
+	}
+	resolve %0: Int53 = numbers from item
+	local %11: Source? = source_among(%item, %8)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %12: Source? = source(%8)
+	local %1: Function<(): Function<(): Void>?> = closure show(label, move(%12), borrow(numbers))
+	call observer.watch(log, move(%1))
+	local %13: Boolean = not_equal(%0, value)
+	if %13 {
+		%0 = value
+		change(%11)
+	}
+	call task.yield()
+}
+
+function show(label: String, %numbers: Source?, numbers: Array<Int53>): Function<(): Void>? {
+	read(%numbers)
+	call console.log(label, numbers)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

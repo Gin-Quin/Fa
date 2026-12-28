@@ -160,7 +160,7 @@ A block can change what the compiler knows of a value: the length of an array, t
 - **Its declaration** runs it, so it ends the facts and the references that a call of the same code would end.
 - **An `await`** can run it again. The code after it checks again the values that the block changes, and takes its references again. For a module-level value, [another task](/advanced/concurrency#tasks-and-references) can change it too.
 - **A loop** can't wait while it goes over a value that a block changes (`REF012`), nor over a `derived` value that reads one. Go over a copy.
-- **An `async` function** keeps what it knows of its parameters while it waits, so it can't receive a value that a block changes (`REF013`). Give it a copy.
+- **An `async` function** keeps what it knows of its parameters while it waits, so it can't receive a value that a block changes (`REF013`). Give it a copy. Nor can it change, through a variadic parameter, a value that a block reads: give this value to a parameter of its own.
 
 A `derived` value changes as soon as a value that it reads is written. Check it again after the write, and don't write this value in a loop over the `derived` value (`E-LOOP-4`).
 
@@ -204,6 +204,21 @@ function follow = (): Subscription => {
 	watch { console.log(count) } -- error: REA006, `count` ends with `follow`
 }
 ```
+
+A parameter that receives a collection or an object is the place that the caller gave, and stays so after the call. The block follows this place, which its subscription can't outlive either:
+
+```fa
+function logNames = (names: Array<String>): Subscription => watch {
+	console.log("names: {names}")
+}
+
+state names = ["Ada"]
+let log = logNames(names) -- logs `names: ["Ada"]`
+names = ["Eve"]
+await Task.yield() -- logs `names: ["Eve"]`
+```
+
+An index is read at the call: after `logNames(rows[index])`, a change of `index` changes nothing. The array of a [variadic parameter](/functions/defining-functions#variadic-parameters) belongs to the call, so a block that reads it can't outlive the call.
 
 In a file that is not an entry, a `watch` block at the top starts with the first module-level value that it reads. It must read one.
 

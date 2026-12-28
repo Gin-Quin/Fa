@@ -158,7 +158,17 @@ impl Type {
 
 	/// Whether a value of the type can hold a task or an observer, at any depth.
 	pub(crate) fn holds_handle(&self) -> bool {
-		self.holds(|ty| matches!(ty, Type::Task(_) | Type::Observer))
+		self.holds_task() || self.holds_observer()
+	}
+
+	/// Whether a value of the type can hold a task, at any depth.
+	pub fn holds_task(&self) -> bool {
+		self.holds(|ty| matches!(ty, Type::Task(_)))
+	}
+
+	/// Whether a value of the type can hold an observer, at any depth.
+	pub fn holds_observer(&self) -> bool {
+		self.holds(|ty| matches!(ty, Type::Observer))
 	}
 
 	/// Whether a value of the type can hold a `state` field, at any depth.

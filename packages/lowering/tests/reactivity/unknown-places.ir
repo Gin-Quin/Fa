@@ -32,7 +32,9 @@ function show(numbers: Array<Int53>): Function<(): Void>? {
 }
 
 function last(numbers: Array<Int53>): Selection<Array<Int53>, Int53> {
-	local selected: Selection<Array<Int53>, Int53> = select(numbers, numbers[1])
+	local length: Int53 = length(numbers)
+	local index: Int53 = subtract(length, 1)
+	local selected: Selection<Array<Int53>, Int53> = select(numbers, numbers[index])
 	return selected
 }
 

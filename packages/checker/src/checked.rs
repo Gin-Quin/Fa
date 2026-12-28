@@ -1395,7 +1395,7 @@ impl Types {
 	pub fn has_places(&self, ty: Type) -> bool {
 		match ty {
 			Type::Object(_) | Type::Array(_) | Type::Table(_) | Type::Union(_) => true,
-			Type::Tagged(id) => self.object_payload(id).is_some(),
+			Type::Tagged(id) => (self.tagged(id).data()).is_some_and(|data| self.has_places(data)),
 			_ => false,
 		}
 	}

@@ -1,0 +1,82 @@
+-- A block follows a named union when one of its members holds a collection or an object, whatever
+-- the member that it has. A union of plain values is read at the call, as a number is.
+type Point = { x: Integer }
+type List = Union { One = Integer, Many = Array<Integer>, Nothing }
+type Pair = Union { Both = Tuple<Integer, Integer>, Nothing }
+type Table = Union { Rows = Map<String, Integer>, Nothing }
+type Shape = Union { Dot = Point, Written = { size: Integer }, Nothing }
+type Nested = Union { Inner = List, Nothing }
+type Plain = Union { One = Integer, Nothing }
+
+function list = (value: List): Subscription => watch {
+	console.log(if value is List.Many { "many {value}" } else { "other {value}" })
+}
+function pair = (value: Pair): Subscription => watch { console.log(value) }
+function table = (value: Table): Subscription => watch { console.log(value) }
+function shape = (value: Shape): Subscription => watch { console.log(value) }
+function nested = (value: Nested): Subscription => watch { console.log(value) }
+function optional = (value: List?): Subscription => watch { console.log("optional {value}") }
+function plain = (value: Plain): Subscription => watch { console.log("plain {value}") }
+
+-- a local function reads the place too
+async function local = () => {
+	state value = List.One(1)
+	function show = () => console.log("local {value}")
+	watch { show() }
+	value = List.Many([2])
+	await Task.yield()
+	value = List.Nothing
+	await Task.yield()
+}
+
+state aList = List.One(1)
+state aPair = Pair.Both((1, 1))
+state aTable = Table.Rows([("a", 1)])
+state aShape = Shape.Dot(Point { x = 1 })
+state aNested = Nested.Inner(List.Many([1]))
+state anOptional: List? = none
+state aPlain = Plain.One(1)
+let _blocks = [
+	list(aList)
+	pair(aPair)
+	table(aTable)
+	shape(aShape)
+	nested(aNested)
+	optional(anOptional)
+	plain(aPlain)
+]
+aList = List.Many([1])
+aPair = Pair.Both((2, 2))
+aTable = Table.Nothing
+aShape = Shape.Written { size = 3 }
+aNested = Nested.Inner(List.Nothing)
+anOptional = List.Many([4])
+aPlain = Plain.Nothing
+await Task.yield()
+await local()
+-- Two equal collections are two values, in a member too: the block runs again.
+state tick = 0
+derived made = if tick >= 0 { List.Many([1]) } else { List.Nothing }
+derived number = if tick >= 0 { Plain.One(1) } else { Plain.Nothing }
+let _made = watch { console.log("made {made}") }
+let _number = watch { console.log("number {number}") }
+tick = 1
+-- prints: other List.One(1)
+-- prints: Pair.Both((1, 1))
+-- prints: Table.Rows([("a", 1)])
+-- prints: Shape.Dot { x = 1 }
+-- prints: Nested.Inner(List.Many([1]))
+-- prints: optional none
+-- prints: plain Plain.One(1)
+-- prints: many List.Many([1])
+-- prints: Pair.Both((2, 2))
+-- prints: Table.Nothing
+-- prints: Shape.Written { size = 3 }
+-- prints: Nested.Inner(List.Nothing)
+-- prints: optional List.Many([4])
+-- prints: local List.One(1)
+-- prints: local List.Many([2])
+-- prints: local List.Nothing
+-- prints: made List.Many([1])
+-- prints: number Plain.One(1)
+-- prints: made List.Many([1])

@@ -17,6 +17,10 @@ pub(super) type Graph<'run> = observers::Graph<Step<'run>, Code<'run>>;
 pub(super) type Source<'run> = observers::Source<Step<'run>, Code<'run>>;
 type Observer<'run> = observers::Observer<Step<'run>, Code<'run>>;
 
+/// The bytes that the source of a part takes on x86-64, with its first reader and its entries in the
+/// maps of the graph.
+const PART: usize = 560;
+
 /// The way to a part of a place. Its memory is that of the source of this part, which keeps it.
 type Step<'run> = Rc<Metered<'run, Part<'run>>>;
 
@@ -241,7 +245,7 @@ impl<'run> Frame<'run> {
 			},
 			SourceStep::Present => Part::Present,
 		};
-		Ok(Rc::new(self.run.hold(size_of::<Source>(), || part)?))
+		Ok(Rc::new(self.run.hold(PART, || part)?))
 	}
 
 	pub(super) fn part_of_source(&self, path: &SourcePath) -> Result<Datum<'run>, i32> {

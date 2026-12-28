@@ -1,0 +1,56 @@
+-- The refresh of each derived value cancels a task of its last run, which ends the previous one.
+-- prints: ends
+-- exit: 101
+-- stderr: stop: stack overflow
+file "main.fa"
+module 0: Array<Observer>
+module 1: Source
+entry main
+
+async function main(): Void {
+	local logs: Array<Observer> = array()
+	expose logs as module 0
+	local source: Source = source()
+	expose source as module 1
+	local count: Int53 = 0
+	loop @0 {
+		local done: Boolean = greater_or_equal(count, 21000)
+		if done {
+			break @0
+		}
+		count = add(count, 1)
+		local log: Observer = observer()
+		local %0: Function<(): Boolean> = closure run()
+		call observer.derive(log, move(%0))
+		call observer.refresh(log)
+		call array.push(logs, move(log))
+	}
+	call console.log("ends")
+	change(source)
+	local last: Observer? = call array.pop(logs)
+	drop(last, end)
+	call console.log("never")
+}
+
+function run(): Boolean {
+	mut logs: Array<Observer> = module 0
+	mut source: Source = module 1
+	read(source)
+	local previous: Observer? = call array.pop(logs)
+	start hold(move(previous))
+	return true
+}
+
+function hold(own log: Observer?): Void {
+	defer_drop(log, end)
+	call console.log("never")
+}
+
+function end(value: Observer?): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.refresh(log)
+		call observer.end(log)
+	}
+}

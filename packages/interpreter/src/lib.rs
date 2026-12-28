@@ -33,10 +33,11 @@ use tasks::{Scheduler, Task};
 const OUTSIDE_PROOF: &str = "Integer outside the proven range";
 
 const MAXIMUM_DEPTH: usize = 20_000;
-// A level of depth costs at most 9,664 bytes of stack, as measured on x86-64 debug frames with
-// objdump: a cancellation that destroys the arguments of a task before its first turn. A call with
-// its body costs 4,208. The rest leaves room for other platforms and builds.
-const STACK_SIZE: usize = MAXIMUM_DEPTH * 12_000;
+// A level of depth costs at most 11,500 bytes of stack, as measured on x86-64 debug frames: the
+// refresh of a derived value cancels a task of its last run, whose arguments are destroyed before
+// its first turn. A call with its body costs 4,208. The rest leaves room for other platforms and
+// builds.
+const STACK_SIZE: usize = MAXIMUM_DEPTH * 14_000;
 /// The bytes of live strings, records, big integers and locals a run may hold. With the stack above, the interpreter
 /// stays under 512 MB of address space.
 const MAXIMUM_MEMORY: usize = 128 << 20;
@@ -129,15 +130,17 @@ fn execute<T: Send>(
 				let outcome = shared.run_root(function);
 				// The activations that still wait and what the run shares refer to each other.
 				shared.tasks.take();
-				match outcome {
-					Ok(Flow::Throw(error)) => {
+				drop(shared);
+				let result = match outcome? {
+					Flow::Throw(error) => {
 						let _ = run.write(Builtin::ConsoleError, format_args!("error: {error}"));
 						Err(1)
 					}
-					Ok(Flow::Return(value)) => Ok(read(value.as_ref())),
-					Ok(_) => Ok(read(None)),
-					Err(status) => Err(status),
-				}
+					Flow::Return(value) => Ok(read(value.as_ref())),
+					_ => Ok(read(None)),
+				};
+				debug_assert_eq!(run.meter.used.get(), 0, "bytes that nothing can reach");
+				result
 			})
 			.map(thread::ScopedJoinHandle::join)
 	});
@@ -1482,6 +1485,10 @@ impl<'run> Frame<'run> {
 			(None, Callee::Builtin(builtin)) if builtin.is_async() => {
 				return self.wait(builtin, call);
 			}
+			(None, Callee::Builtin(builtin)) if builtin.observes() => {
+				self.observer_operation(builtin, call)?;
+				return Ok(Flow::Completed);
+			}
 			(None, Callee::Builtin(builtin)) => return self.operate(builtin, call),
 			(None, callee) => {
 				let (function, captures, forward) = self.target(callee)?;
@@ -1549,10 +1556,6 @@ impl<'run> Frame<'run> {
 			let result = self.change_array(change)?;
 			self.release_moves(&call.arguments)?;
 			return Ok(result);
-		}
-		if builtin.observes() {
-			self.observer_operation(builtin, call)?;
-			return Ok(Flow::Completed);
 		}
 		if !matches!(builtin, Builtin::ConsoleLog | Builtin::ConsoleError) {
 			return self.task_operation(builtin, call);

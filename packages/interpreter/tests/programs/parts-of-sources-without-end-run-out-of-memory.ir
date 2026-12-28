@@ -1,0 +1,26 @@
+-- What a block reads keeps the source of each part, without any handle.
+-- exit: 101
+-- stderr: stop: out of memory
+file "main.fa"
+entry main
+
+function main(): Void {
+	local %items: Source = source()
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Source = source(%items)
+	local %1: Function<(): Function<(): Void>?> = closure read_all(move(%0))
+	call observer.watch(log, move(%1))
+}
+
+function read_all(%items: Source): Function<(): Void>? {
+	local count: Int53 = 0
+	loop @0 {
+		read(%items, items, item(count))
+		count = add(count, 1)
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

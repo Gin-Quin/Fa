@@ -1,0 +1,24 @@
+-- prints: starts
+-- exit: 70
+-- stderr: internal error: an observer that has ended (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Function<(): Boolean> = closure compute()
+	call observer.derive(log, move(%0))
+	call console.log("starts")
+	call observer.end(log)
+	call observer.refresh(log)
+	call console.log("never")
+}
+
+function compute(): Boolean {
+	return true
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

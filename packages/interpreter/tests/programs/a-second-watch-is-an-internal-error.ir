@@ -1,0 +1,24 @@
+-- prints: starts
+-- exit: 70
+-- stderr: internal error: an observer that already has code (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	call observer.watch(log, move(%0))
+	call console.log("starts")
+	local %1: Function<(): Function<(): Void>?> = closure run()
+	call observer.watch(log, move(%1))
+	call console.log("never")
+}
+
+function run(): Function<(): Void>? {
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

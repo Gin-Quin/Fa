@@ -1,0 +1,17 @@
+-- prints: starts
+-- exit: 70
+-- stderr: internal error: an observer without a derived value (function main of main.fa)
+file "main.fa"
+entry main
+
+function main(): Void {
+	local log: Observer = observer()
+	defer_drop(log, end)
+	call console.log("starts")
+	call observer.refresh(log)
+	call console.log("never")
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

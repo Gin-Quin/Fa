@@ -1,0 +1,24 @@
+-- A drop is verified at the end of the turn, or where the pending blocks run.
+-- prints: starts
+-- prints: ends
+-- exit: 70
+-- stderr: internal error: an observer dropped before its end
+file "main.fa"
+entry main
+
+function main(): Void {
+	defer_drain()
+	call forget()
+	call console.log("ends")
+}
+
+function forget(): Void {
+	local log: Observer = observer()
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	call observer.watch(log, move(%0))
+	call console.log("starts")
+}
+
+function run(): Function<(): Void>? {
+	return none
+}

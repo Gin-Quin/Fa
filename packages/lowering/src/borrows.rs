@@ -24,7 +24,7 @@ impl Builder<'_> {
 			..
 		} = &step.kind
 		{
-			self.bindings.insert(*local, owner);
+			self.name_place(*local, owner);
 			let test = self.operand(absent);
 			let guard = Some(self.invert(test));
 			// In `x?.y?.z` the first guarded borrow selects the optional

@@ -1616,8 +1616,8 @@ impl Builder<'_> {
 					return self.read(place, expression.value_type, destination);
 				}
 				let receiver = self.operand(receiver);
-				self.bindings
-					.insert(*local, receiver.place().expect("optional owner").clone());
+				let receiver = receiver.place().expect("optional owner");
+				self.name_place(*local, receiver.clone());
 				let condition = self.operand(absent);
 				let result = self.result(destination, expression.value_type);
 				let then_block = self.nested(|builder| {
@@ -2137,7 +2137,7 @@ impl Builder<'_> {
 					Some(checked::IndexInput::Returned { .. }) => unreachable!(),
 					Some(checked::IndexInput::View(source)) => {
 						if let Some(source) = source {
-							self.bindings.insert(*source, place.clone());
+							self.name_place(*source, place.clone());
 						}
 						self.view(&mut place, index);
 						return place;
@@ -2147,7 +2147,7 @@ impl Builder<'_> {
 						| checked::IndexInput::Within(local)
 						| checked::IndexInput::Find(local),
 					) => {
-						self.bindings.insert(*local, place.clone());
+						self.name_place(*local, place.clone());
 					}
 					Some(checked::IndexInput::Length(local)) => {
 						let length = unary(

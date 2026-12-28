@@ -23,6 +23,14 @@ impl Builder<'_> {
 		place
 	}
 
+	/// Names a place that an expression selects. The name can be that of the expression itself:
+	/// a derived value keeps its own place, which holds its observer too.
+	pub(super) fn name_place(&mut self, local: checked::LocalId, place: Place) {
+		if !self.source[local.0 as usize].is_derived {
+			self.bindings.insert(local, place);
+		}
+	}
+
 	fn refresh(&mut self, derived: &Place) {
 		let mut observer = derived.clone();
 		observer.push_field(OBSERVER);

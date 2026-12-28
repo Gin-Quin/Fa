@@ -22,5 +22,16 @@ async function inner = (given: Array<String>) => {
 	}
 	kept = none
 }
+-- Each round has its own `names`: a block of an earlier round changes another one.
+async function own = () => {
+	for _round in 0..3 {
+		state names = ["Ada", "Alan"]
+		let kept = watch { console.log(names.pop()) }
+		await Task.yield()
+		console.log(names[0]) -- error: E-ERR-3
+		kept.stop()
+	}
+}
 await rounds([])
 await inner([])
+await own()

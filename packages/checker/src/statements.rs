@@ -776,7 +776,10 @@ fn loop_pass<'tree>(
 ) -> Option<Pass> {
 	let found = checker.loops.found.entry(loop_body).or_default();
 	found.apply(&mut body.facts);
-	body.watch_writes(&checker.loops.watched, true);
+	// The places that the loop declares are new ones at each round.
+	let watched = checker.loops.watched.iter();
+	let watched = watched.filter(|write| body.local(write.source).is_some());
+	body.watch_writes(&watched.cloned().collect::<Vec<_>>(), true);
 	if checker.gives_turns(body) {
 		// Nothing written there changes anything, so the messages find an empty text.
 		let mut round = checker.span(loop_body);

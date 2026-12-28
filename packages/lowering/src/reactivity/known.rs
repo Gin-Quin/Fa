@@ -1,5 +1,7 @@
 //! What is certain at a point of a function, whatever the path that led there.
 
+use std::collections::BTreeSet;
+
 use fa_ir::{Block, LocalId, Operand, SourceStep, Statement};
 
 use super::parts::Part;
@@ -9,7 +11,7 @@ pub(super) struct Known {
 	/// The parts that the code has already read.
 	read: Vec<Part>,
 	/// The locals that may hold no value.
-	empty: Vec<LocalId>,
+	empty: BTreeSet<LocalId>,
 }
 
 impl Known {
@@ -36,7 +38,7 @@ impl Known {
 			Statement::Assign { place, .. } if place.path.is_empty() => place.local,
 			_ => return,
 		};
-		self.empty.retain(|&local| local != filled);
+		self.empty.remove(&filled);
 	}
 
 	/// Goes to a point that the code can reach again, or leave, anywhere in the block.
@@ -51,7 +53,7 @@ impl Known {
 			if let Operand::Move(place) = input
 				&& place.path.is_empty()
 			{
-				self.empty.push(place.local);
+				self.empty.insert(place.local);
 			}
 		}
 		let names = |part: &Part, local| {
@@ -66,7 +68,7 @@ impl Known {
 				self.read
 					.retain(|part| part.root != *local && !names(part, *local));
 				if value.is_none() {
-					self.empty.push(*local);
+					self.empty.insert(*local);
 				}
 			}
 			Statement::Borrow { local, .. }
@@ -76,18 +78,22 @@ impl Known {
 				self.read
 					.retain(|part| part.root != *local && !names(part, *local));
 			}
-			Statement::Drop { local, .. } => self.empty.push(*local),
+			Statement::Drop { local, .. } => {
+				self.empty.insert(*local);
+			}
 			_ => {}
 		}
 	}
 
 	/// What two paths have in common where they meet. None is a path that does not get there.
 	pub fn meet(left: Option<Self>, right: Option<Self>) -> Option<Self> {
-		let (Some(mut left), Some(right)) = (left.clone(), right.clone()) else {
-			return left.or(right);
-		};
-		left.read.retain(|part| right.has_read(part));
-		left.empty.extend(right.empty);
-		Some(left)
+		match (left, right) {
+			(Some(mut left), Some(mut right)) => {
+				left.read.retain(|part| right.has_read(part));
+				left.empty.append(&mut right.empty);
+				Some(left)
+			}
+			(left, right) => left.or(right),
+		}
 	}
 }

@@ -38,11 +38,23 @@ impl Checker<'_> {
 			for body in std::iter::once(entry).chain(tests.iter_mut().map(|t| &mut t.body)) {
 				let early = self.globals.prepare(body, &graph, &order, &self.types);
 				self.globals.early.extend(early);
+				self.name_modules(body);
 			}
 		} else {
 			self.report_cycles(&graph, &order);
 		}
 		self.graph = functions;
+	}
+
+	/// Name the values that the entry only starts: an error can be about one of them.
+	fn name_modules(&self, entry: &mut Body) {
+		for &(local, id) in &entry.modules {
+			let local = &mut entry.locals[local.0 as usize];
+			if local.name.is_empty() && !self.globals.blocks.contains(&id) {
+				let name = self.text(self.globals.name_of(id));
+				name.trim_start_matches('#').clone_into(&mut local.name);
+			}
+		}
 	}
 
 	/// Report only cycle members. A value that merely needs a member of the

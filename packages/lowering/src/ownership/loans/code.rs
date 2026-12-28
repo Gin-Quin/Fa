@@ -1,7 +1,7 @@
 //! What the loans of tasks and observers need to know about the code of a function: where each
 //! name leads and how long it lasts.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fa_checker::checked::OBSERVER_FIELD;
 use fa_ir::{
@@ -33,7 +33,13 @@ pub(super) struct Spot {
 	pub path: Vec<Step>,
 	/// Whether it is the place where the path leads, and not some part of this place.
 	is_exact: bool,
+	/// Whether it always holds one number, one text or one Boolean.
+	is_plain: bool,
 }
+
+/// The longest path of a place. What is further down counts as some part of this one: functions that
+/// go down a tree, each one through another, would otherwise name more places at each step.
+const MAXIMUM_STEPS: usize = 8;
 
 impl Spot {
 	pub fn whole(root: Root) -> Self {
@@ -41,6 +47,7 @@ impl Spot {
 			root,
 			path: Vec::new(),
 			is_exact: true,
+			is_plain: false,
 		}
 	}
 
@@ -61,7 +68,8 @@ impl Spot {
 	/// Whether a change of this part can take away another part of the same owner.
 	pub fn removes(&self, part: &Self) -> bool {
 		let below = part.path.get(self.path.len()..).unwrap_or_default();
-		self.shares(part) && (!part.is_exact || below.contains(&Step::Content))
+		let holds_part = !part.is_exact || below.contains(&Step::Content);
+		self.shares(part) && holds_part && !self.is_plain
 	}
 
 	/// Whether a change can take the place away while its owner stays.
@@ -79,8 +87,10 @@ impl Spot {
 	pub fn join(mut self, part: &Self) -> Self {
 		if self.is_exact {
 			self.path.extend(&part.path);
-			self.is_exact = part.is_exact;
+			self.is_exact = part.is_exact && self.path.len() <= MAXIMUM_STEPS;
+			self.path.truncate(MAXIMUM_STEPS);
 		}
+		self.is_plain = part.is_plain;
 		self
 	}
 
@@ -91,6 +101,7 @@ impl Spot {
 			return self.join(part);
 		}
 		self.is_exact = false;
+		self.is_plain = part.is_plain;
 		self
 	}
 
@@ -151,6 +162,8 @@ pub(super) struct Code<'ir> {
 	spots: Vec<Spot>,
 	/// Whether each local names or selects a slice. The bounds of one that has a name are its own.
 	slices: Vec<bool>,
+	/// The other parameters that the derived value of a parameter reads.
+	pub sources: BTreeMap<LocalId, BTreeSet<LocalId>>,
 	/// The local of the entry or of a test that holds each value of the modules.
 	exposed: HashMap<ModuleId, LocalId>,
 	modules: HashMap<LocalId, ModuleId>,
@@ -177,6 +190,7 @@ impl<'ir> Code<'ir> {
 					local < function.parameter_count && selects_items(declared)
 				})
 				.collect(),
+			sources: BTreeMap::new(),
 			exposed: HashMap::default(),
 			modules: HashMap::default(),
 			closures: vec![None; count],
@@ -249,6 +263,7 @@ impl<'ir> Code<'ir> {
 					let mut part = Spot {
 						root: Root::Local(*local),
 						is_exact: paths.len() == 1,
+						is_plain: false,
 						path: paths.pop().filter(|_| paths.is_empty()).unwrap_or_default(),
 					};
 					if selection.place().is_some_and(|place| self.is_slice(place)) {
@@ -302,7 +317,10 @@ impl<'ir> Code<'ir> {
 
 	/// Whether the place is a slice, whose bounds are those of a local.
 	pub fn is_slice(&self, place: &Place) -> bool {
-		match place.path.last() {
+		let is_narrowed = |step: &&PathStep| {
+			matches!(step, PathStep::AsArray | PathStep::AsSet | PathStep::AsMap)
+		};
+		match place.path.iter().rev().find(|step| !is_narrowed(step)) {
 			Some(step) => matches!(step, PathStep::View(_)),
 			None => self.slices[place.local.index()],
 		}
@@ -375,7 +393,10 @@ impl<'ir> Code<'ir> {
 	pub fn spot(&self, place: &Place) -> Spot {
 		let ty = &self.function.local(place.local).value_type;
 		let spot = self.spots[place.local.index()].clone();
-		spot.enter(ty, &place.path)
+		let mut spot = spot.enter(ty, &place.path);
+		let holds = place.value_type(self.function);
+		spot.is_plain = holds.is_some_and(|ty| ty.is_scalar() && ty.alternatives().len() == 1);
+		spot
 	}
 
 	/// Whether the local is a place of its own, and not another name.
@@ -461,7 +482,7 @@ impl<'ir> Code<'ir> {
 		local.index() < self.function.parameter_count
 			&& match parameter.ownership {
 				Ownership::Mutable => true,
-				Ownership::Borrowed => !parameter.value_type.is_scalar(),
+				Ownership::Borrowed => !parameter.value_type.is_scalar() || parameter.is_followed,
 				Ownership::Owned | Ownership::View => false,
 			}
 	}

@@ -60,14 +60,22 @@ impl<'ir> Walk<'_, 'ir> {
 		let others = match access {
 			// It reads the bounds of a slice in the local that has them. A task has its own.
 			Access::Follow if self.code.is_slice(place) => {
-				vec![Spot::whole(Root::Local(place.local))]
+				let bounds = Spot::whole(Root::Local(place.local));
+				vec![Loan::given(bounds, access)]
 			}
 			Access::Follow | Access::Rewrite => Vec::new(),
 			Access::Read | Access::Change => self.sources(part.root, state),
 		};
-		for spot in iter::once(part).chain(others) {
-			self.share(here, &spot, access);
-			loans.insert(Loan::given(spot, access), here);
+		let lent = iter::once(Loan::given(part, access)).chain(others);
+		self.lend_all(here, lent, loans);
+	}
+
+	fn lend_all(&mut self, here: Point, lent: impl Iterator<Item = Loan>, loans: &mut Loans) {
+		for loan in lent {
+			if let Loan::Place { spot, access, .. } = &loan {
+				self.share(here, spot, *access);
+			}
+			loans.insert(loan, here);
 		}
 	}
 
@@ -118,6 +126,14 @@ impl<'ir> Walk<'_, 'ir> {
 			Loan::Held(parameter) => {
 				let argument = arguments.get(parameter.index())?;
 				return Some(self.held(argument, state));
+			}
+			Loan::Sources(parameter) => {
+				let argument = arguments.get(parameter.index())?;
+				let value = argument.place().map(|place| self.code.spot(place).root);
+				let sources = value.map(|value| self.sources(value, state));
+				let mut loans = Loans::new();
+				self.lend_all(here, sources.into_iter().flatten(), &mut loans);
+				return Some(loans);
 			}
 			Loan::Place {
 				spot,
@@ -204,10 +220,11 @@ impl<'ir> Walk<'_, 'ir> {
 			loans.extend(match parameter.ownership {
 				Ownership::Owned => self.held(argument, state),
 				Ownership::Borrowed
-					if parameter.value_type.is_scalar()
-						|| place
-							.and_then(|place| place.value_type(self.code.function))
-							.is_some_and(Type::is_scalar) =>
+					if !parameter.is_followed
+						&& (parameter.value_type.is_scalar()
+							|| place
+								.and_then(|place| place.value_type(self.code.function))
+								.is_some_and(Type::is_scalar)) =>
 				{
 					Loans::new()
 				}
@@ -251,7 +268,7 @@ impl<'ir> Walk<'_, 'ir> {
 						began,
 					});
 				}
-				Loan::Place { .. } => {}
+				Loan::Place { .. } | Loan::Sources(_) => {}
 			}
 		}
 	}
@@ -308,8 +325,8 @@ impl<'ir> Walk<'_, 'ir> {
 				self.release(receiver, state);
 				// The task has ended: its places are free again, except those of its result.
 				if !gives_task {
-					let is_free = |loan: &Loan| matches!(loan, Loan::Place { access, .. } if !access.is_observer());
-					loans.retain(|loan, _| !is_free(loan));
+					let is_free = |access: Access| !access.is_observer();
+					loans.retain(|loan, _| !loan.access().is_some_and(is_free));
 				}
 				loans
 			}

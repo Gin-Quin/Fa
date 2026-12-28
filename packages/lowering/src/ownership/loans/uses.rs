@@ -16,6 +16,8 @@ pub(super) enum Act {
 	Change,
 	/// A variadic call that waits changes its own copy, which the place takes back at the end.
 	ChangeCopy,
+	/// The local names another slice.
+	Rename,
 	Move,
 }
 
@@ -64,10 +66,19 @@ impl Walk<'_, '_> {
 			.iter()
 			.filter(|(spot, ..)| !self.code.is_computed(spot));
 		let sources = computed.flat_map(|(spot, ..)| self.sources(spot.root, state));
-		let sources: Vec<_> = sources.map(|source| (source, Act::Read, None)).collect();
-		accesses.extend(sources);
+		let read = sources.flat_map(|source| match source {
+			Loan::Place { spot, .. } => vec![spot],
+			Loan::Sources(value) => {
+				let parameters = self.code.sources.get(&value).into_iter().flatten();
+				let places = parameters.map(|&parameter| Spot::whole(Root::Local(parameter)));
+				places.collect()
+			}
+			Loan::Held(_) => Vec::new(),
+		});
+		let read: Vec<_> = read.map(|spot| (spot, Act::Read, None)).collect();
+		accesses.extend(read);
 		for (loan, &began) in state.values().flat_map(|loans| loans.iter()) {
-			let Loan::Place { spot, access, .. } = loan else {
+			let Some(access) = loan.access() else {
 				continue;
 			};
 			let is_refused = |act| match access {
@@ -76,44 +87,58 @@ impl Walk<'_, '_> {
 				// Nothing runs an observer of this function after its result.
 				Access::Follow => match act {
 					Act::Read | Act::Change => false,
-					Act::ChangeCopy => true,
+					Act::ChangeCopy | Act::Rename => true,
 					Act::Move => !matches!(statement, Statement::Return(_)),
 				},
 				Access::Rewrite => false,
 			};
 			let mut accesses = accesses.iter();
-			let conflict = accesses.find(|(used, act, _)| is_refused(*act) && used.overlaps(spot));
-			if let Some((_, act, input)) = conflict {
+			let conflict =
+				accesses.find(|(used, act, _)| is_refused(*act) && self.uses(loan, used));
+			if let Some((used, act, input)) = conflict {
 				self.refusals.push(Refusal {
 					problem: match (access, act) {
 						(Access::Follow, Act::ChangeCopy) => Problem::Copied,
+						(Access::Follow, Act::Rename) => Problem::Renamed,
 						_ => Problem::Used,
 					},
 					point: here,
 					input: *input,
-					spot: Some(spot.clone()),
-					access: *access,
+					spot: Some(match loan {
+						Loan::Place { spot, .. } => spot.clone(),
+						_ => used.clone(),
+					}),
+					access,
 					began,
 				});
 			}
 		}
 	}
 
-	/// The places of this function that a derived value reads. One that comes from the code around
-	/// the function can read any of its captures.
-	pub fn sources(&self, value: Root, state: &State) -> Vec<Spot> {
+	/// Whether the task or the observer can use a part of the place.
+	pub fn uses(&self, loan: &Loan, place: &Spot) -> bool {
+		match loan {
+			Loan::Place { spot, .. } => spot.overlaps(place),
+			Loan::Sources(value) => matches!(place.root, Root::Local(local)
+				if (self.code.sources.get(value)).is_some_and(|sources| sources.contains(&local))),
+			Loan::Held(_) => false,
+		}
+	}
+
+	/// The loans of a task that uses the derived value: it reads what this value reads.
+	pub fn sources(&self, value: Root, state: &State) -> Vec<Loan> {
 		if !self.code.is_derived(value) {
 			return Vec::new();
 		}
-		let loans = state
-			.get(&Some(value))
-			.into_iter()
-			.flat_map(|loans| loans.iter());
-		let sources = loans.flat_map(|(loan, _)| match loan {
-			Loan::Place { spot, .. } => vec![spot.clone()],
-			Loan::Held(_) => (0..self.code.function.parameter_count as u32)
-				.map(|parameter| Spot::whole(Root::Local(LocalId(parameter))))
-				.collect(),
+		if let Root::Module(module) = value {
+			let reads = self.module_reads(module).skip(1);
+			let reads = reads.map(|module| Spot::whole(Root::Module(module)));
+			return reads.map(|spot| Loan::given(spot, Access::Read)).collect();
+		}
+		let held = state.get(&Some(value)).into_iter();
+		let sources = held.flat_map(|loans| loans.keys()).map(|loan| match loan {
+			Loan::Place { spot, .. } => Loan::given(spot.clone(), Access::Read),
+			Loan::Held(parameter) | Loan::Sources(parameter) => Loan::Sources(*parameter),
 		});
 		sources.collect()
 	}
@@ -123,6 +148,17 @@ impl Walk<'_, '_> {
 	pub fn accesses(&self, statement: &Statement) -> Vec<Use> {
 		let code = self.code;
 		let mut found = Vec::new();
+		if let Statement::Reborrow { local, .. }
+		| Statement::Resolve {
+			local,
+			rebind: true,
+			..
+		}
+		| Statement::ClearReference(local) = statement
+			&& code.is_slice(&(*local).into())
+		{
+			found.push((Spot::whole(Root::Local(*local)), Act::Rename, None));
+		}
 		let mut add = |place: &Place, act, input| {
 			found.push((code.spot(place), act, input));
 			for index in place.indices().filter_map(Operand::place) {

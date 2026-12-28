@@ -6,6 +6,7 @@
 mod callbacks;
 mod calls;
 mod code;
+mod derived;
 mod report;
 mod uses;
 mod walk;
@@ -51,6 +52,8 @@ enum Loan {
 	},
 	/// What the handles inside this parameter use. Only the caller knows it.
 	Held(LocalId),
+	/// A task reads what the derived value of this parameter reads.
+	Sources(LocalId),
 }
 
 impl Loan {
@@ -60,6 +63,15 @@ impl Loan {
 			spot,
 			access,
 			by_name: false,
+		}
+	}
+
+	/// What the task or the observer does with places that this function knows.
+	fn access(&self) -> Option<Access> {
+		match self {
+			Self::Place { access, .. } => Some(*access),
+			Self::Sources(_) => Some(Access::Read),
+			Self::Held(_) => None,
 		}
 	}
 }
@@ -90,6 +102,8 @@ enum Problem {
 	/// The statement uses a place that a task changes, or changes a place that a task reads. It
 	/// can also move a place that an observer follows.
 	Used,
+	/// The name of a slice gets another one, and an observer reads the bounds there.
+	Renamed,
 	/// A block can change the place while the task uses it.
 	Rewritten,
 	/// The place does not show its changes before the end of the call, and an observer follows it.
@@ -156,6 +170,17 @@ pub(crate) fn check(
 		.map(|(function, cycle)| Code::new(program, function, cycle))
 		.collect();
 	name_places(&mut codes, &order);
+	derived::name_sources(&mut codes, &order);
+	let derivations = derived::derivations(&codes);
+	for (caller, function) in program.functions.iter().enumerate() {
+		for reference in function.references() {
+			if let Reference::Module(module) = reference
+				&& let Some(&compute) = derivations.get(&module)
+			{
+				callers[compute].push(caller);
+			}
+		}
+	}
 	let mut summaries = vec![Summary::default(); codes.len()];
 	let mut refusals: Vec<_> = codes.iter().map(|_| Vec::new()).collect();
 	let mut ranks = vec![0; order.len()];
@@ -166,7 +191,7 @@ pub(crate) fn check(
 		let mut next = BTreeSet::new();
 		while let Some(rank) = round.pop_first() {
 			let function = order[rank];
-			let (summary, found) = Walk::run(&codes, function, &summaries);
+			let (summary, found) = Walk::run((&codes, &derivations), function, &summaries);
 			refusals[function] = found;
 			let mut changed = Vec::new();
 			if summary.started != summaries[function].started {

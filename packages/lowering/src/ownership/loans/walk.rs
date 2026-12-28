@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use fa_ir::{FunctionId, LocalId, Operand, Place, Reference, Statement, Value};
+use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Place, Reference, Statement, Value};
 
 use super::super::{flow::Point, value};
 use super::code::{Code, Root, Spot, handles};
+use super::derived::Derivations;
 use super::uses::Act;
 use super::{Access, Holder, Loan, Loans, Problem, Refusal, Summary};
 
@@ -24,6 +25,7 @@ pub(super) enum Destination {
 pub(super) struct Walk<'a, 'ir> {
 	pub code: &'a Code<'ir>,
 	pub codes: &'a [Code<'ir>],
+	derivations: &'a Derivations,
 	pub summaries: &'a [Summary],
 	pub summary: Summary,
 	pub refusals: Vec<Refusal>,
@@ -34,7 +36,7 @@ pub(super) struct Walk<'a, 'ir> {
 impl<'a, 'ir> Walk<'a, 'ir> {
 	/// What the function does with handles, and its errors.
 	pub fn run(
-		codes: &'a [Code<'ir>],
+		(codes, derivations): (&'a [Code<'ir>], &'a Derivations),
 		function: usize,
 		summaries: &'a [Summary],
 	) -> (Summary, Vec<Refusal>) {
@@ -42,6 +44,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		let mut walk = Self {
 			code,
 			codes,
+			derivations,
 			summaries,
 			summary: Summary::default(),
 			refusals: Vec::new(),
@@ -87,13 +90,24 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	fn find_reads(&mut self) {
 		for reference in self.code.function.references() {
 			match reference {
-				Reference::Module(module) => self.summary.reads.extend([module]),
+				Reference::Module(module) => {
+					let reads = self.module_reads(module);
+					self.summary.reads.extend(reads);
+				}
 				Reference::Function(id) => {
 					let reads = &self.summaries[id.index()].reads;
 					self.summary.reads.extend(reads);
 				}
 			}
 		}
+	}
+
+	/// The value of a module, then those that it is computed from.
+	pub fn module_reads(&self, module: ModuleId) -> impl Iterator<Item = ModuleId> + use<'a> {
+		let summaries = self.summaries;
+		let compute = self.derivations.get(&module);
+		let reads = compute.map(|&compute| summaries[compute].reads.iter().copied());
+		std::iter::once(module).chain(reads.into_iter().flatten())
 	}
 
 	/// Keeps the refusals about a part that a change of this function takes away. Those about a
@@ -340,31 +354,27 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 
 	/// Refuses that a task uses a place while a block that can change it exists.
 	fn rewritten(&mut self, here: Point, loan: &Loan, began: Point, state: &State) {
-		let Loan::Place { spot, access, .. } = loan else {
-			return;
-		};
-		let is_other = |other: Access| match access {
-			Access::Read | Access::Change => other == Access::Rewrite,
-			Access::Follow => false,
-			Access::Rewrite => !other.is_observer(),
-		};
 		let mut loans = state.values().flat_map(|loans| loans.iter());
-		let other = loans.find_map(|(other, &point)| match other {
-			Loan::Place {
-				spot: used, access, ..
-			} if is_other(*access) && used.overlaps(spot) => Some((*access, point)),
-			_ => None,
-		});
-		if let Some((other, point)) = other {
-			let (access, began) = match other {
-				Access::Rewrite => (*access, point),
-				_ => (other, began),
+		let found = loans.find_map(|(other, &point)| {
+			let is_block = |loan: &Loan| loan.access() == Some(Access::Rewrite);
+			let (block, task, began) = match is_block(loan) {
+				true => (loan, other, began),
+				false => (other, loan, point),
 			};
+			let access = task.access().filter(|access| !access.is_observer())?;
+			match block {
+				Loan::Place { spot, .. } if is_block(block) && self.uses(task, spot) => {
+					Some((spot.clone(), access, began))
+				}
+				_ => None,
+			}
+		});
+		if let Some((spot, access, began)) = found {
 			self.refusals.push(Refusal {
 				problem: Problem::Rewritten,
 				point: here,
 				input: None,
-				spot: Some(spot.clone()),
+				spot: Some(spot),
 				access,
 				began,
 			});

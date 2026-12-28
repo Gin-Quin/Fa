@@ -423,3 +423,19 @@ fn an_alias_conflicts_with_a_local_declaration_but_an_explicit_path_does_not() {
 	let conflict = check("function count = () => 1\nuse count = folder.count\nexport = count()");
 	assert_eq!(errors(&conflict), ["E-DECL-2"]);
 }
+
+#[test]
+fn a_change_of_a_private_value_of_another_file_asks_for_an_inferred_body() {
+	let path = "application/main.fa";
+	let store = "mutable names = [\"Ada\"]\nexport namespace = { function clear = () mutates names => names.clear() }";
+	for (body, codes) in [
+		("{ clear() }", vec!["EFF003"]),
+		("do { clear() }", Vec::new()),
+	] {
+		let main = format!("use {{ clear }} = library.store\nexport function = () => {body}");
+		let checked = package(&[(path, &main), ("library/store.fa", store)], path);
+		assert_eq!(errors(&checked), codes);
+		let advice = checked.diagnostics.iter().map(|d| d.message.as_str());
+		assert!(advice.clone().all(|text| text.contains("private value")));
+	}
+}

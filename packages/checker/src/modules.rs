@@ -361,6 +361,12 @@ impl<'tree> Modules<'tree> {
 			.is_some_and(|&owner| self.scopes[owner].bounds.is_some())
 	}
 
+	/// Whether this file can name a value. The private values of another file have no name here.
+	pub fn can_name(&self, name: Name) -> bool {
+		let file = self.file_of(self.scope_of(name));
+		file == self.file() || self.is_member(name) || self.exports[file] == Some(name)
+	}
+
 	pub fn can_write(&self, name: Name) -> bool {
 		!self.is_member(name) || self.scopes[self.owners[&name]].file == self.file()
 	}

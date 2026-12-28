@@ -232,10 +232,13 @@ impl<'tree> Checker<'tree> {
 				"This write is outside the declared mutation path",
 			)
 		} else {
-			(
-				codes::MUTATION_NOT_DECLARED,
-				"Declare the place this function changes with `mutates`",
-			)
+			let message = match root {
+				Root::Module(name) if !self.modules.can_name(name) => {
+					"This changes a private value of another file, which `mutates` can't name. Write the body as one expression, `() => do { … }`: its changes are inferred"
+				}
+				_ => "Declare the place this function changes with `mutates`",
+			};
+			(codes::MUTATION_NOT_DECLARED, message)
 		};
 		self.error(code, message, span);
 		None

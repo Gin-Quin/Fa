@@ -25,11 +25,11 @@ export namespace = {
 use { add } = folder.store
 
 function save = () => {
-	add("Ana") -- EFF003: declare the place this function changes with `mutates`
+	add("Ana") -- error: EFF003
 }
 ```
 
-The error asks for `mutates names`, and this file has no name for `names` (`EFF008`). Today `() => do { add("Ana") }` works, because the effects of a single expression are inferred.
+This file has no name for `names` (`EFF008`). Today `() => do { add("Ana") }` works, because the effects of a single expression are inferred, and the error says so.
 
 ## Choices
 

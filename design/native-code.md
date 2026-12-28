@@ -181,7 +181,7 @@ The entry of a closure passes the answer of its function on. It is a coroutine i
 
 - **An argument that the function owns** moves to the frame, then to the function.
 - **A value without places** that the function reads is copied, and released at the end of the task.
-- **A place that it reads** is lent as a value: the frame holds the same bits and owns none of the blocks. The header of a [view](#arrays) belongs to a reference that can change before the task ends.
+- **A place that it reads** is lent as a value: the frame holds the same bits and owns none of the blocks. The header of a [view](#arrays) belongs to a reference that can change before the task ends. A parameter that [an observer follows](lowering.md#reactivity-pass) after the call gets the address itself.
 - **A place that it changes** gives its address. A view gives its header too, which the frame keeps.
 
 A task cancelled before its first turn calls `discard f` with the arguments that `f` would own. This function registers what the start of the body registers, then leaves. It stands in the unit of `f`, since only the body tells the destructors. This unit does not know who starts `f`, so each function that owns an argument has one as soon as the program has an async function.
@@ -204,7 +204,7 @@ The runtime keeps the state of a task: the innermost frame, how the task ended, 
 
 A path is an array of steps in the frame, each with its kind and the address of its name or of its integer. The runtime walks it as far as nodes exist. Names are compared by their bytes, since each unit has its own constants.
 
-An observer holds its code, its cleanup function, the detached tasks of its last run and the task that declared it. A captured place stands in the frame of this task, which [never moves](#functions-that-wait). The runtime counts the task as one that runs during a call of the code or of the cleanup function, so a cancellation from there [waits for the end of the turn](intermediate-representation.md#when-pending-blocks-run) and the places stay.
+An observer holds its code, its cleanup function, the detached tasks of its last run and the task that declared it. A captured place stands in the frame of this task, which [never moves](#functions-that-wait), or in one of a caller. A constant given to a parameter that an observer follows has a place of its own among the globals of the unit. The runtime counts the task as one that runs during a call of the code or of the cleanup function, so a cancellation from there [waits for the end of the turn](intermediate-representation.md#when-pending-blocks-run) and the places stay.
 
 A closure [reads a borrowed scalar when a call starts](#closures). A block that lends such a place on to its cleanup function therefore receives it [through a `mut` parameter](../conformance/ir/level-6/drain.ir), which has the address of the place and not a slot in the frame of the call.
 

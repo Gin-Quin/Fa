@@ -386,6 +386,10 @@ Lead, 2026-12-28.
 
 A block reads the local state values of its function where they are. Its subscription can leave the function, but these values cannot follow it, so this is an error (`REA006`). Moving them to a shared place would hide an allocation and a lifetime behind a `return`. Pass the state as a parameter, or keep it at the top of a module.
 
+The same holds for a part of a place. A block kept after a call can follow an item, the value of an optional or an alternative of a union only when nothing takes this part away. Keeping the item alive for the block would show a value that the program has removed, and stopping the block in silence would hide the mistake. A block that reads the item itself takes the lookup into account, with its missing case.
+
+A local function that leaves a block receives the place of each number that the block follows, as it does for a collection. The reader of `watch { console.log(count) }` expects the block to follow `count`, wherever this block is written.
+
 ### Refuse effects that run at the end of a scope without a trace
 
 Lead, 2026-12-28.

@@ -61,13 +61,13 @@ Reactivity is fine-grained: a read depends on the path it reads.
 - Reading a whole value (iterating over it, interpolating it, copying it) depends on all of it.
 - A write changes the path it writes and everything below it. Adding or removing elements also changes the length (or the size).
 
-So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a number, a string, a boolean, a member of an enumeration or `none` changes nothing when the current value is equal. A collection or an object is not compared: assigning one is always a change.
+So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a number, a string, a boolean, a member of an enumeration or `none` changes nothing when the current value is equal: over `0.0`, `-0.0` leaves `0.0`. A collection or an object is not compared: assigning one is always a change.
 
 Being reactive is a property of a place, not of a type: `state count = 0` is an `Integer`. What depends on where the value is used:
 
 - A copy is a plain value: `let snapshot = count` reads `count` once, and `snapshot` is not reactive. A collection needs `copy`, as [everywhere](/advanced/memory-management#copies-moves-unique-values-and-shared-handles).
 - A reference keeps the place reactive: reading a `use` alias of a reactive value, or a parameter that receives one, depends on this value, and writing it changes this value. A function declared with `mutates numbers` that pushes into a reactive array runs the `watch` blocks that read it. This holds for collections and objects: a number, a string, a boolean, a member of an enumeration or `none` is read when the function is called, so its parameter is a plain value.
-- A `derived` value is not a place: it is computed when it is read. A reference can't designate it nor a part of it (`use alias = doubled` is an error); `let alias = doubled` keeps its current value. A lambda that is kept copies this value too. A local function reads it up to date, so it can't be kept (`REA006`): give it an alias.
+- A `derived` value is not a place: it is computed when it is read. A reference can't designate it nor a part of it (`use alias = doubled` is an error); `let alias = doubled` keeps its current value. A lambda that is kept copies a local `derived` value too, and reads one of the top of a file up to date. A local function reads both up to date, so one that reads a local `derived` value can't be kept (`REA006`): give it an alias.
 
 ## State fields
 
@@ -217,6 +217,25 @@ let log = logNames(names) -- logs `names: ["Ada"]`
 names = ["Eve"]
 await Task.yield() -- logs `names: ["Eve"]`
 ```
+
+When the argument is a part that can go away (an item, the value of an optional, an alternative of a union), nothing may take it away after the call. Changing what is inside stays possible:
+
+```fa
+type Todo = { title: String, state isDone: Boolean }
+
+function logTodo = (todo: Todo): Subscription => watch {
+	console.log(todo.title, todo.isDone)
+}
+
+function logFirst = () => {
+	state todos = [Todo { title = "Write", isDone = false }]
+	let log = logTodo(todos[0]) -- error: REA006, because of `clear`
+	todos[0].isDone = true
+	todos.clear() -- the block would read an item that no longer exists
+}
+```
+
+Read the item inside the block instead: `watch { for todo in todos { … } }`. The same holds for a `derived` value, which is computed again after a change: read it inside the block, or give a function that reads it.
 
 An index is read at the call: after `logNames(rows[index])`, a change of `index` changes nothing. The array of a [variadic parameter](/functions/defining-functions#variadic-parameters) belongs to the call, so a block that reads it can't outlive the call.
 

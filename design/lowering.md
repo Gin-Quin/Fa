@@ -417,13 +417,13 @@ A task uses the places that its start lent to it until it ends. An observer does
 | The code | A task uses the place | An observer follows it |
 | --- | --- | --- |
 | Reads it | Refused if the task changes it (`REF013`) | Accepted |
-| Changes it | Refused (`REF013`) | Accepted: this is what an observer waits for |
+| Changes it | Refused (`REF013`) | Accepted: this is what an observer waits for. Refused if the change can [take the followed part away](#parts-that-go-away) (`REA006`) |
 | Moves it | Refused (`REF013`) | Refused (`MEM002`), except in a `return`, which ends the observer first |
 | Leaves its scope | Refused if the task can last longer (`CONC018`) | Refused if the observer can last longer (`REA006`) |
 
 - **The state** before each statement gives, for each owner, the loans of the tasks that it can hold. A loan is a place with its fields, whether the task changes it, and the statement where it began. A task moves with its loans. A record or a collection adds up those of its parts.
 - **A task ends** when its owner is dropped or replaced, or when the code awaits or cancels it. A place that can hold several tasks keeps the loans of all of them, because one end does not say which task it was.
-- **A summary** describes each function to its callers: which arguments the tasks of its result use, which ones it leaves in a parameter or in a module value, and what it changes. The pass repeats each function until no summary grows, so recursive functions need no declaration.
+- **A summary** describes each function to its callers: which arguments the tasks of its result use, which ones it leaves in a parameter or in a module value, and what it changes. The pass goes over the functions in rounds until no summary grows, so recursive functions need no declaration. Each round only takes those that name a function whose summary has grown.
 - **An unknown function**, called through a value, can keep every task that it receives and lend every argument to the task that it gives. When its result holds observers and no task, these follow the arguments instead.
 - **A module value that a call gives to a task** can change under the other tasks, which this function does not see. The pass refuses it (`REF013`) when any function changes the value, once every summary is known. The entry runs once, so its own changes follow the order of its statements and only count for the functions.
 - **Two tasks can read the same place.** Two tasks that change it conflict, and so does one that changes what the other reads. The values of the modules that both change by name are the exception: each turn sees the current value.
@@ -433,6 +433,15 @@ The points above hold for an observer too: its subscription is its owner, and th
 The pass also follows the functions given to a parameter that [declares no error](intermediate-representation.md#24-operands-and-constants). A failure crosses the functions in between and arrives at the call that gave the function, but a task has no such call. So a function that can fail is refused where [a task could call it](../packages/lowering/src/ownership/loans/callbacks.rs) (`E-ERR-3`).
 
 The errors stand at the statement that conflicts, with a note at the start of the task. The sites of the statements come from the notes of the builder. A function that came from an earlier build or from another part of the build has none: the pass then answers with an empty list, and the [driver](../packages/driver/src/project.rs) checks everything again to place the error.
+
+#### Parts that go away
+
+An observer kept after a call can follow a part of a place. A loan has the path of this part: its fields, and a step that stands for an item or for the value of an optional or of another union. A change above such a step can destroy the part while the place stays, as `rows.clear()` does with `rows[0]`. The pass [refuses the observer](../conformance/level-6/references/removed-parts-errors.fa) (`REA006`) when the function makes such a change, or when any function does for a module value. A change inside the part [stays accepted](../conformance/level-6/references/kept-parts.fa), such as `rows[0].name = "new"`.
+
+- **A slice** has its bounds in the local that names it, so an observer that follows a slice can't outlive this local.
+- **A derived value** has a new value after each change of what it reads. An observer can't follow the present one (`REA006`).
+
+Code that uses a derived value with its observer can compute it again, so it also reads the sources of this value. A task that receives or captures a derived value [needs these sources](../conformance/level-6/derived/given-to-functions-errors.fa) until it ends, and nobody else can use the derived value while a task changes one of them (`REF013`).
 
 ### Reactivity pass
 
@@ -456,7 +465,7 @@ The [reactivity pass](../packages/lowering/src/reactivity.rs) runs last, on the 
 - One that a caller gives leads to a part of a parameter. When the function makes the source of this parameter itself, the handle [stands for both](../packages/lowering/tests/reactivity/selections.observed.ir).
 - One that a function returns leads to the part that this function selects, when it is always the same: `counter.count` for a [reference of a module](../packages/lowering/tests/reactivity/module-selections.observed.ir), `rows[0]` for a function that gives the first item. An index that the function computes means nothing to its caller, for whom the part is an unknown item.
 
-**Followed parameters.** A function can leave an observer in its result or in a parameter that it changes. The pass writes [`followed`](intermediate-representation.md#22-function) before each parameter that an observer reads and whose value has parts, in this function and in [all those of its type](../packages/lowering/tests/reactivity/followed-parameters.observed.ir). A number or a text is read at the call.
+**Followed parameters.** A function can leave an observer in its result or in a parameter that it changes. The pass writes [`followed`](intermediate-representation.md#22-function) before each parameter that an observer reads and whose value has parts, in this function and in [all those of its type](../packages/lowering/tests/reactivity/followed-parameters.observed.ir). A number or a text is read at the call. One that a local function captures for its observers comes as a place instead, like a captured value that the function changes.
 
 **Who has a source.** The pass draws an edge from each place to the names that a statement or a call gives it, then follows the edges until nothing moves:
 
@@ -474,7 +483,7 @@ The [reactivity pass](../packages/lowering/src/reactivity.rs) runs last, on the 
 | Tests `is none`, or the kind of a value | `present` |
 | Goes over a collection, or gives it to a built-in | The whole collection |
 
-**Changes.** An assignment of a number, a text, a Boolean or a choice between these compares first, and an equal value changes nothing.
+**Changes.** An assignment of a number, a text, a Boolean or a choice between these compares first, and an equal value changes nothing. The code doesn't store it either, so that what a derived value computed from the one before stays right: `-0.0` equals `0.0`.
 
 | The code | It changes |
 | --- | --- |

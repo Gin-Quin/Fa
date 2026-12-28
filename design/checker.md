@@ -1990,7 +1990,7 @@ A call that takes an owner can't lend a part of it to another argument (`REF013`
 
 ### Module values while a body waits
 
-Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). A function that captured a reference into such a value lends it too, even for a number. Which values change is only known once every function is checked, so the top level checks these uses last. A call that gives the value to a task of its result says nothing here: the [loans](lowering.md#loans-of-tasks-and-observers) refuse it.
+Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). A function that captured a reference into such a value lends it too, even for a number. A `derived` value of the body that reads such a value [counts as it](../conformance/level-6/derived/held-across-waits-errors.fa). Which values change is only known once every function is checked, so the top level checks these uses last. A call that gives the value to a task of its result says nothing here: the [loans](lowering.md#loans-of-tasks-and-observers) refuse it.
 
 A loop of an async function gives its turn at each round with `task.turn()`. A loop over a module value that can change keeps the thread, and so does a loop of the top level.
 
@@ -2024,18 +2024,20 @@ An **observer** is a `watch` block or a `derived` value. The checker reads both 
 
 | Local of the code around it | What the observer has |
 | --- | --- |
-| A `state` or `derived` value, a value with `state` fields, a parameter that the function changes | The place itself |
+| A `state` or `derived` value, a mutable value with `state` fields, a parameter that holds an object or a collection, also one of an enclosing function | The place itself |
 | A unique value | The place itself, which cannot move any more. A `derived` value refuses it when it is `mutable`, because its changes would not be seen. |
 | Another local | A copy made at the declaration |
 | A name for an item of a collection that can change | Nothing: `REF023`. The item could be gone at the next run. |
+
+A local function or a callback that leaves an observer needs the place of what this observer follows, even of a number that its own code only reads. The checker [marks these captures](../packages/checker/src/observers.rs). Such a function can't be kept as a value, because it would take a copy (`REA006`).
 
 A copy is written as such in the checked program, so the lowering has no choice to make. The body of an observer starts without any fact about the places that it follows.
 
 ### Facts between two runs
 
 - **The declaration** of a `watch` block forgets what the block changes, like a call.
-- **Each `await`** forgets it again for the blocks of the function that [still live](../packages/checker/src/tasks/waits.rs). A block written as a statement ends with its scope, and one whose subscription is held can last as long as the function.
-- **A call that gives a subscription**, or stores one in a place that it changes, can leave a block that still lives. What this call can change [is forgotten](../packages/checker/src/observers.rs) again at each `await`.
+- **Each `await`** forgets it again for the blocks of the function that [still live](../packages/checker/src/tasks/waits.rs). A place selected before the wait is lost too, as in [`rows[1] = [await two()]`](../conformance/level-6/facts/held-across-waits-errors.fa). A block written as a statement ends with its scope, and one whose subscription is held can last as long as the function.
+- **A call that gives a subscription**, or stores one in a place that it changes, can leave a block that still lives. So can a callback given to a method, as in `names.map((name) => watch { … })`. What this call can change [is forgotten](../packages/checker/src/observers.rs) again at each `await`, except the local value that keeps the subscription: a block can't change it, since it would outlive it.
 - **A loop that waits** over a place that such a block changes is `REF012`, and an async call that receives this place is `REF013`.
 - **The top level** also forgets, at an `await`, the facts about the module values that a function or an observer names. Which functions a pending block calls is not known yet when this code is checked.
 
@@ -2070,7 +2072,7 @@ A `watch` block of a file starts with the first module value that it reads, in t
 | `REA003` | A `watch` block that changes what it reads, reported by the [lowering](lowering.md#reactivity-pass) |
 | `REA004` | An observer that can fail |
 | `REA005` | A `state` or `derived` value that is exported or declared in a namespace |
-| `REA006` | An observer that can last longer than a place that it reads, reported by the [lowering](lowering.md#loans-of-tasks-and-observers), or a local function kept as a value that reads a `derived` value |
+| `REA006` | An observer that can last longer than a place that it reads, or than the part that it follows, reported by the [lowering](lowering.md#loans-of-tasks-and-observers). Or a local function kept as a value that reads a `derived` value, or whose observer follows a number |
 | `CONC014` | An `await` in an observer |
 | `REF004` | A `use` of a derived value |
 | `REF012`, `REF013` | A loop that waits, or an async call, over a value that a live block changes |

@@ -308,6 +308,10 @@ impl<'tree> Checker<'tree> {
 				if matches!(value.value_type(), Type::Task(_)) {
 					return self.task_method(body, value.as_ref().clone(), *name, arguments, span);
 				}
+				if value.value_type() == Type::Subscription {
+					let subscription = value.as_ref().clone();
+					return self.subscription_method(body, subscription, *name, arguments, span);
+				}
 				match (value.value_type(), self.text(*name)) {
 					(Type::Object(id), field)
 						if let Some((position, _)) = Field::find(self.types.fields(id), field) =>

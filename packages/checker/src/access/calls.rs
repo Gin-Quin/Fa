@@ -6,7 +6,7 @@ use fa_parser::SourceSpan;
 use super::{Access, Effect, Root, Selection, Step};
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, FieldPath, Index, LocalId, PathStep, Type, VariadicItem,
+	Expression, ExpressionKind, FieldMode, FieldPath, Index, LocalId, PathStep, Type, VariadicItem,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -14,7 +14,7 @@ use crate::field_facts::FieldChange;
 use crate::intervals::Interval;
 use crate::iteration::place;
 use crate::references::{Change, Removal};
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::Body;
 use crate::values::Value;
 
 impl<'tree> Checker<'tree> {
@@ -169,7 +169,7 @@ impl<'tree> Checker<'tree> {
 				.types
 				.fields(view)
 				.iter()
-				.filter(|f| !f.readonly)
+				.filter(|f| f.mode != FieldMode::Readonly)
 				.map(|f| f.name.clone())
 				.collect();
 			for name in fields {
@@ -300,7 +300,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Type> {
 		let span = value.span();
 		self.check_designation(body, local, span)?;
-		if body.local(local)?.kind != LocalKind::Mutable {
+		if !body.local(local)?.kind.is_mutable() {
 			self.error(
 				codes::MUTABLE_RECEIVER,
 				"This argument is read-only, but the function changes it",

@@ -13,6 +13,7 @@ use crate::scopes::{Body, LocalKind};
 impl<'tree> Checker<'tree> {
 	/// Resolve candidates in the enclosing lexical scope. Only reads in
 	/// the checked body become captures, so shadowing does not copy a value.
+	/// An observer copies the values that it does not follow.
 	pub(super) fn enclose(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -28,7 +29,9 @@ impl<'tree> Checker<'tree> {
 			// The body reads a shared value itself, even when it is stored.
 			let captured = outer.lookup(text).filter(|&local| !outer.is_module(local));
 			if let Some(local) = captured {
-				capture(body, outer, local, text, name.span(), escapes);
+				let is_snapshot =
+					escapes || body.return_rule.observes() && !self.follows(outer, local);
+				capture(body, outer, local, text, name.span(), is_snapshot);
 			} else if let Some(local) = self.connected_module(outer, text)
 				&& outer.keeps(local)
 				&& let Some(inner) = self.environment(body, outer, local)
@@ -50,7 +53,7 @@ impl<'tree> Checker<'tree> {
 		while let Some(state) = body.locals.get(position) {
 			let local = LocalId(position as u32);
 			position += 1;
-			let Some(source) = state.capture_from else {
+			let Some(source) = state.capture_from.filter(|_| !state.is_snapshot) else {
 				continue;
 			};
 			if let Some(reference) = self.shared_reference(outer, source) {
@@ -80,6 +83,7 @@ impl<'tree> Checker<'tree> {
 					.push(shared);
 			}
 			self.share_code(body, outer, (local, source))?;
+			self.share_derivation(body, outer, (local, source))?;
 		}
 		Some(())
 	}
@@ -132,7 +136,7 @@ impl<'tree> Checker<'tree> {
 		let known = body
 			.locals
 			.iter()
-			.position(|state| state.capture_from == Some(source));
+			.position(|state| state.capture_from == Some(source) && !state.is_snapshot);
 		known.map(|position| LocalId(position as u32)).or_else(|| {
 			capture(
 				body,
@@ -152,7 +156,7 @@ fn capture<'tree>(
 	source: LocalId,
 	name: &'tree str,
 	span: SourceSpan,
-	escapes: bool,
+	is_snapshot: bool,
 ) -> Option<LocalId> {
 	let state = outer.local(source)?;
 	let local = body
@@ -160,13 +164,15 @@ fn capture<'tree>(
 		.ok()?;
 	let inner = &mut body.locals[local.0 as usize];
 	inner.capture_from = Some(source);
-	if state.kind == LocalKind::Mutable {
-		inner.kind = LocalKind::Mutable;
-	}
+	inner.is_snapshot = is_snapshot;
+	inner.kind = match state.kind {
+		LocalKind::State | LocalKind::Derived if !is_snapshot => state.kind,
+		kind if kind.is_mutable() => LocalKind::Mutable,
+		_ => inner.kind,
+	};
 	inner.direct_function = state.direct_function;
 	inner.local_function = state.local_function.clone();
-	// An escaping closure owns snapshots of all its captures.
-	if escapes || outer.keeps(source) {
+	if is_snapshot || outer.keeps(source) {
 		adopt(body, outer, local, source);
 	}
 	Some(local)

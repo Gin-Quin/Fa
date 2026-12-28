@@ -9,6 +9,8 @@ use crate::checked::{
 	Body, Callee, ExpressionKind, Function, LocalId, ModuleId, Owner, Statement, StoredCode, Types,
 	Visit,
 };
+use crate::iteration::place;
+use crate::scopes::LocalKind;
 
 /// One function, by its position in the table of the checker. Those that only an earlier check
 /// read come after that table.
@@ -27,6 +29,9 @@ pub(crate) struct Node {
 	/// Those that its own code changes.
 	pub writes: Vec<ModuleId>,
 	pub stored: StoredCode,
+	/// Whether its own code prints, starts or changes a task, or reads a `mutable` module value
+	/// that nothing follows.
+	pub acts: bool,
 	/// The files of its code: a default argument or a generic body comes from its declaration.
 	pub files: BTreeSet<usize>,
 	/// Whether its body gives errors that nothing declares.
@@ -39,6 +44,9 @@ pub(crate) struct Uses {
 	pub calls: Vec<usize>,
 	pub destroys: Vec<usize>,
 	pub locals: Vec<LocalId>,
+	/// Those that it reads outside their `state` fields.
+	plain: Vec<LocalId>,
+	pub acts: bool,
 }
 
 impl Uses {
@@ -48,12 +56,23 @@ impl Uses {
 			Visit::Expression(expression) => match &expression.kind {
 				ExpressionKind::Local(local) | ExpressionKind::Is { local, .. } => {
 					self.locals.push(*local);
+					let is_plain = !types.follows_part(expression.value_type);
+					self.plain.extend(is_plain.then_some(*local));
+				}
+				ExpressionKind::Field { object, field } => {
+					let is_plain = !types.follows_field(object.value_type, *field);
+					self.plain.extend(place(object, None).filter(|_| is_plain));
 				}
 				ExpressionKind::Call {
 					callee: Callee::Function(id),
 					..
 				}
 				| ExpressionKind::Closure(id, _) => self.calls.push(id.0 as usize),
+				ExpressionKind::Call {
+					callee: Callee::Builtin(builtin),
+					..
+				} => self.acts |= !builtin.changes_array(),
+				ExpressionKind::Start(_) => self.acts = true,
 				// Whoever creates a resource runs its destructor later.
 				ExpressionKind::Object(_) => {
 					let destructor = types.destructor(expression.value_type);
@@ -106,6 +125,7 @@ impl Checker<'_> {
 	pub(crate) fn build_graph(&mut self) {
 		let map = &self.tree.source_map;
 		let types = &self.types;
+		let globals = &self.globals;
 		let nodes = self.functions.iter_mut().map(|entry| {
 			let mut node = Node {
 				named: std::mem::take(&mut entry.callees),
@@ -128,7 +148,11 @@ impl Checker<'_> {
 				}
 				uses.visit(visit, types)
 			});
+			let mut reads_plain = false;
 			if !body.modules.is_empty() {
+				let plain: HashSet<_> = uses.plain.into_iter().collect();
+				let mut plain = reads(body, &plain).into_iter();
+				reads_plain = plain.any(|module| globals.kind(module) == LocalKind::Mutable);
 				let locals: HashSet<_> = uses.locals.into_iter().collect();
 				node.reads = reads(body, &locals);
 				discard_unread(body, locals);
@@ -136,6 +160,12 @@ impl Checker<'_> {
 				node.writes = body.written_modules().collect();
 			}
 			node.calls = uses.calls;
+			// Whoever reads a derived value can run the code that computes it.
+			let read = node.reads.iter();
+			let computed = read.filter_map(|&module| globals.derivation(module));
+			node.calls
+				.extend(computed.map(|derived| derived.compute.0 as usize));
+			node.acts = uses.acts || reads_plain;
 			node.destroys = uses.destroys;
 			node.stored = body.stored_code;
 			node

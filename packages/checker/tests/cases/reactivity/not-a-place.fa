@@ -1,0 +1,17 @@
+-- A derived value is computed when it is read: only `let` keeps it.
+type Labelled = { name: String, tags: Array<String> }
+state text = "a"
+derived labelled = Labelled { name = text, tags = [text, "b"] }
+derived tags = [text, "c"]
+use alias = labelled -- error: REF004
+use field = labelled.name -- error: REF004
+use item = labelled.tags.get(0) -- error: REF004
+mutable use changing = text
+reuse changing = labelled.name -- error: REF004
+use { name } = labelled -- error: REF004
+let kept = labelled.name
+let { tags as copied } = copy labelled
+labelled.name = "z" -- error: E-DECL-3
+tags.push("d") -- error: EFF007
+for tag in tags { console.log(tag, kept, copied) }
+console.log(tags.map((tag) => "{tag}!"))

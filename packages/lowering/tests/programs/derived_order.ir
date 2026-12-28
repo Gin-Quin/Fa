@@ -1,0 +1,47 @@
+file "derived_order.fa"
+module 0: Int53
+entry %entry
+
+function raise(): Int53 {
+	mut %0: Int53 = module 0
+	%0 = add(%0, 1) or stop "Integer" at 5:2
+	return %0
+}
+
+function %init(): Int53 {
+	return 1
+}
+
+function %cleanup(value: { value: Int53?, observer: Observer }): Void {
+	finalize(value.observer, %cleanup.1)
+}
+
+function %derived(mut double: { value: Int53?, observer: Observer }): Boolean {
+	mut %0: Int53 = module 0
+	local %1: Int53 = multiply(%0, 2) or stop "Integer" at 3:18
+	local %2: Boolean = not_equal(double.value, %1)
+	double.value = %1
+	return %2
+}
+
+function %cleanup.1(value: Observer): Void {
+	call observer.end(value)
+}
+
+function %entry(): Void {
+	local state count: Int53 = call %init()
+	expose count as module 0
+	local %0: Observer = observer()
+	local double: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(double, %cleanup)
+	local %1: Function<(): Boolean> = closure %derived(borrow(double))
+	call observer.derive(double.observer, move(%1))
+	call observer.refresh(double.observer)
+	local %2: Int53 = double.value
+	local %3: Int53 = call raise()
+	local %4: Int53 = add(%2, %3) or stop "Integer" at 8:13
+	call observer.refresh(double.observer)
+	local %5: Int53 = double.value
+	local %6: Int53 = call raise()
+	call console.log(%4, %5, %6)
+}

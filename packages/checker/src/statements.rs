@@ -350,6 +350,11 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			Some((statement_block(bindings.statements, span), bindings.effects))
 		}
 		View::Declaration {
+			kind: LocalKind::Derived,
+			name,
+			..
+		} => checker.derived_statement(body, index, name),
+		View::Declaration {
 			kind,
 			name,
 			type_expression,
@@ -401,6 +406,7 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			name,
 			is_predicate: false,
 		} => checker.local_function(body, index, name),
+		View::Watch => checker.watch_statement(body, index, span),
 		View::Later(construct, Some(name)) => {
 			if !syntax::alias(checker.tree, index)
 				.is_some_and(|(_, source)| checker.unknown_alias_source(Some(body), source))
@@ -599,6 +605,7 @@ fn repeat<'tree>(
 		);
 		checker.loops.found.clear();
 		checker.loops.results.clear();
+		checker.loops.watched.clear();
 	}
 	result
 }
@@ -769,6 +776,7 @@ fn loop_pass<'tree>(
 ) -> Option<Pass> {
 	let found = checker.loops.found.entry(loop_body).or_default();
 	found.apply(&mut body.facts);
+	body.watch_writes(&checker.loops.watched, true);
 	if checker.gives_turns(body) {
 		// Nothing written there changes anything, so the messages find an empty text.
 		let mut round = checker.span(loop_body);
@@ -823,6 +831,7 @@ fn declaration<'tree>(
 	let text = checker.text(name);
 	let keyword = match kind {
 		LocalKind::Let => "let",
+		LocalKind::State => "state",
 		_ => "mutable",
 	};
 	let written = type_expression.map(|written| checker.written_in(body, written, false));
@@ -902,10 +911,7 @@ pub fn initialize(
 		state.literal_string = literal;
 		state.literal_float = float;
 		state.discriminant = value.discriminant.clone();
-	} else if body
-		.local(local)
-		.is_some_and(|s| s.kind == LocalKind::Mutable)
-	{
+	} else if body.local(local).is_some_and(|s| s.kind.is_mutable()) {
 		checker.store_fields(body, local, &mut Vec::new(), &value.expression);
 	}
 	// the interval comes from the value, with its own type, until a write replaces it; a written
@@ -956,30 +962,42 @@ impl<'tree> Checker<'tree> {
 		subject: &str,
 		example: &str,
 	) -> Option<(Value, Type)> {
-		if value.value_type() == Type::Void && written != Some(None) {
+		let named = self.named_type(value.value_type(), value.span(), written, subject, example)?;
+		Some((value, named))
+	}
+
+	/// The same for a value of the type `given`.
+	pub fn named_type(
+		&mut self,
+		given: Type,
+		span: SourceSpan,
+		written: Option<Option<Type>>,
+		subject: &str,
+		example: &str,
+	) -> Option<Type> {
+		if given == Type::Void && written != Some(None) {
 			self.error(
 				codes::VOID_VALUE,
 				"This expression gives no value: there is nothing to declare",
-				value.span(),
+				span,
 			);
 			return None;
 		}
-		if value.value_type() == Type::None && written.is_none() {
+		if given == Type::None && written.is_none() {
 			self.error(
 				codes::NO_TYPE,
 				format!("`none` gives no type to {subject}: write the type, like `{example}`"),
-				value.span(),
+				span,
 			);
 			return None;
 		}
-		let value_type = match written {
-			Some(written) => written?,
-			None => match self.inferred_type(value.value_type(), value.span())? {
-				Type::Tagged(id) => self.types.tagged(id).union,
-				other => other,
+		match written {
+			Some(written) => written,
+			None => match self.inferred_type(given, span)? {
+				Type::Tagged(id) => Some(self.types.tagged(id).union),
+				other => Some(other),
 			},
-		};
-		Some((value, value_type))
+		}
 	}
 }
 
@@ -1442,7 +1460,7 @@ fn assigned_place<'tree>(
 		checker.error(codes::PARAMETER_ASSIGNMENT, message, span);
 		return None;
 	}
-	if state.capture_from.is_some() && state.kind != LocalKind::Mutable {
+	if state.capture_from.is_some() && !state.kind.is_mutable() {
 		checker.error(
 			codes::CAPTURE_WRITE,
 			format!("The captured value `{name}` is immutable"),
@@ -1468,7 +1486,7 @@ fn assigned_place<'tree>(
 		(LocalKind::ReadOnlyModule(declaration), _) => {
 			return checker.refuse_module_write(declaration, span);
 		}
-		(LocalKind::Mutable, false) => {
+		(LocalKind::Mutable | LocalKind::State, false) => {
 			return Some(AssignedPlace {
 				local,
 				path: Vec::new(),
@@ -1477,7 +1495,7 @@ fn assigned_place<'tree>(
 				map_key: None,
 			});
 		}
-		(LocalKind::Mutable, true) => {
+		(LocalKind::Mutable | LocalKind::State, true) => {
 			let (mut read, map_key) = assignment_read(checker, body, target, operator.is_none())?;
 			let path = if read.effects.completes {
 				if is_update {
@@ -1504,6 +1522,10 @@ fn assigned_place<'tree>(
 				map_key,
 			});
 		}
+		(LocalKind::Derived, _) => (
+			codes::NOT_MUTABLE,
+			format!("`{name}` is computed: change the values that it reads"),
+		),
 		(LocalKind::Let | LocalKind::Binding, false) => (
 			codes::NOT_MUTABLE,
 			format!(
@@ -1694,12 +1716,13 @@ fn return_statement<'tree>(
 			ReturnRule::TopLevel
 			| ReturnRule::Initializer
 			| ReturnRule::FieldDefault
-			| ReturnRule::Constant,
+			| ReturnRule::Constant
+			| ReturnRule::Derived,
 			_,
 		) => {
 			checker.error(
 				codes::RETURN_OUTSIDE_FUNCTION,
-				"`return` is only valid in a function: the top level gives no result",
+				"`return` is only valid in a function",
 				span,
 			);
 			None
@@ -1717,6 +1740,18 @@ fn return_statement<'tree>(
 			checker.error(
 				codes::NEVER_COMPLETES,
 				"This `return` leaves a function of type `Never`, which always stops the program or loops forever: remove it, or change the result type",
+				span,
+			);
+			None
+		}
+		(ReturnRule::Watch, None) => {
+			let none = checker.no_cleanup(body, span)?.expression;
+			Some((Statement::Return(Some(none)), leaves))
+		}
+		(ReturnRule::Watch, Some(_)) => {
+			checker.error(
+				codes::TYPE_MISMATCH,
+				"A `watch` block gives no value: end it with `return`, or with a lambda that cleans up",
 				span,
 			);
 			None

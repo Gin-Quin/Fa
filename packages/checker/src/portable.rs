@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::check::Checker;
-use crate::checked::{ArrayStorage, Field, ObjectOrigin, TableKind, Type};
+use crate::checked::{ArrayStorage, Field, FieldMode, ObjectOrigin, TableKind, Type};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Portable {
@@ -17,7 +17,7 @@ pub(crate) enum Portable {
 	Declared(u64),
 	Array(Box<Self>, ArrayStorage),
 	Table(Box<Self>, TableKind),
-	Record(Vec<(String, bool, Self)>),
+	Record(Vec<(String, FieldMode, Self)>),
 	Union(Vec<Self>),
 	/// Its result and its errors.
 	Task(Box<(Self, Self)>),
@@ -38,7 +38,7 @@ impl Checker<'_> {
 					let field = |field: &Field| {
 						let is_plain = !field.required_method && field.default.is_none();
 						let ty = self.portable(field.value_type).filter(|_| is_plain)?;
-						Some((field.name.clone(), field.readonly, ty))
+						Some((field.name.clone(), field.mode, ty))
 					};
 					let fields = types.fields(id).iter().map(field);
 					Portable::Record(fields.collect::<Option<_>>()?)
@@ -85,9 +85,9 @@ impl Checker<'_> {
 			}
 			Portable::Record(fields) => {
 				let mut installed = Vec::with_capacity(fields.len());
-				for (name, readonly, ty) in fields {
+				for (name, mode, ty) in fields {
 					let mut field = Field::new(name.clone(), self.install(ty)?);
-					field.readonly = *readonly;
+					field.mode = *mode;
 					installed.push(field);
 				}
 				Type::Object(self.types.add_object(installed))

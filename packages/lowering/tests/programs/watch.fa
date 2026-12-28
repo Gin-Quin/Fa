@@ -1,0 +1,12 @@
+-- A block follows a reactive place, and copies the other values. The end of its scope ends it.
+function show = (step: Integer) => {
+	state count = step
+	let tags = ["a"]
+	watch {
+		console.log(tags, count)
+
+		() => console.log("cleanup", step)
+	}
+	count += 1
+}
+show(1)

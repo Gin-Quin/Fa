@@ -72,6 +72,7 @@ pub(crate) struct Outline {
 	reads: Vec<u64>,
 	writes: Vec<u64>,
 	stored: StoredCode,
+	acts: bool,
 	infers_failures: bool,
 	pub told: Option<Told>,
 	/// Each one with the file of its spans, which are relative to its start.
@@ -596,6 +597,7 @@ impl<'tree> Checker<'tree> {
 			reads: modules(&node.reads),
 			writes: modules(&node.writes),
 			stored: node.stored,
+			acts: node.acts,
 			infers_failures: node.infers_failures,
 			told: self.told(function),
 			warnings: warnings.collect(),
@@ -676,6 +678,7 @@ impl Outline {
 			reads: modules(&self.reads)?,
 			writes: modules(&self.writes)?,
 			stored: self.stored,
+			acts: self.acts,
 			files: Default::default(),
 			infers_failures: self.infers_failures,
 		})

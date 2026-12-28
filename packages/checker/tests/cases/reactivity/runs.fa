@@ -1,0 +1,44 @@
+function joinChannel = (name: String) => { console.log("join {name}") }
+function leaveChannel = (name: String) => { console.log("leave {name}") }
+state channelName = "general"
+watch {
+	joinChannel(channelName)
+
+	() => leaveChannel(channelName)
+}
+watch {
+	if channelName == "" { return }
+	console.log(channelName)
+}
+watch {
+	if channelName == "" { return 1 } -- error: E-TYPE-1
+}
+watch {}
+derived shown = do {
+	if channelName == "" { return } -- error: E-DO-2
+	channelName
+}
+state source = "1"
+watch {
+	let value = try Integer.parse(source) -- error: REA004
+	console.log(value)
+}
+watch {
+	let value = Integer.parse(source) -- error: E-ERR-3
+	console.log(value)
+}
+watch {
+	let value = Integer.parse(source) catch _ => 0
+	console.log(value)
+}
+derived parsed = try Integer.parse(source) -- error: REA004
+derived safe = Integer.parse(source) catch _ => 0
+async function wait = () => { await Task.yield() }
+watch {
+	await wait() -- error: CONC014
+}
+derived waited = await wait() -- error: CONC014
+watch {
+	start wait()
+	console.log("started {safe}")
+}

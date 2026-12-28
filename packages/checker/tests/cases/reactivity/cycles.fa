@@ -1,0 +1,17 @@
+derived a = b + 1 -- error: REA001
+derived b = a + 1 -- error: REA001
+derived own = own + 1 -- error: REA001
+derived through = call() -- error: REA001
+function call = (): Integer => through + 1
+state flag = true
+derived branch = if flag { 1 } else { other } -- error: REA001
+derived other = branch -- error: REA001
+derived first = second + 1
+derived second = 1
+console.log(first)
+function local = () => {
+	derived early = later + 1 -- error: E-DECL-1
+	derived later = 1
+	console.log(early, later)
+}
+local()

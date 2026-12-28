@@ -8,7 +8,7 @@ use fa_parser::nodes::{
 };
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
 
-use crate::checked::{ArithmeticOperator, ComparisonOperator, TestMode, Type};
+use crate::checked::{ArithmeticOperator, ComparisonOperator, FieldMode, TestMode, Type};
 use crate::scopes::{Body, LocalKind, LocalState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +181,7 @@ pub enum View<'tree> {
 	},
 	Block(&'tree [usize]),
 	Declaration {
-		/// `Let` or `Mutable`.
+		/// `Let`, `Mutable`, `State` or `Derived`.
 		kind: LocalKind,
 		name: Name,
 		type_expression: Option<usize>,
@@ -245,6 +245,8 @@ pub enum View<'tree> {
 	Await(usize),
 	/// `start` and the call or the `do` block it runs in the background.
 	Start(usize),
+	/// `watch { … }`.
+	Watch,
 	/// `type Name = value`, with its generic parameters.
 	TypeDeclaration {
 		name: Name,
@@ -316,6 +318,14 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 	}
 }
 
+/// The cleanup function of a `watch` block: a lambda that is its last expression.
+pub fn cleanup(tree: &TypedSyntaxTree, body: usize) -> Option<usize> {
+	match view(tree, body) {
+		View::Block([.., last]) if lambda(tree, *last) => Some(*last),
+		_ => None,
+	}
+}
+
 pub fn identifier(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 	match node(tree, index) {
 		Node::Identifier { name } => Some(*name),
@@ -355,6 +365,12 @@ pub fn export(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 		}
 		_ => None,
 	}
+}
+
+/// A `watch` block has no name either.
+pub fn watch(tree: &TypedSyntaxTree, index: usize) -> Name {
+	let start = span(tree, index).start;
+	Name::new(start, start + "watch".len())
 }
 
 /// Names written in an expression, for finding forward references among
@@ -697,6 +713,27 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			type_expression: *type_expression,
 			value: *expression,
 		},
+		Node::State {
+			name,
+			type_expression,
+			expression,
+		} => View::Declaration {
+			kind: LocalKind::State,
+			name: *name,
+			type_expression: *type_expression,
+			value: *expression,
+		},
+		Node::Derived {
+			name,
+			type_expression,
+			expression,
+		} => View::Declaration {
+			kind: LocalKind::Derived,
+			name: *name,
+			type_expression: *type_expression,
+			value: *expression,
+		},
+		Node::Watch { .. } => View::Watch,
 		Node::Assignment {
 			name,
 			type_expression: None,
@@ -1025,10 +1062,7 @@ fn ordering(operator: fa_parser::nodes::ComparisonOperator) -> ComparisonOperato
 /// The name that a refused declaration declares, so that its uses report nothing more.
 fn declared_name(node: &Node) -> Option<Name> {
 	match node {
-		Node::Static { name, .. }
-		| Node::State { name, .. }
-		| Node::Derived { name, .. }
-		| Node::Namespace { name, .. } => Some(*name),
+		Node::Static { name, .. } | Node::Namespace { name, .. } => Some(*name),
 		_ => None,
 	}
 }
@@ -1087,7 +1121,7 @@ pub fn plain_signature(tree: &TypedSyntaxTree, index: usize) -> Option<Signature
 }
 
 impl Signature<'_> {
-	/// The function without parameters that a `start do` block or a default stands for.
+	/// The function without parameters that a block, a `derived` value or a default stands for.
 	pub fn of_body(body: usize) -> Self {
 		Signature {
 			is_async: false,
@@ -1113,6 +1147,8 @@ pub fn specialized_signature(tree: &TypedSyntaxTree, index: usize) -> Option<Sig
 				..Signature::of_body(*body)
 			});
 		}
+		Node::Watch { body } => return Some(Signature::of_body(*body)),
+		Node::Derived { expression, .. } => return expression.map(Signature::of_body),
 		Node::ArrowFunction { .. } => &index,
 		_ if function_expression(tree, index).is_some() => return None,
 		Node::Function { expression, .. }
@@ -1349,7 +1385,7 @@ pub fn refused_in_contract<'signature>(
 /// `name = name`: the name is its own value.
 pub enum Member {
 	Field {
-		readonly: bool,
+		mode: FieldMode,
 		name: Name,
 		type_expression: Option<usize>,
 		value: Option<usize>,
@@ -1361,9 +1397,9 @@ pub enum Member {
 }
 
 pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
-	let (index, readonly) = match node(tree, index) {
-		Node::Readonly { right } => (*right, true),
-		_ => (index, false),
+	let (index, mode) = match node(tree, index) {
+		Node::Readonly { right } => (*right, FieldMode::Readonly),
+		_ => (index, FieldMode::Plain),
 	};
 	match node(tree, index) {
 		Node::Assignment {
@@ -1371,14 +1407,19 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 			type_expression,
 			expression,
 		} => match node(tree, *name) {
-			Node::Identifier { name } => {
-				field(tree, readonly, *name, *type_expression, *expression)
-			}
+			Node::Identifier { name } => field(tree, mode, *name, *type_expression, *expression),
 			Node::Invalid => Member::Invalid,
 			_ => Member::NotField,
 		},
-		Node::Identifier { name } => field(tree, readonly, *name, None, Some(index)),
-		Node::Spread { right } if !readonly => Member::Spread(*right),
+		Node::Identifier { name } => field(tree, mode, *name, None, Some(index)),
+		Node::State {
+			name,
+			type_expression,
+			expression,
+		} if mode == FieldMode::Plain => {
+			field(tree, FieldMode::State, *name, *type_expression, *expression)
+		}
+		Node::Spread { right } if mode == FieldMode::Plain => Member::Spread(*right),
 		Node::Invalid => Member::Invalid,
 		other => later_construct(other).map_or(Member::NotField, Member::Later),
 	}
@@ -1386,7 +1427,7 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 
 fn field(
 	tree: &TypedSyntaxTree,
-	readonly: bool,
+	mode: FieldMode,
 	name: Name,
 	type_expression: Option<usize>,
 	value: Option<usize>,
@@ -1394,7 +1435,7 @@ fn field(
 	match marked_name(tree.name(name)) {
 		Some(later) => Member::Later(later),
 		None => Member::Field {
-			readonly,
+			mode,
 			name,
 			type_expression,
 			value,
@@ -1543,9 +1584,6 @@ fn later_construct(node: &Node) -> Option<Later> {
 		Node::InRelation { .. } | Node::Relation { .. } | Node::Link { .. } => {
 			later("a relation", 7)
 		}
-		Node::State { .. } => later("`state`", 6),
-		Node::Derived { .. } => later("`derived`", 6),
-		Node::Watch { .. } => later("`watch`", 6),
 		Node::Static { .. } => later("`static`", 7),
 		Node::If { .. } | Node::For { .. } | Node::Test { .. } => {
 			later("compile-time code (`@`)", 7)

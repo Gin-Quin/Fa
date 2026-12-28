@@ -489,8 +489,23 @@ impl<'tree> Checker<'tree> {
 				self.modules.aliases.push((self.modules.current, index));
 				continue;
 			}
+			let is_member = self.modules.scopes[self.modules.current].parent.is_some();
 			let name = match syntax::view(self.tree, index) {
 				View::Test { .. } if self.modules.is_test() => continue,
+				View::Watch if is_member => {
+					self.error(
+						codes::SHARED_STATE,
+						"A `watch` block belongs to its file: declare it outside the namespace",
+						self.span(index),
+					);
+					continue;
+				}
+				View::Watch if module => {
+					let name = syntax::watch(self.tree, index);
+					self.modules.owners.insert(name, self.modules.current);
+					self.globals.register(name, index, LocalKind::Let, true);
+					continue;
+				}
 				// Only the entry's top-level statements are visited again.
 				// A namespace or a sibling file can contain a refused declaration
 				// that nobody reads, or that a later alias would otherwise hide.
@@ -546,6 +561,13 @@ impl<'tree> Checker<'tree> {
 			};
 			self.bind_declaration(name);
 			if let View::Declaration { kind, .. } = syntax::view(self.tree, index) {
+				if is_member && matches!(kind, LocalKind::State | LocalKind::Derived) {
+					self.error(
+						codes::SHARED_STATE,
+						"A reactive value belongs to its file: declare it outside the namespace, and give functions that read or change it",
+						name.span(),
+					);
+				}
 				let required = module || syntax::export(self.tree, index).is_some();
 				self.globals.register(name, index, kind, required);
 			}

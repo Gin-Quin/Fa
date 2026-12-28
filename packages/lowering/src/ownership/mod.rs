@@ -604,7 +604,8 @@ impl Analysis<'_> {
 }
 
 fn has_data(ty: &Type) -> bool {
-	(ty.alternatives().iter()).any(|t| matches!(t, Type::Task(_)) || t.fields().is_some())
+	(ty.alternatives().iter())
+		.any(|t| matches!(t, Type::Task(_) | Type::Observer) || t.fields().is_some())
 }
 
 fn structure(ty: &Type) -> bool {

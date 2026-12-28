@@ -10,7 +10,7 @@ use crate::check::{Checker, checked_body};
 use crate::checked::{Block, ExpressionKind, LocalId, Returned, Selection, Statement};
 use crate::codes;
 use crate::references::ModuleReference;
-use crate::scopes::{Body, LocalKind, ReturnRule};
+use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::Value;
 
@@ -55,7 +55,7 @@ impl<'tree> Checker<'tree> {
 				syntax::identifier(checker.tree, target)
 					.and_then(|id| checker.modules.lookup(checker.text(id)))
 					.and_then(|owner| checker.globals.values.get(&owner))
-					.is_some_and(|v| v.kind == LocalKind::Mutable)
+					.is_some_and(|v| v.kind.is_mutable())
 			});
 			if mutable || indexed {
 				self.module_reference_error(

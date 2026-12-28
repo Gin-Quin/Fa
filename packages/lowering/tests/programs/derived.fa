@@ -1,0 +1,12 @@
+-- The code of a derived value stores it. Each read first brings the value up to date.
+function show = (names: Array<String>) => {
+	state extra = 1
+	derived total = names.length + extra
+	derived upper = names.map((name) => name.toUpperCase())
+	derived long = if total > 3 { "long" } else { none }
+	extra = 2
+	console.log(total, total, upper)
+	if long is not none { console.log(long) }
+	for name in upper { console.log(name) }
+}
+show(["a"])

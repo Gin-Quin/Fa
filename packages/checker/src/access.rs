@@ -228,6 +228,11 @@ impl Selection {
 }
 
 impl Access {
+	/// Whether the function changes nothing that its callers can see.
+	pub(crate) fn changes_nothing(&self) -> bool {
+		self.changes.is_empty()
+	}
+
 	/// A borrowed callback can lend additional effects to the particular
 	/// call that executes it. Stored functions use `compatible_access`.
 	pub(crate) fn include_changes(&mut self, actual: &Self) -> bool {
@@ -388,6 +393,9 @@ pub(crate) struct AccessState {
 	pub(crate) parameters: usize,
 	pub(crate) infer: bool,
 	pub(crate) infer_requirements: bool,
+	/// The cleanup function of this `watch` block, and whether the block lasts as long as the
+	/// program.
+	pub(crate) cleanup: Option<(usize, bool)>,
 	default_needs: Vec<(Type, SourceSpan)>,
 	declarations: Vec<(SourceSpan, bool)>,
 	defaults: Vec<(Effect, SourceSpan)>,

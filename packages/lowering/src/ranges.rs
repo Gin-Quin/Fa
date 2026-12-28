@@ -82,7 +82,7 @@ impl Builder<'_> {
 			unreachable!("a temporary is a place")
 		};
 		let length = unary(
-			UnaryOperator::Length(LengthUse::Value),
+			UnaryOperator::Length(LengthUse::Walk),
 			Operand::Place(element.clone()),
 		);
 		let end = self.write(Destination::Temporary, self.integer(), length);
@@ -210,7 +210,7 @@ impl Builder<'_> {
 			}
 		};
 		Counter {
-			local: self.binding(local).local,
+			local: self.bindings[&local].local,
 			code_point,
 			limit,
 			span: range.span(),
@@ -291,7 +291,7 @@ impl Builder<'_> {
 				self.integer(),
 				unary(
 					UnaryOperator::Length(LengthUse::Value),
-					Operand::Place(self.binding(point)),
+					Operand::Place(self.bindings[&point].clone()),
 				),
 			),
 			None => Operand::Constant(Constant::Integer(1.into())),

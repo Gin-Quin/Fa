@@ -12,8 +12,9 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::access::Exclusive;
 use crate::checked::{
-	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, IntegerBase, IntegerType, Kind,
-	Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type, Types, UnionSource,
+	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, FunctionId, IntegerBase,
+	IntegerType, Kind, Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type,
+	Types, UnionSource,
 };
 use crate::codes;
 use crate::constants::ConstantError;
@@ -61,6 +62,8 @@ pub struct Checker<'tree> {
 	pub globals: Globals,
 	pub exclusive: Vec<Exclusive>,
 	pub(crate) shared: Vec<crate::tasks::Shared>,
+	/// The derived values, whose code must be pure through all its calls.
+	pub(crate) derived: Vec<(Name, FunctionId)>,
 	/// The names that the code of functions writes, once something needs them.
 	pub(crate) function_names: OnceCell<HashSet<&'tree str>>,
 	pub callbacks: Callbacks,
@@ -401,6 +404,7 @@ impl<'tree> Checker<'tree> {
 			globals: Default::default(),
 			exclusive: Vec::new(),
 			shared: Vec::new(),
+			derived: Vec::new(),
 			function_names: OnceCell::new(),
 			callbacks: Default::default(),
 			open_types: Vec::new(),
@@ -452,6 +456,7 @@ impl<'tree> Checker<'tree> {
 		let executable = self.finish_functions();
 		self.check_exclusive_calls();
 		self.check_shared();
+		self.check_derived();
 		// Only the whole program knows the order of its start.
 		let entry = entry.and_then(|entry| match self.revision.is_part {
 			true => checked_body(Body::new(ReturnRule::TopLevel), Block::default()),
@@ -747,7 +752,7 @@ impl<'tree> Checker<'tree> {
 		let prelude =
 			prelude_level(name).filter(|_| name != "arguments" && self.sees_prelude(body, name));
 		match prelude {
-			Some(level @ 6..) => {
+			Some(level @ 7..) => {
 				self.error(
 					codes::LATER_LEVEL,
 					format!("`{name}` is not available yet (language level {level})"),
@@ -804,7 +809,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn later_type(&mut self, name: &str, span: SourceSpan) -> bool {
-		let Some(level @ 6..) = prelude_level(name) else {
+		let Some(level @ 7..) = prelude_level(name) else {
 			return false;
 		};
 		self.error(
@@ -1095,6 +1100,7 @@ impl<'tree> Checker<'tree> {
 			"None" => Some(Type::None),
 			"Void" => Some(Type::Void),
 			"Never" => Some(Type::Never),
+			"Subscription" => Some(self.subscription()),
 			_ => {
 				if self.modules.in_configuration()
 					&& let Some(ty) = self.configuration_type(name)
@@ -1423,7 +1429,7 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 	let is_slot = body.modules.iter().any(|&(slot, _)| slot == id);
 	let is_mutable = matches!(
 		state.kind,
-		LocalKind::Mutable | LocalKind::ReadOnlyModule(_)
+		LocalKind::Mutable | LocalKind::State | LocalKind::ReadOnlyModule(_)
 	);
 	let writes_through = access.interface.mutates(position)
 		|| (access.requirement(id)).is_some_and(|ty| access.interface.writes_requirement(ty))
@@ -1440,9 +1446,12 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 		is_capture: state.capture_from.is_some() && state.is_read,
 		direct_function: state.direct_function && state.capture_from.is_none(),
 		item_of: state.item_of,
-		value_type: match access.views.get(&id) {
-			Some(view) => view.storage,
-			None => state.value_type?,
+		is_state: state.kind == LocalKind::State,
+		is_derived: state.kind == LocalKind::Derived,
+		value_type: match (access.views.get(&id), body.derived.get(&id)) {
+			(Some(view), _) => view.storage,
+			(None, Some(derived)) => derived.place,
+			(None, None) => state.value_type?,
 		},
 	})
 }

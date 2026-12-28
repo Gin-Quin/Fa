@@ -1,0 +1,86 @@
+file "module_observers.fa"
+module 0: Int53
+module 1: { value: Int53?, observer: Observer }
+module 2: { value: String?, observer: Observer }
+entry %entry
+
+function raise(): Void {
+	mut %0: Int53 = module 0
+	mut %1: { value: Int53?, observer: Observer } = module 1
+	%0 = add(%0, 1) or stop "Integer" at 7:2
+	call observer.refresh(%1.observer)
+	local %2: Int53 = %1.value
+	call console.log(%2)
+}
+
+function %init(): Int53 {
+	return 1
+}
+
+function %cleanup(value: { value: Int53?, observer: Observer }): Void {
+	finalize(value.observer, %cleanup.2)
+}
+
+function %derived(mut double: { value: Int53?, observer: Observer }): Boolean {
+	mut %0: Int53 = module 0
+	local %1: Int53 = multiply(%0, 2) or stop "Integer" at 3:18
+	local %2: Boolean = not_equal(double.value, %1)
+	double.value = %1
+	return %2
+}
+
+function %cleanup.1(value: { value: String?, observer: Observer }): Void {
+	finalize(value.observer, %cleanup.2)
+}
+
+function %derived.1(mut shown: { value: String?, observer: Observer }): Boolean {
+	mut %0: { value: Int53?, observer: Observer } = module 1
+	call observer.refresh(%0.observer)
+	local %2: Int53 = %0.value
+	local %3: String = to_text(%2)
+	local %1: String = concatenate(%3, "!")
+	local %4: Boolean = not_equal(shown.value, %1)
+	shown.value = %1
+	return %4
+}
+
+function %cleanup.2(value: Observer): Void {
+	call observer.end(value)
+}
+
+function %watch(): Function<(): Void>? {
+	mut %0: { value: String?, observer: Observer } = module 2
+	call observer.refresh(%0.observer)
+	local %1: String = %0.value
+	call console.log(%1)
+	return none
+}
+
+function %entry(): Void {
+	defer_drain()
+	local state count: Int53 = call %init()
+	expose count as module 0
+	local %0: Observer = observer()
+	local double: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(double, %cleanup)
+	defer_drain()
+	local %1: Function<(): Boolean> = closure %derived(borrow(double))
+	call observer.derive(double.observer, move(%1))
+	expose double as module 1
+	local %2: Observer = observer()
+	local shown: { value: String?, observer: Observer } = record(none, move(%2))
+	defer_drop(shown, %cleanup.1)
+	defer_drain()
+	local %3: Function<(): Boolean> = closure %derived.1(borrow(shown))
+	call observer.derive(shown.observer, move(%3))
+	expose shown as module 2
+	local %4: Observer = observer()
+	defer_drop(%4, %cleanup.2)
+	defer_drain()
+	local %5: Function<(): Function<(): Void>?> = closure %watch()
+	call observer.watch(%4, move(%5))
+	call raise()
+	call observer.refresh(shown.observer)
+	local %6: String = shown.value
+	call console.log(%6)
+}

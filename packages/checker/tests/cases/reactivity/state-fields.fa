@@ -1,0 +1,26 @@
+-- `state` belongs to the field. The object can go where the same fields without it are expected.
+type Counter = {
+	label: String
+	state count: Integer = 0
+}
+type Plain = {
+	label: String
+	count: Integer
+}
+type Holder = {
+	name: String
+	counter: Counter
+	state current: String?
+}
+function grow = (plain: Plain) mutates plain => {
+	plain.count += 1
+}
+mutable counter = Counter { label = "clicks" }
+grow(counter)
+let plain: Plain = copy counter
+let filled: Counter = { ...plain }
+let refused: Counter = plain -- error: E-TYPE-1
+console.log({ state count = 1 }) -- error: E-OBJ-10
+let fixed = Counter { label = "fixed", count = 1 }
+fixed.count = 2 -- error: E-DECL-4
+console.log(filled.count)

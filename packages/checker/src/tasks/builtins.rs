@@ -9,7 +9,6 @@ use crate::checked::{
 	Builtin, Callee, Expression, ExpressionKind, FieldPath, FunctionType, LocalId, PathStep, Type,
 };
 use crate::codes;
-use crate::contracts::Contract;
 use crate::iteration::{place, place_root};
 use crate::references::Change;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -116,13 +115,8 @@ impl<'tree> Checker<'tree> {
 		let function = self.generated_function("sleep", span, 1, Type::Void, checked);
 		let ty = self.add_signature(FunctionType {
 			is_async: true,
-			prints_arguments: false,
 			parameters: vec![duration],
-			names: Vec::new(),
-			variadic: false,
-			result: Type::Void,
-			errors: Type::Never,
-			contract: Contract::default(),
+			..FunctionType::of_block(Type::Void)
 		});
 		let kind = ExpressionKind::Closure(function, Vec::new());
 		Some(Value::new(kind, ty, span).with(None, Effects::NONE))

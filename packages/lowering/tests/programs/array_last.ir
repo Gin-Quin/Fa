@@ -3,10 +3,10 @@ entry %entry
 
 function %entry(): Void {
 	local items: Array<Int53> = array(10, 20)
-	local %0: Int53 = length(items)
+	local %0: Int53 = bound(items)
 	local %1: Int53 = add(%0, -1)
 	items[%1] = 0
-	local %2: Int53 = length(items)
+	local %2: Int53 = bound(items)
 	local %3: Int53 = add(%2, -1)
 	call console.log(items[%3])
 }

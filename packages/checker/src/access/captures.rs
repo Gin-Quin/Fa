@@ -45,7 +45,7 @@ impl Write {
 		write
 	}
 
-	/// Add the writes that a pass over a recursive function finds.
+	/// Add the writes of code that can run any number of times.
 	pub(crate) fn include_repeated(known: &mut Vec<Self>, found: &[Self]) {
 		for write in found.iter().map(Self::repeated) {
 			let is_known = known.iter().any(|known| {
@@ -59,7 +59,7 @@ impl Write {
 		}
 	}
 
-	pub(super) fn places(&self, body: &Body, types: &Types) -> (LocalId, Vec<FieldPath>) {
+	pub(crate) fn places(&self, body: &Body, types: &Types) -> (LocalId, Vec<FieldPath>) {
 		body.expand_paths(types, self.source, &self.path)
 	}
 
@@ -270,28 +270,32 @@ impl Checker<'_> {
 				}
 			}
 			self.check_reference(body, write.source, span)?;
-			let change = self.replayed(body, &write, span)?;
-			let is_kept = change == Change::Cancel;
-			self.check_change(body, write.source, &write.path, span, change)?;
-			if is_kept {
-				continue;
-			}
-			self.change_fields(
-				body,
-				write.source,
-				&write.path,
-				FieldChange::Store(None),
-				span,
-			);
-			if write.path.is_empty()
-				&& let Some(range) = body
-					.local(write.source)?
-					.value_type
-					.and_then(|ty| self.fact_range(ty))
-			{
-				body.facts.assign(write.source, Side::within(range));
-				self.sync_aliases(body, write.source, None);
-			}
+			self.write_again(body, &write, span)?;
+		}
+		Some(())
+	}
+
+	/// The code that runs here makes a write that its declaration found.
+	pub(crate) fn write_again(
+		&mut self,
+		body: &mut Body,
+		write: &Write,
+		span: SourceSpan,
+	) -> Option<()> {
+		let change = self.replayed(body, write, span)?;
+		let is_kept = change == Change::Cancel;
+		self.check_change(body, write.source, &write.path, span, change)?;
+		if is_kept {
+			return Some(());
+		}
+		let unknown = FieldChange::Store(None);
+		self.change_fields(body, write.source, &write.path, unknown, span);
+		if write.path.is_empty()
+			&& let Some(range) =
+				(body.local(write.source)?.value_type).and_then(|ty| self.fact_range(ty))
+		{
+			body.facts.assign(write.source, Side::within(range));
+			self.sync_aliases(body, write.source, None);
 		}
 		Some(())
 	}
@@ -314,10 +318,11 @@ impl Body<'_> {
 			Some(source) => source.clone(),
 			None => self.expand_paths(types, local, &steps),
 		};
-		root == owner
-			&& places
-				.iter()
-				.any(|place| paths.iter().any(|path| overlaps(place, path)))
+		self.computes_from(root, owner)
+			|| root == owner
+				&& places
+					.iter()
+					.any(|place| paths.iter().any(|path| overlaps(place, path)))
 	}
 
 	/// The capture of an outer local whose value both bodies agree on.

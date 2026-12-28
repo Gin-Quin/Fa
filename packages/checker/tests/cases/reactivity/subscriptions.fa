@@ -1,0 +1,17 @@
+function follow = (label: String): Subscription => {
+	watch { console.log(label) }
+}
+function end = (subscription: Subscription) => {
+	subscription.stop()
+}
+function start_count = (): Integer => 0
+state count = start_count()
+let subscription = watch { console.log(count) }
+subscription.stop()
+mutable kept: Array<Subscription> = [follow("one"), watch { console.log("two") }]
+let again = copy kept
+let maybe: Subscription? = if count > 0 { follow("three") } else { none }
+console.log(kept.length)
+kept.clear()
+subscription.pause() -- error: E-OBJ-5
+subscription.stop(1) -- error: FN025

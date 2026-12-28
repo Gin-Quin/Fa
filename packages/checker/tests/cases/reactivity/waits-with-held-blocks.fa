@@ -1,0 +1,26 @@
+-- Other code can hold a subscription: its block runs at each wait until the end of the function.
+async function rounds = (given: Array<String>) => {
+	state names = copy given
+	mutable kept: Array<Subscription> = []
+	for round in 0..3 {
+		if names.length > 1 {
+			await Task.yield()
+			console.log(names[1], round) -- error: E-ERR-3
+		}
+		kept.push(watch { names.clear() })
+	}
+}
+async function inner = (given: Array<String>) => {
+	state names = copy given
+	mutable kept: Subscription? = none
+	do {
+		kept = watch { if names.length > 3 { names.clear() } }
+	}
+	if names.length > 1 {
+		await Task.yield()
+		console.log(names[1]) -- error: E-ERR-3
+	}
+	kept = none
+}
+await rounds([])
+await inner([])

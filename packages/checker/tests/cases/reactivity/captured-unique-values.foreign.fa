@@ -1,0 +1,18 @@
+-- An observer refers to a unique value, which can't be copied. A derived value would not see that
+-- a `mutable` one was replaced.
+type Handle = {
+	value: Integer
+	function destroy = (self) => {}
+}
+function unique = () => {
+	let handle = Handle { value = 1 }
+	mutable other = Handle { value = 2 }
+	function read = (): Integer => other.value
+	derived double = handle.value * 2
+	derived refused = other.value * 2 -- error: REA002
+	derived indirect = read() * 2 -- error: REA002
+	watch { console.log(handle.value, other.value) }
+	other = Handle { value = 3 }
+	console.log(double, refused, indirect)
+}
+unique()

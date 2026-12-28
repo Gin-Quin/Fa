@@ -9,7 +9,9 @@ use fa_parser::Name;
 use super::{Globals, Stored};
 use crate::check::Checker;
 use crate::checked::{Body, Local, LocalId, ModuleId, Statement, Test, Types, Visit};
+use crate::codes;
 use crate::graph::{Node, Uses};
+use crate::scopes::LocalKind;
 
 impl Checker<'_> {
 	/// Order the initializers that each entry runs before its statements. A value
@@ -21,6 +23,16 @@ impl Checker<'_> {
 		}
 		let functions = std::mem::take(&mut self.graph);
 		let graph = Graph::new(&functions, &self.globals.modules);
+		for &block in &self.globals.blocks.clone() {
+			if graph.reads[block.0 as usize].is_empty() {
+				let message = "This `watch` block reads no module value, so nothing starts it. Put its code inside a function";
+				self.error(
+					codes::MODULE_STATEMENT,
+					message,
+					self.globals.name_of(block).span(),
+				);
+			}
+		}
 		let order = self.globals.order(&graph.reads);
 		if order.len() == graph.reads.len() {
 			for body in std::iter::once(entry).chain(tests.iter_mut().map(|t| &mut t.body)) {
@@ -113,13 +125,17 @@ impl Globals {
 			reads.extend(own.filter(|&&id| !self.is_in_place(id)));
 			let reads = graph.read(reads, &mut needed);
 			early.extend(reads.iter().filter(|id| waiting.contains(id)));
-			if let Some(Statement::Declare { local, .. } | Statement::Borrow { local, .. }) =
-				statement
+			if let Some(
+				Statement::Declare { local, .. }
+				| Statement::Derive { local, .. }
+				| Statement::Borrow { local, .. },
+			) = statement
 				&& let Some(id) = slots.get(local)
 			{
 				waiting.remove(id);
 			}
 		}
+		self.start_blocks(graph, &mut needed);
 		let mut initial: Vec<_> = order.to_vec();
 		initial.retain(|id| needed.contains(id) && !self.is_in_place(*id));
 		let before = graph.read(initial.clone(), &mut HashSet::new());
@@ -130,8 +146,12 @@ impl Globals {
 			let slot = bound.iter().find(|(_, bound)| *bound == id);
 			let local = slot.map_or_else(
 				|| {
-					let ty = self.modules[id.0 as usize].module.value_type;
-					body.locals.push(Local::plain(ty));
+					let kind = self.kind(id);
+					body.locals.push(Local {
+						is_state: kind == LocalKind::State,
+						is_derived: kind == LocalKind::Derived,
+						..Local::plain(self.module(id).value_type)
+					});
 					LocalId(body.locals.len() as u32 - 1)
 				},
 				|&(local, _)| local,
@@ -146,6 +166,17 @@ impl Globals {
 			}
 		}
 		early.into_iter().map(|id| self.name_of(id)).collect()
+	}
+
+	/// Adds the `watch` blocks of the modules that read a value of this entry, and what they need.
+	fn start_blocks(&self, graph: &Graph, needed: &mut HashSet<ModuleId>) {
+		let reads = |block: ModuleId| graph.read(vec![block], &mut HashSet::new());
+		let mut left = self.blocks.clone();
+		while let Some(next) =
+			(left.iter()).position(|&block| reads(block).iter().any(|read| needed.contains(read)))
+		{
+			graph.read(vec![left.remove(next)], needed);
+		}
 	}
 }
 

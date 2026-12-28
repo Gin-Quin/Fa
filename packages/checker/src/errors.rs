@@ -487,6 +487,14 @@ impl<'tree> Checker<'tree> {
 		code: &'static str,
 		span: SourceSpan,
 	) -> Option<()> {
+		if body.return_rule.observes() {
+			let message = format!(
+				"Nothing receives the error of a `watch` block or a `derived` value, and this one can fail with `{}`: handle it with `catch`",
+				self.type_name(errors)
+			);
+			self.error(codes::OBSERVER_ERROR, message, span);
+			return None;
+		}
 		if let Some(declared) = body.declared_errors {
 			let undeclared: Vec<Type> = self
 				.types

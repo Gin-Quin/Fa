@@ -39,6 +39,8 @@ pub(crate) struct LocalDeclaration {
 	pub function: Option<LocalFunction>,
 	/// Check the closure for the default of this parameter, in place of the function.
 	pub default: Option<usize>,
+	/// A `watch` statement of the top level, which lasts as long as the program.
+	pub lasts: bool,
 }
 
 impl LocalFunction {

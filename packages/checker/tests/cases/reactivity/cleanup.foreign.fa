@@ -1,0 +1,72 @@
+-- What a cleanup function changes: a module value, when its block lasts as long as the program.
+state query = ""
+mutable log = ["a", "b"]
+mutable searches = 0
+type Handle = {
+	id: Integer
+	function destroy = (self) mutates log => {
+		log.push("destroyed")
+	}
+}
+watch {
+	console.log(query)
+	searches += 1
+
+	() => { searches -= 1 }
+}
+watch {
+	console.log(query)
+
+	() => {
+		log.clear()
+	}
+}
+if log.length > 1 and searches == 1 {
+	console.log(log[1])
+	await Task.yield()
+	console.log(log[1]) -- error: E-ERR-3
+}
+let subscription = watch {
+	console.log(query)
+
+	() => { searches -= 1 } -- error: EFF003
+}
+subscription.stop()
+do {
+	watch {
+		console.log(query)
+
+		() => log.clear() -- error: EFF003
+	}
+}
+function search = () mutates searches => {
+	watch {
+		searches += 1
+
+		() => { searches -= 1 } -- error: EFF003
+	}
+}
+search()
+-- Like each function that escapes, it copies the values around it.
+function show = () => {
+	state count = 0
+	watch {
+		console.log(count)
+
+		() => console.log(count)
+	}
+	watch {
+		console.log(count)
+
+		() => { count = 1 } -- error: REF021
+	}
+	count = 2
+}
+show()
+-- Another last expression is a value that nothing uses.
+function leave = () => { console.log("left") }
+watch {
+	leave -- warning: W-DO-1
+}
+let handle: Handle = { id = 1 }
+console.log(handle.id)

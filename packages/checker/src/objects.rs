@@ -8,8 +8,9 @@ use fa_parser::{Name, SourceSpan};
 use crate::access::{AccessState, IndexFacts};
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, Field, FieldDefault, FieldPath, IndexInput, Kind, LocalId,
-	MAXIMUM_DEPTH, ObjectId, ObjectOrigin, ObjectPart, PathStep, Statement, Type,
+	Expression, ExpressionKind, Field, FieldDefault, FieldMode, FieldPath, IndexInput, Kind,
+	LengthUse, LocalId, MAXIMUM_DEPTH, ObjectId, ObjectOrigin, ObjectPart, PathStep, Statement,
+	Type,
 };
 use crate::codes;
 use crate::generics::{Definition, MemberInput};
@@ -352,13 +353,13 @@ impl<'tree> Checker<'tree> {
 		explicit: &mut Vec<&'tree str>,
 	) -> Option<Vec<Field>> {
 		let span = self.span(member);
-		let (name, type_expression, default, readonly) = match syntax::member(self.tree, member) {
+		let (name, type_expression, default, mode) = match syntax::member(self.tree, member) {
 			Member::Field {
 				name,
 				type_expression,
 				value,
-				readonly,
-			} => (name, type_expression, value, readonly),
+				mode,
+			} => (name, type_expression, value, mode),
 			Member::Spread(source) => {
 				let ty = self.type_or_constraint(source, false)?;
 				if let Type::Object(id) = ty
@@ -450,7 +451,7 @@ impl<'tree> Checker<'tree> {
 				node,
 				owner: self.type_scope,
 			}),
-			readonly,
+			mode,
 		}])
 	}
 
@@ -510,7 +511,17 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|field| match is_tuple {
 				true => self.type_name(field.value_type),
-				false => format!("{}: {}", field.name, self.type_name(field.value_type)),
+				false => {
+					let state = match field.mode {
+						FieldMode::State => "state ",
+						_ => "",
+					};
+					format!(
+						"{state}{}: {}",
+						field.name,
+						self.type_name(field.value_type)
+					)
+				}
 			})
 			.collect();
 		match (is_tuple, fields.is_empty()) {
@@ -841,12 +852,18 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(usize, Value)> {
 		let span = self.span(member);
 		let (name, type_expression, value) = match syntax::member(self.tree, member) {
-			Member::Field { readonly: true, .. } => {
-				self.error(
-					codes::READONLY_FIELD,
-					"Write `readonly` on the field in the object type. Give the field an ordinary value here",
-					span,
+			Member::Field {
+				mode: mode @ (FieldMode::Readonly | FieldMode::State),
+				..
+			} => {
+				let word = match mode {
+					FieldMode::State => "state",
+					_ => "readonly",
+				};
+				let message = format!(
+					"Write `{word}` on the field in the object type. Give the field an ordinary value here"
 				);
+				self.error(codes::READONLY_FIELD, message, span);
 				return None;
 			}
 			Member::Field {
@@ -1044,7 +1061,7 @@ impl<'tree> Checker<'tree> {
 				);
 				None
 			}
-			ExpressionKind::Length(_) | ExpressionKind::Capacity(..) => {
+			ExpressionKind::Length(..) | ExpressionKind::Capacity(..) => {
 				self.error(
 					codes::COMPUTED_PROPERTY,
 					"A computed property cannot be assigned",
@@ -1074,7 +1091,7 @@ impl<'tree> Checker<'tree> {
 						IndexInput::Length(local) => (
 							local,
 							Expression {
-								kind: ExpressionKind::Length(array.clone()),
+								kind: ExpressionKind::Length(array.clone(), LengthUse::Bound),
 								value_type: Type::Integer(self.integer()),
 								span: array.span,
 							},
@@ -1097,7 +1114,7 @@ impl<'tree> Checker<'tree> {
 				let operand = &mut index.operand;
 				let stable = match operand.kind {
 					ExpressionKind::Integer(_) => true,
-					ExpressionKind::Local(local) => body.local(local)?.kind != LocalKind::Mutable,
+					ExpressionKind::Local(local) => !body.local(local)?.kind.is_mutable(),
 					_ => false,
 				};
 				if !stable {
@@ -1151,7 +1168,7 @@ impl<'tree> Checker<'tree> {
 	/// Methods, including specializations of the declaring type, may
 	/// update their own readonly fields through a mutable receiver.
 	pub(super) fn may_write_field(&self, object: ObjectId, field: usize) -> bool {
-		!self.types.fields(object)[field].readonly
+		self.types.fields(object)[field].mode != FieldMode::Readonly
 			|| self.same_declaration(self.types.object_owner(object), self.method_owner)
 	}
 

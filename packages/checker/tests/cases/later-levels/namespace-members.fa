@@ -3,8 +3,6 @@ namespace store = {
 	mutable use cursor = numbers.get(0)
 	mutable use { length } = numbers -- error: REF004
 	static limit = 3                 -- error: E-LEVEL-1
-	state size = 0                   -- error: E-LEVEL-1
-	derived total = size + 1         -- error: E-LEVEL-1
 }
 console.log([1, 2].map((value) => value + (store.cursor ?? 0))) -- error: REF011
 console.log(store.limit)

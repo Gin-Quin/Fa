@@ -1,0 +1,15 @@
+-- The local functions that a block calls read the places of their declaration, at each run.
+function show = (names: Array<String>) => {
+	state count = 1
+	mutable calls = 0
+	derived last = names.length - count
+	function label = (): String => "{names.length} {last}"
+	function next = (): Integer => {
+		calls += 1
+		calls + label().length
+	}
+	watch { console.log(label(), next()) }
+	count = 2
+	console.log(calls)
+}
+show(["a"])

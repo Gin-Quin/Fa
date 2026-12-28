@@ -1,0 +1,23 @@
+-- A derived value can read a `mutable` module value through its `state` fields only.
+type Counter = {
+	label: String
+	state count: Integer
+	function shown = (self): String => "{self.label}: {self.count}"
+}
+type Holder = {
+	name: String
+	counter: Counter
+}
+mutable counter = Counter { label = "clicks", count = 1 }
+mutable holder: Holder = { name = "first", counter = { label = "inner", count = 1 } }
+mutable counters = [Counter { label = "item", count = 1 }]
+state followed = [Counter { label = "item", count = 1 }]
+derived next = counter.count + 1
+derived inner = holder.counter.count
+derived shown = counter.shown()
+derived item = followed[0].label catch _ => ""
+derived label = counter.label -- error: REA002
+derived name = holder.name -- error: REA002
+derived first = counters[0].count catch _ => 0 -- error: REA002
+watch { console.log(counter.label, counters.length) }
+console.log(next, inner, shown, item)

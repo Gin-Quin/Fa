@@ -8,7 +8,7 @@ use fa_parser::SourceSpan;
 use crate::check::Checker;
 use crate::checked::{
 	ArithmeticOperator, ArrayId, ArrayStorage, Block, Builtin, Callee, ComparisonOperator,
-	Expression, ExpressionKind, Integer, IntegerType, LocalId, Range, Statement, Type,
+	Expression, ExpressionKind, Integer, IntegerType, LengthUse, LocalId, Range, Statement, Type,
 };
 use crate::codes;
 use crate::facts::{Bound, Proof, Side};
@@ -150,7 +150,7 @@ impl<'tree> Checker<'tree> {
 
 			let source = Value::new(ExpressionKind::Local(local), from, span);
 			let start = Value::integer(0.into(), integer, span);
-			let end = checker.length(source.clone(), span);
+			let end = checker.length_for(LengthUse::Walk, source.clone(), span);
 			let range = Range::Direct {
 				start: start.expression,
 				end: Some(Box::new(end.expression)),

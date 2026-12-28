@@ -271,15 +271,16 @@ impl References {
 		if reference.mutable {
 			return Some(codes::CAPTURED_MUTABLE_REFERENCE);
 		}
-		if reference
-			.targets
-			.iter()
-			.any(|target| target.owning_edge.is_some())
-			&& body.local(reference.root)?.kind != LocalKind::Let
-		{
-			return Some(codes::MODULE_REFERENCE);
-		}
-		None
+		let owner = self.owner_of_item(local)?;
+		(body.local(owner)?.kind != LocalKind::Let).then_some(codes::MODULE_REFERENCE)
+	}
+
+	/// The value that this local names an item of.
+	pub(crate) fn owner_of_item(&self, local: LocalId) -> Option<LocalId> {
+		let reference = self.0.get(&local)?;
+		let mut targets = reference.targets.iter();
+		let is_item = targets.any(|target| target.owning_edge.is_some());
+		is_item.then_some(reference.root)
 	}
 
 	pub fn contains(&self, local: LocalId) -> bool {
@@ -457,6 +458,21 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		source: usize,
 	) -> Option<Value> {
+		let value = self.place_value(body, source)?;
+		let root = place(&value.expression, None);
+		let root = root.map(|local| body.expand_paths(&self.types, local, &[]).0);
+		if root.is_some_and(|root| body.derived.contains_key(&root)) {
+			self.error(
+				codes::EXPECTED_PLACE,
+				"A `derived` value is computed when it is read: `use` can't name it. Use `let` to keep its value",
+				value.span(),
+			);
+			return None;
+		}
+		Some(value)
+	}
+
+	pub(super) fn place_value(&mut self, body: &mut Body<'tree>, source: usize) -> Option<Value> {
 		let mut target = source;
 		while let syntax::View::Try(covered) = syntax::view(self.tree, target) {
 			target = covered;
@@ -526,7 +542,7 @@ impl<'tree> Checker<'tree> {
 			self.field_type(&steps).unwrap_or(value.value_type())
 		};
 		let kind = match source.kind {
-			kind @ (LocalKind::Mutable | LocalKind::ReadOnlyModule(_))
+			kind @ (LocalKind::Mutable | LocalKind::State | LocalKind::ReadOnlyModule(_))
 				if self.mutable_path(&steps)
 					&& self.mutable_path(&body.storage_path(&self.types, local, &steps)) =>
 			{

@@ -1,16 +1,17 @@
-//! Follows the tasks of a function through its statements.
+//! Follows the tasks and the observers of a function through its statements.
 
 use std::collections::BTreeMap;
 
 use fa_ir::{LocalId, Operand, Place, Statement};
 
 use super::super::flow::Point;
-use super::code::{Code, Root, tasks};
+use super::code::{Code, Root, handles};
+use super::uses::Act;
 use super::{Holder, Loan, Loans, Problem, Refusal, Summary};
 
 pub(super) type State = BTreeMap<Holder, Loans>;
 
-/// Where the loans of a task go.
+/// Where the loans of a handle go.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Destination {
 	Holder(Holder),
@@ -25,7 +26,7 @@ pub(super) struct Walk<'a, 'ir> {
 }
 
 impl<'a, 'ir> Walk<'a, 'ir> {
-	/// What the function does with tasks, and its errors.
+	/// What the function does with handles, and its errors.
 	pub fn run(code: &'a Code<'ir>, summaries: &'a [Summary]) -> (Summary, Vec<Refusal>) {
 		let mut walk = Self {
 			code,
@@ -35,7 +36,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		};
 		walk.changes();
 		walk.started_callbacks();
-		if !code.has_tasks() && !walk.receives_tasks() {
+		if !code.has_handles() && !walk.receives_handles() {
 			return (walk.summary, walk.refusals);
 		}
 		let refused = std::mem::take(&mut walk.refusals);
@@ -53,10 +54,10 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	fn changes(&mut self) {
 		for statement in &self.code.flow.steps {
 			if !matches!(statement, Statement::Start(_)) {
-				for (spot, changes, _) in self.accesses(statement) {
+				for (spot, act, _) in self.accesses(statement) {
 					let is_seen =
 						self.code.is_changeable(spot.root) || self.code.module(spot.root).is_some();
-					if changes && is_seen {
+					if act != Act::Read && is_seen {
 						self.summary.changes.insert(spot);
 					}
 				}
@@ -64,20 +65,20 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		}
 	}
 
-	/// Whether a callee can leave a task in a value of a module.
-	fn receives_tasks(&self) -> bool {
+	/// Whether a callee can leave a handle in a value of a module.
+	fn receives_handles(&self) -> bool {
 		self.code.function.references().any(|reference| {
 			matches!(reference, fa_ir::Reference::Function(id)
 				if !self.summaries[id.index()].kept.is_empty())
 		})
 	}
 
-	/// The tasks that exist before each statement that can run.
+	/// The handles that exist before each statement that can run.
 	fn states(&mut self) -> Vec<Option<State>> {
 		let code = self.code;
 		let mut states: Vec<Option<State>> = vec![None; code.flow.steps.len()];
 		let parameters = code.function.parameters().iter().zip(0..);
-		let parameters = parameters.filter(|(parameter, _)| tasks(&parameter.value_type) > 0);
+		let parameters = parameters.filter(|(parameter, _)| handles(&parameter.value_type) > 0);
 		let held = parameters.map(|(_, position)| {
 			let local = LocalId(position);
 			let loans = Loans::from([(Loan::Held(local), 0)]);
@@ -103,7 +104,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		states
 	}
 
-	/// Adds the tasks that reach a statement. A local that its block drops holds none.
+	/// Adds the handles that reach a statement. A local that its block drops holds none.
 	fn join(&self, point: Point, known: &mut Option<State>, state: State) -> bool {
 		let mut is_new = known.is_none();
 		let known = known.get_or_insert_default();
@@ -124,7 +125,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		is_new
 	}
 
-	/// The tasks after the statement when it succeeds, then when it fails.
+	/// The handles after the statement when it succeeds, then when it fails.
 	fn step(&mut self, here: Point, mut state: State) -> [State; 2] {
 		let statement = self.code.flow.steps[here];
 		self.conflicts(here, statement, &state);
@@ -150,18 +151,18 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			Statement::Declare { local, .. } if self.code.is_owner(*local) => {
 				let holder = Some(Root::Local(*local));
 				state.remove(&holder);
-				if tasks(&self.code.function.local(*local).value_type) > 0 {
+				if handles(&self.code.function.local(*local).value_type) > 0 {
 					self.keep(here, Destination::Holder(holder), loans, &mut state);
 				}
 			}
 			Statement::Assign { place, .. } => {
 				self.release(place, &mut state);
-				if self.place_tasks(place) > 0 {
+				if self.place_handles(place) > 0 {
 					let holder = Destination::Holder(Some(self.code.spot(place).root));
 					self.keep(here, holder, loans, &mut state);
 				}
 			}
-			Statement::Return(Some(_)) if tasks(&self.code.function.result) > 0 => {
+			Statement::Return(Some(_)) if handles(&self.code.function.result) > 0 => {
 				self.keep(here, Destination::Result, loans, &mut state);
 			}
 			Statement::Throw(_) => {
@@ -176,24 +177,24 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		[state, failure]
 	}
 
-	pub fn place_tasks(&self, place: &Place) -> usize {
-		place.value_type(self.code.function).map_or(0, tasks)
+	pub fn place_handles(&self, place: &Place) -> usize {
+		place.value_type(self.code.function).map_or(0, handles)
 	}
 
-	/// The tasks of the place end or leave it. Another one can stay in the same owner.
+	/// The handles of the place end or leave it. Another one can stay in the same owner.
 	pub fn release(&self, place: &Place, state: &mut State) {
 		let spot = self.code.spot(place);
-		if self.place_tasks(place) > 0
-			&& (spot.is_whole() || tasks(self.code.root_type(spot.root)) == 1)
+		if self.place_handles(place) > 0
+			&& (spot.is_whole() || handles(self.code.root_type(spot.root)) == 1)
 		{
 			state.remove(&Some(spot.root));
 		}
 	}
 
-	/// The loans of the tasks that the operand gives or lends.
+	/// The loans of the handles that the operand gives or lends.
 	pub fn held(&self, operand: &Operand, state: &State) -> Loans {
 		match operand.place() {
-			Some(place) if self.place_tasks(place) > 0 => {
+			Some(place) if self.place_handles(place) > 0 => {
 				let holder = Some(self.code.spot(place).root);
 				state.get(&holder).cloned().unwrap_or_default()
 			}
@@ -201,13 +202,13 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		}
 	}
 
-	/// Leaves tasks with these loans in the destination. A refused loan has its error: nothing
+	/// Leaves handles with these loans in the destination. A refused loan has its error: nothing
 	/// follows it any more.
 	pub fn keep(&mut self, here: Point, destination: Destination, loans: Loans, state: &mut State) {
 		for (loan, began) in loans {
 			if let Loan::Place {
 				spot,
-				changes,
+				access,
 				by_name: false,
 			} = &loan
 				&& self.can_end_before(spot.root, destination)
@@ -217,7 +218,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					point: here,
 					input: None,
 					spot: Some(spot.clone()),
-					changes: *changes,
+					access: *access,
 					began,
 				});
 				state.values_mut().for_each(|loans| {

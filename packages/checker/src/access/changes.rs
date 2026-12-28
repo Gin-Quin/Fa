@@ -53,7 +53,16 @@ impl<'tree> Checker<'tree> {
 		if let Some(source) = body.local(root)?.capture_from {
 			// An unnamed capture stands for a place that this body reaches
 			// only through another function.
-			if !body.local(root)?.name.is_empty() {
+			let state = body.local(root)?;
+			if state.is_snapshot && body.return_rule.observes() {
+				let message = format!(
+					"This code has its own copy of `{}`, so the change would be lost: declare it with `state`",
+					state.name
+				);
+				self.error(codes::CAPTURE_WRITE, message, span);
+				return None;
+			}
+			if !state.name.is_empty() {
 				body.mark_read(root);
 			}
 			body.access.captures.record(source, path, change, span);

@@ -11,7 +11,7 @@ async function add(name: String): Void {
 async function visit(values: Array<Int53>): Void {
 	mut %0: Array<String> = module 0
 	local %1: Int53 = 0
-	local %2: Int53 = length(values)
+	local %2: Int53 = walk(values)
 	loop @0 {
 		local %3: Boolean = less(%1, %2)
 		local %4: Boolean = not(%3)
@@ -33,7 +33,7 @@ async function visit(values: Array<Int53>): Void {
 		count = add(count, 1)
 	}
 	local %7: Int53 = 0
-	local %8: Int53 = length(%0)
+	local %8: Int53 = walk(%0)
 	loop @2 {
 		local %9: Boolean = less(%7, %8)
 		local %10: Boolean = not(%9)

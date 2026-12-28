@@ -4,7 +4,7 @@ entry %entry
 function read(items: Array<None>, index: Int53): Int53 {
 	local %0: Int53
 	do {
-		local %1: Int53 = length(items)
+		local %1: Int53 = bound(items)
 		local %2: Int53 = negate(%1)
 		local %3: Boolean = less_or_equal(%2, index)
 		if %3 {

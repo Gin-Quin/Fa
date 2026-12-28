@@ -21,7 +21,7 @@ impl Builder<'_> {
 					.find(|(_, init)| *init == id)
 					.expect("bound module owner")
 					.0;
-				self.binding(local)
+				self.bindings[&local].clone()
 			}
 		};
 		for &(ty, index) in &dependency.fields {
@@ -54,13 +54,13 @@ impl Builder<'_> {
 	}
 
 	pub(super) fn resolve_parameters(&mut self, count: usize) {
-		for (i, parameter) in self.source[..count].iter().enumerate() {
-			if let Some(dependent) = &parameter.dependent {
-				let owner =
-					self.selection_owner(dependent, |i| self.binding(checked::LocalId(i as u32)));
-				let parameter_id = checked::LocalId(i as u32);
-				let selection = Operand::Place(self.binding(parameter_id));
-				let local = self.local(Destination::Temporary, parameter.value_type);
+		for (i, source) in self.source[..count].iter().enumerate() {
+			if let Some(dependent) = &source.dependent {
+				let parameter =
+					|position| self.bindings[&checked::LocalId(position as u32)].clone();
+				let owner = self.selection_owner(dependent, parameter);
+				let selection = Operand::Place(parameter(i));
+				let local = self.local(Destination::Temporary, source.value_type);
 				self.locals[local.index()].ownership = Ownership::Borrowed;
 				self.emit(Statement::Resolve {
 					local,
@@ -68,7 +68,8 @@ impl Builder<'_> {
 					selection,
 					rebind: false,
 				});
-				self.bindings.insert(parameter_id, local.into());
+				self.bindings
+					.insert(checked::LocalId(i as u32), local.into());
 			}
 		}
 	}

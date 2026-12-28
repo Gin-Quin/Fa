@@ -4,7 +4,7 @@ entry %entry
 function sum(values: Array<Integer<0, 9>>): UInt8 {
 	local %0: UInt8 = 0
 	local %1: Int53 = 0
-	local %2: Int53 = length(values)
+	local %2: Int53 = walk(values)
 	loop @0 {
 		local %3: Boolean = less(%1, %2)
 		local %4: Boolean = not(%3)

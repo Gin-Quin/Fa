@@ -1,0 +1,32 @@
+let multiplier = 2
+state number = 3
+derived multiplied = number * multiplier
+derived written: Integer? = if number > 3 { number } else { none }
+
+watch {
+	console.log("Multiplied is {multiplied} {written}")
+}
+number = 5
+number += 1
+
+state names: Array<String> = []
+names.push("Ada")
+derived count = names.length
+derived first = if names.length > 0 { names[0] } else { "nobody" }
+watch { console.log(first, count) }
+
+function inside = () => {
+	state width = 10
+	state height = 20
+	derived area = width * height
+	watch { console.log("Area: {area}") }
+	width = 30
+	height = 40
+	assert area == 1200
+}
+inside()
+
+multiplied = 3 -- error: E-DECL-3
+count += 1 -- error: E-DECL-3
+derived twice = (number: Integer) => number * 2 -- error: FN001
+derived wrong: String = number -- error: E-TYPE-1

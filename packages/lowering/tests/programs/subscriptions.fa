@@ -1,0 +1,10 @@
+-- A subscription moves like any resource, and `stop()` ends its block.
+type Holder = { subscription: Subscription? }
+state count = 1
+function follow = (label: String): Subscription => watch { console.log(label, count) }
+let first = follow("first")
+mutable kept: Subscription? = watch { console.log("second", count) }
+kept = none
+let holder = Holder { subscription = follow("third") }
+first.stop()
+console.log(holder.subscription is none)

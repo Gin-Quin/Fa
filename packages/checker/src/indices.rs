@@ -5,7 +5,7 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, ComparisonOperator, ExpressionKind, Integer, Overflow, Type,
+	ArithmeticOperator, ComparisonOperator, ExpressionKind, Integer, LengthUse, Overflow, Type,
 };
 use crate::codes;
 use crate::facts::{Bound, Proof, Side};
@@ -244,7 +244,7 @@ impl<'tree> Checker<'tree> {
 			index.effects.has_effect,
 			|checker, body, local| {
 				let sequence = checker.local_value(body, local, source_span)?;
-				let length = checker.length(sequence.clone(), source_span);
+				let length = checker.length_for(LengthUse::Bound, sequence.clone(), source_span);
 				if let Some(operation) = operation {
 					let position =
 						checker.checked_position(body, length, index, bounds, operation)?;

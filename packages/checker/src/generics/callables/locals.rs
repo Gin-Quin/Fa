@@ -320,8 +320,8 @@ impl<'tree> Checker<'tree> {
 				table: id,
 				arguments: arguments[..arguments.len() - interface.len()].to_vec(),
 			}),
-			function: None,
 			default: code,
+			..LocalDeclaration::default()
 		};
 		let expected = match interface {
 			[Argument::Type(Type::Function(id))] => Some(self.types.function(*id).clone()),

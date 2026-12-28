@@ -4,7 +4,7 @@ entry %entry
 function %entry(): Void {
 	local scores: Array<Int53> = array(1, 2)
 	local index: Int53 = 0
-	local %0: Int53 = length(scores)
+	local %0: Int53 = walk(scores)
 	loop @0 {
 		local %1: Boolean = less(index, %0)
 		local %2: Boolean = not(%1)

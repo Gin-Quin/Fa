@@ -1,0 +1,55 @@
+-- A derived value only computes, through every function that it calls.
+mutable plain = 0
+state count = 1
+state items = [1, 2]
+function silent = (): Integer => items.length
+function loud = (): Integer => {
+	console.log("loud")
+	1
+}
+function indirect = (): Integer => loud()
+function read = (): Integer => plain
+function change = (): Integer mutates count => {
+	count += 1
+	count
+}
+async function wait = () => { await Task.yield() }
+function run = (action: () => Integer): Integer => action()
+
+derived total = silent() + run(() => count)
+derived logged = do { -- error: REA002
+	console.log("computing the total")
+	items.length
+}
+derived indirectly = indirect() -- error: REA002
+derived unseen = read() -- error: REA002
+derived direct = plain + 1 -- error: REA002
+derived changes = change() -- error: REA002
+derived pushes = do { -- error: REA002
+	items.push(1)
+	items.length
+}
+derived starts = do { -- error: REA002
+	start wait()
+	1
+}
+derived lent = run(() => loud()) -- error: REA002
+derived local = do {
+	mutable sum = 0
+	for item in items { sum += item }
+	sum
+}
+-- The value that it reads has the error.
+derived follows = logged + 1
+console.log(total, indirectly, unseen, direct, starts, lent, local, follows)
+
+type Settings = { name: String }
+function described = (): String requires settings: Settings => settings.name
+function configured = (): String requires settings: Settings => {
+	derived name = settings.name
+	derived required = described() -- error: REA002
+	watch { console.log(settings.name, described()) }
+	"{name} {required}"
+}
+provide Settings = Settings { name = "a" }
+console.log(configured())

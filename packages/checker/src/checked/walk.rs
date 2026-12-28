@@ -18,9 +18,9 @@ impl Visit<'_> {
 	fn locals(&self, found: &mut dyn FnMut(LocalId, bool)) {
 		match self {
 			Visit::Statement(statement) => match statement {
-				Statement::Declare { local, .. } | Statement::Borrow { local, .. } => {
-					found(*local, true);
-				}
+				Statement::Declare { local, .. }
+				| Statement::Derive { local, .. }
+				| Statement::Borrow { local, .. } => found(*local, true),
 				Statement::Reuse { local, .. } | Statement::Assign { local, .. } => {
 					found(*local, false);
 				}
@@ -108,7 +108,7 @@ impl Expression {
 			| ObjectAlternative(_, operand)
 			| FlagNames(operand)
 			| Not(operand)
-			| Length(operand)
+			| Length(operand, _)
 			| EncodeUtf8(operand)
 			| DecodeUtf8(operand)
 			| DecodeUtf8Lossy(operand)
@@ -128,9 +128,11 @@ impl Expression {
 				receiver, argument, ..
 			} => changes(receiver) || argument.as_deref().is_some_and(changes),
 			Tag(_, data) => data.as_deref().is_some_and(changes),
-			Throw(operand) | Await(operand) | Start(operand) | Join { task: operand, .. } => {
-				changes(operand)
-			}
+			Throw(operand)
+			| Await(operand)
+			| Start(operand)
+			| Watch(operand)
+			| Join { task: operand, .. } => changes(operand),
 			Field { object, .. } | SharedField { object, .. } => changes(object),
 			Index { array, index, .. } => changes(array) || changes(&index.operand),
 			ReadString { text, index, .. } => changes(text) || changes(index),
@@ -187,6 +189,7 @@ impl Statement {
 				Borrow { value, .. }
 				| Reuse { value, .. }
 				| Declare { value, .. }
+				| Derive { compute: value, .. }
 				| Expression(value)
 				| Return(Some(value))
 				| Break(Some(value))

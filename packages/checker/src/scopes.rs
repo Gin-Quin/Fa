@@ -2,12 +2,14 @@
 //! reached, what its `return` expects and the loops around the code.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use fa_parser::{Name, SourceSpan};
 
-use crate::access::AccessState;
+use crate::access::{AccessState, Write};
 use crate::checked::{Expression, FieldPath, LocalId, ModuleId, ObjectId, Type};
 use crate::contracts::Contract;
 use crate::facts::{Condition, Facts, LoopFacts, Origin, Side};
@@ -19,6 +21,7 @@ use crate::iteration::Iteration;
 use crate::literal_parts::LiteralParts;
 use crate::membership::LiteralTest;
 use crate::object_unions::Discriminant;
+use crate::observers::Derivation;
 use crate::references::Change;
 use crate::tables::MapTest;
 use crate::values::{Wants, Way};
@@ -29,8 +32,18 @@ pub enum LocalKind {
 	Let,
 	Binding,
 	Mutable,
+	/// A `mutable` value that observers follow.
+	State,
+	/// Computed again after a change of what it reads.
+	Derived,
 	/// The binding needs either access from the declaring file or a mutation effect.
 	ReadOnlyModule(Name),
+}
+
+impl LocalKind {
+	pub(crate) fn is_mutable(self) -> bool {
+		matches!(self, Self::Mutable | Self::State)
+	}
 }
 
 #[derive(Clone)]
@@ -55,6 +68,8 @@ pub struct LocalState<'tree> {
 	/// An anonymous declaration kept by a `provide` statement.
 	pub is_provider: bool,
 	pub capture_from: Option<LocalId>,
+	/// The capture holds the value that its source had when the function was made.
+	pub is_snapshot: bool,
 	/// A local function used only as a callee can read its captures at each call.
 	pub direct_function: bool,
 	pub local_function: Option<Box<LocalFunction>>,
@@ -85,6 +100,17 @@ pub enum ReturnRule {
 	Written(Type),
 	/// A function whose result type is not written: `return` has no value.
 	NotWritten,
+	/// A `watch` block, which gives its cleanup function or `none`: `return` has no value.
+	Watch,
+	/// The expression of a `derived` value has no enclosing function.
+	Derived,
+}
+
+impl ReturnRule {
+	/// The body runs again after a change of what it reads.
+	pub(crate) fn observes(self) -> bool {
+		matches!(self, Self::Watch | Self::Derived)
+	}
 }
 
 /// What a `break` of the innermost loop does with a value.
@@ -140,6 +166,8 @@ pub struct LoopPass {
 	pub results: HashMap<usize, Type>,
 	/// The specialization table of each generic callback that a pass met.
 	pub callbacks: HashMap<(fa_parser::Name, usize), ObjectId>,
+	/// What the `watch` blocks whose subscription can outlive a round change at each wait.
+	pub watched: Vec<Write>,
 	/// Whether the pass changed what the next one reads: loop facts changed or a result was inferred.
 	pub changed: bool,
 	pub rehearsing: Option<Rehearsal>,
@@ -175,6 +203,8 @@ struct LexicalScope<'tree> {
 	locals: Vec<LocalId>,
 	/// Type declarations and file aliases occupy a name without owning a local.
 	declarations: Vec<&'tree str>,
+	/// What the `watch` blocks that live as long as the scope can change at each wait.
+	watched: Vec<Write>,
 }
 
 #[derive(Clone)]
@@ -209,6 +239,8 @@ pub struct Body<'tree> {
 	pub closures: HashMap<LocalId, Expression>,
 	/// The local functions that a task runs, with the variables that they capture.
 	pub started_functions: Vec<(LocalId, SourceSpan)>,
+	/// What each `derived` value of the body reads.
+	pub(crate) derived: BTreeMap<LocalId, Rc<Derivation>>,
 	/// The functions captured by each local function.
 	pub captured_functions: HashMap<LocalId, Vec<LocalId>>,
 	pub literal_parts: LiteralParts,
@@ -287,6 +319,7 @@ impl<'tree> Body<'tree> {
 			borrowed_captures: HashMap::default(),
 			closures: HashMap::default(),
 			started_functions: Vec::new(),
+			derived: BTreeMap::new(),
 			captured_functions: HashMap::default(),
 			literal_parts: LiteralParts::default(),
 			literal_tests: Vec::new(),
@@ -376,9 +409,28 @@ impl<'tree> Body<'tree> {
 		self.scopes.pop();
 	}
 
+	/// The writes of a `watch` block that ends with the innermost scope, or with the body when
+	/// other code can hold its subscription.
+	pub(crate) fn watch_writes(&mut self, writes: &[Write], is_held: bool) {
+		let scope = match is_held {
+			true => self.scopes.first_mut(),
+			false => self.scopes.last_mut(),
+		};
+		Write::include_repeated(&mut scope.expect("a block").watched, writes);
+	}
+
+	pub(crate) fn watched(&self) -> impl Iterator<Item = &Write> {
+		self.scopes.iter().flat_map(|scope| &scope.watched)
+	}
+
 	/// The scope of the values that every function of the program can read.
 	pub(crate) fn is_top_level(&self) -> bool {
 		self.return_rule == ReturnRule::TopLevel && self.scopes.len() == 1
+	}
+
+	/// Whether what this scope declares lasts as long as the program.
+	pub(crate) fn lasts(&self) -> bool {
+		self.is_top_level() || self.return_rule == ReturnRule::Initializer && self.scopes.len() == 1
 	}
 
 	/// Declares a local in the innermost scope, or gives the local of the same name that this
@@ -428,6 +480,7 @@ impl<'tree> Body<'tree> {
 			item_of: None,
 			discriminant: None,
 			capture_from: None,
+			is_snapshot: false,
 			direct_function: kind == LocalKind::Parameter
 				&& matches!(value_type, Some(Type::Function(_))),
 			local_function: None,

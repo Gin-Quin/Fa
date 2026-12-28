@@ -1,4 +1,4 @@
-//! The places that a statement uses, and those that a pending task forbids.
+//! The places that a statement uses, and those that a pending task or an observer forbids.
 
 use fa_ir::{Callee, FunctionId, LocalId, Operand, Ownership, Place, Statement, Value};
 
@@ -7,10 +7,18 @@ use super::super::{places, value};
 use super::calls::lent;
 use super::code::{Root, Spot};
 use super::walk::{State, Walk};
-use super::{Loan, Problem, Refusal};
+use super::{Access, Loan, Problem, Refusal};
 
-/// A place, whether the statement changes it, and the input that names it.
-type Use = (Spot, bool, Option<usize>);
+/// What a statement does with a place.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Act {
+	Read,
+	Change,
+	Move,
+}
+
+/// A place, what the statement does with it, and the input that names it.
+type Use = (Spot, Act, Option<usize>);
 
 /// The parts of a place that a call can change.
 #[derive(Clone, Copy, PartialEq)]
@@ -19,6 +27,8 @@ pub(super) enum Changes {
 	All,
 	/// Those of the parameter that receives it.
 	Of(FunctionId, usize),
+	/// An observer follows the place, whoever changes it.
+	Followed,
 }
 
 impl Walk<'_, '_> {
@@ -41,41 +51,46 @@ impl Walk<'_, '_> {
 		whole.into_iter().chain(parts)
 	}
 
-	/// The uses that a pending task forbids.
+	/// The uses that a pending task or an observer forbids.
 	pub fn conflicts(&mut self, here: Point, statement: &Statement, state: &State) {
 		if state.is_empty() {
 			return;
 		}
 		let accesses = self.accesses(statement);
 		for (loan, &began) in state.values().flatten() {
-			let Loan::Place { spot, changes, .. } = loan else {
+			let Loan::Place { spot, access, .. } = loan else {
 				continue;
 			};
-			let conflict = accesses
-				.iter()
-				.find(|(used, is_change, _)| (*changes || *is_change) && used.overlaps(spot));
+			let is_refused = |act| match access {
+				Access::Read => act != Act::Read,
+				Access::Change => true,
+				// Nothing runs an observer of this function after its result.
+				Access::Follow => act == Act::Move && !matches!(statement, Statement::Return(_)),
+			};
+			let mut accesses = accesses.iter();
+			let conflict = accesses.find(|(used, act, _)| is_refused(*act) && used.overlaps(spot));
 			if let Some((_, _, input)) = conflict {
 				self.refusals.push(Refusal {
 					problem: Problem::Used,
 					point: here,
 					input: *input,
 					spot: Some(spot.clone()),
-					changes: *changes,
+					access: *access,
 					began,
 				});
 			}
 		}
 	}
 
-	/// The places that the statement uses, whether it changes them, and the input that names each
+	/// The places that the statement uses, what it does with them, and the input that names each
 	/// one. A new name for a place does not use it.
 	pub fn accesses(&self, statement: &Statement) -> Vec<Use> {
 		let code = self.code;
 		let mut found = Vec::new();
-		let mut add = |place: &Place, changes, input| {
-			found.push((code.spot(place), changes, input));
+		let mut add = |place: &Place, act, input| {
+			found.push((code.spot(place), act, input));
 			for index in place.indices().filter_map(Operand::place) {
-				found.push((code.spot(index), false, input));
+				found.push((code.spot(index), Act::Read, input));
 			}
 		};
 		match statement {
@@ -87,14 +102,14 @@ impl Walk<'_, '_> {
 			{
 				return found;
 			}
-			Statement::Assign { place, .. } => add(place, true, None),
+			Statement::Assign { place, .. } => add(place, Act::Change, None),
 			_ => {}
 		}
 		for place in places::reads(statement)
 			.into_iter()
 			.filter_map(Operand::place)
 		{
-			add(place, false, None);
+			add(place, Act::Read, None);
 		}
 		let is_closure = matches!(value(statement), Some(Value::Closure(..)));
 		let callee = match (statement.start(), statement.call()) {
@@ -105,7 +120,7 @@ impl Walk<'_, '_> {
 		for (position, input) in statement.inputs().iter().enumerate() {
 			match input {
 				Operand::Borrow(_) if is_closure => {}
-				Operand::Move(place) => add(place, true, Some(position)),
+				Operand::Move(place) => add(place, Act::Move, Some(position)),
 				_ => {
 					let changes = match callee {
 						Some(callee) if code.mode(statement, position) == Ownership::Mutable => {
@@ -118,9 +133,9 @@ impl Walk<'_, '_> {
 						_ => lent(input),
 					};
 					for place in places {
-						add(place, false, Some(position));
+						add(place, Act::Read, Some(position));
 						let parts = self.changed(place, changes);
-						changed.extend(parts.map(|spot| (spot, true, Some(position))));
+						changed.extend(parts.map(|spot| (spot, Act::Change, Some(position))));
 					}
 				}
 			}
@@ -135,7 +150,7 @@ impl Walk<'_, '_> {
 				self.captured(Some(&local.into()), None, &mut found);
 			}
 			let changes = self.callee_changes(callee, &arguments).into_iter();
-			found.extend(changes.map(|spot| (spot, true, None)));
+			found.extend(changes.map(|spot| (spot, Act::Change, None)));
 		}
 		found
 	}
@@ -159,9 +174,9 @@ impl Walk<'_, '_> {
 		};
 		for (position, capture) in captures.iter().enumerate() {
 			if let Operand::Borrow(place) = capture {
-				found.push((self.code.spot(place), false, input));
+				found.push((self.code.spot(place), Act::Read, input));
 				let changed = self.changed(place, Changes::Of(id, position));
-				found.extend(changed.map(|spot| (spot, true, input)));
+				found.extend(changed.map(|spot| (spot, Act::Change, input)));
 				self.captured(Some(place), input, found);
 			}
 		}

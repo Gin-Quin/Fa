@@ -1,0 +1,72 @@
+-- The pending blocks run at each wait: what they change is not known any more after it.
+async function own = (given: Array<String>) => {
+	state names = copy given
+	state count = 0
+	state untouched = copy given
+	watch { if count > 0 { names.clear() } }
+	derived shown = names.filter((name) => name.length > 3)
+	if names.length > 1 and shown.length > 0 and untouched.length > 0 {
+		use first = names[0]
+		console.log(names[1], shown[0], first)
+		await Task.yield()
+		console.log(untouched[0])
+		console.log(shown[0]) -- error: E-ERR-3
+		console.log(first) -- error: REF001
+		console.log(names[1]) -- error: E-ERR-3
+	}
+}
+async function loops = (given: Array<String>) => {
+	state names = copy given
+	state others = copy given
+	derived shown = names.filter((name) => name.length > 3)
+	watch { if others.length > 3 { names.clear() } }
+	for other in others {
+		await Task.yield()
+		console.log(other)
+	}
+	for name in names {
+		await Task.yield() -- error: REF012
+		console.log(name)
+	}
+	for name in shown {
+		await Task.yield() -- error: REF012
+		console.log(name)
+	}
+	for name in copy names {
+		await Task.yield()
+		console.log(name)
+	}
+	for other in others {
+		for round in 0..2 {
+			await Task.yield()
+			console.log(other, round)
+			watch { others.clear() } -- error: E-LOOP-4
+		}
+	}
+}
+async function waits = (names: Array<String>) => {
+	await Task.yield()
+	console.log(names.length)
+}
+async function lent = (given: Array<String>) => {
+	state names = copy given
+	state quiet = copy given
+	derived shown = names.filter((name) => name.length > 3)
+	await waits(names)
+	await waits(quiet)
+	watch { names.clear() }
+	await waits(names) -- error: REF013
+	await waits(shown) -- error: REF013
+	await waits(copy names)
+	await waits(quiet)
+	let task = start waits(names) -- error: REF013
+	await task
+	do {
+		watch { quiet.clear() }
+		await Task.yield()
+	}
+	await waits(quiet)
+}
+await own([])
+await loops([])
+await lent([])

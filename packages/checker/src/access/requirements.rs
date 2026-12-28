@@ -367,7 +367,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		for &ty in &access.requirements {
 			let local = self.requirement_local(body, ty, span)?;
-			if access.writes_requirement(ty) && body.local(local)?.kind != LocalKind::Mutable {
+			if access.writes_requirement(ty) && !body.local(local)?.kind.is_mutable() {
 				self.error(
 					codes::IMMUTABLE_PROVIDER,
 					format!(

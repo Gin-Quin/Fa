@@ -47,6 +47,7 @@ mod named_unions;
 mod names;
 mod object_unions;
 mod objects;
+mod observers;
 mod parsing;
 mod parts;
 mod portable;

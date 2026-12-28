@@ -8,8 +8,8 @@ use super::void_block;
 use crate::callbacks::CallbackUse;
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, Block, Builtin, Callee, ComparisonOperator, ExpressionKind, Overflow,
-	Range, Statement, Type,
+	ArithmeticOperator, Block, Builtin, Callee, ComparisonOperator, ExpressionKind, LengthUse,
+	Overflow, Range, Statement, Type,
 };
 use crate::codes;
 use crate::scopes::Body;
@@ -189,7 +189,9 @@ impl<'tree> Checker<'tree> {
 			code_point: None,
 			range: Box::new(Range::Direct {
 				start: one.expression,
-				end: Some(Box::new(self.length(array, span).expression)),
+				end: Some(Box::new(
+					self.length_for(LengthUse::Walk, array, span).expression,
+				)),
 				inclusive: false,
 				span,
 			}),

@@ -1,5 +1,6 @@
-//! Other tasks run while a body waits, and can change the module values. The body forgets what it
-//! knew of them, and gives none of them to code that waits.
+//! Other tasks and `watch` blocks run while a body waits. The tasks can change the module values,
+//! and the blocks what they write. The body forgets what it knew of these places, and gives none
+//! of them to code that waits.
 
 use std::rc::Rc;
 
@@ -8,7 +9,7 @@ use rustc_hash::FxHashSet as HashSet;
 
 use crate::access::Code;
 use crate::check::Checker;
-use crate::checked::{Builtin, Expression, LocalId, ModuleId, Statement, Type};
+use crate::checked::{Builtin, Expression, ExpressionKind, LocalId, ModuleId, Statement, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::field_facts::FieldChange;
@@ -30,26 +31,37 @@ pub(crate) struct Shared {
 }
 
 impl<'tree> Checker<'tree> {
-	/// Whether each round of a loop gives their turn to the other tasks. A loop over a module
-	/// value that they could change keeps the thread, and so does the top level.
+	/// Whether each round of a loop gives their turn to the other tasks. A loop over a value
+	/// that can change meanwhile keeps the thread, and so does the top level.
 	pub(crate) fn gives_turns(&self, body: &Body) -> bool {
 		body.is_async
 			&& body.return_rule != ReturnRule::TopLevel
-			&& !(body.iterations.iter())
-				.any(|iteration| self.changing_module(body, iteration.root).is_some())
+			&& !(body.iterations.iter()).any(|iteration| {
+				self.changing_module(body, iteration.root).is_some()
+					|| self.is_watched(body, iteration.root)
+			})
+	}
+
+	/// Whether a `watch` block that is alive here can change this value.
+	fn is_watched(&self, body: &Body, local: LocalId) -> bool {
+		body.watched().any(|write| {
+			let changed = write.places(body, &self.types).0;
+			changed == local || body.computes_from(local, changed)
+		})
 	}
 
 	/// The turn that a loop gives at each round.
 	pub(crate) fn turn(&self, span: SourceSpan) -> Statement {
 		let mut call = call(Builtin::TaskTurn, Vec::new(), Type::Void, span).expression;
-		call.wrap_await();
+		call.wrap(ExpressionKind::Await);
 		Statement::Expression(call)
 	}
 
 	/// The module value that this local names, when some function can change it.
 	fn changing_module(&self, body: &Body, local: LocalId) -> Option<ModuleId> {
-		let &(_, module) = body.modules.iter().find(|&&(slot, _)| slot == local)?;
-		(self.globals.kind(module) == LocalKind::Mutable).then_some(module)
+		let module = body.module(local)?;
+		let kind = self.globals.kind(module);
+		(kind.is_mutable() || kind == LocalKind::Derived).then_some(module)
 	}
 
 	/// An `await`, or a new round of a loop that gives turns.
@@ -69,17 +81,31 @@ impl<'tree> Checker<'tree> {
 					},
 				)?;
 			}
-			let name = self.text(self.globals.name_of(module));
-			if body.return_rule == ReturnRule::TopLevel && !self.is_named_by_functions(name) {
+			let is_named = |module| {
+				let name = self.text(self.globals.name_of(module));
+				self.is_named_by_functions(name)
+			};
+			if body.return_rule == ReturnRule::TopLevel && !self.is_shared(module, is_named) {
 				continue;
 			}
 			self.forget(body, local, span)?;
+		}
+		if (body.iterations.iter()).any(|iteration| self.is_watched(body, iteration.root)) {
+			self.error(
+				codes::ITERATION_WAIT,
+				"A `watch` block can change this collection while the loop waits. Iterate over a copy (`for item in copy items`)",
+				span,
+			);
+			return None;
+		}
+		for write in body.watched().cloned().collect::<Vec<_>>() {
+			self.write_again(body, &write, span)?;
 		}
 		Some(())
 	}
 
 	/// Nothing holds any more of what the body knew of this place.
-	fn forget(&self, body: &mut Body<'tree>, local: LocalId, span: SourceSpan) -> Option<()> {
+	pub(crate) fn forget(&self, body: &mut Body, local: LocalId, span: SourceSpan) -> Option<()> {
 		let ty = body.local(local)?.value_type?;
 		body.facts.set_fresh(local, false);
 		self.change_references(body, local, local, &[], span, &Change::Replace);
@@ -120,6 +146,14 @@ impl<'tree> Checker<'tree> {
 		}
 		for local in lent {
 			let root = body.expand_paths(&self.types, local, &[]).0;
+			if self.is_watched(body, root) {
+				self.error(
+					codes::ARGUMENT_ALIAS,
+					"A `watch` block could change this value while the function waits. Give a copy (`copy value`)",
+					value.span,
+				);
+				return None;
+			}
 			if let Some(module) = self.changing_module(body, root) {
 				self.refuse_shared(
 					body,
@@ -154,15 +188,27 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn check_shared(&mut self) {
+		let computes: HashSet<_> = self.derived.iter().map(|(_, id)| id.0 as usize).collect();
 		for shared in std::mem::take(&mut self.shared) {
-			let mut nodes = self.graph.iter();
-			if nodes.any(|node| node.reads.contains(&shared.module)) {
+			let is_read = |module| {
+				let mut nodes = self.graph.iter().enumerate();
+				nodes.any(|(id, node)| !computes.contains(&id) && node.reads.contains(&module))
+			};
+			if self.is_shared(shared.module, is_read) {
 				self.error(shared.code, shared.message, shared.span);
 			}
 		}
 	}
 
-	/// Whether the code of a function of the program can designate this value. Its body can use a
+	/// Whether other code can change a module value, or something that a derived one reads.
+	fn is_shared(&self, module: ModuleId, reaches: impl Fn(ModuleId) -> bool) -> bool {
+		match self.globals.derivation(module) {
+			Some(derived) => derived.reads(reaches),
+			None => reaches(module),
+		}
+	}
+
+	/// Whether the code of a function or of an observer can designate this value. Its body can use a
 	/// local of the same name instead.
 	pub(crate) fn is_named_by_functions(&self, name: &str) -> bool {
 		let names = || function_names(self.tree, |name| self.text(name));
@@ -170,7 +216,8 @@ impl<'tree> Checker<'tree> {
 	}
 }
 
-/// The names that the functions of all the files write, except those of their own values.
+/// The names that the functions and the observers of all the files write, except those of their
+/// own values.
 fn function_names<'tree>(
 	tree: &'tree TypedSyntaxTree,
 	text: impl Fn(Name) -> &'tree str,
@@ -190,7 +237,7 @@ fn function_names<'tree>(
 				});
 				Rc::make_mut(own.get_or_insert_default()).extend(written);
 			}
-			Node::Start { .. } => {
+			Node::Start { .. } | Node::Watch { .. } | Node::Derived { .. } => {
 				own.get_or_insert_default();
 			}
 			_ => {}
@@ -203,8 +250,11 @@ fn function_names<'tree>(
 		}
 		for child in syntax::scoped_children(tree, index) {
 			pending.push((child, own.clone()));
-			if let Node::Let { name, .. } | Node::Mutable { name, .. } | Node::Use { name, .. } =
-				syntax::node(tree, child)
+			if let Node::Let { name, .. }
+			| Node::Mutable { name, .. }
+			| Node::State { name, .. }
+			| Node::Derived { name, .. }
+			| Node::Use { name, .. } = syntax::node(tree, child)
 				&& let Some(own) = &mut own
 			{
 				Rc::make_mut(own).push(text(*name));

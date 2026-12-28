@@ -1,0 +1,39 @@
+-- An item taken outside an observer would not follow the changes of its collection.
+type Counter = { count: Integer }
+function show = (given: Array<String>) => {
+	state names = copy given
+	state counter = Counter { count = 1 }
+	use count = counter.count
+	use all = names
+	watch { console.log(count, all.length) }
+	if names.length < 2 { return }
+	use head = names[0]
+	watch { console.log(head) } -- error: REF023
+	derived shown = "{head}!" -- error: REF023
+	function read = () => console.log(head)
+	watch { read() } -- error: REF023
+	watch {
+		function inner = () => console.log(head) -- error: REF023
+		inner()
+	}
+	for name in names {
+		watch { console.log(name) } -- error: REF023
+	}
+	for index in 0..1 {
+		watch { console.log(index) }
+	}
+	let fixed = ["kept"]
+	use kept = fixed[0]
+	for name in fixed {
+		watch { console.log(name, kept) }
+	}
+	mutable plain = ["a"]
+	use letter = plain[0]
+	watch { console.log(letter) } -- error: REF023
+	mutable use changing = counter.count
+	watch { console.log(changing) } -- error: REF011
+	changing = 2
+	names.clear()
+	plain.clear()
+}
+show(["first", "second"])

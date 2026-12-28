@@ -1,0 +1,11 @@
+-- The code of the module values names them, so it captures nothing.
+state count = 1
+derived double = count * 2
+derived shown = "{double}!"
+watch { console.log(shown) }
+function raise = () mutates count => {
+	count += 1
+	console.log(double)
+}
+raise()
+console.log(shown)

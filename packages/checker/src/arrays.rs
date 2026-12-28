@@ -7,8 +7,8 @@ use crate::array_methods::Change;
 use crate::callbacks::Traversal;
 use crate::check::Checker;
 use crate::checked::{
-	ArrayId, ArrayStorage, Block, ExpressionKind, Index, IndexInput, IntegerBase, LocalId,
-	Statement, TableKind, Type,
+	ArrayId, ArrayStorage, Block, ExpressionKind, Index, IndexInput, IntegerBase, LengthUse,
+	LocalId, Statement, TableKind, Type,
 };
 use crate::codes;
 use crate::constants::ConstantError;
@@ -282,8 +282,12 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn length(&self, array: Value, span: SourceSpan) -> Value {
+		self.length_for(LengthUse::Value, array, span)
+	}
+
+	pub(crate) fn length_for(&self, purpose: LengthUse, array: Value, span: SourceSpan) -> Value {
 		let side = array.side();
-		let kind = ExpressionKind::Length(Box::new(array.expression));
+		let kind = ExpressionKind::Length(Box::new(array.expression), purpose);
 		let mut value = Value::new(kind, Type::Integer(self.integer()), span)
 			.with(Some(side.interval), array.effects);
 		value.origin = side.origin;
@@ -382,7 +386,10 @@ impl<'tree> Checker<'tree> {
 		);
 		found.interval = array.interval;
 		found.origin = array.origin;
-		Some((source, self.length(found, array.span())))
+		Some((
+			source,
+			self.length_for(LengthUse::Bound, found, array.span()),
+		))
 	}
 
 	/// Reuse the callback traversal, recording the first matching position.

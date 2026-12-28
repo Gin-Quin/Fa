@@ -19,7 +19,7 @@ async function %join(own %0: Array<Task<String>>): Array<String> {
 	defer_drop(%0, %cleanup.1)
 	local %1: Array<String> = array()
 	local %2: Int53 = 0
-	local %3: Int53 = length(%0)
+	local %3: Int53 = walk(%0)
 	loop @0 {
 		local %4: Boolean = less(%2, %3)
 		local %5: Boolean = not(%4)

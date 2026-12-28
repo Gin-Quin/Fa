@@ -12,7 +12,6 @@ use crate::checked::{
 	FunctionType, Kind, Local, LocalId, Statement, StoredCode, TaskType, Type,
 };
 use crate::codes;
-use crate::contracts::Contract;
 use crate::iteration::{overlaps, place_root};
 use crate::scopes::{Body, LocalKind, Started};
 use crate::syntax::{self, Step, View};
@@ -156,13 +155,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let expected = FunctionType {
 			is_async: true,
-			prints_arguments: false,
-			variadic: false,
-			names: Vec::new(),
-			parameters: Vec::new(),
-			result: wanted.map_or(Type::Void, |task| task.result),
-			errors: Type::Never,
-			contract: Contract::default(),
+			..FunctionType::of_block(wanted.map_or(Type::Void, |task| task.result))
 		};
 		let infers = wanted.is_none() && !is_detached;
 		let check = |checker: &mut Self, body: &mut Body<'tree>| {
@@ -538,7 +531,7 @@ impl<'tree> Checker<'tree> {
 				continue;
 			};
 			let captured = closure.free_locals();
-			let is_variable = |id: &LocalId| body.locals[id.0 as usize].kind == LocalKind::Mutable;
+			let is_variable = |id: &LocalId| body.locals[id.0 as usize].kind.is_mutable();
 			if captured.iter().any(is_variable) {
 				body.started_functions.push((local, span));
 			}

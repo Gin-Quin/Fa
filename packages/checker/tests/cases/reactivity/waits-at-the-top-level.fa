@@ -1,0 +1,41 @@
+-- The top level knows which of its values other code names. A block or a derived value is such code.
+state names = ["a", "b"]
+mutable plain = ["a", "b"]
+mutable other = ["a", "b"]
+mutable own = ["a", "b"]
+derived shown = names.filter((name) => name.length > 3)
+state quiet = ["a", "b"]
+derived calm = quiet.filter((name) => name.length > 3)
+function touch = () mutates other => {
+	other.clear()
+}
+watch {
+	if names.length > 3 {
+		names.clear()
+		plain.clear()
+		touch()
+	}
+}
+if names.length > 1 and plain.length > 1 and other.length > 1 and own.length > 1 {
+	await Task.yield()
+	console.log(own[1])
+	console.log(names[1]) -- error: E-ERR-3
+	console.log(plain[1]) -- error: E-ERR-3
+	console.log(other[1]) -- error: E-ERR-3
+}
+if shown.length > 1 {
+	await Task.yield()
+	console.log(shown[1]) -- error: E-ERR-3
+}
+for name in shown {
+	await Task.yield() -- error: REF012
+	console.log(name)
+}
+for name in calm {
+	await Task.yield()
+	console.log(name)
+}
+for name in own {
+	await Task.yield()
+	console.log(name)
+}

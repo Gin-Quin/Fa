@@ -1057,7 +1057,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The last character of the body at `index`: its closing brace.
-	fn end_of(&self, index: usize) -> SourceSpan {
+	pub(super) fn end_of(&self, index: usize) -> SourceSpan {
 		let end = self.span(index).end;
 		SourceSpan::new(end.saturating_sub(1), end)
 	}

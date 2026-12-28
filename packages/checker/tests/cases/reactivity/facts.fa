@@ -1,0 +1,55 @@
+-- An observer knows only what it copies. A derived value is another one after each change of
+-- what it reads.
+function load = (): Array<String> => ["first", "second"]
+state names = load()
+if names.length > 1 {
+	watch { console.log(names[1]) } -- error: E-ERR-3
+	console.log(names[1])
+}
+state other = 0
+derived shown = names.filter((name) => name.length > 3)
+derived again = shown.length
+if shown.length > 0 and again == 1 {
+	other = 1
+	console.log(shown[0])
+	names.push("third")
+	console.log(shown[0]) -- error: E-ERR-3
+}
+function through = (): String mutates other, names => {
+	if shown.length == 0 { return "none" }
+	other = 2
+	let first = shown[0]
+	names = []
+	"{first} {shown[0]}" -- error: E-ERR-3
+}
+function local = () => {
+	state numbers = [1, 2, 3]
+	state count = 0
+	function add = () => numbers.push(4)
+	function read = (): Integer => numbers.length
+	derived doubled = numbers.map((number) => number * 2)
+	derived size = read()
+	derived whole = doubled.length + 0
+	if doubled.length > 0 and size > 2 and whole > 0 {
+		count += 1
+		console.log(doubled[0], numbers[size - 1]) -- error: E-ERR-3
+		add()
+		console.log(doubled[0]) -- error: E-ERR-3
+	}
+	for number in doubled {
+		count += number
+		numbers.push(number) -- error: E-LOOP-4
+	}
+	for number in copy doubled {
+		numbers.push(number)
+	}
+	function inside = () => {
+		if doubled.length > 0 {
+			numbers.clear()
+			console.log(doubled[0]) -- error: E-ERR-3
+		}
+	}
+	inside()
+}
+local()
+console.log(through())

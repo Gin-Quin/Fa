@@ -4,7 +4,7 @@ entry %entry
 function %entry(): Void {
 	local %0: String = "A😀B"
 	local index: Int53 = 0
-	local %1: Int53 = length(%0)
+	local %1: Int53 = walk(%0)
 	loop @0 {
 		local %2: Boolean = less(index, %1)
 		local %3: Boolean = not(%2)

@@ -1,0 +1,66 @@
+file "subscriptions.fa"
+module 0: Int53
+entry %entry
+
+function follow(label: String): Observer {
+	local %0: Observer = observer()
+	local %1: Function<(): Function<(): Void>?> = closure %watch(label)
+	call observer.watch(%0, move(%1))
+	return move(%0)
+}
+
+function %watch(label: String): Function<(): Void>? {
+	mut %0: Int53 = module 0
+	call console.log(label, %0)
+	return none
+}
+
+function %cleanup(value: Observer): Void {
+	call observer.end(value)
+}
+
+function %watch.1(): Function<(): Void>? {
+	mut %0: Int53 = module 0
+	call console.log("second", %0)
+	return none
+}
+
+function %cleanup.1(value: Observer?): Void {
+	local %1: Boolean = is(value, Observer)
+	if %1 {
+		call %cleanup(borrow(value))
+	}
+}
+
+function %cleanup.2(value: { subscription: Observer? }): Void {
+	finalize(value.subscription, %cleanup.1)
+}
+
+function %entry(): Void {
+	defer_drain()
+	local state count: Int53 = 1
+	expose count as module 0
+	local first: Observer = call follow("first")
+	defer_drop(first, %cleanup)
+	defer_drain()
+	local %0: Observer = observer()
+	local %1: Function<(): Function<(): Void>?> = closure %watch.1()
+	call observer.watch(%0, move(%1))
+	local kept: Observer? = move(%0)
+	defer_drop(kept, %cleanup.1)
+	defer_drain()
+	local %2: None = none
+	finalize(kept, %cleanup.1)
+	kept = %2
+	local %3: Observer = call follow("third")
+	local holder: { subscription: Observer? } = record(move(%3))
+	defer_drop(holder, %cleanup.2)
+	defer_drain()
+	local %4: Observer = move(first)
+	defer_drop(%4, %cleanup)
+	defer_drain()
+	drop_if_live(%4, %cleanup)
+	borrow %5: Observer? = holder.subscription
+	local %6: Boolean = equal(%5, none)
+	call console.log(%6)
+}

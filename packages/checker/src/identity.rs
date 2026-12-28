@@ -98,7 +98,7 @@ impl Types {
 				let fields = self.fields(id).iter();
 				let fields = fields.map(|field| {
 					let ty = self.identity(field.value_type);
-					let traits = (field.readonly, field.required_method);
+					let traits = (field.mode, field.required_method);
 					(&field.name, ty, traits, field.default.is_some())
 				});
 				match self.object_origin(id) {

@@ -1,0 +1,31 @@
+file "watch.fa"
+entry %entry
+
+function show(step: Int53): Void {
+	local state count: Int53 = step
+	local tags: Array<String> = array("a")
+	local %0: Observer = observer()
+	defer_drop(%0, %cleanup)
+	local %1: Function<(): Function<(): Void>?> = closure %watch(step, borrow(count), copy(tags))
+	call observer.watch(%0, move(%1))
+	count = add(count, 1) or stop "Integer" at 10:2
+}
+
+function %cleanup(value: Observer): Void {
+	call observer.end(value)
+}
+
+function %watch(step: Int53, count: Int53, tags: Array<String>): Function<(): Void>? {
+	call console.log(tags, count)
+	local %0: Function<(): Void> = closure %lambda(step)
+	return %0
+}
+
+function %lambda(step: Int53): Void {
+	call console.log("cleanup", step)
+}
+
+function %entry(): Void {
+	defer_drain()
+	call show(1)
+}

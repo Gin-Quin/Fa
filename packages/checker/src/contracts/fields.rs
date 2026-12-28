@@ -145,8 +145,10 @@ impl Checker<'_> {
 		let Some(local) = body.lookup(self.text(name)).and_then(|id| body.local(id)) else {
 			return false;
 		};
-		if !matches!(local.kind, LocalKind::Parameter | LocalKind::Mutable)
-			|| local.name == "result"
+		if !matches!(
+			local.kind,
+			LocalKind::Parameter | LocalKind::Mutable | LocalKind::State
+		) || local.name == "result"
 		{
 			return false;
 		}

@@ -1,0 +1,8 @@
+-- A value read before a change is the one of that time.
+state count = 1
+derived double = count * 2
+function raise = (): Integer mutates count => {
+	count += 1
+	count
+}
+console.log(double + raise(), double, raise())

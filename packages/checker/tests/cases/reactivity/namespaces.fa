@@ -1,0 +1,10 @@
+-- A reactive value belongs to its file.
+namespace store = {
+	state size = 0 -- error: REA005
+	derived total = 1 -- error: REA005
+	state #hidden = 0 -- error: REA005
+	mutable plain = 0
+	function read = () => size
+}
+export state count = 0 -- error: REA005
+console.log(store.plain, store.size)

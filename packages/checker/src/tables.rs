@@ -10,7 +10,7 @@ use crate::checked::{
 use crate::codes;
 use crate::facts::{Condition, Origin, Side};
 use crate::intervals::Interval;
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::Body;
 use crate::values::{Value, Wants};
 
 #[derive(Clone)]
@@ -209,7 +209,7 @@ fn stable_key(body: &Body, key: &Expression) -> bool {
 	match key.kind {
 		ExpressionKind::Local(local) => body
 			.local(local)
-			.is_some_and(|state| state.kind != LocalKind::Mutable && state.item_of.is_none()),
+			.is_some_and(|state| !state.kind.is_mutable() && state.item_of.is_none()),
 		_ => same_literal(key, key),
 	}
 }

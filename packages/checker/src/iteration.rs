@@ -5,8 +5,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, FieldPath, Index, IndexInput, LocalId, PathStep, Range, Statement,
-	StringRead, Type, Types,
+	Expression, ExpressionKind, FieldPath, Index, IndexInput, LengthUse, LocalId, PathStep, Range,
+	Statement, StringRead, Type, Types,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -257,7 +257,7 @@ impl<'tree> Checker<'tree> {
 		let text = self.local_value(body, held, span)?;
 		let integer = Type::Integer(self.integer());
 		let start = Value::integer(0.into(), integer, span);
-		let end = self.length(text.clone(), span);
+		let end = self.length_for(LengthUse::Walk, text.clone(), span);
 		let mut counter = self.counter(body, source.index, start, Some(end), false, span)?;
 		counter.effects = effects;
 		let point = match self.scalar_binding(source)? {
@@ -303,7 +303,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let length = collection.side();
 		let start = Value::integer(0.into(), Type::Integer(self.integer()), span);
-		let end = self.length(collection.clone(), span);
+		let end = self.length_for(LengthUse::Walk, collection.clone(), span);
 		let mut counter = self.counter(body, source.index, start, Some(end), false, span)?;
 		counter.effects = effects;
 		let index = Expression {
@@ -351,7 +351,9 @@ impl<'tree> Checker<'tree> {
 			let owner = body.local(root).map(|state| state.kind);
 			let state = &mut body.locals[local.0 as usize];
 			state.item_of = Some(root);
-			if let Some(kind @ (LocalKind::Mutable | LocalKind::ReadOnlyModule(_))) = owner
+			if let Some(
+				kind @ (LocalKind::Mutable | LocalKind::State | LocalKind::ReadOnlyModule(_)),
+			) = owner
 				&& paths.iter().all(|path| self.mutable_path(path))
 			{
 				state.kind = kind;
@@ -441,7 +443,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			match body.local(local)?.kind {
-				LocalKind::Mutable => return Some(local),
+				LocalKind::Mutable | LocalKind::State => return Some(local),
 				LocalKind::ReadOnlyModule(name) => {
 					return self.refuse_module_write(name, receiver.span());
 				}
@@ -572,7 +574,7 @@ impl<'tree> Checker<'tree> {
 				writes.push((root, path, change.clone()));
 			}
 		}
-		Some(())
+		self.change_derived(body, root, span)
 	}
 }
 
@@ -656,7 +658,7 @@ impl Body<'_> {
 		if let Some(root) = state.item_of.or_else(|| references.root(local)) {
 			return !references.movable(local) && self.keeps(root);
 		}
-		state.kind != LocalKind::Mutable
+		!state.kind.is_mutable() && state.kind != LocalKind::Derived
 			|| self.access.is_read_only(local)
 			|| self.access.captures.is_stable(local)
 	}

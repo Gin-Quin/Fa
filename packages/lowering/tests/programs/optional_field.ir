@@ -19,7 +19,7 @@ function %entry(): Void throws .IndexError({ index: Int53, length: Int53 }) {
 	borrow %2: Array<Array<Int53>>? = grid.rows
 	local %3: Boolean = not_equal(%2, none)
 	if %3 {
-		local %4: Int53 = length(grid.rows[as:array])
+		local %4: Int53 = bound(grid.rows[as:array])
 		local %6: Int53 = 0
 		local %7: Boolean = less(%6, %4)
 		local %5: Int53

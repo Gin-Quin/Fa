@@ -2,7 +2,7 @@ file "guarded_index.fa"
 entry %entry
 
 function read(items: Array<Int53>, index: Int53): Int53 throws .IndexError({ index: Int53, length: Int53 }) {
-	local %0: Int53 = length(items)
+	local %0: Int53 = bound(items)
 	local %1: Int53 = negate(%0)
 	local %2: Boolean = less_or_equal(%1, index)
 	if %2 {
@@ -28,7 +28,7 @@ function read(items: Array<Int53>, index: Int53): Int53 throws .IndexError({ ind
 
 function first(items: Array<Int53>): Int53? {
 	local %0: Int53 = 0
-	local %1: Int53 = length(items)
+	local %1: Int53 = bound(items)
 	local %2: Boolean = less(%0, %1)
 	local %3: Int53?
 	if %2 {

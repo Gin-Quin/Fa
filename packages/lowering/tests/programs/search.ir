@@ -7,7 +7,7 @@ function %entry(): Void {
 	numbers = array()
 	local %1: Int53? = none
 	local %2: Int53 = 0
-	local %3: Int53 = length(%0)
+	local %3: Int53 = walk(%0)
 	loop @0 {
 		local %4: Boolean = less(%2, %3)
 		local %5: Boolean = not(%4)

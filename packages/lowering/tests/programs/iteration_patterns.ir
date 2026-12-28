@@ -5,7 +5,7 @@ function %entry(): Void {
 	local %0: (String, Int53) = record("first", 1)
 	local scores: Map<String, Int53> = array(%0)
 	local %1: Int53 = 0
-	local %2: Int53 = length(scores)
+	local %2: Int53 = walk(scores)
 	loop @0 {
 		local %3: Boolean = less(%1, %2)
 		local %4: Boolean = not(%3)

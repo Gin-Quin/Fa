@@ -911,7 +911,6 @@ fn an_explicit_copy_keeps_its_own_node_in_the_checked_program() {
 #[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
 	for (source, feature, level) in [
-		("state count = 0", "state", 6),
 		("static count = 1", "static", 7),
 		("use cfg = std.package", "std.package", 7),
 		("function f = () => std.build.target", "std.build", 7),

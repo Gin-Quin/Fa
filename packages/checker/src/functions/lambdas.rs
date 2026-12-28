@@ -203,12 +203,25 @@ impl<'tree> Checker<'tree> {
 			None => expected.map(|ty| ty.result),
 		};
 		let state = result.map_or(ResultState::Pending, ResultState::Known);
-		if let Some(result) = result {
-			body.return_rule = ReturnRule::Written(result);
-		}
+		body.return_rule = match (syntax::view(self.tree, index), result) {
+			(syntax::View::Watch, _) => ReturnRule::Watch,
+			(syntax::View::Declaration { .. }, _) => ReturnRule::Derived,
+			(_, Some(result)) => ReturnRule::Written(result),
+			_ => ReturnRule::NotWritten,
+		};
+		let observes = body.return_rule.observes();
+		let cleanup = match body.return_rule {
+			ReturnRule::Watch => syntax::cleanup(self.tree, signature.body),
+			_ => None,
+		};
+		body.access.cleanup = cleanup.map(|cleanup| (cleanup, declaration.lasts));
+		let ends_watch = outer
+			.access
+			.cleanup
+			.filter(|(cleanup, _)| *cleanup == index);
 		body.declared_errors = match signature.errors {
 			Some(written) => Some(self.declared_errors(written)?),
-			None if named_block => Some(Type::Never),
+			None if named_block || observes => Some(Type::Never),
 			None => None,
 		};
 		if signature.mutations.is_empty()
@@ -224,6 +237,7 @@ impl<'tree> Checker<'tree> {
 					syntax::view(self.tree, signature.body),
 					syntax::View::Block(_)
 				);
+			body.access.infer |= ends_watch.is_some();
 			body.access.interface = (*expected?.contract.access).clone();
 			self.wrapper_dependencies(&mut body, span)?;
 			if signature.requirements.is_empty() {
@@ -322,6 +336,7 @@ impl<'tree> Checker<'tree> {
 		body.enclose();
 		let wants = match result {
 			Some(Type::Void) => Wants::Discard,
+			Some(_) if body.return_rule == ReturnRule::Watch && cleanup.is_none() => Wants::Discard,
 			Some(ty) if ty.has_values() => Wants::Result(ty),
 			_ => Wants::Any,
 		};
@@ -349,8 +364,15 @@ impl<'tree> Checker<'tree> {
 		}
 		let mut block = block?;
 		block.block.statements.splice(..0, bindings);
+		if body.return_rule == ReturnRule::Watch {
+			self.without_cleanup(&mut body, &mut block, self.end_of(signature.body))?;
+		}
 		let result = self.body_result(&body, signature.body, state, wants, Some(&block))?;
-		let label = name.map(|n| self.text(n)).unwrap_or("lambda");
+		let label = match body.return_rule {
+			ReturnRule::Watch => "watch",
+			ReturnRule::Derived => "derived",
+			_ => name.map_or("lambda", |name| self.text(name)),
+		};
 		let errors = self.exact_errors(label, &body, signature.errors)?;
 		if declaration.default.is_none() {
 			self.report_unused(&body);
@@ -383,6 +405,10 @@ impl<'tree> Checker<'tree> {
 				self.check_reference(outer, local, span)?;
 			}
 		}
+		let captures = match observes {
+			true => self.observed(&body, outer, captures)?,
+			false => captures,
+		};
 		DefaultArgument::store_callbacks(&defaults, &mut body);
 		let borrowed = body.locals[..parameters.len()]
 			.iter()
@@ -392,7 +418,10 @@ impl<'tree> Checker<'tree> {
 		if escapes {
 			self.reject_captured_writes(&writes);
 		}
-		*contract.access = body.access.interface.clone();
+		match ends_watch {
+			Some((_, lasts)) => self.cleanup_changes(outer, &body, lasts, span)?,
+			None => *contract.access = body.access.interface.clone(),
+		}
 		let is_async = body.is_async;
 		let gives_fresh = self.gives_fresh(&body, &block.block);
 		let mut checked = checked_body(body, block.block)?;
@@ -519,7 +548,7 @@ impl<'tree> Checker<'tree> {
 			return Some(Some(DefaultArgument::Place(NamedPlace::around(lent))));
 		}
 		let mut captures = captures.iter().map(|local| &outer.locals[local.0 as usize]);
-		if is_lent && captures.any(|state| state.kind == LocalKind::Mutable) {
+		if is_lent && captures.any(|state| state.kind.is_mutable()) {
 			self.error(
 				codes::CAPTURE_WRITE,
 				"This closure reads a parameter and a value that can change around the function. Give it in each call",

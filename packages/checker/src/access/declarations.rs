@@ -143,7 +143,7 @@ impl<'tree> Checker<'tree> {
 			if changing
 				&& !matches!(
 					start.local(local)?.kind,
-					LocalKind::ReadOnlyModule(_) | LocalKind::Mutable
+					LocalKind::ReadOnlyModule(_) | LocalKind::Mutable | LocalKind::State
 				) {
 				return None;
 			}

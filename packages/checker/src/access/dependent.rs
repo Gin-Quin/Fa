@@ -8,7 +8,8 @@ use fa_parser::SourceSpan;
 use super::{Access, Root, Step, StructuralView};
 use crate::check::Checker;
 use crate::checked::{
-	Dependent, Expression, ExpressionKind, Index, LocalId, Owner, PathStep, Selection, Type, Types,
+	Dependent, Expression, ExpressionKind, FieldMode, Index, LocalId, Owner, PathStep, Selection,
+	Type, Types,
 };
 use crate::codes;
 use crate::iteration::place;
@@ -66,7 +67,8 @@ impl Selection {
 				}
 				match held {
 					Type::Object(id) => pending.extend(
-						(types.fields(id).iter()).map(|f| (f.value_type, writable && !f.readonly)),
+						(types.fields(id).iter())
+							.map(|f| (f.value_type, writable && f.mode != FieldMode::Readonly)),
 					),
 					Type::Tagged(id) => {
 						pending.extend(types.tagged(id).data().map(|data| (data, writable)));
@@ -177,7 +179,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		wants: Wants,
 	) -> Option<Value> {
-		let value = self.reference_value(body, index)?;
+		let value = self.place_value(body, index)?;
 		self.typed(body, value, wants, false)
 	}
 

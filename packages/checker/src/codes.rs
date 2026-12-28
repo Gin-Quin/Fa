@@ -378,6 +378,14 @@ pub const IMMUTABLE_PROVIDER: &str = "REQ004";
 pub const STORED_REQUIREMENT: &str = "REQ007";
 pub const ARGUMENT_ALIAS: &str = "REF013";
 pub const CONFLICTING_CHANGE: &str = "EFF001";
+
+/// Observers: `watch` blocks and `derived` values.
+pub const DERIVED_CYCLE: &str = "REA001";
+pub const IMPURE_DERIVED: &str = "REA002";
+pub const OBSERVER_ERROR: &str = "REA004";
+pub const SHARED_STATE: &str = "REA005";
+/// An observer could last longer than a place that it reads.
+pub const OBSERVER_ESCAPE: &str = "REA006";
 /// A right side of `.=` that is not an object literal written in place: a spread.
 pub const UPDATE_NOT_IN_PLACE: &str = "E-OBJ-13";
 /// An object where a block is needed, or statements where fields are expected.

@@ -1,4 +1,4 @@
-//! What the loans of tasks need to know about the code of a function: where each name leads and
+//! What the loans of tasks and observers need to know about the code of a function: where each name leads and
 //! how long it lasts.
 
 use fa_ir::{
@@ -197,7 +197,7 @@ impl<'ir> Code<'ir> {
 		*next
 	}
 
-	/// A local that always gives its tasks away has nothing to drop: it ends there.
+	/// A local that always gives its handles away has nothing to drop: it ends there.
 	fn end_transfers(&mut self) {
 		let mut is_dropped = vec![false; self.scopes.len()];
 		for step in &self.flow.steps {
@@ -210,7 +210,7 @@ impl<'ir> Code<'ir> {
 				if let Operand::Move(place) = input
 					&& place.path.is_empty()
 					&& !is_dropped[place.local.index()]
-					&& tasks(&self.function.local(place.local).value_type) > 0
+					&& handles(&self.function.local(place.local).value_type) > 0
 				{
 					self.scopes[place.local.index()].end = point;
 				}
@@ -331,9 +331,9 @@ impl<'ir> Code<'ir> {
 		}
 	}
 
-	pub fn has_tasks(&self) -> bool {
+	pub fn has_handles(&self) -> bool {
 		let mut locals = self.function.locals.iter();
-		locals.any(|local| tasks(&local.value_type) > 0) || self.function.detaches()
+		locals.any(|local| handles(&local.value_type) > 0) || self.function.detaches()
 	}
 }
 
@@ -356,11 +356,11 @@ pub(in crate::ownership) fn is_scalar(ty: &Type) -> bool {
 	})
 }
 
-/// The tasks that a value can hold at once: none, one, or 2 for any other number.
-pub(super) fn tasks(ty: &Type) -> usize {
+/// The tasks and the observers that a value can hold at once: none, one, or 2 for any other number.
+pub(super) fn handles(ty: &Type) -> usize {
 	fn count(ty: &Type, open: &mut Vec<u64>) -> usize {
 		match ty {
-			Type::Task(_) => 1,
+			Type::Task(_) | Type::Observer => 1,
 			Type::Record(fields) => {
 				let fields = fields.iter().map(|field| count(&field.value_type, open));
 				fields.sum::<usize>().min(2)

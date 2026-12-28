@@ -15,7 +15,7 @@ use crate::generics::MemberInput;
 use crate::integer_set::IntegerSet;
 use crate::intervals::Interval;
 use crate::modules::Reference;
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::Body;
 use crate::statements;
 use crate::syntax::{self, Bound, LogicOperator, Pattern};
 use crate::values::{ConditionOf, Effects, Value, Wants};
@@ -228,7 +228,7 @@ impl Patterns {
 
 fn mutable_subject(body: &Body, subject: &Value) -> bool {
 	matches!(subject.expression.kind, ExpressionKind::Local(local)
-		if body.local(local).is_some_and(|state| state.kind == LocalKind::Mutable))
+		if body.local(local).is_some_and(|state| state.kind.is_mutable()))
 }
 
 fn unhandled(missing: &str) -> String {

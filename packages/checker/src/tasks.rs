@@ -149,19 +149,19 @@ impl<'tree> Checker<'tree> {
 				callee: Callee::Builtin(builtin),
 				..
 			} if builtin.can_wait() => {
-				expression.wrap_await();
+				expression.wrap(ExpressionKind::Await);
 				true
 			}
 			ExpressionKind::Call {
 				callee: Callee::Function(function),
 				..
 			} if self.is_async_function(*function) => {
-				expression.wrap_await();
+				expression.wrap(ExpressionKind::Await);
 				true
 			}
 			ExpressionKind::IndirectCall { callee, .. } if matches!(callee.value_type, Type::Function(id) if self.types.function(id).is_async) =>
 			{
-				expression.wrap_await();
+				expression.wrap(ExpressionKind::Await);
 				true
 			}
 			_ => false,
@@ -208,8 +208,9 @@ impl<'tree> Checker<'tree> {
 }
 
 impl Expression {
-	fn wrap_await(&mut self) {
+	/// Puts this expression in another one of the same type.
+	pub(crate) fn wrap(&mut self, around: impl FnOnce(Box<Expression>) -> ExpressionKind) {
 		let kind = std::mem::replace(&mut self.kind, ExpressionKind::None);
-		self.kind = ExpressionKind::Await(Box::new(Expression { kind, ..*self }));
+		self.kind = around(Box::new(Expression { kind, ..*self }));
 	}
 }

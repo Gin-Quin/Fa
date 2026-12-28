@@ -1,0 +1,11 @@
+-- A field declared with `state` keeps its mark in every type that holds the object.
+type Counter = { state count: Integer, label: String }
+type Page = { counters: Array<Counter>, main: Counter }
+function raise = (counter: Counter) mutates counter => { counter.count += 1 }
+function show = () => {
+	mutable page = Page { counters = [], main = Counter { count = 1, label = "main" } }
+	watch { console.log(page.main.count) }
+	raise(page.main)
+	page.counters.push(Counter { count = 2, label = "other" })
+}
+show()

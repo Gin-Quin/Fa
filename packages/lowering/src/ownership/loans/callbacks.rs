@@ -6,7 +6,7 @@ use fa_ir::{Callee, LocalId, Operand, Statement, Type, Value};
 use super::super::flow::Point;
 use super::code::Root;
 use super::walk::Walk;
-use super::{Problem, Refusal};
+use super::{Access, Problem, Refusal};
 
 impl Walk<'_, '_> {
 	/// Finds the parameters whose function a task can call. Refuses to lend them a function whose
@@ -90,7 +90,7 @@ fn failing(here: Point, input: usize) -> Refusal {
 		point: here,
 		input: Some(input),
 		spot: None,
-		changes: false,
+		access: Access::Read,
 		began: here,
 	}
 }

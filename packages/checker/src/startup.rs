@@ -3,6 +3,7 @@
 //! something needs earlier, have an initializer, an ordinary checked function.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use fa_parser::{Name, SourceSpan};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -14,6 +15,7 @@ use crate::codes;
 use crate::facts::Side;
 use crate::identity::identity;
 use crate::intervals::Interval;
+use crate::observers::{Derivation, Derived};
 use crate::references::ModuleReference;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
@@ -36,6 +38,8 @@ pub struct Globals {
 	pub(super) patterns: HashMap<usize, Vec<Name>>,
 	/// Empty patterns have no name that could demand their initializer.
 	pub(super) empty_patterns: BTreeMap<usize, usize>,
+	/// The `watch` blocks of the modules. Each one starts with the first value that it reads.
+	blocks: Vec<ModuleId>,
 	reading: Vec<(Name, Option<usize>)>,
 }
 
@@ -44,6 +48,8 @@ struct Stored {
 	module: Module,
 	/// What a stored function runs.
 	code: Code,
+	/// What a `derived` value reads.
+	derivation: Option<Rc<Derivation>>,
 }
 
 struct Declaration {
@@ -77,6 +83,16 @@ impl Globals {
 
 	pub(crate) fn code(&self, id: ModuleId) -> &Code {
 		&self.modules[id.0 as usize].code
+	}
+
+	pub(crate) fn derivation(&self, id: ModuleId) -> Option<&Rc<Derivation>> {
+		self.modules[id.0 as usize].derivation.as_ref()
+	}
+
+	fn derive(&mut self, id: ModuleId, derivation: Rc<Derivation>) {
+		let stored = &mut self.modules[id.0 as usize];
+		stored.module.value_type = derivation.place;
+		stored.derivation = Some(derivation);
 	}
 
 	/// The source of a pattern has no declaration of its own: nothing changes it.
@@ -124,7 +140,12 @@ impl<'tree> Checker<'tree> {
 			initializer,
 			selection,
 		};
-		self.globals.modules.push(Stored { name, module, code });
+		self.globals.modules.push(Stored {
+			name,
+			module,
+			code,
+			derivation: None,
+		});
 		ModuleId(self.globals.modules.len() as u32 - 1)
 	}
 
@@ -225,6 +246,9 @@ impl<'tree> Checker<'tree> {
 		};
 		let interval = body.facts.read(local).map(|side| side.interval);
 		let id = self.store(name, (ty, selection), None, Code::named(body, local));
+		if let Some(derivation) = body.derived.get(&local) {
+			self.globals.derive(id, derivation.clone());
+		}
 		body.modules.push((local, id));
 		State::Ready(Initializer { id, ty, interval })
 	}
@@ -309,6 +333,9 @@ impl<'tree> Checker<'tree> {
 		if self.types.holds_function(init.ty) {
 			let code = self.globals.code(init.id).clone();
 			body.access.knows(local, code);
+		}
+		if let Some(derivation) = self.globals.derivation(init.id) {
+			body.derived.insert(local, derivation.clone());
 		}
 		if let Some(range) = self.fact_range(init.ty) {
 			let union = matches!(init.ty, Type::Union(_));
@@ -397,6 +424,8 @@ impl<'tree> Checker<'tree> {
 				self.reference_declaration(&mut body, name, type_expression, source, mutable)?;
 			self.check_initializer_errors(&body, source)?;
 			self.reference_initializers(body, vec![binding], names)
+		} else if let View::Watch = syntax::view(self.tree, index) {
+			Some(vec![self.block_initializer(names[0], index)?])
 		} else {
 			Some(vec![self.check_initializer(index)?])
 		}
@@ -424,33 +453,45 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn cycle(&mut self, name: Name) {
+		let is_derived = self.globals.values[&name].kind == LocalKind::Derived;
+		let code = match is_derived {
+			true => codes::DERIVED_CYCLE,
+			false => codes::INITIALIZER_CYCLE,
+		};
 		if self
 			.diagnostics
 			.iter()
-			.any(|d| d.code == Some(codes::INITIALIZER_CYCLE) && d.span == name.span())
+			.any(|d| d.code == Some(code) && d.span == name.span())
 		{
 			return;
 		}
 		let text = self.text(name);
-		self.error(
-			codes::INITIALIZER_CYCLE,
-			format!(
+		let message = match is_derived {
+			true => format!("The `derived` value `{text}` depends on itself"),
+			false => format!(
 				"The initializer of `{text}` depends on itself. Move a read after initialization"
 			),
-			name.span(),
-		);
+		};
+		self.error(code, message, name.span());
 	}
 
 	fn check_initializer(&mut self, index: usize) -> Option<Initializer> {
 		let View::Declaration {
+			kind,
 			name,
 			type_expression,
 			value,
-			..
 		} = syntax::view(self.tree, index)
 		else {
 			return None;
 		};
+		if kind == LocalKind::Derived {
+			let mut body = Body::new(ReturnRule::Initializer);
+			let Derived { ty, derivation, .. } = self.derived_value(&mut body, index)?;
+			let init = self.initialized(name, derivation.compute, ty, None);
+			self.globals.derive(init.id, Rc::new(derivation));
+			return Some(init);
+		}
 		let Some(value) = value else {
 			self.error(
 				codes::NO_INITIALIZER,
@@ -480,6 +521,17 @@ impl<'tree> Checker<'tree> {
 		let checked = checked_body(body, result.into_block().block)?;
 		let id = self.generated_function("init", name.span(), 0, ty, checked);
 		Some(self.initialized(name, id, ty, interval))
+	}
+
+	fn block_initializer(&mut self, name: Name, index: usize) -> Option<Initializer> {
+		let mut body = Body::new(ReturnRule::Initializer);
+		let block = self.watch(&mut body, index, self.span(index), false)?;
+		let ty = block.value_type();
+		let checked = checked_body(body, block.into_block().block)?;
+		let id = self.generated_function("watch", name.span(), 0, ty, checked);
+		let init = self.initialized(name, id, ty, None);
+		self.globals.blocks.push(init.id);
+		Some(init)
 	}
 
 	fn check_initializer_errors(&mut self, body: &Body, value: usize) -> Option<()> {

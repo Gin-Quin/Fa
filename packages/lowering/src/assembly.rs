@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use fa_ir::{Function, FunctionId, Layouts, ModuleId, Program, Reference, Statement};
+use fa_ir::{
+	Builtin, Callee, Function, FunctionId, Layouts, ModuleId, Program, Reference, Statement,
+};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use super::ownership::Site;
@@ -57,20 +59,28 @@ pub(super) struct Placed {
 	pub sites: Vec<Option<Vec<Site>>>,
 }
 
-/// The program waits for the tasks without a handle before it destroys any value of the modules.
+/// The program runs its pending `watch` blocks and waits for the tasks without a handle before it
+/// destroys any value of the modules.
 pub(super) fn drain(program: &mut Program) {
-	let mut functions = program.functions.iter();
-	if !functions.any(|function| function.detaches()) {
+	let functions = &program.functions;
+	let detaches = functions.iter().any(|function| function.detaches());
+	if !detaches && !functions.iter().any(|function| watches(function)) {
 		return;
 	}
 	let tests = program.tests.iter().map(|test| test.function);
 	for root in tests.chain([program.entry]).collect::<Vec<_>>() {
-		drain_root(program.function_mut(root));
+		let root = program.function_mut(root);
+		root.is_async |= detaches;
+		drain_root(root);
 	}
 }
 
+fn watches(function: &Function) -> bool {
+	let mut calls = function.body.all_statements().filter_map(Statement::call);
+	calls.any(|call| call.callee == Callee::Builtin(Builtin::ObserverWatch))
+}
+
 fn drain_root(root: &mut Function) {
-	root.is_async = true;
 	let statements = std::mem::take(&mut root.body.statements);
 	root.body.statements.push(Statement::DeferDrain);
 	for statement in statements {

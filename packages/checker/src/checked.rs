@@ -209,6 +209,11 @@ pub struct Local {
 	pub direct_function: bool,
 	/// An iteration binding or reference names a place in this root.
 	pub item_of: Option<LocalId>,
+	/// Observers follow this place.
+	pub is_state: bool,
+	/// Computed when something reads it, by the code of its [`Statement::Derive`]. Its type is that
+	/// of the object that keeps it: the value, `none` before the first read, then the observer.
+	pub is_derived: bool,
 	pub value_type: Type,
 }
 
@@ -226,6 +231,8 @@ impl Local {
 			is_capture: false,
 			direct_function: false,
 			item_of: None,
+			is_state: false,
+			is_derived: false,
 			value_type,
 		}
 	}
@@ -271,6 +278,8 @@ pub enum Type {
 	Function(FunctionTypeId),
 	/// The handle of a call that runs beside the others, held by [`Types`].
 	Task(TaskId),
+	/// The handle of a `watch` block.
+	Subscription,
 	Tagged(TaggedId),
 	/// The type of an expression that gives no value.
 	Void,
@@ -509,12 +518,21 @@ pub(crate) enum FieldDefault {
 	Configuration(Initial),
 }
 
+/// What a declaration says of a field before its name. The modes exclude each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FieldMode {
+	Plain,
+	Readonly,
+	/// Observers follow the field.
+	State,
+}
+
 /// A field of an object type: a name and a type that has values.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Field {
 	pub name: String,
 	pub value_type: Type,
-	pub readonly: bool,
+	pub mode: FieldMode,
 	/// A function signature starting with `self` is a constraint on a method.
 	pub(crate) required_method: bool,
 	/// Applied only while checking literals.
@@ -535,7 +553,7 @@ impl Field {
 		Field {
 			name,
 			value_type,
-			readonly: false,
+			mode: FieldMode::Plain,
 			required_method: false,
 			default: None,
 		}
@@ -575,6 +593,20 @@ pub struct FunctionType {
 }
 
 impl FunctionType {
+	/// The function without parameters that a block stands for.
+	pub(crate) fn of_block(result: Type) -> Self {
+		Self {
+			is_async: false,
+			prints_arguments: false,
+			variadic: false,
+			names: Vec::new(),
+			parameters: Vec::new(),
+			result,
+			errors: Type::Never,
+			contract: Contract::default(),
+		}
+	}
+
 	pub fn requirements(&self) -> &[Type] {
 		&self.contract.access.requirements
 	}
@@ -628,6 +660,10 @@ pub struct Types {
 	/// The identities of the declared types, in the order of the checker.
 	pub(crate) declarations: Vec<u64>,
 	destructors: Vec<(usize, FunctionId)>,
+	/// The program declares a `watch` block or names `Subscription`.
+	pub(crate) has_subscriptions: bool,
+	/// The type of the functions that compute the `derived` values.
+	pub(crate) computation: Option<Type>,
 	open_error: Option<Type>,
 	recursive: HashMap<Type, String>,
 	/// The arrays that hold themselves, by the identity of their declaration.
@@ -705,6 +741,7 @@ pub(crate) enum Kind {
 	Map,
 	Function,
 	Task,
+	Subscription,
 	Object,
 	Tagged(TaggedId),
 	None,
@@ -802,6 +839,7 @@ impl Types {
 			Type::Table(_) => Kind::Set,
 			Type::Function(_) => Kind::Function,
 			Type::Task(_) => Kind::Task,
+			Type::Subscription => Kind::Subscription,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
 			Type::Tagged(id) => Kind::Tagged(id),
@@ -892,6 +930,7 @@ impl Types {
 
 	/// Whether every value of the given type goes where the expected type is wanted.
 	/// A field has no fact beyond its type. Defaults and readonly belong to the written type.
+	/// Only a `state` field gives one: its owner holds who depends on it.
 	pub(crate) fn accepts(&self, expected: Type, given: Type) -> bool {
 		self.accepts_with(expected, given, number_fits)
 	}
@@ -1009,12 +1048,13 @@ impl Types {
 				(!tuple || expected.len() == given.len())
 					&& expected.iter().all(|field| {
 						Field::find(given, &field.name).is_some_and(|(_, other)| {
-							self.accepts_pair(
-								field.value_type,
-								other.value_type,
-								number_fits,
-								active,
-							)
+							(field.mode != FieldMode::State || other.mode == FieldMode::State)
+								&& self.accepts_pair(
+									field.value_type,
+									other.value_type,
+									number_fits,
+									active,
+								)
 						})
 					})
 			}
@@ -1183,6 +1223,32 @@ impl Types {
 		false
 	}
 
+	/// Whether observers follow a part of this value, wherever it is.
+	pub(crate) fn holds_state(&self, ty: Type) -> bool {
+		self.contains_type([ty], |held| {
+			let Type::Object(id) = held else {
+				return false;
+			};
+			let mut fields = self.fields(id).iter();
+			fields.any(|field| field.mode == FieldMode::State)
+		})
+	}
+
+	/// Whether the value is an object with a `state` field, or with a field that is one.
+	pub(crate) fn follows_part(&self, ty: Type) -> bool {
+		let Type::Object(id) = ty else { return false };
+		(0..self.fields(id).len()).any(|field| self.follows_field(ty, field))
+	}
+
+	/// Whether observers follow this field of an object, or a part of it.
+	pub(crate) fn follows_field(&self, object: Type, field: usize) -> bool {
+		let Type::Object(id) = object else {
+			return false;
+		};
+		let field = &self.fields(id)[field];
+		field.mode == FieldMode::State || self.follows_part(field.value_type)
+	}
+
 	/// Whether a function can be read from this value.
 	pub(crate) fn holds_function(&self, ty: Type) -> bool {
 		self.contains_type([ty], |held| matches!(held, Type::Function(_)))
@@ -1192,8 +1258,13 @@ impl Types {
 		self.destructors.push((owner, id));
 	}
 
+	/// The type of a function that computes a `derived` value of the program.
+	pub fn computation(&self) -> Type {
+		self.computation.expect("a derived value")
+	}
+
 	pub fn has_destructors(&self) -> bool {
-		!self.destructors.is_empty() || !self.tasks.items.is_empty()
+		!self.destructors.is_empty() || !self.tasks.items.is_empty() || self.has_subscriptions
 	}
 
 	pub(crate) fn set_open_error(&mut self, error: Option<Type>) {
@@ -1220,7 +1291,7 @@ impl Types {
 			if !seen.insert(ty) {
 				continue;
 			}
-			if self.destructor(ty).is_some() || matches!(ty, Type::Task(_)) {
+			if self.destructor(ty).is_some() || matches!(ty, Type::Task(_) | Type::Subscription) {
 				return Category::Unique;
 			}
 			if self.is_recursive(ty) || self.open_error == Some(ty) {
@@ -1928,6 +1999,12 @@ pub enum Statement {
 		local: LocalId,
 		value: Expression,
 	},
+	/// `derived`: the function computes the value and stores it in the object of the local, its last
+	/// capture, which the expression does not give. It returns whether the value is another one.
+	Derive {
+		local: LocalId,
+		compute: Expression,
+	},
 	/// Bind an alias of an existing local, field or indexed place.
 	Borrow {
 		local: LocalId,
@@ -2067,6 +2144,16 @@ pub enum IndexInput {
 		key: Box<Index>,
 		optional: bool,
 	},
+}
+
+/// Why the code reads a length: what it then depends on differs, and not the number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LengthUse {
+	Value,
+	/// To look for the item at an index.
+	Bound,
+	/// To go over the items.
+	Walk,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2322,7 +2409,7 @@ pub enum ExpressionKind {
 	ToBytes(Box<Expression>),
 	BytesToArray(Box<Expression>),
 	FilledBytes(Box<[Expression; 2]>),
-	Length(Box<Expression>),
+	Length(Box<Expression>, LengthUse),
 	/// A compile-time bound. Evaluating the receiver may still have effects.
 	Capacity(Box<Expression>, u32),
 	/// The sequence and two ordered, half-open bounds in 0..=length.
@@ -2417,6 +2504,9 @@ pub enum ExpressionKind {
 	/// `start` of this call, of a function or of a closure whose captures are locals. Its type is
 	/// the type of the handle, or `Void` for a detached task.
 	Start(Box<Expression>),
+	/// `watch`: this function runs now, then after each change of what it read. It gives its
+	/// cleanup function or `none`.
+	Watch(Box<Expression>),
 	/// `await` of the task in this place, which it consumes.
 	Join {
 		task: Box<Expression>,

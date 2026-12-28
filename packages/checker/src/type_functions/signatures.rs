@@ -4,7 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{Field, Type};
+use crate::checked::{Field, FieldMode, Type};
 use crate::codes;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax;
@@ -110,7 +110,7 @@ impl<'tree> Checker<'tree> {
 				required_method: false,
 				name: self.text(name).to_string(),
 				value_type,
-				readonly: false,
+				mode: FieldMode::Plain,
 				default: None,
 			});
 		}

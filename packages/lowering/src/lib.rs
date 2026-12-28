@@ -22,6 +22,7 @@ use fa_parallel::in_parallel;
 mod assembly;
 mod borrows;
 mod branches;
+mod observers;
 mod order;
 mod ownership;
 mod ranges;
@@ -279,6 +280,19 @@ impl Context<'_> {
 			} = self.modules[module.0 as usize];
 			let module = ModuleId(module.0);
 			let binding = &body.locals[id.0 as usize];
+			if root
+				&& binding.is_derived
+				&& let Some(compute) = initializer
+			{
+				let compute = Expression {
+					kind: ExpressionKind::Closure(compute, Vec::new()),
+					value_type: self.types.computation(),
+					span: self.functions[compute.0 as usize].span,
+				};
+				builder.derive(id, &compute);
+				builder.expose(id, None);
+				continue;
+			}
 			let value = match initializer {
 				// The entry exposes this value once it has declared it.
 				None if root => continue,
@@ -298,7 +312,7 @@ impl Context<'_> {
 				let name = builder.named(id);
 				let local = builder.local(name, binding.value_type);
 				if !root {
-					builder.locals[local.index()].ownership = fa_ir::Ownership::Mutable;
+					builder.lend_from(local, fa_ir::Ownership::Mutable);
 				}
 				builder.emit(Statement::Declare {
 					local,
@@ -316,7 +330,7 @@ impl Context<'_> {
 			builder.locals[local.index()].ownership = fa_ir::Ownership::Borrowed;
 			builder.emit(Statement::Resolve {
 				local,
-				owner: builder.binding(owner),
+				owner: builder.bindings[&owner].clone(),
 				selection: Operand::Place(key.into()),
 				rebind: false,
 			});
@@ -419,10 +433,6 @@ impl Destination {
 }
 
 impl Builder<'_> {
-	fn binding(&self, local: checked::LocalId) -> Place {
-		self.bindings[&local].clone()
-	}
-
 	fn named(&mut self, local: checked::LocalId) -> Destination {
 		let name = self.source[local.0 as usize].name.as_str();
 		if name.is_empty() {
@@ -445,14 +455,24 @@ impl Builder<'_> {
 		if let Some(d) = &source.dependent {
 			self.locals[id.index()].value_type = self.selection_type(d.input());
 		}
-		self.locals[id.0 as usize].ownership = if source.is_taken {
-			fa_ir::Ownership::Owned
-		} else if source.writes_through {
-			fa_ir::Ownership::Mutable
-		} else {
-			fa_ir::Ownership::Borrowed
-		};
+		if source.is_taken {
+			return id;
+		}
+		self.lend_from(
+			id,
+			match source.writes_through || source.is_derived {
+				true => fa_ir::Ownership::Mutable,
+				false => fa_ir::Ownership::Borrowed,
+			},
+		);
 		id
+	}
+
+	/// The local names a place of other code, which declares it.
+	fn lend_from(&mut self, local: LocalId, ownership: fa_ir::Ownership) {
+		let local = &mut self.locals[local.index()];
+		local.ownership = ownership;
+		local.is_state = false;
 	}
 
 	fn temporary_name(&mut self) -> String {
@@ -470,20 +490,23 @@ impl Builder<'_> {
 			Destination::Declare(id, _) => self.source[id.0 as usize].is_temporary,
 			_ => true,
 		};
-		let (name, value_type) = match destination {
+		let (name, value_type, is_state) = match destination {
 			Destination::Declare(source, name) => {
 				self.bindings.insert(source, local.into());
-				(name, self.source[source.0 as usize].value_type)
+				let source = &self.source[source.0 as usize];
+				(name, source.value_type, source.is_state)
 			}
-			_ => (self.temporary_name(), value_type),
+			_ => (self.temporary_name(), value_type, false),
 		};
 		self.notes.local(local, value_type, temporary, short);
 		if !temporary && name.starts_with('%') {
 			self.notes.providers.push(local);
 		}
 		let value_type = self.storage_type(value_type);
-		self.locals
-			.push(Local::new(name, fa_ir::Ownership::Owned, value_type));
+		self.locals.push(Local {
+			is_state,
+			..Local::new(name, fa_ir::Ownership::Owned, value_type)
+		});
 		local
 	}
 
@@ -661,7 +684,9 @@ impl Builder<'_> {
 				self.bindings.insert(*local, place);
 			} else {
 				self.statement(statement);
-				if let checked::Statement::Declare { local, .. } = statement {
+				if let checked::Statement::Declare { local, .. }
+				| checked::Statement::Derive { local, .. } = statement
+				{
 					self.expose(*local, None);
 				}
 			}
@@ -676,7 +701,7 @@ impl Builder<'_> {
 	/// Functions can read a value of the entry once its statement has run.
 	fn expose(&mut self, name: checked::LocalId, local: Option<LocalId>) {
 		if let Some(&(_, id)) = self.modules.iter().find(|(shared, _)| *shared == name) {
-			let local = local.unwrap_or_else(|| self.binding(name).local);
+			let local = local.unwrap_or_else(|| self.bindings[&name].local);
 			let module = ModuleId(id.0);
 			self.emit(Statement::Expose { local, module });
 		}
@@ -851,9 +876,11 @@ impl Builder<'_> {
 				let destination = self.named(*local);
 				self.expression(value, destination);
 			}
+			Derive { local, compute } => self.derive(*local, compute),
 			Assign { local, path, value } => {
 				let ty = self.slot_type(self.source[local.0 as usize].value_type, path);
-				let place = self.path(self.binding(*local), path);
+				let place = self.binding(*local);
+				let place = self.path(place, path);
 				if self.context.types.ownership(ty) == checked::Category::Unique {
 					self.store_resource(place, value, Some(ty));
 				} else {
@@ -1185,15 +1212,19 @@ impl Builder<'_> {
 	fn any_writes<'later>(
 		&self,
 		later: impl IntoIterator<Item = &'later Expression>,
-		local: &dyn Fn(checked::LocalId) -> bool,
+		local: &dyn Fn(Option<checked::LocalId>) -> bool,
 	) -> bool {
 		later.into_iter().any(|next| self.writes(next, local))
 	}
 
-	/// A write through an item can change a read of its array and vice versa.
-	fn same_root(&self, local: checked::LocalId) -> impl Fn(checked::LocalId) -> bool + '_ {
+	/// A write through an item can change a read of its array and vice versa. Any write can
+	/// change a derived value.
+	fn same_root(&self, local: checked::LocalId) -> impl Fn(Option<checked::LocalId>) -> bool + '_ {
 		let root = |id: checked::LocalId| self.source[id.0 as usize].item_of.unwrap_or(id);
-		move |other| root(local) == root(other)
+		move |other| {
+			let local = root(local);
+			self.source[local.0 as usize].is_derived || other.is_some_and(|id| root(id) == local)
+		}
 	}
 
 	/// A later step can change what `expression` reads. A value with parts is held as a
@@ -1201,7 +1232,7 @@ impl Builder<'_> {
 	fn preserve(
 		&mut self,
 		expression: &Expression,
-		written: impl Fn(&Self, &dyn Fn(checked::LocalId) -> bool) -> bool,
+		written: impl Fn(&Self, &dyn Fn(Option<checked::LocalId>) -> bool) -> bool,
 	) -> Operand {
 		if !order::depends_on(expression, &|local| written(self, &self.same_root(local))) {
 			return self.operand(expression);
@@ -1348,14 +1379,15 @@ impl Builder<'_> {
 			None => Value::Use(Operand::Constant(Constant::None)),
 			ReadView { value, .. } => return self.expression(value, destination),
 			Local(local) if self.direct.contains_key(local) => {
-				let value = self.current_function(*local);
+				let value = self.current_function(*local, false);
 				return self.write(destination, expression.value_type, Value::Use(value));
 			}
 			Local(local) if let Some(value) = self.lent.get(local) => {
 				return self.expression(&value.clone(), destination);
 			}
 			Local(local) => {
-				return self.read(self.binding(*local), expression.value_type, destination);
+				let place = self.binding(*local);
+				return self.read(place, expression.value_type, destination);
 			}
 			InRange { item, range } => self.in_range(item, range),
 			KeyIndex {
@@ -1523,7 +1555,7 @@ impl Builder<'_> {
 			| ToFloat(operand)
 			| ToPercentage(operand)
 			| Not(operand)
-			| Length(operand)
+			| Length(operand, _)
 			| FloatFunction { operand, .. } => {
 				unary(unary_operator(&expression.kind), self.operand(operand))
 			}
@@ -1539,7 +1571,14 @@ impl Builder<'_> {
 				return self.read(place, expression.value_type, destination);
 			}
 			Closure(id, captures) => {
-				let values = self.operands(captures, false, Option::None);
+				let inputs = self.context.functions[id.0 as usize].inputs();
+				let values = inputs
+					.zip(captures)
+					.map(|(input, capture)| match capture.kind {
+						Local(local) if input.is_derived => self.followed(local),
+						_ => self.operand(capture),
+					});
+				let values = values.collect();
 				self.closure(FunctionId(id.0), values)
 			}
 			IndirectCall { callee, arguments } => {
@@ -1552,6 +1591,7 @@ impl Builder<'_> {
 			}
 			Join { task, cancelled } => Value::Call(self.join(task, cancelled.as_deref())),
 			Start(call) => Value::Start(self.start(call)),
+			Watch(block) => return self.watch(block, destination),
 			Template(parts) => return self.template(parts, destination),
 			Comparison { first, rest } => {
 				let left = self.before(first, rest.iter().map(|(_, next)| next));
@@ -2084,7 +2124,8 @@ impl Builder<'_> {
 					};
 					place
 				} else {
-					let parent = if mode == Projection::SaveIndices || self.writes(index, &|_| true)
+					let parent = if mode == Projection::SaveIndices
+						|| self.writes(index, &|local| local.is_some())
 					{
 						Projection::SaveIndices
 					} else {
@@ -2110,7 +2151,7 @@ impl Builder<'_> {
 					}
 					Some(checked::IndexInput::Length(local)) => {
 						let length = unary(
-							UnaryOperator::Length(LengthUse::Value),
+							UnaryOperator::Length(LengthUse::Bound),
 							Operand::Place(place.clone()),
 						);
 						let destination = self.named(*local);
@@ -2182,14 +2223,14 @@ impl Builder<'_> {
 		for (value, capture) in values.iter_mut().zip(captures) {
 			// An item of a loop is a place inside its collection. The closure
 			// needs a name for it, to read and change it when it runs.
-			if let Operand::Place(place) = value
+			if let Operand::Place(place) | Operand::Borrow(place) = value
 				&& !place.path.is_empty()
 			{
-				let place = place.clone();
-				let alias = self.borrow_at(Destination::Temporary, capture.value_type, place, None);
-				*value = Operand::Place(alias.into());
+				let named = mem::replace(place, LocalId(0).into());
+				let alias = self.borrow_at(Destination::Temporary, capture.value_type, named, None);
+				*place = alias.into();
 			}
-			if capture.writes_through {
+			if capture.writes_through || capture.is_derived {
 				*value = Operand::Borrow(value.place().expect("writable capture").clone());
 			}
 		}
@@ -2213,7 +2254,7 @@ impl Builder<'_> {
 
 	/// Local functions may call other local functions. Resolve their captures
 	/// in declaration order, sharing any common dependencies for this use.
-	fn current_function(&mut self, root: checked::LocalId) -> Operand {
+	fn current_function(&mut self, root: checked::LocalId, is_observed: bool) -> Operand {
 		let mut pending = vec![root];
 		let mut needed = std::collections::BTreeSet::new();
 		while let Some(local) = pending.pop() {
@@ -2225,18 +2266,14 @@ impl Builder<'_> {
 		}
 		let mut built = HashMap::default();
 		for local in needed {
-			let (function, captures) = &self.direct[&local];
-			let values = captures
-				.iter()
-				.map(|id| {
-					built
-						.get(id)
-						.cloned()
-						.unwrap_or_else(|| Operand::Place(self.binding(*id)))
-				})
-				.collect();
+			let (function, captures) = self.direct[&local].clone();
+			let values = captures.iter().map(|id| match built.get(id) {
+				Some(function) => Operand::clone(function),
+				None if is_observed => self.followed(*id),
+				None => Operand::Place(self.bindings[id].clone()),
+			});
+			let values = values.collect();
 			let ty = self.source[local.0 as usize].value_type;
-			let function = *function;
 			let types = captures
 				.iter()
 				.map(|id| self.source[id.0 as usize].value_type);
@@ -2335,7 +2372,7 @@ impl Builder<'_> {
 				|i| signature.parameter(i),
 				|position| signature.dependent(position),
 			);
-			let Operand::Place(place) = self.current_function(local) else {
+			let Operand::Place(place) = self.current_function(local, false) else {
 				unreachable!()
 			};
 			return Call {
@@ -2789,7 +2826,7 @@ fn unary_operator(kind: &ExpressionKind) -> UnaryOperator {
 		ExpressionKind::DecodeUtf8Lossy(_) => return UnaryOperator::DecodeUtf8Lossy,
 		ExpressionKind::ToBytes(_) => return UnaryOperator::ToBytes,
 		ExpressionKind::BytesToArray(_) => return UnaryOperator::BytesToArray,
-		ExpressionKind::Length(_) => return UnaryOperator::Length(LengthUse::Value),
+		ExpressionKind::Length(_, purpose) => return UnaryOperator::Length(length_use(*purpose)),
 		ExpressionKind::FloatFunction { function, .. } => function,
 		_ => unreachable!("an expression of one operand"),
 	};
@@ -2803,6 +2840,14 @@ fn unary_operator(kind: &ExpressionKind) -> UnaryOperator {
 		checked::FloatFunction::IsNan => FloatFunction::IsNan,
 		checked::FloatFunction::IsFinite => FloatFunction::IsFinite,
 	})
+}
+
+fn length_use(purpose: checked::LengthUse) -> LengthUse {
+	match purpose {
+		checked::LengthUse::Value => LengthUse::Value,
+		checked::LengthUse::Bound => LengthUse::Bound,
+		checked::LengthUse::Walk => LengthUse::Walk,
+	}
 }
 
 fn comparison_operator(operator: ComparisonOperator) -> BinaryOperator {

@@ -216,6 +216,7 @@ impl Shapes<'_> {
 					errors: errors.then(|| self.value_type(task.errors)),
 				}))
 			}
+			Type::Subscription => fa_ir::Type::Observer,
 			Type::Array(id) => {
 				let item = match self.types.item_type(id) {
 					Type::Never => self.empty.clone(),
@@ -231,11 +232,11 @@ impl Shapes<'_> {
 			}
 			Type::Object(object) => {
 				let fields = self.types.fields(object).iter();
-				fa_ir::Type::Record(
-					fields
-						.map(|field| Field::new(&field.name, self.storage_type(field.value_type)))
-						.collect(),
-				)
+				let fields = fields.map(|field| Field {
+					is_state: field.mode == checked::FieldMode::State,
+					..Field::new(&field.name, self.storage_type(field.value_type))
+				});
+				fa_ir::Type::Record(fields.collect())
 			}
 			Type::Void => fa_ir::Type::Void,
 			Type::Never => fa_ir::Type::Never,

@@ -3,7 +3,7 @@
 
 use crate::check::Checker;
 use crate::checked::{Block, Callee, Expression, ExpressionKind, FunctionId, LocalId, Type};
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::Body;
 
 impl Checker<'_> {
 	/// Whether no other code can have cancelled a task that the value holds.
@@ -101,7 +101,7 @@ impl Checker<'_> {
 		if self.types.holds_task(ty) {
 			let state = &body.locals[local.0 as usize];
 			let is_variable =
-				state.kind == LocalKind::Mutable && !matches!(ty, Type::Array(_) | Type::Table(_));
+				state.kind.is_mutable() && !matches!(ty, Type::Array(_) | Type::Table(_));
 			let is_shared = state.is_module_value && self.is_named_by_functions(&state.name);
 			let is_fresh = !is_variable && !is_shared && self.is_fresh(body, value);
 			body.facts.set_fresh(local, is_fresh);

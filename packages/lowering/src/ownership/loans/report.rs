@@ -1,14 +1,14 @@
-//! The errors about the places that tasks use, where the source writes them.
+//! The errors about the places that tasks and observers use, where the source writes them.
 
 use std::collections::HashSet;
 
 use fa_checker::{Diagnostic, SourceMap, codes};
-use fa_ir::{PathStep, Place};
+use fa_ir::{Builtin, Callee, PathStep, Place, Statement};
 
 use super::super::notes::Site;
 use super::super::places;
 use super::code::{Code, Root, Spot};
-use super::{Problem, Refusal};
+use super::{Access, Problem, Refusal};
 
 pub(super) fn errors(
 	codes: &[Code<'_>],
@@ -54,13 +54,40 @@ fn error(
 	let name = refusal.spot.as_ref().map(|spot| name(codes, code, spot));
 	let name = name.filter(|name| name != places::UNNAMED);
 	let place = name.map(|name| format!("`{name}`"));
+	let is_followed = refusal.access == Access::Follow;
+	let is_derived = is_derive(code.flow.steps[refusal.began]);
+	let observer = match is_derived {
+		true => "`derived` value",
+		false => "`watch` block",
+	};
+	let line = map.file_position("", began.start).1 + 1;
 	let (number, message) = match refusal.problem {
+		Problem::Used if is_followed => {
+			let place = place.unwrap_or("This value".to_owned());
+			let message = format!(
+				"{place} moves, but the {observer} of line {line} still reads it. Give a copy of {place}"
+			);
+			(codes::MOVED_VALUE, message)
+		}
+		Problem::Outlived if is_followed => {
+			let message = match place {
+				Some(place) if is_parameter(code, refusal) => format!(
+					"This {observer} reads {place}, which belongs to the caller, and is kept where the caller can't see it"
+				),
+				Some(place) => format!(
+					"This {observer} reads {place}, which can end before it. Declare {place} before the place that keeps the subscription"
+				),
+				None => format!(
+					"This {observer} reads a value that ends with the statement. Declare the value first with `let`"
+				),
+			};
+			(codes::OBSERVER_ESCAPE, message)
+		}
 		Problem::Used => {
 			let place = place.unwrap_or("This value".to_owned());
-			let line = map.file_position("", began.start).1 + 1;
-			let (verb, limit) = match refusal.changes {
-				true => ("changed", "you use it"),
-				false => ("read", "you change it"),
+			let (verb, limit) = match refusal.access {
+				Access::Change => ("changed", "you use it"),
+				_ => ("read", "you change it"),
 			};
 			let message = format!(
 				"{place} may be {verb} by the task of line {line}. Await or cancel the task before {limit}"
@@ -81,10 +108,14 @@ fn error(
 		}
 		Problem::Converted => {
 			let place = place.unwrap_or("this value".to_owned());
+			let (user, number) = match is_followed {
+				true => ("The `watch` block", codes::OBSERVER_ESCAPE),
+				false => ("The task", codes::TASK_ESCAPE),
+			};
 			let message = format!(
-				"The task uses {place} after the call, which only lends a copy of another type. Declare a value of the type that the function takes"
+				"{user} uses {place} after the call, which only lends a copy of another type. Declare a value of the type that the function takes"
 			);
-			(codes::TASK_ESCAPE, message)
+			(number, message)
 		}
 		Problem::Shared => {
 			let place = place.unwrap_or("a value of a module".to_owned());
@@ -107,6 +138,8 @@ fn error(
 	};
 	// The start is the code to change when the task leaves the scope of a place.
 	let (span, other, label) = match refusal.problem {
+		Problem::Used if is_followed => (used, began, "It reads the value here"),
+		Problem::Outlived if is_followed => (began, used, "Its subscription leaves here"),
 		Problem::Used | Problem::Converted | Problem::Failing | Problem::Shared => {
 			(used, began, "The task starts here")
 		}
@@ -118,6 +151,11 @@ fn error(
 		return error;
 	}
 	error.with_related(other, label)
+}
+
+fn is_derive(statement: &Statement) -> bool {
+	let callee = statement.call().map(|call| call.callee);
+	callee == Some(Callee::Builtin(Builtin::ObserverDerive))
 }
 
 fn is_parameter(code: &Code<'_>, refusal: &Refusal) -> bool {

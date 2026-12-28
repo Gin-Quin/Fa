@@ -1,0 +1,34 @@
+-- An observer follows what is reactive, and copies the other values when it is declared.
+function copies = (numbers: Array<Integer>) => {
+	state step = 0
+	mutable local = 1
+	let last = numbers.length - 1
+	if last < 0 { return }
+	derived shown = numbers[last] + local + step
+	watch {
+		console.log(numbers[last], shown)
+		local = 2 -- error: REF021
+	}
+	local = 3
+	step = 1
+}
+function follows = (numbers: Array<Integer>) mutates numbers => {
+	derived size = numbers.length
+	watch { console.log(size, numbers) }
+	watch { numbers.push(1) }
+	numbers.push(size)
+}
+function called = () => {
+	mutable count = 0
+	function next = (): Integer => {
+		count += 1
+		count
+	}
+	watch { console.log(next(), count) }
+	derived impure = next() -- error: REA002
+	console.log(count)
+}
+copies([1])
+mutable values = [1]
+follows(values)
+called()

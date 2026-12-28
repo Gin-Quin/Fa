@@ -432,12 +432,15 @@ impl Plans<'_> {
 					collection(&mut function, destructor, recursive);
 				}
 			}
-			Type::Task(_) => {
-				let callee = Callee::Builtin(Builtin::TaskCancel);
-				let task = vec![Operand::Place(root)];
-				out.push(Statement::Call(Call::new(callee, task)));
+			Type::Task(_) | Type::Subscription => {
+				let end = match ty {
+					Type::Task(_) => Builtin::TaskCancel,
+					_ => Builtin::ObserverEnd,
+				};
+				let handle = vec![Operand::Place(root)];
+				out.push(Statement::Call(Call::new(Callee::Builtin(end), handle)));
 			}
-			_ => unreachable!("only records, members, collections and tasks own resources"),
+			_ => unreachable!("only records, members, collections and handles own resources"),
 		}
 		function
 	}

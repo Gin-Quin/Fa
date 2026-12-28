@@ -133,6 +133,7 @@ impl<'tree> Checker<'tree> {
 					errors => format!("Task<{result}> throws {}", self.type_name(errors)),
 				}
 			}
+			Type::Subscription => "Subscription".to_string(),
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
 		}
@@ -709,6 +710,7 @@ impl<'tree> Checker<'tree> {
 			View::Throw(error) => self.throw(body, error, span),
 			View::Await(operand) => self.await_expression(body, operand, span, wants),
 			View::Start(operand) => self.start_expression(body, operand, span, wants),
+			View::Watch => self.watch(body, index, span, true),
 			View::Break(_) | View::Return(_) | View::Continue => {
 				statements::jump(self, body, index, span)
 			}

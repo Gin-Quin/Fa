@@ -1,0 +1,67 @@
+-- A pattern reads only the parts that it names. An array takes all of its items.
+type Point = { x: Integer, y: Integer }
+type Place = { name: String, at: Point, tags: Array<String> }
+state point = Point { x = 1, y = 1 }
+state place = Place { name = "a", at = Point { x = 1, y = 1 }, tags = [] }
+let _object = watch {
+	let { x } = point
+	console.log("object", x)
+}
+let _reference = watch {
+	use { x } = point
+	console.log("reference", x)
+}
+let _nested = watch {
+	let { name, at { x } } = place
+	console.log("nested", name, x)
+}
+let _loop = watch { for { y } in [point] { console.log("loop", y) } }
+let _rest = watch {
+	let { x, ...rest } = point
+	console.log("rest", x, rest)
+}
+-- The default of a field can change the value, so the pattern has its own.
+let _whole = watch {
+	let { x, z = 0 } = point
+	console.log("default", x, z)
+}
+derived height = do {
+	let { y } = point
+	y
+}
+let _derived = watch { console.log("derived", height) }
+function follows = ({ x }: Point): Subscription => watch { console.log("parameter", x) }
+let _parameter = follows(point)
+await Task.yield()
+console.log("-- y")
+point.y = 2
+await Task.yield()
+console.log("-- x")
+point.x = 2
+await Task.yield()
+console.log("-- place")
+place.at.y = 2
+place.tags.push("t")
+await Task.yield()
+place.at.x = 3
+-- prints: object 1
+-- prints: reference 1
+-- prints: nested a 1
+-- prints: loop 1
+-- prints: rest 1 { y = 1 }
+-- prints: default 1 0
+-- prints: derived 1
+-- prints: parameter 1
+-- prints: -- y
+-- prints: loop 2
+-- prints: rest 1 { y = 2 }
+-- prints: default 1 0
+-- prints: derived 2
+-- prints: -- x
+-- prints: object 2
+-- prints: reference 2
+-- prints: loop 2
+-- prints: rest 2 { y = 2 }
+-- prints: default 2 0
+-- prints: -- place
+-- prints: nested a 3

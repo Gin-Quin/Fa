@@ -1462,6 +1462,20 @@ pub fn binding_pattern(tree: &TypedSyntaxTree, index: usize) -> BindingPattern<'
 	}
 }
 
+/// Whether the pattern can run the code of a default.
+pub fn has_defaults(tree: &TypedSyntaxTree, pattern: usize) -> bool {
+	let has_defaults = |&pattern: &usize| has_defaults(tree, pattern);
+	match binding_pattern(tree, pattern) {
+		BindingPattern::Object(fields, _) => fields
+			.iter()
+			.any(|field| field.default.is_some() || field.nested.iter().any(has_defaults)),
+		BindingPattern::Tuple(items) | BindingPattern::Array(items, _) => {
+			items.iter().any(has_defaults)
+		}
+		BindingPattern::Name(_) | BindingPattern::Invalid => false,
+	}
+}
+
 /// Names in binding order, including nested fields and rest bindings.
 pub fn binding_names(tree: &TypedSyntaxTree, pattern: usize) -> Vec<Name> {
 	fn collect(tree: &TypedSyntaxTree, pattern: usize, names: &mut Vec<Name>) {

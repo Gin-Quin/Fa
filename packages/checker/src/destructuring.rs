@@ -194,9 +194,11 @@ impl<'tree> Checker<'tree> {
 		let start = bindings.statements.len();
 		let before = bindings.stored_structures;
 		// Only a declaration stores its parts. The others name them in place.
-		let source = if bindings.context != Context::Declaration
-			&& place_root(&value.expression).is_some()
-		{
+		let is_read_in_place = match bindings.context {
+			Context::Declaration => self.is_copied_by_parts(pattern, &value),
+			_ => place_root(&value.expression).is_some(),
+		};
+		let source = if is_read_in_place {
 			value
 		} else {
 			let local = body.temporary(span, value.value_type())?;
@@ -218,6 +220,17 @@ impl<'tree> Checker<'tree> {
 			value.kind = ExpressionKind::StoreItems(Box::new(value.clone()));
 		}
 		Some(())
+	}
+
+	/// Whether nothing can change the plain value before the last name has its part.
+	fn is_copied_by_parts(&self, pattern: usize, value: &Value) -> bool {
+		let mut owner = &value.expression;
+		while let ExpressionKind::Field { object, .. } = &owner.kind {
+			owner = object;
+		}
+		matches!(owner.kind, ExpressionKind::Local(_))
+			&& self.types.ownership(value.value_type()) == Category::Ordinary
+			&& !syntax::has_defaults(self.tree, pattern)
 	}
 
 	fn bind_name(

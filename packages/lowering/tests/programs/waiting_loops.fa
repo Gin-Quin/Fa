@@ -1,0 +1,14 @@
+-- Each round of a loop of an async function gives its turn. A loop over a module value keeps the thread.
+mutable names = ["Ada", "Lin"]
+
+async function add = (name: String) mutates names => names.push(name)
+
+async function visit = (values: Array<Integer>) => {
+	for value in values { console.log(value) }
+	mutable count = 0
+	while count < 3 { count += 1 }
+	for name in names { console.log(name) }
+}
+
+await visit([1, 2])
+await add("Joe")

@@ -1,0 +1,59 @@
+file "tasks.fa"
+entry %entry
+
+async function load(id: Int53): String throws Failure.Down {
+	local %0: Boolean = less(id, 0)
+	if %0 {
+		local %1: Failure.Down = tag(Failure.Down)
+		throw %1
+	}
+	call task.yield()
+	local %2: String = to_text(id)
+	local %3: String = concatenate("file ", %2)
+	return %3
+}
+
+function size(): Int53 throws Failure.Down {
+	local %0: String = block load(1)
+	local %1: Int53 = length(%0)
+	return %1
+}
+
+async function both(): Int53 throws Failure.Down {
+	local names: Array<String> = array("Ada", "Lin")
+	local first: Task<String throws Failure.Down> = start load(2)
+	defer_drop(first, %cleanup)
+	local count: Task<Int53> = start %lambda(names)
+	defer_drop(count, %cleanup.1)
+	local last: Task<String throws Failure.Down> = start load(3)
+	defer_drop(last, %cleanup)
+	call task.cancel(last)
+	local text: String = call load(4)
+	borrow %0: Task<String throws Failure.Down> = first
+	call task.wait(%0)
+	local %1: String = call task.result(%0)
+	local %2: Int53 = length(%1)
+	local %3: Int53 = length(text)
+	local %4: Int53 = add(%2, %3)
+	borrow %5: Task<Int53> = count
+	call task.wait(%5)
+	local %6: Int53 = call task.result(%5)
+	local %7: Int53 = add(%4, %6) or stop "Integer" at 19:2
+	return %7
+}
+
+function %cleanup(value: Task<String throws Failure.Down>): Void {
+	call task.cancel(value)
+}
+
+async function %lambda(names: Array<String>): Int53 {
+	local %0: Int53 = length(names)
+	return %0
+}
+
+function %cleanup.1(value: Task<Int53>): Void {
+	call task.cancel(value)
+}
+
+function %entry(): Void {
+}

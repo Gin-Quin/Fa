@@ -1,0 +1,20 @@
+-- A call that waits, one that blocks, a kept task, and one that the function cancels.
+type Failure = Errors { Down }
+
+async function load = (id: Integer): String throws Failure => {
+	if id < 0 { throw Failure.Down }
+	await Task.yield()
+	"file {id}"
+}
+
+function size = (): Integer throws Failure => (try load(1)).length
+
+async function both = (): Integer throws Failure => {
+	let names = ["Ada", "Lin"]
+	let first = start load(2)
+	let count = start do { names.length }
+	let last = start load(3)
+	last.cancel()
+	let text = try await load(4)
+	(try await first).length + text.length + await count
+}

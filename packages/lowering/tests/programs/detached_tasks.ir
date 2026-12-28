@@ -1,0 +1,36 @@
+file "detached_tasks.fa"
+entry %entry
+
+async function save(entry: { name: String, tags: Array<String> }, count: Int53): Void {
+	call task.yield()
+	call console.log(entry.name, count)
+}
+
+function report(entry: { name: String, tags: Array<String> }, count: Int53): Void {
+	local %0: Boolean = call task.is_closing()
+	if %0 {
+		stop "a detached task cannot start here" at 10:2
+	}
+	local %1: { name: String, tags: Array<String> } = copy(entry)
+	start %start(count, move(%1))
+	local %2: Boolean = call task.is_closing()
+	if %2 {
+		stop "a detached task cannot start here" at 11:2
+	}
+	start %lambda(count)
+}
+
+async function %start(count: Int53, own %0: { name: String, tags: Array<String> }): Void {
+	call save(%0, count)
+}
+
+async function %lambda(count: Int53): Void {
+	call console.log(count)
+}
+
+async function %entry(): Void {
+	defer_drain()
+	local %0: Array<String> = array()
+	local %1: { name: String, tags: Array<String> } = record("Ada", move(%0))
+	call report(%1, 2)
+}

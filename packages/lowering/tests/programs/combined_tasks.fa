@@ -1,0 +1,7 @@
+-- A combined task owns the others and waits for them in one function.
+async function load = (id: Integer): String => "file {id}"
+
+function every = (): Task<Array<String>> => Task.all([start load(1), start load(2)])
+
+let names = await every()
+console.log(names)

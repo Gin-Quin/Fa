@@ -1,0 +1,65 @@
+file "combined_tasks.fa"
+entry %entry
+
+async function load(id: Int53): String {
+	local %0: String = to_text(id)
+	local %1: String = concatenate("file ", %0)
+	return %1
+}
+
+function every(): Task<Array<String>> {
+	local %0: Task<String> = start load(1)
+	local %1: Task<String> = start load(2)
+	local %2: Array<Task<String>> = array(move(%0), move(%1))
+	local %3: Task<Array<String>> = start %join(move(%2))
+	return move(%3)
+}
+
+async function %join(own %0: Array<Task<String>>): Array<String> {
+	defer_drop(%0, %cleanup.1)
+	local %1: Array<String> = array()
+	local %2: Int53 = 0
+	local %3: Int53 = length(%0)
+	loop @0 {
+		local %4: Boolean = less(%2, %3)
+		local %5: Boolean = not(%4)
+		if %5 {
+			break @0
+		}
+		call task.wait(%0[%2])
+		local %6: String = call task.result(%0[%2])
+		call array.push(%1, %6)
+		%2 = add(%2, 1)
+	}
+	return move(%1)
+}
+
+function %cleanup(value: Task<Array<String>>): Void {
+	call task.cancel(value)
+}
+
+function %cleanup.1(value: Array<Task<String>>): Void {
+	local %1: Int53 = 0
+	local %2: Int53 = length(value)
+	loop @0 {
+		local %3: Boolean = equal(%1, %2)
+		if %3 {
+			break @0
+		}
+		finalize(value[%1], %cleanup.2)
+		%1 = add(%1, 1)
+	}
+}
+
+function %cleanup.2(value: Task<String>): Void {
+	call task.cancel(value)
+}
+
+async function %entry(): Void {
+	local %0: Task<Array<String>> = call every()
+	defer_drop(%0, %cleanup)
+	call task.wait(%0)
+	local names: Array<String> = call task.result(%0)
+	drop_if_live(%0, %cleanup)
+	call console.log(names)
+}

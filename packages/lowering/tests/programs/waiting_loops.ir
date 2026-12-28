@@ -1,0 +1,59 @@
+file "waiting_loops.fa"
+module 0: Array<String>
+entry %entry
+
+async function add(name: String): Void {
+	mut %0: Array<String> = module 0
+	local %1: String = name
+	call array.push(%0, %1)
+}
+
+async function visit(values: Array<Int53>): Void {
+	mut %0: Array<String> = module 0
+	local %1: Int53 = 0
+	local %2: Int53 = length(values)
+	loop @0 {
+		local %3: Boolean = less(%1, %2)
+		local %4: Boolean = not(%3)
+		if %4 {
+			break @0
+		}
+		call task.turn()
+		call console.log(values[%1])
+		%1 = add(%1, 1)
+	}
+	local count: Int53 = 0
+	loop @1 {
+		call task.turn()
+		local %5: Boolean = less(count, 3)
+		local %6: Boolean = not(%5)
+		if %6 {
+			break @1
+		}
+		count = add(count, 1)
+	}
+	local %7: Int53 = 0
+	local %8: Int53 = length(%0)
+	loop @2 {
+		local %9: Boolean = less(%7, %8)
+		local %10: Boolean = not(%9)
+		if %10 {
+			break @2
+		}
+		call console.log(%0[%7])
+		%7 = add(%7, 1)
+	}
+}
+
+function %init(): Array<String> {
+	local %0: Array<String> = array("Ada", "Lin")
+	return move(%0)
+}
+
+async function %entry(): Void {
+	local names: Array<String> = call %init()
+	expose names as module 0
+	local %0: Array<Int53> = array(1, 2)
+	call visit(%0)
+	call add("Joe")
+}

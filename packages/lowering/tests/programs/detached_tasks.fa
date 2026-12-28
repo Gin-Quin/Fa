@@ -1,0 +1,14 @@
+-- A detached task owns what it uses, and handles its own errors.
+type Entry = { name: String, tags: Array<String> }
+
+async function save = (entry: Entry, count: Integer) => {
+	await Task.yield()
+	console.log(entry.name, count)
+}
+
+function report = (entry: Entry, count: Integer) => {
+	start save(copy entry, count)
+	start do { console.log(count) }
+}
+
+report(Entry { name = "Ada", tags = [] }, 2)

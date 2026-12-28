@@ -1,0 +1,39 @@
+-- The drain of an entry that is not async makes the program close too. A cleanup function that runs
+-- before its end does not see it, and the last one does.
+-- prints: runs 1
+-- prints: ends
+-- prints: cleans 1 false
+-- prints: runs 2
+-- prints: cleans 2 true
+file "closing.fa"
+entry main
+
+function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 1
+	local log: Observer = observer()
+	defer_drop(log, end)
+	defer_drain()
+	local %0: Source = source(%number)
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%0))
+	call observer.watch(log, move(%1))
+	change(%number)
+	number = 2
+	call console.log("ends")
+}
+
+function run(number: Int53, %number: Source): Function<(): Void>? {
+	read(%number)
+	call console.log("runs", number)
+	local cleanup: Function<(): Void> = closure clean(number)
+	return move(cleanup)
+}
+
+function clean(number: Int53): Void {
+	local closing: Boolean = call task.is_closing()
+	call console.log("cleans", number, closing)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

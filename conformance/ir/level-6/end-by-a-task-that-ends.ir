@@ -1,0 +1,72 @@
+-- A task of a run ends the observer, then ends itself in the same turn. Its cancellation, which
+-- waits for the end of this turn, then has nothing to end, and the entry still waits for the others.
+-- prints: block
+-- prints: waits
+-- prints: task
+-- prints: cleans
+-- prints: goes on
+-- prints: gone
+-- prints: another task ends
+-- prints: program ends
+file "end-by-a-task-that-ends.fa"
+module 0: { log: Observer? }
+entry main
+
+async function main(): Void {
+	local label: String = "program ends"
+	defer_drop(label, show)
+	defer_drain()
+	local holder: { log: Observer? } = record(none)
+	defer_drop(holder, end_holder)
+	expose holder as module 0
+	defer_drain()
+	local log: Observer = observer()
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	call observer.watch(log, move(%0))
+	mut held: { log: Observer? } = module 0
+	held.log = move(log)
+	start wait()
+	call console.log("waits")
+}
+
+function run(): Function<(): Void>? {
+	call console.log("block")
+	start work()
+	local cleanup: Function<(): Void> = closure show("cleans")
+	return move(cleanup)
+}
+
+async function work(): Void {
+	local label: String = "gone"
+	defer_drop(label, show)
+	call console.log("task")
+	call forget()
+	call console.log("goes on")
+}
+
+async function wait(): Void {
+	call time.sleep(20)
+	call console.log("another task ends")
+}
+
+function forget(): Void {
+	mut holder: { log: Observer? } = module 0
+	finalize(holder.log, end_optional)
+	holder.log = none
+}
+
+function end_holder(value: { log: Observer? }): Void {
+	call end_optional(value.log)
+}
+
+function end_optional(value: Observer?): Void {
+	local found: Boolean = is(value, Observer)
+	if found {
+		borrow log: Observer = value
+		call observer.end(log)
+	}
+}
+
+function show(label: String): Void {
+	call console.log(label)
+}

@@ -1,0 +1,72 @@
+-- An observer beside the other kinds of values that a place can hold.
+-- prints: <Subscription> observer
+-- prints: runs
+-- prints: <Task> task
+-- prints: { count = 1 } object
+-- prints: (1, 2) tuple
+-- prints: text text
+-- prints: none nothing
+-- prints: ends
+file "observers-in-a-union.fa"
+entry main
+
+async function main(): Void {
+	local log: Observer = observer()
+	local %0: Function<(): Function<(): Void>?> = closure run()
+	defer_drop(log, end)
+	defer_drain()
+	call show(log)
+	call observer.watch(log, move(%0))
+	local task: Task<Int53> = start work()
+	defer_drop(task, cancel)
+	call show(task)
+	local object: { count: Int53 } = record(1)
+	call show(object)
+	local tuple: (Int53, Int53) = record(1, 2)
+	call show(tuple)
+	call show("text")
+	call show(none)
+	call console.log("ends")
+}
+
+function show(value: Observer | Task<Int53> | { count: Int53 } | (Int53, Int53) | String | None): Void {
+	local is_observer: Boolean = is(value, Observer)
+	local is_task: Boolean = is(value, Task<Int53>)
+	local is_object: Boolean = is(value, { count: Int53 })
+	local is_tuple: Boolean = is(value, (Int53, Int53))
+	local is_text: Boolean = is(value, String)
+	local kind: String = "nothing"
+	if is_observer {
+		kind = "observer"
+	}
+	if is_task {
+		kind = "task"
+	}
+	if is_object {
+		kind = "object"
+	}
+	if is_tuple {
+		kind = "tuple"
+	}
+	if is_text {
+		kind = "text"
+	}
+	call console.log(value, kind)
+}
+
+async function work(): Int53 {
+	return 1
+}
+
+function run(): Function<(): Void>? {
+	call console.log("runs")
+	return none
+}
+
+function cancel(value: Task<Int53>): Void {
+	call task.cancel(value)
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

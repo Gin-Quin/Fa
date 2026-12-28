@@ -1,8 +1,34 @@
 # Compiler journal
 
-[Incremental builds](tasks/Reuse%20compilation%20results%20across%20edits.md) · [Level 4 results](tasks/Implement%20language%20level%204.md) · [Level 3 results](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
+[Level 5 results](tasks/Implement%20language%20level%205.md) · [Incremental builds](tasks/Reuse%20compilation%20results%20across%20edits.md) · [Level 4 results](tasks/Implement%20language%20level%204.md) · [Level 3 results](tasks/Implement%20language%20level%203.md) · [Level 2 results](tasks/Implement%20language%20level%202.md) · [Level 1 results](tasks/Implement%20language%20level%201.md) · [Task views](tasks.base) · [Architecture](compiler-architecture.md) · [Language decisions](decisions.md)
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
+
+## 2026-12-28
+
+### Level 5 complete
+
+**Checkpoint** `cdb40b39d` · Rust formatting and Clippy passed · 1,007 tests passed · the optional parser stress test passed separately
+
+The [level 5 record](tasks/Implement%20language%20level%205.md) says where each part is described. Async functions, `start`, `await`, cancellation, detached tasks, `Task.all`, `Task.any`, `Task.settled` and `sleep` of `std.time` run on the interpreter, on Bun and in native code, in the same order of turns.
+
+| Suite | Verified at this checkpoint |
+| --- | --- |
+| [Fa conformance](../conformance/README.md) | Level 5 adds 316 single-file programs and 15 projects. The accepted ones run on the interpreter, on Bun in both JavaScript styles and in native code, without and with optimization. 81 of the files check errors at the expected line. |
+| [IR conformance](../conformance/ir/level-5/) | The 78 new programs bring the total to 367. Each one also runs with a [runtime that finds leaks](native-code.md#7-the-runtime). |
+| Generated programs | 1,000 random IR programs and 5,032 random Fa programs about tasks give the same output on the three engines, without a leak in native code. |
+| [Legacy review](../conformance/README.md#admitting-a-legacy-program) | 291 files left `legacy/`: 147 moved to this level, and the others were merged into its programs or deleted. Of the async reproductions that stay there, 189 run and give the same result on the three engines. 3 exceed the time limit of the interpreter. |
+| [Documentation](../documentation/advanced/concurrency.md) | The implementation notes describe the tasks of the new compiler. The website passed type, snippet and article checks and built. No internal link of the repository is missing its destination. |
+
+Comparing the engines and reading the legacy cases found these defects. Those of the first four rows have a program that fails without the correction.
+
+| Area | Corrected |
+| --- | --- |
+| Module values | One that other tasks can change is refused in the task that [an ordinary call returns](../conformance/level-5/loans/shared-calls-errors.fa), and behind [a reference that a function captured](../conformance/level-5/loans/captured-references-errors.fa). An unknown function can change [a value that no function names](../conformance/level-3/effects/unnamed-by-functions.fa). |
+| Loans of tasks | A task keeps [the view that a function gives on to it](../conformance/level-5/loans/relayed-views.fa). |
+| Errors | A function that can fail is refused where [a task would call it](../conformance/level-5/errors/failing-callbacks-errors.fa): nothing would receive its error. |
+| IR | The validator refuses [a copied task at any depth](../packages/ir/tests/invalid/Ownership/copied-record-of-a-task.ir). |
+| Engines | A cancelled task leaves its queue at once, and a task forgets the starters that have ended. A program that cancels a million sleepers keeps none of them. |
 
 ## 2026-12-27
 

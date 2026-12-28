@@ -34,7 +34,7 @@ cargo run -p fa -- run --target=native conformance/level-5/combinators/all.fa
 
 - Each program of [`conformance/level-5/`](../../conformance/level-5/) runs on the interpreter, on Bun in two styles, and in native code without and with optimization. The [IR programs](../../conformance/ir/level-5/) also run with a runtime that finds leaks.
 - The folders `cancel`, `errors` and `resources` cover the end of a suspended task: completion, failure and cancellation, with the order in which its resources are destroyed.
-- Random programs of the IR compare the engines on starts, waits, cancellations and lent places.
+- Random programs, in Fa and in the IR, compare the engines on starts, waits, cancellations and lent places.
 
 ## Left for later
 

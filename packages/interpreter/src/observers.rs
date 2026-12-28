@@ -34,6 +34,9 @@ pub(super) enum Part<'run> {
 	Present,
 }
 
+/// A source, then the steps from it to a part.
+type Way<'run> = (Rc<Source<'run>>, Vec<Step<'run>>);
+
 /// The only handle of an observer.
 pub(super) struct Subscription<'run> {
 	observer: Rc<Observer<'run>>,
@@ -62,14 +65,23 @@ impl Drop for Subscription<'_> {
 	}
 }
 
+impl Datum<'_> {
+	fn holds_source(&self) -> bool {
+		match self {
+			Datum::Source(_) => true,
+			Datum::Record(shape, _) => shape.holds_source(),
+			_ => false,
+		}
+	}
+}
+
 impl<'run> Shared<'run> {
 	/// Runs the pending `watch` blocks until none is left.
 	pub(super) fn run_pending(self: &Rc<Self>) -> Result<(), i32> {
 		loop {
 			if self.run.has_lost_observer.get() {
-				return Err(self
-					.run
-					.internal_error("an observer dropped before its end"));
+				let reason = "an observer dropped before its end";
+				return Err(self.run.internal_error(reason));
 			}
 			let next = self.graph.borrow_mut().next_pending();
 			let stop = |Endless| self.run.stop("the watch blocks keep running each other");
@@ -225,7 +237,7 @@ impl<'run> Frame<'run> {
 		self.source(Rc::default())
 	}
 
-	/// The source of a place, or none for a place that nothing observes, and the way below it.
+	/// There is none for a place that nothing can observe.
 	fn follow_source(&self, path: &SourcePath) -> Result<Option<Way<'run>>, i32> {
 		let steps = path.steps.iter().map(|step| self.source_step(step));
 		let steps = steps.collect::<Result<_, i32>>()?;
@@ -273,18 +285,18 @@ impl<'run> Frame<'run> {
 
 	/// Nobody depends on a copy: it has sources of its own.
 	pub(super) fn with_own_sources(&self, mut value: Datum<'run>) -> Result<Datum<'run>, i32> {
-		let mut pending = vec![&mut value];
+		let mut pending = Vec::new();
+		if value.holds_source() {
+			pending.push(&mut value);
+		}
 		while let Some(value) = pending.pop() {
-			match value {
-				Datum::Source(_) => *value = self.new_source()?,
-				Datum::Record(shape, items) if shape.holds_source() => {
-					pending.extend(self.run.make_mut(items)?.value.iter_mut());
-				}
-				_ => {}
+			if let Datum::Record(_, items) = value {
+				let items = self.run.make_mut(items)?.value.iter_mut();
+				pending.extend(items.filter(|item| item.holds_source()));
+			} else {
+				*value = self.new_source()?;
 			}
 		}
 		Ok(value)
 	}
 }
-
-type Way<'run> = (Rc<Source<'run>>, Vec<Step<'run>>);

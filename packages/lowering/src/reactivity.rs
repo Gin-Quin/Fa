@@ -11,7 +11,7 @@ mod writer;
 
 use std::sync::Arc;
 
-use fa_ir::{FunctionId, ModuleId, Program, Type};
+use fa_ir::{Function, FunctionId, ModuleId, Program, Type};
 use fa_parallel::{BATCH, in_parallel};
 
 pub(crate) use conflicts::check;
@@ -37,8 +37,12 @@ pub fn observe(program: &Program) -> Option<Program> {
 		})
 		.collect();
 	let functions: Vec<_> = (0..).map(FunctionId).zip(&program.functions).collect();
-	let write = |batch: &[(FunctionId, &Arc<_>)]| {
+	let changes_types = sources.changes_signatures();
+	let write = |batch: &[(FunctionId, &Arc<Function>)]| {
 		let functions = batch.iter().map(|&(id, function)| {
+			if !changes_types && !sources.uses_source(id) {
+				return function.clone();
+			}
 			let written = Writer::new(&sources, &signatures, &module_sources, id).function();
 			match written == **function && signatures.layouts.is_none() {
 				true => function.clone(),

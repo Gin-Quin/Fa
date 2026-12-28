@@ -101,8 +101,6 @@ const UP: Way = Way {
 pub(super) struct Sources<'a> {
 	pub program: &'a Program,
 	pub codes: Vec<Code<'a>>,
-	/// Whether an observer can run the function.
-	pub observed: Vec<bool>,
 	nodes: Vec<Node>,
 	/// The first node of each function: one for each local. Then come those of the modules.
 	functions: Vec<usize>,
@@ -123,13 +121,15 @@ impl<'a> Sources<'a> {
 		let mut sources = Self {
 			program,
 			codes,
-			observed: Vec::new(),
 			modules: nodes,
 			nodes: vec![Node::default(); nodes + program.modules.len()],
 			functions,
 			signatures: HashMap::default(),
 		};
-		sources.observed = sources.observed();
+		let observed = sources.observed();
+		for (code, is_observed) in sources.codes.iter_mut().zip(observed) {
+			code.is_observed = is_observed;
+		}
 		sources.settle();
 		sources
 	}
@@ -142,6 +142,25 @@ impl<'a> Sources<'a> {
 
 	pub fn has_source(&self, function: FunctionId, local: LocalId) -> bool {
 		self.nodes[self.local(function, local)].has_source()
+	}
+
+	/// Whether the function has a source, or gives one.
+	pub fn uses_source(&self, id: FunctionId) -> bool {
+		let has_source = |id: FunctionId, count: usize| {
+			let first = self.functions[id.index()];
+			self.nodes[first..first + count]
+				.iter()
+				.any(Node::has_source)
+		};
+		let function = self.program.function(id);
+		let mut names = function.references();
+		has_source(id, function.locals.len())
+			|| names.any(|name| match name {
+				Reference::Function(id) => {
+					has_source(id, self.program.function(id).parameter_count)
+				}
+				Reference::Module(_) => false,
+			})
 	}
 
 	/// Whether the function follows its parameter whatever the caller gives.
@@ -273,7 +292,7 @@ impl<'a> Sources<'a> {
 	/// own when the place of the caller has no source.
 	fn own_parameters(&mut self) {
 		let program = self.program;
-		let observes = observing(program);
+		let observes = reaching(program, |statement| observer_code(statement).is_some());
 		let functions = program.functions.iter().zip(&self.functions);
 		for ((function, first), _) in functions.zip(observes).filter(|(_, observes)| *observes) {
 			for (parameter, node) in function.parameters().iter().zip(&mut self.nodes[*first..]) {
@@ -344,9 +363,7 @@ impl<'a> Sources<'a> {
 
 	fn read(&mut self, id: FunctionId, part: &Part) {
 		let node = self.local(id, part.root);
-		if self.observed[id.index()] {
-			raise(&mut self.nodes[node].read, Some(part.reach));
-		}
+		raise(&mut self.nodes[node].read, Some(part.reach));
 	}
 
 	fn change(&mut self, id: FunctionId, part: &Part) {
@@ -359,8 +376,12 @@ impl<'a> Sources<'a> {
 			Access::Read(part) => self.read(id, &part),
 			Access::Store(part) => self.change(id, &part),
 			Access::Give(part, receiver) => {
-				self.read(id, &part);
-				if self.codes[id.index()].can_change(receiver) {
+				let code = &self.codes[id.index()];
+				let (is_observed, can_change) = (code.is_observed, code.can_change(receiver));
+				if is_observed {
+					self.read(id, &part);
+				}
+				if can_change {
 					self.change(id, &part);
 				}
 			}
@@ -391,8 +412,8 @@ fn is_derived(ty: &Type) -> bool {
 	fields.any(|field| field.value_type == Type::Observer)
 }
 
-/// Which functions can declare an observer, themselves or through what they name.
-fn observing(program: &Program) -> Vec<bool> {
+/// Which functions have such a statement, themselves or through what they name.
+pub(super) fn reaching(program: &Program, is_one: impl Fn(&Statement) -> bool) -> Vec<bool> {
 	let mut callers = vec![Vec::new(); program.functions.len()];
 	let mut pending = Vec::new();
 	for (id, function) in (0..).map(FunctionId).zip(&program.functions) {
@@ -401,18 +422,17 @@ fn observing(program: &Program) -> Vec<bool> {
 				callers[callee.index()].push(id);
 			}
 		}
-		let mut statements = function.body.all_statements();
-		if statements.any(|statement| observer_code(statement).is_some()) {
+		if function.body.all_statements().any(&is_one) {
 			pending.push(id);
 		}
 	}
-	let mut observing = vec![false; program.functions.len()];
+	let mut reaching = vec![false; program.functions.len()];
 	while let Some(id) = pending.pop() {
-		if !std::mem::replace(&mut observing[id.index()], true) {
+		if !std::mem::replace(&mut reaching[id.index()], true) {
 			pending.extend(&callers[id.index()]);
 		}
 	}
-	observing
+	reaching
 }
 
 /// Raises the value when the other one is greater, and says whether it did.

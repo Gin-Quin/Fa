@@ -145,6 +145,8 @@ pub(super) enum Argument {
 pub(super) struct Code<'a> {
 	program: &'a Program,
 	pub function: &'a Function,
+	/// Whether an observer can run the function: what it reads counts only then.
+	pub is_observed: bool,
 	/// The part that an alias names. One that moves, or whose index can change, has a source of its
 	/// own instead.
 	names: Vec<Option<Part>>,
@@ -155,8 +157,8 @@ pub(super) struct Code<'a> {
 	/// Those that the code also counts with.
 	counts: HashSet<LocalId>,
 	definitions: Vec<Definition<'a>>,
-	/// What the built-ins that change a collection give back, when the code names it.
-	used: HashSet<LocalId>,
+	/// How many times the code names what a built-in that changes a collection gives back.
+	results: HashMap<LocalId, usize>,
 	/// The locals that something else can write.
 	shared: HashSet<LocalId>,
 	/// Whether a value of the local can hold a `state` field.
@@ -171,6 +173,7 @@ impl<'a> Code<'a> {
 		let mut code = Self {
 			program,
 			function,
+			is_observed: true,
 			holds_state: function.locals.iter().map(holds_state).collect(),
 			unknown: HashSet::default(),
 			shared: HashSet::default(),
@@ -179,7 +182,7 @@ impl<'a> Code<'a> {
 			tests: HashSet::default(),
 			counts: HashSet::default(),
 			definitions: vec![Definition::None; function.locals.len()],
-			used: HashSet::default(),
+			results: HashMap::default(),
 		};
 		let mut moved = HashSet::default();
 		for statement in function.body.all_statements() {
@@ -203,29 +206,26 @@ impl<'a> Code<'a> {
 		for statement in function.body.all_statements() {
 			code.note(statement, &moved);
 		}
-		code.note_used();
+		code.count_results();
 		code
 	}
 
-	fn note_used(&mut self) {
-		let results = self.function.body.all_statements();
-		let mut names: HashMap<_, _> = results.filter_map(result).map(|name| (name, 0)).collect();
-		if names.is_empty() {
+	fn count_results(&mut self) {
+		if self.results.is_empty() {
 			return;
 		}
 		let mut body = self.function.body.clone();
 		body.each_local(&mut |local| {
-			if let Some(count) = names.get_mut(local) {
+			if let Some(count) = self.results.get_mut(local) {
 				*count += 1;
 			}
 		});
-		// The declaration is one of the names.
-		names.retain(|_, count| *count > 1);
-		self.used.extend(names.into_keys());
 	}
 
 	fn note(&mut self, statement: &'a Statement, moved: &HashSet<LocalId>) {
 		self.note_shared(statement);
+		self.results
+			.extend(result(statement).map(|local| (local, 0)));
 		if let Some((local, part)) = self.alias(statement) {
 			let is_fixed = |step: &SourceStep| !matches!(step, SourceStep::Item(item) if !matches!(item, Operand::Constant(_)));
 			let is_moved = moved.contains(&local) || moved.contains(&part.root);
@@ -370,6 +370,11 @@ impl<'a> Code<'a> {
 			};
 		}
 		part
+	}
+
+	/// Whether the code names the local after its declaration.
+	fn is_used(&self, result: LocalId) -> bool {
+		self.results.get(&result).is_some_and(|count| *count > 1)
 	}
 
 	pub fn accesses(&self, statement: &Statement) -> Vec<Access> {
@@ -530,7 +535,9 @@ struct Accesses<'c, 'a> {
 
 impl Accesses<'_, '_> {
 	fn look(&mut self, part: Part) {
-		self.found.push(Access::Read(part));
+		if self.code.is_observed {
+			self.found.push(Access::Read(part));
+		}
 	}
 
 	fn store(&mut self, part: Part) {
@@ -543,7 +550,9 @@ impl Accesses<'_, '_> {
 	}
 
 	fn read(&mut self, operand: &Operand) {
-		if let Some(place) = operand.place() {
+		if self.code.is_observed
+			&& let Some(place) = operand.place()
+		{
 			self.way(place);
 			self.look(self.code.part(place));
 		}
@@ -725,7 +734,7 @@ impl Accesses<'_, '_> {
 		let collection = self.code.part(change.place);
 		self.way(change.place);
 		self.read_all(&call.arguments[1..]);
-		let is_used = target.is_some_and(|local| self.code.used.contains(&local));
+		let is_used = target.is_some_and(|local| self.code.is_used(local));
 		let items = collection.with([SourceStep::Items]);
 		let length = collection.with([SourceStep::Length]);
 		match method {

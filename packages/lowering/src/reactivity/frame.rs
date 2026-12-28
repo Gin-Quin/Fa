@@ -57,6 +57,14 @@ pub(super) struct Closure {
 	pub given: Vec<Meaning>,
 }
 
+impl Closure {
+	/// Whether no parameter leads to something that exists before the run.
+	pub fn is_alone(&self) -> bool {
+		let mut given = self.given.iter();
+		given.all(|name| name.spots.is_empty() && name.closure.is_none())
+	}
+}
+
 /// The local that holds each value of the modules.
 pub(super) type Modules = HashMap<ModuleId, Spot>;
 

@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap as HashMap;
 
 use super::frame::{Closure, Frame, Modules, Spot};
 use super::parts::{Access, Code, Part, Reach};
-use super::sources::observer_code;
+use super::sources::{import, observer_code, reaching};
 use crate::ownership::{Site, span, written_name};
 
 /// How many times one block enters the same function, so its check costs at most this number of
@@ -62,6 +62,8 @@ struct Observers<'a> {
 	program: &'a Program,
 	codes: HashMap<FunctionId, Rc<Code<'a>>>,
 	modules: Rc<Modules>,
+	/// Whether each function can name a value of a module.
+	names_module: Vec<bool>,
 	/// The code of the derived values, by the local that holds each one.
 	derived: HashMap<(FunctionId, LocalId), Rc<Closure>>,
 }
@@ -82,6 +84,7 @@ impl<'a> Observers<'a> {
 			program,
 			codes: HashMap::default(),
 			modules: Rc::new(modules),
+			names_module: reaching(program, |statement| import(statement).is_some()),
 			derived: HashMap::default(),
 		}
 	}
@@ -190,6 +193,9 @@ impl<'c, 'a> Run<'c, 'a> {
 			entered: HashMap::default(),
 		};
 		while let Some(step) = run.pending.pop_front() {
+			if step.code.is_alone() && !run.observers.names_module[step.code.function.index()] {
+				continue;
+			}
 			let entries = run.entered.entry(step.code.function).or_default();
 			let entry = (step.role, step.code.clone());
 			if entries.len() < ENTRIES && !entries.contains(&entry) {

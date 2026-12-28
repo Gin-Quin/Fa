@@ -434,7 +434,7 @@ impl<'a> Writer<'a> {
 	}
 
 	fn read(&mut self, part: Part) {
-		if !self.sources.observed[self.id.index()] {
+		if !self.code.is_observed {
 			return;
 		}
 		let Some(path) = self.path(&part) else { return };

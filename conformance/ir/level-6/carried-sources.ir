@@ -13,7 +13,7 @@
 -- prints: count
 -- prints: -- replaced
 -- prints: 5 3
-file "moved-sources.fa"
+file "carried-sources.fa"
 entry main
 
 async function main(): Void {

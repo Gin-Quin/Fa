@@ -10,7 +10,7 @@
 -- prints: goes on
 -- prints: gone 1
 -- prints: ends
-file "cancelled-run.fa"
+file "cancel-from-its-run.fa"
 module 0: { work: Task<Void>? }
 entry main
 

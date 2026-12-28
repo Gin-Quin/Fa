@@ -234,6 +234,7 @@ impl<'run> Frame<'run> {
 	}
 
 	pub(super) fn new_source(&self) -> Result<Datum<'run>, i32> {
+		self.run.has_sources.set(true);
 		self.source(Rc::default())
 	}
 
@@ -286,7 +287,7 @@ impl<'run> Frame<'run> {
 	/// Nobody depends on a copy: it has sources of its own.
 	pub(super) fn with_own_sources(&self, mut value: Datum<'run>) -> Result<Datum<'run>, i32> {
 		let mut pending = Vec::new();
-		if value.holds_source() {
+		if self.run.has_sources.get() && value.holds_source() {
 			pending.push(&mut value);
 		}
 		while let Some(value) = pending.pop() {

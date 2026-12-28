@@ -117,6 +117,7 @@ fn execute<T: Send>(
 					arguments,
 					testing: matches!(entry, Entry::Test(_)),
 					steps: matches!(entry, Entry::Evaluation).then(|| Cell::new(100_000_000)),
+					has_sources: Cell::new(false),
 					has_lost_observer: Cell::new(false),
 				};
 				let shared = Rc::new(Shared {
@@ -162,6 +163,8 @@ struct Run<'writer> {
 	meter: Meter,
 	testing: bool,
 	steps: Option<Cell<usize>>,
+	/// Whether a value can hold a source. A copy looks for them only then.
+	has_sources: Cell<bool>,
 	/// Whether an observer that has code was dropped without its end.
 	has_lost_observer: Cell<bool>,
 }

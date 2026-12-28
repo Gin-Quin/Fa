@@ -128,6 +128,11 @@ pub(crate) fn blocked_forever() -> ! {
 	)
 }
 
+/// The pending `watch` blocks never leave the turn that ends.
+pub(crate) fn endless_blocks() -> ! {
+	stop_with(b"stop: the watch blocks keep running each other\n", STOPPED)
+}
+
 fn exit(status: i32) -> ! {
 	// SAFETY: ends the process at once.
 	unsafe { libc::_exit(status) }

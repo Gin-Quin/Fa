@@ -12,6 +12,19 @@ use core::cell::{Cell, RefCell};
 /// How many times in a row the pending `watch` blocks can run, from the first declared to the last.
 const ROUNDS: u32 = 100;
 
+/// What a step of a path is in native code. The generator and the runtime share it.
+#[repr(u64)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepKind {
+	/// A field, or an item whose key is a string.
+	Name,
+	Length,
+	Items,
+	Present,
+	/// An item whose key is an integer.
+	Position,
+}
+
 /// A place that observers read, or a part of one. A program changes the part of a value under it.
 pub struct Source<Step: Ord, Code> {
 	parent: Option<(Rc<Self>, Step)>,
@@ -162,6 +175,11 @@ impl<Step: Ord, Code> Activity<Step, Code> {
 }
 
 impl<Step: Ord, Code> Observer<Step, Code> {
+	/// Whether the observer is that of a derived value.
+	pub fn is_derived(&self) -> bool {
+		self.is_derived.get()
+	}
+
 	fn record(self: &Rc<Self>, dependency: Dependency<Step, Code>) {
 		if self.joins(&dependency) {
 			self.dependencies.borrow_mut().push(dependency);
@@ -272,7 +290,7 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 	}
 
 	/// The current observer.
-	fn observing(&self) -> Option<&Rc<Observer<Step, Code>>> {
+	pub fn observing(&self) -> Option<&Rc<Observer<Step, Code>>> {
 		self.running.last()?.observer()
 	}
 

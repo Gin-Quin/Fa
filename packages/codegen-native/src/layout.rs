@@ -31,15 +31,16 @@ impl Layout {
 			Type::Float32 => Self::scalar(Machine::Float),
 			Type::Float64 | Type::Percentage => Self::scalar(Machine::Double),
 			Type::Boolean => Self::scalar(BOOLEAN),
-			Type::String | Type::BigInt | Type::Task(_) => Self {
+			Type::String | Type::BigInt | Type::Task(_) | Type::Observer => Self {
 				managed: true,
 				..Self::scalar(Machine::Pointer)
 			},
 			// It stays in memory, since most of what happens to it depends on its contents.
 			Type::Recursive(_) => Self::header(8),
+			// It stays in memory too: who reads it can give it a node, in the place of its owner.
+			Type::Source => Self::header(8),
 			Type::Array(..) | Type::Bytes => Self::header(24),
 			Type::Set(_) | Type::Map(_) => Self::header(32),
-			Type::Observer | Type::Source => todo!("reactivity"),
 			Type::Function(_) => Self::header(16),
 			Type::Selection(selection) => Self::selection(&selection.item),
 			// A record without data takes a byte, so that two of them never share an address.

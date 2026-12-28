@@ -1,0 +1,443 @@
+//! The sources and the observers of a program: `design/intermediate-representation.md`, section 3.6.
+//!
+//! The graph of this file is never lent while code of the program runs.
+
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
+use core::cmp::Ordering;
+use core::mem::MaybeUninit;
+use core::ptr::null_mut;
+use core::slice;
+
+use fa_operations::integers::Integer;
+use fa_operations::observers::{self, Graph, StepKind};
+
+use crate::Global;
+use crate::environments::{Environment, fa_environment_copy, fa_environment_release};
+use crate::memory::shared;
+use crate::stop;
+use crate::tasks::{self, OBSERVERS, Observers, Task, unobserved};
+use crate::text::{Text, bytes, fa_text_copy, fa_text_release};
+
+/// The place of a source holds the address of its node, or null while nobody needs one.
+pub type Source = observers::Source<Step, Code>;
+pub type Observer = observers::Observer<Step, Code>;
+
+static GRAPH: Global<Graph<Step, Code>> = Global::new(Graph::EMPTY);
+
+/// A step of a path as generated code writes it.
+#[repr(C)]
+pub struct GivenStep {
+	kind: StepKind,
+	/// A string or the address of an [`Integer`], by the kind.
+	value: *mut u8,
+}
+
+/// The same step for the graph, which keeps it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Step {
+	Name(Name),
+	Length,
+	Items,
+	Present,
+	Position(Integer),
+}
+
+/// An owner of a string. Two units can hold the same name at two addresses.
+pub struct Name(Text);
+
+/// A function value without parameters, as generated code stores it.
+#[repr(C)]
+struct Function {
+	code: FunctionCode,
+	environment: *mut Environment,
+}
+
+/// Writes the result at the second address. The third one receives an error, which the function of
+/// an observer never has.
+type FunctionCode = unsafe extern "C" fn(*mut Environment, *mut u8, *mut u8) -> *mut u8;
+
+/// `Function<(): Void>?`, as generated code stores it.
+#[repr(C)]
+struct GivenCleanup {
+	/// Zero for a function.
+	tag: u8,
+	function: MaybeUninit<Function>,
+}
+
+/// What the program gave to an observer, and what its last run left.
+pub struct Code {
+	function: RefCell<Option<Function>>,
+	/// The task that declared the observer, whose places the functions borrow.
+	declarer: Option<Rc<Task>>,
+	cleanup: Cell<Option<Function>>,
+	/// The detached tasks that the run started.
+	tasks: RefCell<Vec<Rc<Task>>>,
+}
+
+impl GivenStep {
+	/// # Safety
+	/// The value is what the kind says.
+	unsafe fn keep(&self) -> Step {
+		match self.kind {
+			// SAFETY: the caller lends the string.
+			StepKind::Name => Step::Name(Name(unsafe { fa_text_copy(self.value.cast()) })),
+			StepKind::Length => Step::Length,
+			StepKind::Items => Step::Items,
+			StepKind::Present => Step::Present,
+			// SAFETY: the caller lends the integer.
+			StepKind::Position => Step::Position(unsafe { self.value.cast::<Integer>().read() }),
+		}
+	}
+}
+
+impl Name {
+	fn bytes(&self) -> &[u8] {
+		// SAFETY: the name owns its string.
+		unsafe { bytes(self.0) }
+	}
+}
+
+impl Clone for Name {
+	fn clone(&self) -> Self {
+		// SAFETY: the name owns its string.
+		Self(unsafe { fa_text_copy(self.0) })
+	}
+}
+
+impl Drop for Name {
+	fn drop(&mut self) {
+		// SAFETY: the name owns its string.
+		unsafe { fa_text_release(self.0) }
+	}
+}
+
+impl PartialEq for Name {
+	fn eq(&self, other: &Self) -> bool {
+		self.bytes() == other.bytes()
+	}
+}
+
+impl Eq for Name {}
+
+impl PartialOrd for Name {
+	fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+impl Ord for Name {
+	fn cmp(&self, other: &Self) -> Ordering {
+		self.bytes().cmp(other.bytes())
+	}
+}
+
+impl Function {
+	fn call(&self, result: *mut u8) {
+		// SAFETY: the generator gives the code of a function value with its environment, and the
+		// place of its result.
+		unsafe { (self.code)(self.environment, result, null_mut()) };
+	}
+}
+
+impl Clone for Function {
+	fn clone(&self) -> Self {
+		Self {
+			// SAFETY: the function owns its environment.
+			environment: unsafe { fa_environment_copy(self.environment) },
+			..*self
+		}
+	}
+}
+
+impl Drop for Function {
+	fn drop(&mut self) {
+		// SAFETY: the function owns its environment.
+		unsafe { fa_environment_release(self.environment) }
+	}
+}
+
+impl Code {
+	/// Calls a function of the observer. It can borrow places of the task that declared the
+	/// observer, so this task counts as one that runs.
+	fn call(&self, function: &Function, result: *mut u8) {
+		let Some(declarer) = &self.declarer else {
+			return function.call(result);
+		};
+		declarer.enter();
+		function.call(result);
+		declarer.leave();
+	}
+
+	/// Runs a `watch` block, and keeps its cleanup function.
+	fn watch(&self, block: &Function) {
+		let mut cleanup = GivenCleanup {
+			tag: 1,
+			function: MaybeUninit::uninit(),
+		};
+		self.call(block, (&raw mut cleanup).cast());
+		self.cleanup.set((cleanup.tag == 0).then(|| {
+			// SAFETY: the tag says that the block wrote a function, which nobody else owns.
+			unsafe { cleanup.function.assume_init() }
+		}));
+	}
+
+	/// Computes a derived value. The answer is whether it changed.
+	fn derive(&self, compute: &Function) -> bool {
+		let mut changed = false;
+		self.call(compute, (&raw mut changed).cast());
+		changed
+	}
+
+	/// Ends what the last run left. The cleanup function can end the observer itself, whose tasks
+	/// still wait for the end of this function.
+	fn end_last_run(&self) {
+		let (cleanup, tasks) = (self.cleanup.take(), self.tasks.take());
+		if let Some(cleanup) = cleanup {
+			unobserved(|| self.call(&cleanup, null_mut()));
+		}
+		tasks.into_iter().for_each(Task::cancel);
+	}
+
+	fn end(&self) {
+		self.end_last_run();
+		self.function.take();
+	}
+}
+
+const FOR_TASKS: Observers = Observers {
+	run_pending,
+	keep_task,
+	ignore_reads: || GRAPH.with(|graph| graph.begin(None)),
+	resume_reads: || {
+		GRAPH.with(|graph| graph.finish(false));
+	},
+};
+
+fn keep_task(task: &Rc<Task>) {
+	if let Some(observer) = GRAPH.with(|graph| graph.observing().cloned()) {
+		observer.code.tasks.borrow_mut().push(task.clone());
+	}
+}
+
+fn run_pending() {
+	loop {
+		match GRAPH.with(Graph::next_pending) {
+			Ok(Some(observer)) => refresh(&observer),
+			Ok(None) => return,
+			Err(observers::Endless) => stop::endless_blocks(),
+		}
+	}
+}
+
+/// Brings an observer up to date.
+fn refresh(observer: &Rc<Observer>) {
+	let mut pull = GRAPH.with(|graph| graph.pull(observer));
+	while let Some(stale) = GRAPH.with(|graph| graph.next(&mut pull)) {
+		run(&stale);
+	}
+}
+
+fn run(observer: &Rc<Observer>) {
+	let code = &observer.code;
+	code.end_last_run();
+	// The last cleanup function can have ended the observer.
+	let Some(function) = code.function.borrow().clone() else {
+		return;
+	};
+	GRAPH.with(|graph| graph.begin(Some(observer)));
+	let changed = match observer.is_derived() {
+		true => code.derive(&function),
+		false => {
+			code.watch(&function);
+			false
+		}
+	};
+	if GRAPH.with(|graph| graph.finish(changed)) {
+		code.end();
+	}
+}
+
+/// The node of a source, made when its place has none.
+fn node(place: &mut *const Source) -> Rc<Source> {
+	if place.is_null() {
+		*place = Rc::into_raw(Rc::default());
+	}
+	// SAFETY: a place holds one reference to its node.
+	unsafe { shared(*place) }
+}
+
+/// The steps of a path, each one kept when the graph asks for it.
+///
+/// # Safety
+/// `steps` holds `count` steps, which live for `'a` with their values.
+unsafe fn path<'a>(steps: *const GivenStep, count: usize) -> impl Iterator<Item = Step> + 'a {
+	// SAFETY: the caller lends the steps and their values.
+	unsafe { slice::from_raw_parts(steps, count).iter() }.map(|step| unsafe { step.keep() })
+}
+
+/// Makes the node of a source before another place shares it.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_source_open(place: &mut *const Source) {
+	node(place);
+}
+
+/// Another handle: that of the source at the end of a path.
+///
+/// # Safety
+/// `steps` holds `count` steps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_source_part(
+	place: &mut *const Source,
+	steps: *const GivenStep,
+	count: usize,
+) -> *const Source {
+	// SAFETY: the caller lends the path.
+	let steps = unsafe { path(steps, count) };
+	Rc::into_raw(steps.fold(node(place), |source, step| source.part(step)))
+}
+
+/// The observer that runs, if there is one, depends on the source at the end of a path.
+///
+/// # Safety
+/// `steps` holds `count` steps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_source_read(
+	place: &mut *const Source,
+	steps: *const GivenStep,
+	count: usize,
+) {
+	GRAPH.with(|graph| {
+		if graph.observing().is_some() {
+			// SAFETY: the caller lends the path.
+			graph.read(&node(place), unsafe { path(steps, count) });
+		}
+	});
+}
+
+/// What depends on the source at the end of a path is out of date.
+///
+/// # Safety
+/// `source` is a live handle and `steps` holds `count` steps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_source_change(
+	source: *const Source,
+	steps: *const GivenStep,
+	count: usize,
+) {
+	// SAFETY: the caller lends the handle and the path.
+	let (source, steps) = unsafe { (shared(source), path(steps, count)) };
+	GRAPH.with(|graph| graph.change(&source, steps));
+}
+
+/// Forgets a handle.
+///
+/// # Safety
+/// `source` is null or a live handle, which is empty afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_source_release(source: *const Source) {
+	if !source.is_null() {
+		// SAFETY: the handle held this reference.
+		drop(unsafe { Rc::from_raw(source) });
+	}
+}
+
+/// Declares an observer, for the task that runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_observer_create() -> *const Observer {
+	OBSERVERS.with(|observers| *observers = Some(FOR_TASKS));
+	let code = Code {
+		function: RefCell::default(),
+		declarer: tasks::running(),
+		cleanup: Cell::default(),
+		tasks: RefCell::default(),
+	};
+	Rc::into_raw(GRAPH.with(|graph| graph.observer(code)))
+}
+
+/// Another reference to an observer, for a call that keeps its handle while it waits.
+///
+/// # Safety
+/// `observer` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_observer_copy(observer: *const Observer) -> *const Observer {
+	// SAFETY: the caller lends the handle.
+	Rc::into_raw(unsafe { shared(observer) })
+}
+
+/// Forgets a handle.
+///
+/// # Safety
+/// `observer` is null or a live handle, which is empty afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_observer_release(observer: *const Observer) {
+	if !observer.is_null() {
+		// SAFETY: the handle held this reference.
+		drop(unsafe { Rc::from_raw(observer) });
+	}
+}
+
+/// Gives an observer the code of a `watch` block and runs it.
+///
+/// # Safety
+/// `observer` is a live handle. The function value gives a [`GivenCleanup`], and is empty
+/// afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_observer_watch(
+	observer: *const Observer,
+	code: FunctionCode,
+	environment: *mut Environment,
+) {
+	// SAFETY: the caller lends the handle.
+	let observer = unsafe { shared(observer) };
+	(observer.code.function).replace(Some(Function { code, environment }));
+	run(&observer);
+}
+
+/// Gives an observer the code that computes a derived value.
+///
+/// # Safety
+/// `observer` is a live handle. The function value gives a Boolean, and is empty afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_observer_derive(
+	observer: *const Observer,
+	code: FunctionCode,
+	environment: *mut Environment,
+) {
+	// SAFETY: the caller lends the handle.
+	let observer = unsafe { shared(observer) };
+	(observer.code.function).replace(Some(Function { code, environment }));
+	GRAPH.with(|graph| graph.derive(&observer));
+}
+
+/// Brings a derived value up to date. The observer that runs depends on it.
+///
+/// # Safety
+/// `observer` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_observer_refresh(observer: *const Observer) {
+	// SAFETY: the caller lends the handle.
+	let observer = unsafe { shared(observer) };
+	refresh(&observer);
+	GRAPH.with(|graph| graph.read_derived(&observer));
+}
+
+/// Ends an observer, or remembers to do it at the end of its run.
+///
+/// # Safety
+/// `observer` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_observer_end(observer: *const Observer) {
+	// SAFETY: the caller lends the handle.
+	let observer = unsafe { shared(observer) };
+	if GRAPH.with(|graph| graph.end(&observer)) {
+		observer.code.end();
+	}
+}
+
+/// Forgets the graph, for the search of leaks.
+#[cfg(feature = "checked")]
+pub(crate) fn forget() {
+	drop(GRAPH.with(core::mem::take));
+}

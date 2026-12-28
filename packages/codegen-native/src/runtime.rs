@@ -127,6 +127,24 @@ pub const TASK_TURN: Function = function("fa_task_turn", Some(BOOLEAN), &[POINTE
 pub const TASK_SLEEP: Function = function("fa_task_sleep", Some(BOOLEAN), &[WORD, POINTER]);
 pub const TASK_DRAIN: Function = function("fa_task_drain", Some(BOOLEAN), &[POINTER]);
 
+/// The steps of a path stand side by side, with their number after their address.
+pub const SOURCE_OPEN: Function = function("fa_source_open", None, &[POINTER]);
+pub const SOURCE_PART: Function =
+	function("fa_source_part", Some(POINTER), &[POINTER, POINTER, WORD]);
+pub const SOURCE_READ: Function = function("fa_source_read", None, &[POINTER, POINTER, WORD]);
+pub const SOURCE_CHANGE: Function = function("fa_source_change", None, &[POINTER, POINTER, WORD]);
+pub const SOURCE_RELEASE: Function = function("fa_source_release", None, &[POINTER]);
+
+pub const OBSERVER_CREATE: Function = function("fa_observer_create", Some(POINTER), &[]);
+pub const OBSERVER_COPY: Function = function("fa_observer_copy", Some(POINTER), &[POINTER]);
+pub const OBSERVER_RELEASE: Function = function("fa_observer_release", None, &[POINTER]);
+pub const OBSERVER_WATCH: Function =
+	function("fa_observer_watch", None, &[POINTER, POINTER, POINTER]);
+pub const OBSERVER_DERIVE: Function =
+	function("fa_observer_derive", None, &[POINTER, POINTER, POINTER]);
+pub const OBSERVER_REFRESH: Function = function("fa_observer_refresh", None, &[POINTER]);
+pub const OBSERVER_END: Function = function("fa_observer_end", None, &[POINTER]);
+
 pub const TEXT_COPY: Function = function("fa_text_copy", Some(POINTER), &[POINTER]);
 pub const TEXT_RELEASE: Function = function("fa_text_release", None, &[POINTER]);
 pub const TEXT_CONCATENATE: Function =

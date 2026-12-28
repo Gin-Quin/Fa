@@ -59,6 +59,11 @@ impl Body<'_, '_> {
 					body.call(call, Some(place)).map(|_| ())
 				})
 			}
+			Value::Observer => {
+				let observer = self.writer.compute(&runtime::OBSERVER_CREATE, &[]);
+				(self.writer).store_as(observer, &Type::Observer, to, target)
+			}
+			Value::Source(path) => self.source(path.as_ref(), to, target),
 			Value::Closure(id, captures) => {
 				let function = self.writer.select(to, Kind::Function, target);
 				self.create_closure(*id, captures, &function)

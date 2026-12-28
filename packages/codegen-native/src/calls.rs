@@ -31,7 +31,7 @@ pub enum Ending<'a> {
 	Destroy(LocalId, FunctionId),
 	/// Destroys what a destructor left for later, down to a number of values that waited before.
 	DestroyChildren(Word),
-	/// Waits for the detached tasks.
+	/// Runs the pending blocks and waits for the detached tasks.
 	Drain,
 }
 
@@ -85,6 +85,10 @@ impl<'a> Body<'_, 'a> {
 			}
 			Callee::Builtin(Builtin::ConsoleLog | Builtin::ConsoleError) => {
 				self.write_line(call)?;
+				return Ok(None);
+			}
+			Callee::Builtin(operation) if operation.observes() => {
+				self.observer_call(operation, &call.arguments)?;
 				return Ok(None);
 			}
 			Callee::Builtin(_) => {

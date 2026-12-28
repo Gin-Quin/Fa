@@ -17,6 +17,7 @@ mod integers;
 mod layout;
 mod llvm;
 mod module;
+mod observers;
 mod places;
 mod printing;
 mod recursive;

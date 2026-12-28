@@ -54,6 +54,7 @@ impl Writer<'_, '_> {
 			Type::Percentage => self.call(&runtime::PRINT_PERCENTAGE, &[value]),
 			Type::Boolean => self.print_choice(&value, "true", "false"),
 			Type::Task(_) => self.print_literal("<Task>"),
+			Type::Observer => self.print_literal("<Subscription>"),
 			Type::Enumeration(members) => self.print_member(members, &value),
 			Type::Fields(paths) => {
 				let range = integers(value_type).expect("stored as an integer");

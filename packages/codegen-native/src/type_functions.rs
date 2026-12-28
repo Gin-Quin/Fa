@@ -13,7 +13,7 @@ use crate::integers::Bounded;
 use crate::layout::{
 	Layout, Number, VIEW_OFFSET, field_offset, integers, payload_offset, tag_type,
 };
-use crate::llvm::{BOOLEAN, Word, list, quoted};
+use crate::llvm::{BOOLEAN, Machine, Word, list, quoted};
 use crate::module::{Module, SHARED, Writer};
 use crate::printing::Context;
 use crate::runtime;
@@ -169,6 +169,7 @@ impl Writer<'_, '_> {
 			Type::String => Ok(self.compute(&runtime::TEXT_COPY, &[value])),
 			Type::BigInt => Ok(self.compute(&runtime::BIG_COPY, &[value])),
 			Type::Task(_) => Ok(self.compute(&runtime::TASK_COPY, &[value])),
+			Type::Observer => Ok(self.compute(&runtime::OBSERVER_COPY, &[value])),
 			_ if Layout::of(value_type).managed => {
 				unsupported(format_args!("a copy of {value_type}"))
 			}
@@ -194,6 +195,7 @@ impl Writer<'_, '_> {
 			Type::String => self.call(&runtime::TEXT_RELEASE, &[value]),
 			Type::BigInt => self.call(&runtime::BIG_RELEASE, &[value]),
 			Type::Task(_) => self.call(&runtime::TASK_RELEASE, &[value]),
+			Type::Observer => self.call(&runtime::OBSERVER_RELEASE, &[value]),
 			_ if Layout::of(value_type).managed => {
 				return unsupported(format_args!("the release of {value_type}"));
 			}
@@ -221,6 +223,11 @@ impl Writer<'_, '_> {
 			}
 			Type::Function(_) => {
 				self.release_function(address);
+				Ok(())
+			}
+			Type::Source => {
+				let node = self.load(Machine::Pointer, address);
+				self.call(&runtime::SOURCE_RELEASE, &[node]);
 				Ok(())
 			}
 			Type::Recursive(_) => {
@@ -295,7 +302,8 @@ impl Writer<'_, '_> {
 			}
 			return self.store_as(value, from, to, target);
 		}
-		if from == to && (transfer != Transfer::Copy || !before.managed) {
+		let shares_source = transfer == Transfer::Lend && holds_source(from);
+		if from == to && (transfer != Transfer::Copy || !before.managed) && !shares_source {
 			self.copy_bytes(source, target, before.size);
 			if before.managed && transfer == Transfer::Move {
 				self.clear(source, before.size);
@@ -356,6 +364,10 @@ impl Writer<'_, '_> {
 			}
 			(Type::Function(_), _) if from == to => {
 				self.copy_function(source, target);
+				Ok(())
+			}
+			(Type::Source, Type::Source) => {
+				self.transfer_source(transfer, source, target);
 				Ok(())
 			}
 			(_, Type::Recursive(_)) => self.transfer_block(transfer, from, source, to, target),
@@ -564,6 +576,17 @@ fn pair(transfer: Transfer, from: &Type, alternative: &Type, to: &Type) -> Optio
 	};
 	let tag = (to.alternatives().iter()).position(|candidate| candidate == paired);
 	tag.filter(|_| accepted)
+}
+
+/// Whether a source stands in the place of a value, and not in one of its blocks.
+fn holds_source(value_type: &Type) -> bool {
+	match value_type {
+		Type::Source => true,
+		Type::Union(alternatives) => alternatives.iter().any(holds_source),
+		Type::Record(fields) => fields.iter().any(|field| holds_source(&field.value_type)),
+		Type::Tagged(member) => member.data().is_some_and(holds_source),
+		_ => false,
+	}
 }
 
 /// Whether a loan in another type needs blocks of its own: those of an array whose items change.

@@ -1,5 +1,6 @@
 //! Blocks of memory. Every allocation of a program goes through here, those of the runtime too.
 
+use alloc::rc::Rc;
 use core::alloc::Layout;
 use core::ptr::{NonNull, null_mut};
 
@@ -106,6 +107,18 @@ pub(crate) unsafe fn forget_owner<Block>(block: *mut Block) -> bool {
 			owners.0 -= 1;
 			false
 		}
+	}
+}
+
+/// Another reference to what a handle of the program designates: a task, an observer or a source.
+///
+/// # Safety
+/// `handle` comes from [`Rc::into_raw`] and was not released.
+pub(crate) unsafe fn shared<T>(handle: *const T) -> Rc<T> {
+	// SAFETY: the handle holds one reference.
+	unsafe {
+		Rc::increment_strong_count(handle);
+		Rc::from_raw(handle)
 	}
 }
 

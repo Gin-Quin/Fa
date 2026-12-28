@@ -123,8 +123,12 @@ impl<'a> Body<'_, 'a> {
 		Ok(())
 	}
 
-	/// Waits for the detached tasks. Nothing can cancel the entry.
+	/// Runs the pending blocks, then waits for the detached tasks. Nothing can cancel the entry.
 	pub fn drain(&mut self) {
+		if !self.convention.waits {
+			self.writer.compute(&runtime::TASK_DRAIN, &[Word::null()]);
+			return;
+		}
 		let [again, suspend, end, cancelled] = [(); 4].map(|()| self.writer.label());
 		self.writer.place(&again);
 		let waits = self.writer.compute(&runtime::TASK_DRAIN, &[frame()]);

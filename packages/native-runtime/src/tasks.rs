@@ -14,7 +14,7 @@ use fa_operations::turns::{Place, Turns, WAITS};
 
 use crate::Global;
 use crate::arrays::Array;
-use crate::memory::{fa_allocate, fa_release};
+use crate::memory::{fa_allocate, fa_release, shared};
 use crate::stop;
 
 /// The start of the frame of a coroutine. The handles of coroutines of C++ rely on it too.
@@ -65,8 +65,9 @@ pub struct Task {
 	/// The task that started this one, which can read what it lent. Nothing for a detached one.
 	starter: Cell<Option<Rc<Task>>>,
 	is_detached: bool,
-	/// Whether the task has the thread, or lent it to one that it runs or cancels itself.
-	runs: Cell<bool>,
+	/// How many times the task is among those that run: it has the thread, or lent it to one that it
+	/// runs or cancels itself.
+	runs: Cell<usize>,
 	/// Where the task waits for a turn.
 	place: Cell<Option<Place>>,
 	/// The tasks that this one waits for, and how many successes make it go on.
@@ -129,6 +130,21 @@ impl Tasks {
 
 static TASKS: Global<Tasks> = Global::new(Tasks::new());
 
+/// What the tasks ask of the observers.
+#[derive(Clone, Copy)]
+pub(crate) struct Observers {
+	/// Runs the pending `watch` blocks, until nothing is left.
+	pub run_pending: fn(),
+	/// Makes a detached task end with the run that starts it, if there is one.
+	pub keep_task: fn(&Rc<Task>),
+	/// What runs from here to `resume_reads` reads for nobody.
+	pub ignore_reads: fn(),
+	pub resume_reads: fn(),
+}
+
+/// The first observer fills it, so a program without any does not contain their code.
+pub(crate) static OBSERVERS: Global<Option<Observers>> = Global::new(None);
+
 /// The times are in nanoseconds.
 const MILLISECOND: u64 = 1_000_000;
 const SECOND: u64 = 1000 * MILLISECOND;
@@ -154,7 +170,7 @@ impl Task {
 			end: Cell::new(None),
 			starter: Cell::new(starter),
 			is_detached,
-			runs: Cell::new(false),
+			runs: Cell::new(0),
 			place: Cell::new(None),
 			awaited: Cell::new(Vec::new()),
 			missing: Cell::new(0),
@@ -184,7 +200,7 @@ impl Task {
 	fn is_busy(&self) -> bool {
 		let lent = |running: &Rc<Self>| {
 			let mut starter = running.living_starter();
-			while let Some(task) = starter.filter(|task| !task.runs.get()) {
+			while let Some(task) = starter.filter(|task| task.runs.get() == 0) {
 				if core::ptr::eq(&*task, self) {
 					return true;
 				}
@@ -192,17 +208,18 @@ impl Task {
 			}
 			false
 		};
-		self.runs.get() || TASKS.with(|tasks| tasks.running.iter().any(lent))
+		self.runs.get() > 0 || TASKS.with(|tasks| tasks.running.iter().any(lent))
 	}
 
-	fn enter(self: &Rc<Self>) {
-		self.runs.set(true);
+	/// The task counts as one that runs, until [`Task::leave`].
+	pub(crate) fn enter(self: &Rc<Self>) {
+		self.runs.update(|runs| runs + 1);
 		TASKS.with(|tasks| tasks.running.push(self.clone()));
 	}
 
-	fn leave(&self) {
+	pub(crate) fn leave(&self) {
 		TASKS.with(|tasks| tasks.running.pop());
-		self.runs.set(false);
+		self.runs.update(|runs| runs - 1);
 	}
 
 	/// Makes a task ready.
@@ -229,7 +246,7 @@ impl Task {
 		let mut frame = self.frame.replace(null_mut());
 		// SAFETY: the task keeps the frames of its calls, from the innermost one. Each one is
 		// suspended, and resumed once.
-		let status = unsafe {
+		let status = unobserved(|| unsafe {
 			loop {
 				let Frame { resume, caller, .. } = frame.read();
 				resume(frame);
@@ -241,7 +258,7 @@ impl Task {
 				}
 				frame = caller;
 			}
-		};
+		});
 		self.leave();
 		if let Some(status) = status {
 			self.finish(status, false);
@@ -275,9 +292,9 @@ impl Task {
 	}
 
 	/// `task.cancel`.
-	fn cancel(self: Rc<Self>) {
+	pub(crate) fn cancel(self: Rc<Self>) {
 		if self.end.get().is_some() {
-			return self.discard_outcome();
+			return unobserved(|| self.discard_outcome());
 		}
 		if self.is_busy() {
 			return TASKS.with(|tasks| tasks.cancellations.push_back(self));
@@ -285,16 +302,18 @@ impl Task {
 		self.enter();
 		self.stop_waiting();
 		let mut frame = self.frame.replace(null_mut());
-		while !frame.is_null() {
-			// SAFETY: as in `run`. A frame is destroyed after those of the calls that it waits for.
-			unsafe {
-				let Frame {
-					destroy, caller, ..
-				} = frame.read();
-				destroy(frame);
-				frame = caller;
+		unobserved(|| {
+			while !frame.is_null() {
+				// SAFETY: as in `run`. A frame is destroyed after those of the calls that it waits for.
+				unsafe {
+					let Frame {
+						destroy, caller, ..
+					} = frame.read();
+					destroy(frame);
+					frame = caller;
+				}
 			}
-		}
+		});
 		self.leave();
 		self.finish(null_mut(), true);
 	}
@@ -349,16 +368,30 @@ impl Drop for Task {
 	}
 }
 
-/// Another reference to the task of a live handle.
-///
-/// # Safety
-/// `task` comes from [`fa_task_start`] and its handle was not released.
-unsafe fn shared(task: *const Task) -> Rc<Task> {
-	// SAFETY: the handle holds one reference.
-	unsafe {
-		Rc::increment_strong_count(task);
-		Rc::from_raw(task)
+fn observers() -> Option<Observers> {
+	OBSERVERS.with(|observers| *observers)
+}
+
+/// Runs code that reads for no observer.
+pub(crate) fn unobserved<R>(code: impl FnOnce() -> R) -> R {
+	let Some(observers) = observers() else {
+		return code();
+	};
+	(observers.ignore_reads)();
+	let result = code();
+	(observers.resume_reads)();
+	result
+}
+
+fn run_pending_blocks() {
+	if let Some(observers) = observers() {
+		(observers.run_pending)();
 	}
+}
+
+/// The task that runs. A program whose entry cannot wait has none.
+pub(crate) fn running() -> Option<Rc<Task>> {
+	TASKS.with(|tasks| tasks.running.last().cloned())
 }
 
 /// Starts a task whose first frame waits before its call. Gives its handle, or null when it is
@@ -380,6 +413,9 @@ pub extern "C" fn fa_task_start(
 	}
 	let task = Task::new(outcome, starter, is_detached);
 	task.frame.set(frame);
+	if is_detached && let Some(observers) = observers() {
+		(observers.keep_task)(&task);
+	}
 	if is_blocked {
 		task.clone().run();
 	} else {
@@ -562,11 +598,13 @@ pub extern "C" fn fa_task_sleep(milliseconds: i64, frame: *mut Frame) -> bool {
 	waits
 }
 
-/// Waits for the detached tasks at the end of the entry.
+/// Runs the pending blocks at the end of the entry, then waits for the detached tasks. An entry
+/// that cannot wait has no frame, and leaves them.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_task_drain(frame: *mut Frame) -> bool {
+	run_pending_blocks();
 	TASKS.with(|tasks| {
-		if tasks.detached == 0 {
+		if tasks.detached == 0 || frame.is_null() {
 			tasks.is_closing = true;
 			return false;
 		}
@@ -641,13 +679,20 @@ pub extern "C" fn fa_run_tasks() -> *mut u8 {
 		root.finish(fa_task_status(), false);
 	}
 	loop {
-		while let Some(task) = TASKS.with(|tasks| tasks.cancellations.pop_front()) {
-			task.cancel();
-		}
+		end_turn();
 		if let Some(end) = root.end.get() {
 			return end.status;
 		}
 		give_turn();
+	}
+}
+
+/// Runs the pending blocks and carries out the cancellations that wait, until nothing is left.
+fn end_turn() {
+	run_pending_blocks();
+	while let Some(task) = TASKS.with(|tasks| tasks.cancellations.pop_front()) {
+		task.cancel();
+		run_pending_blocks();
 	}
 }
 

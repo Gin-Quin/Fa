@@ -18,6 +18,7 @@ pub mod growing_arrays;
 pub mod hashes;
 pub mod memory;
 pub mod numbers;
+pub mod observers;
 pub mod output;
 #[cfg(feature = "program")]
 mod program;

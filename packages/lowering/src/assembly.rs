@@ -120,13 +120,20 @@ fn watches(function: &Function) -> bool {
 	calls.any(|call| call.callee == Callee::Builtin(Builtin::ObserverWatch))
 }
 
+/// The values of a scope inside the outer one end before the pending blocks run.
 fn drain_root(root: &mut Function) {
 	let statements = std::mem::take(&mut root.body.statements);
+	let ended = statements.iter().filter_map(|statement| match statement {
+		Statement::Drop { local, .. } => Some(*local),
+		_ => None,
+	});
+	let ended: HashSet<_> = ended.collect();
 	root.body.statements.push(Statement::DeferDrain);
 	for statement in statements {
-		let is_registration = matches!(statement, Statement::Defer { .. });
+		let is_outer =
+			matches!(&statement, Statement::Defer { local, .. } if !ended.contains(local));
 		root.body.statements.push(statement);
-		if is_registration {
+		if is_outer {
 			root.body.statements.push(Statement::DeferDrain);
 		}
 	}

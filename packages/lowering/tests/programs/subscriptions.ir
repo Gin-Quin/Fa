@@ -58,7 +58,6 @@ function %entry(): Void {
 	defer_drain()
 	local %4: Observer = move(first)
 	defer_drop(%4, %cleanup)
-	defer_drain()
 	drop_if_live(%4, %cleanup)
 	borrow %5: Observer? = holder.subscription
 	local %6: Boolean = equal(%5, none)

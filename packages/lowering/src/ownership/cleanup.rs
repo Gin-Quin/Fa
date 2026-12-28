@@ -33,7 +33,9 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types
 		pending: Vec::new(),
 		sites: Vec::new(),
 	};
-	for (function, notes) in program.functions.iter_mut().zip(notes) {
+	let tests = program.tests.iter().map(|test| test.function);
+	let roots: Vec<_> = tests.chain([program.entry]).collect();
+	for (index, (function, notes)) in program.functions.iter_mut().zip(notes).enumerate() {
 		let Some(notes) = notes else { continue };
 		let mut destructors: Vec<_> = notes
 			.locals
@@ -82,6 +84,7 @@ pub(super) fn insert(assembly: &mut Assembly, notes: &mut [Option<Notes>], types
 		let ends = Ends {
 			destructors: &destructors,
 			lent: &notes.lent,
+			is_root: roots.contains(&FunctionId(index as u32)),
 		};
 		plans.block(&mut function.body, ends, &mut sites.into_iter());
 		function.body.statements.splice(..0, taken);
@@ -137,6 +140,9 @@ struct Plans<'a> {
 struct Ends<'a> {
 	destructors: &'a [Option<FunctionId>],
 	lent: &'a [bool],
+	/// The pending `watch` blocks run at the end of the outer scope of an entry or a test, so the
+	/// end of a scope inside it stays written.
+	is_root: bool,
 }
 
 impl Ends<'_> {
@@ -247,7 +253,10 @@ impl Plans<'_> {
 				.iter()
 				.rev()
 				.skip_while(|local| site.ends.contains(local));
-			if !statements.as_slice().is_empty() || last.any(|local| site.ends.contains(local)) {
+			if ends.is_root
+				|| !statements.as_slice().is_empty()
+				|| last.any(|local| site.ends.contains(local))
+			{
 				for &local in site.ends.iter().filter(|&&local| ends.has(local)) {
 					out.push(Statement::Drop {
 						local,

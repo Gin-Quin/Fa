@@ -76,6 +76,7 @@ pub use check::{
 };
 pub use checked::{Program, Target};
 pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
+pub use graph::cycles;
 pub use identity::identity;
 pub use memory::Memory;
 

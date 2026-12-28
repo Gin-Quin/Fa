@@ -18,4 +18,23 @@ function run = () => {
 	})
 	apply(blocks, count) -- error: REA006
 }
+type Store = { blocks: Array<Subscription>, rows: Array<Array<Integer>>, items: Array<Integer> }
+function add = (blocks: Array<Subscription>, items: Array<Integer>) mutates blocks => {
+	blocks.push(watch { console.log(round, items) })
+}
+function parts = (
+	action: (blocks: Array<Subscription>, items: Array<Integer>) => Void mutates blocks
+) => {
+	mutable store = Store { blocks = [], rows = [[1]], items = [2] }
+	action(store.blocks, store.rows[0]) -- error: REA006
+	store.rows = []
+	mutable list: Array<Store> = []
+	do {
+		mutable other = Store { blocks = [], rows = [], items = [2] }
+		action(other.blocks, other.items) -- error: REA006
+		list.push(other)
+	}
+	console.log(list.length)
+}
 run()
+parts(add)

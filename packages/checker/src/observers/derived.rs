@@ -10,7 +10,7 @@ use rustc_hash::FxHashSet as HashSet;
 use crate::check::Checker;
 use crate::checked::{
 	self, Callee, ComparisonOperator, Expression, ExpressionKind, Field, FunctionId, FunctionType,
-	Local, LocalId, ModuleId, PathStep, Statement, Type, Visit,
+	Local, LocalId, ModuleId, OBSERVER_FIELD, PathStep, Statement, Type, Visit,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -169,7 +169,7 @@ impl<'tree> Checker<'tree> {
 	fn derived_place(&mut self, value: Type) -> Type {
 		let fields = vec![
 			Field::new("value".to_owned(), self.optional(value)),
-			Field::new("observer".to_owned(), self.subscription()),
+			Field::new(OBSERVER_FIELD.to_owned(), self.subscription()),
 		];
 		Type::Object(self.types.add_object(fields))
 	}

@@ -1,0 +1,57 @@
+-- A block can keep the blocks and the tasks that it makes in a place around it. They follow the
+-- places that exist as long as this one.
+state round = 0
+function follow = (items: Array<String>): Subscription => watch {
+	console.log("follow {round} {items}")
+}
+async function show = (items: Array<String>): Integer => {
+	await Task.yield()
+	console.log("show {items}")
+	items.length
+}
+async function blocks = () mutates round => {
+	state items = ["a"]
+	mutable kept: Array<Subscription> = []
+	mutable last: Subscription? = none
+	watch {
+		if round < 2 { kept.push(follow(items)) }
+		last = watch { console.log("last {round}") }
+	}
+	await Task.yield()
+	round += 1
+	await Task.yield()
+	items.push("b")
+	await Task.yield()
+	kept = []
+	round += 1
+	await Task.yield()
+	console.log(kept.length, last is none)
+}
+async function tasks = () => {
+	state count = 0
+	let items = ["a", "b"]
+	mutable kept: Array<Task<Integer>> = []
+	do {
+		watch { if count < 3 { kept.push(start show(items)) } }
+		for _round in 1..4 {
+			count += 1
+			await Task.yield()
+		}
+	}
+	console.log(await Task.all(kept) catch _ => [])
+}
+await blocks()
+await tasks()
+-- prints: follow 0 ["a"]
+-- prints: last 0
+-- prints: follow 1 ["a"]
+-- prints: last 1
+-- prints: follow 1 ["a"]
+-- prints: follow 1 ["a", "b"]
+-- prints: follow 1 ["a", "b"]
+-- prints: last 2
+-- prints: 0 false
+-- prints: show ["a", "b"]
+-- prints: show ["a", "b"]
+-- prints: show ["a", "b"]
+-- prints: [2, 2, 2]

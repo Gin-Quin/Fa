@@ -5,7 +5,7 @@ use fa_ir::{Callee, FunctionId, LocalId, Operand, Ownership, Place, Statement, V
 use super::super::flow::Point;
 use super::super::{places, value};
 use super::calls::lent;
-use super::code::{Root, Spot, Step};
+use super::code::{Root, Spot};
 use super::walk::{State, Walk};
 use super::{Access, Loan, Problem, Refusal};
 
@@ -29,8 +29,6 @@ pub(super) enum Changes {
 	All,
 	/// Those of the parameter that receives it.
 	Of(FunctionId, usize),
-	/// An observer follows the place, whoever changes it.
-	Followed,
 }
 
 impl Walk<'_, '_> {
@@ -44,7 +42,8 @@ impl Walk<'_, '_> {
 				let parameter = Root::Local(LocalId(position as u32));
 				let changes = self.summaries[function.index()].changes.iter();
 				let changes = changes.filter(|spot| spot.root == parameter);
-				changes.map(|spot| given.clone().join(spot)).collect()
+				let changes = changes.map(|spot| self.part(function, given.clone(), spot));
+				changes.collect()
 			}
 			_ => Vec::new(),
 		};
@@ -61,10 +60,9 @@ impl Walk<'_, '_> {
 			return;
 		}
 		// Who has a derived value with its observer can compute it again.
-		let value = Step::Field(0);
 		let computed = accesses
 			.iter()
-			.filter(|(spot, ..)| spot.path.first() != Some(&value));
+			.filter(|(spot, ..)| !self.code.is_computed(spot));
 		let sources = computed.flat_map(|(spot, ..)| self.sources(spot.root, state));
 		let sources: Vec<_> = sources.map(|source| (source, Act::Read, None)).collect();
 		accesses.extend(sources);
@@ -81,6 +79,7 @@ impl Walk<'_, '_> {
 					Act::ChangeCopy => true,
 					Act::Move => !matches!(statement, Statement::Return(_)),
 				},
+				Access::Rewrite => false,
 			};
 			let mut accesses = accesses.iter();
 			let conflict = accesses.find(|(used, act, _)| is_refused(*act) && used.overlaps(spot));

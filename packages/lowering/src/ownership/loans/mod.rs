@@ -12,8 +12,8 @@ mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fa_checker::{Diagnostic, SourceMap};
-use fa_ir::{LocalId, Program, Reference};
+use fa_checker::{Diagnostic, SourceMap, cycles};
+use fa_ir::{LocalId, ModuleId, Program, Reference};
 
 use super::flow::Point;
 use super::notes::Site;
@@ -29,6 +29,15 @@ enum Access {
 	Change,
 	/// An observer reads the place as it is when it runs.
 	Follow,
+	/// A block can change the place each time that the code waits.
+	Rewrite,
+}
+
+impl Access {
+	/// Whether an observer uses the place, and not a task.
+	fn is_observer(self) -> bool {
+		matches!(self, Self::Follow | Self::Rewrite)
+	}
 }
 
 /// A place that a task or an observer uses.
@@ -44,6 +53,17 @@ enum Loan {
 	Held(LocalId),
 }
 
+impl Loan {
+	/// The loan of a place that the code gives to the task or to the observer.
+	fn given(spot: Spot, access: Access) -> Self {
+		Self::Place {
+			spot,
+			access,
+			by_name: false,
+		}
+	}
+}
+
 /// The loans of the handles in one place, with the statement where each one began.
 type Loans = BTreeMap<Loan, Point>;
 
@@ -56,6 +76,8 @@ struct Summary {
 	/// The parts of the modules and of its mutable parameters that it changes. For the entry, those
 	/// of the modules are its own locals.
 	changes: BTreeSet<Spot>,
+	/// The values of the modules that it can read by their names.
+	reads: BTreeSet<ModuleId>,
 	result: BTreeSet<Loan>,
 	/// The loans of the handles that it leaves in a parameter, in a module or in an unknown place.
 	kept: BTreeMap<Holder, BTreeSet<Loan>>,
@@ -68,6 +90,8 @@ enum Problem {
 	/// The statement uses a place that a task changes, or changes a place that a task reads. It
 	/// can also move a place that an observer follows.
 	Used,
+	/// A block can change the place while the task uses it.
+	Rewritten,
 	/// The place does not show its changes before the end of the call, and an observer follows it.
 	Copied,
 	/// The task or the observer can last longer than the place.
@@ -110,39 +134,75 @@ pub(crate) fn check(
 	{
 		return Ok(());
 	}
-	let codes: Vec<_> = (program.functions.iter())
-		.map(|function| Code::new(program, function))
-		.collect();
-	let mut callers = vec![Vec::new(); codes.len()];
-	for (caller, code) in codes.iter().enumerate() {
-		for reference in code.function.references() {
-			if let Reference::Function(callee) = reference {
-				callers[callee.index()].push(caller);
-			}
-		}
+	let calls = program.functions.iter().map(|function| {
+		let calls = function
+			.references()
+			.filter_map(|reference| match reference {
+				Reference::Function(callee) => Some(callee.index()),
+				Reference::Module(_) => None,
+			});
+		calls.collect()
+	});
+	let calls: Vec<Vec<_>> = calls.collect();
+	let mut callers = vec![Vec::new(); calls.len()];
+	for (caller, calls) in calls.iter().enumerate() {
+		calls
+			.iter()
+			.for_each(|&callee| callers[callee].push(caller));
 	}
+	let (cycles, order) = cycles(calls.len(), |function| &calls[function]);
+	let functions = program.functions.iter().zip(cycles);
+	let mut codes: Vec<_> = functions
+		.map(|(function, cycle)| Code::new(program, function, cycle))
+		.collect();
+	name_places(&mut codes, &order);
 	let mut summaries = vec![Summary::default(); codes.len()];
 	let mut refusals: Vec<_> = codes.iter().map(|_| Vec::new()).collect();
-	let mut pending: BTreeSet<_> = (0..codes.len()).collect();
-	while !pending.is_empty() {
-		// A closure comes after the function that creates it, which waits for the next round.
-		for function in std::mem::take(&mut pending).into_iter().rev() {
-			let (summary, found) = Walk::run(&codes[function], &summaries);
+	let mut ranks = vec![0; order.len()];
+	(order.iter().enumerate()).for_each(|(rank, &function)| ranks[function] = rank);
+	let mut round: BTreeSet<_> = (0..order.len()).collect();
+	while !round.is_empty() {
+		// A function waits for the next round only when it comes before the one that changes.
+		let mut next = BTreeSet::new();
+		while let Some(rank) = round.pop_first() {
+			let function = order[rank];
+			let (summary, found) = Walk::run(&codes, function, &summaries);
 			refusals[function] = found;
+			let mut changed = Vec::new();
 			if summary.started != summaries[function].started {
 				// A function that is called through a value has callers that nothing lists.
-				pending.extend(0..codes.len());
+				changed.extend(0..order.len());
 			}
 			if summary != summaries[function] {
 				summaries[function] = summary;
-				pending.extend(&callers[function]);
+				changed.extend(callers[function].iter().map(|&caller| ranks[caller]));
 			}
+			let (before, after): (Vec<_>, _) =
+				changed.into_iter().partition(|&other| other <= rank);
+			next.extend(before);
+			round.extend::<Vec<_>>(after);
 		}
+		round = next;
 	}
 	for (function, refusals) in refusals.iter_mut().enumerate() {
 		refusals.retain(|refusal| is_certain(&codes, &summaries, function, refusal));
 	}
 	report::errors(&codes, &refusals, sites, map)
+}
+
+/// Finds the place that each name stands for, and those that name a slice given by a function.
+fn name_places(codes: &mut [Code<'_>], order: &[usize]) {
+	let mut slicing = BTreeSet::new();
+	loop {
+		let known = slicing.len();
+		for &function in order {
+			codes[function].follow_names(&slicing);
+			slicing.extend(codes[function].returns_slice().then_some(function));
+		}
+		if slicing.len() == known {
+			return;
+		}
+	}
 }
 
 /// Whether some code changes the value of a module that the refusal names. The entry runs once, so

@@ -6,11 +6,11 @@ function show(names: Array<String>): Void {
 	local state count: Int53 = 1
 	local calls: Int53 = 0
 	local %0: Observer = observer()
-	local last: { value: Int53?, observer: Observer } = record(none, move(%0))
+	local last: { value: Int53?, watch: Observer } = record(none, move(%0))
 	defer_drop(last, %cleanup)
 	local %12: Source? = source(%count)
 	local %1: Function<(): Boolean> = closure %derived(move(%12), borrow(count), borrow(names), borrow(last))
-	call observer.derive(last.observer, move(%1))
+	call observer.derive(last.watch, move(%1))
 	local %2: Observer = observer()
 	defer_drop(%2, %cleanup.1)
 	local %3: Function<(): String> = closure %label(borrow(last), borrow(names))
@@ -26,11 +26,11 @@ function show(names: Array<String>): Void {
 	call console.log(calls)
 }
 
-function %cleanup(value: { value: Int53?, observer: Observer }): Void {
-	finalize(value.observer, %cleanup.1)
+function %cleanup(value: { value: Int53?, watch: Observer }): Void {
+	finalize(value.watch, %cleanup.1)
 }
 
-function %derived(%count: Source?, count: Int53, names: Array<String>, mut last: { value: Int53?, observer: Observer }): Boolean {
+function %derived(%count: Source?, count: Int53, names: Array<String>, mut last: { value: Int53?, watch: Observer }): Boolean {
 	local %1: Int53 = length(names)
 	read(%count)
 	local %0: Int53 = subtract(%1, count) or stop "Integer" at 5:17
@@ -43,11 +43,11 @@ function %cleanup.1(value: Observer): Void {
 	call observer.end(value)
 }
 
-function %label(mut last: { value: Int53?, observer: Observer }, names: Array<String>): String {
+function %label(mut last: { value: Int53?, watch: Observer }, names: Array<String>): String {
 	local %0: Int53 = length(names)
 	local %1: String = to_text(%0)
 	local %2: String = concatenate(%1, " ")
-	call observer.refresh(last.observer)
+	call observer.refresh(last.watch)
 	local %3: Int53 = last.value
 	local %4: String = to_text(%3)
 	local %5: String = concatenate(%2, %4)

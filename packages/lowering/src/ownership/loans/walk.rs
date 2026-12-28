@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use fa_ir::{LocalId, Operand, Place, Statement, Value};
+use fa_ir::{FunctionId, LocalId, Operand, Place, Reference, Statement, Value};
 
 use super::super::{flow::Point, value};
 use super::code::{Code, Root, Spot, handles};
@@ -23,6 +23,7 @@ pub(super) enum Destination {
 
 pub(super) struct Walk<'a, 'ir> {
 	pub code: &'a Code<'ir>,
+	pub codes: &'a [Code<'ir>],
 	pub summaries: &'a [Summary],
 	pub summary: Summary,
 	pub refusals: Vec<Refusal>,
@@ -32,15 +33,22 @@ pub(super) struct Walk<'a, 'ir> {
 
 impl<'a, 'ir> Walk<'a, 'ir> {
 	/// What the function does with handles, and its errors.
-	pub fn run(code: &'a Code<'ir>, summaries: &'a [Summary]) -> (Summary, Vec<Refusal>) {
+	pub fn run(
+		codes: &'a [Code<'ir>],
+		function: usize,
+		summaries: &'a [Summary],
+	) -> (Summary, Vec<Refusal>) {
+		let code = &codes[function];
 		let mut walk = Self {
 			code,
+			codes,
 			summaries,
 			summary: Summary::default(),
 			refusals: Vec::new(),
 			changes: Vec::new(),
 		};
 		walk.find_changes();
+		walk.find_reads();
 		walk.started_callbacks();
 		if !code.has_handles() && !walk.receives_handles() {
 			return (walk.summary, walk.refusals);
@@ -76,6 +84,18 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		}
 	}
 
+	fn find_reads(&mut self) {
+		for reference in self.code.function.references() {
+			match reference {
+				Reference::Module(module) => self.summary.reads.extend([module]),
+				Reference::Function(id) => {
+					let reads = &self.summaries[id.index()].reads;
+					self.summary.reads.extend(reads);
+				}
+			}
+		}
+	}
+
 	/// Keeps the refusals about a part that a change of this function takes away. Those about a
 	/// part of a module value wait for the changes of the other functions.
 	fn removed_places(&mut self) {
@@ -100,7 +120,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	/// Whether a callee can leave a handle in a value of a module.
 	fn receives_handles(&self) -> bool {
 		self.code.function.references().any(|reference| {
-			matches!(reference, fa_ir::Reference::Function(id)
+			matches!(reference, Reference::Function(id)
 				if !self.summaries[id.index()].kept.is_empty())
 		})
 	}
@@ -223,6 +243,15 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		[state, failure]
 	}
 
+	/// The part of an argument that the function names by a part of its parameter.
+	pub fn part(&self, callee: FunctionId, given: Spot, part: &Spot) -> Spot {
+		let cycle = self.codes[callee.index()].cycle;
+		match cycle.is_some() && cycle == self.code.cycle {
+			true => given.join_any(part),
+			false => given.join(part),
+		}
+	}
+
 	pub fn place_handles(&self, place: &Place) -> usize {
 		place.value_type(self.code.function).map_or(0, handles)
 	}
@@ -288,6 +317,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					began,
 				});
 			}
+			self.rewritten(here, &loan, began, state);
 			let holder = match destination {
 				Destination::Result => {
 					self.summary.result.insert(loan);
@@ -305,6 +335,39 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			}
 			let kept = Rc::make_mut(state).entry(holder).or_default();
 			Rc::make_mut(kept).entry(loan).or_insert(began);
+		}
+	}
+
+	/// Refuses that a task uses a place while a block that can change it exists.
+	fn rewritten(&mut self, here: Point, loan: &Loan, began: Point, state: &State) {
+		let Loan::Place { spot, access, .. } = loan else {
+			return;
+		};
+		let is_other = |other: Access| match access {
+			Access::Read | Access::Change => other == Access::Rewrite,
+			Access::Follow => false,
+			Access::Rewrite => !other.is_observer(),
+		};
+		let mut loans = state.values().flat_map(|loans| loans.iter());
+		let other = loans.find_map(|(other, &point)| match other {
+			Loan::Place {
+				spot: used, access, ..
+			} if is_other(*access) && used.overlaps(spot) => Some((*access, point)),
+			_ => None,
+		});
+		if let Some((other, point)) = other {
+			let (access, began) = match other {
+				Access::Rewrite => (*access, point),
+				_ => (other, began),
+			};
+			self.refusals.push(Refusal {
+				problem: Problem::Rewritten,
+				point: here,
+				input: None,
+				spot: Some(spot.clone()),
+				access,
+				began,
+			});
 		}
 	}
 

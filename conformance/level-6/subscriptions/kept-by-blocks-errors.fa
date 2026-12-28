@@ -1,0 +1,57 @@
+-- What a block keeps in a place around it counts there: it can't outlive what it reads, and nothing
+-- can take this away.
+state round = 0
+function follow = (items: Array<String>): Subscription => watch { console.log(round, items) }
+async function show = (items: Array<String>) => {
+	await Task.yield()
+	console.log(items)
+}
+function outlived = () => {
+	mutable list: Array<Subscription> = []
+	mutable last: Subscription? = none
+	mutable tasks: Array<Task<Void>> = []
+	do {
+		state items = ["a"]
+		watch { list.push(follow(items)) }            -- error: REA006
+		watch { last = watch { console.log(items) } } -- error: REA006
+		watch { tasks.push(start show(items)) }       -- error: CONC018
+		items.push("b")                               -- error: REF013
+	}
+	console.log(list.length, last is none, tasks.length)
+}
+function removed = () => {
+	state rows = [["a"]]
+	mutable list: Array<Subscription> = []
+	watch { if rows.length > 0 { list.push(follow(rows[0])) } } -- error: REA006
+	rows.clear()
+}
+function derivedValue = () => {
+	state names = ["a"]
+	derived long = names.filter((name) => name.length > 3)
+	mutable list: Array<Subscription> = []
+	watch { list.push(follow(long)) } -- error: REA006
+	names = []
+}
+function changed = () => {
+	state items = ["a"]
+	mutable tasks: Array<Task<Void>> = []
+	watch { if tasks.length is 0 { tasks.push(start show(items)) } }
+	items.clear() -- error: REF013
+}
+function given = (list: Array<Subscription>, items: Array<String>) mutates list => {
+	watch { list.push(watch { console.log(items) }) }
+}
+function parameters = () => {
+	mutable list: Array<Subscription> = []
+	do {
+		state items = ["a"]
+		given(list, items) -- error: REA006
+		items.push("b")
+	}
+	console.log(list.length)
+}
+outlived()
+removed()
+derivedValue()
+changed()
+parameters()

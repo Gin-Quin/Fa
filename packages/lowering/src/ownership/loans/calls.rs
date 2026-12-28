@@ -14,42 +14,61 @@ use super::walk::{Destination, State, Walk};
 use super::{Access, Loan, Loans, Problem, Refusal};
 
 impl<'ir> Walk<'_, 'ir> {
-	/// The task or the observer uses the place of the operand, with the handles inside it. A task
-	/// can change some parts of it, and compute a derived value again.
-	fn lend(&mut self, here: Point, operand: &Operand, changes: Changes, state: &State) -> Loans {
+	/// The task or the observer uses the place of the operand, with the handles inside it. It can
+	/// change some parts of it, and a task can compute a derived value again.
+	fn lend(
+		&mut self,
+		here: Point,
+		operand: &Operand,
+		(is_followed, changes): (bool, Changes),
+		state: &State,
+	) -> Loans {
 		let mut loans = self.held(operand, state);
-		let access = match changes {
-			Changes::Followed => Access::Follow,
-			_ => Access::Read,
+		let (access, change) = match is_followed {
+			true => (Access::Follow, Access::Rewrite),
+			false => (Access::Read, Access::Change),
 		};
 		for place in lent(operand) {
-			let spot = self.code.spot(place);
-			self.share(here, &spot, access);
-			let mut used = vec![(spot.clone(), access)];
-			if access == Access::Follow {
-				used.extend(self.bounds(place).map(|bounds| (bounds, access)));
-			} else {
-				let sources = self.sources(spot.root, state).into_iter();
-				used.extend(sources.map(|source| (source, access)));
-			}
+			self.lend_part(
+				here,
+				place,
+				self.code.spot(place),
+				access,
+				state,
+				&mut loans,
+			);
 			let changed = self.changed(place, changes);
-			used.extend(changed.map(|spot| (spot, Access::Change)));
-			loans.extend(used.into_iter().map(|(spot, access)| {
-				let loan = Loan::Place {
-					spot,
-					access,
-					by_name: false,
-				};
-				(loan, here)
-			}));
+			loans.extend(changed.map(|spot| (Loan::given(spot, change), here)));
 		}
 		loans
 	}
 
-	/// The local whose slice an observer follows: it reads the bounds there, and a task has its own.
-	fn bounds(&self, place: &Place) -> Option<Spot> {
-		let is_slice = self.code.is_slice(place);
-		is_slice.then(|| Spot::whole(Root::Local(place.local)))
+	/// The task or the observer uses this part of a place that the code gives.
+	fn lend_part(
+		&mut self,
+		here: Point,
+		place: &Place,
+		part: Spot,
+		access: Access,
+		state: &State,
+		loans: &mut Loans,
+	) {
+		let part = match access {
+			Access::Follow if self.code.is_computed(&part) => part.content(),
+			_ => part,
+		};
+		let others = match access {
+			// It reads the bounds of a slice in the local that has them. A task has its own.
+			Access::Follow if self.code.is_slice(place) => {
+				vec![Spot::whole(Root::Local(place.local))]
+			}
+			Access::Follow | Access::Rewrite => Vec::new(),
+			Access::Read | Access::Change => self.sources(part.root, state),
+		};
+		for spot in iter::once(part).chain(others) {
+			self.share(here, &spot, access);
+			loans.insert(Loan::given(spot, access), here);
+		}
 	}
 
 	/// The task or the observer can call the function: it uses the places that the function
@@ -69,20 +88,13 @@ impl<'ir> Walk<'_, 'ir> {
 				let holds = (!is_borrowed, is_followed);
 				loans.extend(self.lend_closure(here, inner, holds, state));
 			} else if is_borrowed {
-				let changes = match is_followed {
-					true => Changes::Followed,
-					false => Changes::Of(id, position),
-				};
-				loans.extend(self.lend(here, capture, changes, state));
+				let used = (is_followed, Changes::Of(id, position));
+				loans.extend(self.lend(here, capture, used, state));
 			}
 		}
 		if !captures.is_empty() && !is_owned {
 			let operand = Operand::Place(local.into());
-			let changes = match is_followed {
-				true => Changes::Followed,
-				false => Changes::None,
-			};
-			loans.extend(self.lend(here, &operand, changes, state));
+			loans.extend(self.lend(here, &operand, (is_followed, Changes::None), state));
 		}
 		let captures: Vec<_> = captures.iter().collect();
 		let summaries = self.summaries;
@@ -125,7 +137,7 @@ impl<'ir> Walk<'_, 'ir> {
 		};
 		let argument = *arguments.get(parameter.index())?;
 		if let Some(closure) = argument.place().and_then(|place| self.code.closure(place)) {
-			let holds = (false, access == Access::Follow);
+			let holds = (false, access.is_observer());
 			return Some(self.lend_closure(here, closure, holds, state));
 		}
 		let expected = &self
@@ -151,17 +163,8 @@ impl<'ir> Walk<'_, 'ir> {
 				});
 				continue;
 			}
-			let given_spot = self.code.given(place, expected).join(spot);
-			self.share(here, &given_spot, access);
-			let bounds = (access == Access::Follow).then(|| self.bounds(place));
-			for spot in iter::once(given_spot).chain(bounds.flatten()) {
-				let loan = Loan::Place {
-					spot,
-					access,
-					by_name: false,
-				};
-				loans.insert(loan, here);
-			}
+			let part = self.part(callee, self.code.given(place, expected), spot);
+			self.lend_part(here, place, part, access, state, &mut loans);
 		}
 		Some(loans)
 	}
@@ -169,7 +172,7 @@ impl<'ir> Walk<'_, 'ir> {
 	/// Finds a value of a module that a task is given. Whether other tasks can change it is known
 	/// once every function is.
 	fn share(&mut self, here: Point, spot: &Spot, access: Access) {
-		if access != Access::Follow && self.code.module(spot.root).is_some() {
+		if !access.is_observer() && self.code.module(spot.root).is_some() {
 			self.refusals.push(Refusal {
 				problem: Problem::Shared,
 				point: here,
@@ -209,8 +212,8 @@ impl<'ir> Walk<'_, 'ir> {
 					Loans::new()
 				}
 				_ => {
-					let changes = Changes::Of(start.function, position);
-					self.lend(here, argument, changes, state)
+					let used = (false, Changes::Of(start.function, position));
+					self.lend(here, argument, used, state)
 				}
 			});
 		}
@@ -305,7 +308,7 @@ impl<'ir> Walk<'_, 'ir> {
 				self.release(receiver, state);
 				// The task has ended: its places are free again, except those of its result.
 				if !gives_task {
-					let is_free = |loan: &Loan| matches!(loan, Loan::Place { access, .. } if *access != Access::Follow);
+					let is_free = |loan: &Loan| matches!(loan, Loan::Place { access, .. } if !access.is_observer());
 					loans.retain(|loan, _| !is_free(loan));
 				}
 				loans
@@ -314,12 +317,24 @@ impl<'ir> Walk<'_, 'ir> {
 		}
 	}
 
-	/// The observer owns its code. That of a derived value stores the value beside the observer.
+	/// The observer owns its code. That of a derived value stores the value beside the observer. Each
+	/// run of a block can leave again elsewhere what the first one leaves.
 	fn observe(&mut self, here: Point, observer: &Place, code: &Operand, state: &mut State) {
 		let holder = self.code.spot(observer).root;
-		let code = code.place().and_then(|place| self.code.closure(place));
-		let code = code.expect("an observer runs a function of the program");
-		let mut loans = self.lend_closure(here, code, (true, true), state);
+		let closure = code.place().and_then(|place| self.code.closure(place));
+		let closure = closure.expect("an observer runs a function of the program");
+		let mut loans = self.lend_closure(here, closure, (true, true), state);
+		loans.extend(self.callback(here, code, state));
+		let read = self.summaries[closure.1.0.index()].reads.iter();
+		let read = read.map(|&module| Spot::whole(self.code.root(Root::Module(module))));
+		loans.extend(read.map(|spot| {
+			let loan = Loan::Place {
+				spot,
+				access: Access::Follow,
+				by_name: true,
+			};
+			(loan, here)
+		}));
 		loans.retain(|loan, _| !matches!(loan, Loan::Place { spot, .. } if spot.root == holder));
 		self.keep(here, Destination::Holder(Some(holder)), loans, state);
 	}
@@ -344,19 +359,28 @@ impl<'ir> Walk<'_, 'ir> {
 		loans
 	}
 
-	/// A function given to a call can run during it.
-	fn callback(&mut self, here: Point, argument: &Operand, state: &mut State) {
+	/// A function given to a call can run during it. Gives the loans of what it leaves somewhere.
+	fn callback(&mut self, here: Point, argument: &Operand, state: &mut State) -> Loans {
+		let mut left = Loans::new();
 		if let Some((_, (id, captures))) = argument.place().and_then(|p| self.code.closure(p)) {
 			let captures: Vec<_> = captures.iter().collect();
-			self.kept(here, id, &captures, state);
+			left = self.kept(here, id, &captures, state);
 			for capture in captures {
-				self.callback(here, capture, state);
+				left.extend(self.callback(here, capture, state));
 			}
 		}
+		left
 	}
 
-	/// Adds the handles that the callee leaves somewhere.
-	fn kept(&mut self, here: Point, id: FunctionId, arguments: &[&Operand], state: &mut State) {
+	/// Adds the handles that the callee leaves somewhere, and gives their loans.
+	fn kept(
+		&mut self,
+		here: Point,
+		id: FunctionId,
+		arguments: &[&Operand],
+		state: &mut State,
+	) -> Loans {
+		let mut left = Loans::new();
 		let summaries = self.summaries;
 		for (kept, loans) in &summaries[id.index()].kept {
 			let (holder, is_known) = match kept {
@@ -371,6 +395,7 @@ impl<'ir> Walk<'_, 'ir> {
 			for loan in loans {
 				match (self.translate(here, loan, id, arguments, state), loan) {
 					(Some(loans), _) => {
+						left.extend(loans.clone());
 						self.keep(here, Destination::Holder(holder), loans, state);
 					}
 					// The code that gives both to an unknown function counts on it.
@@ -379,6 +404,7 @@ impl<'ir> Walk<'_, 'ir> {
 				}
 			}
 		}
+		left
 	}
 
 	/// Refuses to use as a value a function that leaves in a parameter an observer of this same
@@ -425,10 +451,7 @@ impl<'ir> Walk<'_, 'ir> {
 		let gives_handle = holders.iter().any(|ty| handles(ty) > 0);
 		let is_followed = !holders.iter().any(|ty| ty.holds_task());
 		let mut loans = Loans::new();
-		let used = match is_followed {
-			true => Changes::Followed,
-			false => Changes::None,
-		};
+		let used = (is_followed, Changes::None);
 		if gives_handle {
 			loans = self.lend(here, &Operand::Place(function.into()), used, state);
 		}
@@ -441,8 +464,7 @@ impl<'ir> Walk<'_, 'ir> {
 			} else if let Some(closure) = argument.place().and_then(|p| self.code.closure(p)) {
 				loans.extend(self.lend_closure(here, closure, (false, is_followed), state));
 			} else if parameter.ownership == Ownership::Mutable {
-				let changes = if is_followed { used } else { Changes::All };
-				loans.extend(self.lend(here, argument, changes, state));
+				loans.extend(self.lend(here, argument, (is_followed, Changes::All), state));
 			} else if !parameter.value_type.is_scalar() {
 				loans.extend(self.lend(here, argument, used, state));
 			}
@@ -453,12 +475,12 @@ impl<'ir> Walk<'_, 'ir> {
 				&& let Some(place) = argument.place()
 				&& self.place_handles(place) > 0
 			{
-				let holder = self.code.spot(place).root;
+				let own = self.code.spot(place);
 				let mut kept = loans.clone();
 				kept.retain(
-					|loan, _| !matches!(loan, Loan::Place { spot, .. } if spot.root == holder),
+					|loan, _| !matches!(loan, Loan::Place { spot, .. } if spot.overlaps(&own)),
 				);
-				self.keep(here, Destination::Holder(Some(holder)), kept, state);
+				self.keep(here, Destination::Holder(Some(own.root)), kept, state);
 			}
 		}
 		loans

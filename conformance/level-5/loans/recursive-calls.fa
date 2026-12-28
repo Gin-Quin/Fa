@@ -1,0 +1,33 @@
+-- A task beside recursive functions whose calls go deeper into a value.
+type Node = { label: Integer, children: Array<Node> }
+function increment = (node: Node) mutates node => {
+	node.label += 1
+	for child in node.children { increment(child) }
+}
+function deepest = (node: Node): Integer => {
+	if node.children.length is 0 { return node.label }
+	deepest(node.children[0])
+}
+function isEven = (node: Node): Boolean =>
+	if node.children.length is 0 { true } else { isOdd(node.children[0]) }
+function isOdd = (node: Node): Boolean =>
+	if node.children.length is 0 { false } else { isEven(node.children[0]) }
+async function total = (node: Node): Integer => {
+	await Task.yield()
+	mutable sum = node.label
+	for child in node.children { sum += await total(child) }
+	sum
+}
+mutable tree = Node {
+	label = 1
+	children = [{ label = 2, children = [{ label = 3, children = [] }] }]
+}
+increment(tree)
+let task = start total(tree)
+console.log(deepest(tree), isEven(tree), isOdd(tree))
+console.log(await task)
+increment(tree)
+console.log(await total(tree))
+-- prints: 4 true false
+-- prints: 9
+-- prints: 12

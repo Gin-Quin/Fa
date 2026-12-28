@@ -24,6 +24,18 @@ async function started = () => {
 	let _kept = await task
 	count += 1
 }
+async function later = (create: (index: Integer) => Subscription): Subscription => {
+	await Task.yield()
+	create(9)
+}
+async function given = () => {
+	state count = 0
+	function create = (index: Integer): Subscription => watch { console.log(index, count) }
+	let task = start later(create) -- error: REA006
+	let _created = await task
+	count += 1
+}
 let _outlived = outlived()
 await inner()
 await started()
+await given()

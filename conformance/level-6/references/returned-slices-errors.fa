@@ -1,0 +1,43 @@
+-- A slice that a function returns only lasts as long as nothing changes its list. A block or a task
+-- that uses it can't follow it further.
+state round = 0
+function firsts = (rows: Array<String>): Array<String> in rows
+	where rows.length > 1
+=> rows[0..2]
+function relayed = (rows: Array<String>): Array<String> in rows
+	where rows.length > 1
+=> firsts(rows)
+function follow = (items: Array<String>): Subscription => watch { console.log(round, items) }
+async function later = (items: Array<String>): Subscription => {
+	await Task.yield()
+	watch { console.log(round, items) }
+}
+function named = () => {
+	state rows = ["a", "b", "c"]
+	use part = firsts(rows)
+	let _block = follow(part) -- error: REA006
+	rows = []
+}
+function twice = () => {
+	state rows = ["a", "b", "c"]
+	use part = relayed(rows)
+	let _block = follow(part) -- error: REA006
+	rows = []
+}
+function unnamed = () mutates round => {
+	state rows = ["a", "b", "c"]
+	let _block = follow(firsts(rows)) -- error: REA006
+	round += 1
+}
+async function outlived = (rows: Array<String>) => {
+	mutable kept: Array<Subscription> = []
+	if rows.length > 1 {
+		use part = firsts(rows)
+		kept.push(await later(part)) -- error: REA006
+	}
+	await Task.yield()
+}
+named()
+twice()
+unnamed()
+await outlived(["a", "b"])

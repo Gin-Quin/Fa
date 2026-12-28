@@ -2,6 +2,7 @@
 -- can't follow it, and a task that uses it needs the values that it reads.
 type Row = { name: String }
 function follow = (items: Array<Integer>): Subscription => watch { console.log(items) }
+function optional = (items: Array<Integer>?): Subscription => watch { console.log(items) }
 function name = (row: Row): Subscription => watch { console.log(row.name) }
 async function show = (items: Array<Integer>) => {
 	await Task.yield()
@@ -20,6 +21,8 @@ function parts = () => {
 	if chosen is not none {
 		let _value = name(chosen) -- error: REA006
 	}
+	derived copied: Array<Integer>? = if count > 0 { [count] } else { none }
+	let _optional = optional(copied) -- error: REA006
 	count += 1
 }
 async function given = () => {

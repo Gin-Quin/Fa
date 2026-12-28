@@ -1,0 +1,51 @@
+-- A block can run at each wait: it can't change what a task uses, whichever comes first and
+-- whichever function starts the task.
+async function show = (items: Array<String>) => {
+	await Task.yield()
+	console.log(items)
+}
+function begin = (items: Array<String>): Task<Void> => start show(items)
+async function blockFirst = () => {
+	state go = 0
+	state items = ["a"]
+	watch { if go > 0 { items.clear() } }
+	let task = begin(items) -- error: REF013
+	go = 1
+	await task
+}
+async function taskFirst = () => {
+	state go = 0
+	state items = ["a"]
+	let task = start show(items)
+	watch { if go > 0 { items.clear() } } -- error: REF013
+	go = 1
+	await task
+}
+async function betweenBlocks = () => {
+	state go = 0
+	state items = ["a"]
+	mutable kept: Array<Task<Void>> = []
+	watch { if go > 0 { items.clear() } }
+	watch { if kept.length is 0 { kept.push(start show(items)) } } -- error: REF013
+	go = 1
+	await Task.yield()
+}
+async function ended = () => {
+	state go = 0
+	state items = ["a"]
+	do {
+		let block = watch { if go > 0 { items.push("b") } }
+		go = 1
+		await Task.yield()
+		block.stop()
+	}
+	await begin(items)
+	let task = start show(copy items)
+	watch { if go > 1 { items.clear() } }
+	go = 2
+	await task
+}
+await blockFirst()
+await taskFirst()
+await betweenBlocks()
+await ended()

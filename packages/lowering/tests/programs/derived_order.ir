@@ -19,11 +19,11 @@ function %init(): Int53 {
 	return 1
 }
 
-function %cleanup(value: { value: Int53?, observer: Observer }): Void {
-	finalize(value.observer, %cleanup.1)
+function %cleanup(value: { value: Int53?, watch: Observer }): Void {
+	finalize(value.watch, %cleanup.1)
 }
 
-function %derived(mut double: { value: Int53?, observer: Observer }): Boolean {
+function %derived(mut double: { value: Int53?, watch: Observer }): Boolean {
 	mut %0: Int53 = module 0
 	mut %4: Source = module 1
 	read(%4)
@@ -43,15 +43,15 @@ function %entry(): Void {
 	expose count as module 0
 	expose %count as module 1
 	local %0: Observer = observer()
-	local double: { value: Int53?, observer: Observer } = record(none, move(%0))
+	local double: { value: Int53?, watch: Observer } = record(none, move(%0))
 	defer_drop(double, %cleanup)
 	local %1: Function<(): Boolean> = closure %derived(borrow(double))
-	call observer.derive(double.observer, move(%1))
-	call observer.refresh(double.observer)
+	call observer.derive(double.watch, move(%1))
+	call observer.refresh(double.watch)
 	local %2: Int53 = double.value
 	local %3: Int53 = call raise()
 	local %4: Int53 = add(%2, %3) or stop "Integer" at 8:13
-	call observer.refresh(double.observer)
+	call observer.refresh(double.watch)
 	local %5: Int53 = double.value
 	local %6: Int53 = call raise()
 	call console.log(%4, %5, %6)

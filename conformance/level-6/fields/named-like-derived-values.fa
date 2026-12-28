@@ -1,0 +1,40 @@
+-- An object that keeps a value beside a subscription is an object like any other.
+type Kept = { value: Array<Integer>, observer: Subscription }
+type Choice = { value: Array<Integer>?, watched: Subscription }
+async function change = (items: Array<Integer>) mutates items => {
+	await Task.yield()
+	items.push(4)
+}
+async function moved = () => {
+	state items = [1]
+	mutable kept = Kept { value = [1, 2], observer = watch { console.log("items {items}") } }
+	kept.value.push(3)
+	let task = start change(items)
+	let owner = kept
+	console.log(owner.value)
+	await task
+	await Task.yield()
+	owner.observer.stop()
+	items.push(5)
+	await Task.yield()
+}
+async function followed = () => {
+	state round = 0
+	state kept = Choice { value = [1, 2], watched = watch { console.log("round {round}") } }
+	derived total = if kept.value is not none { kept.value.length } else { 0 }
+	watch { console.log("value {kept.value} {total}") }
+	round += 1
+	kept.value = none
+	await Task.yield()
+	kept.watched = watch { console.log("again {round}") }
+}
+await moved()
+await followed()
+-- prints: items [1]
+-- prints: [1, 2, 3]
+-- prints: items [1, 4]
+-- prints: round 0
+-- prints: value [1, 2] 2
+-- prints: round 1
+-- prints: value none 0
+-- prints: again 1

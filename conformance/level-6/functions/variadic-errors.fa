@@ -18,4 +18,8 @@ async function run = () => {
 	await pushEach(plain)
 	await pushEach(numbers, plain) -- error: REF013
 }
+state counts = [1]
+state others = [2]
+watch { console.log(counts) }
 await run()
+await pushEach(counts, others) -- error: REF013

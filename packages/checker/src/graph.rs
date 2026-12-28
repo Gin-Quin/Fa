@@ -189,7 +189,7 @@ impl Checker<'_> {
 
 	/// Finds the functions that call themselves, directly or through others.
 	pub(crate) fn find_cycles(&mut self) {
-		self.cycles = cycles(&self.graph);
+		self.cycles = cycles(self.graph.len(), |function| &self.graph[function].named).0;
 	}
 
 	/// Whether calls lead from each of these functions to the other one.
@@ -198,18 +198,24 @@ impl Checker<'_> {
 	}
 }
 
-/// The cycle that holds each function, named by one of its members. Tarjan's algorithm: one
-/// walk, whose path is a list so that a long chain of calls needs no deep recursion.
-fn cycles(graph: &[Node]) -> Vec<Option<usize>> {
-	let mut cycles = vec![None; graph.len()];
+/// The cycle that holds each of these functions, named by one of its members, when `calls` gives the
+/// functions that one of them names. Then all the functions, each one after those that it names,
+/// except in a cycle. Tarjan's algorithm: one walk, whose path is a list so that a long chain of
+/// calls needs no deep recursion.
+pub fn cycles<'calls>(
+	count: usize,
+	calls: impl Fn(usize) -> &'calls [usize],
+) -> (Vec<Option<usize>>, Vec<usize>) {
+	let mut order = Vec::with_capacity(count);
+	let mut cycles = vec![None; count];
 	// The rank of each function in the walk, from 1, and the lowest one that its calls reach.
-	let mut ranks = vec![0; graph.len()];
-	let mut lowest = vec![0; graph.len()];
+	let mut ranks = vec![0; count];
+	let mut lowest = vec![0; count];
 	let mut visited = 0;
 	// The functions whose cycle is not known yet, in the order of the walk.
 	let mut open = Vec::new();
-	let mut is_open = vec![false; graph.len()];
-	for start in 0..graph.len() {
+	let mut is_open = vec![false; count];
+	for start in 0..count {
 		let mut path = Vec::new();
 		let mut entered = (ranks[start] == 0).then_some(start);
 		loop {
@@ -218,13 +224,13 @@ fn cycles(graph: &[Node]) -> Vec<Option<usize>> {
 				(ranks[function], lowest[function]) = (visited, visited);
 				open.push(function);
 				is_open[function] = true;
-				path.push((function, graph[function].named.iter()));
+				path.push((function, calls(function).iter()));
 			}
-			let Some((function, calls)) = path.last_mut() else {
+			let Some((function, called)) = path.last_mut() else {
 				break;
 			};
 			let function = *function;
-			if let Some(&called) = calls.next() {
+			if let Some(&called) = called.next() {
 				if ranks[called] == 0 {
 					entered = Some(called);
 				} else if is_open[called] {
@@ -239,20 +245,21 @@ fn cycles(graph: &[Node]) -> Vec<Option<usize>> {
 			if lowest[function] == ranks[function] {
 				let first = open.iter().rposition(|&member| member == function);
 				let members = open.split_off(first.expect("the walk entered it"));
-				let is_cycle = members.len() > 1 || graph[function].named.contains(&function);
-				for member in members {
+				let is_cycle = members.len() > 1 || calls(function).contains(&function);
+				for member in members.into_iter().rev() {
+					order.push(member);
 					is_open[member] = false;
 					cycles[member] = is_cycle.then_some(function);
 				}
 			}
 		}
 	}
-	cycles
+	(cycles, order)
 }
 
 #[cfg(test)]
 mod tests {
-	use super::{Node, cycles};
+	use super::cycles;
 
 	#[test]
 	fn each_function_knows_its_cycle() {
@@ -266,24 +273,21 @@ mod tests {
 			vec![7, 3],
 			vec![5],
 		];
-		let graph = calls.map(|named| Node {
-			named,
-			..Node::default()
-		});
-		let [.., a, b, c, d] = cycles(&graph)[..] else {
+		let (cycles, order) = cycles(calls.len(), |function| &calls[function]);
+		let [.., a, b, c, d] = cycles[..] else {
 			panic!()
 		};
-		assert_eq!(cycles(&graph)[..4], [None, Some(1), Some(1), None]);
+		assert_eq!(cycles[..4], [None, Some(1), Some(1), None]);
 		assert_eq!([a, b, c, d], [Some(4), Some(5), Some(5), Some(5)]);
+		assert_eq!(order, [3, 2, 1, 4, 0, 7, 6, 5]);
 	}
 
 	#[test]
 	fn a_long_chain_does_not_recurse() {
-		let next = |function: usize| Node {
-			named: vec![(function + 1) % 100_000],
-			..Node::default()
-		};
-		let graph: Vec<_> = (0..100_000).map(next).collect();
-		assert!(cycles(&graph).iter().all(|&cycle| cycle == Some(0)));
+		let calls: Vec<_> = (0..100_000)
+			.map(|function| [(function + 1) % 100_000])
+			.collect();
+		let (cycles, _) = cycles(calls.len(), |function| &calls[function]);
+		assert!(cycles.iter().all(|&cycle| cycle == Some(0)));
 	}
 }

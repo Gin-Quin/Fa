@@ -364,8 +364,8 @@ The [builder](../packages/lowering/src/observers.rs) writes the code of an obser
 | Source | IR |
 | --- | --- |
 | `watch { … }` | `local %0: Observer = observer()`, the closure of the block, then `call observer.watch(%0, move %1)`. The scope around the statement owns `%0`. |
-| `derived total = …` | A record `{ value: none, observer: observer() }`, then `call observer.derive(total.observer, move %1)`. The closure also borrows the record, where it stores the value. |
-| A read of `total` | `call observer.refresh(total.observer)`, then the place `total.value`. Two refreshes in a row are one. |
+| `derived total = …` | A record `{ value: none, watch: observer() }`, then `call observer.derive(total.watch, move %1)`. The closure also borrows the record, where it stores the value. The later passes know a derived value by the field `watch`: this name is a keyword, so no object of a program has it. |
+| A read of `total` | `call observer.refresh(total.watch)`, then the place `total.value`. Two refreshes in a row are one. |
 | `subscription.stop()` | A block that takes the subscription and ends |
 
 The checker has marked the captures. One written as a copy enters the closure as a value, and any other is a borrow of the place, whatever its type. A local function that an observer calls follows the same rule for its own captures, so both read the same place.
@@ -420,15 +420,18 @@ A task uses the places that its start lent to it until it ends. An observer does
 | Changes it | Refused (`REF013`) | Accepted: this is what an observer waits for. Refused if the change can [take the followed part away](#parts-that-go-away) (`REA006`) |
 | Moves it | Refused (`REF013`) | Refused (`MEM002`), except in a `return`, which ends the observer first |
 | Leaves its scope | Refused if the task can last longer (`CONC018`) | Refused if the observer can last longer (`REA006`) |
+| Gives it to a task | Refused if one of the tasks changes it (`REF013`) | [Refused if the observer changes it](../conformance/level-6/watch/changes-what-a-task-uses-errors.fa) (`REF013`), because it can run at any wait |
 
 - **The state** before each statement gives, for each owner, the loans of the tasks that it can hold. A loan is a place with its fields, whether the task changes it, and the statement where it began. A task moves with its loans. A record or a collection adds up those of its parts.
 - **A task ends** when its owner is dropped or replaced, or when the code awaits or cancels it. A place that can hold several tasks keeps the loans of all of them, because one end does not say which task it was.
-- **A summary** describes each function to its callers: which arguments the tasks of its result use, which ones it leaves in a parameter or in a module value, and what it changes. The pass goes over the functions in rounds until no summary grows, so recursive functions need no declaration. Each round only takes those that name a function whose summary has grown.
-- **An unknown function**, called through a value, can keep every task that it receives and lend every argument to the task that it gives. When its result holds observers and no task, these follow the arguments instead.
+- **A summary** describes each function to its callers: which arguments the tasks of its result use, which ones it leaves in a parameter or in a module value, and what it changes. The pass takes the called functions first, then again those that name a function whose summary has grown. A program without recursion needs one round, and recursive functions need no declaration. Functions that call each other could go one step deeper into a value [at each round](../conformance/level-6/functions/recursive-values.fa): in such a [cycle of calls](../packages/checker/src/graph.rs), the pass knows the root of a place and no longer which part of it.
+- **An unknown function**, called through a value, can keep every task that it receives and lend every argument to the task that it gives. When its result holds observers and no task, these follow the arguments instead. It can also keep them in one of its arguments, even [beside a part of the same value](../conformance/level-6/functions/unknown-functions-errors.fa).
 - **A module value that a call gives to a task** can change under the other tasks, which this function does not see. The pass refuses it (`REF013`) when any function changes the value, once every summary is known. The entry runs once, so its own changes follow the order of its statements and only count for the functions.
 - **Two tasks can read the same place.** Two tasks that change it conflict, and so does one that changes what the other reads. The values of the modules that both change by name are the exception: each turn sees the current value.
 
-The points above hold for an observer too: its subscription is its owner, and the end of the subscription frees the places. A call that converts an argument to another type lends a copy that ends with the statement, so a function that gives back an observer of this argument is refused (`REA006`). So does a call that gathers arguments: the native code copies them into an array, and back into their places at the end of the call. A function that waits and changes these items is therefore refused when an observer [follows one of them](../conformance/level-6/functions/variadic-errors.fa) (`REF013`), because the observer would read the old value of the place meanwhile.
+The points above hold for an observer too: its subscription is its owner, and the end of the subscription frees the places. A run can also [keep a subscription or a task elsewhere](../conformance/level-6/subscriptions/kept-by-blocks.fa), in a place around the block. The pass applies this where the block is declared, as for a call. What the block leaves then counts as long as the block exists, because each run can leave it again.
+
+A call that converts an argument to another type lends a copy that ends with the statement, so a function that gives back an observer of this argument is refused (`REA006`). So does a call that gathers arguments: the native code copies them into an array, and back into their places at the end of the call. A function that waits and changes these items is therefore refused when an observer [follows one of them](../conformance/level-6/functions/variadic-errors.fa) (`REF013`), because the observer would read the old value of the place meanwhile.
 
 The pass also follows the functions given to a parameter that [declares no error](intermediate-representation.md#24-operands-and-constants). A failure crosses the functions in between and arrives at the call that gave the function, but a task has no such call. So a function that can fail is refused where [a task could call it](../packages/lowering/src/ownership/loans/callbacks.rs) (`E-ERR-3`).
 
@@ -438,10 +441,10 @@ The errors stand at the statement that conflicts, with a note at the start of th
 
 An observer kept after a call can follow a part of a place. A loan has the path of this part: its fields, and a step that stands for an item or for the value of an optional or of another union. A change above such a step can destroy the part while the place stays, as `rows.clear()` does with `rows[0]`. The pass [refuses the observer](../conformance/level-6/references/removed-parts-errors.fa) (`REA006`) when the function makes such a change, or when any function does for a module value. A change inside the part [stays accepted](../conformance/level-6/references/kept-parts.fa), such as `rows[0].name = "new"`.
 
-- **A slice** has its bounds in the local that names it, so an observer that follows a slice can't outlive this local.
+- **A slice** has its bounds in the local that names it, so an observer that follows a slice can't outlive this local. A function that returns a slice of its parameter gives [such a local to its caller](../conformance/level-6/references/returned-slices-errors.fa).
 - **A derived value** has a new value after each change of what it reads. An observer can't follow the present one (`REA006`).
 
-Code that uses a derived value with its observer can compute it again, so it also reads the sources of this value. A task that receives or captures a derived value [needs these sources](../conformance/level-6/derived/given-to-functions-errors.fa) until it ends, and nobody else can use the derived value while a task changes one of them (`REF013`).
+Code that uses a derived value with its observer can compute it again, so it also reads the sources of this value. A task that receives or captures a derived value [needs these sources](../conformance/level-6/derived/given-to-functions-errors.fa) until it ends, whichever [function starts the task](../conformance/level-6/derived/relayed-to-tasks-errors.fa), and nobody else can use the derived value while a task changes one of them (`REF013`).
 
 ### Reactivity pass
 

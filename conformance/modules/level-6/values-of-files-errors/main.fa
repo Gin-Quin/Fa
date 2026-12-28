@@ -1,0 +1,9 @@
+-- The rules about the reactive values of a file count what the functions of the other files do.
+use { begin, clear, first } = folder.store
+state mine = ["a", "bb"]
+derived shown = mine.filter((word) => word.length > 1)
+let _first = first() -- error: REA006
+clear()
+let task = begin(shown)
+mine.push("cc") -- error: REF013
+await task

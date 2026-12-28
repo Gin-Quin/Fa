@@ -219,6 +219,10 @@ pub struct Local {
 	pub value_type: Type,
 }
 
+/// The field that holds the observer of a derived value. The name is a keyword, so no object that the
+/// source writes has it.
+pub const OBSERVER_FIELD: &str = "watch";
+
 impl Local {
 	/// Whether the code receives the place of this input: its value alone would not do.
 	pub fn is_place(&self) -> bool {

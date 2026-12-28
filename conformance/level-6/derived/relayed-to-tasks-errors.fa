@@ -1,0 +1,65 @@
+-- A task that uses a derived value uses what this value reads, whichever function starts the task.
+type Row = { items: Array<String>, name: String }
+async function show = (items: Array<String>) => {
+	await Task.yield()
+	console.log(items)
+}
+function begin = (items: Array<String>): Task<Void> => start show(items)
+function beginRow = (row: Row): Task<Void> => start show(row.items)
+function add = (tasks: Array<Task<Void>>, items: Array<String>) mutates tasks => {
+	tasks.push(start show(items))
+}
+state shared = ["shared"]
+derived long = shared.filter((name) => name.length > 2)
+async function returned = () => {
+	state names = ["one", "b"]
+	derived chosen = names.filter((name) => name.length > 2)
+	let task = begin(chosen)
+	names.push("three") -- error: REF013
+	await task
+}
+async function chained = () => {
+	state names = ["one", "b"]
+	derived row = Row { items = copy names, name = "row" }
+	derived second = Row { items = copy row.items, name = "second" }
+	let task = beginRow(second)
+	names.push("three") -- error: REF013
+	await task
+}
+async function kept = () => {
+	state names = ["one", "b"]
+	derived chosen = names.filter((name) => name.length > 2)
+	mutable tasks: Array<Task<Void>> = []
+	add(tasks, chosen)
+	names.push("three") -- error: REF013
+	console.log(tasks.length)
+}
+async function captured = (names: Array<String>) mutates names => {
+	derived chosen = names.filter((name) => name.length > 2)
+	function beginChosen = (): Task<Void> => start show(chosen)
+	let task = beginChosen()
+	names.push("three") -- error: REF013
+	await task
+}
+async function ended = () => {
+	state names = ["one", "b"]
+	derived chosen = names.filter((name) => name.length > 2)
+	await begin(chosen)
+	names.push("three")
+	let copied = copy chosen
+	let task = begin(copied)
+	names.push("four")
+	await task
+}
+await returned()
+await chained()
+await kept()
+mutable given = ["one"]
+await captured(given)
+await ended()
+let task = start show(long)
+shared.push("direct") -- error: REF013
+await task
+let relayed = begin(long)
+shared.push("relayed") -- error: REF013
+await relayed

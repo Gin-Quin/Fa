@@ -390,6 +390,14 @@ The same holds for a part of a place. A block kept after a call can follow an it
 
 A local function that leaves a block receives the place of each number that the block follows, as it does for a collection. The reader of `watch { console.log(count) }` expects the block to follow `count`, wherever this block is written.
 
+### A task does not use a value that a block can change
+
+Lead, 2026-12-28.
+
+A pending block runs when the code waits, and a task can wait anywhere. If the block changes a value that the task uses, the function of the task sees one of its parameters change with nothing written in its code. So this is an error as long as both exist (`REF013`), whichever comes first and whichever function starts the task. The task takes a copy.
+
+A value of a module that the function reads by its name stays possible: the function knows there that other code can change it, and checks it again after each wait.
+
 ### Refuse effects that run at the end of a scope without a trace
 
 Lead, 2026-12-28.

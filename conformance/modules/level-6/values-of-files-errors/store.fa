@@ -1,0 +1,11 @@
+state rows = [["a"], ["b"]]
+function follow = (items: Array<String>): Subscription => watch { console.log(items) }
+async function print = (items: Array<String>) => {
+	await Task.yield()
+	console.log(items)
+}
+export namespace = {
+	function first = (): Subscription? => if rows.length > 0 { follow(rows[0]) } else { none } -- error: REA006
+	function clear = () mutates rows => rows.clear()
+	function begin = (items: Array<String>): Task<Void> => start print(items)
+}

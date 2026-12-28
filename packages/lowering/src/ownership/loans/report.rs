@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use fa_checker::{Diagnostic, SourceMap, codes};
-use fa_ir::{PathStep, Place};
+use fa_ir::{PathStep, Place, Type};
 
 use super::super::notes::Site;
 use super::super::places;
@@ -27,7 +27,7 @@ pub(super) fn errors(
 		};
 		for refusal in refusals {
 			let error = error(codes, code, refusal, sites, map);
-			if seen.insert((error.span.start, error.span.end, error.code)) {
+			if seen.insert((error.span.start, error.code)) {
 				errors.push(error);
 			}
 		}
@@ -54,6 +54,8 @@ fn error(
 	let name = refusal.spot.as_ref().map(|spot| name(codes, code, spot));
 	let name = name.filter(|name| name != places::UNNAMED);
 	let place = name.map(|name| format!("`{name}`"));
+	let temporary = refusal.spot.as_ref().map(|spot| temporary(code, spot));
+	let temporary = temporary.unwrap_or(Temporary::Value);
 	let is_followed = refusal.access == Access::Follow;
 	let observation = code.flow.steps[refusal.began].observation();
 	let is_derived = observation.is_some_and(|observation| observation.is_derived);
@@ -85,9 +87,17 @@ fn error(
 				Some(place) => format!(
 					"This {observer} reads {place}, which can end before it. Declare {place} before the place that keeps the subscription"
 				),
-				None => format!(
-					"This {observer} reads a value that ends with the statement. Declare the value first with `let`"
-				),
+				None => match temporary {
+					Temporary::Function => format!(
+						"This {observer} comes from a function that is only lent to a call. Create it where you keep it"
+					),
+					Temporary::Slice => format!(
+						"This {observer} reads a slice that ends with the statement. Name the slice first with `use`"
+					),
+					Temporary::Value => format!(
+						"This {observer} reads a value that ends with the statement. Declare the value first with `let`"
+					),
+				},
 			};
 			(codes::OBSERVER_ESCAPE, message)
 		}
@@ -106,6 +116,13 @@ fn error(
 				),
 			};
 			(codes::OBSERVER_ESCAPE, message)
+		}
+		Problem::Rewritten => {
+			let place = place.unwrap_or("this value".to_owned());
+			let message = format!(
+				"The `watch` block of line {line} could change {place} while a task uses it. Give a copy (`copy value`) to the task"
+			);
+			(codes::ARGUMENT_ALIAS, message)
 		}
 		Problem::Used => {
 			let place = place.unwrap_or("This value".to_owned());
@@ -126,7 +143,11 @@ fn error(
 				Some(place) => format!(
 					"The task uses {place}, which can end before it. Declare {place} before the place that keeps the task"
 				),
-				None => "The task uses a value that ends with this statement. Declare the value first with `let`".to_owned(),
+				None => match temporary {
+					Temporary::Function => "The task calls a function that ends with this statement. Start a function declared outside, or await the call",
+					_ => "The task uses a value that ends with this statement. Declare the value first with `let`",
+				}
+				.to_owned(),
 			};
 			(codes::TASK_ESCAPE, message)
 		}
@@ -176,6 +197,7 @@ fn error(
 		Problem::Used if is_followed => (used, began, "It reads the value here"),
 		Problem::Outlived if is_followed => (began, used, "Its subscription leaves here"),
 		Problem::Removed => (began, used, "This changes the value"),
+		Problem::Rewritten => (used, began, "The block is here"),
 		Problem::Used
 		| Problem::Converted
 		| Problem::Failing
@@ -189,6 +211,22 @@ fn error(
 		return error;
 	}
 	error.with_related(other, label)
+}
+
+/// What a place without a name holds.
+enum Temporary {
+	Function,
+	Slice,
+	Value,
+}
+
+fn temporary(code: &Code<'_>, spot: &Spot) -> Temporary {
+	let is_slice = matches!(spot.root, Root::Local(local) if code.is_slice(&local.into()));
+	match code.root_type(spot.root) {
+		Type::Function(_) => Temporary::Function,
+		_ if is_slice => Temporary::Slice,
+		_ => Temporary::Value,
+	}
 }
 
 fn is_parameter(code: &Code<'_>, refusal: &Refusal) -> bool {

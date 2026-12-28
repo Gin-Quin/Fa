@@ -1,0 +1,39 @@
+-- The blocks and the recursive functions that go deeper into the same tree.
+type Todo = { name: String, state done: Boolean, state children: Array<Todo> }
+function finish = (todo: Todo) mutates todo => {
+	todo.done = true
+	for child in todo.children { finish(child) }
+}
+function count = (todo: Todo): Integer => {
+	mutable sum = if todo.done { 1 } else { 0 }
+	for child in todo.children { sum += count(child) }
+	sum
+}
+function follow = (todo: Todo, depth: Integer): Subscription => {
+	if depth > 0 { return follow(todo, depth - 1) }
+	watch { console.log("{todo.name}: {count(todo)} done") }
+}
+mutable list = Todo {
+	name = "list"
+	done = false
+	children = [
+		{ name = "one", done = false, children = [{ name = "deep", done = false, children = [] }] }
+		{ name = "two", done = true, children = [] }
+	]
+}
+derived done = count(list)
+watch { console.log("whole", done) }
+let block = follow(list, 3)
+finish(list.children[0])
+await Task.yield()
+finish(list)
+await Task.yield()
+block.stop()
+list.children.push(Todo { name = "three", done = true, children = [] })
+-- prints: whole 1
+-- prints: list: 1 done
+-- prints: whole 3
+-- prints: list: 3 done
+-- prints: whole 4
+-- prints: list: 4 done
+-- prints: whole 5

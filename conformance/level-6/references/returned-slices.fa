@@ -1,0 +1,35 @@
+-- A slice that a function returns is a part of the list given to it: a block that reads it follows
+-- the list.
+state rows = ["a", "b", "c"]
+function firsts = (rows: Array<String>): Array<String> in rows
+	where rows.length > 1
+=> rows[0..2]
+function lasts = (rows: Array<String>): Array<String> in rows
+	where rows.length > 1
+=> {
+	use part = rows[1..]
+	part
+}
+function follow = (items: Array<String>): Subscription => watch { console.log("follow {items}") }
+async function show = (items: Array<String>) => {
+	await Task.yield()
+	console.log("show {items}")
+}
+async function local = (names: Array<String>) => {
+	if names.length < 3 { return }
+	use part = firsts(names)
+	let _block = follow(part)
+	let task = start show(part)
+	console.log("local {lasts(names)}")
+	await task
+}
+watch { if rows.length > 1 { console.log("module {firsts(rows)} {lasts(rows)}") } }
+await local(["x", "y", "z"])
+rows.push("d")
+await Task.yield()
+rows.clear()
+-- prints: module ["a", "b"] ["b", "c"]
+-- prints: follow ["x", "y"]
+-- prints: local ["y", "z"]
+-- prints: show ["x", "y"]
+-- prints: module ["a", "b"] ["b", "c", "d"]

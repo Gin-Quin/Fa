@@ -1,9 +1,12 @@
 //! What the loans of tasks and observers need to know about the code of a function: where each
 //! name leads and how long it lasts.
 
+use std::collections::BTreeSet;
+
+use fa_checker::checked::OBSERVER_FIELD;
 use fa_ir::{
-	Block, FunctionId, LocalId, ModuleId, Operand, Ownership, PathStep, Place, Program, Statement,
-	Type, Value,
+	Block, Callee, FunctionId, LocalId, ModuleId, Operand, Ownership, PathStep, Place, Program,
+	Statement, Type, Value,
 };
 use rustc_hash::FxHashMap as HashMap;
 
@@ -66,6 +69,12 @@ impl Spot {
 		!self.is_exact || self.path.contains(&Step::Content)
 	}
 
+	/// What the place holds now: a change of the place takes it away.
+	pub fn content(mut self) -> Self {
+		self.path.extend(self.is_exact.then_some(Step::Content));
+		self
+	}
+
 	/// The part of this place that has the other path from a place of the same type.
 	pub fn join(mut self, part: &Self) -> Self {
 		if self.is_exact {
@@ -75,12 +84,22 @@ impl Spot {
 		self
 	}
 
+	/// The same for a function that calls itself. It can go down a value without end, so nothing says
+	/// which part of the place it is.
+	pub fn join_any(mut self, part: &Self) -> Self {
+		if self.path.is_empty() || part.path.is_empty() {
+			return self.join(part);
+		}
+		self.is_exact = false;
+		self
+	}
+
 	/// This place as the value of another type: a member of the union that it holds, or else a
 	/// value that numbers its fields differently.
 	fn narrow(mut self, from: Option<&Type>, to: &Type) -> Self {
 		if self.is_exact && from != Some(to) {
 			self.is_exact = from.is_some_and(|from| from.alternatives().contains(to));
-			self.path.extend(self.is_exact.then_some(Step::Content));
+			return self.content();
 		}
 		self
 	}
@@ -126,9 +145,11 @@ pub(super) struct Code<'ir> {
 	pub program: &'ir Program,
 	pub function: &'ir fa_ir::Function,
 	pub flow: Flow<'ir>,
+	/// The functions that call each other with this one, when it can call itself.
+	pub cycle: Option<usize>,
 	/// The place that each local names.
 	spots: Vec<Spot>,
-	/// Whether each local names a slice: its bounds are its own.
+	/// Whether each local names or selects a slice. The bounds of one that has a name are its own.
 	slices: Vec<bool>,
 	/// The local of the entry or of a test that holds each value of the modules.
 	exposed: HashMap<ModuleId, LocalId>,
@@ -138,21 +159,29 @@ pub(super) struct Code<'ir> {
 }
 
 impl<'ir> Code<'ir> {
-	pub fn new(program: &'ir Program, function: &'ir fa_ir::Function) -> Self {
+	pub fn new(
+		program: &'ir Program,
+		function: &'ir fa_ir::Function,
+		cycle: Option<usize>,
+	) -> Self {
 		let count = function.locals.len();
 		let own = |local| Spot::whole(Root::Local(LocalId(local as u32)));
 		let mut code = Self {
 			program,
 			function,
 			flow: Flow::new(program, function),
+			cycle,
 			spots: (0..count).map(own).collect(),
-			slices: vec![false; count],
+			slices: (function.locals.iter().enumerate())
+				.map(|(local, declared)| {
+					local < function.parameter_count && selects_items(declared)
+				})
+				.collect(),
 			exposed: HashMap::default(),
 			modules: HashMap::default(),
 			closures: vec![None; count],
 			scopes: vec![Scope::default(); count],
 		};
-		code.follow_names();
 		let end = code.scopes(&function.body, &mut 0);
 		code.scopes[..function.parameter_count].fill(Scope {
 			block: (0, end),
@@ -163,9 +192,23 @@ impl<'ir> Code<'ir> {
 		code
 	}
 
-	fn follow_names(&mut self) {
+	/// Finds what each local names, when these functions return a slice.
+	pub fn follow_names(&mut self, slicing: &BTreeSet<usize>) {
 		for step in 0..self.flow.steps.len() {
-			match self.flow.steps[step] {
+			let statement = self.flow.steps[step];
+			if let Statement::Declare {
+				local,
+				value: Some(value),
+			}
+			| Statement::Assign {
+				place: Place { local, .. },
+				value,
+			} = statement
+				&& let Type::Selection(_) = self.function.local(*local).value_type
+			{
+				self.slices[local.index()] |= self.selects_slice(value, slicing);
+			}
+			match statement {
 				Statement::Expose { local, module } => {
 					self.exposed.insert(*module, *local);
 					self.modules.insert(*local, *module);
@@ -191,18 +234,27 @@ impl<'ir> Code<'ir> {
 					self.alias(*local, place);
 					self.slices[local.index()] = self.is_slice(place);
 				}
-				Statement::Resolve { local, owner, .. } => {
+				Statement::Resolve {
+					local,
+					owner,
+					selection,
+					..
+				} => {
 					let owner_type = owner.value_type(self.function);
 					let ty = &self.function.local(*local).value_type;
 					let mut paths = Vec::new();
 					if let Some(owner_type) = owner_type {
 						paths_to(ty, owner_type, &mut Vec::new(), &mut paths);
 					}
-					let part = Spot {
+					let mut part = Spot {
 						root: Root::Local(*local),
 						is_exact: paths.len() == 1,
 						path: paths.pop().filter(|_| paths.is_empty()).unwrap_or_default(),
 					};
+					if selection.place().is_some_and(|place| self.is_slice(place)) {
+						part.path.push(Step::Content);
+						self.slices[local.index()] = true;
+					}
 					self.spots[local.index()] = self.spot(owner).join(&part);
 				}
 				Statement::Assign { place, .. } if place.path.is_empty() => {
@@ -211,6 +263,32 @@ impl<'ir> Code<'ir> {
 				_ => {}
 			}
 		}
+	}
+
+	/// Whether the value of a selection can be a slice.
+	fn selects_slice(&self, value: &Value, slicing: &BTreeSet<usize>) -> bool {
+		match value {
+			Value::Select(Some(selected)) => self.is_slice(&selected.place),
+			Value::Use(Operand::Place(place)) => self.is_slice(place),
+			Value::Call(call) => match call.callee {
+				Callee::Function(id) => slicing.contains(&id.index()),
+				Callee::Indirect(local) => match self.closure(&local.into()) {
+					Some((_, (id, _))) => slicing.contains(&id.index()),
+					None => true,
+				},
+				Callee::Builtin(_) => false,
+			},
+			_ => false,
+		}
+	}
+
+	pub fn returns_slice(&self) -> bool {
+		let mut returned = self.flow.steps.iter().filter_map(|step| match step {
+			Statement::Return(Some(operand)) => operand.place(),
+			_ => None,
+		});
+		matches!(self.function.result, Type::Selection(_))
+			&& returned.any(|place| self.is_slice(place))
 	}
 
 	fn alias(&mut self, local: LocalId, place: &Place) {
@@ -353,14 +431,17 @@ impl<'ir> Code<'ir> {
 		}
 	}
 
-	/// Whether the owner keeps a derived value beside the observer that computes it: see
-	/// [`fa_checker::checked::Local::is_derived`].
+	/// Whether the owner keeps a derived value beside the observer that computes it.
 	pub fn is_derived(&self, root: Root) -> bool {
 		let Type::Record(fields) = self.root_type(root) else {
 			return false;
 		};
-		matches!(&fields[..], [value, observer]
-			if value.name == "value" && observer.value_type == Type::Observer)
+		matches!(&fields[..], [_, observer] if observer.name == OBSERVER_FIELD)
+	}
+
+	/// Whether the place is in a derived value, and does not have the observer that computes it.
+	pub fn is_computed(&self, spot: &Spot) -> bool {
+		self.is_derived(spot.root) && spot.path.first() == Some(&Step::Field(0))
 	}
 
 	/// Whether a change of the place reaches the callers.
@@ -407,14 +488,10 @@ impl<'ir> Code<'ir> {
 			return Ownership::Owned;
 		};
 		match call.callee {
-			fa_ir::Callee::Function(id) => self.program.function(id).locals[input].ownership,
-			fa_ir::Callee::Indirect(local) => {
-				self.function.signature(local).parameters[input].ownership
-			}
-			fa_ir::Callee::Builtin(_) if input == 0 && call.array_change().is_some() => {
-				Ownership::Mutable
-			}
-			fa_ir::Callee::Builtin(_) => Ownership::Borrowed,
+			Callee::Function(id) => self.program.function(id).locals[input].ownership,
+			Callee::Indirect(local) => self.function.signature(local).parameters[input].ownership,
+			Callee::Builtin(_) if input == 0 && call.array_change().is_some() => Ownership::Mutable,
+			Callee::Builtin(_) => Ownership::Borrowed,
 		}
 	}
 
@@ -422,6 +499,12 @@ impl<'ir> Code<'ir> {
 		let mut locals = self.function.locals.iter();
 		locals.any(|local| handles(&local.value_type) > 0) || self.function.detaches()
 	}
+}
+
+/// Whether the local holds the selection of an array, which can be a slice of it.
+fn selects_items(local: &fa_ir::Local) -> bool {
+	matches!(&local.value_type, Type::Selection(selection)
+		if matches!(selection.item.unfold(), Type::Array(..) | Type::Bytes))
 }
 
 /// Finds the paths from a value of a type to its parts of another type. A part inside a type that

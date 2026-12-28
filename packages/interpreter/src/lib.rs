@@ -1539,11 +1539,11 @@ impl<'run> Frame<'run> {
 			let parameter = &callee.locals[values.len()];
 			let is_place =
 				parameter.ownership == fa_ir::Ownership::Mutable || parameter.is_followed;
-			values.push(Some(self.argument(
-				argument,
-				&parameter.value_type,
-				is_place,
-			)?));
+			let value = self.argument(argument, &parameter.value_type, is_place)?;
+			values.push(Some(match argument {
+				Operand::Constant(_) if is_place => Datum::Live(Rc::new(Reference::to(value))),
+				_ => value,
+			}));
 		}
 		Frame::new(&self.shared, function, values)
 	}

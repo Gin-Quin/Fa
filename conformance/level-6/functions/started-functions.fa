@@ -1,0 +1,52 @@
+-- A block that a task leaves follows the places given to the task, which has ended.
+state round = 0
+async function follow = (items: Array<Integer>, name: String): Subscription => {
+	await Task.yield()
+	watch { console.log("{name} {round} {items}") }
+}
+function relay = (items: Array<Integer>): Task<Subscription> => start follow(items, "relayed")
+function add = (items: Array<Integer>, tasks: Array<Task<Subscription>>) mutates tasks => {
+	tasks.push(start follow(items, "added"))
+}
+-- Writes over the memory of the calls that have ended.
+function fill = (depth: Integer<min = 0>, text: String): Integer => {
+	let items = [depth, depth * 2, depth * 3]
+	let longer = "{text}{depth}{items}"
+	if depth is 0 { longer.length } else { fill(depth - 1, longer) + items.length }
+}
+async function local = () => {
+	state items = [1]
+	let task = relay(items)
+	let subscription = await task
+	items = [2]
+	await Task.yield()
+	items.push(3)
+	await Task.yield()
+	subscription.stop()
+}
+await local()
+state first = [1, 2, 3]
+state second = [7, 8, 9]
+let _started = await start follow(first, "started")
+do {
+	use part = second[1..3]
+	let _part = await start follow(part, "part")
+	round += 1
+	await Task.yield()
+}
+let _relayed = await relay(second)
+mutable tasks: Array<Task<Subscription>> = []
+add(first, tasks)
+console.log(fill(6, "x"))
+round += 1
+-- prints: relayed 0 [1]
+-- prints: relayed 0 [2]
+-- prints: relayed 0 [2, 3]
+-- prints: started 0 [1, 2, 3]
+-- prints: part 0 [8, 9]
+-- prints: started 1 [1, 2, 3]
+-- prints: part 1 [8, 9]
+-- prints: relayed 1 [7, 8, 9]
+-- prints: 94
+-- prints: started 2 [1, 2, 3]
+-- prints: relayed 2 [7, 8, 9]

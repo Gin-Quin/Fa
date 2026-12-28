@@ -26,6 +26,19 @@ pub(super) struct Reference<'run> {
 	converts: bool,
 }
 
+impl<'run> Reference<'run> {
+	/// A place of its own for a value, which lasts as long as its borrowers.
+	pub(super) fn to(value: Datum<'run>) -> Self {
+		Self {
+			locals: Rc::new(RefCell::new(vec![Some(value)])),
+			slot: 0,
+			path: Vec::new(),
+			view: None,
+			converts: false,
+		}
+	}
+}
+
 /// A field, member data or an item, by its position in the value that holds it.
 #[derive(Clone)]
 pub(super) struct Step<'run> {

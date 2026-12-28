@@ -35,12 +35,19 @@ pub enum Ending<'a> {
 	Drain,
 }
 
+/// What a parameter asks of an argument.
+struct Expected<'a> {
+	ownership: Ownership,
+	value_type: &'a Type,
+	is_followed: bool,
+}
+
 /// The function that a call reaches.
 struct Target<'a> {
 	convention: Convention,
 	/// What a function value captured.
 	environment: Word,
-	parameters: Vec<(Ownership, &'a Type)>,
+	parameters: Vec<Expected<'a>>,
 	result: &'a Type,
 	errors: Option<&'a Type>,
 }
@@ -62,7 +69,11 @@ impl<'a> Body<'_, 'a> {
 					convention: self.writer.module.convention(id),
 					environment: Word::null(),
 					parameters: parameters
-						.map(|local| (local.ownership, &local.value_type))
+						.map(|local| Expected {
+							ownership: local.ownership,
+							value_type: &local.value_type,
+							is_followed: local.is_followed,
+						})
 						.collect(),
 					result: &callee.result,
 					errors: callee.errors.as_ref(),
@@ -77,7 +88,11 @@ impl<'a> Body<'_, 'a> {
 					convention: Convention::of_value(code.name, signature),
 					environment,
 					parameters: parameters
-						.map(|given| (given.ownership, &given.value_type))
+						.map(|parameter| Expected {
+							ownership: parameter.ownership,
+							value_type: &parameter.value_type,
+							is_followed: parameter.is_followed,
+						})
 						.collect(),
 					result: &signature.result,
 					errors: signature.errors.as_ref(),
@@ -128,11 +143,17 @@ impl<'a> Body<'_, 'a> {
 		let arguments: Vec<_> = (call.arguments.iter().zip(&callee.parameters))
 			.map(|(operand, parameter)| match operand {
 				Operand::Forward(place) => {
-					let (argument, failure) = self.forward(place, parameter.1)?;
+					let (argument, failure) = self.forward(place, parameter.value_type)?;
 					failures.push(failure);
 					Ok(argument)
 				}
-				_ => self.argument(operand, *parameter, waits, &mut endings),
+				Operand::Constant(_) if parameter.is_followed => {
+					self.lasting_constant(operand, parameter.value_type)
+				}
+				_ => {
+					let expected = (parameter.ownership, parameter.value_type);
+					self.argument(operand, expected, waits, &mut endings)
+				}
 			})
 			.collect::<Result<_>>()?;
 
@@ -224,6 +245,13 @@ impl<'a> Body<'_, 'a> {
 				})
 			}
 		}
+	}
+
+	/// The place of a constant that an observer can read after the call.
+	pub fn lasting_constant(&mut self, constant: &Operand, value_type: &Type) -> Result<Word> {
+		let place = self.writer.module.static_place(value_type);
+		self.store_operand(constant, value_type, &place)?;
+		Ok(place)
 	}
 
 	pub fn end_all(&mut self, endings: &[Ending]) -> Result<()> {

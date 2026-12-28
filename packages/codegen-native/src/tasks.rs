@@ -76,6 +76,10 @@ impl<'a> Body<'_, 'a> {
 					arguments.push(address);
 					Capture::Place(stored.clone())
 				}
+				Operand::Constant(_) if parameter.is_followed => {
+					arguments.push(self.lasting_constant(operand, value_type)?);
+					Capture::Place(value_type.clone())
+				}
 				_ => {
 					let slot = self.writer.temporary(value_type);
 					self.store_operand(operand, value_type, &slot)?;
@@ -340,6 +344,11 @@ impl Writer<'_, '_> {
 					endings.push(Ending::Release(value_type, slot.clone()));
 				}
 				Ok(layout.scalar.map_or(slot, |_| given))
+			}
+			// An observer that the task leaves keeps the address of the place.
+			Capture::Place(stored) if parameter.is_followed => {
+				let address = receive(Machine::Pointer);
+				self.lend_argument(address, stored, (ownership, value_type), endings)
 			}
 			Capture::Place(stored) if ownership == Ownership::Mutable => {
 				let mut address = receive(Machine::Pointer);

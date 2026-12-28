@@ -25,7 +25,7 @@ pub struct Module<'a> {
 	file: Option<&'a str>,
 	/// Each constant once, by its definition.
 	constants: HashMap<String, Word>,
-	/// The module values and the constants, then the functions, as they are written.
+	/// The module values, the constants and their places, then the functions, as they are written.
 	globals: String,
 	functions: String,
 	/// The functions that stand elsewhere, by their symbols.
@@ -33,6 +33,8 @@ pub struct Module<'a> {
 	/// The addresses of the functions of types.
 	type_functions: HashMap<TypeFunction, Word>,
 	module_values: HashSet<ModuleId>,
+	/// The number of places of constants.
+	static_places: usize,
 	has_coroutines: bool,
 }
 
@@ -47,6 +49,7 @@ impl<'a> Module<'a> {
 			declarations: BTreeMap::new(),
 			type_functions: HashMap::new(),
 			module_values: HashSet::new(),
+			static_places: 0,
 			has_coroutines: false,
 		}
 	}
@@ -80,12 +83,23 @@ impl<'a> Module<'a> {
 	pub fn module_value(&mut self, id: ModuleId) -> Word {
 		let address = Word::pointer(quoted("@", &format!("module {}", id.0)));
 		if self.module_values.insert(id) {
-			let value_type = &self.program.modules[id.index()];
-			let (text, alignment) = (stored(value_type), Layout::of(value_type).alignment);
-			let definition = format!("global {text} zeroinitializer, align {alignment}");
-			writeln!(self.globals, "{} = {SHARED} {definition}", address.name).expect("text grows");
+			self.add_place(&address, SHARED, &self.program.modules[id.index()]);
 		}
 		address
+	}
+
+	/// A place that lasts as long as the program, for one operation of a function.
+	pub fn static_place(&mut self, value_type: &Type) -> Word {
+		let address = Word::pointer(format_args!("@place.{}", self.static_places));
+		self.static_places += 1;
+		self.add_place(&address, "internal", value_type);
+		address
+	}
+
+	fn add_place(&mut self, address: &Word, linkage: &str, value_type: &Type) {
+		let (text, alignment) = (stored(value_type), Layout::of(value_type).alignment);
+		let definition = format!("global {text} zeroinitializer, align {alignment}");
+		writeln!(self.globals, "{} = {linkage} {definition}", address.name).expect("text grows");
 	}
 
 	pub fn writer(&mut self) -> Writer<'_, 'a> {

@@ -1,0 +1,35 @@
+-- A constant given to a parameter that a block follows lasts as long as this block.
+state round = 0
+function show = (items: Array<Integer>?): Subscription => watch {
+	console.log("show {round} {items}")
+}
+function name = (part: String | Array<Integer>): Subscription => watch {
+	console.log("name {round} {part}")
+}
+function returned = (): Subscription => show(none)
+async function later = (part: String | Array<Integer>): Subscription => {
+	await Task.yield()
+	watch { console.log("later {round} {part}") }
+}
+-- Writes over the memory of the calls that have ended.
+function fill = (depth: Integer<min = 0>, text: String): Integer => {
+	let items = [depth, depth * 2, depth * 3]
+	let longer = "{text}{depth}{items}"
+	if depth is 0 { longer.length } else { fill(depth - 1, longer) + items.length }
+}
+let _returned = returned()
+let _awaited = await later("awaited")
+let _started = await start later("started")
+let chosen: (part: String | Array<Integer>) => Subscription = name
+let _chosen = chosen("chosen")
+console.log(fill(6, "x"))
+round = 1
+-- prints: show 0 none
+-- prints: later 0 awaited
+-- prints: later 0 started
+-- prints: name 0 chosen
+-- prints: 94
+-- prints: show 1 none
+-- prints: later 1 awaited
+-- prints: later 1 started
+-- prints: name 1 chosen

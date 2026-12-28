@@ -183,6 +183,7 @@ impl Type {
 				_ if is_wanted(ty) => true,
 				Type::Record(fields) => fields.iter().any(|field| inside(&field.value_type)),
 				Type::Tagged(tag) => tag.data().is_some_and(inside),
+				Type::Task(task) => inside(&task.result),
 				Type::Union(types) => types.iter().any(inside),
 				Type::Array(item, _) | Type::Set(item) | Type::Map(item) => inside(item),
 				Type::Recursive(edge) if !open.contains(&edge.key()) => {

@@ -59,10 +59,22 @@ async function waiting = () => {
 	count += 1
 	await Task.yield()
 }
+type Counter = { name: String, state count: Integer }
+async function aliased = () => {
+	mutable counter = Counter { name = "counter", count = 0 }
+	use count = counter.count
+	function follow = (): Subscription => watch { console.log("alias {count}") }
+	let _block = follow()
+	counter.count = 1
+	await Task.yield()
+	count += 1
+	await Task.yield()
+}
 await nested()
 await mapped()
 await changing()
 await waiting()
+await aliased()
 -- prints: nested 0 a none 0
 -- prints: nested 1 a none 2
 -- prints: nested 1 b 3 2
@@ -89,3 +101,6 @@ await waiting()
 -- prints: started 1
 -- prints: awaited 2
 -- prints: started 2
+-- prints: alias 0
+-- prints: alias 1
+-- prints: alias 2

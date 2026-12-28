@@ -185,10 +185,9 @@ impl<'tree> Checker<'tree> {
 	pub(crate) fn follow_captures(&self, body: &Body, outer: &mut Body) {
 		let observes = body.return_rule.observes();
 		for local in &body.locals {
-			let is_followed = local.is_followed || observes && local.kind == LocalKind::State;
-			if let (true, Some(source), Some(ty)) =
-				(is_followed, local.capture_from, local.value_type)
+			if let (Some(source), Some(ty)) = (local.capture_from, local.value_type)
 				&& !self.types.may_have_places(ty)
+				&& (local.is_followed || observes && self.follows(outer, source))
 			{
 				outer.locals[source.0 as usize].is_followed = true;
 			}

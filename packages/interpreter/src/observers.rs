@@ -92,7 +92,7 @@ impl<'run> Shared<'run> {
 	/// Runs the code of an observer once more.
 	fn run_code(self: &Rc<Self>, observer: &Rc<Observer<'run>>) -> Result<(), i32> {
 		let code = &observer.code;
-		self.end_run(code)?;
+		self.end_run(observer)?;
 		// A cleanup function can end its own observer.
 		let Some(function) = code.function.borrow().clone() else {
 			return Ok(());
@@ -103,35 +103,36 @@ impl<'run> Shared<'run> {
 		code.cleanup
 			.replace(result.filter(|result| matches!(result, Datum::Closure(..))));
 		if self.graph.borrow_mut().finish(has_changed) {
-			self.end_code(code)?;
+			self.end_code(observer)?;
 		}
 		Ok(())
 	}
 
 	fn end(self: &Rc<Self>, observer: &Rc<Observer<'run>>) -> Result<(), i32> {
 		if self.graph.borrow_mut().end(observer) {
-			self.end_code(&observer.code)?;
+			self.end_code(observer)?;
 		}
 		Ok(())
 	}
 
-	fn end_code(self: &Rc<Self>, code: &Code<'run>) -> Result<(), i32> {
-		self.end_run(code)?;
-		code.function.take();
+	fn end_code(self: &Rc<Self>, observer: &Observer<'run>) -> Result<(), i32> {
+		self.end_run(observer)?;
+		observer.code.function.take();
 		Ok(())
 	}
 
 	/// Ends what the last run left.
-	fn end_run(self: &Rc<Self>, code: &Code<'run>) -> Result<(), i32> {
-		self.unobserved(|| {
-			if let Some(cleanup) = code.cleanup.take() {
-				self.call_code(code, cleanup)?;
-			}
-			for task in code.tasks.take() {
-				self.cancel(&task)?;
-			}
-			Ok(())
-		})
+	fn end_run(self: &Rc<Self>, observer: &Observer<'run>) -> Result<(), i32> {
+		let code = &observer.code;
+		if let Some(cleanup) = code.cleanup.take() {
+			self.graph.borrow_mut().begin_cleanup(observer);
+			self.call_code(code, cleanup)?;
+			self.graph.borrow_mut().finish(false);
+		}
+		for task in code.tasks.take() {
+			self.cancel(&task)?;
+		}
+		Ok(())
 	}
 
 	/// Calls a function without parameters, in the name of the task that declared the observer.

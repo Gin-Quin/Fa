@@ -440,7 +440,7 @@ The body of a lambda after `=>` is a block when it starts with `{` (see [braces]
 
 ### Closures
 
-An anonymous function, or a function declared inside a block, can use the values of the scope around it: it **captures** them. How it captures depends on whether it **escapes**, that is, whether it can be called after the current call of the enclosing function, or from another task: a closure doesn't escape only when it is called, or given as an argument to a parameter that doesn't store it (see [functions as parameters](#functions-as-parameters)); it escapes when it is stored (in a local value, a field, a collection, a module-level value), returned, passed to a parameter that stores it, captured by another escaping closure, or started as a detached task.
+An anonymous function, or a function declared inside a block, can use the values of the scope around it: it **captures** them. How it captures depends on whether it **escapes**, that is, whether it can be called after the current call of the enclosing function, or from another task: a closure doesn't escape only when it is called, or given as an argument to a parameter that doesn't store it (see [functions as parameters](#functions-as-parameters)); it escapes when it is stored (in a local value, a field, a collection, a module-level value), given another name by a [function alias](#function-expressions) or a [composition](/functions/function-composition), returned, passed to a parameter that stores it, captured by another escaping closure, or started as a detached task.
 
 A closure that **doesn't escape** reads the current value of each capture when called.
 

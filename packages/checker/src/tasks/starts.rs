@@ -566,6 +566,9 @@ impl<'tree> Checker<'tree> {
 				*changed == root && paths.iter().any(|lent| overlaps(path, lent))
 			});
 			local.writes_through = is_changed && !local.is_taken;
+			// Only the handle of the task gives the blocks that it leaves.
+			local.is_followed =
+				body.locals[id.0 as usize].is_followed && !local.is_taken && !task.is_detached;
 			local.is_capture = false;
 			local.dependent = None;
 			local.projection = None;

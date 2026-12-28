@@ -39,7 +39,15 @@ function kept = (): (() => Integer) => {
 	let first = through
 	if first() > 1 { read } else { () => double }
 }
+-- Neither can a local function whose block follows a number.
+function followed = (): (() => Subscription) => {
+	state count = 1
+	function follow = (): Subscription => watch { console.log(count) } -- error: REA006
+	let _first = follow()
+	follow
+}
 kept()()
+let _follow = followed()
 copies([1])
 mutable values = [1]
 follows(values)

@@ -1448,6 +1448,7 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 		item_of: state.item_of,
 		is_state: state.kind == LocalKind::State,
 		is_derived: state.kind == LocalKind::Derived,
+		is_followed: state.is_followed && state.capture_from.is_some(),
 		value_type: match (access.views.get(&id), body.derived.get(&id)) {
 			(Some(view), _) => view.storage,
 			(None, Some(derived)) => derived.place,

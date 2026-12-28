@@ -1,0 +1,29 @@
+-- A block of a local function follows a number of the code around it only while this number exists.
+function outlived = (): Subscription => {
+	state count = 0
+	function follow = (): Subscription => watch { console.log(count) }
+	follow() -- error: REA006
+}
+async function inner = () => {
+	mutable kept: Array<Subscription> = []
+	for _round in 1..2 {
+		state count = 0
+		function follow = (): Subscription => watch { console.log(count) }
+		kept.push(follow()) -- error: REA006
+	}
+	await Task.yield()
+}
+async function started = () => {
+	state count = 0
+	async function follow = (): Subscription => {
+		await Task.yield()
+		watch { console.log(count) }
+	}
+	let task = start follow()
+	count += 1 -- error: REF013
+	let _kept = await task
+	count += 1
+}
+let _outlived = outlived()
+await inner()
+await started()

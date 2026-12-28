@@ -214,10 +214,17 @@ pub struct Local {
 	/// Computed when something reads it, by the code of its [`Statement::Derive`]. Its type is that
 	/// of the object that keeps it: the value, `none` before the first read, then the observer.
 	pub is_derived: bool,
+	/// A capture whose place the observers of the code follow.
+	pub is_followed: bool,
 	pub value_type: Type,
 }
 
 impl Local {
+	/// Whether the code receives the place of this input: its value alone would not do.
+	pub fn is_place(&self) -> bool {
+		self.writes_through || self.is_derived || self.is_followed
+	}
+
 	/// A local without a name, which only its type describes.
 	pub(crate) fn plain(value_type: Type) -> Self {
 		Self {
@@ -233,6 +240,7 @@ impl Local {
 			item_of: None,
 			is_state: false,
 			is_derived: false,
+			is_followed: false,
 			value_type,
 		}
 	}

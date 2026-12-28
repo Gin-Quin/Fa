@@ -41,7 +41,7 @@ impl Builder<'_> {
 				return self.followed(local);
 			}
 			let place = self.project(capture, Projection::Place);
-			if input.writes_through {
+			if input.is_place() {
 				Operand::Borrow(place)
 			} else {
 				Operand::Place(place)

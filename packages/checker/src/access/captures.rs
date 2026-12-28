@@ -207,12 +207,19 @@ impl Checker<'_> {
 			if state.direct_function || state.local_function.is_none() {
 				continue;
 			}
-			let captured = captures.iter().filter_map(|&source| body.local(source));
-			for derived in captured.filter(|source| source.kind == LocalKind::Derived) {
-				let message = format!(
-					"`{}` is kept as a value, and can last longer than the `derived` value `{}` that it reads. Declare `let value = {}` before it, and read `value`",
-					state.name, derived.name, derived.name
-				);
+			for source in captures.iter().filter_map(|&source| body.local(source)) {
+				let (function, name) = (&state.name, &source.name);
+				let message = if source.kind == LocalKind::Derived {
+					format!(
+						"`{function}` is kept as a value, and can last longer than the `derived` value `{name}` that it reads. Declare `let value = {name}` before it, and read `value`"
+					)
+				} else if source.is_followed {
+					format!(
+						"`{function}` is kept as a value, and can last longer than `{name}`, which its `watch` block follows. Only call `{function}`, or give it the value"
+					)
+				} else {
+					continue;
+				};
 				self.error(codes::OBSERVER_ESCAPE, message, state.name_span);
 			}
 		}

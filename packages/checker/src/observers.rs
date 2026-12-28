@@ -180,6 +180,21 @@ impl<'tree> Checker<'tree> {
 		Some(captures)
 	}
 
+	/// A function gives its observers the place of a captured `state` value, even when its own code
+	/// only needs the value.
+	pub(crate) fn follow_captures(&self, body: &Body, outer: &mut Body) {
+		let observes = body.return_rule.observes();
+		for local in &body.locals {
+			let is_followed = local.is_followed || observes && local.kind == LocalKind::State;
+			if let (true, Some(source), Some(ty)) =
+				(is_followed, local.capture_from, local.value_type)
+				&& !self.types.may_have_places(ty)
+			{
+				outer.locals[source.0 as usize].is_followed = true;
+			}
+		}
+	}
+
 	fn lasts(&mut self, body: &Body, outer: &Body, place: LocalId, span: SourceSpan) -> Option<()> {
 		let state = outer.local(place)?;
 		let name = &state.name;

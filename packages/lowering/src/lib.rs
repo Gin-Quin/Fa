@@ -468,7 +468,7 @@ impl Builder<'_> {
 		}
 		self.lend_from(
 			id,
-			match source.writes_through || source.is_derived {
+			match source.is_place() {
 				true => fa_ir::Ownership::Mutable,
 				false => fa_ir::Ownership::Borrowed,
 			},
@@ -2238,7 +2238,7 @@ impl Builder<'_> {
 				let alias = self.borrow_at(Destination::Temporary, capture.value_type, named, None);
 				*place = alias.into();
 			}
-			if capture.writes_through || capture.is_derived {
+			if capture.is_place() {
 				*value = Operand::Borrow(value.place().expect("writable capture").clone());
 			}
 		}
@@ -2421,7 +2421,7 @@ impl Builder<'_> {
 		};
 		self.user_arguments(
 			arguments,
-			|position| parameter(position).writes_through,
+			|position| parameter(position).is_place(),
 			|position| parameter(position).value_type,
 			|position| parameter(position).dependent.as_deref(),
 		)

@@ -76,6 +76,8 @@ pub struct LocalState<'tree> {
 	pub is_snapshot: bool,
 	/// The capture names a place that the caller of an enclosing function gave.
 	pub is_given: bool,
+	/// Observers inside a function read this place, whose value has no places.
+	pub is_followed: bool,
 	/// A local function used only as a callee can read its captures at each call.
 	pub direct_function: bool,
 	pub local_function: Option<Box<LocalFunction>>,
@@ -491,6 +493,7 @@ impl<'tree> Body<'tree> {
 			capture_from: None,
 			is_snapshot: false,
 			is_given: false,
+			is_followed: false,
 			direct_function: kind == LocalKind::Parameter
 				&& matches!(value_type, Some(Type::Function(_))),
 			local_function: None,

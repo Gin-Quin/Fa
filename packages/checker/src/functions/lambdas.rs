@@ -382,6 +382,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let borrowed = name.is_some() || outer.access.captures.borrowed == Some(index);
 		let captures = captures(&body, outer, borrowed, span);
+		self.follow_captures(&body, outer);
 		for capture in &captures {
 			if let ExpressionKind::Local(local) = capture.kind {
 				if outer.facts.references.movable(local) {

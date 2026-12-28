@@ -1,0 +1,285 @@
+//! Who depends on what, and the code that runs again after a change: section 3.6 of
+//! `design/intermediate-representation.md`.
+//!
+//! The graph says which observer must run next. Its code then runs inside what asks for it, like
+//! a call.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use fa_ir::{Builtin, Call, Integer, SourcePath, SourceStep};
+use fa_operations::observers::{self, Endless};
+
+use crate::tasks::Task;
+use crate::{Datum, Flow, Frame, Metered, Run, Shared};
+
+pub(super) type Graph<'run> = observers::Graph<Step<'run>, Code<'run>>;
+pub(super) type Source<'run> = observers::Source<Step<'run>, Code<'run>>;
+type Observer<'run> = observers::Observer<Step<'run>, Code<'run>>;
+
+/// The way to a part of a place. Its memory is that of the source of this part, which keeps it.
+type Step<'run> = Rc<Metered<'run, Part<'run>>>;
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Part<'run> {
+	Field(String),
+	Length,
+	Items,
+	Position(Integer),
+	Key(Rc<Metered<'run, Vec<u16>>>),
+	Present,
+}
+
+/// The only handle of an observer.
+pub(super) struct Subscription<'run> {
+	observer: Rc<Observer<'run>>,
+	run: &'run Run<'run>,
+}
+
+/// What an observer runs, and what its last run left.
+pub(super) struct Code<'run> {
+	/// The task that declared the observer. The code reads what this task lends to it.
+	task: Option<Rc<Task<'run>>>,
+	/// There is none before `observer.watch` or `observer.derive`, nor after the end.
+	function: RefCell<Option<Datum<'run>>>,
+	cleanup: RefCell<Option<Datum<'run>>>,
+	/// The detached tasks that the run started.
+	tasks: RefCell<Vec<Rc<Task<'run>>>>,
+	_memory: Metered<'run, ()>,
+}
+
+/// The program promises to end each observer that has code.
+impl Drop for Subscription<'_> {
+	fn drop(&mut self) {
+		let has_code = self.observer.code.function.borrow().is_some();
+		if has_code && !self.observer.has_ended() {
+			self.run.has_lost_observer.set(true);
+		}
+	}
+}
+
+impl<'run> Shared<'run> {
+	/// Runs the pending `watch` blocks until none is left.
+	pub(super) fn run_pending(self: &Rc<Self>) -> Result<(), i32> {
+		loop {
+			if self.run.has_lost_observer.get() {
+				return Err(self
+					.run
+					.internal_error("an observer dropped before its end"));
+			}
+			let next = self.graph.borrow_mut().next_pending();
+			let stop = |Endless| self.run.stop("the watch blocks keep running each other");
+			let Some(watch) = next.map_err(stop)? else {
+				return Ok(());
+			};
+			self.refresh(&watch)?;
+		}
+	}
+
+	fn refresh(self: &Rc<Self>, observer: &Rc<Observer<'run>>) -> Result<(), i32> {
+		let mut pull = self.graph.borrow().pull(observer);
+		loop {
+			let next = self.graph.borrow().next(&mut pull);
+			let Some(stale) = next else { return Ok(()) };
+			self.run_code(&stale)?;
+		}
+	}
+
+	/// Runs the code of an observer once more.
+	fn run_code(self: &Rc<Self>, observer: &Rc<Observer<'run>>) -> Result<(), i32> {
+		let code = &observer.code;
+		self.end_run(code)?;
+		// A cleanup function can end its own observer.
+		let Some(function) = code.function.borrow().clone() else {
+			return Ok(());
+		};
+		self.graph.borrow_mut().begin(Some(observer));
+		let result = self.call_code(code, function)?;
+		let has_changed = matches!(result, Some(Datum::Boolean(true)));
+		code.cleanup
+			.replace(result.filter(|result| matches!(result, Datum::Closure(..))));
+		if self.graph.borrow_mut().finish(has_changed) {
+			self.end_code(code)?;
+		}
+		Ok(())
+	}
+
+	fn end(self: &Rc<Self>, observer: &Rc<Observer<'run>>) -> Result<(), i32> {
+		if self.graph.borrow_mut().end(observer) {
+			self.end_code(&observer.code)?;
+		}
+		Ok(())
+	}
+
+	fn end_code(self: &Rc<Self>, code: &Code<'run>) -> Result<(), i32> {
+		self.end_run(code)?;
+		code.function.take();
+		Ok(())
+	}
+
+	/// Ends what the last run left.
+	fn end_run(self: &Rc<Self>, code: &Code<'run>) -> Result<(), i32> {
+		self.unobserved(|| {
+			if let Some(cleanup) = code.cleanup.take() {
+				self.call_code(code, cleanup)?;
+			}
+			for task in code.tasks.take() {
+				self.cancel(&task)?;
+			}
+			Ok(())
+		})
+	}
+
+	/// Calls a function without parameters, in the name of the task that declared the observer.
+	fn call_code(
+		self: &Rc<Self>,
+		code: &Code<'run>,
+		function: Datum<'run>,
+	) -> Result<Option<Datum<'run>>, i32> {
+		let Datum::Closure(function, captures) = function else {
+			unreachable!("validated code of an observer")
+		};
+		let captures = captures.value.iter().cloned().map(Some).collect();
+		let mut frame = Frame::new(self, function, captures)?;
+		match self.for_task(code.task.as_ref(), || frame.execute())? {
+			Flow::Return(result) => Ok(result),
+			_ => Ok(None),
+		}
+	}
+
+	/// Runs what reads for no observer.
+	pub(super) fn unobserved<T>(&self, run: impl FnOnce() -> Result<T, i32>) -> Result<T, i32> {
+		self.graph.borrow_mut().begin(None);
+		let result = run()?;
+		self.graph.borrow_mut().finish(false);
+		Ok(result)
+	}
+
+	/// The observer that runs cancels this detached task at the end of what its run leaves.
+	pub(super) fn keep_for_run(&self, task: &Rc<Task<'run>>) {
+		if let Some(observer) = self.graph.borrow().observing() {
+			observer.code.tasks.borrow_mut().push(task.clone());
+		}
+	}
+}
+
+impl<'run> Frame<'run> {
+	pub(super) fn observer(&self) -> Result<Datum<'run>, i32> {
+		let memory = self.run.hold(size_of::<Observer>(), || ())?;
+		let observer = self.shared.graph.borrow_mut().observer(Code {
+			task: self.shared.current_task(),
+			function: RefCell::default(),
+			cleanup: RefCell::default(),
+			tasks: RefCell::default(),
+			_memory: memory,
+		});
+		let run = self.run;
+		Ok(Datum::Observer(Rc::new(Subscription { observer, run })))
+	}
+
+	pub(super) fn observer_operation(&self, operation: Builtin, call: &Call) -> Result<(), i32> {
+		let Datum::Observer(subscription) = self.read(&call.arguments[0])? else {
+			unreachable!("validated observer")
+		};
+		let observer = &subscription.observer;
+		if observer.has_ended() {
+			return Err(self.internal_error("an observer that has ended"));
+		}
+		match operation {
+			Builtin::ObserverEnd => self.shared.end(observer),
+			Builtin::ObserverRefresh => {
+				if !observer.is_derived() {
+					return Err(self.internal_error("an observer without a derived value"));
+				}
+				self.shared.refresh(observer)?;
+				self.shared.graph.borrow_mut().read_derived(observer);
+				Ok(())
+			}
+			_ => {
+				let function = self.read(&call.arguments[1])?;
+				self.release_moves(&call.arguments)?;
+				if observer.code.function.replace(Some(function)).is_some() {
+					return Err(self.internal_error("an observer that already has code"));
+				}
+				if operation == Builtin::ObserverWatch {
+					return self.shared.run_code(observer);
+				}
+				self.shared.graph.borrow_mut().derive(observer);
+				Ok(())
+			}
+		}
+	}
+
+	/// A handle on a source counts as much as this source: it can be the only one to need it.
+	fn source(&self, source: Rc<Source<'run>>) -> Result<Datum<'run>, i32> {
+		let handle = self.run.hold(size_of::<Source>(), || source)?;
+		Ok(Datum::Source(Rc::new(handle)))
+	}
+
+	pub(super) fn new_source(&self) -> Result<Datum<'run>, i32> {
+		self.source(Rc::default())
+	}
+
+	/// The source of a place, or none for a place that nothing observes, and the way below it.
+	fn follow_source(&self, path: &SourcePath) -> Result<Option<Way<'run>>, i32> {
+		let steps = path.steps.iter().map(|step| self.source_step(step));
+		let steps = steps.collect::<Result<_, i32>>()?;
+		Ok(match self.load(&path.source)? {
+			Datum::Source(source) => Some((source.value.clone(), steps)),
+			_ => None,
+		})
+	}
+
+	fn source_step(&self, step: &SourceStep) -> Result<Step<'run>, i32> {
+		let part = match step {
+			SourceStep::Field(name) => Part::Field(name.clone()),
+			SourceStep::Length => Part::Length,
+			SourceStep::Items => Part::Items,
+			SourceStep::Item(item) => match self.read(item)? {
+				Datum::Text(key) => Part::Key(key),
+				position => Part::Position(position.integer()),
+			},
+			SourceStep::Present => Part::Present,
+		};
+		Ok(Rc::new(self.run.hold(size_of::<Source>(), || part)?))
+	}
+
+	pub(super) fn part_of_source(&self, path: &SourcePath) -> Result<Datum<'run>, i32> {
+		let Some((source, steps)) = self.follow_source(path)? else {
+			return Ok(Datum::None);
+		};
+		let part = (steps.into_iter()).fold(source, |source, step| source.part(step));
+		self.source(part)
+	}
+
+	pub(super) fn read_source(&self, path: &SourcePath) -> Result<(), i32> {
+		if let Some((source, steps)) = self.follow_source(path)? {
+			self.shared.graph.borrow_mut().read(&source, steps);
+		}
+		Ok(())
+	}
+
+	pub(super) fn change_source(&self, path: &SourcePath) -> Result<(), i32> {
+		if let Some((source, steps)) = self.follow_source(path)? {
+			self.shared.graph.borrow_mut().change(&source, steps);
+		}
+		Ok(())
+	}
+
+	/// Nobody depends on a copy: it has sources of its own.
+	pub(super) fn with_own_sources(&self, mut value: Datum<'run>) -> Result<Datum<'run>, i32> {
+		let mut pending = vec![&mut value];
+		while let Some(value) = pending.pop() {
+			match value {
+				Datum::Source(_) => *value = self.new_source()?,
+				Datum::Record(shape, items) if shape.holds_source() => {
+					pending.extend(self.run.make_mut(items)?.value.iter_mut());
+				}
+				_ => {}
+			}
+		}
+		Ok(value)
+	}
+}
+
+type Way<'run> = (Rc<Source<'run>>, Vec<Step<'run>>);

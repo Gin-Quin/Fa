@@ -102,7 +102,8 @@ impl<'run> Task<'run> {
 #[derive(Default)]
 pub(super) struct Scheduler<'run> {
 	turns: Turns<Rc<Task<'run>>>,
-	/// The task of this turn, then those that it runs to their end before it goes on.
+	/// The task of this turn, then those that it runs to their end before it goes on, and those
+	/// that declared an observer whose code runs.
 	running: Vec<Rc<Task<'run>>>,
 	/// The activations of the tasks that wait, by the number of the task. A handle does not own
 	/// them: a task and the tasks that it started would hold each other after a stop.
@@ -212,8 +213,8 @@ impl<'run> Scheduler<'run> {
 		}
 	}
 
-	/// Whether the task runs, or can have lent to a task that runs. Each walk over the starters
-	/// ends at a task that runs, which has its own walk.
+	/// Whether the task runs or can have lent to code that runs, that of another task or of an
+	/// observer. Each walk over the starters ends at a task that runs, which has its own walk.
 	fn is_busy(&self, task: &Rc<Task<'run>>) -> bool {
 		let lent = |running: &Rc<Task<'run>>| {
 			let mut starter = running.living_starter();
@@ -227,7 +228,7 @@ impl<'run> Scheduler<'run> {
 			}
 			false
 		};
-		task.runs() || self.running.iter().any(lent)
+		(self.running.iter()).any(|running| Rc::ptr_eq(running, task) || lent(running))
 	}
 }
 
@@ -245,15 +246,38 @@ impl<'run> Shared<'run> {
 			tasks.turn_start = tasks.time;
 			drop(tasks);
 			self.resume(&task)?;
-			loop {
-				let next = self.tasks.borrow_mut().cancellations.pop_front();
-				let Some(task) = next else { break };
-				self.cancel(&task)?;
-			}
+			self.end_turn()?;
 			if let Some(outcome) = root.take_outcome() {
 				return Ok(outcome);
 			}
 		}
+	}
+
+	/// Runs the pending blocks and carries out the cancellations that wait, until none is left.
+	fn end_turn(self: &Rc<Self>) -> Result<(), i32> {
+		loop {
+			self.run_pending()?;
+			let next = self.tasks.borrow_mut().cancellations.pop_front();
+			let Some(task) = next else { return Ok(()) };
+			self.cancel(&task)?;
+		}
+	}
+
+	pub(super) fn current_task(&self) -> Option<Rc<Task<'run>>> {
+		self.tasks.borrow().running.last().cloned()
+	}
+
+	/// Runs code that reads what this task lends to it. The task cannot be cancelled meanwhile.
+	pub(super) fn for_task<T>(
+		&self,
+		task: Option<&Rc<Task<'run>>>,
+		run: impl FnOnce() -> Result<T, i32>,
+	) -> Result<T, i32> {
+		let before = self.tasks.borrow().running.len();
+		self.tasks.borrow_mut().running.extend(task.cloned());
+		let result = run()?;
+		self.tasks.borrow_mut().running.truncate(before);
+		Ok(result)
 	}
 
 	fn task(
@@ -263,8 +287,7 @@ impl<'run> Shared<'run> {
 		detached: bool,
 	) -> Result<Rc<Task<'run>>, i32> {
 		// A detached task reads nothing of its starter.
-		let starter = self.tasks.borrow().running.last().cloned();
-		let starter = starter.filter(|_| !detached);
+		let starter = self.current_task().filter(|_| !detached);
 		// The starters that ended are left out here too: a task that starts the next one and ends,
 		// again and again, would keep them all.
 		starter
@@ -295,11 +318,13 @@ impl<'run> Shared<'run> {
 		tasks.running.push(task.clone());
 		drop(tasks);
 		task.state.replace(State::Runs);
-		let flow = if task.cancelled.get() && frame.position.is_empty() {
-			frame.destroy_arguments()?
-		} else {
-			frame.execute()?
-		};
+		let flow = self.unobserved(|| {
+			if task.cancelled.get() && frame.position.is_empty() {
+				frame.destroy_arguments()
+			} else {
+				frame.execute()
+			}
+		})?;
 		let mut tasks = self.tasks.borrow_mut();
 		tasks.running.pop();
 		if let Flow::Waits = flow {
@@ -312,7 +337,7 @@ impl<'run> Shared<'run> {
 	}
 
 	/// Ends a task without an outcome.
-	fn cancel(self: &Rc<Self>, task: &Rc<Task<'run>>) -> Result<(), i32> {
+	pub(super) fn cancel(self: &Rc<Self>, task: &Rc<Task<'run>>) -> Result<(), i32> {
 		if task.end().is_none() {
 			if self.tasks.borrow().is_busy(task) {
 				let mut tasks = self.tasks.borrow_mut();
@@ -332,7 +357,7 @@ impl<'run> Shared<'run> {
 			*way = Way::Cancelled;
 		}
 		if let (Flow::Return(Some(result)), Some(destructor)) = (outcome, task.destructor) {
-			self.destroy(destructor, result)?;
+			self.unobserved(|| self.destroy(destructor, result))?;
 		}
 		self.tasks.borrow_mut().notify(task, Way::Cancelled);
 		Ok(())
@@ -345,6 +370,9 @@ impl<'run> Frame<'run> {
 	pub(super) fn start(&self, start: &Start, detached: bool) -> Result<Rc<Task<'run>>, i32> {
 		let frame = self.activate(start.function, Vec::new(), &start.arguments)?;
 		let task = self.shared.task(frame, start.destructor, detached)?;
+		if detached {
+			self.shared.keep_for_run(&task);
+		}
 		let mut tasks = self.shared.tasks.borrow_mut();
 		tasks.detached += usize::from(detached);
 		if tasks.blocks {
@@ -376,7 +404,7 @@ impl<'run> Frame<'run> {
 	/// gets its turn, so each turn looks again.
 	pub(super) fn waits_for_detached_tasks(&self) -> bool {
 		let mut tasks = self.shared.tasks.borrow_mut();
-		let waits = tasks.detached > 0;
+		let waits = self.function.is_async && tasks.detached > 0;
 		if waits {
 			tasks.draining = Some(tasks.current());
 		} else {

@@ -20,11 +20,13 @@ use fa_operations::integers::{self, Operator};
 use fa_operations::{big_integers, fields, floats, text};
 
 mod evaluation;
+mod observers;
 mod places;
 mod strings;
 mod tasks;
 
 pub use evaluation::{Evaluated, evaluate};
+use observers::{Graph, Source, Subscription};
 use places::{Locals, Reference, Selected};
 use tasks::{Scheduler, Task};
 
@@ -114,12 +116,14 @@ fn execute<T: Send>(
 					arguments,
 					testing: matches!(entry, Entry::Test(_)),
 					steps: matches!(entry, Entry::Evaluation).then(|| Cell::new(100_000_000)),
+					has_lost_observer: Cell::new(false),
 				};
 				let shared = Rc::new(Shared {
 					program,
 					run: &run,
 					modules: RefCell::default(),
 					tasks: RefCell::default(),
+					graph: RefCell::default(),
 					depth: Cell::new(0),
 				});
 				let outcome = shared.run_root(function);
@@ -155,6 +159,8 @@ struct Run<'writer> {
 	meter: Meter,
 	testing: bool,
 	steps: Option<Cell<usize>>,
+	/// Whether an observer that has code was dropped without its end.
+	has_lost_observer: Cell<bool>,
 }
 
 impl Run<'_> {
@@ -239,6 +245,27 @@ struct Metered<'run, T> {
 	meter: &'run Meter,
 }
 
+/// Compares the values, whatever their size.
+impl<T: Ord> Ord for Metered<'_, T> {
+	fn cmp(&self, other: &Self) -> Ordering {
+		self.value.cmp(&other.value)
+	}
+}
+
+impl<T: Ord> PartialOrd for Metered<'_, T> {
+	fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+impl<T: Ord> PartialEq for Metered<'_, T> {
+	fn eq(&self, other: &Self) -> bool {
+		self.cmp(other).is_eq()
+	}
+}
+
+impl<T: Ord> Eq for Metered<'_, T> {}
+
 impl<T: Clone> Clone for Metered<'_, T> {
 	fn clone(&self) -> Self {
 		self.meter
@@ -317,6 +344,8 @@ enum Datum<'run> {
 	Live(Rc<Reference<'run>>),
 	/// The handle of a task.
 	Task(Rc<Task<'run>>),
+	Observer(Rc<Subscription<'run>>),
+	Source(Rc<Metered<'run, Rc<Source<'run>>>>),
 	/// A callback, with the locals of the activation that receives its extra failures.
 	Forward(*const Locals<'run>, Rc<Datum<'run>>),
 	/// The last typed store selects the numeric kind or the enumeration.
@@ -559,6 +588,8 @@ impl Datum<'_> {
 			Self::Record(shape, _) => shape.kind().expect("record kind"),
 			Self::Forward(..) | Self::Closure(..) => Kind::Function,
 			Self::Task(_) => Kind::Task,
+			Self::Observer(_) => Kind::Observer,
+			Self::Source(_) => Kind::Source,
 			Self::Live(_) => unreachable!("a borrowed place is read through"),
 			Self::Selection(_) => Kind::Selection,
 			Self::None => Kind::None,
@@ -600,6 +631,8 @@ impl Datum<'_> {
 			Self::Record(..) => value.show(output),
 			Self::Forward(..) | Self::Closure(..) => output.write_str("<function>"),
 			Self::Task(_) => output.write_str("<Task>"),
+			Self::Observer(_) => output.write_str("<Subscription>"),
+			Self::Source(_) => output.write_str("<source>"),
 			Self::Live(_) => unreachable!("a borrowed place is read through"),
 			Self::Selection(_) => output.write_str("<selection>"),
 			Self::None => output.write_str("none"),
@@ -745,6 +778,7 @@ struct Shared<'run> {
 	/// The local of the entry that holds each module value.
 	modules: RefCell<HashMap<fa_ir::ModuleId, Rc<Reference<'run>>>>,
 	tasks: RefCell<Scheduler<'run>>,
+	graph: RefCell<Graph<'run>>,
 	/// The blocks open on the stack of the thread, in every task that it holds.
 	depth: Cell<usize>,
 }
@@ -966,6 +1000,8 @@ impl<'run> Frame<'run> {
 			(Datum::Selection(_), Some(Type::Selection(_)))
 			| (Datum::Forward(..) | Datum::Closure(..), Some(Type::Function(_)))
 			| (Datum::Task(_), Some(Type::Task(_)))
+			| (Datum::Observer(_), Some(Type::Observer))
+			| (Datum::Source(_), Some(Type::Source))
 			| (Datum::Big(_), Some(Type::BigInt))
 			| (Datum::Boolean(_), Some(Type::Boolean))
 			| (Datum::Text(_), Some(Type::String))
@@ -1039,10 +1075,13 @@ impl<'run> Frame<'run> {
 				Statement::Defer { local, destructor } => {
 					self.drop_local(*local, Some(*destructor), true)?;
 				}
-				Statement::DeferDrain if self.waits_for_detached_tasks() => {
-					self.position.push(index + 1);
-					self.ending = Some(flow);
-					return Ok(Flow::Waits);
+				Statement::DeferDrain => {
+					self.shared.run_pending()?;
+					if self.waits_for_detached_tasks() {
+						self.position.push(index + 1);
+						self.ending = Some(flow);
+						return Ok(Flow::Waits);
+					}
 				}
 				_ => {}
 			}
@@ -1145,7 +1184,8 @@ impl<'run> Frame<'run> {
 	/// Runs a statement without a call or a block of its own.
 	fn step(&mut self, statement: &Statement) -> Result<Flow<'run>, i32> {
 		match statement {
-			Statement::Read(_) | Statement::Change(_) => todo!("reactivity"),
+			Statement::Read(path) => self.read_source(path)?,
+			Statement::Change(path) => self.change_source(path)?,
 			Statement::Declare { local, value: None } => self.set(*local, None),
 			Statement::Declare {
 				local,
@@ -1218,7 +1258,7 @@ impl<'run> Frame<'run> {
 			Statement::Stop { reason, location } => return Err(self.stop(reason, location)),
 			Statement::AssertionFailed(assertion) => return self.assertion_failed(assertion),
 			Statement::Throw(operand) => {
-				let error = self.read(operand)?;
+				let error = self.take(operand)?;
 				self.release_moves(statement.inputs())?;
 				return Ok(Flow::Throw(error));
 			}
@@ -1259,6 +1299,9 @@ impl<'run> Frame<'run> {
 		let target = place.value_type(self.function).expect("validated place");
 		let result = match value {
 			Value::Start(start) => Datum::Task(self.start(start, false)?),
+			Value::Use(operand) if self.is_view(place) => {
+				self.project(self.read(operand)?, target)?
+			}
 			value => self.evaluate(target, value)?,
 		};
 		self.release_moves(value.inputs())?;
@@ -1391,8 +1434,17 @@ impl<'run> Frame<'run> {
 		Ok(Rc::new(fields))
 	}
 
+	/// The value that a place keeps, or that a call owns.
+	fn take(&self, operand: &Operand) -> Result<Datum<'run>, i32> {
+		let value = self.read(operand)?;
+		match operand {
+			Operand::Place(_) | Operand::Copy(_) => self.with_own_sources(value),
+			_ => Ok(value),
+		}
+	}
+
 	fn read_as(&self, operand: &Operand, target: &'run Type) -> Result<Datum<'run>, i32> {
-		self.project(self.read(operand)?, target)
+		self.project(self.take(operand)?, target)
 	}
 
 	fn read_field(
@@ -1403,6 +1455,7 @@ impl<'run> Frame<'run> {
 	) -> Result<(Datum<'run>, bool), i32> {
 		if let (FieldOrigin::Spread, Some(place)) = (origin, operand.place()) {
 			let (field, defaulted) = self.load_field(place)?;
+			let field = self.with_own_sources(field)?;
 			return Ok((self.project(field, target)?, defaulted));
 		}
 		Ok((
@@ -1497,6 +1550,10 @@ impl<'run> Frame<'run> {
 			self.release_moves(&call.arguments)?;
 			return Ok(result);
 		}
+		if builtin.observes() {
+			self.observer_operation(builtin, call)?;
+			return Ok(Flow::Completed);
+		}
 		if !matches!(builtin, Builtin::ConsoleLog | Builtin::ConsoleError) {
 			return self.task_operation(builtin, call);
 		}
@@ -1523,6 +1580,7 @@ impl<'run> Frame<'run> {
 		match argument {
 			Operand::Gather(parts) => self.gather(parts, &parameter.value_type, changes),
 			Operand::Borrow(place) if changes => self.lend(place, &parameter.value_type),
+			Operand::Copy(_) => self.take(argument),
 			_ => self.read(argument),
 		}
 	}
@@ -1672,7 +1730,7 @@ impl<'run> Frame<'run> {
 			Datum::Text(text) => self.text(end - start, || text.value[start..end].to_vec()),
 			Datum::Record(shape, items) => {
 				let slice = self.record(shape, items.value[start..end].iter().cloned().map(Ok))?;
-				self.project(slice, target)
+				self.project(self.with_own_sources(slice)?, target)
 			}
 			_ => unreachable!("validated slice"),
 		}
@@ -1684,7 +1742,9 @@ impl<'run> Frame<'run> {
 		use UnaryOperator::*;
 
 		Ok(match value {
-			Value::Observer | Value::Source(_) => todo!("reactivity"),
+			Value::Observer => self.observer()?,
+			Value::Source(Option::None) => self.new_source()?,
+			Value::Source(Some(path)) => self.part_of_source(path)?,
 			Value::Select(Option::None) => Datum::Selection(Option::None),
 			Value::Select(Some(source)) => self.selection(source)?,
 			Value::Is(operand, member) => {
@@ -1704,7 +1764,7 @@ impl<'run> Frame<'run> {
 			}
 			Value::Module(id) => {
 				let reference = self.module(*id)?;
-				self.project(self.follow(&reference)?, target)?
+				self.project(self.with_own_sources(self.follow(&reference)?)?, target)?
 			}
 			Value::Closure(id, captures) => {
 				let parameters = self.shared.program.function(*id).parameters();

@@ -180,6 +180,10 @@ impl<Step: Ord, Code> Observer<Step, Code> {
 		self.is_derived.get()
 	}
 
+	pub fn has_ended(&self) -> bool {
+		self.ended.get()
+	}
+
 	fn record(self: &Rc<Self>, dependency: Dependency<Step, Code>) {
 		if self.joins(&dependency) {
 			self.dependencies.borrow_mut().push(dependency);

@@ -7,7 +7,7 @@ use std::mem::replace;
 use std::ops::Range;
 use std::rc::Rc;
 
-use fa_ir::{Kind, LocalId, ModuleId, Operand, PathStep, Place, Record, Type};
+use fa_ir::{Kind, LocalId, ModuleId, Operand, Ownership, PathStep, Place, Record, Type};
 
 use crate::{Datum, Frame, Metered, Slots};
 
@@ -85,6 +85,10 @@ impl<'run> Frame<'run> {
 
 	pub(super) fn is_assigned(&self, local: LocalId) -> bool {
 		self.locals.borrow()[local.index()].is_some()
+	}
+
+	pub(super) fn is_view(&self, place: &Place) -> bool {
+		self.function.local(place.local).ownership == Ownership::View
 	}
 
 	fn is_borrowed(&self, local: LocalId) -> bool {

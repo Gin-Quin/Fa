@@ -158,21 +158,30 @@ impl Type {
 
 	/// Whether a value of the type can hold a task or an observer, at any depth.
 	pub(crate) fn holds_handle(&self) -> bool {
-		fn holds(ty: &Type, open: &mut Vec<u64>) -> bool {
+		self.holds(|ty| matches!(ty, Type::Task(_) | Type::Observer))
+	}
+
+	/// Whether a value of the type can hold a source, at any depth.
+	pub fn holds_source(&self) -> bool {
+		self.holds(|ty| matches!(ty, Type::Source))
+	}
+
+	fn holds(&self, is_wanted: fn(&Type) -> bool) -> bool {
+		fn holds(ty: &Type, is_wanted: fn(&Type) -> bool, open: &mut Vec<u64>) -> bool {
+			let mut inside = |ty: &Type| holds(ty, is_wanted, open);
 			match ty {
-				Type::Task(_) | Type::Observer => true,
-				Type::Record(fields) => fields.iter().any(|field| holds(&field.value_type, open)),
-				Type::Tagged(tag) => tag.data().is_some_and(|data| holds(data, open)),
-				Type::Union(types) => types.iter().any(|ty| holds(ty, open)),
-				Type::Array(item, _) | Type::Set(item) | Type::Map(item) => holds(item, open),
+				Type::Record(fields) => fields.iter().any(|field| inside(&field.value_type)),
+				Type::Tagged(tag) => tag.data().is_some_and(inside),
+				Type::Union(types) => types.iter().any(inside),
+				Type::Array(item, _) | Type::Set(item) | Type::Map(item) => inside(item),
 				Type::Recursive(edge) if !open.contains(&edge.key()) => {
 					open.push(edge.key());
-					holds(edge.expand(), open)
+					holds(edge.expand(), is_wanted, open)
 				}
-				_ => false,
+				_ => is_wanted(ty),
 			}
 		}
-		holds(self, &mut Vec::new())
+		holds(self, is_wanted, &mut Vec::new())
 	}
 
 	fn attach(&mut self, layouts: &Layouts) {

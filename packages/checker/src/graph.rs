@@ -2,12 +2,12 @@
 //! rules and the exclusive arguments need the whole program. Every body is checked by then, or
 //! an earlier check left the same facts about it.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::check::Checker;
 use crate::checked::{
-	Body, Callee, ExpressionKind, Function, LocalId, ModuleId, Owner, Statement, StoredCode, Types,
-	Visit,
+	Body, Callee, Expression, ExpressionKind, FieldMode, Function, LocalId, ModuleId, Owner,
+	PathStep, Statement, StoredCode, Type, Types, Visit,
 };
 use crate::iteration::place;
 use crate::scopes::LocalKind;
@@ -46,6 +46,8 @@ pub(crate) struct Uses {
 	pub locals: Vec<LocalId>,
 	/// Those that it reads outside their `state` fields.
 	plain: Vec<LocalId>,
+	/// The places that each local names when it is an alias. What a `state` field holds has none.
+	names: HashMap<LocalId, Vec<Option<LocalId>>>,
 	pub acts: bool,
 }
 
@@ -53,6 +55,14 @@ impl Uses {
 	pub fn visit(&mut self, visit: Visit, types: &Types) -> bool {
 		match visit {
 			Visit::Statement(Statement::Assign { local, .. }) => self.locals.push(*local),
+			Visit::Statement(
+				Statement::Declare { local, value }
+				| Statement::Borrow { local, value }
+				| Statement::Reuse { local, value },
+			) => {
+				let named = named(value, types);
+				self.names.entry(*local).or_default().push(named);
+			}
 			Visit::Expression(expression) => match &expression.kind {
 				ExpressionKind::Local(local) | ExpressionKind::Is { local, .. } => {
 					self.locals.push(*local);
@@ -61,7 +71,7 @@ impl Uses {
 				}
 				ExpressionKind::Field { object, field } => {
 					let is_plain = !types.follows_field(object.value_type, *field);
-					self.plain.extend(place(object, None).filter(|_| is_plain));
+					self.plain.extend(named(object, types).filter(|_| is_plain));
 				}
 				ExpressionKind::Call {
 					callee: Callee::Function(id),
@@ -84,6 +94,34 @@ impl Uses {
 		}
 		false
 	}
+
+	/// The locals whose places it reads outside their `state` fields, by any name.
+	fn plain_places(&self, body: &Body) -> HashSet<LocalId> {
+		let named = |local: &LocalId| {
+			let is_alias = body.locals[local.0 as usize].item_of.is_some();
+			self.names.get(local).filter(|_| is_alias)
+		};
+		let mut places = HashSet::new();
+		let mut pending = self.plain.clone();
+		while let Some(local) = pending.pop() {
+			if places.insert(local) {
+				pending.extend(named(&local).into_iter().flatten().flatten());
+			}
+		}
+		places.retain(|local| named(local).is_none());
+		places
+	}
+}
+
+/// The local of a place, unless a `state` field leads there.
+fn named(value: &Expression, types: &Types) -> Option<LocalId> {
+	let mut path = Vec::new();
+	let root = place(value, Some(&mut path));
+	let is_state = |step: &PathStep| {
+		matches!(step, PathStep::Field(Type::Object(id), field)
+			if types.fields(*id)[*field].mode == FieldMode::State)
+	};
+	root.filter(|_| !path.iter().any(is_state))
 }
 
 /// The module values that the code reads, through a view or an item too.
@@ -150,8 +188,7 @@ impl Checker<'_> {
 			});
 			let mut reads_plain = false;
 			if !body.modules.is_empty() {
-				let plain: HashSet<_> = uses.plain.into_iter().collect();
-				let mut plain = reads(body, &plain).into_iter();
+				let mut plain = reads(body, &uses.plain_places(body)).into_iter();
 				reads_plain = plain.any(|module| globals.kind(module) == LocalKind::Mutable);
 				let locals: HashSet<_> = uses.locals.into_iter().collect();
 				node.reads = reads(body, &locals);

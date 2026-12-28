@@ -1,0 +1,37 @@
+-- A derived value reads what is in a `state` field of a `mutable` module value, by any name.
+type Point = { x: Integer, name: String }
+type List = { state items: Array<Integer>, state point: Point }
+mutable list = List { items = [1, 2], point = Point { x = 1, name = "a" } }
+function total = (numbers: Array<Integer>): Integer =>
+	numbers.reduce((sum, number) => sum + number, initial = 0)
+derived mapped = list.items.map((item) => item * 2)
+derived sum = do {
+	mutable result = 0
+	for item in list.items { result += item }
+	result
+}
+derived count = do {
+	use items = list.items
+	items.filter((item) => item > 1).length
+}
+derived found = list.items.find((item) => item > 2)
+derived given = total(list.items)
+derived text = "{list.point.name} {list.point.x}"
+derived pairs = do {
+	mutable result: Array<String> = []
+	for item, index in list.items {
+		use point = list.point
+		result.push("{index}{point.name}{item}")
+	}
+	result
+}
+let _block = watch { console.log(mapped, sum, count, found, given, text, pairs) }
+list.items.push(3)
+await Task.yield()
+list.point.name = "b"
+await Task.yield()
+list.items = [5]
+-- prints: [2, 4] 3 1 none 3 a 1 ["0a1", "1a2"]
+-- prints: [2, 4, 6] 6 2 3 6 a 1 ["0a1", "1a2", "2a3"]
+-- prints: [2, 4, 6] 6 2 3 6 b 1 ["0b1", "1b2", "2b3"]
+-- prints: [10] 5 1 5 5 b 1 ["0b5"]

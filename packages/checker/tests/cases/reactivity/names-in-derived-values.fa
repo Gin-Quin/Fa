@@ -1,0 +1,41 @@
+-- The name of a part tells nothing by itself: a derived value reads what a `state` field holds,
+-- and nothing else of a `mutable` module value.
+type Point = { x: Integer, tags: Array<String> }
+type Page = {
+	state items: Array<Integer>
+	state point: Point
+	others: Array<Integer>
+	plain: Point
+}
+mutable page: Page = {
+	items = [1]
+	point = { x = 1, tags = [] }
+	others = [1]
+	plain = { x = 1, tags = [] }
+}
+derived followed = do {
+	mutable total = page.point.x
+	use point = page.point
+	use tags = point.tags
+	for item in page.items { total += item }
+	total + tags.length
+}
+derived looped = do { -- error: REA002
+	mutable total = 0
+	for item in page.others { total += item }
+	total
+}
+derived mapped = page.others.map((item) => item + 1) -- error: REA002
+derived part = page.plain.x                          -- error: REA002
+derived named = do {                                 -- error: REA002
+	use plain = page.plain
+	use tags = plain.tags
+	tags.length
+}
+derived either = do { -- error: REA002
+	mutable use items = page.items
+	let first = items.length
+	reuse items = page.others
+	first + items.length
+}
+console.log(followed, looped, mapped, part, named, either)

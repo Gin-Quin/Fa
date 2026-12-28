@@ -1,0 +1,111 @@
+-- A block can keep a function without captures that a call received: it lasts as long as the
+-- program, whoever gives it.
+state count = 1
+type Read = () => String
+function show = (): String => "shown {count}"
+function double = (): Integer => count * 2
+function track = (name: String, read: Read): Subscription => watch {
+	console.log("{name}: {read()}")
+}
+-- Writes over the memory of the calls that have ended.
+function fill = (depth: Integer<min = 0>, text: String): Integer => {
+	let longer = "{text}{depth}"
+	if depth is 0 { longer.length } else { fill(depth - 1, longer) + longer.length }
+}
+function named = (): Subscription => track("named", show)
+function written = (): Subscription => track("written", () => "{count + 1}")
+function relayed = (read: Read): Subscription => track("relayed", read)
+function local = (): Subscription => {
+	function text = (): String => "{count * 3}"
+	track("local", text)
+}
+function many = (): Array<Subscription> => [1, 2].map((_) => track("many", show))
+-- the function given to a generic function, whose block computes a derived value
+function computed = <T>(compute: () => T, action: (T) => Void): Subscription => watch {
+	derived value = compute()
+	action(value)
+}
+function print = (value: Integer) => console.log("computed: {value}")
+function generic = (): Subscription => computed(double, print)
+function maybe = (read: Read?): Subscription => watch {
+	console.log(if read is none { "maybe: {count}" } else { "maybe: {read()}" })
+}
+function optional = (): Array<Subscription> => [maybe(show), maybe(none)]
+-- the function and a collection of the caller
+function list = (items: Array<Integer>): String => "{items} {count}"
+function both = (items: Array<Integer>, read: (Array<Integer>) => String): Subscription => watch {
+	console.log("both: {read(items)}")
+}
+function follow = (items: Array<Integer>): Subscription => both(items, list)
+type View = {
+	blocks: Array<Subscription>
+	function on = (self, read: Read) mutates self => {
+		self.blocks.push(watch { console.log("method: {read()}") })
+	}
+}
+function view = (): View => {
+	mutable built = View { blocks = [] }
+	built.on(show)
+	built.on(() => "again {count}")
+	built
+}
+async function later = (): Subscription => {
+	await Task.yield()
+	track("later", show)
+}
+-- a task that keeps reading after the end of the function that starts it
+async function run = (read: Read): Integer => {
+	watch { console.log("task: {read()}") }
+	await Task.yield()
+	await Task.yield()
+	read().length
+}
+function started = (): Task<Integer> => start run(show)
+
+let _named = named()
+let _written = written()
+let _relayed = relayed(show)
+let _local = local()
+let _many = many()
+let _generic = generic()
+let _optional = optional()
+state items = [1]
+let _follow = follow(items)
+let _view = view()
+let _later = await later()
+let task = started()
+await Task.yield()
+console.log(fill(20, "x"))
+count = 2
+items.push(2)
+console.log(await task)
+-- prints: named: shown 1
+-- prints: written: 2
+-- prints: relayed: shown 1
+-- prints: local: 3
+-- prints: many: shown 1
+-- prints: many: shown 1
+-- prints: computed: 2
+-- prints: maybe: shown 1
+-- prints: maybe: 1
+-- prints: both: [1] 1
+-- prints: method: shown 1
+-- prints: method: again 1
+-- prints: later: shown 1
+-- prints: task: shown 1
+-- prints: 428
+-- prints: named: shown 2
+-- prints: written: 3
+-- prints: relayed: shown 2
+-- prints: local: 6
+-- prints: many: shown 2
+-- prints: many: shown 2
+-- prints: computed: 4
+-- prints: maybe: shown 2
+-- prints: maybe: 2
+-- prints: both: [1, 2] 2
+-- prints: method: shown 2
+-- prints: method: again 2
+-- prints: later: shown 2
+-- prints: task: shown 2
+-- prints: 7

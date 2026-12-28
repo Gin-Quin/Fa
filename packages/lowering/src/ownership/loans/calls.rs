@@ -100,7 +100,12 @@ impl<'ir> Walk<'_, 'ir> {
 				loans.extend(self.lend(here, capture, used, state));
 			}
 		}
-		if !captures.is_empty() && !is_owned {
+		// A task takes the value of a function, and an observer looks at its place.
+		let is_constant = match is_followed {
+			true => self.code.function.local(local).is_static,
+			false => captures.is_empty(),
+		};
+		if !is_owned && !is_constant {
 			let operand = Operand::Place(local.into());
 			loans.extend(self.lend(here, &operand, (is_followed, Changes::None), state));
 		}

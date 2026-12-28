@@ -1,0 +1,30 @@
+-- A block can't keep the function of a local, whose place ends with the call.
+state count = 1
+type Read = () => String
+function show = (): String => "{count}"
+function other = (): String => "other {count}"
+function track = (read: Read = show): Subscription => watch { console.log(read()) }
+function named = (): Subscription => {
+	let kept = show
+	track(kept) -- error: REA006
+}
+function renamed = (): Subscription => {
+	let kept = show
+	let again = kept
+	track(again) -- error: REA006
+}
+function replaced = (): Subscription => {
+	mutable read = show
+	let block = track(read) -- error: REA006
+	read = other
+	block
+}
+function chosen = (flag: Boolean): Subscription => track(if flag { show } else { other }) -- error: REA006
+function omitted = (): Subscription => track()                                            -- error: REA006
+function captured = (name: String): Subscription => track(() => name)                     -- error: REA006
+let _named = named()
+let _renamed = renamed()
+let _replaced = replaced()
+let _chosen = chosen(true)
+let _omitted = omitted()
+let _captured = captured("name")

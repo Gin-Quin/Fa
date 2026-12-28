@@ -314,9 +314,11 @@ impl Notes {
 				for input in step.inputs() {
 					let Some(place) = input.place() else { continue };
 					let owner = places.resolve(place).local;
-					lent[owner.index()] |= is_closure
+					let declared = function.local(owner);
+					let is_used = is_closure
 						|| matches!(input, Operand::Borrow(_))
-						|| !function.local(owner).value_type.is_scalar();
+						|| !declared.value_type.is_scalar();
+					lent[owner.index()] |= is_used && !declared.is_static;
 				}
 			}
 		}

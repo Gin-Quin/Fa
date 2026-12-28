@@ -1,0 +1,14 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	static show: Function<(): String> = closure text()
+	call run(move(show))
+}
+
+function run(own code: Function<(): String>): Void {
+}
+
+function text(): String {
+	return "text"
+}

@@ -552,7 +552,7 @@ parameter  = [ mode | "mut" "shared" ] [ "followed" ] name ":" type
 mode       = "own" | "mut"
 block      = "{" { statement } "}"
 statement  = "expose" name "as" "module" number
-           | ( "local" [ "state" ] | "mut" | "view" ) name ":" type [ "=" value ]
+           | ( "local" [ "state" ] | "static" | "mut" | "view" ) name ":" type [ "=" value ]
            | "borrow" name ":" type "=" reference
            | "reborrow" name "=" ( reference | "none" )
            | ( "resolve" name ":" type | "reselect" name ) "=" place "from" operand
@@ -657,6 +657,8 @@ The parser accepts any spacing and any order of the lines the grammar allows, wi
 ### 3.1 Running a function
 
 The statements of a block run in order. A local declared without a value has no value until an assignment gives it one. A local declared in the block of a loop is new at each round.
+
+A function without captures can be `static`, as in `static %0: Function<(): String> = closure show()`. Its place [lasts as long as the program](../conformance/ir/level-6/static-functions.ir), so an [observer](#36-reactivity) that a call leaves can still look at it after the end of the function that declares it. Nothing replaces, moves or drops it.
 
 **[Closures](../conformance/ir/level-2/closures.ir)** bind their operands once using the corresponding parameter types. Calling `@op` retrieves the target and supplies the saved values before the written arguments. A function reference is a closure with an empty capture list. Returns, failures and calls returning `Never` follow the same rules as direct calls.
 
@@ -879,7 +881,7 @@ The validator checks a program before any engine reads it. It reports every brok
 | `ValidFunction` | gives each function type valid parameter and error types with values and a valid result type. An entry can expose a module value once at its outer level, before any reachable read. |
 | `ValidPath` | Each step selects a field, tuple item, collection alternative or item, byte or member data. A write through a table preserves its keys. A shared field has the same type in all listed record payloads. An index is a local or a constant. The validator trusts the bound proof. An assignment never ends at member data. |
 | `ReadOnlyParameterFields` | never assigns below a borrowing parameter or changes its collection, including through a local alias. A `mut` or `own` parameter can be changed. |
-| `Ownership` | gives each declaration its matching [mode](#ownership-modes) and each call its promised transfers. Only an owned, unexposed local, its fields or its items can move. Only a whole one can be dropped, and it has at most one registration. A reference keeps its owner and projection, a selection belongs to its declared owner and a view is never written. A view step, or a reference to it, is never replaced and never receives an array call, `array.sort`, `array.swap` and `array.reverse` included. The validator trusts a callee that receives one. A finalized local is replaced by the next statement. Each destructor matches the value it consumes. |
+| `Ownership` | gives each declaration its matching [mode](#ownership-modes) and each call its promised transfers. Only an owned, unexposed local, its fields or its items can move. Only a whole one can be dropped, and it has at most one registration. A reference keeps its owner and projection, a selection belongs to its declared owner and a view is never written. A view step, or a reference to it, is never replaced and never receives an array call, `array.sort`, `array.swap` and `array.reverse` included. The validator trusts a callee that receives one. A finalized local is replaced by the next statement. A `static` local receives a closure without captures, and nothing assigns, moves or drops it. Each destructor matches the value it consumes. |
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
 | `AssignedBeforeRead` | reads a local only when it holds a value on every incoming path. A move or drop consumes a binding and any references into it. A field moved on one path is missing after the paths meet, and its siblings stay readable. A handler retains only entry assignments still live at every failure. Loop entries include back edges and `continue` paths until no further assignment is lost. |

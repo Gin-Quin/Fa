@@ -608,7 +608,11 @@ impl<'source> Builder<'source> {
 				place
 			}
 			(destination, value) => {
+				// Nothing changes the function of an operand, which no function has to keep.
+				let is_static = matches!(destination, Destination::Operand)
+					&& matches!(&value, Value::Closure(_, captures) if captures.is_empty());
 				let local = self.local(destination, value_type);
+				self.locals[local.index()].is_static = is_static;
 				self.emit(Statement::Declare {
 					local,
 					value: Some(value),

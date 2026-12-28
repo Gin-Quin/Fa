@@ -1199,7 +1199,13 @@ impl<'run> Frame<'run> {
 			Statement::Declare {
 				local,
 				value: Some(value),
-			} => self.store(&Place::from(*local), value)?,
+			} => {
+				self.store(&Place::from(*local), value)?;
+				if self.function.local(*local).is_static {
+					let value = self.load(&Place::from(*local))?;
+					self.set(*local, Some(Datum::Live(Rc::new(Reference::to(value)))));
+				}
+			}
 			Statement::Assign { place, value } => self.store(place, value)?,
 			Statement::Start(start) => {
 				self.start(start, true)?;

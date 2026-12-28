@@ -615,6 +615,15 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 					}
 					Ownership::Owned
 				};
+				let declared = self.function.locals.get(local.index());
+				if declared.is_some_and(|declared| declared.is_static)
+					&& !matches!(value, Some(Value::Closure(_, captures)) if captures.is_empty())
+				{
+					self.report(
+						Rule::Ownership,
+						"a static local needs a function without captures",
+					);
+				}
 				let target = self.declare(*local, mode);
 				if let Some(value) = value {
 					self.value(value, target);
@@ -819,6 +828,9 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 		}
 		if writing && !field && self.owners.views.contains_key(&place.local) {
 			self.report(Rule::Ownership, "a read-only view cannot be assigned");
+		}
+		if writing && local.is_static {
+			self.report(Rule::Ownership, "a static function cannot be replaced");
 		}
 		if writing && field {
 			if self.owners.is_part(place) {

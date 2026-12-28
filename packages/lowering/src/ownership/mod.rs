@@ -352,6 +352,10 @@ impl Analysis<'_> {
 		place: &Place,
 		decision: &mut Decisions,
 	) -> Result<(), Diagnostic> {
+		// A static function stays in its place, where an observer can look at it.
+		if self.function.local(place.local).is_static {
+			return Ok(());
+		}
 		let site = &self.notes.statements[here];
 		let source = site.input(index);
 		let span = source.map_or_else(|| site.span(), |s| s.span);

@@ -52,6 +52,14 @@ function make(create: Function<(Source?, followed Array<Int53>, mut followed Boo
 	return move(log)
 }
 
+function call_static(): Boolean {
+	static compare: Function<(Array<String>): Boolean> = closure lengths()
+	local static: Array<String> = array("name")
+	static = array()
+	local same: Boolean = call @compare(static)
+	return same
+}
+
 function lengths(names: Array<String>): Boolean {
 	local all: Int53 = length(names)
 	local bound: Int53 = bound(names)

@@ -1,0 +1,71 @@
+-- The place of a static function lasts as long as the program: the observer that a call leaves
+-- looks at it after the end of the function that declares it, and of the calls that follow.
+-- `fill` writes over the memory of the calls that have ended.
+-- prints: count 1
+-- prints: noise 500
+-- prints: count 2
+file "static-functions.fa"
+module 0: Int53
+module 1: Source
+entry main
+
+function main(): Void {
+	defer_drain()
+	local %count: Source = source()
+	local state count: Int53 = 1
+	expose count as module 0
+	expose %count as module 1
+	local first: Observer = call start()
+	defer_drop(first, end)
+	defer_drain()
+	call fill(500)
+	count = 2
+	change(%count)
+}
+
+function start(): Observer {
+	static read: Function<(): String> = closure text()
+	local log: Observer = call follow(read)
+	return move(log)
+}
+
+function follow(followed read: Function<(): String>): Observer {
+	local log: Observer = observer()
+	local %0: Function<(): Function<(): Void>?> = closure show(borrow(read))
+	call observer.watch(log, move(%0))
+	return move(log)
+}
+
+function show(read: Function<(): String>): Function<(): Void>? {
+	local %0: Function<(): String> = read
+	local text: String = call @%0()
+	call console.log(text)
+	return none
+}
+
+function text(): String {
+	mut count: Int53 = module 0
+	mut %count: Source = module 1
+	read(%count)
+	local %0: String = to_text(count)
+	local text: String = concatenate("count ", %0)
+	return text
+}
+
+function fill(depth: Int53): Void {
+	local text: String = to_text(depth)
+	local last: Boolean = equal(depth, 0)
+	if last {
+		return
+	}
+	local next: Int53 = subtract(depth, 1)
+	call fill(next)
+	local first: Boolean = equal(depth, 500)
+	if first {
+		call console.log("noise", text)
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

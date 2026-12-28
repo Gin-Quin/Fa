@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use fa_checker::{Diagnostic, SourceMap, codes};
-use fa_ir::{PathStep, Place, Type};
+use fa_ir::{PathStep, Place};
 
 use super::super::notes::Site;
 use super::super::places;
@@ -228,10 +228,9 @@ enum Temporary {
 }
 
 fn temporary(code: &Code<'_>, spot: &Spot) -> Temporary {
-	let is_slice = matches!(spot.root, Root::Local(local) if code.is_slice(&local.into()));
-	match code.root_type(spot.root) {
-		Type::Function(_) => Temporary::Function,
-		_ if is_slice => Temporary::Slice,
+	match spot.root {
+		Root::Local(local) if code.closure(&local.into()).is_some() => Temporary::Function,
+		Root::Local(local) if code.is_slice(&local.into()) => Temporary::Slice,
 		_ => Temporary::Value,
 	}
 }

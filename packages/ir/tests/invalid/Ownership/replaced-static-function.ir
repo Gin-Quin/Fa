@@ -1,0 +1,11 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	static show: Function<(): String> = closure text()
+	show = closure text()
+}
+
+function text(): String {
+	return "text"
+}

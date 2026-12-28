@@ -238,7 +238,7 @@ impl<'text> Parser<'text> {
 			}
 			after_local = matches!(
 				name.text,
-				"local" | "catch" | "borrow" | "mut" | "resolve" | "view"
+				"local" | "static" | "catch" | "borrow" | "mut" | "resolve" | "view"
 			);
 		}
 		self.tokens = start;
@@ -678,13 +678,14 @@ impl<'text> Parser<'text> {
 					conditional: keyword.text == "drop_if_live",
 				})
 			}
-			"local" | "mut" | "view" => {
+			"local" | "static" | "mut" | "view" => {
 				let ownership = match keyword.text {
 					"mut" => Ownership::Mutable,
 					"view" => Ownership::View,
 					_ => Ownership::Owned,
 				};
 				let local = self.declaration(ownership)?;
+				self.declarations[local.index()].is_static = keyword.text == "static";
 				let value = if self.consume("=") {
 					Some(self.value()?)
 				} else {

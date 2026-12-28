@@ -159,6 +159,9 @@ pub struct Local {
 	/// A parameter of a local function that can also change the place by the name of its owner:
 	/// another parameter or a module value.
 	pub is_shared: bool,
+	/// A function without captures, whose place lasts as long as the program: an observer can look
+	/// at it after the end of the function that declares it.
+	pub is_static: bool,
 }
 
 impl Local {
@@ -170,6 +173,7 @@ impl Local {
 			is_state: false,
 			is_followed: false,
 			is_shared: false,
+			is_static: false,
 		}
 	}
 }

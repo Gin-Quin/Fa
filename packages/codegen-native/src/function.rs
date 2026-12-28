@@ -161,6 +161,7 @@ impl<'a> Body<'_, 'a> {
 		let exposed = self.exposed.iter().find(|(owner, _)| *owner == local);
 		let slot = match exposed {
 			Some((_, module)) => self.writer.module.module_value(*module),
+			None if declared.is_static => self.writer.module.static_place(&declared.value_type),
 			None => (self.writer).slot(&declared.name, &declared.value_type),
 		};
 		self.slots[local.index()] = Some(slot.clone());

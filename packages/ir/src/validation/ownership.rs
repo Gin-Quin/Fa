@@ -276,7 +276,8 @@ impl Validator<'_, '_> {
 		let Some(local) = self.function.locals.get(id.index()) else {
 			return;
 		};
-		if local.ownership != Ownership::Owned || self.owners.exposed.contains(&id) {
+		let is_owned = local.ownership == Ownership::Owned && !local.is_static;
+		if !is_owned || self.owners.exposed.contains(&id) {
 			self.report(Rule::Ownership, format!("cannot consume {:?}", local.name));
 			return;
 		}

@@ -487,13 +487,14 @@ impl Printer<'_> {
 				output.write_str(")")
 			}
 			Statement::Declare { local, value } => {
-				let keyword = match self.function.locals.get(local.index()).map(|l| l.ownership) {
+				let declared = self.function.locals.get(local.index());
+				let keyword = match declared.map(|local| local.ownership) {
 					Some(Ownership::Mutable) => "mut",
 					Some(Ownership::View) => "view",
+					_ if declared.is_some_and(|local| local.is_static) => "static",
 					_ => "local",
 				};
-				let is_state =
-					(self.function.locals.get(local.index())).is_some_and(|l| l.is_state);
+				let is_state = declared.is_some_and(|local| local.is_state);
 				let state = if is_state { "state " } else { "" };
 				write!(output, "{keyword} {state}{}", self.name(*local))?;
 				self.annotation(output, *local)?;

@@ -17,7 +17,7 @@ use crate::Global;
 use crate::environments::{Environment, fa_environment_copy, fa_environment_release};
 use crate::memory::shared;
 use crate::stop;
-use crate::tasks::{self, OBSERVERS, Observers, Task, unobserved};
+use crate::tasks::{self, OBSERVERS, Observers, Task};
 use crate::text::{Text, bytes, fa_text_copy, fa_text_release};
 
 /// The place of a source holds the address of its node, or null while nobody needs one.
@@ -189,21 +189,24 @@ impl Code {
 		self.call(compute, (&raw mut changed).cast());
 		changed
 	}
+}
 
-	/// Ends what the last run left. The cleanup function can end the observer itself, whose tasks
-	/// still wait for the end of this function.
-	fn end_last_run(&self) {
-		let (cleanup, tasks) = (self.cleanup.take(), self.tasks.take());
-		if let Some(cleanup) = cleanup {
-			unobserved(|| self.call(&cleanup, null_mut()));
-		}
-		tasks.into_iter().for_each(Task::cancel);
+/// Ends what the last run left. The cleanup function can end the observer itself, whose tasks
+/// still wait for the end of this function.
+fn end_last_run(observer: &Observer) {
+	let code = &observer.code;
+	let (cleanup, tasks) = (code.cleanup.take(), code.tasks.take());
+	if let Some(cleanup) = cleanup {
+		GRAPH.with(|graph| graph.begin_cleanup(observer));
+		code.call(&cleanup, null_mut());
+		GRAPH.with(|graph| graph.finish(false));
 	}
+	tasks.into_iter().for_each(Task::cancel);
+}
 
-	fn end(&self) {
-		self.end_last_run();
-		self.function.take();
-	}
+fn end(observer: &Observer) {
+	end_last_run(observer);
+	observer.code.function.take();
 }
 
 const FOR_TASKS: Observers = Observers {
@@ -240,8 +243,8 @@ fn refresh(observer: &Rc<Observer>) {
 }
 
 fn run(observer: &Rc<Observer>) {
+	end_last_run(observer);
 	let code = &observer.code;
-	code.end_last_run();
 	// The last cleanup function can have ended the observer.
 	let Some(function) = code.function.borrow().clone() else {
 		return;
@@ -255,7 +258,7 @@ fn run(observer: &Rc<Observer>) {
 		}
 	};
 	if GRAPH.with(|graph| graph.finish(changed)) {
-		code.end();
+		end(observer);
 	}
 }
 
@@ -432,7 +435,7 @@ pub unsafe extern "C" fn fa_observer_end(observer: *const Observer) {
 	// SAFETY: the caller lends the handle.
 	let observer = unsafe { shared(observer) };
 	if GRAPH.with(|graph| graph.end(&observer)) {
-		observer.code.end();
+		end(&observer);
 	}
 }
 

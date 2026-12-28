@@ -373,7 +373,7 @@ fn observers() -> Option<Observers> {
 }
 
 /// Runs code that reads for no observer.
-pub(crate) fn unobserved<R>(code: impl FnOnce() -> R) -> R {
+fn unobserved<R>(code: impl FnOnce() -> R) -> R {
 	let Some(observers) = observers() else {
 		return code();
 	};

@@ -1,0 +1,9 @@
+file "main.fa"
+layout 0 = { task: Task<Void>?, next: Rec<0>? }
+entry main
+
+async function main(): Void {
+	local task: Task<Void> = start main()
+	local one: Rec<0> = record(move(task), none)
+	local two: Rec<0> = copy(one)
+}

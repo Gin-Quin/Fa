@@ -1,0 +1,16 @@
+file "main.fa"
+layout 0 = { value: Int53, next: Rec<0>? }
+entry main
+
+async function main(): Void {
+	local node: Rec<0> = record(1, none)
+	call visit(node)
+}
+
+async function visit(node: Rec<0>): Void {
+	defer_child(node.next, release)
+}
+
+function release(node: Rec<0>): Void {
+	call console.log(node.value)
+}

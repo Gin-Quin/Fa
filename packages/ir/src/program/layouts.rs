@@ -156,6 +156,25 @@ impl Type {
 		}
 	}
 
+	/// Whether a value of the type can hold a task, at any depth.
+	pub(crate) fn holds_task(&self) -> bool {
+		fn holds(ty: &Type, open: &mut Vec<u64>) -> bool {
+			match ty {
+				Type::Task(_) => true,
+				Type::Record(fields) => fields.iter().any(|field| holds(&field.value_type, open)),
+				Type::Tagged(tag) => tag.data().is_some_and(|data| holds(data, open)),
+				Type::Union(types) => types.iter().any(|ty| holds(ty, open)),
+				Type::Array(item, _) | Type::Set(item) | Type::Map(item) => holds(item, open),
+				Type::Recursive(edge) if !open.contains(&edge.key()) => {
+					open.push(edge.key());
+					holds(edge.expand(), open)
+				}
+				_ => false,
+			}
+		}
+		holds(self, &mut Vec::new())
+	}
+
 	fn attach(&mut self, layouts: &Layouts) {
 		if let Self::Recursive(edge) = self {
 			*self = layouts.reference(edge.key());

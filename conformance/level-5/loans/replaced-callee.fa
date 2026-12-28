@@ -1,0 +1,32 @@
+-- A function value replaced while a call of it waits lives until this call ends.
+use { sleep } = std.time
+
+type Step = async (n: Integer) => Void
+
+function build = (word: String): Step => {
+	let words = [word.repeat(3), word.repeat(4)]
+	return async (n) => {
+		console.log("visit {n}", words)
+		await sleep(1)
+		console.log("visited {n}", words)
+	}
+}
+
+mutable step: Step = build("first word")
+
+start do {
+	step = build("second word")
+	let noise = ["noise".repeat(6), "noise".repeat(8)]
+	let more = ["noise".repeat(6), "noise".repeat(8)]
+	await sleep(5)
+	console.log(noise, more)
+}
+
+await step(1)
+await step(2)
+
+-- prints: visit 1 ["first wordfirst wordfirst word", "first wordfirst wordfirst wordfirst word"]
+-- prints: visited 1 ["first wordfirst wordfirst word", "first wordfirst wordfirst wordfirst word"]
+-- prints: visit 2 ["second wordsecond wordsecond word", "second wordsecond wordsecond wordsecond word"]
+-- prints: visited 2 ["second wordsecond wordsecond word", "second wordsecond wordsecond wordsecond word"]
+-- prints: ["noisenoisenoisenoisenoisenoise", "noisenoisenoisenoisenoisenoisenoisenoise"] ["noisenoisenoisenoisenoisenoise", "noisenoisenoisenoisenoisenoisenoisenoise"]

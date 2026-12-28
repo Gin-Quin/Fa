@@ -227,7 +227,8 @@ An owning parameter accepts a constant, an explicit copy or a move. One call can
 
 An engine relies on these promises of the checker, which the validator does not test:
 
-- Until a call ends, a lent place is written only through its parameter.
+- Until a call ends, a lent place is written only through its parameter, and the place of the function value that it calls is not written.
+- A task keeps no loan that a call has converted to another type once this call has ended (`CONC018`).
 - A call never changes an index of the place that receives its result.
 - A `mut` parameter never receives a [reference to nothing](#local-references).
 - A callee writes a part of a `mut` parameter only when the lent place holds that part in the same type (`EF004`).

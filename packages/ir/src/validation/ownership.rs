@@ -375,6 +375,7 @@ impl Validator<'_, '_> {
 			|| self.function.locals[0].ownership != Ownership::Borrowed
 			|| self.function.errors.is_some()
 			|| self.function.result != Type::Void
+			|| self.function.is_async
 		{
 			self.report(
 				Rule::Ownership,
@@ -454,14 +455,15 @@ impl Validator<'_, '_> {
 		}
 	}
 
-	/// Only a move gives a task to a place that can hold one.
+	/// Only a move gives a task to a place that can hold one, at any depth.
 	pub(super) fn check_handle(&mut self, operand: &Operand, target: &Type) {
 		let (Operand::Copy(place) | Operand::Place(place)) = operand else {
 			return;
 		};
-		let holds_task =
-			|ty: &Type| (ty.alternatives().iter()).any(|ty| matches!(ty, Type::Task(_)));
-		if holds_task(target) && place.value_type(self.function).is_some_and(holds_task) {
+		let copies_task = |source: &Type| {
+			(target.shared(source)).any(|(kept, given)| given.holds_task() && kept.holds_task())
+		};
+		if place.value_type(self.function).is_some_and(copies_task) {
 			self.report(Rule::Ownership, "a task has a single handle, which moves");
 		}
 	}

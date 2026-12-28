@@ -843,7 +843,7 @@ The next block to run is the first pending one declared after the last one that 
 
 The end of a turn runs the pending blocks, carries out one of the [cancellations that wait](#cancellation), and repeats both until nothing is left.
 
-A block runs in no turn. The starter of its tasks is the task that declared it.
+A block runs in no turn. While its code or its cleanup function runs, the task that declared it counts as a task that runs: it is the starter of their tasks, and its [cancellation](#cancellation) waits for the end of the turn.
 
 ## 4. Validity
 

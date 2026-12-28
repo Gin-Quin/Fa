@@ -412,8 +412,13 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 			);
 			// The run in progress did not read it.
 			let Some(position) = position else { continue };
-			let read = dependencies.iter().filter(|read| reader.joins(read));
-			own.splice(position..=position, read.cloned());
+			// The order says what to check first, so the later reads join again after the new ones.
+			let later = own.split_off(position).split_off(1);
+			for dependency in &later {
+				dependency.readers().borrow_mut().remove(&reader.number);
+			}
+			let read = dependencies.iter().chain(&later);
+			own.extend(read.filter(|read| reader.joins(read)).cloned());
 		}
 		if observer.freshness.get() != Freshness::Fresh {
 			self.mark(readers, Freshness::Stale);
@@ -741,6 +746,34 @@ mod tests {
 		assert_eq!(world.done(), [8]);
 		world.write(&other, 1);
 		assert_eq!(world.done(), [8]);
+	}
+
+	/// The guard comes first, although the block read it again after its own derived value.
+	#[test]
+	fn what_a_run_takes_over_keeps_the_order_of_the_reads() {
+		let world = &mut World::default();
+		let number = State::default();
+		let [guard, guarded] = [true, false].map(|is_guard| {
+			let number = number.clone();
+			world.derive(move |world| {
+				let number = world.read(&number);
+				assert!(is_guard || number == 0);
+				i64::from(number == 0)
+			})
+		});
+		world.watch(move |world| {
+			let (first, second) = (guard.clone(), guarded.clone());
+			let own = world.derive(move |world| match world.value(&first) {
+				0 => 0,
+				_ => world.value(&second),
+			});
+			world.value(&own);
+			let value = world.value(&guard);
+			world.log.push(value);
+			assert!(world.graph.end(&own.0));
+		});
+		world.write(&number, 1);
+		assert_eq!(world.done(), [1, 0]);
 	}
 
 	#[test]

@@ -819,7 +819,7 @@ All links must point inside the received owner before it becomes available to yo
 :::implementation
 ## Implementation details
 
-The [checker](../../design/checker.md#9-level-5) decides which calls wait and what each task receives. The [loans pass](../../design/lowering.md#loans-of-tasks) follows the places that a task uses until it ends. The [intermediate representation](../../design/intermediate-representation.md#35-tasks) gives the order of the turns and of a cancellation. The [conformance programs](../../conformance/level-5/) compare the engines.
+The [checker](../../design/checker.md#9-level-5) decides which calls wait and what each task receives. The [loans pass](../../design/lowering.md#loans-of-tasks-and-observers) follows the places that a task uses until it ends. The [intermediate representation](../../design/intermediate-representation.md#35-tasks) gives the order of the turns and of a cancellation. The [conformance programs](../../conformance/level-5/) compare the engines.
 
 ### Async functions
 

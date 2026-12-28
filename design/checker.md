@@ -1954,7 +1954,7 @@ A conditional can give a resource of which its reader sees only some fields. The
 
 ## 9. Level 5
 
-The [documentation](../documentation/advanced/concurrency.md) gives the rules for the user, and [section 3.5 of the IR](intermediate-representation.md#35-tasks) the turns and the cancellation. The checker decides which calls wait, what each task receives and which errors its outcome has. The places that a task uses until it ends belong to a [later pass](lowering.md#loans-of-tasks), once each function has its final code.
+The [documentation](../documentation/advanced/concurrency.md) gives the rules for the user, and [section 3.5 of the IR](intermediate-representation.md#35-tasks) the turns and the cancellation. The checker decides which calls wait, what each task receives and which errors its outcome has. The places that a task uses until it ends belong to a [later pass](lowering.md#loans-of-tasks-and-observers), once each function has its final code.
 
 ### Async functions and `await`
 
@@ -1990,7 +1990,7 @@ A call that takes an owner can't lend a part of it to another argument (`REF013`
 
 ### Module values while a body waits
 
-Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). A function that captured a reference into such a value lends it too, even for a number. Which values change is only known once every function is checked, so the top level checks these uses last. A call that gives the value to a task of its result says nothing here: the [loans](lowering.md#loans-of-tasks) refuse it.
+Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). A function that captured a reference into such a value lends it too, even for a number. Which values change is only known once every function is checked, so the top level checks these uses last. A call that gives the value to a task of its result says nothing here: the [loans](lowering.md#loans-of-tasks-and-observers) refuse it.
 
 A loop of an async function gives its turn at each round with `task.turn()`. A loop over a module value that can change keeps the thread, and so does a loop of the top level.
 
@@ -2013,3 +2013,62 @@ Two task types convert only when they are the same. A fresh task can also become
 | `REF012` | A loop that waits over a module value that other tasks can change |
 | `REF013` | A use that conflicts with a pending task, or a module value lent to code that waits |
 | `E-STR-12` | The text of a task |
+
+## 10. Level 6
+
+The [documentation](../documentation/advanced/reactivity.md) gives the rules for the user, and [section 3.6 of the IR](intermediate-representation.md#36-reactivity) the runs. The checker decides what an observer reads, which facts end when one runs, and writes the code that computes a derived value. The notifications belong to a [later pass](lowering.md#reactivity-pass), which reports a block that changes what it reads (`REA003`).
+
+An **observer** is a `watch` block or a `derived` value. The checker reads both as [a lambda called where it is written](../packages/checker/src/observers.rs), so the code around a `watch` block has its effects, its facts and its errors by the ordinary rules of a call.
+
+### What an observer holds
+
+| Local of the code around it | What the observer has |
+| --- | --- |
+| A `state` or `derived` value, a value with `state` fields, a parameter that the function changes | The place itself |
+| A unique value | The place itself, which cannot move any more. A `derived` value refuses it when it is `mutable`, because its changes would not be seen. |
+| Another local | A copy made at the declaration |
+| A name for an item of a collection that can change | Nothing: `REF023`. The item could be gone at the next run. |
+
+A copy is written as such in the checked program, so the lowering has no choice to make. The body of an observer starts without any fact about the places that it follows.
+
+### Facts between two runs
+
+- **The declaration** of a `watch` block forgets what the block changes, like a call.
+- **Each `await`** forgets it again for the blocks of the function that [still live](../packages/checker/src/tasks/waits.rs). A block written as a statement ends with its scope, and one whose subscription is held can last as long as the function.
+- **A loop that waits** over a place that such a block changes is `REF012`, and an async call that receives this place is `REF013`.
+- **The top level** also forgets, at an `await`, the facts about the module values that a function or an observer names. Which functions a pending block calls is not known yet when this code is checked.
+
+### Derived values
+
+[A `derived` value](../packages/checker/src/observers/derived.rs) is not a place. A change of what it reads ends the facts about it at once, and a loop over it refuses such a change (`E-LOOP-4`). The checker knows the locals and the module values that its code names. A call to another function of the program can read any module value, so each of their changes counts.
+
+Its code can only compute: [no effect, no failure, no wait](../packages/checker/src/observers/derived.rs), and no `mutable` module value (`REA002`). It cannot say that a stored function given to it is pure, because the type of a function does not tell what it prints.
+
+The checker completes this code. It computes the next value, compares it with the one kept, stores it, and tells whether it changed. Only a type without any place is compared: a number, a string, a Boolean, an enumeration, or a union of these. The cost of comparing a collection would depend on its size, so a new one always counts as a change.
+
+A cycle is refused on each of its values (`REA001`), over every branch and every function called.
+
+### Cleanup functions and subscriptions
+
+The last expression of a `watch` block can be its cleanup function, a stored closure with its own copies. It runs at the end of the block, which nothing in the code around it shows. It can therefore change a module value only when the block is a statement of the top level, which ends with the program.
+
+A `Subscription` is a unique value. `stop()` moves it into a block that ends at once, so no engine has a special case for it.
+
+### Module values
+
+A `watch` block of a file starts with the first module value that it reads, in the [order of initialization](../packages/checker/src/startup.rs). A block that reads none would never start, which is an error. `state` and `derived` values cannot be exported nor declared in a namespace.
+
+### Diagnostics of level 6
+
+| Code | Cause |
+| --- | --- |
+| `REA001` | Derived values that read each other |
+| `REA002` | A `derived` value that does more than compute, or that reads a value whose changes it would not see |
+| `REA003` | A `watch` block that changes what it reads, reported by the [lowering](lowering.md#reactivity-pass) |
+| `REA004` | An observer that can fail |
+| `REA005` | A `state` or `derived` value that is exported or declared in a namespace |
+| `REA006` | An observer that can last longer than a place that it reads, reported by the [lowering](lowering.md#loans-of-tasks-and-observers) |
+| `CONC014` | An `await` in an observer |
+| `REF004` | A `use` of a derived value |
+| `REF012`, `REF013` | A loop that waits, or an async call, over a value that a live block changes |
+| `REF023` | An observer that reads a name for an item taken outside |

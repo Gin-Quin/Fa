@@ -357,6 +357,21 @@ The checked [array lookup](../conformance/level-3/references/optional-lookup.fa)
 
 A [function that returns a reference](../conformance/level-3/references/returned.fa) returns a [selection](intermediate-representation.md#references-returned-by-a-function) relative to the owner that its interface names. Each branch assigns its own selection, and the caller resolves the result against the argument it already bound. A [dependent parameter](../conformance/level-3/references/dependent.fa) makes the opposite trip: the caller selects and the callee resolves on entry. A `reuse` that changes the projection goes through the same representation.
 
+### Observers
+
+The [builder](../packages/lowering/src/observers.rs) writes the code of an observer as a closure, and never says what makes it run again.
+
+| Source | IR |
+| --- | --- |
+| `watch { … }` | `local %0: Observer = observer()`, the closure of the block, then `call observer.watch(%0, move %1)`. The scope around the statement owns `%0`. |
+| `derived total = …` | A record `{ value: none, observer: observer() }`, then `call observer.derive(total.observer, move %1)`. The closure also borrows the record, where it stores the value. |
+| A read of `total` | `call observer.refresh(total.observer)`, then the place `total.value`. Two refreshes in a row are one. |
+| `subscription.stop()` | A block that takes the subscription and ends |
+
+The checker has marked the captures. One written as a copy enters the closure as a value, and any other is a borrow of the place, whatever its type. A local function that an observer calls follows the same rule for its own captures, so both read the same place.
+
+Any write can change a derived value. An operand that reads one is therefore [held](#held-operands) as soon as a later operand writes something.
+
 ## 5. Ownership
 
 The [ownership pass](../packages/lowering/src/ownership/mod.rs) runs last, on the complete IR of the program. Expression order, joins, loops and handlers are explicit there, so one analysis serves every construct. It decides each transfer and each destruction, and reports the errors that depend on them (`MEM002` to `MEM004`, `REF001`). The [rules for the user](../documentation/advanced/memory-management.md) say what a store means. This section says how the compiler finds it.
@@ -395,9 +410,16 @@ A type that contains resources gets one generated destructor, `%cleanup`, which 
 
 **The end of a scope.** The end of a block drops its last local first. A local that the lowering flattened into the block, like one of a `do`, can end before another that stays: the block then [drops it explicitly](../packages/lowering/src/ownership/cleanup.rs), even after its last statement.
 
-### Loans of tasks
+### Loans of tasks and observers
 
-A task uses the places that its start lent to it until it ends. A [second pass](../packages/lowering/src/ownership/loans/mod.rs) follows the tasks through the assembled program, when every function has its final code. It reports `REF013` for a use that conflicts with a pending task and `CONC018` for a task that can last longer than a place that it uses. A program that starts no task skips it.
+A task uses the places that its start lent to it until it ends. An observer does the same with the places that it follows. A [second pass](../packages/lowering/src/ownership/loans/mod.rs) follows both through the assembled program, when every function has its final code. A program that starts no task and declares no observer skips it.
+
+| The code | A task uses the place | An observer follows it |
+| --- | --- | --- |
+| Reads it | Refused if the task changes it (`REF013`) | Accepted |
+| Changes it | Refused (`REF013`) | Accepted: this is what an observer waits for |
+| Moves it | Refused (`REF013`) | Refused (`MEM002`), except in a `return`, which ends the observer first |
+| Leaves its scope | Refused if the task can last longer (`CONC018`) | Refused if the observer can last longer (`REA006`) |
 
 - **The state** before each statement gives, for each owner, the loans of the tasks that it can hold. A loan is a place with its fields, whether the task changes it, and the statement where it began. A task moves with its loans. A record or a collection adds up those of its parts.
 - **A task ends** when its owner is dropped or replaced, or when the code awaits or cancels it. A place that can hold several tasks keeps the loans of all of them, because one end does not say which task it was.
@@ -405,6 +427,8 @@ A task uses the places that its start lent to it until it ends. A [second pass](
 - **An unknown function**, called through a value, can keep every task that it receives and lend every argument to the task that it gives.
 - **A module value that a call gives to a task** can change under the other tasks, which this function does not see. The pass refuses it (`REF013`) when any function changes the value, once every summary is known. The entry runs once, so its own changes follow the order of its statements and only count for the functions.
 - **Two tasks can read the same place.** Two tasks that change it conflict, and so does one that changes what the other reads. The values of the modules that both change by name are the exception: each turn sees the current value.
+
+The points above hold for an observer too: its subscription is its owner, and the end of the subscription frees the places. A call that converts an argument to another type lends a copy that ends with the statement, so a function that gives back an observer of this argument is refused (`REA006`).
 
 The pass also follows the functions given to a parameter that [declares no error](intermediate-representation.md#24-operands-and-constants). A failure crosses the functions in between and arrives at the call that gave the function, but a task has no such call. So a function that can fail is refused where [a task could call it](../packages/lowering/src/ownership/loans/callbacks.rs) (`E-ERR-3`).
 

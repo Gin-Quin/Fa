@@ -24,7 +24,7 @@ cargo run -p fa -- run --target=native conformance/level-5/combinators/all.fa
 | Part | Design |
 | --- | --- |
 | Which calls wait, what a task receives, its errors, module values between two turns | [Checker](../checker.md#9-level-5) |
-| The places that a task uses until it ends | [Loans of tasks](../lowering.md#loans-of-tasks) |
+| The places that a task uses until it ends | [Loans of tasks](../lowering.md#loans-of-tasks-and-observers) |
 | Turns, cancellation, detached tasks, order of destruction | [IR](../intermediate-representation.md#35-tasks) |
 | Coroutines and the runtime of native programs | [Native code](../native-code.md#functions-that-wait) |
 | Generators and the runtime of JavaScript | [JavaScript output](../javascript-output.md#37-tasks) |

@@ -2035,6 +2035,7 @@ A copy is written as such in the checked program, so the lowering has no choice 
 
 - **The declaration** of a `watch` block forgets what the block changes, like a call.
 - **Each `await`** forgets it again for the blocks of the function that [still live](../packages/checker/src/tasks/waits.rs). A block written as a statement ends with its scope, and one whose subscription is held can last as long as the function.
+- **A call that gives a subscription**, or stores one in a place that it changes, can leave a block that still lives. What this call can change [is forgotten](../packages/checker/src/observers.rs) again at each `await`.
 - **A loop that waits** over a place that such a block changes is `REF012`, and an async call that receives this place is `REF013`.
 - **The top level** also forgets, at an `await`, the facts about the module values that a function or an observer names. Which functions a pending block calls is not known yet when this code is checked.
 
@@ -2050,9 +2051,11 @@ A cycle is refused on each of its values (`REA001`), over every branch and every
 
 ### Cleanup functions and subscriptions
 
-The last expression of a `watch` block can be its cleanup function, a stored closure with its own copies. It runs at the end of the block, which nothing in the code around it shows. It can therefore change a module value only when the block is a statement of the top level, which ends with the program.
+The last expression of a `watch` block can be its cleanup function, a stored closure with its own copies. A closure names a module value directly, but this one also [copies the reactive ones](../packages/checker/src/functions/environment.rs): the run that it ends saw these values, and the next one starts because they changed.
 
-A `Subscription` is a unique value. `stop()` moves it into a block that ends at once, so no engine has a special case for it.
+It runs at the end of the block, which nothing in the code around it shows. It can therefore change a module value only when the block is a statement of the top level, which ends with the program.
+
+A `Subscription` is a unique value. `stop()` moves it into a block that ends at once, so no engine has a special case for it. Like a task and a function, it has no text (`E-STR-12`) and no equality (`E-CMP-1`).
 
 ### Module values
 

@@ -170,6 +170,12 @@ impl<'tree> Checker<'tree> {
 		Some(name)
 	}
 
+	pub(crate) fn reactive_named(&self, body: &Body, text: &str) -> Option<Name> {
+		let name = self.global_named(body, text)?;
+		let is_reactive = self.globals.values[&name].kind.is_reactive();
+		is_reactive.then_some(name)
+	}
+
 	/// Check the values that are ready before the entry starts.
 	pub fn check_initializers(&mut self) {
 		for (index, scope) in self.globals.empty_patterns.clone() {

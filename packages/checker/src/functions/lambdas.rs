@@ -326,6 +326,9 @@ impl<'tree> Checker<'tree> {
 			None
 		};
 		let escapes = name.is_none() && outer.access.captures.borrowed != Some(index);
+		if ends_watch.is_some() {
+			self.keep_reactive_values(&mut body, outer, index)?;
+		}
 		self.enclose(&mut body, outer, index, escapes);
 		if !escapes {
 			self.share_environment(&mut body, outer, 0)?;

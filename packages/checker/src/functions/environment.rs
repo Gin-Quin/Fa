@@ -41,6 +41,28 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// A cleanup function sees the reactive values of the run that it ends, those of the top of a
+	/// file too.
+	pub(super) fn keep_reactive_values(
+		&mut self,
+		body: &mut Body<'tree>,
+		outer: &mut Body<'tree>,
+		root: usize,
+	) -> Option<()> {
+		for name in self.names(root) {
+			let text = self.text(name);
+			let is_local = |local| !outer.is_module(local);
+			if body.lookup(text).is_some() || outer.lookup(text).is_some_and(is_local) {
+				continue;
+			}
+			if let Some(module) = self.reactive_named(outer, text) {
+				let local = self.module_local(outer, module)?;
+				capture(body, outer, local, text, name.span(), true);
+			}
+		}
+		Some(())
+	}
+
 	/// Two captures can name one place, and a captured function can change
 	/// another capture. Give the body the same knowledge as its environment
 	/// about its locals from `position`.
@@ -166,7 +188,7 @@ fn capture<'tree>(
 	inner.capture_from = Some(source);
 	inner.is_snapshot = is_snapshot;
 	inner.kind = match state.kind {
-		LocalKind::State | LocalKind::Derived if !is_snapshot => state.kind,
+		kind if kind.is_reactive() && !is_snapshot => kind,
 		kind if kind.is_mutable() => LocalKind::Mutable,
 		_ => inner.kind,
 	};

@@ -41,6 +41,20 @@ function search = () mutates searches => {
 	}
 }
 search()
+-- It keeps the reactive values of the run that it ends, and can't change them.
+state members = ["Ada"]
+derived first = members[0] catch _ => "nobody"
+watch {
+	let size = members.length
+	console.log(size)
+
+	() => console.log(query, first, size, searches)
+}
+watch {
+	console.log(query)
+
+	() => { query = "" } -- error: REF021
+}
 -- Like each function that escapes, it copies the values around it.
 function show = () => {
 	state count = 0

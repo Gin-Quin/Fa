@@ -1,0 +1,36 @@
+-- A local async function uses the values around it at each of its waits, when no block can change
+-- them. It changes them itself, and uses a copy of the others.
+async function run = () => {
+	state go = 0
+	state values = ["one", "two"]
+	state cleared = ["three"]
+	let copied = copy cleared
+	watch { console.log("block {go} {values}") }
+	watch { if go > 1 { cleared.clear() } }
+	async function add = (value: String) => {
+		await Task.yield()
+		values.push(value)
+		go += 1
+		await Task.yield()
+		console.log(values[0], copied)
+	}
+	async function iterate = () => {
+		for value in values {
+			await Task.yield()
+			console.log(value)
+		}
+	}
+	await iterate()
+	await add("three")
+	await start add("four")
+	console.log(values.length, cleared.length)
+}
+await run()
+-- prints: block 0 ["one", "two"]
+-- prints: one
+-- prints: two
+-- prints: block 1 ["one", "two", "three"]
+-- prints: one ["three"]
+-- prints: block 2 ["one", "two", "three", "four"]
+-- prints: one ["three"]
+-- prints: 4 0

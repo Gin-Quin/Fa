@@ -7,8 +7,8 @@ use super::{FunctionEntry, ResultState};
 use crate::access::Code;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	Block, Category, ExpressionKind, Function, FunctionId, FunctionType, FunctionTypeId, Kind,
-	LocalId, Statement, Type,
+	Block, Category, Expression, ExpressionKind, Function, FunctionId, FunctionType,
+	FunctionTypeId, Kind, LocalId, Statement, Type,
 };
 use crate::codes;
 use crate::contracts::{Contract, Failure};
@@ -336,7 +336,8 @@ impl<'tree> Checker<'tree> {
 			if site.is_some() {
 				checker.capture_effects(body, &function, &values, span)?;
 			}
-			checker.invocation_fact(body, signature, &mut values, span, site)
+			let called = site.map(|site| (&function.expression, site));
+			checker.invocation_fact(body, signature, &mut values, span, called)
 		})?;
 		if site.is_some() {
 			self.exclusive_call(
@@ -389,7 +390,7 @@ impl<'tree> Checker<'tree> {
 		signature: &FunctionType,
 		values: &mut Vec<Value>,
 		span: SourceSpan,
-		site: Option<&str>,
+		called: Option<(&Expression, &str)>,
 	) -> Option<CallFact> {
 		self.supply_requirements(body, &signature.contract.access, values, span)?;
 		let inputs: Vec<_> = values
@@ -405,10 +406,11 @@ impl<'tree> Checker<'tree> {
 			.contract
 			.append_fields(self, body, values, &mut sides)?;
 		let outcome = signature.contract.require(self, body, &inputs, &sides);
+		let site = called.map(|(_, site)| site);
 		self.report_call(outcome, site.unwrap_or("function value"), span)?;
 		self.apply_access(body, &signature.contract.access, values, span)?;
 		if signature.is_async {
-			self.wait_for_call(body, values, span)?;
+			self.wait_for_call(body, called.map(|(function, _)| function), values, span)?;
 		}
 		if site.is_some() {
 			self.forwarded_errors(body, values, &signature.parameters, span)?;

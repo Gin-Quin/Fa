@@ -1859,7 +1859,7 @@ impl<'tree> Checker<'tree> {
 			})?;
 			self.exclusive_call(body, &contract.access, values, Code::direct(function), span);
 			if is_async {
-				self.wait_for_call(body, values, span)?;
+				self.wait_for_call(body, None, values, span)?;
 			}
 			if values
 				.iter()

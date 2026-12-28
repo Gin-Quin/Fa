@@ -1,0 +1,51 @@
+-- A call of a local async function uses the values around this function until its end: no block can
+-- change them meanwhile.
+async function show = (items: Array<String>) => {
+	await Task.yield()
+	console.log(items)
+}
+async function facts = () => {
+	state go = 0
+	state values = ["one", "two"]
+	state chosen: String? = "chosen"
+	watch {
+		if go > 0 {
+			values.clear()
+			chosen = none
+		}
+	}
+	async function item = () => {
+		if values.length < 2 { return }
+		go = 1
+		await Task.yield()
+		console.log(values[1])
+	}
+	async function optional = () => {
+		if chosen is none { return }
+		go = 1
+		await Task.yield()
+		console.log(chosen.length)
+	}
+	await item()     -- error: REF013
+	await optional() -- error: REF013
+}
+async function references = () => {
+	state go = 0
+	state values = ["one", "two"]
+	watch { if go > 0 { values.clear() } }
+	async function iterates = () => {
+		for value in values {
+			go += 1
+			await Task.yield()
+			console.log(value)
+		}
+	}
+	async function gives = () => {
+		go = 1
+		await show(values)
+	}
+	await iterates() -- error: REF013
+	await gives()    -- error: REF013
+}
+await facts()
+await references()

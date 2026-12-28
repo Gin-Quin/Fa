@@ -129,18 +129,21 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
-	/// The awaited call receives these values, then other tasks run.
+	/// The awaited call receives these values, beside those that its function captured, then other
+	/// tasks run.
 	pub(crate) fn wait_for_call(
 		&mut self,
 		body: &mut Body<'tree>,
+		function: Option<&Expression>,
 		values: &[Value],
 		span: SourceSpan,
 	) -> Option<()> {
 		if !body.is_async || body.starting(span).is_some() {
 			return Some(());
 		}
-		for value in values {
-			self.lend_to_task(body, &value.expression, false)?;
+		let values = values.iter().map(|value| &value.expression);
+		for value in function.into_iter().chain(values) {
+			self.lend_to_task(body, value, false)?;
 		}
 		self.waited(body, span)
 	}
@@ -155,30 +158,33 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		if self.types.is_callback(value.value_type) {
 			for local in Code::of(body, &self.types, value).captures() {
-				self.give_place(body, local, true, value.span)?;
+				let name = &body.locals[local.0 as usize].name;
+				let message = format!(
+					"The function uses `{name}`, which a `watch` block could change while it waits. Make it use a copy (`copy {name}`)"
+				);
+				self.give_place(body, local, true, &message, value.span)?;
 			}
 		} else if !self.is_copied(value.value_type)
 			&& let Some(local) = place(value, None)
 		{
-			self.give_place(body, local, is_captured, value.span)?;
+			let message = "A `watch` block could change this value while the function waits. Give a copy (`copy value`)";
+			self.give_place(body, local, is_captured, message, value.span)?;
 		}
 		Some(())
 	}
 
+	/// Refuses the place with the message `watched` when a block can change it.
 	fn give_place(
 		&mut self,
 		body: &Body<'tree>,
 		local: LocalId,
 		is_captured: bool,
+		watched: &str,
 		span: SourceSpan,
 	) -> Option<()> {
 		let root = body.expand_paths(&self.types, local, &[]).0;
 		if self.is_watched(body, root) {
-			self.error(
-				codes::ARGUMENT_ALIAS,
-				"A `watch` block could change this value while the function waits. Give a copy (`copy value`)",
-				span,
-			);
+			self.error(codes::ARGUMENT_ALIAS, watched, span);
 			return None;
 		}
 		// The code that captures a derived value has it up to date at each read.

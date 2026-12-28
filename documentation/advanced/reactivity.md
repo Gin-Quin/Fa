@@ -66,7 +66,7 @@ So a `watch` block reading `numbers.length` does not run again when the value of
 Being reactive is a property of a place, not of a type: `state count = 0` is an `Integer`. What depends on where the value is used:
 
 - A copy is a plain value: `let snapshot = count` reads `count` once, and `snapshot` is not reactive. A collection needs `copy`, as [everywhere](/advanced/memory-management#copies-moves-unique-values-and-shared-handles).
-- A reference keeps the place reactive: reading a `use` alias of a reactive value, or a parameter that receives one, depends on this value, and writing it changes this value. A function declared with `mutates numbers` that pushes into a reactive array runs the `watch` blocks that read it.
+- A reference keeps the place reactive: reading a `use` alias of a reactive value, or a parameter that receives one, depends on this value, and writing it changes this value. A function declared with `mutates numbers` that pushes into a reactive array runs the `watch` blocks that read it. This holds for collections and objects: a number, a string, a boolean, a member of an enumeration or `none` is read when the function is called, so its parameter is a plain value.
 - A `derived` value is not a place: it is computed when it is read. A reference can't designate it nor a part of it (`use alias = doubled` is an error); `let alias = doubled` keeps its current value.
 
 ## State fields
@@ -101,7 +101,7 @@ When a `derived` value runs again, its readers run again only if its result chan
 
 A `derived` value refers to the reactive values it reads. The other local values are copied when it is declared, like those of an [escaping closure](/functions/defining-functions#closures): it never sees a later change to them.
 
-- **A parameter** is the place that the caller gave. During the call, the `derived` value follows what the function changes in it, as it follows a `state` value.
+- **A parameter** that receives a collection or an object is the place that the caller gave. During the call, the `derived` value follows what the function changes in it, as it follows a `state` value.
 - **A field without `state`** of a local object that has `state` fields can be read. A change of this field alone doesn't run the `derived` value again.
 - **A [unique value](/advanced/memory-management#unique-values)** can't be copied, so it is read in place. When it is `mutable`, a `derived` value can't read it, since it wouldn't see it change: declare it with `let` or `state`.
 

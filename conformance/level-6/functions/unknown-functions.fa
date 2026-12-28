@@ -1,0 +1,22 @@
+-- A function given to another one can leave its blocks in a list that this one gives.
+state round = 0
+function add = (blocks: Array<Subscription>, items: Array<Integer>) mutates blocks => {
+	blocks.push(watch { console.log("{round} {items}") })
+}
+async function run = (
+	action: (blocks: Array<Subscription>, items: Array<Integer>) => Void mutates blocks
+) mutates round => {
+	state items = [1]
+	mutable blocks: Array<Subscription> = []
+	action(blocks, items)
+	items.push(2)
+	await Task.yield()
+	round += 1
+	await Task.yield()
+	console.log("{blocks.length} block")
+}
+await run(add)
+-- prints: 0 [1]
+-- prints: 0 [1, 2]
+-- prints: 1 [1, 2]
+-- prints: 1 block

@@ -358,31 +358,52 @@ impl<'ir> Walk<'_, 'ir> {
 	/// Adds the handles that the callee leaves somewhere.
 	fn kept(&mut self, here: Point, id: FunctionId, arguments: &[&Operand], state: &mut State) {
 		let summaries = self.summaries;
-		for (holder, loans) in &summaries[id.index()].kept {
-			let holder = match holder {
+		for (kept, loans) in &summaries[id.index()].kept {
+			let (holder, is_known) = match kept {
 				Some(Root::Local(parameter)) => {
 					let argument = arguments.get(parameter.index());
 					let place = argument.and_then(|argument| argument.place());
-					place.map(|place| self.code.spot(place).root)
+					let holder = place.map(|place| self.code.spot(place).root);
+					(holder, argument.is_some())
 				}
-				_ => holder.map(|root| self.code.root(root)),
+				_ => (kept.map(|root| self.code.root(root)), true),
 			};
 			for loan in loans {
-				match self.translate(here, loan, id, arguments, state) {
-					Some(loans) => self.keep(here, Destination::Holder(holder), loans, state),
-					// The code that gives this task to an unknown function keeps it already.
-					None if matches!(loan, Loan::Held(_)) => {}
-					None => self.refusals.push(Refusal {
-						problem: Problem::Outlived,
-						point: here,
-						input: None,
-						spot: None,
-						access: Access::Read,
-						began: here,
-					}),
+				match (self.translate(here, loan, id, arguments, state), loan) {
+					(Some(loans), _) => {
+						self.keep(here, Destination::Holder(holder), loans, state);
+					}
+					// The code that gives both to an unknown function counts on it.
+					(None, Loan::Place { access, .. }) if is_known => self.hide(here, *access),
+					_ => {}
 				}
 			}
 		}
+	}
+
+	/// Refuses to use as a value a function that leaves in a parameter an observer of this same
+	/// parameter: the code that calls an unknown function does not expect it.
+	pub fn follows_itself(&mut self, here: Point, id: FunctionId, captured: usize) {
+		let kept = self.summaries[id.index()].kept.iter();
+		let mut own = kept.filter(|(holder, loans)| {
+			let is_own = |loan: &Loan| matches!(loan, Loan::Place { spot, .. } if Some(spot.root) == **holder);
+			matches!(holder, Some(Root::Local(parameter)) if parameter.index() >= captured)
+				&& loans.iter().any(is_own)
+		});
+		if own.next().is_some() {
+			self.hide(here, Access::Follow);
+		}
+	}
+
+	fn hide(&mut self, here: Point, access: Access) {
+		self.refusals.push(Refusal {
+			problem: Problem::Hidden,
+			point: here,
+			input: None,
+			spot: None,
+			access,
+			began: here,
+		});
 	}
 
 	/// A function that the code does not know can give each argument to the task or to the observer
@@ -432,8 +453,12 @@ impl<'ir> Walk<'_, 'ir> {
 				&& let Some(place) = argument.place()
 				&& self.place_handles(place) > 0
 			{
-				let holder = Destination::Holder(Some(self.code.spot(place).root));
-				self.keep(here, holder, loans.clone(), state);
+				let holder = self.code.spot(place).root;
+				let mut kept = loans.clone();
+				kept.retain(
+					|loan, _| !matches!(loan, Loan::Place { spot, .. } if spot.root == holder),
+				);
+				self.keep(here, Destination::Holder(Some(holder)), kept, state);
 			}
 		}
 		loans

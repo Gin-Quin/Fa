@@ -72,6 +72,9 @@ enum Problem {
 	Copied,
 	/// The task or the observer can last longer than the place.
 	Outlived,
+	/// A function used as a value keeps something that uses its own parameter. The code that calls
+	/// it does not see that.
+	Hidden,
 	/// A task without a handle can last longer than any place.
 	Detached,
 	/// The call lends its own copy of the value, with the type of the parameter.

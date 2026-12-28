@@ -1,0 +1,21 @@
+-- The code that calls a function given to it doesn't see what the blocks of this function read.
+state round = 0
+function each = (lists: Array<Array<Integer>>, code: (Array<Integer>) => Void) => {
+	for list in lists { code(list) }
+}
+function apply = (
+	blocks: Array<Subscription>
+	code: (blocks: Array<Subscription>) => Void mutates blocks
+) mutates blocks => code(blocks)
+function count = (blocks: Array<Subscription>) mutates blocks => {
+	blocks.push(watch { console.log(blocks.length) })
+}
+function run = () => {
+	state lists = [[1]]
+	mutable blocks: Array<Subscription> = []
+	each(lists, (list) => { -- error: REA006
+		blocks.push(watch { console.log(round, list) })
+	})
+	apply(blocks, count) -- error: REA006
+}
+run()

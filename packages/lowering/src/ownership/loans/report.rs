@@ -130,6 +130,16 @@ fn error(
 			};
 			(codes::TASK_ESCAPE, message)
 		}
+		Problem::Hidden => match is_followed {
+			true => (
+				codes::OBSERVER_ESCAPE,
+				"This function leaves a `watch` block that reads one of its parameters, where the code that calls it can't see it. Read a value around the function instead".to_owned(),
+			),
+			false => (
+				codes::TASK_ESCAPE,
+				"This function leaves a task that uses one of its parameters, where the code that calls it can't see it. Give the task a value that it owns".to_owned(),
+			),
+		},
 		Problem::Converted => {
 			let place = place.unwrap_or("this value".to_owned());
 			let (user, number) = match is_followed {
@@ -166,9 +176,11 @@ fn error(
 		Problem::Used if is_followed => (used, began, "It reads the value here"),
 		Problem::Outlived if is_followed => (began, used, "Its subscription leaves here"),
 		Problem::Removed => (began, used, "This changes the value"),
-		Problem::Used | Problem::Converted | Problem::Failing | Problem::Shared => {
-			(used, began, "The task starts here")
-		}
+		Problem::Used
+		| Problem::Converted
+		| Problem::Failing
+		| Problem::Shared
+		| Problem::Hidden => (used, began, "The task starts here"),
 		Problem::Outlived => (began, used, "The task leaves here"),
 		Problem::Detached => (used, began, "The task inside it starts here"),
 	};

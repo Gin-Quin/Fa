@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use fa_ir::{LocalId, Operand, Place, Statement};
+use fa_ir::{LocalId, Operand, Place, Statement, Value};
 
-use super::super::flow::Point;
+use super::super::{flow::Point, value};
 use super::code::{Code, Root, Spot, handles};
 use super::uses::Act;
 use super::{Access, Holder, Loan, Loans, Problem, Refusal, Summary};
@@ -171,6 +171,9 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	fn step(&mut self, here: Point, mut state: State) -> [State; 2] {
 		let statement = self.code.flow.steps[here];
 		self.conflicts(here, statement, &state);
+		if let Some(Value::Closure(id, captures)) = value(statement) {
+			self.follows_itself(here, *id, captures.len());
+		}
 		let loans = if let Some(start) = statement.start() {
 			let is_detached = matches!(statement, Statement::Start(_));
 			self.start(here, start, is_detached, &mut state)

@@ -16,7 +16,7 @@ use crate::facts::Side;
 use crate::field_facts::FieldChange;
 use crate::iteration::{overlaps, place};
 use crate::references::{Change, detach};
-use crate::scopes::Body;
+use crate::scopes::{Body, LocalKind};
 use crate::values::Value;
 
 #[derive(Clone)]
@@ -200,6 +200,21 @@ impl Checker<'_> {
 				"The task would read other values than `{name}`, which is also kept with a copy of its variables. Start a kept one: `let kept = {name}`, then `start kept(…)`"
 			);
 			self.error(codes::CAPTURE_WRITE, message, span);
+		}
+		// The function would need a copy, and the other names of the value stay up to date.
+		for (&function, captures) in &body.borrowed_captures {
+			let state = &body.locals[function.0 as usize];
+			if state.direct_function || state.local_function.is_none() {
+				continue;
+			}
+			let captured = captures.iter().filter_map(|&source| body.local(source));
+			for derived in captured.filter(|source| source.kind == LocalKind::Derived) {
+				let message = format!(
+					"`{}` is kept as a value, and can last longer than the `derived` value `{}` that it reads. Declare `let value = {}` before it, and read `value`",
+					state.name, derived.name, derived.name
+				);
+				self.error(codes::OBSERVER_ESCAPE, message, state.name_span);
+			}
 		}
 	}
 

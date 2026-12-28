@@ -2070,7 +2070,7 @@ A `watch` block of a file starts with the first module value that it reads, in t
 | `REA003` | A `watch` block that changes what it reads, reported by the [lowering](lowering.md#reactivity-pass) |
 | `REA004` | An observer that can fail |
 | `REA005` | A `state` or `derived` value that is exported or declared in a namespace |
-| `REA006` | An observer that can last longer than a place that it reads, reported by the [lowering](lowering.md#loans-of-tasks-and-observers) |
+| `REA006` | An observer that can last longer than a place that it reads, reported by the [lowering](lowering.md#loans-of-tasks-and-observers), or a local function kept as a value that reads a `derived` value |
 | `CONC014` | An `await` in an observer |
 | `REF004` | A `use` of a derived value |
 | `REF012`, `REF013` | A loop that waits, or an async call, over a value that a live block changes |

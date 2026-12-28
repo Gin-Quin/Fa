@@ -10,8 +10,9 @@ use super::code::{Code, Root, Spot, handles};
 use super::uses::Act;
 use super::{Access, Holder, Loan, Loans, Problem, Refusal, Summary};
 
-/// The loans of the handles that each owner can hold. The statements that change none share it.
-pub(super) type State = Rc<BTreeMap<Holder, Loans>>;
+/// The loans of the handles that each owner can hold. The statements that change none share it, and
+/// the others share the loans of the owners that they leave alone.
+pub(super) type State = Rc<BTreeMap<Holder, Rc<Loans>>>;
 
 /// Where the loans of a handle go.
 #[derive(Clone, Copy, PartialEq)]
@@ -113,7 +114,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		let held = parameters.map(|(_, position)| {
 			let local = LocalId(position);
 			let loans = Loans::from([(Loan::Held(local), 0)]);
-			(Some(Root::Local(local)), loans)
+			(Some(Root::Local(local)), Rc::new(loans))
 		});
 		let Some(first) = code.flow.first else {
 			return states;
@@ -153,13 +154,13 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		}
 		let mut is_new = false;
 		for (holder, loans) in state.iter() {
-			for (loan, &began) in loans {
+			for (loan, &began) in loans.iter() {
 				if known
 					.get(holder)
 					.is_none_or(|loans| !loans.contains_key(loan))
 				{
 					let kept = Rc::make_mut(known).entry(*holder).or_default();
-					kept.insert(loan.clone(), began);
+					Rc::make_mut(kept).insert(loan.clone(), began);
 					is_new = true;
 				}
 			}
@@ -241,7 +242,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		match operand.place() {
 			Some(place) if self.place_handles(place) > 0 => {
 				let holder = Some(self.code.spot(place).root);
-				state.get(&holder).cloned().unwrap_or_default()
+				(state.get(&holder)).map_or_else(Loans::new, |loans| (**loans).clone())
 			}
 			_ => Loans::new(),
 		}
@@ -267,7 +268,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					began,
 				});
 				for loans in Rc::make_mut(state).values_mut() {
-					loans.remove(&loan);
+					Rc::make_mut(loans).remove(&loan);
 				}
 				continue;
 			}
@@ -303,7 +304,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 				kept.insert(loan.clone());
 			}
 			let kept = Rc::make_mut(state).entry(holder).or_default();
-			kept.entry(loan).or_insert(began);
+			Rc::make_mut(kept).entry(loan).or_insert(began);
 		}
 	}
 

@@ -68,7 +68,7 @@ impl Walk<'_, '_> {
 		let sources = computed.flat_map(|(spot, ..)| self.sources(spot.root, state));
 		let sources: Vec<_> = sources.map(|source| (source, Act::Read, None)).collect();
 		accesses.extend(sources);
-		for (loan, &began) in state.values().flatten() {
+		for (loan, &began) in state.values().flat_map(|loans| loans.iter()) {
 			let Loan::Place { spot, access, .. } = loan else {
 				continue;
 			};
@@ -106,7 +106,10 @@ impl Walk<'_, '_> {
 		if !self.code.is_derived(value) {
 			return Vec::new();
 		}
-		let loans = state.get(&Some(value)).into_iter().flatten();
+		let loans = state
+			.get(&Some(value))
+			.into_iter()
+			.flat_map(|loans| loans.iter());
 		let sources = loans.flat_map(|(loan, _)| match loan {
 			Loan::Place { spot, .. } => vec![spot.clone()],
 			Loan::Held(_) => (0..self.code.function.parameter_count as u32)

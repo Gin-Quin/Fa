@@ -311,6 +311,7 @@ impl<'tree> Checker<'tree> {
 						.map(|ty| matches!(ty, Type::Function(_)))
 						.collect(),
 					writes: Vec::new(),
+					followed: Vec::new(),
 					instances: declaration.instances.clone(),
 				})
 			});
@@ -382,7 +383,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let borrowed = name.is_some() || outer.access.captures.borrowed == Some(index);
 		let captures = captures(&body, outer, borrowed, span);
-		self.follow_captures(&body, outer);
+		let followed = self.follow_captures(&body, outer);
 		for capture in &captures {
 			if let ExpressionKind::Local(local) = capture.kind {
 				if outer.facts.references.movable(local) {
@@ -453,6 +454,7 @@ impl<'tree> Checker<'tree> {
 				public: ty,
 				borrowed,
 				writes,
+				followed,
 				instances: declaration.instances.clone(),
 				defaults,
 			};
@@ -492,11 +494,11 @@ impl<'tree> Checker<'tree> {
 				},
 			);
 		}
-		Some(Value::new(
-			ExpressionKind::Closure(function, captures),
-			ty,
-			span,
-		))
+		let value = Value::new(ExpressionKind::Closure(function, captures), ty, span);
+		if escapes {
+			self.kept_closure(outer, &value.expression);
+		}
+		Some(value)
 	}
 
 	/// The caller gives this default too. It lends a place or a lambda that is around the
@@ -732,6 +734,7 @@ pub(crate) fn bind_function(
 		.access
 		.captures
 		.share(local, declaration.writes.clone());
+	let followed = declaration.followed.clone();
 	let state = &mut outer.locals[local.0 as usize];
 	state.local_function = Some(Box::new(declaration));
 	state.direct_function = value.is_direct_closure();
@@ -754,20 +757,10 @@ pub(crate) fn bind_function(
 		outer.store_captures(local);
 		return Some(());
 	}
-	let mut borrowed = Vec::new();
 	for source in sources {
-		borrowed.push(source);
-		if outer.local(source)?.direct_function
-			&& let Some(nested) = outer.borrowed_captures.get(&source)
-		{
-			borrowed.extend_from_slice(nested);
-		}
+		outer.borrow_nested(local, source);
 	}
-	if !borrowed.is_empty() {
-		borrowed.sort_unstable();
-		borrowed.dedup();
-		outer.borrowed_captures.insert(local, borrowed);
-	}
+	outer.borrow_captures(local, followed.into_iter().map(|source| (source, true)));
 	Some(())
 }
 

@@ -569,7 +569,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let (captures, inputs): (Vec<_>, Vec<_>) = inputs.into_iter().partition(is_captured);
 		let used = (captures.iter()).filter_map(|id| body.borrowed_captures.get(id));
-		let used: BTreeSet<_> = used.flatten().chain(&captures).collect();
+		let used: BTreeSet<_> = used.flat_map(BTreeMap::keys).chain(&captures).collect();
 		for &id in &used {
 			locals[id.0 as usize] = checked_local(body, *id)?;
 		}

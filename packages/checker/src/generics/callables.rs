@@ -97,6 +97,7 @@ pub(super) struct Callback<'tree> {
 struct Captures {
 	reads: Vec<LocalId>,
 	stored: Vec<LocalId>,
+	followed: Vec<LocalId>,
 	/// The hidden locals that only the copy of the body has.
 	instances: Vec<(LocalId, Slot)>,
 	/// What the closure of a lambda changes around it.
@@ -123,6 +124,9 @@ impl Captures {
 			if before.direct_function && !state.direct_function {
 				self.stored.push(local);
 			}
+			if state.is_followed {
+				self.followed.push(local);
+			}
 		}
 		let added = scope.instances.iter();
 		let added = added.filter(|(slot, _)| !body.instances.contains_key(slot));
@@ -135,6 +139,7 @@ impl Captures {
 	fn add(&mut self, other: Self) {
 		self.reads.extend(other.reads);
 		self.stored.extend(other.stored);
+		self.followed.extend(other.followed);
 	}
 
 	fn apply(&self, body: &mut Body) {
@@ -143,6 +148,9 @@ impl Captures {
 		}
 		for &local in &self.stored {
 			body.store_function(local);
+		}
+		for local in &self.followed {
+			body.locals[local.0 as usize].is_followed = true;
 		}
 	}
 }
@@ -653,6 +661,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let instances = entry.instances.clone();
 		self.reject_captured_writes(&body.access.captures.called(&value));
+		self.kept_closure(body, &value);
 		for (_, slot) in instances {
 			if forwards {
 				self.store_instance(body, slot)?;

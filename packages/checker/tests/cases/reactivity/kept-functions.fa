@@ -1,0 +1,62 @@
+-- A local function reads a derived value in place, so it can't be kept.
+function reads = (): (() => Integer) => {
+	state count = 1
+	derived double = count * 2
+	function read = (): Integer => double    -- error: REA006
+	function through = (): Integer => read() -- error: REA006
+	function direct = (): Integer => double
+	console.log(direct())
+	let first = through
+	if first() > 1 { read } else { () => double }
+}
+-- Neither can a function whose block follows a number, itself or through others.
+function blocks = (): Array<() => Subscription> => {
+	state count = 1
+	mutable plain = 1
+	function follow = (): Subscription => watch { console.log(count) } -- error: REA006
+	function sum = (): Integer => count + plain
+	function total = (): Subscription => {
+		function inner = (): Integer => sum()
+		watch { console.log(inner()) }
+	}
+	function relay = (): Subscription => total() -- error: REA006, REA006
+	function nested = (): (() => Subscription) => {
+		function deep = (): Subscription => follow() -- error: REA006
+		deep
+	}
+	plain += 1
+	[follow, relay, nested()]
+}
+-- A kept lambda copies the values that it reads, and not those of the functions that it calls.
+function lambdas = (): Array<() => Subscription> => {
+	state count = 1
+	derived double = count * 2
+	function read = (): Integer => double
+	function follow = (): Subscription => watch { console.log(count) }
+	let readers = [() => read()] -- error: REA006
+	console.log(readers.length)
+	[
+		() => watch { console.log(count, double) }
+		() => follow() -- error: REA006
+	]
+}
+-- The function can be generic, or call itself.
+function others = (): Array<() => Subscription> => {
+	state count = 1
+	function follow = <T>(value: T): Subscription => watch { console.log(value, count) }
+	function relay = (): Subscription => follow("a")     -- error: REA006
+	function again = (times: Integer): Subscription => { -- error: REA006
+		let kept = [again]
+		if times > 0 { again(times - 1) } else { follow(kept.length) }
+	}
+	console.log([relay].length)
+	[() => again(1)] -- error: REA006
+}
+-- The lambda is checked before the call that keeps it.
+function keep = (create: <T>(value: T) => Subscription): (() => Subscription) => () => create(1)
+function given = (): (() => Subscription) => {
+	state count = 1
+	keep((_value) => watch { console.log(count) }) -- error: REA006
+}
+console.log(reads()(), blocks().length, lambdas().length, others().length)
+let _given = given()()

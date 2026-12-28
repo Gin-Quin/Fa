@@ -67,15 +67,13 @@ impl<'tree> Checker<'tree> {
 		name: Name,
 	) -> Option<(Statement, Effects)> {
 		let id = self.reserve_local(body, statement, name).table;
-		let mut borrowed: Vec<_> = (self.names(statement).into_iter())
+		let borrowed: Vec<_> = (self.names(statement).into_iter())
 			.filter_map(|name| body.lookup(self.text(name)))
 			.filter(|&local| !body.is_module(local))
 			.collect();
-		borrowed.sort_unstable();
-		borrowed.dedup();
 		let ty = Type::Object(id);
 		let local = self.declare(body, name, LocalKind::Let, Some(ty))?;
-		body.borrowed_captures.insert(local, borrowed);
+		body.borrow_captures(local, borrowed.into_iter().map(|source| (source, false)));
 		let value = Value::new(ExpressionKind::Object(Vec::new()), ty, name.span());
 		let value = value.expression;
 		Some((Statement::Declare { local, value }, Effects::NONE))

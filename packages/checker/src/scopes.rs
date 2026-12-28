@@ -241,8 +241,9 @@ pub struct Body<'tree> {
 	/// What is known of the integer and Boolean locals at the point reached.
 	pub facts: Facts,
 	pub observations: Vec<Observation>,
-	/// A non-escaping local function reads these captures at each call.
-	pub borrowed_captures: HashMap<LocalId, Vec<LocalId>>,
+	/// A non-escaping local function reads these captures at each call. Whether its observers
+	/// follow the place of each one.
+	pub borrowed_captures: HashMap<LocalId, BTreeMap<LocalId, bool>>,
 	/// The closures that each use builds again: of the local functions, and of the lent arguments.
 	pub closures: HashMap<LocalId, Expression>,
 	/// The local functions that a task runs, with the variables that they capture.
@@ -639,6 +640,27 @@ impl<'tree> Body<'tree> {
 	pub(crate) fn closure(&self, local: LocalId) -> Option<&Expression> {
 		let is_direct = self.local(local).is_some_and(|state| state.direct_function);
 		self.closures.get(&local).filter(|_| is_direct)
+	}
+
+	/// The function reads these places at each call. `true` for one that its observers follow.
+	pub(crate) fn borrow_captures(
+		&mut self,
+		function: LocalId,
+		captures: impl IntoIterator<Item = (LocalId, bool)>,
+	) {
+		let borrowed = self.borrowed_captures.entry(function).or_default();
+		for (source, is_followed) in captures {
+			*borrowed.entry(source).or_default() |= is_followed;
+		}
+	}
+
+	/// The function reads this place, or what a function in this place reads at each call.
+	pub(crate) fn borrow_nested(&mut self, function: LocalId, source: LocalId) {
+		if self.locals[source.0 as usize].direct_function {
+			let nested = self.borrowed_captures.get(&source).cloned();
+			self.borrow_captures(function, nested.unwrap_or_default());
+		}
+		self.borrow_captures(function, [(source, false)]);
 	}
 
 	/// A function used as a value has an immutable environment, which can

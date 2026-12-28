@@ -213,27 +213,69 @@ impl Checker<'_> {
 			);
 			self.error(codes::CAPTURE_WRITE, message, span);
 		}
-		// The function would need a copy, and the other names of the value stay up to date.
-		for (&function, captures) in &body.borrowed_captures {
+		// The code that declares the function tells.
+		for (&function, places) in &body.borrowed_captures {
 			let state = &body.locals[function.0 as usize];
-			if state.direct_function || state.local_function.is_none() {
+			let is_declared = state.local_function.is_some() && state.capture_from.is_none();
+			if is_declared && !state.direct_function {
+				let subject = format!("`{}`", state.name);
+				self.kept_places(body, places, &subject, state.name_span);
+			}
+		}
+	}
+
+	/// A closure kept as a value also keeps the local functions that it uses. One that was checked
+	/// as if it was lent did not copy the values that it reads.
+	pub(crate) fn kept_closure(&mut self, body: &Body, closure: &Expression) {
+		let ExpressionKind::Closure(function, captures) = &closure.kind else {
+			return;
+		};
+		// The functions of a loop rehearsal have no entry.
+		let code = self.functions.get(function.0 as usize);
+		let Some(code) = code.and_then(|function| function.checked.as_ref()) else {
+			return;
+		};
+		let mut places = BTreeMap::new();
+		for ((_, local), capture) in code.body.captures().zip(captures) {
+			let ExpressionKind::Local(source) = capture.kind else {
 				continue;
+			};
+			if !local.is_snapshot {
+				*places.entry(source).or_default() |= local.is_followed;
 			}
-			for source in captures.iter().filter_map(|&source| body.local(source)) {
-				let (function, name) = (&state.name, self.written_name(source));
-				let message = if source.kind == LocalKind::Derived {
-					format!(
-						"`{function}` is kept as a value, and can last longer than the `derived` value `{name}` that it reads. Declare `let value = {name}` before it, and read `value`"
-					)
-				} else if source.is_followed {
-					format!(
-						"`{function}` is kept as a value, and can last longer than `{name}`, which its `watch` block follows. Only call `{function}`, or give it the value"
-					)
-				} else {
-					continue;
-				};
-				self.error(codes::OBSERVER_ESCAPE, message, state.name_span);
+			let nested = body.borrowed_captures.get(&source);
+			let nested = nested.filter(|_| body.locals[source.0 as usize].direct_function);
+			for (&place, &is_reached) in nested.into_iter().flatten() {
+				*places.entry(place).or_default() |= is_reached || local.is_followed;
 			}
+		}
+		self.kept_places(body, &places, "This function", closure.span);
+	}
+
+	/// The function would need a copy, and the other names of the value stay up to date.
+	fn kept_places(
+		&mut self,
+		body: &Body,
+		places: &BTreeMap<LocalId, bool>,
+		function: &str,
+		span: SourceSpan,
+	) {
+		for (&place, &is_followed) in places {
+			let state = &body.locals[place.0 as usize];
+			let name = self.written_name(state);
+			let is_number = (state.value_type).is_some_and(|ty| !self.types.may_have_places(ty));
+			let message = if state.kind == LocalKind::Derived {
+				format!(
+					"{function} is kept as a value, and can last longer than the `derived` value `{name}` that it reads. Declare `let value = {name}` before it, and read `value`"
+				)
+			} else if is_followed && is_number && state.local_function.is_none() {
+				format!(
+					"{function} is kept as a value, and can last longer than `{name}`, which its `watch` block follows. Only call it, or give it the value"
+				)
+			} else {
+				continue;
+			};
+			self.error(codes::OBSERVER_ESCAPE, message, span);
 		}
 	}
 

@@ -302,7 +302,7 @@ fn a_misplaced_await_points_at_the_whole_expression() {
 }
 
 #[test]
-fn a_place_that_only_another_function_names_has_its_name() {
+fn what_only_another_function_names_has_its_name() {
 	let kept = "\
 function _run = () => {
 	state items = [1]
@@ -327,7 +327,21 @@ async function _run = () => {
 		await show()
 	}
 }";
-	for (source, name) in [(kept, "`size`"), (waiting, "`items`")] {
+	let function = "\
+function _run = () => {
+	state count = 1
+	function follow = (): Subscription => watch { console.log(count) }
+	function _outer = () => {
+		function relay = (): Subscription => follow()
+		function _deep = () => { let _kept = [relay] }
+	}
+}";
+	let names = [
+		(kept, "`size`"),
+		(waiting, "`items`"),
+		(function, "`count`"),
+	];
+	for (source, name) in names {
 		let (_, message) = pointed_text(source);
 		assert!(message.contains(name), "{message}");
 	}

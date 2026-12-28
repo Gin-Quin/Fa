@@ -97,12 +97,11 @@ impl<'tree> Checker<'tree> {
 			}
 			let writes = outer.access.captures.changes(source);
 			self.share_writes(body, outer, local, writes)?;
-			for &source in outer.borrowed_captures.get(&source).into_iter().flatten() {
+			for (&source, &is_followed) in
+				outer.borrowed_captures.get(&source).into_iter().flatten()
+			{
 				let shared = self.environment(body, outer, source)?;
-				body.borrowed_captures
-					.entry(local)
-					.or_default()
-					.push(shared);
+				body.borrow_captures(local, [(shared, is_followed)]);
 			}
 			self.share_code(body, outer, (local, source))?;
 			self.share_derivation(body, outer, (local, source))?;
@@ -121,10 +120,18 @@ impl<'tree> Checker<'tree> {
 			.map(LocalId)
 			.filter(|local| body.locals[local.0 as usize].capture_from.is_some())
 			.collect();
-		body.borrowed_captures.insert(own, captures.clone());
+		for &source in &captures {
+			body.borrow_nested(own, source);
+		}
 		body.access.recurses(own, captures);
 		let known = body.local(own)?.local_function.as_ref();
-		let writes = known.map_or_else(Vec::new, |known| known.writes.clone());
+		let (writes, followed) = known.map_or_else(Default::default, |known| {
+			(known.writes.clone(), known.followed.clone())
+		});
+		for source in followed {
+			let followed = self.environment(body, outer, source)?;
+			body.borrow_captures(own, [(followed, true)]);
+		}
 		self.share_writes(body, outer, own, writes)
 	}
 

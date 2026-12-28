@@ -27,6 +27,8 @@ pub(crate) struct LocalFunction {
 	pub borrowed: Vec<bool>,
 	/// What a call changes around the declaration.
 	pub writes: Vec<Write>,
+	/// The places around the declaration that its observers follow.
+	pub followed: Vec<LocalId>,
 	/// The function again, for callbacks that change what it lends them.
 	pub instances: Option<Instances>,
 }
@@ -52,6 +54,7 @@ impl LocalFunction {
 			defaults: Vec::new(),
 			borrowed: Vec::new(),
 			writes: body.access.captures.called(value),
+			followed: Vec::new(),
 			instances: None,
 		}
 	}

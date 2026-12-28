@@ -2031,7 +2031,7 @@ An **observer** is a `watch` block or a `derived` value. The checker reads both 
 | Another local | A copy made at the declaration |
 | A name for an item of a collection that can change | Nothing: `REF023`. The item could be gone at the next run. |
 
-A local function or a callback that leaves an observer needs the place of what this observer follows, even of a number that its own code only reads. The checker [marks these captures](../packages/checker/src/observers.rs). Such a function can't be kept as a value, because it would take a copy (`REA006`).
+A local function or a callback that leaves an observer needs the place of what this observer follows, even of a number that its own code only reads. The checker [marks these captures](../packages/checker/src/observers.rs), and each local function remembers them with [the places that it reads](../packages/checker/src/scopes.rs), its own and those of the functions that it calls. Such a function [can't be kept as a value](../packages/checker/tests/cases/reactivity/kept-functions.fa), because it would take a copy (`REA006`). Neither can a lambda that calls it. A function that only reads a number [can be kept](../conformance/level-6/functions/kept-functions.fa), also when another one follows this number.
 
 A function that calls a local function captures it by its name. The checked program keeps it so, and the lowering finds [which places both need](lowering.md#3-expressions).
 
@@ -2076,7 +2076,7 @@ A `watch` block of a file starts with the first module value that it reads, in t
 | `REA003` | A `watch` block that changes what it reads, reported by the [lowering](lowering.md#reactivity-pass) |
 | `REA004` | An observer that can fail |
 | `REA005` | A `state` or `derived` value that is exported or declared in a namespace |
-| `REA006` | An observer that can last longer than a place that it reads, or than the part that it follows, reported by the [lowering](lowering.md#loans-of-tasks-and-observers). Or a local function kept as a value that reads a `derived` value, or whose observer follows a number |
+| `REA006` | An observer that can last longer than a place that it reads, or than the part that it follows, reported by the [lowering](lowering.md#loans-of-tasks-and-observers). Or a function kept as a value that reads a `derived` value, or whose observer follows a number, itself or through a local function |
 | `CONC014` | An `await` in an observer |
 | `REF004` | A `use` of a derived value |
 | `REF012`, `REF013` | A loop that waits, or an async call, over a value that a live block changes |

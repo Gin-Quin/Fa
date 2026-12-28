@@ -67,7 +67,7 @@ Being reactive is a property of a place, not of a type: `state count = 0` is an 
 
 - A copy is a plain value: `let snapshot = count` reads `count` once, and `snapshot` is not reactive. A collection needs `copy`, as [everywhere](/advanced/memory-management#copies-moves-unique-values-and-shared-handles).
 - A reference keeps the place reactive: reading a `use` alias of a reactive value, or a parameter that receives one, depends on this value, and writing it changes this value. A function declared with `mutates numbers` that pushes into a reactive array runs the `watch` blocks that read it. This holds for collections and objects: a number, a string, a boolean, a member of an enumeration or `none` is read when the function is called, so its parameter is a plain value.
-- A `derived` value is not a place: it is computed when it is read. A reference can't designate it nor a part of it (`use alias = doubled` is an error); `let alias = doubled` keeps its current value. A lambda that is kept copies a local `derived` value too, and reads one of the top of a file up to date. A local function reads both up to date, so one that reads a local `derived` value can't be kept (`REA006`): give it an alias.
+- A `derived` value is not a place: it is computed when it is read. A reference can't designate it nor a part of it (`use alias = doubled` is an error); `let alias = doubled` keeps its current value. A lambda that is kept copies a local `derived` value too, and reads one of the top of a file up to date. A local function reads both up to date, so one that reads a local `derived` value can't be kept (`REA006`), nor a lambda that calls it: give it an alias.
 
 ## State fields
 

@@ -1041,7 +1041,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(captures) = body.borrowed_captures.get(&local)
 			&& body.local(local)?.direct_function
 		{
-			for &source in captures {
+			for &source in captures.keys() {
 				self.check_validity(body, source, span)?;
 			}
 		}

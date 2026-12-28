@@ -5,6 +5,8 @@ mod derived;
 
 pub(crate) use derived::{Derivation, Derived, Reads};
 
+use std::collections::BTreeMap;
+
 use fa_parser::{Name, SourceSpan};
 
 use crate::access::Write;
@@ -170,7 +172,7 @@ impl<'tree> Checker<'tree> {
 		for (local, capture) in inner.zip(&mut captures) {
 			let source = local.capture_from?;
 			let called = outer.borrowed_captures.get(&source);
-			for &place in called.into_iter().flatten().chain([&source]) {
+			for &place in called.into_iter().flat_map(BTreeMap::keys).chain([&source]) {
 				self.lasts(body, outer, place, local.name_span)?;
 			}
 			if local.is_snapshot {
@@ -181,17 +183,26 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A function gives its observers the place of a captured `state` value, even when its own code
-	/// only needs the value.
-	pub(crate) fn follow_captures(&self, body: &Body, outer: &mut Body) {
+	/// only needs the value. An observer also needs the places of the functions that it calls.
+	/// Returns these places, with those that the observers of other functions follow.
+	pub(crate) fn follow_captures(&self, body: &Body, outer: &mut Body) -> Vec<LocalId> {
 		let observes = body.return_rule.observes();
-		for local in &body.locals {
-			if let (Some(source), Some(ty)) = (local.capture_from, local.value_type)
-				&& !self.types.may_have_places(ty)
-				&& (local.is_followed || observes && self.follows(outer, source))
-			{
+		let mut followed = Vec::new();
+		for (id, local) in (0..).map(LocalId).zip(&body.locals) {
+			let Some(source) = local.capture_from.filter(|_| !local.is_snapshot) else {
+				continue;
+			};
+			let is_number = (local.value_type).is_some_and(|ty| !self.types.may_have_places(ty));
+			if is_number && (local.is_followed || observes) {
 				outer.locals[source.0 as usize].is_followed = true;
+				followed.extend(local.local_function.is_none().then_some(source));
+			}
+			let used = body.borrowed_captures.get(&id).filter(|_| local.is_read);
+			for (place, _) in used.into_iter().flatten().filter(|used| *used.1) {
+				followed.extend(body.locals[place.0 as usize].capture_from);
 			}
 		}
+		followed
 	}
 
 	fn lasts(&mut self, body: &Body, outer: &Body, place: LocalId, span: SourceSpan) -> Option<()> {

@@ -1,0 +1,52 @@
+-- A function that is kept has a copy of the values that it reads. Another one can follow these values
+-- where they are.
+async function readers = (): Array<() => Integer> => {
+	state count = 1
+	function read = (): Integer => count
+	function follow = (): Subscription => watch { console.log("follow", count) }
+	let _block = follow()
+	count = 2
+	await Task.yield()
+	[read, () => read() + count]
+}
+-- The blocks of a kept lambda read its copies, itself or through the functions that it calls.
+function blocks = (first: Integer): Array<() => Subscription> => {
+	state count = first
+	mutable plain = 10
+	function sum = (): Integer => count + plain
+	function constant = (): Subscription => watch { console.log("constant", first) }
+	let created = [
+		() => watch { console.log("lambda", sum(), count) }
+		constant
+	]
+	count += 1
+	plain += 1
+	created
+}
+-- A kept function takes the array with it, and its blocks follow this array.
+function collections = (): (() => Subscription) => {
+	state names = ["a"]
+	function length = (): Integer => names.length
+	function follow = (): Subscription => watch { console.log("names", length()) }
+	follow
+}
+for read in await readers() { console.log(read()) }
+let one = blocks(1)
+let two = blocks(2)
+mutable subscriptions: Array<Subscription> = []
+for create in one { subscriptions.push(create()) }
+for create in two { subscriptions.push(create()) }
+let follow = collections()
+let _names = follow()
+await Task.yield()
+console.log(subscriptions.length)
+-- prints: follow 1
+-- prints: follow 2
+-- prints: 1
+-- prints: 3
+-- prints: lambda 11 1
+-- prints: constant 1
+-- prints: lambda 12 2
+-- prints: constant 2
+-- prints: names 1
+-- prints: 4

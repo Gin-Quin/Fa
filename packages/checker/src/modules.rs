@@ -561,7 +561,7 @@ impl<'tree> Checker<'tree> {
 			};
 			self.bind_declaration(name);
 			if let View::Declaration { kind, .. } = syntax::view(self.tree, index) {
-				if is_member && matches!(kind, LocalKind::State | LocalKind::Derived) {
+				if is_member && kind.is_reactive() {
 					self.error(
 						codes::SHARED_STATE,
 						"A reactive value belongs to its file: declare it outside the namespace, and give functions that read or change it",

@@ -44,6 +44,10 @@ impl LocalKind {
 	pub(crate) fn is_mutable(self) -> bool {
 		matches!(self, Self::Mutable | Self::State)
 	}
+
+	pub(crate) fn is_reactive(self) -> bool {
+		matches!(self, Self::State | Self::Derived)
+	}
 }
 
 #[derive(Clone)]
@@ -654,6 +658,10 @@ impl<'tree> Body<'tree> {
 		{
 			self.store_capture(captured);
 		}
+	}
+
+	pub(crate) fn is_parameter(&self, local: LocalId) -> bool {
+		(local.0 as usize) < self.access.parameters
 	}
 
 	pub(crate) fn is_module(&self, local: LocalId) -> bool {

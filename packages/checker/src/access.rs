@@ -109,9 +109,7 @@ impl Term {
 				offset = *value;
 				Base::Zero
 			}
-			ExpressionKind::Local(id) if (id.0 as usize) < body.access.parameters => {
-				Base::Parameter(id.0 as usize)
-			}
+			ExpressionKind::Local(id) if body.is_parameter(*id) => Base::Parameter(id.0 as usize),
 			ExpressionKind::Local(id) => {
 				return body.access.saved.get(id).cloned().or_else(|| {
 					let side = body.facts.read(*id)?;

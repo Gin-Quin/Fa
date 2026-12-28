@@ -129,7 +129,7 @@ impl<'tree> Checker<'tree> {
 		let (root, local) = if let Some(local) = start.lookup(name) {
 			if let Some(ty) = start.access.requirement(local) {
 				(Root::Requirement(ty), local)
-			} else if (local.0 as usize) < start.access.parameters {
+			} else if start.is_parameter(local) {
 				(Root::Parameter(local.0 as usize), local)
 			} else {
 				return None;

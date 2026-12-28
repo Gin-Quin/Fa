@@ -1453,7 +1453,7 @@ fn assigned_place<'tree>(
 	let (root, paths) = body.expand_paths(&checker.types, local, &[]);
 	if !is_field
 		&& paths.iter().any(Vec::is_empty)
-		&& ((root.0 as usize) < body.access.parameters || body.access.requirement(root).is_some())
+		&& (body.is_parameter(root) || body.access.requirement(root).is_some())
 		&& body.access.interface.dependent(root.0 as usize).is_none()
 	{
 		let message = format!(

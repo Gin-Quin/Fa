@@ -15,4 +15,17 @@ function unique = () => {
 	other = Handle { value = 3 }
 	console.log(double, refused, indirect)
 }
+-- A parameter is followed while the function runs.
+function given = (handle: Handle) mutates handle => {
+	derived double = handle.value * 2
+	handle.value = 4
+	console.log(double)
+}
+function read = (handle: Handle): Integer => {
+	derived double = handle.value * 2
+	double
+}
+mutable handle = Handle { value = 1 }
+given(handle)
+console.log(read(handle))
 unique()

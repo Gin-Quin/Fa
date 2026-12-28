@@ -433,10 +433,12 @@ const BEQUEATH: &str = "function $bequeath(derived) {
 }
 ";
 
+// The cleanup function can end its own observer: the tasks still wait for the end of this function.
 const LEAVE: &str = "function $leave(observer) {
+[detached]	const tasks = observer.tasks.splice(0);
 [watch]	const { cleanup } = observer;
 [watch]	observer.cleanup = undefined;
 [watch]	if (cleanup !== undefined) $execute(observer, cleanup);
-[detached]	for (const task of observer.tasks.splice(0)) $cancel(task);
+[detached]	for (const task of tasks) $cancel(task);
 }
 ";

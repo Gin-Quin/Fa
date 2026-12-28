@@ -29,7 +29,7 @@ async function main(): Void {
 	call console.log("ends")
 }
 
-function show(value: Observer | Task<Int53> | { count: Int53 } | (Int53, Int53) | String | None): Void {
+function show(value: String | (Int53, Int53) | Task<Int53> | Observer | { count: Int53 } | None): Void {
 	local is_observer: Boolean = is(value, Observer)
 	local is_task: Boolean = is(value, Task<Int53>)
 	local is_object: Boolean = is(value, { count: Int53 })

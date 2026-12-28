@@ -6,15 +6,14 @@
 //! same code down to the wait again. Nothing of a task stays on the stack of the thread.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use fa_ir::{Builtin, Call, FunctionId, Integer, Operand, Start, Statement};
+use fa_operations::turns::{Place, Turns};
 
 use crate::{Datum, Flow, Frame, Metered, Shared};
 
-/// The ready tasks that can run in a row while a task that yielded waits.
-const READY_TURNS: usize = 16;
 /// The microseconds after which `task.turn` yields.
 const LONG_TURN: u64 = 4_000;
 
@@ -29,6 +28,8 @@ pub(super) struct Task<'run> {
 	detached: bool,
 	destructor: Option<FunctionId>,
 	state: RefCell<State<'run>>,
+	/// Where the task waits for its turn.
+	place: Cell<Option<Place>>,
 	/// Tells the task, where it waits, to leave its calls.
 	cancelled: Cell<bool>,
 	waiter: RefCell<Option<Rc<Wait<'run>>>>,
@@ -100,10 +101,7 @@ impl<'run> Task<'run> {
 /// when a task lets it.
 #[derive(Default)]
 pub(super) struct Scheduler<'run> {
-	ready: VecDeque<Rc<Task<'run>>>,
-	yielded: VecDeque<Rc<Task<'run>>>,
-	/// By end time, then by order of the calls.
-	sleeping: BTreeMap<(u64, usize), Rc<Task<'run>>>,
+	turns: Turns<Rc<Task<'run>>>,
 	/// The task of this turn, then those that it runs to their end before it goes on.
 	running: Vec<Rc<Task<'run>>>,
 	/// The activations of the tasks that wait, by the number of the task. A handle does not own
@@ -112,11 +110,8 @@ pub(super) struct Scheduler<'run> {
 	starts: usize,
 	/// The cancellations that wait for the end of the turn.
 	cancellations: VecDeque<Rc<Task<'run>>>,
-	/// The turns given to ready tasks since a task that yielded waits.
-	ready_turns: usize,
 	time: u64,
 	turn_start: u64,
-	sleeps: usize,
 	ends: usize,
 	detached: usize,
 	/// The entry, while it waits for the detached tasks.
@@ -131,34 +126,22 @@ impl<'run> Scheduler<'run> {
 		self.running.last().expect("a turn").clone()
 	}
 
+	fn make_ready(&mut self, task: Rc<Task<'run>>) {
+		let place = self.turns.make_ready(task.clone());
+		task.place.set(Some(place));
+	}
+
 	/// The task of the next turn. There is none when every task waits for another one.
 	fn next(&mut self) -> Option<Rc<Task<'run>>> {
 		loop {
-			while let Some(sleeper) = self.sleeping.first_entry()
-				&& (sleeper.key().0 <= self.time || sleeper.get().end().is_some())
-			{
-				self.ready.push_back(sleeper.remove());
+			while let Some(sleeper) = self.turns.wake(self.time) {
+				self.make_ready(sleeper);
 			}
-			// A cancelled task leaves its place in a queue.
-			for queue in [&mut self.ready, &mut self.yielded] {
-				while queue.front().is_some_and(|task| task.end().is_some()) {
-					queue.pop_front();
-				}
-			}
-			let someone_yielded = !self.yielded.is_empty();
-			if someone_yielded && (self.ready.is_empty() || self.ready_turns == READY_TURNS) {
-				self.ready_turns = 0;
-				return self.yielded.pop_front();
-			}
-			if let Some(task) = self.ready.pop_front() {
-				self.ready_turns = if someone_yielded {
-					self.ready_turns + 1
-				} else {
-					0
-				};
+			if let Some(task) = self.turns.next_turn() {
+				task.place.take();
 				return Some(task);
 			}
-			self.time = self.sleeping.first_key_value()?.0.0;
+			self.time = self.turns.first_end()?;
 		}
 	}
 
@@ -171,8 +154,9 @@ impl<'run> Scheduler<'run> {
 			self.time = end;
 			return false;
 		}
-		self.sleeps += 1;
-		self.sleeping.insert((end, self.sleeps), self.current());
+		let task = self.current();
+		let place = self.turns.sleep_until(end, task.clone());
+		task.place.set(Some(place));
 		true
 	}
 
@@ -187,7 +171,9 @@ impl<'run> Scheduler<'run> {
 				return false;
 			}
 		}
-		self.yielded.push_back(self.current());
+		let task = self.current();
+		let place = self.turns.give_turn(task.clone());
+		task.place.set(Some(place));
 		true
 	}
 
@@ -198,8 +184,10 @@ impl<'run> Scheduler<'run> {
 				Way::Succeeded => wait.successes.get().saturating_sub(1),
 				Way::Failed | Way::Cancelled => 0,
 			};
-			if wait.successes.replace(left) > 0 && left == 0 {
-				self.ready.push_back(wait.task.clone());
+			let is_answered = wait.successes.replace(left) > 0 && left == 0;
+			// A cancelled task leaves its wait, and its drops can end the tasks that it waited for.
+			if is_answered && matches!(&*wait.task.state.borrow(), State::Waits) {
+				self.make_ready(wait.task.clone());
 			}
 		}
 	}
@@ -216,8 +204,10 @@ impl<'run> Scheduler<'run> {
 		self.notify(task, way);
 		if task.detached {
 			self.detached -= 1;
-			if self.detached == 0 {
-				self.ready.extend(self.draining.take());
+			if self.detached == 0
+				&& let Some(entry) = self.draining.take()
+			{
+				self.make_ready(entry);
 			}
 		}
 	}
@@ -246,7 +236,7 @@ impl<'run> Shared<'run> {
 	pub(super) fn run_root(self: &Rc<Self>, function: FunctionId) -> Outcome<'run> {
 		let frame = Frame::new(self, function, Vec::new())?;
 		let root = self.task(frame, None, false)?;
-		self.tasks.borrow_mut().ready.push_back(root.clone());
+		self.tasks.borrow_mut().make_ready(root.clone());
 		loop {
 			let mut tasks = self.tasks.borrow_mut();
 			let Some(task) = tasks.next() else {
@@ -291,6 +281,7 @@ impl<'run> Shared<'run> {
 			detached,
 			destructor,
 			state: RefCell::new(State::Waits),
+			place: Cell::new(None),
 			cancelled: Cell::new(false),
 			waiter: RefCell::default(),
 			_memory: memory,
@@ -328,6 +319,9 @@ impl<'run> Shared<'run> {
 				tasks.cancellations.push_back(task.clone());
 				return Ok(());
 			}
+			if let Some(place) = task.place.take() {
+				self.tasks.borrow_mut().turns.remove(place);
+			}
 			task.cancelled.set(true);
 			return self.resume(task);
 		}
@@ -357,7 +351,7 @@ impl<'run> Frame<'run> {
 			drop(tasks);
 			self.shared.resume(&task)?;
 		} else {
-			tasks.ready.push_back(task.clone());
+			tasks.make_ready(task.clone());
 		}
 		Ok(task)
 	}

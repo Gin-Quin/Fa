@@ -5,6 +5,10 @@ use alloc::collections::BTreeMap;
 /// How many ready tasks in a row can run while a task that yielded waits.
 const SHARE: u32 = 16;
 
+/// What a wait for several tasks answers before its end, instead of a position. The native code
+/// and its runtime share it.
+pub const WAITS: i64 = -2;
+
 /// The tasks that wait for a turn. A time is a number of units that the engine chooses.
 pub struct Turns<Task> {
 	/// By the order of the calls, as the other queues.
@@ -23,6 +27,12 @@ pub enum Place {
 	Ready(u64),
 	Yielded(u64),
 	Sleeping(u64, u64),
+}
+
+impl<Task> Default for Turns<Task> {
+	fn default() -> Self {
+		Self::EMPTY
+	}
 }
 
 impl<Task> Turns<Task> {

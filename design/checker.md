@@ -1971,7 +1971,7 @@ An `await` can fail with `Cancelled` unless the task is [fresh](../packages/chec
 
 ### What a task receives
 
-`start` [evaluates its operands](../packages/checker/src/tasks/starts.rs) in the caller, including the omitted defaults. The errors of this part are those of the `start` expression, and those of the call go to the type of the task. The task then starts the function itself when it can receive every operand as it is and give the same outcome. Otherwise the checker writes a function for what is left of the call: the conversion of the result, a call through `?.`, the choice of a method, a closure to build, or a computed value that the task owns.
+`start` [evaluates its operands](../packages/checker/src/tasks/starts.rs) in the caller, including the omitted defaults. The errors of this part are those of the `start` expression, and those of the call go to the type of the task. The task then starts the function itself when it can receive every operand as it is and give the same outcome. Otherwise the checker writes a function for what is left of the call: the conversion of the result, a call through `?.`, the choice of a method, a closure to build, or a computed value that the task owns. This function [captures the local functions](../conformance/level-5/start/started-by-local-functions.fa) that the call uses, as any function does, and receives the other values as arguments.
 
 | Argument | Kept task | Detached task |
 | --- | --- | --- |
@@ -2031,6 +2031,8 @@ An **observer** is a `watch` block or a `derived` value. The checker reads both 
 | A name for an item of a collection that can change | Nothing: `REF023`. The item could be gone at the next run. |
 
 A local function or a callback that leaves an observer needs the place of what this observer follows, even of a number that its own code only reads. The checker [marks these captures](../packages/checker/src/observers.rs). Such a function can't be kept as a value, because it would take a copy (`REA006`).
+
+A function that calls a local function captures it by its name. The checked program keeps it so, and the lowering finds [which places both need](lowering.md#3-expressions).
 
 A copy is written as such in the checked program, so the lowering has no choice to make. The body of an observer starts without any fact about the places that it follows.
 

@@ -1,0 +1,28 @@
+-- The names of the program leave those of the runtime of the observers alone.
+-- prints: runs 1
+-- prints: runs 2
+file "names.fa"
+entry main
+
+function main(): Void {
+	local %source: Source = source()
+	local %flush: Int53 = 1
+	local %observers: Observer = observer()
+	defer_drop(%observers, Map)
+	defer_drain()
+	local %read: Source = source(%source)
+	local %watch: Function<(): Function<(): Void>?> = closure %rerun(borrow(%flush), move(%read))
+	call observer.watch(%observers, move(%watch))
+	change(%source)
+	%flush = 2
+}
+
+function %rerun(%change: Int53, %depend: Source): Function<(): Void>? {
+	read(%depend)
+	call console.log("runs", %change)
+	return none
+}
+
+function Map(value: Observer): Void {
+	call observer.end(value)
+}

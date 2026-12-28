@@ -63,7 +63,7 @@ Both stops write one line to standard error and exit with status 101. The handle
 | `%0`, `%entry` | `$0`, `$entry` |
 | A name that JavaScript reserves or refuses as a binding in strict code (`new`, `eval`, `arguments`, …), a global the output uses (`console`, `process`, `BigInt`, `String`, `Number`, `Array`, `Object`, `RangeError`) or should never hide (`undefined`, `NaN`, `Infinity`), `$modules`, a helper, or a local that has the name of a function of the program | The name followed by `$`, as many times as it takes to be free |
 
-A module with tasks also reserves the names of [their runtime](#37-tasks) and the globals that it reads.
+A module with tasks also reserves the names of [their runtime](#37-tasks) and the globals that it reads. A module with [observers](#38-observers) does the same.
 
 No identifier of Fa contains `$`, so these names and the helpers never meet a source name. A local that has the name of a function is renamed because JavaScript hides the function in the whole block, the initializer of the local included.
 
@@ -119,6 +119,11 @@ No identifier of Fa contains `$`, so these names and the helpers never meet a so
 | `call load(id)` of an async function | `yield* load(id)`: see [tasks](#37-tasks) |
 | `start load(id)` | `$start(load, [id])`, or `$detach(load, [id])` without a handle |
 | `block load(id)`, `block time.sleep(ms)` | `$block(load(id))`, `$pause(ms)` |
+| `observer()`, `source()` | `new $Observer()`, `$source()`: see [observers](#38-observers) |
+| `source(%people)`, `source(%people, items, item(0))` | `$people`, `$part($people, "$items", 0)` |
+| `read(%count)`, `change(%people, items, item(i), "name")` | `$read($count);`, `$change($people, "$items", i, "name");` |
+| `call observer.watch(log, %1)`, `call observer.derive(double.observer, %2)` | `$watch(log, () => show(count, $count));`, `$derive(double.observer, () => compute(…));` |
+| `call observer.refresh(double.observer)`, `call observer.end(log)` | `$refresh(double.observer);`, `$dispose(log);` |
 | `add`, `subtract` without check | `a + b`, `a - b` |
 | Integer `multiply` without check | `a * b + 0` |
 | Integer `negate` without check | `0 - a` |
@@ -470,6 +475,32 @@ $run(main);
 
 **`$forward` has a second text in a module with tasks.** It also guards the generator that a call gives, since its failure comes later than the call.
 
+### 3.8 Observers
+
+The [observers and the sources](intermediate-representation.md#36-reactivity) are those of the IR. The runtime is in [observers.rs](../packages/codegen-js/src/observers.rs) and does what the graph of [the shared operations](../packages/operations/src/observers.rs) does. See a program with [a `state`, a derived value and a `watch` block](../packages/codegen-js/tests/programs/state-derived-watch.js), and one that [gives a source to a function](../packages/codegen-js/tests/programs/source-handle.js).
+
+```js
+$watch(log, () => show(count, $count));
+$change($count);
+count = 2;
+```
+
+**A module holds only the lines that it needs.** The text of a helper marks the lines that serve parts of a place, derived values, `watch` blocks or tasks, and `Uses::select` leaves out the others. The texts of the tasks have such lines too, so the scheduler of a program without observers knows nothing of them.
+
+**A source has nothing until someone reads it.** `$source()` is an object with one empty field. Without parts, this field receives the readers. With parts, it receives the root of a tree of nodes, made by the reads: a node has readers and parts, and leaves the tree when it has neither. `$part` gives a handle, which is the way from its source and makes no node.
+
+**The steps of a path are the keys of maps.** A field is its name. `"$length"`, `"$items"` and `"$present"` never meet one, because no identifier of Fa contains `$`. A map tells `5` from `5n`, so `$key` gives an item of a wide type [its number when there is one](../conformance/ir/level-6/key-types.ir).
+
+**The field `#%source` is `$source`.** A copy of a record writes `$source: $source()` and a move keeps the object. The copy that only [converts the fields](#33-statements-and-values) of a moved or lent record, and a view, keep the source. The tree has a flag for it, `renews`. `change` and `source` count as changes of the record for the [sharing rule](#record-sharing): two names of one object would share its source.
+
+**The code of an observer takes no argument**, so its closure is `() => show(count, $count)` when nothing that it captures can change. Otherwise it follows the rule of the other closures.
+
+**The array of dependencies of an observer also names its run.** Each run has a new one, and a node keeps for each reader the array of the run that read it last. A read is thus known at once, and the end of a run finds what it did not read again.
+
+**With tasks, a run stands in the chain of `$tasks.current`.** It looks like a task that has ended, whose starter is the task that declared the observer: the tasks that it starts and the cancellations follow. `$run` calls `$flush` after each turn, and `$detach` tells the current run about its task.
+
+**`defer_drain` is `$flush()`** in an entry that is not async, and `$join` starts with it in the others.
+
 ## 4. Presentation
 
 Each rewrite works on the JavaScript tree and keeps the order in which the calls and the checks run.
@@ -506,6 +537,8 @@ A call that waits follows the rules of a call. It takes parentheses as an operan
 Declarations fold one at a time, from the last one backwards, each judged on the statement as the previous folds left it. A local read moves only across folded temporaries, never across an assignment. A call never moves before the read of [a place that it could change](../conformance/level-3/references/replaced-operands.fa). The local called indirectly and the local named by `expose` both count as reads. Binding a function runs no user code. The order checks still apply to its captures, to indirect calls, module reads and table updates.
 
 **Only a constant can cross another statement.** The count of reads records the position of the reader from the end of its block. For a single-use temporary initialized with a number, string, Boolean or `undefined`, the same fold tries that statement directly in the remaining block. It still has to find the whole local there. The literal reads nothing, calls nothing and cannot fail. An update can therefore write `point.y = 8` after writing `point.x`. A read of `point.x` for a swap must see its old value, and a call can print or fail. Both keep the ordinary order rules.
+
+**A read or a change of an observed place goes before the temporaries that it does not need**, so that they still fold into the statement after it: `$change($count); count = $add(count, 1, …);`. It runs no code of the program and changes no value. It never crosses a call, which can read a source too.
 
 **The depth is bounded** because a function can chain thousands of temporaries, each read once by the next: a template with as many parts does. Folded into one expression, they would overflow the stack of the generator, then the one of the JavaScript engine. Past the bound a temporary keeps its name, and the fold starts again from it. The merges below follow the same bound.
 
@@ -716,3 +749,9 @@ Decided by Fable on 2026-12-20.
 - **One scheduler per module.** A process runs one entry or one test, so the state is a constant of the module.
 - **The function and its arguments apart.** `$start(load(1))` would hide the arguments in the generator. A task cancelled before its first turn could then destroy them only with code in the body of each function.
 - **`return()` for every cancellation.** The `finally` blocks already hold the drops. The wait of the runtime uses one too, to forget the task that left.
+
+### Observers
+
+- **The graph is written in JavaScript**, and not taken from a library of signals: the order of the runs, the moment when they start and the end of what a run leaves are those of the IR.
+- **Lines chosen in one text**, and not two texts of a helper, which could drift apart.
+- **Loops, and no recursion**, in what follows the graph: a chain of derived values can be [as long as the memory allows](../conformance/ir/level-6/long-chain.ir).

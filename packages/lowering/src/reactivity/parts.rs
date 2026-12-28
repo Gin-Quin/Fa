@@ -85,10 +85,11 @@ pub(super) enum Access {
 	Read(Part),
 	/// The statement itself changes the part.
 	Store(Part),
-	/// A function that it runs changes something in the part, and nothing says what or when.
-	Change(Part),
 	/// Something else names the part from now on, or during a call.
 	Lend(Part, Receiver),
+	/// A call lends something in the part. Nothing says what the function reads or changes there,
+	/// nor when.
+	Give(Part, Receiver),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +97,14 @@ pub(super) enum Receiver {
 	/// An alias in the same function.
 	Alias(LocalId),
 	Parameter(Callee, usize),
+}
+
+/// What the code writes in a local.
+#[derive(Clone, Copy)]
+enum Definition<'a> {
+	None,
+	One(&'a Value),
+	Several,
 }
 
 /// How the function of a call, a closure or a task takes its arguments.
@@ -132,7 +141,9 @@ pub(super) struct Code<'a> {
 	tests: HashSet<LocalId>,
 	/// Those that the code also counts with.
 	counts: HashSet<LocalId>,
-	closures: HashMap<LocalId, Option<FunctionId>>,
+	definitions: Vec<Definition<'a>>,
+	/// What the built-ins that change a collection give back, when the code names it.
+	used: HashSet<LocalId>,
 	/// The locals that something else can write.
 	shared: HashSet<LocalId>,
 	/// Whether a value of the local can hold a `state` field.
@@ -154,7 +165,8 @@ impl<'a> Code<'a> {
 			bounds: HashMap::default(),
 			tests: HashSet::default(),
 			counts: HashSet::default(),
-			closures: HashMap::default(),
+			definitions: vec![Definition::None; function.locals.len()],
+			used: HashSet::default(),
 		};
 		let mut moved = HashSet::default();
 		for statement in function.body.all_statements() {
@@ -178,7 +190,25 @@ impl<'a> Code<'a> {
 		for statement in function.body.all_statements() {
 			code.note(statement, &moved);
 		}
+		code.note_used();
 		code
+	}
+
+	fn note_used(&mut self) {
+		let results = self.function.body.all_statements();
+		let mut names: HashMap<_, _> = results.filter_map(result).map(|name| (name, 0)).collect();
+		if names.is_empty() {
+			return;
+		}
+		let mut body = self.function.body.clone();
+		body.each_local(&mut |local| {
+			if let Some(count) = names.get_mut(local) {
+				*count += 1;
+			}
+		});
+		// The declaration is one of the names.
+		names.retain(|_, count| *count > 1);
+		self.used.extend(names.into_keys());
 	}
 
 	fn note(&mut self, statement: &'a Statement, moved: &HashSet<LocalId>) {
@@ -200,13 +230,12 @@ impl<'a> Code<'a> {
 			Statement::Assign { place, value } => (place.local, value),
 			_ => return,
 		};
+		let definition = &mut self.definitions[target.index()];
+		*definition = match definition {
+			Definition::None => Definition::One(value),
+			_ => Definition::Several,
+		};
 		match value {
-			Value::Closure(function, _) => {
-				let known = self.closures.entry(target);
-				known
-					.and_modify(|known| *known = None)
-					.or_insert(Some(*function));
-			}
 			Value::Unary {
 				operator: UnaryOperator::Length(LengthUse::Bound),
 				operand: Operand::Place(place),
@@ -339,9 +368,20 @@ impl<'a> Code<'a> {
 		found.found
 	}
 
+	/// The only value that the code writes in the local.
+	fn definition(&self, local: LocalId) -> Option<&'a Value> {
+		match self.definitions[local.index()] {
+			Definition::One(value) => Some(value),
+			_ => None,
+		}
+	}
+
 	/// The function of the only closure that the local receives.
 	pub fn closure(&self, local: LocalId) -> Option<FunctionId> {
-		self.closures.get(&local).copied().flatten()
+		match self.definition(local)? {
+			Value::Closure(function, _) => Some(*function),
+			_ => None,
+		}
 	}
 
 	/// A parameter of a function or of a function value.
@@ -356,6 +396,15 @@ impl<'a> Code<'a> {
 				(parameter.ownership, &parameter.value_type)
 			}
 			Callee::Builtin(_) => unreachable!("the function of a program"),
+		}
+	}
+
+	pub fn can_change(&self, receiver: Receiver) -> bool {
+		match receiver {
+			Receiver::Alias(_) => true,
+			Receiver::Parameter(callee, position) => {
+				self.parameter(callee, position).0 == Ownership::Mutable
+			}
 		}
 	}
 
@@ -385,6 +434,21 @@ impl<'a> Code<'a> {
 			false => Argument::Unknown(vec![part]),
 		}
 	}
+}
+
+/// The local that receives the result of a built-in that changes a collection.
+fn result(statement: &Statement) -> Option<LocalId> {
+	let Statement::Declare {
+		local,
+		value: Some(Value::Call(call)),
+	} = statement
+	else {
+		return None;
+	};
+	let Callee::Builtin(method) = call.callee else {
+		return None;
+	};
+	method.changes_first_argument().then_some(*local)
 }
 
 /// How the source of a table or of an array names the item at an index. A key of another type has
@@ -590,21 +654,17 @@ impl Accesses<'_, '_> {
 
 	fn arguments(&mut self, callee: Callee, arguments: &[Operand], taking: Taking) {
 		for (position, operand) in arguments.iter().enumerate() {
-			let (ownership, seen) = self.code.parameter(callee, position);
+			let (_, seen) = self.code.parameter(callee, position);
+			let receiver = Receiver::Parameter(callee, position);
 			match self.code.argument(operand, taking, seen) {
 				Argument::Value => self.read(operand),
 				Argument::Followed(part) => {
 					self.way(operand.place().expect("a lent place"));
-					let receiver = Receiver::Parameter(callee, position);
 					self.found.push(Access::Lend(part, receiver));
 				}
 				Argument::Unknown(parts) => {
-					for part in parts {
-						self.look(part.clone());
-						if ownership == Ownership::Mutable {
-							self.found.push(Access::Change(part));
-						}
-					}
+					let given = parts.into_iter().map(|part| Access::Give(part, receiver));
+					self.found.extend(given);
 				}
 			}
 		}
@@ -617,7 +677,7 @@ impl Accesses<'_, '_> {
 		let collection = self.code.part(change.place);
 		self.way(change.place);
 		self.read_all(&call.arguments[1..]);
-		let is_used = target.is_some_and(|local| self.code.is_used(local));
+		let is_used = target.is_some_and(|local| self.code.used.contains(&local));
 		let items = collection.with([SourceStep::Items]);
 		let length = collection.with([SourceStep::Length]);
 		match method {
@@ -724,13 +784,5 @@ impl Code<'_> {
 			}
 			_ => true,
 		})
-	}
-
-	/// Whether the code names the local after its declaration.
-	fn is_used(&self, local: LocalId) -> bool {
-		let mut names = 0;
-		let mut body = self.function.body.clone();
-		body.each_local(&mut |named| names += usize::from(*named == local));
-		names > 1
 	}
 }

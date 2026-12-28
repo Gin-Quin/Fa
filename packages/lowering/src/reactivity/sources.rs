@@ -1,7 +1,6 @@
 //! Which places have a source, and which functions receive the source of a place of their caller.
 
 use std::cmp::max;
-use std::sync::Arc;
 
 use fa_ir::{
 	Builtin, Callee, Function, FunctionId, FunctionType, Kind, LocalId, ModuleId, Ownership,
@@ -83,6 +82,21 @@ impl Edge {
 		}
 	}
 }
+
+/// In which direction something goes along the edges.
+struct Way {
+	from: fn(&Edge) -> usize,
+	to: fn(&Edge) -> usize,
+}
+
+const DOWN: Way = Way {
+	from: |edge| edge.owner,
+	to: |edge| edge.name,
+};
+const UP: Way = Way {
+	from: |edge| edge.name,
+	to: |edge| edge.owner,
+};
 
 pub(super) struct Sources<'a> {
 	pub program: &'a Program,
@@ -232,14 +246,14 @@ impl<'a> Sources<'a> {
 				.into_iter()
 				.for_each(|access| self.access(id, access, &mut edges));
 		}
-		until_settled(&edges, |edge| {
+		until_settled(&mut edges, UP, |edge| {
 			let name = self.nodes[edge.name];
 			let owner = &mut self.nodes[edge.owner];
 			raise(&mut owner.read, edge.give_back(name.read))
 				| raise(&mut owner.change, edge.give_back(name.change))
 		});
 		self.own_parameters();
-		until_settled(&edges, |edge| {
+		until_settled(&mut edges, DOWN, |edge| {
 			let level = edge.lend(self.nodes[edge.owner].level);
 			raise(&mut self.nodes[edge.name].level, level)
 		});
@@ -248,7 +262,7 @@ impl<'a> Sources<'a> {
 				|reach: Option<Reach>| reach.is_some_and(|reach| node.level.follows(reach));
 			node.is_live &= follows(node.read) && follows(node.change);
 		}
-		until_settled(&edges, |edge| {
+		until_settled(&mut edges, DOWN, |edge| {
 			let owner = self.nodes[edge.owner];
 			let is_live = owner.is_live && edge.lend(owner.level) != Level::None;
 			raise(&mut self.nodes[edge.name].is_live, is_live)
@@ -328,17 +342,27 @@ impl<'a> Sources<'a> {
 		}
 	}
 
+	fn read(&mut self, id: FunctionId, part: &Part) {
+		let node = self.local(id, part.root);
+		if self.observed[id.index()] {
+			raise(&mut self.nodes[node].read, Some(part.reach));
+		}
+	}
+
+	fn change(&mut self, id: FunctionId, part: &Part) {
+		let node = self.local(id, part.root);
+		raise(&mut self.nodes[node].change, Some(part.reach));
+	}
+
 	fn access(&mut self, id: FunctionId, access: Access, edges: &mut Vec<Edge>) {
 		match access {
-			Access::Read(part) => {
-				let node = self.local(id, part.root);
-				if self.observed[id.index()] {
-					raise(&mut self.nodes[node].read, Some(part.reach));
+			Access::Read(part) => self.read(id, &part),
+			Access::Store(part) => self.change(id, &part),
+			Access::Give(part, receiver) => {
+				self.read(id, &part);
+				if self.codes[id.index()].can_change(receiver) {
+					self.change(id, &part);
 				}
-			}
-			Access::Store(part) | Access::Change(part) => {
-				let node = self.local(id, part.root);
-				raise(&mut self.nodes[node].change, Some(part.reach));
 			}
 			Access::Lend(part, receiver) => {
 				let name = match receiver {
@@ -369,21 +393,23 @@ fn is_derived(ty: &Type) -> bool {
 
 /// Which functions can declare an observer, themselves or through what they name.
 fn observing(program: &Program) -> Vec<bool> {
-	let declares = |function: &Arc<Function>| {
-		let mut statements = function.body.all_statements();
-		statements.any(|statement| observer_code(statement).is_some())
-	};
-	let mut observing: Vec<_> = program.functions.iter().map(declares).collect();
-	let mut is_settled = false;
-	while !is_settled {
-		is_settled = true;
-		for (index, function) in program.functions.iter().enumerate() {
-			let names_one =
-				|name: Reference| matches!(name, Reference::Function(id) if observing[id.index()]);
-			if !observing[index] && function.references().any(names_one) {
-				observing[index] = true;
-				is_settled = false;
+	let mut callers = vec![Vec::new(); program.functions.len()];
+	let mut pending = Vec::new();
+	for (id, function) in (0..).map(FunctionId).zip(&program.functions) {
+		for name in function.references() {
+			if let Reference::Function(callee) = name {
+				callers[callee.index()].push(id);
 			}
+		}
+		let mut statements = function.body.all_statements();
+		if statements.any(|statement| observer_code(statement).is_some()) {
+			pending.push(id);
+		}
+	}
+	let mut observing = vec![false; program.functions.len()];
+	while let Some(id) = pending.pop() {
+		if !std::mem::replace(&mut observing[id.index()], true) {
+			pending.extend(&callers[id.index()]);
 		}
 	}
 	observing
@@ -398,8 +424,18 @@ fn raise<Value: Ord>(value: &mut Value, other: Value) -> bool {
 	is_raised
 }
 
-fn until_settled(edges: &[Edge], mut follow: impl FnMut(&Edge) -> bool) {
-	while edges.iter().fold(false, |moved, edge| follow(edge) | moved) {}
+/// Follows each edge, then again those that leave a place which moved.
+fn until_settled(edges: &mut [Edge], Way { from, to }: Way, mut follow: impl FnMut(&Edge) -> bool) {
+	edges.sort_unstable_by_key(from);
+	let mut pending: Vec<_> = (0..edges.len()).rev().collect();
+	while let Some(index) = pending.pop() {
+		if follow(&edges[index]) {
+			let place = to(&edges[index]);
+			let first = edges.partition_point(|edge| from(edge) < place);
+			let leaving = edges[first..].iter().take_while(|edge| from(edge) == place);
+			pending.extend((first..).zip(leaving).map(|(index, _)| index));
+		}
+	}
 }
 
 fn each_function<'a, Output: Send>(

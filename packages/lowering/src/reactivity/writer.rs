@@ -221,7 +221,12 @@ impl<'a> Writer<'a> {
 		for access in self.code.accesses(statement) {
 			match access {
 				Access::Read(part) => self.read(part),
-				Access::Change(part) => changed.push(part),
+				Access::Give(part, receiver) => {
+					self.read(part.clone());
+					if self.code.can_change(receiver) {
+						changed.push(part);
+					}
+				}
 				Access::Store(_) | Access::Lend(..) => {}
 			}
 		}

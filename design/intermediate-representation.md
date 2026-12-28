@@ -711,7 +711,7 @@ A limit is the engine's own and is not a rule of the language. A conformance pro
 
 | Engine | Stack | Memory |
 | --- | --- | --- |
-| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. A blocking call and a cancellation run inside the task that asks for them, so their blocks count with its own. | 128 MiB of live strings (two bytes per code unit), large integers, record field slots, array and byte sequence item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs, or while its task waits. Each task counts until its handle is gone. The stop comes before the allocation. |
+| Interpreter | 20,000 open blocks, the body of a function included: a call nested in ten blocks costs eleven levels. A blocking call and a cancellation run inside the task that asks for them, and the code of an observer inside what asks for it, so their blocks count with those around them. | 128 MiB of live strings (two bytes per code unit), large integers, record field slots, array and byte sequence item slots and locals of the open calls. A string, record or array allocation is counted once until its last holder drops it. A write to a shared record or array counts each new allocation along the path. The locals of a call are counted while it runs, or while its task waits. Each task counts until its handle is gone, each observer too, and the source of a part as long as something reads this part or has a handle on it. The stop comes before the allocation. |
 | JavaScript | The host throws a `RangeError` (`Maximum call stack size exceeded`). | The host throws a `RangeError` (`Out of memory`): Bun does it for a string longer than 2^31 − 1. |
 
 The JavaScript catches these errors around the entry of the program: see the [JavaScript output](javascript-output.md). An engine that the system ends before it can answer (the kernel kills a process that asks too much) gives no stop: the limits above are there so that it does not happen in the interpreter.
@@ -845,6 +845,8 @@ The end of a turn runs the pending blocks, carries out one of the [cancellations
 
 A block runs in no turn. While its code or its cleanup function runs, the task that declared it counts as a task that runs: it is the starter of their tasks, and its [cancellation](#cancellation) waits for the end of the turn.
 
+The interpreter verifies the promises of the checker here too. A second `observer.watch` or `observer.derive`, an `observer.refresh` without a derived value and any operation after `observer.end` are internal errors (status 70). An observer that has code and loses its handle before its end is one too, which the interpreter reports where the pending blocks run.
+
 ## 4. Validity
 
 The validator checks a program before any engine reads it. It reports every broken rule with the function and the rule. Functions are checked on every core, and the rules come in the order of the functions. The lowering must never produce an invalid program, so a failure of the validator is a bug of the compiler, not an error of the user.
@@ -966,6 +968,7 @@ Lead, 2026-12-28.
 - **The length and the items are two parts.** A loop over a list depends on both, a counter on the length only and a lookup on one item only. The `bound` of an index test says that the code depends on the item that it looks for, not on the length.
 - **A change marks, a read computes.** Between the two, any number of changes costs one run, and the order of the declarations gives the order of the runs in every engine.
 - **The interpreter and the native runtime share the [graph](../packages/operations/src/observers.rs).** It never runs the code of an observer: it says which one must run next. A long chain of derived values uses no stack, and a runtime never calls a program while it holds its own state.
+- **The interpreter makes a source with its value.** The holders of a value share it there, so a source needs an allocation of its own even before someone observes it. A copy goes through the whole value to give it other sources, once the program has made one.
 - **The tasks of a run are found when they start.** A function that a block calls can start a task, and its author does not know that a block calls it.
 
 ### Binary64

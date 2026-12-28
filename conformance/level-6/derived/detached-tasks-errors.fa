@@ -1,0 +1,14 @@
+-- A detached task owns what it uses: it needs a copy of a derived collection that the code still
+-- reads.
+async function print = (label: String, items: Array<String>) => {
+	await Task.yield()
+	console.log(label, items)
+}
+async function used = () => {
+	state names = ["one"]
+	derived marked = names.map((name) => "{name}!")
+	start print("used", marked)      -- error: MEM004
+	start do { console.log(marked) } -- error: MEM004
+	console.log(marked)
+}
+await used()

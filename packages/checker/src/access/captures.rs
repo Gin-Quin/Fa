@@ -200,8 +200,8 @@ impl Checker<'_> {
 		}
 	}
 
-	/// A task reads the variables of a function when it starts. A function that is also kept saved
-	/// them where it is declared.
+	/// A detached task copies the variables of a function when it starts. A function that is also
+	/// kept saved them where it is declared.
 	pub(crate) fn kept_functions(&mut self, body: &Body) {
 		for &(local, span) in &body.started_functions {
 			let Some(state) = body.local(local).filter(|state| !state.direct_function) else {

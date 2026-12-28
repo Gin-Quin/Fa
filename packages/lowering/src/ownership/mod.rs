@@ -583,9 +583,12 @@ impl Analysis<'_> {
 		let message = if is_unnamed {
 			"This store needs an independent structure. Write `copy` before the value".to_owned()
 		} else {
-			format!(
-				"This store needs an independent structure. Write `copy {name}` or borrow the original with `use`"
-			)
+			let is_place = !places::is_derived(&self.function.local(place.local).value_type);
+			let borrow = match is_place {
+				true => " or borrow the original with `use`",
+				false => "",
+			};
+			format!("This store needs an independent structure. Write `copy {name}`{borrow}")
 		};
 		Diagnostic::error(message, span).with_code(codes::REQUIRED_COPY)
 	}

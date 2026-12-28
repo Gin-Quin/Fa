@@ -1971,7 +1971,7 @@ An `await` can fail with `Cancelled` unless the task is [fresh](../packages/chec
 
 ### What a task receives
 
-`start` [evaluates its operands](../packages/checker/src/tasks/starts.rs) in the caller, including the omitted defaults. The errors of this part are those of the `start` expression, and those of the call go to the type of the task. The task then starts the function itself when it can receive every operand as it is and give the same outcome. Otherwise the checker writes a function for what is left of the call: the conversion of the result, a call through `?.`, the choice of a method, a closure to build, or a computed value that the task owns. This function [captures the local functions](../conformance/level-5/start/started-by-local-functions.fa) that the call uses, as any function does, and receives the other values as arguments.
+`start` [evaluates its operands](../packages/checker/src/tasks/starts.rs) in the caller, including the omitted defaults. The errors of this part are those of the `start` expression, and those of the call go to the type of the task. The task then starts the function itself when it can receive every operand as it is and give the same outcome. Otherwise the checker writes a function for what is left of the call: the conversion of the result, a call through `?.`, the choice of a method, a closure to build, or a computed value that the task owns. This function [captures the local functions](../conformance/level-5/start/started-by-local-functions.fa) that the call uses, as any function does, and receives the other values as arguments. For a detached task, it declares them again with its own copies.
 
 | Argument | Kept task | Detached task |
 | --- | --- | --- |
@@ -1980,6 +1980,7 @@ An `await` can fail with `Cancelled` unless the task is [fresh](../packages/chec
 | A computed value | Owned by the task | Owned by the task |
 | A parameter that the function changes | Lent for writing, whatever its type | A unique value moves. Another one is `REF021`, because the change would be lost. |
 | A reference into another argument, a requirement | Lent | `CONC017` |
+| A [`derived` value](../conformance/level-6/derived/given-to-tasks.fa) | A number is computed at the `start`. A collection is lent, and the task can compute it again. | The present value moves or [needs `copy`](../conformance/level-6/derived/detached-tasks-errors.fa) |
 
 A detached task handles its own errors (`CONC016`).
 

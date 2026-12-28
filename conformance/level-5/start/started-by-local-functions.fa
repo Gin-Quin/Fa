@@ -25,7 +25,34 @@ async function run = () => {
 	await start again(3)
 	console.log(count)
 }
+async function unused = () => {
+	mutable values = [1, 2]
+	function add = (value: Integer) => values.push(value)
+	async function show = (label: String) => {
+		function _addLater = () => add(3)
+		await Task.yield()
+		console.log(label, values)
+	}
+	let task = start show("unused")
+	await task
+}
+-- The first use as a value gives the function its copies, for its other uses too.
+async function kept = () => {
+	mutable count = 1
+	async function show = (label: String) => {
+		await Task.yield()
+		console.log(label, count)
+	}
+	let task = start show("started")
+	let functions = [show]
+	count = 5
+	await task
+	await start show("again")
+	for stored in functions { await stored("kept") }
+}
 await run()
+await unused()
+await kept()
 -- prints: 1 1 1
 -- prints: 5 1 6
 -- prints: 6 1 12
@@ -33,3 +60,7 @@ await run()
 -- prints: again 2 15
 -- prints: again 3 18
 -- prints: 18
+-- prints: unused [1, 2]
+-- prints: started 1
+-- prints: again 1
+-- prints: kept 1

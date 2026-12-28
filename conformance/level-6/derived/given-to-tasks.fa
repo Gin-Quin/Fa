@@ -1,0 +1,60 @@
+-- A task receives a derived number as it is at the `start`. It reads a derived collection in place,
+-- also when it runs a local function. A detached task has its own copy of both.
+async function print = (label: String, items: Array<String>, count: Integer) => {
+	await Task.yield()
+	console.log(label, items, count)
+}
+async function kept = () => {
+	state names = ["one"]
+	state factor = 2
+	derived count = names.length * factor
+	derived marked = names.map((name) => "{name}!")
+	async function show = (label: String, number: Integer) => {
+		await Task.yield()
+		console.log(label, number, factor)
+	}
+	async function list = (label: String, items: Array<String>): Integer => {
+		await Task.yield()
+		console.log(label, items, count)
+		items.length
+	}
+	let early = start show("early", count)
+	names.push("two")
+	console.log("now", count)
+	await early
+	await start show("awaited", count)
+	let task = start list("list", marked)
+	console.log(await task, count)
+	let tasks = [1, 2].map((index) => start list("item {index}", marked))
+	console.log(await Task.all(tasks) catch _ => [])
+}
+async function detached = () => {
+	state names = ["one"]
+	derived count = names.length
+	derived marked = names.map((name) => "{name}!")
+	start print("copied", copy marked, count)
+	start do { console.log("call", count) }
+	start do {
+		await Task.yield()
+		console.log("block", count)
+	}
+	names.push("two")
+	console.log("caller", marked, count)
+	start print("moved", marked, count)
+	for 0..3 { await Task.yield() }
+}
+await kept()
+await detached()
+-- prints: now 4
+-- prints: early 2 2
+-- prints: awaited 4 2
+-- prints: list ["one!", "two!"] 4
+-- prints: 2 4
+-- prints: item 1 ["one!", "two!"] 4
+-- prints: item 2 ["one!", "two!"] 4
+-- prints: [2, 2]
+-- prints: caller ["one!", "two!"] 2
+-- prints: call 1
+-- prints: copied ["one!"] 1
+-- prints: block 1
+-- prints: moved ["one!", "two!"] 2

@@ -356,7 +356,10 @@ impl<'tree> Checker<'tree> {
 					return None;
 				}
 			}
+			let is_derived = matches!(argument.kind, ExpressionKind::Local(local)
+				if body.local(local)?.kind == LocalKind::Derived);
 			if !argument.is_settled()
+				|| is_derived
 				|| !self.is_copied(argument.value_type)
 				|| computed > Some(position) && !is_changed
 			{
@@ -526,7 +529,8 @@ impl<'tree> Checker<'tree> {
 		block.statements = steps;
 		let mut pending = block.free_locals();
 		while let Some(local) = pending.pop_first() {
-			let Some(closure) = body.closure(local) else {
+			let closure = body.closure(local).filter(|_| task.is_detached);
+			let Some(closure) = closure else {
 				inputs.insert(local);
 				continue;
 			};
@@ -555,10 +559,13 @@ impl<'tree> Checker<'tree> {
 		if !is_typed {
 			return None;
 		}
-		// The lowering gives the task what the local functions around the call need.
+		// The lowering gives the task what these local functions need. A task that is kept can also
+		// compute a derived value: a detached one has the present value.
 		let is_captured = |id: LocalId| {
 			let state = &body.locals[id.0 as usize];
-			state.direct_function && state.local_function.is_some()
+			body.closure(id).is_some()
+				|| state.direct_function && state.local_function.is_some()
+				|| state.kind == LocalKind::Derived && !task.is_detached
 		};
 		let (captures, inputs): (Vec<_>, Vec<_>) =
 			inputs.into_iter().partition(|&id| is_captured(id));
@@ -574,6 +581,9 @@ impl<'tree> Checker<'tree> {
 		}
 		for id in &inputs {
 			let local = &mut locals[id.0 as usize];
+			if std::mem::take(&mut local.is_derived) {
+				local.value_type = body.locals[id.0 as usize].value_type?;
+			}
 			let (root, paths) = body.expand_paths(&self.types, *id, &[]);
 			local.is_taken = task.owned.contains(id)
 				|| task.taken.contains(id)

@@ -2,7 +2,10 @@
 //! cannot be left with a hole. Treat a read across an index as keeping the
 //! containing collection live. Follow aliases to the place they designate.
 
-use fa_ir::{Callee, Function, Kind, Local, LocalId, Operand, PathStep, Place, Statement, Value};
+use fa_checker::checked::OBSERVER_FIELD;
+use fa_ir::{
+	Callee, Function, Kind, Local, LocalId, Operand, PathStep, Place, Statement, Type, Value,
+};
 
 use super::flow::{Flow, Point};
 use super::value;
@@ -215,6 +218,14 @@ pub(crate) fn written_name(local: &Local) -> &str {
 		.map_or(&local.name, |(name, _)| name)
 }
 
+/// Whether the value stands beside the observer that computes it.
+pub(super) fn is_derived(ty: &Type) -> bool {
+	let Type::Record(fields) = ty else {
+		return false;
+	};
+	matches!(&fields[..], [_, observer] if observer.name == OBSERVER_FIELD)
+}
+
 pub(super) const UNNAMED: &str = "this value";
 
 pub(super) fn name(function: &Function, place: &Place) -> String {
@@ -233,7 +244,7 @@ pub(super) fn name(function: &Function, place: &Place) -> String {
 		// A narrowed union gives the fields of its payload directly.
 		is_payload = matches!(record.kind(), Kind::Tagged(_));
 		match step {
-			PathStep::Position(_) if is_payload || is_entry => {}
+			PathStep::Position(_) if is_payload || is_entry || is_derived(ty) => {}
 			PathStep::Position(i) => {
 				let field = &record.fields[i - record.offset].name;
 				if field.parse::<usize>().is_ok() {

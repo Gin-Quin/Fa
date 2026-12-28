@@ -39,5 +39,13 @@ function stopped = (tasks: Array<Task<Integer>>, isEarly: Boolean): Shelf => {
 	subscription.stop()
 	shelf
 }
+function computed = (): Array<Integer> => {
+	state items = [1]
+	derived doubled = items.map((item) => item * 2)
+	watch { console.log(doubled, count) }
+	mutable last = doubled -- error: MEM002
+	last.push(0)
+	last
+}
 console.log(before([]).label, derivedBefore([]).label, sibling(before([])))
-console.log(ended([]).label, kept([]).label, stopped([], true).label)
+console.log(ended([]).label, kept([]).label, stopped([], true).label, computed())

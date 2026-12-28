@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fa_checker::checked::OBSERVER_FIELD;
 use fa_ir::{
 	Block, Callee, FunctionId, LocalId, ModuleId, Operand, Ownership, PathStep, Place, Program,
 	Statement, Type, Value,
@@ -11,6 +10,7 @@ use fa_ir::{
 use rustc_hash::FxHashMap as HashMap;
 
 use super::super::flow::{Flow, Point};
+use super::super::places::is_derived;
 
 /// The owner of a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -454,10 +454,7 @@ impl<'ir> Code<'ir> {
 
 	/// Whether the owner keeps a derived value beside the observer that computes it.
 	pub fn is_derived(&self, root: Root) -> bool {
-		let Type::Record(fields) = self.root_type(root) else {
-			return false;
-		};
-		matches!(&fields[..], [_, observer] if observer.name == OBSERVER_FIELD)
+		is_derived(self.root_type(root))
 	}
 
 	/// Whether the place is in a derived value, and does not have the observer that computes it.

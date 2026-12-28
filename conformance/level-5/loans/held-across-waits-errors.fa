@@ -1,0 +1,36 @@
+-- A place of a module value that is selected before a wait is lost there: other tasks can change it.
+mutable rows = [[1], [2]]
+mutable row: Array<Integer>? = [1]
+async function two = (): Integer => {
+	await Task.yield()
+	2
+}
+function clear = () mutates rows, row => {
+	rows.clear()
+	row = none
+}
+function show = (row: Array<Integer>, number: Integer) => console.log(row, number)
+async function assigns = () mutates rows => {
+	if rows.length > 1 {
+		rows[1] = [await two()] -- error: EFF001
+	}
+}
+async function gives = () => {
+	if rows.length > 1 { show(rows[1], await two()) } -- error: REF013
+}
+async function prints = () => {
+	if rows.length > 1 { console.log(rows[1], await two()) } -- error: REF013
+}
+async function pushes = () mutates row => {
+	if row is not none { row.push(await two()) } -- error: REF013
+}
+async function waitsFirst = () mutates rows => {
+	let number = await two()
+	if rows.length > 1 { rows[1] = [number] }
+}
+clear()
+await assigns()
+await gives()
+await prints()
+await pushes()
+await waitsFirst()

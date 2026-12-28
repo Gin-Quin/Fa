@@ -1,0 +1,25 @@
+-- A place that is selected before a wait is lost there when a block can change its owner.
+state go = 0
+state rows = [[1], [2]]
+derived copies = rows.map((row) => copy row)
+watch { if go > 0 { rows.clear() } }
+async function two = (): Integer => {
+	await Task.yield()
+	2
+}
+async function assigns = () mutates rows => {
+	if rows.length > 1 {
+		rows[1] = [await two()] -- error: EFF001
+	}
+}
+async function reads = () => {
+	if copies.length > 1 { console.log(copies[1], await two()) } -- error: REF013
+}
+async function local = () => {
+	state values: Array<Integer>? = [1]
+	watch { if go > 0 { values = none } }
+	if values is not none { values.push(await two()) } -- error: REF013
+}
+await assigns()
+await reads()
+await local()

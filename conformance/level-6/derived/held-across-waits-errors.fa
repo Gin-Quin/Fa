@@ -1,0 +1,34 @@
+-- A derived value of a module value that other tasks can change is lost while the code waits.
+state names = ["one", "two"]
+function clear = () mutates names => names.clear()
+async function loops = () => {
+	derived long = names.filter((name) => name.length > 2)
+	for name in long {
+		await Task.yield() -- error: REF012
+		console.log(name)
+	}
+}
+async function indices = () => {
+	derived long = names.filter((name) => name.length > 2)
+	if long.length > 0 {
+		await Task.yield()
+		console.log(long[0]) -- error: E-ERR-3
+	}
+}
+async function given = () => {
+	derived long = names.filter((name) => name.length > 2)
+	async function show = (items: Array<String>) => {
+		await Task.yield()
+		console.log(items)
+	}
+	await show(long) -- error: REF013
+	await show(copy long)
+}
+let task = start do {
+	await Task.yield()
+	clear()
+}
+await loops()
+await indices()
+await given()
+await task

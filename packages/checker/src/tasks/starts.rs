@@ -275,8 +275,8 @@ impl<'tree> Checker<'tree> {
 			call = self.started_function(body, call, task)?;
 		}
 		if !task.is_detached {
-			for operand in operands(&call) {
-				self.lend_to_task(body, operand)?;
+			for (operand, is_captured) in operands(&call) {
+				self.lend_to_task(body, operand, is_captured)?;
 			}
 		}
 		let ty = if task.is_detached {
@@ -493,7 +493,7 @@ impl<'tree> Checker<'tree> {
 		};
 		task.steps.is_empty()
 			&& outcome == Some((task.gives.result, task.gives.errors))
-			&& operands(call).all(is_lent)
+			&& operands(call).all(|(operand, _)| is_lent(operand))
 	}
 
 	/// The function that does in the task what is left of the call. What it receives keeps the
@@ -606,8 +606,8 @@ fn moved(body: &mut Body, borrow: &Statement) -> Statement {
 	}
 }
 
-/// What a call receives: the captures of a function written there come first.
-fn operands(call: &Expression) -> impl Iterator<Item = &Expression> {
+/// What a call receives, and whether a function written there captures it. The captures come first.
+fn operands(call: &Expression) -> impl Iterator<Item = (&Expression, bool)> {
 	let (captures, arguments): (&[_], &[_]) = match &call.kind {
 		ExpressionKind::Call { arguments, .. } => (&[], arguments),
 		ExpressionKind::IndirectCall { callee, arguments } => match &callee.kind {
@@ -616,7 +616,8 @@ fn operands(call: &Expression) -> impl Iterator<Item = &Expression> {
 		},
 		_ => (&[], &[]),
 	};
-	captures.iter().chain(arguments)
+	let captures = captures.iter().map(|capture| (capture, true));
+	captures.chain(arguments.iter().map(|argument| (argument, false)))
 }
 
 /// Whether the block is the way of an absent receiver.

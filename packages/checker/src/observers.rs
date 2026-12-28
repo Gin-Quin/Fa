@@ -3,7 +3,7 @@
 
 mod derived;
 
-pub(crate) use derived::{Derivation, Derived};
+pub(crate) use derived::{Derivation, Derived, Reads};
 
 use fa_parser::{Name, SourceSpan};
 

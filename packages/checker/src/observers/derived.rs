@@ -14,22 +14,27 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::facts::Side;
-use crate::references::Change;
 use crate::scopes::{Body, LocalKind};
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value};
 
-/// What a `derived` value reads, itself or through other ones.
+/// How a `derived` value is computed.
 #[derive(Clone)]
 pub(crate) struct Derivation {
 	pub compute: FunctionId,
 	/// The type of the object that keeps it: see [`Local::is_derived`].
 	pub place: Type,
+	pub reads: Reads,
+}
+
+/// What a value is made from. That of a `derived` value includes what the other ones read.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Reads {
 	/// The places of the body that declares it.
 	places: BTreeSet<LocalId>,
 	modules: BTreeSet<ModuleId>,
 	/// It calls functions of the program, which can read any module value.
-	reads_modules: bool,
+	any_module: bool,
 }
 
 /// A `derived` declaration.
@@ -39,26 +44,24 @@ pub(crate) struct Derived {
 	pub derivation: Derivation,
 }
 
-impl Derivation {
-	fn new(compute: FunctionId, place: Type) -> Self {
+impl Reads {
+	/// Those of a module value.
+	pub(crate) fn of(module: ModuleId) -> Self {
 		Self {
-			compute,
-			place,
-			places: BTreeSet::new(),
-			modules: BTreeSet::new(),
-			reads_modules: false,
+			modules: BTreeSet::from([module]),
+			..Self::default()
 		}
 	}
 
-	/// Whether it can read one of these module values.
-	pub(crate) fn reads(&self, module: impl Fn(ModuleId) -> bool) -> bool {
-		self.reads_modules || self.modules.iter().copied().any(module)
+	/// Whether one of these module values can be among them.
+	pub(crate) fn reach(&self, module: impl Fn(ModuleId) -> bool) -> bool {
+		self.any_module || self.modules.iter().copied().any(module)
 	}
 
 	fn include(&mut self, other: &Self) {
 		self.places.extend(&other.places);
 		self.modules.extend(&other.modules);
-		self.reads_modules |= other.reads_modules;
+		self.any_module |= other.any_module;
 	}
 }
 
@@ -141,13 +144,19 @@ impl<'tree> Checker<'tree> {
 			&example,
 		)?;
 		let mut compute = compute.expression;
-		let place = self.derived_place(ty);
-		let derivation = self.derivation(body, &compute, place)?;
+		let ExpressionKind::Closure(function, _) = compute.kind else {
+			return None;
+		};
+		let derivation = Derivation {
+			compute: function,
+			place: self.derived_place(ty),
+			reads: self.reads(body, &compute),
+		};
 		self.store_computed(&mut compute, (name, ty), &derivation);
 		if self.loops.rehearsing.is_none() {
 			self.derived.push((name, derivation.compute));
 		}
-		if derivation.reads_modules {
+		if derivation.reads.any_module {
 			self.needs_program();
 		}
 		Some(Derived {
@@ -269,22 +278,19 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// What this function reads around it and in the modules.
-	fn derivation(&self, body: &Body, compute: &Expression, place: Type) -> Option<Derivation> {
-		let ExpressionKind::Closure(function, _) = compute.kind else {
-			return None;
-		};
-		let mut derivation = Derivation::new(function, place);
+	fn reads(&self, body: &Body, compute: &Expression) -> Reads {
+		let mut reads = Reads::default();
 		let mut pending = vec![compute];
 		let mut seen = BTreeSet::new();
 		while let Some(closure) = pending.pop() {
 			let ExpressionKind::Closure(function, captures) = &closure.kind else {
-				derivation.reads_modules = true;
+				reads.any_module = true;
 				continue;
 			};
 			if !seen.insert(*function) {
 				continue;
 			}
-			self.read_code(*function, &mut derivation);
+			self.read_code(*function, &mut reads);
 			for capture in captures {
 				let source = match capture.kind {
 					ExpressionKind::Local(source) => Some(source),
@@ -294,42 +300,42 @@ impl<'tree> Checker<'tree> {
 				if let Some(closure) = source.and_then(|source| body.closure(source)) {
 					pending.push(closure);
 				} else if matches!(capture.value_type, Type::Function(_)) {
-					derivation.reads_modules = true;
+					reads.any_module = true;
 				} else if let Some(source) = source {
-					self.read_place(body, source, &mut derivation);
+					self.read_place(body, source, &mut reads);
 				}
 			}
 		}
-		Some(derivation)
+		reads
 	}
 
-	fn read_place(&self, body: &Body, local: LocalId, derivation: &mut Derivation) {
+	fn read_place(&self, body: &Body, local: LocalId, reads: &mut Reads) {
 		let (root, _) = body.expand_paths(&self.types, local, &[]);
 		if let Some(derived) = body.derived.get(&root) {
-			derivation.include(derived);
+			reads.include(&derived.reads);
 		} else if let Some(module) = body.module(root) {
-			derivation.modules.insert(module);
+			reads.modules.insert(module);
 		} else {
-			derivation.places.insert(root);
+			reads.places.insert(root);
 		}
 	}
 
 	/// The module values that this code reads. A function of the program can read any of them:
 	/// its own body may not be checked yet.
-	fn read_code(&self, function: FunctionId, derivation: &mut Derivation) {
+	fn read_code(&self, function: FunctionId, reads: &mut Reads) {
 		let mut pending = vec![function];
 		let mut seen = BTreeSet::new();
 		while let Some(function) = pending.pop() {
 			let entry = self.functions.get(function.0 as usize);
 			let written_here = entry.filter(|entry| entry.signature.is_none());
 			let Some(code) = written_here.and_then(|entry| entry.checked.as_ref()) else {
-				derivation.reads_modules = true;
+				reads.any_module = true;
 				continue;
 			};
 			for &(_, module) in &code.body.modules {
 				match self.globals.derivation(module) {
-					Some(derived) => derivation.include(derived),
-					None => _ = derivation.modules.insert(module),
+					Some(derived) => reads.include(&derived.reads),
+					None => _ = reads.modules.insert(module),
 				}
 			}
 			code.body.block.any(&mut |visit| {
@@ -344,7 +350,7 @@ impl<'tree> Checker<'tree> {
 					} if seen.insert(*id) => pending.push(*id),
 					_ => {}
 				}
-				derivation.reads_modules |= self.types.holds_function(expression.value_type)
+				reads.any_module |= self.types.holds_function(expression.value_type)
 					&& !holds_known_code(expression, code.parameter_count);
 				false
 			});
@@ -360,8 +366,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		if let Some(derived) = outer.derived.get(&source) {
 			let mut derived = Derivation::clone(derived);
-			let places = std::mem::take(&mut derived.places).into_iter();
-			derived.places = places
+			let places = std::mem::take(&mut derived.reads.places).into_iter();
+			derived.reads.places = places
 				.map(|place| self.environment(body, outer, place))
 				.collect::<Option<_>>()?;
 			body.derived.insert(capture, Rc::new(derived));
@@ -394,9 +400,6 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			self.forget(body, local, span)?;
-			if let Some(writes) = &mut body.selections {
-				writes.push((local, Vec::new(), Change::Replace));
-			}
 		}
 		Some(())
 	}
@@ -414,10 +417,9 @@ impl Body<'_> {
 	/// Whether this local is a derived value that reads the other one.
 	pub(crate) fn computes_from(&self, local: LocalId, read: LocalId) -> bool {
 		self.derived.get(&local).is_some_and(|derived| {
-			derived.places.contains(&read)
-				|| (self.module(read)).is_some_and(|module| {
-					derived.reads_modules || derived.modules.contains(&module)
-				})
+			derived.reads.places.contains(&read)
+				|| (self.module(read))
+					.is_some_and(|module| derived.reads.reach(|other| other == module))
 		})
 	}
 }

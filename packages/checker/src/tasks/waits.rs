@@ -2,6 +2,7 @@
 //! and the blocks what they write. The body forgets what it knew of these places, and gives none
 //! of them to code that waits.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
@@ -9,22 +10,23 @@ use rustc_hash::FxHashSet as HashSet;
 
 use crate::access::Code;
 use crate::check::Checker;
-use crate::checked::{Builtin, Expression, ExpressionKind, LocalId, ModuleId, Statement, Type};
+use crate::checked::{Builtin, Expression, ExpressionKind, LocalId, Statement, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::field_facts::FieldChange;
 use crate::iteration::place;
+use crate::observers::Reads;
 use crate::references::Change;
-use crate::scopes::{Body, LocalKind, ReturnRule};
+use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, Parameter};
 use crate::values::Value;
 
 use super::builtins::call;
 
-/// A use of a module value that is wrong when a function can change the value. The top level
+/// A use of a value that is wrong when a function can change what it is made from. The top level
 /// finds out once every function is checked.
 pub(crate) struct Shared {
-	module: ModuleId,
+	reads: Reads,
 	code: &'static str,
 	message: &'static str,
 	span: SourceSpan,
@@ -37,7 +39,7 @@ impl<'tree> Checker<'tree> {
 		body.is_async
 			&& body.return_rule != ReturnRule::TopLevel
 			&& !(body.iterations.iter()).any(|iteration| {
-				self.changing_module(body, iteration.root).is_some()
+				self.shared_reads(body, iteration.root).is_some()
 					|| self.is_watched(body, iteration.root)
 			})
 	}
@@ -57,24 +59,29 @@ impl<'tree> Checker<'tree> {
 		Statement::Expression(call)
 	}
 
-	/// The module value that this local names, when some function can change it.
-	fn changing_module(&self, body: &Body, local: LocalId) -> Option<ModuleId> {
-		let module = body.module(local)?;
-		let kind = self.globals.kind(module);
-		(kind.is_mutable() || kind == LocalKind::Derived).then_some(module)
+	/// What makes this local another value when some function changes it: the module value that it
+	/// names, or those from which it is computed.
+	fn shared_reads(&self, body: &Body, local: LocalId) -> Option<Reads> {
+		let reads = match body.derived.get(&local) {
+			Some(derived) => derived.reads.clone(),
+			None => Reads::of(body.module(local)?),
+		};
+		(reads.reach(|module| self.globals.kind(module).is_mutable())).then_some(reads)
 	}
 
 	/// An `await`, or a new round of a loop that gives turns.
 	pub(crate) fn waited(&mut self, body: &mut Body<'tree>, span: SourceSpan) -> Option<()> {
-		for (local, _) in body.modules.clone() {
-			let Some(module) = self.changing_module(body, local) else {
+		let named = body.modules.iter().map(|&(local, _)| local);
+		let locals: BTreeSet<_> = named.chain(body.derived.keys().copied()).collect();
+		for local in locals {
+			let Some(reads) = self.shared_reads(body, local) else {
 				continue;
 			};
 			if body.iterations.iter().any(|loops| loops.root == local) {
 				self.refuse_shared(
 					body,
 					Shared {
-						module,
+						reads: reads.clone(),
 						code: codes::ITERATION_WAIT,
 						message: "Other tasks could change this collection while the loop waits. Iterate over a copy (`for item in copy items`) or a local value",
 						span,
@@ -85,7 +92,7 @@ impl<'tree> Checker<'tree> {
 				let name = self.text(self.globals.name_of(module));
 				self.is_named_by_functions(name)
 			};
-			if body.return_rule == ReturnRule::TopLevel && !self.is_shared(module, is_named) {
+			if body.return_rule == ReturnRule::TopLevel && !reads.reach(is_named) {
 				continue;
 			}
 			self.forget(body, local, span)?;
@@ -104,17 +111,20 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
-	/// Nothing holds any more of what the body knew of this place.
+	/// Nothing holds any more of what the body knew of this place, nor of what it selected there.
 	pub(crate) fn forget(&self, body: &mut Body, local: LocalId, span: SourceSpan) -> Option<()> {
 		let ty = body.local(local)?.value_type?;
 		body.facts.set_fresh(local, false);
-		self.change_references(body, local, local, &[], span, &Change::Replace);
+		self.change_references(body, local, local, &[], span, &Change::Assign);
 		self.change_fields(body, local, &[], FieldChange::Store(None), span);
 		if let Some(range) = self.fact_range(ty)
 			&& let Some(slot) = self.length_slot(body, local, &[], ty, span)
 		{
 			body.facts.assign(slot, Side::within(range));
 			self.sync_aliases(body, slot, None);
+		}
+		if let Some(writes) = &mut body.selections {
+			writes.push((local, Vec::new(), Change::Assign));
 		}
 		Some(())
 	}
@@ -130,41 +140,61 @@ impl<'tree> Checker<'tree> {
 			return Some(());
 		}
 		for value in values {
-			self.lend_to_task(body, &value.expression)?;
+			self.lend_to_task(body, &value.expression, false)?;
 		}
 		self.waited(body, span)
 	}
 
 	/// Code that waits, or that runs later, borrows this value, or the places that a function
 	/// captured, whatever their types.
-	pub(crate) fn lend_to_task(&mut self, body: &Body<'tree>, value: &Expression) -> Option<()> {
-		let mut lent = Vec::new();
+	pub(crate) fn lend_to_task(
+		&mut self,
+		body: &Body<'tree>,
+		value: &Expression,
+		is_captured: bool,
+	) -> Option<()> {
 		if self.types.is_callback(value.value_type) {
-			lent.extend(Code::of(body, &self.types, value).captures());
-		} else if !self.is_copied(value.value_type) {
-			lent.extend(place(value, None));
+			for local in Code::of(body, &self.types, value).captures() {
+				self.give_place(body, local, true, value.span)?;
+			}
+		} else if !self.is_copied(value.value_type)
+			&& let Some(local) = place(value, None)
+		{
+			self.give_place(body, local, is_captured, value.span)?;
 		}
-		for local in lent {
-			let root = body.expand_paths(&self.types, local, &[]).0;
-			if self.is_watched(body, root) {
-				self.error(
-					codes::ARGUMENT_ALIAS,
-					"A `watch` block could change this value while the function waits. Give a copy (`copy value`)",
-					value.span,
-				);
-				return None;
-			}
-			if let Some(module) = self.changing_module(body, root) {
-				self.refuse_shared(
-					body,
-					Shared {
-						module,
-						code: codes::ARGUMENT_ALIAS,
-						message: "Other tasks could change this module value while the function waits. Give a copy (`copy value`), or read it in the function",
-						span: value.span,
-					},
-				)?;
-			}
+		Some(())
+	}
+
+	fn give_place(
+		&mut self,
+		body: &Body<'tree>,
+		local: LocalId,
+		is_captured: bool,
+		span: SourceSpan,
+	) -> Option<()> {
+		let root = body.expand_paths(&self.types, local, &[]).0;
+		if self.is_watched(body, root) {
+			self.error(
+				codes::ARGUMENT_ALIAS,
+				"A `watch` block could change this value while the function waits. Give a copy (`copy value`)",
+				span,
+			);
+			return None;
+		}
+		// The code that captures a derived value has it up to date at each read.
+		if is_captured && body.derived.contains_key(&local) {
+			return Some(());
+		}
+		if let Some(reads) = self.shared_reads(body, root) {
+			self.refuse_shared(
+				body,
+				Shared {
+					reads,
+					code: codes::ARGUMENT_ALIAS,
+					message: "Other tasks could change this value while the function waits. Give a copy (`copy value`), or read the module value in the function",
+					span,
+				},
+			)?;
 		}
 		Some(())
 	}
@@ -177,7 +207,7 @@ impl<'tree> Checker<'tree> {
 		}
 		// The call of an `await` has already said it.
 		let is_known = self.shared.iter().any(|known| {
-			(known.module, known.code) == (shared.module, shared.code)
+			(&known.reads, known.code) == (&shared.reads, shared.code)
 				&& shared.span.start <= known.span.start
 				&& known.span.end <= shared.span.end
 		});
@@ -194,17 +224,9 @@ impl<'tree> Checker<'tree> {
 				let mut nodes = self.graph.iter().enumerate();
 				nodes.any(|(id, node)| !computes.contains(&id) && node.reads.contains(&module))
 			};
-			if self.is_shared(shared.module, is_read) {
+			if shared.reads.reach(is_read) {
 				self.error(shared.code, shared.message, shared.span);
 			}
-		}
-	}
-
-	/// Whether other code can change a module value, or something that a derived one reads.
-	fn is_shared(&self, module: ModuleId, reaches: impl Fn(ModuleId) -> bool) -> bool {
-		match self.globals.derivation(module) {
-			Some(derived) => derived.reads(reaches),
-			None => reaches(module),
 		}
 	}
 

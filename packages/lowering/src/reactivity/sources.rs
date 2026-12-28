@@ -20,6 +20,8 @@ pub(super) struct Sources<'a> {
 	/// The first node of each function: one for each local. Then come those of the modules.
 	functions: Vec<usize>,
 	modules: usize,
+	/// The last local that gives its place to each module value.
+	owners: Vec<Option<usize>>,
 	/// The first node of each signature: one for each parameter.
 	signatures: HashMap<FunctionType, usize>,
 }
@@ -42,6 +44,7 @@ impl<'a> Sources<'a> {
 			modules: nodes,
 			nodes: vec![Node::default(); nodes + program.modules.len()],
 			functions,
+			owners: vec![None; program.modules.len()],
 			signatures: HashMap::default(),
 		};
 		let observed = sources.observed();
@@ -313,7 +316,13 @@ impl<'a> Sources<'a> {
 		};
 		for statement in function.body.all_statements() {
 			if let Statement::Expose { local, module } = statement {
-				same(self.local(id, *local), self.modules + module.index());
+				let owner = self.local(id, *local);
+				same(owner, self.modules + module.index());
+				// The functions that read the value are the same for each test.
+				if let Some(other) = self.owners[module.index()].replace(owner) {
+					same(other, owner);
+					same(owner, other);
+				}
 			} else if let Some((local, module)) = import(statement) {
 				let node = self.local(id, local);
 				self.nodes[node] = Node::default();

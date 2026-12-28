@@ -484,6 +484,8 @@ The [reactivity pass](../packages/lowering/src/reactivity.rs) runs last, on the 
 2. Downwards, which parts of the place are reactive.
 3. Downwards, whether the place is both read and changed. A constant `state` value costs nothing.
 
+Each test of a file makes the module values again, for the same functions. So the local of one test counts as the local of the others.
+
 **Reads.** `read` stands before the statement that looks at the part, once until the part can be another one.
 
 | The code | It reads |

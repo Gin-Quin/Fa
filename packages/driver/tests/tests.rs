@@ -169,3 +169,28 @@ fn namespace_writes_are_visible_to_helpers_in_one_test_only() {
 		&expected,
 	);
 }
+
+#[test]
+fn a_test_makes_the_sources_that_the_functions_of_another_one_read() {
+	let source = r#"state count = 1
+derived double = count * 2
+let _log = watch { console.log("count {count}") }
+test "write" {
+	count = 2
+	console.log("double {double}")
+}
+test "read" { console.log("double {double}") }
+test "nothing" { console.log("nothing") }"#;
+	let compilation = compile(source, "reactive.test.fa", Target::JavaScript).unwrap();
+	assert!(
+		!compilation.has_errors(),
+		"{}",
+		compilation.rendered_diagnostics()
+	);
+	let expected = [
+		("write", 0, "count 1\ndouble 4\ncount 2\n", ""),
+		("read", 0, "count 1\ndouble 2\n", ""),
+		("nothing", 0, "count 1\nnothing\n", ""),
+	];
+	check_entries("test-reactive.js", &compilation.program.unwrap(), &expected);
+}

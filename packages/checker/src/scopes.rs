@@ -256,6 +256,8 @@ pub struct Body<'tree> {
 	pub iterations: Vec<Iteration>,
 	/// Writes while evaluating a destination, its indices and the following operands.
 	pub selections: Option<Vec<(LocalId, FieldPath, Change)>>,
+	/// What the call being checked changes, while the program has subscriptions.
+	pub(crate) called: Option<Vec<Write>>,
 	/// The final field being assigned. Earlier steps through the place are reads.
 	pub assigned_field: Option<SourceSpan>,
 	/// The first `return` without a value, for a function whose result is inferred.
@@ -330,6 +332,7 @@ impl<'tree> Body<'tree> {
 			jumps: None,
 			iterations: Vec::new(),
 			selections: None,
+			called: None,
 			assigned_field: None,
 			bare_return: None,
 			declared_errors: None,

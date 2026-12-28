@@ -244,7 +244,8 @@ impl<'tree> Checker<'tree> {
 		if matches!(change, Change::Capacity) {
 			return self.check_change(body, local, &path, span, change);
 		}
-		self.check_change(body, local, &path, span, change)?;
+		self.check_change(body, local, &path, span, change.clone())?;
+		body.calls_write(local, &path, change, span);
 		self.change_fields(body, local, &path, fields, span);
 		if let Some(range) = self.fact_range(ty)
 			&& let Some(slot) = self.length_slot(body, local, &path, ty, span)

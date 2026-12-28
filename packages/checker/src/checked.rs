@@ -1249,6 +1249,11 @@ impl Types {
 		field.mode == FieldMode::State || self.follows_part(field.value_type)
 	}
 
+	/// Whether the value can hold the subscription of a `watch` block.
+	pub(crate) fn holds_subscription(&self, ty: Type) -> bool {
+		self.contains_type([ty], |held| held == Type::Subscription)
+	}
+
 	/// Whether a function can be read from this value.
 	pub(crate) fn holds_function(&self, ty: Type) -> bool {
 		self.contains_type([ty], |held| matches!(held, Type::Function(_)))

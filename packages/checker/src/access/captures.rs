@@ -237,17 +237,39 @@ impl Checker<'_> {
 		if let Change::Remove(removal) = &write.change
 			&& removal.pop
 		{
-			let collection = if write.path.is_empty() {
-				body.local(write.source)?.value_type?
-			} else {
-				self.field_type(&write.path)?
-			};
+			let collection = self.changed_type(body, write)?;
 			let slot = self.length_slot(body, write.source, &write.path, collection, span);
 			if let Some(length) = slot.and_then(|slot| body.facts.read(slot)) {
 				return Some(Change::pop(length));
 			}
 		}
 		Some(write.change.clone())
+	}
+
+	fn changed_type(&self, body: &Body, write: &Write) -> Option<Type> {
+		match write.path.is_empty() {
+			true => body.local(write.source)?.value_type,
+			false => self.field_type(&write.path),
+		}
+	}
+
+	/// Applies the effects of a call. A call that gives a subscription, or puts one in a place,
+	/// leaves `watch` blocks that can make its changes again at each wait.
+	pub(crate) fn leaves_blocks<'body, T>(
+		&mut self,
+		body: &mut Body<'body>,
+		result: Type,
+		apply: impl FnOnce(&mut Self, &mut Body<'body>) -> Option<T>,
+	) -> Option<T> {
+		body.called = self.types.has_subscriptions.then(Vec::new);
+		let applied = apply(self, body)?;
+		let writes = body.called.take().unwrap_or_default();
+		let written = writes.iter().filter_map(|w| self.changed_type(body, w));
+		let mut given = written.chain([result]);
+		if given.any(|ty| self.types.holds_subscription(ty)) {
+			self.hold_writes(body, &writes);
+		}
+		Some(applied)
 	}
 
 	pub(crate) fn capture_effects(
@@ -284,7 +306,7 @@ impl Checker<'_> {
 	) -> Option<()> {
 		let change = self.replayed(body, write, span)?;
 		let is_kept = change == Change::Cancel;
-		self.check_change(body, write.source, &write.path, span, change)?;
+		self.check_change(body, write.source, &write.path, span, change.clone())?;
 		if is_kept {
 			return Some(());
 		}
@@ -297,11 +319,30 @@ impl Checker<'_> {
 			body.facts.assign(write.source, Side::within(range));
 			self.sync_aliases(body, write.source, None);
 		}
+		body.calls_write(write.source, &write.path, change, span);
 		Some(())
 	}
 }
 
 impl Body<'_> {
+	pub(super) fn calls_write(
+		&mut self,
+		source: LocalId,
+		path: &[PathStep],
+		change: Change,
+		span: SourceSpan,
+	) {
+		if let Some(called) = &mut self.called {
+			let path = path.to_vec();
+			called.push(Write {
+				source,
+				path,
+				change,
+				span,
+			});
+		}
+	}
+
 	/// Whether an argument, borrowed or copied, comes from one of these places.
 	pub(super) fn supplies(
 		&self,

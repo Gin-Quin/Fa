@@ -1,0 +1,100 @@
+-- A call that gives a subscription, or puts one in a value, leaves a `watch` block that can make
+-- the changes of the call again at each wait.
+type Trigger = { state value: Integer }
+type Follower = {
+	kept: Subscription?
+	function follow = (self, items: Array<Integer>, trigger: Trigger) mutates self.kept, items => {
+		self.kept = watch {
+			if trigger.value > 0 { items.clear() }
+		}
+	}
+}
+function clearLater = (items: Array<Integer>, trigger: Trigger): Subscription mutates items => watch {
+	if trigger.value > 0 { items.clear() }
+}
+function follow = (trigger: Trigger, action: () => Void): Subscription => watch {
+	if trigger.value > 0 { action() }
+}
+function clearNow = (items: Array<Integer>, trigger: Trigger) mutates items => {
+	watch {
+		if trigger.value > 0 { items.clear() }
+	}
+}
+async function show = (items: Array<Integer>) => {
+	await Task.yield()
+	console.log(items.length)
+}
+async function result = () => {
+	state items = [1, 2]
+	mutable trigger = Trigger { value = 0 }
+	let kept = clearLater(items, trigger)
+	if items.length > 1 {
+		console.log(items[1])
+		await Task.yield()
+		console.log(items[1]) -- error: E-ERR-3
+	}
+	for item in items {
+		await Task.yield() -- error: REF012
+		console.log(item)
+	}
+	await show(items) -- error: REF013
+	await show(copy items)
+	kept.stop()
+}
+async function callback = () => {
+	state items = [1, 2]
+	state count = 0
+	mutable trigger = Trigger { value = 0 }
+	let kept = follow(trigger, () => { items = [] })
+	let other = follow(trigger, () => { count += 1 })
+	if items.length > 1 {
+		await Task.yield()
+		console.log(items[1], count) -- error: E-ERR-3
+	}
+	kept.stop()
+	other.stop()
+}
+async function stored = () => {
+	state items = [1, 2]
+	mutable trigger = Trigger { value = 0 }
+	mutable follower = Follower { kept = none }
+	follower.follow(items, trigger)
+	if items.length > 1 {
+		await Task.yield()
+		console.log(items[1]) -- error: E-ERR-3
+	}
+	follower.kept = none
+}
+async function captured = () => {
+	state items = [[1], [2]]
+	mutable trigger = Trigger { value = 0 }
+	mutable kept: Array<Subscription> = []
+	function add = () => kept.push(watch { if trigger.value > 0 { items.clear() } })
+	add()
+	if items.length > 1 {
+		use first = items[0]
+		await Task.yield()
+		console.log(first) -- error: REF001
+	}
+	kept.clear()
+}
+async function ended = () => {
+	state items = [1, 2]
+	mutable trigger = Trigger { value = 0 }
+	clearNow(items, trigger)
+	if items.length > 1 {
+		await Task.yield()
+		console.log(items[1])
+	}
+	let kept = follow(trigger, () => console.log("changed"))
+	for item in items {
+		await Task.yield()
+		console.log(item)
+	}
+	kept.stop()
+}
+await result()
+await callback()
+await stored()
+await captured()
+await ended()

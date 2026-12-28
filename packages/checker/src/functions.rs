@@ -1854,7 +1854,9 @@ impl<'tree> Checker<'tree> {
 		let outcome = contract.require(self, body, &inputs.collect::<Vec<_>>(), &sides);
 		self.report_call(outcome, name, span)?;
 		if ordinary {
-			self.apply_access(body, &contract.access, values, span)?;
+			self.leaves_blocks(body, result, |checker, body| {
+				checker.apply_access(body, &contract.access, values, span)
+			})?;
 			self.exclusive_call(body, &contract.access, values, Code::direct(function), span);
 			if is_async {
 				self.wait_for_call(body, values, span)?;

@@ -428,7 +428,9 @@ impl<'tree> Checker<'tree> {
 			arguments: arguments.collect(),
 		};
 		summary.append_fields(self, body, &values, &mut inputs)?;
-		self.apply_access(body, &summary.access, &values, span)?;
+		self.leaves_blocks(body, expected, |checker, body| {
+			checker.apply_access(body, &summary.access, &values, span)
+		})?;
 		if errors != Type::Never {
 			self.fails(body, errors, Some("default argument"), span)?;
 		}

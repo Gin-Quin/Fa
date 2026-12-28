@@ -335,10 +335,12 @@ impl<'tree> Checker<'tree> {
 		} else {
 			values
 		};
-		if site.is_some() {
-			self.capture_effects(body, &function, &values, span)?;
-		}
-		let fact = self.invocation_fact(body, signature, &mut values, span, site)?;
+		let fact = self.leaves_blocks(body, signature.result, |checker, body| {
+			if site.is_some() {
+				checker.capture_effects(body, &function, &values, span)?;
+			}
+			checker.invocation_fact(body, signature, &mut values, span, site)
+		})?;
 		if site.is_some() {
 			self.exclusive_call(
 				body,

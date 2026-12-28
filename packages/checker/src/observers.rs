@@ -56,14 +56,23 @@ impl<'tree> Checker<'tree> {
 		};
 		callee.span = syntax::watch(self.tree, index).span();
 		let writes = body.access.captures.called(&callee);
-		body.watch_writes(&writes, is_held);
-		if is_held && self.loops.is_walking() {
-			let known = self.loops.watched.len();
-			Write::include_repeated(&mut self.loops.watched, &writes);
-			self.loops.changed |= self.loops.watched.len() > known;
+		match is_held {
+			true => self.hold_writes(body, &writes),
+			false => body.watch_writes(&writes, false),
 		}
 		let ty = self.subscription();
 		Some(Value::new(ExpressionKind::Watch(callee), ty, span).with(None, effects))
+	}
+
+	/// Other code can hold the `watch` blocks that make these changes: they can run at each wait
+	/// until the end of the body, and in an earlier round of its loops.
+	pub(crate) fn hold_writes(&mut self, body: &mut Body, writes: &[Write]) {
+		body.watch_writes(writes, true);
+		if self.loops.is_walking() {
+			let known = self.loops.watched.len();
+			Write::include_repeated(&mut self.loops.watched, writes);
+			self.loops.changed |= self.loops.watched.len() > known;
+		}
 	}
 
 	/// The scope around the statement holds the block, which has no name.

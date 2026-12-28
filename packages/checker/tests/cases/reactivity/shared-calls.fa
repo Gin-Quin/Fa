@@ -1,0 +1,39 @@
+-- A call can't change what a `derived` value reads while it uses this value.
+state names = ["Ada", "Alan"]
+derived long = names.filter((name) => name.length > 3)
+derived found: Array<String> | Integer = if names.length > 1 { copy names } else { 1 }
+function shorten = (list: Array<String>): Integer mutates names => {
+	names.clear()
+	list.length
+}
+function empty = (list: Array<String>, changed: Array<String>): Integer mutates changed => {
+	changed.clear()
+	list.length
+}
+console.log(shorten(copy long), empty(copy long, names))
+console.log(shorten(long)) -- error: REF013
+console.log(empty(long, names)) -- error: REF013
+when found is {
+	Array<String> as items => {
+		names.push("Grace")
+		console.log(items.length) -- error: REF001
+	}
+	Integer as count => {
+		names.push("Grace")
+		console.log(count)
+	}
+}
+function local = () => {
+	state numbers = [1, 2]
+	mutable other = [3]
+	derived small = numbers.filter((number) => number < 3)
+	function around = (change: () => Void) => {
+		if small.length > 1 {
+			change()
+			console.log(small[1])
+		}
+	}
+	around(() => other.clear())
+	around(() => numbers.clear()) -- error: REF013
+}
+local()

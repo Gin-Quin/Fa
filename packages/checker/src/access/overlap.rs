@@ -352,10 +352,8 @@ impl<'tree> Checker<'tree> {
 		if shared && (unknown || runs_argument && held.unknown)
 			|| code.captures.iter().any(|&id| {
 				let (other, selection) = body.expand_paths(&self.types, id, &[]);
-				other == root
-					&& paths
-						.iter()
-						.any(|p| selection.iter().any(|s| overlaps(p, s)))
+				let overlap = |path: &FieldPath| selection.iter().any(|read| overlaps(path, read));
+				other == root && paths.iter().any(overlap) || body.computes_from(other, root)
 			}) {
 			self.exclusive_error(span);
 			return false;

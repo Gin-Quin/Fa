@@ -5,7 +5,7 @@
 use fa_parser::SourceSpan;
 
 use super::DefaultArgument;
-use super::arguments::{CallTarget, Supplied};
+use super::arguments::{CallTarget, Supplied, give_constants};
 use crate::access::Write;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
@@ -463,6 +463,7 @@ impl<'tree> Checker<'tree> {
 		let call = self.invoke_local(body, function, (&locals, gathered), effects, span)?;
 		let mut block = call.into_block();
 		block.block.statements.splice(..0, statements.drain(..));
+		give_constants(&mut block.block);
 		Some(block.into_value(span))
 	}
 }

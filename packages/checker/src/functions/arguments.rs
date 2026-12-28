@@ -49,6 +49,7 @@ pub(crate) enum DefaultArgument {
 		result: Option<Side>,
 		summary: Rc<Contract>,
 	},
+	Constant(Rc<Value>),
 	/// The caller calls this closure of a local function, which reads what is around it.
 	Closure(Instances),
 	/// A default that runs in the function, after the default of a field in a previous pattern.
@@ -92,6 +93,42 @@ impl DefaultArgument {
 			}
 		}
 	}
+}
+
+/// Gives the constants that a call holds in temporaries to the call itself: they are the same when
+/// it runs. One that something else reads keeps its temporary.
+pub(super) fn give_constants(block: &mut Block) {
+	let mut names = Vec::new();
+	block.every_local(&mut |local| names.push(local));
+	let declared = |statement: &mut Statement| match statement {
+		Statement::Declare { local, value } if value.is_constant() => {
+			let count = names.iter().filter(|&name| name == local).count();
+			(count == 2).then(|| (*local, value.clone()))
+		}
+		_ => None,
+	};
+	let constants: Vec<_> = block.statements.iter_mut().filter_map(declared).collect();
+	let call = match (&mut block.result, block.statements.last_mut()) {
+		(Some(result), _) => result.as_mut(),
+		(None, Some(Statement::Expression(call))) => call,
+		_ => return,
+	};
+	let (ExpressionKind::Call { arguments, .. } | ExpressionKind::IndirectCall { arguments, .. }) =
+		&mut call.kind
+	else {
+		return;
+	};
+	let mut given = Vec::new();
+	for (local, constant) in constants {
+		let is_read = |argument: &&mut Expression| matches!(argument.kind, ExpressionKind::Local(read) if read == local);
+		if let Some(argument) = arguments.iter_mut().find(is_read) {
+			*argument = constant;
+			given.push(local);
+		}
+	}
+	block.statements.retain(
+		|statement| !matches!(statement, Statement::Declare { local, .. } if given.contains(local)),
+	);
 }
 
 impl EntryDefault {
@@ -183,6 +220,9 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			return Some(DefaultArgument::Place(place));
+		}
+		if value.expression.is_constant() {
+			return Some(DefaultArgument::Constant(Rc::new(value)));
 		}
 		let result = if value.effects.completes {
 			result
@@ -356,6 +396,11 @@ impl<'tree> Checker<'tree> {
 				} => {
 					let helper = (*function, *result, &**summary);
 					self.run_default(body, helper, (earlier, &types), expected, span)?
+				}
+				DefaultArgument::Constant(constant) => {
+					let mut value = Value::clone(constant);
+					value.expression.span = span;
+					value
 				}
 				DefaultArgument::Closure(instances) => {
 					let (function, local) = self.local_instance(body, instances, None, span)?;
@@ -973,6 +1018,7 @@ impl<'tree> Checker<'tree> {
 				.statements
 				.push(Statement::Expression(call.expression));
 		}
+		give_constants(&mut block);
 		call.expression = Expression {
 			kind: ExpressionKind::Sequence(block),
 			value_type: result,

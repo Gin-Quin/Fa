@@ -17,6 +17,20 @@ function fill = (depth: Integer<min = 0>, text: String): Integer => {
 	let longer = "{text}{depth}{items}"
 	if depth is 0 { longer.length } else { fill(depth - 1, longer) + items.length }
 }
+function byDefault = (
+	items: Array<Integer>? = none
+	part: String | Array<Integer> = "default"
+): Subscription => watch { console.log("default {round} {items} {part}") }
+type Panel = {
+	name: String | Array<Integer>
+	function show = (self, items: Array<Integer>? = none): Subscription => watch {
+		console.log("method {round} {self.name} {items}")
+	}
+}
+let panel = Panel { name = "panel" }
+let _default = byDefault()
+let _named = byDefault(part = "named", items = none)
+let _method = panel.show()
 let _returned = returned()
 let _awaited = await later("awaited")
 let _started = await start later("started")
@@ -24,11 +38,17 @@ let chosen: (part: String | Array<Integer>) => Subscription = name
 let _chosen = chosen("chosen")
 console.log(fill(6, "x"))
 round = 1
+-- prints: default 0 none default
+-- prints: default 0 none named
+-- prints: method 0 panel none
 -- prints: show 0 none
 -- prints: later 0 awaited
 -- prints: later 0 started
 -- prints: name 0 chosen
 -- prints: 94
+-- prints: default 1 none default
+-- prints: default 1 none named
+-- prints: method 1 panel none
 -- prints: show 1 none
 -- prints: later 1 awaited
 -- prints: later 1 started

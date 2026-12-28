@@ -383,7 +383,11 @@ impl<'tree> Checker<'tree> {
 				continue;
 			}
 			result.push(match default.clone() {
-				Some(DefaultArgument::Entry(_) | DefaultArgument::Closure(_)) => default.clone(),
+				Some(
+					DefaultArgument::Entry(_)
+					| DefaultArgument::Closure(_)
+					| DefaultArgument::Constant(_),
+				) => default.clone(),
 				Some(DefaultArgument::Place(place)) => Some(match place.bound(positions) {
 					Ok(place) => DefaultArgument::Place(place),
 					Err(literal) => {

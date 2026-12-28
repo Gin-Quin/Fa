@@ -2177,6 +2177,15 @@ pub struct Expression {
 }
 
 impl Expression {
+	/// Whether the code gives the value itself, which is the same whenever it runs.
+	pub(crate) fn is_constant(&self) -> bool {
+		use ExpressionKind::*;
+		matches!(
+			self.kind,
+			Integer(_) | BigInt(_) | Float(_) | Boolean(_) | String(_) | None
+		)
+	}
+
 	/// The call that supplies this place can return no reference.
 	pub(crate) fn selects_optionally(&self) -> bool {
 		matches!(

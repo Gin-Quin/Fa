@@ -434,7 +434,7 @@ impl<'tree> Checker<'tree> {
 				statements.push(Statement::Expression(value.expression));
 				return Some((Vec::new(), effects));
 			}
-			if !is_constant(&value.expression) {
+			if !value.expression.is_constant() {
 				let span = value.span();
 				let local = self.bind_argument(body, expected, value, statements)?;
 				value = self.whole_argument(body, local, expected, span)?;
@@ -505,18 +505,6 @@ impl<'tree> Checker<'tree> {
 		let push = Change::Push.call(vec![array, item], Type::Void, span);
 		Some(Value::choice(fits, push, failure, Type::Void, span))
 	}
-}
-
-fn is_constant(expression: &Expression) -> bool {
-	matches!(
-		expression.kind,
-		ExpressionKind::Integer(_)
-			| ExpressionKind::BigInt(_)
-			| ExpressionKind::Float(_)
-			| ExpressionKind::Boolean(_)
-			| ExpressionKind::String(_)
-			| ExpressionKind::None
-	)
 }
 
 fn void_block(statements: Vec<Statement>, effects: Effects, span: SourceSpan) -> Value {

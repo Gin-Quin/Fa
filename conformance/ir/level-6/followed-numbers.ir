@@ -1,0 +1,75 @@
+-- A number that a function follows is the place of the caller, through any number of calls and in
+-- started code. An observer reads there what the caller puts later. A function changes this place
+-- only when the parameter is mutable too.
+-- prints: first 1 none a
+-- prints: second 2 none a
+-- prints: first 2 none a
+-- prints: first 2 5 b
+-- prints: second 2 5 b
+-- prints: task 2 5 b
+-- prints: ends
+file "followed-numbers.fa"
+entry main
+
+async function main(): Void {
+	local %count: Source = source()
+	local state count: Int53 = 1
+	local %chosen: Source = source()
+	local state chosen: Int53? = none
+	local %name: Source = source()
+	local state name: String = "a"
+	local first: Observer = call follow(%count, borrow(count), %chosen, borrow(chosen), %name, borrow(name), "first")
+	defer_drop(first, end)
+	local second: Observer = call change(%count, borrow(count), %chosen, borrow(chosen), %name, borrow(name))
+	defer_drop(second, end)
+	call task.yield()
+	chosen = 5
+	change(%chosen)
+	name = "b"
+	change(%name)
+	local task: Task<Observer> = start later(copy(%count), borrow(count), copy(%chosen), borrow(chosen), copy(%name), borrow(name)) finalize end
+	defer_drop(task, cancel)
+	call task.wait(task)
+	local third: Observer = call task.result(task)
+	defer_drop(third, end)
+	call console.log("ends")
+}
+
+function follow(%count: Source?, followed count: Int53, %chosen: Source?, followed chosen: Int53?, %name: Source?, followed name: String, label: String): Observer {
+	local log: Observer = observer()
+	local %0: Source? = source(%count)
+	local %1: Source? = source(%chosen)
+	local %2: Source? = source(%name)
+	local %3: Function<(): Function<(): Void>?> = closure show(move(%0), borrow(count), move(%1), borrow(chosen), move(%2), borrow(name), label)
+	call observer.watch(log, move(%3))
+	return move(log)
+}
+
+function change(%count: Source, mut followed count: Int53, %chosen: Source?, followed chosen: Int53?, %name: Source?, followed name: String): Observer {
+	count = add(count, 1) or stop "Integer" at 1:1
+	change(%count)
+	local log: Observer = call follow(%count, borrow(count), %chosen, borrow(chosen), %name, borrow(name), "second")
+	return move(log)
+}
+
+async function later(%count: Source?, followed count: Int53, %chosen: Source?, followed chosen: Int53?, %name: Source?, followed name: String): Observer {
+	call task.yield()
+	local log: Observer = call follow(%count, borrow(count), %chosen, borrow(chosen), %name, borrow(name), "task")
+	return move(log)
+}
+
+function show(%count: Source?, count: Int53, %chosen: Source?, chosen: Int53?, %name: Source?, name: String, label: String): Function<(): Void>? {
+	read(%count)
+	read(%chosen)
+	read(%name)
+	call console.log(label, count, chosen, name)
+	return none
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}
+
+function cancel(value: Task<Observer>): Void {
+	call task.cancel(value)
+}

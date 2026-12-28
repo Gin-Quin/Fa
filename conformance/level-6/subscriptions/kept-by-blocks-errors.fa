@@ -50,8 +50,17 @@ function parameters = () => {
 	}
 	console.log(list.length)
 }
+function changedByBlock = () => {
+	mutable list: Array<Subscription> = []
+	do {
+		state names = ["a"]
+		list.push(watch { if round is 1 { names.clear() } }) -- error: REA006
+	}
+	console.log(list.length)
+}
 outlived()
 removed()
 derivedValue()
 changed()
 parameters()
+changedByBlock()

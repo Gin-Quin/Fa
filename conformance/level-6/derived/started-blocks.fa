@@ -18,12 +18,35 @@ async function run = (seed: Integer) => {
 	count += 1
 	console.log(await later(() => double), shifted)
 }
+async function show = (names: Array<String>, index: Integer): Integer => {
+	await Task.yield()
+	console.log(index, names)
+	names.length
+}
+async function inBlocks = () => {
+	state names = ["one", "b"]
+	state round = 0
+	derived long = names.filter((name) => name.length > 2)
+	mutable last: Task<Integer>? = none
+	watch { if round < 2 { last = start show(long, round) } }
+	let tasks = [10, 20].map((index) => start show(long, index))
+	console.log(await Task.all(tasks) catch _ => [])
+	round += 1
+	await Task.yield()
+	console.log("ended", last is none)
+}
 await run(3)
 global = 20
 await run(5)
+await inBlocks()
 -- prints: 6 12
 -- prints: 18
 -- prints: 8 12
 -- prints: 10 22
 -- prints: 32
 -- prints: 12 22
+-- prints: 0 ["one"]
+-- prints: 10 ["one"]
+-- prints: 20 ["one"]
+-- prints: [1, 1]
+-- prints: ended false

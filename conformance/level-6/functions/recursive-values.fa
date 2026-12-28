@@ -13,6 +13,26 @@ function follow = (todo: Todo, depth: Integer): Subscription => {
 	if depth > 0 { return follow(todo, depth - 1) }
 	watch { console.log("{todo.name}: {count(todo)} done") }
 }
+function reset = (todo: Todo) mutates todo => {
+	todo.done = false
+	for child in todo.children { reset(child) }
+}
+function render = (todo: Todo, depth: Integer, blocks: Array<Subscription>) mutates blocks => {
+	blocks.push(watch { console.log("{depth} {todo.name} {todo.done}") })
+	for child in todo.children { render(child, depth + 1, blocks) }
+}
+async function rendered = () => {
+	mutable tree = Todo {
+		name = "tree"
+		done = true
+		children = [{ name = "leaf", done = true, children = [] }]
+	}
+	mutable blocks: Array<Subscription> = []
+	render(tree, 0, blocks)
+	reset(tree)
+	await Task.yield()
+	console.log(blocks.length)
+}
 mutable list = Todo {
 	name = "list"
 	done = false
@@ -30,6 +50,8 @@ finish(list)
 await Task.yield()
 block.stop()
 list.children.push(Todo { name = "three", done = true, children = [] })
+await Task.yield()
+await rendered()
 -- prints: whole 1
 -- prints: list: 1 done
 -- prints: whole 3
@@ -37,3 +59,8 @@ list.children.push(Todo { name = "three", done = true, children = [] })
 -- prints: whole 4
 -- prints: list: 4 done
 -- prints: whole 5
+-- prints: 0 tree true
+-- prints: 1 leaf true
+-- prints: 0 tree false
+-- prints: 1 leaf false
+-- prints: 2

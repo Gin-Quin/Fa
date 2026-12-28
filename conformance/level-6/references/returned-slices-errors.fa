@@ -7,6 +7,8 @@ function firsts = (rows: Array<String>): Array<String> in rows
 function relayed = (rows: Array<String>): Array<String> in rows
 	where rows.length > 1
 => firsts(rows)
+function middle = (rows: Array<String>): (Array<String> in rows)? =>
+	if rows.length > 3 { rows[1..3] } else { none }
 function follow = (items: Array<String>): Subscription => watch { console.log(round, items) }
 async function later = (items: Array<String>): Subscription => {
 	await Task.yield()
@@ -29,6 +31,18 @@ function unnamed = () mutates round => {
 	let _block = follow(firsts(rows)) -- error: REA006
 	round += 1
 }
+function narrowed = (rows: Array<String>): Subscription? => {
+	use part = middle(rows)
+	if part is none { return none }
+	follow(part) -- error: REA006
+}
+function designatedAgain = () mutates round => {
+	let rows = ["a", "b", "c"]
+	mutable use part = rows[0..2]
+	let _block = follow(part)
+	reuse part = rows[1..2] -- error: REA006
+	round += 1
+}
 async function outlived = (rows: Array<String>) => {
 	mutable kept: Array<Subscription> = []
 	if rows.length > 1 {
@@ -40,4 +54,6 @@ async function outlived = (rows: Array<String>) => {
 named()
 twice()
 unnamed()
+let _narrowed = narrowed(["a", "b", "c", "d"])
+designatedAgain()
 await outlived(["a", "b"])

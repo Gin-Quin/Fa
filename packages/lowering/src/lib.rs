@@ -79,6 +79,7 @@ pub fn lower_after(
 		Ok(assembly) if errors.is_empty() => {
 			let Placed { mut lowered, sites } = assembly.finish(program.declared);
 			ownership::check_loans(&lowered.program, &sites, source_map)?;
+			reactivity::check(&lowered.program, &sites)?;
 			assembly::drain(&mut lowered.program);
 			lowered.observe(&written);
 			return Ok(lowered);

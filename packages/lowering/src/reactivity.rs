@@ -1,6 +1,8 @@
 //! Adds to a whole program the sources of the places that an observer can follow, what each
 //! observer reads and what the program changes. `design/lowering.md` gives the rules.
 
+mod conflicts;
+mod frame;
 mod known;
 mod parts;
 mod signatures;
@@ -12,6 +14,7 @@ use std::sync::Arc;
 use fa_ir::{FunctionId, ModuleId, Program, Type};
 use fa_parallel::{BATCH, in_parallel};
 
+pub(crate) use conflicts::check;
 use signatures::Signatures;
 use sources::Sources;
 use writer::Writer;
@@ -19,11 +22,7 @@ use writer::Writer;
 /// The program for the engines, or none when nothing in it can observe a place. A function that
 /// the pass does not change is the same in both.
 pub fn observe(program: &Program) -> Option<Program> {
-	let mut locals = program
-		.functions
-		.iter()
-		.flat_map(|function| &function.locals);
-	if !locals.any(|local| local.value_type == Type::Observer) {
+	if !has_observers(program) {
 		return None;
 	}
 	let sources = Sources::new(program);
@@ -62,4 +61,10 @@ pub fn observe(program: &Program) -> Option<Program> {
 		entry: program.entry,
 		tests: program.tests.clone(),
 	})
+}
+
+fn has_observers(program: &Program) -> bool {
+	let functions = program.functions.iter();
+	let mut locals = functions.flat_map(|function| &function.locals);
+	locals.any(|local| local.value_type == Type::Observer)
 }

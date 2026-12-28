@@ -41,6 +41,12 @@ At level 5, each folder covers one part of [tasks and cancellation](../documenta
 
 The [IR programs](ir/level-5/) check the scheduler alone.
 
+At level 6, each folder covers one part of [reactivity](../documentation/advanced/reactivity.md):
+
+| Folder | Behavior |
+| --- | --- |
+| [`watch`](level-6/watch/) | What a block can change without running itself again |
+
 A program must print the same lines on a slow machine:
 
 - The end of a task, `await`, `cancel()` and `Task.yield()` give a certain order.

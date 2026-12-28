@@ -487,7 +487,7 @@ fn closure<'a>(
 }
 
 /// The local that holds the code that the statement gives to an observer.
-fn observer_code(statement: &Statement) -> Option<LocalId> {
+pub(super) fn observer_code(statement: &Statement) -> Option<LocalId> {
 	let call = statement.call()?;
 	let (Callee::Builtin(Builtin::ObserverWatch | Builtin::ObserverDerive), [_, code]) =
 		(call.callee, call.arguments.as_slice())

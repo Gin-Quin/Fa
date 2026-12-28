@@ -18,13 +18,14 @@ use std::sync::Arc;
 use fa_checker::checked::{self, Category, Types};
 use fa_checker::{Diagnostic, SourceMap, SourceSpan, codes};
 use fa_ir::{
-	Block, Builtin, Callee, Function, FunctionId, LocalId, Operand, Ownership, Place, Statement,
-	Type, Value,
+	Block, Builtin, Callee, Function, FunctionId, LocalId, Operand, Ownership, Place, Program,
+	Statement, Type, Value,
 };
 
 use flow::{Flow, Point};
 pub(super) use loans::{check as check_loans, is_scalar};
 pub(super) use notes::{Notes, Site};
+pub(super) use places::written_name;
 use places::{Access, Places, contains, overlap};
 
 use crate::assembly::Assembly;
@@ -71,6 +72,19 @@ impl Contracts {
 			_ => false,
 		}
 	}
+}
+
+/// Where the source writes a statement of the function.
+pub(super) fn span(
+	program: &Program,
+	function: FunctionId,
+	sites: &[Site],
+	statement: &Statement,
+) -> SourceSpan {
+	let flow = Flow::new(program, program.function(function));
+	let is_same = |step: &&Statement| std::ptr::eq(*step, statement);
+	let point = flow.steps.iter().position(is_same);
+	sites[point.expect("a statement of the function")].span()
 }
 
 /// What a call or a task runs.

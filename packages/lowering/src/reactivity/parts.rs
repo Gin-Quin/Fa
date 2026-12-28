@@ -1,9 +1,9 @@
 //! What each statement looks at and changes, as parts of the places that can have a source.
 
 use fa_ir::{
-	BinaryOperator, Builtin, Call, Callee, Function, FunctionId, Kind, LengthUse, Local, LocalId,
-	Operand, Ownership, PathStep, Place, Program, SourceStep, Statement, Type, UnaryOperator,
-	Value,
+	BinaryOperator, Builtin, Call, Callee, Constant, Function, FunctionId, Kind, LengthUse, Local,
+	LocalId, Operand, Ownership, PathStep, Place, Program, SourceStep, Statement, Type,
+	UnaryOperator, Value,
 };
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
@@ -47,6 +47,19 @@ impl Part {
 		if self.is_exact {
 			self.steps.push(step);
 		}
+	}
+
+	/// The part of this one that a name of it leads to.
+	pub fn join(&self, named: &Self) -> Self {
+		let mut part = self.clone();
+		if self.reach == Reach::Around {
+			part.reach = named.reach;
+		}
+		if self.is_exact {
+			part.steps.extend(named.steps.iter().cloned());
+			part.is_exact = named.is_exact;
+		}
+		part
 	}
 
 	/// A part of this collection or of this value which is no place.
@@ -380,6 +393,41 @@ impl<'a> Code<'a> {
 	pub fn closure(&self, local: LocalId) -> Option<FunctionId> {
 		match self.definition(local)? {
 			Value::Closure(function, _) => Some(*function),
+			_ => None,
+		}
+	}
+
+	/// The value that the operand always has, when the code says it.
+	pub fn constant(&self, operand: &Operand) -> Option<Constant> {
+		let place = match operand {
+			Operand::Constant(constant) => return Some(constant.clone()),
+			_ => operand.place()?,
+		};
+		if let [.., PathStep::Index(index), PathStep::Position(0)] = &place.path[..] {
+			return self.constant(self.searched(index)?);
+		}
+		if self.shared.contains(&place.local) {
+			return None;
+		}
+		match (&place.path[..], self.definition(place.local)?) {
+			([], Value::Use(operand)) => self.constant(operand),
+			([PathStep::Position(index)], record @ Value::Record(_)) => {
+				self.constant(record.inputs().get(*index)?)
+			}
+			_ => None,
+		}
+	}
+
+	/// The key whose search in a table gave this index.
+	fn searched(&self, index: &Operand) -> Option<&'a Operand> {
+		let place = index.place().filter(|place| place.path.is_empty())?;
+		match self.definition(place.local)? {
+			Value::Use(index) => self.searched(index),
+			Value::Binary {
+				operator: BinaryOperator::KeyIndex,
+				right,
+				..
+			} => Some(right),
 			_ => None,
 		}
 	}

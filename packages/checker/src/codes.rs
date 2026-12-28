@@ -382,6 +382,7 @@ pub const CONFLICTING_CHANGE: &str = "EFF001";
 /// Observers: `watch` blocks and `derived` values.
 pub const DERIVED_CYCLE: &str = "REA001";
 pub const IMPURE_DERIVED: &str = "REA002";
+pub const CHANGED_DEPENDENCY: &str = "REA003";
 pub const OBSERVER_ERROR: &str = "REA004";
 pub const SHARED_STATE: &str = "REA005";
 /// An observer could last longer than a place that it reads.

@@ -1,0 +1,40 @@
+-- A block can change another part of the value that it reads.
+type Todo = { title: String, state done: Boolean, state count: Integer }
+state log = ["start", "second"]
+state ages: Map<String, Integer> = [("a", 1), ("b", 2)]
+state source = 1
+mutable plain = 1
+mutable todo = Todo { title = "write", done = false, count = 0 }
+
+watch {
+	ages["total"] = (ages["a"] catch _ => 0) + (ages["b"] catch _ => 0)
+}
+-- The test of an index asks if there is an item, not which one.
+watch {
+	if log.length > 1 { log[0] = log[1] + "{source}" }
+}
+watch { todo.count = if todo.done { 1 } else { 2 } }
+-- Nothing runs again when a value without `state` changes.
+watch { plain += source }
+watch { todo.title = todo.title + "{source}" }
+-- What the run creates ends with it.
+watch {
+	mutable total = 0
+	for index in 0..source { total += index }
+	state inner = total
+	inner += 1
+}
+-- A function that calls itself with a new function each time.
+function visit = (depth: Integer, action: () => Void) => {
+	if depth > 0 { visit(depth - 1, () => action()) } else { action() }
+}
+state visits = 0
+watch { visit(source + 40, () => { visits = 1 }) }
+
+source = 2
+ages["b"] = 3
+await Task.yield()
+-- prints: ["second2", "second"] [("a", 1), ("b", 3), ("total", 4)] 1
+console.log(log, ages, visits)
+-- prints: 4 write12 2
+console.log(plain, todo.title, todo.count)

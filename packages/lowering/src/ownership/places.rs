@@ -208,7 +208,7 @@ pub(super) fn whole_collection(place: &mut Place) {
 }
 
 /// The IR numbers the locals of a function that have the same name.
-pub(super) fn written_name(local: &Local) -> &str {
+pub(crate) fn written_name(local: &Local) -> &str {
 	local
 		.name
 		.split_once('.')

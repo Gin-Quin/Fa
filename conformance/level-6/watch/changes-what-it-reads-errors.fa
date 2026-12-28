@@ -1,0 +1,91 @@
+-- A block that changes what it reads would run again without end.
+type Counter = { label: String, state count: Integer }
+function bump = (counter: Counter) mutates counter => { counter.count += 1 }
+function twice = (counter: Counter) mutates counter => {
+	bump(counter)
+}
+
+state count = 0
+state log = ["start"]
+function reset = () mutates count => { count = 0 }
+derived double = count * 2
+derived quadruple = double * 2
+watch { count = count + 1 } -- error: REA003
+watch { count += 1 } -- error: REA003
+watch {
+	count = 1 -- error: REA003
+	console.log(quadruple)
+}
+
+-- Any number from the end can be any item.
+watch {
+	let last = log[-1] catch _ => "none"
+	if log.length > 0 {
+		log[0] = "seen {last}" -- error: REA003
+	}
+}
+-- A push gives an item to a read that found none.
+watch {
+	let first = log[0] catch _ => "none"
+	log.push("seen {first}") -- error: REA003
+}
+watch {
+	console.log(log.length)
+	log.push("again") -- error: REA003
+}
+
+-- The change can be in a function, and in the cleanup function.
+state counter = Counter { label = "a", count = 1 }
+watch {
+	twice(counter) -- error: REA003
+	console.log(counter.count)
+}
+watch {
+	console.log(count)
+
+	() => reset() -- error: REA003
+}
+
+-- A field with `state` of a value without it, through its reference.
+mutable plain = Counter { label = "a", count = 1 }
+use shown = plain.count
+watch { shown = shown + 1 } -- error: REA003
+
+-- A local function reads for the block that calls it.
+function local = () => {
+	state total = 0
+	function next = (): Integer => total + 1
+	watch { total = next() } -- error: REA003
+}
+local()
+
+-- A parameter behaves as a `state` value during the call.
+function follow = (values: Array<Integer>) mutates values => {
+	watch { values.push(values.length) } -- error: REA003
+}
+mutable values = [1]
+follow(values)
+
+-- What a block inside it changes runs with each run of the outer one.
+watch {
+	console.log(count)
+	watch { count = 2 } -- error: REA003
+}
+
+-- A function that gives itself new functions, which name one another.
+function visit = (depth: Integer, first: () => Void, second: () => Void) => {
+	if depth > 0 {
+		visit(depth - 1, () => {
+			first()
+			second()
+		}, () => {
+			second()
+			first()
+		})
+		visit(depth - 1, () => first(), () => second())
+	} else { first() }
+}
+state visits = 0
+watch {
+	visit(visits, () => { visits = 1 }, () => {}) -- error: REA003
+}

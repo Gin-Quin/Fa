@@ -10,7 +10,7 @@ use core::cell::Cell;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
-use fa_operations::turns::{Place, Turns};
+use fa_operations::turns::{Place, Turns, WAITS};
 
 use crate::Global;
 use crate::arrays::Array;
@@ -63,8 +63,10 @@ pub struct Task {
 	block: *mut u8,
 	end: Cell<Option<End>>,
 	/// The task that started this one, which can read what it lent. Nothing for a detached one.
-	starter: Option<Rc<Task>>,
+	starter: Cell<Option<Rc<Task>>>,
 	is_detached: bool,
+	/// Whether the task has the thread, or lent it to one that it runs or cancels itself.
+	runs: Cell<bool>,
 	/// Where the task waits for a turn.
 	place: Cell<Option<Place>>,
 	/// The tasks that this one waits for, and how many successes make it go on.
@@ -133,9 +135,6 @@ const SECOND: u64 = 1000 * MILLISECOND;
 /// How long a turn lasts before `task.turn` ends it.
 const LONG_TURN: u64 = 4 * MILLISECOND;
 
-/// What a wait for several tasks answers before its end.
-const WAITS: i64 = -2;
-
 impl End {
 	fn has_failed(self) -> bool {
 		self.is_cancelled || !self.status.is_null()
@@ -153,8 +152,9 @@ impl Task {
 			outcome,
 			block,
 			end: Cell::new(None),
-			starter,
+			starter: Cell::new(starter),
 			is_detached,
+			runs: Cell::new(false),
 			place: Cell::new(None),
 			awaited: Cell::new(Vec::new()),
 			missing: Cell::new(0),
@@ -162,16 +162,47 @@ impl Task {
 		})
 	}
 
-	/// Whether this task is another one, or was started by it, directly or not.
-	fn comes_from(&self, other: &Self) -> bool {
-		let mut task = Some(self);
-		while let Some(current) = task {
-			if core::ptr::eq(current, other) {
-				return true;
-			}
-			task = current.starter.as_deref();
+	fn starter(&self) -> Option<Rc<Self>> {
+		let starter = self.starter.take();
+		self.starter.set(starter.clone());
+		starter
+	}
+
+	/// The nearest starter that has not ended. The task forgets the others, which have nothing
+	/// left to cancel.
+	fn living_starter(&self) -> Option<Rc<Self>> {
+		let mut starter = self.starter.take();
+		while let Some(ended) = starter.take_if(|task| task.end.get().is_some()) {
+			starter = ended.starter();
 		}
-		false
+		self.starter.set(starter.clone());
+		starter
+	}
+
+	/// Whether the task runs, or can have lent to one that runs. Each walk over the starters ends
+	/// at a task that runs, which has its own walk.
+	fn is_busy(&self) -> bool {
+		let lent = |running: &Rc<Self>| {
+			let mut starter = running.living_starter();
+			while let Some(task) = starter.filter(|task| !task.runs.get()) {
+				if core::ptr::eq(&*task, self) {
+					return true;
+				}
+				starter = task.living_starter();
+			}
+			false
+		};
+		self.runs.get() || TASKS.with(|tasks| tasks.running.iter().any(lent))
+	}
+
+	fn enter(self: &Rc<Self>) {
+		self.runs.set(true);
+		TASKS.with(|tasks| tasks.running.push(self.clone()));
+	}
+
+	fn leave(&self) {
+		TASKS.with(|tasks| tasks.running.pop());
+		self.runs.set(false);
 	}
 
 	/// Makes a task ready.
@@ -194,7 +225,7 @@ impl Task {
 	/// Gives the task the thread until it waits or ends.
 	fn run(self: Rc<Self>) {
 		self.place.take();
-		TASKS.with(|tasks| tasks.running.push(self.clone()));
+		self.enter();
 		let mut frame = self.frame.replace(null_mut());
 		// SAFETY: the task keeps the frames of its calls, from the innermost one. Each one is
 		// suspended, and resumed once.
@@ -211,7 +242,7 @@ impl Task {
 				frame = caller;
 			}
 		};
-		TASKS.with(|tasks| tasks.running.pop());
+		self.leave();
 		if let Some(status) = status {
 			self.finish(status, false);
 		}
@@ -248,18 +279,10 @@ impl Task {
 		if self.end.get().is_some() {
 			return self.discard_outcome();
 		}
-		let waits_for_turn = TASKS.with(|tasks| {
-			let comes_from = |running: &Rc<Self>| running.comes_from(&self);
-			let runs = tasks.running.iter().any(comes_from);
-			match runs {
-				true => tasks.cancellations.push_back(self.clone()),
-				false => tasks.running.push(self.clone()),
-			}
-			runs
-		});
-		if waits_for_turn {
-			return;
+		if self.is_busy() {
+			return TASKS.with(|tasks| tasks.cancellations.push_back(self));
 		}
+		self.enter();
 		self.stop_waiting();
 		let mut frame = self.frame.replace(null_mut());
 		while !frame.is_null() {
@@ -272,7 +295,7 @@ impl Task {
 				frame = caller;
 			}
 		}
-		TASKS.with(|tasks| tasks.running.pop());
+		self.leave();
 		self.finish(null_mut(), true);
 	}
 
@@ -320,7 +343,7 @@ impl Drop for Task {
 		unsafe { fa_release(self.block) };
 		// A chain of any length does not use the stack.
 		let mut starter = self.starter.take();
-		while let Some(mut task) = starter.and_then(Rc::into_inner) {
+		while let Some(task) = starter.and_then(Rc::into_inner) {
 			starter = task.starter.take();
 		}
 	}
@@ -351,6 +374,10 @@ pub extern "C" fn fa_task_start(
 		let starter = tasks.running.last().filter(|_| !is_detached);
 		(starter.cloned(), tasks.blocking_calls > 0)
 	});
+	// A task that starts the next one and ends, again and again, would keep them all.
+	if let Some(starter) = &starter {
+		starter.living_starter();
+	}
 	let task = Task::new(outcome, starter, is_detached);
 	task.frame.set(frame);
 	if is_blocked {
@@ -851,14 +878,27 @@ mod tests {
 
 	#[test]
 	fn a_long_chain_of_starters_does_not_use_the_stack() {
-		let mut task = Task::new(&NOTHING, None, false);
-		let first = task.clone();
-		for _ in 0..1_000_000 {
-			task = Task::new(&NOTHING, Some(task), false);
-		}
-		assert!(task.comes_from(&first));
-		assert!(!first.comes_from(&task));
-		drop(task);
+		let first = Task::new(&NOTHING, None, false);
+		let chain = || {
+			(0..1_000_000).fold(first.clone(), |starter, _| {
+				Task::new(&NOTHING, Some(starter), false)
+			})
+		};
+		drop(chain());
+		assert_eq!(Rc::strong_count(&first), 1);
+
+		let last = Task::new(&NOTHING, Some(first.clone()), false);
+		assert!(
+			last.living_starter()
+				.is_some_and(|starter| Rc::ptr_eq(&starter, &first))
+		);
+		first.end.set(Some(End {
+			status: null_mut(),
+			rank: 0,
+			is_cancelled: false,
+			is_full: true,
+		}));
+		assert!(last.living_starter().is_none());
 		assert_eq!(Rc::strong_count(&first), 1);
 	}
 }

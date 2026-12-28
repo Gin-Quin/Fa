@@ -28,7 +28,7 @@ pub enum Helper {
 }
 
 /// The names of the helpers in the order of [`Helper`], then the others of [`CORE`].
-pub const NAMES: [&str; 31] = [
+pub const NAMES: [&str; 32] = [
 	"$scheduler",
 	"$start",
 	"$detach",
@@ -59,6 +59,7 @@ pub const NAMES: [&str; 31] = [
 	"$enter",
 	"$advance",
 	"$end",
+	"$livingStarter",
 	"$runs",
 ];
 
@@ -109,10 +110,12 @@ const CORE: &str = r#"function $scheduler() {
 function $Task(run, inputs, starter, destroy, abandon) {
 	this.inputs = inputs;
 	this.starter = starter;
+	if (starter !== undefined) $livingStarter(starter);
 	this.destroy = destroy;
 	this.abandon = abandon;
 	this.calls = $firstTurn(this, run);
 	this.outer = undefined;
+	this.running = false;
 	this.value = undefined;
 	this.rank = undefined;
 	this.failed = false;
@@ -152,11 +155,13 @@ function $begin(task) {
 function $enter(task, run) {
 	$remove(task);
 	task.outer = $tasks.current;
+	task.running = true;
 	$tasks.current = task;
 	try {
 		return run();
 	} finally {
 		$tasks.current = task.outer;
+		task.running = false;
 	}
 }
 
@@ -195,10 +200,18 @@ function $cancel(task) {
 	}
 }
 
+function $livingStarter(task) {
+	while (task.starter !== undefined && task.starter.rank !== undefined) task.starter = task.starter.starter;
+	return task.starter;
+}
+
 function $runs(task) {
+	if (task.running) return true;
 	for (let running = $tasks.current; running; running = running.outer) {
-		for (let starter = running; starter; starter = starter.starter) {
+		let starter = $livingStarter(running);
+		while (starter !== undefined && !starter.running) {
 			if (starter === task) return true;
+			starter = $livingStarter(starter);
 		}
 	}
 	return false;

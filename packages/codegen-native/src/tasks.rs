@@ -8,6 +8,7 @@ use fa_ir::{
 	Range, Start, Statement, Type,
 };
 use fa_operations::integers::Operator;
+use fa_operations::turns::WAITS;
 
 use crate::arrays::POSITION;
 use crate::calls::Ending;
@@ -22,9 +23,6 @@ use crate::module::{Module, Writer};
 use crate::runtime;
 use crate::type_functions::{Transfer, TypeFunction};
 use crate::unsupported::Result;
-
-/// What `fa_task_first` answers when the function has to wait.
-const WAITS: i64 = -2;
 
 /// Writes the function that destroys the arguments of a call that never runs: the blocks that
 /// the call would own, and the destructors that the start of its body registers. Only the unit of

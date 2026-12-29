@@ -54,6 +54,18 @@ impl Reads {
 		}
 	}
 
+	/// Those of a place of the body.
+	pub(crate) fn of_place(place: LocalId) -> Self {
+		Self {
+			places: BTreeSet::from([place]),
+			..Self::default()
+		}
+	}
+
+	pub(crate) fn places(&self) -> impl Iterator<Item = LocalId> {
+		self.places.iter().copied()
+	}
+
 	/// Whether one of these module values can be among them.
 	pub(crate) fn reach(&self, module: impl Fn(ModuleId) -> bool) -> bool {
 		self.any_module || self.modules.iter().copied().any(module)

@@ -1,0 +1,90 @@
+-- What a task receives: the present value of an argument, and the places of the component that its
+-- code names. The variables of a handler are copied.
+use { Button, Column, Text } = std.ui
+
+type Row = { name: String, size: Integer }
+
+async function announce = (rows: Array<Row>, label: String): Void => {
+	await Task.yield()
+	console.log("{label}: {rows.length} rows")
+}
+
+async function tell = (say: (text: String) => Void, text: String): Void => {
+	await Task.yield()
+	say(text)
+}
+
+async function each = (labels: Array<String>, run: (label: String) => Void): Void => {
+	for label in copy labels {
+		await Task.yield()
+		run(label)
+	}
+}
+
+function every = (labels: Array<String>, run: (label: String) => Void) => {
+	for label in labels { run(label) }
+}
+
+component Field = {
+	mutable property text: String
+	property onSaved: (text: String) => Void
+
+	async function save = () => {
+		await Task.yield()
+		text = "{text}+"
+		await Task.yield()
+		text = "{text}+"
+		onSaved(text)
+	}
+
+	render {
+		Column { children = [
+			Button { text = "save", onClick = () => { start save() } }
+			Button { text = "tell", onClick = () => { start tell(onSaved, "told {text}") } }
+			Button { text = "each", onClick = () => {
+				let end = "!"
+				start each(["c", "d"], (label) => onSaved(label + end))
+			} }
+		] }
+	}
+}
+
+export component = {
+	state rows = [Row { name = "one", size = 1 }]
+	state text = "t"
+	state log: Array<String> = []
+
+	async function add = (label: String) => {
+		for index in 0..2 {
+			await Task.yield()
+			log.push("{label}{index}")
+		}
+		start announce(copy rows, "nested {label}")
+	}
+
+	render {
+		Column { children = [
+			Text { value = "{text}: {log.join(" ")}" }
+			Button { text = "rows", onClick = () => {
+				start announce(copy rows, "before")
+				rows.push(Row { name = "two", size = 2 })
+				start announce(copy rows, "after")
+			} }
+			Button { text = "add", onClick = () => {
+				for label in ["a", "b"] { start add(label) }
+				every(["c"], (label) => { start add(label) })
+			} }
+			Button { text = "nested", onClick = () => {
+				start do {
+					start do {
+						await Task.yield()
+						log.push("deep")
+						start every(["f"], (label) => log.push(label))
+					}
+					log.push("shallow")
+				}
+			} }
+			Field { text, onSaved = (saved) => log.push(saved) }
+		] }
+	}
+}

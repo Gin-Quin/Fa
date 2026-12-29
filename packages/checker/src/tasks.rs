@@ -3,10 +3,12 @@
 mod builtins;
 mod combined;
 mod fresh;
+mod owned;
 mod starts;
 mod waits;
 
 pub(crate) use builtins::call;
+pub(crate) use owned::INSTANCE;
 pub(crate) use waits::Shared;
 
 use fa_parser::SourceSpan;

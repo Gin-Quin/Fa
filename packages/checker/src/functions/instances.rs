@@ -17,6 +17,7 @@ use crate::observers::Derived;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
+use crate::tasks::INSTANCE;
 use crate::values::{BlockValue, CallFact, Value, Wants};
 
 /// What an instance keeps of the value of a property.
@@ -80,9 +81,8 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut start = Body::new(ReturnRule::Component);
 		start.is_async = instance.rendering == Rendering::Display;
-		start
-			.declare("_", span, LocalKind::Parameter, Some(given))
-			.ok()?;
+		let given = start.declare(INSTANCE, span, LocalKind::Parameter, Some(given));
+		start.mark_read(given.ok()?);
 		start.declared_errors = Some(Type::Never);
 		start.access.parameters = 1;
 		start.access.infer = true;
@@ -273,9 +273,15 @@ impl<'tree> Checker<'tree> {
 			};
 		}
 		self.declare_instances(body, &mut block.block.statements)?;
-		if is_valid && instance.rendering == Rendering::Checked {
-			for index in mounts {
+		for index in mounts {
+			if is_valid && instance.rendering == Rendering::Checked {
 				self.mount(body, index, &mut block)?;
+				continue;
+			}
+			// The block is code of the component, wherever it runs.
+			for name in self.names(index) {
+				let used = body.lookup(self.text(name));
+				used.into_iter().for_each(|local| body.mark_read(local));
 			}
 		}
 		is_valid.then_some(block)

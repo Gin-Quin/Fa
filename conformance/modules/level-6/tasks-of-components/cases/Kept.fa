@@ -1,0 +1,43 @@
+-- A component can keep a task and cancel it. The event handlers change the places that the task uses,
+-- and the task sees their values after each wait.
+use { Button, Column, Text } = std.ui
+
+export component = {
+	state names = ["none"]
+	state found = ""
+	mutable search: Task<Void>? = none
+
+	async function follow = () => {
+		loop {
+			console.log("{names.length} names")
+			await Task.yield()
+			await Task.yield()
+			await Task.yield()
+		}
+	}
+	let watching = start follow()
+
+	async function find = (text: String) => {
+		watch {
+			() => console.log("{text} stops")
+		}
+		await Task.yield()
+		found = text
+		await Task.yield()
+		found = "{text}, {names.length}"
+	}
+
+	render {
+		Column { children = [
+			Text { value = found }
+			Button { text = "clear", onClick = () => names = [] }
+			Button { text = "stop", onClick = () => watching.cancel() }
+			Button { text = "find", onClick = () => {
+				for text in ["a", "ab"] {
+					search?.cancel()
+					search = start find(text)
+				}
+			} }
+		] }
+	}
+}

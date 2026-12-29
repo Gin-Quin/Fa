@@ -347,6 +347,10 @@ impl<'tree> Checker<'tree> {
 			self.keep_reactive_values(&mut body, outer, index)?;
 		}
 		self.enclose(&mut body, outer, index, escapes);
+		// The instance is gone when a cleanup function runs: no one ends the tasks that it starts.
+		if ends_watch.is_none() {
+			self.enclose_instance(&mut body, outer, index, escapes);
+		}
 		if !escapes {
 			self.share_environment(&mut body, outer, 0)?;
 		}
@@ -525,7 +529,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let value = Value::new(ExpressionKind::Closure(function, captures), ty, span);
 		if escapes {
-			self.kept_closure(outer, &value.expression, ends_watch.is_some());
+			self.kept_closure(outer, &value.expression, ends_watch.is_some(), |_| false);
 		}
 		if is_lent && !is_property && result.has_values() {
 			self.gives_value(outer, &value)?;

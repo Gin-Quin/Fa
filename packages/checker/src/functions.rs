@@ -222,7 +222,8 @@ impl<'tree> Checker<'tree> {
 				} => {
 					let component = self.declared_types.len();
 					self.declare_type(name, parameters, value);
-					if syntax::component(self.tree, value).is_some() {
+					let is_declared = component < self.declared_types.len();
+					if is_declared && syntax::component(self.tree, value).is_some() {
 						self.instance_function(Instance {
 							component,
 							rendering: Rendering::Checked,

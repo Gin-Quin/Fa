@@ -437,7 +437,9 @@ A [`shared` parameter](intermediate-representation.md#22-function) names a part 
 
 The points above hold for an observer too: its subscription is its owner, and the end of the subscription frees the places. A run can also [keep a subscription or a task elsewhere](../conformance/level-6/subscriptions/kept-by-blocks.fa), in a place around the block. The pass applies this where the block is declared, as for a call. What the block leaves then counts as long as the block exists, because each run can leave it again.
 
-An event handler can run at any wait too. A closure that changes places of the function and loses its name, because a record, a result or a call keeps it, counts from there [as a block that changes these places](../conformance/level-6/components/handlers-and-tasks-errors.fa), until the end of the function.
+An event handler can run at any wait too. A closure that changes places of the function and loses its name, because a record, a result or a call keeps it, counts from there as a block that changes these places, until the end of the function.
+
+The places of a component are shared like the values of the modules: [its handlers and its tasks](../conformance/level-6/components/tasks-errors.fa) take turns to change them. A task that the component keeps therefore uses them as an observer does. The checker marks the parameter that receives such a place [`live`](intermediate-representation.md#22-function), and the pass only refuses a task that can outlast the place.
 
 A function without captures, given as it is to a call, is [`static`](intermediate-representation.md#31-running-a-function): it owns nothing, so its place can last as long as the program and an observer [can keep it](../conformance/level-6/functions/function-arguments.fa). A name such as `let kept = show` is a local like another one: an observer that follows it [can't outlive it](../conformance/level-6/functions/function-arguments-errors.fa).
 

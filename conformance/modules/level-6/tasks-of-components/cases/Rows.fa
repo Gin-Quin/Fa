@@ -1,0 +1,65 @@
+-- Each instance loads its own value. Its tasks take turns, and end with it.
+use { Button, Column, Text } = std.ui
+
+async function fetch = (text: String, turns: Integer): String => {
+	for _ in 0..turns { await Task.yield() }
+	console.log("fetched {text}")
+	text
+}
+
+component Row = {
+	property id: Integer
+	property onLoaded: (name: String) => Void
+
+	state name = "…"
+	state loads = 0
+
+	async function load = (turns: Integer) => {
+		name = await fetch("row {id}, {loads}", turns)
+		onLoaded(name)
+	}
+
+	mount {
+		start load(2)
+		() => console.log("row {id} ends")
+	}
+
+	render {
+		Column { children = [
+			Text { value = "{name} {loads}" }
+			Button { text = "again {id}", onClick = () => {
+				loads += 1
+				start load(1)
+			} }
+			Button { text = "both {id}", onClick = () => {
+				start do {
+					loads += 1
+					await Task.yield()
+					loads += 1
+				}
+				start do {
+					loads += 10
+					await Task.yield()
+					loads += 10
+				}
+			} }
+		] }
+	}
+}
+
+export component = {
+	state ids = [1, 2]
+	state names: Array<String> = []
+
+	render {
+		Column { children = [
+			for id in ids { Row { id, onLoaded = (name) => names.push(name) } }
+			Text { value = names.join(" / ") }
+			Button { text = "drop", onClick = () => {
+				ids.push(3)
+				ids.pop()
+				ids.pop()
+			} }
+		] }
+	}
+}

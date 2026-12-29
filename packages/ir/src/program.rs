@@ -179,6 +179,9 @@ pub struct Local {
 	pub is_state: bool,
 	/// A parameter whose place an observer can look at after the call.
 	pub is_followed: bool,
+	/// A followed parameter whose place other code can change each time that the function waits. The
+	/// function expects it, so a task that has the place reserves nothing.
+	pub is_live: bool,
 	/// A parameter of a local function that can also change the place by the name of its owner:
 	/// another parameter or a module value.
 	pub is_shared: bool,
@@ -195,6 +198,7 @@ impl Local {
 			value_type,
 			is_state: false,
 			is_followed: false,
+			is_live: false,
 			is_shared: false,
 			is_static: false,
 		}

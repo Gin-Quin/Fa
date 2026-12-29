@@ -4,7 +4,7 @@ use std::fmt::{self, Display, Formatter, Write};
 use crate::walk::{Step, walk};
 use crate::*;
 
-fn permission(ownership: Ownership, is_shared: bool, is_followed: bool) -> impl Display {
+fn permission(ownership: Ownership, is_shared: bool, observed: &'static str) -> impl Display {
 	let permission = match ownership {
 		Ownership::Borrowed => "",
 		Ownership::View => "view ",
@@ -12,8 +12,15 @@ fn permission(ownership: Ownership, is_shared: bool, is_followed: bool) -> impl 
 		Ownership::Mutable => "mut ",
 		Ownership::Owned => "own ",
 	};
-	let followed = if is_followed { "followed " } else { "" };
-	fmt::from_fn(move |output| write!(output, "{permission}{followed}"))
+	fmt::from_fn(move |output| write!(output, "{permission}{observed}"))
+}
+
+fn observed(is_followed: bool, is_live: bool) -> &'static str {
+	match (is_live, is_followed) {
+		(true, _) => "live ",
+		(false, true) => "followed ",
+		(false, false) => "",
+	}
 }
 
 impl Display for Type {
@@ -35,7 +42,8 @@ impl Display for Type {
 					if position > 0 {
 						output.write_str(", ")?;
 					}
-					let permission = permission(parameter.ownership, false, parameter.is_followed);
+					let observed = observed(parameter.is_followed, false);
+					let permission = permission(parameter.ownership, false, observed);
 					write!(output, "{permission}{}", parameter.value_type)?;
 				}
 				write!(output, "): {}", signature.result)?;
@@ -349,7 +357,7 @@ impl Printer<'_> {
 				permission(
 					parameter.ownership,
 					parameter.is_shared,
-					parameter.is_followed
+					observed(parameter.is_followed, parameter.is_live)
 				),
 				parameter.name,
 				self.names.shorten(&parameter.value_type)

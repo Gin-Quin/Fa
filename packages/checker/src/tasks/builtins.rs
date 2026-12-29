@@ -46,7 +46,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		self.argument_count("cancel", span, arguments, std::iter::empty())?;
-		self.task_ends(body, task.value_type(), span)?;
+		body.ends_task |= self.can_display(task.value_type());
 		if place_root(&task.expression).is_none() {
 			return self.held(body, task, span, |checker, body, local| {
 				let task = checker.local_value(body, local, span)?.expression;

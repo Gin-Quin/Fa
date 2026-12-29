@@ -7,6 +7,10 @@ use { Element } = std.ui
 mutable count = 0
 mutable tasks: Map<Integer, Task<Void>> = []
 
+-- the tasks that the code of each instance started, and those that have ended since the last start
+mutable started: Map<Integer, Map<Integer, Task<Void>>> = []
+mutable finished: Array<Finished> = []
+
 -- the children of each instance, for the code and for the `watch` blocks
 mutable known: Map<Integer, Array<Integer>> = []
 state children: Map<Integer, Array<Integer>> = []
@@ -27,6 +31,9 @@ mutable inserted: Set<Integer> = []
 -- the elements to destroy once the last one, which holds the others, is removed
 mutable ended: Map<Integer, Array<Integer>> = []
 
+type Work = { run: async () => Void }
+type Finished = { instance: Integer, task: Integer }
+
 export namespace = {
 	function register = (id: Integer, destroy: (element: Integer) => Void) mutates primitives => {
 		primitives[id] = destroy
@@ -38,6 +45,23 @@ export namespace = {
 	function begin = (id: Integer, task: Task<Void>) mutates tasks => {
 		@begin(task)
 		tasks[id] = task
+	}
+
+	---
+	Runs a task that the code of this instance starts, until the end of the instance. The code of an
+	instance that ends can't start another one.
+	---
+	function start = (id: Integer, work: Work) mutates count, started, finished => {
+		if id is not in keys { return }
+		let ended = copy finished
+		finished.clear()
+		for end in ended { started.get(end.instance)?.delete(end.task) }
+		count += 1
+		let task = count
+		let running = start perform(copy work, { instance = id, task })
+		mutable own: Map<Integer, Task<Void>> = started.take(id) ?? []
+		own[task] = running
+		started[id] = own
 	}
 
 	---
@@ -69,7 +93,7 @@ export namespace = {
 	Gives these children to an instance: those that it already has with the same keys stay.
 	---
 	function sync = (parent: Integer, elements: Array<Element>)
-		mutates count, tasks, known, children, keys, primitives, placed, inserted, ended =>
+		mutates count, tasks, started, known, children, keys, primitives, placed, inserted, ended =>
 	{
 		let previous = known.take(parent) ?? []
 		mutable current: Map<String, Integer> = []
@@ -141,7 +165,7 @@ export namespace = {
 	each other one that takes its place.
 	---
 	async function run = (element: Element, show: (element: Integer) => Void): Void
-		mutates count, tasks, known, children, keys, primitives, writes, placed, inserted, ended =>
+		mutates count, tasks, started, known, children, keys, primitives, writes, placed, inserted, ended =>
 	{
 		count += 1
 		let display = count
@@ -159,6 +183,11 @@ export namespace = {
 		}
 		await @park()
 	}
+}
+
+async function perform = (work: Work, end: Finished): Void mutates finished => {
+	await work.run()
+	finished.push(end)
 }
 
 ---
@@ -186,7 +215,7 @@ function elementOf = (id: Integer): Integer? => {
 Ends an instance. Its elements stay until the one that holds them is removed.
 ---
 function end = (id: Integer)
-	mutates tasks, known, keys, primitives, placed, inserted, ended =>
+	mutates tasks, started, known, keys, primitives, placed, inserted, ended =>
 {
 	mutable part: Array<Integer> = []
 	close(id, part)
@@ -202,14 +231,15 @@ function end = (id: Integer)
 Ends the children of an instance, then its task. Gives the elements to destroy, in order.
 ---
 function close = (id: Integer, part: Array<Integer>): Void
-	mutates part, tasks, known, keys, placed, ended =>
+	mutates part, tasks, started, known, keys, placed, ended =>
 {
 	for child in placed.take(id) ?? [] {
 		for element in ended.take(child) ?? [] { part.push(element) }
 	}
 	for child in known.take(id) ?? [] { close(child, part) }
-	tasks.delete(id)
 	keys.delete(id)
+	started.delete(id)
+	tasks.delete(id)
 	if primitives.includes(id) { part.push(id) }
 }
 

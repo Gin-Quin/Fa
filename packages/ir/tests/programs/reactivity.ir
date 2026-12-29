@@ -47,6 +47,11 @@ function follow(%items: Source?, followed items: Array<Int53>, mut followed foll
 	return move(log)
 }
 
+function run(live items: Array<Int53>, mut live live: Boolean): Boolean {
+	live = false
+	return live
+}
+
 function make(create: Function<(Source?, followed Array<Int53>, mut followed Boolean): Observer>, mut items: Array<Int53>, mut changed: Boolean): Observer {
 	local log: Observer = call @create(none, items, borrow(changed))
 	return move(log)

@@ -1,5 +1,5 @@
-//! Other tasks and `watch` blocks run while a body waits. The tasks can change the module values,
-//! and the blocks what they write. The body forgets what it knew of these places, and gives none
+//! Other tasks and `watch` blocks run while a body waits. The tasks can change the module values and
+//! the places of a component, and the blocks what they write. The body forgets what it knew of these places, and gives none
 //! of them to code that waits.
 
 use std::collections::BTreeSet;
@@ -60,14 +60,17 @@ impl<'tree> Checker<'tree> {
 		Statement::Expression(call)
 	}
 
-	/// What makes this local another value when some function changes it: the module value that it
-	/// names, or those from which it is computed.
+	/// What makes this local another value when some function changes it: the module value or the
+	/// place of a component that it names, or those from which it is computed.
 	fn shared_reads(&self, body: &Body, local: LocalId) -> Option<Reads> {
-		let reads = match body.derived.get(&local) {
-			Some(derived) => derived.reads.clone(),
-			None => Reads::of(body.module(local)?),
+		let reads = match (body.derived.get(&local), body.module(local)) {
+			(Some(derived), _) => derived.reads.clone(),
+			(None, Some(module)) => Reads::of(module),
+			(None, None) => Reads::of_place(local),
 		};
-		(reads.reach(|module| self.globals.kind(module).is_mutable())).then_some(reads)
+		let is_shared = reads.reach(|module| self.globals.kind(module).is_mutable())
+			|| reads.places().any(|place| body.is_shared_place(place));
+		is_shared.then_some(reads)
 	}
 
 	/// An `await`, or a new round of a loop that gives turns.
@@ -92,7 +95,10 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let named = body.modules.iter().map(|&(local, _)| local);
-		let locals: BTreeSet<_> = named.chain(body.derived.keys().copied()).collect();
+		let places = (0..body.locals.len() as u32).map(LocalId);
+		let places = places.filter(|&place| body.is_shared_place(place));
+		let derived = body.derived.keys().copied();
+		let locals: BTreeSet<_> = named.chain(places).chain(derived).collect();
 		for local in locals {
 			let Some(reads) = self.shared_reads(body, local) else {
 				continue;
@@ -214,8 +220,10 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::ARGUMENT_ALIAS, watched, span);
 			return None;
 		}
-		// The code that captures a derived value has it up to date at each read.
-		if is_captured && body.derived.contains_key(&local) {
+		// The code that captures a derived value has it up to date at each read, and that which
+		// captures a place of a component knows that it can change.
+		let is_live = body.derived.contains_key(&local) || body.is_shared_place(local);
+		if is_captured && is_live {
 			return Some(());
 		}
 		if let Some(reads) = self.shared_reads(body, root) {
@@ -224,7 +232,7 @@ impl<'tree> Checker<'tree> {
 				Shared {
 					reads,
 					code: codes::ARGUMENT_ALIAS,
-					message: "Other tasks could change this value while the function waits. Give a copy (`copy value`), or read the module value in the function",
+					message: "Other tasks could change this value while the function waits. Give a copy (`copy value`), or read it by its name in the function",
 					span,
 				},
 			)?;

@@ -1,0 +1,270 @@
+use { html } = std
+use { screen } = folder
+use { Cleanups, Closing, Given, Kept, Rows, Search } = folder.cases
+
+export async function = () => {
+	await screen.show("rows", Rows {}, ["again 1", "both 2", "drop", "again 1"])
+	await screen.show("closing", Closing {}, ["work 0", "next"])
+	await screen.show("values", Given {}, ["rows", "add", "nested", "save", "tell", "each"])
+	await screen.show("kept", Kept {}, ["clear", "find", "stop"])
+	await screen.show("search", Search {}, ["type", "type"])
+	await screen.show("cleanups", Cleanups {}, [])
+	-- an instance rendered to a value ends before its tasks could run
+	console.log(html.render(Cleanups {}))
+	await screen.pause(4)
+}
+-- prints: == rows
+-- prints: 3 = Column
+-- prints: 3.gap = 0
+-- prints: 5 = Column
+-- prints: 5.gap = 0
+-- prints: 6 = Text
+-- prints: 6.value = … 0
+-- prints: 6.fontWeight = normal
+-- prints: 7 = Button
+-- prints: 7.text = again 1
+-- prints: 7.onClick
+-- prints: 8 = Button
+-- prints: 8.text = both 1
+-- prints: 8.onClick
+-- prints: 5: insert 6 before none
+-- prints: 5: insert 7 before none
+-- prints: 5: insert 8 before none
+-- prints: 10 = Column
+-- prints: 10.gap = 0
+-- prints: 11 = Text
+-- prints: 11.value = … 0
+-- prints: 11.fontWeight = normal
+-- prints: 12 = Button
+-- prints: 12.text = again 2
+-- prints: 12.onClick
+-- prints: 13 = Button
+-- prints: 13.text = both 2
+-- prints: 13.onClick
+-- prints: 10: insert 11 before none
+-- prints: 10: insert 12 before none
+-- prints: 10: insert 13 before none
+-- prints: 14 = Text
+-- prints: 14.value = 
+-- prints: 14.fontWeight = normal
+-- prints: 15 = Button
+-- prints: 15.text = drop
+-- prints: 15.onClick
+-- prints: 3: insert 5 before none
+-- prints: 3: insert 10 before none
+-- prints: 3: insert 14 before none
+-- prints: 3: insert 15 before none
+-- prints: display 3
+-- prints: fetched row 1, 0
+-- prints: 6.value = row 1, 0 0
+-- prints: 14.value = row 1, 0
+-- prints: fetched row 2, 0
+-- prints: 11.value = row 2, 0 0
+-- prints: 14.value = row 1, 0 / row 2, 0
+-- prints: - again 1
+-- prints: 6.value = row 1, 0 1
+-- prints: fetched row 1, 1
+-- prints: 6.value = row 1, 1 1
+-- prints: 14.value = row 1, 0 / row 2, 0 / row 1, 1
+-- prints: - both 2
+-- prints: 11.value = row 2, 0 1
+-- prints: 11.value = row 2, 0 11
+-- prints: 11.value = row 2, 0 12
+-- prints: 11.value = row 2, 0 22
+-- prints: - drop
+-- prints: row 2 ends
+-- prints: 3: remove 10
+-- prints: destroy 11
+-- prints: destroy 12
+-- prints: destroy 13
+-- prints: destroy 10
+-- prints: - again 1
+-- prints: 6.value = row 1, 1 2
+-- prints: fetched row 1, 2
+-- prints: 6.value = row 1, 2 2
+-- prints: 14.value = row 1, 0 / row 2, 0 / row 1, 1 / row 1, 2
+-- prints: - close
+-- prints: row 1 ends
+-- prints: destroy 6
+-- prints: destroy 7
+-- prints: destroy 8
+-- prints: destroy 5
+-- prints: destroy 14
+-- prints: destroy 15
+-- prints: destroy 3
+-- prints: == closing
+-- prints: 24 = Column
+-- prints: 24.gap = 0
+-- prints: 26 = Button
+-- prints: 26.text = work 0
+-- prints: 26.onClick
+-- prints: name is none
+-- prints: 29 = Text
+-- prints: 29.value = none 0
+-- prints: 29.fontWeight = normal
+-- prints: 30 = Button
+-- prints: 30.text = next
+-- prints: 30.onClick
+-- prints: 24: insert 26 before none
+-- prints: 24: insert 29 before none
+-- prints: 24: insert 30 before none
+-- prints: display 24
+-- prints: 29.value = none 1
+-- prints: name is name of 1
+-- prints: 29.value = name of 1 1
+-- prints: - work 0
+-- prints: 26.text = work 1
+-- prints: a, b, after the end 2
+-- prints: closed
+-- prints: 24: remove 26
+-- prints: destroy 26
+-- prints: - next
+-- prints: 29.value = name of 1 2
+-- prints: name is name of 2
+-- prints: 29.value = name of 2 2
+-- prints: - close
+-- prints: destroy 29
+-- prints: destroy 30
+-- prints: destroy 24
+-- prints: == values
+-- prints: 35 = Column
+-- prints: 35.gap = 0
+-- prints: 36 = Text
+-- prints: 36.value = t: 
+-- prints: 36.fontWeight = normal
+-- prints: 37 = Button
+-- prints: 37.text = rows
+-- prints: 37.onClick
+-- prints: 38 = Button
+-- prints: 38.text = add
+-- prints: 38.onClick
+-- prints: 39 = Button
+-- prints: 39.text = nested
+-- prints: 39.onClick
+-- prints: 41 = Column
+-- prints: 41.gap = 0
+-- prints: 42 = Button
+-- prints: 42.text = save
+-- prints: 42.onClick
+-- prints: 43 = Button
+-- prints: 43.text = tell
+-- prints: 43.onClick
+-- prints: 44 = Button
+-- prints: 44.text = each
+-- prints: 44.onClick
+-- prints: 41: insert 42 before none
+-- prints: 41: insert 43 before none
+-- prints: 41: insert 44 before none
+-- prints: 35: insert 36 before none
+-- prints: 35: insert 37 before none
+-- prints: 35: insert 38 before none
+-- prints: 35: insert 39 before none
+-- prints: 35: insert 41 before none
+-- prints: display 35
+-- prints: - rows
+-- prints: before: 1 rows
+-- prints: after: 2 rows
+-- prints: - add
+-- prints: 36.value = t: a0
+-- prints: 36.value = t: a0 b0
+-- prints: 36.value = t: a0 b0 c0
+-- prints: 36.value = t: a0 b0 c0 a1
+-- prints: 36.value = t: a0 b0 c0 a1 b1
+-- prints: 36.value = t: a0 b0 c0 a1 b1 c1
+-- prints: nested a: 2 rows
+-- prints: nested b: 2 rows
+-- prints: nested c: 2 rows
+-- prints: - nested
+-- prints: 36.value = t: a0 b0 c0 a1 b1 c1 shallow
+-- prints: 36.value = t: a0 b0 c0 a1 b1 c1 shallow deep
+-- prints: 36.value = t: a0 b0 c0 a1 b1 c1 shallow deep f
+-- prints: - save
+-- prints: 36.value = t+: a0 b0 c0 a1 b1 c1 shallow deep f
+-- prints: 36.value = t++: a0 b0 c0 a1 b1 c1 shallow deep f t++
+-- prints: - tell
+-- prints: 36.value = t++: a0 b0 c0 a1 b1 c1 shallow deep f t++ told t++
+-- prints: - each
+-- prints: 36.value = t++: a0 b0 c0 a1 b1 c1 shallow deep f t++ told t++ c!
+-- prints: 36.value = t++: a0 b0 c0 a1 b1 c1 shallow deep f t++ told t++ c! d!
+-- prints: - close
+-- prints: destroy 36
+-- prints: destroy 37
+-- prints: destroy 38
+-- prints: destroy 39
+-- prints: destroy 42
+-- prints: destroy 43
+-- prints: destroy 44
+-- prints: destroy 41
+-- prints: destroy 35
+-- prints: == kept
+-- prints: 61 = Column
+-- prints: 61.gap = 0
+-- prints: 62 = Text
+-- prints: 62.value = 
+-- prints: 62.fontWeight = normal
+-- prints: 63 = Button
+-- prints: 63.text = clear
+-- prints: 63.onClick
+-- prints: 64 = Button
+-- prints: 64.text = stop
+-- prints: 64.onClick
+-- prints: 65 = Button
+-- prints: 65.text = find
+-- prints: 65.onClick
+-- prints: 61: insert 62 before none
+-- prints: 61: insert 63 before none
+-- prints: 61: insert 64 before none
+-- prints: 61: insert 65 before none
+-- prints: display 61
+-- prints: 1 names
+-- prints: 1 names
+-- prints: - clear
+-- prints: 0 names
+-- prints: - find
+-- prints: 0 names
+-- prints: 62.value = ab
+-- prints: ab stops
+-- prints: 62.value = ab, 0
+-- prints: 0 names
+-- prints: - stop
+-- prints: - close
+-- prints: destroy 62
+-- prints: destroy 63
+-- prints: destroy 64
+-- prints: destroy 65
+-- prints: destroy 61
+-- prints: == search
+-- prints: 68 = Column
+-- prints: 68.gap = 0
+-- prints: 69 = Text
+-- prints: 69.value = 
+-- prints: 69.fontWeight = normal
+-- prints: 70 = Button
+-- prints: 70.text = type
+-- prints: 70.onClick
+-- prints: 68: insert 69 before none
+-- prints: 68: insert 70 before none
+-- prints: display 68
+-- prints: - type
+-- prints: 69.value = a for bcd
+-- prints: 69.value = bcd for bcd
+-- prints: - type
+-- prints: 69.value = bcdcd for bcdcd
+-- prints: - close
+-- prints: destroy 69
+-- prints: destroy 70
+-- prints: destroy 68
+-- prints: == cleanups
+-- prints: 74 = Text
+-- prints: 74.value = 0
+-- prints: 74.fontWeight = normal
+-- prints: display 74
+-- prints: 74.value = 1
+-- prints: 74.value = 2
+-- prints: 74.value = 3
+-- prints: - close
+-- prints: stopped
+-- prints: destroy 74
+-- prints: goodbye 3
+-- prints: the end
+-- prints: <span>0</span>

@@ -701,6 +701,12 @@ impl<'tree> Body<'tree> {
 			&& !self.facts.references.contains(local)
 	}
 
+	/// Whether the tasks and the event handlers of a component take turns to change this place.
+	pub(crate) fn is_shared_place(&self, local: LocalId) -> bool {
+		let state = &self.locals[local.0 as usize];
+		state.in_component && state.kind.is_mutable()
+	}
+
 	/// The code of a function that its uses build again.
 	pub(crate) fn closure(&self, local: LocalId) -> Option<&Expression> {
 		let is_direct = self.local(local).is_some_and(|state| state.direct_function);

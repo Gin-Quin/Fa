@@ -1,0 +1,23 @@
+use { Element } = std.ui
+use { events, render } = folder.trace
+
+export namespace = {
+	async function pause = (turns: Integer): Void => {
+		for _ in 0..turns { await Task.yield() }
+	}
+
+	-- displays the element, clicks on these buttons, then closes the display
+	async function show = (title: String, element: Element, clicks: Array<String>): Void => {
+		console.log("== {title}")
+		let display = start render(element)
+		await pause(4)
+		for name in clicks {
+			console.log("- {name}")
+			events.click(name)
+			await pause(5)
+		}
+		console.log("- close")
+		display.cancel()
+		await pause(4)
+	}
+}

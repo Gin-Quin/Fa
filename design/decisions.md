@@ -440,6 +440,12 @@ What a component declares lives in one call, which ends its observers and its re
 
 A list of elements is computed again as a whole and compared by the keys of its elements: the place in the source, and the item of each loop around it. Computing only the part that changed would do less after a change, for ranges of elements that grow inside each other. The keys also give an identity to the elements that a function or a `map` returns, so no list destroys its rows for the way it is written.
 
+### A task of a component ends with it
+
+Owner, 2026-12-29.
+
+A `start` that nothing keeps belongs to the instance when the code of a component writes it. The task can change what the component declares, takes turns with the event handlers, and is cancelled when the instance is removed. The same line in a function outside the component starts a task that runs to its end, so the place of the function says how long the work lasts, and no word is added. See the [component design](components.md#5-implementation).
+
 ### A mutable property takes a place that lasts
 
 Lead, 2026-12-29.

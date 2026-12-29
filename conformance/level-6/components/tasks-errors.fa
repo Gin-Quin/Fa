@@ -1,0 +1,102 @@
+-- The tasks and the event handlers of a component take turns, so its code forgets at each wait what
+-- it knew of the places of the component.
+use { Button, Column } = std.ui
+
+type Row = { name: String }
+
+async function count = (rows: Array<Row>): Void => {
+	await Task.yield()
+	console.log(rows.length)
+}
+
+async function fill = (rows: Array<Row>): Void mutates rows => {
+	await Task.yield()
+	rows.push(Row { name = "new" })
+}
+
+component Waits = {
+	state rows = [Row { name = "first" }]
+	state picked: String? = none
+
+	async function walk = () => {
+		for row in rows {
+			await Task.yield() -- error: REF012
+			console.log(row.name)
+		}
+	}
+	async function read = () => {
+		if picked != none {
+			console.log(picked.length)
+			await Task.yield()
+			console.log(picked.length) -- error: E-OPT-1
+		}
+		if rows.length > 0 {
+			use first = rows[0]
+			console.log(first.name)
+			await Task.yield()
+			console.log(first.name)   -- error: REF001
+			console.log(rows[0].name) -- error: E-ERR-3
+		}
+	}
+	async function give = () => {
+		await count(rows) -- error: REF013
+		await count(copy rows)
+		await fill(rows) -- error: REF013
+	}
+	mount {
+		start walk()
+		start read()
+		start give()
+	}
+
+	render { Column {} }
+}
+
+-- What a handler declares ends with it: the task has a copy.
+component Own = {
+	render {
+		Button {
+			text = "own"
+			onClick = () => {
+				mutable own = 0
+				start do { own += 1 } -- error: REF021
+				console.log(own)
+			}
+		}
+	}
+}
+
+component Given = {
+	state rows = [Row { name = "first" }]
+
+	render { Button { text = "given", onClick = () => { start fill(rows) } } } -- error: REF021
+}
+
+-- The place can change before the task reads it, and a structure is never copied without a word.
+component Kept = {
+	state rows = [Row { name = "first" }]
+
+	render {
+		Button {
+			text = "kept"
+			onClick = () => {
+				let task = start count(rows) -- error: MEM004
+				start count(rows)            -- error: MEM004
+				task.cancel()
+			}
+		}
+	}
+}
+
+-- A cleanup function runs at the end of the component: its tasks have copies too.
+component Ends = {
+	state total = 0
+
+	mount {
+		() => {
+			start do { total += 1 } -- error: REF021, REF021
+		}
+	}
+
+	render { Column {} }
+}

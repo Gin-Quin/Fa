@@ -47,6 +47,7 @@ pub(super) struct Capture<'source> {
 	value_type: Type,
 	is_changed: bool,
 	is_followed: bool,
+	is_live: bool,
 	/// Observers follow the place.
 	is_state: bool,
 	/// The owner of the place, when the function can also change it by this other name.
@@ -81,6 +82,7 @@ impl<'source> Capture<'source> {
 			value_type: local.value_type,
 			is_changed: local.is_changed(),
 			is_followed: local.is_followed,
+			is_live: local.is_live,
 			is_state: local.is_state,
 			shared: None,
 		}
@@ -94,6 +96,7 @@ impl<'source> Capture<'source> {
 			value_type,
 			is_changed: false,
 			is_followed: false,
+			is_live: false,
 			is_state: false,
 			shared: None,
 		}
@@ -123,6 +126,7 @@ impl<'source> Capture<'source> {
 		});
 		received[position].is_changed |= is_changed;
 		received[position].is_followed |= self.is_followed || is_followed;
+		received[position].is_live |= self.is_live;
 		self.given = Operand::Place(LocalId(position as u32).into());
 		self.known = known;
 	}
@@ -192,6 +196,7 @@ impl<'source> Builder<'source> {
 			self.lend_from(local, ownership);
 			let parameter = &mut self.locals[local.index()];
 			parameter.is_followed = capture.is_followed;
+			parameter.is_live = capture.is_live && capture.is_followed;
 			parameter.is_shared = capture.shared.is_some();
 			(self.owners).extend(capture.shared.map(|owner| (local, owner)));
 			capture.known = name.or_else(|| capture.known_in(self.source));

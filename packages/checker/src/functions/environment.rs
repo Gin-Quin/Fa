@@ -9,6 +9,8 @@ use crate::checked::{Integer, LocalId};
 use crate::facts::Side;
 use crate::intervals::Interval;
 use crate::scopes::{Body, LocalKind, LocalState};
+use crate::syntax;
+use crate::tasks::INSTANCE;
 
 impl<'tree> Checker<'tree> {
 	/// Resolve candidates in the enclosing lexical scope. Only reads in
@@ -40,6 +42,23 @@ impl<'tree> Checker<'tree> {
 			{
 				adopt(body, outer, inner, local);
 			}
+		}
+	}
+
+	/// The tasks that this code of a component starts belong to the instance.
+	pub(super) fn enclose_instance(
+		&mut self,
+		body: &mut Body<'tree>,
+		outer: &Body<'tree>,
+		root: usize,
+		escapes: bool,
+	) {
+		if let Some(instance) = outer.lookup(INSTANCE)
+			&& syntax::starts_task(self.tree, root)
+		{
+			let is_snapshot = !body.is_lent && (escapes || body.return_rule.observes());
+			let span = self.span(root);
+			capture(body, outer, instance, INSTANCE, span, is_snapshot);
 		}
 	}
 
@@ -205,11 +224,14 @@ fn capture<'tree>(
 	let local = body
 		.declare(name, span, LocalKind::Parameter, state.value_type)
 		.ok()?;
+	let is_async = body.is_async;
 	let inner = &mut body.locals[local.0 as usize];
 	inner.capture_from = Some(source);
 	inner.is_snapshot = is_snapshot;
 	inner.is_given = !is_snapshot && outer.is_given(source);
 	inner.in_component = !is_snapshot && outer.is_lasting(source);
+	// The code reads the place again after each wait.
+	inner.is_followed = is_async && inner.in_component;
 	inner.kind = match state.kind {
 		kind if kind.is_reactive() && !is_snapshot => kind,
 		kind if kind.is_mutable() => LocalKind::Mutable,

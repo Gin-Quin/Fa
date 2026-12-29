@@ -661,7 +661,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let instances = entry.instances.clone();
 		self.reject_captured_writes(&body.access.captures.called(&value));
-		self.kept_closure(body, &value, false);
+		self.kept_closure(body, &value, false, |_| false);
 		for (_, slot) in instances {
 			if forwards {
 				self.store_instance(body, slot)?;

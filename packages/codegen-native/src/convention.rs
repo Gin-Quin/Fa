@@ -170,10 +170,10 @@ impl Return {
 	}
 }
 
-/// How a function receives a parameter. A number or a text that an observer reads after the call stays
-/// where the caller has it, as if the function changed it.
+/// How a function receives a parameter. A value of one word, like a number, a text or a task, that an
+/// observer reads after the call stays where the caller has it, as if the function changed it.
 pub fn passing(ownership: Ownership, is_followed: bool, value_type: &Type) -> Ownership {
-	match is_followed && value_type.is_scalar() {
+	match is_followed && Layout::of(value_type).scalar.is_some() {
 		true => Ownership::Mutable,
 		false => ownership,
 	}

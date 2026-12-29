@@ -96,7 +96,7 @@ fn error(
 		Problem::Outlived if is_followed => {
 			let message = match place {
 				// The element that a component receives has no name.
-				Some(place) if place == "`_`" => {
+				Some(place) if place == "`%instance`" => {
 					"A `watch` block reads this property, and is kept where it can last longer than the component".to_owned()
 				}
 				Some(place) if is_parameter(code, refusal) => format!(

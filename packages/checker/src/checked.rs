@@ -261,6 +261,8 @@ pub struct Local {
 	pub is_derived: bool,
 	/// A capture whose place the observers of the code follow.
 	pub is_followed: bool,
+	/// A capture of a place of a component, which other code can change at each wait.
+	pub is_live: bool,
 	/// The elements that name it use its place, as long as the instance that declares it.
 	pub is_lasting: bool,
 	pub value_type: Type,
@@ -300,6 +302,7 @@ impl Local {
 			is_state: false,
 			is_derived: false,
 			is_followed: false,
+			is_live: false,
 			value_type,
 		}
 	}

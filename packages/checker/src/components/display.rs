@@ -867,7 +867,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A function of `Element.display.fa`.
-	fn manager_function(&mut self, name: &str) -> Option<Value> {
+	pub(crate) fn manager_function(&mut self, name: &str) -> Option<Value> {
 		let export = self.modules.display_manager()?;
 		let scope = self.modules.namespace_scope(export)?;
 		let function = self.names.function(Home::Scope(scope), name)?;

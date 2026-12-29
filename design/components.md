@@ -399,7 +399,16 @@ Rejected for 2: writing `mutates` in the type of the property. A `Button` would 
 - **The base components have no style of their own**, but the direction and the gap of `Row` and `Column`: those of the browser apply. Styles belong to the [vocabulary](#8-open-questions), which is not settled.
 - **Checked against a model**: random trees, changed by random events, show in Chromium the tree computed from the documentation.
 
-**What a task can't do.** A task that nothing waits for can't change the values of a component, which can go away before it. A component that loads something keeps it in a module-level `state` value. A task that it keeps at its top can read its properties, and report with a function that it received. An event handler can't change what this task uses (`REF013`), as for a `watch` block: it can run at any wait. [Tie a task to a component](tasks/Tie%20a%20task%20to%20a%20component.md) says what is missing.
+**The tasks of a component.** Decided on 2026-12-29: the owner approved the rule, the lead chose the rest.
+
+- **A `start` that nothing keeps belongs to the instance**, without a word for it. Everywhere else, such a task runs to its end. In a component, this would leave it with places that are gone, so every program would need the same mark. [The tasks project](../conformance/modules/level-6/tasks-of-components/main.fa) shows the rules on the three engines.
+- **The library keeps the task under the number of the instance**, and cancels it before that of the instance. The checker gives it an async function that holds the places of the component, as an event handler does.
+- **The places are shared by turns**, like the module values: what the code knew of them ends at each wait. Reserving them for the task, as in a function, would forbid every handler that changes what a task reads.
+- **An argument is read at the `start`**, even by a task that the component keeps. A structure that can change needs a written `copy` (`MEM004`), since the place goes on changing.
+- **A cleanup function starts its tasks outside the instance**, which is ending. They run to their end with copies, so a component can still send its last message.
+- **Rendered to a value, a component runs no task**: it ends before their first turn.
+
+Rejected: a new word such as `start here`, and a task that reserves what it uses. A cleanup function can't cancel a task that its own block started, because it would need to own it. The component keeps the task instead, and [the block replaces it](../conformance/modules/level-6/tasks-of-components/cases/Search.fa).
 
 ## 6. Which renderers
 

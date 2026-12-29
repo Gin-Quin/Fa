@@ -1,0 +1,39 @@
+mutable handlers: Map<Integer, () => Void> = []
+
+mutable setters: Map<Integer, (text: String) => Void> = []
+
+mutable names: Map<String, Integer> = []
+
+export namespace = {
+	function name = (element: Integer, name: String) mutates names => {
+		names[name] = element
+	}
+
+	function keep = (element: Integer, handler: () => Void) mutates handlers => {
+		handlers[element] = handler
+	}
+
+	function keepSetter = (element: Integer, set: (text: String) => Void) mutates setters => {
+		setters[element] = set
+	}
+
+	function forget = (element: Integer) mutates handlers, setters => {
+		handlers.delete(element)
+		setters.delete(element)
+	}
+
+	-- the person clicks on the button with this text
+	function click = (name: String) => do {
+		let handler = handlers.get(names.get(name) ?? 0)
+		if handler != none { handler() }
+	}
+
+	-- the person writes this text in one of the fields, by its position among them
+	function write = (field: Integer, text: String) => do {
+		mutable position = 0
+		for (_, set) in copy setters {
+			if position == field { set(text) }
+			position += 1
+		}
+	}
+}

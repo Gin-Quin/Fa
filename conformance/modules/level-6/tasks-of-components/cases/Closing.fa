@@ -1,0 +1,53 @@
+-- A task can remove its own component: it goes on until it waits. A block can start a task too.
+use { Button, Column, Text } = std.ui
+
+async function fetch = (text: String): String => {
+	await Task.yield()
+	text
+}
+
+component Worker = {
+	property onClose: () => Void
+	state step = 0
+	state names: Array<String> = ["a", "b"]
+
+	async function work = () => {
+		step += 1
+		await Task.yield()
+		onClose()
+		step += 1
+		names.push("after the end {step}")
+		console.log(names.join(", "))
+		await Task.yield()
+		console.log("never")
+	}
+
+	mount { () => console.log("closed") }
+	render { Button { text = "work {step}", onClick = () => { start work() } } }
+}
+
+-- a block starts a task each time that what it reads changes
+component Follow = {
+	property id: Integer
+	state name = "none"
+	state asked = 0
+	watch {
+		let wanted = id
+		start do {
+			asked += 1
+			name = await fetch("name of {wanted}")
+		}
+	}
+	watch { console.log("name is {name}") }
+	render { Text { value = "{name} {asked}" } }
+}
+
+export component = {
+	state isOpen = true
+	state id = 1
+	render { Column { children = [
+		if isOpen { Worker { onClose = () => isOpen = false } }
+		Follow { id }
+		Button { text = "next", onClick = () => id += 1 }
+	] } }
+}

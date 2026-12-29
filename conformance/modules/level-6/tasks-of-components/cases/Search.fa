@@ -1,0 +1,34 @@
+-- A block replaces the task that it kept, each time that what it reads changes. The task keeps the
+-- text that the place had at its start.
+use { Button, Column, Text } = std.ui
+
+export component = {
+	state text = "a"
+	state found = ""
+	mutable search: Task<Void>? = none
+
+	async function find = (searched: String) => {
+		for _ in 0..3 { await Task.yield() }
+		found = "{searched} for {text}"
+	}
+
+	watch {
+		search?.cancel()
+		search = start find(text)
+	}
+
+	mount {
+		start find(text)
+		text = "b"
+	}
+
+	render {
+		Column { children = [
+			Text { value = found }
+			Button { text = "type", onClick = () => {
+				text += "c"
+				text += "d"
+			} }
+		] }
+	}
+}

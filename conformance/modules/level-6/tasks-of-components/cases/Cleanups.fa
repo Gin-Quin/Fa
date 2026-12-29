@@ -1,0 +1,41 @@
+-- The end of a component cancels its tasks, which run their cleanup functions while its places are
+-- still there. A task that a cleanup function starts belongs to nothing, and runs to its end.
+use { Text } = std.ui
+
+async function goodbye = (count: Integer): Void => {
+	await Task.yield()
+	console.log("goodbye {count}")
+}
+
+export component = {
+	state count = 0
+
+	async function grow = () => {
+		watch {
+			() => console.log("stopped")
+		}
+		loop {
+			count += 1
+			await Task.yield()
+		}
+	}
+
+	async function late = () => console.log("never")
+	function again = () => { start late() }
+
+	mount {
+		start grow()
+		() => {
+			start goodbye(3)
+			start do {
+				await Task.yield()
+				console.log("the end")
+			}
+		}
+	}
+	watch {
+		() => again()
+	}
+
+	render { Text { value = "{count}" } }
+}

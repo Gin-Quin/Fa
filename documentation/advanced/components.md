@@ -444,6 +444,78 @@ The `mount` blocks of a tree run once its elements are on the display, a child's
 
 What a `mount` block reads is not followed: it runs once. It can change what the component declares.
 
+## Tasks
+
+A task started in the code of a component belongs to its instance: it can read and change what the component declares, and it is cancelled when the component is removed.
+
+```fa
+use { Button, Column, Text } = std.ui
+
+component Profile = {
+	property id: Integer
+
+	state name: String? = none
+
+	async function load = (): Void => {
+		name = await loadProfile(id)
+	}
+
+	mount { start load() }
+
+	render {
+		Column { children = [
+			Text { value = name ?? "Loading…" }
+			Button { text = "Load again", onClick = () => do { start load() } }
+		] }
+	}
+}
+```
+
+If this component is removed while it loads, `load` stops at its `await` and never writes `name`. Each instance has its own tasks, so a list whose rows load something needs nothing more.
+
+- **The tasks of a component take turns**, like [those that share module-level values](/advanced/concurrency#tasks-and-references). Each turn sees the current values, and an event handler can change them during any wait. So after an `await`, what the compiler knew about them is forgotten, and a loop over one of them can't wait in its body (`REF012`): loop over a copy.
+- **Arguments are read at the `start`.** In `start show(name)`, the task keeps the name of that moment. A function that names `name` itself reads the current one. An array or an object that can change needs a written copy: `start save(copy rows)` (`MEM004`).
+- **The variables of a handler are copied**, since the handler ends before its task. The task can't change them (`REF021`).
+- **Errors are handled in the task**, as in any task that isn't kept.
+- **Cancelling happens at a wait.** A task that removes its own component goes on until its next `await`.
+
+A component can also keep a task, and cancel it. Here, each change of the text replaces the search that runs:
+
+```fa
+use { Column, Text, TextInput } = std.ui
+use { sleep } = std.time
+
+component Search = {
+	state text = ""
+	state results: Array<String> = []
+	mutable search: Task<Void>? = none
+
+	async function find = (title: String): Void => {
+		await sleep(200) -- the person may still be typing
+		results = await searchBooks(title)
+	}
+
+	watch {
+		search?.cancel()
+		search = start find(text)
+	}
+
+	render {
+		Column { children = [
+			TextInput { text }
+			for title in results { Text { value = title } }
+		] }
+	}
+}
+```
+
+Two kinds of tasks outlive the component, and can't use its values:
+
+- One started by a function declared outside the component. Call such a function to send something that must arrive even when the person leaves the screen.
+- One started by a cleanup function, which runs when the component ends.
+
+A component that is [rendered to a value](#rendering-to-a-value) runs no task: it ends before any of them could begin.
+
 ## Starting an application
 
 An application with a user interface has a component as its [entry point](/architecture/modules#the-entry-point), instead of a function:
@@ -478,30 +550,6 @@ The [renderer of the target](#choosing-a-renderer) displays the root: in the pag
 4. The `mount` blocks run.
 
 When the application closes, the cleanups of the `mount` blocks run, the instances are destroyed, then the module-level values. In a page, the tasks that nothing waits for don't end first, as they do in a program: they stop where they are. A page closes when the person leaves it. If the browser keeps it to show it again, the program goes on as it was.
-
-A component can't start a task that changes its own values: the task could still run once the component is gone. Keep what a task changes in a module-level `state` value:
-
-```fa
-use { Button } = std.ui
-use { sleep } = std.time
-
-state seconds = 0
-
-async function count = () mutates seconds => {
-	while seconds < 60 {
-		await sleep(1000)
-		seconds += 1
-	}
-}
-
-export component = {
-	mount { start count() }
-
-	render {
-		Button { text = "{seconds} s", onClick = () => seconds = 0 }
-	}
-}
-```
 
 ## Rendering to a value
 

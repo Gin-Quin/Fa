@@ -275,8 +275,15 @@ impl Checker<'_> {
 
 	/// A closure kept as a value also keeps the local functions that it uses. One that was checked
 	/// as if it was lent did not copy the values that it reads.
-	/// The cleanup function of a `watch` block ends with the block, which holds the same places.
-	pub(crate) fn kept_closure(&mut self, body: &Body, closure: &Expression, is_cleanup: bool) {
+	/// The cleanup function of a `watch` block ends with the block, which holds the same places. Those
+	/// that the closure borrows last as long as it.
+	pub(crate) fn kept_closure(
+		&mut self,
+		body: &Body,
+		closure: &Expression,
+		is_cleanup: bool,
+		borrows: impl Fn(LocalId) -> bool,
+	) {
 		let ExpressionKind::Closure(function, captures) = &closure.kind else {
 			return;
 		};
@@ -300,6 +307,7 @@ impl Checker<'_> {
 				*places.entry(place).or_default() |= is_reached || local.is_followed;
 			}
 		}
+		places.retain(|&place, _| !borrows(place));
 		self.kept_places(body, &places, "This function", closure.span);
 	}
 

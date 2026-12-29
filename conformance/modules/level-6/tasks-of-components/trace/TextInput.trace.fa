@@ -1,0 +1,17 @@
+use { events } = folder
+
+export namespace = {
+	function create = (element: Integer) => console.log("{element} = TextInput")
+
+	function text = (element: Integer, text: String, set: (text: String) => Void) => {
+		console.log("{element}.text = [{text}]")
+		events.keepSetter(element, set)
+	}
+
+	function onSubmit = (_element: Integer, _onSubmit: () => Void) => {}
+
+	function destroy = (element: Integer) => {
+		console.log("destroy {element}")
+		events.forget(element)
+	}
+}

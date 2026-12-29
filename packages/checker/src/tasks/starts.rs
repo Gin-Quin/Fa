@@ -18,12 +18,15 @@ use crate::syntax::{self, Step, View};
 use crate::values::{Effects, Value, Wants};
 
 use super::builtins::call;
+use super::owned::INSTANCE;
 
 /// A task under construction.
 struct Launch {
 	/// What the handle gives. A detached task gives nothing.
 	gives: TaskType,
 	is_detached: bool,
+	/// The instance of a component that ends a detached task.
+	instance: Option<LocalId>,
 	/// The code of a `start do` block is checked as a closure.
 	is_block: bool,
 	started: Started,
@@ -41,6 +44,12 @@ impl Launch {
 		let is_name = |step: &Statement| matches!(step, Statement::Borrow { local: name, .. } if *name == local);
 		self.owned.contains(&local) || self.steps.iter().any(is_name)
 	}
+
+	/// Whether the task uses this place of the code, and not a copy of its value. That of an instance
+	/// uses the places of the component.
+	fn borrows(&self, body: &Body, local: LocalId) -> bool {
+		!self.is_detached || self.instance.is_some() && body.is_lasting(local)
+	}
 }
 
 impl<'tree> Checker<'tree> {
@@ -54,6 +63,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let operand = syntax::ungrouped(self.tree, operand);
 		let is_detached = wants == Wants::Discard;
+		let instance = body.lookup(INSTANCE).filter(|_| is_detached);
 		let wanted = match self.wanted(wants, Kind::Task) {
 			Wants::Type(Type::Task(id)) => Some(self.types.task(id)),
 			_ => None,
@@ -70,7 +80,9 @@ impl<'tree> Checker<'tree> {
 		};
 		let around = body.started.replace(Box::new(started));
 		let value = match syntax::view(self.tree, operand) {
-			View::Do(_) => self.started_block(body, operand, wanted, is_detached),
+			View::Do(_) => {
+				self.started_block(body, operand, wanted, (is_detached, instance.is_some()))
+			}
 			View::Call { .. } => self.expression(body, operand, result),
 			View::SafeAccess { steps, .. } if matches!(steps.last(), Some((_, Step::Call(_)))) => {
 				self.expression(body, operand, result)
@@ -110,6 +122,7 @@ impl<'tree> Checker<'tree> {
 		let mut launch = Launch {
 			gives,
 			is_detached,
+			instance,
 			is_block: matches!(syntax::view(self.tree, operand), View::Do(_)),
 			started,
 			owned: Vec::new(),
@@ -120,7 +133,7 @@ impl<'tree> Checker<'tree> {
 		expression.span = span;
 		let ty = expression.value_type;
 		let started = Value::new(expression.kind, ty, span).with(None, effects);
-		if !is_detached {
+		if !is_detached || instance.is_some() {
 			return Some(started);
 		}
 		let mut block = started.into_block();
@@ -154,10 +167,11 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		block: usize,
 		wanted: Option<TaskType>,
-		is_detached: bool,
+		(is_detached, is_lent): (bool, bool),
 	) -> Option<Value> {
 		let expected = FunctionType {
 			is_async: true,
+			is_lent,
 			..FunctionType::of_block(wanted.map_or(Type::Void, |task| task.result))
 		};
 		let infers = wanted.is_none() && !is_detached;
@@ -273,23 +287,33 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Expression> {
 		let span = call.span;
 		let mut steps = Vec::new();
+		if let Some(instance) = task.instance.filter(|_| task.is_block) {
+			return self.started_by_instance(body, instance, call, span);
+		}
 		if task.is_detached && !task.is_block {
 			for (operand, _) in operands(&call) {
-				self.kept_closure(body, operand, false);
+				self.kept_closure(body, operand, false, |place| task.borrows(body, place));
+				if let ExpressionKind::Closure(..) = operand.kind {
+					let mut writes = body.access.captures.called(operand);
+					writes.retain(|write| !task.borrows(body, write.source));
+					self.reject_captured_writes(&writes);
+				}
 			}
 			let function = match &call.kind {
 				ExpressionKind::IndirectCall { callee, .. } => Some(callee.as_ref()),
 				_ => None,
 			};
 			let mut given = operands(&call).map(|(operand, _)| operand).chain(function);
-			if given.any(|operand| self.types.holds_lent(operand.value_type)) {
-				let message = "Nothing waits for this task, so it can last longer than the component whose values it receives. Keep the task: `let task = start …`";
+			if task.instance.is_none()
+				&& given.any(|operand| self.types.holds_lent(operand.value_type))
+			{
+				let message = "Nothing ends this task with the component whose values it receives. Start it in the code of the component, or keep the task: `let task = start …`";
 				self.error(codes::LENT_VALUE_KEPT, message, span);
 				return None;
 			}
 		}
 		self.bind_operands(body, &mut call, &mut steps, task)?;
-		if !self.starts_directly(body, &call, task) {
+		if task.instance.is_some() || !self.starts_directly(body, &call, task) {
 			call = self.started_function(body, call, task)?;
 		}
 		if !task.is_detached {
@@ -302,7 +326,18 @@ impl<'tree> Checker<'tree> {
 		} else {
 			self.types.task_type(task.gives.result, task.gives.errors)
 		};
-		let start = Value::new(ExpressionKind::Start(Box::new(call)), ty, span);
+		let start = match task.instance {
+			Some(instance) => {
+				for (place, _) in task.started.writes.iter() {
+					if body.is_lasting(*place) {
+						body.give_place(&self.types, *place);
+					}
+				}
+				let start = self.started_by_instance(body, instance, call, span)?;
+				Value::new(start.kind, ty, span)
+			}
+			None => Value::new(ExpressionKind::Start(Box::new(call)), ty, span),
+		};
 		if steps.is_empty() {
 			return Some(start.expression);
 		}
@@ -380,13 +415,17 @@ impl<'tree> Checker<'tree> {
 				|| is_derived
 				|| !self.is_copied(argument.value_type)
 				|| computed > Some(position) && !is_changed
+				|| self.reads_instance(body, argument)
 			{
 				self.bind_operand(body, (argument, ty, is_changed), steps, task)?;
 			}
 			if let ExpressionKind::Local(local) = argument.kind
 				&& access.as_ref().is_some_and(|access| access.takes(position))
 			{
-				task.taken.push(local);
+				match task.instance {
+					Some(_) => argument.wrap(ExpressionKind::Copy),
+					None => task.taken.push(local),
+				}
 			}
 			if task.is_detached
 				&& access
@@ -404,13 +443,40 @@ impl<'tree> Checker<'tree> {
 		let is_lost = matches!(argument.kind, ExpressionKind::Local(local) if !task.owns(local))
 			&& self.types.ownership(argument.value_type) != Category::Unique;
 		if is_lost {
-			self.error(
-				codes::CAPTURE_WRITE,
-				"The task would change its own copy of this value, and the change would be lost. Keep the task and await it, or write `copy` before the value",
-				argument.span,
+			let advice = match task.instance {
+				Some(_) => "Let a function of the component change it by its name",
+				None => "Keep the task and await it, or write `copy` before the value",
+			};
+			let message = format!(
+				"The task would change its own copy of this value, and the change would be lost. {advice}"
 			);
+			self.error(codes::CAPTURE_WRITE, message, argument.span);
 		}
 		(!is_lost).then_some(())
+	}
+
+	/// Whether the argument is a place of the component that can change before the task reads it. The
+	/// task then receives the value that it has now.
+	fn reads_instance(&self, body: &Body, argument: &Expression) -> bool {
+		!matches!(argument.value_type, Type::Function(_))
+			&& matches!(argument.kind, ExpressionKind::Local(local) if body.is_lasting(local)
+				&& (body.is_shared_place(local) || body.derived.contains_key(&local)))
+	}
+
+	/// The task needs its own value, and a structure is never copied without a word in the code.
+	fn needs_copy(&mut self, body: &Body, argument: &Expression) -> Option<()> {
+		let ExpressionKind::Local(local) = argument.kind else {
+			return Some(());
+		};
+		if self.types.ownership(argument.value_type) != Category::Structure {
+			return Some(());
+		}
+		let name = &body.local(local)?.name;
+		let message = format!(
+			"The component can change `{name}` before the task reads it. Write `copy {name}`, or let the function read `{name}` itself"
+		);
+		self.error(codes::REQUIRED_COPY, message, argument.span);
+		None
 	}
 
 	fn bind_operand(
@@ -426,9 +492,8 @@ impl<'tree> Checker<'tree> {
 			ExpressionKind::Closure(_, captures) => {
 				for capture in captures {
 					// The task computes a derived value again when it reads it.
-					let is_derived = !task.is_detached
-						&& matches!(capture.kind, ExpressionKind::Local(local)
-							if body.local(local)?.kind.is_derived());
+					let is_derived = matches!(capture.kind, ExpressionKind::Local(local)
+						if task.borrows(body, local) && body.local(local)?.kind.is_derived());
 					if !is_derived && matches!(capture.value_type, Type::Function(_)) {
 						self.bind_operand(body, (capture, None, false), steps, task)?;
 					}
@@ -437,13 +502,20 @@ impl<'tree> Checker<'tree> {
 			}
 			ExpressionKind::Gather(_) => return Some(()),
 			ExpressionKind::Local(local) if is_function => {
-				if !task.is_detached && body.local(*local)?.direct_function {
+				if task.borrows(body, *local) && body.local(*local)?.direct_function {
 					return Some(());
 				}
 				body.store_function(*local);
 			}
-			ExpressionKind::Local(_) if is_changed || !self.is_copied(operand.value_type) => {
-				return Some(());
+			ExpressionKind::Local(_) if is_changed => return Some(()),
+			ExpressionKind::Local(_) if !self.is_copied(operand.value_type) => {
+				if !self.reads_instance(body, operand)
+					|| self.types.ownership(operand.value_type) == Category::Unique
+				{
+					return Some(());
+				}
+				self.needs_copy(body, operand)?;
+				operand.wrap(ExpressionKind::Copy);
 			}
 			_ => {}
 		}
@@ -551,7 +623,8 @@ impl<'tree> Checker<'tree> {
 		block.statements = steps;
 		let mut pending = block.free_locals();
 		while let Some(local) = pending.pop_first() {
-			let closure = body.closure(local).filter(|_| task.is_detached);
+			let is_borrowed = task.borrows(body, local);
+			let closure = body.closure(local).filter(|_| !is_borrowed);
 			let Some(closure) = closure else {
 				inputs.insert(local);
 				continue;
@@ -587,7 +660,7 @@ impl<'tree> Checker<'tree> {
 		let is_captured = |id: &LocalId| {
 			let state = &body.locals[id.0 as usize];
 			let is_function = state.direct_function && state.local_function.is_some();
-			is_function || !task.is_detached && !is_given(id)
+			is_function || task.borrows(body, *id) && !is_given(id)
 		};
 		let (captures, inputs): (Vec<_>, Vec<_>) = inputs.into_iter().partition(is_captured);
 		let used = (captures.iter()).filter_map(|id| body.borrowed_captures.get(id));
@@ -611,15 +684,18 @@ impl<'tree> Checker<'tree> {
 		for id in &captures {
 			let local = &mut locals[id.0 as usize];
 			local.is_capture = true;
+			local.is_live = body.is_lasting(*id);
 			// Only the handle of the task gives the blocks that it leaves.
-			local.is_followed = body.locals[id.0 as usize].is_followed;
+			local.is_followed = local.is_live || body.locals[id.0 as usize].is_followed;
 		}
 		for id in &inputs {
 			let local = &mut locals[id.0 as usize];
 			if std::mem::take(&mut local.is_derived) {
 				local.value_type = body.locals[id.0 as usize].value_type?;
 			}
-			local.is_taken = is_given(id) || !self.is_copied(local.value_type);
+			// The function of a task that an instance keeps holds these values.
+			local.is_taken =
+				task.instance.is_none() && (is_given(id) || !self.is_copied(local.value_type));
 			local.writes_through = false;
 			local.is_followed = false;
 		}
@@ -631,6 +707,7 @@ impl<'tree> Checker<'tree> {
 			given.collect::<Vec<_>>()
 		};
 		let (captures, arguments) = (given(&captures, &locals), given(&inputs, &locals));
+		let is_async = is_async || task.instance.is_some();
 		let checked = CheckedBody {
 			is_async,
 			requirements: inputs,

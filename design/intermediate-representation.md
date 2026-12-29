@@ -82,6 +82,8 @@ The word `followed` before a parameter, as in `followed items: Array<Int53>` or 
 
 The word `shared` after `mut`, as in `mut shared one: Array<String>`, says that a local function can also change the place [by the name of its owner](../packages/lowering/tests/programs/nested_functions.ir): another parameter, such as `mut box: { rows: Array<String> }`, or a module value. The engines need nothing more. The [loans](lowering.md#loans-of-tasks-and-observers) then count both names as one place.
 
+The word `live`, as in `live items: Array<Int53>`, is `followed` for a place that [tasks take turns to change](../packages/ir/tests/programs/reactivity.ir): what a component declares. The engines read both words as one. The loans then let other code change the place while a task uses it.
+
 ### 2.3 Types
 
 | Type | Text form | Values |
@@ -550,7 +552,7 @@ The text form is the language of the tests, of the dumps and of the bug reports.
 program    = { "layout" number "=" type | "module" number ":" type } { "file" string | "entry" function_name | test | function }
 test       = "test" [ "only" | "skip" ] string function_name location
 function   = [ "async" ] "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
-parameter  = [ mode | "mut" "shared" ] [ "followed" ] name ":" type
+parameter  = [ mode | "mut" "shared" ] [ "followed" | "live" ] name ":" type
 mode       = "own" | "mut"
 block      = "{" { statement } "}"
 statement  = "expose" name "as" "module" number

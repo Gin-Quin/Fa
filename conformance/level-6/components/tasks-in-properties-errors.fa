@@ -1,0 +1,15 @@
+-- The code of a property only computes its value: it can't start a task of the component.
+use { Button } = std.ui
+
+component Loading = {
+	state count = 0
+
+	async function load = () => count += 1
+
+	render {
+		Button { text = do { -- error: CMP003
+			start load()
+			"load"
+		} }
+	}
+}

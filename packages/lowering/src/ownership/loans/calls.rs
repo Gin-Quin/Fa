@@ -108,6 +108,7 @@ impl<'ir> Walk<'_, 'ir> {
 				let holds = (!is_borrowed, is_followed);
 				loans.extend(self.lend_closure(here, inner, holds, state));
 			} else if is_borrowed {
+				let is_followed = is_followed || parameters[position].is_live;
 				let used = (is_followed, Changes::Of(id, position));
 				loans.extend(self.lend(here, capture, used, state));
 			}
@@ -247,7 +248,7 @@ impl<'ir> Walk<'_, 'ir> {
 					Loans::new()
 				}
 				_ => {
-					let used = (false, Changes::Of(start.function, position));
+					let used = (parameter.is_live, Changes::Of(start.function, position));
 					self.lend(here, argument, used, state)
 				}
 			});

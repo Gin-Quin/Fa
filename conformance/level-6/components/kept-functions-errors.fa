@@ -8,11 +8,11 @@ component Child = {
 	property onReady: () => Void
 	function read = () => text.value              -- error: CMP002
 	function show = () => console.log(text.value) -- error: CMP002
-	function ready = () => onReady()              -- error: CMP002
+	function ready = () => onReady()
 	function finish = () => onReady()
 
 	watch { functions.push(read) }
-	watch { start show() }
+	watch { () => { start show() } }
 	watch { start ready() }
 	watch { finish() }
 	render { Text { value = "" } }

@@ -27,26 +27,29 @@ component Functions = {
 	render { Text { value = "" } }
 }
 
-component Tasks = {
-	property text: Text
-	property onReady: () => Void
-
-	watch { start log(text) }                      -- error: CMP002
-	watch { start onReady() }                      -- error: CMP002
-	watch { start do { console.log(text.value) } } -- error: CMP002
-	watch { start do { onReady() } }               -- error: CMP002
-	render { Text { value = "" } }
-}
-
 async function later = (size: () => Integer) => {
 	await Task.yield()
 	console.log(size())
 }
 
-component Names = {
+-- A cleanup function runs at the end of the component, so nothing ends the tasks that it starts.
+component Tasks = {
+	property text: Text
+	property onReady: () => Void
 	property size: () => Integer
-	watch { start later(size) }         -- error: CMP002
-	watch { start later(() => size()) } -- error: CMP002
-	watch { let _task = start later(size) }
+
+	watch { () => { start log(text) } }                      -- error: CMP002
+	watch { () => { start onReady() } }                      -- error: CMP002
+	watch { () => { start do { console.log(text.value) } } } -- error: CMP002
+	watch { () => { start later(size) } }                    -- error: CMP002
+	watch { start later(() => size()) }
 	render { Text { value = "" } }
+}
+
+-- A function outside the components has no instance for its tasks either.
+function button = (text: Text, onReady: () => Void): Text => {
+	start log(text)    -- error: CMP002
+	start onReady()    -- error: CMP002
+	start do { onReady() } -- error: CMP002
+	Text { value = "" }
 }

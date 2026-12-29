@@ -12,7 +12,7 @@ Rust formatting and Clippy passed · 1,081 tests passed
 
 Two reviews tried the components that change and the page. They had 27 findings, all corrected, but two limits that the documentation now states. The random trees had missed them, since their components used few functions, tasks and values that a platform writes.
 
-- **On a display**: [an event handler could change what a task uses](../conformance/level-6/components/handlers-and-tasks-errors.fa), a renderer could give a function that it received to code that never hears about the end of the element, two calls in two branches were one instance, and the keys `"1"` and `1` were one row.
+- **On a display**: an event handler could change what a task uses, a renderer could give a function that it received to code that never hears about the end of the element, two calls in two branches were one instance, and the keys `"1"` and `1` were one row.
 - **In a page**: a task that only yields froze the browser, a field kept a text that the program had refused, a page that closed during an event left its values alive, and `export` in a comment of a renderer was read as code.
 
 Two defects were older than the components. A derived value put out of date [by the run of its own reader](../conformance/ir/level-6/changes-what-it-reads.ir) never told this reader again. A `watch` block of the entry file ran twice when this file belonged to a package.

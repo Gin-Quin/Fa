@@ -52,6 +52,7 @@ type PackageConfiguration = {
 	version: String?
 	targets: Array<Target> = ["web", "bun", "native"]
 	entry: String = "application/main.fa"
+	renderer: String? -- planned
 
 	description: String?
 	license: String?
@@ -95,6 +96,7 @@ type TestOptions = {
 
 type TargetOverride = {
 	entry: String?
+	renderer: String? -- planned
 	build: BuildOptions?
 	develop: DevelopOptions?
 	test: TestOptions?
@@ -201,6 +203,7 @@ export = {
 | `version` | `String` | [Semantic version](https://semver.org) of the package. Required for a published library. |
 | `targets` | `Array<Target>` | Targets the application is compiled for. Defaults to `["web", "bun", "native"]`. |
 | `entry` | `String` | Entry file of the application. Defaults to `"application/main.fa"`. |
+| `renderer` | `String` | What displays an application whose entry is a component (planned). |
 | `description` | `String` | Short description of a published library. |
 | `license` | `String` | License of a published library. |
 | `repository` | `String` | Where the source code of a published library lives. |
@@ -239,6 +242,26 @@ export = {
 	entry = "application/server.fa"
 }
 ```
+
+### `renderer`
+
+:::note
+Planned with [components](/advanced/components). The compiler refuses this field today.
+:::
+
+The renderer that displays an application whose entry [exports a component](/advanced/components#starting-an-application). It is `"dom"`, `"uikit"`, or the key of a dependency that provides one. When it is not set, each target uses [its own default](/advanced/components#choosing-a-renderer).
+
+```fa planned
+export = {
+	name = "farm"
+	targets = ["web", "ios"]
+	overrides = {
+		ios = { renderer = "swiftui" } -- a key of `dependencies.fa`
+	}
+}
+```
+
+The renderers that give a value, like `html`, are not chosen here: the code calls them.
 
 ### `build`
 
@@ -299,7 +322,7 @@ export = {
 
 ## Per-target overrides
 
-The `overrides` object overrides fields for one target. Its keys are target names, and it can override `entry`, `build`, `develop` and `test`:
+The `overrides` object overrides fields for one target. Its keys are target names, and it can override `entry`, `renderer`, `build`, `develop` and `test`:
 
 ```fa
 export = {

@@ -171,6 +171,7 @@ let maybe = items.get(10)  -- optional
 - There are no positional constructors: always `Point { x = 1, y = 2 }`. Writing the type twice is a warning. `{ id }` is short for `{ id = id }`.
 - In expression position, braces are an object, except after `=>`, `if`, `else`, `do`, `loop`, `for`, `while`, `watch`, `test` and `namespace`, where they open a block. A lambda body `=> { ... }` is a block: return an object with its type name, `=> Point { x = 1, y = 2 }`. Where a key set is expected (`Pick<User, { name }>`), braces are a key set. Anonymous objects contain only data and function pointers.
 - A list literal takes the collection the context expects; where a union is expected, its array member, else its only collection (several collections without an array: `CL026`, write `Set.from([…])`).
+- Planned: in a list literal, an `if` without an `else` adds its value or nothing, and a `for` adds the value of its body at each round. They nest, and a block can end with `...list`. See [items chosen with `if` and `for`](/collections/arrays#items-chosen-with-if-and-for).
 - Indexing that the compiler cannot prove `throws IndexError`; an unproven map key `throws KeyNotFound`. `.get(index)` and `.get(key)` return an optional.
 - `Set` and `GrowingSet` always use their item's standard hashing and equality; `key =` is `FN023`, and separate keys use `Map`. Every growable collection takes `capacity` in `from`, and has a read-only `capacity` property and `reserve(additional)`; on JavaScript, `reserve` does nothing and `capacity` is the `length` or `size`.
 - Methods: `length` (a property: `size` for the collections without positions, `Set`, `Map`, `Pool` and `Columnar`), `includes`, `delete`, `take` (returns the removed element; an optional on `Set` and `Map`), `deleteWhere`, `sort()` (a copy, stable) and `sortInPlace()`, `reverse()` and `reverseInPlace()`, `pop()` (an optional), `getOrInsert`, `sum()`. `Set.delete` and `Map.delete` return whether something was removed. `find` returns an optional reference, which `let` copies.
@@ -606,15 +607,24 @@ component Counter = {
 	}
 
 	render {
-		Column {
-			- Text { value = "Count: {count}" }
-			- Button { text = "+1", onClick = increment }
-		}
+		Column { children = [
+			Text { value = "Count: {count}" }
+			Button { text = "+1", onClick = increment }
+		] }
 	}
 }
 ```
 
-The body of a component follows the rules of the top of a module, without `self`: its functions are closures. An element (`Counter { initial = 5 }`) creates an instance, which is not a value: it is never copied, moved nor compared, and belongs to its parent in the tree. A `property` is a read-only input, alive like a `derived` value given by the parent; a `mutable property` designates a mutable place of the parent, and can be written. `render` holds one expression. In a tree, `- item` appends a child, also inside `if`, `for` and `when`, and `- ...list` appends a list; the children fill the `children` property, an `Array` of an element type. An element is a value: its type is the name of its component, or `Element` for any; it can be given to a property, bound with `let` or returned by a function, but not stored in a `mutable`, `state` or module-level value, nor compared. A `for` of a tree keeps its instances as its collection identifies its items: by position for an `Array`, by key for a `Map` or for the `(key, value)` pairs of `keyedBy`, by item for a `Pool`. A `mount` block runs when the component is displayed, and can end with a cleanup function. A component without `render` is a primitive, implemented for each target by a file in the language of the platform (`Text.web.js`), which exports `create`, one function per property, `insert` and `remove` for children, and optionally `destroy`; the renderer is chosen at build time.
+- The body of a component follows the rules of the top of a module, without `self`: its functions are closures.
+- An element (`Counter { initial = 5 }`) creates an instance where it is placed. An instance is not a value: it is never copied, moved nor compared, and belongs to its parent in the tree.
+- A `property` is a read-only input, alive like a `derived` value given by the parent. A `mutable property` designates a mutable place of the parent, and can be written.
+- `render` holds one expression. The children of an element are an ordinary property, `children`, whose type is an `Array` of elements. Conditions and loops are the `if` and `for` of every list.
+- An element is a value: its type is the name of its component, or `Element` for any. It can be given to a property, bound with `let` or returned by a function, but not stored in a `mutable`, `state` or module-level value, nor compared.
+- A `for` in a list of elements keeps the instances as its collection identifies its items: by position for an `Array`, by key for a `Map` or for the `(key, value)` pairs of `keyedBy`, by item for a `Pool`. A `map` creates them all again, with a warning.
+- A `mount` block runs when the component is displayed, and can end with a cleanup function.
+- An application whose entry exports a component is displayed by the renderer of its target: `dom` on `web`, or the one named by `renderer` in `package.fa`.
+- `html.render(element)` and `plainText.render(element)` give a `String`, on every target.
+- A component without `render` is a primitive. Each renderer implements it in one file: in the language of the platform to display (`Text.dom.js`, which exports `create`, one function per property, `insert` and `remove` for children, and optionally `destroy`), or in Fa to give a value (`Text.html.fa`, which exports a function).
 
 See [components](/advanced/components).
 
@@ -775,7 +785,7 @@ use greet = library.greet
 - Module-level values are initialized in dependency order, and destroyed in reverse order at exit; a cycle between their initializers is an error. Statements other than declarations are only allowed at the top of standalone files and scripts.
 - `#name` members are private.
 - `*.worker.fa` and `*.foreign.fa` files are named by the part before their suffix. Test files (`*.test.fa`) never introduce names.
-- `application/main.fa` exports the entry function. It may be `async`, take `arguments: Array<String>` (empty on `web`; `arguments.get(0)` is the first argument) and return an exit code (`Integer`, ignored on `web`); its errors are declared with `throws`, its other effects are inferred. The top level of a standalone file or a script sees the same implicit `arguments`.
+- `application/main.fa` exports the entry function. It may be `async`, take `arguments: Array<String>` (empty on `web`; `arguments.get(0)` is the first argument) and return an exit code (`Integer`, ignored on `web`); its errors are declared with `throws`, its other effects are inferred. It can export a [component](/advanced/components#starting-an-application) instead (planned). The top level of a standalone file or a script sees the same implicit `arguments`.
 - A `mutable` member of an exported namespace can be read by every file but written only by its own file. `state`, `derived` and `static` values can't be exported, and `state` and `derived` values can't be declared in a namespace. A generic export is written `export type<First, Second> = ...` or `export function = <Item>(...) => ...`.
 - `(group)` folders can appear at any level: their contents merge into the parent folder. See [name lookup](/architecture/modules#name-lookup) and the [prelude](/architecture/modules#prelude).
 

@@ -593,6 +593,17 @@ export async function = (): Integer throws HttpError => {
 }
 ```
 
+An application with a user interface exports a component instead of a function. The [renderer of the target](/advanced/components#starting-an-application) displays it:
+
+```fa planned
+-- application/main.fa
+export component = {
+	render {
+		Text { value = "Hello, World!" }
+	}
+}
+```
+
 The exit code of the program is:
 
 - the `Integer` returned by the entry function, or `0` if it returns nothing;

@@ -66,6 +66,49 @@ let [first, ...rest] = all
 console.log(first, rest, unique.size) -- 1 [2, 2, 3, 4] 4
 ```
 
+### Items chosen with `if` and `for`
+
+:::caution
+Specified, not implemented yet. Today an `if` in a list needs an `else`, and a `for` is refused there.
+:::
+
+An `if` without an `else` adds an item or nothing. A `for` adds the value of its body at each round:
+
+```fa planned
+let menu = [
+	"Open"
+	if canSave { "Save" }
+	for file in recentFiles { file.name }
+	"Quit"
+]
+```
+
+The block works as everywhere else: it can hold other statements, and its last expression is its value. An `if` with an `else` adds the value of the chosen branch, as any `if` used as a value.
+
+The last expression of the block of an `if`, a `for` or a `when` is an item in turn. So they nest, and a block can end with a spread to add several items:
+
+```fa planned
+let evens = [
+	for number in numbers {
+		if number %% 2 == 0 { number * 10 }
+	}
+]
+
+let commands = [
+	"open"
+	if canSave { ...["save", "saveAs"] }
+]
+```
+
+- This holds in every list literal, so it builds a `Set` or a `Map` too: `if signedIn { ("Authorization", token) }` adds an entry.
+- The items are added in the order of the source.
+- `try` and `await` work in these blocks as in the rest of the function.
+- `break` and `continue` can't target such a `for`: an `if` says which items are added. A `while` and a `loop` add nothing, so they are not items.
+
+To transform or filter one whole collection, prefer [`map` and `filter`](/control-flow/loops#iterating-with-methods). Use `if` and `for` for a list that mixes fixed, conditional and repeated items. In a [tree of elements](/advanced/components#the-tree), always use `for`, which keeps the instances.
+
+### Capacity of a new collection
+
 The `capacity` option of `from` is a storage hint for resizable collections, including growing collections and `OrderedColumnar`. Sets use [standard hashing and equality](/collections/sets#standard-hashing-and-equality). A separate key belongs in a map. Any other option gives `FN023`.
 
 Using `from` where the context already gives the type, with no option passed, produces a warning. The canonical spelling is a plain list literal. The specification calls for the formatter to make this change automatically.

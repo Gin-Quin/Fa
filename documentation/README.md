@@ -58,7 +58,7 @@ The near future is JavaScript and the one after is WebAssembly: those are the tw
 
 A graphics framework may come later, once WebAssembly is mature: Fa → WebAssembly → view API, possibly reusing a Rust framework.
 
-User interfaces are written with [components](/advanced/components), which are not tied to one of these views: a component describes elements, and a renderer displays them. The renderers planned, in order, are the DOM, the system's webview on desktop and mobile, then a renderer that draws by itself (see `design/components.md`).
+User interfaces are written with [components](/advanced/components), which are not tied to one of these views: a component describes elements, and a renderer displays them or turns them into HTML or text. The [component design](../design/components.md#6-which-renderers) lists the renderers planned and their order.
 
 ## For contributors
 

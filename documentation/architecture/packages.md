@@ -131,6 +131,7 @@ The target list specifies which outputs an application can request.
 | `native` | a native binary for the machine running the compiler |
 | `native-linux`, `native-windows`, `native-macos` | a native binary for another operating system: see [cross-compilation](#cross-compilation) |
 | `wasm` | WebAssembly |
+| `ios` | an application for iOS (planned: not a valid name yet) |
 
 On `web`, `arguments` is empty: a browser page has no command-line arguments. A page also cannot report a deadlock when its event loop becomes idle, because it has no process-exit hook. Tests that require command-line arguments or a deadlock report do not apply to this target.
 

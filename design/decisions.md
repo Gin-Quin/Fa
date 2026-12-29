@@ -250,6 +250,12 @@ Lead, 2026-11-25 and 2026-12-09.
 
 An adapter or consumer uses up its input iterator. Keep the chain in its frame so borrowed items cannot escape through a deferred traversal. Process each item through the chain before obtaining the next. Stop before asking for another item when a limit is full. `every`, `some` and `find` stop at the deciding entry, including on maps and sets. Extra visits are observable through callback effects and destruction.
 
+### Build the items of a list with `if` and `for`
+
+Owner, 2026-12-29. Planned feature.
+
+An `if` without an `else` adds an item or nothing, and a `for` adds one at each round, in [every list literal](../documentation/collections/arrays.md#items-chosen-with-if-and-for). Trees of elements need both, and a rule for trees alone would be a special case. They take no mark: a list holds only items, and `- 2` is already a number there. Both forms are errors today, so no program changes meaning. `map` stays the way to transform a whole collection.
+
 ## Tasks and workers
 
 ### Stop detached starts during module destruction
@@ -410,7 +416,21 @@ Owner and lead, 2026-12-02 and 2026-12-03. Planned feature.
 
 An element describes what to create. Placing it twice creates two scopes, each with its own lifetime. A component reads live properties, can receive a mutable place from its parent and renders one root. A separate mount step allows creation during a build without running host effects. Collection identity determines which child instances survive an edit.
 
-Choose the renderer by target at build time. Typed primitives have host implementations with a function per property. Static calls avoid a generic tagged value at every update and keep platform nodes outside Fa. This requires no general JavaScript binding. See the [component design](components.md) and [language proposal](../documentation/advanced/components.md).
+Typed primitives have host implementations with a function per property. Static calls avoid a generic tagged value at every update and keep platform nodes outside Fa. This requires no general JavaScript binding. See the [component design](components.md) and [language proposal](../documentation/advanced/components.md).
+
+### The children of an element are an ordinary list
+
+Owner, 2026-12-29. Planned feature.
+
+An element is written like an object, and its children like a list, in a property named `children`. A shorter form needs a mark that only trees use, such as a dash, brackets after the braces, a separator or tags. The explicit name has no rule to learn and is the same in a tree, a menu or a table. A shorter form can be added later without breaking a program. The [component design](components.md#34-children-are-an-ordinary-list) compares the forms.
+
+### Choose what a component becomes
+
+Owner and lead, 2026-12-29. Planned feature.
+
+An application whose entry exports a component is displayed by the renderer of its target, and `package.fa` can name another one. The choice is made when the program is built, so the calls stay static. On iOS, UIKit is the default: its objects are created and changed like those of the DOM, where SwiftUI would follow the changes a second time.
+
+The code can also render a component to a value, such as the HTML of an email. Such a renderer is written in Fa, so it works on every target. See [the two kinds of renderers](components.md#314-a-component-can-be-rendered-to-a-value).
 
 ## Compiler and runtime
 

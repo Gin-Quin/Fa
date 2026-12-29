@@ -2,13 +2,17 @@
 
 The design record of Fa's user interfaces: what a component is, how it reaches a screen, which renderers are planned, and what stays open. The specification is [`documentation/advanced/components.md`](../documentation/advanced/components.md); this file holds the reasons, the rejected alternatives and the plan. The decisions are dated in [`decisions.md`](decisions.md).
 
-Nothing here is implemented. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when [level 6](compiler-architecture.md#language-levels) is designed.
+Nothing here is implemented. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when [components](tasks/Implement%20components.md) are designed.
+
+Revised on 2026-12-29 with the owner: children are [an ordinary list](#34-children-are-an-ordinary-list), an application [starts with a component](#312-an-application-starts-with-a-component), a target can have [several renderers](#313-a-renderer-is-chosen-for-each-target), and the code can [render a component to a value](#314-a-component-can-be-rendered-to-a-value).
 
 ## 1. What the owner asked for
 
 - **A component is not tied to an environment.** Unlike a Svelte or a React component, it is an abstract element that a renderer displays: one program is compiled for the web with a web renderer, and natively with a native renderer.
 - **A class-like declaration, not a function-like one**: a component is a state machine connected to a graphical element.
 - **A flexible system.**
+- **One syntax that makes sense with the rest of the language** (2026-12-29): objects with properties and children, readable, without magic.
+- **Components used from the code too** (2026-12-29), for example for the emails of a server.
 - **Nothing more in the language than components need.** No binding of JavaScript code: Fa does not reuse JavaScript libraries (they are rewritten in Fa). Code in the platform's language is needed for the standard library and for renderers only; custom JavaScript stays rare.
 
 The starting point is the draft of the syntax article ([case 4](https://fa-lang.dev/articles/how-to-design-a-programming-language-the-syntax)), where a counter written as a Fa component is compared with React, Svelte 5, Flutter and Dioxus.
@@ -35,24 +39,22 @@ component Counter = {
 	}
 
 	render {
-		Column {
-			gap = 8
-
-			- Text { value = "Count: {count}" }
-			- Text { value = "Doubled: {doubled}" }
-			- Button { text = "+1", onClick = increment }
-			- Button { text = "Reset", onClick = reset }
-		}
+		Column { gap = 8, children = [
+			Text { value = "Count: {count}" }
+			Text { value = "Doubled: {doubled}" }
+			Button { text = "+1", onClick = increment }
+			Button { text = "Reset", onClick = reset }
+		] }
 	}
 }
 ```
 
-The only change to the article's draft is `mount { … }` in place of `function onMount = () => …` (§3.3).
+The article's draft has two differences: `function onMount = () => …` instead of `mount { … }` (§3.3), and children written `- Text { … }` in the braces of their parent (§3.4).
 
 What the draft gets right:
 
 - **The declaration is class-like.** A function-like component (React, Solid, Dioxus) builds its instance and gives its tree in the same body, which is where the rules of hooks come from. The draft separates them, as Svelte does, without tags nor `$`.
-- **The tree is already Fa.** `Text { value = "…" }` is an object literal. The only addition of `render` is the item `- child`.
+- **The tree is already Fa.** `Text { value = "…" }` is an object literal.
 - **Nothing reactive to invent.** `state`, `derived` and `watch` exist, with a lifetime bound to their scope.
 
 ## 3. The decisions
@@ -88,13 +90,51 @@ Creating an instance and mounting it are two moments as soon as a renderer runs 
 
 Rejected: a function with a magic name; a `watch` block that reads nothing (it runs at creation, so at build time too).
 
-### 3.4 `- item` appends to the list being built
+### 3.4 Children are an ordinary list
 
-A bare name in a literal is already the field shorthand (`{ name }`), so a child needs a mark. `- item` means "append to the list being built", so it works inside the `if`, `for` and `when` of a tree. The items fill the `children` property, typed by the component (`children: Array<Tab>` is checked). What an element is and how received children are placed: 3.6 and 3.7.
+Decided by the owner on 2026-12-29. It replaces `- item`, decided on 2026-12-02.
 
-- No slot concept: a slot with parameters is a property holding a function.
-- `--` opens a comment, so a doubled dash drops a child silently: the compiler must warn.
-- `-` is not a chainable token (`packages/parser/src/tokens.rs`): a line that starts with it does not continue the previous one.
+An element is written like an object, and its children like a list, in a property named `children`. The language gains one thing, which has nothing to do with components: [`if` and `for` in every list literal](../documentation/collections/arrays.md#items-chosen-with-if-and-for).
+
+```fa planned
+Column { gap = 8, children = [
+	Text { value = title }
+	if showDetails { Text { value = details } }
+	for item in items { ItemRow { item = item } }
+] }
+```
+
+**No syntax is perfect here, and more search would not find one.** A node of a tree has named fields and one privileged list. Either the list has a name, which is longer to write, or it has none, and a mark must be learned. Every other candidate was a form of the second choice:
+
+| Syntax | For | Against |
+| --- | --- | --- |
+| **`Column { gap = 8, children = [ … ] }`** (Flutter) | No rule to learn. The same code builds a tree, a menu or a table. Several lists in one element, each with its name. | The word `children` in each container |
+| `Column { gap = 8` then `- Text { … }` on a line (the first decision) | One level of indentation, short | A mark for trees only. `--` opens a comment, so a doubled dash drops a child in silence. `children` follows rules of its own. |
+| `Column(gap = 8) [ … ]` | Short, and close to SwiftUI and Compose | `rows(gap = 5) [index]` is already a call followed by an index. The arguments of a call are read once, a property is alive. |
+| `Column { gap = 8 } [ … ]` | Short, and no conflict: it is always an error today | One more rule, and `} [` in the middle when the properties take several lines |
+| A separator between the properties and the children | One pair of braces | `---` opens a block comment. Another sign is still needed in a container without properties: in `Row { title }`, nothing says whether `title` is a property or a child. |
+| Tags, as in HTML | The best for text mixed with elements. A closing tag says what it closes. | `<Text>` at the start of an expression opens a generic list, and a line that starts with `<` continues a comparison. A second language inside the first one, for trees only. |
+
+These conflicts were tried on the compiler of 2026-12-29.
+
+What decided it:
+
+- **It is the version with the least magic.** `children` has a type, a default and a name like any property, so `header`, `actions` and `children` follow one rule.
+- **It costs little to write.** Most components will be written by an AI, which knows objects and lists already. A person reads them more than they write them, and the name says what the list is.
+- **It closes no door.** `Column { … } [ … ]` can be added later without breaking a program. Removing `- item` later would have broken them all.
+
+The indentation needs no syntax. `Row { children = [` … `] }` is already valid, and only `fa format` spreads it over two levels. **The formatter keeps one level** when the last field of a named literal is a list over several lines and the other fields fit on the first line. The rule holds for every type, not for the name `children`.
+
+**`if` and `for` belong to every list**, and not to trees only (asked by the owner on 2026-12-29): a rule for components alone would be a special case.
+
+- They take no dash. In a list, `- 2` on its own line is the number −2 today. Everything between brackets is an item already, so a mark would say nothing.
+- Nothing changes meaning. An `if` without an `else` and a `for` are errors in a list today, and an `if` with an `else` keeps its value.
+- A list literal builds an `Array`, a `Set` or a `Map`, so all of them gain it at once.
+- Dart did the same in 2019, for the trees of Flutter: `if (canSave) SaveButton()` and `for (var file in recent) Text(file.name)` in a list. Fa keeps the braces of its blocks, so a block can hold a `let` before its value.
+- The cost: `[for file in files { file.name }]` says the same as `files.map((file) => file.name)`. The documentation keeps `map` for a whole collection and `for` for a mixed list.
+- Decided by the lead: a block can end with `...list`, and `break` and `continue` can't target such a `for`.
+
+**The trap is `children = todos.map(…)`.** It computes the list again at each change, so each row would lose its state. A `for` says which row is which. The compiler warns about a list of elements that a call computes from a reactive value, and proposes the `for`.
 
 ### 3.5 Typed primitives, implemented in the platform's language
 
@@ -104,7 +144,7 @@ Three layers:
 | --- | --- |
 | The language | `component`, the lifecycle, the tree. It knows nothing of rendering. |
 | A vocabulary | Primitives: components without `render` (`Text`, `Column`, `Button`). Their properties are their contract. |
-| A renderer | The implementation of each primitive for one target, written in the language of the platform. |
+| A renderer | The implementation of each primitive. To display, it is written in the language of the platform. |
 
 ```fa
 -- Text.fa
@@ -114,7 +154,7 @@ component Text = {
 ```
 
 ```js
-// Text.web.js
+// Text.dom.js
 export const create = () => document.createTextNode("");
 export const value = (node, value) => { node.data = value; };
 ```
@@ -124,7 +164,7 @@ export const value = (node, value) => { node.data = value; };
 - Natively, the same contract gives typed C symbols, without a dynamic value.
 - The node that `create` gives never leaves the generated code: no Fa value designates it, so the language needs no opaque type.
 - A custom primitive (a JavaScript widget to wrap) is one `.fa` file and one platform file more.
-- The implementation of a primitive is found next to it: `Text.<target>.js`, then `Text.js`. The renderer is chosen at build time, by the target.
+- The implementation of a primitive has the name of its renderer: `Text.dom.js`. The renderer that displays is chosen at build time (§3.13).
 
 How this was reached (the fifth decision changed between 2026-12-02 and 2026-12-03):
 
@@ -143,16 +183,16 @@ What it costs:
 
 - A function per property of each primitive, instead of six functions in all: paid once by the author of a renderer.
 - A vocabulary of every HTML tag would be a hundred files of the same shape: generate it, or don't offer it.
-- The renderer is chosen at build time only. `provide` at the mount point, which allowed a choice at run time, has no use in the first version.
+- The renderer that displays is chosen at build time only. `provide` at the mount point, which allowed a choice at run time, has no use in the first version.
 - No imperative call from Fa to the host: focusing or measuring an element goes through a property (`focused = …`) or an event (`onResize = …`).
 
 ### 3.6 An element is a value
 
-Decided by the lead on 2026-12-03, as the four that follow: the owner asked for the open points of the page to be specified.
+Decided by the lead on 2026-12-03, as 3.8 to 3.11: the owner asked for the open points of the page to be specified.
 
 An element describes an instance (a component and the values of its properties) and creates one where it is placed. Its type is the name of its component (`Tab`), or `Element` for any element; a union of components is a union type.
 
-- It is placed with `- item`, given to a property, bound with `let`, returned by a function. Placing it twice creates two instances.
+- It is an item of a list, given to a property, bound with `let`, returned by a function. Placing it twice creates two instances.
 - The properties of an element of a known component can be read, alive (`tab.title`): this is what makes `children: Array<Tab>` useful, and replaces the contexts that compound components need in React.
 - It refers to the reactive values its properties read and copies the other locals, like a `derived` value. It can't be stored in a `mutable`, `state` or module-level value, nor compared: a rule by category, not a lifetime analysis.
 
@@ -162,15 +202,15 @@ An element describes an instance (a component and the values of its properties) 
 | An element placed at most once (a unique value) | More rules, for a guarantee nothing needs: an element is a description. |
 | `Element<Tab>` as the type of a `Tab` element | Longer, and the name of a component is free in a type position. |
 
-### 3.7 Children are placed with `- item` and `- ...list`
+### 3.7 A component places the children it received
 
-`children` is a property like the others: an `Array` of an element type, filled by the items only. A component places what it received with `- item` (any expression of an element type) and `- ...list`.
+`children` is a property like the others: an `Array` of an element type, with a default when it can be left out. A component places what it received in its own tree, with the name of the element or with `...children`, as in any list.
 
-- `...` is already the spread of a list literal; in the braces of an element `...value` alone is the spread of fields, so the dash is required.
-- Rejected: `- children` that would append one element or a list according to its type (the same line would mean two things); a `for` as the only way (three lines for the most common case).
 - `children` is alive. The component that placed the list follows it **by element**: an element written at a place of a tree is the same element as long as its part of the tree exists (the branch of its `if`, the iteration of its `for`), so no tree is compared.
+- A component can declare other lists of elements, and place them where it wants. There is no slot.
+- A primitive has only `children`: the platform receives children through `insert` and `remove`.
 
-### 3.8 A `for` of a tree follows its collection's own identity
+### 3.8 A `for` in a list of elements follows its collection's own identity
 
 By position for an `Array` or a range, by key for a `Map`, by value for a `Set`, by item for a `Pool`. Rows that keep a state of their own and are removed or reordered go in a `Pool` or a `Map`.
 
@@ -197,7 +237,7 @@ One element, or an `if` or a `when` whose branches are elements. Validated by th
 - An instance is always exactly one element of the platform: placing, moving or removing a component is one call. With several roots an instance is a range of elements of varying length, sometimes empty, and the generated code keeps track of nested ranges.
 - A component stays one unit for its parent: in a `Column` with a `gap`, a component with two roots would count for two children.
 - It can be relaxed later without breaking a program; the reverse can't.
-- The cost: a component can't give two neighbouring cells to a grid. A function that returns an `Array<Element>`, placed with `- ...`, does (it has no state of its own).
+- The cost: a component can't give two neighbouring cells to a grid. A function that returns an `Array<Element>`, placed with `...`, does (it has no state of its own).
 
 ### 3.11 The rest of a primitive's contract
 
@@ -211,12 +251,68 @@ One element, or an `if` or a `when` whose branches are elements. Validated by th
 
 Known limits: on `native`, a property needs a C type, so no object but a `CStruct`, no array and no union of literals (an enumeration crosses as its `int32_t` position); two primitives of the same name in one program give the same C symbols. Both wait for the first native renderer.
 
+### 3.12 An application starts with a component
+
+Decided with the owner on 2026-12-29. The entry of an application exports a function (a command, a server) or a component (a user interface):
+
+```fa planned
+-- application/main.fa
+export component = {
+	render {
+		Text { value = "Hello, World!" }
+	}
+}
+```
+
+| Alternative | Why not |
+| --- | --- |
+| A function that calls `display(App {})` | Free, with code before and several roots, but it has the wrong shape for iOS: there the system starts the application and keeps control. |
+| A `root` field in `package.fa` | It says the same as `entry`. |
+
+- The root is known when the program is built, and nothing is added to the language.
+- The start belongs to the renderer: `start(open, close)` starts the platform and calls `open` when the display is ready, `display(element)` puts the root on it. So the same program starts in a page, in a window or on a phone.
+- The root can declare `property arguments: Array<String>`, as an entry function takes `arguments`.
+- The limit: one root. Several windows come later.
+
+### 3.13 A renderer is chosen for each target
+
+Asked by the owner on 2026-12-29: what a component becomes depends on the target, and one target can have several renderers. Before, the target alone chose, and the file of a primitive had the name of the target (`Text.web.js`), which left room for one renderer only.
+
+- The `renderer` field of `package.fa` names the renderer, and `overrides` changes it for one target. Each target with a display has a default.
+- The file of a primitive has the name of the **renderer**: `Text.dom.js`.
+- The vocabulary (`Text`, `Column`) is declared once, apart from the renderers, so any package can provide a renderer for it.
+- A primitive that the chosen renderer lacks is an error when the program is built.
+
+**On iOS, the default is UIKit**, and SwiftUI can come as a second choice. Both are libraries of Apple and show the same controls. UIKit is a tree of objects that the program creates and changes (`label.text = "…"`), as the DOM is, so the functions of a primitive translate directly. SwiftUI describes the interface from a state and finds what changed, which is what a Fa component does already: each element would need an object that SwiftUI observes, and two systems would follow the same changes. SwiftUI keeps an advantage for what requires it, like the widgets of the home screen.
+
+`ios` is not a target of the compiler yet.
+
+### 3.14 A component can be rendered to a value
+
+Asked by the owner on 2026-12-29, first for the emails of a server. An element is already a value: only a function that turns it into text is missing. `html.render(mail)` creates the instance, reads its tree and destroys it, as §3.3 already said for a page produced at build time.
+
+So there are two kinds of renderers:
+
+| | It displays | It gives a value |
+| --- | --- | --- |
+| Examples | DOM, UIKit | HTML, plain text |
+| Chosen | in `package.fa` | by the call |
+| A primitive is | functions that create and update | one function of the element and of its rendered children |
+| Written in | the language of the platform | Fa |
+
+- **Written in Fa**, a renderer that gives a value works on Bun and in native programs alike, with one implementation. The rule "platform code for renderers only" keeps its reason: there is no platform here.
+- One component gives the HTML and the plain text of an email, and can also be shown in a page for a preview.
+- Nothing is added to the language: a function of `std` and a convention of file name (`Text.html.fa`). React and Svelte have the same function for their servers.
+- **It comes first in the plan**: it tests components on every engine before any browser, and before updates exist.
+
+Set aside: `- item` in every object, to build any data the way Swift's result builders do. It would give a meaning to a field for its name, `children`. A list with `if` and `for` covers the need with any name.
+
 ## 4. No binding of JavaScript code in the language
 
 Fa compiles to JavaScript, but nothing lets a program declare and call JavaScript that Fa did not produce: `@extern` names a C symbol, and is refused on `web` and `node`.
 
 - **The standard library needs nothing.** `std` is not written in Fa: its names and types are built-ins of the analyzer (`packages/analyzer/src/check/std_library.rs`), and each backend brings its implementation (the `// @fa-helper` helpers of `packages/codegen-js/runtime`, the C runtime natively). A function is added to `std` as a built-in and its helper, as today.
-- **Renderers need the platform files of §3.5 only**, read by the build, not by the language.
+- **Renderers that display need the platform files of §3.5 only**, read by the build, not by the language.
 - **Custom JavaScript** in an interface (wrapping an existing widget) is a primitive of its own.
 
 Two designs were studied and set aside. They are kept here in case a need outside interfaces appears:
@@ -228,10 +324,12 @@ Two designs were studied and set aside. They are kept here in case a need outsid
 
 - **Lowered in the analyzer to the existing forms**: an instance scope, `state` cells, `derived` values, `watch` blocks. The interpreter and the two backends learn no concept.
 - **Composite components disappear at compile time**: only primitives reach the renderer.
-- **A dynamic region** (an `if`, a `for`, a `when` of a tree) is a `watch` block that creates and destroys instances.
+- **A dynamic region** (an `if`, a `for`, a `when` in a list of elements) is a `watch` block that creates and destroys instances.
 - **No virtual DOM**, no code for the DOM generated by the compiler, no template language.
 - **The platform files in a standalone `main.js`**: `fa build` writes one file that uses no other, and the compiler has no JavaScript parser. The names a file exports are known from the contract, so its text can be wrapped in a function that returns them. The runtime's `// @fa-helper <name> deps: <helpers>` convention (`collect_helpers`) does the same for the helpers; whether it can be reused was not checked in the code.
-- **Before the lowering**: a write through a `use` alias of a `state` value notifies nothing on every engine (journal, 2026-12-02), which a bound property would meet.
+- **An instance owns its cells and its nodes together.** Since 2026-12-28, an observer [can't outlive the places that it reads](decisions.md#an-observer-reads-places-so-it-cannot-outlive-them) (`REA006`), so a function that declares `state` values and returns can't stand for an instance.
+- **The order**: `if` and `for` in lists, then components rendered to a value, then updates, then the DOM and the `renderer` field. The [task](tasks/Implement%20components.md) details it.
+- **To check first**: a write through a `use` alias of a `state` value notifies nothing on every engine (journal, 2026-12-02), which a bound property would meet.
 
 ## 6. Which renderers
 
@@ -241,11 +339,13 @@ Two designs were studied and set aside. They are kept here in case a need outsid
 | Own drawing on a 2D engine | Flutter, Avalonia, Compose Multiplatform | one | the native renderer |
 | The system's webview | Tauri | none more | first |
 
-The order:
+The order. A target can have several renderers (§3.13), so it says what is written first, not what is possible. The renderers that give a value (HTML, plain text) come before all of them.
 
 1. **The DOM renderer**, needed for the web in any case.
 2. **Windows, macOS, Linux, iOS and Android through the system's webview**, with that same renderer: the interface is Fa compiled to wasm (still through LLVM) or to JavaScript, the core of the application is native Fa. Text, input and accessibility are solved there. It is the position of `documentation/README.md`. The known weak point is WebKitGTK on Linux. (From what the lead knows of Tauri 2, not checked again.)
-3. **A drawn renderer**, when an application needs it (graphics performance, no webview). The components don't change: this is what the abstract vocabulary is for. A host of native widgets (UIKit, AppKit) stays possible later behind the same contract.
+3. **A drawn renderer**, when an application needs it (graphics performance, no webview). The components don't change: this is what the abstract vocabulary is for. A host of native widgets (UIKit, AppKit) stays possible behind the same contract.
+
+On iOS, the default renderer is UIKit once it exists. The DOM renderer in the webview of the system is then another choice for the same target.
 
 The stack for the drawn renderer, every part behind a C interface:
 
@@ -293,12 +393,16 @@ To take:
 
 | Question | Note |
 | --- | --- |
-| How an application starts | What displays the root of a tree, and what makes a tree "displayed" for its `mount` blocks: an entry point that is a component, or a function of the prelude. The next thing to specify: nothing runs without it. |
+| The names in `std` | Where the vocabulary (`Column`, `Text`) and the renderers that give a value (`html`, `plainText`) are. They are Fa files, and nothing in `std` is written in Fa today: say how the compiler finds them. |
+| A renderer in a package | How a package says which primitives of the vocabulary it implements, when its files are not next to them. |
+| A missing primitive behind `Element` | The error is easy when the component of an element is known. An `Element` hides it: say where the error stands. |
+| Text mixed with elements | The one thing tags do better. Proposed by the lead: `children: Array<String \| Element>`, as in `Paragraph { children = ["Hello ", Bold { … }] }`. What a string becomes for a renderer that displays is not specified. |
+| The page of an application on `web` | What `fa build` writes beside `main.js`. |
 | A reference to an element | For what a property or an event can't say. |
 | The choice of a renderer at run time | Left out of the first version. |
 | The vocabulary itself | Which primitives, which properties; "author, then platform, then default". |
-| The test renderer and the test driver | A renderer that gives a text tree, on every target; the operations of §7. |
-| Prerendering at build time | Which target runs it; whether the compile-time interpreter can. |
+| The test renderer and the test driver | The renderers that give a value test the first tree. Updates need a renderer that prints each operation, on every engine; then the operations of §7. |
+| Prerendering at build time | `html.render` gives the page. How the DOM renderer then takes over the elements that exist, and whether the compile-time interpreter can run it. |
 | Hot reloading | The documentation says reactive state survives a reload; what happens to instances is not specified. |
 | The native contract beyond C types | The limits of 3.11. |
 | The effects of an instance's `watch` blocks | Creating an instance runs its blocks once, so the creating code has their effects ("A function has the effects of the `watch` blocks it declares", `design/decisions.md`); whether a component writes them or they are inferred is decided with components. |

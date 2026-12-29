@@ -49,7 +49,9 @@ class PageElement {
 	toString() {
 		const { display, flexDirection, ...style } = this.style;
 		const attributes = Object.entries({ ...style, value: this.value, href: this.href });
-		const written = attributes.filter(([, value]) => value).map(([name, value]) => ` ${name}=${value}`);
+		const written = attributes
+			.filter(([, value]) => value)
+			.map(([name, value]) => ` ${name}=${value}`);
 		return `<${this.tag}${written.join("")}>${this.nodes.join("")}</${this.tag}>`;
 	}
 
@@ -68,7 +70,10 @@ globalThis.document = {
 
 const all = (tag) => [...document.body.all()].filter((element) => element.tag === tag);
 const show = () => console.log(document.body.nodes.join(""));
-const click = (text) => all("button").find((button) => button.textContent === text).onclick();
+const click = (text) =>
+	all("button")
+		.find((button) => button.textContent === text)
+		.onclick();
 const press = (key) => all("input")[0].onkeydown({ key });
 const leave = (persisted) => listeners.pagehide({ persisted });
 const write = (text) => {

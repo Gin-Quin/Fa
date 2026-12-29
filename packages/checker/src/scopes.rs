@@ -276,6 +276,8 @@ pub struct Body<'tree> {
 	pub(crate) setters: HashMap<LocalId, LocalId>,
 	/// The mutable properties that the code in progress has changed.
 	pub(crate) changed_properties: Vec<LocalId>,
+	/// The code in progress took a task out of its place, and this task can display components.
+	pub(crate) ends_task: bool,
 	/// The one whose place receives its value.
 	pub(crate) set_property: Option<LocalId>,
 	/// The functions captured by each local function.
@@ -364,6 +366,7 @@ impl<'tree> Body<'tree> {
 			derived: BTreeMap::new(),
 			setters: HashMap::default(),
 			changed_properties: Vec::new(),
+			ends_task: false,
 			set_property: None,
 			captured_functions: HashMap::default(),
 			literal_parts: LiteralParts::default(),

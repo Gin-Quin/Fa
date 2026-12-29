@@ -536,6 +536,11 @@ impl<'tree> Checker<'tree> {
 		if change == Change::Cancel {
 			return self.cancel_change(body, local, path, span);
 		}
+		if !matches!(change, Change::RetainItems | Change::Capacity)
+			&& let Some(ty) = self.place_type(body, local, path)
+		{
+			body.ends_task |= self.can_display(ty);
+		}
 		let (root, paths) = body.expand_paths(&self.types, local, path);
 		// The enclosing body knows this alias, and more precisely than its copy.
 		let alias = local != root && body.local(local)?.capture_from.is_some();

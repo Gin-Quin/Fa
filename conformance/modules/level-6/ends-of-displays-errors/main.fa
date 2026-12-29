@@ -1,0 +1,127 @@
+-- The end of the task of a display runs the cleanup functions of its components, which can change any module value. The
+-- code around it can't go on with what it read there before.
+use { trace } = folder
+use { Text } = std.ui
+
+state names = ["a", "b"]
+
+function leave = (): Void mutates names => {
+	names = ["c"]
+}
+
+component Guard = {
+	mount { () => leave() }
+	render { Text { value = "guard" } }
+}
+
+type Holder = { task: Task<Void>? }
+
+function open = (): Task<Void> => start trace.render(Guard {})
+
+function stop = (task: Task<Void>): Void => {
+	task.cancel()
+}
+
+function close = (holder: Holder): Void mutates holder.task => {
+	holder.task = none
+}
+
+function show = (texts: Array<String>, action: () => Void): Void => {
+	for text in texts {
+		action()
+		console.log(text)
+	}
+}
+
+function showAll = (texts: Array<String>, _task: Task<Void>): Void => console.log("{texts}")
+
+async function inLoop = (task: Task<Void>): Void => {
+	for name in names {
+		task.cancel() -- error: E-LOOP-4
+		console.log(name)
+	}
+}
+
+async function cleared = (): Void => {
+	mutable tasks = [open()]
+	if names.length > 1 {
+		use first = names[1]
+		tasks.clear()
+		console.log(first) -- error: REF001
+	}
+}
+
+async function ofBlock = (tasks: Array<Task<Void>>): Void mutates tasks => {
+	if names.length > 1 {
+		do { let _task = tasks.pop() }
+		console.log(names[1]) -- error: E-ERR-3
+	}
+}
+
+async function ofRounds = (tasks: Array<Task<Void>>): Void mutates tasks => {
+	if names.length > 1 {
+		while let _task = tasks.pop() {}
+		console.log(names[1]) -- error: E-ERR-3
+	}
+}
+
+async function ofValue = (tasks: Array<Task<Void>>): Void mutates tasks => {
+	if names.length > 1 {
+		console.log("{[tasks.pop()].length}")
+		console.log(names[1]) -- error: E-ERR-3
+	}
+}
+
+async function ofCallee = (): Void => {
+	let task = open()
+	if names.length > 1 {
+		stop(task)
+		console.log(names[1]) -- error: E-ERR-3
+	}
+}
+
+async function ofField = (): Void => {
+	mutable holder = Holder { task = open() }
+	if names.length > 1 {
+		close(holder)
+		console.log(names[1]) -- error: E-ERR-3
+	}
+}
+
+async function afterBreak = (): Void => {
+	loop {
+		let _task = open()
+		await Task.yield()
+		if names.length > 1 { break }
+	}
+	console.log(names[1]) -- error: E-ERR-3
+}
+
+async function afterFailure = (): Void => {
+	if names.length > 1 {
+		do {
+			let _task = open()
+			console.log(names[7])
+		} catch _error => console.log(names[1]) -- error: E-ERR-3
+	}
+}
+
+async function given = (): Void => {
+	let task = open()
+	show(names, () => task.cancel()) -- error: REF013
+	showAll(names, open())           -- error: REF013
+}
+
+export async function = () => do {
+	mutable tasks: Array<Task<Void>> = []
+	await inLoop(open())
+	await cleared()
+	await ofBlock(tasks)
+	await ofRounds(tasks)
+	await ofValue(tasks)
+	await ofCallee()
+	await ofField()
+	await afterBreak()
+	await afterFailure()
+	await given()
+}

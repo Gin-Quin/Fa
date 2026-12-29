@@ -1,0 +1,20 @@
+use { events } = folder
+
+export namespace = {
+	function create = (element: Integer) => console.log("{element} = Button")
+
+	function text = (element: Integer, text: String) => {
+		console.log("{element}.text = {text}")
+		events.name(element, text)
+	}
+
+	function onClick = (element: Integer, onClick: () => Void) => {
+		console.log("{element}.onClick")
+		events.keep(element, onClick)
+	}
+
+	function destroy = (element: Integer) => {
+		console.log("destroy {element}")
+		events.forget(element)
+	}
+}

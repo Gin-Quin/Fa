@@ -564,6 +564,12 @@ pub fn holds_function_type(tree: &TypedSyntaxTree, index: usize) -> bool {
 			.any(|child| holds_function_type(tree, child))
 }
 
+/// Whether the code starts a task.
+pub fn starts_task(tree: &TypedSyntaxTree, index: usize) -> bool {
+	let node = node(tree, index);
+	matches!(node, Node::Start { .. }) || node.children().any(|child| starts_task(tree, child))
+}
+
 /// The names that the parameters of a lambda declare.
 pub fn lambda_names(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 	let Node::ArrowFunction { signature, .. } = node(tree, ungrouped(tree, index)) else {

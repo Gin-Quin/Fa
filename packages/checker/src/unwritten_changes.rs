@@ -25,8 +25,12 @@ struct Unwritten<'tree> {
 	components: HashSet<&'tree str>,
 	/// What runs event handlers: `@render` and its like, and the properties that hold a function.
 	handlers: HashSet<&'tree str>,
-	/// The names of the types that hold a function.
+	/// The names of the types and of the module values that hold a function. A renderer keeps there
+	/// the handlers that it receives.
 	functions: HashSet<&'tree str>,
+	/// The names of the types and of the module values that hold a task. Its end can be that of a
+	/// display, which runs the cleanup functions of the components.
+	tasks: HashSet<&'tree str>,
 }
 
 /// The functions that make such a change, or that name one of them through any number of others.
@@ -86,7 +90,8 @@ impl<'tree> Unwritten<'tree> {
 			private: HashSet::default(),
 			components: HashSet::default(),
 			handlers: syntax::RENDERERS.into_iter().collect(),
-			functions: function_types(tree, &text),
+			functions: names_of(tree, &text, syntax::holds_function_type),
+			tasks: HashSet::default(),
 		};
 		let files = (0..tree.nodes.len()).map(|index| syntax::module(tree, index));
 		for &index in files.flatten() {
@@ -112,6 +117,14 @@ impl<'tree> Unwritten<'tree> {
 				}
 			}
 		}
+		if !found.components.is_empty() {
+			let holds = |tree: &TypedSyntaxTree, index: usize| {
+				let mut names = syntax::every_name(tree, index).into_iter();
+				syntax::starts_task(tree, index) || names.any(|name| text(name) == "Task")
+			};
+			found.tasks = names_of(tree, &text, holds);
+			found.tasks.insert("Task");
+		}
 		found
 	}
 
@@ -127,7 +140,7 @@ impl<'tree> Unwritten<'tree> {
 			|| names.any(|name| self.functions.contains(text(name)))
 	}
 
-	/// Whether the function creates an instance, or calls a handler that it received.
+	/// Whether the function creates an instance, calls a handler that it received, or can end a task.
 	fn runs_handlers(
 		&self,
 		tree: &TypedSyntaxTree,
@@ -144,14 +157,19 @@ impl<'tree> Unwritten<'tree> {
 			let receives = parameters.any(|&index| self.is_function_type(tree, index, &text));
 			Some(gives_elements && receives)
 		};
-		names.iter().any(|name| self.handlers.contains(name)) || receives_handlers() == Some(true)
+		let sets = [&self.handlers, &self.functions, &self.tasks];
+		let is_run = |name: &&str| sets.iter().any(|set| set.contains(name));
+		names.iter().any(is_run)
+			|| !self.tasks.is_empty() && syntax::starts_task(tree, function)
+			|| receives_handlers() == Some(true)
 	}
 }
 
-/// The names of the types that hold a function, through any number of others.
-fn function_types<'tree>(
+/// The names of the types and of the module values that hold something, through any number of others.
+fn names_of<'tree>(
 	tree: &'tree TypedSyntaxTree,
 	text: impl Fn(Name) -> &'tree str,
+	holds: impl Fn(&TypedSyntaxTree, usize) -> bool,
 ) -> HashSet<&'tree str> {
 	let mut found = HashSet::default();
 	let mut unknown = Vec::new();
@@ -161,10 +179,17 @@ fn function_types<'tree>(
 		{
 			let name = syntax::block_declaration(tree, index).or(syntax::export(tree, index));
 			let name = text(name.expect("a type has a name"));
-			if syntax::holds_function_type(tree, *expression) {
+			if holds(tree, *expression) {
 				found.insert(name);
 			}
 			unknown.push((name, syntax::every_name(tree, *expression)));
+		}
+		if let Node::Mutable { name, .. } | Node::State { name, .. } = syntax::node(tree, index) {
+			let name = text(*name);
+			if holds(tree, index) {
+				found.insert(name);
+			}
+			unknown.push((name, syntax::every_name(tree, index)));
 		}
 		let aliases = syntax::aliases(tree, index).into_iter();
 		unknown.extend(aliases.map(|(alias, sources)| (text(alias), sources)));

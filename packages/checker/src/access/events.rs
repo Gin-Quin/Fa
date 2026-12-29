@@ -7,9 +7,9 @@ use fa_parser::SourceSpan;
 
 use super::Effect;
 use crate::check::Checker;
-use crate::checked::LocalId;
+use crate::checked::{LocalId, Type};
 use crate::codes;
-use crate::scopes::Body;
+use crate::scopes::{Body, LocalState};
 use crate::values::Value;
 
 impl<'tree> Checker<'tree> {
@@ -17,7 +17,7 @@ impl<'tree> Checker<'tree> {
 	/// a component declares.
 	pub(crate) fn events_run(
 		&mut self,
-		body: &mut Body<'tree>,
+		body: &mut Body,
 		arguments: &[Value],
 		span: SourceSpan,
 	) -> Option<()> {
@@ -47,5 +47,68 @@ impl<'tree> Checker<'tree> {
 			self.forget(body, local, span)?;
 		}
 		self.cover_effect(body, Effect::events(), span)
+	}
+
+	/// Whether the end of this value can end a display. The cleanup functions of its components run
+	/// then, and change what an event handler can.
+	pub(crate) fn can_display(&self, ty: Type) -> bool {
+		self.components.display.is_some() && self.types.holds_task(ty)
+	}
+
+	pub(crate) fn task_ends(&mut self, body: &mut Body, ty: Type, span: SourceSpan) -> Option<()> {
+		match self.can_display(ty) {
+			true => self.events_run(body, &[], span),
+			false => Some(()),
+		}
+	}
+
+	/// The end of a call or of a statement that took a task out of its place.
+	pub(crate) fn replaced_end(&mut self, body: &mut Body, span: SourceSpan) -> Option<()> {
+		match std::mem::take(&mut body.ends_task) {
+			true => self.events_run(body, &[], span),
+			false => Some(()),
+		}
+	}
+
+	/// The locals of the body from this position end, except those that name a place of another one.
+	pub(crate) fn locals_end(
+		&mut self,
+		body: &mut Body,
+		first: usize,
+		span: SourceSpan,
+	) -> Option<()> {
+		self.replaced_end(body, span)?;
+		self.some_end(body, first, |_| true, span)
+	}
+
+	/// The end of a statement, which held values in locals without a name.
+	pub(crate) fn temporaries_end(
+		&mut self,
+		body: &mut Body,
+		first: usize,
+		span: SourceSpan,
+	) -> Option<()> {
+		self.replaced_end(body, span)?;
+		self.some_end(body, first, |local| local.name.is_empty(), span)
+	}
+
+	fn some_end(
+		&mut self,
+		body: &mut Body,
+		first: usize,
+		ends: impl Fn(&LocalState) -> bool,
+		span: SourceSpan,
+	) -> Option<()> {
+		if self.components.display.is_none() {
+			return Some(());
+		}
+		let locals = body.locals[first..].iter().filter(|local| ends(local));
+		let owned = locals.filter(|local| local.capture_from.is_none() && local.item_of.is_none());
+		let ended =
+			(owned.filter_map(|local| local.value_type)).find(|&ty| self.types.holds_task(ty));
+		match ended {
+			Some(ty) => self.task_ends(body, ty, span),
+			None => Some(()),
+		}
 	}
 }

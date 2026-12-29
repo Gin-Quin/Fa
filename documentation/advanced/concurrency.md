@@ -210,8 +210,28 @@ A task uses:
 
 - the arguments of the started call,
 - the local values a `start do` block uses,
-- the module-level values in the effects of the started function (`mutates people.size`), or of the `start do` block: a block's effects are effects of the function that starts it, which declares them like the effects of a function it starts (`mutates completed` for a block doing `completed += 1`),
 - its [requirements](/advanced/requirements#requirements-and-concurrency).
+
+The effects of a `start do` block are effects of the function that starts it, which declares them like the effects of a function it starts (`mutates completed` for a block doing `completed += 1`).
+
+**Module-level values are shared.** Tasks take turns, and each one reads the present value. So the code around a task can use the module-level values that the task changes, and several tasks can change the same one:
+
+```fa
+state loaded = 0
+
+async function load = (name: String) mutates loaded => {
+	await fetchPage(name)
+	loaded += 1
+}
+
+async function loadAll = () mutates loaded => {
+	let first = start load("home")
+	let second = start load("about")
+	console.log(loaded) -- valid: no task has run yet
+	await first
+	await second
+}
+```
 
 **Thread-safe values are the exception**: the methods of a `Mutex`, an atomic or a `Channel` don't declare `mutates self`, so several tasks can use the same one at once (see [thread safety](#thread-safety-and-synchronization)).
 

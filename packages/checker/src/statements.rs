@@ -59,12 +59,22 @@ pub fn function_body<'tree>(
 	index: usize,
 	wants: Wants,
 ) -> Option<BlockValue> {
-	if let View::Block(statements) = syntax::view(checker.tree, index) {
-		let span = checker.span(index);
-		return checker.nested(span, 1, |checker| {
+	let block = match syntax::view(checker.tree, index) {
+		View::Block(statements) => checker.nested(checker.span(index), 1, |checker| {
 			statements_of(checker, body, statements, wants)
-		});
-	}
+		}),
+		_ => expression_body(checker, body, index, wants),
+	}?;
+	checker.locals_end(body, 0, checker.span(index))?;
+	Some(block)
+}
+
+fn expression_body<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	index: usize,
+	wants: Wants,
+) -> Option<BlockValue> {
 	// `() => count += 1` gives no value.
 	let is_assignment = matches!(syntax::view(checker.tree, index), View::Assignment { .. });
 	let wants = match is_assignment && wants == Wants::Any {
@@ -161,9 +171,11 @@ pub fn branch<'tree>(
 	wants: Wants,
 	binding: Option<Binding>,
 ) -> Option<BlockValue> {
+	let first = body.locals.len();
 	body.open_scope();
 	let block = branch_body(checker, body, index, wants, binding);
 	body.close_scope();
+	checker.locals_end(body, first, checker.span(index))?;
 	block
 }
 
@@ -293,6 +305,17 @@ pub(crate) fn run<'tree>(
 	if !block.effects.completes {
 		return dead_code(body, |body| statement(checker, body, index));
 	}
+	let first = body.locals.len();
+	run_statement(checker, body, index, block)
+		&& (checker.temporaries_end(body, first, checker.span(index))).is_some()
+}
+
+fn run_statement<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	index: usize,
+	block: &mut BlockValue,
+) -> bool {
 	if let View::Destructuring {
 		try_span,
 		kind,
@@ -464,6 +487,7 @@ fn expression_statement<'tree>(
 	index: usize,
 ) -> Checked {
 	let value = checker.value(body, index, Wants::Discard)?;
+	checker.task_ends(body, value.value_type(), value.span())?;
 	if !value.effects.has_effect {
 		checker.warning(
 			codes::DROPPED_VALUE,
@@ -842,6 +866,7 @@ fn loop_pass<'tree>(
 ) -> Option<Pass> {
 	let found = checker.loops.found.entry(loop_body).or_default();
 	found.apply(&mut body.facts);
+	let first = body.locals.len();
 	// The places that the loop declares are new ones at each round.
 	let watched = checker.loops.watched.iter();
 	let watched = watched.filter(|write| body.local(write.source).is_some());
@@ -873,9 +898,11 @@ fn loop_pass<'tree>(
 	let block = block(checker, body, loop_body, repetition.wants());
 	let jumps = std::mem::replace(&mut body.jumps, enclosing)?;
 	body.rejoin(jumps.continues);
+	checker.locals_end(body, first, checker.span(loop_body))?;
 	repetition.advance(checker, &mut body.facts, &mut exit)?;
 	let back = std::mem::replace(&mut body.facts, exit);
 	body.rejoin(jumps.breaks);
+	checker.locals_end(body, first, checker.span(loop_body))?;
 	let found = checker.loops.found.get_mut(&loop_body)?;
 	checker.loops.changed |= found.update(&start, &back);
 	if checker.loops.is_rehearsal()

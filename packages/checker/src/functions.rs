@@ -1164,6 +1164,7 @@ impl<'tree> Checker<'tree> {
 	/// it changed. It is apart from `call`, which calls that nest repeat on the stack.
 	fn after_call(&mut self, body: &mut Body<'tree>, value: Value, known: usize) -> Option<Value> {
 		let value = if self.components.display.is_some() {
+			self.replaced_end(body, value.span())?;
 			self.placed_elements(body, value)?
 		} else {
 			value

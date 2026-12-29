@@ -227,6 +227,9 @@ impl<'tree> Checker<'tree> {
 			body.access.interface.changes.push(effect);
 			return Some(());
 		}
+		if (body.access.interface.changes.iter()).any(|effect| effect.allows(&actual)) {
+			return Some(());
+		}
 		let (code, message) = if actual.invalidates {
 			(
 				codes::INVALIDATION_NOT_COVERED,

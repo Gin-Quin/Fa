@@ -1,5 +1,4 @@
--- A call that stores a task in an argument or in its receiver keeps the module values that the task
--- changes, until the holder ends.
+-- The code around the value that holds a task uses the module values that the task changes.
 mutable total = 0
 async function increment = () mutates total => { total += 1 }
 function add = (tasks: Array<Task<Void>>): Void mutates tasks, total => {
@@ -13,14 +12,14 @@ type Group = {
 async function keptInArgument = () mutates total => {
 	mutable tasks: Array<Task<Void>> = []
 	add(tasks)
-	console.log(total) -- error: REF013
-	total = 3          -- error: REF013
+	console.log(total)
+	total = 3
 }
 
 async function keptInReceiver = () mutates total => {
 	mutable group = Group { tasks = [] }
 	group.spawn()
-	console.log(total) -- error: REF013
+	console.log(total)
 }
 
 async function moved = () mutates total => {
@@ -30,5 +29,14 @@ async function moved = () mutates total => {
 		group.spawn()
 		kept.push(group)
 	}
-	console.log(total) -- error: REF013
+	console.log(total)
 }
+
+await keptInArgument()
+await keptInReceiver()
+await moved()
+console.log(total)
+-- prints: 0
+-- prints: 3
+-- prints: 3
+-- prints: 3

@@ -1,0 +1,102 @@
+-- Each display has its own instances, and all of them share the values of the modules.
+use { trace } = folder
+use { Button } = std.ui
+
+state shared = 0
+
+mutable windows: Map<String, Task<Void>> = []
+
+function open = (name: String) mutates windows => {
+	let window = start trace.render(Window { name })
+	windows[name] = window
+}
+
+function close = (name: String): Void => do {
+	windows.delete(name)
+}
+
+component Window = {
+	property name: String
+
+	state own = 0
+
+	mount {
+		() => {
+			console.log("{name} leaves")
+		}
+	}
+
+	render {
+		Button {
+			text = "{name} {own} {shared}"
+			onClick = () => {
+				own += 1
+				shared += 10
+				if name == "c" { close("b") }
+			}
+		}
+	}
+}
+
+async function rest = (): Void => {
+	await Task.yield()
+	await Task.yield()
+}
+
+export async function = () => do {
+	for name in ["a", "b", "c"] { open(name) }
+	await rest()
+	for text in ["a 0 0", "b 0 10", "c 0 20", "a 1 30"] {
+		console.log("-- click on {text}")
+		trace.events.click(text)
+		await rest()
+	}
+	console.log("-- the first one closes, and opens again")
+	close("a")
+	open("a")
+	await rest()
+	console.log("-- the end")
+	windows.clear()
+	console.log("{windows.size} {shared}")
+}
+-- prints: 3 = Button
+-- prints: 3.text = a 0 0
+-- prints: 3.onClick
+-- prints: display 3
+-- prints: 6 = Button
+-- prints: 6.text = b 0 0
+-- prints: 6.onClick
+-- prints: display 6
+-- prints: 9 = Button
+-- prints: 9.text = c 0 0
+-- prints: 9.onClick
+-- prints: display 9
+-- prints: -- click on a 0 0
+-- prints: 3.text = a 1 10
+-- prints: 6.text = b 0 10
+-- prints: 9.text = c 0 10
+-- prints: -- click on b 0 10
+-- prints: 3.text = a 1 20
+-- prints: 6.text = b 1 20
+-- prints: 9.text = c 0 20
+-- prints: -- click on c 0 20
+-- prints: b leaves
+-- prints: destroy 6
+-- prints: 3.text = a 1 30
+-- prints: 9.text = c 1 30
+-- prints: -- click on a 1 30
+-- prints: 3.text = a 2 40
+-- prints: 9.text = c 1 40
+-- prints: -- the first one closes, and opens again
+-- prints: a leaves
+-- prints: destroy 3
+-- prints: 12 = Button
+-- prints: 12.text = a 0 40
+-- prints: 12.onClick
+-- prints: display 12
+-- prints: -- the end
+-- prints: c leaves
+-- prints: destroy 9
+-- prints: a leaves
+-- prints: destroy 12
+-- prints: 0 40

@@ -12,11 +12,11 @@ export namespace = {
 	function keepValue = (given: (value: Integer) => Void) mutates set => set = given
 
 	-- the person writes this number
-	function write = (value: Integer) => {
+	function write = (number: Integer) => {
 		let present = change
-		if present != none { present(value) }
+		if present != none { present(number) }
 		let presentSet = set
-		if presentSet != none { presentSet(value) }
+		if presentSet != none { presentSet(number) }
 	}
 
 	function written = (value: Integer): String => {

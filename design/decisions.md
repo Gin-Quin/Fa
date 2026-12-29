@@ -292,7 +292,7 @@ A constant can live for the program. A computed temporary needs an owner that ou
 
 Lead, 2026-12-27 and 2026-12-28:
 
-- Two pending tasks can read the same place. When one of them changes it, the second start is refused (`REF013`), even if the turns would give a fixed order today. An `await` added later to a callee would change this order without any error. Changes made by name to a module value are the exception, since each turn reads the current value.
+- Two pending tasks can read the same place. When one of them changes it, the second start is refused (`REF013`), even if the turns would give a fixed order today. An `await` added later to a callee would change this order without any error. The module values that a task names itself are the exception, since each turn reads the current value.
 - A literal gets no exception as an argument (`CONC018`). Otherwise the same call would be accepted or refused according to how its argument is written.
 - An error of a `start` leaves the variables of the caller as they were and destroys the values made for the call. This is what an ordinary call does.
 - A failure that a parameter does not declare crosses the callee and arrives where the function was given. A task has no call to cross, so a function that can fail is refused when a task could call it (`E-ERR-3`).

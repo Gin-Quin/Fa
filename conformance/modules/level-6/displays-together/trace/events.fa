@@ -1,0 +1,23 @@
+mutable handlers: Map<Integer, () => Void> = []
+
+mutable names: Map<String, Integer> = []
+
+export namespace = {
+	function name = (element: Integer, name: String) mutates names => {
+		names[name] = element
+	}
+
+	function keep = (element: Integer, handler: () => Void) mutates handlers => {
+		handlers[element] = handler
+	}
+
+	function forget = (element: Integer) mutates handlers => {
+		handlers.delete(element)
+	}
+
+	-- the person clicks on the button with this text
+	function click = (name: String) => do {
+		let handler = handlers.get(names.get(name) ?? 0)
+		if handler != none { handler() }
+	}
+}

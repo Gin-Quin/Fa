@@ -394,6 +394,7 @@ impl<'tree> Checker<'tree> {
 			errors: Type::Never,
 			failures: Box::default(),
 		};
+		let declared = body.locals.len();
 		let (mut first, errors, failures) = self.covered(body, cover, |checker, body| {
 			statements::expression_block(checker, body, left, wants)
 		})?;
@@ -410,6 +411,7 @@ impl<'tree> Checker<'tree> {
 			return Some(first.into_value(span));
 		};
 		let success = std::mem::replace(&mut body.facts, failures);
+		self.locals_end(body, declared, span)?;
 		let handled = self.handler(body, name, Some(errors), handler, wants);
 		body.facts.join(success);
 		let (error, mut second) = handled?;

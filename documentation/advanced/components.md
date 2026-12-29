@@ -857,11 +857,16 @@ export namespace = {
 
 The file of a primitive can keep a function that it receives until `destroy`, in a module-level value of the folder. Only the files of the renderer can do this: any other code that calls a function of the folder with a function or an element is an error, since the component could end first. `render.fa` itself is what the program calls.
 
-The program starts the display as any other task, and ends it with `cancel()`. Starting a second display before the end of the first one is an error (`REF013`).
+The program starts the display as any other task, and ends it with `cancel()`. A program can have several displays, which share the module-level values:
 
 ```fa
-let display = start trace.render(Page {})
+let first = start trace.render(Page {})
+let second = start trace.render(Page {})
+await Task.yield()
+first.cancel() -- the second one stays
 ```
+
+The end of a display runs the cleanups of its components, which can change module-level values. So in a program with a renderer that displays, the end of a task has the effect of an `await` on them: the code after it takes its references again, and checks their values again.
 
 ### Native targets
 

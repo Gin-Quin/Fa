@@ -1,0 +1,34 @@
+-- The tasks that change a module value take turns: each one sees the present value.
+type Counter = { count: Integer }
+mutable people = Counter { count = 0 }
+mutable names = ["a"]
+async function visit = (name: String) mutates people.count, names => {
+	for _ in 0..2 {
+		people.count += 1
+		names.push("{name}{people.count}")
+		await Task.yield()
+	}
+}
+
+async function read = () mutates people.count, names => {
+	let task = start visit("r")
+	console.log(people.count)
+	names.push("b")
+	people.count += 10
+	await task
+	console.log("{people.count} {names}")
+}
+
+async function twice = () mutates people.count, names => {
+	let first = start visit("x")
+	let second = start visit("y")
+	await first
+	await second
+	console.log("{people.count} {names}")
+}
+
+await read()
+await twice()
+-- prints: 0
+-- prints: 12 ["a", "b", "r11", "r12"]
+-- prints: 16 ["a", "b", "r11", "r12", "x13", "y14", "x15", "y16"]

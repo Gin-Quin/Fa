@@ -256,14 +256,6 @@ impl<'ir> Walk<'_, 'ir> {
 			self.detach(here, loans);
 			return Loans::new();
 		}
-		for (spot, _) in self.callee_changes(Callee::Function(start.function), &arguments) {
-			let loan = Loan::Place {
-				spot,
-				access: Access::Change,
-				by_name: true,
-			};
-			loans.insert(loan, here);
-		}
 		// This task is now the one to wait for.
 		loans.values_mut().for_each(|began| *began = here);
 		loans

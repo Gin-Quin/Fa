@@ -1,11 +1,15 @@
--- A task that two functions return to each other keeps the module value that it changes.
+-- Two functions return a task to each other, and one of them reads the module value that it changes.
 mutable total = 0
 async function increment = () mutates total => { total += 1 }
 function even = (count: Integer): Task<Void> =>
 	if count == 0 { start increment() } else { odd(count - 1) }
 function odd = (count: Integer): Task<Void> mutates total => {
 	let task = even(count)
-	console.log(total) -- error: REF013
+	console.log(total)
 	task
 }
 await odd(3) catch _ => {}
+-- prints: 0
+-- prints: 0
+-- prints: 0
+-- prints: 0

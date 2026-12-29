@@ -272,7 +272,7 @@ impl Access {
 			.iter()
 			.all(|ty| self.requirements.contains(ty))
 			&& (actual.changes.iter())
-				.all(|effect| self.changes.iter().any(|known| known.covers(effect)))
+				.all(|effect| self.changes.iter().any(|known| known.allows(effect)))
 	}
 
 	/// What a recursive function can change if a pass over its body finds this when each of
@@ -308,7 +308,7 @@ impl Access {
 	/// result is false if it also changes a value that its caller lends.
 	pub(crate) fn include_shared(&mut self, declared: &Self, actual: &Self) -> bool {
 		for effect in &actual.changes {
-			if declared.changes.iter().any(|known| known.covers(effect)) {
+			if declared.changes.iter().any(|known| known.allows(effect)) {
 				continue;
 			}
 			if matches!(effect.root, Root::Parameter(_)) {
@@ -435,10 +435,13 @@ impl Effect {
 		}
 	}
 
+	/// Whether code that expects this effect accepts the actual one. An event handler can change each
+	/// module value, but a signature that names one still says more.
+	fn allows(&self, actual: &Effect) -> bool {
+		self.root == Root::Events && matches!(actual.root, Root::Module(_)) || self.covers(actual)
+	}
+
 	fn covers(&self, actual: &Effect) -> bool {
-		if self.root == Root::Events && matches!(actual.root, Root::Module(_)) {
-			return true;
-		}
 		self.root == actual.root
 			&& self.path.len() <= actual.path.len()
 			&& (!actual.invalidates || self.invalidates || self.path.len() < actual.path.len())
@@ -524,7 +527,7 @@ impl<'tree> Checker<'tree> {
 		if source.changes.iter().any(|change| {
 			let above = self.owner_effect(target, change);
 			!target.changes.iter().any(|expected| {
-				expected.covers(change)
+				expected.allows(change)
 					|| above.as_ref().is_some_and(|above| expected.covers(above))
 			})
 		}) {

@@ -378,7 +378,7 @@ impl Writer<'_, '_> {
 			(Type::Selection(selection), Type::Selection(_)) => {
 				self.copy_bytes(source, target, VIEW_OFFSET);
 				let [source, target] = [source, target].map(|side| self.offset(side, VIEW_OFFSET));
-				let item = &selection.item;
+				let item = selection.item.unfold();
 				self.transfer(transfer, item, &source, item, &target)
 			}
 			(Type::Set(_) | Type::Map(_), _) if from == to => self.copy_table(from, source, target),

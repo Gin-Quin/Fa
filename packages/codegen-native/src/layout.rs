@@ -104,7 +104,7 @@ impl Layout {
 		if !has_views(item) {
 			return Self::scalar(SELECTED);
 		}
-		let view = Self::of(item);
+		let view = Self::of(item.unfold());
 		Self {
 			size: VIEW_OFFSET + view.size,
 			scalar: None,
@@ -145,7 +145,9 @@ pub fn stored(value_type: &Type) -> String {
 		Type::Set(_) | Type::Map(_) => "{ ptr, i64, i64, ptr }".into(),
 		// The code of a function and its environment.
 		Type::Function(_) => "{ ptr, ptr }".into(),
-		Type::Selection(selection) => format!("{{ {SELECTED}, {} }}", stored(&selection.item)),
+		Type::Selection(selection) => {
+			format!("{{ {SELECTED}, {} }}", stored(selection.item.unfold()))
+		}
 		Type::Record(fields) => {
 			let parts = fields.iter().map(|field| &field.value_type);
 			match Layout::structure(parts.clone()).size {
@@ -173,7 +175,10 @@ fn structure<'a>(parts: impl Iterator<Item = &'a Type>) -> String {
 
 /// Whether a reference to a value of this type can designate a part of a string or of an array.
 pub fn has_views(value_type: &Type) -> bool {
-	matches!(value_type, Type::String | Type::Array(..) | Type::Bytes)
+	matches!(
+		value_type.unfold(),
+		Type::String | Type::Array(..) | Type::Bytes
+	)
 }
 
 /// The offset of a field from the start of its record.

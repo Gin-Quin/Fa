@@ -50,8 +50,9 @@ impl<'a> Body<'_, 'a> {
 					let index = self.index(index)?;
 					self.writer.item(collection, &address, &index)
 				}
-				(PathStep::View(bounds), Type::Array(..) | Type::Bytes) => {
-					self.view(&address, selected, bounds.each_ref())?
+				(PathStep::View(bounds), array @ (Type::Array(..) | Type::Bytes)) => {
+					let view = self.view(&address, array, bounds.each_ref())?;
+					self.writer.enclose(selected, view)
 				}
 				(PathStep::View(bounds), Type::String) => {
 					self.text_view(&address, selected, bounds.each_ref())?

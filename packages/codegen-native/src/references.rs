@@ -29,7 +29,7 @@ pub struct Reference<'a> {
 enum Target<'a> {
 	/// The address of a storage and its type.
 	Place(Word, &'a Type),
-	/// The address of a value that its reader copies.
+	/// The address of the contents of a value that its reader copies.
 	View(Word),
 }
 
@@ -103,7 +103,10 @@ impl<'a> Body<'_, 'a> {
 	}
 
 	fn declare_reference(&mut self, local: LocalId, stored: &'a Type, can_view: bool) {
-		let view = can_view.then(|| self.writer.temporary(stored));
+		let view = can_view.then(|| {
+			let contents = self.writer.temporary(stored.unfold());
+			self.writer.enclose(stored, contents)
+		});
 		// The string of a view belongs to the reference.
 		if let (Some(slot), Type::String) = (&view, stored) {
 			self.writer.clear(slot, Layout::of(stored).size);
@@ -178,8 +181,9 @@ impl<'a> Body<'_, 'a> {
 		mut write: impl FnMut(&mut Self, Target<'a>) -> Result<()>,
 	) -> Result<()> {
 		if let Some(PathStep::View(_)) = place.path.last() {
-			let (view, _) = self.designate(place)?;
-			return write(self, Target::View(view));
+			let (view, stored) = self.designate(place)?;
+			let (_, contents) = self.writer.open(stored, &view);
+			return write(self, Target::View(contents));
 		}
 		let (address, stored) = self.designate(place)?;
 		let reference = self.references.get(&place.local);
@@ -191,21 +195,22 @@ impl<'a> Body<'_, 'a> {
 			(self.writer).result(BOOLEAN, format_args!("icmp eq {address}, {}", view.name));
 		self.choose(&is_view, |body, is_view| {
 			let target = match is_view {
-				true => Target::View(view.clone()),
+				true => Target::View(body.writer.open(stored, &view).1),
 				false => Target::Place(address.clone(), stored),
 			};
 			write(body, target)
 		})
 	}
 
-	/// Replaces the view of a reference by the one at an address.
+	/// Replaces the view of a reference by the contents at an address.
 	fn keep_view(&mut self, value_type: &Type, view: &Word, slot: &Word) -> Result<()> {
+		let (value_type, slot) = self.writer.open(value_type, slot);
 		let new = self.writer.temporary(value_type);
 		self.copy_view(value_type, view, &new)?;
 		if let Type::String = value_type {
-			self.writer.release(value_type, slot)?;
+			self.writer.release(value_type, &slot)?;
 		}
-		(self.writer).copy_bytes(&new, slot, Layout::of(value_type).size);
+		(self.writer).copy_bytes(&new, &slot, Layout::of(value_type).size);
 		Ok(())
 	}
 
@@ -269,7 +274,7 @@ impl<'a> Body<'_, 'a> {
 			Target::View(view) => {
 				body.writer.store(&Word::new(SELECTED, VIEW), target);
 				let target = body.writer.offset(target, VIEW_OFFSET);
-				body.copy_view(item, &view, &target)
+				body.copy_view(item.unfold(), &view, &target)
 			}
 		})
 	}

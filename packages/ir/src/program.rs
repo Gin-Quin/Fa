@@ -1075,17 +1075,16 @@ impl PathStep {
 				Some((record, record.value_type))
 			}
 			Self::View(_) => {
-				let value_type = current
-					.alternatives()
-					.iter()
-					.find(|ty| matches!(ty, Type::Array(..) | Type::Bytes | Type::String))?;
+				let sequence = current.alternatives().iter().find(|ty| {
+					matches!(ty.unfold(), Type::Array(..) | Type::Bytes | Type::String)
+				})?;
 				Some((
 					Record {
-						value_type,
+						value_type: sequence.unfold(),
 						fields: &[],
 						offset: 0,
 					},
-					value_type,
+					sequence,
 				))
 			}
 			Self::Index(_) => current.sequence().or_else(|| current.bytes()),

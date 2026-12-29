@@ -355,10 +355,12 @@ impl Writer<'_, '_> {
 			Capture::Place(stored) if ownership == Ownership::Mutable => {
 				let mut address = receive(Machine::Pointer);
 				// A view belongs to a function that can end before the task.
-				if let Type::Array(..) | Type::Bytes = stored {
-					let is_view = self.is_view(&address);
-					let view = self.temporary(stored);
-					self.copy_bytes(&address, &view, Layout::of(stored).size);
+				if let Type::Array(..) | Type::Bytes = stored.unfold() {
+					let (array, header) = self.open(stored, &address);
+					let is_view = self.is_view(&header);
+					let view = self.temporary(array);
+					self.copy_bytes(&header, &view, Layout::of(array).size);
+					let view = self.enclose(stored, view);
 					let place = format!("select {is_view}, {view}, {address}");
 					address = self.result(Machine::Pointer, place);
 				}

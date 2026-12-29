@@ -1,0 +1,51 @@
+-- A block follows a slice of an array whose items have the type of the whole, and a task works on it.
+type Nest = Array<Nest>
+state items: Nest = [[], [[]]]
+function count = (nest: Nest): Integer => 1 + nest.map((child) => count(child)).sum()
+function follow = (nest: Nest): Subscription => watch { console.log("follow {nest}") }
+async function grow = (nest: Nest) mutates nest[..] => {
+	await Task.yield()
+	for child in nest { child.push([]) }
+}
+derived rest = if items.length > 1 {
+	use part = items[1..]
+	count(part)
+} else {
+	0
+}
+watch { console.log("rest {rest}") }
+watch {
+	if items.length > 1 {
+		use part = items[1..]
+		console.log("part {part}")
+	}
+}
+await Task.yield()
+console.log("a deeper item")
+items[1] = [[[]]]
+await Task.yield()
+console.log("a task")
+use part = items[1..]
+await grow(part)
+await Task.yield()
+console.log("given")
+let subscription = follow(part)
+part[0] = []
+await Task.yield()
+subscription.stop()
+items[1] = [[], []]
+-- prints: rest 3
+-- prints: part [[[]]]
+-- prints: a deeper item
+-- prints: rest 4
+-- prints: part [[[[]]]]
+-- prints: a task
+-- prints: rest 5
+-- prints: part [[[[]], []]]
+-- prints: given
+-- prints: follow [[[[]], []]]
+-- prints: rest 2
+-- prints: part [[]]
+-- prints: follow [[]]
+-- prints: rest 4
+-- prints: part [[[], []]]

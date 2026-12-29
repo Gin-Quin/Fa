@@ -1,0 +1,70 @@
+-- A slice of an array whose items have the type of the whole is a part of it: it is read, given,
+-- changed, returned and copied like any other slice.
+type Nest = Array<Nest>
+type Texts = Array<Texts | String>
+
+function count = (nest: Nest): Integer => 1 + nest.map((child) => count(child)).sum()
+function size = (nests: Array<Nest>): Integer => nests.length
+function grow = (nest: Nest) mutates nest[..] => {
+	for child in nest { child.push([]) }
+}
+function clear = (nest: Nest) mutates nest[..] => {
+	for i in 0..nest.length { nest[i] = [] }
+}
+function rest = (nest: Nest): Nest in nest
+	where nest.length > 0
+=> nest[1..]
+function first = (nest: Nest): Nest in nest
+	where nest.length > 0
+=> nest[0]
+function chosen = (nest: Nest, all: Boolean): Nest in nest
+	where nest.length > 0
+=> {
+	if all { return nest[..] }
+	return nest[0]
+}
+
+mutable items: Nest = [[], [[]], [[], [[]]]]
+use part = items[1..]
+console.log(part, part.length, count(part), size(part))
+grow(part)
+console.log(items)
+use inner = part[1..]
+console.log(inner)
+let kept = copy part
+clear(inner)
+console.log(items)
+console.log(kept, kept == part)
+
+items = [[[]], [[]], [[], [[]]]]
+use others = rest(items)
+console.log(others, others.length)
+use one = first(items)
+one.push([])
+console.log(one, items)
+for all in [true, false] {
+	use found = chosen(items, all)
+	console.log(found.length, found)
+}
+mutable use moved = items[..1]
+let before = copy moved
+reuse moved = items[2..]
+console.log(before, moved)
+
+let [head, ...tail] = copy items
+console.log(head, tail)
+let texts: Texts = ["a", ["b", ["c"]], "d"]
+use last = texts[1..]
+console.log(last)
+-- prints: [[[]], [[], [[]]]] 2 7 2
+-- prints: [[], [[], []], [[], [[]], []]]
+-- prints: [[[], [[]], []]]
+-- prints: [[], [[], []], []]
+-- prints: [[[], []], [[], [[]], []]] false
+-- prints: [[[]], [[], [[]]]] 2
+-- prints: [[], []] [[[], []], [[]], [[], [[]]]]
+-- prints: 3 [[[], []], [[]], [[], [[]]]]
+-- prints: 2 [[], []]
+-- prints: [[[], []]] [[[], [[]]]]
+-- prints: [[], []] [[[]], [[], [[]]]]
+-- prints: [["b", ["c"]], "d"]

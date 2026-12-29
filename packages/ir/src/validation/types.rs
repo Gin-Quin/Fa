@@ -689,7 +689,7 @@ impl Validator<'_, '_> {
 			}
 			Value::Slice(operands) => {
 				let [sequence, start, end] = operands.as_ref();
-				let given = self.operand(sequence);
+				let given = self.operand(sequence).map(|ty| ty.unfold().clone());
 				self.index(start, Rule::OperandTypes);
 				self.index(end, Rule::OperandTypes);
 				match given {

@@ -26,6 +26,16 @@ impl Writer<'_, '_> {
 		(value_type.unfold(), contents)
 	}
 
+	/// The address of a value whose contents stand in the frame, which is then its block.
+	pub fn enclose(&mut self, value_type: &Type, contents: Word) -> Word {
+		let Type::Recursive(_) = value_type else {
+			return contents;
+		};
+		let block = self.pointer_temporary();
+		self.store(&contents, &block);
+		block
+	}
+
 	/// Gives a new block to a place. It holds anything.
 	pub fn create_block(&mut self, value_type: &Type, target: &Word) -> Word {
 		let size = Word::new(WORD, Layout::of(value_type.unfold()).size);

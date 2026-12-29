@@ -246,7 +246,7 @@ The children of `defer_child` wait in another list of the runtime. The outermost
 A local reference is a slot that holds the address of a place. Reading or writing the reference uses that address, with the type of the place.
 
 - **Nothing.** An optional reference to nothing holds null and reads as `none`. When the place itself can hold `none`, it holds the address of a constant `none`, so that every read has a value.
-- **A view** has no place in its owner. The reference keeps it in a second slot and designates this slot. The view of an array is a [header](#arrays) without a block, and that of a string is a new text that the reference owns.
+- **A view** has no place in its owner. The reference keeps it in a second slot and designates this slot. The view of an array is a [header](#arrays) without a block, and that of a string is a new text that the reference owns. When the array [holds itself](../conformance/level-3/recursive/slices.fa), this header stands in the frame and its address takes the place of the block of the `Rec<n>`.
 
 A [selection](intermediate-representation.md#references-returned-by-a-function) carries the place through a return, in one integer:
 

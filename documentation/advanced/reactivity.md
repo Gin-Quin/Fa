@@ -61,7 +61,7 @@ Reactivity is fine-grained: a read depends on the path it reads.
 - Reading a whole value (iterating over it, interpolating it, copying it) depends on all of it. A pattern reads only the parts that it names: `let { x } = point` depends on `point.x`.
 - A write changes the path it writes and everything below it. Adding or removing elements also changes the length (or the size).
 
-So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a number, a string, a boolean, a member of an enumeration or `none` changes nothing when the current value is equal: over `0.0`, `-0.0` leaves `0.0`. A collection or an object is not compared: assigning one is always a change.
+So a `watch` block reading `numbers.length` does not run again when the value of an element changes, only when the length does. Assigning a number, a string, a boolean, a member of an enumeration or `none` changes nothing when the current value is equal: over `0.0`, `-0.0` leaves `0.0`. The same holds for a union of these, and for a member of a named union without data or whose data is one of these. A collection or an object is not compared, nor is a value of a union that can hold one: assigning one is always a change.
 
 Being reactive is a property of a place, not of a type: `state count = 0` is an `Integer`. What depends on where the value is used:
 
@@ -97,7 +97,7 @@ A `derived` value is computed when it is read, and is **always up to date**: rea
 
 A `derived` value declared in a `watch` block, in a `derived` value or in a function they call ends with that run: the block or value that runs reads what it read, so it runs again whenever one of those values changes, even when the `derived` value's result stays the same. To run a block only when a computed value changes, declare the `derived` value where it lives as long as the block.
 
-When a `derived` value runs again, its readers run again only if its result changed. Numbers, strings, booleans, members of enumerations and unions of these are compared. Any other result counts as a change, because comparing two collections would cost more than reading them.
+When a `derived` value runs again, its readers run again only if its result changed. The values that an assignment compares are compared here too. Any other result counts as a change, because comparing two collections would cost more than reading them.
 
 A `derived` value refers to the reactive values it reads. The other local values are copied when it is declared, like those of an [escaping closure](/functions/defining-functions#closures): it never sees a later change to them.
 

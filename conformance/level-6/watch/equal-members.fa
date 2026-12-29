@@ -1,0 +1,38 @@
+-- A member of a named union without data, or whose data is a number, a text or another such value, is
+-- compared when it is assigned. A union that can hold an object is not.
+type Route = Union { Home, User = Integer, Search = String }
+type Panel = Union { Closed, Open = Route }
+type Choice = Union { Nothing, Named = { name: String } }
+state route = Route.User(1)
+state panel = Panel.Open(Route.Home)
+state choice = Choice.Nothing
+state routes: Map<String, Route> = [("a", Route.Home)]
+derived isHome = route is Route.Home
+watch { console.log("route {route} {isHome}") }
+watch { console.log("panel {panel}") }
+watch { console.log("choice {choice}") }
+watch { console.log("routes {routes}") }
+await Task.yield()
+console.log("equal ones")
+route = Route.User(1)
+panel = Panel.Open(Route.Home)
+choice = Choice.Nothing
+routes["a"] = Route.Home
+await Task.yield()
+console.log("other ones")
+route = Route.User(2)
+panel = Panel.Open(Route.User(1))
+routes["a"] = Route.Search("x")
+await Task.yield()
+route = Route.Home
+-- prints: route Route.User(1) false
+-- prints: panel Panel.Open(Route.Home)
+-- prints: choice Choice.Nothing
+-- prints: routes [("a", Route.Home)]
+-- prints: equal ones
+-- prints: choice Choice.Nothing
+-- prints: other ones
+-- prints: route Route.User(2) false
+-- prints: panel Panel.Open(Route.User(1))
+-- prints: routes [("a", Route.Search("x"))]
+-- prints: route Route.Home true

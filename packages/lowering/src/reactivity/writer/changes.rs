@@ -7,15 +7,25 @@ use fa_ir::{
 
 use super::Writer;
 
+/// Whether an equal value changes nothing: a scalar, or a member of a named union whose data is
+/// one. To compare two collections or two objects would cost more than to read them.
+fn is_compared(ty: &Type) -> bool {
+	ty.alternatives().iter().all(|ty| match ty {
+		Type::Tagged(member) => member.data().is_none_or(is_compared),
+		ty => ty.is_scalar(),
+	})
+}
+
 impl Writer<'_> {
-	/// Stores the value, then tells it. A scalar equal to the one before changes nothing.
+	/// Stores the value, then tells it. One that is compared and equals the one before changes
+	/// nothing.
 	pub fn assign(&mut self, place: &Place, value: Value) {
 		let part = self.code.part(place);
 		let ty = place.value_type(self.code.function).expect("a valid place");
 		let is_empty = place.path.is_empty()
 			&& (self.known.as_ref()).is_some_and(|known| known.is_empty(place.local));
 		self.statements.extend(self.finalize.take());
-		if self.path(&part).is_none() || is_empty || !ty.is_scalar() {
+		if self.path(&part).is_none() || is_empty || !is_compared(ty) {
 			let place = place.clone();
 			self.statements.push(Statement::Assign { place, value });
 			return self.change(&part);
@@ -153,7 +163,7 @@ impl Writer<'_> {
 			};
 			let value = item.with([SourceStep::Field("1".into())]);
 			let ty = new.value_type(code.function).expect("a valid entry");
-			if !ty.is_scalar() {
+			if !is_compared(ty) {
 				return writer.change(&value);
 			}
 			let is_different = writer.differ(old, Operand::Place(new));

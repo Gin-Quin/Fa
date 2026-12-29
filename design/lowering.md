@@ -498,7 +498,7 @@ Each test of a file makes the module values again, for the same functions. So th
 | Tests `is none`, or the kind of a value | `present` |
 | Goes over a collection, or gives it to a built-in | The whole collection |
 
-**Changes.** An assignment of a number, a text, a Boolean or a choice between these compares first, and an equal value changes nothing. The code doesn't store it either, so that what a derived value computed from the one before stays right: `-0.0` equals `0.0`.
+**Changes.** An assignment of a number, a text, a Boolean, a choice between these or a member of a named union [whose data is one](../conformance/level-6/watch/equal-members.fa) compares first, and an equal value changes nothing. The code doesn't store it either, so that what a derived value computed from the one before stays right: `-0.0` equals `0.0`.
 
 | The code | It changes |
 | --- | --- |

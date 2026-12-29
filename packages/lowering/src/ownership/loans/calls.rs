@@ -38,7 +38,7 @@ impl<'ir> Walk<'_, 'ir> {
 				&mut loans,
 			);
 			let changed = self.changed(place, changes);
-			loans.extend(changed.map(|spot| (Loan::given(spot, change), here)));
+			loans.extend(changed.map(|(spot, _)| (Loan::given(spot, change), here)));
 		}
 		loans
 	}
@@ -169,11 +169,7 @@ impl<'ir> Walk<'_, 'ir> {
 			.value_type;
 		let mut loans = Loans::new();
 		for place in lent(argument) {
-			let given = place.value_type(self.code.function);
-			let is_same = given == Some(expected);
-			let is_lent_itself = !matches!(argument, Operand::Gather(_))
-				&& given.is_some_and(|given| given.alternatives().contains(expected));
-			if !is_same && !is_lent_itself {
+			if !self.code.is_lent_itself(argument, expected) {
 				self.refusals.push(Refusal {
 					problem: Problem::Converted,
 					point: here,
@@ -243,7 +239,7 @@ impl<'ir> Walk<'_, 'ir> {
 			self.detach(here, loans);
 			return Loans::new();
 		}
-		for spot in self.callee_changes(Callee::Function(start.function), &arguments) {
+		for (spot, _) in self.callee_changes(Callee::Function(start.function), &arguments) {
 			let loan = Loan::Place {
 				spot,
 				access: Access::Change,

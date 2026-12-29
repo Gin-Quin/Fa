@@ -80,7 +80,11 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					continue;
 				}
 				if self.code.is_changeable(spot.root) || self.code.module(spot.root).is_some() {
-					self.summary.changes.insert(spot.clone());
+					let known = self.summary.changes.entry(spot.clone());
+					let known = known.or_insert(Act::Change);
+					if act == Act::ChangeCopy {
+						*known = act;
+					}
 				}
 				self.changes.push((spot, point));
 			}

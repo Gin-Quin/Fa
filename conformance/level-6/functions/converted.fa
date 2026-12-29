@@ -1,0 +1,23 @@
+-- A function that doesn't wait gives the changes of a parameter of another type back before a block
+-- runs.
+type Counter = { label: String, state count: Integer }
+type Plain = { count: Integer }
+function grow = (plain: Plain) mutates plain => {
+	plain.count += 1
+}
+async function growLater = (plain: Plain) mutates plain => {
+	await Task.yield()
+	plain.count += 1
+}
+mutable counter = Counter { label = "a", count = 1 }
+mutable other = Counter { label = "b", count = 1 }
+derived double = counter.count * 2
+watch { console.log("double {double}") }
+grow(counter)
+console.log("double is {double}")
+await growLater(other) -- no block reads it
+console.log(other)
+-- prints: double 2
+-- prints: double is 4
+-- prints: double 4
+-- prints: { label = "b", count = 2 }

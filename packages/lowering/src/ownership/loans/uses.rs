@@ -13,11 +13,11 @@ use super::walk::{State, Walk};
 use super::{Access, Loan, Problem, Refusal};
 
 /// What a statement does with a place.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Act {
 	Read,
 	Change,
-	/// A variadic call that waits changes its own copy, which the place takes back at the end.
+	/// A call that waits changes its own copy, which the place takes back at the end.
 	ChangeCopy,
 	/// The local names another slice.
 	Rename,
@@ -39,19 +39,20 @@ pub(super) enum Changes {
 }
 
 impl Walk<'_, '_> {
-	pub fn changed(&self, place: &Place, changes: Changes) -> impl Iterator<Item = Spot> {
+	pub fn changed(&self, place: &Place, changes: Changes) -> impl Iterator<Item = (Spot, Act)> {
 		let lent = self.code.spot(place);
 		let parts = match changes {
 			Changes::None => Vec::new(),
-			Changes::All => vec![lent],
-			Changes::Item => vec![lent.content()],
+			Changes::All => vec![(lent, Act::Change)],
+			Changes::Item => vec![(lent.content(), Act::Change)],
 			Changes::Of(function, position) => {
 				let expected = &self.code.program.function(function).locals[position].value_type;
 				let given = self.code.given(place, expected);
 				let parameter = Root::Local(LocalId(position as u32));
 				let changes = self.summaries[function.index()].changes.iter();
-				let changes = changes.filter(|spot| spot.root == parameter);
-				let changes = changes.map(|spot| self.part(function, given.clone(), spot));
+				let changes = changes.filter(|(spot, _)| spot.root == parameter);
+				let changes =
+					changes.map(|(spot, &act)| (self.part(function, given.clone(), spot), act));
 				changes.collect()
 			}
 		};
@@ -210,14 +211,16 @@ impl Walk<'_, '_> {
 						Operand::Copy(place) => vec![place],
 						_ => lent(input),
 					};
-					let act = match input {
-						Operand::Gather(_) if self.waits(statement) => Act::ChangeCopy,
-						_ => Act::Change,
+					let act = match self.waits(statement) && code.is_converted(statement, position)
+					{
+						true => Act::ChangeCopy,
+						false => Act::Change,
 					};
 					for place in places {
 						add(place, Act::Read, Some(position));
 						let parts = self.changed(place, changes);
-						changed.extend(parts.map(|spot| (spot, act, Some(position))));
+						changed
+							.extend(parts.map(|(spot, own)| (spot, own.max(act), Some(position))));
 					}
 				}
 			}
@@ -232,15 +235,15 @@ impl Walk<'_, '_> {
 				self.captured(Some(&local.into()), None, &mut found);
 			}
 			let changes = self.callee_changes(callee, &arguments).into_iter();
-			found.extend(changes.map(|spot| (spot, Act::Change, None)));
+			found.extend(changes.map(|(spot, act)| (spot, act, None)));
 		}
 		found
 	}
 
-	/// Whether other code can run during the call of the statement.
+	/// Whether other code can run before the end of what the statement calls or starts.
 	fn waits(&self, statement: &Statement) -> bool {
 		let Some(call) = statement.call().filter(|call| !call.blocks) else {
-			return false;
+			return statement.start().is_some();
 		};
 		match call.callee {
 			Callee::Function(id) => self.code.program.function(id).is_async,
@@ -286,14 +289,14 @@ impl Walk<'_, '_> {
 			if let Operand::Borrow(place) = capture {
 				found.push((self.code.spot(place), Act::Read, input));
 				let changed = self.changed(place, Changes::Of(id, position));
-				found.extend(changed.map(|spot| (spot, Act::Change, input)));
+				found.extend(changed.map(|(spot, act)| (spot, act, input)));
 				self.captured(Some(place), input, found);
 			}
 		}
 	}
 
 	/// The values of the modules that a call changes, itself or through a function given to it.
-	pub fn callee_changes(&self, callee: Callee, arguments: &[&Operand]) -> Vec<Spot> {
+	pub fn callee_changes(&self, callee: Callee, arguments: &[&Operand]) -> Vec<(Spot, Act)> {
 		let mut functions = Vec::new();
 		let mut pending = Vec::new();
 		match callee {
@@ -315,11 +318,11 @@ impl Walk<'_, '_> {
 		let changes = functions
 			.iter()
 			.flat_map(|id| &self.summaries[id.index()].changes);
-		let changes = changes.filter(|spot| matches!(spot.root, Root::Module(_)));
-		let changes = changes.map(|spot| {
+		let changes = changes.filter(|(spot, _)| matches!(spot.root, Root::Module(_)));
+		let changes = changes.map(|(spot, &act)| {
 			let mut spot = spot.clone();
 			spot.root = self.code.root(spot.root);
-			spot
+			(spot, act)
 		});
 		changes.collect()
 	}

@@ -82,7 +82,7 @@ fn error(
 		Problem::Copied => {
 			let place = place.unwrap_or("This value".to_owned());
 			let message = format!(
-				"The function changes {place} through a variadic parameter while it waits, and the {observer} of line {line} reads it meanwhile. Give {place} to a parameter of its own"
+				"The function changes {place} in a copy while it waits, and the {observer} of line {line} reads it meanwhile: the parameter has another type or is variadic. Give {place} to a parameter of its own, of the same type"
 			);
 			(codes::ARGUMENT_ALIAS, message)
 		}

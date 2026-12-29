@@ -1,0 +1,27 @@
+-- A parameter of another type works on a copy until the call ends. A block would read the old value
+-- meanwhile, so the function can't wait.
+type Counter = { label: String, state count: Integer }
+type Plain = { count: Integer }
+async function reset = (plain: Plain) mutates plain => {
+	plain.count = 0
+	await Task.yield()
+}
+async function resetAll = (...items: Plain) mutates items => {
+	for item in items { item.count = 0 }
+	await Task.yield()
+}
+async function relay = (counter: Counter) mutates counter => await reset(counter)
+async function run = () => {
+	mutable counter = Counter { label = "a", count = 1 }
+	watch { console.log(counter.count) }
+	await reset(counter)            -- error: REF013
+	await relay(counter)            -- error: REF013
+	let task = start reset(counter) -- error: REF013
+	await task
+	let other = start resetAll(counter) -- error: REF013
+	await other
+}
+mutable shown = Counter { label = "b", count = 1 }
+let _kept = watch { console.log(shown.count) }
+await run()
+await reset(shown) -- error: REF013

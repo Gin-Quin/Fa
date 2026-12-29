@@ -20,6 +20,7 @@ use super::flow::Point;
 use super::notes::Site;
 pub(crate) use code::Root;
 use code::{Code, Spot};
+use uses::Act;
 use walk::Walk;
 
 /// How a task or an observer uses a place.
@@ -87,8 +88,8 @@ type Holder = Option<Root>;
 #[derive(Clone, Default, PartialEq)]
 struct Summary {
 	/// The parts of the modules and of its mutable parameters that it changes. For the entry, those
-	/// of the modules are its own locals.
-	changes: BTreeSet<Spot>,
+	/// of the modules are its own locals. A change can be one of a copy.
+	changes: BTreeMap<Spot, Act>,
 	/// The values of the modules that it can read by their names.
 	reads: BTreeSet<ModuleId>,
 	result: BTreeSet<Loan>,
@@ -258,7 +259,7 @@ fn is_certain(
 	};
 	(codes.iter().zip(summaries).enumerate()).any(|(other, (code, summary))| {
 		let is_own = other == function && code.exposes_modules();
-		(summary.changes.iter())
+		(summary.changes.keys())
 			.filter(|change| code.module(change.root) == Some(module))
 			.any(|change| match refusal.problem {
 				Problem::Shared => !is_own,

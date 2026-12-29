@@ -533,18 +533,49 @@ impl<'ir> Code<'ir> {
 
 	/// The ownership of an argument for the code that receives it.
 	pub fn mode(&self, statement: &Statement, input: usize) -> Ownership {
-		if let Some(start) = statement.start() {
-			return self.program.function(start.function).locals[input].ownership;
+		if let Some((ownership, _)) = self.parameter(statement, input) {
+			return ownership;
 		}
-		let Some(call) = statement.call() else {
-			return Ownership::Owned;
+		match statement.call() {
+			None => Ownership::Owned,
+			Some(call) if input == 0 && call.array_change().is_some() => Ownership::Mutable,
+			Some(_) => Ownership::Borrowed,
+		}
+	}
+
+	/// The parameter that receives the input. Those of a built-in are not in the program.
+	fn parameter(&self, statement: &Statement, input: usize) -> Option<(Ownership, &Type)> {
+		let callee = match (statement.start(), statement.call()) {
+			(Some(start), _) => Callee::Function(start.function),
+			(None, call) => call?.callee,
 		};
-		match call.callee {
-			Callee::Function(id) => self.program.function(id).locals[input].ownership,
-			Callee::Indirect(local) => self.function.signature(local).parameters[input].ownership,
-			Callee::Builtin(_) if input == 0 && call.array_change().is_some() => Ownership::Mutable,
-			Callee::Builtin(_) => Ownership::Borrowed,
+		match callee {
+			Callee::Function(id) => {
+				let parameter = &self.program.function(id).locals[input];
+				Some((parameter.ownership, &parameter.value_type))
+			}
+			Callee::Indirect(local) => {
+				let parameter = &self.function.signature(local).parameters[input];
+				Some((parameter.ownership, &parameter.value_type))
+			}
+			Callee::Builtin(_) => None,
 		}
+	}
+
+	/// Whether the input lends a copy to its parameter, which gives back the changes when the call
+	/// ends: the parameter has another type, or gathers its items.
+	pub fn is_converted(&self, statement: &Statement, input: usize) -> bool {
+		let argument = &statement.inputs()[input];
+		(self.parameter(statement, input))
+			.is_some_and(|(_, expected)| !self.is_lent_itself(argument, expected))
+	}
+
+	/// Whether a parameter of this type receives the place of the argument.
+	pub fn is_lent_itself(&self, argument: &Operand, expected: &Type) -> bool {
+		let given = argument
+			.place()
+			.and_then(|place| place.value_type(self.function));
+		given.is_some_and(|given| given == expected || given.alternatives().contains(expected))
 	}
 
 	pub fn has_handles(&self) -> bool {

@@ -124,15 +124,16 @@ watch {
 Changing a `state` value doesn't run the `watch` blocks right away: they become pending, and run when the running code gives the thread back:
 
 - before it waits at an `await`: before each wait (of a task, `sleep`, `Task.yield`, a lock, a channel, a file…); an awaited call that returns is not a wait,
+- when a long loop of an `async` function or of a `start do` block [lets the other tasks run](/advanced/concurrency#letting-other-tasks-run),
 - and when it ends, by returning or by an error: the entry code (the top level of a standalone file, the entry function), a task, a test.
 
-The end of a statement, of a loop or of a call is not such a point: the same changes run the blocks the same way, written one after the other or in a function. To see the work of a block in the middle of the code, wait: `await Task.yield()` runs the pending blocks. A block destroyed while it is pending (at the end of its scope, by `stop()`) doesn't run.
+The end of a statement, of an iteration of any other loop or of a call is not such a point: the same changes run the blocks the same way, written one after the other or in a function. To see the work of a block in the middle of the code, wait: `await Task.yield()` runs the pending blocks. A block destroyed while it is pending (at the end of its scope, by `stop()`) doesn't run.
 
 Each pending `watch` block runs once, however many of its dependencies changed, in the order the blocks were declared. When it runs, every `derived` value it reads is up to date: a `watch` block never sees a mix of old and new values.
 
 A `watch` block can write `state` values: the blocks that depend on them become pending, and run after it. A block that writes a value it reads itself, or that a `derived` value it reads depends on, is a compile error (`REA003`). The compiler does not know what a function received as a parameter changes: when such a function changes a value that the block has read, this run doesn't put its own block back on the list. If the pending blocks keep scheduling each other more than 100 times in a row, the program stops.
 
-A `watch` block is not an async context, and can't throw: handle errors with `catch` inside it. To wait for something, `start` a task inside the block: the task belongs to this run of the block, and is cancelled when the block runs again or is destroyed.
+A `watch` block is not an async context, and can't throw: handle errors with `catch` inside it. To wait for something, `start` a task inside the block: the task belongs to this run of the block, and is cancelled when the block runs again or is destroyed. A `return` ends the run.
 
 ### What a block sees
 
@@ -185,7 +186,7 @@ The end of a scope runs a cleanup function without a word in the code. So a clea
 
 ### Lifetime
 
-A `watch` block lives as long as the scope that declared it: like every value, it is destroyed at the end of its scope, and a `watch` block declared at the top of a module lives as long as the program. To stop it earlier, keep its subscription and stop it:
+A `watch` block lives as long as the scope that declared it: like every value, it is destroyed at the end of its scope, and a `watch` block declared at the top of a module lives as long as the program. A block declared in another one ends with the run of the outer block, unless this one gives its subscription to a value declared around it. To stop a block earlier, keep its subscription and stop it:
 
 ```fa
 state count = 0
@@ -278,7 +279,7 @@ assert area == 1200 -- `area` is always up to date
 await Task.yield() -- the `watch` block runs once, here, and logs "Area: 1200"
 ```
 
-The same holds for a function that changes several values, and for a loop: the blocks run once, at the next wait or at the end.
+The same holds for a function that changes several values, and for a loop: the blocks run once, at the next wait or at the end. Only a long loop of an `async` function [can wait in the middle](#when-watch-blocks-run).
 
 ## Cycles
 

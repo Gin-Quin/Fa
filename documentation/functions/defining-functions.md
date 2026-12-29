@@ -303,6 +303,8 @@ function register = (name: String) mutates people.size => {
 
 Unlike a parameter, a module-level value can be replaced: a function that declares `mutates people` can write `people = []`.
 
+A private value of another file has no path that `mutates` can name (`EFF003`). When a function changes one through the functions of that file, write its body as one expression, whose effects are inferred: `function reset = () => do { … }`.
+
 A value passed to a mutated parameter can't overlap anything else the call uses: another argument, a requirement or a module-level value that the function uses, or a reference captured by a callback argument. `swap(team, team)` with two mutated parameters is an error, since both arguments designate the same value; so is any call where the compiler can't prove that they are distinct. `use` aliases can still designate the same value as each other. See [arguments that alias](/advanced/reference-checking#arguments-that-alias).
 
 ### Effects through links

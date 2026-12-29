@@ -1,8 +1,8 @@
 -- prints: watches
 -- prints: watcher closes
--- prints: nap 10
+-- prints: nap 100
 -- prints: main goes on
--- prints: nap 200
+-- prints: nap 300
 -- prints: both
 file "cancel-waiter.fa"
 module 0: Array<Task<Void>>
@@ -12,9 +12,9 @@ async function main(): Void {
 	local naps: Array<Task<Void>> = array()
 	expose naps as module 0
 	defer_drain()
-	local short: Task<Void> = start nap(10)
+	local short: Task<Void> = start nap(100)
 	call array.push(naps, move(short))
-	local long: Task<Void> = start nap(200)
+	local long: Task<Void> = start nap(300)
 	call array.push(naps, move(long))
 	local watcher: Task<Void> = start watch()
 	call task.yield()

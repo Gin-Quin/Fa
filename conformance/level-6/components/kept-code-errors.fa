@@ -1,0 +1,39 @@
+-- No code that can last longer than a component keeps what the component received.
+use { Text } = std.ui
+
+mutable functions: Array<() => String> = []
+mutable actions: Array<() => Void> = []
+
+function log = (text: Text) => console.log(text.value)
+
+function twice = (action: () => Void) => {
+	action()
+	action()
+}
+
+component Functions = {
+	property text: Text
+	property onReady: () => Void
+	function read = () => text.value
+
+	watch { functions.push(() => text.value) } -- error: CMP002
+	watch { functions.push(() => read()) }     -- error: CMP002
+	watch { actions.push(() => onReady()) }    -- error: CMP002, EFF004
+	watch {
+		let label = text.value
+		functions.push(() => label)
+		twice(() => onReady())
+	}
+	render { Text { value = "" } }
+}
+
+component Tasks = {
+	property text: Text
+	property onReady: () => Void
+
+	watch { start log(text) }                      -- error: CMP002
+	watch { start onReady() }                      -- error: CMP002
+	watch { start do { console.log(text.value) } } -- error: CMP002
+	watch { start do { onReady() } }               -- error: CMP002
+	render { Text { value = "" } }
+}

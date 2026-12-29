@@ -53,7 +53,7 @@ impl Types {
 	}
 
 	pub(crate) fn distinguish_objects(&self, first: ObjectId, second: ObjectId) -> bool {
-		let is_element = |id| self.component(Type::Object(id)).is_some();
+		let is_element = |id| self.is_element(Type::Object(id));
 		if self.distinct_origins(first, second)
 			|| first != second && (is_element(first) || is_element(second))
 		{
@@ -246,7 +246,7 @@ impl<'tree> Checker<'tree> {
 			.map(|&member| {
 				let object = match member {
 					// Each component computes its properties by its own functions.
-					_ if self.types.component(member).is_some() => return None,
+					_ if self.types.is_element(member) => return None,
 					Type::Object(id) if !self.types.is_tuple(id) => id,
 					Type::Tagged(id) => self.types.object_payload(id)?,
 					_ => return None,

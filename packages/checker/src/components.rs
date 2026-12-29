@@ -7,7 +7,7 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, Field, FieldMode, FunctionId, FunctionType, ObjectOrigin, Type,
+	ExpressionKind, Field, FieldMode, FunctionId, FunctionType, ObjectOrigin, Type,
 };
 use crate::codes;
 use crate::functions::{DefaultArgument, LocalDeclaration};
@@ -162,15 +162,41 @@ impl<'tree> Checker<'tree> {
 			is_property: true,
 			..LocalDeclaration::default()
 		};
+		let known = self.diagnostics.len();
 		let value = self.nested(self.span(index), 1, |checker| {
 			checker.with_declaration(body, index, Some(&expected), false, &mut declaration)
-		})?;
-		if body.access.captures.is_changing(&value.expression) {
-			self.error(codes::IMPURE_PROPERTY, IMPURE_PROPERTY, self.span(index));
+		});
+		if value.is_none() {
+			self.explain_narrowed(body, index, known);
+		}
+		let value = value?;
+		self.gives_value(body, &value)?;
+		Some(value)
+	}
+
+	/// A function that gives a value to a component runs at any time, so it changes nothing.
+	pub(crate) fn gives_value(&mut self, body: &Body, function: &Value) -> Option<()> {
+		let Type::Function(id) = function.value_type() else {
+			return None;
+		};
+		let access = &self.types.function(id).contract.access;
+		if !access.requirements.is_empty() {
+			let message = "A component calls this code later, where nothing provides what it requires. Read the value before the element: `let value = …`";
+			self.error(codes::STORED_REQUIREMENT, message, function.span());
 			return None;
 		}
-		self.only_computes(&value.expression);
-		Some(value)
+		if !access.changes_nothing() || body.access.captures.is_changing(&function.expression) {
+			self.impure_property(function.span());
+			return None;
+		}
+		if let ExpressionKind::Closure(code, _) = function.expression.kind {
+			self.only_computes(code, function.span());
+		}
+		Some(())
+	}
+
+	pub(crate) fn impure_property(&mut self, span: SourceSpan) {
+		self.error(codes::IMPURE_PROPERTY, IMPURE_PROPERTY, span);
 	}
 
 	/// Checks the defaults where the component declares them, whether an element uses them or not.
@@ -226,22 +252,20 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The program can run this function at any time, or skip it.
-	pub(crate) fn only_computes(&mut self, function: &Expression) {
-		if let ExpressionKind::Closure(id, _) = function.kind
-			&& self.loops.rehearsing.is_none()
-		{
+	pub(crate) fn only_computes(&mut self, function: FunctionId, span: SourceSpan) {
+		if self.loops.rehearsing.is_none() {
 			self.computations.push(Computation {
-				function: id,
+				function,
 				code: codes::IMPURE_PROPERTY,
 				message: IMPURE_PROPERTY.to_owned(),
-				span: function.span,
+				span,
 			});
 		}
 	}
 
 	/// An element gives its properties one by one.
 	pub(crate) fn gives_all_fields(&mut self, ty: Type, span: SourceSpan) -> Option<()> {
-		let is_element = |&member: &Type| self.types.component(member).is_some();
+		let is_element = |&member: &Type| self.types.is_element(member);
 		if self.types.members(&ty).iter().any(is_element) {
 			let message = "An element computes each of its properties when it is read: name those that you need";
 			self.error(codes::INVALID_SPREAD, message, span);
@@ -257,7 +281,7 @@ impl<'tree> Checker<'tree> {
 		property: Value,
 	) -> Option<Value> {
 		let is_element = matches!(&property.expression.kind, ExpressionKind::Field { object, .. }
-			if self.types.component(object.value_type).is_some());
+			if self.types.is_element(object.value_type));
 		let Type::Function(id) = property.value_type() else {
 			return Some(property);
 		};

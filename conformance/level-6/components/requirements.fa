@@ -1,0 +1,45 @@
+-- The functions of a component can provide what others require. A function that gives elements can require a value.
+use { plainText } = std
+use { Column, Element, Text } = std.ui
+
+type Names = { name: String }
+
+function say = (): String requires names: Names => copy names.name
+
+component Child = {
+	property act: () => Void
+	property give: () => String
+	watch { act() }
+	render { Text { value = give() } }
+}
+
+component Parent = {
+	function show = () => {
+		provide Names = Names { name = "shown" }
+		console.log(say())
+	}
+	render {
+		Child {
+			act = show
+			give = () => do {
+				provide Names = Names { name = "given" }
+				say()
+			}
+		}
+	}
+}
+
+function row = (): Element requires names: Names => {
+	let name = say()
+	Text { value = name }
+}
+
+function main = () => {
+	provide Names = Names { name = "row" }
+	let row = row()
+	console.log(plainText.render(Column { children = [Parent {}, row] }))
+}
+main()
+-- prints: shown
+-- prints: given
+-- prints: row

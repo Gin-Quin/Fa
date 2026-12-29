@@ -188,7 +188,7 @@ impl<'tree> Checker<'tree> {
 			(Kind::Subscription, "A subscription has no text"),
 		];
 		let ty = value.value_type();
-		let is_element = |&member: &Type| self.types.component(member).is_some();
+		let is_element = |&member: &Type| self.types.is_element(member);
 		let mut without_text = without_text.into_iter();
 		let message = if self.types.members(&ty).iter().any(is_element) {
 			"An element has no text. Render it, or print one of its properties"
@@ -494,8 +494,12 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::LENT_VALUE_KEPT, message, span);
 			return None;
 		}
-		if target.is_lent && !source.is_lent && !target.contract.access.handles_events() {
-			self.only_computes(&value.expression);
+		if target.is_lent
+			&& !source.is_lent
+			&& target.result.has_values()
+			&& let ExpressionKind::Closure(code, _) = value.expression.kind
+		{
+			self.only_computes(code, span);
 		}
 		self.compatible_access(&source.contract.access, &target.contract.access, span)?;
 		let mut body = Body::new(ReturnRule::Written(target.result));

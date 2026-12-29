@@ -1,0 +1,43 @@
+-- An array of the elements of one component is accepted where a list of any elements is.
+use { plainText } = std
+use { Column, Element, Text } = std.ui
+
+component Labels = {
+	property names: Array<String>
+	property footer: Array<Element> = []
+	render {
+		Column { children = [
+			Column { children = names.map((name) => Text { value = name }) }
+			...footer
+		] }
+	}
+}
+
+function numbered = (names: Array<String>): Array<Element> => {
+	let texts = names.map((name) => Text { value = "{name}!" })
+	texts
+}
+
+function main = () => {
+	let texts = [Text { value = "c" }, Text { value = "d" }]
+	let all: Array<Element> = texts
+	console.log(
+		plainText.render(
+			Column { children = [
+				Labels { names = ["a", "b"], footer = texts }
+				Column { children = texts }
+				...numbered(["e"])
+			] }
+		)
+	)
+	console.log(all.length, texts[0].value)
+}
+main()
+-- prints: a
+-- prints: b
+-- prints: c
+-- prints: d
+-- prints: c
+-- prints: d
+-- prints: e!
+-- prints: 2 c

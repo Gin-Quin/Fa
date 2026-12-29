@@ -1200,7 +1200,7 @@ impl<'tree> Checker<'tree> {
 			}
 			return None;
 		};
-		let is_lent = matches!(wants.value(), Wants::Type(expected) if self.lends_function(body, local, expected));
+		let is_lent = matches!(wants.value(), Wants::Type(expected) if self.lends_function(body, local, expected, span));
 		if !is_lent {
 			body.store_function(local);
 		}

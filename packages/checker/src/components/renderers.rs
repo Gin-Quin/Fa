@@ -5,6 +5,7 @@ use fa_codebase_parser::FolderId;
 use fa_parser::{Name, SourceSpan};
 
 use super::Instance;
+use crate::array_methods::Change;
 use crate::check::{Checker, checked_body};
 use crate::checked::{ExpressionKind, Field, FieldMode, FunctionType, LocalId, ObjectPart, Type};
 use crate::codes;
@@ -129,12 +130,20 @@ impl<'tree> Checker<'tree> {
 			component.is_some_and(|component| self.is_any_element(component))
 		};
 		let given = value.value_type();
+		if let Type::Array(elements) = given
+			&& let Some(wanted) = self.types.array_id(expected)
+			&& wanted != elements
+			&& (self.types.members(&self.types.item_type(elements)).iter())
+				.all(|&member| self.types.is_element(member))
+		{
+			return self.as_any_elements(body, value, Type::Array(wanted));
+		}
 		let any = (self.types.members(&expected).iter().copied()).find(|&ty| is_any(ty));
 		let Some(any) = any.filter(|&any| any != given) else {
 			return Some(value);
 		};
 		let members = self.types.members(&given).to_vec();
-		let is_element = |&ty: &Type| self.types.component(ty).is_some() || ty == Type::None;
+		let is_element = |&ty: &Type| self.types.is_element(ty) || ty == Type::None;
 		if !members.iter().all(is_element)
 			|| given == Type::None
 			|| self.types.accepts(expected, given)
@@ -159,6 +168,28 @@ impl<'tree> Checker<'tree> {
 			};
 			checker.select_alternative(body, local, choices, result, span)
 		})
+	}
+
+	/// The same for each element of an array.
+	fn as_any_elements(
+		&mut self,
+		body: &mut Body<'tree>,
+		elements: Value,
+		wanted: Type,
+	) -> Option<Value> {
+		let span = elements.span();
+		let item = self.types.collection_item(wanted)?;
+		let empty = Value::new(ExpressionKind::Array(Vec::new()), wanted, span);
+		self.fold_collection(
+			body,
+			elements,
+			empty,
+			|checker, body, _, output, element, _| {
+				let element = checker.typed(body, element, Wants::Type(item), false)?;
+				let push = Change::Push.call(vec![output, element], Type::Void, span);
+				Some(push.into_block().block)
+			},
+		)
 	}
 
 	/// The functions that create the instances of an element, one for each renderer.

@@ -232,6 +232,8 @@ pub struct Local {
 	pub is_derived: bool,
 	/// A capture whose place the observers of the code follow.
 	pub is_followed: bool,
+	/// The elements that name it use its place, as long as the instance that declares it.
+	pub is_lasting: bool,
 	pub value_type: Type,
 }
 
@@ -262,6 +264,7 @@ impl Local {
 			is_binding: false,
 			names: None,
 			is_capture: false,
+			is_lasting: false,
 			is_snapshot: false,
 			direct_function: false,
 			item_of: None,
@@ -1080,7 +1083,7 @@ impl Types {
 				}
 			}
 			(Type::Object(_), Type::Object(_))
-				if self.component(expected).is_some() || self.component(given).is_some() =>
+				if self.is_element(expected) || self.is_element(given) =>
 			{
 				false
 			}
@@ -1874,6 +1877,11 @@ impl Types {
 		}
 	}
 
+	/// Whether the values of this type are elements.
+	pub(crate) fn is_element(&self, ty: Type) -> bool {
+		self.component(ty).is_some()
+	}
+
 	/// Whether a component receives this function to call it when something happens, or to create
 	/// an instance. The other functions that it receives only compute a value.
 	pub(crate) fn is_handler(&self, ty: Type) -> bool {
@@ -1892,7 +1900,7 @@ impl Types {
 		self.has_components
 			&& self.holds_data([ty], |held| match held {
 				Type::Function(id) => self.function(id).is_lent,
-				_ => self.component(held).is_some(),
+				_ => self.is_element(held),
 			})
 	}
 

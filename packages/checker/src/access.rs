@@ -412,8 +412,9 @@ pub(crate) struct AccessState {
 	pub(crate) interface: Access,
 	pub(crate) parameters: usize,
 	pub(crate) infer: bool,
-	/// It can change private values of other files, which its signature can't name.
-	pub(crate) infer_private: bool,
+	/// It can change what its signature has no word for: private values of other files, and what
+	/// event handlers change.
+	pub(crate) infer_unwritten: bool,
 	pub(crate) infer_requirements: bool,
 	/// The cleanup function of this `watch` block, and whether the block lasts as long as the
 	/// program.
@@ -459,7 +460,7 @@ impl AccessState {
 
 	/// Whether the callers need the body to know what the function changes.
 	pub(crate) fn infers_changes(&self) -> bool {
-		self.infer || self.infer_private
+		self.infer || self.infer_unwritten
 	}
 
 	/// Whether the signature lets nothing change this parameter, not even through an element of it.

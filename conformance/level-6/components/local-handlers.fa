@@ -1,0 +1,19 @@
+-- A function that gives elements can call the local functions that it receives, which change the values around them.
+use { plainText } = std
+use { Element, Text } = std.ui
+
+function saved = (save: () => Void): Element => {
+	save()
+	save()
+	Text { value = "saved" }
+}
+
+function main = () => {
+	mutable names = ["a"]
+	function add = () => names.push("b")
+	let text = saved(add)
+	add()
+	console.log(plainText.render(text), names)
+}
+main()
+-- prints: saved ["a", "b", "b", "b"]

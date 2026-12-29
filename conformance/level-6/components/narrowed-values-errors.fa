@@ -1,0 +1,17 @@
+-- A component reads a property later than the code that wrote the element, so nothing is known there of an optional value.
+use { Column, Text } = std.ui
+type User = { name: String }
+component P = {
+	state name: String? = "x"
+	state user: User? = User { name = "u" }
+	render {
+		Column { children = [
+			if name != none {
+				let shown = name
+				Text { value = shown }
+			}
+			if user != none { Text { value = user.name } } -- error: E-OPT-1
+			if user != none { Text { value = "{user}" } }
+		] }
+	}
+}

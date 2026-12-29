@@ -272,7 +272,7 @@ impl<'tree> Checker<'tree> {
 				infer,
 			)?;
 			// The code around it reads its body first.
-			body.access.infer_private = true;
+			body.access.infer_unwritten = true;
 		}
 		let mut contract = if let Some(expected) = expected
 			&& name.is_none()
@@ -323,6 +323,7 @@ impl<'tree> Checker<'tree> {
 						.collect(),
 					writes: Vec::new(),
 					followed: Vec::new(),
+					code: None,
 					instances: declaration.instances.clone(),
 				})
 			});
@@ -474,6 +475,7 @@ impl<'tree> Checker<'tree> {
 				borrowed,
 				writes,
 				followed,
+				code: Some(function),
 				instances: declaration.instances.clone(),
 				defaults,
 			};
@@ -516,6 +518,9 @@ impl<'tree> Checker<'tree> {
 		let value = Value::new(ExpressionKind::Closure(function, captures), ty, span);
 		if escapes {
 			self.kept_closure(outer, &value.expression);
+		}
+		if is_lent && !is_property && result.has_values() {
+			self.gives_value(outer, &value)?;
 		}
 		Some(value)
 	}

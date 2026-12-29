@@ -16,7 +16,7 @@ use crate::identity::identity;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
-use crate::values::{BlockValue, CallFact, Effects, Value, Wants};
+use crate::values::{BlockValue, CallFact, Value, Wants};
 
 impl<'tree> Checker<'tree> {
 	/// The function that creates an instance of the component for this renderer.
@@ -157,13 +157,9 @@ impl<'tree> Checker<'tree> {
 		Some(block.into_value(span))
 	}
 
-	/// The declarations run in their order. A function can be named anywhere in the component, so
-	/// it is declared just before the first statement that needs it.
-	fn instance_declarations(
-		&mut self,
-		body: &mut Body<'tree>,
-		statements: &'tree [usize],
-	) -> Option<BlockValue> {
+	/// The declarations in the order where they run. A function can be named anywhere in the
+	/// component, so it is declared just before the first statement that needs it.
+	fn ordered_declarations(&self, statements: &[usize]) -> Vec<usize> {
 		let is_later = |&&index: &&usize| {
 			self.is_alias(index) || syntax::block_declaration(self.tree, index).is_some()
 		};
@@ -185,10 +181,18 @@ impl<'tree> Checker<'tree> {
 			self.functions_before(index, &mut functions, &mut ordered);
 			ordered.push(index);
 		}
+		ordered
+	}
+
+	fn instance_declarations(
+		&mut self,
+		body: &mut Body<'tree>,
+		statements: &'tree [usize],
+	) -> Option<BlockValue> {
 		let mut block = BlockValue::empty();
 		let mut is_valid = true;
 		let mut properties = 0;
-		for index in ordered {
+		for index in self.ordered_declarations(statements) {
 			is_valid &= match syntax::view(self.tree, index) {
 				View::Render(_) => true,
 				View::Property { name, .. } => {
@@ -290,7 +294,7 @@ impl<'tree> Checker<'tree> {
 			arguments: vec![element.expression],
 		};
 		let call = Value::new(kind, output, span);
-		Some(call.called(CallFact::Result(None), effects.then(Effects::NONE)))
+		Some(call.called(CallFact::Result(None), effects))
 	}
 
 	/// The function that a file exports, as a value.

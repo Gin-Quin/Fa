@@ -3,7 +3,7 @@
 
 use super::Instance;
 use crate::check::Checker;
-use crate::checked::{Block, ExpressionKind, Field, LocalId, Type, Types};
+use crate::checked::{Block, ExpressionKind, Field, FunctionType, LocalId, Type, Types};
 use crate::codes;
 use crate::object_unions::literal_type;
 use crate::scopes::Body;
@@ -18,7 +18,7 @@ impl Types {
 	fn crosses(&self, ty: Type) -> bool {
 		!self.visits_type([ty], true, |part| match part {
 			Type::Task(_) | Type::Subscription | Type::Tagged(_) | Type::Table(_) => true,
-			Type::Object(_) => self.component(part).is_some(),
+			Type::Object(_) => self.is_element(part),
 			Type::Function(id) => {
 				let signature = self.function(id);
 				signature.is_async
@@ -81,7 +81,7 @@ impl<'tree> Checker<'tree> {
 			.filter(|_| matches!(ty, Type::Array(_)));
 		item.is_some_and(|item| {
 			let mut members = self.types.members(&item).iter();
-			members.all(|&member| self.types.component(member).is_some())
+			members.all(|&member| self.types.is_element(member))
 		})
 	}
 
@@ -103,12 +103,11 @@ impl<'tree> Checker<'tree> {
 		let text = self.text(name);
 		let known = self.components.renderers[renderer];
 		let output = self.renderer_output(renderer)?;
-		let file = self.modules.implementation(scope, text, &known);
-		let export = match file {
+		let export = match self.modules.implementation(scope, text, &known) {
 			Some(export) => export?,
 			None => {
 				let message = format!(
-					"The program renders `{text}` with `{renderer}`, which has no file for it: add `{text}.{renderer}.fa` beside it",
+					"The program renders `{text}` with `{renderer}`, which has no file for it: add `{text}.{renderer}.fa` beside the component, or beside the `render.fa` of `{renderer}`",
 					renderer = known.name
 				);
 				self.error(codes::MISSING_PRIMITIVE_FILE, message, span);
@@ -123,28 +122,9 @@ impl<'tree> Checker<'tree> {
 		};
 		let children = Field::find(self.types.fields(id), "children").map(|(position, _)| position);
 		let rendered = self.types.array(output);
-		let mut expected = vec![element.value_type()];
-		expected.extend(children.map(|_| rendered));
-		let signature = match function.value_type() {
-			Type::Function(id) => self.types.function(id).clone(),
-			_ => return None,
-		};
-		if signature.parameters != expected
-			|| signature.result != output
-			|| signature.errors != Type::Never
-			|| signature.is_async
-		{
-			let children = match children {
-				Some(_) => format!(", children: {}", self.type_name(rendered)),
-				None => String::new(),
-			};
-			let message = format!(
-				"The function that implements `{text}` is `(element: {text}{children}): {} =>`",
-				self.type_name(output)
-			);
-			self.error(codes::RENDERER_SHAPE, message, export.span());
-			return None;
-		}
+		let given = children.map(|_| rendered);
+		let signature =
+			self.implementation_signature(&function, (element.value_type(), given), output, text)?;
 		let mut arguments = vec![element.clone()];
 		if let Some(position) = children {
 			let children = self.field_at(element, id, position, span);
@@ -156,6 +136,46 @@ impl<'tree> Checker<'tree> {
 		});
 		let call = self.invoke(body, &signature, (function, None), arguments, effects, span)?;
 		Some(call.into_block())
+	}
+
+	/// The signature of the function that implements a primitive, once it is what the renderer needs.
+	fn implementation_signature(
+		&mut self,
+		function: &Value,
+		(element, children): (Type, Option<Type>),
+		output: Type,
+		primitive: &str,
+	) -> Option<FunctionType> {
+		let Type::Function(id) = function.value_type() else {
+			return None;
+		};
+		let signature = self.types.function(id).clone();
+		let mut expected = vec![element];
+		expected.extend(children);
+		if signature.parameters != expected
+			|| signature.result != output
+			|| signature.errors != Type::Never
+			|| signature.is_async
+		{
+			let children = match children {
+				Some(children) => format!(", children: {}", self.type_name(children)),
+				None => String::new(),
+			};
+			let message = format!(
+				"The function that implements `{primitive}` is `(element: {primitive}{children}): {} =>`",
+				self.type_name(output)
+			);
+			self.error(codes::RENDERER_SHAPE, message, function.span());
+			return None;
+		}
+		if signature.contract.access.handles_events() {
+			let message = format!(
+				"The function that implements `{primitive}` calls one of its event handlers, but no event happens to the value that it gives"
+			);
+			self.error(codes::RENDERER_SHAPE, message, function.span());
+			return None;
+		}
+		Some(signature)
 	}
 
 	fn rendered_children(

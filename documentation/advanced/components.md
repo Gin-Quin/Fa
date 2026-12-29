@@ -48,7 +48,7 @@ A component is declared with the `component` keyword, following the same shape a
 
 - The declarations are initialized in order, each time an instance is created. A declaration can read the ones above it: `state count = initial` reads the property `initial`.
 - A component only holds declarations. A statement, like a call that prints, goes in a function, a `watch` block or a `mount` block.
-- There is no `self`. The names declared in the body are in scope in the whole body, and its functions are closures: `increment` changes `count` directly, and can be given as a value (`onClick = increment`).
+- There is no `self`. The names declared in the body are in scope in the whole body, and its functions are closures: `increment` changes `count` directly, and can be given as a value (`onClick = increment`). They can be written in any order, but two of them can't call each other.
 - A component has at most one `render` block. A component without one is a [primitive](#primitives-and-renderers).
 
 ## Instances
@@ -132,7 +132,7 @@ component Toggle = {
 - A function that gives **no value** reports an event. It can change what the component that wrote it declares, and the values of modules.
 - A function that **gives a value**, like `format: (price: Integer) => String`, only computes it, as the expression of a property does.
 - A call that reports an event can change any value that a component declares, and any module value, so the compiler forgets what it knew about them. A `for` over such a value refuses the call: loop over a copy, like `for row in copy rows`.
-- The component can call the functions it receives, give them to its own elements, and give them as arguments to ordinary functions. It can't keep them elsewhere: `let kept = onChange` is an error, and `() => onChange(true)` is the function to write instead.
+- The component can call the functions it receives, give them to its own elements, and give them as arguments to ordinary functions. Nothing that can last longer than the component keeps them: neither a module-level value, nor a function stored there, nor a [task](/advanced/concurrency) that nothing waits for. `let task = start do { … }` keeps the task.
 
 An optional function is read into a local value before the call:
 
@@ -296,6 +296,19 @@ let anything: Element = title
 - The properties of an element whose component is known can be read, and are alive: `title.value`. An `Element` has none.
 - Placing an element twice creates two instances, which share nothing. An element that is never placed creates none.
 - An element refers to the values that the component declares, and copies the other local values when it is written: the item of a loop, a local value of a function. A `state` or `derived` value declared in a block of the tree ends with this block, so an element can't read it: declare it in the component.
+- A value of the component that an element, or a function, already uses can't be moved: write `let other = copy words`.
+- An array of the elements of one component is accepted where an `Array<Element>` is expected: `children = names.map((name) => Text { value = name })`.
+- A property is read later than the code that writes the element, when an optional value can have changed. So a test around the element says nothing in its properties: name the value first.
+
+```fa
+Column { children = [
+	if message != none {
+		let text = message
+		Text { value = text }
+	}
+] }
+```
+
 - An element can't be stored in a `mutable` or a `state` value, nor in a module-level value: it lives in the trees and in the properties of the instance that wrote it. To show one element or another, choose with an `if` or a `when` in the tree.
 - Elements can't be compared, printed nor spread: `==` on an element is an error, as on a function.
 - A function that returns elements receives functions as a component does: it can give them to these elements.
@@ -494,7 +507,7 @@ send(user.email, html.render(mail), plainText.render(mail))
 
 `render` takes an element and gives a `String`. It creates the instance, reads its tree once, then destroys it:
 
-- `state` and `derived` values have their initial value, and each `watch` block runs once, when its instance is created. The `mount` blocks don't run. A `watch` block of a child can report an event to its parent: what comes after this child in the tree sees the change.
+- `state` and `derived` values have their initial value, and each `watch` block runs once, when its instance is created. The `mount` blocks don't run. A `watch` block of a child can report an event to its parent: the properties of the elements after this child see the change, but the `if` and the `for` of its list are read before the children are created.
 - It doesn't wait: load the data first, with `await`, and give it to the properties.
 - The primitives escape the text that they receive, so a name can't add tags to the page.
 - Rendering the same element twice creates two instances.

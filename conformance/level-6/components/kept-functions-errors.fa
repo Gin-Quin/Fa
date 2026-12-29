@@ -1,0 +1,19 @@
+-- A function of a component that is kept must not use what the component received.
+use { Text } = std.ui
+
+mutable functions: Array<() => String> = []
+
+component Child = {
+	property text: Text
+	property onReady: () => Void
+	function read = () => text.value              -- error: CMP002
+	function show = () => console.log(text.value) -- error: CMP002
+	function ready = () => onReady()              -- error: CMP002
+	function finish = () => onReady()
+
+	watch { functions.push(read) }
+	watch { start show() }
+	watch { start ready() }
+	watch { finish() }
+	render { Text { value = "" } }
+}

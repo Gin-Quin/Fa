@@ -340,20 +340,22 @@ impl<'tree> Checker<'tree> {
 			.providers()
 			.chain(body.access.requirements.iter().copied())
 			.find(|&(provided, _)| self.same_requirement(provided, ty));
+		let is_component = body.return_rule == ReturnRule::Component;
 		let local = if let Some((_, local)) = existing {
 			local
-		} else if body.access.infer || body.access.infer_requirements {
+		} else if (body.access.infer || body.access.infer_requirements) && !is_component {
 			let local = body.temporary(span, ty)?;
 			body.locals[local.0 as usize].kind = LocalKind::Mutable;
 			self.install_requirement(body, ty, local);
 			local
 		} else {
 			let name = self.type_name(ty);
-			self.error(
-				codes::MISSING_REQUIREMENT,
-				format!("This call requires `{name}`. Supply it with `provide` in this block or declare it with `requires`"),
-				span,
-			);
+			let advice = match is_component {
+				true => "Nothing provides it to a component: receive it as a property",
+				false => "Supply it with `provide` in this block or declare it with `requires`",
+			};
+			let message = format!("This call requires `{name}`. {advice}");
+			self.error(codes::MISSING_REQUIREMENT, message, span);
 			return None;
 		};
 		Some(local)

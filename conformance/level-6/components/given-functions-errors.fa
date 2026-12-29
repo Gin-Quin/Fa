@@ -1,0 +1,52 @@
+-- A function that gives a value to a component only computes it, wherever it is written.
+use { plainText } = std
+use { Column, Element, Text } = std.ui
+
+component Reader = {
+	property items: Array<String>
+	property next: () => Integer
+	watch { if items.length > 0 { console.log(next(), items[0]) } }
+	render { Text { value = "" } }
+}
+
+component Writes = {
+	state items = ["a"]
+	function next = (): Integer => {
+		items = []
+		1
+	}
+	render {
+		Column { children = [
+			Reader { items, next }                -- error: CMP003
+			Reader { items, next }                -- error: CMP003
+			Reader { items, next = () => next() } -- error: CMP003
+		] }
+	}
+}
+
+component Prints = {
+	function next = (): Integer => {
+		console.log("next")
+		1
+	}
+	function size = (): Integer => 1
+	render {
+		Column { children = [
+			Reader { items = [], next } -- error: CMP003
+			Reader { items = [], next = () => next() }
+			Reader { items = [], next = size }
+		] }
+	}
+}
+
+component Renders = {
+	render { Text { value = plainText.render(Text { value = "" }) } } -- error: CMP003
+}
+
+function reader = (): Element => {
+	function next = (): Integer => {
+		console.log("next")
+		1
+	}
+	Reader { items = [], next } -- error: CMP003
+}

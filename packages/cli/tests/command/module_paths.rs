@@ -363,7 +363,9 @@ fn a_package_can_be_a_renderer() {
 	let result = fa(&mail, &["check"]);
 	assert_eq!(result.status, 1, "{result:?}");
 	assert!(
-		result.errors.contains("add `Chart.pdf-lines.fa` beside it"),
+		result
+			.errors
+			.contains("add `Chart.pdf-lines.fa` beside the component"),
 		"{result:?}"
 	);
 }

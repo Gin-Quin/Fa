@@ -1,0 +1,6 @@
+use { Button } = std.ui
+
+export function = (button: Button): Array<String> => do { -- error: CMP005
+	button.onClick()
+	[button.text]
+}

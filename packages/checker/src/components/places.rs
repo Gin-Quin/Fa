@@ -5,6 +5,7 @@ use fa_parser::SourceSpan;
 use crate::check::Checker;
 use crate::checked::{Category, LocalId, Type};
 use crate::codes;
+use crate::intervals::Interval;
 use crate::scopes::Body;
 
 impl<'tree> Checker<'tree> {
@@ -37,7 +38,8 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::OBSERVER_ESCAPE, message, span);
 			return None;
 		}
-		if state.kind.is_reactive() {
+		// The code that names an item runs again when its collection changes.
+		if state.kind.is_reactive() && (state.item_of.is_none() || state.in_component) {
 			let message = format!(
 				"An element can last longer than `{name}`. Declare it at the top of a component or of a file, or read it before the element: `let value = {name}`"
 			);
@@ -52,6 +54,32 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
+	/// Completes the errors of a property, from `known`, about a value that the code around the
+	/// element knows to be there: it can be `none` when the component reads the property.
+	pub(super) fn explain_narrowed(&mut self, body: &Body, property: usize, known: usize) {
+		let is_there = |&local: &LocalId| {
+			let ty = body.local(local).and_then(|state| state.value_type);
+			let range = ty.filter(|ty| ty.may_be_none()).and_then(Interval::tracked);
+			let side = body.facts.read(local);
+			body.is_lasting(local)
+				&& (range.zip(side))
+					.is_some_and(|(range, side)| side.interval.minimum > range.minimum)
+		};
+		let mut names = self.names(property).into_iter();
+		let narrowed = names.find(|&name| body.lookup(self.text(name)).filter(is_there).is_some());
+		let Some(name) = narrowed.map(|name| self.text(name)) else {
+			return;
+		};
+		let advice = format!(
+			". A component reads this property later, when `{name}` can have changed: name the value before the element, `let value = {name}`"
+		);
+		let mut errors = self.diagnostics.iter_mut().skip(known);
+		let error = errors.find(|error| error.code == Some(codes::MAY_BE_NONE));
+		if let Some(error) = error.filter(|error| !error.message.ends_with(&advice)) {
+			error.message.push_str(&advice);
+		}
+	}
+
 	/// The function that a component receives reads and changes the places around it, wherever it
 	/// is called.
 	pub(crate) fn lend_places(&self, body: &mut Body, outer: &mut Body) {
@@ -62,13 +90,33 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Names a function that a component receives, without storing it apart from its places.
-	pub(crate) fn lends_function(&self, body: &mut Body, local: LocalId, expected: Type) -> bool {
-		if !body.is_lasting(local)
-			|| !(self.types.members(&expected).iter()).any(|&ty| self.types.is_lent(ty))
-		{
+	pub(crate) fn lends_function(
+		&mut self,
+		body: &mut Body,
+		local: LocalId,
+		expected: Type,
+		span: SourceSpan,
+	) -> bool {
+		let mut members = self.types.members(&expected).iter();
+		let Some(&Type::Function(lent)) = members.find(|&&ty| self.types.is_lent(ty)) else {
+			return false;
+		};
+		let writes = body.access.captures.changes(local);
+		if self.types.function(lent).result.has_values() {
+			let known = body
+				.local(local)
+				.and_then(|state| state.local_function.as_ref());
+			if let Some(code) = known.and_then(|function| function.code) {
+				self.only_computes(code, span);
+			}
+			if !writes.is_empty() {
+				self.impure_property(span);
+			}
+		}
+		if !body.is_lasting(local) {
 			return false;
 		}
-		for write in body.access.captures.changes(local) {
+		for write in writes {
 			let (root, paths) = write.places(body, &self.types);
 			for path in paths {
 				body.share_write(&self.types, root, &path);

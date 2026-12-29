@@ -1,0 +1,47 @@
+-- A function that creates an instance, or that calls a handler, can change the values around its callers, whatever the form of its body.
+use { plainText } = std
+use { Element, Text } = std.ui
+
+type Action = () => Void
+
+component Child = {
+	property act: () => Void
+	watch { act() }
+	render { Text { value = "" } }
+}
+
+mutable names = ["a", "b"]
+mutable name: String? = "x"
+
+function show = (values: Array<String>, element: Element) => {
+	plainText.render(element)
+	console.log(values)
+}
+
+function rename = (element: Element) => {
+	plainText.render(element)
+}
+
+function text = (save: () => Void): Text => {
+	save()
+	Text { value = "" }
+}
+
+function button = (save: Action): Text => {
+	save() -- error: EFF003
+	Text { value = "" }
+}
+
+function clear = () => names = []
+function forget = () => name = none
+
+show(names, Child { act = clear }) -- error: REF013
+show(copy names, Child { act = clear })
+if name != none {
+	rename(Child { act = forget })
+	console.log(name.length) -- error: E-OPT-1
+}
+for name in names {
+	text(clear) -- error: E-LOOP-4
+	console.log(name)
+}

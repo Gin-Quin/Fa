@@ -1,0 +1,25 @@
+-- An element uses the values of its component as long as it lasts, so nothing takes them after it.
+use { Column, Element, Text } = std.ui
+
+component Written = {
+	let words = ["a", "b"]
+	let text = Text { value = words.join("") }
+	let moved = words -- error: MEM004
+	render { Column { children = [text, Text { value = moved.join("") }] } }
+}
+
+component Given = {
+	let words = ["a", "b"]
+	function text = (): Element => Text { value = words.join("") }
+	let shown = [text()]
+	let moved = words -- error: MEM004
+	render { Column { children = [...shown, Text { value = moved.join("") }] } }
+}
+
+component Free = {
+	let words = ["a", "b"]
+	let moved = words
+	let copied = copy moved
+	let text = Text { value = moved.join("") }
+	render { Column { children = [text, Text { value = copied.join("") }] } }
+}

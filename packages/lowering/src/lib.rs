@@ -565,6 +565,9 @@ impl<'source> Builder<'source> {
 			Destination::Declare(source, name) => {
 				self.bindings.insert(source, local.into());
 				let source = &self.source[source.0 as usize];
+				if source.is_lasting {
+					self.notes.lasting.push(local);
+				}
 				(name, source.value_type, source.is_state)
 			}
 			_ => (self.temporary_name(), value_type, false),

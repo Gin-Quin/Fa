@@ -274,7 +274,7 @@ impl Checker<'_> {
 			let ExpressionKind::Local(source) = capture.kind else {
 				continue;
 			};
-			if !local.is_snapshot {
+			if !local.is_snapshot || self.types.holds_lent(capture.value_type) {
 				*places.entry(source).or_default() |= local.is_followed;
 			}
 			let nested = body.borrowed_captures.get(&source);
@@ -298,6 +298,13 @@ impl Checker<'_> {
 			let state = &body.locals[place.0 as usize];
 			let name = self.written_name(state);
 			let is_number = (state.value_type).is_some_and(|ty| !self.types.may_have_places(ty));
+			if state.value_type.is_some_and(|ty| self.types.holds_lent(ty)) {
+				let message = format!(
+					"{function} is kept, as a value or by a task that nothing waits for, so it can last longer than `{name}`, which can use the values of a component. Only call it, or give it to a component"
+				);
+				self.error(codes::LENT_VALUE_KEPT, message, span);
+				continue;
+			}
 			let message = if state.kind == LocalKind::Derived {
 				format!(
 					"{function} is kept as a value, and can last longer than the `derived` value `{name}` that it reads. Declare `let value = {name}` before it, and read `value`"
@@ -389,12 +396,13 @@ impl Checker<'_> {
 		arguments: &[Value],
 		span: SourceSpan,
 	) -> Option<()> {
-		// The code that runs a handler has its effects, not the code that gives it.
-		if self.types.is_handler(value.value_type()) {
-			return Some(());
-		}
+		let is_handler = self.types.is_handler(value.value_type());
 		for write in body.access.captures.called(&value.expression) {
 			let (root, path) = write.places(body, &self.types);
+			// The code that runs a handler already has these effects.
+			if is_handler && (body.is_module(root) || body.is_lasting(root)) {
+				continue;
+			}
 			for argument in arguments {
 				if body.supplies(&self.types, argument, root, &path) {
 					self.error(

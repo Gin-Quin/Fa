@@ -463,6 +463,15 @@ impl<'tree> Body<'tree> {
 		self.is_top_level() || self.return_rule == ReturnRule::Initializer && self.scopes.len() == 1
 	}
 
+	/// Whether this is the body of a declaration that other code calls, and not a closure.
+	pub(crate) fn is_declared_function(&self) -> bool {
+		self.lambda.is_none()
+			&& matches!(
+				self.return_rule,
+				ReturnRule::Written(_) | ReturnRule::NotWritten
+			)
+	}
+
 	/// Declares a local in the innermost scope, or gives the local of the same name that this
 	/// scope already has: unnamed locals never clash. An integer or a `Boolean` parameter holds
 	/// any value of its type.

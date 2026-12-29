@@ -8,7 +8,7 @@ use crate::checked::{ExpressionKind, Field, LocalId, ObjectPart, Payload, Tagged
 use crate::codes;
 use crate::facts::Facts;
 use crate::identity::identity;
-use crate::scopes::{Body, Cover, LocalKind, gather};
+use crate::scopes::{Body, Cover, LocalKind, ReturnRule, gather};
 use crate::statements;
 use crate::values::{BlockValue, Effects, Value, Wants, Way};
 
@@ -487,9 +487,16 @@ impl<'tree> Checker<'tree> {
 		code: &'static str,
 		span: SourceSpan,
 	) -> Option<()> {
-		if body.return_rule.observes() {
+		let subject = match body.return_rule {
+			ReturnRule::Watch => "a `watch` block",
+			ReturnRule::Derived => "a `derived` value",
+			ReturnRule::Property => "the property of an element",
+			ReturnRule::Component => "a component",
+			_ => "",
+		};
+		if !subject.is_empty() {
 			let message = format!(
-				"Nothing receives the error of a `watch` block or a `derived` value, and this one can fail with `{}`: handle it with `catch`",
+				"Nothing receives the error of {subject}, and this one can fail with `{}`: handle it with `catch`",
 				self.type_name(errors)
 			);
 			self.error(codes::OBSERVER_ERROR, message, span);

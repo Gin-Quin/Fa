@@ -29,6 +29,8 @@ pub(crate) struct LocalFunction {
 	pub writes: Vec<Write>,
 	/// The places around the declaration that its observers follow.
 	pub followed: Vec<LocalId>,
+	/// Its code, once it is checked.
+	pub code: Option<FunctionId>,
 	/// The function again, for callbacks that change what it lends them.
 	pub instances: Option<Instances>,
 }
@@ -57,6 +59,10 @@ impl LocalFunction {
 			borrowed: Vec::new(),
 			writes: body.access.captures.called(value),
 			followed: Vec::new(),
+			code: match value.kind {
+				ExpressionKind::Closure(code, _) => Some(code),
+				_ => None,
+			},
 			instances: None,
 		}
 	}

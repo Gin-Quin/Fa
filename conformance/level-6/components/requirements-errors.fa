@@ -1,0 +1,49 @@
+-- Nothing provides a value to the code that a component runs later, nor to the component itself.
+use { Element, Text } = std.ui
+
+type Names = { name: String }
+
+function say = (): String requires names: Names => copy names.name
+
+component Child = {
+	property name: String = say() -- error: REQ007
+	property act: () => Void
+	property give: () => String
+	render { Text { value = name } }
+}
+
+component Declares = {
+	let name = say() -- error: REQ001
+	render { Text { value = name } }
+}
+
+component Watches = {
+	watch { console.log(say()) } -- error: REQ001
+	render { Text { value = "" } }
+}
+
+component Calls = {
+	function show = () => console.log(say())
+	watch { show() } -- error: REQ001
+	render { Text { value = "" } }
+}
+
+function property = (): Element requires names: Names => Text { value = say() } -- error: REQ007
+
+function handler = (): Element requires names: Names => Child {
+	name = ""
+	act = () => console.log(say()) -- error: REQ007
+	give = () => ""
+}
+
+function lambda = (): Element requires names: Names => Child {
+	name = ""
+	act = () => {}
+	give = () => say() -- error: REQ007
+}
+
+function named = (): Element requires names: Names => Child {
+	name = ""
+	act = () => {}
+	give = say -- error: REQ007
+}

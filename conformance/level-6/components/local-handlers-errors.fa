@@ -1,0 +1,24 @@
+-- A local function given to a function that gives elements can change the values around it.
+use { Button, Element, Text } = std.ui
+
+function saved = (save: () => Void): Element => {
+	save()
+	Text { value = "saved" }
+}
+
+function button = (save: () => Void): Element => Button { text = "Save", onClick = save }
+
+function walk = () => {
+	mutable names = ["a", "b"]
+	function clear = () => names = []
+	for name in names {
+		saved(clear) -- error: E-LOOP-4
+		console.log(name)
+	}
+}
+
+function kept = (): Element => {
+	mutable names = ["a", "b"]
+	function clear = () => names = [] -- error: REF021
+	button(clear)
+}

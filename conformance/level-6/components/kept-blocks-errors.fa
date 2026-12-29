@@ -1,0 +1,12 @@
+-- A `watch` block kept by a module can't read the properties of a component, which ends before it.
+use { Text } = std.ui
+
+mutable blocks: Array<Subscription> = []
+
+component Child = {
+	property text: Text -- error: REA006
+	property label: String
+	watch { blocks.push(watch { console.log(text.value) }) } -- error: REA006
+	watch { blocks.push(watch { console.log(label) }) }      -- error: REA006
+	render { Text { value = "" } }
+}

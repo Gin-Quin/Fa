@@ -215,13 +215,14 @@ impl<'tree> Checker<'tree> {
 		if covered {
 			return Some(());
 		}
-		// The checker counts it for the callers, which have no word to declare it.
-		if root == Root::Events {
-			body.access.interface.changes.push(actual);
-			return Some(());
-		}
-		let is_private = matches!(root, Root::Module(name) if !self.modules.can_name(name));
-		if body.access.infer || body.access.infer_private && is_private {
+		let is_inferred = body.access.infer
+			|| match root {
+				// The callers have no word for it, so they read this body first.
+				Root::Module(name) => body.access.infer_unwritten && !self.modules.can_name(name),
+				Root::Events => body.access.infer_unwritten || !body.is_declared_function(),
+				_ => false,
+			};
+		if is_inferred {
 			let effect = self.nameable(actual);
 			body.access.interface.changes.push(effect);
 			return Some(());
@@ -248,6 +249,9 @@ impl<'tree> Checker<'tree> {
 				}
 				Root::Module(name) if !self.modules.can_name(name) => {
 					"This changes a private value of another file, which `mutates` can't name. Write the body as one expression, `() => do { … }`: its changes are inferred"
+				}
+				Root::Events => {
+					"This runs event handlers, which can change what `mutates` can't name. Write the body as one expression, `() => do { … }`: its changes are inferred"
 				}
 				_ => "Declare the place this function changes with `mutates`",
 			};

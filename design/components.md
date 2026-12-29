@@ -2,7 +2,7 @@
 
 The design record of Fa's user interfaces: what a component is, how it reaches a screen, which renderers are planned, and what stays open. The specification is [`documentation/advanced/components.md`](../documentation/advanced/components.md); this file holds the reasons, the rejected alternatives and the plan. The decisions are dated in [`decisions.md`](decisions.md).
 
-Nothing here is implemented. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when [components](tasks/Implement%20components.md) are designed.
+Rendering to a value is implemented; what a display needs is not. [Implement components](tasks/Implement%20components.md) says where it stands. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when that part is designed.
 
 Revised on 2026-12-29 with the owner: children are [an ordinary list](#34-children-are-an-ordinary-list), an application [starts with a component](#312-an-application-starts-with-a-component), a target can have [several renderers](#313-a-renderer-is-chosen-for-each-target), the code can [render a component to a value](#314-a-component-can-be-rendered-to-a-value), and the base components are [in `std.ui`](#315-the-base-components-are-a-package-in-fa).
 

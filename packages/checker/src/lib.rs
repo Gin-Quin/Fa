@@ -54,7 +54,6 @@ mod observers;
 mod parsing;
 mod parts;
 mod portable;
-mod private_changes;
 mod ranges;
 mod record_stores;
 mod references;
@@ -71,6 +70,7 @@ mod testing;
 mod tuples;
 mod type_difference;
 mod type_functions;
+mod unwritten_changes;
 mod values;
 mod when;
 

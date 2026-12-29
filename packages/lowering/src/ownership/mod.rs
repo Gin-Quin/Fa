@@ -477,6 +477,7 @@ impl Analysis<'_> {
 		if stored_again
 			|| receiving.is_some_and(|c| overlap(c.place, &unit))
 			|| self.enters_itself(here, &unit)
+			|| self.may_be_shown(here, &unit)
 		{
 			return Err(self.cannot_take(place, span, unique));
 		}
@@ -500,6 +501,23 @@ impl Analysis<'_> {
 			Some(written) => written != owner && contains(owner, written),
 			None => contains(owner, &self.places.resolve(place)),
 		}
+	}
+
+	/// Whether a function written before this point uses a place of a component. It can have given
+	/// this place to an element, which reads it at any time.
+	fn may_be_shown(&self, here: Point, owner: &Place) -> bool {
+		let names = |input: &Operand| {
+			(input.place()).is_some_and(|place| overlap(owner, &self.places.resolve(place)))
+		};
+		let uses = |step: &&Statement| {
+			let captured = match (value(step), called(step)) {
+				(Some(Value::Closure(..)), _) => usize::MAX,
+				(_, Some(Callee::Function(id))) => self.contracts.0[id.index()].captured,
+				_ => 0,
+			};
+			step.inputs().iter().take(captured).any(names)
+		};
+		self.notes.lasting.contains(&owner.local) && self.flow.steps[..here].iter().any(uses)
 	}
 
 	/// The part of the owner that a call reads while it takes the owner.

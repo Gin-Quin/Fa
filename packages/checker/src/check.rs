@@ -67,8 +67,8 @@ pub struct Checker<'tree> {
 	pub(crate) components: Components<'tree>,
 	/// The names in the code of functions and of observers, once something needs them.
 	pub(crate) function_names: OnceCell<HashMap<&'tree str, crate::function_names::NamedBy>>,
-	/// The functions that can change a private value of another file.
-	pub(crate) changing_elsewhere: OnceCell<HashSet<Name>>,
+	/// The functions that can change what their signature can't name.
+	pub(crate) changing_unwritten: OnceCell<HashSet<Name>>,
 	pub callbacks: Callbacks,
 	/// The declared types being resolved, the outermost first.
 	pub(crate) open_types: Vec<usize>,
@@ -410,7 +410,7 @@ impl<'tree> Checker<'tree> {
 			computations: Vec::new(),
 			components: Components::default(),
 			function_names: OnceCell::new(),
-			changing_elsewhere: OnceCell::new(),
+			changing_unwritten: OnceCell::new(),
 			callbacks: Default::default(),
 			open_types: Vec::new(),
 			field_defaults: Vec::new(),
@@ -1459,6 +1459,7 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 		is_snapshot: state.is_snapshot,
 		direct_function: state.direct_function && state.capture_from.is_none(),
 		item_of: state.item_of,
+		is_lasting: state.capture_from.is_none() && body.is_lasting(id),
 		is_state: state.kind == LocalKind::State,
 		is_derived: state.kind == LocalKind::Derived,
 		is_followed: state.is_followed && state.capture_from.is_some() && !state.is_snapshot,

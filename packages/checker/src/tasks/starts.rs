@@ -24,6 +24,8 @@ struct Launch {
 	/// What the handle gives. A detached task gives nothing.
 	gives: TaskType,
 	is_detached: bool,
+	/// The code of a `start do` block is checked as a closure.
+	is_block: bool,
 	started: Started,
 	/// The values computed for the task, which move into it.
 	owned: Vec<LocalId>,
@@ -108,6 +110,7 @@ impl<'tree> Checker<'tree> {
 		let mut launch = Launch {
 			gives,
 			is_detached,
+			is_block: matches!(syntax::view(self.tree, operand), View::Do(_)),
 			started,
 			owned: Vec::new(),
 			taken: Vec::new(),
@@ -278,6 +281,12 @@ impl<'tree> Checker<'tree> {
 			for (operand, is_captured) in operands(&call) {
 				self.lend_to_task(body, operand, is_captured)?;
 			}
+		} else if !task.is_block
+			&& operands(&call).any(|(operand, _)| self.types.holds_lent(operand.value_type))
+		{
+			let message = "Nothing waits for this task, so it can last longer than the component whose values it receives. Keep the task: `let task = start …`";
+			self.error(codes::LENT_VALUE_KEPT, message, span);
+			return None;
 		}
 		let ty = if task.is_detached {
 			Type::Void

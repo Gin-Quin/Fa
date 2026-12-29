@@ -49,3 +49,23 @@ component Broken = {
 }
 
 console.log(plainText.render(Statement {}))
+
+component Fails = {
+	let number = try Integer.parse("a") -- error: REA004
+	render { Text { value = "{number}" } }
+}
+
+component Waits = {
+	let done = await Task.sleep(1.ms) -- error: CONC014
+	render { Text { value = "" } }
+}
+
+component Parses = {
+	property text: String
+	render { Text { value = "{try Integer.parse(text)}" } } -- error: REA004
+}
+
+component Reads = {
+	property wait: Integer
+	render { Text { value = "{await wait}" } } -- error: CONC014
+}

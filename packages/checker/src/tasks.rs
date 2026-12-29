@@ -190,6 +190,9 @@ impl<'tree> Checker<'tree> {
 			ReturnRule::Derived => {
 				"a `derived` value can't wait. Let a task change a `state` value"
 			}
+			ReturnRule::Property | ReturnRule::Component => {
+				"a component and its properties are computed without waiting. Let a task change a `state` value"
+			}
 			_ => "write `async` before this function, or call without `await` to keep the thread",
 		};
 		let message = format!("`await` needs an async function: {advice}");

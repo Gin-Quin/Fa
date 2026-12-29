@@ -547,6 +547,15 @@ pub fn lambda(tree: &TypedSyntaxTree, index: usize) -> bool {
 	matches!(node(tree, ungrouped(tree, index)), Node::ArrowFunction { signature, .. } if !signature.is_type)
 }
 
+/// Whether the type of a function is written somewhere in this type or this parameter.
+pub fn holds_function_type(tree: &TypedSyntaxTree, index: usize) -> bool {
+	let node = node(tree, index);
+	matches!(node, Node::ArrowFunction { signature, .. } if signature.is_type)
+		|| node
+			.children()
+			.any(|child| holds_function_type(tree, child))
+}
+
 /// The names that the parameters of a lambda declare.
 pub fn lambda_names(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 	let Node::ArrowFunction { signature, .. } = node(tree, ungrouped(tree, index)) else {

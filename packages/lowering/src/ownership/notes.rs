@@ -130,6 +130,8 @@ pub(crate) struct Notes {
 	/// The closures of local functions. The checker proved that a call
 	/// given one of them does not store it.
 	pub(crate) direct: Vec<LocalId>,
+	/// What a component declares. An element can use it after the code that gave it a function.
+	pub(crate) lasting: Vec<LocalId>,
 	/// Generated declarations with no checked binding last one statement.
 	short: Vec<bool>,
 	ends: Vec<Option<usize>>,

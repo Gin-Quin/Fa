@@ -533,7 +533,7 @@ impl<'tree> Checker<'tree> {
 			inferred,
 		)?;
 		let declaration = self.functions[function].declaration;
-		start.access.infer_private = !inferred && self.changes_elsewhere(declaration);
+		start.access.infer_unwritten = !inferred && self.changes_unwritten(declaration);
 		let contract = self.signature_contract(
 			&mut start,
 			result,

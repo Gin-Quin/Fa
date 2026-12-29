@@ -1,0 +1,69 @@
+-- An element copies the item that a loop or a pattern names, also one of a `state` collection.
+use { plainText } = std
+use { Button, Column, Element, Row, Text } = std.ui
+
+type Todo = {
+	id: Integer
+	title: String
+	state isDone: Boolean
+}
+
+type Loaded = { text: String }
+type Loading = { step: Integer }
+
+component TodoRow = {
+	property todo: Todo
+	property onRemove: () => Void
+	watch { if todo.isDone { onRemove() } }
+	render {
+		Row { children = [
+			Text { value = todo.title }
+			if todo.isDone { Text { value = "done" } }
+			Button { text = "Remove", onClick = onRemove }
+		] }
+	}
+}
+
+component Todos = {
+	state todos = [
+		Todo { id = 1, title = "write", isDone = false }
+		Todo { id = 2, title = "test", isDone = true }
+	]
+	state names = ["a", "b"]
+	state counts = Map.from([("x", 1), ("y", 2)])
+	state status: Loading | Loaded = Loaded { text = "ready" }
+
+	function remove = (id: Integer) => console.log("remove", id)
+	function labels = (): Array<Element> => [
+		for name in names { Text { value = name } }
+	]
+
+	render {
+		Column { children = [
+			for todo in todos {
+				TodoRow { todo, onRemove = () => remove(todo.id) }
+			}
+			for name, index in names { Text { value = "{index} {name}" } }
+			for (key, count) in counts { Text { value = "{key} {count}" } }
+			for todo in todos.filter((todo) => todo.isDone) { Text { value = todo.title } }
+			when status is {
+				Loading as loading => Text { value = "{loading.step}" }
+				Loaded as loaded => Text { value = loaded.text }
+			}
+			...labels()
+		] }
+	}
+}
+
+console.log(plainText.render(Todos {}))
+-- prints: remove 2
+-- prints: write Remove
+-- prints: test done Remove
+-- prints: 0 a
+-- prints: 1 b
+-- prints: x 1
+-- prints: y 2
+-- prints: test
+-- prints: ready
+-- prints: a
+-- prints: b

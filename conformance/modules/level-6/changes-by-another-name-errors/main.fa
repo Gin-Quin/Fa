@@ -1,0 +1,6 @@
+-- A block can't change what it reads by the names of another file.
+use { add, count } = folder.store
+watch {
+	console.log(count())
+	add() -- error: REA003
+}

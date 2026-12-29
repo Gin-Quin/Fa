@@ -1,0 +1,26 @@
+-- A block can't change what it reads by another name of the top level either.
+type User = { state rows: Array<String>, state name: String }
+state names = ["a"]
+state user = User { rows = ["a"], name = "u" }
+use list = names
+use { rows } = user
+function add = () mutates list => list.push("b")
+function fill = () mutates rows => rows.push("b")
+function change = () mutates user => user.rows.push("b")
+function rename = () mutates user => { user.name = "v" }
+watch {
+	console.log(names)
+	add() -- error: REA003
+}
+watch {
+	console.log(user.rows)
+	fill() -- error: REA003
+}
+watch {
+	console.log(rows)
+	change() -- error: REA003
+}
+watch {
+	console.log(rows)
+	rename()
+}

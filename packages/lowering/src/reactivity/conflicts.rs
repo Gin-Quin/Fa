@@ -85,8 +85,9 @@ impl<'a> Observers<'a> {
 		for (id, function) in (0..).map(FunctionId).zip(&program.functions) {
 			for statement in function.body.all_statements() {
 				if let Statement::Expose { local, module } = statement {
-					let spots = || observers.exposed(id, *local);
-					modules.entry(*module).or_insert_with(spots);
+					if !modules.contains_key(module) {
+						modules.insert(*module, observers.exposed(id, *local, &modules));
+					}
 				}
 			}
 		}
@@ -95,15 +96,39 @@ impl<'a> Observers<'a> {
 	}
 
 	/// What a value of a module stands for: its own place, or those that a reference designates.
-	fn exposed(&mut self, id: FunctionId, local: LocalId) -> Vec<Spot> {
+	fn exposed(&mut self, id: FunctionId, local: LocalId, modules: &Modules) -> Vec<Spot> {
 		let function = self.program.function(id);
 		if !is_selection(&function.local(local).value_type) {
 			return vec![Spot::of(id, local)];
+		}
+		let initializer = function.body.all_statements().find_map(|statement| {
+			let declares =
+				matches!(statement, Statement::Declare { local: declared, .. } if *declared == local);
+			declares.then(|| statement.known_call()).flatten()
+		});
+		if let Some((initializer, _)) = initializer {
+			return self.selected(initializer, modules);
 		}
 		let code = self.code(id);
 		let names = function.body.all_statements().filter_map(|s| code.alias(s));
 		let named = names.filter(|(name, _)| *name == local);
 		named.map(|(_, part)| Spot { function: id, part }).collect()
+	}
+
+	/// The places of the modules before it that an initializer can select.
+	fn selected(&mut self, initializer: FunctionId, modules: &Modules) -> Vec<Spot> {
+		let code = self.code(initializer);
+		let mut frame = Frame::new(&code, modules, Vec::new());
+		let mut spots = Vec::new();
+		for statement in code.function.body.all_statements() {
+			frame.name(statement, &[]);
+			if let Statement::Return(Some(operand)) = statement
+				&& let Some(place) = operand.place()
+			{
+				spots.extend(frame.spots(&Part::of(place.local)));
+			}
+		}
+		spots
 	}
 
 	fn code(&mut self, id: FunctionId) -> Rc<Code<'a>> {

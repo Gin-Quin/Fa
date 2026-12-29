@@ -520,7 +520,7 @@ Each test of a file makes the module values again, for the same functions. So th
 
 #### Blocks that change what they read
 
-A [check](../packages/lowering/src/reactivity/conflicts.rs) before the pass refuses them (`REA003`). It follows the code of each `watch` block through the functions that it calls, with the place or the function that each parameter and each captured value stands for. In a local function, a place keeps [the name of the local that it comes from](../conformance/level-6/watch/changes-through-local-functions-errors.fa), so the errors name what the source names.
+A [check](../packages/lowering/src/reactivity/conflicts.rs) before the pass refuses them (`REA003`). It follows the code of each `watch` block through the functions that it calls, with the place or the function that each parameter and each captured value stands for. In a local function, a place keeps [the name of the local that it comes from](../conformance/level-6/watch/changes-through-local-functions-errors.fa), so the errors name what the source names. A [name that `use` gives to a module value](../conformance/level-6/watch/changes-by-another-name-errors.fa) stands for this value.
 
 - The code of a derived value that the block reads counts for its reads.
 - The cleanup function counts for its changes, and so does another block that the run declares.

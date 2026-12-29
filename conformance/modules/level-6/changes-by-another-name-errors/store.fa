@@ -1,0 +1,7 @@
+type User = { state rows: Array<String>, name: String }
+state user = User { rows = ["a"], name = "u" }
+use { rows as list } = user
+export namespace = {
+	function add = () mutates list => list.push("b")
+	function count = (): Integer => user.rows.length
+}

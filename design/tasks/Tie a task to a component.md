@@ -10,7 +10,7 @@ depends-on: ["[[Implement components]]"]
 
 # Tie a task to a component
 
-A component can't start a task that changes its own values. In `mount { start load() }`, `load` would write a `state` value that goes away with the component, so the compiler refuses it (`REF021`). A task kept at the top of the component reserves this value, and the tree can't read it any more (`REF013`). The cleanup of a `mount` block can't cancel the task that the block started either.
+A component can't start a task that changes its own values. In `mount { start load() }`, `load` would write a `state` value that goes away with the component, so the compiler refuses it (`REF021`). A task kept at the top of the component reserves this value, and neither the tree nor an event handler can use it any more (`REF013`). It can only read the properties, and call the functions that the component received. The cleanup of a `mount` block can't cancel the task that the block started either.
 
 Today, what a task changes is a [module-level `state` value](../../documentation/advanced/components.md#starting-an-application). It is shared by all the instances, which is wrong for a list where each row loads something.
 

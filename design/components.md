@@ -368,7 +368,10 @@ The [checker](checker.md#components) turns a component into functions and object
 - **A list of elements is computed again as a whole** when what it reads changes, then compared by key with the previous one. An observer for each `if` and each `for` would run less code after a change, but needs ranges of elements that grow and shrink inside each other. An element costs one small object, and the instances below are not touched.
 - **The elements that move are as few as possible**: the longest run that kept its order stays in place. In a page, moving an element loses its focus and its scrolling.
 - **A renderer that displays can be written in Fa** (`@display`). It was added for the tests, where a renderer prints each operation and shows a useless one. It is the only way to run the same display on the interpreter, on Bun and in native code. A program has at most one, since it decides what an instance is.
-- **A function is given once to a primitive.** The one that the platform holds looks up the present function, so a row that moves or changes attaches no listener again.
+- **A function is given once to a primitive.** The one that the platform holds looks up the present function, so a row that moves or changes attaches no listener again. After the end of the element, this function does nothing. One that has to give a value stops the program, since no value would be right. For the same reason, an optional function gives nothing.
+- **An element belongs to the place that puts it in the list**: its literal, the call of the function that gives it, or its name. Two calls in the two branches of an `if` are two instances.
+- **Only the files of the renderer receive functions to keep.** They hear about the end of an element, and other code does not. So the functions of a renderer that take a function or an element can't be called from outside its folder, `render.fa` apart.
+- **A `watch` block that calls a received function follows whether it is `none`**, and not the function: a new one comes each time the parent computes its elements, and calling it only reports an event.
 - **`mount` blocks run at the next turn**, once the whole change is on the display.
 
 Rejected: a tree of instances as values, held by the parent. An instance owns observers that refer to its own places, so it can't be moved, and the ownership rules would need an exception. A task already has a place of its own and an end.
@@ -381,7 +384,7 @@ Rejected: a tree of instances as values, held by the parent. An instance owns ob
 
 Rejected for 2: writing `mutates` in the type of the property. A `Button` would have to name the places of every program that uses it.
 
-**Known limits.** Two functions of a component can't call each other, as in a block of a function. A literal of an element takes no spread. A block that reads and writes the place of a mutable property is an error (`REA003`) only when the compiler knows this place; otherwise its own change [does not run it again](../documentation/advanced/reactivity.md#when-watch-blocks-run). An object given to a property counts as changed each time its list is computed, [even when it is equal](tasks/Keep%20an%20element%20whose%20values%20did%20not%20change.md).
+**Known limits.** Two functions of a component can't call each other, as in a block of a function. A literal of an element takes no spread. A block that reads and writes the place of a mutable property is an error (`REA003`) only when the compiler knows this place; otherwise its own change [does not run it again](../documentation/advanced/reactivity.md#when-watch-blocks-run). An object given to a property counts as changed each time its list is computed, [even when it is equal](tasks/Keep%20an%20element%20whose%20values%20did%20not%20change.md). A change of one part of a mutable property writes the whole value, since the element has one function that writes. A function can't start a second display before the end of the first one (`REF013`), since both change the values of the library that hold the instances. Several windows need another design.
 
 **In a page.**
 
@@ -389,11 +392,14 @@ Rejected for 2: writing `mutates` in the type of the property. A `Button` would 
 - **A renderer in JavaScript is a renderer in Fa whose functions have no body.** The same maps, the same keys and the same order serve both. The IR holds the text of each file, and [the JavaScript generator](javascript-output.md#39-a-page) puts it in the script.
 - **One script, without an import.** The compiler has no JavaScript parser, so a file of the platform declares each exported function at the start of a line. This makes a missing function an error of the build, and not of the page.
 - **The platform starts first**, then the module values are initialized: a system can take control before the program exists.
+- **The element shows what the place holds.** The function of a mutable property can write another value than the one of the platform, or none. After each `set`, the library gives the value of the place to the primitive again, [even when it did not change](../conformance/modules/level-6/values-written-by-the-platform/main.fa), so a field never keeps a text that the program refused.
+- **The program ends with its page.** Closing it cancels the entry, runs the cleanup functions and leaves the detached tasks where they are: nobody could see what they do.
+- **A property of a primitive has a name that JavaScript accepts**, since its function carries it: `class` or `default` is `CMP006` on every target, so one primitive can have a file for each renderer.
 - **`fa build` writes the smallest page**: a title, the script and an empty body. The renderer adds the root to it.
 - **The base components have no style of their own**, but the direction and the gap of `Row` and `Column`: those of the browser apply. Styles belong to the [vocabulary](#8-open-questions), which is not settled.
-- **Checked against a model**: 200 random trees, changed by random events, show in Chromium the tree computed from the documentation.
+- **Checked against a model**: random trees, changed by random events, show in Chromium the tree computed from the documentation.
 
-**What a task can't do.** A task that nothing waits for can't change the values of a component, which can go away before it. A component that loads something keeps it in a module-level `state` value. [Tie a task to a component](tasks/Tie%20a%20task%20to%20a%20component.md) says what is missing.
+**What a task can't do.** A task that nothing waits for can't change the values of a component, which can go away before it. A component that loads something keeps it in a module-level `state` value. A task that it keeps at its top can read its properties, and report with a function that it received. An event handler can't change what this task uses (`REF013`), as for a `watch` block: it can run at any wait. [Tie a task to a component](tasks/Tie%20a%20task%20to%20a%20component.md) says what is missing.
 
 ## 6. Which renderers
 

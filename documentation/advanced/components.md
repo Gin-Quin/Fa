@@ -132,7 +132,7 @@ component Toggle = {
 - A function that gives **no value** reports an event. It can change what the component that wrote it declares, and the values of modules.
 - A function that **gives a value**, like `format: (price: Integer) => String`, only computes it, as the expression of a property does.
 - A call that reports an event can change any value that a component declares, and any module value, so the compiler forgets what it knew about them. A `for` over such a value refuses the call: loop over a copy, like `for row in copy rows`.
-- The component can call the functions it receives, give them to its own elements, and give them as arguments to ordinary functions. Nothing that can last longer than the component keeps them: neither a module-level value, nor a function stored there, nor a [task](/advanced/concurrency) that nothing waits for. `let task = start do { … }` keeps the task. A function kept in a variable can't use what the component received either.
+- The component can call the functions it receives, give them to its own elements, and give them as arguments to ordinary functions. Nothing that can last longer than the component keeps them: neither a module-level value, nor a function stored there, nor a [task](/advanced/concurrency) that nothing waits for. `let task = start do { … }` keeps the task, which can read the properties at each of its turns and call the functions. A function kept in a variable can't use what the component received either.
 - The cleanup function of a `watch` block of the component can use all of it, and report an event.
 
 An optional function is read into a local value before the call:
@@ -187,6 +187,7 @@ component Form = {
 - A mutable property is reactive when its place is: the `watch` blocks and `derived` values that read the place follow a write made by the component.
 - A mutable property with a default can be left out: the instance then has a value of its own, initialized with the default. The property of a [primitive](#primitives-and-renderers) can't have one.
 - A `mutable use` can't designate a mutable property: write the property itself.
+- A change of one part, like `names.push(name)` or `user.name = name`, gives the whole value back to the place: a block that reads another part of it runs again, and a long array is copied. For a large collection, give a function that makes the change where the collection is.
 
 Use a mutable property when the component edits a value of its parent, and a function when it reports an event.
 
@@ -476,7 +477,7 @@ The [renderer of the target](#choosing-a-renderer) displays the root: in the pag
 3. The instance of the root is created, then displayed.
 4. The `mount` blocks run.
 
-When the application closes, the cleanups of the `mount` blocks run, the instances are destroyed, then the module-level values. A page closes when the person leaves it. If the browser keeps it to show it again, the program goes on as it was.
+When the application closes, the cleanups of the `mount` blocks run, the instances are destroyed, then the module-level values. In a page, the tasks that nothing waits for don't end first, as they do in a program: they stop where they are. A page closes when the person leaves it. If the browser keeps it to show it again, the program goes on as it was.
 
 A component can't start a task that changes its own values: the task could still run once the component is gone. Keep what a task changes in a module-level `state` value:
 
@@ -711,10 +712,9 @@ export const display = (element) => {
 
 The compiler puts these files in the script of the program. It reads the names that they export, and nothing else:
 
-- An exported function is declared at the start of a line, by `export const name = …` or `export function name`.
+- An exported function is declared at the start of a line, outside a comment, by `export const name = …` or `export function name`.
 - A file imports nothing, and has no `export default` nor `export { … }`.
 - What a file declares without `export` stays its own.
-- A property that needs a function here can't have the name of a keyword of JavaScript, such as `class`.
 
 ### The functions of a primitive
 
@@ -731,7 +731,7 @@ The file of a primitive, for a renderer that displays, exports these functions. 
 
 - `insert` and `remove` are required when the primitive declares `children`, and are not used otherwise. `children` has no function of its own.
 - `destroy` is optional: a file whose elements need no cleanup doesn't export it.
-- A property of a primitive can't be named `create`, `insert`, `remove` or `destroy`.
+- A property of a primitive can't be named `create`, `insert`, `remove` or `destroy`, nor be a word that JavaScript keeps for itself, such as `class`.
 - A `child` is always the element of another primitive of the same renderer: the components that have a `render` block leave nothing on the platform.
 - Only `children` holds elements in a primitive: another property of an element type is an error at its declaration.
 
@@ -758,17 +758,17 @@ A property of a primitive has one of these types. The file receives the value as
 | an [enumeration](/types/enumerations) | the number of its member |
 | `T?` | the value, or `undefined` for `none` |
 | an object or a tuple of these types | an object with the same fields; an array |
-| an `Array` of these types | an array |
-| a function whose parameters and result have these types, or an optional one | a function |
+| an `Array` of these types | an array; a `Uint8Array` for [`Bytes`](/values/bytes) |
+| a function whose parameters and result have these types, or an optional one that gives nothing | a function |
 | `Array` of an element type | only for `children`, through `insert` and `remove` |
 
 Any other type is an error at the declaration of the primitive. A function can't be a part of an object or of an array, nor a parameter of another function.
 
 - A value given to a function of the file is valid during the call: the file copies an array or an object it keeps.
-- A function is given once, and stays valid until `destroy`: calling it always runs the function that the property holds at this moment. An optional one is given again when it becomes `none` or stops being it. A call after `destroy` does nothing.
-- A function property of a primitive can't be `async`, and can't declare `throws` nor `requires`: the platform could neither wait for it, handle its errors, nor provide what it needs.
-- The platform calls a function with arguments of the types of its parameters; a `null` is read as `none`. The arguments are copied, so the platform can change its own later. The call is a [callback called by the platform](/advanced/reactivity#when-watch-blocks-run): the pending `watch` blocks run before it returns, and the display is up to date.
-- A call made while the program runs, such as an event that `remove` causes, waits until the display is up to date. A function that gives a result is called at once.
+- A function is given once, and stays valid until `destroy`: calling it always runs the function that the property holds at this moment. An optional one is given again when it becomes `none` or stops being it. After `destroy`, a call of a function that gives nothing does nothing, and a call of one that has to give a value stops the program.
+- A function property of a primitive can't be `async` nor take a variable number of arguments, and can't declare `throws` nor `requires`: the platform could neither wait for it, handle its errors, nor provide what it needs.
+- The platform calls a function with arguments of the types of its parameters; a `null` is read as `none`. The arguments are copied, so the platform can change its own later. The call is a [callback called by the platform](/advanced/reactivity#when-watch-blocks-run): the pending `watch` blocks run before it returns, and the display is up to date. A task that never waits for anything but its [turn](/advanced/concurrency#letting-other-tasks-run) goes on later: the browser gets its turn every few milliseconds.
+- A call made while the program runs, such as an event that `remove` causes, waits until the display is up to date. A function that gives a result is called at once. An error that stops the program in either one ends the page.
 - `fa develop` (planned) checks the values that the platform gives (the arguments of a function, the value given to `set`), and stops the program with the name of the primitive and of the property when one has the wrong type. `fa build` trusts them.
 
 A primitive with a mutable property receives the function that writes it:
@@ -797,7 +797,7 @@ export const onSubmit = (input, onSubmit) => {
 };
 ```
 
-Call `set` from an event of the platform. A value given to `set` while the function of its own property runs is written, but doesn't call this function again.
+Call `set` from an event of the platform. The function of the property is then called with the value that the place holds in the end: a `watch` block can have refused the one that the platform gave, and the element must not show it any more. A value given to `set` while the function of its own property runs is written, but doesn't call this function again.
 
 ### Displaying with a renderer in Fa
 
@@ -855,7 +855,9 @@ export namespace = {
 }
 ```
 
-The program starts the display as any other task, and ends it with `cancel()`:
+The file of a primitive can keep a function that it receives until `destroy`, in a module-level value of the folder. Only the files of the renderer can do this: any other code that calls a function of the folder with a function or an element is an error, since the component could end first. `render.fa` itself is what the program calls.
+
+The program starts the display as any other task, and ends it with `cancel()`. Starting a second display before the end of the first one is an error (`REF013`).
 
 ```fa
 let display = start trace.render(Page {})
@@ -894,7 +896,7 @@ The [design record](../../design/components.md#5-implementation) holds the reaso
 - **Events**: a function property without a result has an effect of its own, "events": it changes every module value and every place that a component declares. Creating an instance has this effect too, since its `watch` blocks can call such a function.
 - **Composite components** disappear at compile time: only the primitives reach the renderer, through static calls to the functions of their file. A component has one function for each renderer that the program calls.
 - **Instances on a display** have a number. [`Element.display.fa`](../../packages/std/library/ui/Element.display.fa), in the standard library, holds their tasks, their children and the order of their elements. It moves as few elements as possible.
-- **A list of elements** is one `watch` block, which computes the list again when what it reads changes. Each element has a key: the place in the source that wrote it, after the position, the key or the value of each round of a `for` around it. The instances of the keys that stay are kept, and receive the new element. No tree is compared, and a component below the list runs again only for a property that changed.
+- **A list of elements** is one `watch` block, which computes the list again when what it reads changes. Each element has a key: the place in the source that wrote it, called the function that gives it or named it, after the position, the key or the value of each round of a `for` around it. The instances of the keys that stay are kept, and receive the new element. No tree is compared, and a component below the list runs again only for a property that changed.
 - **JavaScript**: the script of a page holds the text of each file that the program uses, in a function that returns the exported ones. The compiler has no JavaScript parser: it reads the lines that begin with `export` or `import`. The elements of the page are in a map, by the number of their instance. An event starts a task, and gives the turns of the program until nothing is ready.
 - **WebAssembly** (*planned*): the loader keeps a table of the elements of the platform, and the program holds their indices. It decodes the strings from the memory of the program, and wraps each function given to the platform so that it calls back into the program.
 - **Native** (*planned*): one typed C symbol per function of the contract. No dynamic value crosses the boundary. A function given to the platform is a generated function without captures, and its context.

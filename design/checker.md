@@ -2108,7 +2108,7 @@ The [component design](components.md#5-implementation) says why. The checker wri
 | A [mutable property](../packages/checker/src/components/mutable.rs), inside | A `derived` value, and a function of the element that writes the place |
 | A `mount` block | A call after a turn, then a `watch` block that reads nothing and holds the cleanup function |
 | `@render(element)` | A call of the function that creates the instance |
-| A file for the platform | [A function without a body](../packages/checker/src/components/platform.rs) for each one that the program calls. It holds the text of the file and the names that it exports, for the engine. |
+| A file for the platform | [A function without a body](../packages/checker/src/components/platform.rs) for each one that the program calls. It holds the package and the path of the file, its text without `export`, and the names that it exports, for the engine. [A scanner](../packages/checker/src/components/exports.rs) skips the comments, the texts, the templates and the regular expressions. |
 | An entry that exports a component | An element without written properties, given to `run` of the library with the function that displays an element, or to the function of a `render.fa` |
 | A [primitive](../packages/checker/src/components/primitives.rs) | A call of the exported function of its file, with the element and the rendered children |
 
@@ -2122,16 +2122,16 @@ A component also has a function for no renderer, which checks its body once. The
 
 **A change of a mutable property.** The checker treats the property as a local value that a statement changes: it copies the value, changes the copy, then gives it to the function that writes the place. A call that changes the property through a parameter does the same after the call. The facts about the new value stay, as for a `mutable` value. The place is [a path of fields from a value that lasts as long as the element](../conformance/level-6/components/mutable-properties-errors.fa) (`REF021`).
 
-**The keys of a list of elements.** Each literal of an element holds a key, which names its place in the source. A `for` puts the position of the round, or the key or the value of the item, before the keys of its elements, those of a spread included. The library adds a number to tell equal keys apart, so an element that is placed twice, or made by a function called twice, gives two instances.
+**The keys of a list of elements.** Each literal of an element holds a key, which names its place in the source. A `for` puts the position of the round, or the key or the value of the item, before the keys of its elements, those of a spread included. [A call that gives elements, or a name, puts its own place](../conformance/modules/level-6/display/cases/Calls.fa) before their keys when the program displays. A key that is not a number is written as in an array, with its quotes, so that [`"1"` and `1`](../conformance/modules/level-6/display/cases/SameTexts.fa) stay two rows. The library adds a number to tell equal keys apart, so an element that is placed twice, or made by a function called twice, gives two instances.
 
-**A display in the memory of a session.** The checked code of a component depends on whether the program displays it, so [the settings of the memory](../packages/checker/src/memory.rs) say which `render.fa` files write `@render` or `@display`, and whether the entry exports a component. The whole text of a file for the platform belongs to its interface.
+**A display in the memory of a session.** The checked code of a component depends on whether the program displays it, so [the settings of the memory](../packages/checker/src/memory.rs) say which `render.fa` files write `@render` or `@display`, and whether the entry exports a component. The whole text of a file for the platform belongs to its interface, and so do the properties of a component, since each file that creates its element writes them.
 
 **Pure properties.** The code of a property, and a function given for a property that gives a value, only compute (`CMP003`). The check follows the calls, as for a derived value. Nothing provides a value to them: they [can't use `requires`](../conformance/level-6/components/requirements-errors.fa) (`REQ007`), nor can the body of a component (`REQ001`).
 
 | Code | Cause |
 | --- | --- |
 | `CMP001` | A statement in the body of a component, two `render` blocks, a `render` block without exactly one expression, or a declaration in a primitive |
-| `CMP002` | An element, or a function that a component received, kept in a `mutable` or `state` value, at the top level of a file, as an ordinary function, or by one |
+| `CMP002` | An element, or a function that a component received, kept in a `mutable` or `state` value, at the top level of a file, as an ordinary function, or by one. Or a function of a renderer that receives one of these, used outside the renderer |
 | `CMP003` | A property, or a function that gives a value to a component, that does more than compute |
 | `CMP004` | A primitive without a file for a renderer of the program |
 | `CMP005` | A renderer or a file of it without the expected shape, two renderers with one name, a second renderer that displays, or `@render` or `@display` elsewhere |

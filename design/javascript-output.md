@@ -521,13 +521,17 @@ For the target `web`, the generator writes [a script](../packages/codegen-js/src
 }
 ```
 
-**The files of the renderer stand outside the block of the program.** A function named `document` in the program then hides nothing from them. Each file is in a function of its own, so two files can use the same names. `export` is removed from the start of its lines, and the checker has read the exported names.
+**The files of the renderer stand outside the block of the program.** A function named `document` in the program then hides nothing from them. Each file is in a function of its own, so two files can use the same names, and two packages with the same text keep their own values. The checker gives [the text without its `export` words](../packages/checker/src/components/exports.rs), with the exported names.
 
 **A function of the platform changes numbers into elements.** The program knows an element by the number of its instance, and `$elements` holds the element of each number. `create` adds it and `destroy` removes it, also when the file has no `destroy`.
 
-**An event is a task.** `$event` puts it in the queue of the ready tasks, then gives the turns until nothing is ready, so the display is up to date when the event returns. An event that comes during a turn only waits in the queue. `$received` copies the arrays and the objects of the page, and gives `undefined` for `null`.
+**An event is a task.** `$event` puts it in the queue of the ready tasks, then gives the turns until nothing is ready, so the display is up to date when the event returns. An event that comes during a turn only waits in the queue. `$received` copies the arrays, the bytes and the objects of the page without their functions, and gives `undefined` for `null`.
 
-**`$run` never reports a deadlock in a page**, because an event can come. It gives the function that closes the program, which cancels the entry. After a stop, the loop no longer gives any turn: the error is in the console of the browser, and the display stays as it was.
+**Two calls of the page are not events.** `$answer` calls a function that gives a value at once, and a stop in it ends the page as one in a turn does. `$write` wraps the function of a mutable property: a `set` called before this function returns belongs to the block that runs it, and a later one is an event.
+
+**A turn leaves time to the browser.** Tasks that yield can follow each other for ever. Once they have run for 8 ms, the loop continues after a `setTimeout`, so the page shows its changes and receives its events.
+
+**`$run` never reports a deadlock in a page**, because an event can come. It gives the function that closes the program, which cancels the entry. The program then no longer waits for its detached tasks, and nothing runs any more. A page that closes during a turn does all this at the end of the turn. After a stop, the loop no longer gives any turn: the error is in the console of the browser, and the display stays as it was.
 
 ## 4. Presentation
 

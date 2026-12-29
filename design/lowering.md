@@ -437,6 +437,8 @@ A [`shared` parameter](intermediate-representation.md#22-function) names a part 
 
 The points above hold for an observer too: its subscription is its owner, and the end of the subscription frees the places. A run can also [keep a subscription or a task elsewhere](../conformance/level-6/subscriptions/kept-by-blocks.fa), in a place around the block. The pass applies this where the block is declared, as for a call. What the block leaves then counts as long as the block exists, because each run can leave it again.
 
+An event handler can run at any wait too. A closure that changes places of the function and loses its name, because a record, a result or a call keeps it, counts from there [as a block that changes these places](../conformance/level-6/components/handlers-and-tasks-errors.fa), until the end of the function.
+
 A function without captures, given as it is to a call, is [`static`](intermediate-representation.md#31-running-a-function): it owns nothing, so its place can last as long as the program and an observer [can keep it](../conformance/level-6/functions/function-arguments.fa). A name such as `let kept = show` is a local like another one: an observer that follows it [can't outlive it](../conformance/level-6/functions/function-arguments-errors.fa).
 
 A call that converts an argument to another type lends a copy that ends with the statement, so a function that gives back an observer of this argument is refused (`REA006`). So does a call that gathers arguments: the native code copies them into an array, and back into their places at the end of the call. A function that waits and changes such a copy is therefore refused when an observer follows the place of the [converted argument](../conformance/level-6/functions/converted-errors.fa) or of the [item](../conformance/level-6/functions/variadic-errors.fa) (`REF013`), because the observer would read the old value meanwhile. It is also refused when the argument is a [module value that a function names](../conformance/level-5/loans/copies-of-module-values-errors.fa), because another task could read the old value. A call through a value counts as this one when [any function of the same type used as a value](../conformance/level-6/functions/converted-functions-errors.fa) changes such a copy.
@@ -526,6 +528,7 @@ A [check](../packages/lowering/src/reactivity/conflicts.rs) before the pass refu
 - The code of a derived value that the block reads counts for its reads.
 - The cleanup function counts for its changes, and so does another block that the run declares.
 - What the run creates does not count, nor what a task that it starts does later.
+- The functions of [the instances on a display](../packages/std/library/ui/Element.display.fa) do not count: a renderer that calls `set` in the function of a property changes what the library reads there, and the program has nothing to repair.
 
 Two uses conflict when the parts can be the same: two items, unless their indices are different constants, but not an item and `length`. To replace an item does not change whether there is one.
 

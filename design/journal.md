@@ -6,6 +6,19 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Review of the displays and of the page
+
+Rust formatting and Clippy passed · 1,081 tests passed
+
+Two reviews tried the components that change and the page. They had 27 findings, all corrected, but two limits that the documentation now states. The random trees had missed them, since their components used few functions, tasks and values that a platform writes.
+
+- **On a display**: [an event handler could change what a task uses](../conformance/level-6/components/handlers-and-tasks-errors.fa), a renderer could give a function that it received to code that never hears about the end of the element, two calls in two branches were one instance, and the keys `"1"` and `1` were one row.
+- **In a page**: a task that only yields froze the browser, a field kept a text that the program had refused, a page that closed during an event left its values alive, and `export` in a comment of a renderer was read as code.
+
+Two defects were older than the components. A derived value put out of date [by the run of its own reader](../conformance/ir/level-6/changes-what-it-reads.ir) never told this reader again. A `watch` block of the entry file ran twice when this file belonged to a package.
+
+400 random displays, 100 of them after the last correction, give the operations of the model on the three engines, and the pages still show the tree of theirs. The generator now also writes functions of a component that give elements or change its values.
+
 ### Components in a page
 
 Rust formatting and Clippy passed · 1,068 tests passed

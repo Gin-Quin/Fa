@@ -1,0 +1,24 @@
+-- A block that a list or a function keeps can change a value of the top level at each wait, also one
+-- that an earlier round of a loop created.
+state names = ["a", "b"]
+state others = ["a", "b"]
+state quiet = ["a", "b"]
+state on = false
+mutable subscriptions: Array<Subscription> = []
+for _i in 0..3 {
+	await Task.yield()
+	console.log(names[1]) -- error: E-ERR-3
+	console.log(quiet[1])
+	subscriptions.push(
+		watch {
+			console.log(quiet)
+			if on { names.clear() }
+		}
+	)
+}
+function make = (): Subscription => watch { if on { others.clear() } }
+let _subscription = make()
+if others.length > 1 {
+	await Task.yield()
+	console.log(others[1]) -- error: E-ERR-3
+}

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
-use rustc_hash::FxHashSet as HashSet;
+use rustc_hash::FxHashMap as HashMap;
 
 use crate::access::Code;
 use crate::check::Checker;
@@ -23,7 +23,7 @@ use crate::values::Value;
 
 use super::builtins::call;
 
-/// A use of a value that is wrong when a function can change what it is made from. The top level
+/// A use of a value that is wrong when a function changes what it is made from. The top level
 /// finds out once every function is checked.
 pub(crate) struct Shared {
 	reads: Reads,
@@ -31,6 +31,9 @@ pub(crate) struct Shared {
 	message: &'static str,
 	span: SourceSpan,
 }
+
+const CHANGED_BY_BLOCK: &str =
+	"A `watch` block could change this value while the function waits. Give a copy (`copy value`)";
 
 impl<'tree> Checker<'tree> {
 	/// Whether each round of a loop gives their turn to the other tasks. A loop over a value
@@ -71,13 +74,25 @@ impl<'tree> Checker<'tree> {
 
 	/// An `await`, or a new round of a loop that gives turns.
 	pub(crate) fn waited(&mut self, body: &mut Body<'tree>, span: SourceSpan) -> Option<()> {
+		self.wait_with(body, &[], span)
+	}
+
+	/// Waits for a call that receives these values: no other code can change them meanwhile.
+	fn wait_with(
+		&mut self,
+		body: &mut Body<'tree>,
+		given: &[LocalId],
+		span: SourceSpan,
+	) -> Option<()> {
 		let named = body.modules.iter().map(|&(local, _)| local);
 		let locals: BTreeSet<_> = named.chain(body.derived.keys().copied()).collect();
 		for local in locals {
 			let Some(reads) = self.shared_reads(body, local) else {
 				continue;
 			};
-			if body.iterations.iter().any(|loops| loops.root == local) {
+			if body.iterations.iter().any(|loops| loops.root == local)
+				&& !self.is_watched(body, local)
+			{
 				self.refuse_shared(
 					body,
 					Shared {
@@ -88,11 +103,14 @@ impl<'tree> Checker<'tree> {
 					},
 				)?;
 			}
-			let is_named = |module| {
+			let is_changed = |module| {
 				let name = self.text(self.globals.name_of(module));
-				self.is_named_by_functions(name)
+				self.names_in_functions().get(name) == Some(&true)
+					|| (body.watched()).any(|write| body.module(write.source) == Some(module))
 			};
-			if body.return_rule == ReturnRule::TopLevel && !reads.reach(is_named) {
+			if given.contains(&local)
+				|| body.return_rule == ReturnRule::TopLevel && !reads.reach(is_changed)
+			{
 				continue;
 			}
 			self.forget(body, local, span)?;
@@ -141,11 +159,21 @@ impl<'tree> Checker<'tree> {
 		if !body.is_async || body.starting(span).is_some() {
 			return Some(());
 		}
-		let values = values.iter().map(|value| &value.expression);
-		for value in function.into_iter().chain(values) {
-			self.lend_to_task(body, value, false)?;
+		if let Some(function) = function {
+			self.lend_to_task(body, function, false)?;
 		}
-		self.waited(body, span)
+		let mut given = Vec::new();
+		for value in values {
+			match value.stored {
+				Some((local, _)) => {
+					self.give_place(body, local, false, CHANGED_BY_BLOCK, value.span())?
+				}
+				None => self.lend_to_task(body, &value.expression, false)?,
+			}
+			let owner = place(&value.expression, None);
+			given.extend(owner.map(|local| body.expand_paths(&self.types, local, &[]).0));
+		}
+		self.wait_with(body, &given, span)
 	}
 
 	/// Code that waits, or that runs later, borrows this value, or the places that a function
@@ -167,8 +195,7 @@ impl<'tree> Checker<'tree> {
 		} else if !self.is_copied(value.value_type)
 			&& let Some(local) = place(value, None)
 		{
-			let message = "A `watch` block could change this value while the function waits. Give a copy (`copy value`)";
-			self.give_place(body, local, is_captured, message, value.span)?;
+			self.give_place(body, local, is_captured, CHANGED_BY_BLOCK, value.span)?;
 		}
 		Some(())
 	}
@@ -205,7 +232,7 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
-	/// A function names the value itself. The top level can be the only code that does.
+	/// The top level can be the only code that changes the value.
 	fn refuse_shared(&mut self, body: &Body, shared: Shared) -> Option<()> {
 		if body.return_rule != ReturnRule::TopLevel {
 			self.error(shared.code, shared.message, shared.span);
@@ -225,11 +252,8 @@ impl<'tree> Checker<'tree> {
 
 	pub(crate) fn check_shared(&mut self) {
 		for shared in std::mem::take(&mut self.shared) {
-			let is_read = |module| {
-				let mut nodes = self.graph.iter();
-				nodes.any(|node| !node.only_follows && node.reads.contains(&module))
-			};
-			if shared.reads.reach(is_read) {
+			let is_changed = |module| self.graph.iter().any(|node| node.changes.contains(&module));
+			if shared.reads.reach(is_changed) {
 				self.error(shared.code, shared.message, shared.span);
 			}
 		}
@@ -238,23 +262,27 @@ impl<'tree> Checker<'tree> {
 	/// Whether the code of a function or of an observer can designate this value. Its body can use a
 	/// local of the same name instead.
 	pub(crate) fn is_named_by_functions(&self, name: &str) -> bool {
+		self.names_in_functions().contains_key(name)
+	}
+
+	fn names_in_functions(&self) -> &HashMap<&'tree str, bool> {
 		let names = || function_names(self.tree, |name| self.text(name));
-		self.function_names.get_or_init(names).contains(name)
+		self.function_names.get_or_init(names)
 	}
 }
 
 /// The names that the functions and the observers of all the files write, except those of their
-/// own values.
+/// own values, and whether something else than an observer of the top level writes each one.
 fn function_names<'tree>(
 	tree: &'tree TypedSyntaxTree,
 	text: impl Fn(Name) -> &'tree str,
-) -> HashSet<&'tree str> {
-	let mut names = HashSet::default();
+) -> HashMap<&'tree str, bool> {
+	let mut names = HashMap::default();
 	let files =
 		(tree.nodes.iter().enumerate()).filter(|(_, node)| matches!(node, Node::Module { .. }));
-	let mut pending: Vec<(usize, Option<Rc<Vec<&str>>>)> =
-		files.map(|(file, _)| (file, None)).collect();
-	while let Some((index, mut own)) = pending.pop() {
+	let roots = files.map(|(file, _)| (file, None::<Rc<Vec<_>>>, false));
+	let mut pending: Vec<_> = roots.collect();
+	while let Some((index, mut own, mut is_observer)) = pending.pop() {
 		match syntax::node(tree, index) {
 			Node::ArrowFunction { signature, .. } => {
 				let written = signature.parameters.iter();
@@ -263,8 +291,15 @@ fn function_names<'tree>(
 					_ => None,
 				});
 				Rc::make_mut(own.get_or_insert_default()).extend(written);
+				is_observer = false;
 			}
-			Node::Start { .. } | Node::Watch { .. } | Node::Derived { .. } => {
+			Node::Start { .. } => {
+				own.get_or_insert_default();
+				is_observer = false;
+			}
+			// What an observer of the top level changes is known where it is declared.
+			Node::Watch { .. } | Node::Derived { .. } => {
+				is_observer |= own.is_none();
 				own.get_or_insert_default();
 			}
 			_ => {}
@@ -273,10 +308,10 @@ fn function_names<'tree>(
 			&& let Some(name) = syntax::identifier(tree, index).map(&text)
 			&& !own.contains(&name)
 		{
-			names.insert(name);
+			*names.entry(name).or_default() |= !is_observer;
 		}
 		for child in syntax::scoped_children(tree, index) {
-			pending.push((child, own.clone()));
+			pending.push((child, own.clone(), is_observer));
 			if let Node::Let { name, .. }
 			| Node::Mutable { name, .. }
 			| Node::State { name, .. }

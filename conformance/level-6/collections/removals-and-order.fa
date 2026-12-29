@@ -12,7 +12,7 @@ await Task.yield()
 console.log(numbers.pop())
 await Task.yield()
 console.log("the last one is not read")
-console.log(numbers.take(0) catch _ => -1)
+console.log(numbers.take(0))
 await Task.yield()
 console.log(numbers)
 -- prints: length 3

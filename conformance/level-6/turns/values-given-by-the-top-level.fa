@@ -1,5 +1,13 @@
--- The top level can give its own value to a function that waits while a block reads it: this block
--- changes nothing.
+-- The top level can give its own value to a function that waits while blocks and functions read it:
+-- none of them changes it.
+type Team = {
+	names: Array<String>
+	async function show = (self) => {
+		console.log("start {self.names}")
+		await Task.yield()
+		console.log("end {self.names}")
+	}
+}
 async function fill = (numbers: Array<Integer>) mutates numbers => {
 	numbers.push(1)
 	await Task.yield()
@@ -9,6 +17,14 @@ state numbers = [0]
 derived total = numbers.sum()
 watch { console.log("{numbers.length} {total}") }
 await fill(numbers)
+state team = Team { names = ["Ada", "Eve"] }
+state wanted = ["Eve", "Zoe"]
+function count = (): Integer => team.names.length
+watch { console.log("found {wanted.filter((name) => team.names.includes(name))} of {count()}") }
+await team.show()
 -- prints: 1 0
 -- prints: 2 1
+-- prints: found ["Eve"] of 2
+-- prints: start ["Ada", "Eve"]
 -- prints: 3 3
+-- prints: end ["Ada", "Eve"]

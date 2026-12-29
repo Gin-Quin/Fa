@@ -2045,7 +2045,7 @@ A copy is written as such in the checked program, so the lowering has no choice 
 - **Each `await`** forgets it again for the blocks of the function that [still live](../packages/checker/src/tasks/waits.rs). A place selected before the wait is lost too, as in [`rows[1] = [await two()]`](../conformance/level-6/facts/held-across-waits-errors.fa). A block written as a statement ends with its scope, and one whose subscription is held can last as long as the function.
 - **A call that gives a subscription**, or stores one in a place that it changes, can leave a block that still lives. So can a callback given to a method, as in `names.map((name) => watch { … })`. What this call can change [is forgotten](../packages/checker/src/observers.rs) again at each `await`, except the local value that keeps the subscription: a block can't change it, since it would outlive it.
 - **A loop that waits** over a place that such a block changes is `REF012`, and an async call that receives this place is `REF013`.
-- **The top level** also forgets, at an `await`, the facts about the module values that a function or an observer names. Which functions a pending block calls is not known yet when this code is checked.
+- **The top level** also forgets, at an `await`, the facts about the module values that a function names. Which functions a pending block calls is not known yet when this code is checked. A value that [only observers name](../conformance/level-6/turns/values-given-by-the-top-level.fa) loses what these observers change, and nothing else.
 
 ### Derived values
 

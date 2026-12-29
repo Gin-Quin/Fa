@@ -14,7 +14,7 @@ await Task.yield()
 growing.push(7)
 await Task.yield()
 growing.push(8)
-if inline.length > 1 { inline[1] = 6 }
+inline[1] = 6
 await Task.yield()
 pair = (2, "c")
 -- prints: number 1

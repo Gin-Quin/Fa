@@ -71,10 +71,10 @@ pub(crate) struct Outline {
 	modules: Vec<u64>,
 	reads: Vec<u64>,
 	writes: Vec<u64>,
+	changes: Vec<u64>,
 	stored: StoredCode,
 	acts: bool,
 	infers_failures: bool,
-	only_follows: bool,
 	pub told: Option<Told>,
 	/// Each one with the file of its spans, which are relative to its start.
 	warnings: Vec<(usize, Diagnostic)>,
@@ -597,10 +597,10 @@ impl<'tree> Checker<'tree> {
 			modules: modules(&node.modules),
 			reads: modules(&node.reads),
 			writes: modules(&node.writes),
+			changes: modules(&node.changes),
 			stored: node.stored,
 			acts: node.acts,
 			infers_failures: node.infers_failures,
-			only_follows: node.only_follows,
 			told: self.told(function),
 			warnings: warnings.collect(),
 		}
@@ -679,11 +679,11 @@ impl Outline {
 			modules: modules(&self.modules)?,
 			reads: modules(&self.reads)?,
 			writes: modules(&self.writes)?,
+			changes: modules(&self.changes)?,
 			stored: self.stored,
 			acts: self.acts,
 			files: Default::default(),
 			infers_failures: self.infers_failures,
-			only_follows: self.only_follows,
 		})
 	}
 }

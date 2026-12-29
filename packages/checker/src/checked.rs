@@ -7,7 +7,7 @@
 use std::hash::Hash;
 
 pub use ethnum::I256 as Integer;
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::access::IndexFacts;
@@ -140,8 +140,8 @@ pub struct Body {
 	pub errors: Type,
 	/// No other code can have cancelled a task of the result.
 	pub(crate) gives_fresh: bool,
-	/// The code of an observer that changes no module value.
-	pub(crate) only_follows: bool,
+	/// The module values that it changes, or that it declares with `mutates`.
+	pub(crate) changes: Vec<Name>,
 }
 
 impl Function {
@@ -176,7 +176,7 @@ impl Body {
 		parameters.chain(self.requirements.iter().copied())
 	}
 
-	/// The module values that this code changes.
+	/// The module values that this code can change.
 	pub(crate) fn written_modules(&self) -> impl Iterator<Item = ModuleId> {
 		let written = |slot: LocalId| self.locals[slot.0 as usize].writes_through;
 		let modules = self.modules.iter().filter(move |(slot, _)| written(*slot));

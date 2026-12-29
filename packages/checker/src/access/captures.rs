@@ -29,6 +29,16 @@ pub(crate) struct Write {
 }
 
 impl Write {
+	/// A change of any part of the place.
+	pub(crate) fn whole(source: LocalId, span: SourceSpan) -> Self {
+		Self {
+			source,
+			path: Vec::new(),
+			change: Change::Assign,
+			span,
+		}
+	}
+
 	/// The same write by any number of calls, each with its own indexes and lengths.
 	fn repeated(&self) -> Self {
 		let mut write = self.clone();

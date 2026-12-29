@@ -26,8 +26,10 @@ pub(crate) struct Node {
 	pub modules: Vec<ModuleId>,
 	/// Those that its own code reads.
 	pub reads: Vec<ModuleId>,
-	/// Those that its own code changes.
+	/// Those that its own code can change.
 	pub writes: Vec<ModuleId>,
+	/// Those that it does change, or that it declares with `mutates`. The top level has none.
+	pub changes: Vec<ModuleId>,
 	pub stored: StoredCode,
 	/// Whether its own code prints, starts or changes a task, or reads a `mutable` module value
 	/// that nothing follows.
@@ -36,7 +38,6 @@ pub(crate) struct Node {
 	pub files: BTreeSet<usize>,
 	/// Whether its body gives errors that nothing declares.
 	pub infers_failures: bool,
-	pub only_follows: bool,
 }
 
 /// The functions that some code can run and the locals that it uses.
@@ -196,6 +197,8 @@ impl Checker<'_> {
 				discard_unread(body, locals);
 				node.modules = body.modules.iter().map(|&(_, id)| id).collect();
 				node.writes = body.written_modules().collect();
+				let changes = |id: &ModuleId| body.changes.contains(&globals.name_of(*id));
+				node.changes = node.modules.iter().copied().filter(changes).collect();
 			}
 			node.calls = uses.calls;
 			// Whoever reads a derived value can run the code that computes it.
@@ -206,7 +209,6 @@ impl Checker<'_> {
 			node.acts = uses.acts || reads_plain;
 			node.destroys = uses.destroys;
 			node.stored = body.stored_code;
-			node.only_follows = body.only_follows;
 			node
 		});
 		self.graph = nodes.collect();

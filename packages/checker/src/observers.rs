@@ -57,7 +57,10 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		callee.span = syntax::watch(self.tree, index).span();
-		let writes = body.access.captures.called(&callee);
+		let mut writes = body.access.captures.called(&callee);
+		for name in signature.contract.access.changed_modules() {
+			writes.push(Write::whole(self.module_local(body, name)?, span));
+		}
 		match is_held {
 			true => self.hold_writes(body, &writes),
 			false => body.watch_writes(&writes, false),

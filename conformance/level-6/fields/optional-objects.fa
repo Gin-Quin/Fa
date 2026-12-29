@@ -5,7 +5,7 @@ watch { console.log(current?.count) }
 
 current = Counter { count = 1 }
 await Task.yield()
-if current is not none { current.count = 2 }
+current.count = 2
 await Task.yield()
 current = none
 await Task.yield()

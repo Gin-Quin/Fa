@@ -16,10 +16,8 @@ for team in teams {
 	if team.name == "blue" { add(team.members, "b") }
 }
 await Task.yield()
-if teams.length > 0 {
-	rename(teams[0], "green")
-	add(teams[0].members, "c")
-}
+rename(teams[0], "green")
+add(teams[0].members, "c")
 await Task.yield()
 console.log(teams)
 -- prints: red 1

@@ -231,6 +231,13 @@ impl Access {
 		self.changes.is_empty()
 	}
 
+	pub(crate) fn changed_modules(&self) -> impl Iterator<Item = Name> {
+		self.changes.iter().filter_map(|effect| match effect.root {
+			Root::Module(name) => Some(name),
+			_ => None,
+		})
+	}
+
 	/// A borrowed callback can lend additional effects to the particular
 	/// call that executes it. Stored functions use `compatible_access`.
 	pub(crate) fn include_changes(&mut self, actual: &Self) -> bool {

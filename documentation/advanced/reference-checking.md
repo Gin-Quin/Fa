@@ -250,7 +250,7 @@ While a `for` loop iterates over a collection place `L`, its body can't:
 
 A loop inside a closure follows the same rules for collections the closure captures. Writing the elements, or places inside them, is allowed: `player.score += 1`, `scores[index] = 0`. Implied effects count (see [relations](#relations)). The same rules hold while an iterator into `L` is used. When `L` is a `derived` value, changing an input invalidates the iterator.
 
-Nor can the body wait (`await`) when `L` is below a module-level `mutable` or `state` value: another task may change it meanwhile (without an `await`, such a loop [keeps the thread](/advanced/concurrency#letting-other-tasks-run): no other task runs before it ends). This includes a `derived` collection when another task can change one of its inputs. Loop over a copy (`for name in copy names`: the loop iterates the copy, not `L`) or a local. The top level of a program may wait in a loop over a value that no function of its file names, as it may [lend it](/advanced/concurrency#tasks-and-references).
+Nor can the body wait (`await`) when `L` is below a module-level `mutable` or `state` value: another task may change it meanwhile (without an `await`, such a loop [keeps the thread](/advanced/concurrency#letting-other-tasks-run): no other task runs before it ends). This includes a `derived` collection when another task can change one of its inputs. Loop over a copy (`for name in copy names`: the loop iterates the copy, not `L`) or a local. The top level of a program may wait in a loop over a value that no function nor block of its file changes, as it may [lend it](/advanced/concurrency#tasks-and-references).
 
 ## Relations
 

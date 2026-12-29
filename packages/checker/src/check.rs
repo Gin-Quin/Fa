@@ -64,8 +64,9 @@ pub struct Checker<'tree> {
 	pub(crate) shared: Vec<crate::tasks::Shared>,
 	/// The derived values, whose code must be pure through all its calls.
 	pub(crate) derived: Vec<(Name, FunctionId)>,
-	/// The names that the code of functions writes, once something needs them.
-	pub(crate) function_names: OnceCell<HashSet<&'tree str>>,
+	/// The names that the code of functions writes, once something needs them, and whether something
+	/// else than an observer of the top level writes each one.
+	pub(crate) function_names: OnceCell<HashMap<&'tree str, bool>>,
 	pub callbacks: Callbacks,
 	/// The declared types being resolved, the outermost first.
 	pub(crate) open_types: Vec<usize>,
@@ -1411,7 +1412,7 @@ pub fn checked_body(body: Body<'_>, block: Block) -> Option<CheckedBody> {
 	let requirements = body.access.requirements.iter();
 	let access = &body.access.interface;
 	Some(CheckedBody {
-		only_follows: body.return_rule.observes() && access.changes_nothing(),
+		changes: access.changed_modules().collect(),
 		// The program needs its turns only when its top level waits for something.
 		is_async: body.is_async && (body.waits || body.return_rule != ReturnRule::TopLevel),
 		requirements: requirements.map(|&(_, local)| local).collect(),

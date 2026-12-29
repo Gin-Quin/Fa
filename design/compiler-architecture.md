@@ -40,6 +40,7 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-native-runtime` | `packages/native-runtime` | The runtime linked into each [native program](native-code.md#7-the-runtime) | Level 6 |
 | `fa-operations` | `packages/operations` | The algorithms that the interpreter and the native runtime share, without the standard library | Level 6 |
 | `fa-parallel` | `packages/parallel` | Shares the inputs of a stage between the cores and keeps their order | After level 4 |
+| `fa-std` | `packages/std` | The part of the standard library that is [written in Fa](components.md#315-the-base-components-are-a-package-in-fa), as files that the driver adds to each codebase | Level 6 |
 | `fa-ir` | `packages/ir` | IR types, text format and validation | Level 6 |
 | `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 6 |
 | `fa-lowering` | `packages/lowering` | Checked program to IR | Level 6 |

@@ -81,14 +81,7 @@ pub fn compile_with_overflow_checks(
 	target: Target,
 	overflow_checks: bool,
 ) -> Result<Compilation, InternalError> {
-	let tree = fa_parser::parse(source);
-	let checked = (!tree.has_errors()).then(|| fa_checker::check_file(&tree, target, file));
-	let options = Options {
-		overflow_checks,
-		evaluating: false,
-	};
-	let finished = finish(tree, checked, Vec::new(), None, file, options)?;
-	Ok(finished.ok_or_else(|| InternalError::unexplained(file))?.0)
+	Project::text(source, file).compile(target, overflow_checks)
 }
 
 #[derive(Clone, Copy)]

@@ -511,7 +511,7 @@ fn malformed_exports_are_reported() {
 	assert_error_message("export foo", "An export has no name");
 	assert_error_message(
 		"export 1",
-		"Expected `=`, `mutable`, `function`, `predicate`, `type` or `namespace`",
+		"Expected `=`, `mutable`, `function`, `predicate`, `type`, `component` or `namespace`",
 	);
 	assert_error_message("export static x = 1", "A `static` value can't be exported");
 }

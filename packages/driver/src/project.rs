@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use fa_checker::{check_after, check_in_parts, identity};
-use fa_codebase_parser::{Codebase, FileKind, Root, SourceFile};
+use fa_codebase_parser::{Codebase, FileKind, Layout, Root, SourceFile};
 use fa_parser::ParsedFiles;
 
 use crate::session::{Answer, Key, Known};
@@ -39,14 +39,9 @@ impl Project {
 		entry: usize,
 		resolve: impl Fn(&SourceFile) -> PathBuf,
 	) -> io::Result<Self> {
-		let codebase = codebase.with_standard(fa_std::FILES.iter().map(|&(path, _)| path));
 		let mut paths = Vec::new();
 		let mut sources = BTreeMap::new();
 		for (index, file) in codebase.files.iter().enumerate() {
-			if codebase.is_standard(index) {
-				paths.push(Path::new("std").join(&file.path));
-				continue;
-			}
 			let path = resolve(file);
 			// A standalone neighbor or another script can be an unrelated
 			// program. Only a resolved name can bring it into this entry.
@@ -58,12 +53,34 @@ impl Project {
 			}
 			paths.push(path);
 		}
-		Ok(Self {
+		Ok(Self::with_standard(codebase, entry, paths, sources))
+	}
+
+	/// A program of one text, which sees no other file than those of the standard library.
+	pub(crate) fn text(source: &str, path: &str) -> Self {
+		let name = Path::new(path).file_name().and_then(|name| name.to_str());
+		let name = name.filter(|name| name.ends_with(".fa") && !name.starts_with('.'));
+		let name = name.unwrap_or("main.fa");
+		let codebase = Codebase::from_paths(Layout::Standalone, [name], Some(name));
+		let sources = BTreeMap::from([(0, source.to_owned())]);
+		Self::with_standard(codebase, 0, vec![path.into()], sources)
+	}
+
+	fn with_standard(
+		codebase: Codebase,
+		entry: usize,
+		mut paths: Vec<PathBuf>,
+		sources: BTreeMap<usize, String>,
+	) -> Self {
+		let files = fa_std::FILES.iter().map(|&(path, _)| path);
+		let codebase = codebase.with_standard(files.clone());
+		paths.extend(files.map(|path| Path::new("std").join(path)));
+		Self {
 			codebase,
 			entry,
 			paths,
 			sources,
-		})
+		}
 	}
 
 	pub fn compile(

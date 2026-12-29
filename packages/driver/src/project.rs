@@ -39,9 +39,14 @@ impl Project {
 		entry: usize,
 		resolve: impl Fn(&SourceFile) -> PathBuf,
 	) -> io::Result<Self> {
+		let codebase = codebase.with_standard(fa_std::FILES.iter().map(|&(path, _)| path));
 		let mut paths = Vec::new();
 		let mut sources = BTreeMap::new();
 		for (index, file) in codebase.files.iter().enumerate() {
+			if codebase.is_standard(index) {
+				paths.push(Path::new("std").join(&file.path));
+				continue;
+			}
 			let path = resolve(file);
 			// A standalone neighbor or another script can be an unrelated
 			// program. Only a resolved name can bring it into this entry.
@@ -183,7 +188,15 @@ impl<'a> Texts<'a> {
 
 	fn read(&mut self, file: usize) -> Result<(), Box<Compilation>> {
 		if let Entry::Vacant(text) = self.read.entry(file) {
-			let path = &self.project.paths[file];
+			let Project {
+				codebase, paths, ..
+			} = self.project;
+			if codebase.is_standard(file) {
+				let known = fa_std::text(&codebase.files[file].path);
+				text.insert(Cow::Borrowed(known.expect("a file of the table")));
+				return Ok(());
+			}
+			let path = &paths[file];
 			let read = fs::read_to_string(path).map_err(|error| unreadable(path, error))?;
 			text.insert(Cow::Owned(read));
 		}

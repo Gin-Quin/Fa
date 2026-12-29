@@ -1,0 +1,6 @@
+-- A file of the standard library is written in Fa, and is named like any other.
+use { escape } = std.html
+
+console.log(escape("Tom & <b>\"Jerry\"</b>"))
+-- prints: Tom &amp; &lt;b&gt;&quot;Jerry&quot;&lt;/b&gt;
+console.log(std.html.escape("plain")) -- prints: plain

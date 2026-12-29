@@ -104,6 +104,7 @@ dependencies = [
  "fa-ir",
  "fa-lowering",
  "fa-parser",
+ "fa-std",
  "tempfile",
 ]
 
@@ -172,6 +173,10 @@ version = "0.1.0"
 
 [[package]]
 name = "fa-parser"
+version = "0.1.0"
+
+[[package]]
+name = "fa-std"
 version = "0.1.0"
 
 [[package]]

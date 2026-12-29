@@ -6,6 +6,7 @@ members = [
     "packages/native-runtime",
     "packages/operations",
     "packages/parallel",
+    "packages/std",
     "packages/formatter",
     "packages/ir",
     "packages/checker",

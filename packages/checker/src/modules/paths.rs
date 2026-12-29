@@ -74,6 +74,11 @@ impl Modules<'_> {
 			}
 			Symbol::Standard if name == "time" => Some(Symbol::Time),
 			Symbol::Standard => {
+				let written = self.codebase.standard();
+				let written = written.and_then(|library| self.codebase.member(library, name));
+				if let Some(entry) = written {
+					return self.entry_symbol(entry);
+				}
 				let feature = match name {
 					"package" => "`std.package`",
 					"build" => "`std.build`",

@@ -177,6 +177,8 @@ pub struct Codebase {
 	roots: Vec<(Root, FolderId)>,
 	/// Each package has its own `deps` namespace of library roots.
 	dependencies: Vec<FolderId>,
+	/// The files that the compiler holds: see [`Codebase::with_standard`].
+	standard: Option<FolderId>,
 }
 
 /// Whether a name is a valid identifier: an ASCII letter or `_`, then ASCII
@@ -288,6 +290,7 @@ impl Codebase {
 			layout,
 			files: Vec::new(),
 			dependencies: Vec::new(),
+			standard: None,
 			folders: vec![Folder {
 				package: 0,
 				path: String::new(),
@@ -408,6 +411,46 @@ impl Codebase {
 			codebase.add_dependencies(dependencies);
 		}
 		codebase
+	}
+
+	/// Adds the files of the namespace `std`, a package of its own after the others.
+	pub fn with_standard<'p>(mut self, paths: impl IntoIterator<Item = &'p str>) -> Codebase {
+		let library = Self::from_paths(Layout::Standalone, paths, None);
+		let package = self.dependencies.len().max(1);
+		let (files, folders) = (self.files.len(), self.folders.len() as u32);
+		let moved = |folder: FolderId| FolderId(folder.0 + folders);
+		self.files
+			.extend(library.files.into_iter().map(|file| SourceFile {
+				package,
+				folder: moved(file.folder),
+				..file
+			}));
+		self.folders
+			.extend(library.folders.into_iter().map(|mut folder| {
+				folder.package = package;
+				for entry in folder.entries.values_mut() {
+					*entry = match *entry {
+						Entry::File(file) => Entry::File(file + files),
+						Entry::Folder(inner) => Entry::Folder(moved(inner)),
+					};
+				}
+				folder
+			}));
+		self.roots.push((Root::Standalone, FolderId(folders)));
+		self.standard = Some(FolderId(folders));
+		self
+	}
+
+	/// The folder of the files that the compiler holds.
+	pub fn standard(&self) -> Option<FolderId> {
+		self.standard
+	}
+
+	/// Whether the compiler holds this file.
+	pub fn is_standard(&self, file: usize) -> bool {
+		self.standard.is_some_and(|standard| {
+			self.files[file].package == self.folders[standard.index()].package
+		})
 	}
 
 	/// A dependency alias points at the original library table. Paths through
@@ -869,6 +912,29 @@ mod tests {
 		assert_eq!(
 			codebase.visible_names(0),
 			["deps", "folder", "library", "root"]
+		);
+	}
+
+	#[test]
+	fn the_standard_files_are_a_package_after_the_others() {
+		let codebase = Codebase::from_packages(
+			[(0, "application/main.fa"), (1, "library/local.fa")],
+			vec![BTreeMap::from([("shared".into(), 1)]), BTreeMap::new()],
+		)
+		.with_standard(["html/escape.fa"]);
+		let library = codebase.standard().expect("the standard files");
+		let Some(Entry::Folder(html)) = codebase.member(library, "html") else {
+			panic!("missing folder");
+		};
+		assert_eq!(codebase.member(html, "escape"), Some(Entry::File(2)));
+		assert_eq!(codebase.files[2].package, 2);
+		assert!(codebase.is_standard(2));
+		assert!(!codebase.is_standard(1));
+		assert_eq!(path(&codebase, 0, "html"), None);
+		assert_eq!(path(&codebase, 2, "root.html.escape"), Some(Entry::File(2)));
+		assert_eq!(
+			path(&codebase, 0, "deps.shared.local"),
+			Some(Entry::File(1))
 		);
 	}
 

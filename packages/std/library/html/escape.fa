@@ -1,0 +1,7 @@
+-- Writes a text so that a page shows it as it is, inside an element or an attribute.
+export function = (text: String): String =>
+	text
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;")
+		.replaceAll("\"", "&quot;")

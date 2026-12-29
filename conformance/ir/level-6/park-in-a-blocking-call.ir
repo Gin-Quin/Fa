@@ -1,0 +1,15 @@
+-- exit: 101
+-- stderr: stop: a blocking call waits for a task that cannot run
+-- prints: waits
+file "park-in-a-blocking-call.fa"
+entry main
+
+async function main(): Void {
+	block waits()
+	call console.log("unreachable")
+}
+
+async function waits(): Void {
+	call console.log("waits")
+	call task.park()
+}

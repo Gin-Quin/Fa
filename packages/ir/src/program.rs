@@ -1715,8 +1715,12 @@ pub enum Builtin {
 	/// Wait for a task that fails or is cancelled, and give its position. It is -1 when every
 	/// task succeeds.
 	TaskFirstFailed,
+	/// Give its turn now to a task that stands in a queue, inside the current turn.
+	TaskBegin,
 	/// Let the other tasks that are ready run.
 	TaskYield,
+	/// Wait until a cancellation.
+	TaskPark,
 	/// Do it only when this turn has lasted too long.
 	TaskTurn,
 	/// Whether the values of the modules are being destroyed.
@@ -1750,6 +1754,7 @@ impl Builtin {
 				| Self::TaskFirst
 				| Self::TaskFirstFailed
 				| Self::TaskYield
+				| Self::TaskPark
 				| Self::TaskTurn
 				| Self::Sleep
 		)

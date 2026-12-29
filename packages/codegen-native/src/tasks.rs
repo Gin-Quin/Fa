@@ -159,14 +159,19 @@ impl<'a> Body<'_, 'a> {
 				return self.wait(&runtime::TASK_SLEEP, Some(duration));
 			}
 			(TaskYield, _) => return self.wait(&runtime::TASK_YIELD, None),
+			(TaskPark, _) => return self.wait(&runtime::TASK_PARK, None),
 			(TaskTurn, _) => return self.wait(&runtime::TASK_TURN, None),
 			(TaskWait, [task]) => {
 				let (task, _) = self.task(task)?;
 				return self.wait(&runtime::TASK_WAIT, Some(task));
 			}
-			(TaskCancel, [task]) => {
+			(TaskBegin | TaskCancel, [task]) => {
 				let (task, _) = self.task(task)?;
-				self.writer.call(&runtime::TASK_CANCEL, &[task]);
+				let function = match builtin {
+					TaskBegin => &runtime::TASK_BEGIN,
+					_ => &runtime::TASK_CANCEL,
+				};
+				self.writer.call(function, &[task]);
 				return Ok(());
 			}
 			(TaskResult, [task]) => return self.take_outcome(task, target),

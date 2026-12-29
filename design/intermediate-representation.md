@@ -527,7 +527,9 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | Task cancel | `call task.cancel(t)` | A task place | [Cancels](#cancellation) the task |
 | First end | `call task.first(tasks)` | A place holding an array of tasks, at least one | Waits for one of them to end. Gives the position of the one that ended first. |
 | First failure | `call task.first_failed(tasks)` | A place holding an array of tasks | Waits for one of them to fail or to be cancelled. Gives the position of the first one, or -1 once all have succeeded. |
+| Begin | `call task.begin(t)` | A task place | Gives its turn at once to a task that stands in a [queue](#turns): one that has just started runs to its first wait, inside the current turn |
 | Yield | `call task.yield()` | None | Lets the other tasks that are ready run |
+| Park | `call task.park()` | None | Waits until a [cancellation](#cancellation), for a task that keeps values alive |
 | Turn | `call task.turn()` | None | Does it when the turn has lasted too long |
 | Closing | `call task.is_closing()` | None | Whether the [drain](#the-end-of-a-program) of the entry has ended |
 | Sleep | `call time.sleep(ms)`, `block time.sleep(ms)` | An integer | Waits for this number of milliseconds, zero when it is negative |
@@ -536,7 +538,7 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | Refresh | `call observer.refresh(d)` | The place of the observer of a derived value | Brings the value up to date. The observer that runs depends on it. |
 | End | `call observer.end(w)` | The place of an observer | [Ends](#observers) it |
 
-`task.wait`, `task.first`, `task.first_failed`, `task.yield`, `task.turn` and `time.sleep` can wait, as an async function can. The operations on tasks go through a place and leave the handle in it, so its owner still drops it on every exit. The same holds for an observer.
+`task.wait`, `task.first`, `task.first_failed`, `task.yield`, `task.park`, `task.turn` and `time.sleep` can wait, as an async function can. The operations on tasks go through a place and leave the handle in it, so its owner still drops it on every exit. The same holds for an observer.
 
 **A built-in can change its first argument.** The array and [table calls](../conformance/ir/level-2/table-update.ir) write through that place as an item assignment does. The place can cross a union and promises the selected collection at the end. The other arguments are read before the change. As with an index step, the interpreter verifies each promise, including the bounds of `slice`, and reports a broken one as an internal error (status 70).
 
@@ -636,7 +638,7 @@ callee     = function_name | "@" name | "console.log" | "console.error"
            | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
            | "array.reverse" | "array.sort" | "array.swap"
            | "task.wait" | "task.is_cancelled" | "task.result" | "task.cancel" | "task.first"
-           | "task.first_failed" | "task.yield" | "task.turn" | "task.is_closing" | "time.sleep"
+           | "task.first_failed" | "task.begin" | "task.yield" | "task.park" | "task.turn" | "task.is_closing" | "time.sleep"
            | "observer.watch" | "observer.derive" | "observer.refresh" | "observer.end"
 ```
 
@@ -760,7 +762,7 @@ Every engine gives the turns in the same order, so a program without a clock pri
 2. A task that yields goes to the end of the **yielded** queue.
 3. A sleep ends at the time of its call plus its duration. Before each turn, the tasks whose sleep has ended become ready, by end time then by order of the calls.
 4. The next turn goes to the first ready task. It goes to the first yielded task when none is ready, or once 16 ready turns in a row [have passed while a task stood in the yielded queue](../conformance/ir/level-5/yielded-share.ir).
-5. When no task is ready or yielded, the thread sleeps until the first end time. There is always one: a task can only wait for a task it owns, so tasks never wait for each other.
+5. When no task is ready or yielded, the thread sleeps until the first end time. Tasks never wait for each other, since a task can only wait for a task it owns. When all of them wait for [one that is parked](../conformance/ir/level-6/park.ir), nothing can wake them: `stop: every task waits, and nothing can wake one`, with the status 101.
 
 The end of a task makes the task that waits for it ready. A task keeps the way it ended, and its rank among the ends, after its outcome is taken or cancelled. A handle has one owner, so there is one such task at most. `task.first` and `task.first_failed` wait once for the whole array, and only the end that decides their answer makes them ready.
 
@@ -788,7 +790,7 @@ The last row looks at who started whom, through tasks that have ended too, becau
 
 - `start` runs the new task to its end at once.
 - `task.yield` and `task.turn` do nothing, and `time.sleep` keeps the thread.
-- A wait for a task that has not ended can never end: `stop: a blocking call waits for a task that cannot run`, on one line with the status 101.
+- A wait for a task that has not ended, or `task.park`, can never end: `stop: a blocking call waits for a task that cannot run`, on one line with the status 101.
 
 `block time.sleep(ms)` keeps the thread for this time only.
 

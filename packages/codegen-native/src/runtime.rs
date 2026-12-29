@@ -107,6 +107,7 @@ pub const TASK_START: Function =
 pub const TASK_COPY: Function = function("fa_task_copy", Some(POINTER), &[POINTER]);
 pub const TASK_RELEASE: Function = function("fa_task_release", None, &[POINTER]);
 pub const TASK_CANCEL: Function = function("fa_task_cancel", None, &[POINTER]);
+pub const TASK_BEGIN: Function = function("fa_task_begin", None, &[POINTER]);
 pub const TASK_IS_CANCELLED: Function = function("fa_task_is_cancelled", Some(BOOLEAN), &[POINTER]);
 pub const TASK_IS_CLOSING: Function = function("fa_task_is_closing", Some(BOOLEAN), &[]);
 pub const TASK_RESULT: Function = function("fa_task_result", Some(POINTER), &[POINTER]);
@@ -123,6 +124,7 @@ pub const TASK_WAIT: Function = function("fa_task_wait", Some(BOOLEAN), &[POINTE
 pub const TASK_FIRST: Function =
 	function("fa_task_first", Some(WORD), &[POINTER, BOOLEAN, POINTER]);
 pub const TASK_YIELD: Function = function("fa_task_yield", Some(BOOLEAN), &[POINTER]);
+pub const TASK_PARK: Function = function("fa_task_park", Some(BOOLEAN), &[POINTER]);
 pub const TASK_TURN: Function = function("fa_task_turn", Some(BOOLEAN), &[POINTER]);
 pub const TASK_SLEEP: Function = function("fa_task_sleep", Some(BOOLEAN), &[WORD, POINTER]);
 pub const TASK_DRAIN: Function = function("fa_task_drain", Some(BOOLEAN), &[POINTER]);

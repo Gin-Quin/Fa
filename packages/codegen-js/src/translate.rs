@@ -1922,6 +1922,8 @@ fn task_callee(builtin: Builtin) -> Option<tree::Callee> {
 		Builtin::TaskCancel => tasks::Helper::Cancel,
 		Builtin::TaskFirst => tasks::Helper::First,
 		Builtin::TaskFirstFailed => tasks::Helper::FirstFailed,
+		Builtin::TaskBegin => tasks::Helper::TakeTurn,
+		Builtin::TaskPark => tasks::Helper::Park,
 		Builtin::TaskYield => tasks::Helper::Yield,
 		Builtin::TaskTurn => tasks::Helper::YieldIfLong,
 		Builtin::TaskIsCancelled => tasks::Helper::IsCancelled,

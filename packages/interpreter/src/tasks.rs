@@ -17,6 +17,8 @@ use crate::{Datum, Flow, Frame, Metered, Shared};
 /// The microseconds after which `task.turn` yields.
 const LONG_TURN: u64 = 4_000;
 
+const BLOCKED: &str = "a blocking call waits for a task that cannot run";
+
 type Outcome<'run> = Result<Flow<'run>, i32>;
 
 /// A started call. Its handle is the only owner of its outcome.
@@ -241,7 +243,7 @@ impl<'run> Shared<'run> {
 		loop {
 			let mut tasks = self.tasks.borrow_mut();
 			let Some(task) = tasks.next() else {
-				return Err(self.run.internal_error("every task waits for another one"));
+				return Err(self.run.stop("every task waits, and nothing can wake one"));
 			};
 			tasks.turn_start = tasks.time;
 			drop(tasks);
@@ -435,6 +437,13 @@ impl<'run> Frame<'run> {
 				self.shared.cancel(&task)?;
 				Ok(Flow::Completed)
 			}
+			Builtin::TaskBegin => {
+				if let Some(place) = task.place.take() {
+					self.shared.tasks.borrow_mut().turns.remove(place);
+					self.shared.resume(&task)?;
+				}
+				Ok(Flow::Completed)
+			}
 			_ => (task.take_outcome())
 				.ok_or_else(|| self.internal_error("a task without an outcome")),
 		}
@@ -462,6 +471,12 @@ impl<'run> Frame<'run> {
 				true
 			}
 			_ if resumed => false,
+			Builtin::TaskPark => {
+				if self.shared.tasks.borrow().blocks {
+					return Err(self.run.stop(BLOCKED));
+				}
+				true
+			}
 			Builtin::Sleep => {
 				let milliseconds = self.read(&call.arguments[0])?.integer();
 				let mut tasks = self.shared.tasks.borrow_mut();
@@ -494,8 +509,7 @@ impl<'run> Frame<'run> {
 	fn wait_for(&self, waited: &[Rc<Task<'run>>], failures: bool) -> Result<(), i32> {
 		let tasks = self.shared.tasks.borrow();
 		if tasks.blocks {
-			let reason = "a blocking call waits for a task that cannot run";
-			return Err(self.run.stop(reason));
+			return Err(self.run.stop(BLOCKED));
 		}
 		let living = waited.iter().filter(|task| task.end().is_none()).count();
 		let wait = Rc::new(Wait {

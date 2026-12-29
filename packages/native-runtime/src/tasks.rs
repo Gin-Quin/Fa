@@ -451,6 +451,20 @@ pub unsafe extern "C" fn fa_task_release(task: *const Task) {
 	}
 }
 
+/// Gives its turn now to a task that stands in a queue.
+///
+/// # Safety
+/// `task` is a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_task_begin(task: *const Task) {
+	// SAFETY: the caller lends the handle.
+	let task = unsafe { shared(task) };
+	if let Some(place) = task.place.take() {
+		TASKS.with(|tasks| tasks.turns.remove(place));
+		task.run();
+	}
+}
+
 /// Ends a task, or remembers to do it at the end of the turn.
 ///
 /// # Safety
@@ -572,6 +586,15 @@ pub extern "C" fn fa_task_yield(frame: *mut Frame) -> bool {
 		}
 		task.is_some()
 	})
+}
+
+/// The task waits until a cancellation.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_task_park(frame: *mut Frame) -> bool {
+	if TASKS.with(|tasks| tasks.suspend(frame)).is_none() {
+		stop::blocked_forever();
+	}
+	true
 }
 
 #[unsafe(no_mangle)]
@@ -707,7 +730,8 @@ fn give_turn() {
 	});
 	match next {
 		Ok(task) => task.run(),
-		Err(end) => sleep_until(end.expect("a task that waits for the time")),
+		Err(Some(end)) => sleep_until(end),
+		Err(None) => stop::nothing_to_run(),
 	}
 }
 

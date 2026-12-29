@@ -1,0 +1,11 @@
+-- exit: 101
+-- stderr: stop: every task waits, and nothing can wake one
+-- prints: waits
+file "park.fa"
+entry main
+
+async function main(): Void {
+	call console.log("waits")
+	call task.park()
+	call console.log("unreachable")
+}

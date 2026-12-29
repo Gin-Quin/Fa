@@ -177,10 +177,10 @@ impl Validator<'_, '_> {
 		use Builtin::*;
 		let position = Type::Integer(Range::INT53);
 		let (expected, result) = match method {
-			TaskYield | TaskTurn => (None, Type::Void),
+			TaskYield | TaskPark | TaskTurn => (None, Type::Void),
 			TaskIsClosing => (None, Type::Boolean),
 			TaskIsCancelled => (Some("a task"), Type::Boolean),
-			TaskWait | TaskCancel | TaskResult => (Some("a task"), Type::Void),
+			TaskWait | TaskBegin | TaskCancel | TaskResult => (Some("a task"), Type::Void),
 			TaskFirst | TaskFirstFailed => (Some("an array of tasks"), position),
 			_ => (Some("an integer"), Type::Void),
 		};

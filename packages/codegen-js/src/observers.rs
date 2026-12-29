@@ -36,6 +36,8 @@ pub struct Uses {
 	/// The observers and the tasks share `$tasks.current`, which says for whom the code runs.
 	pub tasks: bool,
 	pub detached: bool,
+	/// A task can wait for ever.
+	pub parks: bool,
 }
 
 impl Uses {
@@ -49,6 +51,7 @@ impl Uses {
 			watch: called.contains(&Helper::Watch),
 			tasks: runtime.contains(&tasks::Helper::Core),
 			detached: runtime.contains(&tasks::Helper::Detach),
+			parks: runtime.contains(&tasks::Helper::Park),
 		}
 	}
 
@@ -85,6 +88,7 @@ impl Uses {
 			"watch" => self.watch,
 			"tasks" => self.tasks,
 			"detached" => self.detached,
+			"parks" => self.parks,
 			// A run leaves something that ends before the next one.
 			"left" => self.watch || self.detached,
 			_ => unreachable!("the mark of a line"),

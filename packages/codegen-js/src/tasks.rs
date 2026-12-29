@@ -18,7 +18,9 @@ pub enum Helper {
 	First,
 	FirstFailed,
 	Earliest,
+	TakeTurn,
 	Yield,
+	Park,
 	YieldIfLong,
 	Sleep,
 	Pause,
@@ -28,7 +30,7 @@ pub enum Helper {
 }
 
 /// The names of the helpers in the order of [`Helper`], then the others of [`CORE`].
-pub const NAMES: [&str; 32] = [
+pub const NAMES: [&str; 34] = [
 	"$scheduler",
 	"$start",
 	"$detach",
@@ -42,7 +44,9 @@ pub const NAMES: [&str; 32] = [
 	"$first",
 	"$firstFailed",
 	"$earliest",
+	"$takeTurn",
 	"$yield",
+	"$park",
 	"$yieldIfLong",
 	"$sleep",
 	"$pause",
@@ -317,6 +321,16 @@ const FIRST_FAILED: &str = r#"function* $firstFailed(tasks) {
 }
 "#;
 
+const TAKE_TURN: &str = r#"function $takeTurn(task) {
+	if (task.next !== task) $advance(task);
+}
+"#;
+
+const PARK: &str = r#"function* $park() {
+	yield* $waitFor([]);
+}
+"#;
+
 const YIELD: &str = r#"function* $yield() {
 	if ($tasks.blocking) return;
 	$insert($tasks.current, $tasks.yielded);
@@ -394,6 +408,10 @@ const RUN: &str = r#"function $run(entry, finish) {
 		try {
 			while (root.rank === undefined) {
 				const task = next();
+[parks]				if (task === undefined && sleeping.next === sleeping) {
+[parks]					console.error("stop: every task waits, and nothing can wake one");
+[parks]					process.exit(101);
+[parks]				}
 				if (task === undefined) {
 					const delay = Math.ceil(sleeping.next.wakeTime - $tasks.turnStart);
 					setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
@@ -461,6 +479,8 @@ pub fn text(helper: Helper) -> (&'static str, &'static [Helper]) {
 		Helper::First => (FIRST, &[Helper::WaitFor, Helper::Earliest]),
 		Helper::FirstFailed => (FIRST_FAILED, &[Helper::WaitFor, Helper::Earliest]),
 		Helper::Earliest => (EARLIEST, &[]),
+		Helper::TakeTurn => (TAKE_TURN, &[Helper::Core]),
+		Helper::Park => (PARK, &[Helper::WaitFor]),
 		Helper::Yield => (YIELD, &[Helper::Core]),
 		Helper::YieldIfLong => (YIELD_IF_LONG, &[Helper::Yield]),
 		Helper::Sleep => (SLEEP, &[Helper::Core, Helper::Pause]),

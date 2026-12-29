@@ -128,6 +128,14 @@ pub(crate) fn blocked_forever() -> ! {
 	)
 }
 
+/// Every task waits, and none for the time.
+pub(crate) fn nothing_to_run() -> ! {
+	stop_with(
+		b"stop: every task waits, and nothing can wake one\n",
+		STOPPED,
+	)
+}
+
 /// The pending `watch` blocks never leave the turn that ends.
 pub(crate) fn endless_blocks() -> ! {
 	stop_with(b"stop: the watch blocks keep running each other\n", STOPPED)

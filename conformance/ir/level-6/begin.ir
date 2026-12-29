@@ -1,0 +1,102 @@
+-- `task.begin` gives its turn at once to a task that has just started, inside the turn of another
+-- one. What the task reads is not read by the block that begins it, and what it changes is not
+-- changed by this block, which runs again.
+-- prints: block 1
+-- prints: outer starts
+-- prints: inner starts
+-- prints: outer begun
+-- prints: seen 1
+-- prints: block 2
+-- prints: inner goes on
+-- prints: outer goes on
+-- prints: main
+-- prints: changes
+-- prints: block 3
+-- prints: close inner
+-- prints: close outer
+file "begin.fa"
+entry main
+
+async function main(): Void {
+	defer_drain()
+	local %count: Source = source()
+	local state count: Int53 = 1
+	local tasks: Array<Task<Void>> = array()
+	defer_drop(tasks, cancel_all)
+	local log: Observer = observer()
+	defer_drop(log, end)
+	local %0: Source = source(%count)
+	local %1: Function<(): Function<(): Void>?> = closure run(borrow(count), move(%0), borrow(tasks))
+	call observer.watch(log, move(%1))
+	call task.yield()
+	call console.log("main")
+	call task.yield()
+	call console.log("changes")
+	change(%count)
+	count = 3
+	call task.yield()
+}
+
+function run(mut count: Int53, %count: Source, mut tasks: Array<Task<Void>>): Function<(): Void>? {
+	read(%count)
+	call console.log("block", count)
+	local first: Boolean = equal(count, 1)
+	if first {
+		local task: Task<Void> = start outer(borrow(count), %count)
+		call task.begin(task)
+		call array.push(tasks, move(task))
+	}
+	return none
+}
+
+async function outer(mut count: Int53, %count: Source): Void {
+	local title: String = "outer"
+	defer_drop(title, close)
+	call console.log("outer starts")
+	local task: Task<Void> = start inner()
+	defer_drop(task, cancel)
+	call task.begin(task)
+	call console.log("outer begun")
+	read(%count)
+	call console.log("seen", count)
+	change(%count)
+	count = 2
+	call task.yield()
+	call console.log("outer goes on")
+	call task.park()
+}
+
+async function inner(): Void {
+	local title: String = "inner"
+	defer_drop(title, close)
+	call console.log("inner starts")
+	call task.yield()
+	call console.log("inner goes on")
+	call task.park()
+}
+
+function close(name: String): Void {
+	call console.log("close", name)
+}
+
+function cancel(value: Task<Void>): Void {
+	call task.cancel(value)
+}
+
+function cancel_all(tasks: Array<Task<Void>>): Void {
+	local index: Int53 = 0
+	local length: Int53 = length(tasks)
+	loop @0 {
+		local more: Boolean = less(index, length)
+		local ends: Boolean = not(more)
+		if ends {
+			break @0
+		}
+		call task.cancel(tasks[index])
+		index = add(index, 1)
+	}
+}
+
+function end(value: Observer): Void {
+	call observer.end(value)
+}

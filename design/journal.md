@@ -6,6 +6,16 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Components on a display
+
+Rust formatting and Clippy passed · 1,049 tests passed
+
+An instance on a display is [a task that never ends by itself](components.md#5-implementation), and a Fa file of the standard library holds the instances and orders their elements. `mutable property`, `mount` and `keyedBy` work, and `std.ui` gains `TextInput`. A renderer that displays can be written in Fa, so [one project](../conformance/modules/level-6/display/) prints each operation on the interpreter, on Bun and in native code.
+
+100 random trees, changed by random events, print the operations of a model written from the documentation, on the three engines. They showed that the elements of a spread in a `for` had lost the key of their round.
+
+The deep calls of the [depth tests](../packages/checker/tests/depth.rs) overflowed the stack of a debug build once each call looked for changed properties. That code is now in a function of its own, called only when a property changed.
+
 ### Components rendered to a value
 
 **Checkpoint** `f104cb6ae`, then the corrections of the second review · Rust formatting and Clippy passed · 1,048 tests passed

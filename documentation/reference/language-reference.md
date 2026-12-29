@@ -592,9 +592,9 @@ See [reactivity](/advanced/reactivity).
 
 ## Components
 
-Rendering a component to a value is implemented. Displaying one is not: `mutable property`, `mount`, `keyedBy`, a component as an entry point and the renderers that display.
+Components work with the renderers written in Fa. A component as an entry point and the renderers of a platform are not implemented yet.
 
-```fa planned
+```fa
 component Counter = {
 	property initial: Integer = 0
 
@@ -617,15 +617,15 @@ component Counter = {
 
 - The body of a component follows the rules of the top of a module, without `self`: its functions are closures.
 - An element (`Counter { initial = 5 }`) creates an instance where it is placed. An instance is not a value: it is never copied, moved nor compared, and belongs to its parent in the tree.
-- A `property` is a read-only input, alive like a `derived` value given by the parent. A `mutable property` designates a mutable place of the parent, and can be written.
+- A `property` is a read-only input, alive like a `derived` value given by the parent. A `mutable property` designates a mutable place of the parent, and can be written: a `state` or `mutable` value, a mutable property, or a field of one, but not an element of a collection.
 - The expression of a property only computes its value, and so does a function property that gives one. A function property that gives nothing reports an event: it can change what its component declares and module values. It can be called, given to an element or to a function, but not kept elsewhere.
 - `render` holds one expression. The children of an element are an ordinary property, `children`, whose type is an `Array` of elements. Conditions and loops are the `if` and `for` of every list.
 - An element is a value: its type is the name of its component, or `Element` for any. It can be given to a property, bound with `let` or returned by a function, but not stored in a `mutable`, `state` or module-level value, nor compared.
-- A `for` in a list of elements keeps the instances as its collection identifies its items: by position for an `Array`, by key for a `Map` or for the `(key, value)` pairs of `keyedBy`, by item for a `Pool`. A `map` creates them all again, with a warning.
-- A `mount` block runs when the component is displayed, and can end with a cleanup function.
+- A `for` in a list of elements keeps the instances as its collection identifies its items: by position for an `Array`, by key for a `Map`, by value for a `Set`, by item for a `Pool`. `items.keyedBy((item) => item.id)` gives the `Map` of the items of an `Array`. A list computed by a call, like `map`, keeps them by position.
+- A `mount` block runs once the component is on the display, a child's before its parent's, and can end with a cleanup function, which runs before the elements are removed.
 - An application whose entry exports a component is displayed by the renderer of its target: `dom` on `web`, or the one named by `renderer` in `package.fa`.
 - The base components and the type `Element` are in `std.ui`. `std.html.render(element)` and `std.plainText.render(element)` give a `String`, on every target.
-- A component without `render` is a primitive. Each renderer implements it in one file: in the language of the platform to display (`Text.dom.js`, which exports `create`, one function per property, `insert` and `remove` for children, and optionally `destroy`), or in Fa to give a value (`Text.html.fa`, which exports a function). The function of `render.fa`, in the folder of such a renderer, gives `@render(element)`.
+- A component without `render` is a primitive. Each renderer implements it in one file: in the language of the platform to display (`Text.dom.js`, which exports `create`, one function per property, `insert` and `remove` for children, and optionally `destroy`), or in Fa to give a value (`Text.html.fa`, which exports a function). The function of `render.fa`, in the folder of such a renderer, gives `@render(element)`. A renderer that displays can also be written in Fa: `render.fa` calls `@display(element, show)`, and the file of a primitive exports a namespace of these functions, which receive the number of the element first.
 
 See [components](/advanced/components).
 

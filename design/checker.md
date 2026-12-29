@@ -2102,8 +2102,11 @@ The [component design](components.md#5-implementation) says why. The checker wri
 | --- | --- |
 | The type of its elements | [An object](../packages/checker/src/components.rs) with one function without parameters for each property. No other object stands for it, and two components are two types. |
 | `Element`, of `std.ui` | An object with one function for [each renderer](../packages/checker/src/components/renderers.rs) that the program loads. The conversion of an element writes closures that create an instance. |
-| An instance | [A function](../packages/checker/src/functions/instances.rs) for each renderer that the program calls. Its parameter is the element, its locals are what the component declares, and its result is what the renderer gives. |
+| An instance rendered to a value | [A function](../packages/checker/src/functions/instances.rs) for each renderer that the program calls. Its parameter is the element, its locals are what the component declares, and its result is what the renderer gives. |
 | A property, inside | A `derived` value that calls the function of the element |
+| An instance on a display | [An async function](../packages/checker/src/components/display.rs) that receives the number of the instance, declares the same locals, and waits for ever. [A map](../packages/std/library/ui/Element.display.fa) gives the present element of a number. |
+| A [mutable property](../packages/checker/src/components/mutable.rs), inside | A `derived` value, and a function of the element that writes the place |
+| A `mount` block | A call after a turn, then a `watch` block that reads nothing and holds the cleanup function |
 | `@render(element)` | A call of the function that creates the instance |
 | A [primitive](../packages/checker/src/components/primitives.rs) | A call of the exported function of its file, with the element and the rendered children |
 
@@ -2115,6 +2118,12 @@ A component also has a function for no renderer, which checks its body once. The
 
 **Events.** A lent function without a result has the effect *events* (`Root::Events`): [every module value and every place that a component declares](../packages/checker/src/access/events.rs). Creating an instance has it too, since the `watch` blocks of a component can call what it received. A call ends the facts about these places, and a loop over one of them refuses it (`E-LOOP-4`). An element whose function is only given and never called has no effect. No signature can write this effect, so a function with a block body [adds it to its own](../conformance/level-6/components/callers-errors.fa), as for a private value of another file.
 
+**A change of a mutable property.** The checker treats the property as a local value that a statement changes: it copies the value, changes the copy, then gives it to the function that writes the place. A call that changes the property through a parameter does the same after the call. The facts about the new value stay, as for a `mutable` value. The place is [a path of fields from a value that lasts as long as the element](../conformance/level-6/components/mutable-properties-errors.fa) (`REF021`).
+
+**The keys of a list of elements.** Each literal of an element holds a key, which names its place in the source. A `for` puts the position of the round, or the key or the value of the item, before the keys of its elements, those of a spread included. The library adds a number to tell equal keys apart, so an element that is placed twice, or made by a function called twice, gives two instances.
+
+**A display in the memory of a session.** The checked code of a component depends on whether the program displays it, so [the settings of the memory](../packages/checker/src/memory.rs) say which `render.fa` files write `@render` or `@display`.
+
 **Pure properties.** The code of a property, and a function given for a property that gives a value, only compute (`CMP003`). The check follows the calls, as for a derived value. Nothing provides a value to them: they [can't use `requires`](../conformance/level-6/components/requirements-errors.fa) (`REQ007`), nor can the body of a component (`REQ001`).
 
 | Code | Cause |
@@ -2123,5 +2132,5 @@ A component also has a function for no renderer, which checks its body once. The
 | `CMP002` | An element, or a function that a component received, kept in a `mutable` or `state` value, at the top level of a file, as an ordinary function, or by one |
 | `CMP003` | A property, or a function that gives a value to a component, that does more than compute |
 | `CMP004` | A primitive without a file for a renderer of the program |
-| `CMP005` | A renderer or a file of it without the expected shape, two renderers with one name, or `@render` elsewhere |
-| `CMP006` | A property that a primitive can't have |
+| `CMP005` | A renderer or a file of it without the expected shape, two renderers with one name, a second renderer that displays, or `@render` or `@display` elsewhere |
+| `CMP006` | A property that a primitive can't have, or a default for a mutable one |

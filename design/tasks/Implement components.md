@@ -25,8 +25,9 @@ Implement [components](../../documentation/advanced/components.md) on the [react
 2. **Components rendered to a value**: `component`, `property`, elements, `children` and `render`, then `html.render` and `plainText.render`. The renderers are written in Fa, so the interpreter, Bun and native code run the same programs. This step first makes [`std` a package](../components.md#315-the-base-components-are-a-package-in-fa) held by the compiler, with `std.ui`, `std.html` and `std.plainText`.
    Complete on the three engines. The [checker notes](../checker.md#components) describe it and the [conformance programs](../../conformance/level-6/components/) show it.
 3. **Updates**: live properties, `mutable property`, `mount`, and the parts of a tree that appear, move and go away. A renderer that prints each operation shows a missing update and a useless one.
+   Complete on the three engines, in the [display project](../../conformance/modules/level-6/display/). The [design](../components.md#5-implementation) says how an instance lives on a display.
 4. **The DOM**: the `web` target, an entry that exports a component, the `renderer` field and the files of the primitives.
 
-Left for later: the `ios` target and UIKit, the other native renderers, the takeover of a page already rendered, hot reloading, several windows, and a `for` over a `Pool` (level 7).
+Left for later: the `ios` target and UIKit, the other native renderers, the takeover of a page already rendered, hot reloading, several windows, and a `for` over a `Pool` (level 7). [A row given to a mutable property](Give%20a%20row%20of%20a%20collection%20to%20a%20mutable%20property.md) and [an equal object given again](Keep%20an%20element%20whose%20values%20did%20not%20change.md) have notes of their own.
 
 Follow the [level rules](../compiler-architecture.md#rules-of-the-rebuild) and [review legacy cases](../../conformance/README.md#admitting-a-legacy-program) before admitting them.

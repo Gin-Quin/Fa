@@ -31,7 +31,7 @@ A component is not tied to an environment. It describes elements, and a [rendere
 The base components are in [`std.ui`](#the-base-components). Most examples of this page leave out the `use` line.
 
 :::caution
-What this page says of a component [rendered to a value](#rendering-to-a-value) works. Displaying one is not implemented yet: a tree that changes, mutable properties, `mount` blocks, `keyedBy`, a component as an entry point, and the renderers that display.
+Displaying a component in a page or natively is not implemented yet: a component as an entry point, the `renderer` field, and the primitives written in the language of a platform. The rest of this page works on every target, with a renderer [written in Fa](#displaying-with-a-renderer-in-fa).
 :::
 
 ## The body of a component
@@ -155,7 +155,7 @@ component Card = {
 
 A property declared with `mutable` can be written by the component. It designates a place of the parent: reading it reads that place, and writing it changes that place.
 
-```fa planned
+```fa
 component Field = {
 	mutable property value: String
 
@@ -181,10 +181,12 @@ component Form = {
 }
 ```
 
-- The element must give a mutable **place**, as [`use`](/values/declaring-values#references-with-use) accepts: a `state` or `mutable` value, a field or an element of one, or a mutable property of the component that writes the element. A `let` value, a `derived` value, a read-only property or any other expression is an error.
+- The element must give a mutable **place** that lasts as long as it does: a `state` value, a `mutable` value of the component, a mutable property of the component that writes the element, or a field of one of these (`user.name`). A `let` value, a `derived` value, a read-only property or any other expression is an error.
+- An element of a collection, like `rows[index]`, and the item of a loop are not such places: the collection can lose them while the component is on the display. Give the value, and a function that writes it.
 - There is no mark in the element, as there is none in the call of a function that [`mutates`](/values/declaring-values#function-parameters) its argument: the declaration of the component says it.
 - A mutable property is reactive when its place is: the `watch` blocks and `derived` values that read the place follow a write made by the component.
-- A mutable property with a default can be left out: the instance then has a value of its own, initialized with the default.
+- A mutable property with a default can be left out: the instance then has a value of its own, initialized with the default. The property of a [primitive](#primitives-and-renderers) can't have one.
+- A `mutable use` can't designate a mutable property: write the property itself.
 
 Use a mutable property when the component edits a value of its parent, and a function when it reports an event.
 
@@ -235,22 +237,22 @@ component Content = {
 
 The tree is reactive without being built again, and there is no virtual tree to compare:
 
-- When a reactive value changes, only the properties whose expression reads it change.
+- When a reactive value changes, only the properties whose expression reads it change. The platform receives a text, a number or a boolean only when it is another one. An object or a collection is given again without being compared.
 - In a list of elements, the items of an `if` or a `when` are created when their branch is chosen, and destroyed when another one is.
 - A `for` follows its collection the way the collection identifies its items:
 
 | Collection | An instance stays with |
 | --- | --- |
 | `Array`, a range | its position: when the item at a position changes, the instance there gets the new item; the instances at the end are created and destroyed as the length changes |
-| `Map`, the pairs of `keyedBy` | its key |
+| `Map`, like the one that `keyedBy` gives | its key |
 | `Set` | its value |
 | [`Pool`](/collections/pools) | its item, wherever the others go |
 
 So the rows of a list that keep a state of their own (a row being edited, an open panel), and whose items are removed or reordered, are kept in a `Pool` or in a `Map`: each row then keeps its instance.
 
-The rows of an `Array` are kept by key with `keyedBy`, a method of the collections that have positions. It gives an iterator of `(key, value)` pairs, as the iteration of a `Map` does: the key that its function computes, and the item.
+The rows of an `Array` are kept by key with [`keyedBy`](/collections/arrays#common-methods). It gives a `Map` of the items, in the same order, by the keys that its function computes.
 
-```fa planned
+```fa
 type Todo = { id: Integer, title: String, done: Boolean }
 
 component TodoList = {
@@ -272,11 +274,9 @@ component TodoList = {
 
 When the first todo is removed, its row goes away and the others keep their instance. With `for todo in todos`, by position, the last instance would be destroyed and every other one would get the next todo.
 
-There is no key to write in the loop itself: `keyedBy` is a method, and outside a tree it is an ordinary iterator of pairs. Two items with the same key stop the program.
+There is no key to write in the loop itself: `keyedBy` is a method like the others, and useful outside a tree too. Two items with the same key stop the program.
 
-:::caution
-Write a `for` in the list, not a `map`. `children = todos.map((todo) => TodoRow { todo = todo })` computes the whole list again when `todos` changes: every row is a new element, so every instance is destroyed and created again, and loses its state. The compiler warns about a list of elements that a call computes from a reactive value.
-:::
+An element that a function gives belongs to the place of the call: `row(todo)` in this `for` stays with the key of its round. A list that a call computes, like `children = todos.map((todo) => TodoRow { todo })`, has no rounds, so its instances stay with their position, as in a `for` over the array itself.
 
 ## Elements
 
@@ -421,7 +421,7 @@ Creating an instance and displaying it are two moments. [Rendering to a value](#
 
 A `mount` block runs when the component is displayed. Like a `watch` block, it can end with a cleanup function, which runs when the component is removed from the display:
 
-```fa planned
+```fa
 component Player = {
 	property track: String
 
@@ -439,7 +439,9 @@ component Player = {
 
 Use a `watch` block for what follows values, and a `mount` block for what needs the component on a display: a sound, a timer, a subscription to the platform. A `watch` block runs when the instance is created, so it also runs when the component is rendered to a value.
 
-The `mount` blocks of a tree run once its elements are on the display, a child's before its parent's. Their cleanups run before the elements are removed.
+The `mount` blocks of a tree run once its elements are on the display, a child's before its parent's. They run after the code that made the elements appear, as a pending `watch` block does. Their cleanups run before the elements are removed. A component that is removed before its `mount` block could run never runs it.
+
+What a `mount` block reads is not followed: it runs once. It can change what the component declares.
 
 ## Starting an application
 
@@ -534,11 +536,11 @@ A **renderer** implements primitives, one file for each. There are two kinds:
 | Examples | `dom`, `uikit` | `html`, `plainText` |
 | Its elements | are created once, then updated | are read once |
 | Chosen | [for the target](#choosing-a-renderer), in `package.fa` | by a call, like `html.render(mail)` |
-| Written in | the language of the platform: `Text.dom.js` | Fa: `Text.html.fa` |
+| Written in | the language of the platform: `Text.dom.js`, or [Fa](#displaying-with-a-renderer-in-fa) | Fa: `Text.html.fa` |
 
 ### The base components
 
-`std.ui` holds the primitives that every renderer implements (`Column`, `Text`, `Button`). They are not the elements of one platform: this is what lets one program run on the web and natively. When a primitive has no exact equivalent, the renderer chooses the closest one: `html` writes a button that does nothing, and `plainText` writes its text.
+`std.ui` holds the primitives that every renderer implements (`Column`, `Text`, `Button`, `TextInput`). They are not the elements of one platform: this is what lets one program run on the web and natively. When a primitive has no exact equivalent, the renderer chooses the closest one: `html` writes a button that does nothing, and `plainText` writes its text.
 
 They are not in the [prelude](/architecture/modules#prelude), because many applications have a `Button` of their own. A file that needs both can name the namespace:
 
@@ -716,14 +718,14 @@ A property of a primitive has one of these types. The file receives the value as
 Any other type is an error at the declaration of the primitive.
 
 - A value given to a function of the file is valid during the call: the file copies an array or an object it keeps.
-- A function given to the file stays valid until the function of its property is called again, or until `destroy`: the file replaces the previous one.
+- A function is given once, and stays valid until `destroy`: calling it always runs the function that the property holds at this moment. An optional one is given again when it becomes `none` or stops being it. A call after `destroy` does nothing.
 - A function property of a primitive can't be `async`, and can't declare `throws` nor `requires`: the platform could neither wait for it, handle its errors, nor provide what it needs.
 - The platform calls a function with arguments of the types of its parameters; a `null` is read as `none`. The call is a [callback called by the platform](/advanced/reactivity#when-watch-blocks-run): the pending `watch` blocks run when it returns.
 - `fa develop` checks the values that the platform gives (the arguments of a function, the value given to `set`), and stops the program with the name of the primitive and of the property when one has the wrong type. `fa build` trusts them.
 
 A primitive with a mutable property receives the function that writes it:
 
-```fa planned
+```fa
 -- TextInput.fa
 export component = {
 	mutable property text: String
@@ -745,6 +747,70 @@ export const onSubmit = (input, onSubmit) => {
 };
 ```
 
+Call `set` from an event of the platform. A value given to `set` while the function of its own property runs is written, but doesn't call this function again.
+
+### Displaying with a renderer in Fa
+
+A renderer that displays can also be written in Fa. This suits a display that is not a platform, such as a test that records each operation or a drawing in a terminal. It works on every target. A program has one renderer that displays, whatever its language.
+
+Its `render.fa` exports an async function, and `@display` puts an element on the display until the task ends:
+
+```fa
+-- render.fa
+use { Element } = std.ui
+
+export async function = (element: Element): Void => {
+	await @display(element, (shown) => console.log("display {shown}"))
+}
+```
+
+An element of the platform is a number here. The compiler gives a new one to each primitive, and the renderer finds what it needs with it. `@display` calls its second argument with the number of the root, then with another one when the root changes.
+
+The file of a primitive exports a namespace with [the same functions](#the-functions-of-a-primitive). Each one receives the number first, `create` included:
+
+```fa
+-- Text.trace.fa
+export namespace = {
+	function create = (element: Integer) => {
+		console.log("{element} = Text")
+	}
+
+	function value = (element: Integer, value: String) => {
+		console.log("{element}.value = {value}")
+	}
+
+	function fontWeight = (
+		_element: Integer
+		_fontWeight: "normal" | "bold"
+	) => {}
+}
+```
+
+```fa
+-- Column.trace.fa
+export namespace = {
+	function create = (element: Integer) => {
+		console.log("{element} = Column")
+	}
+
+	function gap = (_element: Integer, _gap: Integer) => {}
+
+	function insert = (element: Integer, child: Integer, before: Integer?) => {
+		console.log("{element}: insert {child} before {before}")
+	}
+
+	function remove = (element: Integer, child: Integer) => {
+		console.log("{element}: remove {child}")
+	}
+}
+```
+
+The program starts the display as any other task, and ends it with `cancel()`:
+
+```fa
+let display = start trace.render(Page {})
+```
+
 ### Native targets
 
 The contract is the same on every target; only the language of the implementation changes.
@@ -764,18 +830,18 @@ A property whose type has no C type (an object that is not a [`CStruct`](/advanc
 :::implementation
 ## Implementation details
 
-The [design record](../../design/components.md) holds the reasons and the plan. Rendering to a value is implemented; the points marked *display* give the direction of the rest.
+The [design record](../../design/components.md#5-implementation) holds the reasons. The points marked *planned* need a platform.
 
-- **Lowering**: the checker and the lowering turn a component into the existing forms, so the engines learn no concept. An instance is a call: a function whose locals are what the component declares, and whose result is what the renderer makes of its tree. *Display*: the same body, in a task that waits until the instance goes away.
+- **Lowering**: the checker and the lowering turn a component into the existing forms, so the engines learn no concept. An instance is a call: a function whose locals are what the component declares. Rendered to a value, its result is what the renderer makes of its tree. On a display, the same body is a task, which waits until the instance goes away.
 - **Order**: the declarations run in the order of the source. A function is declared just before the first statement that needs it, so it can be named above its declaration.
 - **Elements**: an element is an object with one function for each property, which computes its value in the code that wrote the element. The element refers to the places at the top of the component, and copies the others. An `Element` has one function for each renderer of the program, which creates the instance.
 - **Properties**: in the component, a property is a `derived` value that calls the function of the element. The functions of a component that hold its places are lent: the checker refuses to keep them where they could last longer than it.
+- **Mutable properties**: an element also has a function that writes the place, in the code that wrote the element.
 - **Events**: a function property without a result has an effect of its own, "events": it changes every module value and every place that a component declares. Creating an instance has this effect too, since its `watch` blocks can call such a function.
 - **Composite components** disappear at compile time: only the primitives reach the renderer, through static calls to the functions of their file. A component has one function for each renderer that the program calls.
-- **Mutable properties** (*display*): an accessor over the place written in the element: a read and a write of that place, evaluated in the scope of the parent.
-- **Dynamic regions** (*display*): an `if`, a `for`, a `when` or a spread in a list of elements is a `watch` block that creates and destroys instances. A `for` keeps its instances by position, by key or by item, from the sources the collection already has for its reactive reads.
-- **No virtual tree**, and no code for one platform generated by the compiler: a primitive's file is the only code that touches the platform.
-- **JavaScript**: the file of a primitive is a module, imported by the modules that use the primitive. In the standalone `main.js`, its text is wrapped in a function that returns its functions: their names are known from the contract, and the compiler reads no JavaScript. `destroy` is looked up when the program starts.
-- **WebAssembly**: the loader keeps a table of the elements of the platform, and the program holds their indices. It decodes the strings from the memory of the program, and wraps each function given to the platform so that it calls back into the program.
-- **Native**: one typed C symbol per function of the contract. No dynamic value crosses the boundary. A function given to the platform is a generated function without captures, and its context.
+- **Instances on a display** have a number. [`Element.display.fa`](../../packages/std/library/ui/Element.display.fa), in the standard library, holds their tasks, their children and the order of their elements. It moves as few elements as possible.
+- **A list of elements** is one `watch` block, which computes the list again when what it reads changes. Each element has a key: the place in the source that wrote it, after the position, the key or the value of each round of a `for` around it. The instances of the keys that stay are kept, and receive the new element. No tree is compared, and a component below the list runs again only for a property that changed.
+- **JavaScript** (*planned*): the file of a primitive is a module, imported by the modules that use the primitive. In the standalone `main.js`, its text is wrapped in a function that returns its functions: their names are known from the contract, and the compiler reads no JavaScript. `destroy` is looked up when the program starts.
+- **WebAssembly** (*planned*): the loader keeps a table of the elements of the platform, and the program holds their indices. It decodes the strings from the memory of the program, and wraps each function given to the platform so that it calls back into the program.
+- **Native** (*planned*): one typed C symbol per function of the contract. No dynamic value crosses the boundary. A function given to the platform is a generated function without captures, and its context.
 :::

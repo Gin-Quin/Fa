@@ -412,7 +412,7 @@ The cleanup function of a `watch` block runs when the block ends, and a destruct
 
 ### Components separate elements from mounted instances
 
-Owner and lead, 2026-12-02 and 2026-12-03. Planned feature.
+Owner and lead, 2026-12-02 and 2026-12-03.
 
 An element describes what to create. Placing it twice creates two scopes, each with its own lifetime. A component reads live properties, can receive a mutable place from its parent and renders one root. A separate mount step allows creation during a build without running host effects. Collection identity determines which child instances survive an edit.
 
@@ -432,6 +432,26 @@ Lead, 2026-12-29.
 
 What the component declares lives as long as its elements, so an element refers to it. An item of a loop or a local of a function can end first, so the element copies it when it is written, as a closure does. A reactive value declared in a block of the tree would need one more owner, and is refused: it can be declared in the component, or in a component of its own.
 
+### An instance on a display is a task
+
+Lead, 2026-12-29.
+
+What a component declares lives in one call, which ends its observers and its resources in order. On a display, this call is a task that waits until the instance is removed. The ownership rules then need no exception for components, and the three engines share one implementation, written in Fa.
+
+A list of elements is computed again as a whole and compared by the keys of its elements: the place in the source, and the item of each loop around it. Computing only the part that changed would do less after a change, for ranges of elements that grow inside each other. The keys also give an identity to the elements that a function or a `map` returns, so no list destroys its rows for the way it is written.
+
+### A mutable property takes a place that lasts
+
+Lead, 2026-12-29.
+
+It takes a value of a component, a `state` value or a field of one. An element of a collection can be removed by an event while the component that edits it is on the display, and a write would then stop the program or change another row. The cost is a value and a function for the editor of a row.
+
+### `keyedBy` gives a map
+
+Lead, 2026-12-29.
+
+A `for` over a `Map` already keeps its rows by key. An iterator of pairs would need the same rule a second time, for one method. A map also refuses two items with the same key, and is useful outside a tree.
+
 ### A signature leaves out the private values of other files
 
 Lead, 2026-12-29.
@@ -446,7 +466,7 @@ Lead, 2026-12-29.
 
 ### The children of an element are an ordinary list
 
-Owner, 2026-12-29. Planned feature.
+Owner, 2026-12-29.
 
 An element is written like an object, and its children like a list, in a property named `children`. A shorter form needs a mark that only trees use, such as a dash, brackets after the braces, a separator or tags. The explicit name has no rule to learn and is the same in a tree, a menu or a table. A shorter form can be added later without breaking a program. The [component design](components.md#34-children-are-an-ordinary-list) compares the forms.
 
@@ -462,7 +482,7 @@ The code can also render a component to a value, such as the HTML of an email. S
 
 ### Write the base components as a package
 
-Owner and lead, 2026-12-29. Planned feature.
+Owner and lead, 2026-12-29.
 
 The base components are in `std.ui`, and each renderer that gives a value is a namespace with a `render` function: `std.html`, `std.plainText`, or the package of someone else. They are Fa files held by the compiler and treated as a dependency, so the language gains nothing. They are not in the prelude, since most applications have a `Button` of their own. See the [component design](components.md#315-the-base-components-are-a-package-in-fa).
 

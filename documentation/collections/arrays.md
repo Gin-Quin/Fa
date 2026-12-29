@@ -315,6 +315,19 @@ console.log(saved, numbers) -- 5 [2, 7, 6]
 
 `find`, `some` and `every` stop once the result is known. On an empty collection they give `none`, `false` and `true` respectively. A [parallel view](/advanced/concurrency#1-parallel-iterations) may evaluate `some` or `every` for every element.
 
+`keyedBy` gives a [`Map`](/collections/maps) of the items, in the order of the array, by the keys that its callback computes. Each item needs a key of its own: two equal keys stop the program.
+
+```fa
+type Animal = { id: Integer, name: String }
+
+let animals: Array<Animal> = [
+	{ id = 7, name = "cow" }
+	{ id = 3, name = "pig" }
+]
+let animalsById = animals.keyedBy((animal) => animal.id)
+console.log(animalsById.get(3)?.name) -- pig
+```
+
 ### Callback arguments
 
 The callback can omit trailing parameters. `reduce` receives the accumulator before the arguments in this table and returns the initial value on an empty collection.

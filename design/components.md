@@ -2,7 +2,7 @@
 
 The design record of Fa's user interfaces: what a component is, how it reaches a screen, which renderers are planned, and what stays open. The specification is [`documentation/advanced/components.md`](../documentation/advanced/components.md); this file holds the reasons, the rejected alternatives and the plan. The decisions are dated in [`decisions.md`](decisions.md).
 
-Rendering to a value is implemented; what a display needs is not. [Implement components](tasks/Implement%20components.md) says where it stands. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when that part is designed.
+Components are implemented with the renderers written in Fa, those that display included. The renderers of a platform are not. [Implement components](tasks/Implement%20components.md) says where it stands. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when that part is designed.
 
 Revised on 2026-12-29 with the owner: children are [an ordinary list](#34-children-are-an-ordinary-list), an application [starts with a component](#312-an-application-starts-with-a-component), a target can have [several renderers](#313-a-renderer-is-chosen-for-each-target), the code can [render a component to a value](#314-a-component-can-be-rendered-to-a-value), and the base components are [in `std.ui`](#315-the-base-components-are-a-package-in-fa).
 
@@ -136,7 +136,7 @@ The indentation needs no syntax: `Row { children = [` … `] }` is an ordinary l
 
 **Text with several styles is a `Paragraph` of `Text` elements** (decided by the owner on 2026-12-29): a bold word is `Text { value = "shipped", fontWeight = "bold" }`. This is the one thing that tags write better, and it needs no rule either. Set aside: strings among the elements, `children: Array<String | Element>`, which would give two ways to write a text and a second kind of child to each renderer.
 
-**The trap is `children = todos.map(…)`.** It computes the list again at each change, so each row would lose its state. A `for` says which row is which. The compiler warns about a list of elements that a call computes from a reactive value, and proposes the `for`.
+**`children = todos.map(…)` is a `for` by position.** An element carries the place in the source that wrote it, and equal places are told apart by their order. So the rows of a `map` keep their instances as those of a `for` over the array do, without a rule of their own nor a warning. The first version of this design destroyed them all at each change.
 
 ### 3.5 Typed primitives, implemented in the platform's language
 
@@ -216,9 +216,10 @@ An element describes an instance (a component and the values of its properties) 
 
 By position for an `Array` or a range, by key for a `Map`, by value for a `Set`, by item for a `Pool`. Rows that keep a state of their own and are removed or reordered go in a `Pool` or a `Map`.
 
+- A nested loop, a function that gives an element and a spread need nothing more: each round adds what identifies it to the places of the elements that it makes.
 - It is the rule of reactivity already: a read depends on the path it reads, and a pool's references are stable.
 - Rejected for now: a key written in the loop (Exact's `key=t.id`, Svelte's `(item.id)`, React's `key`). It adds syntax for what the choice of the collection already says.
-- **Validated by the owner on 2026-12-03, with an iterator of pairs for the rows of an `Array`** (the owner's idea): `for (id, todo) in todos.keyedBy((todo) => todo.id)`. `keyedBy` is a method of the collections that have positions; it gives `(key, value)` pairs, as the iteration of a `Map` does, so a `for` of a tree keeps its instances by key. Outside a tree it is an ordinary iterator of pairs: a method, not syntax. Decided by the lead: its name, and that two items with the same key stop the program.
+- **Validated by the owner on 2026-12-03, with an iterator of pairs for the rows of an `Array`** (the owner's idea): `for (id, todo) in todos.keyedBy((todo) => todo.id)`. `keyedBy` is a method of arrays, not syntax. Decided by the lead: its name, that two items with the same key stop the program, and that it gives a `Map` instead of an iterator. A `for` of a tree already follows a `Map` by key, so nothing had to recognize the method.
 
 ### 3.9 `mutable property`: a property the component can write
 
@@ -231,6 +232,8 @@ It designates a mutable place of the parent, as `use` does; with a default it ca
 | A `state property` | The place doesn't have to be reactive: being reactive is a property of the place. |
 
 It is an accessor over the place written in the element (a read and a write, evaluated in the parent's scope), not a stored address: nothing dangles when a collection moves its items.
+
+**An element of a collection is not a place here**, decided by the lead on 2026-12-29. An event can remove `rows[2]` while the component that edits it is still on the display, and the write would then stop the program or reach another row. The same holds for the item of a loop, which the element copies. A component that edits a row receives the value and a function. [Accepting the items of a collection by key](tasks/Give%20a%20row%20of%20a%20collection%20to%20a%20mutable%20property.md) is possible later without breaking a program.
 
 ### 3.10 `render` holds one expression
 
@@ -348,15 +351,26 @@ Two designs were studied and set aside. They are kept here in case a need outsid
 
 ## 5. Implementation
 
-The [checker](checker.md#components) turns a component into functions and objects. The IR and the engines learned nothing. Decided by the lead on 2026-12-29, unless a line says otherwise.
+The [checker](checker.md#components) turns a component into functions and objects. To render to a value, the IR and the engines learned nothing. To display, tasks gained two operations: one begins at once, and one waits for ever. Decided by the lead on 2026-12-29, unless a line says otherwise.
 
-- **An instance is a call.** Its locals are the cells and the observers, so it owns them together, and an observer [never outlives what it reads](decisions.md#an-observer-reads-places-so-it-cannot-outlive-them). Rendering to a value ends the call at once. To display, the same body waits in a task until the instance goes away.
+- **An instance is a call.** Its locals are the cells and the observers, so it owns them together, and an observer [never outlives what it reads](decisions.md#an-observer-reads-places-so-it-cannot-outlive-them). Rendering to a value ends the call at once. To display, the same body is a task that never ends by itself: removing the instance cancels it, and the cancellation runs the cleanups in their usual order.
 - **An element is an object with a function for each property**, written where the element is. A property is alive because the component calls this function again.
 - **`Element` has one function for each renderer.** The renderers of a program are known, so nothing is chosen while it runs. A component used by two renderers is compiled once for each.
 - **Composite components disappear**: only the primitives reach the renderer.
 - **`@render(element)`** is what `render.fa` can write and an ordinary function can't: the renderer is the file, so the compiler knows which files implement the primitives. An ordinary function given for each primitive would need a type for "any element", with a test on every node.
 - **A renderer is a folder with `render.fa`**, or a package, which names it. The compiler looks for `Text.html.fa` beside the primitive, then beside `render.fa`. A file like this one that is beside neither is `MOD001`.
 - **A primitive takes plain values** (§3.11): numbers, texts, enumerations, objects, arrays, functions of these. Every primitive follows the rule, so that a renderer that displays can always be added.
+
+**On a display.**
+
+- **An instance has a number**, and a primitive uses it as the name of its element. [`Element.display.fa`](../packages/std/library/ui/Element.display.fa) holds the tasks, the children and the order of the elements in ordinary maps. It is written in Fa, so the three engines run the same file.
+- **A list of elements is computed again as a whole** when what it reads changes, then compared by key with the previous one. An observer for each `if` and each `for` would run less code after a change, but needs ranges of elements that grow and shrink inside each other. An element costs one small object, and the instances below are not touched.
+- **The elements that move are as few as possible**: the longest run that kept its order stays in place. In a page, moving an element loses its focus and its scrolling.
+- **A renderer that displays can be written in Fa** (`@display`). It was added for the tests, where a renderer prints each operation and shows a useless one. It is the only way to run the same display on the interpreter, on Bun and in native code. A program has at most one, since it decides what an instance is.
+- **A function is given once to a primitive.** The one that the platform holds looks up the present function, so a row that moves or changes attaches no listener again.
+- **`mount` blocks run at the next turn**, once the whole change is on the display.
+
+Rejected: a tree of instances as values, held by the parent. An instance owns observers that refer to its own places, so it can't be moved, and the ownership rules would need an exception. A task already has a place of its own and an end.
 
 **What a component gives to another one.** Three rules keep it small, and none needs a mark in the source:
 
@@ -366,11 +380,10 @@ The [checker](checker.md#components) turns a component into functions and object
 
 Rejected for 2: writing `mutates` in the type of the property. A `Button` would have to name the places of every program that uses it.
 
-**Known limits.** Two functions of a component can't call each other, as in a block of a function. A literal of an element takes no spread.
+**Known limits.** Two functions of a component can't call each other, as in a block of a function. A literal of an element takes no spread. A block that reads and writes the place of a mutable property is an error (`REA003`) only when the compiler knows this place; otherwise its own change [does not run it again](../documentation/advanced/reactivity.md#when-watch-blocks-run). An object given to a property counts as changed each time its list is computed, [even when it is equal](tasks/Keep%20an%20element%20whose%20values%20did%20not%20change.md).
 
 **Still to come**:
 
-- **A dynamic region** (an `if`, a `for`, a `when` in a list of elements) is a `watch` block that creates and destroys instances.
 - **No virtual DOM**, no code for the DOM generated by the compiler, no template language.
 - **The platform files in a standalone `main.js`**: `fa build` writes one file that uses no other, and the compiler has no JavaScript parser. The names a file exports are known from the contract, so its text can be wrapped in a function that returns them.
 
@@ -440,7 +453,7 @@ To take:
 | A reference to an element | For what a property or an event can't say. |
 | The choice of a renderer at run time | Left out of the first version. |
 | The vocabulary itself | Which primitives, which properties; "author, then platform, then default". |
-| The test renderer and the test driver | The renderers that give a value test the first tree. Updates need a renderer that prints each operation, on every engine; then the operations of §7. |
+| The test renderer and the test driver | [A renderer that prints each operation](../conformance/modules/level-6/display/) tests the updates on every engine. The operations of §7 come next. |
 | Prerendering at build time | `html.render` gives the page. How the DOM renderer then takes over the elements that exist, and whether the compile-time interpreter can run it. |
 | Hot reloading | The documentation says reactive state survives a reload; what happens to instances is not specified. |
 | The native contract beyond C types | The limits of 3.11. |

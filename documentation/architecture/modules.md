@@ -473,7 +473,7 @@ use { Channel, Mutex } = std.concurrency
 
 Some parts of `std` exist only on some targets: using one on a target that lacks it is a compile error.
 
-`std.fs` is unavailable on `web`, and `std.net` on `web` and `wasm`. Without a C library, `native-freestanding` has no `std.fs`, `std.net` or `std.json`; its `std.build.target` value remains `"native"`.
+`std.fs` is unavailable on `web`, and `std.net` on `web` and `wasm`. Without a C library, `native-freestanding` has no `std.fs` or `std.net`; its `std.build.target` value remains `"native"`.
 
 ## Building a library
 
@@ -662,7 +662,7 @@ The checker carries the resolved declaration through imports and aliases. The [o
 - `export mutable` is replaced in place: an assignment destroys the old value and writes the new one at the same address.
 - Each source file is a [unit](../../design/native-code.md#8-units), generated from its own functions and the signatures of the others.
 
-The planned `Json.parse` implementation checks a parsed tree against the expected schema before constructing the value, with the same diagnostics as JavaScript. Native integers accept all `Int64` values. JavaScript JSON integers stop at ±(2^53 − 1). On `wasm`, the JavaScript loader supplies file and clock operations, using `node:fs` for files on Node.js.
+On `wasm`, the JavaScript loader supplies file and clock operations, using `node:fs` for files on Node.js.
 
 ### JavaScript
 

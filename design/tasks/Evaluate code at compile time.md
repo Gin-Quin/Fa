@@ -16,6 +16,6 @@ depends-on: ["[[Implement language level 6]]"]
 
 What remains elsewhere:
 
-- `@parseJson` comes with [JSON](Read%20and%20write%20JSON.md), and `@import` with remote packages.
+- `@import` comes with remote packages.
 - A `when` on a constant that is only a value, like a schema, can't choose a type. Use `if … is …`, or change the schema with a function.
 - `@if` and `@for` can't hold the declarations of a component.

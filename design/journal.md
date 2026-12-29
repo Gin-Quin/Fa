@@ -6,6 +6,28 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### JSON
+
+Rust formatting and Clippy passed · 1,096 tests passed
+
+This ends the second [step of level 7](tasks/Implement%20language%20level%207.md): [`Json.parse`, `Json.stringify`](../documentation/operations/json.md) and `@parseJson`. The compiler [writes the code of each type in Fa](derived-code.md), so the later stages have nothing new. Random types and texts, compared with a model on Python's `json`, give the same results on the three engines.
+
+One review had thirteen findings. The main ones, all corrected:
+
+- Several ordinary types could not be read: a type that holds a generic parameter, a required field that is a union of objects, an integer alone in `@parseJson`.
+- An integer written with a fraction or an exponent was rounded: `0.99999999999999999999` gave 1.
+- A union whose members can have the same text lost data. It is now refused.
+- Types inside one another, and objects of 260 fields, passed the limit of nested code.
+
+It also showed two general costs, that programs without JSON had too:
+
+| Program | Before | After |
+| --- | --- | --- |
+| Check a type of 100 fields, with a compiler built for development | 49 s | 1.8 s |
+| Loop over the 80,000 characters of a native text that is not ASCII | 2.8 s | 6 ms |
+
+[The join of two ways](checker.md) compared each changed integer with all the others, for each arm of a `when`. A position in such a text was counted from its start. A native text now also grows [in its own block](native-code.md#text).
+
 ### Compile-time evaluation
 
 Rust formatting and Clippy passed · 1,095 tests passed

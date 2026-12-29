@@ -5,7 +5,7 @@ An `InlineArray<Item, capacity>` is an ordered list with room for at most `capac
 Use an inline array for a small, bounded list, such as four neighbours or a short history. Use an [Array](/collections/arrays) when the number of items can grow without a fixed bound. A [CArray](/advanced/foreign-code) has exactly its declared count of initialized items. An inline array can start empty and change length.
 
 :::note
-Inline arrays support references, explicit mutation effects and cleanup of their initialized items. Storage inside the enclosing value, reflection and JSON support are planned.
+Inline arrays support references, explicit mutation effects and cleanup of their initialized items. Storage inside the enclosing value is planned.
 :::
 
 ## Construction

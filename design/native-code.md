@@ -65,20 +65,22 @@ A type is **managed** when a value of it can own a block: strings, big integers,
 
 ### Text
 
-A string points to an immutable block shared by its copies.
+A string points to a block shared by its copies. The block never changes while it has more than one owner.
 
 | Offset | Content |
 | --- | --- |
 | 0 | Number of references, or −1 for a constant of the program |
 | 8 | Length in bytes |
 | 16 | Length in UTF-16 code units |
-| 24 | The bytes |
+| 24 | The bytes, then some room |
 
-The bytes are UTF-8, in which a lone surrogate takes the three bytes that UTF-8 would give it (WTF-8). Two halves that meet are always joined into the four bytes of their character, so equal strings have equal bytes. A text whose two lengths agree is ASCII, and its positions are byte offsets. Another text is scanned to find a position. This follows the [storage decision](decisions.md#strings-utf-16-semantics-utf-8-storage).
+The bytes are UTF-8, in which a lone surrogate takes the three bytes that UTF-8 would give it (WTF-8). Two halves that meet are always joined into the four bytes of their character, so equal strings have equal bytes. A text whose two lengths agree is ASCII, and its positions are byte offsets. Another text is scanned to find a position, from the last character found when it is the same text: a loop over the characters goes through it once. The end of a block forgets this character, since another text can take its address. This follows the [storage decision](decisions.md#strings-utf-16-semantics-utf-8-storage).
 
 A search can match half of a character, so it reads a form in which every code unit has its own bytes: each half of a pair takes three. Only a text that holds a character of four bytes has to be rewritten for it. The result of a replacement or of a split is joined again.
 
-The copy of a string adds a reference. References are counted without atomic operations: a value that crosses to another thread, at level 7, is copied first.
+The copy of a string adds a reference. A text added at the end of a place, as `text += part` does, goes into the block of this place when nothing else shares it. The room at the end of a block is at most a fourth of it and grows with it, so a long string made of small parts seldom moves. The length gives the size of the block.
+
+References are counted without atomic operations: a value that crosses to another thread, at level 7, is copied first.
 
 ### Big integers
 

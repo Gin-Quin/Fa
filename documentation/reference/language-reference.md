@@ -686,13 +686,12 @@ static six = @add(2, 4)              -- a pure function called at compile time
 Type<value>                          -- the type of a value
 @typeToString(User)
 @typeToSchema(User)
+@parseJson("[1, 2]")                 -- also of the text of a file
 ```
 
-`@parseJson` and `@import` are planned:
+`@import` is planned:
 
 ```fa planned
-static configuration = @parseJson(@readFile("config.json"))
-
 use weather = @import("https://example.com/weather/types.fa")
 ```
 

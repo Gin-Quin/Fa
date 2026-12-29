@@ -105,7 +105,7 @@ function access = (permissions: Permissions) => when permissions is {
 console.log(access({ write }))
 ```
 
-JSON support is planned. The JSON representation is an array of flag paths like `["read","nested.write"]`, in the order returned by `toStringArray()`. Parsing accepts a group's name for all its flags. An unknown name raises `JsonError`.
+[JSON](/operations/json) writes a set as an array of flag paths like `["read","nested.write"]`, in the order returned by `toStringArray()`. Reading accepts the name of a group for all its flags, and refuses an unknown name with a `JsonError`.
 
 ## Key sets
 

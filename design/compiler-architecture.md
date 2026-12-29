@@ -82,7 +82,7 @@ An engine depends on `fa-ir`, on helpers that know nothing of the language, and 
 | 6 | Components | [Runs on every engine](tasks/Implement%20components.md), and in a page |
 | 7 | Iterators | [Runs on every engine](tasks/Read%20collections%20with%20iterators.md) |
 | 7 | [Compile-time evaluation](compile-time.md) | [Runs on every engine](tasks/Evaluate%20code%20at%20compile%20time.md) |
-| 7 | JSON | [Next](tasks/Read%20and%20write%20JSON.md) |
+| 7 | [JSON](derived-code.md) | [Runs on every engine](tasks/Read%20and%20write%20JSON.md) |
 | 7 | Foreign code, then files and HTTP | [Backlog](tasks/Call%20C%20functions.md) |
 | 7 | Pools, relations, columnars | [Backlog](tasks/Store%20objects%20in%20pools.md) |
 | 7 | Workers, channels, locks, parallel loops | [Backlog](tasks/Run%20code%20on%20several%20threads.md) |

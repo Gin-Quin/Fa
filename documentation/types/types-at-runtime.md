@@ -67,9 +67,10 @@ assert myTypeSchema == Schema.Named {
 
 Because the schema is a normal value, you can serialize it, send it over the network, or use it to drive validation:
 
-```fa planned
+```fa
 use { Json } = std.json
 
+type User = { name: String }
 let schema = @typeToSchema(User)
 let json = Json.stringify(schema)
 ```

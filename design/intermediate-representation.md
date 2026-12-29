@@ -1078,7 +1078,7 @@ Decided by Fable on 2026-12-20.
 
 Decided by Fable on 2026-12-20.
 
-- **A root member has no qualifier.** Its leading dot distinguishes it from a local in the text, as in `tag(.IndexError, data)` and `error[.IndexError].index`. The dot stays in the identity of the tag. `tag_label` omits it for display.
+- **A root member has no qualifier.** It is a built-in error, or the member that has the name of its union. Its leading dot distinguishes it from a local in the text, as in `tag(.IndexError, data)` and `error[.IndexError].index`. The dot stays in the identity of the tag. `tag_label` omits it for display.
 - **A member is a type in the tree.** `Type::Tagged` holds the full tag and optional data, written in parentheses. The lowering gives each tag one definition. The validator checks each occurrence locally.
 - **A named union uses the existing alternatives.** `Kind::Tagged` carries the tag, so sorting, matching, narrowing, equality and `is` use the ordinary union rules. Combining two named unions flattens both. A single member such as `UserId.User(Int53)` stands alone.
 - **The data occupies one field when present.** The constructor selects its layout by tag. The path names that same slot by tag and can assign below it. A tagged value and its data remain distinct at every store.

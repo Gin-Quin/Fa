@@ -317,7 +317,7 @@ impl<'a> Code<'a> {
 			} => {
 				let selection = selection.place()?;
 				let selected = self.returned.get(&selection.local);
-				returned = selected.map(|selected| self.part(owner).join(selected));
+				returned = selected.map(|selected| self.owner(owner, selection).join(selected));
 				(*local, selection)
 			}
 			Statement::Declare {
@@ -340,6 +340,18 @@ impl<'a> Code<'a> {
 			part = part.seen_as(designated(given), designated(seen));
 		}
 		Some((local, part))
+	}
+
+	/// The owner of a selection, as the function that selected a part of it sees it.
+	fn owner(&self, owner: &Place, selection: &Place) -> Part {
+		let part = self.part(owner);
+		match (
+			owner.value_type(self.function),
+			selection.value_type(self.function),
+		) {
+			(Some(given), Some(Type::Selection(seen))) => part.seen_as(given, &seen.owner),
+			_ => part,
+		}
 	}
 
 	/// The selection that a function has returned, when the statement says what its owner is.
@@ -442,7 +454,7 @@ impl<'a> Code<'a> {
 			};
 			let field = field.expect("a field of the record");
 			part.push(SourceStep::Field(field.name.clone()));
-			if field.is_state {
+			if field.is_state || self.is_shared_state(place, position - 1) {
 				part.reach = Reach::Inside;
 			}
 		});
@@ -455,6 +467,20 @@ impl<'a> Code<'a> {
 			};
 		}
 		part
+	}
+
+	/// Whether this step reads a field common to several objects, and one of them declares it with
+	/// `state`.
+	fn is_shared_state(&self, place: &Place, position: usize) -> bool {
+		let PathStep::Shared { tags, name } = &place.path[position] else {
+			return false;
+		};
+		let mut owner = place.clone();
+		owner.path.truncate(position);
+		let owner = owner.value_type(self.function).map(Type::unfold);
+		let field = |tag: &String| owner?.tagged_field(tag, name);
+		let mut fields = tags.iter().filter_map(field);
+		fields.any(|(record, index)| record.fields[index].is_state)
 	}
 
 	/// Whether the code names the local after its declaration.

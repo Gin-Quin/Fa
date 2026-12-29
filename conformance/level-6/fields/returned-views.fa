@@ -1,0 +1,54 @@
+-- A function can return a reference into a collection or an object that it sees without `state`. What
+-- the caller writes through this reference changes the object of the caller.
+type Counter = { state count: Integer }
+type Plain = { count: Integer }
+type Box = { counters: Array<Counter>, state label: String }
+type PlainBox = { counters: Array<Plain>, label: String }
+function first = (items: Array<Plain>): (Plain in items)? => items.get(0)
+function own = (items: Array<Counter>): (Counter in items)? => items.get(0)
+function relayed = (items: Array<Plain>): (Plain in items)? => first(items)
+function firstOf = (box: PlainBox): (Plain in box.counters)? => box.counters.get(0)
+function byKey = (items: Map<String, Plain>, key: String): (Plain in items)? => items.get(key)
+function follow = (box: PlainBox): Subscription => watch {
+	console.log("kept {firstOf(box)?.count}")
+}
+async function run = () => {
+	mutable counters = [Counter { count = 1 }]
+	mutable box = Box { counters = [{ count = 1 }], label = "l" }
+	mutable names: Map<String, Counter> = [("a", { count = 1 })]
+	watch { console.log("direct", counters.map((c) => c.count)) }
+	watch { console.log("first {own(counters)?.count} {relayed(counters)?.count}") }
+	watch { console.log("box {firstOf(box)?.count}") }
+	watch { console.log("label {box.label}") }
+	watch { console.log("names {names}") }
+	let _kept = follow(box)
+	await Task.yield()
+	use head = own(counters)
+	if head is not none { head.count = 3 }
+	await Task.yield()
+	use other = relayed(counters)
+	if other is not none { other.count = 4 }
+	await Task.yield()
+	use part = firstOf(box)
+	if part is not none { part.count = 5 }
+	await Task.yield()
+	use named = byKey(names, "a")
+	if named is not none { named.count = 7 }
+	await Task.yield()
+	console.log("end", counters, box)
+}
+await run()
+-- prints: direct [1]
+-- prints: first 1 1
+-- prints: box 1
+-- prints: label l
+-- prints: names [("a", { count = 1 })]
+-- prints: kept 1
+-- prints: direct [3]
+-- prints: first 3 3
+-- prints: direct [4]
+-- prints: first 4 4
+-- prints: box 5
+-- prints: kept 5
+-- prints: names [("a", { count = 7 })]
+-- prints: end [{ count = 4 }] { counters = [{ count = 5 }], label = "l" }

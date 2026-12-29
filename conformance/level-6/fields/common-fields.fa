@@ -1,0 +1,51 @@
+-- A field common to the alternatives of a union is followed when one of them declares it with
+-- `state`, wherever it comes in the union.
+type Fixed = { kind: "fixed", size: Integer }
+type Live = { kind: "live", state size: Integer }
+type Shape = Union {
+	Square = { size: Integer }
+	Circle = { state size: Integer, radius: Integer }
+}
+function grow = (item: Fixed | Live) mutates item => { item.size += 1 }
+function total = (items: Array<Fixed | Live>): Integer => items.map((item) => item.size).sum()
+async function run = () => {
+	mutable item: Fixed | Live = Live { kind = "live", size = 1 }
+	mutable items: Array<Fixed | Live> = [
+		{ kind = "live", size = 10 }
+		{ kind = "fixed", size = 20 }
+	]
+	derived double = item.size * 2
+	watch { console.log("double {double}") }
+	watch { console.log("total {total(items)}") }
+	await Task.yield()
+	item.size = 2
+	console.log("now {double}")
+	for each in items { grow(each) }
+	await Task.yield()
+	for each in items { each.size += 1 }
+	await Task.yield()
+}
+await run()
+mutable shape: Shape = Shape.Circle { size = 1, radius = 5 }
+watch { console.log("common {shape.size}") }
+watch { if shape is Shape.Circle { console.log("circle {shape.size}") } }
+await Task.yield()
+console.log("through the member")
+if shape is Shape.Circle { shape.size = 2 }
+await Task.yield()
+console.log("through the common field")
+shape.size = 3
+-- prints: double 2
+-- prints: total 30
+-- prints: now 4
+-- prints: double 4
+-- prints: total 32
+-- prints: total 34
+-- prints: common 1
+-- prints: circle 1
+-- prints: through the member
+-- prints: common 2
+-- prints: circle 2
+-- prints: through the common field
+-- prints: common 3
+-- prints: circle 3

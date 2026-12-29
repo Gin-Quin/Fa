@@ -279,7 +279,7 @@ assert area == 1200 -- `area` is always up to date
 await Task.yield() -- the `watch` block runs once, here, and logs "Area: 1200"
 ```
 
-The same holds for a function that changes several values, and for a loop: the blocks run once, at the next wait or at the end. Only a long loop of an `async` function [can wait in the middle](#when-watch-blocks-run).
+The same holds for a function that changes several values, and for a loop: the blocks run once, at the next wait or at the end. Only a long loop of an `async` function or of a `start do` block [can wait in the middle](#when-watch-blocks-run).
 
 ## Cycles
 

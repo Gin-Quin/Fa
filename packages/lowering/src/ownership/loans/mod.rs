@@ -124,6 +124,8 @@ enum Problem {
 	Rewritten,
 	/// The place does not show its changes before the end of the call, and an observer follows it.
 	Copied,
+	/// The same for a value of a module, which other tasks can read.
+	Unseen,
 	/// The task or the observer can last longer than the place.
 	Outlived,
 	/// A function used as a value keeps something that uses its own parameter. The code that calls
@@ -266,20 +268,29 @@ fn name_places(codes: &mut [Code<'_>], order: &[usize]) {
 	}
 }
 
-/// Whether some code changes the value of a module that the refusal names. The entry runs once, so
-/// for a task its own changes are in the order of its statements.
+/// Whether some code reads or changes the value of a module that the refusal names. The entry runs
+/// once, so for a task its own uses are in the order of its statements.
 fn is_certain(
 	codes: &[Code<'_>],
 	summaries: &[Summary],
 	function: usize,
 	refusal: &Refusal,
 ) -> bool {
-	let (Problem::Shared | Problem::Removed, Some(spot)) = (refusal.problem, &refusal.spot) else {
+	let (Problem::Shared | Problem::Unseen | Problem::Removed, Some(spot)) =
+		(refusal.problem, &refusal.spot)
+	else {
 		return true;
 	};
 	let Some(module) = codes[function].module(spot.root) else {
 		return true;
 	};
+	if refusal.problem == Problem::Unseen {
+		let mut functions = codes.iter().filter(|code| !code.exposes_modules());
+		return functions.any(|code| {
+			let mut names = code.function.references();
+			names.any(|name| name == Reference::Module(module))
+		});
+	}
 	(codes.iter().zip(summaries).enumerate()).any(|(other, (code, summary))| {
 		let is_own = other == function && code.exposes_modules();
 		(summary.changes.iter())

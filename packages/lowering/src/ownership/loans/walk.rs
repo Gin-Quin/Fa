@@ -75,11 +75,23 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			if matches!(statement, Statement::Start(_)) {
 				continue;
 			}
-			for (spot, act, _) in self.accesses(statement) {
+			for (spot, act, input) in self.accesses(statement) {
 				if act == Act::Read {
 					continue;
 				}
-				if self.code.is_changeable(spot.root) || self.code.module(spot.root).is_some() {
+				let is_module = self.code.module(spot.root).is_some();
+				// A function that names the value itself reports its own calls.
+				if is_module && act == Act::ChangeCopy && input.is_some() {
+					self.refusals.push(Refusal {
+						problem: Problem::Unseen,
+						point,
+						input,
+						spot: Some(spot.clone()),
+						access: Access::Change,
+						began: point,
+					});
+				}
+				if is_module || self.code.is_changeable(spot.root) {
 					self.summary.changes.insert(spot.clone());
 					if act == Act::ChangeCopy {
 						self.summary.copies.insert(spot.clone());

@@ -86,6 +86,13 @@ fn error(
 			);
 			(codes::ARGUMENT_ALIAS, message)
 		}
+		Problem::Unseen => {
+			let place = place.unwrap_or("this value of a module".to_owned());
+			let message = format!(
+				"The function changes {place} in a copy while it waits, and other tasks could read it meanwhile: the parameter has another type or is variadic. Give {place} to a parameter of its own, of the same type"
+			);
+			(codes::ARGUMENT_ALIAS, message)
+		}
 		Problem::Outlived if is_followed => {
 			let message = match place {
 				Some(place) if is_parameter(code, refusal) => format!(
@@ -209,6 +216,7 @@ fn error(
 		| Problem::Converted
 		| Problem::Failing
 		| Problem::Shared
+		| Problem::Unseen
 		| Problem::Hidden => (used, began, "The task starts here"),
 		Problem::Outlived => (began, used, "The task leaves here"),
 		Problem::Detached => (used, began, "The task inside it starts here"),

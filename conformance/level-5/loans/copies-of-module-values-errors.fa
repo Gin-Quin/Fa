@@ -1,0 +1,33 @@
+-- A parameter of another type, or a variadic one, works on a copy while its function waits. The place
+-- does not show the changes before the end, so no function can name this value of the top level.
+type Counter = { label: String, count: Integer }
+type Plain = { count: Integer }
+mutable counter = Counter { label = "a", count = 1 }
+mutable alone = Counter { label = "b", count = 1 }
+mutable numbers = [1]
+mutable others = [1]
+async function reset = (plain: Plain) mutates plain => {
+	plain.count = 0
+	await Task.yield()
+}
+async function add = (...lists: Array<Integer>) mutates lists => {
+	for list in lists { list.push(7) }
+	await Task.yield()
+}
+async function relay = (given: Counter) mutates given => await reset(given)
+async function add_twice = () mutates others => {
+	await add(others) -- error: REF013
+	await add(others) -- error: REF013
+}
+async function look = () => {
+	await Task.yield()
+	console.log(counter.count, numbers)
+}
+let looking = start look()
+await reset(counter)            -- error: REF013
+await relay(counter)            -- error: REF013
+let adding = start add(numbers) -- error: REF013
+await adding
+await reset(alone)
+await looking
+await add_twice()

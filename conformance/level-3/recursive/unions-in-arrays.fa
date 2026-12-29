@@ -1,0 +1,17 @@
+-- The items of an array can be the array itself or something else, as in JSON.
+type Json = Array<Json | String | Integer>
+type Deep = Array<Array<Deep | String>?>
+type Value = { json: String | Integer | Array<Value> }
+function count = (json: Json): Integer => {
+	let counts = json.map((item): Integer => if item is Json { count(item) } else { 1 })
+	counts.sum()
+}
+mutable value: Json = ["a", 1, [2, "b", []]]
+value.push(["c"])
+console.log(value, count(value), value == copy value)
+let deep: Deep = [["a", [none]], none]
+console.log(deep, deep.map((item) => copy item))
+console.log(Value { json = [Value { json = 1 }, Value { json = "b" }] })
+-- prints: ["a", 1, [2, "b", []], ["c"]] 5 true
+-- prints: [["a", [none]], none] [["a", [none]], none]
+-- prints: { json = [{ json = 1 }, { json = "b" }] }

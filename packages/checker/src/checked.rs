@@ -1739,13 +1739,17 @@ impl Types {
 		Some(id)
 	}
 
+	/// The same for the walks from an array to the arrays that it holds. The items of an array
+	/// that holds itself lead back to it, so it has none here.
+	pub fn nested_item(&self, value_type: Type) -> Option<Type> {
+		let id = self.array_id(value_type)?;
+		(!self.is_recursive(Type::Array(id))).then(|| self.item_type(id))
+	}
+
 	pub fn needs_item_type(&self, mut value_type: Type) -> bool {
-		while let Some(item) = self.array_item(value_type) {
+		while let Some(item) = self.nested_item(value_type) {
 			if item == Type::Never {
 				return true;
-			}
-			if self.is_recursive(item) {
-				return false;
 			}
 			value_type = item;
 		}

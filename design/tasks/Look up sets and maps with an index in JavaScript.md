@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P2
 milestone: beta
 area: Compiler
@@ -9,14 +9,17 @@ ids: []
 
 # Look up sets and maps with an index in JavaScript
 
-A [table](../javascript-output.md) is an array of entries, and `$keyIndex` reads it from the start. Native code has [an index of hashes](Look%20up%20sets%20and%20maps%20natively.md).
+A [table](../javascript-output.md) is an array of entries, and `$keyIndex` read it from the start. Native code already had [an index of hashes](Look%20up%20sets%20and%20maps%20natively.md).
 
-The library keeps the instances of a display in maps, so this decides how long a list can be in a page. Measured with Bun on 2026-12-29, on rows of two elements: 1,000 rows appear in 95 ms, and one more row after 3,000 takes 712 ms.
+In JavaScript, a table of 16 entries or more now has [an index](../javascript-output.md#33-statements-and-values): a `Map` from each key that is a number or a text to its number in the order of insertion. Positions change after a removal, but this order does not, so a short search finds the entry and the removals needed no change.
 
-Keep a JavaScript `Map` from each key that is a number or a text to its position, beside the entries. What to solve:
+Measured on 2026-12-29:
 
-- a removal moves the entries after it, and the generated code writes some removals itself, with `splice`;
-- a copy of a table shares nothing, so its index is made again, or only when something looks for a key;
-- the other keys, compared by their fields, keep the present search.
+| | Before | After |
+| --- | --- | --- |
+| Bun: 20,000 keys added, read, replaced and removed | 1,580 ms | 78 ms |
+| Chromium: 3,000 rows appear | 2,212 ms | 195 ms |
+| Chromium: one more row after them | 680 ms | 19–30 ms |
+| Bun: tables of 12 keys | 0.15 s | 0.15 s |
 
-Measure `packages/std/library/ui/Element.display.fa` first: a list that changes looks each child up in several maps.
+Records, tuples and collections used as keys keep the linear search.

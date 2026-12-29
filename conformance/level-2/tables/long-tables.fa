@@ -1,0 +1,95 @@
+-- A long table finds its keys after removals at any place, and after a key that comes back.
+type Point = { x: Integer }
+
+function keysOf = (table: Map<Integer, String>): String => {
+	mutable keys: Array<String> = []
+	for (key, value) in table { keys.push("{key}{value}") }
+	keys.join(" ")
+}
+
+function shift = () => {
+	mutable table: Map<Integer, String> = []
+	for i in 0..40 { table[i] = "a" }
+	for i in 0..40 { if i %% 3 != 0 { table.delete(i) } }
+	console.log(keysOf(table))
+	for i in 0..20 { table[i * 2] = "b" }
+	console.log(keysOf(table))
+	console.log(table.get(39), table.get(38), table.get(1), table.get(40))
+	console.log(table.take(0), table.take(0), table.take(33), table.size)
+}
+
+-- the table is a queue: its first key always goes away
+function queue = () => {
+	mutable waiting: Set<String> = []
+	for i in 0..20 { waiting.add("k{i}") }
+	mutable missing = 0
+	for i in 0..500 {
+		waiting.delete("k{i}")
+		if waiting.includes("k{i}") { missing += 1 }
+		waiting.add("k{i + 20}")
+		if "k{i + 1}" is not in waiting { missing += 1 }
+	}
+	console.log(waiting.size, missing, waiting.includes("k519"), waiting.includes("k499"))
+}
+
+-- a copy has its own keys, and the order does not count in a comparison
+function copies = () => {
+	mutable first: Set<Integer> = []
+	for i in 0..30 { first.add(i) }
+	mutable second = copy first
+	console.log(first == second)
+	second.delete(4)
+	console.log(first == second, 4 is in first, 4 is in second, 29 is in second)
+	second.add(4)
+	console.log(first == second)
+}
+
+function mixed = () => {
+	mutable table: Map<Integer | String | Point | None, Integer> = []
+	for i in 0..20 {
+		table[i] = i
+		table["{i}"] = i
+		table[Point { x = i }] = i
+	}
+	table[none] = 1
+	table[Point { x = 7 }] = 70
+	table.delete(3)
+	table.delete("5")
+	console.log(table.get(7), table.get("7"), table.get(Point { x = 7 }), table.get(none))
+	console.log(table.get(3), table.get("3"), table.get(5), table.get("5"), table.size)
+}
+
+function floats = () => {
+	mutable table: Set<Float> = [Float.nan]
+	mutable next = 0.0
+	for _ in 0..20 {
+		table.add(next)
+		next += 0.5
+	}
+	console.log(
+		table.includes(0.0)
+		table.includes(-0.0)
+		table.includes(9.5)
+		table.includes(9.75)
+		table.includes(Float.nan)
+	)
+}
+
+export function = () => {
+	shift()
+	queue()
+	copies()
+	mixed()
+	floats()
+}
+-- prints: 0a 3a 6a 9a 12a 15a 18a 21a 24a 27a 30a 33a 36a 39a
+-- prints: 0b 3a 6b 9a 12b 15a 18b 21a 24b 27a 30b 33a 36b 39a 2b 4b 8b 10b 14b 16b 20b 22b 26b 28b 32b 34b 38b
+-- prints: a b none none
+-- prints: b none a 25
+-- prints: 20 0 true false
+-- prints: true
+-- prints: false true false true
+-- prints: true
+-- prints: 7 7 70 1
+-- prints: none 3 5 none 59
+-- prints: true true true false true

@@ -190,7 +190,13 @@ A tagged alternative tests its number. Optional chaining protects the read on `u
 
 **[Sets and maps](../conformance/ir/level-2/table-update.ir) keep insertion order in arrays.** The `$map` property is `false` for a set of items and `true` for a map of pairs. A [union](../conformance/ir/level-2/table-union.ir) distinguishes these from plain arrays and tuples by the marker, absent on both. The steps `[as:set]`, `[as:map]` and `[as:array]` add nothing to the printed path. A table copy applies the usual array copy to the items and restores the marker with `Object.assign`.
 
-`$table` inserts each item with `$tablePut`. A duplicate leaves a set unchanged or replaces the pair at its existing position in a map. Only a new key returns `true`. [Lookup](../conformance/ir/level-2/table-lookup.ir) searches linearly and returns `-1` for absence. Construction and equality can therefore take quadratic time.
+`$table` inserts each item with `$tablePut`. A duplicate leaves a set unchanged or replaces the pair at its existing position in a map. Only a new key returns `true`. [Lookup](../conformance/ir/level-2/table-lookup.ir) returns `-1` for absence.
+
+**[A long table](../conformance/level-2/tables/long-tables.fa) has an index**, made by the first search among 16 entries or more. `$index` is a JavaScript `Map` from each key to a number, given in the order of insertion. A removal shifts the entries, so an entry is at its number or before it, by at most the count of removed entries. Their order never changes, so a search by halves finds the position between these bounds. Without a removal, both bounds are equal.
+
+- The generated code still removes an entry with `splice` alone. A removed key keeps its number, which leads to no entry. The index is made again when more than half of its keys are removed.
+- A copy starts without an index, and makes its own when something looks for a key.
+- A record, a tuple or a collection used as a key is compared by its fields, one entry after the other. So are the keys of a table with `$same`. Building and comparing such tables takes quadratic time.
 
 `$tableEqual` compares tables independently of insertion order. It uses SameValueZero recursively for keys, so both zeros agree and `NaN` matches itself. Ordinary map values keep IEEE comparison unless the entire map is part of a key. A shared object can have more fields than its type, so the stored keys and both sides of a comparison are [exact copies](../conformance/level-2/tables/hidden-fields.fa). The searched key can stay shared, since only the fields of the stored key are read. [Private fields](../conformance/ir/level-2/private-field.ir) retain their `#` prefix in storage and copies. Equality and printing omit them.
 

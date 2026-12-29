@@ -138,11 +138,21 @@ const ARRAY_SWAP: &str = r#"function $arraySwap(array, left, right) {
 }
 "#;
 
+// An index with more removed keys than present ones is made again by the next search. So is one
+// whose record, used as a key, is replaced by an equal one.
 const TABLE_PUT: &str = r#"function $tablePut(entries, item) {
-	const index = $keyIndex(entries, entries.$map ? item[0] : item);
-	if (index < 0) entries.push(item);
-	else if (entries.$map) entries[index] = item;
-	return index < 0;
+	const key = entries.$map ? item[0] : item;
+	const position = $keyIndex(entries, key);
+	const index = entries.$index;
+	if (position < 0) {
+		entries.push(item);
+		index?.set(key, index.next++);
+		if (index?.size > 2 * entries.length) entries.$index = undefined;
+	} else if (entries.$map) {
+		entries[position] = item;
+		if (typeof key === "object") entries.$index = undefined;
+	}
+	return position < 0;
 }
 "#;
 
@@ -248,17 +258,37 @@ const TREE_TEXT: &str = r#"function $treeText(layout, value) {
 "#;
 
 // Most keys are a number or a text, which `===` compares. A `NaN` is the same key as another one.
+// In a long table, `$index` holds the number of each such key, given in the order of insertion.
+// A removal moves the entries and keeps their order: an entry is before its number, by at most
+// the count of removed entries. A key that left the table keeps its number until the next index.
 const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
-	if (typeof key !== "object" && key === key && !entries.$same) {
-		for (let index = 0; index < entries.length; index++) {
-			if ((entries.$map ? entries[index][0] : entries[index]) === key) return index;
+	if (typeof key === "object" || entries.$same || key !== key) {
+		return entries.findIndex(item => {
+			const own = entries.$map ? item[0] : item;
+			return entries.$same ? entries.$same(0, own, key) : $tableEqual(own, key, true);
+		});
+	}
+	if (entries.length < 16) {
+		for (let position = 0; position < entries.length; position++) {
+			if ((entries.$map ? entries[position][0] : entries[position]) === key) return position;
 		}
 		return -1;
 	}
-	return entries.findIndex(item => {
-		const own = entries.$map ? item[0] : item;
-		return entries.$same ? entries.$same(0, own, key) : $tableEqual(own, key, true);
-	});
+	let index = entries.$index;
+	if (!index) {
+		index = entries.$index = new Map(entries.map((item, number) => [entries.$map ? item[0] : item, number]));
+		index.next = entries.length;
+	}
+	const number = index.get(key);
+	if (number === undefined) return -1;
+	let low = Math.max(number - index.next + entries.length, 0);
+	let high = Math.min(number, entries.length - 1);
+	while (low < high) {
+		const middle = (low + high) >>> 1;
+		if (index.get(entries.$map ? entries[middle][0] : entries[middle]) < number) low = middle + 1;
+		else high = middle;
+	}
+	return (entries.$map ? entries[low][0] : entries[low]) === key ? low : -1;
 }
 "#;
 

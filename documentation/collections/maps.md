@@ -252,7 +252,7 @@ Iteration walks entry pages and skips free slots using each page's occupancy bit
 | `delete(key)` | constant on average |
 | iteration | linear in the number of slots |
 
-JavaScript currently scans the entries for a key, so lookup can take linear time. `map.size` counts keys. Entries have no numeric positions.
+JavaScript finds a key that is a number or a text in constant time, as native code does for every key. It scans the entries for a key that is an object, a tuple or a collection. `map.size` counts keys. Entries have no numeric positions.
 
 ## Maps versus objects
 

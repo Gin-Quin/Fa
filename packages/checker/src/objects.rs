@@ -201,7 +201,7 @@ impl<'tree> Checker<'tree> {
 			Resolution::Done(value_type) => value_type,
 			Resolution::Resolving => self.recursive_slot(position, span),
 			Resolution::Rereading => {
-				self.impossible_cycle(span);
+				self.nameless_cycle(span);
 				None
 			}
 			Resolution::Pending => {

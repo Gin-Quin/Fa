@@ -14,7 +14,7 @@ depends-on: ["[[Implement language level 3]]"]
 type Json = String | Integer | Array<Json> -- error: MEM001
 ```
 
-The error says that this type has no finite value, which is false: a `String` is one. [Recursive types](../checker.md#8-level-3) reserve a slot for an object, a named union and an `Array` while their declaration is read. A union has none, so the cycle stops at `Json` itself.
+The error says that only an object, a named union or an `Array` can hold itself. [Recursive types](../checker.md#8-level-3) reserve a slot for an object, a named union and an `Array` while their declaration is read. A union has none, so the cycle stops at `Json` itself.
 
 The same type works through one of them:
 

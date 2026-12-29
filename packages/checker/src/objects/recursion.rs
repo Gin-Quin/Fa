@@ -27,10 +27,11 @@ impl Checker<'_> {
 		value_type
 	}
 
-	pub(super) fn impossible_cycle(&mut self, span: SourceSpan) {
+	/// The names lead to each other, and nothing on the way has a slot.
+	pub(super) fn nameless_cycle(&mut self, span: SourceSpan) {
 		self.error(
 			codes::INFINITE_TYPE,
-			"This type has no finite value. End the recursion with an optional, a collection or a union member without a recursive child",
+			"This type names itself, and only an object, a named union or an `Array` can hold itself. Use the name inside one of them, like `type Tree = { children: Map<String, Tree> }`",
 			span,
 		);
 	}
@@ -85,7 +86,7 @@ impl Checker<'_> {
 			self.declared_types[index].recursive = Some((ty, span));
 			return Some(ty);
 		}
-		self.impossible_cycle(span);
+		self.nameless_cycle(span);
 		None
 	}
 
@@ -95,7 +96,11 @@ impl Checker<'_> {
 		};
 		self.types.complete(reserved, ty);
 		if !self.types.finite(reserved) {
-			self.impossible_cycle(span);
+			self.error(
+				codes::INFINITE_TYPE,
+				"This type has no finite value. End the recursion with an optional, a collection or a union member without a recursive child",
+				span,
+			);
 			return None;
 		}
 		let name = self.text(self.declared_types[index].name).to_owned();

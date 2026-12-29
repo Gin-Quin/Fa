@@ -184,7 +184,7 @@ impl<'tree> Checker<'tree> {
 		derivation: &Derivation,
 	) {
 		let optional = self.optional(ty);
-		let is_flat = !self.types.may_have_places(ty) && self.comparable(ty, ty);
+		let is_flat = self.types.is_flat(ty) && self.comparable(ty, ty);
 		compute.value_type = self.add_signature(FunctionType::of_block(Type::Boolean));
 		self.types.computation = Some(compute.value_type);
 		compute.span = name.span();

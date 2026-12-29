@@ -1,0 +1,39 @@
+-- A computed value that is a member of a named union is compared when its data is a number, a text,
+-- `none` or another such value. One whose data can hold a value of the same union is not.
+type Answer = Union { Unknown, Known = Integer? }
+type Panel = Union { Closed, Open = Answer }
+type Chain = Union { End, Next = Chain? }
+state answer = Answer.Known(none)
+state panel: Panel | String = "none"
+state chain: Chain? = Chain.End
+derived given = answer
+derived shown = panel
+derived kept = copy chain
+watch { console.log("answer {given}") }
+watch { console.log("panel {shown}") }
+watch { console.log("chain {kept}") }
+await Task.yield()
+console.log("there and back")
+answer = Answer.Unknown
+answer = Answer.Known(none)
+panel = Panel.Open(Answer.Known(1))
+panel = "none"
+chain = none
+chain = Chain.End
+await Task.yield()
+console.log("other ones")
+answer = Answer.Known(1)
+panel = Panel.Open(Answer.Known(none))
+chain = Chain.Next(Chain.Next(none))
+await Task.yield()
+panel = Panel.Open(Answer.Unknown)
+-- prints: answer Answer.Known(none)
+-- prints: panel none
+-- prints: chain Chain.End
+-- prints: there and back
+-- prints: chain Chain.End
+-- prints: other ones
+-- prints: answer Answer.Known(1)
+-- prints: panel Panel.Open(Answer.Known(none))
+-- prints: chain Chain.Next(Chain.Next(none))
+-- prints: panel Panel.Open(Answer.Unknown)

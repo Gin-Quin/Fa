@@ -1420,6 +1420,16 @@ impl Types {
 			.any(|&member| self.has_places(member))
 	}
 
+	/// Whether no value of the type has a part: a scalar, or a member of a named union whose data
+	/// is one.
+	pub(crate) fn is_flat(&self, ty: Type) -> bool {
+		(self.members(&ty).iter()).all(|&member| match member {
+			_ if self.is_recursive(member) => false,
+			Type::Tagged(id) => (self.tagged(id).data()).is_none_or(|data| self.is_flat(data)),
+			_ => !self.has_places(member),
+		})
+	}
+
 	/// Whether every value of the type is an error: a member of an `Errors` type, or a union of
 	/// such members.
 	pub fn is_error(&self, value_type: Type) -> bool {

@@ -2053,7 +2053,7 @@ A copy is written as such in the checked program, so the lowering has no choice 
 
 Its code can only compute: [no effect, no failure, no wait](../packages/checker/src/observers/derived.rs), and no `mutable` module value (`REA002`). It cannot say that a stored function given to it is pure, because the type of a function does not tell what it prints.
 
-The checker completes this code. It computes the next value, compares it with the one kept, stores it, and tells whether it changed. Only a type without any place is compared: a number, a string, a Boolean, an enumeration, a union of these, or a named union whose data is one. The cost of comparing a collection would depend on its size, so a new one always counts as a change.
+The checker completes this code. It computes the next value, compares it with the one kept, stores it, and tells whether it changed. Only a type without any part is compared: a number, a string, a Boolean, an enumeration, a union of these, or a [named union whose data is one](../conformance/level-6/derived/equal-members.fa). The cost of comparing a collection would depend on its size, so a new one always counts as a change.
 
 A cycle is refused on each of its values (`REA001`), over every branch and every function called.
 

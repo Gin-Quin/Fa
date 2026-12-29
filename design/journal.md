@@ -6,6 +6,14 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Items chosen with `if` and `for`
+
+**Checkpoint** `b052a1ab5` · Rust formatting and Clippy passed · 1,045 tests passed
+
+A list literal takes [`if` and `for`](../documentation/collections/arrays.md#items-chosen-with-if-and-for) among its items, for arrays, sets and maps. The checker [turns them into ordinary code](checker.md#524-the-items-of-a-list) that fills the list, so the IR and the engines learned nothing. 2,100 random lists give the output of a model written from the documentation, on the three engines.
+
+A fresh review found no wrong result. It found that `fa format` could change its own output when a list ends a literal, inside the arguments of a call or beside a comment or a blank line, and that an item after a `return` could not be a spread.
+
 ### Reactivity of level 6 complete
 
 **Checkpoint** `a7cfd8c35` · Rust formatting and Clippy passed · 1,036 tests passed

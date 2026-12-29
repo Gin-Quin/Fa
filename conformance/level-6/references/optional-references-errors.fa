@@ -1,0 +1,40 @@
+-- A block can't follow the value that an optional reference found when a change can take it away.
+type Todo = { title: String, state tags: Array<String> }
+type Lists = { state first: Map<String, Todo?>, state second: Array<Todo> }
+function follow = (todo: Todo): Subscription => watch {
+	console.log("todo {todo.title} {todo.tags}")
+}
+function removed = () => {
+	state todos: Map<String, Todo> = []
+	use one = todos.get("a")
+	if one is not none {
+		let _block = follow(one) -- error: REA006
+		todos.delete("a")
+	}
+}
+function emptied = () => {
+	state todos: Map<String, Todo?> = []
+	use one = todos.get("a")
+	if one is not none {
+		let _block = follow(one) -- error: REA006
+		todos["a"] = none
+	}
+}
+function nested = () => {
+	state lists: Lists = { first = [], second = [] }
+	use one = lists.first.get("a")
+	if one is not none {
+		let _block = follow(one) -- error: REA006
+		lists.second.push({ title = "a", tags = [] })
+		one.tags.push("b")
+		lists.first["b"] = none
+	}
+}
+function shifted = () => {
+	state todos: Array<Todo> = []
+	use one = todos.get(-1)
+	if one is not none {
+		let _block = follow(one) -- error: REA006
+		todos.push({ title = "a", tags = [] })
+	}
+}

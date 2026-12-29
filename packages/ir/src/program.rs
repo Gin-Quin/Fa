@@ -580,7 +580,7 @@ impl Type {
 	}
 
 	/// The two layouts differ only by a possible `none`.
-	pub(crate) fn is_optional_of(&self, payload: &Type) -> bool {
+	pub fn is_optional_of(&self, payload: &Type) -> bool {
 		self.has_none()
 			&& !payload.has_none()
 			&& self

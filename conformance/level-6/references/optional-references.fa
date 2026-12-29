@@ -1,0 +1,49 @@
+-- A block follows the value that an optional reference found, and sees each change of its parts.
+type Todo = { title: String, state tags: Array<String> }
+function follow = (todo: Todo): Subscription => watch {
+	console.log("todo {todo.title} {todo.tags}")
+}
+function find = (todos: GrowingArray<Todo>, title: String): (Todo in todos)? => {
+	for todo in todos { if todo.title == title { return todo } }
+	none
+}
+async function entries = () => {
+	state todos: Map<String, Todo> = [("a", { title = "entry", tags = ["x"] })]
+	use one = todos.get("a")
+	if one is not none {
+		let _block = follow(one)
+		for index in 0..20 { todos["key {index}"] = { title = "t{index}", tags = [] } }
+		await Task.yield()
+		one.tags.push("y")
+		await Task.yield()
+		todos["a"] = { title = "replaced", tags = ["z"] }
+		await Task.yield()
+	}
+}
+async function items = () => {
+	state todos: GrowingArray<Todo> = [
+		{ title = "item", tags = ["x"] }
+		{ title = "other", tags = [] }
+	]
+	use one = find(todos, "item")
+	if one is not none {
+		let _block = follow(one)
+		one.tags.push("y")
+		await Task.yield()
+	}
+	use last = todos.get(-1)
+	if last is not none {
+		let _block = follow(last)
+		last.tags.push("z")
+		await Task.yield()
+	}
+}
+await entries()
+await items()
+-- prints: todo entry ["x"]
+-- prints: todo entry ["x", "y"]
+-- prints: todo replaced ["z"]
+-- prints: todo item ["x"]
+-- prints: todo item ["x", "y"]
+-- prints: todo other []
+-- prints: todo other ["z"]

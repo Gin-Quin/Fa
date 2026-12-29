@@ -164,6 +164,8 @@ pub(super) struct Code<'ir> {
 	pub cycle: Option<usize>,
 	/// The place that each local names.
 	spots: Vec<Spot>,
+	/// The type of this place. The name can have the optional of this type: no value is there then.
+	stored: Vec<&'ir Type>,
 	/// Whether each local names or selects a slice. The bounds of one that has a name are its own.
 	slices: Vec<bool>,
 	/// The other parameters that the derived value of a parameter reads.
@@ -193,6 +195,9 @@ impl<'ir> Code<'ir> {
 			flow,
 			cycle,
 			spots: (0..count).map(own).collect(),
+			stored: (function.locals.iter())
+				.map(|local| &local.value_type)
+				.collect(),
 			slices: (function.locals.iter().enumerate())
 				.map(|(local, declared)| {
 					local < function.parameter_count && selects_items(declared)
@@ -263,7 +268,11 @@ impl<'ir> Code<'ir> {
 					..
 				} => {
 					let owner_type = owner.value_type(self.function);
-					let ty = &self.function.local(*local).value_type;
+					let selected = selection.place().and_then(|p| p.value_type(self.function));
+					if let Some(Type::Selection(selection)) = selected {
+						self.stored[local.index()] = &selection.item;
+					}
+					let ty = self.stored[local.index()];
 					let mut paths = Vec::new();
 					if let Some(owner_type) = owner_type {
 						paths_to(ty, owner_type, &mut Vec::new(), &mut paths);
@@ -348,12 +357,28 @@ impl<'ir> Code<'ir> {
 	}
 
 	fn alias(&mut self, local: LocalId, place: &Place) {
-		self.spots[local.index()] = self.given(place, &self.function.local(local).value_type);
+		let mut ty = &self.function.local(local).value_type;
+		if let Some(stored) = self
+			.stored(place)
+			.filter(|stored| ty.is_optional_of(stored))
+		{
+			ty = stored;
+		}
+		self.stored[local.index()] = ty;
+		self.spots[local.index()] = self.given(place, ty);
+	}
+
+	/// The type of the place itself, whatever the name that leads to it.
+	fn stored(&self, place: &Place) -> Option<&'ir Type> {
+		match place.path.is_empty() {
+			true => Some(self.stored[place.local.index()]),
+			false => place.value_type(self.function),
+		}
 	}
 
 	/// The place under a name or a parameter of this type.
 	pub fn given(&self, place: &Place, ty: &Type) -> Spot {
-		self.spot(place).narrow(place.value_type(self.function), ty)
+		self.spot(place).narrow(self.stored(place), ty)
 	}
 
 	/// Whether the place is a slice, whose bounds are those of a local.
@@ -432,10 +457,9 @@ impl<'ir> Code<'ir> {
 	}
 
 	pub fn spot(&self, place: &Place) -> Spot {
-		let ty = &self.function.local(place.local).value_type;
 		let spot = self.spots[place.local.index()].clone();
-		let mut spot = spot.enter(ty, &place.path);
-		let holds = place.value_type(self.function);
+		let mut spot = spot.enter(self.stored[place.local.index()], &place.path);
+		let holds = self.stored(place);
 		spot.is_plain = holds.is_some_and(|ty| ty.is_scalar() && ty.alternatives().len() == 1);
 		spot
 	}

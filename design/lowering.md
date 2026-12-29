@@ -449,6 +449,7 @@ The errors stand at the statement that conflicts, with a note at the start of th
 
 An observer kept after a call can follow a part of a place. A loan has the path of this part: its fields, and a step that stands for an item or for the value of an optional or of another union. A change above such a step can destroy the part while the place stays, as `rows.clear()` does with `rows[0]`. The pass [refuses the observer](../conformance/level-6/references/removed-parts-errors.fa) (`REA006`) when the function makes such a change, or when any function does for a module value. A change inside the part [stays accepted](../conformance/level-6/references/kept-parts.fa), such as `rows[0].name = "new"`. So does [a new item](../conformance/level-6/references/growing-collections.fa) in a collection that moves no other one: a map, a set, a growing or an inline array.
 
+- **An optional reference** such as `todos.get("a")` names the entry itself, whose type is not optional: a change of [a part of this entry](../conformance/level-6/references/optional-references.fa) doesn't take it away.
 - **A slice** has its bounds in the local that names it, so an observer that follows a slice can't outlive this local. A function that returns a slice of its parameter gives [such a local to its caller](../conformance/level-6/references/returned-slices-errors.fa). A `reuse` of the name changes these bounds, so an observer can't follow the slice through it.
 - **A derived value** has a new value after each change of what it reads. An observer can't follow the present one (`REA006`).
 

@@ -49,7 +49,7 @@ function follow($list, list) {
 }
 
 function attach(logs, $list, list) {
-	const log = follow($list, { get value() { return list.value; } });
+	const log = follow($list, list);
 	logs.value.push(log);
 }
 

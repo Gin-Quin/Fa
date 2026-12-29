@@ -1,6 +1,6 @@
-const signed = Number($wrap(127n + 1n, -128n, 127n));
-const unsigned = Number($wrap(0n - 1n, 0n, 255n));
-const refined = Number($wrap(1n - 4n, 2n, 4n));
+const signed = $wrapAdd(127, 1, -128, 127);
+const unsigned = $wrapSubtract(0, 1, 0, 255);
+const refined = $wrapSubtract(1, 4, 2, 4);
 const opposite = Number($wrap(-(-128n), -128n, 127n));
 const quotient = Number($wrap($bigDivide(-128n, -1n), -128n, 127n));
 console.log(signed, unsigned, refined, opposite, quotient);
@@ -19,6 +19,26 @@ function $bigDivide(left, right) {
 function $wrap(value, minimum, maximum) {
 	const width = maximum - minimum + 1n;
 	return minimum + ((value - minimum) % width + width) % width;
+}
+
+function $wrapAdd(left, right, minimum, maximum) {
+	const result = left + right + 0;
+	if (result >= minimum && result <= maximum) {
+		return result;
+	}
+	const start = BigInt(minimum);
+	const width = BigInt(maximum) - start + 1n;
+	return Number(start + ((BigInt(left) + BigInt(right) - start) % width + width) % width);
+}
+
+function $wrapSubtract(left, right, minimum, maximum) {
+	const result = left - right + 0;
+	if (result >= minimum && result <= maximum) {
+		return result;
+	}
+	const start = BigInt(minimum);
+	const width = BigInt(maximum) - start + 1n;
+	return Number(start + ((BigInt(left) - BigInt(right) - start) % width + width) % width);
 }
 
 function $wrapPower(base, exponent, width) {

@@ -1927,6 +1927,11 @@ impl<'program> Printer<'program> {
 	fn accessor(&mut self, place: &Place, target: &Type, is_read_only: bool) -> String {
 		let destination = self.destination(place);
 		let (view, _) = self.writable_view(place, target);
+		// What the function received to use this very place.
+		let is_whole = view == destination && self.imports.values().any(|known| *known == view);
+		if let Some(received) = view.strip_suffix(".value").filter(|_| is_whole) {
+			return received.to_owned();
+		}
 		// A slice has a fixed extent: only its elements are written.
 		if is_read_only || self.is_slice(place) {
 			return format!("{{ get value() {{ return {view}; }} }}");

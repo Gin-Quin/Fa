@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 60] = [
+pub const NAMES: [&str; 63] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -34,6 +34,9 @@ pub const NAMES: [&str; 60] = [
 	"$toNumber",
 	"$toBigInt",
 	"$wrap",
+	"$wrapAdd",
+	"$wrapSubtract",
+	"$wrapMultiply",
 	"$wrapPower",
 	"$integer",
 	"$roundedBigPower",
@@ -651,6 +654,9 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::ToNumber => return TO_NUMBER.to_string(),
 		Helper::ToBigInt => return TO_BIG_INT.to_string(),
 		Helper::Wrap => return WRAP.to_string(),
+		Helper::WrapAdd => return wrapped(helper, "left + right"),
+		Helper::WrapSubtract => return wrapped(helper, "left - right"),
+		Helper::WrapMultiply => return wrapped(helper, "left * right"),
 		Helper::Saturate => return SATURATE.to_string(),
 		Helper::BoundedPower => return BOUNDED_POWER.to_string(),
 		Helper::TryInteger => return TRY_INTEGER.to_string(),
@@ -725,6 +731,26 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		{detail}$overflow({exact}, type, place);
 	}}
 	return result;
+}}
+"
+	)
+}
+
+/// Rounding cannot bring a result back inside the range, so only one outside it needs the exact
+/// computation. `+ 0` turns `-0` into the one zero of Fa.
+fn wrapped(helper: Helper, operation: &str) -> String {
+	let name = name(helper);
+	let exact = operation.replace("left", "BigInt(left)");
+	let exact = exact.replace("right", "BigInt(right)");
+	format!(
+		"function {name}(left, right, minimum, maximum) {{
+	const result = {operation} + 0;
+	if (result >= minimum && result <= maximum) {{
+		return result;
+	}}
+	const start = BigInt(minimum);
+	const width = BigInt(maximum) - start + 1n;
+	return Number(start + (({exact} - start) % width + width) % width);
 }}
 "
 	)

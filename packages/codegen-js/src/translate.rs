@@ -1105,6 +1105,16 @@ impl<'program> Translator<'program> {
 				}
 				return scalar_equality(equality, (left, &types.0), (right, &types.1));
 			}
+			if *overflow == Overflow::Wrap
+				&& !big
+				&& let Type::Integer(range) = target
+				&& !range.wide
+				&& let Some(helper) = wrapping(operator)
+			{
+				let bounds = [range.minimum, range.maximum].map(|bound| integer(bound, false));
+				let arguments = [left, right].into_iter().chain(bounds).collect();
+				return helper_call(helper, arguments, false);
+			}
 			// Wide flag sets also use JavaScript bigint. Their operations
 			// keep the declared flag paths and use the flag helpers below.
 			if matches!(target.numeric(), Some(Type::Integer(_) | Type::BigInt)) {
@@ -2217,6 +2227,16 @@ fn flag_names(value: Expression, paths: &[String]) -> Expression {
 		paths.iter().cloned().map(Expression::String).collect(),
 	);
 	helper_call(Helper::FlagNames, vec![value, names], false)
+}
+
+/// The helper that wraps the result of numbers without `BigInt` when it fits.
+fn wrapping(operator: BinaryOperator) -> Option<Helper> {
+	Some(match operator {
+		BinaryOperator::Add => Helper::WrapAdd,
+		BinaryOperator::Subtract => Helper::WrapSubtract,
+		BinaryOperator::Multiply => Helper::WrapMultiply,
+		_ => return None,
+	})
 }
 
 fn helper_call(helper: Helper, arguments: Vec<Expression>, explicit_bounds: bool) -> Expression {

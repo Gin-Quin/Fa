@@ -1,5 +1,5 @@
 const x = 250;
-const wrapped = Number($wrap(BigInt(x) + 10n, 0n, 255n));
+const wrapped = $wrapAdd(x, 10, 0, 255);
 const clamped = Number($saturate(BigInt(x) + 10n, 0n, 255n));
 const overflow = $toNumber($tryInteger(BigInt(x) + 10n, 0n, 255n));
 const accepted = $toNumber($tryInteger(BigInt(x) + 5n, 0n, 255n));
@@ -16,9 +16,14 @@ function $toNumber(value) {
 	return typeof value === "bigint" ? Number(value) : value;
 }
 
-function $wrap(value, minimum, maximum) {
-	const width = maximum - minimum + 1n;
-	return minimum + ((value - minimum) % width + width) % width;
+function $wrapAdd(left, right, minimum, maximum) {
+	const result = left + right + 0;
+	if (result >= minimum && result <= maximum) {
+		return result;
+	}
+	const start = BigInt(minimum);
+	const width = BigInt(maximum) - start + 1n;
+	return Number(start + ((BigInt(left) + BigInt(right) - start) % width + width) % width);
 }
 
 function $saturate(value, minimum, maximum) {

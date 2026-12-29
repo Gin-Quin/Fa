@@ -17,6 +17,7 @@ use crate::functions::Told;
 use crate::graph::Node;
 use crate::identity::identity;
 use crate::modules::{Use, is_renderer};
+use crate::syntax::{DISPLAY, RENDER};
 
 /// The last program without error, by the files of its codebase.
 #[derive(Debug)]
@@ -86,6 +87,7 @@ pub(crate) struct Outline {
 #[derive(Default)]
 pub(crate) struct Revision {
 	files: Vec<File>,
+	settings: u64,
 	/// The position of the entry in the codebase.
 	entry: usize,
 	errors: ErrorUses,
@@ -121,8 +123,8 @@ struct File {
 
 impl Memory {
 	/// Whether it comes from the same paths, renderers and target.
-	pub(crate) fn fits(&self, codebase: &Codebase, loaded: &[usize], target: Target) -> bool {
-		self.settings == settings(codebase, loaded, target)
+	pub(crate) fn fits(&self, settings: u64) -> bool {
+		self.settings == settings
 	}
 
 	/// Joins what the checks of different files found. Gives nothing when one of them knows more
@@ -156,7 +158,7 @@ impl Revision {
 	pub(crate) fn new<'a>(
 		memory: Option<&Memory>,
 		files: impl Iterator<Item = (usize, &'a str)> + Clone,
-		entry: usize,
+		(entry, settings): (usize, u64),
 	) -> Self {
 		let entries = [memory.map_or(entry, |memory| memory.entry), entry];
 		let is_loaded: HashSet<_> = files.clone().map(|(index, _)| index).collect();
@@ -181,6 +183,7 @@ impl Revision {
 		});
 		Self {
 			files: files.collect(),
+			settings,
 			entry,
 			errors: memory.map_or(ErrorUses::default(), |memory| memory.errors),
 			deepest: memory.map_or(0, |memory| memory.deepest),
@@ -543,7 +546,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		Some(Memory {
-			settings: settings(codebase, self.modules.loaded(), self.target),
+			settings: revision.settings,
 			entry: revision.entry,
 			files,
 			errors,
@@ -699,10 +702,16 @@ impl Outline {
 	}
 }
 
-fn settings(codebase: &Codebase, loaded: &[usize], target: Target) -> u64 {
-	// An element holds one function for each renderer that the program uses.
-	let renderers = loaded.iter().filter(|&&file| is_renderer(codebase, file));
-	let renderers: Vec<_> = renderers.collect();
+/// What every file depends on. An element holds the functions that each renderer of the program
+/// needs.
+pub(crate) fn settings<'a>(
+	codebase: &Codebase,
+	files: impl Iterator<Item = (usize, &'a str)>,
+	target: Target,
+) -> u64 {
+	let renderers = files.filter(|&(file, _)| is_renderer(codebase, file));
+	let marks = |text: &str| [RENDER, DISPLAY].map(|mark| text.contains(mark));
+	let renderers: Vec<_> = renderers.map(|(file, text)| (file, marks(text))).collect();
 	identity((codebase, renderers, target == Target::Native))
 }
 

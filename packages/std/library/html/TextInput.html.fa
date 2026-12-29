@@ -1,0 +1,4 @@
+use { escape } = std.html
+use { TextInput } = std.ui
+
+export function = (input: TextInput): String => "<input value=\"{escape(input.text)}\">"

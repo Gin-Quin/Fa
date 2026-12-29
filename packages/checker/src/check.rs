@@ -24,7 +24,7 @@ use crate::functions::{Callbacks, FunctionEntry};
 use crate::generics::Generics;
 use crate::graph::Node;
 use crate::intervals::Interval;
-use crate::memory::{Memory, Revision};
+use crate::memory::{Memory, Revision, settings};
 use crate::modules::Modules;
 use crate::modules::Reference;
 use crate::names::Names;
@@ -225,7 +225,8 @@ pub fn check_after(
 	entry: usize,
 	target: Target,
 ) -> Result<Recheck, Vec<usize>> {
-	let parts = match previous.filter(|memory| memory.fits(codebase, loaded, target)) {
+	let settings = settings(codebase, sources(files, loaded), target);
+	let parts = match previous.filter(|memory| memory.fits(settings)) {
 		Some(_) => 1,
 		None if codebase.files[loaded[entry]].kind == FileKind::Test => 1,
 		None => parts::advised(files),
@@ -243,10 +244,12 @@ pub fn check_in_parts(
 	target: Target,
 	parts: usize,
 ) -> Result<Recheck, Vec<usize>> {
-	let sources = (loaded.iter().enumerate()).map(|(file, &index)| (index, files.text(file)));
-	let known = previous.filter(|memory| memory.fits(codebase, loaded, target));
+	let sources = sources(files, loaded);
+	let settings = settings(codebase, sources.clone(), target);
+	let known = previous.filter(|memory| memory.fits(settings));
 	let check = |revision| check_loaded(files, codebase, loaded, entry, target, revision);
-	let revision = |memory: Option<&Memory>| Revision::new(memory, sources.clone(), loaded[entry]);
+	let revision =
+		|memory: Option<&Memory>| Revision::new(memory, sources.clone(), (loaded[entry], settings));
 	if parts > 1 {
 		let sizes = sources.clone().map(|(_, text)| text.len());
 		let found = parts::check(sizes, parts, |part| check(revision(None).part(part)))?;
@@ -259,6 +262,14 @@ pub fn check_in_parts(
 	(known.and_then(|memory| check(revision(Some(memory)))))
 		.or_else(|| check(revision(None)))
 		.expect("nothing comes from an earlier check")
+}
+
+/// The files that the program loads, by their positions in the codebase, with their texts.
+fn sources<'a>(
+	files: &'a ParsedFiles,
+	loaded: &'a [usize],
+) -> impl Iterator<Item = (usize, &'a str)> + Clone {
+	(loaded.iter().enumerate()).map(|(file, &index)| (index, files.text(file)))
 }
 
 fn check_loaded(

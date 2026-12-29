@@ -50,6 +50,15 @@ impl Program {
 		)
 	}
 
+	fn components(name: &str) -> Self {
+		let folder = "../../conformance/modules/level-6";
+		Self::new(
+			&Path::new(env!("CARGO_MANIFEST_DIR"))
+				.join(folder)
+				.join(name),
+		)
+	}
+
 	fn write(&self, name: &str, text: &str) {
 		let path = self.folder.path().join(name);
 		fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -510,8 +519,7 @@ fn a_cycle_of_values_ends_and_comes_back() {
 
 #[test]
 fn a_renderer_follows_the_files_of_the_primitives() {
-	let folder = "../../conformance/modules/level-6/renderers";
-	let mut program = Program::new(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder));
+	let mut program = Program::components("renderers");
 	let first = program.run();
 	let chart = program.files["views/Chart.list.fa"].replace("point {point}", "{point}!");
 	program.write("views/Chart.list.fa", &chart);
@@ -527,6 +535,38 @@ fn a_renderer_follows_the_files_of_the_primitives() {
 	program.write("views/Card.fa", &card);
 	assert_eq!(program.run(), first.replace("Sales", "= Sales"));
 	assert_eq!(program.run_native().0, first.replace("Sales", "= Sales"));
+}
+
+#[test]
+fn a_display_follows_its_components() {
+	let mut program = Program::components("display");
+	let main = "use { screen } = folder
+use { Players } = folder.cases
+
+export async function = () => {
+	await screen.show(\"players\", Players {}, [\"toggle\"])
+}
+";
+	program.write("main.fa", main);
+	let first = program.run();
+	let mut change = |name: &str, before: &str, after: &str| {
+		assert!(program.files[name].contains(before));
+		let changed = program.files[name].replace(before, after);
+		program.write(name, &changed);
+		let output = program.run();
+		program.restore(name);
+		assert_eq!(program.run(), first);
+		output
+	};
+	let players = "cases/Players.fa";
+	assert!(change(players, "second {plays}", "third {plays}").contains("third 1"));
+	assert!(change(players, "mount {", "watch {").contains("error[REA003]"));
+	assert!(change(players, "state plays", "let plays").contains("error["));
+	assert!(change("trace/Text.trace.fa", "destroy", "drop").contains("remove"));
+	let silent = "await @display(element, (_) => {})";
+	let render = "await @display(element, (shown) => console.log(\"display {shown}\"))";
+	assert!(!change("trace/render.fa", render, silent).contains("display 3"));
+	assert!(!change("trace/render.fa", render, "await Task.yield()").contains("display"));
 }
 
 #[test]

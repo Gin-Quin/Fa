@@ -1104,11 +1104,20 @@ fn assignment<'tree>(
 	prefix: Option<SourceSpan>,
 ) -> Checked {
 	let known = body.changed_properties.len();
-	let (statement, effects) = assigned(checker, body, index, target, operator, value, prefix)?;
+	let assigned = assigned(checker, body, index, target, operator, value, prefix);
 	if body.changed_properties.len() == known {
-		return Some((statement, effects));
+		return assigned;
 	}
-	let span = checker.span(index);
+	with_places_set(checker, body, assigned?, (known, checker.span(index)))
+}
+
+/// An assignment, then the new values of the properties that it changed.
+fn with_places_set<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	(statement, effects): (Statement, Effects),
+	(known, span): (usize, SourceSpan),
+) -> Checked {
 	if let Statement::Assign { local, path, value } = &statement
 		&& path.is_empty()
 		&& body.changed_properties[known..] == [*local]

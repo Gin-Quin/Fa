@@ -5,10 +5,11 @@
 use fa_parser::{Name, SourceSpan};
 
 use super::{Instance, Renderer, Rendering};
+use crate::array_methods::Change;
 use crate::check::Checker;
 use crate::checked::{
-	Builtin, Expression, ExpressionKind, Field, FieldMode, FunctionId, FunctionType, Kind, LocalId,
-	ObjectId, ObjectPart, Statement, TableKind, Type,
+	Block, Builtin, Expression, ExpressionKind, Field, FieldMode, FunctionId, FunctionType, Kind,
+	LocalId, ObjectId, ObjectPart, Statement, TableKind, Type,
 };
 use crate::codes;
 use crate::names::Home;
@@ -158,6 +159,41 @@ impl<'tree> Checker<'tree> {
 			},
 		)?;
 		*element = keyed.expression;
+		Some(())
+	}
+
+	/// The same elements, whose keys begin with this text.
+	pub(crate) fn key_elements(
+		&mut self,
+		body: &mut Body<'tree>,
+		elements: &mut Expression,
+		start: &Expression,
+	) -> Option<()> {
+		let (ty, span) = (elements.value_type, elements.span);
+		let holds_elements = self.types.collection_item(ty).is_some_and(|item| {
+			let mut members = self.types.members(&item).iter();
+			members.any(|&member| self.types.is_element(member))
+		});
+		if !holds_elements {
+			return Some(());
+		}
+		let kind = std::mem::replace(&mut elements.kind, ExpressionKind::None);
+		let source = Value::new(kind, ty, span);
+		let initial = Value::new(ExpressionKind::Array(Vec::new()), ty, span);
+		let keyed = self.fold_collection(
+			body,
+			source,
+			initial,
+			|checker, body, _, list, mut element, _| {
+				checker.key_element(body, &mut element.expression, start)?;
+				let push = Change::Push.call(vec![list, element], Type::Void, span);
+				Some(Block {
+					statements: vec![push.into_statement().0],
+					result: None,
+				})
+			},
+		)?;
+		*elements = keyed.expression;
 		Some(())
 	}
 

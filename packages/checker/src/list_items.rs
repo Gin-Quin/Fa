@@ -474,9 +474,10 @@ impl<'tree> Checker<'tree> {
 			match statement {
 				Statement::For { body: round, .. } => self.key_items(body, round, key)?,
 				Statement::Expression(expression) => match &mut expression.kind {
-					ExpressionKind::Item(item) if !item.is_spread => {
-						self.key_element(body, &mut item.value, key)?;
-					}
+					ExpressionKind::Item(item) => match item.is_spread {
+						true => self.key_elements(body, &mut item.value, key)?,
+						false => self.key_element(body, &mut item.value, key)?,
+					},
 					ExpressionKind::If {
 						then_block,
 						else_block,

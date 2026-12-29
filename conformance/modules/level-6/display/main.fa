@@ -1,5 +1,5 @@
 use { screen } = folder
-use { Inputs, Lists, Places, Players, Rows } = folder.cases
+use { Groups, Inputs, Lists, Places, Players, Rows } = folder.cases
 
 export async function = () => {
 	await screen.show("rows", Rows { name = "Ada" }, [
@@ -45,6 +45,7 @@ export async function = () => {
 		"double"
 		"self"
 	])
+	await screen.show("groups", Groups {}, ["b 0", "c's other line 0", "without the first", "b 1"])
 }
 -- prints: == rows
 -- prints: 3 = Column
@@ -593,3 +594,64 @@ export async function = () => {
 -- prints: destroy 93
 -- prints: destroy 94
 -- prints: destroy 65
+-- prints: == groups
+-- prints: 112 = Column
+-- prints: 112.gap = 0
+-- prints: 113 = Text
+-- prints: 113.value = - a
+-- prints: 113.fontWeight = normal
+-- prints: 115 = Button
+-- prints: 115.text = a 0
+-- prints: 115.onClick
+-- prints: 117 = Button
+-- prints: 117.text = a's other line 0
+-- prints: 117.onClick
+-- prints: 118 = Text
+-- prints: 118.value = - b
+-- prints: 118.fontWeight = normal
+-- prints: 120 = Button
+-- prints: 120.text = b 0
+-- prints: 120.onClick
+-- prints: 121 = Text
+-- prints: 121.value = - c
+-- prints: 121.fontWeight = normal
+-- prints: 123 = Button
+-- prints: 123.text = c 0
+-- prints: 123.onClick
+-- prints: 125 = Button
+-- prints: 125.text = c's other line 0
+-- prints: 125.onClick
+-- prints: 126 = Button
+-- prints: 126.text = without the first
+-- prints: 126.onClick
+-- prints: 112: insert 113 before none
+-- prints: 112: insert 115 before none
+-- prints: 112: insert 117 before none
+-- prints: 112: insert 118 before none
+-- prints: 112: insert 120 before none
+-- prints: 112: insert 121 before none
+-- prints: 112: insert 123 before none
+-- prints: 112: insert 125 before none
+-- prints: 112: insert 126 before none
+-- prints: display 112
+-- prints: -- b 0
+-- prints: 120.text = b 1
+-- prints: -- c's other line 0
+-- prints: 125.text = c's other line 1
+-- prints: -- without the first
+-- prints: 112: remove 113
+-- prints: destroy 113
+-- prints: 112: remove 115
+-- prints: destroy 115
+-- prints: 112: remove 117
+-- prints: destroy 117
+-- prints: -- b 1
+-- prints: 120.text = b 2
+-- prints: -- end
+-- prints: destroy 118
+-- prints: destroy 120
+-- prints: destroy 121
+-- prints: destroy 123
+-- prints: destroy 125
+-- prints: destroy 126
+-- prints: destroy 112

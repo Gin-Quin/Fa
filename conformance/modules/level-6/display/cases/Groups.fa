@@ -1,0 +1,29 @@
+-- A round that adds several elements keeps each of them by the key of its item.
+use { Button, Column, Element, Text } = std.ui
+
+component Line = {
+	property name: String
+
+	state count = 0
+
+	render { Button { text = "{name} {count}", onClick = () => count += 1 } }
+}
+
+export component = {
+	state names = ["a", "b", "c"]
+
+	function withoutFirst = () => names = names.filter((name) => name != "a")
+
+	render {
+		Column { children = [
+			for (name, _) in names.keyedBy((name) => name) {
+				...[
+					Text { value = "- {name}" }
+					Line { name }
+					if name != "b" { Line { name = "{name}'s other line" } }
+				]
+			}
+			Button { text = "without the first", onClick = withoutFirst }
+		] }
+	}
+}

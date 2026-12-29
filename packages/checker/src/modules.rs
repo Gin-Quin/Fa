@@ -351,10 +351,6 @@ impl<'tree> Modules<'tree> {
 		self.namespaces.get(&name).copied()
 	}
 
-	pub(crate) fn loaded(&self) -> &'tree [usize] {
-		self.loaded
-	}
-
 	/// What a file of the standard library exports, given its path there.
 	pub(crate) fn standard_export(&self, path: &[&str]) -> Option<Name> {
 		let mut entry = Entry::Folder(self.codebase.standard()?);

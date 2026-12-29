@@ -1,5 +1,4 @@
-use { Button, Column, Text } = std.ui
-use { TextInput } = folder
+use { Button, Column, Text, TextInput } = std.ui
 
 component Field = {
 	mutable property value: String

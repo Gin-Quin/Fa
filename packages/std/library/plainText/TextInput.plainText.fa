@@ -1,0 +1,3 @@
+use { TextInput } = std.ui
+
+export function = (input: TextInput): String => input.text

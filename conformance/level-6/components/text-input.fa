@@ -1,0 +1,20 @@
+-- Rendered to a value, a text field gives the text that it holds.
+use { html, plainText } = std
+use { Column, Text, TextInput } = std.ui
+
+component Form = {
+	state name = "Ada \"the first\""
+
+	render {
+		Column { children = [
+			TextInput { text = name, onSubmit = () => name = "" }
+			Text { value = name }
+		] }
+	}
+}
+
+console.log(html.render(Form {}))
+console.log(plainText.render(Form {}))
+-- prints: <div style="display: flex; flex-direction: column; gap: 0px"><input value="Ada &quot;the first&quot;"><span>Ada &quot;the first&quot;</span></div>
+-- prints: Ada "the first"
+-- prints: Ada "the first"

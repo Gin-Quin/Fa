@@ -1151,10 +1151,21 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let known = body.changed_properties.len();
-		let value = self.called_value(body, index, callee, arguments, wants)?;
+		let value = self.called_value(body, index, callee, arguments, wants);
 		if body.changed_properties.len() == known {
-			return Some(value);
+			return value;
 		}
+		self.with_places_set(body, value?, known)
+	}
+
+	/// The value of a call, then the new values of the properties that it changed. It is apart from
+	/// `call`, which calls that nest repeat on the stack.
+	fn with_places_set(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: Value,
+		known: usize,
+	) -> Option<Value> {
 		let span = value.span();
 		if value.value_type() == Type::Void {
 			let mut block = value.into_block();

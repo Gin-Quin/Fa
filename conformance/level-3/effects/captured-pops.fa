@@ -1,0 +1,25 @@
+-- A local function takes the last item of an array in a captured one, which the caller can know.
+type Stack = { rows: Array<Array<Integer>> }
+function run = () => {
+	mutable base = [[4], [5, 6]]
+	mutable stack = Stack { rows = [[1, 2]] }
+	function take = (): Integer? => {
+		if base.length > 0 and stack.rows.length > 0 {
+			use last = base[-1]
+			stack.rows[0].pop()
+			last.pop()
+		} else { none }
+	}
+	console.log(take())
+	console.log(base, stack)
+	if base.length > 0 and base[0].length > 0 {
+		let taken = take()
+		console.log(taken, base[0][0] catch _ => 0)
+	}
+	console.log(take(), base, stack)
+}
+run()
+-- prints: 6
+-- prints: [[4], [5]] { rows = [[1]] }
+-- prints: 5 4
+-- prints: none [[4], []] { rows = [[]] }

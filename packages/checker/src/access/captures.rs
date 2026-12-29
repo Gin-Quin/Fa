@@ -337,24 +337,19 @@ impl Checker<'_> {
 	}
 
 	/// The caller can know the length, and so the item that `pop` removes.
-	fn replayed(&self, body: &mut Body, write: &Write, span: SourceSpan) -> Option<Change> {
+	fn replayed(&self, body: &mut Body, write: &Write, span: SourceSpan) -> Change {
 		if let Change::Remove(removal) = &write.change
 			&& removal.pop
 		{
-			let collection = self.changed_type(body, write)?;
-			let slot = self.length_slot(body, write.source, &write.path, collection, span);
+			let collection = self.place_type(body, write.source, &write.path);
+			let slot = collection.and_then(|collection| {
+				self.length_slot(body, write.source, &write.path, collection, span)
+			});
 			if let Some(length) = slot.and_then(|slot| body.facts.read(slot)) {
-				return Some(Change::pop(length));
+				return Change::pop(length);
 			}
 		}
-		Some(write.change.clone())
-	}
-
-	fn changed_type(&self, body: &Body, write: &Write) -> Option<Type> {
-		match write.path.is_empty() {
-			true => body.local(write.source)?.value_type,
-			false => self.field_type(&write.path),
-		}
+		write.change.clone()
 	}
 
 	/// Applies the effects of a call. A call that gives a subscription, or puts one in a place,
@@ -371,9 +366,8 @@ impl Checker<'_> {
 		let writes = body.called.take().unwrap_or_default();
 		let holds = |ty| self.types.holds_subscription(ty);
 		let root = |write: &Write| write.places(body, &self.types).0;
-		let keepers = writes
-			.iter()
-			.filter(|w| self.changed_type(body, w).is_some_and(holds));
+		let changed = |write: &Write| self.place_type(body, write.source, &write.path);
+		let keepers = (writes.iter()).filter(|write| changed(write).is_some_and(holds));
 		let keepers: Vec<_> = keepers.map(root).collect();
 		let is_left =
 			|write: &&Write| holds(result) || keepers.iter().any(|&keeper| keeper != root(write));
@@ -414,7 +408,7 @@ impl Checker<'_> {
 		write: &Write,
 		span: SourceSpan,
 	) -> Option<()> {
-		let change = self.replayed(body, write, span)?;
+		let change = self.replayed(body, write, span);
 		let is_kept = change == Change::Cancel;
 		self.check_change(body, write.source, &write.path, span, change.clone())?;
 		if is_kept {

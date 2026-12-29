@@ -1,9 +1,4 @@
--- design/decisions.md, "native-tasks-resources" and "js-iterator-drops": a
--- `for` loop over an iterator whose `map` makes resources designates the
--- round's value, which the round destroys once (a round the `filter` skips
--- destroys nothing more); a `for` loop over a new array (made by a `map`, a
--- call or a literal) destroys it at the end of the statement, as an argument
--- a parameter borrows, but not an array a call returns by reference; every engine
+-- An item of a `for` ends with its round, also after a `continue`, a `break` or an error.
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Failed }
 function stopAt = (rows: Array<Integer>, last: Integer): Integer throws Failure => {
@@ -13,15 +8,23 @@ function stopAt = (rows: Array<Integer>, last: Integer): Integer throws Failure 
 	}
 	0
 }
-function total = (resources: Array<Resource>): Integer => resources.reduce((sum, resource) => sum + resource.value, 0)
+function total = (resources: Array<Resource>): Integer =>
+	resources.reduce((sum, resource) => sum + resource.value, 0)
 function made = (): Array<Resource> => [Resource { value = 7 }]
-function first = (lists: Array<Array<Resource>>): Array<Resource> in lists throws IndexError => try lists[0]
+function first = (lists: Array<Array<Resource>>): Array<Resource> in lists throws IndexError =>
+	try lists[0]
 do {
 	let rows = [1, 2, 3]
-	for resource in rows.values().filter((number) => number > 1).map((number) => Resource { value = number }) {
+	for resource in rows
+		.values()
+		.filter((number) => number > 1)
+		.map((number) => Resource { value = number }) {
 		console.log("got", resource.value)
 	}
-	for resource in rows.values().map((number) => Resource { value = number * 10 }).filter((number) => number.value < 30) {
+	for resource in rows
+		.values()
+		.map((number) => Resource { value = number * 10 })
+		.filter((number) => number.value < 30) {
 		console.log("kept", resource.value)
 	}
 	for resource in rows.map((number) => Resource { value = number * 100 }) {
@@ -34,7 +37,10 @@ do {
 	for resource in [Resource { value = 8 }] {
 		console.log("literal", resource.value)
 	}
-	for double in rows.values().map((number) => Resource { value = number }).map((resource) => resource.value * 2) {
+	for double in rows
+		.values()
+		.map((number) => Resource { value = number })
+		.map((resource) => resource.value * 2) {
 		console.log("double", double)
 	}
 	for resource in rows.values().map((number) => Resource { value = number + 4 }) {

@@ -1,0 +1,26 @@
+-- An error of a step leaves the chain at the round where it happens.
+type Failure = Errors { Two }
+function check = (number: Integer): Integer throws Failure => {
+	if number == 2 { throw Failure.Two }
+	number
+}
+function sum = (): Integer throws Failure => {
+	mutable sum = 0
+	for number in try [1, 3].values().map(check) { sum += number }
+	for number in try [1, 2].values().map(check) { sum += number }
+	sum
+}
+function last = (): Integer => {
+	mutable last = 0
+	do {
+		for number in [1, 3, 2, 5].values().map(check) { last = number }
+	} catch _ => console.log("failed")
+	last
+}
+console.log(sum() catch _ => -1, last())
+console.log([1, 2].values().map(check).toArray() catch _ => [0])
+console.log([3, 2].values().map(check).find((number) => number == 3) catch _ => 0)
+-- prints: failed
+-- prints: -1 3
+-- prints: [0]
+-- prints: 3

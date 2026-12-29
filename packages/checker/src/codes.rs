@@ -121,6 +121,8 @@ pub const INCOMPARABLE_KEY: &str = "CL020";
 pub const EMPTY_ARRAY: &str = "CL001";
 /// A list literal already has the type of the array expected here.
 pub const NEEDLESS_FROM: &str = "WCL001";
+/// An iterator is read where it is written.
+pub const KEPT_ITERATOR: &str = "CL030";
 /// A sum requires numeric items.
 pub const NON_NUMERIC_SUM: &str = "CL024";
 /// Sorting without a comparator requires ordered items.

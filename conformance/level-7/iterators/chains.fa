@@ -1,0 +1,57 @@
+-- A chain starts at `values()` or `keys()`, and each of its ends reads it.
+let words = ["alpha", "beta", "gamma", "delta", "epsilon"]
+console.log(words.values().toArray().length)
+console.log(
+	words.values().map((word) => word.toUpperCase()).filter((word) => word.length > 4).toArray()
+)
+console.log(words.values().map((word) => word.length).reduce((total, length) => total + length, 0))
+console.log(words.values().map((word) => "<{word}>").find((word) => word.length == 6) ?? "none")
+console.log(words.values().find((word) => word.length == 9) ?? "none")
+console.log(
+	words.values().some((word) => word == "beta")
+	words.values().every((word) => word == "beta")
+)
+console.log((words.values()).firstValues().toArray(), words.values().firstValues(2).toArray())
+console.log(words.values().firstValues(0).toArray(), words.values().firstValues(-1).toArray())
+console.log(words.values().firstValues(9).firstValues(3).toArray().length)
+
+let ages: Map<String, Integer> = [("Ana", 31), ("Bob", 12), ("Eve", 45)]
+console.log(ages.keys().filter((name) => name != "Bob").toArray())
+console.log(
+	ages.values().map((age) => age + 1).toArray()
+	ages.values().reduce((sum, age) => sum + age, 0)
+)
+let primes: Set<Integer> = [2, 3, 5]
+console.log(primes.values().map((prime) => prime * prime).toArray())
+let growing: GrowingArray<Integer> = [1, 2]
+console.log(growing.values().map((number) => number * 2).toArray())
+
+-- a named function, a chain in a chain, and an optional item
+function even = (number: Integer): Integer? => if number %% 2 == 0 { number * 3 } else { none }
+console.log([4, 5].values().map(even).toArray())
+console.log([1, 2].values().map((n) => [n, 5].values().map((m) => n * m).toArray()).toArray())
+
+function firstOver = <Item>(items: Array<Item>, test: (item: Item) => Boolean): Item? => {
+	for item in items.values().filter(test) { return copy item }
+	none
+}
+console.log(
+	firstOver([1, 5, 9], (n) => n > 3) ?? 0
+	firstOver(["a", "bb"], (n) => n.length > 1) ?? ""
+)
+-- prints: 5
+-- prints: ["ALPHA", "GAMMA", "DELTA", "EPSILON"]
+-- prints: 26
+-- prints: <beta>
+-- prints: none
+-- prints: true false
+-- prints: ["alpha"] ["alpha", "beta"]
+-- prints: [] []
+-- prints: 3
+-- prints: ["Ana", "Eve"]
+-- prints: [32, 13, 46] 88
+-- prints: [4, 9, 25]
+-- prints: [2, 4]
+-- prints: [12, none]
+-- prints: [[1, 5], [4, 10]]
+-- prints: 5 bb

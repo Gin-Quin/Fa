@@ -18,6 +18,7 @@ use crate::functions::MethodCall;
 use crate::integer_methods::IntegerMethod;
 use crate::intervals::Interval;
 use crate::iteration::place_root;
+use crate::iterators::{Chain, Items};
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Value, Wants};
@@ -172,9 +173,19 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.task_function(body, name, arguments, span);
 		}
-		let receiver = match evaluated {
-			Some(value) => Some(Receiver::Value(value)),
-			None => self.receiver(body, receiver, span),
+		let is_read = self.reads_chain.take() == Some(span);
+		let receiver = match (evaluated, receiver) {
+			(Some(value), _) => Some(Receiver::Value(value)),
+			(None, &[first]) => {
+				let read = |checker: &mut Self| checker.receiver(body, receiver, span);
+				match self.chain_or(first, read) {
+					Ok(chain) => {
+						return self.chain_method(body, chain, member, (arguments, is_read), span);
+					}
+					Err(receiver) => receiver,
+				}
+			}
+			(None, _) => self.receiver(body, receiver, span),
 		};
 		let held = match &receiver {
 			Some(Receiver::Value(value)) => Some(value.expression.clone()),
@@ -184,6 +195,7 @@ impl<'tree> Checker<'tree> {
 			let call = MethodCall {
 				explicit,
 				arguments,
+				is_read,
 				wants,
 				span,
 			};
@@ -201,6 +213,7 @@ impl<'tree> Checker<'tree> {
 		let MethodCall {
 			explicit,
 			arguments,
+			is_read,
 			wants,
 			span,
 		} = call;
@@ -439,6 +452,13 @@ impl<'tree> Checker<'tree> {
 						);
 						return None;
 					}
+					(collection @ (Type::Array(_) | Type::Table(_)), name)
+						if let Some(items) = Items::named(collection, name) =>
+					{
+						self.argument_count(name, span, arguments, std::iter::empty())?;
+						self.give_chain(Chain::over(value.as_ref().clone(), items), is_read, span);
+						return None;
+					}
 					(Type::Array(_) | Type::Table(_), "deleteWhere") => {
 						return self.delete_where(body, value.as_ref().clone(), arguments, span);
 					}
@@ -447,7 +467,7 @@ impl<'tree> Checker<'tree> {
 					{
 						return self.traverse_collection(
 							body,
-							value.as_ref().clone(),
+							Chain::entries(value.as_ref().clone()),
 							method,
 							arguments,
 							span,
@@ -479,15 +499,6 @@ impl<'tree> Checker<'tree> {
 							argument,
 							span,
 						);
-					}
-					(Type::Table(id), "values") if !id.is_map() => {
-						self.argument_count("values", span, arguments, std::iter::empty())?;
-						let array = self.types.array(self.types.table_item(id));
-						return self.collect_items(body, value.as_ref().clone(), array);
-					}
-					(Type::Table(id), name @ ("keys" | "values")) if id.is_map() => {
-						self.argument_count(name, span, arguments, std::iter::empty())?;
-						return self.map_column(body, value.as_ref().clone(), id, name, span);
 					}
 					(Type::Table(id), "sum") if !id.is_map() => {
 						self.argument_count("sum", span, arguments, std::iter::empty())?;

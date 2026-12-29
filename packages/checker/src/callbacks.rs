@@ -14,6 +14,7 @@ use crate::checked::{
 use crate::codes;
 use crate::contracts::Contract;
 use crate::generics::Usage;
+use crate::iterators::{Chain, Items};
 use crate::scopes::Body;
 use crate::syntax;
 use crate::values::{Effects, Value, Wants};
@@ -238,14 +239,12 @@ impl<'tree> Checker<'tree> {
 	pub fn traverse_collection(
 		&mut self,
 		body: &mut Body<'tree>,
-		collection: Value,
+		chain: Chain,
 		method: Traversal,
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let ty = self.inferred_type(collection.value_type(), collection.span())?;
-		let inputs = Inputs::new(self, ty);
-		let item = self.types.collection_item(ty)?;
+		let ty = self.inferred_type(chain.source.value_type(), chain.source.span())?;
 		let (callback, seed, seed_first) = if method == Traversal::Reduce {
 			let ordered = self.builtin_arguments(
 				"reduce",
@@ -262,18 +261,32 @@ impl<'tree> Checker<'tree> {
 				false,
 			)
 		};
-		let collection = match (method, inputs) {
-			(Traversal::Filter | Traversal::KeyedBy, _) => {
-				collection.giving_items(&self.types, item)
-			}
-			(Traversal::Map, Inputs::Map(key, _)) => collection.giving_items(&self.types, key),
-			_ => collection,
+		let is_entries = chain.items == Items::Entries;
+		let mut chain = chain;
+		if method == Traversal::Map
+			&& let Type::Table(id) = ty
+			&& let Some((key, _)) = self.types.map_pair(id)
+		{
+			chain.source = chain.source.giving_items(&self.types, key);
+		}
+		let is_kept = match method {
+			Traversal::Filter | Traversal::KeyedBy => true,
+			Traversal::Find => !is_entries,
+			_ => false,
 		};
 		let copy = method != Traversal::FindIndex;
-		let mut receiver = collection.clone();
-		let mut result =
-			self.held_operand(body, collection, span, copy, |checker, body, source| {
-				let collection = checker.local_value(body, source, span)?;
+		let mut receiver = chain.source.clone();
+		let mut result = self.reading_chain(
+			body,
+			chain,
+			(is_kept, copy),
+			span,
+			|checker, body, collection, stages| {
+				let item = stages.item;
+				let inputs = match is_entries {
+					true => Inputs::new(checker, ty),
+					false => Inputs::Set(item),
+				};
 				let apply = |checker: &mut Self,
 				             body: &mut Body<'tree>,
 				             early_seed: Option<Value>| {
@@ -355,23 +368,31 @@ impl<'tree> Checker<'tree> {
 							checker.fails(body, errors, Some("callback"), span)?;
 						}
 						let effects = initial.effects.then(Effects::effect(false, true));
+						checker.run_stages(body, &collection, stages, span)?;
+						if !is_entries {
+							checker.check_repeated(body, &function, span)?;
+						}
 						let mut folded = checker.fold_collection(
 							body,
 							collection,
 							initial,
-							|checker, _, local, current, item, position| {
+							|checker, body, local, current, item, position| {
+								let (mut statements, item) = checker.staged(body, stages, item)?;
 								let mut args = Vec::new();
 								if method == Traversal::Reduce {
 									args.push(current.clone());
 								}
-								let matched = if method == Traversal::FindIndex {
-									position.clone()
-								} else {
-									item.clone()
+								let matched = match method {
+									Traversal::FindIndex => position.clone(),
+									Traversal::Find => stages.kept(checker, item.clone()),
+									_ => item.clone(),
 								};
 								inputs.arguments(&mut args, item, position);
 								let called = function.invoke_callback(args, count, output, span);
-								Some(method.step(checker, local, current, matched, called, span))
+								let mut step =
+									method.step(checker, local, current, matched, called, span);
+								step.statements.splice(..0, statements.drain(..));
+								Some(step)
 							},
 						)?;
 						folded.effects = effects;
@@ -388,7 +409,8 @@ impl<'tree> Checker<'tree> {
 				} else {
 					apply(checker, body, None)
 				}
-			})?;
+			},
+		)?;
 		if method == Traversal::Map {
 			self.measure(body, &mut receiver);
 			let length = receiver.side();
@@ -508,16 +530,32 @@ impl<'tree> Checker<'tree> {
 			parameters,
 			result,
 			errors: source.errors,
-			contract: contract.clone(),
+			contract,
 		});
 		let value = self.typed(body, value, Wants::Type(target), false)?;
-		// The call holds its receiver while the callback runs.
-		let values: Vec<_> = receiver.into_iter().chain([&value]).cloned().collect();
-		self.leaves_blocks(body, result, |checker, body| {
-			checker.apply_access(body, &contract.access, &values, span)?;
-			checker.check_repeated(body, &value, span)
-		})?;
+		self.run_callback(body, receiver, &value, span)?;
 		Some(value)
+	}
+
+	/// The effects of a callback on the code around the call that runs it. The call holds its
+	/// receiver while the callback runs.
+	pub(crate) fn run_callback(
+		&mut self,
+		body: &mut Body<'tree>,
+		receiver: Option<&Value>,
+		callback: &Value,
+		span: SourceSpan,
+	) -> Option<()> {
+		let Type::Function(id) = callback.value_type() else {
+			unreachable!("a callback is a function")
+		};
+		let signature = self.types.function(id);
+		let (result, access) = (signature.result, signature.contract.access.clone());
+		let values: Vec<_> = receiver.into_iter().chain([callback]).cloned().collect();
+		self.leaves_blocks(body, result, |checker, body| {
+			checker.apply_access(body, &access, &values, span)?;
+			checker.check_repeated(body, callback, span)
+		})
 	}
 }
 

@@ -11,6 +11,7 @@ use crate::checked::{
 use crate::codes;
 use crate::facts::Side;
 use crate::intervals::Interval;
+use crate::iterators::{Chain, Items, Stages};
 use crate::references::Change;
 use crate::scopes::{Body, LocalKind};
 use crate::statements::initialize;
@@ -38,6 +39,15 @@ pub struct Count {
 	pub iteration: Option<Iteration>,
 	/// The item of a collection, as each round reads it.
 	pub item: Option<Value>,
+	/// The collection behind an iterator, and what its items go through.
+	pub stages: Option<(Value, Stages)>,
+}
+
+impl Count {
+	/// Whether a step of an iterator can keep an item from the body.
+	pub fn may_skip(&self) -> bool {
+		(self.stages.iter()).any(|(_, stages)| stages.skips())
+	}
 }
 
 #[derive(Clone)]
@@ -53,18 +63,44 @@ pub struct Iteration {
 
 impl<'tree> Checker<'tree> {
 	pub fn count(&mut self, body: &mut Body<'tree>, source: &syntax::For) -> Option<Source> {
-		if let Some(range) = syntax::range(self.tree, source.iterable) {
+		let syntax::View::Try(iterable) = syntax::view(self.tree, source.iterable) else {
+			return self.count_over(body, source, source.iterable);
+		};
+		let span = self.span(source.iterable);
+		self.propagating(body, span, |checker, body| {
+			let mut iterable = checker.count_over(body, source, iterable)?;
+			if let Source::Count(count) = &mut iterable
+				&& let Some((_, stages)) = &mut count.stages
+			{
+				checker.steps_fail(body, stages)?;
+				stages.is_tried = true;
+			}
+			Some(iterable)
+		})
+	}
+
+	fn count_over(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: &syntax::For,
+		iterable: usize,
+	) -> Option<Source> {
+		if let Some(range) = syntax::range(self.tree, iterable) {
 			return self.range_count(body, source, range);
 		}
-		let value = self.value(body, source.iterable, Wants::Value)?;
+		let read = |checker: &mut Self| checker.value(body, iterable, Wants::Value);
+		let value = match self.chain_or(iterable, read) {
+			Ok(chain) => return self.chain_count(body, source, chain),
+			Err(value) => value?,
+		};
 		self.check_borrowed_input(body, &value);
 		if !value.effects.completes {
 			return Some(Source::Leaves(Box::new(value)));
 		}
 		match value.value_type() {
 			other if self.is_range(other) => self.stored_count(body, source, value),
-			Type::Array(id) => self.collection_count(body, source, value, self.types.item_type(id)),
-			Type::Table(id) => {
+			Type::Array(_) => return self.collection_count(body, source, Chain::entries(value)),
+			Type::Table(_) => {
 				if let Some(index) = source.index {
 					self.error(
 						codes::RANGE_INDEX,
@@ -73,7 +109,7 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
-				self.collection_count(body, source, value, self.types.table_item(id))
+				return self.collection_count(body, source, Chain::entries(value));
 			}
 			other if self.types.accepts(Type::String, other) => {
 				let text = self.present(value, "for")?;
@@ -89,6 +125,26 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		.map(Source::Count)
+	}
+
+	fn chain_count(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: &syntax::For,
+		chain: Chain,
+	) -> Option<Source> {
+		if let Some(index) = source.index {
+			self.error(
+				codes::RANGE_INDEX,
+				"An iterator has no index. Remove the second name",
+				index.span(),
+			);
+			return None;
+		}
+		if !chain.source.effects.completes {
+			return Some(Source::Leaves(Box::new(chain.source)));
+		}
+		self.collection_count(body, source, chain)
 	}
 
 	fn scalar_binding(&mut self, source: &syntax::For) -> Option<Option<Name>> {
@@ -169,6 +225,7 @@ impl<'tree> Checker<'tree> {
 			bindings: Vec::new(),
 			iteration: None,
 			item: None,
+			stages: None,
 		}))
 	}
 
@@ -201,6 +258,7 @@ impl<'tree> Checker<'tree> {
 			bindings: Vec::new(),
 			iteration: None,
 			item: None,
+			stages: None,
 		})))
 	}
 
@@ -278,6 +336,7 @@ impl<'tree> Checker<'tree> {
 			bindings,
 			iteration: None,
 			item: None,
+			stages: None,
 		}))
 	}
 
@@ -285,12 +344,13 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		source: &syntax::For,
-		mut collection: Value,
-		item_type: Type,
-	) -> Option<Box<Count>> {
+		chain: Chain,
+	) -> Option<Source> {
+		let (mut collection, is_iterator) = (chain.source.clone(), chain.items != Items::Entries);
+		let item_type = self.types.collection_item(collection.value_type())?;
 		let span = collection.span();
 		self.inferred_type(collection.value_type(), span)?;
-		let effects = collection.effects;
+		let mut effects = collection.effects;
 		let mut prefix = Vec::new();
 		let (root, paths) = if place_root(&collection.expression).is_some() {
 			self.name_selected(body, &mut collection.expression, &mut prefix)?;
@@ -303,6 +363,13 @@ impl<'tree> Checker<'tree> {
 			collection = self.local_value(body, local, span)?;
 			(local, vec![Vec::new()])
 		};
+		let (stages, evaluated) = self.stages(body, &collection, chain, &mut prefix)?;
+		effects = effects.then(evaluated);
+		if !effects.completes {
+			return Some(Source::Leaves(Box::new(Value::stopped(
+				prefix, effects, span,
+			))));
+		}
 		if collection.origin.is_none() {
 			collection.origin = body.facts.new_value(collection.side().interval).origin;
 		}
@@ -325,25 +392,29 @@ impl<'tree> Checker<'tree> {
 		};
 		let read = ExpressionKind::Index {
 			input: None,
-			array: Box::new(collection.expression),
+			array: Box::new(collection.expression.clone()),
 			index: Index::plain(index),
 		};
 		let mut item = Value::new(read, item_type, span);
-		let bindings = if let Some(pattern) = source.pattern {
+		if let Some(pattern) = source.pattern {
 			item.expression.span = self.span(pattern);
-			let bindings = self.iteration_bindings(body, pattern, item.clone())?;
-			self.iteration_places(body, &mut iteration, &bindings);
-			bindings
-		} else {
-			Vec::new()
-		};
-		Some(Box::new(Count {
+		}
+		let (mut bindings, seen) = self.staged(body, &stages, item.clone())?;
+		if let Some(pattern) = source.pattern {
+			let names = self.iteration_bindings(body, pattern, seen)?;
+			if !stages.is_made {
+				self.iteration_places(body, &mut iteration, &names);
+			}
+			bindings.extend(names);
+		}
+		Some(Source::Count(Box::new(Count {
 			counter,
 			prefix,
 			bindings,
 			iteration: Some(iteration),
 			item: Some(item),
-		}))
+			stages: is_iterator.then_some((collection, stages)),
+		})))
 	}
 
 	fn iteration_places(&self, body: &mut Body, iteration: &mut Iteration, bindings: &[Statement]) {

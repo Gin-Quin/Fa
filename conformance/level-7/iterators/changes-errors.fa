@@ -1,0 +1,59 @@
+-- The collection stays as it is while the chain reads it. The functions of the steps run in turn,
+-- so one of them can invalidate what another one uses.
+mutable names = ["first", "second"]
+mutable numbers = [1, 2]
+for number in numbers.values().map((n) => n + 1) {
+	numbers.push(number) -- error: E-LOOP-4
+}
+console.log(
+	numbers -- error: REF013
+		.values()
+		.map((n) => {
+			numbers.clear()
+			n
+		})
+		.toArray()
+)
+
+function laterStep = () mutates names => {
+	if names.length == 0 { return }
+	use first = names[0]
+	console.log(
+		[1, 2]
+			.values()
+			.map((n) => n + first.length) -- error: REF001
+			.filter((n) => {
+				names.clear()
+				n > 0
+			})
+			.toArray()
+	)
+}
+function body = () mutates names => {
+	if names.length == 0 { return }
+	use first = names[0]
+	for _ in [1, 2].values().map((n) => n + first.length) { -- error: REF002
+		names.clear()
+	}
+}
+function step = () mutates names => {
+	if names.length == 0 { return }
+	use first = names[0]
+	for _ in [1, 2]
+		.values()
+		.filter((n) => {
+			names.clear()
+			n > 0
+		}) {
+		console.log(first) -- error: REF001
+	}
+}
+function unwritten = () => {
+	for number in [1, 2]
+		.values()
+		.map((n) => { -- error: EFF003
+			names.push("x")
+			n
+		}) { console.log(number) }
+}
+for number in [1, 2].values().map((n) => n) { number = 4 } -- error: E-DECL-3

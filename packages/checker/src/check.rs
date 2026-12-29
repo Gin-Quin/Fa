@@ -24,6 +24,7 @@ use crate::functions::{Callbacks, FunctionEntry};
 use crate::generics::Generics;
 use crate::graph::Node;
 use crate::intervals::Interval;
+use crate::iterators::Chain;
 use crate::memory::{Memory, Revision, settings};
 use crate::modules::Modules;
 use crate::modules::Reference;
@@ -88,6 +89,10 @@ pub struct Checker<'tree> {
 	pub(crate) depth_errors: usize,
 	/// A rehearsal of a loop reports nothing and records no calls.
 	pub loops: LoopPass,
+	/// The call whose result the code around it reads item by item.
+	pub(crate) reads_chain: Option<SourceSpan>,
+	/// The chain that this call gave.
+	pub(crate) chain: Option<Box<Chain>>,
 	/// The function whose body is being checked, which makes the calls.
 	pub caller: Option<usize>,
 	/// The last function whose check started, which needs the declarations read since.
@@ -429,6 +434,8 @@ impl<'tree> Checker<'tree> {
 			depth: 0,
 			depth_errors: 0,
 			loops: LoopPass::default(),
+			reads_chain: None,
+			chain: None,
 			caller: None,
 			holder: None,
 			graph: Vec::new(),

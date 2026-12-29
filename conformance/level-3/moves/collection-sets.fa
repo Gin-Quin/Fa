@@ -6,7 +6,7 @@ let one = counts.difference(others)
 console.log(added, common, one) -- prints: [[1], [2], [3]] [[2]] [[1]]
 
 let rows: Map<Array<Integer>, Array<Integer>> = [([1], [2])]
-let names = (copy rows).keys()
+let names = (copy rows).keys().toArray()
 let doubled = (copy rows).map((_, value) => value.length * 2)
-let values = rows.values()
+let values = rows.values().toArray()
 console.log(names, doubled, values) -- prints: [[1]] [([1], 2)] [[2]]

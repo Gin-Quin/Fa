@@ -66,7 +66,7 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => Interval::lengths(),
 		};
-		if counter.code_point.is_some() {
+		if counter.code_point.is_some() || count.may_skip() {
 			rounds.minimum = 0.into();
 		}
 		if let Some(list) = &mut body.list {

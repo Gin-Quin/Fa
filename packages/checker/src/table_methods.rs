@@ -318,27 +318,6 @@ pub(crate) fn table_put(table: Value, item: Value, span: SourceSpan) -> Value {
 }
 
 impl<'tree> Checker<'tree> {
-	pub fn map_column(
-		&mut self,
-		body: &mut Body<'tree>,
-		table: Value,
-		id: TableId,
-		name: &str,
-		span: SourceSpan,
-	) -> Option<Value> {
-		let (key, value) = self.types.map_pair(id)?;
-		let (position, ty) = if name == "keys" { (0, key) } else { (1, value) };
-		let target = self.types.array(ty);
-		let empty = Value::new(ExpressionKind::Array(Vec::new()), target, span);
-		let table = table.giving_items(&self.types, ty);
-		self.fold_collection(body, table, empty, |checker, _, _, output, item, _| {
-			let field = item.field(position, ty).stored_item(&checker.types);
-			let push =
-				crate::array_methods::Change::Push.call(vec![output, field], Type::Void, span);
-			Some(push.into_block().block)
-		})
-	}
-
 	pub fn set_operation(
 		&mut self,
 		body: &mut Body<'tree>,

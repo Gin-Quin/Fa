@@ -18,6 +18,8 @@ use super::arguments::{CallTarget, Supplied};
 pub(crate) struct MethodCall<'a> {
 	pub explicit: &'a [usize],
 	pub arguments: &'a [usize],
+	/// Whether the code around the call reads an iterator from it.
+	pub is_read: bool,
 	pub wants: Wants,
 	pub span: SourceSpan,
 }
@@ -47,6 +49,7 @@ impl<'tree> Method<'tree> {
 			arguments,
 			wants,
 			span,
+			..
 		} = call;
 		match self.target {
 			Target::Generic(template) => {

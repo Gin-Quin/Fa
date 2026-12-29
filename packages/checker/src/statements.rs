@@ -498,11 +498,11 @@ fn expression_statement<'tree>(
 	Some((Statement::Expression(value.expression), value.effects))
 }
 
-enum Repetition<'counter> {
+enum Repetition<'count> {
 	Forever(BreakValue),
 	While(Option<Name>, usize),
 	/// A `for` of a list literal wants the items of each round.
-	For(&'counter Counter, Wants),
+	For(&'count Count, Wants),
 }
 
 /// The condition of a loop, if any, its body, and the join of the values of its `break`s.
@@ -565,12 +565,7 @@ fn for_statement<'tree>(
 		}
 		let depth = body.iterations.len();
 		body.iterations.extend(count.iteration.take());
-		let pass = repeat(
-			checker,
-			body,
-			&Repetition::For(&count.counter, wants),
-			source.body,
-		);
+		let pass = repeat(checker, body, &Repetition::For(&count, wants), source.body);
 		let gives_turns = checker.gives_turns(body);
 		body.iterations.truncate(depth);
 		let (_, mut block, _) = pass?;
@@ -779,14 +774,18 @@ impl Repetition<'_> {
 					exit,
 				)
 			}
-			Self::For(counter, _) if matches!(*counter.range, Range::Stored(_)) => {
+			Self::For(count, _) if matches!(*count.counter.range, Range::Stored(_)) => {
 				return Some((None, body.facts.clone()));
 			}
 			Self::For(
-				Counter {
-					local,
-					range,
-					end: Some(end),
+				Count {
+					counter:
+						Counter {
+							local,
+							range,
+							end: Some(end),
+							..
+						},
 					..
 				},
 				_,
@@ -809,19 +808,16 @@ impl Repetition<'_> {
 	/// The last included value leaves the loop. Overflow stops the program, so it
 	/// contributes neither to the exit nor to the next round.
 	fn advance(&self, checker: &Checker, facts: &mut Facts, exit: &mut Facts) -> Option<()> {
-		let Self::For(
-			Counter {
-				local,
-				code_point,
-				range,
-				end,
-				..
-			},
-			_,
-		) = self
-		else {
+		let Self::For(count, _) = self else {
 			return Some(());
 		};
+		let Counter {
+			local,
+			code_point,
+			range,
+			end,
+			..
+		} = &count.counter;
 		if matches!(**range, Range::Stored(_)) {
 			// A stored range may finish after any round, including the first.
 			exit.join(facts.clone());
@@ -886,6 +882,10 @@ fn loop_pass<'tree>(
 		let empty = BlockValue::empty();
 		return Some((condition, empty, None));
 	}
+	let skipped = match repetition {
+		Repetition::For(count, _) => run_steps(checker, body, count)?,
+		_ => None,
+	};
 	// A jump in the condition belongs to the enclosing loop.
 	let destination = checker
 		.loops
@@ -898,10 +898,12 @@ fn loop_pass<'tree>(
 	let block = block(checker, body, loop_body, repetition.wants());
 	let jumps = std::mem::replace(&mut body.jumps, enclosing)?;
 	body.rejoin(jumps.continues);
+	body.rejoin(skipped.clone());
 	checker.locals_end(body, first, checker.span(loop_body))?;
 	repetition.advance(checker, &mut body.facts, &mut exit)?;
 	let back = std::mem::replace(&mut body.facts, exit);
 	body.rejoin(jumps.breaks);
+	body.rejoin(skipped);
 	checker.locals_end(body, first, checker.span(loop_body))?;
 	let found = checker.loops.found.get_mut(&loop_body)?;
 	checker.loops.changed |= found.update(&start, &back);
@@ -912,6 +914,22 @@ fn loop_pass<'tree>(
 		checker.loops.results.insert(loop_body, value.value_type());
 	}
 	Some((condition, block?, jumps.value))
+}
+
+/// The functions of an iterator run at each round, before the body. Returns what is known when one
+/// of its steps keeps the item from the body, or ends the loop.
+fn run_steps<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	count: &Count,
+) -> Option<Option<Facts>> {
+	let Some((source, stages)) = &count.stages else {
+		return Some(None);
+	};
+	let mut skipped = body.facts.clone();
+	checker.run_stages(body, source, stages, count.counter.range.span())?;
+	skipped.join(body.facts.clone());
+	Some(stages.skips().then_some(skipped))
 }
 
 const AN_EFFECT: Effects = Effects::effect(false, true);

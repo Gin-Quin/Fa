@@ -13,6 +13,7 @@ use crate::constants::ConstantError;
 use crate::facts::Proof;
 use crate::indices::Bounds;
 use crate::iteration::place;
+use crate::iterators::Chain;
 use crate::list_items::ListItems;
 use crate::scopes::Body;
 use crate::values::{Effects, Value, Wants};
@@ -232,8 +233,13 @@ impl<'tree> Checker<'tree> {
 			collection.value_type(),
 			collection.span(),
 		);
-		let position =
-			self.traverse_collection(body, saved, Traversal::FindIndex, arguments, span)?;
+		let position = self.traverse_collection(
+			body,
+			Chain::entries(saved),
+			Traversal::FindIndex,
+			arguments,
+			span,
+		)?;
 		let result = self.optional(self.types.collection_item(collection.value_type())?);
 		Some(collection.indexed(Some(IndexInput::Find(source)), position, result, span))
 	}

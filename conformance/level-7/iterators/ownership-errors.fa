@@ -1,0 +1,9 @@
+-- What a chain keeps of a collection needs a copy, as with the methods of the collection.
+type Row = { name: String, sizes: Array<Integer> }
+let rows = [Row { name = "a", sizes = [1] }]
+let kept = rows.values().filter((row) => row.sizes.length > 1).toArray() -- error: MEM004
+let found = rows.values().find((row) => row.sizes.length > 1)            -- error: MEM004
+let mapped = rows.values().map((row) => row.sizes).toArray()             -- error: MEM004
+let fine = (copy rows).values().filter((row) => row.sizes.length > 1).toArray()
+let copied = rows.values().map((row) => copy row.sizes).find((sizes) => sizes.length > 0)
+console.log(kept, found, mapped, fine, copied, rows)

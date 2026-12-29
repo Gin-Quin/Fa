@@ -1,7 +1,4 @@
--- design/decisions.md, "native-find-map-drop": `find` over the values a
--- `map` makes destroys those it refuses in their round and hands the found
--- one to its caller, which destroys it once (over borrowed values that
--- can't be copied it is `MEM003`); every engine
+-- `find` destroys each item that it refuses in its round, and gives the one that it finds.
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Failed }
 function show = (resource: Resource?): Integer => resource?.value ?? 0
@@ -10,23 +7,53 @@ function check = (resource: Resource, wanted: Integer): Boolean throws Failure =
 	resource.value == wanted
 }
 function pick = (rows: Array<Integer>, wanted: Integer): Integer throws Failure => {
-	let found = try rows.values().map((number) => Resource { value = number }).filter((resource) => resource.value > 1).find((resource) => try check(resource, wanted))
+	let found = try rows
+		.values()
+		.map((number) => Resource { value = number })
+		.filter((resource) => resource.value > 1)
+		.find((resource) => try check(resource, wanted))
 	found?.value ?? 0
 }
 do {
 	let rows = [1, 2, 3]
-	let found = rows.values().map((number) => Resource { value = number }).find((resource) => resource.value == 2)
+	let found = rows
+		.values()
+		.map((number) => Resource { value = number })
+		.find((resource) => resource.value == 2)
 	console.log("found", found?.value ?? 0)
-	let missing = rows.values().map((number) => Resource { value = number + 10 }).find((resource) => resource.value == 0)
+	let missing = rows
+		.values()
+		.map((number) => Resource { value = number + 10 })
+		.find((resource) => resource.value == 0)
 	console.log("missing", missing?.value ?? 0)
-	let filtered = rows.values().map((number) => Resource { value = number + 20 }).filter((resource) => resource.value > 21).find((resource) => resource.value == 23)
+	let filtered = rows
+		.values()
+		.map((number) => Resource { value = number + 20 })
+		.filter((resource) => resource.value > 21)
+		.find((resource) => resource.value == 23)
 	console.log("filtered", filtered?.value ?? 0)
-	console.log("argument", show(rows.values().map((number) => Resource { value = number + 30 }).find((resource) => resource.value == 32)))
+	console.log(
+		"argument"
+		show(
+			rows
+				.values()
+				.map((number) => Resource { value = number + 30 })
+				.find((resource) => resource.value == 32)
+		)
+	)
 	console.log("pick", pick(rows, 2) catch _error => -1)
 	console.log("pick", pick(rows, 4) catch _error => -1)
-	let twice = rows.values().map((number) => Resource { value = number * 10 }).map((resource) => Resource { value = resource.value + 1 }).find((resource) => resource.value == 21)
+	let twice = rows
+		.values()
+		.map((number) => Resource { value = number * 10 })
+		.map((resource) => Resource { value = resource.value + 1 })
+		.find((resource) => resource.value == 21)
 	console.log("twice", twice?.value ?? 0)
-	let limited = rows.values().map((number) => Resource { value = number * 100 }).firstValues(2).find((resource) => resource.value == 300)
+	let limited = rows
+		.values()
+		.map((number) => Resource { value = number * 100 })
+		.firstValues(2)
+		.find((resource) => resource.value == 300)
 	console.log("limited", limited?.value ?? 0)
 	for row in rows.values().firstValues(2) {
 		let text = rows.values().map((number) => "n{number + row}").find((value) => value == "n3")

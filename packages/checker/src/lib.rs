@@ -38,6 +38,7 @@ mod integer_set;
 mod integer_unions;
 mod intervals;
 mod iteration;
+mod iterators;
 mod list_items;
 mod literal_parts;
 mod logic;

@@ -1,0 +1,72 @@
+-- A `for` over a chain writes the items that no `map` made, and may skip or leave rounds.
+type Row = { name: String, sizes: Array<Integer> }
+mutable rows = [Row { name = "a", sizes = [1] }, Row { name = "b", sizes = [2, 3] }]
+for row in rows.values().filter((row) => row.sizes.length > 1) { row.name = "long" }
+for { name, sizes } in rows.values().map((row) => copy row) { console.log(name, sizes) }
+for (name, sizes) in rows.values().map((row) => (row.name, copy row.sizes)) {
+	console.log(name, sizes)
+}
+
+mutable scores: Map<String, Integer> = [("Ana", 1), ("Bob", 20)]
+for score in scores.values() { score += 1 }
+for score in scores.values().filter((score) => score > 10) { score *= 2 }
+console.log(scores)
+
+mutable owned: Array<Row> = []
+for row in rows.values().map((row) => copy row) { owned.push(row) }
+console.log(owned.length)
+
+for number in [1, 2, 3, 4, 5].values().map((number) => number * 10) {
+	if number == 20 { continue }
+	if number == 40 { break }
+	console.log(number)
+}
+
+-- the body does not run at each round, and the list literal has fewer items than the source
+function rounds = (): Integer => {
+	let numbers = [1, 2, 3, 4]
+	mutable rounds = 0
+	for _ in numbers.values().filter((number) => number > 2) { rounds += 1 }
+	if rounds < numbers.length { console.log("fewer") }
+	rounds
+}
+console.log(rounds())
+let tens = [for number in [1, 2, 3].values().filter((number) => number != 2) { number * 10 }]
+console.log(tens, tens.length)
+
+async function work = (number: Integer): Integer => {
+	await Task.yield()
+	number * 2
+}
+async function total = (): Integer => {
+	mutable total = 0
+	mutable factor = 1
+	for number in [1, 2, 3]
+		.values()
+		.map((number) => number * factor)
+		.filter((number) => number > 1) {
+		total += await work(number)
+		factor += 1
+	}
+	total
+}
+console.log(await total())
+
+state base = 1
+derived sums = [1, 2].values().map((number) => number + base).toArray()
+watch { console.log(sums) }
+base = 5
+-- prints: a [1]
+-- prints: long [2, 3]
+-- prints: a [1]
+-- prints: long [2, 3]
+-- prints: [("Ana", 2), ("Bob", 42)]
+-- prints: 2
+-- prints: 10
+-- prints: 30
+-- prints: fewer
+-- prints: 2
+-- prints: [10, 30] 2
+-- prints: 16
+-- prints: [2, 3]
+-- prints: [6, 7]

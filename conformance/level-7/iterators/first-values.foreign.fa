@@ -1,8 +1,4 @@
--- control-flow/loops.md, "Element by element": `firstValues(count)` stops
--- reading the collection once it has its values, so a `map` before it makes
--- no value it would not hand over: none for `firstValues(0)`, one for
--- `firstValues(1)`, also after a `filter` and in a `for` loop that
--- `continue`s; every engine
+-- A chain that has all its items makes no other one, even with `firstValues(0)`.
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 function make = (number: Integer): Resource => {
 	console.log("made", number)
@@ -16,7 +12,12 @@ do {
 	console.log("filtered zero", filtered.length)
 	let one = rows.values().map(make).firstValues(1).toArray()
 	console.log("one", one.length)
-	let after = rows.values().map(make).filter((resource) => resource.value > 601).firstValues(1).toArray()
+	let after = rows
+		.values()
+		.map(make)
+		.filter((resource) => resource.value > 601)
+		.firstValues(1)
+		.toArray()
 	console.log("after filter", after.length)
 	for resource in rows.values().map(make).firstValues(1) {
 		console.log("seen", resource.value)

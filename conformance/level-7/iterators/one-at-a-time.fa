@@ -1,0 +1,59 @@
+-- An item goes through the whole chain before the next one is read, and nothing runs once the
+-- result is known. The functions of the steps see what the others change.
+function keepEven = (number: Integer): Boolean => {
+	console.log("filter {number}")
+	number %% 2 == 0
+}
+function double = (number: Integer): Integer => {
+	console.log("map {number}")
+	number * 2
+}
+console.log([1, 2, 3].values().filter(keepEven).map(double).toArray())
+console.log([1, 2, 3, 4].values().filter(keepEven).map(double).firstValues(1).toArray())
+console.log([1, 2, 3, 4].values().map(double).find((number) => number > 3) ?? 0)
+
+function steps = () => {
+	mutable seen = 0
+	for number in [1, 2, 3, 4]
+		.values()
+		.filter((number) => {
+			seen += 1
+			number %% 2 == 0
+		})
+		.map((number) => number * seen) {
+		console.log("round {number} {seen}")
+		seen += 10
+	}
+	console.log(seen)
+}
+steps()
+
+-- the source, then the arguments in the order written
+function source = (): Array<Integer> => {
+	console.log("source")
+	[1, 2, 3]
+}
+function count = (): Integer => {
+	console.log("count")
+	2
+}
+console.log(source().values().firstValues(count()).reduce((sum, number) => sum + number, count()))
+-- prints: filter 1
+-- prints: filter 2
+-- prints: map 2
+-- prints: filter 3
+-- prints: [4]
+-- prints: filter 1
+-- prints: filter 2
+-- prints: map 2
+-- prints: [4]
+-- prints: map 1
+-- prints: map 2
+-- prints: 4
+-- prints: round 4 2
+-- prints: round 56 14
+-- prints: 24
+-- prints: source
+-- prints: count
+-- prints: count
+-- prints: 5

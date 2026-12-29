@@ -68,6 +68,8 @@ A block prints at each of its runs, so that a missing run and a run too many bot
 
 The [display project](modules/level-6/display/) has a renderer that prints each operation: an element created, a property given, a child inserted or removed. Each file of its [`cases/`](modules/level-6/display/cases/) exports a component, and [`main.fa`](modules/level-6/display/main.fa) shows it, then clicks on buttons by their text or writes in text fields. Read the printed operations before accepting them: one that changes nothing on the display is a mistake. The [project of ended elements](modules/level-6/functions-of-ended-elements/) calls the functions that a platform received after the end of their element. The [project of written values](modules/level-6/values-written-by-the-platform/) has a platform that writes a mutable property, whose value the program refuses or changes. The [project of displays together](modules/level-6/displays-together/) opens and closes several ones.
 
+At level 7, [`iterators`](level-7/iterators/) reads collections element by element: the order of the callbacks, what they can change, and when an element is destroyed.
+
 ## Programs with several files
 
 Start with the [scoreboard](modules/level-2/scoreboard/main.fa). Its [records](modules/level-2/scoreboard/records.fa) file exports a generic type and a partially applied function. Its [standings](modules/level-2/scoreboard/standings.fa) file loads a map once, filters it and finds a winner. Run it from the repository root with `cargo run -p fa -- run conformance/modules/level-2/scoreboard/main.fa`.

@@ -1,0 +1,12 @@
+-- An iterator has no value: its chain ends where it is written.
+mutable items = [1, 2, 3]
+let iterator = items.values()                                                         -- error: CL030
+let next = items.values().map((n) => n + 1)                                           -- error: CL030
+function evens = (items: Array<Integer>) => items.values().filter((n) => n %% 2 == 0) -- error: CL030
+console.log([items.values()])                                                         -- error: CL030
+function either = (first: Boolean) =>
+	console.log(if first { items.values() } else { items.values() }) -- error: CL030, CL030
+items.values().map((n) => n + 1)                               -- error: CL030
+console.log(items.values().length)                             -- error: CL030
+console.log(items.values().map((n) => n + 1).sum())            -- error: E-OBJ-5
+for item, index in items.values() { console.log(item, index) } -- error: E-LOOP-3

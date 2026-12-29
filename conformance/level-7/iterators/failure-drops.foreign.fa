@@ -1,6 +1,4 @@
--- design/decisions.md, "js-iterator-drops": when a callback fails, `map`
--- of an array and `toArray` of an iterator destroy the values they made,
--- and a stage destroys the value it held; every engine
+-- When a function fails, the items already kept and the one of the round are destroyed.
 type Resource = { value: Integer, function destroy = (self) => console.log("drop", self.value) }
 type Failure = Errors { Failed }
 function make = (number: Integer, failing: Integer): Resource throws Failure => {
@@ -20,15 +18,27 @@ function iteratorMap = (): Integer throws Failure => {
 	made.length
 }
 function sourceFilter = (): Integer throws Failure => {
-	let made = try [1, 2, 3].values().filter((number) => try keep(number, 3)).map((number) => Resource { value = number * 10 }).toArray()
+	let made = try [1, 2, 3]
+		.values()
+		.filter((number) => try keep(number, 3))
+		.map((number) => Resource { value = number * 10 })
+		.toArray()
 	made.length
 }
 function laterFilter = (): Integer throws Failure => {
-	let made = try [1, 2, 3].values().map((number) => Resource { value = number * 100 }).filter((resource) => try keep(resource.value, 300)).toArray()
+	let made = try [1, 2, 3]
+		.values()
+		.map((number) => Resource { value = number * 100 })
+		.filter((resource) => try keep(resource.value, 300))
+		.toArray()
 	made.length
 }
 function laterMap = (): Integer throws Failure => {
-	let made = try [1, 2, 3].values().map((number) => Resource { value = number * 1000 }).map((resource) => try make(resource.value + 1, 3001)).toArray()
+	let made = try [1, 2, 3]
+		.values()
+		.map((number) => Resource { value = number * 1000 })
+		.map((resource) => try make(resource.value + 1, 3001))
+		.toArray()
 	made.length
 }
 console.log("array", arrayMap() catch _error => -1)

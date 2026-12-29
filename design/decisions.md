@@ -430,6 +430,8 @@ Owner and lead, 2026-12-29. Planned feature.
 
 An application whose entry exports a component is displayed by the renderer of its target, and `package.fa` can name another one. The choice is made when the program is built, so the calls stay static. On iOS, UIKit is the default: its objects are created and changed like those of the DOM, where SwiftUI would follow the changes a second time.
 
+A renderer implements every primitive of the vocabulary, with the closest equivalent when it has no exact one. A component written with it then works everywhere.
+
 The code can also render a component to a value, such as the HTML of an email. Such a renderer is written in Fa, so it works on every target. See [the two kinds of renderers](components.md#314-a-component-can-be-rendered-to-a-value).
 
 ## Compiler and runtime

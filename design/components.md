@@ -134,6 +134,8 @@ The indentation needs no syntax. `Row { children = [` … `] }` is already valid
 - The cost: `[for file in files { file.name }]` says the same as `files.map((file) => file.name)`. The documentation keeps `map` for a whole collection and `for` for a mixed list.
 - Decided by the lead: a block can end with `...list`, and `break` and `continue` can't target such a `for`.
 
+**Text with several styles is a `Paragraph` of `Text` elements** (decided by the owner on 2026-12-29): a bold word is `Text { value = "shipped", fontWeight = "bold" }`. This is the one thing that tags write better, and it needs no rule either. Set aside: strings among the elements, `children: Array<String | Element>`, which would give two ways to write a text and a second kind of child to each renderer.
+
 **The trap is `children = todos.map(…)`.** It computes the list again at each change, so each row would lose its state. A `for` says which row is which. The compiler warns about a list of elements that a call computes from a reactive value, and proposes the `for`.
 
 ### 3.5 Typed primitives, implemented in the platform's language
@@ -155,8 +157,8 @@ component Text = {
 
 ```js
 // Text.dom.js
-export const create = () => document.createTextNode("");
-export const value = (node, value) => { node.data = value; };
+export const create = () => document.createElement("span");
+export const value = (span, value) => { span.textContent = value; };
 ```
 
 - The compiler reads the names it expects from the contract: `create`, then one function per property; a container also has `insert` and `remove`. It emits static calls.
@@ -249,7 +251,7 @@ One element, or an `if` or a `when` whose branches are elements. Validated by th
 - `fa develop` checks what the platform gives; `fa build` trusts it.
 - On `wasm` the same JavaScript files are used, and the loader converts the values (a table of elements, strings decoded from the memory): the conversion is derived from the contract, which is why the contract is declarative. On `native`, one C function per function of the contract (`Text_value`), called like an `@extern` function; a function crosses as a C function pointer and a context.
 
-Known limits: on `native`, a property needs a C type, so no object but a `CStruct`, no array and no union of literals (an enumeration crosses as its `int32_t` position); two primitives of the same name in one program give the same C symbols. Both wait for the first native renderer.
+Known limits: on `native`, a property needs a C type, so no object but a `CStruct` and no array (an enumeration crosses as its `int32_t` position, a union of literals as its literal, since `fontWeight` needs it); two primitives of the same name in one program give the same C symbols. Both wait for the first native renderer.
 
 ### 3.12 An application starts with a component
 
@@ -281,7 +283,8 @@ Asked by the owner on 2026-12-29: what a component becomes depends on the target
 - The `renderer` field of `package.fa` names the renderer, and `overrides` changes it for one target. Each target with a display has a default.
 - The file of a primitive has the name of the **renderer**: `Text.dom.js`.
 - The vocabulary (`Text`, `Column`) is declared once, apart from the renderers, so any package can provide a renderer for it.
-- A primitive that the chosen renderer lacks is an error when the program is built.
+- **A renderer implements the whole vocabulary** (decided by the owner on 2026-12-29), and finds the closest equivalent when it has no exact one: a button of an email does nothing. So a component written with the vocabulary works everywhere, and no renderer documents what it lacks.
+- A primitive declared by a package can still lack a file for a renderer that the program uses. It is an error when the program is built, on the primitive: an element typed `Element` hides nothing, since the compiler knows every primitive that the program uses. Decided by the lead.
 
 **On iOS, the default is UIKit**, and SwiftUI can come as a second choice. Both are libraries of Apple and show the same controls. UIKit is a tree of objects that the program creates and changes (`label.text = "…"`), as the DOM is, so the functions of a primitive translate directly. SwiftUI describes the interface from a state and finds what changed, which is what a Fa component does already: each element would need an object that SwiftUI observes, and two systems would follow the same changes. SwiftUI keeps an advantage for what requires it, like the widgets of the home screen.
 
@@ -394,8 +397,6 @@ To take:
 | --- | --- |
 | The names in `std` | Where the vocabulary (`Column`, `Text`) and the renderers that give a value (`html`, `plainText`) are. They are Fa files, and nothing in `std` is written in Fa today: say how the compiler finds them. |
 | A renderer in a package | How a package says which primitives of the vocabulary it implements, when its files are not next to them. |
-| A missing primitive behind `Element` | The error is easy when the component of an element is known. An `Element` hides it: say where the error stands. |
-| Text mixed with elements | The one thing tags do better. Proposed by the lead: `children: Array<String \| Element>`, as in `Paragraph { children = ["Hello ", Bold { … }] }`. What a string becomes for a renderer that displays is not specified. |
 | The page of an application on `web` | What `fa build` writes beside `main.js`. |
 | A reference to an element | For what a property or an event can't say. |
 | The choice of a renderer at run time | Left out of the first version. |

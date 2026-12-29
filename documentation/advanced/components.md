@@ -467,6 +467,7 @@ A component without a `render` block is a **primitive**: an element that a rende
 -- Text.fa
 component Text = {
 	property value: String
+	property fontWeight: "normal" | "bold" = "normal"
 }
 ```
 
@@ -481,7 +482,23 @@ A **renderer** implements primitives, one file for each. The file has the name o
 | Chosen | [for the target](#choosing-a-renderer), in `package.fa` | by a call, like `html.render(mail)` |
 | Written in | the language of the platform: `Text.dom.js` | Fa: `Text.html.fa` |
 
-Using a primitive that the renderer doesn't implement is an error. A `Button` with an `onClick` has no meaning in an email, so `html` leaves it out.
+A renderer implements the whole vocabulary, so a component written with it works with every renderer. When a primitive has no exact equivalent, the renderer chooses the closest one: `html` writes a button that does nothing, and `plainText` writes its text.
+
+A package can declare other primitives. Each one that a program uses needs a file for each renderer of this program. A missing file is an error when the program is built.
+
+### Text with several styles
+
+A `Paragraph` holds the parts of a text, which follow each other and wrap together. Each part with its own style is a `Text`:
+
+```fa planned
+Paragraph { children = [
+	Text { value = "Your order has " }
+	Text { value = "shipped", fontWeight = "bold" }
+	Text { value = "." }
+] }
+```
+
+The spaces are those of the strings: nothing is added between two parts.
 
 ### Choosing a renderer
 
@@ -500,7 +517,10 @@ For a renderer that gives a value, a primitive is a function. It receives the el
 
 ```fa planned
 -- Text.html.fa
-export function = (text: Text): String => escape(text.value)
+export function = (text: Text): String => {
+	let content = escape(text.value)
+	if text.fontWeight == "bold" { "<b>{content}</b>" } else { content }
+}
 ```
 
 ```fa planned
@@ -517,9 +537,12 @@ A renderer that displays implements a primitive in the language of the platform:
 
 ```js
 // Text.dom.js
-export const create = () => document.createTextNode("");
-export const value = (node, value) => {
-	node.data = value;
+export const create = () => document.createElement("span");
+export const value = (span, value) => {
+	span.textContent = value;
+};
+export const fontWeight = (span, fontWeight) => {
+	span.style.fontWeight = fontWeight;
 };
 ```
 
@@ -628,11 +651,11 @@ The contract is the same on every target; only the language of the implementatio
 | In the contract | In C |
 | --- | --- |
 | the element | `void *` |
-| a property | a parameter of its [C type](/advanced/foreign-code#c-types); a `String` is received as a `const char *`, valid during the call, and an enumeration as an `int32_t`, the position of its member in the declaration |
+| a property | a parameter of its [C type](/advanced/foreign-code#c-types); a `String` is received as a `const char *`, valid during the call, an enumeration as an `int32_t`, the position of its member in the declaration, and a union of literals as the type of its literals |
 | a function | two parameters: a C function pointer, and a `void *` context that the platform gives back as the first argument of each call |
 | `set`, for a mutable property | the same two parameters |
 
-A property whose type has no C type (an object that is not a [`CStruct`](/advanced/foreign-code#cstruct), an array, a union of literals) can't be implemented natively: declaring it is an error when the program is built for `native`.
+A property whose type has no C type (an object that is not a [`CStruct`](/advanced/foreign-code#cstruct), an array) can't be implemented natively: declaring it is an error when the program is built for `native`.
 
 :::implementation
 ## Implementation details

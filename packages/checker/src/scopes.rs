@@ -93,6 +93,9 @@ pub struct LocalState<'tree> {
 	pub local_function: Option<Box<LocalFunction>>,
 	/// A component declares it, so it lasts as long as each element that names it.
 	pub in_component: bool,
+	/// The number of an instance on a display. Code can outlast the one around it, so each function
+	/// has its own copy.
+	pub is_instance: bool,
 }
 
 impl<'tree> LocalState<'tree> {
@@ -549,6 +552,7 @@ impl<'tree> Body<'tree> {
 			is_reading: false,
 			is_module_value: self.is_top_level(),
 			in_component: self.return_rule == ReturnRule::Component && self.scopes.len() == 1,
+			is_instance: false,
 		});
 		if let Some(scope) = self.scopes.last_mut() {
 			scope.locals.push(local);

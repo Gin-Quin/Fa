@@ -48,6 +48,8 @@ pub(super) struct Capture<'source> {
 	is_changed: bool,
 	is_followed: bool,
 	is_live: bool,
+	/// The function has its own copy of the value.
+	is_snapshot: bool,
 	/// Observers follow the place.
 	is_state: bool,
 	/// The owner of the place, when the function can also change it by this other name.
@@ -83,6 +85,7 @@ impl<'source> Capture<'source> {
 			is_changed: local.is_changed(),
 			is_followed: local.is_followed,
 			is_live: local.is_live,
+			is_snapshot: local.is_snapshot,
 			is_state: local.is_state,
 			shared: None,
 		}
@@ -97,6 +100,7 @@ impl<'source> Capture<'source> {
 			is_changed: false,
 			is_followed: false,
 			is_live: false,
+			is_snapshot: false,
 			is_state: false,
 			shared: None,
 		}
@@ -230,7 +234,9 @@ impl<'source> Builder<'source> {
 					Lent::Value(Capture::of(Operand::Place(place), Some(*local), source))
 				});
 				if is_observed || is_lent {
-					lent.captures_mut().into_iter().for_each(Capture::follow);
+					let mut captures = lent.captures_mut();
+					captures.retain(|capture| !self.is_constant(capture));
+					captures.into_iter().for_each(Capture::follow);
 				}
 				lent
 			}
@@ -255,6 +261,12 @@ impl<'source> Builder<'source> {
 			ExpressionKind::Copy(source) if is_observed => Lent::Value(self.snapshot(source)),
 			_ => Lent::Value(Capture::value(self.operand(value), value.value_type)),
 		}
+	}
+
+	/// The function that holds this number never changes it, so a value does for its place, which can
+	/// end first.
+	fn is_constant(&self, capture: &Capture) -> bool {
+		capture.is_snapshot && !self.context.types.may_have_places(capture.value_type)
 	}
 
 	/// The code of an observer. That of a derived value also receives the place that keeps it.
@@ -338,8 +350,9 @@ impl<'source> Builder<'source> {
 			for capture in function.captures_mut() {
 				// The value of a number would be that of the call which declares the observer.
 				let is_number = !self.context.types.may_have_places(capture.value_type);
-				let received = &mut environment.captures;
-				capture.enter(received, locals, is_lent || is_observed && is_number);
+				let is_followed =
+					(is_lent || is_observed && is_number) && !self.is_constant(capture);
+				capture.enter(&mut environment.captures, locals, is_followed);
 			}
 		}
 		self.share(&mut environment.captures);

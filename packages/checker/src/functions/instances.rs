@@ -81,8 +81,11 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut start = Body::new(ReturnRule::Component);
 		start.is_async = instance.rendering == Rendering::Display;
-		let given = start.declare(INSTANCE, span, LocalKind::Parameter, Some(given));
-		start.mark_read(given.ok()?);
+		let given = (start.declare(INSTANCE, span, LocalKind::Parameter, Some(given))).ok()?;
+		let state = &mut start.locals[given.0 as usize];
+		state.is_instance = instance.rendering == Rendering::Display;
+		state.in_component = !state.is_instance;
+		start.mark_read(given);
 		start.declared_errors = Some(Type::Never);
 		start.access.parameters = 1;
 		start.access.infer = true;

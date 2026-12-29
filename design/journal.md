@@ -6,6 +6,20 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Tasks and long tables in components
+
+RESULTS
+
+The owner questioned three limits that the last report gave as normal. Each one came from the implementation, so all three are gone.
+
+- **Several displays at once.** A kept task reserved each module value that its functions named, so a second display was refused. The tasks now [take turns](../documentation/advanced/concurrency.md#tasks-and-references) on these values.
+- **[The tasks of a component](../documentation/advanced/components.md#tasks)** can change what it declares, and end with it. This needs no word in the source.
+- **[Long tables in JavaScript](tasks/Look%20up%20sets%20and%20maps%20with%20an%20index%20in%20JavaScript.md)** have an index. One more row after 3,000 takes 30 ms in a page, instead of 680 ms.
+
+Older defects found on the way: a crash for a component with the name of its file, an internal error for a detached task with a lambda that changes a value, a native event handler that used a dangling address, and two false reports (`EFF003`, `W-DECL-2`).
+
+The random displays now start tasks from their rows, in one program out of two.
+
 ### Review of the displays and of the page
 
 Rust formatting and Clippy passed · 1,081 tests passed

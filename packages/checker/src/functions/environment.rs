@@ -190,10 +190,9 @@ impl<'tree> Checker<'tree> {
 			let name = self.globals.name_of(id);
 			return self.module_local(body, name);
 		}
-		let known = body
-			.locals
-			.iter()
-			.position(|state| state.capture_from == Some(source) && !state.is_snapshot);
+		let known = body.locals.iter().position(|state| {
+			state.capture_from == Some(source) && (!state.is_snapshot || state.is_instance)
+		});
 		known.map(|position| LocalId(position as u32)).or_else(|| {
 			capture(
 				body,
@@ -221,6 +220,7 @@ fn capture<'tree>(
 	is_snapshot: bool,
 ) -> Option<LocalId> {
 	let state = outer.local(source)?;
+	let is_snapshot = is_snapshot || state.is_instance;
 	let local = body
 		.declare(name, span, LocalKind::Parameter, state.value_type)
 		.ok()?;
@@ -228,6 +228,7 @@ fn capture<'tree>(
 	let inner = &mut body.locals[local.0 as usize];
 	inner.capture_from = Some(source);
 	inner.is_snapshot = is_snapshot;
+	inner.is_instance = state.is_instance;
 	inner.is_given = !is_snapshot && outer.is_given(source);
 	inner.in_component = !is_snapshot && outer.is_lasting(source);
 	// The code reads the place again after each wait.

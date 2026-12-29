@@ -41,6 +41,8 @@ export const books: Array<{ label: string; sections: NavigationGroup[] }> = [
 					"operations/logical",
 					"operations/string",
 					"operations/json",
+					"operations/files",
+					"operations/http",
 					"operations/destructuring",
 				],
 			},

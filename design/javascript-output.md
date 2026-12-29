@@ -555,6 +555,12 @@ function split(value0, value1) {
 
 `$link` looks for the function at its first call. C gives and receives `null` for a missing pointer, so the calls convert it from and to `undefined`.
 
+### 3.11 Functions of the platform
+
+A [function of the platform](platform.md) comes from a JavaScript file of the library, which the module includes in a block of its own. It gives the functions that the program calls, and nothing else of it is visible. The functions then have [their usual form](../packages/codegen-js/src/platform.rs).
+
+An async one goes through `$external`. This helper calls the function with an `AbortSignal`, and leaves the turn. The end of the promise wakes the task, like an [event of a page](#39-a-page). Leaving the generator aborts the signal.
+
 ## 4. Presentation
 
 Each rewrite works on the JavaScript tree and keeps the order in which the calls and the checks run.

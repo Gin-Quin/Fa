@@ -4,7 +4,7 @@ Metaprogramming is code that runs over code. In Fa, it means one thing: **evalua
 
 There is no macro language, no separate syntax, and no external code generator. There is one declaration keyword, `static`, for compile-time values, and one prefix, `@`, for compile-time operations.
 
-Everything on this page works today, except `@import` and `std.time.now`.
+Everything on this page works today, except `@import`.
 
 ## Why it matters
 
@@ -88,7 +88,7 @@ Compile-time evaluation is **deterministic**: given the same inputs, it always p
 ```fa
 use { now } = std.time
 
-static timestamp = @now() -- error: `now` is not deterministic
+static timestamp = @now() -- error META002, the clock is not deterministic
 static releaseTime = std.build.builtAt -- one input shared by all targets
 static settingsText = @readFile("settings.json") -- fine: files are build inputs
 ```

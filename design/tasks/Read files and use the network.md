@@ -1,5 +1,5 @@
 ---
-status: backlog
+status: done
 priority: P2
 milestone: alpha
 area: Library
@@ -10,6 +10,6 @@ depends-on: ["[[Call C functions]]", "[[Read and write JSON]]"]
 
 # Read files and use the network
 
-`std.fs` and `std.http` on the targets [that have them](../../documentation/advanced/concurrency.md#blocking-calls-and-targets). The library calls the platform: C functions in native code, JavaScript elsewhere, as the [renderer of a page](../components.md#315-the-base-components-are-a-package-in-fa) does.
+[`std.fs`](../../documentation/operations/files.md) and [`std.http`](../../documentation/operations/http.md) on the targets [that have them](../../documentation/advanced/concurrency.md#blocking-calls-and-targets). The [design](../platform.md) explains how the library calls the platform.
 
 Done when a server and a page of the same workspace share a type and exchange its values.

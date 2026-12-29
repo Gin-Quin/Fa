@@ -12,7 +12,7 @@ Fa gives you three tools, each suited to a different kind of work:
 - **parallel iterations**, for work that computes,
 - **workers**, for long-running background tasks with their own state.
 
-Async functions, tasks and cancellation work today, on Bun and in native executables, with `sleep` of `std.time` to wait. The rest arrives at level 7 of the compiler: parallel iterations, workers, channels, mutexes, atomics, and the network and file system of `std`.
+Async functions, tasks and cancellation work today, on Bun, in a page and in native executables, with `sleep` of `std.time`, [files](/operations/files) and [HTTP](/operations/http) to wait for. The rest arrives at level 7 of the compiler: parallel iterations, workers, channels, mutexes and atomics.
 
 Since Fa compiles to native code, WebAssembly and JavaScript, some of these tools are only available on specific targets (see [what each target supports](#what-each-target-supports)).
 

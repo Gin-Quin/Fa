@@ -1,37 +1,31 @@
 # Implementing a web server
 
-:::caution
-The server in this guide requires planned features, including HTTP. The `std.http` standard library API shown here is **provisional** and will change. The current compiler already supports [asynchronous functions](/advanced/concurrency), [function composition](/functions/function-composition) and [typed errors](/values/errors).
-:::
-
-This guide builds a small JSON API, and shows how Fa's features fit together in a server.
+This guide builds a small JSON API with [`std.http`](/operations/http), and shows how Fa's features fit together in a server.
 
 ## A minimal server
 
 ```fa
 -- application/main.fa
-use { Server, Request, Response, ServerError } = std.http
+use { Server, Response, ServerError } = std.http
 
-export async function = (): Integer throws ServerError => {
+export async function = () throws ServerError => {
 	mutable server = Server { port = 3000 }
 
-	server.get("/health", (request: Request): Response => Response.text("ok"))
+	server.get("/health", (_request) => Response.text("ok"))
 
-	try await server.listen()
-
-	return 0
+	try await server.listen((port) => console.log("http://localhost:{port}"))
 }
 ```
 
-`listen` serves requests until the server stops. Network primitives can't block on JavaScript targets (see [blocking calls](/advanced/concurrency#blocking-calls-and-targets)), so the entry function is `async`, and awaits it.
+`listen` answers until the program stops. The network can't block on JavaScript targets (see [blocking calls](/advanced/concurrency#blocking-calls-and-targets)), so the entry function is `async`, and awaits it.
 
 A handler has the type `async (request: Request) => Response`: it may await, and a lambda passed to `server.get` is async because its expected type is. The snippets below register routes the same way, in the entry function, before `listen`.
 
 ```bash
-fa develop
+fa run
 ```
 
-Target `bun` during development for fast reloads, and `native` for deployment:
+Target `bun` during development, and `native` for deployment:
 
 ```fa
 -- package.fa
@@ -44,9 +38,9 @@ export = {
 
 ## Typed request and response bodies
 
-Types are the schema. `Json.parse`, from `std.json`, reads the type you expect from the context, and either returns a value of that type or throws a `JsonError`. The body of a request is [`Bytes`](/values/bytes#input-and-output), which `Json.parse` reads directly (`request.text()` decodes it into a `String`):
+Types are the schema. `Json.parse`, from `std.json`, reads the type you expect from the context, and either returns a value of that type or throws a `JsonError`. The body of a request is [`Bytes`](/values/bytes#input-and-output), which `Json.parse` reads directly (`request.readText()` decodes it into a `String`):
 
-```fa planned
+```fa
 -- application/handleCreateUser.fa
 use { createUser, toResponse } = folder
 use { Request, Response } = std.http
@@ -58,24 +52,24 @@ type CreateUser = {
 	age: Integer<min = 0, max = 150>?
 }
 
-export function = (request: Request): Response => {
+export async function = (request: Request): Response => {
 	let body: CreateUser = Json.parse(request.body) catch error => {
-		return Response.badRequest(error.toString())
+		return Response.badRequest(error.message)
 	}
 
-	let user = createUser(body) catch error => return toResponse(error)
+	let user = await createUser(body) catch error => return toResponse(error)
 
 	return Response.json(user, status = 201)
 }
 ```
 
-```fa planned
+```fa
 server.post("/users", folder.handleCreateUser)
 ```
 
 The range on `age` is enforced by the parser: a payload with `"age": 200` is rejected before your handler runs, with no validation code of your own.
 
-`catch` handles a failure where it happens. Here, each `catch` turns the error into a response and returns it from the handler: `createUser` throws an `ApiError`, which `toResponse` (below) turns into a response.
+`catch` handles a failure where it happens. Here, each `catch` turns the error into a response and returns it from the handler: `createUser` stores the user, for example [in a file](/operations/files). It throws an `ApiError`, which `toResponse` (below) turns into a response.
 
 A missing field takes its default value, freshly built for each object, even when the field is optional. Without a default, a missing optional field is `none`; another missing field is a `JsonError`.
 
@@ -109,54 +103,50 @@ function toResponse = (error: ApiError): Response => when error is {
 	}
 }
 
-function loadUser = (id: Integer): User throws ApiError.NotFound => {
-	let user = users.get(id)
-
-	if user is none {
+async function loadUser = (id: Integer): User throws ApiError.NotFound => {
+	let content = await File.read("users/{id}.json") catch _error => {
 		throw ApiError.NotFound { resource = "user", id }
 	}
-
-	return user
+	Json.parse(content) catch _error => {
+		throw ApiError.NotFound { resource = "user", id }
+	}
 }
 
-server.get("/users/{{id}}", (request: Request): Response => {
-	let text = request.parameters["id"] catch error => {
-		return Response.badRequest("missing id")
-	}
-	let id = Integer.parse(text) catch error => {
+server.get("/users/{{id}}", (request) => {
+	let id = Integer.parse(request.parameters.get("id") ?? "") catch _error => {
 		return Response.badRequest("id must be a number")
 	}
-	let user = loadUser(id) catch error => return toResponse(error)
+	let user = await loadUser(id) catch error => return toResponse(error)
 
 	return Response.json(user)
 })
 ```
 
-`loadUser` declares `throws ApiError`: a caller cannot ignore it, and must either propagate it with `try` or handle it with `catch`. `when` is exhaustive, so adding a member to `ApiError` makes `toResponse` fail to compile until you handle it.
+`loadUser` declares `throws ApiError.NotFound`: a caller cannot ignore it, and must either propagate it with `try` or handle it with `catch`. `when` is exhaustive, so adding a member to `ApiError` makes `toResponse` fail to compile until you handle it.
 
 Note the route: `{` starts an interpolation in a string, so the literal braces of the route pattern are written `{{id}}`.
 
 ## Middleware by composition
 
-Middleware is [function composition](/functions/function-composition): each step returns its input enriched with new fields, and the type system enforces the ordering. Object types are composed by spread, and objects are enriched by spread too:
+Middleware is [function composition](/functions/function-composition): each step returns its input enriched with new fields, and the type system enforces the ordering. Object types are composed by spread, and objects are enriched by spread too. A step only borrows its input, so it [copies](/advanced/memory-management#copies-moves-unique-values-and-shared-handles) what it keeps:
 
 ```fa
 type Timestamp = { timestamp: Integer }
 type Authenticated = { user: User }
 
 function addTimestamp = (request: Request): { ...Request, ...Timestamp } => {
-	return { ...request, timestamp = std.time.now() }
+	return { ...copy request, timestamp = std.time.now() }
 }
 
 function authenticate = (
 	request: { ...Request, ...Timestamp }
 ): { ...Request, ...Timestamp, ...Authenticated }
-	throws ApiError
+	throws ApiError.Unauthorized
 => {
 	let token = request.headers.get("authorization") ?? ""
 	let user = try verifyToken(token)
 
-	return { ...request, user }
+	return { ...copy request, user }
 }
 
 function showProfile = (request: { ...Request, ...Authenticated }): Response =>
@@ -164,12 +154,12 @@ function showProfile = (request: { ...Request, ...Authenticated }): Response =>
 
 function profile = addTimestamp then authenticate then showProfile
 
-server.get("/me", (request: Request): Response => {
+server.get("/me", (request) => {
 	profile(request) catch error => toResponse(error)
 })
 ```
 
-Putting `showProfile` before `authenticate` is a compile error, because its parameter needs a `user` field that nothing has added yet. The composition `profile` can fail with the errors of its steps, here `ApiError`, which the route handles with `catch`.
+Putting `showProfile` before `authenticate` is a compile error, because its parameter needs a `user` field that nothing has added yet. The composition `profile` can fail with the errors of its steps, here `ApiError.Unauthorized`, which the route handles with `catch`.
 
 ## Requirements for ambient values
 
@@ -188,12 +178,14 @@ function placeOrder = (body: String): Order
 	...
 }
 
-server.post("/orders", (request: Request): Response => {
+server.post("/orders", (request) => {
 	mutable transaction = pool.begin() -- `pool`: a module-level connection pool
 
 	provide Database = { connection = transaction.connection }
 
-	let order = placeOrder(request.body) catch error => return toResponse(error)
+	let order = placeOrder(request.readText()) catch error => {
+		return toResponse(error)
+	}
 
 	transaction.commit()
 
@@ -203,7 +195,7 @@ server.post("/orders", (request: Request): Response => {
 
 `placeOrder` receives the `Database` without it being passed at the call site: requirements are matched by type. Its signature still says that it needs one, and the compiler rejects any call path where no `Database` has been provided.
 
-The handler is stored by the server, so it can't capture a provided value: it provides the `Database` itself, for each request. It can use `pool` because a connection pool is a [thread-safe](/advanced/concurrency#thread-safety-and-synchronization) type, like a `Mutex`: its methods don't declare `mutates`, so any handler can call them.
+The handler is stored by the server, so it can't capture a provided value: it provides the `Database` itself, for each request. It can use `pool` because a connection pool is a [thread-safe](/advanced/concurrency#thread-safety-and-synchronization) type, like a `Mutex`: its methods don't declare `mutates`, so any handler can call them. A handler can't change an ordinary value of the module. `Mutex` arrives with threads, at level 7 of the compiler.
 
 ## Concurrency
 
@@ -211,9 +203,7 @@ An `async function` can `await`. `start` runs a call in the background and retur
 
 ```fa
 async function showDashboard = (request: Request): Response => {
-	let userId = request.parameters["userId"] catch error => {
-		return Response.badRequest("missing user id")
-	}
+	let userId = request.parameters.get("userId") ?? ""
 
 	let profileTask = start loadProfile(userId)
 	let ordersTask = start loadOrders(userId)
@@ -259,7 +249,7 @@ Generate routes at compile time, so they cost nothing at startup. Here, every fi
 static publicFiles = @readDirectory("public")
 
 @for file in publicFiles {
-	server.get("/{file.name}", (request: Request): Response => {
+	server.get("/{file.name}", (_request) => {
 		Response.text(@readFile(file.path))
 	})
 }
@@ -269,15 +259,16 @@ static publicFiles = @readDirectory("public")
 
 ## Testing
 
-Handlers are ordinary functions, so they test without a running server:
+Handlers are ordinary functions, so they test without a running server. [`server.handle(request)`](/operations/http#testing-a-server) also tests the routes, without any connection:
 
-```fa planned
+```fa
 -- application/handleCreateUser.test.fa
-use handleCreateUser = folder.handleCreateUser
+use { handleCreateUser } = folder
 use { Request } = std.http
 
 test "rejects a malformed body" {
-	let response = handleCreateUser(Request { body = "{{ not json".toUtf8() })
+	let request = Request { body = "{{ not json".toUtf8() }
+	let response = await handleCreateUser(request)
 
 	assert response.status == 400
 }
@@ -293,8 +284,4 @@ fa build --target=native
 
 The binary in `build/native/` has no runtime dependency: no Node, no interpreter, no shared libraries beyond libc. Deploy it as it is, or in a scratch container.
 
-For edge runtimes, build for WebAssembly:
-
-```bash
-fa build --target=wasm
-```
+A WebAssembly target, for edge runtimes, is planned.

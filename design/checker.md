@@ -327,6 +327,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `MOD014` | A test occurs outside the top level or namespace of a test file. | Level 1 |
 | `MOD015` | An application lacks an entry function or an entry has an invalid signature. | Level 2 |
 | `MOD019` | A declaration, parameter, alias or export uses a reserved namespace name. | Level 2 |
+| `MOD020` | A page names [a part of the standard library that it lacks](platform.md#what-a-target-lacks). | Level 7 |
 | `TEST001` | A test name must be a string literal. | Level 1 |
 | `TEST002` | A namespace contains two tests with the same name. | Level 1 |
 | `TF001` | Type function evaluation exhausts its depth allowance. | Level 2 |
@@ -2022,7 +2023,7 @@ Two task types convert only when they are the same. A fresh task can also become
 | `CONC016` | A detached task that can fail |
 | `CONC017` | A detached task that would use a place, a reference or a requirement of its starter |
 | `CONC018` | A task that can last longer than a place that it uses |
-| `CONC020` | A blocking call that can wait, in a page, reported by the [lowering](lowering.md#blocking-calls-that-can-wait) |
+| `CONC020` | A blocking call that can wait, in a page or on Bun, reported by the [lowering](lowering.md#blocking-calls-that-can-wait) |
 | `FN063` | An async function where the type says that calls don't wait |
 | `REF012` | A loop that waits over a module value that other tasks can change |
 | `REF013` | A use that conflicts with a pending task, or a module value lent to code that waits |

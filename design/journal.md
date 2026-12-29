@@ -6,6 +6,26 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Files, HTTP and the clock
+
+Rust formatting and Clippy passed · 1,107 tests passed
+
+This ends the third [step of level 7](tasks/Implement%20language%20level%207.md): [`std.fs`](../documentation/operations/files.md), [`std.http`](../documentation/operations/http.md) and `std.time.now`. A server and a page of one workspace [exchange the values of a type that they share](../packages/driver/tests/page.rs). The [guide of a web server](../documentation/guides/web-server.md) describes what works, without a planned part.
+
+- The library is in Fa. It reaches the machine through [functions without a body](platform.md), which the runtime gives to a native program, and a JavaScript file to Bun or to a page.
+- A native program speaks HTTP/1.1 itself, on one thread that waits for every socket. The binary needs nothing but the C library.
+- A page and a program on Bun must `await` the network: `CONC020` now also covers Bun.
+
+Writing the tests showed older defects. An `await` of a function that never ends was compiled as a call that keeps the thread.
+
+A review ran hundreds of programs and messages, and had twenty findings. The main ones, all corrected:
+
+- On Bun, a header with a zero character, or a response of status 100, ended the whole server.
+- A cancelled native server went on answering the clients that were connected.
+- The native server ignored a carriage return inside a line, where a message can hide from another reader.
+- The native client wrote its address and its method without a check, and gave the headers of a server to another one after a redirection.
+- The two targets understood several addresses and redirections differently. The rules are now in one function of the library, and those of a browser.
+
 ### Calls of C
 
 Rust formatting and Clippy passed · 1,100 tests passed

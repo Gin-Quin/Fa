@@ -192,7 +192,7 @@ A task cancelled before its first turn calls `discard f` with the arguments that
 
 The runtime keeps the state of a task: the innermost frame, how the task ended, its block, the task that started it and the one that waits for it. It counts the references to this state, which come from the handle, the queues and the tasks that it started. The release of a handle ends nothing: the [destructor of the handle](intermediate-representation.md#cancellation) does. A task forgets the starters that have ended, so a long chain of starts does not stay in memory.
 
-[`turns.rs`](../packages/operations/src/turns.rs) decides the [order of the turns](intermediate-representation.md#turns). The runtime reads the monotonic clock before each turn, and sleeps once until the first end time when no task can run.
+[`turns.rs`](../packages/operations/src/turns.rs) decides the [order of the turns](intermediate-representation.md#turns). The runtime reads the monotonic clock before each turn, and sleeps once until the first end time when no task can run. A program that uses the network [waits for its sockets](platform.md#sockets-on-native) instead.
 
 ### Sources and observers
 

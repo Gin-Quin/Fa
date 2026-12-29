@@ -93,19 +93,17 @@ assert name.utf8Length() == 4
 
 ## Input and output
 
-Input and output are **bytes first**: a function that reads gives `Bytes`, a function that writes takes `Bytes`, and nothing is decoded unless the program asks for text. Copying a file, serving an image or forwarding a request never looks at the content.
+[Files](/operations/files) and [HTTP](/operations/http) are **bytes first**: a function that reads gives `Bytes`, a function that writes takes `Bytes`, and nothing is decoded unless the program asks for text. Copying a file, serving an image or forwarding a request never looks at the content.
 
 Each one has a text variant, named with `Text`, which decodes or encodes UTF-8:
 
 | Bytes | Text |
 | --- | --- |
-| `File.read(path)`: `Bytes` | `File.readText(path)`: `String`; a file that is not valid UTF-8 is a `FileError` |
+| `File.read(path)`: `Bytes` | `File.readText(path)`: `String`; a file that is not valid UTF-8 is a `FileError.InvalidText` |
 | `File.write(path, bytes)` | `File.writeText(path, text)` |
-| `request.body`, `response.body`: `Bytes` | `request.text()`, `response.text()`: `String`, decoded like `String.fromUtf8Lossy`, as `fetch` does |
+| `request.body`, `response.body`: `Bytes` | `request.readText()`, `response.readText()`: `String`, decoded like `String.fromUtf8Lossy`, as `fetch` does |
 
 Parsers of text formats take either: `Json.parse` accepts `Bytes` as well as a `String`, and reads the bytes directly, without building a string first.
-
-The current `TcpStream` buffers still use `Array<Byte>`; their migration to `Bytes` is deferred to the standard library pass.
 
 `console.log` writes text. `@readFile` gives a `String` at compile time: the file must be valid UTF-8.
 

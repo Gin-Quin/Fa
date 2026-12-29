@@ -797,7 +797,7 @@ use greet = library.greet
 - A `mutable` member of an exported namespace can be read by every file but written only by its own file. `state`, `derived` and `static` values can't be exported, and `state` and `derived` values can't be declared in a namespace. A generic export is written `export type<First, Second> = ...` or `export function = <Item>(...) => ...`.
 - `(group)` folders can appear at any level: their contents merge into the parent folder. See [name lookup](/architecture/modules#name-lookup) and the [prelude](/architecture/modules#prelude).
 
-See [modules](/architecture/modules) for examples and the current compiler status. Standard library APIs such as `use { now } = std.time` are planned.
+See [modules](/architecture/modules) for examples and the current compiler status.
 
 ### Projects
 

@@ -76,6 +76,8 @@ An **async** function can wait, and let other [tasks](#35-tasks) run meanwhile: 
 
 A **foreign** function has [a call of C](foreign-code.md) in place of its body, as in `function length(text: String): UInt64 foreign symbol strlen(text)`. It says how C receives each argument. A call of it is like any other: C can change what a `mut` parameter designates, and keeps nothing.
 
+A **platform** function has [a function of the runtime or of a JavaScript file](platform.md) in place of its body. It can be async.
+
 A **local** has a name, a type and an [ownership mode](#ownership-modes). Ordinary declarations and handler bindings own their values. Source names gain `.1`, `.2` and so on when repeated in one function. Temporaries use `%0`, `%1` and so on. Each name is unique in its function.
 
 Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter whose storage the call can change, and `own values: Array<Int53>` for one that takes ownership. An [indirect call](../conformance/ir/level-3/owned-argument.ir) carries the same mode in its signature, as in `Function<(own Array<Int53>): Void>`. The modes of the remaining parameters survive partial application. The [module interface](incremental-compilation.md#what-crosses-a-module-boundary) exposes these modes to callers. The choice of transfer at a particular call and the cleanup needed on each path belong to the calling body.

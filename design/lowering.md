@@ -539,13 +539,14 @@ The check says nothing where it does not know which function a value holds, such
 
 ### Blocking calls that can wait
 
-For the target `web`, a [check of the whole program](../packages/lowering/src/blocking.rs) refuses them (`CONC020`). It finds the shortest way from each function to `sleep`, through the calls and the tasks that it starts, since a blocking call [runs these tasks to their end](intermediate-representation.md#blocking-calls). The error gives the names on this way, without the functions declared inside another one. A blocking call is no part of a longer way: it has its own error.
+For the target `web`, a [check of the whole program](../packages/lowering/src/blocking.rs) refuses them (`CONC020`). It finds the shortest way from each function to `sleep` or to an [async function of the platform](platform.md#a-function-that-waits), through the calls and the tasks that it starts, since a blocking call [runs these tasks to their end](intermediate-representation.md#blocking-calls). The error gives the names on this way, without the functions declared inside another one. A blocking call is no part of a longer way: it has its own error.
 
 - An async function called through a name can wait, because the check doesn't know which one it is. Whether a function can be called without `await` thus depends on its own code only.
 - A plain function given as an argument counts as called, with those that it captures or returns, even if the callee only keeps it: following each parameter would cost more than an `await` in the source. The check looks for such a function in the locals and in the results of the calls that give them their value.
 - The check says nothing of a plain function that comes from a field, a collection or a value of a module. The page then stops when it has to wait.
 - The end of a value runs its destructor, which can start a task.
 - A test never runs in a page, so its file has no such error.
+- On Bun, `sleep` can keep the thread, but not a function of the platform. So the check only runs there for a program that has one.
 
 ## 6. Tests
 

@@ -140,6 +140,8 @@ pub struct Body {
 	pub errors: Type,
 	/// No other code can have cancelled a task of the result.
 	pub(crate) gives_fresh: bool,
+	/// The code of an observer that changes no module value.
+	pub(crate) only_follows: bool,
 }
 
 impl Function {

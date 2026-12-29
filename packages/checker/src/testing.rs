@@ -53,6 +53,7 @@ pub fn check<'tree>(
 		block: Block::default(),
 		errors: Type::Never,
 		gives_fresh: false,
+		only_follows: false,
 	})
 }
 

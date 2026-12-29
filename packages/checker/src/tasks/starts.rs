@@ -619,6 +619,7 @@ impl<'tree> Checker<'tree> {
 			block,
 			errors: task.gives.errors,
 			gives_fresh: false,
+			only_follows: false,
 		};
 		let function = self.generated_function("start", span, 0, result, checked);
 		let ty = self.add_signature(FunctionType {

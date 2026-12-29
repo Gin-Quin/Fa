@@ -1,0 +1,14 @@
+-- The top level can give its own value to a function that waits while a block reads it: this block
+-- changes nothing.
+async function fill = (numbers: Array<Integer>) mutates numbers => {
+	numbers.push(1)
+	await Task.yield()
+	numbers.push(2)
+}
+state numbers = [0]
+derived total = numbers.sum()
+watch { console.log("{numbers.length} {total}") }
+await fill(numbers)
+-- prints: 1 0
+-- prints: 2 1
+-- prints: 3 3

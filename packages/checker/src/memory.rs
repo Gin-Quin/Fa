@@ -74,6 +74,7 @@ pub(crate) struct Outline {
 	stored: StoredCode,
 	acts: bool,
 	infers_failures: bool,
+	only_follows: bool,
 	pub told: Option<Told>,
 	/// Each one with the file of its spans, which are relative to its start.
 	warnings: Vec<(usize, Diagnostic)>,
@@ -599,6 +600,7 @@ impl<'tree> Checker<'tree> {
 			stored: node.stored,
 			acts: node.acts,
 			infers_failures: node.infers_failures,
+			only_follows: node.only_follows,
 			told: self.told(function),
 			warnings: warnings.collect(),
 		}
@@ -681,6 +683,7 @@ impl Outline {
 			acts: self.acts,
 			files: Default::default(),
 			infers_failures: self.infers_failures,
+			only_follows: self.only_follows,
 		})
 	}
 }

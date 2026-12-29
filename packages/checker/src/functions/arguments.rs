@@ -1153,6 +1153,7 @@ impl<'tree> Checker<'tree> {
 					block: Block::default(),
 					errors: Type::Never,
 					gives_fresh: false,
+					only_follows: false,
 				},
 			)
 		});
@@ -1294,6 +1295,7 @@ impl<'tree> Checker<'tree> {
 			block: value.into_block().block,
 			errors: function.body.errors,
 			gives_fresh: function.body.gives_fresh,
+			only_follows: false,
 		};
 		let implementation = self.functions[target.0 as usize]
 			.checked

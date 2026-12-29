@@ -36,6 +36,7 @@ pub(crate) struct Node {
 	pub files: BTreeSet<usize>,
 	/// Whether its body gives errors that nothing declares.
 	pub infers_failures: bool,
+	pub only_follows: bool,
 }
 
 /// The functions that some code can run and the locals that it uses.
@@ -205,6 +206,7 @@ impl Checker<'_> {
 			node.acts = uses.acts || reads_plain;
 			node.destroys = uses.destroys;
 			node.stored = body.stored_code;
+			node.only_follows = body.only_follows;
 			node
 		});
 		self.graph = nodes.collect();

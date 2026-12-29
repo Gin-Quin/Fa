@@ -1407,7 +1407,9 @@ pub fn checked_body(body: Body<'_>, block: Block) -> Option<CheckedBody> {
 	let locals = locals.map(|position| checked_local(&body, LocalId(position as u32)));
 	let locals = locals.collect::<Option<Vec<_>>>()?;
 	let requirements = body.access.requirements.iter();
+	let access = &body.access.interface;
 	Some(CheckedBody {
+		only_follows: body.return_rule.observes() && access.changes_nothing(),
 		// The program needs its turns only when its top level waits for something.
 		is_async: body.is_async && (body.waits || body.return_rule != ReturnRule::TopLevel),
 		requirements: requirements.map(|&(_, local)| local).collect(),

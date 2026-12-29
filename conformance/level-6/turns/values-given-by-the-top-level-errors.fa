@@ -1,0 +1,14 @@
+-- A block that changes a value of the top level, or a function that names it, could change it while
+-- the function that receives it waits.
+async function show = (names: Array<String>) => {
+	await Task.yield()
+	console.log(names)
+}
+state names = ["Ada"]
+state others = ["Eve"]
+state last = ""
+watch { if last != "" { names.push(copy last) } }
+function clearOthers = () => others.clear()
+await show(names)  -- error: REF013
+await show(others) -- error: REF013
+clearOthers()

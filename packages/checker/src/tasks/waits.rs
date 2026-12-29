@@ -224,11 +224,10 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn check_shared(&mut self) {
-		let computes: HashSet<_> = self.derived.iter().map(|(_, id)| id.0 as usize).collect();
 		for shared in std::mem::take(&mut self.shared) {
 			let is_read = |module| {
-				let mut nodes = self.graph.iter().enumerate();
-				nodes.any(|(id, node)| !computes.contains(&id) && node.reads.contains(&module))
+				let mut nodes = self.graph.iter();
+				nodes.any(|node| !node.only_follows && node.reads.contains(&module))
 			};
 			if shared.reads.reach(is_read) {
 				self.error(shared.code, shared.message, shared.span);

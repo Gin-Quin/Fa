@@ -1,0 +1,81 @@
+-- Functions of the C library: numbers, strings, and what C writes in a variable.
+use c = std.c
+
+function absolute: (value: c.Int) => c.Int = @extern("abs")
+function length: (text: CString) => c.SizeT = @extern("strlen")
+function duplicate: (text: CString) => CString = @extern("strdup")
+function environment: (name: CString) => CString? = @extern("getenv")
+function split: (value: Float, whole: Pointer<Float>) => Float mutates whole = @extern("modf")
+function single: (value: Float32) => Float32 = @extern("sqrtf")
+function parse: (
+	text: CString
+	end: Pointer<CString?>?
+	base: c.Int
+) => c.LongLong mutates end = @extern("strtoll")
+function release: (block: Pointer<Void>?) => Void = @extern("free")
+
+-- A function of Fa can have the name of the C function, or of one that nothing calls here.
+function abs: (value: c.Int) => c.Int = @extern("abs")
+function malloc = (value: Integer): Integer => value + 1
+function missing: () => Void = @extern("surely_not_there")
+
+console.log(absolute(-42), abs(-1), malloc(1))
+console.log(length("hello"), length(""), length("été"))
+let animal = "goat"
+console.log(length("a " + animal))
+let copied = duplicate("farm \u{1F411}")
+console.log(copied.toString())
+release(copied)
+console.log(environment("FA_SURELY_NOT_SET") is none)
+release(none)
+
+mutable whole: Float = 0.0
+let fraction = split(3.25, whole)
+console.log(whole, fraction, single(2.0))
+console.log(parse("9000000000000000000", none, 10))
+
+type Reading = {
+	value: Float
+	unit: String
+}
+
+-- C writes in a field, and in an item.
+mutable reading: Reading = { value = 1.5, unit = "kg" }
+split(8.5, reading.value)
+mutable readings = [0.5, 0.5]
+split(-2.75, readings[1])
+console.log(reading, readings)
+
+-- A pointer that C writes in a variable, to a text that lives as long as the program needs.
+let text = duplicate("12 goats")
+mutable end: CString? = none
+console.log(parse(text.toString(), none, 10))
+let address: Pointer<CString?> = allocate(8)
+function allocate: (size: c.SizeT) => Pointer<CString?> = @extern("malloc")
+function parseAt: (
+	text: Pointer<Void>
+	end: Pointer<CString?>
+	base: c.Int
+) => c.LongLong mutates end = @extern("strtoll")
+parseAt(text, end, 10)
+if end is not none {
+	console.log(end.toString())
+}
+address.write(end)
+console.log(address.read() == end, address.read() is none)
+address.write(none)
+console.log(address.read() is none)
+release(address)
+release(text)
+-- prints: 42 1 2
+-- prints: 5 0 5
+-- prints: 6
+-- prints: farm 🐑
+-- prints: true
+-- prints: 3 0.25 1.4142135
+-- prints: 9000000000000000000
+-- prints: { value = 8, unit = "kg" } [0.5, -2]
+-- prints: 12
+-- prints:  goats
+-- prints: true false
+-- prints: true

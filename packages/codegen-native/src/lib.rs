@@ -10,6 +10,7 @@ mod convention;
 mod coroutines;
 mod entry;
 mod floats;
+mod foreign;
 mod function;
 mod growing_arrays;
 mod hashes;

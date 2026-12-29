@@ -32,6 +32,9 @@ pub(super) fn check(program: &Program, errors: &mut Vec<ValidationError>) {
 						message: "an entry that exposes module values is called".into(),
 					});
 				}
+				if let Some(foreign) = program.function(function).foreign() {
+					pending.extend(foreign.callbacks());
+				}
 				for step in walk(&program.function(function).body) {
 					if let Step::Statement(statement) = step {
 						inspect(function, statement, &available, &mut pending, errors);

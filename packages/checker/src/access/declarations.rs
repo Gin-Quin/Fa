@@ -59,6 +59,8 @@ impl<'tree> Checker<'tree> {
 				if !reference
 					&& matches!(root, Root::Parameter(_) | Root::Requirement(_))
 					&& !self.types.has_places(ty)
+					// C changes the value behind the pointer.
+					&& !matches!(ty, Type::Pointer(_))
 				{
 					self.error(
 						codes::FLAT_PARAMETER,

@@ -21,6 +21,20 @@ pub const DEPTH_LIMIT: &str = "E-LIMIT-1";
 
 /// Owned data, resources and their finalizers.
 pub const FOREIGN_DESTRUCTOR: &str = "FFI003";
+/// A function of C outside a foreign file.
+pub const FOREIGN_DECLARATION: &str = "FFI001";
+/// A type of C, or a value that shows one, outside a foreign file.
+pub const FOREIGN_TYPE: &str = "FFI002";
+/// The type of a function that C can't have.
+pub const FOREIGN_SIGNATURE: &str = "FFI005";
+/// A function that C can't call.
+pub const FOREIGN_CALLBACK: &str = "FFI006";
+/// A function of C in a program for a page.
+pub const FOREIGN_TARGET: &str = "FFI008";
+/// A type that C can't hold, or that it receives in another way.
+pub const FOREIGN_LAYOUT: &str = "FFI009";
+/// A resource inside the memory of C.
+pub const STRUCTURE_DESTRUCTOR: &str = "FFI015";
 pub const DESTRUCTOR_SIGNATURE: &str = "FFI011";
 pub const INFINITE_TYPE: &str = "MEM001";
 pub const MOVED_VALUE: &str = "MEM002";

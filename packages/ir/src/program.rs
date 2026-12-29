@@ -26,6 +26,16 @@ pub struct Program {
 	pub entry: FunctionId,
 	/// Independent entry points of a test file, in source order.
 	pub tests: Vec<Test>,
+	/// What the configuration links, which the text form leaves out.
+	pub libraries: Libraries,
+}
+
+/// The libraries of C that a program needs, in the order of the linker.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Libraries {
+	pub names: Vec<String>,
+	/// Where to look for them before the folders of the system.
+	pub folders: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +58,14 @@ impl Program {
 	pub fn function(&self, function: FunctionId) -> &Function {
 		&self.functions[function.index()]
 	}
+
+	/// Whether it needs an engine that can call C.
+	pub fn calls_c(&self) -> bool {
+		self.functions
+			.iter()
+			.any(|function| function.foreign().is_some())
+	}
+
 	/// The function, taken out of any other program that shares it.
 	pub fn function_mut(&mut self, function: FunctionId) -> &mut Function {
 		Arc::make_mut(&mut self.functions[function.index()])
@@ -106,8 +124,64 @@ pub struct Function {
 	pub is_async: bool,
 	pub locals: Vec<Local>,
 	pub body: Block,
-	/// The engine gives this function, and its body is empty. The text of the IR leaves this out.
-	pub platform: Option<Platform>,
+	/// The engine gives this function, and its body is empty.
+	pub outside: Option<Outside>,
+}
+
+/// Where the code of a function without a body comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outside {
+	/// The text of the IR leaves this one out.
+	Platform(Platform),
+	Foreign(Foreign),
+}
+
+/// A function that crosses the boundary with C: see `design/foreign-code.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Foreign {
+	pub code: ForeignCode,
+	/// What the code receives, in order.
+	pub arguments: Vec<Passing>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForeignCode {
+	/// The C function with this name.
+	Symbol(String),
+	/// The value behind a pointer.
+	Read,
+	/// Puts a value behind a pointer.
+	Write,
+	/// The pointer to a later value of this type.
+	Offset(Type),
+	/// An array of the values behind a pointer, given their number.
+	Copy,
+	/// The string whose bytes end with a zero.
+	Text,
+}
+
+/// How the next parameter of a foreign function reaches its code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passing {
+	Value,
+	/// The address of the value.
+	Address,
+	/// The address of the first item of the array.
+	Items,
+	/// The address of the bytes of the string, followed by a zero.
+	Text,
+	/// The address of this function of the program, which is no parameter.
+	Code(FunctionId),
+}
+
+impl Foreign {
+	/// The functions of the program that C receives.
+	pub fn callbacks(&self) -> impl Iterator<Item = FunctionId> {
+		self.arguments.iter().filter_map(|passing| match passing {
+			Passing::Code(function) => Some(*function),
+			_ => None,
+		})
+	}
 }
 
 /// A function of a file written in the language of the platform.
@@ -131,6 +205,20 @@ pub struct PlatformFile {
 }
 
 impl Function {
+	pub fn platform(&self) -> Option<&Platform> {
+		match &self.outside {
+			Some(Outside::Platform(platform)) => Some(platform),
+			_ => None,
+		}
+	}
+
+	pub fn foreign(&self) -> Option<&Foreign> {
+		match &self.outside {
+			Some(Outside::Foreign(foreign)) => Some(foreign),
+			_ => None,
+		}
+	}
+
 	/// Imports that share the entry's slot for the duration of a call.
 	pub fn mutable_modules(&self) -> impl Iterator<Item = (LocalId, ModuleId)> + '_ {
 		self.body.statements.iter().filter_map(|statement| {
@@ -430,6 +518,8 @@ pub enum Type {
 	Observer,
 	/// Who depends on a place, or on a place below it.
 	Source,
+	/// An address of the memory of C, which is never null.
+	Pointer,
 	/// A relative projection, never the contents of the selected slot.
 	Selection(Box<Selection>),
 	Tagged(Tagged),
@@ -459,6 +549,7 @@ pub enum Kind<'a> {
 	Task,
 	Observer,
 	Source,
+	Pointer,
 	Selection,
 	Object,
 	Tagged(&'a str),
@@ -549,6 +640,7 @@ impl Type {
 			Type::Task(_) => Kind::Task,
 			Type::Observer => Kind::Observer,
 			Type::Source => Kind::Source,
+			Type::Pointer => Kind::Pointer,
 			Type::Selection(_) => Kind::Selection,
 			Type::Record(fields) if is_tuple(field_names(fields)) => Kind::Tuple,
 			Type::Record(_) => Kind::Object,
@@ -810,6 +902,7 @@ impl Type {
 					| Type::Boolean
 					| Type::Enumeration(_)
 					| Type::Fields(_)
+					| Type::Pointer
 			)
 	}
 

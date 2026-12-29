@@ -1,0 +1,21 @@
+---
+The types of C whose size depends on the platform.
+---
+export namespace = {
+	type Char = Int8
+	type SignedChar = Int8
+	type UnsignedChar = UInt8
+	type Short = Int16
+	type UnsignedShort = UInt16
+	type Int = Int32
+	type UnsignedInt = UInt32
+	type Long = Int64
+	type UnsignedLong = UInt64
+	type LongLong = Int64
+	type UnsignedLongLong = UInt64
+	type SizeT = UInt64
+	type SignedSizeT = Int64
+	type PointerDifference = Int64
+	type Float = Float32
+	type Double = Float64
+}

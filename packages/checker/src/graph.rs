@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::check::Checker;
 use crate::checked::{
-	Body, Callee, Expression, ExpressionKind, FieldMode, Function, LocalId, ModuleId, Owner,
-	PathStep, Statement, StoredCode, Type, Types, Visit,
+	Body, Callee, Expression, ExpressionKind, FieldMode, ForeignCode, Function, LocalId, ModuleId,
+	Outside, Owner, PathStep, Statement, StoredCode, Type, Types, Visit,
 };
 use crate::iteration::place;
 use crate::scopes::LocalKind;
@@ -181,7 +181,13 @@ impl Checker<'_> {
 				infers_failures: entry.infers_failures(),
 				..Node::default()
 			};
-			let Some(Function { span, body, .. }) = &mut entry.checked else {
+			let Some(Function {
+				span,
+				body,
+				outside,
+				..
+			}) = &mut entry.checked
+			else {
 				return node;
 			};
 			let mut home = map.file_range(map.file_index(span.start));
@@ -217,6 +223,10 @@ impl Checker<'_> {
 			node.calls
 				.extend(computed.map(|derived| derived.compute.0 as usize));
 			node.acts = uses.acts || reads_plain;
+			if let Some(Outside::Foreign(foreign)) = outside {
+				node.acts |= matches!(foreign.code, ForeignCode::Symbol(_));
+				node.calls.extend(foreign.callbacks());
+			}
 			node.destroys = uses.destroys;
 			node.stored = body.stored_code;
 			let held: HashSet<_> = body.locals.iter().map(|local| local.value_type).collect();

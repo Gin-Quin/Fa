@@ -196,6 +196,7 @@ impl Checker<'_> {
 			variadic: signature.variadic,
 			parameter_nodes: signature.parameter_nodes,
 			forward: None,
+			foreign: None,
 			defaults: signature.defaults.clone(),
 			contract: signature.contract.clone(),
 			condition: None,

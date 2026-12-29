@@ -137,6 +137,11 @@ impl<'tree> Checker<'tree> {
 			);
 			return;
 		}
+		if syntax::is_c_structure(self.tree, self.declared_types[owner].value()) {
+			let message = "C copies this structure freely, so it can't own a resource: declare `destroy` in a Fa type that holds it";
+			self.error(codes::STRUCTURE_DESTRUCTOR, message, name.span());
+			return;
+		}
 		let is_self = |parameter| {
 			matches!(
 				syntax::parameter(self.tree, parameter),

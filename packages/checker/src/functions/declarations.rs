@@ -4,9 +4,9 @@
 use fa_parser::{Name, SourceSpan};
 
 use super::composition::KnownStep;
-use super::{ResultState, Signature};
+use super::{DefaultArgument, ResultState, Signature};
 use crate::check::{Checker, checked_body};
-use crate::checked::{ExpressionKind, Function, FunctionId, LocalId, Type};
+use crate::checked::{ExpressionKind, Function, FunctionId, FunctionTypeId, LocalId, Type};
 use crate::codes;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
@@ -26,6 +26,9 @@ impl<'tree> Checker<'tree> {
 		expression: usize,
 		first: Option<FunctionId>,
 	) -> Option<(Signature<'tree>, ResultState)> {
+		if let Some(symbol) = syntax::foreign_symbol(self.tree, expression) {
+			return self.foreign_signature(annotation, symbol, expression);
+		}
 		let span = self.span(expression);
 		let mut scope = Body::new(ReturnRule::FieldDefault);
 		let mut inherited = None;
@@ -130,6 +133,23 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		};
+		let (mut signature, result) = self.interface_signature(id, inherited, expression)?;
+		signature.forward = Some(Box::new(Forward {
+			ty,
+			value: ready,
+			bound,
+			steps,
+		}));
+		Some((signature, result))
+	}
+
+	/// The signature that a function type writes.
+	pub(super) fn interface_signature(
+		&self,
+		id: FunctionTypeId,
+		defaults: Option<Vec<Option<DefaultArgument>>>,
+		body: usize,
+	) -> Option<(Signature<'tree>, ResultState)> {
 		let interface = self.types.function(id);
 		let mut start = Body::new(ReturnRule::Written(interface.result));
 		start.is_async = interface.is_async;
@@ -143,26 +163,19 @@ impl<'tree> Checker<'tree> {
 				.declare(text, name.span(), LocalKind::Parameter, Some(parameter))
 				.ok()?;
 		}
-		let defaults = inherited.unwrap_or_else(|| vec![None; interface.parameters.len()]);
-		Some((
-			Signature {
-				start,
-				defaults,
-				contract: interface.contract.clone(),
-				condition: None,
-				errors: None,
-				variadic: interface.variadic,
-				parameter_nodes: &[],
-				body: expression,
-				forward: Some(Box::new(Forward {
-					ty,
-					value: ready,
-					bound,
-					steps,
-				})),
-			},
-			ResultState::Known(interface.result),
-		))
+		let signature = Signature {
+			start,
+			defaults: defaults.unwrap_or_else(|| vec![None; interface.parameters.len()]),
+			contract: interface.contract.clone(),
+			condition: None,
+			errors: None,
+			variadic: interface.variadic,
+			parameter_nodes: &[],
+			body,
+			forward: None,
+			foreign: None,
+		};
+		Some((signature, ResultState::Known(interface.result)))
 	}
 
 	pub(super) fn forwarder(
@@ -211,7 +224,7 @@ impl<'tree> Checker<'tree> {
 			parameter_count,
 			result: interface.result,
 			body: checked_body(body, call.into_block().block)?,
-			platform: None,
+			outside: None,
 		})
 	}
 }

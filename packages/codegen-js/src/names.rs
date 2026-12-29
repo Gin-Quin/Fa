@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use fa_ir::{FunctionId, Kind, LocalId, Program, Record, Type};
 
-use crate::{helpers, observers, page, tasks, tree};
+use crate::{foreign, helpers, observers, page, tasks, tree};
 
 /// The reserved words of ECMAScript (keywords, future reserved words, the words reserved in
 /// strict mode, `await`), and the names a module cannot bind or should not hide.
@@ -133,6 +133,9 @@ impl Names {
 		}
 		if module.uses_observers {
 			taken.extend(observers::names().map(str::to_owned));
+		}
+		if program.calls_c() {
+			taken.extend(foreign::NAMES.map(str::to_owned));
 		}
 		let functions: Vec<String> = program
 			.functions

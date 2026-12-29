@@ -142,6 +142,10 @@ impl<'tree> Checker<'tree> {
 					errors => format!("Task<{result}> throws {}", self.type_name(errors)),
 				}
 			}
+			Type::Pointer(id) => match self.types.pointer_target(id) {
+				Type::String => "CString".to_string(),
+				target => format!("Pointer<{}>", self.type_name(target)),
+			},
 			Type::Subscription => "Subscription".to_string(),
 			Type::Void => "Void".to_string(),
 			Type::Never => "Never".to_string(),
@@ -245,6 +249,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let value = self.nested(span, 1, |checker| checker.expression(body, index, request))?;
 		let mut value = self.typed(body, value, wants, accepts_void)?;
+		self.stays_foreign(value.value_type(), span)?;
 		// A property gives its component a value of its own, like `Column { children = items }`.
 		if body.return_rule == ReturnRule::Property
 			&& matches!(wants, Wants::Result(_))

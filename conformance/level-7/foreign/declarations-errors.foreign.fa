@@ -1,0 +1,34 @@
+-- What a declaration of a C function can't say.
+use c = std.c
+
+type Failure = Errors { Failed }
+type Point = CStruct { x: Float }
+type Plain = { x: Float }
+type Wrong = CStruct { name: String, count: Integer } -- error: FFI009, FFI009
+
+function untyped = @extern("abs")                                             -- error: FFI005
+function fails: (value: c.Int) => c.Int throws Failure = @extern("abs")       -- error: FFI005
+function waits: async (value: c.Int) => c.Int = @extern("abs")                -- error: FFI005
+function variadic: (...values: Array<c.Int>) => c.Int = @extern("abs")        -- error: FFI005
+function unsized: (value: Integer) => c.Int = @extern("abs")                  -- error: FFI009
+function gives: (value: c.Int) => Integer = @extern("abs")                    -- error: FFI009
+function texts: (text: String) => c.Int = @extern("puts")                     -- error: FFI009
+function plain: (point: Pointer<Plain>) => Void = @extern("abs")              -- error: FFI009
+function structure: (point: Point) => Void = @extern("abs")                   -- error: FFI009
+function structureResult: () => Point = @extern("abs")                        -- error: FFI009
+function optional: (value: c.Int?) => Void = @extern("abs")                   -- error: FFI009
+function huge: (value: Int128) => Void = @extern("abs")                       -- error: FFI009
+function callback: (code: (value: Integer) => c.Int) => Void = @extern("abs") -- error: FFI009
+function nothing: (value: Pointer) => Void = @extern("abs")                   -- error: TY007
+function several: (value: Pointer<c.Int | Float>) => Void = @extern("abs")    -- error: TY040
+
+let elsewhere = @extern("abs")                      -- error: FFI001
+let typed: (value: c.Int) => c.Int = @extern("abs") -- error: FFI001
+console.log(@extern("abs"))                         -- error: FFI001
+
+function unnamed: () => Void = @extern("")            -- error: FFI001
+function spaced: () => Void = @extern("two words")    -- error: FFI001
+function reserved: () => Void = @extern("fa_release") -- error: FFI001
+function around = () => {
+	function inside: (value: c.Int) => c.Int = @extern("abs") -- error: FFI001
+}

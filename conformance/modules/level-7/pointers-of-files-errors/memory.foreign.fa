@@ -1,0 +1,25 @@
+use c = std.c
+
+export namespace = {
+	type Block = {
+		#start: Pointer<Int32>
+		size: Integer
+
+		function hidden = (): Self => {
+			return Self { #start = allocate(4), size = 1 }
+		}
+
+		function first = (self): Int32 => self.#start.read()
+	}
+
+	type Open = { start: Pointer<Int32>? }
+
+	function allocate: (size: c.SizeT) => Pointer<Int32> = @extern("malloc")
+	function absolute: (value: c.Int) => c.Int = @extern("abs")
+
+	function open = (): Open => {
+		return { start = allocate(4) }
+	}
+
+	function given = (code: (pointer: Pointer<Int32>) => Void): Void => code(allocate(4))
+}

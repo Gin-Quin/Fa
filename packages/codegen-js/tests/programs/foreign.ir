@@ -1,0 +1,44 @@
+-- C receives the value of a scalar, the address of a place, the items of an array, a copy of a
+-- text that ends with 0, and the address of a function of the program.
+-- prints: 5 -1.5 true
+-- prints: [3, 2, 1]
+-- prints: { x = 1.5, tag = 7 }
+file "foreign.fa"
+entry main
+
+function length(text: String): UInt64 foreign symbol strlen(text)
+
+function parse(text: String): Float64 foreign symbol atof(text)
+
+function find(name: String): Pointer? foreign symbol getenv(text)
+
+function sort(mut base: Array<Int32>, count: UInt64, size: UInt64): Void foreign symbol qsort(items, value, value, code descending)
+
+function copy_point(mut target: { x: Float32, tag: UInt8 }, source: { x: Float32, tag: UInt8 }, size: UInt64): Pointer foreign symbol memcpy(address, address, value)
+
+function item(from: Pointer): Int32 foreign read(value)
+
+function descending(a: Pointer, b: Pointer): Int32 {
+	local first: Int32 = call item(a)
+	local second: Int32 = call item(b)
+	local above: Boolean = greater(first, second)
+	if above {
+		return -1
+	}
+	return 1
+}
+
+function main(): Void {
+	local size: UInt64 = call length("été")
+	local number: Float64 = call parse("-1.5")
+	local found: Pointer? = call find("FA_NO_SUCH_NAME")
+	local missing: Boolean = equal(found, none)
+	call console.log(size, number, missing)
+	local numbers: Array<Int32> = array(2, 3, 1)
+	call sort(borrow(numbers), 3, 4)
+	call console.log(numbers)
+	local point: { x: Float32, tag: UInt8 } = record(1.5, 7)
+	local copied: { x: Float32, tag: UInt8 } = record(0.0, 0)
+	local target: Pointer = call copy_point(borrow(copied), point, 8)
+	call console.log(copied)
+}

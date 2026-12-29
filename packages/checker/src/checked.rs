@@ -130,7 +130,55 @@ pub struct Function {
 	/// The result of the block is the result of the function, when the block completes.
 	pub body: Body,
 	/// The engine gives this function, and its body is empty.
-	pub platform: Option<Platform>,
+	pub outside: Option<Outside>,
+}
+
+/// Where the code of a function without a body comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outside {
+	Platform(Platform),
+	Foreign(Foreign),
+}
+
+/// A function that crosses the boundary with C: see `design/foreign-code.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Foreign {
+	pub code: ForeignCode,
+	/// What the code receives, in order.
+	pub arguments: Vec<Passing>,
+}
+
+impl Foreign {
+	/// The functions of the program that C receives, by position.
+	pub(crate) fn callbacks(&self) -> impl Iterator<Item = usize> {
+		self.arguments.iter().filter_map(|passing| match passing {
+			Passing::Code(function) => Some(function.0 as usize),
+			_ => None,
+		})
+	}
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ForeignCode {
+	/// The C function with this name.
+	Symbol(String),
+	Read,
+	Write,
+	/// The pointer to a later value of this type.
+	Offset(Type),
+	Copy,
+	Text,
+}
+
+/// How the next parameter of a foreign function reaches its code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Passing {
+	Value,
+	Address,
+	Items,
+	Text,
+	/// The address of this function of the program, which is no parameter.
+	Code(FunctionId),
 }
 
 /// A function of a file written in the language of the platform.
@@ -186,7 +234,7 @@ impl Function {
 			parameter_count: 0,
 			result: Type::Void,
 			body,
-			platform: None,
+			outside: None,
 		}
 	}
 
@@ -364,6 +412,8 @@ pub enum Type {
 	Function(FunctionTypeId),
 	/// The handle of a call that runs beside the others, held by [`Types`].
 	Task(TaskId),
+	/// An address in the memory of C. A `CString` designates a `String`.
+	Pointer(PointerId),
 	/// The handle of a `watch` block.
 	Subscription,
 	Tagged(TaggedId),
@@ -673,6 +723,10 @@ impl Field {
 	}
 }
 
+/// The position of what a pointer designates in [`Types`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PointerId(u32);
+
 /// The position of a task type in [`Types`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TaskId(u32);
@@ -800,6 +854,7 @@ pub struct Types {
 	objects: Interner<(ObjectOrigin, Vec<Field>)>,
 	arrays: Interner<Type>,
 	tasks: Interner<TaskType>,
+	pointers: Interner<Type>,
 	/// Each signature with its identity.
 	functions: Vec<(u64, FunctionType)>,
 	signatures: HashMap<(u64, Option<fa_parser::Name>), Vec<u32>>,
@@ -865,6 +920,7 @@ pub(crate) enum Kind {
 	Function,
 	Task,
 	Subscription,
+	Pointer,
 	Object,
 	Tagged(TaggedId),
 	None,
@@ -940,6 +996,20 @@ impl Types {
 		Type::Task(TaskId(self.tasks.position(TaskType { result, errors })))
 	}
 
+	pub(crate) fn pointer(&mut self, target: Type) -> Type {
+		Type::Pointer(PointerId(self.pointers.position(target)))
+	}
+
+	/// What a pointer designates.
+	pub(crate) fn pointer_target(&self, id: PointerId) -> Type {
+		self.pointers.items[id.0 as usize]
+	}
+
+	/// Whether the program names a pointer.
+	pub(crate) fn has_pointers(&self) -> bool {
+		!self.pointers.items.is_empty()
+	}
+
 	pub(crate) fn function_identity(&self, id: FunctionTypeId) -> u64 {
 		self.functions[id.0 as usize].0
 	}
@@ -963,6 +1033,7 @@ impl Types {
 			Type::Function(_) => Kind::Function,
 			Type::Task(_) => Kind::Task,
 			Type::Subscription => Kind::Subscription,
+			Type::Pointer(_) => Kind::Pointer,
 			Type::Object(id) if self.is_tuple(id) => Kind::Tuple,
 			Type::Object(_) => Kind::Object,
 			Type::Tagged(id) => Kind::Tagged(id),
@@ -1247,9 +1318,16 @@ impl Types {
 
 	pub(crate) fn mark_recursive(&mut self, ty: Type, name: String) {
 		for member in self.members(&ty).to_vec() {
-			if let Type::Tagged(id) = member
-				&& !self.contains_type(self.tagged(id).data(), |v| v == member)
-			{
+			// A pointer to its own type does not hold it.
+			let holds_itself = match member {
+				Type::Tagged(id) => self.contains_type(self.tagged(id).data(), |v| v == member),
+				Type::Object(id) => {
+					let fields = self.fields(id).iter().map(|field| field.value_type);
+					self.contains_type(fields, |v| v == member)
+				}
+				_ => true,
+			};
+			if !holds_itself {
 				continue;
 			}
 			(self.recursive.entry(member)).or_insert_with(|| name.clone());
@@ -1371,6 +1449,33 @@ impl Types {
 			}
 		}
 		false
+	}
+
+	/// The types of the parts of a value that another file can read.
+	pub(crate) fn public_parts(&self, ty: Type) -> Vec<Type> {
+		match ty {
+			Type::Object(id) => {
+				let fields = self.fields(id).iter();
+				let fields = fields.filter(|field| !field.name.starts_with('#'));
+				fields.map(|field| field.value_type).collect()
+			}
+			Type::Array(_) | Type::Table(_) => self.collection_item(ty).into_iter().collect(),
+			Type::Function(id) => {
+				let signature = self.function(id);
+				let results = [signature.result, signature.errors];
+				results
+					.into_iter()
+					.chain(signature.parameters.iter().copied())
+					.collect()
+			}
+			Type::Task(id) => {
+				let task = self.task(id);
+				vec![task.result, task.errors]
+			}
+			Type::Union(id) => self.alternatives(id).to_vec(),
+			Type::Tagged(id) => self.tagged(id).data().into_iter().collect(),
+			_ => Vec::new(),
+		}
 	}
 
 	/// Whether observers follow a part of this value, wherever it is.

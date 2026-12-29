@@ -34,6 +34,7 @@ mod declarations;
 mod effects;
 mod environment;
 mod factories;
+pub(crate) mod foreign;
 mod instances;
 mod lambdas;
 mod local;
@@ -178,6 +179,8 @@ pub(crate) struct Signature<'tree> {
 	parameter_nodes: &'tree [usize],
 	/// A declaration forwarding calls to a statically known function value.
 	forward: Option<Box<declarations::Forward>>,
+	/// The function of C that the declaration names.
+	foreign: Option<Box<foreign::Symbol>>,
 	start: Body<'tree>,
 	defaults: Vec<Option<DefaultArgument>>,
 	pub(crate) contract: Contract,
@@ -546,6 +549,7 @@ impl<'tree> Checker<'tree> {
 				variadic,
 				parameter_nodes: signature.parameters,
 				forward: None,
+				foreign: None,
 				start,
 				defaults,
 				contract,
@@ -915,7 +919,7 @@ impl<'tree> Checker<'tree> {
 			parameter_count: defaults.len(),
 			result: known(entry.result),
 			body: checked_body(signature.start.clone(), Block::default())?,
-			platform: None,
+			outside: None,
 		};
 		recalled.body.errors = known(entry.errors);
 		let recalled = self.with_entry_defaults(recalled, &defaults);
@@ -950,6 +954,10 @@ impl<'tree> Checker<'tree> {
 				span,
 			);
 			self.functions[function].checked = checked;
+			return;
+		}
+		if signature.foreign.is_some() {
+			self.functions[function].checked = self.declared_foreign(function);
 			return;
 		}
 		let written_errors = signature.errors;
@@ -1011,7 +1019,7 @@ impl<'tree> Checker<'tree> {
 				parameter_count,
 				result,
 				body,
-				platform: None,
+				outside: None,
 			};
 			Some(self.with_entry_defaults(function, &defaults))
 		});
@@ -1386,6 +1394,15 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
+		let passed;
+		let (callee, arguments) = match callee {
+			Some(Callee::Function(function)) if self.names_symbol(function) => {
+				let target = self.foreign_call(body, function, arguments, span)?;
+				passed = target.1;
+				(self.record_call(target.0, span), &passed[..])
+			}
+			_ => (callee, arguments),
+		};
 		let callee = match callee {
 			Some(Callee::Function(function)) => {
 				let target =

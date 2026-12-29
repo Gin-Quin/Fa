@@ -257,9 +257,7 @@ define linkonce_odr hidden ptr @"closure 2 of ()"(ptr %.environment, ptr %.resul
 }
 
 define linkonce_odr hidden void @"move Function<(): Void> to Function<(): Void>?"(ptr %.first, ptr %.second) #0 {
-	store i8 0, ptr %.second
-	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
-	call void @llvm.memcpy.p0.p0.i64(ptr %.1, ptr %.first, i64 16, i1 false)
+	call void @llvm.memcpy.p0.p0.i64(ptr %.second, ptr %.first, i64 16, i1 false)
 	call void @llvm.memset.p0.i64(ptr %.first, i8 0, i64 16, i1 false)
 	ret void
 }

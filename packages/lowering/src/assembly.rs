@@ -295,6 +295,7 @@ impl Assembly {
 				functions: placed,
 				entry: functions[self.program.entry.index()],
 				tests,
+				libraries: self.program.libraries,
 			},
 			unobserved: None,
 		};

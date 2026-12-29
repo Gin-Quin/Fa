@@ -2139,6 +2139,9 @@ fn a_new_dependency_request_keeps_independent_diagnostics() {
 #[path = "command/compile_time.rs"]
 mod compile_time;
 
+#[path = "command/foreign.rs"]
+mod foreign;
+
 #[path = "command/guides.rs"]
 mod guides;
 

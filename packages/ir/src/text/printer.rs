@@ -73,6 +73,7 @@ impl Display for Type {
 			},
 			Type::Observer => output.write_str("Observer"),
 			Type::Source => output.write_str("Source"),
+			Type::Pointer => output.write_str("Pointer"),
 			Type::BigInt => output.write_str("BigInt"),
 			Type::Float32 => output.write_str("Float32"),
 			Type::Float64 => output.write_str("Float64"),
@@ -367,6 +368,9 @@ impl Printer<'_> {
 		if let Some(errors) = &function.errors {
 			write!(output, " throws {}", self.names.shorten(errors))?;
 		}
+		if let Some(foreign) = function.foreign() {
+			return self.foreign(output, foreign);
+		}
 		writeln!(output, " {{")?;
 		let mut indent = String::from("\t");
 		for step in walk(&function.body) {
@@ -403,6 +407,26 @@ impl Printer<'_> {
 			}
 		}
 		writeln!(output, "}}")
+	}
+
+	fn foreign(&self, output: &mut Formatter<'_>, foreign: &Foreign) -> fmt::Result {
+		output.write_str(" foreign ")?;
+		match &foreign.code {
+			ForeignCode::Symbol(name) => write!(output, "symbol {name}")?,
+			ForeignCode::Read => output.write_str("read")?,
+			ForeignCode::Write => output.write_str("write")?,
+			ForeignCode::Offset(item) => write!(output, "offset<{}>", self.names.shorten(item))?,
+			ForeignCode::Copy => output.write_str("copy")?,
+			ForeignCode::Text => output.write_str("text")?,
+		}
+		let arguments = foreign.arguments.iter().map(|passing| match *passing {
+			Passing::Value => "value".to_owned(),
+			Passing::Address => "address".to_owned(),
+			Passing::Items => "items".to_owned(),
+			Passing::Text => "text".to_owned(),
+			Passing::Code(function) => format!("code {}", self.program.function_name(function)),
+		});
+		writeln!(output, "({})", arguments.collect::<Vec<_>>().join(", "))
 	}
 
 	fn statement(&self, output: &mut Formatter<'_>, statement: &Statement) -> fmt::Result {

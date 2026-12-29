@@ -249,6 +249,11 @@ impl<'tree> Checker<'tree> {
 					);
 				}
 				let ty = value.value_type();
+				if let Some(function) = self.pointer_method(ty, self.text(*name)) {
+					self.no_generic_arguments(explicit, span)?;
+					let receiver = Some(value.as_ref().clone());
+					return self.user_call(body, function, receiver, arguments, span);
+				}
 				if matches!(ty, Type::Union(_))
 					&& !ty.may_be_none()
 					&& self

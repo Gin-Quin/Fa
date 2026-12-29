@@ -28,6 +28,8 @@ pub struct Project {
 	sources: BTreeMap<usize, String>,
 	/// Those of each package, for the code that reads them.
 	settings: Vec<Settings>,
+	/// The libraries of C that the packages name.
+	libraries: fa_ir::Libraries,
 }
 
 impl Project {
@@ -114,7 +116,14 @@ impl Project {
 			paths,
 			sources,
 			settings,
+			libraries: fa_ir::Libraries::default(),
 		}
+	}
+
+	/// The program with these libraries of C.
+	pub(crate) fn linking(mut self, libraries: fa_ir::Libraries) -> Self {
+		self.libraries = libraries;
+		self
 	}
 
 	fn read(&self, read: &Read) -> fa_checker::Answer {
@@ -242,13 +251,16 @@ impl Project {
 			session.work.lowered = functions.filter(|function| !function.is_reused).count();
 			let previous = known.as_ref().map(|known| &known.lowered);
 			let finished = finish(files.tree, checked, parts, previous, &file, options)?;
-			let Some((compilation, lowered)) = finished else {
+			let Some((mut compilation, lowered)) = finished else {
 				if !is_shared {
 					return Err(InternalError::unexplained(&file));
 				}
 				(known, is_shared) = (None, false);
 				continue;
 			};
+			if let Some(program) = &mut compilation.program {
+				program.libraries = self.libraries.clone();
+			}
 			let program = memory.zip(lowered);
 			let program = program.map(|(memory, lowered)| Known { memory, lowered });
 			let answer = Answer {
@@ -312,7 +324,7 @@ impl<'a> Texts<'a> {
 	/// Names these files, their texts and their neighbors.
 	fn identity(&self, files: impl Iterator<Item = usize>) -> u64 {
 		let texts: Vec<_> = files.map(|file| (file, &self.read[&file])).collect();
-		identity((&self.project.codebase, texts))
+		identity((&self.project.codebase, &self.project.libraries, texts))
 	}
 
 	/// Adds functions to the file of those that the compiler writes.

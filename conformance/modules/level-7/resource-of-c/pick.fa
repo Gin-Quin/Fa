@@ -1,0 +1,10 @@
+-- An ordinary file can hold the pointers of a foreign one behind the name of a type.
+export function = <Item>(items: Array<Item>, isBetter: (a: Item, b: Item) => Boolean): Item? => {
+	mutable best: Item? = none
+	for item in items {
+		if best is none or isBetter(item, best) {
+			best = item
+		}
+	}
+	return best
+}

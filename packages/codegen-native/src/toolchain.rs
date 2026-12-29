@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, io};
 
-use fa_ir::Program;
+use fa_ir::{Libraries, Program};
 use fa_parallel::in_parallel;
 
 use crate::coroutines::COROUTINE;
@@ -56,6 +56,8 @@ impl Display for Failure {
 static RUNTIME: &[u8] = include_bytes!(env!("FA_RUNTIME"));
 static CHECKED_RUNTIME: &[u8] = include_bytes!(env!("FA_CHECKED_RUNTIME"));
 
+const LINKER: &str = "cc";
+
 /// For how many links an object that none of them uses is kept.
 const RETAINED: usize = 8;
 
@@ -85,7 +87,17 @@ impl Linker {
 		executable: &Path,
 	) -> Result<(), Failure> {
 		let text = |file| write(program, Some(file)).map_err(Failure::Unsupported);
-		self.link(files(program), text, options, executable)
+		let libraries = &program.libraries;
+		let linked = self.link(files(program), text, options, libraries, executable);
+		linked.map_err(|failure| match failure {
+			Failure::Tool { name, message } if name == LINKER && program.calls_c() => {
+				Failure::Missing(format!(
+					"The libraries of C can't be linked. Name each one in `build.link` of `package.fa`, and its folder in `build.libraryPaths`:\n{}",
+					message.trim_end()
+				))
+			}
+			failure => failure,
+		})
 	}
 
 	/// Compiles the units of a program and links them with the runtime, in this order. `text`
@@ -95,6 +107,7 @@ impl Linker {
 		units: Vec<Unit>,
 		text: impl Fn(Unit) -> Result<String, Failure> + Sync,
 		options: Options,
+		libraries: &Libraries,
 		executable: &Path,
 	) -> Result<(), Failure> {
 		let folder = tempfile::tempdir()?;
@@ -138,7 +151,7 @@ impl Linker {
 				RUNTIME
 			},
 		)?;
-		let mut linker = Command::new("cc");
+		let mut linker = Command::new(LINKER);
 		let lld = tools.join("gcc-ld");
 		if lld.is_dir() {
 			linker.arg(prefixed("-B", &lld)).arg("-fuse-ld=lld");
@@ -150,9 +163,14 @@ impl Linker {
 		if options.optimize {
 			linker.args(["-s", "-Wl,--lto-O2,--thinlto-jobs=all"]);
 		}
-		run(linker
+		linker
 			.args(objects.iter().map(|(path, ..)| path))
-			.arg(runtime)
+			.arg(runtime);
+		for folder in &libraries.folders {
+			linker.args([format!("-L{folder}"), format!("-Wl,-rpath,{folder}")]);
+		}
+		linker.args(libraries.names.iter().map(|name| format!("-l{name}")));
+		run(linker
 			.args(["-lm", "-Wl,--gc-sections", "-o"])
 			.arg(executable))
 	}
@@ -218,7 +236,7 @@ fn run(command: &mut Command) -> Result<(), Failure> {
 		.to_string_lossy()
 		.into_owned();
 	let output = command.output().map_err(|error| match error.kind() {
-		io::ErrorKind::NotFound if name == "cc" => Failure::Missing(
+		io::ErrorKind::NotFound if name == LINKER => Failure::Missing(
 			"The native target needs a C compiler to link: `cc` is not found".into(),
 		),
 		io::ErrorKind::NotFound => Failure::Missing(format!(

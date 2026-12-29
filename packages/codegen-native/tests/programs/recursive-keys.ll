@@ -37,26 +37,29 @@ define linkonce_odr hidden i64 @"hash None"(ptr %.first) #0 {
 define linkonce_odr hidden i64 @"hash Rec<0>?"(ptr %.first) #0 {
 	%".1" = alloca i64, align 8
 	store i64 0, ptr %".1"
-	%.2 = load i8, ptr %.first
-	%.3 = zext i8 %.2 to i64
-	%.4 = load i8, ptr %.first
-	%.5 = getelementptr inbounds i8, ptr %.first, i64 8
-	switch i8 %.4, label %.9 [ i8 0, label %.7 i8 1, label %.8 ]
-.9:
+	%.2 = load ptr, ptr %.first
+	%.3 = icmp eq ptr %.2, null
+	%.4 = zext i1 %.3 to i8
+	%.5 = zext i8 %.4 to i64
+	%.6 = load ptr, ptr %.first
+	%.7 = icmp eq ptr %.6, null
+	%.8 = zext i1 %.7 to i8
+	switch i8 %.8, label %.12 [ i8 0, label %.10 i8 1, label %.11 ]
+.12:
 	unreachable
-.7:
-	%.10 = call i64 @"hash Rec<0>"(ptr %.5)
-	%.11 = call i64 @fa_hash_pair(i64 %.3, i64 %.10)
-	store i64 %.11, ptr %".1"
-	br label %.6
-.8:
-	%.12 = call i64 @"hash None"(ptr %.5)
-	%.13 = call i64 @fa_hash_pair(i64 %.3, i64 %.12)
-	store i64 %.13, ptr %".1"
-	br label %.6
-.6:
-	%.14 = load i64, ptr %".1"
-	ret i64 %.14
+.10:
+	%.13 = call i64 @"hash Rec<0>"(ptr %.first)
+	%.14 = call i64 @fa_hash_pair(i64 %.5, i64 %.13)
+	store i64 %.14, ptr %".1"
+	br label %.9
+.11:
+	%.15 = call i64 @"hash None"(ptr %.first)
+	%.16 = call i64 @fa_hash_pair(i64 %.5, i64 %.15)
+	store i64 %.16, ptr %".1"
+	br label %.9
+.9:
+	%.17 = load i64, ptr %".1"
+	ret i64 %.17
 }
 
 define linkonce_odr hidden i64 @"hash (Rec<0>, Rec<0>?)"(ptr %.first) #0 {
@@ -136,30 +139,34 @@ define linkonce_odr hidden zeroext i1 @"same key None and None"(ptr %.first, ptr
 }
 
 define linkonce_odr hidden zeroext i1 @"same key Rec<0>? and Rec<0>?"(ptr %.first, ptr %.second) #0 {
-	%.1 = load i8, ptr %.first
-	%.2 = icmp eq i8 %.1, 0
-	%.3 = load i8, ptr %.second
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
 	%.4 = icmp eq i8 %.3, 0
-	%.5 = and i1 %.2, %.4
-	br i1 %.5, label %.6, label %.7
-.6:
-	%.8 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.9 = getelementptr inbounds i8, ptr %.second, i64 8
-	%.10 = call zeroext i1 @"same key Rec<0> and Rec<0>"(ptr %.8, ptr %.9)
-	ret i1 %.10
-.7:
-	%.11 = load i8, ptr %.first
-	%.12 = icmp eq i8 %.11, 1
-	%.13 = load i8, ptr %.second
-	%.14 = icmp eq i8 %.13, 1
-	%.15 = and i1 %.12, %.14
-	br i1 %.15, label %.16, label %.17
-.16:
-	%.18 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.19 = getelementptr inbounds i8, ptr %.second, i64 8
-	%.20 = call zeroext i1 @"same key None and None"(ptr %.18, ptr %.19)
-	ret i1 %.20
-.17:
+	%.5 = load ptr, ptr %.second
+	%.6 = icmp eq ptr %.5, null
+	%.7 = zext i1 %.6 to i8
+	%.8 = icmp eq i8 %.7, 0
+	%.9 = and i1 %.4, %.8
+	br i1 %.9, label %.10, label %.11
+.10:
+	%.12 = call zeroext i1 @"same key Rec<0> and Rec<0>"(ptr %.first, ptr %.second)
+	ret i1 %.12
+.11:
+	%.13 = load ptr, ptr %.first
+	%.14 = icmp eq ptr %.13, null
+	%.15 = zext i1 %.14 to i8
+	%.16 = icmp eq i8 %.15, 1
+	%.17 = load ptr, ptr %.second
+	%.18 = icmp eq ptr %.17, null
+	%.19 = zext i1 %.18 to i8
+	%.20 = icmp eq i8 %.19, 1
+	%.21 = and i1 %.16, %.20
+	br i1 %.21, label %.22, label %.23
+.22:
+	%.24 = call zeroext i1 @"same key None and None"(ptr %.first, ptr %.second)
+	ret i1 %.24
+.23:
 	ret i1 false
 }
 
@@ -266,17 +273,18 @@ define linkonce_odr hidden void @"release Rec<0>"(ptr %.first) #0 {
 }
 
 define linkonce_odr hidden void @"release Rec<0>?"(ptr %.first) #0 {
-	%.1 = load i8, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
-.6:
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
+	switch i8 %.3, label %.7 [ i8 0, label %.5 i8 1, label %.6 ]
+.7:
 	unreachable
-.4:
-	call void @"release Rec<0>"(ptr %.2)
-	br label %.3
 .5:
-	br label %.3
-.3:
+	call void @"release Rec<0>"(ptr %.first)
+	br label %.4
+.6:
+	br label %.4
+.4:
 	ret void
 }
 
@@ -294,15 +302,15 @@ define linkonce_odr hidden zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %.first, p
 	%.4 = icmp slt i64 %.3, 0
 	br i1 %.4, label %.5, label %.6
 .5:
-	%.8 = call ptr @fa_table_push(ptr %.first, i64 %.2, i64 24)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.8, ptr %.second, i64 24, i1 false)
+	%.8 = call ptr @fa_table_push(ptr %.first, i64 %.2, i64 16)
+	call void @llvm.memcpy.p0.p0.i64(ptr %.8, ptr %.second, i64 16, i1 false)
 	br label %.7
 .6:
 	%.9 = load ptr, ptr %.first
 	%.10 = getelementptr inbounds ptr, ptr %.9, i64 %.3
 	%.11 = load ptr, ptr %.10
 	call void @"release (Rec<0>, Rec<0>?)"(ptr %.11)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.11, ptr %.second, i64 24, i1 false)
+	call void @llvm.memcpy.p0.p0.i64(ptr %.11, ptr %.second, i64 16, i1 false)
 	br label %.7
 .7:
 	ret i1 %.4
@@ -327,31 +335,29 @@ define linkonce_odr hidden void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.seco
 }
 
 define linkonce_odr hidden void @"copy Rec<0> to Rec<0>?"(ptr %.first, ptr %.second) #0 {
-	store i8 0, ptr %.second
-	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
-	call void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.1)
+	call void @"copy Rec<0> to Rec<0>"(ptr %.first, ptr %.second)
 	ret void
 }
 
 define linkonce_odr hidden void @"copy None to Rec<0>?"(ptr %.first, ptr %.second) #0 {
-	store i8 1, ptr %.second
-	%.1 = getelementptr inbounds i8, ptr %.second, i64 8
+	store ptr null, ptr %.second
 	ret void
 }
 
 define linkonce_odr hidden void @"copy Rec<0>? to Rec<0>?"(ptr %.first, ptr %.second) #0 {
-	%.1 = load i8, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
-.6:
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
+	switch i8 %.3, label %.7 [ i8 0, label %.5 i8 1, label %.6 ]
+.7:
 	unreachable
-.4:
-	call void @"copy Rec<0> to Rec<0>?"(ptr %.2, ptr %.second)
-	br label %.3
 .5:
-	call void @"copy None to Rec<0>?"(ptr %.2, ptr %.second)
-	br label %.3
-.3:
+	call void @"copy Rec<0> to Rec<0>?"(ptr %.first, ptr %.second)
+	br label %.4
+.6:
+	call void @"copy None to Rec<0>?"(ptr %.first, ptr %.second)
+	br label %.4
+.4:
 	ret void
 }
 
@@ -365,7 +371,7 @@ define linkonce_odr hidden void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(p
 
 define linkonce_odr hidden void @"copy Map<Rec<0>, Rec<0>?> to Map<Rec<0>, Rec<0>?>"(ptr %.first, ptr %.second) #0 {
 	%".3" = alloca i64, align 8
-	call void @fa_table_copy(ptr %.first, ptr %.second, i64 24)
+	call void @fa_table_copy(ptr %.first, ptr %.second, i64 16)
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
 	store i64 0, ptr %".3"
@@ -394,30 +400,34 @@ define linkonce_odr hidden zeroext i1 @"equal None and None"(ptr %.first, ptr %.
 }
 
 define linkonce_odr hidden zeroext i1 @"equal Rec<0>? and Rec<0>?"(ptr %.first, ptr %.second) #0 {
-	%.1 = load i8, ptr %.first
-	%.2 = icmp eq i8 %.1, 0
-	%.3 = load i8, ptr %.second
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
 	%.4 = icmp eq i8 %.3, 0
-	%.5 = and i1 %.2, %.4
-	br i1 %.5, label %.6, label %.7
-.6:
-	%.8 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.9 = getelementptr inbounds i8, ptr %.second, i64 8
-	%.10 = call zeroext i1 @"equal Rec<0> and Rec<0>"(ptr %.8, ptr %.9)
-	ret i1 %.10
-.7:
-	%.11 = load i8, ptr %.first
-	%.12 = icmp eq i8 %.11, 1
-	%.13 = load i8, ptr %.second
-	%.14 = icmp eq i8 %.13, 1
-	%.15 = and i1 %.12, %.14
-	br i1 %.15, label %.16, label %.17
-.16:
-	%.18 = getelementptr inbounds i8, ptr %.first, i64 8
-	%.19 = getelementptr inbounds i8, ptr %.second, i64 8
-	%.20 = call zeroext i1 @"equal None and None"(ptr %.18, ptr %.19)
-	ret i1 %.20
-.17:
+	%.5 = load ptr, ptr %.second
+	%.6 = icmp eq ptr %.5, null
+	%.7 = zext i1 %.6 to i8
+	%.8 = icmp eq i8 %.7, 0
+	%.9 = and i1 %.4, %.8
+	br i1 %.9, label %.10, label %.11
+.10:
+	%.12 = call zeroext i1 @"equal Rec<0> and Rec<0>"(ptr %.first, ptr %.second)
+	ret i1 %.12
+.11:
+	%.13 = load ptr, ptr %.first
+	%.14 = icmp eq ptr %.13, null
+	%.15 = zext i1 %.14 to i8
+	%.16 = icmp eq i8 %.15, 1
+	%.17 = load ptr, ptr %.second
+	%.18 = icmp eq ptr %.17, null
+	%.19 = zext i1 %.18 to i8
+	%.20 = icmp eq i8 %.19, 1
+	%.21 = and i1 %.16, %.20
+	br i1 %.21, label %.22, label %.23
+.22:
+	%.24 = call zeroext i1 @"equal None and None"(ptr %.first, ptr %.second)
+	ret i1 %.24
+.23:
 	ret i1 false
 }
 
@@ -531,12 +541,12 @@ define hidden void @"fa.main"() #0 {
 	%".1" = alloca { ptr, i64, i64 }, align 8
 	%".5" = alloca i64, align 8
 	%"a" = alloca ptr, align 8
-	%"to_none" = alloca { ptr, { i8, [1 x i64] } }, align 8
+	%"to_none" = alloca { ptr, ptr }, align 8
 	%".19" = alloca { ptr, i64, i64, ptr }, align 8
 	%".20" = alloca { ptr, i64, i64 }, align 8
 	%".26" = alloca i64, align 8
 	%"b" = alloca ptr, align 8
-	%"to_a" = alloca { ptr, { i8, [1 x i64] } }, align 8
+	%"to_a" = alloca { ptr, ptr }, align 8
 	%".40" = alloca { ptr, i64, i64, ptr }, align 8
 	%".41" = alloca { ptr, i64, i64 }, align 8
 	%".49" = alloca i64, align 8
@@ -546,7 +556,7 @@ define hidden void @"fa.main"() #0 {
 	%".71" = alloca i64, align 8
 	%"second" = alloca ptr, align 8
 	%"same" = alloca i1, align 1
-	%".85" = alloca { i8, [1 x i64] }, align 8
+	%".85" = alloca ptr, align 8
 	%".87" = alloca { ptr, i64, i64, ptr }, align 8
 	%".88" = alloca { ptr, i64, i64 }, align 8
 	%".96" = alloca i64, align 8
@@ -556,7 +566,7 @@ define hidden void @"fa.main"() #0 {
 	%".110" = alloca { ptr, i64, i64 }, align 8
 	%".120" = alloca i64, align 8
 	%"count" = alloca i64, align 8
-	%.2 = call ptr @fa_allocate_items(i64 0, i64 24)
+	%.2 = call ptr @fa_allocate_items(i64 0, i64 16)
 	store ptr %.2, ptr %".1"
 	%.3 = getelementptr inbounds i8, ptr %".1", i64 8
 	store i64 0, ptr %.3
@@ -571,7 +581,7 @@ define hidden void @"fa.main"() #0 {
 	br i1 %.10, label %.7, label %.8
 .7:
 	%.11 = load ptr, ptr %".1"
-	%.12 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.11, i64 %.9
+	%.12 = getelementptr inbounds { ptr, ptr }, ptr %.11, i64 %.9
 	%.13 = call zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %"links", ptr %.12)
 	%.14 = add i64 %.9, 1
 	store i64 %.14, ptr %".5"
@@ -586,15 +596,15 @@ define hidden void @"fa.main"() #0 {
 	call void @"copy Map<Rec<0>, Rec<0>?> to Map<Rec<0>, Rec<0>?>"(ptr %"links", ptr %.17)
 	call void @"copy Rec<0> to Rec<0>"(ptr %"a", ptr %"to_none")
 	%.18 = getelementptr inbounds i8, ptr %"to_none", i64 8
-	store i8 1, ptr %.18
-	%.21 = call ptr @fa_allocate_items(i64 1, i64 24)
+	store ptr null, ptr %.18
+	%.21 = call ptr @fa_allocate_items(i64 1, i64 16)
 	store ptr %.21, ptr %".20"
 	%.22 = getelementptr inbounds i8, ptr %".20", i64 8
 	store i64 1, ptr %.22
 	%.23 = getelementptr inbounds i8, ptr %".20", i64 16
 	store i64 1, ptr %.23
 	%.24 = load ptr, ptr %".20"
-	%.25 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.24, i64 0
+	%.25 = getelementptr inbounds { ptr, ptr }, ptr %.24, i64 0
 	call void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %"to_none", ptr %.25)
 	call void @llvm.memset.p0.i64(ptr %".19", i8 0, i64 32, i1 false)
 	store i64 0, ptr %".26"
@@ -605,7 +615,7 @@ define hidden void @"fa.main"() #0 {
 	br i1 %.31, label %.28, label %.29
 .28:
 	%.32 = load ptr, ptr %".20"
-	%.33 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.32, i64 %.30
+	%.33 = getelementptr inbounds { ptr, ptr }, ptr %.32, i64 %.30
 	%.34 = call zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %".19", ptr %.33)
 	%.35 = add i64 %.30, 1
 	store i64 %.35, ptr %".26"
@@ -623,17 +633,17 @@ define hidden void @"fa.main"() #0 {
 	call void @"copy Rec<0> to Rec<0>"(ptr %"b", ptr %"to_a")
 	%.39 = getelementptr inbounds i8, ptr %"to_a", i64 8
 	call void @"copy Rec<0> to Rec<0>?"(ptr %"a", ptr %.39)
-	%.42 = call ptr @fa_allocate_items(i64 2, i64 24)
+	%.42 = call ptr @fa_allocate_items(i64 2, i64 16)
 	store ptr %.42, ptr %".41"
 	%.43 = getelementptr inbounds i8, ptr %".41", i64 8
 	store i64 2, ptr %.43
 	%.44 = getelementptr inbounds i8, ptr %".41", i64 16
 	store i64 2, ptr %.44
 	%.45 = load ptr, ptr %".41"
-	%.46 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.45, i64 0
+	%.46 = getelementptr inbounds { ptr, ptr }, ptr %.45, i64 0
 	call void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %"to_none", ptr %.46)
 	%.47 = load ptr, ptr %".41"
-	%.48 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.47, i64 1
+	%.48 = getelementptr inbounds { ptr, ptr }, ptr %.47, i64 1
 	call void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %"to_a", ptr %.48)
 	call void @llvm.memset.p0.i64(ptr %".40", i8 0, i64 32, i1 false)
 	store i64 0, ptr %".49"
@@ -644,7 +654,7 @@ define hidden void @"fa.main"() #0 {
 	br i1 %.54, label %.51, label %.52
 .51:
 	%.55 = load ptr, ptr %".41"
-	%.56 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.55, i64 %.53
+	%.56 = getelementptr inbounds { ptr, ptr }, ptr %.55, i64 %.53
 	%.57 = call zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %".40", ptr %.56)
 	%.58 = add i64 %.53, 1
 	store i64 %.58, ptr %".49"
@@ -659,17 +669,17 @@ define hidden void @"fa.main"() #0 {
 	store ptr @.2, ptr %.60
 	%.61 = getelementptr inbounds i8, ptr %.60, i64 8
 	call void @"copy Map<Rec<0>, Rec<0>?> to Map<Rec<0>, Rec<0>?>"(ptr %"links", ptr %.61)
-	%.64 = call ptr @fa_allocate_items(i64 2, i64 24)
+	%.64 = call ptr @fa_allocate_items(i64 2, i64 16)
 	store ptr %.64, ptr %".63"
 	%.65 = getelementptr inbounds i8, ptr %".63", i64 8
 	store i64 2, ptr %.65
 	%.66 = getelementptr inbounds i8, ptr %".63", i64 16
 	store i64 2, ptr %.66
 	%.67 = load ptr, ptr %".63"
-	%.68 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.67, i64 0
+	%.68 = getelementptr inbounds { ptr, ptr }, ptr %.67, i64 0
 	call void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %"to_a", ptr %.68)
 	%.69 = load ptr, ptr %".63"
-	%.70 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.69, i64 1
+	%.70 = getelementptr inbounds { ptr, ptr }, ptr %.69, i64 1
 	call void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %"to_none", ptr %.70)
 	call void @llvm.memset.p0.i64(ptr %".62", i8 0, i64 32, i1 false)
 	store i64 0, ptr %".71"
@@ -680,7 +690,7 @@ define hidden void @"fa.main"() #0 {
 	br i1 %.76, label %.73, label %.74
 .73:
 	%.77 = load ptr, ptr %".63"
-	%.78 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.77, i64 %.75
+	%.78 = getelementptr inbounds { ptr, ptr }, ptr %.77, i64 %.75
 	%.79 = call zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %".62", ptr %.78)
 	%.80 = add i64 %.75, 1
 	store i64 %.80, ptr %".71"
@@ -700,18 +710,18 @@ define hidden void @"fa.main"() #0 {
 	call void @"copy Rec<0> to Rec<0>?"(ptr %"b", ptr %".85")
 	%.86 = getelementptr inbounds i8, ptr %"to_none", i64 8
 	call void @"release Rec<0>?"(ptr %.86)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.86, ptr %".85", i64 16, i1 false)
-	%.89 = call ptr @fa_allocate_items(i64 2, i64 24)
+	call void @llvm.memcpy.p0.p0.i64(ptr %.86, ptr %".85", i64 8, i1 false)
+	%.89 = call ptr @fa_allocate_items(i64 2, i64 16)
 	store ptr %.89, ptr %".88"
 	%.90 = getelementptr inbounds i8, ptr %".88", i64 8
 	store i64 2, ptr %.90
 	%.91 = getelementptr inbounds i8, ptr %".88", i64 16
 	store i64 2, ptr %.91
 	%.92 = load ptr, ptr %".88"
-	%.93 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.92, i64 0
+	%.93 = getelementptr inbounds { ptr, ptr }, ptr %.92, i64 0
 	call void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %"to_none", ptr %.93)
 	%.94 = load ptr, ptr %".88"
-	%.95 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.94, i64 1
+	%.95 = getelementptr inbounds { ptr, ptr }, ptr %.94, i64 1
 	call void @"copy (Rec<0>, Rec<0>?) to (Rec<0>, Rec<0>?)"(ptr %"to_a", ptr %.95)
 	call void @llvm.memset.p0.i64(ptr %".87", i8 0, i64 32, i1 false)
 	store i64 0, ptr %".96"
@@ -722,7 +732,7 @@ define hidden void @"fa.main"() #0 {
 	br i1 %.101, label %.98, label %.99
 .98:
 	%.102 = load ptr, ptr %".88"
-	%.103 = getelementptr inbounds { ptr, { i8, [1 x i64] } }, ptr %.102, i64 %.100
+	%.103 = getelementptr inbounds { ptr, ptr }, ptr %.102, i64 %.100
 	%.104 = call zeroext i1 @"put Map<Rec<0>, Rec<0>?>"(ptr %".87", ptr %.103)
 	%.105 = add i64 %.100, 1
 	store i64 %.105, ptr %".96"

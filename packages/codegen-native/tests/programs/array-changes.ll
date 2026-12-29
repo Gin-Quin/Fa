@@ -22,35 +22,37 @@ define linkonce_odr hidden i32 @"order String"(ptr %.first, ptr %.second) #0 {
 }
 
 define linkonce_odr hidden void @"copy String? to String"(ptr %.first, ptr %.second) #0 {
-	%.1 = load i8, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
+	switch i8 %.3, label %.7 [ i8 0, label %.5 i8 1, label %.6 ]
+.7:
+	unreachable
+.5:
+	%.8 = load ptr, ptr %.first
+	%.9 = call ptr @fa_text_copy(ptr %.8)
+	store ptr %.9, ptr %.second
+	br label %.4
 .6:
 	unreachable
 .4:
-	%.7 = load ptr, ptr %.2
-	%.8 = call ptr @fa_text_copy(ptr %.7)
-	store ptr %.8, ptr %.second
-	br label %.3
-.5:
-	unreachable
-.3:
 	ret void
 }
 
 define linkonce_odr hidden void @"release String?"(ptr %.first) #0 {
-	%.1 = load i8, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
-.6:
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
+	switch i8 %.3, label %.7 [ i8 0, label %.5 i8 1, label %.6 ]
+.7:
 	unreachable
-.4:
-	%.7 = load ptr, ptr %.2
-	call void @fa_text_release(ptr %.7)
-	br label %.3
 .5:
-	br label %.3
-.3:
+	%.8 = load ptr, ptr %.first
+	call void @fa_text_release(ptr %.8)
+	br label %.4
+.6:
+	br label %.4
+.4:
 	ret void
 }
 
@@ -82,7 +84,7 @@ define hidden void @"fa.main"() #0 {
 	%"items" = alloca { ptr, i64, i64 }, align 8
 	%".6" = alloca ptr, align 8
 	%".14" = alloca ptr, align 8
-	%"last" = alloca { i8, [1 x i64] }, align 8
+	%"last" = alloca ptr, align 8
 	%"first" = alloca ptr, align 8
 	%"%0" = alloca i1, align 1
 	%"%1" = alloca ptr, align 8
@@ -118,51 +120,51 @@ define hidden void @"fa.main"() #0 {
 	%.22 = icmp eq i64 %.20, 0
 	br i1 %.22, label %.23, label %.24
 .23:
-	store i8 1, ptr %"last"
+	store ptr null, ptr %"last"
 	br label %.25
 .24:
 	%.26 = load ptr, ptr %"items"
 	%.27 = getelementptr inbounds ptr, ptr %.26, i64 %.21
 	%.28 = load ptr, ptr %.27
 	call void @llvm.memset.p0.i64(ptr %.27, i8 0, i64 8, i1 false)
-	store i8 0, ptr %"last"
-	%.29 = getelementptr inbounds i8, ptr %"last", i64 8
-	store ptr %.28, ptr %.29
-	%.30 = load ptr, ptr %.27
-	call void @fa_text_release(ptr %.30)
+	store ptr %.28, ptr %"last"
+	%.29 = load ptr, ptr %.27
+	call void @fa_text_release(ptr %.29)
 	call void @fa_array_close(ptr %"items", i64 %.21, i64 8)
 	br label %.25
 .25:
 	call void @fa_array_sort(ptr %"items", i64 8, ptr @"order String")
-	%.31 = load ptr, ptr %"items"
-	%.32 = getelementptr inbounds ptr, ptr %.31, i64 0
-	%.33 = load ptr, ptr %.32
-	call void @llvm.memset.p0.i64(ptr %.32, i8 0, i64 8, i1 false)
-	store ptr %.33, ptr %"first"
-	%.34 = load ptr, ptr %.32
-	call void @fa_text_release(ptr %.34)
+	%.30 = load ptr, ptr %"items"
+	%.31 = getelementptr inbounds ptr, ptr %.30, i64 0
+	%.32 = load ptr, ptr %.31
+	call void @llvm.memset.p0.i64(ptr %.31, i8 0, i64 8, i1 false)
+	store ptr %.32, ptr %"first"
+	%.33 = load ptr, ptr %.31
+	call void @fa_text_release(ptr %.33)
 	call void @fa_array_close(ptr %"items", i64 0, i64 8)
-	%.35 = load i8, ptr %"last"
-	%.36 = icmp eq i8 %.35, 0
-	store i1 %.36, ptr %"%0"
-	%.37 = load i1, ptr %"%0"
-	br i1 %.37, label %.38, label %.39
-.38:
-	call void @"copy String? to String"(ptr %"last", ptr %"%1")
-	%.41 = load ptr, ptr %"%1"
-	call void @fa_print_text(ptr %.41)
-	call void @fa_print_literal(ptr @.2, i64 1)
-	%.42 = load ptr, ptr %"first"
-	call void @fa_print_text(ptr %.42)
-	call void @fa_write_line(i1 zeroext false)
-	%.43 = load ptr, ptr %"%1"
-	call void @fa_text_release(ptr %.43)
-	br label %.40
+	%.34 = load ptr, ptr %"last"
+	%.35 = icmp eq ptr %.34, null
+	%.36 = zext i1 %.35 to i8
+	%.37 = icmp eq i8 %.36, 0
+	store i1 %.37, ptr %"%0"
+	%.38 = load i1, ptr %"%0"
+	br i1 %.38, label %.39, label %.40
 .39:
-	br label %.40
-.40:
-	%.44 = load ptr, ptr %"first"
+	call void @"copy String? to String"(ptr %"last", ptr %"%1")
+	%.42 = load ptr, ptr %"%1"
+	call void @fa_print_text(ptr %.42)
+	call void @fa_print_literal(ptr @.2, i64 1)
+	%.43 = load ptr, ptr %"first"
+	call void @fa_print_text(ptr %.43)
+	call void @fa_write_line(i1 zeroext false)
+	%.44 = load ptr, ptr %"%1"
 	call void @fa_text_release(ptr %.44)
+	br label %.41
+.40:
+	br label %.41
+.41:
+	%.45 = load ptr, ptr %"first"
+	call void @fa_text_release(ptr %.45)
 	call void @"release String?"(ptr %"last")
 	call void @"release Array<String>"(ptr %"items")
 	ret void

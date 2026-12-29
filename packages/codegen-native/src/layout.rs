@@ -31,6 +31,7 @@ impl Layout {
 			Type::Float32 => Self::scalar(Machine::Float),
 			Type::Float64 | Type::Percentage => Self::scalar(Machine::Double),
 			Type::Boolean => Self::scalar(BOOLEAN),
+			Type::Pointer => Self::scalar(Machine::Pointer),
 			Type::String | Type::BigInt | Type::Task(_) | Type::Observer => Self {
 				managed: true,
 				..Self::scalar(Machine::Pointer)
@@ -116,6 +117,12 @@ impl Layout {
 
 	/// The payload has the alignment of the union, and room for each alternative.
 	fn union(alternatives: &[Type]) -> Self {
+		if let Some(present) = nullable(alternatives) {
+			return Self {
+				scalar: None,
+				..Self::of(present)
+			};
+		}
 		let tag = Self::scalar(tag_type(alternatives));
 		let empty = Self {
 			size: 0,
@@ -158,6 +165,7 @@ pub fn stored(value_type: &Type) -> String {
 		Type::Tagged(member) => structure(member.data().into_iter()),
 		// The payload is an array of integers that have its alignment, so that LLVM leaves the
 		// same room before and after it. Each access gives the type of the alternative.
+		Type::Union(alternatives) if let Some(present) = nullable(alternatives) => stored(present),
 		Type::Union(alternatives) => {
 			let (tag, alignment) = (tag_type(alternatives), layout.alignment);
 			let count = layout.size / alignment - 1;
@@ -192,6 +200,25 @@ pub fn field_offset(fields: &[Field], index: usize) -> u64 {
 	start
 }
 
+/// The alternative of an optional type that starts with an address, which is never null: a null one
+/// is `none`, and the union has no tag.
+pub fn nullable(alternatives: &[Type]) -> Option<&Type> {
+	let [present, Type::None] = alternatives else {
+		return None;
+	};
+	let is_address = matches!(
+		present,
+		Type::String
+			| Type::BigInt
+			| Type::Pointer
+			| Type::Function(_)
+			| Type::Recursive(_)
+			| Type::Task(_)
+			| Type::Observer
+	);
+	is_address.then_some(present)
+}
+
 /// The type of the tag of a union: the position of the alternative that the value holds.
 pub fn tag_type(alternatives: &[Type]) -> Machine {
 	let last = alternatives.len() - 1;
@@ -200,7 +227,10 @@ pub fn tag_type(alternatives: &[Type]) -> Machine {
 
 /// The offset of the payload of a union. The tag stands before it.
 pub fn payload_offset(union: &Type) -> u64 {
-	Layout::of(union).alignment
+	match nullable(union.alternatives()) {
+		Some(_) => 0,
+		None => Layout::of(union).alignment,
+	}
 }
 
 /// The integers that a type stores: its values, those of its members or its sets of bits.

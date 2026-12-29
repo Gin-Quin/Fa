@@ -59,35 +59,37 @@ define linkonce_odr hidden void @"print None"(ptr %.first) #0 {
 }
 
 define linkonce_odr hidden void @"print BigInt?"(ptr %.first) #0 {
-	%.1 = load i8, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
-.6:
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
+	switch i8 %.3, label %.7 [ i8 0, label %.5 i8 1, label %.6 ]
+.7:
 	unreachable
-.4:
-	%.7 = load ptr, ptr %.2
-	call void @fa_print_big(ptr %.7)
-	br label %.3
 .5:
-	call void @"print None"(ptr %.2)
-	br label %.3
-.3:
+	%.8 = load ptr, ptr %.first
+	call void @fa_print_big(ptr %.8)
+	br label %.4
+.6:
+	call void @"print None"(ptr %.first)
+	br label %.4
+.4:
 	ret void
 }
 
 define linkonce_odr hidden void @"release BigInt?"(ptr %.first) #0 {
-	%.1 = load i8, ptr %.first
-	%.2 = getelementptr inbounds i8, ptr %.first, i64 8
-	switch i8 %.1, label %.6 [ i8 0, label %.4 i8 1, label %.5 ]
-.6:
+	%.1 = load ptr, ptr %.first
+	%.2 = icmp eq ptr %.1, null
+	%.3 = zext i1 %.2 to i8
+	switch i8 %.3, label %.7 [ i8 0, label %.5 i8 1, label %.6 ]
+.7:
 	unreachable
-.4:
-	%.7 = load ptr, ptr %.2
-	call void @fa_big_release(ptr %.7)
-	br label %.3
 .5:
-	br label %.3
-.3:
+	%.8 = load ptr, ptr %.first
+	call void @fa_big_release(ptr %.8)
+	br label %.4
+.6:
+	br label %.4
+.4:
 	ret void
 }
 
@@ -121,7 +123,7 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	%"difference" = alloca ptr, align 8
 	%"items" = alloca { ptr, i64, i64 }, align 8
 	%"before" = alloca i1, align 1
-	%"opposite" = alloca { i8, [1 x i64] }, align 8
+	%"opposite" = alloca ptr, align 8
 	%".18" = alloca i256, align 16
 	store ptr %.argument0, ptr %"value"
 	store i64 %.argument1, ptr %"small"
@@ -151,24 +153,22 @@ define hidden void @"fa.compute"(ptr %.argument0, i64 %.argument1) #0 {
 	%.17 = sext i64 %.16 to i256
 	store i256 %.17, ptr %".18"
 	%.19 = call ptr @fa_big_from_integer(ptr %".18")
-	store i8 0, ptr %"opposite"
-	%.20 = getelementptr inbounds i8, ptr %"opposite", i64 8
-	store ptr %.19, ptr %.20
-	%.21 = load ptr, ptr %"difference"
-	call void @fa_print_big(ptr %.21)
+	store ptr %.19, ptr %"opposite"
+	%.20 = load ptr, ptr %"difference"
+	call void @fa_print_big(ptr %.20)
 	call void @fa_print_literal(ptr @.2, i64 1)
 	call void @"print Array<BigInt>"(ptr %"items")
 	call void @fa_print_literal(ptr @.2, i64 1)
-	%.22 = load i1, ptr %"before"
-	%.23 = select i1 %.22, ptr @.6, ptr @.7
-	call void @fa_print_text(ptr %.23)
+	%.21 = load i1, ptr %"before"
+	%.22 = select i1 %.21, ptr @.6, ptr @.7
+	call void @fa_print_text(ptr %.22)
 	call void @fa_print_literal(ptr @.2, i64 1)
 	call void @"print BigInt?"(ptr %"opposite")
 	call void @fa_write_line(i1 zeroext false)
 	call void @"release BigInt?"(ptr %"opposite")
 	call void @"release Array<BigInt>"(ptr %"items")
-	%.24 = load ptr, ptr %"difference"
-	call void @fa_big_release(ptr %.24)
+	%.23 = load ptr, ptr %"difference"
+	call void @fa_big_release(ptr %.23)
 	ret void
 }
 

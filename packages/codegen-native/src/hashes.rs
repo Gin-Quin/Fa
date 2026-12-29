@@ -5,7 +5,7 @@ use fa_ir::{Range, Type};
 use crate::arrays::{POSITION, item_type};
 use crate::floats::is_float;
 use crate::integers::hull;
-use crate::layout::{Layout, Number, field_offset, integers, tag_type};
+use crate::layout::{Layout, Number, field_offset, integers};
 use crate::llvm::{Machine, Word};
 use crate::module::Writer;
 use crate::runtime::{self, WORD};
@@ -37,6 +37,7 @@ impl Writer<'_, '_> {
 		let value = self.load(machine, address);
 		match value_type {
 			Type::Boolean => Ok(self.result(WORD, format_args!("zext {value} to {WORD}"))),
+			Type::Pointer => Ok(self.result(WORD, format_args!("ptrtoint {value} to {WORD}"))),
 			Type::String => Ok(self.compute(&runtime::HASH_TEXT, &[value])),
 			Type::BigInt => Ok(self.compute(&runtime::HASH_BIG, &[value])),
 			_ if is_float(value_type) => Ok(self.hash_float(value)),
@@ -88,7 +89,7 @@ impl Writer<'_, '_> {
 		self.store(&Word::new(WORD, 0), &total);
 		match value_type {
 			Type::Union(alternatives) => {
-				let tag = self.load(tag_type(alternatives), address);
+				let tag = self.load_tag(value_type, address);
 				let tag = self.result(WORD, format_args!("zext {tag} to {WORD}"));
 				self.each_alternative(value_type, address, |writer, part, payload| {
 					// Integers of the two kinds can be equal.

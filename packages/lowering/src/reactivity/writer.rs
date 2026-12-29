@@ -96,7 +96,7 @@ impl<'a> Writer<'a> {
 			is_async: function.is_async,
 			locals: self.locals,
 			body,
-			platform: function.platform.clone(),
+			outside: function.outside.clone(),
 		};
 		written.order_locals(parameters);
 		written
@@ -328,6 +328,10 @@ impl<'a> Writer<'a> {
 				self.assign(&place, value);
 			}
 			written => self.statements.push(written),
+		}
+		if let Some(call) = statement.call() {
+			let code = self.code;
+			code.changed_by_c(call).for_each(|part| self.change(&part));
 		}
 		self.name(statement);
 	}

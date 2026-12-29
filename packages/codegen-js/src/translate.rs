@@ -2312,7 +2312,7 @@ pub(crate) fn test_kind(place: &Place, value_type: &Type, kind: Kind) -> Express
 			},
 			Expression::TagIdentifier(tag.into()),
 		),
-		Kind::Number => type_of("number"),
+		Kind::Number | Kind::Pointer => type_of("number"),
 		Kind::Wide => type_of("bigint"),
 		Kind::String => type_of("string"),
 		Kind::Selection => unreachable!("selections cannot appear in Fa unions"),
@@ -2481,6 +2481,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Type::Function(_)
 			| Type::Task(_)
 			| Type::Observer
+			| Type::Pointer
 			| Type::Fields(_)
 			| Type::Enumeration(_)
 			| Type::Float32
@@ -2508,6 +2509,7 @@ fn shown(value: Expression, value_type: &Type, context: TextContext<'_>) -> Expr
 			Type::Function(_) => branch(Kind::Function, Expression::String("<function>".into())),
 			Type::Task(_) => branch(Kind::Task, Expression::String("<Task>".into())),
 			Type::Observer => branch(Kind::Observer, Expression::String("<Subscription>".into())),
+			Type::Pointer => branch(Kind::Pointer, Expression::String("<pointer>".into())),
 			flags @ Type::Fields(paths) => branch(
 				flags.kind().unwrap(),
 				helper_call(

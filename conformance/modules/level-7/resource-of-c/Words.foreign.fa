@@ -1,0 +1,48 @@
+-- A list of words in the memory of C, which its type releases.
+use c = std.c
+
+type Node = CStruct {
+	text: CString
+	next: Pointer<Node>?
+}
+
+function allocate: (size: c.SizeT) => Pointer<Node> = @extern("malloc")
+function duplicate: (text: CString) => CString = @extern("strdup")
+function release: (block: Pointer<Void>?) => Void = @extern("free")
+
+export type = {
+	name: String
+	#first: Pointer<Node>?
+
+	function named = (name: String): Self => {
+		return Self { name, #first = none }
+	}
+
+	function add = (self, word: String) mutates self => {
+		let node = allocate(16)
+		node.write({ text = duplicate(word), next = self.#first })
+		self.#first = node
+	}
+
+	function toArray = (self): Array<String> => {
+		mutable words: Array<String> = []
+		mutable current = self.#first
+		while current is not none {
+			let node = current.read()
+			words.push(node.text.toString())
+			current = node.next
+		}
+		return words
+	}
+
+	function destroy = (self) => {
+		mutable current = self.#first
+		while current is not none {
+			let node = current.read()
+			release(node.text)
+			release(current)
+			current = node.next
+		}
+		console.log("released", self.name)
+	}
+}

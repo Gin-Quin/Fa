@@ -69,7 +69,11 @@ impl Types {
 	fn crosses_inside(&self, ty: Type) -> bool {
 		!self.visits_type([ty], false, |part| match part {
 			Type::Function(_) => true,
-			Type::Task(_) | Type::Subscription | Type::Tagged(_) | Type::Table(_) => true,
+			Type::Pointer(_)
+			| Type::Task(_)
+			| Type::Subscription
+			| Type::Tagged(_)
+			| Type::Table(_) => true,
 			Type::Object(_) => self.is_element(part),
 			Type::Union(id) => {
 				let values = self.alternatives(id).iter();

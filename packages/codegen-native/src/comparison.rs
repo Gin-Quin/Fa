@@ -159,7 +159,9 @@ impl Writer<'_, '_> {
 			return Ok(self.result(BOOLEAN, test));
 		}
 		match types {
-			[Type::Boolean, Type::Boolean] => Ok(self.compare_words(operator, false, &sides)),
+			[Type::Boolean, Type::Boolean] | [Type::Pointer, Type::Pointer] => {
+				Ok(self.compare_words(operator, false, &sides))
+			}
 			[Type::String, Type::String] => Ok(self.compare_texts(operator, &sides)),
 			[Type::BigInt, Type::BigInt] => {
 				Ok(self.compare_order(operator, &runtime::BIG_ORDER, &sides))

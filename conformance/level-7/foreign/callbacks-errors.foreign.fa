@@ -1,0 +1,44 @@
+-- A function that C can't call.
+use c = std.c
+
+type Failure = Errors { Failed }
+
+function sort: (
+	base: Pointer<Void>
+	count: c.SizeT
+	size: c.SizeT
+	compare: (a: Pointer<Void>, b: Pointer<Void>) => c.Int
+) => Void mutates base = @extern("qsort")
+function each: (code: (state: Pointer<Void>?) => Void, state: Pointer<Void>?) => Void = @extern(
+	"each"
+)
+
+mutable factor: c.Int = 1
+mutable numbers: Array<Int32> = [2, 7, 4]
+
+function scaled = (value: Int32): Int32 => if value < 0 { -factor } else { factor }
+function byFactor = (a: Pointer<Int32>, _b: Pointer<Int32>): c.Int => scaled(a.read())
+function change = (_a: Pointer<Int32>, _b: Pointer<Int32>): c.Int mutates factor => {
+	factor = 2
+	return 1
+}
+function fail = (_a: Pointer<Int32>, _b: Pointer<Int32>): c.Int throws Failure => {
+	throw Failure.Failed
+}
+function present = (_state: Pointer<Int32>): Void => {}
+
+sort(numbers, 3, 4, byFactor) -- error: FFI006
+sort(numbers, 3, 4, change)   -- error: EFF004
+sort(numbers, 3, 4, fail)     -- error: E-TYPE-1
+each(present, none)           -- error: E-TYPE-1
+let sorter = sort             -- error: FFI006
+
+function apply = (code: (a: Pointer<Int32>, b: Pointer<Int32>) => c.Int, sign: c.Int): Void => {
+	mutable others: Array<Int32> = [2, 7, 4]
+	sort(others, 3, 4, code)                                             -- error: FFI006
+	sort(others, 3, 4, (_a: Pointer<Int32>, _b: Pointer<Int32>) => sign) -- error: FFI006
+}
+for sign in 1..2 {
+	sort(numbers, 3, 4, (_a, _b) => sign)   -- error: FFI006
+	sort(numbers, 3, 4, (_a, _b) => factor) -- error: FFI006
+}

@@ -249,7 +249,10 @@ impl Package {
 		self.codebase
 			.files
 			.iter()
-			.find(|file| file.root == Root::Library && file.kind == FileKind::Module)
+			.find(|file| {
+				file.root == Root::Library
+					&& matches!(file.kind, FileKind::Module | FileKind::Foreign)
+			})
 			.map(|file| file.path.as_str())
 	}
 
@@ -304,9 +307,20 @@ impl Package {
 		}
 		codebase.renderer.clone_from(&self.config.renderer);
 		let settings = std::iter::once(&self.config.settings).chain(&self.libraries.settings);
-		Project::load_from(codebase, entry, settings.cloned().collect(), |file| {
-			self.libraries.directories[file.package].join(&file.path)
+		let settings: Vec<_> = settings.cloned().collect();
+		let directories = &self.libraries.directories;
+		let mut linked = fa_ir::Libraries::default();
+		for (settings, directory) in settings.iter().zip(directories) {
+			let list = |name| settings.object("build").and_then(|build| build.list(name));
+			linked.names.extend(list("link").unwrap_or_default());
+			let folders = list("libraryPaths").unwrap_or_default().into_iter();
+			let folders = folders.map(|path| directory.join(path).to_string_lossy().into_owned());
+			linked.folders.extend(folders);
+		}
+		Project::load_from(codebase, entry, settings, |file| {
+			directories[file.package].join(&file.path)
 		})
+		.map(|project| project.linking(linked))
 		.map_err(|error| format!("cannot read {path}: {error}"))
 	}
 }

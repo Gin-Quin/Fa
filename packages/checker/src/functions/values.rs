@@ -167,6 +167,8 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|parameter| parameter.value_type)
 			.collect::<Option<_>>()?;
+		self.check_function_value(index, span)?;
+		let signature = self.functions[index].signature.as_ref()?;
 		let contract = signature.contract.clone();
 		let is_async = signature.start.is_async;
 		let prints_arguments = signature.forward.as_ref().is_some_and(
@@ -201,6 +203,10 @@ impl<'tree> Checker<'tree> {
 				"A function has no text. Call it and print its result",
 			),
 			(Kind::Subscription, "A subscription has no text"),
+			(
+				Kind::Pointer,
+				"A pointer has no text. Read what it designates",
+			),
 		];
 		let ty = value.value_type();
 		let is_element = |&member: &Type| self.types.is_element(member);
@@ -657,7 +663,7 @@ impl<'tree> Checker<'tree> {
 			parameter_count,
 			result,
 			body,
-			platform: None,
+			outside: None,
 		}));
 		id
 	}

@@ -1,0 +1,50 @@
+-- What C changes tells the observers of the place.
+use c = std.c
+
+function fill: (
+	target: Pointer<Void>
+	byte: c.Int
+	size: c.SizeT
+) => Pointer<Void> mutates target = @extern("memset")
+
+type Size = CStruct { width: c.Int, height: c.Int }
+type Box = { state size: Size, name: String }
+
+state count: Int32 = 1
+derived twice = Int64(count) * 2
+console.log(count, twice)
+fill(count, 0, 4)
+console.log(count, twice)
+
+state items: Array<Int32> = [3, 1]
+state size: Size = { width = 3, height = 4 }
+mutable box: Box = { size = { width = 5, height = 6 }, name = "box" }
+derived text = items.toString()
+derived area = Int64(size.width) * Int64(size.height)
+derived around = Int64(box.size.width) + Int64(box.size.height)
+watch {
+	console.log("items", items)
+}
+watch {
+	console.log("sizes", size, box.size.width)
+}
+
+function clear = (size: Size) mutates size => {
+	fill(size, 0, 4)
+}
+
+export function = () mutates items, size, box => {
+	fill(items, 0, 4)
+	clear(size)
+	console.log(text, area, around)
+	clear(box.size)
+	console.log(text, area, around)
+}
+-- prints: 1 2
+-- prints: 0 0
+-- prints: items [3, 1]
+-- prints: sizes { width = 3, height = 4 } 5
+-- prints: [0, 1] 0 11
+-- prints: [0, 1] 0 6
+-- prints: items [0, 1]
+-- prints: sizes { width = 0, height = 4 } 0

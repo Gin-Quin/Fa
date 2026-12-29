@@ -235,6 +235,9 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 
 	fn validate(&mut self) {
 		self.signature();
+		if self.function.foreign().is_some() {
+			return;
+		}
 		let mut steps = walk(&self.function.body).peekable();
 		while let Some(step) = steps.next() {
 			match step {

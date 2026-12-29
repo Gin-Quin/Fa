@@ -5,7 +5,9 @@ use fa_parser::{Name, SourceSpan};
 
 use super::{Renderer, exports};
 use crate::check::{Checker, checked_body};
-use crate::checked::{Block, ExpressionKind, FunctionType, Platform, PlatformFile, Target, Type};
+use crate::checked::{
+	Block, ExpressionKind, FunctionType, Outside, Platform, PlatformFile, Target, Type,
+};
 use crate::codes;
 use crate::entry::Role;
 use crate::scopes::{Body, ReturnRule};
@@ -113,10 +115,10 @@ impl<'tree> Checker<'tree> {
 		let function = self.generated_function("platform", span, count, Type::Void, body);
 		let entry = self.functions.get_mut(function.0 as usize);
 		if let Some(checked) = entry.and_then(|entry| entry.checked.as_mut()) {
-			checked.platform = Some(Platform {
+			checked.outside = Some(Outside::Platform(Platform {
 				file: read,
 				name: name.to_owned(),
-			});
+			}));
 		}
 		let ty = self.add_signature(FunctionType {
 			parameters: parameters.to_vec(),

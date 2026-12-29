@@ -103,7 +103,7 @@ pub struct FolderId(pub u32);
 impl FileKind {
 	/// Whether the file belongs to the modules of its package: it has one export.
 	pub fn is_module(self) -> bool {
-		matches!(self, Self::Module | Self::Implementation)
+		matches!(self, Self::Module | Self::Foreign | Self::Implementation)
 	}
 
 	/// Whether the other files of its package, and those that depend on it, can need it.

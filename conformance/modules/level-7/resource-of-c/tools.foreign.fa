@@ -1,0 +1,20 @@
+use c = std.c
+use pick = folder.pick
+
+export namespace = {
+	function release: (block: Pointer<Void>?) => Void = @extern("free")
+	function reserve: (count: c.SizeT, size: c.SizeT) => Pointer<Int32> = @extern("calloc")
+
+	function largest = (): Int32 => {
+		let blocks = [reserve(1, 4), reserve(1, 4)]
+		for block, index in blocks {
+			block.write(if index == 0 { 5 } else { 3 })
+		}
+		let chosen = pick(blocks, (a, b) => a.read() > b.read())
+		let value = if chosen is none { -1 } else { chosen.read() }
+		for block in blocks {
+			release(block)
+		}
+		return value
+	}
+}

@@ -55,6 +55,7 @@ impl Writer<'_, '_> {
 			Type::Boolean => self.print_choice(&value, "true", "false"),
 			Type::Task(_) => self.print_literal("<Task>"),
 			Type::Observer => self.print_literal("<Subscription>"),
+			Type::Pointer => self.print_literal("<pointer>"),
 			Type::Enumeration(members) => self.print_member(members, &value),
 			Type::Fields(paths) => {
 				let range = integers(value_type).expect("stored as an integer");

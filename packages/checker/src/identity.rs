@@ -142,6 +142,7 @@ impl Types {
 				let task = self.task(id);
 				identity(("task", parts(&[task.result, task.errors])))
 			}
+			Type::Pointer(id) => identity(("pointer", part(self.pointer_target(id)))),
 			scalar => identity(("scalar", scalar)),
 		}
 	}
@@ -175,6 +176,7 @@ impl Types {
 			| (Type::Table(_), Type::Table(_))
 			| (Type::Fields(_), Type::Fields(_))
 			| (Type::Task(_), Type::Task(_))
+			| (Type::Pointer(_), Type::Pointer(_))
 			| (Type::Function(_), Type::Function(_)) => self.identity(first).cmp(&self.identity(second)),
 			_ => first.cmp(&second),
 		}

@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use fa_ir::{BigInt, Function, FunctionId, Location, ModuleId, Program, Type};
 
 use crate::convention::Convention;
-use crate::layout::{Layout, stored, tag_type};
+use crate::layout::{Layout, nullable, stored, tag_type};
 use crate::llvm::{Code, Machine, Word, escaped, list, quoted};
 use crate::runtime::{self, extension};
 use crate::type_functions::TypeFunction;
@@ -33,6 +33,8 @@ pub struct Module<'a> {
 	/// The addresses of the functions of types.
 	type_functions: HashMap<TypeFunction, Word>,
 	module_values: HashSet<ModuleId>,
+	/// The functions that C can call.
+	callbacks: HashSet<FunctionId>,
 	/// The number of places of constants.
 	static_places: usize,
 	has_coroutines: bool,
@@ -49,6 +51,7 @@ impl<'a> Module<'a> {
 			declarations: BTreeMap::new(),
 			type_functions: HashMap::new(),
 			module_values: HashSet::new(),
+			callbacks: HashSet::new(),
 			static_places: 0,
 			has_coroutines: false,
 		}
@@ -77,6 +80,16 @@ impl<'a> Module<'a> {
 			self.declarations.entry(symbol).or_insert_with(declaration);
 		}
 		convention
+	}
+
+	/// Declares a function of C. Each call gives its own types.
+	pub fn declare_symbol(&mut self, symbol: &str, declaration: String) {
+		(self.declarations.entry(symbol.to_owned())).or_insert(declaration);
+	}
+
+	/// Whether the unit still needs the function that C calls to reach this one.
+	pub fn adds_callback(&mut self, function: FunctionId) -> bool {
+		self.callbacks.insert(function)
 	}
 
 	/// The place of a module value, which the entry fills.
@@ -173,6 +186,10 @@ impl<'a> Module<'a> {
 	pub fn none(&mut self, value_type: &Type) -> Word {
 		let layout = Layout::of(value_type);
 		let alternatives = value_type.alternatives();
+		if nullable(alternatives).is_some() {
+			let (size, alignment) = (layout.size, layout.alignment);
+			return self.constant(format!("[{size} x i8] zeroinitializer, align {alignment}"));
+		}
 		let position = alternatives.iter().position(|part| *part == Type::None);
 		let tag = Word::new(tag_type(alternatives), position.expect("an optional type"));
 		let rest = (layout.size).saturating_sub(Layout::scalar(tag.machine).size);

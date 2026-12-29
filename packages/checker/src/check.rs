@@ -69,6 +69,7 @@ pub struct Checker<'tree> {
 	/// The code of the derived values and of the properties, checked once all bodies are.
 	pub(crate) computations: Vec<Computation>,
 	pub(crate) components: Components<'tree>,
+	pub(crate) foreign: crate::functions::foreign::Instances,
 	pub(crate) derived: derived::Functions,
 	/// The names in the code of functions and of observers, once something needs them.
 	pub(crate) function_names: OnceCell<HashMap<&'tree str, crate::function_names::NamedBy>>,
@@ -135,7 +136,7 @@ const PRELUDE: &[(u8, &str)] = &[
 	(6, "Subscription"),
 	(
 		7,
-		"CArray CStruct Columnar GrowingColumnar GrowingPool Pool",
+		"CArray CString CStruct Columnar GrowingColumnar GrowingPool Pointer Pool",
 	),
 ];
 
@@ -479,6 +480,7 @@ impl<'tree> Checker<'tree> {
 			shared: Vec::new(),
 			computations: Vec::new(),
 			components: Components::default(),
+			foreign: Default::default(),
 			derived: derived::Functions::default(),
 			function_names: OnceCell::new(),
 			changing_unwritten: OnceCell::new(),
@@ -539,6 +541,7 @@ impl<'tree> Checker<'tree> {
 		let executable = self.finish_functions();
 		self.check_exclusive_calls();
 		self.check_shared();
+		self.check_callbacks();
 		self.check_computations();
 		// Only the whole program knows the order of its start.
 		let entry = entry.and_then(|entry| match self.revision.is_part {
@@ -824,6 +827,10 @@ impl<'tree> Checker<'tree> {
 
 	/// Reports a name that is neither a local nor a function.
 	pub fn unknown_name(&mut self, body: &Body<'tree>, name: &str, span: SourceSpan) {
+		if name == syntax::EXTERN {
+			let message = "Declare a function of C at the top of a file, in a type or in a namespace, with its name in plain text: `function close: (handle: c.Int) => c.Int = @extern(\"close\")`";
+			return self.error(codes::FOREIGN_DECLARATION, message, span);
+		}
 		if self.modules.refused(name) {
 			return;
 		}
@@ -1068,6 +1075,9 @@ impl<'tree> Checker<'tree> {
 			if name == "Tuple" {
 				return self.tuple_type(arguments, span);
 			}
+			if name == "Pointer" {
+				return self.nested(span, 1, |checker| checker.pointer_type(arguments, span));
+			}
 			if name == "Optional" || ArrayStorage::named(name).is_some() {
 				self.error(
 					codes::UNKNOWN_TYPE,
@@ -1237,6 +1247,8 @@ impl<'tree> Checker<'tree> {
 			"Void" => Some(Type::Void),
 			"Never" => Some(Type::Never),
 			"Subscription" => Some(self.subscription()),
+			"Pointer" => self.pointer_type(&[], span),
+			"CString" => self.c_string(span),
 			_ => {
 				if self.modules.in_configuration()
 					&& let Some(ty) = self.configuration_type(name)
@@ -1334,6 +1346,7 @@ impl<'tree> Checker<'tree> {
 					{
 						!self.types.distinguish_objects(a, b)
 					}
+					(Type::Pointer(_), other) | (other, Type::Pointer(_)) => other != Type::None,
 					_ => self.types.holds(first, other) || self.types.holds(other, first),
 				})
 			else {
@@ -1351,6 +1364,9 @@ impl<'tree> Checker<'tree> {
 				(Type::Integer(_), Type::Integer(_)) => "their ranges overlap",
 				(Type::Function(_), Type::Function(_)) => "both are functions",
 				(Type::Task(_), Type::Task(_)) => "both are tasks",
+				(Type::Pointer(_), _) | (_, Type::Pointer(_)) => {
+					"a pointer can only be itself or `none`"
+				}
 				_ => "both are numbers",
 			};
 			let message = format!(

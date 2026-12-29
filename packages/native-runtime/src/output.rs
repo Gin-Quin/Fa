@@ -179,6 +179,14 @@ pub(crate) fn flush() {
 	}
 }
 
+/// Before a call of C, which can write too, or end the process.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_flush() {
+	if WAITING.with(|waiting| !waiting.is_empty()) {
+		flush();
+	}
+}
+
 /// The same for a program that already ends with another status.
 pub(crate) fn flush_or_forget() -> bool {
 	WAITING.with(|waiting| {

@@ -1,0 +1,12 @@
+-- An ordinary file reaches no pointer, by any name.
+use memory = folder.memory
+
+let block = memory.Block.hidden()
+console.log(block.size)
+console.log(block.first() == block.first())
+let open = memory.open()                               -- error: FFI002
+let start = memory.allocate(4)                         -- error: FFI001
+memory.absolute(3)                                     -- error: FFI001
+memory.given((pointer) => console.log(pointer.read())) -- error: FFI002
+let allocate = memory.allocate                         -- error: FFI001
+let absolute = memory.absolute                         -- error: FFI001

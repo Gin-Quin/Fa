@@ -162,6 +162,7 @@ impl<'text> Parser<'text> {
 			functions,
 			entry,
 			tests,
+			libraries: Libraries::default(),
 		})
 	}
 
@@ -198,7 +199,14 @@ impl<'text> Parser<'text> {
 		self.require(":")?;
 		let result = self.value_type()?;
 		let errors = self.errors()?;
-		let body = self.block(0)?;
+		let outside = match self.consume("foreign") {
+			true => Some(Outside::Foreign(self.foreign()?)),
+			false => None,
+		};
+		let body = match &outside {
+			Some(_) => Block::default(),
+			None => self.block(0)?,
+		};
 		let locals = std::mem::take(&mut self.declarations);
 		Ok(Function {
 			name,
@@ -209,8 +217,46 @@ impl<'text> Parser<'text> {
 			is_async,
 			locals,
 			body,
-			platform: None,
+			outside,
 		})
+	}
+
+	fn foreign(&mut self) -> Parsed<Foreign> {
+		let word = self.take();
+		let code = match word.text {
+			"symbol" => ForeignCode::Symbol(self.take().text.to_owned()),
+			"read" => ForeignCode::Read,
+			"write" => ForeignCode::Write,
+			"offset" => {
+				self.require("<")?;
+				let item = self.value_type()?;
+				self.require(">")?;
+				ForeignCode::Offset(item)
+			}
+			"copy" => ForeignCode::Copy,
+			"text" => ForeignCode::Text,
+			_ => return Err(word.expected("the code of a foreign function")),
+		};
+		self.require("(")?;
+		let mut arguments = Vec::new();
+		while !self.consume(")") {
+			if !arguments.is_empty() {
+				self.require(",")?;
+			}
+			let word = self.take();
+			arguments.push(match word.text {
+				"value" => Passing::Value,
+				"address" => Passing::Address,
+				"items" => Passing::Items,
+				"text" => Passing::Text,
+				"code" => {
+					let name = self.function_name()?;
+					Passing::Code(self.function_reference(name, "function")?)
+				}
+				_ => return Err(word.expected("how an argument reaches C")),
+			});
+		}
+		Ok(Foreign { code, arguments })
 	}
 
 	// Read past entire types so that a field name never declares a local. Keep the type
@@ -445,6 +491,7 @@ impl<'text> Parser<'text> {
 			"BigInt" => Ok(Type::BigInt),
 			"Observer" => Ok(Type::Observer),
 			"Source" => Ok(Type::Source),
+			"Pointer" => Ok(Type::Pointer),
 			"Percentage" => Ok(Type::Percentage),
 			"Boolean" => Ok(Type::Boolean),
 			"String" => Ok(Type::String),

@@ -21,6 +21,7 @@ pub(crate) enum Portable {
 	Union(Vec<Self>),
 	/// Its result and its errors.
 	Task(Box<(Self, Self)>),
+	Pointer(Box<Self>),
 }
 
 impl Checker<'_> {
@@ -65,6 +66,9 @@ impl Checker<'_> {
 				let parts = (self.portable(task.result)?, self.portable(task.errors)?);
 				Portable::Task(Box::new(parts))
 			}
+			Type::Pointer(id) => {
+				Portable::Pointer(Box::new(self.portable(types.pointer_target(id))?))
+			}
 			Type::Array(_) | Type::Fields(_) | Type::Function(_) => return None,
 			plain => Portable::Plain(plain),
 		})
@@ -102,6 +106,10 @@ impl Checker<'_> {
 			Portable::Task(parts) => {
 				let (result, errors) = (self.install(&parts.0)?, self.install(&parts.1)?);
 				self.types.task_type(result, errors)
+			}
+			Portable::Pointer(target) => {
+				let target = self.install(target)?;
+				self.types.pointer(target)
 			}
 		})
 	}

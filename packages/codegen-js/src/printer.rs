@@ -16,7 +16,7 @@ use crate::tree::{
 	Callee, Duration, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read,
 	Source, Statement, TemplatePart, inline_data,
 };
-use crate::{Host, observers, page, tasks};
+use crate::{Host, foreign, observers, page, tasks};
 
 /// The precedence levels of the operators the output uses, from the loosest.
 const CONDITIONAL: u8 = 1;
@@ -79,7 +79,7 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 		child_equality: helpers::name(Helper::TreeEqual),
 		exact_copies: false,
 	};
-	let mut sections = Vec::new();
+	let mut sections = Vec::from_iter(foreign::start(program));
 	if !program.modules.is_empty() {
 		sections.push("const $modules = [];\n".to_string());
 	}
@@ -476,6 +476,9 @@ impl<'program> Printer<'program> {
 		if let Some(text) = page::function(self.program, name, source) {
 			return self.output.push_str(&text);
 		}
+		if let Some(text) = foreign::function(self.program, self.names, function.id) {
+			return self.output.push_str(&text);
+		}
 		self.enter(function);
 		let parameters: Vec<&str> = (0..self.program.function(function.id).parameter_count)
 			.map(|index| self.names.local(function.id, LocalId(index as u32)))
@@ -701,12 +704,7 @@ impl<'program> Printer<'program> {
 					}
 					fa_ir::PathStep::Shared { name, .. } => {
 						// Every participating tag carries an inline object.
-						if name.starts_with('#') {
-							text.push_str(&format!("[{}]", quoted(name)));
-						} else {
-							text.push('.');
-							text.push_str(name);
-						}
+						text.push_str(&member(name));
 					}
 					fa_ir::PathStep::View(bounds) => {
 						self.uses_views.set(true);
@@ -2409,7 +2407,15 @@ fn tree_pair<'program, Target: PartialEq>(
 	})
 }
 
-fn property(name: &str, value: String) -> String {
+/// The access to a field with a name.
+pub fn member(name: &str) -> String {
+	match name.starts_with('#') {
+		true => format!("[{}]", quoted(name)),
+		false => format!(".{name}"),
+	}
+}
+
+pub fn property(name: &str, value: String) -> String {
 	if name.starts_with('#') {
 		return format!("{}: {value}", quoted(name));
 	}

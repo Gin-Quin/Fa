@@ -154,6 +154,9 @@ pub const TEXT_RELEASE: Function = function("fa_text_release", None, &[POINTER])
 pub const TEXT_CONCATENATE: Function =
 	function("fa_text_concatenate", Some(POINTER), &[POINTER, POINTER]);
 pub const TEXT_APPEND: Function = function("fa_text_append", None, &[POINTER, POINTER]);
+/// The bytes of a string and a zero, which the caller releases.
+pub const TEXT_TO_C: Function = function("fa_text_to_c", Some(POINTER), &[POINTER]);
+pub const TEXT_FROM_C: Function = function("fa_text_from_c", Some(POINTER), &[POINTER]);
 pub const TEXT_EQUAL: Function = function("fa_text_equal", Some(BOOLEAN), &[POINTER, POINTER]);
 pub const TEXT_ORDER: Function = function(
 	"fa_text_order",
@@ -226,6 +229,7 @@ pub const PRINT_FLOAT: Function = function("fa_print_float", None, &[FLOAT]);
 pub const PRINT_SINGLE: Function = function("fa_print_single", None, &[FLOAT]);
 pub const PRINT_PERCENTAGE: Function = function("fa_print_percentage", None, &[FLOAT]);
 pub const PRINTED_TEXT: Function = function("fa_printed_text", Some(POINTER), &[]);
+pub const FLUSH: Function = function("fa_flush", None, &[]);
 pub const WRITE_LINE: Function = function("fa_write_line", None, &[BOOLEAN]);
 
 pub const POWER: Function = function("fa_power", None, &[POINTER; 3]);

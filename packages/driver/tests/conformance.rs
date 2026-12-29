@@ -95,17 +95,19 @@ fn check_execution(
 		return Err("the program announces an error and compiles".to_string());
 	}
 
-	let mut output = Vec::new();
-	let mut errors = Vec::new();
-	let exit = interpret(program, &mut output, &mut errors);
-	let run = Run {
-		standard_output: String::from_utf8_lossy(&output).into_owned(),
-		standard_error: String::from_utf8_lossy(&errors).into_owned(),
-		exit: Some(exit),
-	};
-	expected
-		.compare(&run)
-		.map_err(|message| format!("interpreter: {message}\n{program}"))?;
+	if !program.calls_c() {
+		let mut output = Vec::new();
+		let mut errors = Vec::new();
+		let exit = interpret(program, &mut output, &mut errors);
+		let run = Run {
+			standard_output: String::from_utf8_lossy(&output).into_owned(),
+			standard_error: String::from_utf8_lossy(&errors).into_owned(),
+			exit: Some(exit),
+		};
+		expected
+			.compare(&run)
+			.map_err(|message| format!("interpreter: {message}\n{program}"))?;
+	}
 	match target {
 		Target::Bun | Target::Web => run_javascript(path, program, expected),
 		Target::Native => run_native(program, expected),

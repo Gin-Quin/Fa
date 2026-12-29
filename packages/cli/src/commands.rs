@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use fa_driver::{InternalError, Session, SourceMap, Target, render_diagnostics};
+use fa_driver::{InternalError, Program, Session, SourceMap, Target, render_diagnostics};
 
 use crate::arguments::{Command, HELP, Selection};
 use executable::Executable;
@@ -108,6 +108,7 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 				return Err(Failure::Message(message.to_owned()));
 			}
 			let program = sources::runnable(session, Selection::File(file), settings)?;
+			interpretable(&program)?;
 			return Ok(fa_driver::interpret_with_arguments(
 				&program,
 				&arguments,
@@ -117,6 +118,15 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		}
 	}
 	Ok(0)
+}
+
+/// The interpreter has no C.
+fn interpretable(program: &Program) -> Result<(), Failure> {
+	if program.calls_c() {
+		let message = "the interpreter can't call C: use `fa run`";
+		return Err(Failure::Message(message.to_owned()));
+	}
+	Ok(())
 }
 
 fn read(file: &str) -> Result<String, Failure> {

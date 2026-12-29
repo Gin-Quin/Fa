@@ -6,7 +6,6 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 use core::cmp::Ordering;
-use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 use core::slice;
 
@@ -58,12 +57,11 @@ struct Function {
 /// an observer never has.
 type FunctionCode = unsafe extern "C" fn(*mut Environment, *mut u8, *mut u8) -> *mut u8;
 
-/// `Function<(): Void>?`, as generated code stores it.
+/// `Function<(): Void>?`, as generated code stores it: a null address is `none`.
 #[repr(C)]
 struct GivenCleanup {
-	/// Zero for a function.
-	tag: u8,
-	function: MaybeUninit<Function>,
+	code: Option<FunctionCode>,
+	environment: *mut Environment,
 }
 
 /// What the program gave to an observer, and what its last run left.
@@ -173,14 +171,13 @@ impl Code {
 	/// Runs a `watch` block, and keeps its cleanup function.
 	fn watch(&self, block: &Function) {
 		let mut cleanup = GivenCleanup {
-			tag: 1,
-			function: MaybeUninit::uninit(),
+			code: None,
+			environment: null_mut(),
 		};
 		self.call(block, (&raw mut cleanup).cast());
-		self.cleanup.set((cleanup.tag == 0).then(|| {
-			// SAFETY: the tag says that the block wrote a function, which nobody else owns.
-			unsafe { cleanup.function.assume_init() }
-		}));
+		let environment = cleanup.environment;
+		let cleanup = cleanup.code.map(|code| Function { code, environment });
+		self.cleanup.set(cleanup);
 	}
 
 	/// Computes a derived value. The answer is whether it changed.

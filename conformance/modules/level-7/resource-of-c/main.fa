@@ -1,0 +1,18 @@
+-- The rest of the program sees an ordinary type, and a generic function takes what it holds.
+use Words = folder.Words
+use { largest } = folder.tools
+
+mutable animals = Words.named("animals")
+animals.add("goat")
+animals.add("sheep " + "farm")
+console.log(animals.toArray())
+do {
+	let plants = Words.named("plants")
+	console.log(plants.toArray(), plants.name)
+}
+console.log(animals, largest())
+-- prints: ["sheep farm", "goat"]
+-- prints: [] plants
+-- prints: released plants
+-- prints: { name = "animals" } 5
+-- prints: released animals

@@ -1,0 +1,11 @@
+-- An ordinary file declares no function of C and has no pointer.
+use c = std.c
+
+type Point = CStruct { x: c.Int, y: c.Int }
+let point: Point = { x = 1, y = 2 }
+console.log(point)
+
+function close: (handle: c.Int) => c.Int = @extern("close") -- error: FFI001
+function leak = (_pointer: Pointer<Int32>): Void => {}      -- error: FFI002
+function text = (_text: CString): Void => {}                -- error: FFI002
+type Held = CStruct { next: Pointer<Void>? }                -- error: FFI002

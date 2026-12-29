@@ -259,6 +259,12 @@ impl Accesses<'_, '_> {
 				self.collection(method, call, target);
 			}
 			Callee::Builtin(_) => self.read_all(&call.arguments),
+			Callee::Function(function) if self.code.is_foreign(function) => {
+				self.read_all(&call.arguments);
+				self.code
+					.changed_by_c(call)
+					.for_each(|part| self.store(part));
+			}
 			callee => {
 				if let Callee::Indirect(local) = callee {
 					self.read(&Operand::Place(local.into()));

@@ -65,6 +65,7 @@ pub fn observe(program: &Program) -> Option<Program> {
 		functions: written.into_iter().flatten().collect(),
 		entry: program.entry,
 		tests: program.tests.clone(),
+		libraries: program.libraries.clone(),
 	})
 }
 

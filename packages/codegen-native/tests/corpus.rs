@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use fa_codegen_native::{Linker, Options, generate_units};
 use fa_conformance::{Target, expectations_of_lines, run_executable};
-use fa_ir::{Block, Program};
+use fa_ir::{Block, Libraries, Program};
 
 #[test]
 fn every_program_of_the_ir_corpus_runs_as_it_announces() {
@@ -88,7 +88,7 @@ fn units_link_in_any_order() {
 			optimize: false,
 			checked: true,
 		};
-		let linked = Linker::default().link(units, Ok, options, &executable);
+		let linked = Linker::default().link(units, Ok, options, &Libraries::default(), &executable);
 		linked.unwrap_or_else(|failure| panic!("{failure}"));
 		(expectations_of_lines(text).unwrap()).compare(&run_executable(&executable))
 	});
@@ -107,7 +107,13 @@ fn a_linker_compiles_a_unit_again_only_after_it_forgot_it() {
 	let mut linker = Linker::default();
 	let mut compiled = |units: &[String]| {
 		let executable = folder.path().join("program");
-		let linked = linker.link(units.to_vec(), Ok, Options::default(), &executable);
+		let linked = linker.link(
+			units.to_vec(),
+			Ok,
+			Options::default(),
+			&Libraries::default(),
+			&executable,
+		);
 		linked.unwrap_or_else(|failure| panic!("{failure}"));
 		linker.compiled
 	};

@@ -84,6 +84,9 @@ pub fn run(
 	let timeout = file_timeout()?;
 	let mut status = 0;
 	for (file, program, test_timeout) in suites {
+		if interpreted {
+			super::interpretable(&program)?;
+		}
 		let selected = |mode| mode == TestMode::Only || (!focused && mode == TestMode::Run);
 		let executable = (!interpreted && program.tests.iter().any(|test| selected(test.mode)))
 			.then(|| Executable::new(session, &program, settings.target, "test"))

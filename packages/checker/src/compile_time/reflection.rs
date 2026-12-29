@@ -332,7 +332,7 @@ impl Checker<'_> {
 				let signature = self.types.function(id).clone();
 				self.function_schema(&signature, within, span)?
 			}
-			Type::Object(_) | Type::Task(_) | Type::Subscription => {
+			Type::Object(_) | Type::Task(_) | Type::Subscription | Type::Pointer(_) => {
 				let message = format!("{} has no schema", self.describe(ty));
 				self.error(codes::NO_SCHEMA, message, span);
 				return None;

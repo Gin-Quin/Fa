@@ -230,6 +230,20 @@ impl Selection {
 }
 
 impl Access {
+	/// The access of a function that changes these parameters.
+	pub(crate) fn changing(parameters: impl Iterator<Item = (usize, Type)>) -> Self {
+		let changes = parameters.map(|(position, declared)| Effect {
+			declared,
+			root: Root::Parameter(position),
+			path: Vec::new(),
+			invalidates: false,
+		});
+		Self {
+			changes: changes.collect(),
+			..Self::default()
+		}
+	}
+
 	/// Whether the function changes nothing that its callers can see.
 	pub(crate) fn changes_nothing(&self) -> bool {
 		self.changes.is_empty()

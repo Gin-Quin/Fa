@@ -1,0 +1,86 @@
+-- Values that C reads and changes in place: a structure, an array of them, one inside another.
+use c = std.c
+
+type Point = CStruct {
+	x: Float32
+	tag: UInt8
+	y: Float
+}
+
+type Line = CStruct {
+	start: Point
+	isOpen: Boolean
+	end: Point
+}
+
+function copyBytes: (
+	target: Pointer<Void>
+	source: Pointer<Void>
+	size: c.SizeT
+) => Pointer<Void> mutates target = @extern("memcpy")
+function fill: (
+	target: Pointer<Void>
+	byte: c.Int
+	size: c.SizeT
+) => Pointer<Void> mutates target = @extern("memset")
+function compare: (a: Pointer<Void>, b: Pointer<Void>, size: c.SizeT) => c.Int = @extern("memcmp")
+
+let first: Point = { x = 1.5, tag = 7, y = 0.1 }
+let second: Point = { x = -1.5, tag = 200, y = 0.2 }
+let line = Line { start = first, isOpen = true, end = second }
+mutable copied = Line { start = second, isOpen = false, end = second }
+copyBytes(copied, line, 40)
+console.log(copied, copied == line)
+fill(copied.end, 0, 16)
+console.log(copied.end, line.end)
+
+mutable points: Array<Point> = [first, second, first]
+let kept = copy points
+let others = [second, second]
+copyBytes(points, others, 32)
+console.log(points, kept)
+
+-- C receives nothing of an empty array, and the values that a call writes.
+let empty: Array<Int32> = []
+console.log(compare(empty, empty, 0))
+let bytes: Array<Byte> = [1, 2, 3]
+let same: Array<Byte> = [1, 2, 3]
+console.log(compare(bytes, same, 3))
+mutable target: Array<Byte> = [0, 0, 0, 0]
+copyBytes(target, bytes, 3)
+console.log(target)
+
+-- A structure has methods, and converts like any other object.
+type Size = CStruct {
+	width: c.Int
+	height: c.Int
+
+	function area = (self): Int64 => Int64(self.width) * Int64(self.height)
+}
+let numbers: Array<Int32> = [6, 7]
+mutable size = Size { width = 0, height = 0 }
+copyBytes(size, numbers, 8)
+console.log(size.area(), size)
+
+-- C changes the fields that it knows, and the object keeps the others.
+function fillPoint: (
+	target: Pointer<Point>
+	byte: c.Int
+	size: c.SizeT
+) => Pointer<Void> mutates target = @extern("memset")
+type Named = { x: Float32, tag: UInt8, y: Float, name: String }
+mutable named = Named { x = 1, tag = 2, y = 3, name = "farm" }
+fillPoint(named, 0, 4)
+console.log(named)
+
+-- An empty list has an address too.
+console.log(compare([], [], 0))
+-- prints: { start = { x = 1.5, tag = 7, y = 0.1 }, isOpen = true, end = { x = -1.5, tag = 200, y = 0.2 } } true
+-- prints: { x = 0, tag = 0, y = 0 } { x = -1.5, tag = 200, y = 0.2 }
+-- prints: [{ x = -1.5, tag = 200, y = 0.2 }, { x = -1.5, tag = 200, y = 0.2 }, { x = 1.5, tag = 7, y = 0.1 }] [{ x = 1.5, tag = 7, y = 0.1 }, { x = -1.5, tag = 200, y = 0.2 }, { x = 1.5, tag = 7, y = 0.1 }]
+-- prints: 0
+-- prints: 0
+-- prints: [1, 2, 3, 0]
+-- prints: 42 { width = 6, height = 7 }
+-- prints: { x = 0, tag = 2, y = 3, name = "farm" }
+-- prints: 0

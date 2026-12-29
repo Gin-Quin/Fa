@@ -8,7 +8,8 @@ use fa_parser::Diagnostic;
 use super::Question;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	Block, Builtin, Callee, Expression, ExpressionKind, Function, Program, Test, TestMode, Visit,
+	Block, Builtin, Callee, Expression, ExpressionKind, Function, Outside, Program, Test, TestMode,
+	Visit,
 };
 use crate::codes;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -169,8 +170,10 @@ impl Checker<'_> {
 			}
 			found.is_some()
 		});
-		let is_platform = checked.platform.is_some();
-		let found = found.or(is_platform.then_some("calls code of the platform"));
+		let found = found.or(checked.outside.as_ref().map(|outside| match outside {
+			Outside::Platform(_) => "calls code of the platform",
+			Outside::Foreign(_) => "calls C",
+		}));
 		let found = found.or(checked.body.is_async.then_some("is `async`"))?;
 		let subject = match entry.name.is_empty() || entry.name.starts_with('%') {
 			true => "it".to_owned(),

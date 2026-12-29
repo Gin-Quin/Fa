@@ -645,9 +645,35 @@ pub const RENDERERS: [&str; 7] = [
 /// library calls them.
 pub const DERIVED: [&str; 3] = ["@derivedRead", "@derivedWrite", "@derivedDefault"];
 
+/// The mark of a function of C.
+pub const EXTERN: &str = "@extern";
+
 /// Whether a name has the mark of the operations of the compiler.
 pub fn is_marked(text: &str) -> bool {
-	text.starts_with('@') && !RENDERERS.contains(&text) && !DERIVED.contains(&text)
+	text.starts_with('@')
+		&& text != EXTERN
+		&& !RENDERERS.contains(&text)
+		&& !DERIVED.contains(&text)
+}
+
+/// Whether a type is written `CStruct { … }`.
+pub fn is_c_structure(tree: &TypedSyntaxTree, index: usize) -> bool {
+	let Node::MemberIndex { target, .. } = node(tree, ungrouped(tree, index)) else {
+		return false;
+	};
+	matches!(node(tree, *target), Node::Identifier { name } if tree.name(*name) == "CStruct")
+}
+
+/// The name that `@extern("name")` gives.
+pub fn foreign_symbol(tree: &TypedSyntaxTree, index: usize) -> Option<&str> {
+	let View::Call { callee, arguments } = view(tree, index) else {
+		return None;
+	};
+	let is_extern = matches!(view(tree, callee), View::Name(name) if tree.name(name) == EXTERN);
+	match *arguments {
+		[symbol] if is_extern && let View::String(text) = view(tree, symbol) => Some(text),
+		_ => None,
+	}
 }
 
 /// The name, the type and the arguments of a call of one of these functions.
@@ -865,6 +891,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 					are_errors: tree.name(*name) == "Errors",
 				}
 			}
+			_ if is_c_structure(tree, index) => View::Object(members),
 			_ => View::TypedObject {
 				type_name: *target,
 				members,

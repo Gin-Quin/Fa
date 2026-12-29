@@ -247,9 +247,14 @@ impl<'tree> Checker<'tree> {
 				_ if let Some(statements) = syntax::component(checker.tree, value) => {
 					checker.element_type(position, statements)
 				}
-				View::Object(members) => checker
-					.declared_object(ObjectSite::Declaration(position), members)
-					.map(Type::Object),
+				View::Object(members) => {
+					let object =
+						checker.declared_object(ObjectSite::Declaration(position), members)?;
+					if syntax::is_c_structure(checker.tree, value) {
+						checker.check_structure(object, span)?;
+					}
+					Some(Type::Object(object))
+				}
 				View::Enumeration(members) => checker.enumeration(name, members),
 				View::NamedUnion {
 					members,
@@ -326,7 +331,10 @@ impl<'tree> Checker<'tree> {
 		let private = fields.iter().any(|field| field.name.starts_with('#'));
 		let origin = match site {
 			ObjectSite::Declaration(index)
-				if private || !methods.is_empty() || self.is_specialization(index) =>
+				if private
+					|| !methods.is_empty()
+					|| self.is_specialization(index)
+					|| syntax::is_c_structure(self.tree, self.declared_types[index].value()) =>
 			{
 				ObjectOrigin::Declaration(index)
 			}

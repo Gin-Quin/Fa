@@ -11,6 +11,7 @@ use crate::calls::Ending;
 use crate::cleanup::Lives;
 use crate::convention::{Convention, Return, passing};
 use crate::coroutines;
+use crate::foreign;
 use crate::layout::Layout;
 use crate::llvm::{Label, Word};
 use crate::module::{HIDDEN, Module, Writer};
@@ -57,6 +58,9 @@ enum Target {
 /// Writes a function of the program.
 pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	let function = module.program.function(id);
+	if let Some(foreign) = function.foreign() {
+		return foreign::write(module, function, foreign);
+	}
 	write_body(
 		module,
 		id,

@@ -2,7 +2,8 @@
 //! another program.
 
 use super::{
-	Block, Call, Callee, Function, FunctionId, Layouts, ModuleId, Start, Statement, Type, Value,
+	Block, Call, Callee, Foreign, Function, FunctionId, Layouts, ModuleId, Outside, Passing, Start,
+	Statement, Type, Value,
 };
 
 /// A function or a value of a module.
@@ -113,18 +114,27 @@ impl Function {
 	}
 
 	pub fn references(&self) -> impl Iterator<Item = Reference> {
-		self.body.all_statements().flat_map(Statement::references)
+		let callbacks = self.foreign().into_iter().flat_map(Foreign::callbacks);
+		let written = self.body.all_statements().flat_map(Statement::references);
+		callbacks.map(Reference::Function).chain(written)
 	}
 
 	/// Replaces what the function names, in the order of [`Function::references`].
 	pub fn relocate(&mut self, references: &[Reference]) {
 		let mut references = references.iter();
-		self.body
-			.each_reference(&mut |old| match (old, references.next()) {
-				(Reference::Function(old), Some(Reference::Function(new))) => *old = *new,
-				(Reference::Module(old), Some(Reference::Module(new))) => *old = *new,
-				_ => unreachable!("one reference of the same kind for each"),
-			});
+		let mut replace = |old: Reference<&mut _, &mut _>| match (old, references.next()) {
+			(Reference::Function(old), Some(Reference::Function(new))) => *old = *new,
+			(Reference::Module(old), Some(Reference::Module(new))) => *old = *new,
+			_ => unreachable!("one reference of the same kind for each"),
+		};
+		if let Some(Outside::Foreign(foreign)) = &mut self.outside {
+			for passing in &mut foreign.arguments {
+				if let Passing::Code(callback) = passing {
+					replace(Reference::Function(callback));
+				}
+			}
+		}
+		self.body.each_reference(&mut replace);
 	}
 
 	/// The types that the function writes. Those of its places are inside them.

@@ -13,9 +13,10 @@ use fa_checker::checked::{
 };
 use fa_checker::{Diagnostic, SourceMap, SourceSpan};
 use fa_ir::{
-	BinaryOperator, Block, Call, Callee, Constant, FieldOrigin, FloatFunction, Function,
-	FunctionId, Label, LengthUse, Local, LocalId, Location, ModuleId, Operand, Overflow, PathStep,
-	Place, Program, Statement, UnaryOperator, Value,
+	BinaryOperator, Block, Call, Callee, Constant, FieldOrigin, FloatFunction, Foreign,
+	ForeignCode, Function, FunctionId, Label, LengthUse, Libraries, Local, LocalId, Location,
+	ModuleId, Operand, Outside, Overflow, Passing, PathStep, Place, Program, Statement,
+	UnaryOperator, Value,
 };
 use fa_parallel::in_parallel;
 
@@ -138,7 +139,7 @@ fn assemble(
 			parameter_count: function.parameter_count,
 			result: function.result,
 			body: &function.body,
-			platform: function.platform.as_ref(),
+			outside: function.outside.as_ref(),
 			is_root: false,
 		});
 	}
@@ -160,7 +161,7 @@ fn assemble(
 			parameter_count: 0,
 			result: given(body),
 			body,
-			platform: None,
+			outside: None,
 			is_root: true,
 		});
 		FunctionId(functions.len() as u32 - 1)
@@ -193,6 +194,7 @@ fn assemble(
 			functions,
 			entry,
 			tests,
+			libraries: Libraries::default(),
 		},
 		functions: pieces,
 		modules: modules
@@ -225,7 +227,7 @@ struct Source<'source> {
 	parameter_count: usize,
 	result: Type,
 	body: &'source checked::Body,
-	platform: Option<&'source checked::Platform>,
+	outside: Option<&'source checked::Outside>,
 	is_root: bool,
 }
 
@@ -238,6 +240,27 @@ impl<'source> Context<'source> {
 			line: (line + 1) as u32,
 			column: (column + 1) as u32,
 		}
+	}
+
+	fn outside(&self, outside: &checked::Outside) -> Outside {
+		let foreign = match outside {
+			checked::Outside::Platform(platform) => {
+				return Outside::Platform(written_platform(platform));
+			}
+			checked::Outside::Foreign(foreign) => foreign,
+		};
+		let code = match &foreign.code {
+			checked::ForeignCode::Symbol(name) => ForeignCode::Symbol(name.clone()),
+			checked::ForeignCode::Read => ForeignCode::Read,
+			checked::ForeignCode::Write => ForeignCode::Write,
+			&checked::ForeignCode::Offset(item) => {
+				ForeignCode::Offset(types::storage(self.types, self.layouts, item))
+			}
+			checked::ForeignCode::Copy => ForeignCode::Copy,
+			checked::ForeignCode::Text => ForeignCode::Text,
+		};
+		let arguments = foreign.arguments.iter().map(written_passing).collect();
+		Outside::Foreign(Foreign { code, arguments })
 	}
 
 	/// A function whose code is in another part of the program: only what a call does after it.
@@ -253,7 +276,7 @@ impl<'source> Context<'source> {
 			is_async: function.body.is_async,
 			locals: Vec::new(),
 			body: Block::default(),
-			platform: None,
+			outside: None,
 		}
 	}
 
@@ -299,7 +322,7 @@ impl<'source> Context<'source> {
 			parameter_count,
 			result,
 			body,
-			platform,
+			outside,
 			is_root: root,
 		} = source;
 		let mut builder = Builder {
@@ -426,7 +449,7 @@ impl<'source> Context<'source> {
 			is_async: body.is_async,
 			locals: builder.locals,
 			body: builder.block,
-			platform: platform.map(written_platform),
+			outside: outside.map(|outside| self.outside(outside)),
 		};
 		(function, builder.notes, builder.environments)
 	}
@@ -2866,6 +2889,17 @@ impl<'source> Builder<'source> {
 				self.printed(expression.value_type, operand),
 			),
 		}
+	}
+}
+
+/// How an argument of C crosses the boundary.
+fn written_passing(passing: &checked::Passing) -> Passing {
+	match *passing {
+		checked::Passing::Value => Passing::Value,
+		checked::Passing::Address => Passing::Address,
+		checked::Passing::Items => Passing::Items,
+		checked::Passing::Text => Passing::Text,
+		checked::Passing::Code(function) => Passing::Code(FunctionId(function.0)),
 	}
 }
 

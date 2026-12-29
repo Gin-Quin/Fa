@@ -1,0 +1,85 @@
+-- Functions of the program that C calls.
+use c = std.c
+
+function sort: (
+	base: Pointer<Void>
+	count: c.SizeT
+	size: c.SizeT
+	compare: (a: Pointer<Void>, b: Pointer<Void>) => c.Int
+) => Void mutates base = @extern("qsort")
+function search: (
+	key: Pointer<Void>
+	base: Pointer<Void>
+	count: c.SizeT
+	size: c.SizeT
+	compare: (key: Pointer<Void>, item: Pointer<Void>) => c.Int
+) => Pointer<Void>? = @extern("bsearch")
+
+let step: Int32 = 1
+
+function ascending = (a: Pointer<Int32>, b: Pointer<Int32>): c.Int => {
+	let left = a.read()
+	let right = b.read()
+	return if left < right { -step } else if left > right { step } else { 0 }
+}
+
+mutable numbers: Array<Int32> = [3, 1, 2, -7]
+sort(numbers, numbers.length, 4, ascending)
+console.log(numbers)
+sort(numbers, numbers.length, 4, (a: Pointer<Int32>, b: Pointer<Int32>) => ascending(b, a))
+console.log(numbers)
+
+type Animal = CStruct {
+	weight: Float
+	legs: UInt8
+}
+function sortAnimals: (
+	base: Pointer<Animal>
+	count: c.SizeT
+	size: c.SizeT
+	compare: (a: Pointer<Animal>, b: Pointer<Animal>) => c.Int
+) => Void mutates base = @extern("qsort")
+mutable animals: Array<Animal> = [
+	{ weight = 60.5, legs = 4 }
+	{ weight = 2.5, legs = 2 }
+	{ weight = 0.1, legs = 6 }
+]
+-- The types come from the declaration.
+sortAnimals(animals, 3, 16, (a, b) => if a.read().weight < b.read().weight { -1 } else { 1 })
+console.log(animals)
+
+sort(numbers, numbers.length, 4, ascending)
+let wanted: Int32 = 2
+let absent: Int32 = 5
+console.log(
+	search(wanted, numbers, 4, 4, ascending) is none
+	search(absent, numbers, 4, 4, ascending) is none
+)
+
+-- A loop gives the same function several times.
+for size in 2..=4 {
+	mutable some: Array<Int32> = [4, 3, 2, 1]
+	sort(some, size, 4, ascending)
+	sort(
+		some
+		2
+		4
+		(a: Pointer<Int32>, b: Pointer<Int32>) => if a.read() > b.read() { -1 } else { 1 }
+	)
+	console.log(some)
+}
+
+-- The types of the parameters are enough for a function with a block.
+sort(numbers, 4, 4, (a: Pointer<Int32>, b: Pointer<Int32>) => {
+	let isFirst = a.read() > b.read()
+	return if isFirst { -1 } else { 1 }
+})
+console.log(numbers)
+-- prints: [-7, 1, 2, 3]
+-- prints: [3, 2, 1, -7]
+-- prints: [{ weight = 0.1, legs = 6 }, { weight = 2.5, legs = 2 }, { weight = 60.5, legs = 4 }]
+-- prints: false true
+-- prints: [4, 3, 2, 1]
+-- prints: [3, 2, 4, 1]
+-- prints: [2, 1, 3, 4]
+-- prints: [3, 2, 1, -7]

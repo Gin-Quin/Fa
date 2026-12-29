@@ -70,7 +70,7 @@ function $received(value) {
 
 fn platforms(program: &Program) -> impl Iterator<Item = &Platform> {
 	let functions = program.functions.iter();
-	functions.filter_map(|function| function.platform.as_ref())
+	functions.filter_map(|function| function.platform())
 }
 
 /// The files of the platform that the program needs, each once.
@@ -93,7 +93,7 @@ fn constant(program: &Program, file: &PlatformFile) -> String {
 
 /// What a function of the platform receives. The program names an element by its number.
 pub fn function(program: &Program, name: &str, function: &Function) -> Option<String> {
-	let Platform { file, name: export } = function.platform.as_ref()?;
+	let Platform { file, name: export } = function.platform()?;
 	let given = format!("{}.{export}", constant(program, file));
 	let locals = function.parameters().iter();
 	let types: Vec<_> = locals.map(|local| &local.value_type).collect();

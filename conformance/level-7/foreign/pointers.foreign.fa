@@ -1,0 +1,119 @@
+-- The memory behind a pointer, and pointers as values.
+use c = std.c
+
+function allocate: (size: c.SizeT) => Pointer<Int32> = @extern("malloc")
+function release: (block: Pointer<Void>?) => Void = @extern("free")
+
+let block = allocate(12)
+block.write(7)
+block.offset(1).write(35)
+block.offset(2).write(-1)
+console.log(block.offset(1).read(), block.offset(2).offset(-2).read())
+console.log(block.toArray(3), block.toArray(0))
+mutable numbers = block.toArray(2)
+block.write(8)
+numbers.push(1)
+console.log(numbers, block.read())
+release(block)
+
+-- A structure that names itself through a pointer: a list in the memory of C.
+type Node = CStruct {
+	value: c.Int
+	next: Pointer<Node>?
+}
+
+function allocateNode: (count: c.SizeT, size: c.SizeT) => Pointer<Node> = @extern("calloc")
+
+function push = (list: Pointer<Node>?, value: c.Int): Pointer<Node> => {
+	let node = allocateNode(1, 16)
+	node.write({ value, next = list })
+	return node
+}
+
+mutable list: Pointer<Node>? = none
+for value in 1..4 {
+	list = push(list, value)
+}
+mutable current = list
+mutable total: Integer = 0
+while current is not none {
+	let node = current.read()
+	total += node.value
+	console.log(node)
+	release(current)
+	current = node.next
+}
+console.log(total)
+
+-- A pointer is equal to itself only.
+let first = allocateNode(2, 16)
+let second = first.offset(1)
+let optional: Pointer<Node>? = first
+console.log(first == second, first == first, first != second)
+console.log(optional == none, optional == first, optional is not none)
+let set: Set<Pointer<Node>> = [first, second, first]
+let isThere = set.includes(second)
+console.log(set.size, isThere, set)
+release(first)
+
+-- A block holds each type of C.
+type Everything = CStruct {
+	tiny: Int8
+	byte: Byte
+	small: Int16
+	short: UInt16
+	flag: Boolean
+	number: UInt32
+	single: Float32
+	wide: Int64
+	huge: UInt64
+	precise: Float
+	empty: Pointer<Void>?
+	node: Node
+	last: Boolean
+}
+function allocateAll: (size: c.SizeT) => Pointer<Everything> = @extern("malloc")
+let everything = allocateAll(168)
+let written = Everything {
+	tiny = -128
+	byte = 255
+	small = -32768
+	short = 65535
+	flag = true
+	number = 4294967295
+	single = 0.1
+	wide = -9223372036854775808
+	huge = 18446744073709551615
+	precise = 0.1
+	empty = none
+	node = { value = -5, next = none }
+	last = true
+}
+everything.offset(1).write(written)
+everything.write({ ...written, tiny = 127, flag = false, last = false })
+console.log(everything.offset(1).read() == written)
+console.log(everything.toArray(2))
+release(everything)
+
+-- C reads the address of a variable that holds a pointer.
+function same: (
+	a: Pointer<Pointer<Int32>>
+	b: Pointer<Pointer<Int32>>
+	size: c.SizeT
+) => c.Int = @extern("memcmp")
+let shared = allocate(4)
+console.log(same(shared, shared, 8), same([shared], shared, 8))
+release(shared)
+-- prints: 35 7
+-- prints: [7, 35, -1] []
+-- prints: [7, 35, 1] 8
+-- prints: { value = 3, next = <pointer> }
+-- prints: { value = 2, next = <pointer> }
+-- prints: { value = 1, next = none }
+-- prints: 6
+-- prints: false true true
+-- prints: false true true
+-- prints: 2 true [<pointer>, <pointer>]
+-- prints: true
+-- prints: [{ tiny = 127, byte = 255, small = -32768, short = 65535, flag = false, number = 4294967295, single = 0.1, wide = -9223372036854775808, huge = 18446744073709551615, precise = 0.1, empty = none, node = { value = -5, next = none }, last = false }, { tiny = -128, byte = 255, small = -32768, short = 65535, flag = true, number = 4294967295, single = 0.1, wide = -9223372036854775808, huge = 18446744073709551615, precise = 0.1, empty = none, node = { value = -5, next = none }, last = true }]
+-- prints: 0 0

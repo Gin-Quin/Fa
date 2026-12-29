@@ -539,6 +539,23 @@ impl<'a> Code<'a> {
 		}
 	}
 
+	pub fn is_foreign(&self, function: FunctionId) -> bool {
+		self.program.function(function).foreign().is_some()
+	}
+
+	/// The places that the call of a C function changes. No code of the program tells it.
+	pub fn changed_by_c(&self, call: &Call) -> impl Iterator<Item = Part> {
+		let is_foreign = match call.callee {
+			Callee::Function(function) => self.is_foreign(function),
+			_ => false,
+		};
+		let lent = call.arguments.iter().filter_map(|argument| match argument {
+			Operand::Borrow(place) => Some(self.part(place)),
+			_ => None,
+		});
+		lent.filter(move |_| is_foreign)
+	}
+
 	/// A parameter of a function or of a function value.
 	pub fn parameter(&self, callee: Callee, position: usize) -> (Ownership, &Type) {
 		let parameter = callee.parameter(self.program, self.function, position);

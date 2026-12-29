@@ -1,11 +1,14 @@
 //! Byte sequences and the text that they encode in UTF-8.
 
 use alloc::string::String;
+use alloc::vec::Vec;
+use core::ffi::{CStr, c_char};
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 use core::str;
 
 use crate::arrays::Array;
+use crate::memory::fa_allocate;
 use crate::output::replace_surrogates;
 use crate::text::{Text, bytes, join};
 
@@ -16,9 +19,14 @@ use crate::text::{Text, bytes, join};
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fa_encode_utf8(text: Text, target: &mut MaybeUninit<Array>) {
 	// SAFETY: the caller lends the string.
-	let mut encoded = unsafe { bytes(text) }.to_vec();
+	target.write(Array::of(&encoded(unsafe { bytes(text) })));
+}
+
+/// The bytes of a string in UTF-8.
+fn encoded(text: &[u8]) -> Vec<u8> {
+	let mut encoded = text.to_vec();
 	replace_surrogates(&mut encoded);
-	target.write(Array::of(&encoded));
+	encoded
 }
 
 /// The text of bytes in UTF-8. Otherwise writes the position of the first byte that is not, and
@@ -50,6 +58,34 @@ pub unsafe extern "C" fn fa_decode_utf8_lossy(data: &Array) -> Text {
 	join([text.as_bytes(), &[]])
 }
 
+/// The UTF-8 bytes of a string and a zero, for C. The caller releases them.
+///
+/// # Safety
+/// `text` is a live string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_text_to_c(text: Text) -> *mut u8 {
+	// SAFETY: the caller lends the string.
+	let encoded = encoded(unsafe { bytes(text) });
+	let target = fa_allocate(encoded.len() + 1);
+	// SAFETY: the new block has room for the bytes and the zero.
+	unsafe {
+		target.copy_from_nonoverlapping(encoded.as_ptr(), encoded.len());
+		target.add(encoded.len()).write(0);
+	}
+	target
+}
+
+/// A string from the bytes before a zero, as [`fa_decode_utf8_lossy`] reads them.
+///
+/// # Safety
+/// `start` designates readable bytes, up to a zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_text_from_c(start: *const c_char) -> Text {
+	// SAFETY: the caller gives a string of C.
+	let text = unsafe { CStr::from_ptr(start) }.to_string_lossy();
+	join([text.as_bytes(), &[]])
+}
+
 #[cfg(test)]
 mod tests {
 	extern crate std;
@@ -57,7 +93,6 @@ mod tests {
 	use super::*;
 	use crate::memory::fa_release;
 	use crate::text::fa_text_release;
-	use std::vec::Vec;
 
 	#[test]
 	fn encoding_replaces_lone_surrogates() {

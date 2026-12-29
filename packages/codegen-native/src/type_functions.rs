@@ -11,7 +11,7 @@ use crate::closures::Capture;
 use crate::comparison::Equality;
 use crate::integers::Bounded;
 use crate::layout::{
-	Layout, Number, VIEW_OFFSET, field_offset, integers, payload_offset, tag_type,
+	Layout, Number, VIEW_OFFSET, field_offset, integers, nullable, payload_offset, tag_type,
 };
 use crate::llvm::{BOOLEAN, Machine, Word, list, quoted};
 use crate::module::{Module, SHARED, Writer};
@@ -339,7 +339,7 @@ impl Writer<'_, '_> {
 				let Some(tag) = pair(transfer, from, from, to) else {
 					return unsupported(format_args!("storing {from} in {to}"));
 				};
-				self.store(&Word::new(tag_type(alternatives), tag), target);
+				self.store_tag(to, tag, target);
 				let payload = self.offset(target, payload_offset(to));
 				self.transfer(transfer, from, source, &alternatives[tag], &payload)
 			}
@@ -391,7 +391,7 @@ impl Writer<'_, '_> {
 	/// its block, when the alternative is recursive. Gives the place of what stays to write.
 	pub fn select(&mut self, to: &Type, kind: Kind<'_>, target: &Word) -> Word {
 		if let Type::Union(_) = to {
-			self.store_tag(to, kind, target);
+			self.store_tag(to, tag_of(to, kind), target);
 		}
 		let place = self.payload(to, target);
 		match part(to, kind) {
@@ -400,15 +400,33 @@ impl Writer<'_, '_> {
 		}
 	}
 
-	pub fn store_tag(&mut self, union: &Type, kind: Kind<'_>, target: &Word) {
-		let tag = tag_of(union, kind);
-		self.store(&Word::new(tag_type(union.alternatives()), tag), target);
+	/// Writes the position of the alternative that a union holds, before its payload.
+	fn store_tag(&mut self, union: &Type, tag: usize, target: &Word) {
+		let alternatives = union.alternatives();
+		match nullable(alternatives) {
+			// The payload is the address.
+			Some(_) if alternatives[tag] != Type::None => {}
+			Some(_) => self.store(&Word::null(), target),
+			None => self.store(&Word::new(tag_type(alternatives), tag), target),
+		}
+	}
+
+	/// The position of the alternative that a union holds.
+	pub fn load_tag(&mut self, union: &Type, address: &Word) -> Word {
+		let alternatives = union.alternatives();
+		let machine = tag_type(alternatives);
+		if nullable(alternatives).is_none() {
+			return self.load(machine, address);
+		}
+		let start = self.load(Machine::Pointer, address);
+		let is_none = self.result(BOOLEAN, format_args!("icmp eq {start}, null"));
+		self.result(machine, format_args!("zext {is_none} to {machine}"))
 	}
 
 	/// Writes a value without bytes, such as `none`, as a value of `to`.
 	pub fn store_empty(&mut self, part: &Type, to: &Type, target: &Word) -> Result<()> {
 		if let Type::Union(_) = to {
-			self.store_tag(to, part.kind().expect("a value"), target);
+			self.store_tag(to, tag_of(to, part.kind().expect("a value")), target);
 		}
 		Ok(())
 	}
@@ -452,7 +470,7 @@ impl Writer<'_, '_> {
 		target: &Word,
 	) -> Result<()> {
 		let alternatives = to.alternatives();
-		self.store(&Word::new(tag_type(alternatives), tag), target);
+		self.store_tag(to, tag, target);
 		let payload = self.offset(target, payload_offset(to));
 		self.store_as(value, from, &alternatives[tag], &payload)
 	}
@@ -493,7 +511,7 @@ impl Writer<'_, '_> {
 		address: &Word,
 		mut write: impl FnMut(&mut Self, &Type, &Word) -> Result<()>,
 	) -> Result<()> {
-		let tag = self.load(tag_type(union.alternatives()), address);
+		let tag = self.load_tag(union, address);
 		let payload = self.offset(address, payload_offset(union));
 		let end = self.label();
 		let cases: Vec<_> = (0..union.alternatives().len())
@@ -514,7 +532,7 @@ impl Writer<'_, '_> {
 
 	/// Whether a union holds the alternative of a kind.
 	pub fn holds(&mut self, union: &Type, address: &Word, kind: Kind<'_>) -> Word {
-		let tag = self.load(tag_type(union.alternatives()), address);
+		let tag = self.load_tag(union, address);
 		let expected = tag_of(union, kind);
 		self.result(BOOLEAN, format_args!("icmp eq {tag}, {expected}"))
 	}

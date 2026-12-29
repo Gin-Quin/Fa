@@ -1,0 +1,50 @@
+-- What a call can't give to C.
+use c = std.c
+
+type Point = CStruct { x: Float }
+type Other = CStruct { x: Float }
+type Opaque = CStruct {}
+
+function absolute: (value: c.Int) => c.Int = @extern("abs")
+function split: (value: Float, whole: Pointer<Float>) => Float mutates whole = @extern("modf")
+function sort: (
+	base: Pointer<Void>
+	count: c.SizeT
+	size: c.SizeT
+	compare: (a: Pointer<Void>, b: Pointer<Void>) => c.Int
+) => Void mutates base = @extern("qsort")
+function find: (point: Pointer<Point>) => Pointer<Opaque> = @extern("abs")
+function other: () => Pointer<Other> = @extern("abs")
+function length: (text: CString) => c.SizeT = @extern("strlen")
+function maybe: () => Pointer<Point>? = @extern("abs")
+
+absolute()           -- error: FN024
+absolute(3.5)        -- error: E-TYPE-1
+absolute(3000000000) -- error: E-NUM-6
+length(3)            -- error: E-TYPE-1
+length(none)         -- error: E-OPT-2
+let fixed = 1.5
+split(1.5, fixed) -- error: EFF007
+find(other())     -- error: E-TYPE-1
+find(maybe())     -- error: E-OPT-1
+find(none)        -- error: E-OPT-2
+mutable names = ["a"]
+sort(names, 1, 8, (a: Pointer<Void>, b: Pointer<Void>) => if a == b { 0 } else { 1 }) -- error: FFI009
+
+let opaque = find(Point { x = 1.0 })
+opaque.read()              -- error: E-OBJ-5
+opaque.offset(1)           -- error: E-OBJ-5
+console.log(opaque)        -- error: E-STR-12
+console.log("{opaque}")    -- error: E-STR-12
+let text = opaque < opaque -- error: E-CMP-2
+maybe().read()             -- error: E-OPT-1
+
+mutable growing: GrowingArray<Float> = [1.5]
+split(1.5, growing) -- error: FFI009
+function copyText: (target: CString, source: CString) => CString mutates target = @extern("strcpy")
+mutable buffer = "text"
+copyText(buffer, "a") -- error: FFI009
+function generic = <Value>(value: Value) => {
+	mutable copied = value
+	sort(copied, 1, 1, (_a: Pointer<Void>, _b: Pointer<Void>) => 0) -- error: FFI009
+}

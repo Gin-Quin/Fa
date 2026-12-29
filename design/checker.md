@@ -1894,6 +1894,8 @@ An append keeps the items of a growing collection where they are, so it changes 
 
 A changed argument is exclusive during its call. The [overlap check](../packages/checker/src/access/overlap.rs) refuses another argument, a captured local or a provider that reaches the same place (`REF013`). A callee can also reach a module value through the functions it calls, so this part runs once all bodies are known. A `let` list or record [stands for the functions](../conformance/level-3/effects/known-code.fa) that its initializer names. Any other stored function counts as code that can use every module value [that a function names](../conformance/level-3/effects/unnamed-by-functions.fa). The functions given by the arguments count only when the called code [runs one of them](../packages/checker/tests/cases/effects/held-code.fa): a function that [stores its callback](../conformance/level-3/effects/registered-handlers.fa) in a list of the module does not run it.
 
+What runs when a value ends counts too, because nothing in the code shows it: the destructors of the [values that a called function has](../conformance/level-3/destroy/lent-argument-errors.foreign.fa), and each [cleanup function](../conformance/level-6/cleanup/lent-values-errors.fa) of the program when one of these values can hold a `watch` block.
+
 ### Closures and callbacks
 
 A closure that is called or lent [borrows its environment](../packages/checker/src/access/captures.rs). It can write a mutable local, and each call replays those writes on the facts of the enclosing body. A closure that is stored, returned or thrown owns copies, and a write to a capture is then `REF021`.

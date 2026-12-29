@@ -1,0 +1,24 @@
+-- A call that changes an argument can't end a value whose destructor reads this argument, because the
+-- caller can take the change back only at the end of the call.
+type Counter = { label: String, items: Array<Integer> }
+type Plain = { items: Array<Integer> }
+type Holder = {
+	name: String
+	function destroy = (self) => console.log("destroy {self.name} {counter.items}")
+}
+mutable counter = Counter { label = "a", items = [1] }
+mutable other = Counter { label = "b", items = [2] }
+mutable holders: Array<Holder> = [Holder { name = "first" }]
+function clear = (plain: Plain) mutates plain, holders => {
+	plain.items.push(2)
+	holders.clear()
+}
+function within = (plain: Plain) mutates plain => {
+	let _holder = Holder { name = "inside" }
+	plain.items.push(2)
+}
+function push = (plain: Plain) mutates plain => plain.items.push(2)
+clear(counter)  -- error: REF013
+within(counter) -- error: REF013
+clear(other)
+push(counter)

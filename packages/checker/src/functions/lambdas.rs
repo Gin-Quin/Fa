@@ -421,6 +421,7 @@ impl<'tree> Checker<'tree> {
 			.collect();
 		let writes = Captures::outward(&body, outer);
 		if ends_watch.is_some() {
+			body.access.stored_code.is_cleanup = true;
 			self.reject_cleanup_writes(outer, &writes);
 		} else if escapes {
 			self.reject_captured_writes(&writes);

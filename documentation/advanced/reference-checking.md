@@ -324,7 +324,7 @@ function run = (action: () => Void) => {
 run(() => names.clear())
 ```
 
-While a call changes a place through an argument, the code it runs reaches that place only through the parameter: the callee and every function given to the call must not use it by another name, whether they name it, capture it, or call a function that does (an engine may work on a copy of the argument during the call, as JavaScript doesn't). Reading only its length counts too:
+While a call changes a place through an argument, the code it runs reaches that place only through the parameter: the callee and every function given to the call must not use it by another name, whether they name it, capture it, or call a function that does. This includes what runs without a word in the code: the destructor of a value that the call can end, and the cleanup function of a [`watch` block](/advanced/reactivity#watch-blocks) that it can stop (an engine may work on a copy of the argument during the call, as JavaScript doesn't). Reading only its length counts too:
 
 ```fa
 type Item = { text: String }

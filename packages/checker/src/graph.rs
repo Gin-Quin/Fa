@@ -22,6 +22,8 @@ pub(crate) struct Node {
 	pub calls: Vec<usize>,
 	/// The destructors of the resources that it creates, which run later.
 	pub destroys: Vec<usize>,
+	/// Those of the values that it has, which can end while it runs.
+	pub ends: Vec<usize>,
 	/// The module values that it needs when it starts.
 	pub modules: Vec<ModuleId>,
 	/// Those that its own code reads.
@@ -166,6 +168,7 @@ impl Checker<'_> {
 		let map = &self.tree.source_map;
 		let types = &self.types;
 		let globals = &self.globals;
+		let mut endings = HashMap::new();
 		let nodes = self.functions.iter_mut().map(|entry| {
 			let mut node = Node {
 				named: std::mem::take(&mut entry.callees),
@@ -209,6 +212,12 @@ impl Checker<'_> {
 			node.acts = uses.acts || reads_plain;
 			node.destroys = uses.destroys;
 			node.stored = body.stored_code;
+			let held: HashSet<_> = body.locals.iter().map(|local| local.value_type).collect();
+			for ty in held {
+				let ending = endings.entry(ty).or_insert_with(|| types.ending(ty));
+				(node.ends).extend(ending.0.iter().map(|id| id.0 as usize));
+				node.stored.ends_blocks |= ending.1;
+			}
 			node
 		});
 		self.graph = nodes.collect();

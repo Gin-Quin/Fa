@@ -184,7 +184,7 @@ impl Body {
 	}
 }
 
-/// What a body does with the functions that it reads from storage.
+/// What a body does with the functions that it reads from storage, and with the `watch` blocks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StoredCode {
 	/// It calls one that can use any module value.
@@ -193,6 +193,10 @@ pub struct StoredCode {
 	pub runs_argument: bool,
 	/// It gives a call one that can use any module value.
 	pub passes_unknown: bool,
+	/// It is the cleanup function of a block.
+	pub is_cleanup: bool,
+	/// It has a value that can hold a block, which ends with this value.
+	pub ends_blocks: bool,
 }
 
 /// A parameter, a declaration or a loop counter (empty name for an omitted binding).
@@ -1288,6 +1292,19 @@ impl Types {
 	/// Whether a function can be read from this value.
 	pub(crate) fn holds_function(&self, ty: Type) -> bool {
 		self.contains_type([ty], |held| matches!(held, Type::Function(_)))
+	}
+
+	/// What the end of a value can run: the destructors of what it holds, and whether it can hold a
+	/// `watch` block. A task has those of its code.
+	pub(crate) fn ending(&self, ty: Type) -> (Vec<FunctionId>, bool) {
+		let mut destructors = Vec::new();
+		let mut holds_block = false;
+		self.contains_type([ty], |held| {
+			destructors.extend(self.destructor(held));
+			holds_block |= matches!(held, Type::Subscription | Type::Task(_));
+			false
+		});
+		(destructors, holds_block)
 	}
 
 	pub(crate) fn declare_destructor(&mut self, owner: usize, id: FunctionId) {

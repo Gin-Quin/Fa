@@ -1,0 +1,44 @@
+-- A call that changes an argument can't stop a block whose cleanup function reads this argument by
+-- another name, even through other functions.
+type Counter = { label: String, state count: Integer }
+type Plain = { count: Integer }
+mutable counter = Counter { label = "a", count = 1 }
+mutable names = ["a"]
+mutable others = ["b"]
+mutable subscriptions: Array<Subscription> = []
+subscriptions.push(
+	watch {
+		console.log("on")
+
+		() => {
+			console.log("off {counter.count}")
+			show()
+		}
+	}
+)
+function show = () => console.log(names)
+function stop = () mutates subscriptions => subscriptions.clear()
+function change = (plain: Plain) mutates plain, subscriptions => {
+	plain.count = 9
+	subscriptions.clear()
+}
+function gather = (...counters: Counter) mutates counters, subscriptions => {
+	for counter in counters { counter.count = 9 }
+	stop()
+}
+function add = (list: Array<String>) mutates list, subscriptions => {
+	list.push("c")
+	stop()
+}
+function replace = (list: Array<String>, _by: Subscription) mutates list => {
+	list.push("c")
+}
+function only_add = (list: Array<String>) mutates list => list.push("c")
+change(counter)                                        -- error: REF013
+gather(counter)                                        -- error: REF013
+add(names)                                             -- error: REF013
+replace(names, _by = watch { console.log("another") }) -- error: REF013
+add(others)
+only_add(names)
+stop()
+only_add(names)

@@ -68,6 +68,7 @@ pub(crate) struct Outline {
 	named: Vec<u64>,
 	calls: Vec<u64>,
 	destroys: Vec<u64>,
+	ends: Vec<u64>,
 	modules: Vec<u64>,
 	reads: Vec<u64>,
 	writes: Vec<u64>,
@@ -558,7 +559,8 @@ impl<'tree> Checker<'tree> {
 		let mut next = 0;
 		while let Some(node) = unit.get(next).map(|&function| &self.graph[function]) {
 			next += 1;
-			for &function in (node.named.iter()).chain(&node.calls).chain(&node.destroys) {
+			let destructors = node.destroys.iter().chain(&node.ends);
+			for &function in (node.named.iter()).chain(&node.calls).chain(destructors) {
 				if self.functions[function].file.is_none() && seen.insert(function) {
 					unit.push(function);
 				}
@@ -594,6 +596,7 @@ impl<'tree> Checker<'tree> {
 			named: identities(&node.named),
 			calls: identities(&node.calls),
 			destroys: identities(&node.destroys),
+			ends: identities(&node.ends),
 			modules: modules(&node.modules),
 			reads: modules(&node.reads),
 			writes: modules(&node.writes),
@@ -676,6 +679,7 @@ impl Outline {
 			named: functions(&self.named)?,
 			calls: functions(&self.calls)?,
 			destroys: functions(&self.destroys)?,
+			ends: functions(&self.ends)?,
 			modules: modules(&self.modules)?,
 			reads: modules(&self.reads)?,
 			writes: modules(&self.writes)?,

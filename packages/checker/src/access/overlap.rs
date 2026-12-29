@@ -395,38 +395,57 @@ impl<'tree> Checker<'tree> {
 
 	pub(crate) fn check_exclusive_calls(&mut self) {
 		for check in std::mem::take(&mut self.exclusive) {
-			let of = |ids: &BTreeSet<FunctionId>| -> Vec<_> {
-				ids.iter().map(|id| id.0 as usize).collect()
-			};
-			let mut pending = of(&check.functions);
-			let mut seen = BTreeSet::new();
-			let mut unknown = false;
-			let mut runs_argument = false;
-			let mut holds_unknown = check.held.unknown;
-			while let Some(id) = pending.pop() {
-				let Some(node) = self.graph.get(id).filter(|_| seen.insert(id)) else {
-					continue;
-				};
-				// Follow actual reads, rather than all signature dependencies. A
-				// dependent parameter already declares its overlap with its owner.
-				for &module in &node.reads {
-					unknown |= check.owner == Some(module);
-					if let Some(code) = self.held_code(module) {
-						unknown |= code.unknown;
-						pending.extend(of(&code.functions));
-					}
-				}
-				unknown |= node.stored.runs_unknown;
-				holds_unknown |= node.stored.passes_unknown;
-				pending.extend(&node.calls);
-				if node.stored.runs_argument {
-					runs_argument = true;
-					pending.extend(of(&check.held.functions));
-				}
-			}
-			if unknown || runs_argument && holds_unknown {
+			if self.can_reach(&check, false) {
 				self.exclusive_error(check.span);
+			} else if self.can_reach(&check, true) {
+				self.error(
+					codes::ARGUMENT_ALIAS,
+					"The call can end a value whose destructor, or a `watch` block whose cleanup function, reads this mutable argument. Pass an independent value",
+					check.span,
+				);
 			}
 		}
+	}
+
+	/// Whether the code that a call runs can read its mutable argument by another name: that of a
+	/// function, or also what runs when a value ends.
+	fn can_reach(&self, check: &Exclusive, with_endings: bool) -> bool {
+		let of =
+			|ids: &BTreeSet<FunctionId>| -> Vec<_> { ids.iter().map(|id| id.0 as usize).collect() };
+		let is_cleanup = |id: &usize| self.graph[*id].stored.is_cleanup;
+		let mut cleanups = with_endings.then(|| (0..self.graph.len()).filter(is_cleanup));
+		let mut pending = of(&check.functions);
+		let mut seen = BTreeSet::new();
+		let mut unknown = false;
+		let mut runs_argument = false;
+		let mut holds_unknown = check.held.unknown;
+		while let Some(id) = pending.pop() {
+			let Some(node) = self.graph.get(id).filter(|_| seen.insert(id)) else {
+				continue;
+			};
+			// Follow actual reads, rather than all signature dependencies. A
+			// dependent parameter already declares its overlap with its owner.
+			for &module in &node.reads {
+				unknown |= check.owner == Some(module);
+				if let Some(code) = self.held_code(module) {
+					unknown |= code.unknown;
+					pending.extend(of(&code.functions));
+				}
+			}
+			unknown |= node.stored.runs_unknown;
+			holds_unknown |= node.stored.passes_unknown;
+			pending.extend(&node.calls);
+			if with_endings {
+				pending.extend(&node.ends);
+			}
+			if node.stored.ends_blocks {
+				pending.extend(cleanups.take().into_iter().flatten());
+			}
+			if node.stored.runs_argument {
+				runs_argument = true;
+				pending.extend(of(&check.held.functions));
+			}
+		}
+		unknown || runs_argument && holds_unknown
 	}
 }

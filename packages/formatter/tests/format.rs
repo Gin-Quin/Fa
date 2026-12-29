@@ -1015,3 +1015,83 @@ fn long_function_type_with_contracts() {
 	assert_keeps_comments("type F = () => Integer where ready -- first\n-- next\nensures done");
 	assert_keeps_comments("type Readers = Array<((n: Integer) => Integer where n > 0)>");
 }
+
+#[test]
+fn keeps_one_level_for_a_literal_that_ends_with_a_list() {
+	// The list is written over several lines, and the other fields fit on the first line.
+	let column = "let page = Column { gap = 8, children = [
+	Text { value = \"Name\" }
+	if isOpen { Text { value = name } }
+] }
+";
+	assert_formats(column, column);
+	assert_formats(
+		"let page = Column {
+	gap = 8
+	children = [
+		Text { value = \"Name\" }
+	]
+}
+",
+		"let page = Column { gap = 8, children = [
+	Text { value = \"Name\" }
+] }
+",
+	);
+	// It holds for every named type, and at every level.
+	let nested = "let page = Page { rows = [
+	Row { cells = [
+		\"a\"
+		\"b\"
+	] }
+	Row { cells = [\"c\"] }
+] }
+";
+	assert_formats(nested, nested);
+}
+
+#[test]
+fn keeps_a_field_on_each_line_around_other_lists() {
+	// The list is not the last field, the literal has no name, or another field takes several
+	// lines.
+	for source in [
+		"let page = Column {
+	children = [
+		1
+	]
+	gap = 8
+}
+",
+		"let page: Column = {
+	children = [
+		1
+	]
+}
+",
+		"let page = Column {
+	style = {
+		gap = 8
+	}
+	children = [
+		1
+	]
+}
+",
+		"let page = Column {
+	gap = 8 -- wide
+	children = [
+		1
+	]
+}
+",
+	] {
+		assert_formats(source, source);
+	}
+	// A list that fits stays on one line, whatever the lines around it.
+	let short = "let page = Column {
+	gap = 8
+	children = [1, 2]
+}
+";
+	assert_formats(short, short);
+}

@@ -79,6 +79,8 @@ pub enum Document<'a> {
 	Choice {
 		standard: Box<Document<'a>>,
 		hugged: Box<Document<'a>>,
+		/// The hugged layout is only for a last item longer than its own line. This is its width.
+		last_width: Option<usize>,
 		sibling: Box<OnceCell<Option<LineWidths>>>,
 	},
 	/// A document used at several places, like the arguments of a call, in both layouts of a
@@ -93,6 +95,14 @@ pub enum Document<'a> {
 pub use Document::{BreakParent, HardLine, Line, SoftLine};
 
 impl<'a> Document<'a> {
+	/// The width of the document on one line, or nothing when it takes several.
+	pub fn flat_width(&self) -> Option<usize> {
+		if self.has_broken_group() {
+			return None;
+		}
+		self.widths(false, false, false).map(|widths| widths.first)
+	}
+
 	/// Measure siblings with only mandatory breaks. Only the current call can
 	/// open its selected argument and leave the enclosed lines to the printer.
 	fn widths(&self, split: bool, current: bool, last: bool) -> Option<LineWidths> {
@@ -149,7 +159,11 @@ impl<'a> Document<'a> {
 				standard,
 				hugged,
 				sibling,
+				last_width,
 			} => {
+				if last && last_width.is_some() {
+					return standard.widths(split, current, last);
+				}
 				return *sibling.get_or_init(|| {
 					if standard.has_broken_group() {
 						hugged.widths(true, false, false)
@@ -269,6 +283,7 @@ impl<'a> Document<'a> {
 			Document::Group { .. } => true,
 			Document::Concat(parts) => parts.last().is_some_and(Document::ends_with_group),
 			Document::Shared(contents) => contents.ends_with_group(),
+			Document::Choice { last_width, .. } => last_width.is_some(),
 			_ => false,
 		}
 	}
@@ -607,25 +622,31 @@ fn print_into(
 				});
 			}
 			Document::Choice {
-				standard, hugged, ..
+				standard,
+				hugged,
+				last_width,
+				..
 			} => {
 				let remaining = width.saturating_sub(*column);
-				if !standard.has_broken_group()
+				let line = width.saturating_sub((indentation + 1) * TAB_WIDTH);
+				if !(break_last && last_width.is_some())
+					&& !standard.has_broken_group()
 					&& (mode == Mode::Flat || fits(standard, Mode::Flat, &stack, remaining))
 				{
 					stack.push(command.with(standard, false));
-				} else if hugged.widths(true, true, false).is_some_and(|lines| {
-					if lines.first > remaining {
-						return false;
-					}
-					let available = width.saturating_sub(indentation * TAB_WIDTH);
-					let tail = match lines.resumed {
-						Some((peak, last)) if peak <= available => available - last,
-						Some(_) => return false,
-						None => remaining - lines.first,
-					};
-					fits(&Document::empty(), Mode::Break, &stack, tail)
-				}) {
+				} else if last_width.is_none_or(|last| last > line)
+					&& hugged.widths(true, true, false).is_some_and(|lines| {
+						if lines.first > remaining {
+							return false;
+						}
+						let available = width.saturating_sub(indentation * TAB_WIDTH);
+						let tail = match lines.resumed {
+							Some((peak, last)) if peak <= available => available - last,
+							Some(_) => return false,
+							None => remaining - lines.first,
+						};
+						fits(&Document::empty(), Mode::Break, &stack, tail)
+					}) {
 					stack.push(Command {
 						mode: Mode::Break,
 						..command.with(hugged, false)

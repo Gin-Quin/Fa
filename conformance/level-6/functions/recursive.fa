@@ -10,13 +10,10 @@ function visit = (node: Node, onEnd: () => Void) => {
 	console.log(text)
 	onEnd()
 }
-let tree = Node {
-	label = "root"
-	children = [
-		{ label = "left", children = [{ label = "leaf", children = [] }] }
-		{ label = "right", children = [] }
-	]
-}
+let tree = Node { label = "root", children = [
+	{ label = "left", children = [{ label = "leaf", children = [] }] }
+	{ label = "right", children = [] }
+] }
 mutable ends = 0
 visit(tree, () => { ends += 1 })
 isLoud = true

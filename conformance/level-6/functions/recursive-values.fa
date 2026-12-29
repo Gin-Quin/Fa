@@ -33,14 +33,10 @@ async function rendered = () => {
 	await Task.yield()
 	console.log(blocks.length)
 }
-mutable list = Todo {
-	name = "list"
-	done = false
-	children = [
-		{ name = "one", done = false, children = [{ name = "deep", done = false, children = [] }] }
-		{ name = "two", done = true, children = [] }
-	]
-}
+mutable list = Todo { name = "list", done = false, children = [
+	{ name = "one", done = false, children = [{ name = "deep", done = false, children = [] }] }
+	{ name = "two", done = true, children = [] }
+] }
 derived done = count(list)
 watch { console.log("whole", done) }
 let block = follow(list, 3)

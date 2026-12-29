@@ -802,7 +802,10 @@ impl<'a> Printer<'a> {
 				let target_document = self.node(*target);
 				let open = self.find(self.end(*target), b'{');
 				let close = tree.span(index).end - 1;
-				let members_document = self.members(open + 1, close, members);
+				let members_document = match self.list_field(open + 1, close, members) {
+					Some(list) => self.members_around_list(open + 1, members, list),
+					None => self.members(open + 1, close, members),
+				};
 				concat![target_document, " ", members_document]
 			}
 
@@ -1330,23 +1333,105 @@ impl<'a> Printer<'a> {
 
 	/// The members of an object literal or of an object type: `{ a = 1, b: String }`.
 	fn members(&mut self, open: usize, close: usize, items: &[usize]) -> Document<'a> {
-		let rewrites = self.options.rewrites && !self.in_type;
-		self.bracketed("{", "}", open, close, items, true, true, |printer, item| {
-			// `{ id = id }` is `{ id }` (values/objects.md)
-			if rewrites
-				&& let Node::Assignment {
-					name,
-					type_expression: None,
-					expression: Some(expression),
-				} = printer.tree.at(item)
-				&& let Node::Identifier { name: field } = printer.tree.at(*name)
-				&& let Node::Identifier { name: value } = printer.tree.at(*expression)
-				&& printer.name(*field) == printer.name(*value)
-			{
-				return Document::text(printer.name(*field));
+		self.bracketed("{", "}", open, close, items, true, true, Self::member)
+	}
+
+	fn member(&mut self, item: usize) -> Document<'a> {
+		// `{ id = id }` is `{ id }` (values/objects.md)
+		if self.options.rewrites
+			&& !self.in_type
+			&& let Node::Assignment {
+				name,
+				type_expression: None,
+				expression: Some(expression),
+			} = self.tree.at(item)
+			&& let Node::Identifier { name: field } = self.tree.at(*name)
+			&& let Node::Identifier { name: value } = self.tree.at(*expression)
+			&& self.name(*field) == self.name(*value)
+		{
+			return Document::text(self.name(*field));
+		}
+		self.node(item)
+	}
+
+	/// The list that ends the members of a named literal, when only its own lines can hold a
+	/// comment or a blank line.
+	fn list_field(&self, open: usize, close: usize, items: &[usize]) -> Option<usize> {
+		let &last = items.last()?;
+		let Node::Assignment {
+			type_expression: None,
+			expression: Some(list),
+			..
+		} = self.tree.at(last)
+		else {
+			return None;
+		};
+		let is_list = matches!(self.tree.at(*list), Node::List { items } if !items.is_empty());
+		let mut end = open;
+		let has_blank_line = items.iter().any(|&item| {
+			let start = std::mem::replace(&mut end, self.end(item));
+			self.has_blank_line(start, self.start(item))
+		});
+		let is_plain = !has_blank_line
+			&& !self.comments.any_before(self.start(*list))
+			&& self.source[end..close]
+				.trim_matches([',', ' ', '\t', '\n', '\r'])
+				.is_empty();
+		(is_list && is_plain).then_some(*list)
+	}
+
+	/// `Column { gap = 8, children = [` when the list takes several lines and the other members
+	/// fit on the first one: a tree of elements then has one level of indentation for each of its
+	/// own levels.
+	fn members_around_list(&mut self, open: usize, items: &[usize], list: usize) -> Document<'a> {
+		let is_written = self.has_newline(open, self.start(items[0]));
+		let (&last, others) = items.split_last().expect("the list is a member");
+		let mut members: Vec<_> = others.iter().map(|&item| self.member(item)).collect();
+		let name = &self.source[self.start(last)..self.start(list)];
+		let name = Document::text(name.trim_end_matches([' ', '=']));
+		let list = Document::shared(self.node(list));
+		let can_hug = !members.iter().any(Document::has_broken_group);
+		let mut hugged = Parts::new();
+		if can_hug {
+			members = members.into_iter().map(Document::shared).collect();
+			hugged.text("{ ");
+			for member in &members {
+				hugged.push(member.clone()).text(", ");
 			}
-			printer.node(item)
-		})
+			hugged.push(name.clone()).text(" = ");
+			hugged.push(Document::break_last(list.clone())).text(" }");
+		}
+		let last = concat![name, " = ", list];
+		let last_width = last.flat_width();
+		members.push(last);
+		let mut standard = Parts::new();
+		for (position, member) in members.into_iter().enumerate() {
+			if position > 0 {
+				let comma = if self.continues_line(items[position]) {
+					","
+				} else {
+					""
+				};
+				standard.push(Document::if_break(
+					Document::text(comma),
+					Document::text(","),
+				));
+			}
+			standard.push(Line).push(member);
+		}
+		let body = standard.build();
+		let breaks = is_written || body.has_broken_group();
+		let standard =
+			Document::group_breaking(concat!["{", Document::indent(body), Line, "}"], breaks);
+		if !can_hug {
+			return standard;
+		}
+		Document::Choice {
+			standard: Box::new(standard),
+			hugged: Box::new(hugged.build()),
+			last_width,
+			sibling: Default::default(),
+		}
 	}
 
 	fn object_pattern(
@@ -2120,6 +2205,7 @@ impl<'a> Printer<'a> {
 		Document::Choice {
 			standard: Box::new(standard),
 			hugged: Box::new(hugged.build()),
+			last_width: None,
 			sibling: Default::default(),
 		}
 	}

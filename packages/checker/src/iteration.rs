@@ -363,7 +363,11 @@ impl<'tree> Checker<'tree> {
 			collection = self.local_value(body, local, span)?;
 			(local, vec![Vec::new()])
 		};
-		let (stages, evaluated) = self.stages(body, &collection, chain, &mut prefix)?;
+		let (stages, evaluated) = body.selecting(|body, mark| {
+			let stages = self.stages(body, &collection, chain, &mut prefix)?;
+			self.check_held(body, &collection.expression, mark, span)?;
+			Some(stages)
+		})?;
 		effects = effects.then(evaluated);
 		if !effects.completes {
 			return Some(Source::Leaves(Box::new(Value::stopped(

@@ -288,7 +288,11 @@ impl<'tree> Checker<'tree> {
 		let nested = std::mem::replace(&mut self.generics.probing, true);
 		let loops = std::mem::take(&mut self.loops);
 		self.loops.rehearsing = Some(Rehearsal::Loop);
+		self.generics.refusal = None;
 		let ty = check(self).map(|value| value.value_type());
+		let argument = self.span(node);
+		let is_there = |span: SourceSpan| argument.start <= span.start && span.end <= argument.end;
+		(self.generics.refusal).take_if(|(_, _, span)| ty.is_some() || !is_there(*span));
 		self.loops = loops;
 		self.generics.probing = nested;
 		if nested {

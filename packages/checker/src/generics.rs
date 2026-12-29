@@ -136,6 +136,8 @@ pub struct Generics<'tree> {
 	pub(crate) type_calls: Vec<usize>,
 	callbacks: HashMap<ObjectId, callables::Callback<'tree>>,
 	pub(crate) probing: bool,
+	/// The first error of the last argument whose type a probe could not find.
+	pub(crate) refusal: Option<(&'static str, String, SourceSpan)>,
 	probes: HashMap<(Option<usize>, usize), Option<Type>>,
 	abstract_parameters: HashMap<Type, Name>,
 	keys: HashMap<(FieldsId, u128), usize>,
@@ -395,6 +397,7 @@ impl<'tree> Checker<'tree> {
 						.is_some_and(|adapter| !adapter.bound.is_empty());
 			if arguments.iter().any(Option::is_none) {
 				let before = checker.depth_errors;
+				checker.generics.refusal = None;
 				checker.infer_arguments(template, usage, &mut arguments, span)?;
 				if checker.depth_errors != before {
 					return None;
@@ -463,11 +466,13 @@ impl<'tree> Checker<'tree> {
 				),
 				(None, Some(node)) => (self.read_argument(name, node)?, self.span(node)),
 				_ => {
-					self.error(
+					let message = format!("Supply an argument for `{}`", self.text(name));
+					let (code, message, span) = (self.generics.refusal.take()).unwrap_or((
 						codes::GENERIC_MISSING,
-						format!("Supply an argument for `{}`", self.text(name)),
+						message,
 						span,
-					);
+					));
+					self.error(code, message, span);
 					return None;
 				}
 			};

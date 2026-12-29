@@ -151,12 +151,14 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		mut chain: Chain,
 		member: usize,
-		(arguments, is_read): (&[usize], bool),
+		(explicit, arguments): (&[usize], &[usize]),
+		is_read: bool,
 		span: SourceSpan,
 	) -> Option<Value> {
 		let View::Name(name) = syntax::view(self.tree, member) else {
 			return None;
 		};
+		self.no_generic_arguments(explicit, span)?;
 		let text = self.text(name);
 		if let Some(kind) = StepKind::named(text) {
 			chain.steps.push(Step {
@@ -167,23 +169,25 @@ impl<'tree> Checker<'tree> {
 			self.give_chain(chain, is_read, span);
 			return None;
 		}
-		match text {
+		// The arguments of the steps run after the source and before its first item is read.
+		let source = Some(chain.source.expression.clone());
+		self.after_arguments(body, &source, |checker, body| match text {
 			"toArray" => {
-				self.argument_count(text, span, arguments, std::iter::empty())?;
-				self.collect_chain(body, chain, span)
+				checker.argument_count(text, span, arguments, std::iter::empty())?;
+				checker.collect_chain(body, chain, span)
 			}
 			"reduce" | "find" | "some" | "every" => {
 				let method = Traversal::named(Type::Never, text)?;
-				self.traverse_collection(body, chain, method, arguments, span)
+				checker.traverse_collection(body, chain, method, arguments, span)
 			}
 			_ => {
 				let message = format!(
 					"An iterator has no member `{text}`. Collect its values first with `toArray()`"
 				);
-				self.error(codes::UNKNOWN_MEMBER, message, name.span());
+				checker.error(codes::UNKNOWN_MEMBER, message, name.span());
 				None
 			}
-		}
+		})
 	}
 
 	/// Hold the collection and evaluate the steps, then let the operation read the items.
@@ -273,9 +277,14 @@ impl<'tree> Checker<'tree> {
 				statements.push(value.into_statement().0);
 				break;
 			}
+			// The number of items still wanted goes down to zero, whatever the type of the first one.
+			let ty = match step.kind {
+				StepKind::FirstValues => Type::Integer(self.integer()),
+				_ => value.value_type(),
+			};
 			let mut stage = Stage {
 				kind: step.kind,
-				local: body.temporary(step.span, value.value_type())?,
+				local: body.temporary(step.span, ty)?,
 				count: 0,
 				result: Type::Boolean,
 				span: step.span,
@@ -406,6 +415,7 @@ impl<'tree> Checker<'tree> {
 		chain: Chain,
 		span: SourceSpan,
 	) -> Option<Value> {
+		self.inferred_type(chain.source.value_type(), chain.source.span())?;
 		self.reading_chain(
 			body,
 			chain,

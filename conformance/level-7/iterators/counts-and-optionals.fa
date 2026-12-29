@@ -1,0 +1,36 @@
+-- A count without zero in its type, and a chain after `?.`.
+function run = (k: 1 | 2) => {
+	console.log([1, 2, 3].values().firstValues(k).toArray())
+	for item in [4, 5, 6].values().firstValues(k) { console.log(item) }
+}
+run(2)
+function five = (k: Integer<min = 5>) => console.log([1, 2, 3].values().firstValues(k).toArray())
+five(7)
+type Box = { items: Array<Integer>? }
+function safe = (xs: Array<Integer>?, box: Box?, m: Map<String, Integer>?) => {
+	console.log(xs?.values().toArray() ?? [])
+	console.log(xs?.values().map((x) => x * 2).firstValues(1).toArray())
+	console.log(xs?.values().reduce((a, b) => a + b, 0))
+	console.log(box?.items?.values().filter((x) => x > 1).toArray())
+	console.log(m?.keys().toArray(), m?.values().some((x) => x > 1))
+	console.log(xs?.map((x) => x + 1).values().toArray().length)
+}
+let m: Map<String, Integer> = [("a", 1)]
+safe([1, 2, 3], { items = [1, 2] }, m)
+safe(none, none, none)
+-- prints: [1, 2]
+-- prints: 4
+-- prints: 5
+-- prints: [1, 2, 3]
+-- prints: [1, 2, 3]
+-- prints: [2]
+-- prints: 6
+-- prints: [2]
+-- prints: ["a"] false
+-- prints: 3
+-- prints: []
+-- prints: none
+-- prints: none
+-- prints: none
+-- prints: none none
+-- prints: none

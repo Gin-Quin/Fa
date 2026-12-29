@@ -500,7 +500,12 @@ impl<'tree> Checker<'tree> {
 		match self.loops.rehearsing {
 			// A generic argument probe can be the only check of an expression
 			// when inference fails. Preserve a depth refusal in that case.
-			Some(Rehearsal::Loop) if !self.generics.probing || code != codes::DEPTH_LIMIT => return,
+			Some(Rehearsal::Loop) if !self.generics.probing => return,
+			Some(Rehearsal::Loop) if code != codes::DEPTH_LIMIT => {
+				let refusal = &mut self.generics.refusal;
+				refusal.get_or_insert_with(|| (code, message.into(), span));
+				return;
+			}
 			Some(Rehearsal::Default) if code != codes::DEPTH_LIMIT => {
 				let error = Diagnostic::error(message, span).with_code(code);
 				self.postponed.get_or_insert(error);

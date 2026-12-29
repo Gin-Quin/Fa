@@ -180,7 +180,8 @@ impl<'tree> Checker<'tree> {
 				let read = |checker: &mut Self| checker.receiver(body, receiver, span);
 				match self.chain_or(first, read) {
 					Ok(chain) => {
-						return self.chain_method(body, chain, member, (arguments, is_read), span);
+						let given = (explicit, arguments);
+						return self.chain_method(body, chain, member, given, is_read, span);
 					}
 					Err(receiver) => receiver,
 				}
@@ -201,6 +202,19 @@ impl<'tree> Checker<'tree> {
 			};
 			checker.receiver_call(body, receiver, member, call)
 		})
+	}
+
+	pub(crate) fn no_generic_arguments(
+		&mut self,
+		explicit: &[usize],
+		span: SourceSpan,
+	) -> Option<()> {
+		if explicit.is_empty() {
+			return Some(());
+		}
+		let message = "This method takes no generic arguments";
+		self.error(codes::GENERIC_ARITY, message, span);
+		None
 	}
 
 	fn receiver_call(
@@ -248,14 +262,7 @@ impl<'tree> Checker<'tree> {
 						checker.common_call(body, value.as_ref().clone(), *name, call)
 					});
 				}
-				if !explicit.is_empty() {
-					self.error(
-						codes::GENERIC_ARITY,
-						"This method takes no generic arguments",
-						span,
-					);
-					return None;
-				}
+				self.no_generic_arguments(explicit, span)?;
 				if ty.may_be_none()
 					&& (Change::named(self.text(*name)).is_some()
 						|| matches!(self.text(*name), "deleteWhere" | "add" | "getOrInsert"))

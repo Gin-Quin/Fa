@@ -1,0 +1,41 @@
+-- The arguments of a chain run after its collection is found and before its first item is read, so
+-- they can't change the place of this collection.
+mutable items: Array<Integer>? = [1, 2, 3]
+
+function reset = (): Integer mutates items => {
+	items = none
+	2
+}
+
+if items != none {
+	for item in items.values().firstValues(reset()) { console.log(item) } -- error: REF013
+}
+
+function clear = (rows: Array<Array<Integer>>): Integer mutates rows => {
+	rows.clear()
+	2
+}
+
+function second = (rows: Array<Array<Integer>>) mutates rows => {
+	if rows.length > 1 {
+		console.log(rows[1].values().firstValues(clear(rows)).toArray()) -- error: REF013
+	}
+	if rows.length > 1 {
+		console.log(rows[1].values().reduce((sum, value) => sum + value, clear(rows))) -- error: REF013
+	}
+	if rows.length > 1 {
+		for value in rows[1].values().firstValues(clear(rows)) { console.log(value) } -- error: REF013
+	}
+}
+
+mutable rows = [[1, 2, 3], [10, 20, 30]]
+second(rows)
+
+let empty: Array<Integer> = [].values().toArray()         -- error: CL001
+let typed = [1].values().map<Integer>((n) => n).toArray() -- error: GN007
+
+function same = <T>(value: T): T => value
+
+console.log(empty, typed)
+console.log(same([1, 2].values())) -- error: CL030
+console.log(same(missing))         -- error: E-DECL-1

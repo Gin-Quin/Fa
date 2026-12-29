@@ -1485,6 +1485,7 @@ impl<'tree> Checker<'tree> {
 		let read = |checker: &mut Self, body: &mut Body<'tree>, local| {
 			let mut value = checker.local_value(body, local, left_span)?;
 			let mut steps = path.iter().peekable();
+			let mut chain = None;
 			while let Some(&(_, step)) = steps.next() {
 				if !value.effects.completes {
 					return Some(value);
@@ -1495,13 +1496,28 @@ impl<'tree> Checker<'tree> {
 					steps.next();
 					let (explicit, arguments) = syntax::step_arguments(checker.tree, node)?;
 					let at = SourceSpan::new(value.span().start, checker.span(node).end);
-					let target = MethodTarget::Value(Box::new(value), name);
+					let is_followed = matches!(steps.peek(), Some((_, Step::Field(_))));
+					checker.reads_chain = is_followed.then_some(at);
 					let wants = if steps.peek().is_none() && rest.is_empty() {
 						Wants::Any
 					} else {
 						Wants::Reference
 					};
-					value = checker.method_call(body, target, explicit, arguments, wants, at)?;
+					let result = match chain.take() {
+						Some(chain) => {
+							let given = (explicit, arguments);
+							checker.chain_method(body, chain, name, given, is_followed, at)
+						}
+						None => {
+							let target = MethodTarget::Value(Box::new(value.clone()), name);
+							checker.method_call(body, target, explicit, arguments, wants, at)
+						}
+					};
+					checker.reads_chain = None;
+					chain = checker.chain.take().map(|chain| *chain);
+					if chain.is_none() {
+						value = result?;
+					}
 				} else {
 					value = checker.step(body, value, step)?;
 				}

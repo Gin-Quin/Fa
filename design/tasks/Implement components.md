@@ -21,7 +21,7 @@ Implement [components](../../documentation/advanced/components.md) on the [react
 ## Steps
 
 1. **[`if` and `for` in lists](Build%20the%20items%20of%20a%20list%20with%20if%20and%20for.md)**, apart from components.
-2. **Components rendered to a value**: `component`, `property`, elements, `children` and `render`, then `html.render` and `plainText.render`. The renderers are written in Fa, so the interpreter, Bun and native code run the same programs.
+2. **Components rendered to a value**: `component`, `property`, elements, `children` and `render`, then `html.render` and `plainText.render`. The renderers are written in Fa, so the interpreter, Bun and native code run the same programs. This step first makes [`std` a package](../components.md#315-the-base-components-are-a-package-in-fa) held by the compiler, with `std.ui`, `std.html` and `std.plainText`.
 3. **Updates**: live properties, `mutable property`, `mount`, and the parts of a tree that appear, move and go away. A renderer that prints each operation shows a missing update and a useless one.
 4. **The DOM**: the `web` target, an entry that exports a component, the `renderer` field and the files of the primitives.
 

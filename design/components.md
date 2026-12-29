@@ -4,7 +4,7 @@ The design record of Fa's user interfaces: what a component is, how it reaches a
 
 Nothing here is implemented. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when [components](tasks/Implement%20components.md) are designed.
 
-Revised on 2026-12-29 with the owner: children are [an ordinary list](#34-children-are-an-ordinary-list), an application [starts with a component](#312-an-application-starts-with-a-component), a target can have [several renderers](#313-a-renderer-is-chosen-for-each-target), and the code can [render a component to a value](#314-a-component-can-be-rendered-to-a-value).
+Revised on 2026-12-29 with the owner: children are [an ordinary list](#34-children-are-an-ordinary-list), an application [starts with a component](#312-an-application-starts-with-a-component), a target can have [several renderers](#313-a-renderer-is-chosen-for-each-target), the code can [render a component to a value](#314-a-component-can-be-rendered-to-a-value), and the base components are [in `std.ui`](#315-the-base-components-are-a-package-in-fa).
 
 ## 1. What the owner asked for
 
@@ -148,9 +148,9 @@ Three layers:
 | A vocabulary | Primitives: components without `render` (`Text`, `Column`, `Button`). Their properties are their contract. |
 | A renderer | The implementation of each primitive. To display, it is written in the language of the platform. |
 
-```fa
+```fa planned
 -- Text.fa
-component Text = {
+export component = {
 	property value: String
 }
 ```
@@ -282,7 +282,7 @@ Asked by the owner on 2026-12-29: what a component becomes depends on the target
 
 - The `renderer` field of `package.fa` names the renderer, and `overrides` changes it for one target. Each target with a display has a default.
 - The file of a primitive has the name of the **renderer**: `Text.dom.js`.
-- The vocabulary (`Text`, `Column`) is declared once, apart from the renderers, so any package can provide a renderer for it.
+- The vocabulary (`Text`, `Column`) is declared once, [in `std.ui`](#315-the-base-components-are-a-package-in-fa), so any package can provide a renderer for it.
 - **A renderer implements the whole vocabulary** (decided by the owner on 2026-12-29), and finds the closest equivalent when it has no exact one: a button of an email does nothing. So a component written with the vocabulary works everywhere, and no renderer documents what it lacks.
 - A primitive declared by a package can still lack a file for a renderer that the program uses. It is an error when the program is built, on the primitive: an element typed `Element` hides nothing, since the compiler knows every primitive that the program uses. Decided by the lead.
 
@@ -310,11 +310,34 @@ So there are two kinds of renderers:
 
 Set aside: `- item` in every object, to build any data the way Swift's result builders do. It would give a meaning to a field for its name, `children`. A list with `if` and `for` covers the need with any name.
 
+### 3.15 The base components are a package in Fa
+
+Proposed by the lead and accepted by the owner on 2026-12-29.
+
+```
+packages/std/library/
+	ui/         Text.fa      Column.fa          Paragraph.fa
+	html/       render.fa    Text.html.fa       Column.html.fa
+	plainText/  render.fa    Text.plainText.fa  Column.plainText.fa
+	dom/        dom.js       Text.dom.js        Column.dom.js
+```
+
+- **`std` becomes a package like the others**, held by the `fa` binary. Its files are parsed and checked as those of a dependency, and only when a program names them. What needs the platform, like `std.time.sleep`, stays given by the compiler. A name is given by one of the two, never by both.
+- **A renderer is a namespace with a `render` function**: `std.html.render(mail)` and `deps.pdf.render(mail)` have the same shape. This is why `html` is not inside `std.ui`.
+- **Nothing is added to the prelude.** Most applications have a `Button` of their own, and shadowing a name of the prelude is a warning. The cost is one `use` line in each file of components. A file that has its own `Button` writes `ui.Button { … }`, which already works with an ordinary folder.
+
+Details decided by the lead:
+
+- `Element` is in `std.ui`, with the components that it stands for.
+- The files of a renderer are in its own folder, since a package can't write beside `Text.fa`. Those of a primitive declared by a package are beside it. The compiler looks beside the primitive first.
+- The name in `Text.pdf.fa` is the name of the package, not the key that a program gives it in `dependencies.fa`.
+- `std.html.escape` is exported: the `Chart.html.fa` of a package needs it.
+
 ## 4. No binding of JavaScript code in the language
 
 Fa compiles to JavaScript, but nothing lets a program declare and call JavaScript that Fa did not produce: `@extern` names a C symbol, and is refused on `web` and `node`.
 
-- **The standard library needs nothing.** `std` is not written in Fa: its names and types are built-ins of the analyzer (`packages/analyzer/src/check/std_library.rs`), and each backend brings its implementation (the `// @fa-helper` helpers of `packages/codegen-js/runtime`, the C runtime natively). A function is added to `std` as a built-in and its helper, as today.
+- **The standard library needs nothing.** What needs the platform, like `std.time.sleep`, is known by the checker, and each engine brings its implementation. The rest can be [files in Fa](#315-the-base-components-are-a-package-in-fa).
 - **Renderers that display need the platform files of §3.5 only**, read by the build, not by the language.
 - **Custom JavaScript** in an interface (wrapping an existing widget) is a primitive of its own.
 
@@ -395,8 +418,7 @@ To take:
 
 | Question | Note |
 | --- | --- |
-| The names in `std` | Where the vocabulary (`Column`, `Text`) and the renderers that give a value (`html`, `plainText`) are. They are Fa files, and nothing in `std` is written in Fa today: say how the compiler finds them. |
-| A renderer in a package | How a package says which primitives of the vocabulary it implements, when its files are not next to them. |
+| The body of `render.fa` | A renderer that gives a value has one function for each primitive, and `render`. Say how `render` creates the instance and calls these functions: the compiler has to give it something that an ordinary function can't write. |
 | The page of an application on `web` | What `fa build` writes beside `main.js`. |
 | A reference to an element | For what a property or an event can't say. |
 | The choice of a renderer at run time | Left out of the first version. |

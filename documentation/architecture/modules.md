@@ -110,6 +110,7 @@ File and folder names follow these rules:
 - The name of a `.fa` file without its extension, and the name of a folder that contains `.fa` files, must be a valid [identifier](/getting-started/syntax-basics#identifiers). `my-file.fa` or `2d.fa` is a compile error.
 - `*.test.fa` files are never names: they can't be used from other files.
 - A [worker file](/advanced/concurrency#2-workers) `MathWorker.worker.fa` is named by the part before `.worker.fa`: `MathWorker`. So is a [foreign file](/advanced/foreign-code#foreign-files): `Database.foreign.fa` is `Database`.
+- The [files of a renderer](/advanced/components#the-files-of-a-renderer), like `Text.html.fa`, are never names (planned).
 - Two entries of the same folder whose names differ only by case (`User.fa` and `user.fa`) are a compile error, so a project behaves the same on every file system.
 - Files that don't end in `.fa`, and folders that contain no `.fa` file, are ignored: they can be read at compile time (`@readFile`), and their names don't have to be identifiers. Names that start with a `.` are ignored.
 
@@ -464,7 +465,7 @@ This table describes the full language. Pools, columnars, foreign types and stat
 | Standard library | `std`, including the [static namespaces](/architecture/configuration#configuration-at-compile-time) `std.package`, `std.build`, `std.develop` and `std.test` |
 | Standalone files and scripts | `arguments`, the command-line arguments |
 
-`std` is a namespace provided by the compiler, which holds the standard library: `std.concurrency` (`Mutex`, `AtomicInteger`, `AtomicBoolean`, `Ordering`, `Channel`, `ChannelClosed`, `WorkerPool`, `WorkerTimeout`), `std.fs` (`File`, `FileError`), `std.json` (`Json`, `JsonError`), `std.http`, `std.time` (`now`, `sleep`), `std.c` (the C types, see [foreign code](/advanced/foreign-code#c-types)), and so on. In [foreign files](/advanced/foreign-code), the prelude also contains `Pointer` and `CString`. It is used like any namespace:
+`std` is a namespace provided by the compiler, which holds the standard library: `std.concurrency` (`Mutex`, `AtomicInteger`, `AtomicBoolean`, `Ordering`, `Channel`, `ChannelClosed`, `WorkerPool`, `WorkerTimeout`), `std.fs` (`File`, `FileError`), `std.json` (`Json`, `JsonError`), `std.http`, `std.time` (`now`, `sleep`), `std.c` (the C types, see [foreign code](/advanced/foreign-code#c-types)), `std.ui` (the [base components](/advanced/components#the-base-components)), `std.html` and `std.plainText` (which [render a component](/advanced/components#rendering-to-a-value) to a `String`), and so on. In [foreign files](/advanced/foreign-code), the prelude also contains `Pointer` and `CString`. It is used like any namespace:
 
 ```fa planned
 use { Channel, Mutex } = std.concurrency

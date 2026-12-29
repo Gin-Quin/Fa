@@ -3,6 +3,8 @@
 A **component** is a reusable part of a user interface: some state, the functions that change it, and the tree of elements that shows it.
 
 ```fa planned
+use { Button, Column, Text } = std.ui
+
 component Counter = {
 	property initial: Integer = 0
 
@@ -25,6 +27,8 @@ component Counter = {
 ```
 
 A component is not tied to an environment. It describes elements, and a [renderer](#primitives-and-renderers) says what they become: a page in a browser, a view of a phone, or the [HTML of an email](#rendering-to-a-value).
+
+The base components are in [`std.ui`](#the-base-components). Most examples of this page leave out the `use` line.
 
 :::caution
 Components are specified, but not implemented yet. The code blocks of this page are not checked by the compiler.
@@ -256,7 +260,7 @@ An element is a value. It describes an instance (a component, and the values of 
 | Type | Accepts |
 | --- | --- |
 | the name of a component, like `Text` | an element of that component |
-| `Element` | an element of any component |
+| `Element`, from `std.ui` | an element of any component |
 | a union, like `Tab \| Divider` | an element of one of them |
 
 ```fa planned
@@ -398,6 +402,8 @@ An application with a user interface has a component as its [entry point](/archi
 
 ```fa planned
 -- application/main.fa
+use { Button, Column, Text } = std.ui
+
 export component = {
 	state count = 0
 
@@ -427,6 +433,8 @@ A component can also be rendered from the code, to HTML or to plain text. This i
 
 ```fa planned
 -- library/WelcomeMail.fa
+use { Column, Heading, Link, Text } = std.ui
+
 export component = {
 	property name: String
 	property orders: Array<Order>
@@ -446,6 +454,8 @@ export component = {
 ```
 
 ```fa planned
+use { html, plainText } = std
+
 let mail = WelcomeMail { name = user.name, orders = orders }
 
 send(user.email, html.render(mail), plainText.render(mail))
@@ -464,16 +474,14 @@ It works on every target, native programs included. The same component can be sh
 A component without a `render` block is a **primitive**: an element that a renderer knows. Its properties are its contract.
 
 ```fa planned
--- Text.fa
-component Text = {
+-- ui/Text.fa, in the standard library
+export component = {
 	property value: String
 	property fontWeight: "normal" | "bold" = "normal"
 }
 ```
 
-Components are written with a **vocabulary** of primitives that every renderer can implement (`Column`, `Text`, `Button`), not with the elements of one platform: this is what lets one program run on the web and natively. The vocabulary is declared once, apart from the renderers.
-
-A **renderer** implements primitives, one file for each. The file has the name of the primitive, then the name of the renderer. There are two kinds:
+A **renderer** implements primitives, one file for each. There are two kinds:
 
 | | It displays | It gives a value |
 | --- | --- | --- |
@@ -482,9 +490,39 @@ A **renderer** implements primitives, one file for each. The file has the name o
 | Chosen | [for the target](#choosing-a-renderer), in `package.fa` | by a call, like `html.render(mail)` |
 | Written in | the language of the platform: `Text.dom.js` | Fa: `Text.html.fa` |
 
-A renderer implements the whole vocabulary, so a component written with it works with every renderer. When a primitive has no exact equivalent, the renderer chooses the closest one: `html` writes a button that does nothing, and `plainText` writes its text.
+### The base components
 
-A package can declare other primitives. Each one that a program uses needs a file for each renderer of this program. A missing file is an error when the program is built.
+`std.ui` holds the primitives that every renderer implements (`Column`, `Text`, `Button`). They are not the elements of one platform: this is what lets one program run on the web and natively. When a primitive has no exact equivalent, the renderer chooses the closest one: `html` writes a button that does nothing, and `plainText` writes its text.
+
+They are not in the [prelude](/architecture/modules#prelude), because many applications have a `Button` of their own. A file that needs both can name the namespace:
+
+```fa planned
+-- Button.fa
+use { ui } = std
+
+export component = {
+	property text: String
+	property onClick: () => Void
+
+	render {
+		ui.Button { text = text.toUpperCase(), onClick = onClick }
+	}
+}
+```
+
+### The files of a renderer
+
+The file that implements a primitive has the name of the primitive, then the name of the renderer. A renderer has a folder in the standard library, or a package of its own, which gives it its name:
+
+| Folder or package | Its files |
+| --- | --- |
+| `html`, in `std` | `render.fa`, `Text.html.fa`, `Column.html.fa` |
+| `dom`, in `std` | `dom.js`, `Text.dom.js`, `Column.dom.js` |
+| the package `pdf` | `render.fa`, `Text.pdf.fa`, `Column.pdf.fa` |
+
+A renderer that gives a value is called the same way wherever it comes from: `html.render(mail)`, or `deps.pdf.render(mail)`.
+
+A package can declare other primitives, and implements them beside their declaration: `Chart.fa`, `Chart.dom.js` and `Chart.html.fa`. The compiler looks for a file beside the primitive, then in the renderer. Each primitive that a program uses needs a file for each renderer of this program. A missing file is an error when the program is built.
 
 ### Text with several styles
 
@@ -517,6 +555,9 @@ For a renderer that gives a value, a primitive is a function. It receives the el
 
 ```fa planned
 -- Text.html.fa
+use { escape } = std.html
+use { Text } = std.ui
+
 export function = (text: Text): String => {
 	let content = escape(text.value)
 	if text.fontWeight == "bold" { "<b>{content}</b>" } else { content }
@@ -525,6 +566,8 @@ export function = (text: Text): String => {
 
 ```fa planned
 -- Column.html.fa
+use { Column } = std.ui
+
 export function = (_column: Column, children: Array<String>): String =>
 	"<div>{children.join("")}</div>"
 ```
@@ -621,7 +664,7 @@ A primitive with a mutable property receives the function that writes it:
 
 ```fa planned
 -- TextInput.fa
-component TextInput = {
+export component = {
 	mutable property text: String
 	property onSubmit: () => Void = () => {}
 }

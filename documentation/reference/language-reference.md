@@ -623,7 +623,7 @@ component Counter = {
 - A `for` in a list of elements keeps the instances as its collection identifies its items: by position for an `Array`, by key for a `Map` or for the `(key, value)` pairs of `keyedBy`, by item for a `Pool`. A `map` creates them all again, with a warning.
 - A `mount` block runs when the component is displayed, and can end with a cleanup function.
 - An application whose entry exports a component is displayed by the renderer of its target: `dom` on `web`, or the one named by `renderer` in `package.fa`.
-- `html.render(element)` and `plainText.render(element)` give a `String`, on every target.
+- The base components and the type `Element` are in `std.ui`. `std.html.render(element)` and `std.plainText.render(element)` give a `String`, on every target.
 - A component without `render` is a primitive. Each renderer implements it in one file: in the language of the platform to display (`Text.dom.js`, which exports `create`, one function per property, `insert` and `remove` for children, and optionally `destroy`), or in Fa to give a value (`Text.html.fa`, which exports a function).
 
 See [components](/advanced/components).

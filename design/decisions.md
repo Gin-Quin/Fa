@@ -434,6 +434,12 @@ A renderer implements every primitive of the vocabulary, with the closest equiva
 
 The code can also render a component to a value, such as the HTML of an email. Such a renderer is written in Fa, so it works on every target. See [the two kinds of renderers](components.md#314-a-component-can-be-rendered-to-a-value).
 
+### Write the base components as a package
+
+Owner and lead, 2026-12-29. Planned feature.
+
+The base components are in `std.ui`, and each renderer that gives a value is a namespace with a `render` function: `std.html`, `std.plainText`, or the package of someone else. They are Fa files held by the compiler and treated as a dependency, so the language gains nothing. They are not in the prelude, since most applications have a `Button` of their own. See the [component design](components.md#315-the-base-components-are-a-package-in-fa).
+
 ## Compiler and runtime
 
 ### Incremental builds must agree with clean builds

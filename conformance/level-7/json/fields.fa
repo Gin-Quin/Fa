@@ -1,0 +1,70 @@
+-- A field that the text leaves out takes its default, `none`, or gives an error.
+use { Json } = std.json
+
+type Address = { city: String, zip: String = "00000" }
+type User = {
+	name: String
+	age: Integer<min = 0> = 18
+	email: String?
+	nickname: String? = "friend"
+	tags: Array<String> = ["new"]
+	address: Address = { city = "Paris" }
+	kind: "user" = "user"
+	readonly id: Integer = 1 + 1
+
+	function greet = (self): String => "{self.name} ({self.age})"
+}
+let short: User = try Json.parse("{{\"name\":\"Ada\"}}")
+console.log(short, short.greet())
+let full: User = try Json.parse(
+	"{{\"id\":7,\"kind\":\"user\",\"address\":{{\"zip\":\"1\",\"city\":\"Oslo\"}},\"tags\":[],\"nickname\":null,\"email\":\"a@b\",\"age\":3,\"name\":\"Bo\"}}"
+)
+console.log(full)
+console.log(Json.stringify(full))
+console.log(Json.stringify(short))
+
+-- An unknown field is skipped, and the last value of a repeated field counts.
+let other: Address = try Json.parse(
+	"{{\"x\":[1,{{\"y\":[]}},\"]\"],\"city\":\"A\",\"city\":\"B\",\"z\":null}}"
+)
+console.log(other)
+
+function user = (text: String): String => {
+	let user: User = Json.parse(text) catch error => return error.message
+	"{user.name}"
+}
+for text in [
+	"{{}}"
+	"{{\"name\":null}}"
+	"{{\"name\":\"a\",\"age\":-1}}"
+	"{{\"name\":\"a\",\"address\":{{}}}}"
+	"{{\"name\":\"a\",\"address\":{{\"city\":\"b\",\"zip\":null}}}}"
+	"{{\"name\":\"a\",\"kind\":\"admin\"}}"
+	"{{\"name\":\"a\",\"tags\":[\"b\",\"c\",[\"d\"]]}}"
+	"{{\"name\":\"a\",\n  \"é\": \"ü\", \"age\": \"old\"}}"
+] {
+	console.log(user(text))
+}
+function path = (text: String): String => {
+	let user: User = Json.parse(text) catch error => return error.path
+	"{user.name} has no error"
+}
+console.log(
+	path("{{\"name\":\"a\",\"address\":{{\"city\":[]}}}}")
+	path("[]")
+	path("{{\"name\":\"a\"}}")
+)
+-- prints: { name = "Ada", age = 18, email = none, nickname = "friend", tags = ["new"], address = { city = "Paris", zip = "00000" }, kind = "user", id = 2 } Ada (18)
+-- prints: { name = "Bo", age = 3, email = "a@b", nickname = none, tags = [], address = { city = "Oslo", zip = "1" }, kind = "user", id = 7 }
+-- prints: {"name":"Bo","age":3,"email":"a@b","tags":[],"address":{"city":"Oslo","zip":"1"},"kind":"user","id":7}
+-- prints: {"name":"Ada","age":18,"nickname":"friend","tags":["new"],"address":{"city":"Paris","zip":"00000"},"kind":"user","id":2}
+-- prints: { city = "B", zip = "00000" }
+-- prints: the field `name` is missing (line 1, column 1)
+-- prints: expected a string, found null (`name`, line 1, column 9)
+-- prints: expected an integer from 0, found -1 (`age`, line 1, column 19)
+-- prints: the field `city` is missing (`address`, line 1, column 23)
+-- prints: expected a string, found null (`address.zip`, line 1, column 41)
+-- prints: expected "user", found "admin" (`kind`, line 1, column 20)
+-- prints: expected a string, found an array (`tags[2]`, line 1, column 29)
+-- prints: expected an integer, found a string (`age`, line 2, column 20)
+-- prints: address.city  a has no error

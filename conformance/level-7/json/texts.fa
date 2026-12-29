@@ -1,0 +1,110 @@
+-- The syntax of JSON, its escapes and its limits.
+use { Json } = std.json
+
+function text = (json: String): String => {
+	let text: String = Json.parse(json) catch error => return error.message
+	"{text.length} {Json.stringify(text)}"
+}
+for json in [
+	"\"\""
+	"\"é€😀\""
+	"\"\\\"\\\\\\/\\b\\f\\n\\r\\t\""
+	"\"\\u0041\\u00e9\\u20AC\\ud83d\\ude00\""
+	"\"\\ud83d\""
+	"\"\\ude00\\ud83d\""
+	"\"\\u0000\\u001f\""
+	"\"\\x\""
+	"\"\\u12g4\""
+	"\"\\u12"
+	"\"a"
+	"\"a\nb\""
+	"'a'"
+	""
+	"  "
+	"\"a\" \"b\""
+	"\"a\","
+	"nul"
+] {
+	console.log(text(json))
+}
+console.log(Json.stringify("\u{7f}\u{2028}</script>\u{1}\"\\"))
+
+type Any = Array<Any>
+function list = (json: String): String => {
+	let list: Any = Json.parse(json) catch error => return error.message
+	"{list}"
+}
+for json in ["[]", " [ [ ] , [ ] ] ", "[", "[[]", "[,]", "[[],]", "[[] []]", "]", "[]]", "[[}}]"] {
+	console.log(list(json))
+}
+type Point = { x: Integer }
+function point = (json: String): String => {
+	let point: Point = Json.parse(json) catch error => return error.message
+	"{point}"
+}
+for json in [
+	"{{\"x\":1}}"
+	"{{\"x\":1,}}"
+	"{{x:1}}"
+	"{{\"x\" 1}}"
+	"{{\"x\":}}"
+	"{{,}}"
+	"{{\"x\":1"
+	"{{\"y\":tru}}"
+	"{{\"y\":[01]}}"
+	"{{\"y\":\"\\q\"}}"
+] {
+	console.log(point(json))
+}
+let deep = "[".repeat(1000) + "]".repeat(1000)
+let nested: Any = try Json.parse(deep)
+console.log(Json.stringify(nested) == deep)
+console.log(list("[{deep}]"))
+let bytes = "{{\"x\":3}}".toUtf8()
+let read: Point = try Json.parse(bytes)
+console.log(read)
+let wrong: String = Json.parse(Bytes.from([34, 97, 255, 34])) catch error => error.message
+console.log(wrong)
+-- prints: 0 ""
+-- prints: 4 "é€😀"
+-- prints: 8 "\"\\/\b\f\n\r\t"
+-- prints: 5 "Aé€😀"
+-- prints: 1 "\ud83d"
+-- prints: 2 "\ude00\ud83d"
+-- prints: 2 "\u0000\u001f"
+-- prints: no escape is written with this character (line 1, column 3)
+-- prints: write `\u` with four hexadecimal digits (line 1, column 6)
+-- prints: write `\u` with four hexadecimal digits (line 1, column 6)
+-- prints: this string has no end (line 1, column 3)
+-- prints: write this character of the string as an escape (line 1, column 3)
+-- prints: expected a string, found `'` (line 1, column 1)
+-- prints: expected a string, found the end of the text (line 1, column 1)
+-- prints: expected a string, found the end of the text (line 1, column 3)
+-- prints: expected the end of the text, found a string (line 1, column 5)
+-- prints: expected the end of the text, found `,` (line 1, column 4)
+-- prints: expected a string, found null (line 1, column 1)
+-- prints: " </script>\u0001\"\\"
+-- prints: []
+-- prints: [[], []]
+-- prints: expected an array, found the end of the text (`[0]`, line 1, column 2)
+-- prints: expected `,` or `]`, found the end of the text (`[0]`, line 1, column 4)
+-- prints: expected an array, found `,` (`[0]`, line 1, column 2)
+-- prints: expected an array, found `]` (`[1]`, line 1, column 5)
+-- prints: expected `,` or `]`, found an array (`[0]`, line 1, column 5)
+-- prints: expected an array, found `]` (line 1, column 1)
+-- prints: expected the end of the text, found `]` (line 1, column 3)
+-- prints: expected an array, found `}` (`[0][0]`, line 1, column 3)
+-- prints: { x = 1 }
+-- prints: expected the name of a field, between quotes, found `}` (line 1, column 8)
+-- prints: expected the name of a field, between quotes, found `x` (line 1, column 2)
+-- prints: expected `:`, found a number (line 1, column 6)
+-- prints: expected an integer, found `}` (`x`, line 1, column 6)
+-- prints: expected the name of a field, between quotes, found `,` (line 1, column 2)
+-- prints: expected `,` or `}`, found the end of the text (`x`, line 1, column 7)
+-- prints: expected `true` (`y`, line 1, column 9)
+-- prints: expected `,` or `]`, found a number (`y[0]`, line 1, column 8)
+-- prints: no escape is written with this character (`y`, line 1, column 8)
+-- prints: true
+-- prints: more than 1000 arrays and objects inside one another (`…[0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0]`, line 1, column 1001)
+-- prints: { x = 3 }
+-- prints: invalid UTF-8 (line 1, column 3)

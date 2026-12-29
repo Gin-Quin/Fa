@@ -1,16 +1,25 @@
 //! The operations that only exist while compiling, like `@readFile("notes.txt")`.
 
+use fa_parser::SourceSpan;
+
 use super::{Constant, Data, Read};
 use crate::check::Checker;
 use crate::checked::Type;
 use crate::codes;
+use crate::generics::Argument;
+use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::Wants;
 
 impl<'tree> Checker<'tree> {
 	/// The value of the call when it names one of them, or else nothing. A declaration of the
 	/// program hides them.
-	pub(super) fn operation(&mut self, index: usize, key: u64) -> Option<Option<Constant>> {
+	pub(super) fn operation(
+		&mut self,
+		index: usize,
+		wants: Wants,
+		key: u64,
+	) -> Option<Option<Constant>> {
 		let View::Call { callee, arguments } = syntax::view(self.tree, index) else {
 			return None;
 		};
@@ -18,18 +27,13 @@ impl<'tree> Checker<'tree> {
 		if self.modules.has_binding(name) {
 			return None;
 		}
-		if matches!(name, "import" | "parseJson") {
-			let operation = if name == "import" {
-				"`@import`"
-			} else {
-				"`@parseJson`"
-			};
-			self.later(syntax::later(operation, 7), self.span(index));
+		if name == "import" {
+			self.later(syntax::later("`@import`", 7), self.span(index));
 			return Some(None);
 		}
 		if !matches!(
 			name,
-			"readFile" | "readDirectory" | "typeToString" | "typeToSchema"
+			"readFile" | "readDirectory" | "typeToString" | "typeToSchema" | "parseJson"
 		) {
 			return None;
 		}
@@ -46,6 +50,7 @@ impl<'tree> Checker<'tree> {
 		Some(match name {
 			"typeToString" => self.type_to_string(argument),
 			"typeToSchema" => self.type_to_schema(argument),
+			"parseJson" => self.parse_json(argument, wants, self.span(index), key),
 			_ => self.read_path(argument, name == "readDirectory", key),
 		})
 	}
@@ -71,5 +76,25 @@ impl<'tree> Checker<'tree> {
 		self.answered(ty, self.span(index), key, |checker| {
 			checker.compile_time.reads.push((key, read));
 		})
+	}
+
+	/// The library has the functions that read the text, with the expected type or with the one
+	/// that the text shows.
+	fn parse_json(
+		&mut self,
+		text: usize,
+		wants: Wants,
+		span: SourceSpan,
+		key: u64,
+	) -> Option<Constant> {
+		let text = self.computed(None, text, Wants::Type(Type::String))?;
+		let text = Argument::Constant(text);
+		let (name, arguments) = match wants.value() {
+			Wants::Type(expected) => ("parsedAs", vec![Argument::Type(expected), text]),
+			_ => ("parsed", vec![text]),
+		};
+		let mut body = Body::new(ReturnRule::Constant);
+		let value = self.library_call(&mut body, name, arguments, &[], span)?;
+		self.answer(body, value, key)
 	}
 }

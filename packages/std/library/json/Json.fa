@@ -1,0 +1,24 @@
+use { JsonError, Reader, Writer, errorAt } = std.json
+
+export namespace = {
+	---
+	Reads the expected type from a JSON text, as a `String` or as its UTF-8 bytes.
+	---
+	function parse = <Value>(text: String | Bytes): Value throws JsonError => {
+		mutable reader = Reader { bytes = if text is String { text.toUtf8() } else { copy text } }
+		do {
+			let value: Value = @derivedRead<Value>(reader)
+			reader.end()
+			value
+		} catch problem => try errorAt(reader.bytes, problem.position, problem.message)
+	}
+
+	---
+	Writes a value as a JSON text without spaces.
+	---
+	function stringify = <Value>(value: Value): String => {
+		mutable writer = Writer {}
+		@derivedWrite<Value>(writer, value)
+		writer.text
+	}
+}

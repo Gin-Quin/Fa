@@ -200,6 +200,8 @@ pub struct Codebase {
 	standard: Option<FolderId>,
 	/// The names that every file sees, of those that the library declares.
 	prelude: Option<FolderId>,
+	/// The file of `std` that holds [`DERIVED`].
+	derived: Option<usize>,
 	/// The files of `std` that hold the settings of each package.
 	settings: Vec<usize>,
 	/// The renderer that the configuration of the application names.
@@ -215,6 +217,9 @@ pub fn is_identifier(name: &str) -> bool {
 		.is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
 		&& chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
+
+/// The file of `std` that holds the functions that the compiler writes. No program can name it.
+pub const DERIVED: &str = "derived.fa";
 
 /// The file of `std` that holds the settings of a package. No program can name it.
 pub fn settings_of(package: usize) -> String {
@@ -350,6 +355,7 @@ impl Codebase {
 			dependencies: Vec::new(),
 			standard: None,
 			prelude: None,
+			derived: None,
 			settings: Vec::new(),
 			renderer: None,
 			folders: vec![Folder {
@@ -559,13 +565,13 @@ impl Codebase {
 		if let Some(Entry::Folder(prelude)) = entries.remove("prelude") {
 			self.prelude = Some(prelude);
 		}
+		let mut hidden = |path: &str| match entries.remove(path.trim_end_matches(".fa"))? {
+			Entry::File(file) => Some(file),
+			Entry::Folder(_) => None,
+		};
+		self.derived = hidden(DERIVED);
 		self.settings = (0..)
-			.map_while(|package| {
-				match entries.remove(settings_of(package).trim_end_matches(".fa"))? {
-					Entry::File(file) => Some(file),
-					Entry::Folder(_) => None,
-				}
-			})
+			.map_while(|package| hidden(&settings_of(package)))
 			.collect();
 		self
 	}
@@ -573,6 +579,11 @@ impl Codebase {
 	/// A name of the prelude that the library declares.
 	pub fn prelude(&self, name: &str) -> Option<Entry> {
 		self.member(self.prelude?, name)
+	}
+
+	/// The file of the functions that the compiler writes.
+	pub fn derived(&self) -> Option<usize> {
+		self.derived
 	}
 
 	/// The file `std.package` for the code of this one.

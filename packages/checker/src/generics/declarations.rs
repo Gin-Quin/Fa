@@ -71,7 +71,9 @@ impl<'tree> Checker<'tree> {
 		let mut next = 0;
 		while let Some(&template) = self.generics.pending.get(next) {
 			next += 1;
-			if self.revision.knows(self.modules.file_of(template.scope)) {
+			if self.revision.knows(self.modules.file_of(template.scope))
+				|| self.modules.derived_scope() == Some(template.scope)
+			{
 				continue;
 			}
 			self.in_scope(template.scope, |checker| {

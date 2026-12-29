@@ -1,0 +1,8 @@
+-- A text that is not JSON, or that does not fit the type to read.
+export type = Errors {
+	JsonError = {
+		message: String
+		-- The place of the value, like `users[2].name`. It is empty for the whole text.
+		path: String
+	}
+}

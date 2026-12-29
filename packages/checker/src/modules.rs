@@ -409,6 +409,11 @@ impl<'tree> Modules<'tree> {
 		})
 	}
 
+	/// The scope of the functions that the compiler writes, once one was asked.
+	pub(crate) fn derived_scope(&self) -> Option<usize> {
+		self.loaded.binary_search(&self.codebase.derived()?).ok()
+	}
+
 	/// Whether a loaded file is one of the standard library.
 	pub(crate) fn is_library(&self, file: usize) -> bool {
 		self.codebase.is_standard(self.loaded[file])

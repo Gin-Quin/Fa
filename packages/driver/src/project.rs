@@ -12,7 +12,7 @@ use std::sync::Arc;
 use fa_checker::{
 	Answers, Checked, Read, Recheck, check_after, check_in_parts, exported_component, identity,
 };
-use fa_codebase_parser::{Codebase, FileKind, Layout, Root, SourceFile};
+use fa_codebase_parser::{Codebase, DERIVED, FileKind, Layout, Root, SourceFile};
 use fa_parser::{ParsedFiles, parse};
 
 use crate::session::{Answer, Key, Known};
@@ -102,7 +102,9 @@ impl Project {
 			packages => settings::paths(packages),
 		};
 		let files = fa_std::FILES.iter().map(|&(path, _)| path);
-		let files = files.chain(generated.iter().map(String::as_str));
+		let files = files
+			.chain([DERIVED])
+			.chain(generated.iter().map(String::as_str));
 		let codebase = codebase.with_standard(files);
 		let standard = codebase.files[paths.len()..].iter();
 		paths.extend(standard.map(|file| Path::new("std").join(&file.path)));
@@ -199,6 +201,7 @@ impl Project {
 					}) => {
 						let computed = Arc::make_mut(&mut answers);
 						let found = asked.reads.into_iter();
+						texts.derive(asked.functions, &mut loaded);
 						for (key, read) in found {
 							let found = self.read(&read);
 							computed.insert(key, found.clone());
@@ -266,17 +269,22 @@ struct Texts<'a> {
 	target: Target,
 	overflow_checks: bool,
 	read: BTreeMap<usize, Cow<'a, str>>,
+	/// The functions that the compiler writes, by name.
+	derived: BTreeMap<String, String>,
 }
 
 impl<'a> Texts<'a> {
 	fn new(project: &'a Project, target: Target, overflow_checks: bool) -> Self {
 		let read = project.sources.iter();
 		let read = read.map(|(&index, text)| (index, Cow::Borrowed(text.as_str())));
+		let derived = project.codebase.derived();
+		let derived = derived.map(|index| (index, Cow::Borrowed(fa_std::DERIVED)));
 		Self {
 			project,
 			target,
 			overflow_checks,
-			read: read.collect(),
+			read: read.chain(derived).collect(),
+			derived: BTreeMap::new(),
 		}
 	}
 
@@ -305,6 +313,25 @@ impl<'a> Texts<'a> {
 	fn identity(&self, files: impl Iterator<Item = usize>) -> u64 {
 		let texts: Vec<_> = files.map(|file| (file, &self.read[&file])).collect();
 		identity((&self.project.codebase, texts))
+	}
+
+	/// Adds functions to the file of those that the compiler writes.
+	fn derive(&mut self, functions: Vec<(String, String)>, loaded: &mut BTreeSet<usize>) {
+		let Some(file) = self
+			.project
+			.codebase
+			.derived()
+			.filter(|_| !functions.is_empty())
+		else {
+			return;
+		};
+		self.derived.extend(functions);
+		let texts = self.derived.values().map(String::as_str);
+		self.read.insert(
+			file,
+			Cow::Owned(fa_std::DERIVED.to_owned() + &texts.collect::<String>()),
+		);
+		loaded.insert(file);
 	}
 
 	fn parse(&mut self, files: &BTreeSet<usize>) -> Result<ParsedFiles, Box<Compilation>> {

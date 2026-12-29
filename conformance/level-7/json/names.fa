@@ -1,0 +1,25 @@
+-- The names of fields and keys can be those that a platform uses.
+use { Json } = std.json
+
+type Weird = {
+	constructor: Integer
+	length: Integer
+	toString: String?
+	valueOf: Integer
+	__proto__: Integer
+}
+let weird: Weird = try Json.parse(
+	"{{\"__proto__\":4,\"length\":2,\"constructor\":1,\"valueOf\":3}}"
+)
+console.log(weird, Json.stringify(weird))
+let keys: Map<String, Integer> = try Json.parse(
+	"{{\"__proto__\":1,\"toString\":2,\"\":3,\"__proto__\":4}}"
+)
+console.log(keys.size, keys.get("__proto__"), keys.get("constructor"), Json.stringify(keys))
+
+type Code = Enum { first = 7, second = 9 }
+let codes: Array<Code> = try Json.parse("[\"second\",\"first\"]")
+console.log(codes, Json.stringify(codes))
+-- prints: { constructor = 1, length = 2, toString = none, valueOf = 3, __proto__ = 4 } {"constructor":1,"length":2,"valueOf":3,"__proto__":4}
+-- prints: 3 4 none {"__proto__":4,"toString":2,"":3}
+-- prints: [second, first] ["second","first"]

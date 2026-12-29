@@ -19,6 +19,7 @@ use crate::codes;
 use crate::compile_time::{Answers, Asked, CompileTime};
 use crate::components::{Components, Computation};
 use crate::constants::ConstantError;
+use crate::derived;
 use crate::entry::Role;
 use crate::errors::ErrorTypes;
 use crate::functions::{Callbacks, FunctionEntry};
@@ -68,6 +69,7 @@ pub struct Checker<'tree> {
 	/// The code of the derived values and of the properties, checked once all bodies are.
 	pub(crate) computations: Vec<Computation>,
 	pub(crate) components: Components<'tree>,
+	pub(crate) derived: derived::Functions,
 	/// The names in the code of functions and of observers, once something needs them.
 	pub(crate) function_names: OnceCell<HashMap<&'tree str, crate::function_names::NamedBy>>,
 	/// The functions that can change what their signature can't name.
@@ -75,6 +77,8 @@ pub struct Checker<'tree> {
 	pub callbacks: Callbacks,
 	/// The declared types being resolved, the outermost first.
 	pub(crate) open_types: Vec<usize>,
+	/// The unions with an object whose fields are not read yet.
+	pub(crate) open_unions: Vec<(Type, SourceSpan)>,
 	/// Typed field defaults wait until their owning type is known.
 	pub field_defaults: Vec<(Name, usize, Type, Option<usize>)>,
 	/// An error of a default that its declaration should report. It does not when the default
@@ -475,10 +479,12 @@ impl<'tree> Checker<'tree> {
 			shared: Vec::new(),
 			computations: Vec::new(),
 			components: Components::default(),
+			derived: derived::Functions::default(),
 			function_names: OnceCell::new(),
 			changing_unwritten: OnceCell::new(),
 			callbacks: Default::default(),
 			open_types: Vec::new(),
+			open_unions: Vec::new(),
 			field_defaults: Vec::new(),
 			postponed: None,
 			depth: 0,
@@ -598,7 +604,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn warning(&mut self, code: &'static str, message: impl Into<String>, span: SourceSpan) {
-		if self.loops.rehearsing.is_some() {
+		let is_derived = self.modules.derived_scope() == Some(self.modules.file());
+		if self.loops.rehearsing.is_some() || is_derived {
 			return;
 		}
 		let warning = Diagnostic::warning(message, span).with_code(code);
@@ -1304,7 +1311,15 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Type> {
 		let value_type = self.types.normalized_union(types, source);
+		self.check_members(value_type, span).then_some(value_type)
+	}
+
+	fn check_members(&mut self, value_type: Type, span: SourceSpan) -> bool {
 		let members = self.types.members(&value_type);
+		if members.iter().any(|&member| self.is_open(member)) {
+			self.open_unions.push((value_type, span));
+			return true;
+		}
 		for (index, &first) in members.iter().enumerate() {
 			let kind = self.types.kind(first);
 			let Some(&second) = members[..index]
@@ -1344,9 +1359,16 @@ impl<'tree> Checker<'tree> {
 				self.type_name(first)
 			);
 			self.error(codes::INDISTINGUISHABLE, message, span);
-			return None;
+			return false;
 		}
-		Some(value_type)
+		true
+	}
+
+	/// Their objects have all their fields once no type is being read.
+	pub(crate) fn check_open_unions(&mut self) {
+		for (union, span) in std::mem::take(&mut self.open_unions) {
+			self.check_members(union, span);
+		}
 	}
 
 	/// `T?` and `Optional<T>` both mean `T | None`, including for `Never`.

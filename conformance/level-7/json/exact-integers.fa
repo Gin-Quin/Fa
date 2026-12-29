@@ -1,0 +1,59 @@
+-- An integer keeps its exact value, however the text writes it. The name of a field is only digits.
+use { Json } = std.json
+
+type Exact = Integer<min = -9007199254740991, max = 9007199254740991>
+type Small = Integer<min = -100000, max = 100000>
+
+function exact = (text: String): String => {
+	let number: Exact = Json.parse(text) catch _ => return "refused"
+	number.toString()
+}
+for text in [
+	"90071992547409910e-1"
+	"9007199254740993.0"
+	"1234567890123456789e0"
+	"0.99999999999999999999"
+	"-0.0"
+	"0e999999999999999999999"
+	"1e400"
+	"1e-400"
+	"-12.50e1"
+	"-12.5e1"
+	"1E+2"
+	"0.0010e4"
+] {
+	console.log(text, exact(text))
+}
+
+function key = (text: String): String => {
+	let numbers: Map<Small, Integer> = Json.parse("{{\"{text}\":1}}") catch error =>
+		return error.message
+	"{numbers}"
+}
+for text in ["12", "-5", " 1", "1 ", "\n1", "1e2", "1.0", "", "-", "01", "a", "100001"] {
+	console.log(key(text))
+}
+-- prints: 90071992547409910e-1 9007199254740991
+-- prints: 9007199254740993.0 refused
+-- prints: 1234567890123456789e0 refused
+-- prints: 0.99999999999999999999 refused
+-- prints: -0.0 0
+-- prints: 0e999999999999999999999 0
+-- prints: 1e400 refused
+-- prints: 1e-400 refused
+-- prints: -12.50e1 -125
+-- prints: -12.5e1 -125
+-- prints: 1E+2 100
+-- prints: 0.0010e4 10
+-- prints: [(12, 1)]
+-- prints: [(-5, 1)]
+-- prints: expected an integer between quotes, found " 1" (line 1, column 2)
+-- prints: expected an integer between quotes, found "1 " (line 1, column 2)
+-- prints: write this character of the string as an escape (line 1, column 3)
+-- prints: expected an integer between quotes, found "1e2" (line 1, column 2)
+-- prints: expected an integer between quotes, found "1.0" (line 1, column 2)
+-- prints: expected an integer between quotes, found "" (line 1, column 2)
+-- prints: expected an integer between quotes, found "-" (line 1, column 2)
+-- prints: expected `"`, found a number (`01`, line 1, column 4)
+-- prints: expected an integer between quotes, found "a" (line 1, column 2)
+-- prints: expected an integer from -100000 to 100000, found 100001 (`100001`, line 1, column 3)

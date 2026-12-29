@@ -1,0 +1,105 @@
+-- Each number type keeps its range, and an integer can be written with a fraction or an exponent.
+use { Json } = std.json
+
+type Limits = {
+	byte: Byte
+	small: Int8
+	wide: UInt64
+	widest: Int128
+	big: BigInt
+	bounded: Integer<min = 1, max = 100>
+	positive: Integer<min = 0>
+	float: Float
+	single: Float32
+}
+let limits: Limits = try Json.parse(
+	"{{\"byte\": 255, \"small\": -128, \"wide\": 18446744073709551615, \"widest\": -170141183460469231731687303715884105728, \"big\": 123456789012345678901234567890123456789012345, \"bounded\": 1e2, \"positive\": 4.0, \"float\": 1.5e-7, \"single\": 0.1}}"
+)
+console.log(limits)
+console.log(Json.stringify(limits))
+
+function integer = (text: String): String => {
+	let number: Integer = Json.parse(text) catch error => return error.message
+	number.toString()
+}
+for text in [
+	"0"
+	"-0"
+	"12"
+	"-7"
+	"1.5"
+	"2.50e1"
+	"1e400"
+	"01"
+	"+1"
+	"-"
+	"1."
+	".5"
+	"1e"
+	"0x10"
+	"99999999999999999999"
+] {
+	console.log(text, "=>", integer(text))
+}
+
+function float = (text: String): String => {
+	let number: Float = Json.parse(text) catch error => return error.message
+	number.toString()
+}
+for text in [
+	"0"
+	"-0"
+	"1E3"
+	"1e+3"
+	"-1.25e-3"
+	"123456789012345678901234567890"
+	"1e400"
+	"NaN"
+	"\"1\""
+] {
+	console.log(text, "=>", float(text))
+}
+
+function byte = (text: String): String => {
+	let number: Byte = Json.parse(text) catch error => return error.message
+	number.toString()
+}
+console.log(byte("255"), byte("256"), byte("-1"))
+function wide = (text: String): String => {
+	let number: UInt64 = Json.parse(text) catch error => return error.message
+	number.toString()
+}
+console.log(wide("18446744073709551615"), wide("18446744073709551616"), wide("1.0"))
+console.log(Json.stringify([0.1, 1e21, 1e-7, -0.0, 5.0, 0.0 / 0.0, 1.0 / 0.0]))
+let single: Array<Float32> = [0.1, 0.5]
+console.log(Json.stringify(single))
+-- prints: { byte = 255, small = -128, wide = 18446744073709551615, widest = -170141183460469231731687303715884105728, big = 123456789012345678901234567890123456789012345, bounded = 100, positive = 4, float = 1.5e-7, single = 0.1 }
+-- prints: {"byte":255,"small":-128,"wide":18446744073709551615,"widest":-170141183460469231731687303715884105728,"big":123456789012345678901234567890123456789012345,"bounded":100,"positive":4,"float":1.5e-7,"single":0.1}
+-- prints: 0 => 0
+-- prints: -0 => 0
+-- prints: 12 => 12
+-- prints: -7 => -7
+-- prints: 1.5 => expected an integer, found 1.5 (line 1, column 1)
+-- prints: 2.50e1 => 25
+-- prints: 1e400 => expected an integer, found 1e400 (line 1, column 1)
+-- prints: 01 => expected the end of the text, found a number (line 1, column 2)
+-- prints: +1 => expected an integer, found `+` (line 1, column 1)
+-- prints: - => expected a digit, found the end of the text (line 1, column 2)
+-- prints: 1. => expected a digit, found the end of the text (line 1, column 3)
+-- prints: .5 => expected an integer, found `.` (line 1, column 1)
+-- prints: 1e => expected a digit, found the end of the text (line 1, column 3)
+-- prints: 0x10 => expected the end of the text, found `x` (line 1, column 2)
+-- prints: 99999999999999999999 => expected an integer, found 99999999999999999999 (line 1, column 1)
+-- prints: 0 => 0
+-- prints: -0 => 0
+-- prints: 1E3 => 1000
+-- prints: 1e+3 => 1000
+-- prints: -1.25e-3 => -0.00125
+-- prints: 123456789012345678901234567890 => 1.2345678901234568e+29
+-- prints: 1e400 => Infinity
+-- prints: NaN => expected a number, found `N` (line 1, column 1)
+-- prints: "1" => expected a number, found a string (line 1, column 1)
+-- prints: 255 expected an integer from 0 to 255, found 256 (line 1, column 1) expected an integer from 0 to 255, found -1 (line 1, column 1)
+-- prints: 18446744073709551615 expected an integer from 0 to 18446744073709551615, found 18446744073709551616 (line 1, column 1) expected an integer without `.` or `e`, found 1.0 (line 1, column 1)
+-- prints: [0.1,1e+21,1e-7,0,5,null,null]
+-- prints: [0.1,0.5]

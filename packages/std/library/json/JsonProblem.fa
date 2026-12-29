@@ -1,0 +1,2 @@
+-- What stops the reading of a text, at a position in its bytes.
+export type = Errors { Found = { position: Integer, message: String } }

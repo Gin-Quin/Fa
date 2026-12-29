@@ -1,0 +1,7 @@
+-- A type that destroys something is not data.
+use { Json } = std.json
+
+type Resource = { name: String, function destroy = (self) => console.log(self.name) }
+function write = (resource: Resource): String => Json.stringify(resource) -- error: JSON001
+let resource: Resource = try Json.parse("{{\"name\":\"a\"}}")             -- error: JSON001
+console.log(write(resource))

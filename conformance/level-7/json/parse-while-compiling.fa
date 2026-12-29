@@ -1,0 +1,45 @@
+-- `@parseJson` gives a value of the type that the text shows, or of the type that the code expects.
+static settings = @parseJson(
+	"{{\"port\": 8080, \"debug\": false, \"name\": \"fa\", \"ratio\": 1.5}}"
+)
+console.log(@typeToString(Type<settings>), settings.port + 1)
+
+@if settings.debug { console.log("debug") } @else { console.log("no debug") }
+
+-- The objects of an array have one type. A field that some of them leave out can be `none`.
+static rows = @parseJson(
+	"[{{\"a\": 1, \"b\": [2]}}, {{\"a\": 2.5, \"c\": null}}, {{\"b\": [\"x\", null]}}]"
+)
+console.log(@typeToString(Type<rows>))
+for row in rows { console.log(row) }
+
+-- The last of two equal names counts, and a large integer is a float.
+static last = @parseJson(
+	"{{\"a\": 1, \"a\": \"s\", \"type\": 12345678901234567890, \"empty\": {{}}}}"
+)
+console.log(@typeToString(Type<last>), last)
+
+type Server = { port: Integer, host: String = "local", tags: Array<String> }
+static server: Server = @parseJson("{{\"port\": 80, \"tags\": [], \"unknown\": 1}}")
+console.log(server)
+
+-- A call can compute the text.
+function text = (count: Integer): String => "[{count}, {count + 1}]"
+static pair: Tuple<Integer, Integer> = @parseJson(@text(3))
+console.log(pair, @parseJson("[1, 2]"))
+
+-- A number alone.
+static port: Integer = @parseJson("80")
+static byte: UInt8 = @parseJson("81")
+type Retry = { count: Integer = @parseJson("3") }
+console.log(port, byte, @parseJson("82"), Retry {})
+-- prints: { port: Integer, debug: Boolean, name: String, ratio: Float } 8081
+-- prints: no debug
+-- prints: Array<{ a: Float?, b: Array<Integer | String | None>?, c: None }>
+-- prints: { a = 1, b = [2], c = none }
+-- prints: { a = 2.5, b = none, c = none }
+-- prints: { a = none, b = ["x", none], c = none }
+-- prints: { a: Integer | String, type: Float, empty: {} } { a = "s", type = 12345678901234567000, empty = {} }
+-- prints: { port = 80, host = "local", tags = [] }
+-- prints: (3, 4) [1, 2]
+-- prints: 80 81 82 { count = 3 }

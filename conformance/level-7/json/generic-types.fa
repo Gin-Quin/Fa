@@ -1,0 +1,22 @@
+-- A function reads and writes the types that it receives.
+use { Json } = std.json
+
+type Box<Item> = { first: Item?, all: Array<Item>, either: Item | None = none }
+
+function load = <Item>(text: String): String => {
+	let items: Array<Item> = Json.parse(text) catch error => return error.message
+	Json.stringify(items)
+}
+console.log(load<Integer>("[1]"), load<String>("[1]"), load<Array<Boolean>>("[[true]]"))
+
+function open = <Item>(text: String): Box<Item> throws JsonError => {
+	type Holder = { box: Box<Item> }
+	let holder: Holder = try Json.parse(text)
+	holder.box
+}
+use { JsonError } = std.json
+console.log(try open<Integer>("{{\"box\":{{\"all\":[1],\"first\":2}}}}"))
+console.log(Json.stringify(try open<String>("{{\"box\":{{\"all\":[\"a\"]}}}}")))
+-- prints: [1] expected a string, found a number (`[0]`, line 1, column 2) [[true]]
+-- prints: { first = 2, all = [1], either = none }
+-- prints: {"all":["a"]}

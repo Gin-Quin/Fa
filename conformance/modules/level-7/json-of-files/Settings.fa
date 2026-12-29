@@ -1,0 +1,14 @@
+use { Json } = std.json
+
+let base = 8000
+
+function port = (): Integer => base + 80
+
+export type = {
+	host: String = "localhost"
+	port: Integer = port()
+	name: String
+	#notes: Array<String> = ["from {base}"]
+
+	function text = (self): String => "{self.#notes}: {Json.stringify(self)}"
+}

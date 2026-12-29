@@ -1,0 +1,10 @@
+static _open = @parseJson("[1, 2")                              -- error: META005
+static _items = @parseJson("[{{\"a\": []}}]")                   -- error: META005
+static _name = @parseJson("{{\"first-name\": 1}}")              -- error: META005
+static _word = @parseJson("{{\"in\": 1}}")                      -- error: TF042
+static _byte: UInt8 = @parseJson("300")                         -- error: E-NUM-6
+static _typed: { x: Integer } = @parseJson("{{\"x\": \"1\"}}")  -- error: META005
+static _code: { x: () => Integer } = @parseJson("{{\"x\": 1}}") -- error: JSON001, META015
+static _number = @parseJson(12)                                 -- error: E-TYPE-1
+static _nothing = @parseJson("null")                            -- error: E-DECL-11
+static _missing: { x: Integer } = @parseJson()                  -- error: FN024

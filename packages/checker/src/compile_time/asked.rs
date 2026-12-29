@@ -21,6 +21,8 @@ pub struct Asked {
 	/// What each answer is for: see [`super::Answers`].
 	pub questions: Vec<u64>,
 	pub reads: Vec<(u64, Read)>,
+	/// The functions to add to the file of [`fa_codebase_parser::DERIVED`]: their names and texts.
+	pub functions: Vec<(String, String)>,
 }
 
 /// A file or a folder to read.
@@ -56,11 +58,13 @@ impl Checker<'_> {
 			}
 		}
 		let reads = std::mem::take(&mut self.compile_time.reads);
-		if ready.is_empty() && !reads.is_empty() {
+		let written = std::mem::take(&mut self.derived.missing);
+		if ready.is_empty() && !(reads.is_empty() && written.is_empty()) {
 			return Some(Asked {
 				program: None,
 				questions: Vec::new(),
 				reads,
+				functions: written,
 			});
 		}
 		if ready.is_empty() {
@@ -90,6 +94,7 @@ impl Checker<'_> {
 		Some(Asked {
 			questions: ready.iter().map(|question| question.key).collect(),
 			reads,
+			functions: written,
 			program: Some(Program {
 				target: self.target,
 				types: std::mem::take(&mut self.types),

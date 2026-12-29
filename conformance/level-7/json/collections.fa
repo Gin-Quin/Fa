@@ -1,0 +1,66 @@
+-- Collections, tuples, bytes and sets of flags, and the maps whose keys are texts or integers.
+use { Json } = std.json
+
+type Color = Enum { red, green, blue }
+type Permissions = Fields { read, files { write, delete } }
+type Everything = {
+	array: Array<Integer>
+	growing: GrowingArray<String>
+	inline: InlineArray<Integer, 3>
+	empty: InlineArray<Integer, 0>
+	set: Set<String>
+	map: Map<String, Array<Boolean>>
+	byNumber: Map<Integer, String>
+	byColor: GrowingMap<Color, Integer>
+	byWord: Map<"on" | "off", Integer>
+	bytes: Bytes
+	pair: Tuple<Integer, String>
+	color: Color
+	permissions: Permissions
+	nested: { a: { b: { c: None } } }
+	nothing: {}
+}
+let text = "{{\"array\":[1,2],\"growing\":[\"a\"],\"inline\":[7,8,9],\"empty\":[],\"set\":[\"x\",\"y\",\"x\"],\"map\":{{\"k\":[true,false],\"\":[]}},\"byNumber\":{{\"1\":\"one\",\"-2\":\"two\"}},\"byColor\":{{\"green\":3}},\"byWord\":{{\"off\":0}},\"bytes\":[0,255],\"pair\":[1,\"b\"],\"color\":\"blue\",\"permissions\":[\"files\",\"read\"],\"nested\":{{\"a\":{{\"b\":{{\"c\":null}}}}}},\"nothing\":{{}}}}"
+let everything: Everything = try Json.parse(text)
+console.log(everything)
+console.log(Json.stringify(everything))
+
+type Tree = { value: Integer, children: Array<Tree> }
+let tree: Tree = try Json.parse(
+	" {{ \"value\" : 1 , \"children\" : [ {{\"value\":2,\"children\":[]}} ,\n\t{{\"children\":[],\"value\":3}} ] }} "
+)
+console.log(tree)
+console.log(Json.stringify(tree))
+
+function read = <Value>(text: String, _like: Value): String => {
+	let value: Value = Json.parse(text) catch error => return error.message
+	"{value}"
+}
+let inline: InlineArray<Integer, 3> = []
+console.log(read("[1,2,3]", inline))
+console.log(read("[1,2,3,4]", inline))
+console.log(read("[1]", (1, "a")))
+console.log(read("[1,\"b\",2]", (1, "a")))
+console.log(read("[1,2]", (1, "a")))
+console.log(read("[\"files.write\"]", Permissions { read }))
+console.log(read("[\"files.none\"]", Permissions { read }))
+console.log(read("\"pink\"", Color.red))
+let byNumber: Map<Integer, String> = []
+console.log(read("{{\"a\":\"b\"}}", byNumber))
+console.log(read("{{\"1.5\":\"b\"}}", byNumber))
+console.log(read("[256]", Bytes.filled(1)))
+-- prints: { array = [1, 2], growing = ["a"], inline = [7, 8, 9], empty = [], set = ["x", "y"], map = [("k", [true, false]), ("", [])], byNumber = [(1, "one"), (-2, "two")], byColor = [(green, 3)], byWord = [("off", 0)], bytes = [0, 255], pair = (1, "b"), color = blue, permissions = { read, files { write, delete } }, nested = { a = { b = { c = none } } }, nothing = {} }
+-- prints: {"array":[1,2],"growing":["a"],"inline":[7,8,9],"empty":[],"set":["x","y"],"map":{"k":[true,false],"":[]},"byNumber":{"1":"one","-2":"two"},"byColor":{"green":3},"byWord":{"off":0},"bytes":[0,255],"pair":[1,"b"],"color":"blue","permissions":["read","files.write","files.delete"],"nested":{"a":{"b":{}}},"nothing":{}}
+-- prints: { value = 1, children = [{ value = 2, children = [] }, { value = 3, children = [] }] }
+-- prints: {"value":1,"children":[{"value":2,"children":[]},{"value":3,"children":[]}]}
+-- prints: [1, 2, 3]
+-- prints: expected at most 3 items (`[3]`, line 1, column 9)
+-- prints: expected 2 items (line 1, column 4)
+-- prints: expected 2 items (`[2]`, line 1, column 8)
+-- prints: expected a string, found a number (`[1]`, line 1, column 4)
+-- prints: { files { write } }
+-- prints: expected "read", "files", "files.write" or "files.delete", found "files.none" (`[0]`, line 1, column 2)
+-- prints: expected "red", "green" or "blue", found "pink" (line 1, column 1)
+-- prints: expected an integer between quotes, found "a" (line 1, column 2)
+-- prints: expected an integer between quotes, found "1.5" (line 1, column 2)
+-- prints: expected an integer from 0 to 255, found 256 (`[0]`, line 1, column 2)

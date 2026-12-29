@@ -20,6 +20,7 @@ pub mod configuration;
 mod constants;
 mod construction;
 mod contracts;
+mod derived;
 mod destructuring;
 mod entry;
 mod enumerations;

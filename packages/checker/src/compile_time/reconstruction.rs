@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use fa_codebase_parser::is_identifier;
 use fa_parser::SourceSpan;
+use fa_parser::tokenize::is_name;
 
 use super::Data;
 use super::constant::member_name;
@@ -66,7 +66,7 @@ fn names(members: &[Data]) -> Result<Vec<String>, Refusal> {
 	let mut found = HashSet::new();
 	let names = members.iter().map(|member| {
 		let name = text(field(member, "name"));
-		if !is_identifier(name) {
+		if !is_name(name) {
 			return invalid(format!("`{name}` is not a name of Fa"));
 		}
 		if !found.insert(name) {
@@ -115,7 +115,7 @@ impl Checker<'_> {
 			}
 			Err(refusal) => {
 				if let Some((code, message)) = refusal {
-					self.error(code, message, span);
+					self.error(code, message, self.asked_at(span));
 				}
 				None
 			}

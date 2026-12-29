@@ -228,6 +228,7 @@ impl<'tree> Checker<'tree> {
 					self.names.add_owner(ty, position);
 				}
 				if self.open_types.is_empty() {
+					self.check_open_unions();
 					self.check_field_defaults();
 				}
 				value_type
@@ -1067,21 +1068,15 @@ impl<'tree> Checker<'tree> {
 						}
 					},
 				}
-			} else if let Some(initial) = field.default {
-				match initial {
-					FieldDefault::Expression { node, owner } => {
-						self.default_value(body, node, field.value_type, owner)?
-					}
-					FieldDefault::Literal(ty) => self.only_value(ty, span)?,
-					FieldDefault::Configuration(default) => {
-						let value = self.configuration_default(default, field.value_type, span);
-						literal.give(
-							ObjectPart::ConfigurationDefault(position, value.expression),
-							value.effects,
-						);
-						continue;
-					}
-				}
+			} else if let Some(FieldDefault::Configuration(default)) = field.default {
+				let value = self.configuration_default(default, field.value_type, span);
+				literal.give(
+					ObjectPart::ConfigurationDefault(position, value.expression),
+					value.effects,
+				);
+				continue;
+			} else if let Some(default) = field.default {
+				self.initial_value(body, default, field.value_type, span)?
 			} else if field.value_type.may_be_none() {
 				Value::new(ExpressionKind::None, Type::None, span)
 			} else {
@@ -1095,6 +1090,25 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		Some(missing)
+	}
+
+	/// What an object receives for a field that its literal leaves out.
+	pub(crate) fn initial_value(
+		&mut self,
+		body: &mut Body<'tree>,
+		default: FieldDefault,
+		value_type: Type,
+		span: SourceSpan,
+	) -> Option<Value> {
+		match default {
+			FieldDefault::Expression { node, owner } => {
+				self.default_value(body, node, value_type, owner)
+			}
+			FieldDefault::Literal(ty) => self.only_value(ty, span),
+			FieldDefault::Configuration(default) => {
+				Some(self.configuration_default(default, value_type, span))
+			}
+		}
 	}
 
 	/// Recheck in the literal's body. A loop inside a default has its own passes:
@@ -1324,6 +1338,9 @@ impl<'tree> Checker<'tree> {
 		}
 		if text == "CapacityError" {
 			return self.builtin_error(text).map(Type::Tagged);
+		}
+		if let Some(argument) = self.bound_type(text) {
+			return Some(argument);
 		}
 		let position = self.declared_type(text)?;
 		self.resolved(position, name.span())

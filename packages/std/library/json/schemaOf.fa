@@ -1,0 +1,135 @@
+use { JsonError, JsonProblem, Reader, errorAt } = std.json
+
+-- What the values at one place of a text are. The items of an array are at the same place, and so
+-- are the values of a field in all of them.
+type Place = {
+	-- Where the first of them is, or the array that would hold them.
+	start: Integer<min = 0>
+	isNone: Boolean = false
+	isBoolean: Boolean = false
+	isInteger: Boolean = false
+	isFloat: Boolean = false
+	isString: Boolean = false
+	items: Array<Place> = []
+	fields: Map<String, Place> = []
+	names: Array<String> = []
+	-- How many objects are there.
+	objects: Integer = 0
+	-- How many objects have this field, and the last one that has it.
+	holders: Integer = 0
+	holder: Integer = 0
+}
+
+---
+The schema of a type that holds the value of a JSON text. The objects of an array have one type: a
+field that some of them leave out can be `None`.
+---
+export function = (text: String): Schema throws JsonError => {
+	mutable reader = Reader { bytes = text.toUtf8() }
+	do {
+		mutable place = Place { start = 0 }
+		read(reader, place)
+		reader.end()
+		schema(place, false)
+	} catch problem => try errorAt(reader.bytes, problem.position, problem.message)
+}
+
+static giveType = "write the type of this constant"
+
+function read = (reader: Reader, place: Place) throws JsonProblem mutates reader, place => {
+	when reader.next() is {
+		34 => {
+			try reader.string()
+			place.isString = true
+		}
+		91 => try readItems(reader, place)
+		123 => try readFields(reader, place)
+		102 | 116 => {
+			try reader.boolean()
+			place.isBoolean = true
+		}
+		110 => {
+			try reader.word("null")
+			place.isNone = true
+		}
+		else => {
+			let start = reader.start()
+			try reader.float()
+			let number = try reader.textFrom(start)
+			Integer.parse(number) catch _ => {
+				place.isFloat = true
+				return
+			}
+			place.isInteger = true
+		}
+	}
+}
+
+function readItems = (reader: Reader, place: Place) throws JsonProblem mutates reader, place => {
+	mutable item = place.items.pop() ?? Place { start = reader.position }
+	try reader.open(91, "an array")
+	while try reader.goesOn(93) { try read(reader, item) }
+	place.items.push(item)
+}
+
+function readFields = (reader: Reader, place: Place) throws JsonProblem mutates reader, place => {
+	try reader.open(123, "an object")
+	place.objects += 1
+	while try reader.goesOn(125) {
+		let start = reader.start()
+		let name = try reader.key()
+		if not isName(name) {
+			reader.position = start
+			try reader.fail("`{name}` is no name for a field: {giveType}")
+		}
+		if not place.fields.includes(name) { place.names.push(name) }
+		mutable field = place.fields.take(name) ?? Place { start }
+		try read(reader, field)
+		if field.holder != place.objects {
+			field.holder = place.objects
+			field.holders += 1
+		}
+		place.fields[name] = field
+	}
+}
+
+function isName = (text: String): Boolean => {
+	for byte, position in text.toUtf8() {
+		if byte is not (65..=90 | 95 | 97..=122) and (position == 0 or byte is not 48..=57) {
+			return false
+		}
+	}
+	text != ""
+}
+
+function schema = (place: Place, canMiss: Boolean): Schema throws JsonProblem => {
+	mutable items: Array<Schema> = []
+	if place.isBoolean { items.push(Schema.Boolean) }
+	if place.isFloat {
+		items.push(Schema.Float { bits = 64 })
+	} else if place.isInteger {
+		items.push(Schema.Integer { bits = 64, min = none, max = none })
+	}
+	if place.isString { items.push(Schema.String) }
+	for item in place.items {
+		items.push(Schema.Collection { kind = "Array", key = none, item = try schema(item, false) })
+	}
+	if place.objects > 0 {
+		mutable properties: Array<SchemaProperty> = []
+		for name in place.names {
+			use field = place.fields.get(name)
+			if field is none { continue }
+			let definition = try schema(field, field.holders < place.objects)
+			properties.push({ name, definition, isReadonly = false, default = none })
+		}
+		items.push(Schema.Object { properties })
+	}
+	if place.isNone or canMiss { items.push(Schema.None) }
+	if items.isEmpty() {
+		throw JsonProblem.Found {
+			position = place.start
+			message = "the items of this empty array have no type: {giveType}"
+		}
+	}
+	if items.length == 1 { items[0] } else { Schema.Union { items } }
+}

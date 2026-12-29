@@ -1,0 +1,428 @@
+---
+Reads a JSON text from its first byte to its last one. A method starts at `position` and leaves it
+after what it read. The compiler writes the function that reads a type with these methods.
+---
+use { JsonProblem } = std.json
+
+static maximumDepth = 1000
+
+export type = {
+	bytes: Bytes
+	position: Integer<min = 0> = 0
+	-- How many arrays and objects are open.
+	depth: Integer = 0
+	-- No item was read since the last array or object began.
+	isEmpty: Boolean = true
+
+	-- The byte at the position, or -1 at the end.
+	function byte = (self): Integer => self.bytes.get(self.position) ?? -1
+
+	-- The first byte of what follows the spaces.
+	function next = (self): Integer mutates self => {
+		mutable byte = self.byte()
+		while byte is 32 | 10 | 13 | 9 {
+			self.position += 1
+			byte = self.byte()
+		}
+		byte
+	}
+
+	-- The position of the next value.
+	function start = (self): Integer<min = 0> mutates self => {
+		self.next()
+		self.position
+	}
+
+	function fail = (self, message: String): Never throws JsonProblem =>
+		throw JsonProblem.Found { position = self.position, message }
+
+	function refuse = (self, expected: String): Never throws JsonProblem => {
+		let byte = self.byte()
+		let found = when byte is {
+			-1 => "the end of the text"
+			34 => "a string"
+			45 | 48..=57 => "a number"
+			91 => "an array"
+			123 => "an object"
+			102 | 116 => "a boolean"
+			110 => "null"
+			33..=126 as sign => "`{codeUnit(sign)}`"
+			else => "an invalid character"
+		}
+		try self.fail("expected {expected}, found {found}")
+	}
+
+	function skipDigits = (self) mutates self => {
+		while self.byte() is 48..=57 { self.position += 1 }
+	}
+
+	-- Reads one or more digits.
+	function digits = (self) throws JsonProblem mutates self => {
+		if self.byte() is not 48..=57 { try self.refuse("a digit") }
+		self.skipDigits()
+	}
+
+	-- Begins an array (91) or an object (123).
+	function open = (self, byte: Integer, name: String) throws JsonProblem mutates self => {
+		if self.next() != byte { try self.refuse(name) }
+		if self.depth == maximumDepth {
+			try self.fail("more than {maximumDepth} arrays and objects inside one another")
+		}
+		self.position += 1
+		self.depth += 1
+		self.isEmpty = true
+	}
+
+	-- Whether another item comes before the end of the array (93) or of the object (125).
+	function goesOn = (self, end: Integer): Boolean throws JsonProblem mutates self => {
+		let byte = self.next()
+		if byte == end {
+			self.position += 1
+			self.depth -= 1
+			self.isEmpty = false
+			return false
+		}
+		if self.isEmpty {
+			self.isEmpty = false
+			return true
+		}
+		if byte != 44 { try self.refuse(if end == 93 { "`,` or `]`" } else { "`,` or `}}`" }) }
+		self.position += 1
+		true
+	}
+
+	-- Goes to the next item of a tuple with this many items.
+	function item = (self, count: Integer) throws JsonProblem mutates self => {
+		if not try self.goesOn(93) { try self.fail("expected {count} items") }
+	}
+
+	-- Ends an array that holds this many items.
+	function close = (self, count: Integer) throws JsonProblem mutates self => {
+		if try self.goesOn(93) { try self.fail("expected {count} items") }
+	}
+
+	-- Reads this byte.
+	function sign = (self, byte: Integer, name: String) throws JsonProblem mutates self => {
+		if self.next() != byte { try self.refuse(name) }
+		self.position += 1
+	}
+
+	-- The name of the next field, whose value follows.
+	function key = (self): String throws JsonProblem mutates self => {
+		if self.next() != 34 { try self.refuse("the name of a field, between quotes") }
+		let key = try self.string()
+		try self.sign(58, "`:`")
+		key
+	}
+
+	function missing = (self, start: Integer, name: String): Never throws JsonProblem =>
+		throw JsonProblem.Found { position = start, message = "the field `{name}` is missing" }
+
+	function string = (self): String throws JsonProblem mutates self => {
+		if self.next() != 34 { try self.refuse("a string") }
+		self.position += 1
+		mutable result = ""
+		mutable start = self.position
+		mutable byte = self.byte()
+		while byte != 34 {
+			if byte == 92 {
+				result += try self.textFrom(start)
+				result += try self.escape()
+				start = self.position
+			} else {
+				if byte < 32 {
+					try self.fail(if byte < 0 {
+						"this string has no end"
+					} else {
+						"write this character of the string as an escape"
+					})
+				}
+				self.position += 1
+			}
+			byte = self.byte()
+		}
+		result += try self.textFrom(start)
+		self.position += 1
+		result
+	}
+
+	function textFrom = (self, start: Integer<min = 0>): String throws JsonProblem => {
+		String.fromUtf8(self.bytes[start..self.position] catch _ => Bytes.filled(0)) catch error => {
+			throw JsonProblem.Found { position = start + error.position, message = "invalid UTF-8" }
+		}
+	}
+
+	function escape = (self): String throws JsonProblem mutates self => {
+		self.position += 1
+		let text = when self.byte() is {
+			34 => "\""
+			47 => "/"
+			92 => "\\"
+			98 => "\u{8}"
+			102 => "\u{c}"
+			110 => "\n"
+			114 => "\r"
+			116 => "\t"
+			117 => {
+				mutable unit = 0
+				for _ in 0..4 {
+					self.position += 1
+					unit = unit * 16 + (when self.byte() is {
+						48..=57 as digit => digit - 48
+						65..=70 as letter => letter - 55
+						97..=102 as letter => letter - 87
+						else => try self.fail("write `\\u` with four hexadecimal digits")
+					})
+				}
+				codeUnit(UInt16(unit) catch _ => 0)
+			}
+			else => try self.fail("no escape is written with this character")
+		}
+		self.position += 1
+		text
+	}
+
+	-- Reads a number, and tells whether it is written without `.` or `e`.
+	function number = (self): Boolean throws JsonProblem mutates self => {
+		if self.byte() == 45 { self.position += 1 }
+		if self.byte() == 48 { self.position += 1 } else { try self.digits() }
+		mutable isWhole = true
+		if self.byte() == 46 {
+			self.position += 1
+			try self.digits()
+			isWhole = false
+		}
+		if self.byte() is 69 | 101 {
+			self.position += 1
+			if self.byte() is 43 | 45 { self.position += 1 }
+			try self.digits()
+			isWhole = false
+		}
+		isWhole
+	}
+
+	function float = (self): Float throws JsonProblem mutates self => {
+		if self.next() is not (45 | 48..=57) { try self.refuse("a number") }
+		let start = self.position
+		try self.number()
+		let text = try self.textFrom(start)
+		Float.parse(text) catch _ => try self.fail("this number is too large")
+	}
+
+	function integer = (self): Integer throws JsonProblem mutates self => {
+		if self.next() is not (45 | 48..=57) { try self.refuse("an integer") }
+		let start = self.position
+		let isWhole = try self.number()
+		let text = try self.textFrom(start)
+		let digits = if isWhole { text } else { wholeDigits(text) }
+		Integer.parse(digits) catch _ => try self.outside(start, "an integer")
+	}
+
+	-- Goes to the integer that names a field, between quotes and without spaces.
+	function numberKey = (self) throws JsonProblem mutates self => {
+		let start = self.start()
+		try self.sign(34, "the name of a field, between quotes")
+		if self.byte() == 45 { self.position += 1 }
+		let first = self.position
+		self.skipDigits()
+		if self.position == first or self.byte() != 34 {
+			self.position = start
+			try self.string()
+			try self.outside(start, "an integer between quotes")
+		}
+		self.position = start + 1
+	}
+
+	function bigInteger = (self): BigInt throws JsonProblem mutates self => {
+		if self.next() is not (45 | 48..=57) { try self.refuse("an integer") }
+		let start = self.position
+		if not try self.number() { try self.outside(start, "an integer without `.` or `e`") }
+		let text = try self.textFrom(start)
+		BigInt.parse(text) catch _ => 0
+	}
+
+	-- Refuses the value that starts at this position.
+	function outside = (self, start: Integer<min = 0>, expected: String): Never throws JsonProblem => {
+		let text = try self.textFrom(start)
+		let found = if text.length > 40 { "{text[..40]}…" } else { text }
+		let message = "expected {expected}, found {found}"
+		throw JsonProblem.Found { position = start, message }
+	}
+
+	-- Reads `true`, `false` or `null`.
+	function word = (self, word: String) throws JsonProblem mutates self => {
+		for unit in word.toUtf8() {
+			if self.byte() != unit { try self.fail("expected `{word}`") }
+			self.position += 1
+		}
+	}
+
+	function boolean = (self): Boolean throws JsonProblem mutates self => when self.next() is {
+		116 => {
+			try self.word("true")
+			true
+		}
+		102 => {
+			try self.word("false")
+			false
+		}
+		else => try self.refuse("a boolean")
+	}
+
+	function skip = (self): Void throws JsonProblem mutates self => when self.next() is {
+		34 => { try self.string() }
+		91 => {
+			try self.open(91, "an array")
+			while try self.goesOn(93) { try self.skip() }
+		}
+		123 => {
+			try self.open(123, "an object")
+			while try self.goesOn(125) {
+				try self.key()
+				try self.skip()
+			}
+		}
+		45 | 48..=57 => { try self.number() }
+		102 | 116 => { try self.boolean() }
+		110 => try self.word("null")
+		else => try self.refuse("a value")
+	}
+
+	-- The text must hold nothing more.
+	function end = (self) throws JsonProblem mutates self => {
+		if self.next() != -1 { try self.refuse("the end of the text") }
+	}
+
+	-- Where the value of each field of the next object starts.
+	function fields = (self): Map<String, Integer<min = 0>> throws JsonProblem mutates self => {
+		let start = self.start()
+		mutable fields: Map<String, Integer<min = 0>> = []
+		try self.open(123, "an object")
+		while try self.goesOn(125) {
+			let key = try self.key()
+			let value = self.start()
+			fields[key] = value
+			try self.skip()
+		}
+		self.position = start
+		fields
+	}
+
+	-- Where the field `type` of the next object starts.
+	function tagStart = (self): Integer<min = 0>? throws JsonProblem mutates self => {
+		let (start, depth) = (self.start(), self.depth)
+		mutable found: Integer<min = 0>? = none
+		try self.open(123, "an object")
+		while found is none and try self.goesOn(125) {
+			if try self.key() == "type" { found = self.start() } else { try self.skip() }
+		}
+		self.position = start
+		self.depth = depth
+		found
+	}
+
+	-- The text of the field `type` of the next object, which names the member of a union.
+	function tag = (self): String? throws JsonProblem mutates self => {
+		let start = self.start()
+		let found = try self.tagStart() ?? return none
+		self.position = found
+		let tag = if self.byte() == 34 { try self.string() } else { none }
+		self.position = start
+		tag
+	}
+
+	function refuseTag = (self, expected: String): Never throws JsonProblem mutates self => {
+		let start = try self.tagStart() ?? try self.fail("the field `type` is missing")
+		self.position = start
+		try self.skip()
+		try self.outside(start, expected)
+	}
+
+	-- Whether an object has this field with a value that starts in one of these ways.
+	function starts = (self, fields: Map<String, Integer<min = 0>>, name: String, ways: String): Boolean => {
+		let position = fields.get(name) ?? return false
+		let way = when self.bytes.get(position) ?? 0 is {
+			34 => "s"
+			45 | 48..=57 => "n"
+			102 => "f"
+			116 => "t"
+			91 => "a"
+			123 => "o"
+			else => "0"
+		}
+		ways.includes(way)
+	}
+
+	-- Whether an object has this field with one of these texts.
+	function isText = (
+		self
+		fields: Map<String, Integer<min = 0>>
+		name: String
+		texts: Array<String>
+	): Boolean throws JsonProblem mutates self => {
+		if not self.starts(fields, name, "s") { return false }
+		let start = self.position
+		self.position = fields.get(name) ?? start
+		let text = try self.string()
+		self.position = start
+		text is in texts
+	}
+
+	-- The same with one of these numbers.
+	function isNumber = (
+		self
+		fields: Map<String, Integer<min = 0>>
+		name: String
+		numbers: Array<Float>
+	): Boolean throws JsonProblem mutates self => {
+		if not self.starts(fields, name, "n") { return false }
+		let start = self.position
+		self.position = fields.get(name) ?? start
+		let number = try self.float()
+		self.position = start
+		number is in numbers
+	}
+}
+
+-- The digits of the integer that a number written with `.` or `e` is worth, or an empty text.
+function wholeDigits = (text: String): String => {
+	let parts = text.toLowerCase().split("e")
+	let sides = (parts.get(0) ?? "").split(".")
+	let fraction = sides.get(1) ?? ""
+	let digits = (sides.get(0) ?? "") + fraction
+	mutable end = digits.length
+	while end > 0 and digits.get(end - 1) is "0" { end -= 1 }
+	if end == 0 or digits.get(end - 1) is "-" { return "0" }
+	let power = Integer.parse((parts.get(1) ?? "0").replace("+", "")) catch _ => return ""
+	-- How many zeros follow the last digit that is not one.
+	let zeros = power - fraction.length + (digits.length - end)
+	if zeros < 0 or zeros > 40 { return "" }
+	digits[..end] + "0".repeat(zeros)
+}
+
+-- The text made of one code unit, which can be half of a surrogate pair.
+function codeUnit = (unit: UInt16): String => {
+	-- Only a pair has an encoding: take the half that is asked.
+	if unit >= 0xD800 and unit < 0xDC00 {
+		return encoded(0x10000 + (unit - 0xD800) * 0x400)[0] catch _ => ""
+	}
+	if unit >= 0xDC00 and unit < 0xE000 {
+		return encoded(0x10000 + (unit - 0xDC00))[1] catch _ => ""
+	}
+	encoded(unit)
+}
+
+-- The character of this code point.
+function encoded = (point: Integer<min = 0, max = 0x10FFFF>): String => {
+	let last = 0x80 + point %% 64
+	let bytes: Array<Byte> = if point < 0x80 {
+		[point]
+	} else if point < 0x800 {
+		[0xC0 + point // 64, last]
+	} else if point < 0x10000 {
+		[0xE0 + point // 4096, 0x80 + point // 64 %% 64, last]
+	} else {
+		[0xF0 + point // 262144, 0x80 + point // 4096 %% 64, 0x80 + point // 64 %% 64, last]
+	}
+	String.fromUtf8Lossy(Bytes.from(bytes))
+}

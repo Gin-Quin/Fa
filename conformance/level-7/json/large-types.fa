@@ -1,0 +1,365 @@
+-- A type can have many fields, many members and many levels.
+use { Json } = std.json
+
+type Wide = {
+	f0: Integer?
+	f1: Integer?
+	f2: Integer?
+	f3: Integer?
+	f4: Integer?
+	f5: Integer?
+	f6: Integer?
+	f7: Integer?
+	f8: Integer?
+	f9: Integer?
+	f10: Integer?
+	f11: Integer?
+	f12: Integer?
+	f13: Integer?
+	f14: Integer?
+	f15: Integer?
+	f16: Integer?
+	f17: Integer?
+	f18: Integer?
+	f19: Integer?
+	f20: Integer?
+	f21: Integer?
+	f22: Integer?
+	f23: Integer?
+	f24: Integer?
+	f25: Integer?
+	f26: Integer?
+	f27: Integer?
+	f28: Integer?
+	f29: Integer?
+	f30: Integer?
+	f31: Integer?
+	f32: Integer?
+	f33: Integer?
+	f34: Integer?
+	f35: Integer?
+	f36: Integer?
+	f37: Integer?
+	f38: Integer?
+	f39: Integer?
+	f40: Integer?
+	f41: Integer?
+	f42: Integer?
+	f43: Integer?
+	f44: Integer?
+	f45: Integer?
+	f46: Integer?
+	f47: Integer?
+	f48: Integer?
+	f49: Integer?
+	f50: Integer?
+	f51: Integer?
+	f52: Integer?
+	f53: Integer?
+	f54: Integer?
+	f55: Integer?
+	f56: Integer?
+	f57: Integer?
+	f58: Integer?
+	f59: Integer?
+	f60: Integer?
+	f61: Integer?
+	f62: Integer?
+	f63: Integer?
+	f64: Integer?
+	f65: Integer?
+	f66: Integer?
+	f67: Integer?
+	f68: Integer?
+	f69: Integer?
+	f70: Integer?
+	f71: Integer?
+	f72: Integer?
+	f73: Integer?
+	f74: Integer?
+	f75: Integer?
+	f76: Integer?
+	f77: Integer?
+	f78: Integer?
+	f79: Integer?
+	f80: Integer?
+	f81: Integer?
+	f82: Integer?
+	f83: Integer?
+	f84: Integer?
+	f85: Integer?
+	f86: Integer?
+	f87: Integer?
+	f88: Integer?
+	f89: Integer?
+	f90: Integer?
+	f91: Integer?
+	f92: Integer?
+	f93: Integer?
+	f94: Integer?
+	f95: Integer?
+	f96: Integer?
+	f97: Integer?
+	f98: Integer?
+	f99: Integer?
+	f100: Integer?
+	f101: Integer?
+	f102: Integer?
+	f103: Integer?
+	f104: Integer?
+	f105: Integer?
+	f106: Integer?
+	f107: Integer?
+	f108: Integer?
+	f109: Integer?
+}
+let wide: Wide = try Json.parse(
+	"{{\"f0\":1,\"f109\":2,\"f55\":3,\"other\":4,\"f99\":5,\"f100\":6}}"
+)
+console.log(Json.stringify(wide))
+
+type Many = Enum {
+	m0
+	m1
+	m2
+	m3
+	m4
+	m5
+	m6
+	m7
+	m8
+	m9
+	m10
+	m11
+	m12
+	m13
+	m14
+	m15
+	m16
+	m17
+	m18
+	m19
+	m20
+	m21
+	m22
+	m23
+	m24
+	m25
+	m26
+	m27
+	m28
+	m29
+	m30
+	m31
+	m32
+	m33
+	m34
+	m35
+	m36
+	m37
+	m38
+	m39
+	m40
+	m41
+	m42
+	m43
+	m44
+	m45
+	m46
+	m47
+	m48
+	m49
+	m50
+	m51
+	m52
+	m53
+	m54
+	m55
+	m56
+	m57
+	m58
+	m59
+	m60
+	m61
+	m62
+	m63
+	m64
+	m65
+	m66
+	m67
+	m68
+	m69
+	m70
+	m71
+	m72
+	m73
+	m74
+	m75
+	m76
+	m77
+	m78
+	m79
+	m80
+	m81
+	m82
+	m83
+	m84
+	m85
+	m86
+	m87
+	m88
+	m89
+	m90
+	m91
+	m92
+	m93
+	m94
+	m95
+	m96
+	m97
+	m98
+	m99
+	m100
+	m101
+	m102
+	m103
+	m104
+	m105
+	m106
+	m107
+	m108
+	m109
+	m110
+	m111
+	m112
+	m113
+	m114
+	m115
+	m116
+	m117
+	m118
+	m119
+	m120
+	m121
+	m122
+	m123
+	m124
+	m125
+	m126
+	m127
+	m128
+	m129
+	m130
+	m131
+	m132
+	m133
+	m134
+	m135
+	m136
+	m137
+	m138
+	m139
+	m140
+	m141
+	m142
+	m143
+	m144
+	m145
+	m146
+	m147
+	m148
+	m149
+	m150
+	m151
+	m152
+	m153
+	m154
+	m155
+	m156
+	m157
+	m158
+	m159
+	m160
+	m161
+	m162
+	m163
+	m164
+	m165
+	m166
+	m167
+	m168
+	m169
+	m170
+	m171
+	m172
+	m173
+	m174
+	m175
+	m176
+	m177
+	m178
+	m179
+	m180
+	m181
+	m182
+	m183
+	m184
+	m185
+	m186
+	m187
+	m188
+	m189
+	m190
+	m191
+	m192
+	m193
+	m194
+	m195
+	m196
+	m197
+	m198
+	m199
+	m200
+	m201
+	m202
+	m203
+	m204
+	m205
+	m206
+	m207
+	m208
+	m209
+}
+let many: Array<Many> = try Json.parse("[\"m0\",\"m99\",\"m100\",\"m209\"]")
+console.log(many, Json.stringify(many))
+
+type Level0 = { next: Array<Level1>? }
+type Level1 = { next: Array<Level2>? }
+type Level2 = { next: Array<Level3>? }
+type Level3 = { next: Array<Level4>? }
+type Level4 = { next: Array<Level5>? }
+type Level5 = { next: Array<Level6>? }
+type Level6 = { next: Array<Level7>? }
+type Level7 = { next: Array<Level8>? }
+type Level8 = { next: Array<Level9>? }
+type Level9 = { next: Array<Level10>? }
+type Level10 = { next: Array<Level11>? }
+type Level11 = { next: Array<Level12>? }
+type Level12 = { next: Array<Level13>? }
+type Level13 = { next: Array<Level14>? }
+type Level14 = { next: Array<Level15>? }
+type Level15 = { next: Array<Level16>? }
+type Level16 = { next: Array<Level17>? }
+type Level17 = { next: Array<Level18>? }
+type Level18 = { next: Array<Level19>? }
+type Level19 = { next: Array<Level20>? }
+type Level20 = { next: Array<Level21>? }
+type Level21 = { next: Array<Level22>? }
+type Level22 = { next: Array<Level23>? }
+type Level23 = { next: Array<Level24>? }
+type Level24 = { value: Integer }
+let deep: Level0 = try Json.parse("{{\"next\":[{{\"next\":[{{}}]}},{{}}]}}")
+console.log(Json.stringify(deep))
+-- prints: {"f0":1,"f55":3,"f99":5,"f100":6,"f109":2}
+-- prints: [m0, m99, m100, m209] ["m0","m99","m100","m209"]
+-- prints: {"next":[{"next":[{}]},{}]}

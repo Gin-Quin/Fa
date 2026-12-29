@@ -318,6 +318,10 @@ impl<'tree> Checker<'tree> {
 
 	/// The values of the generic parameters and of the `@for` around the code being checked.
 	pub(crate) fn constants_around(&self) -> Option<String> {
+		// Those of the library mean nothing to the program.
+		if self.modules.is_library(self.modules.file()) {
+			return None;
+		}
 		let bound = self.bound_constants();
 		let turns = self.modules.turn_names();
 		let turns =

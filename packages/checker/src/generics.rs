@@ -60,7 +60,7 @@ impl Template<'_> {
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Argument {
+pub(crate) enum Argument {
 	Type(Type),
 	Constant(Rc<Constant>),
 	Supplied(usize),
@@ -144,6 +144,8 @@ pub struct Generics<'tree> {
 	probes: HashMap<(Option<usize>, Site), Option<Type>>,
 	abstract_parameters: HashMap<Type, Name>,
 	keys: HashMap<(FieldsId, u128), usize>,
+	/// The application of the program that led to the code being checked in the library.
+	pub(crate) asked_at: Option<SourceSpan>,
 	pending: Vec<Template<'tree>>,
 	/// Members wait for validation of their enclosing declaration. Concrete
 	/// calls can instantiate the owner at indefinitely many different types.
@@ -401,7 +403,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		usage: Usage<'_, 'tree>,
 	) -> Option<Instance> {
-		self.nested(span, 1, |checker| {
+		let asked_at = self.asked_at(span);
+		let asked_at = self.generics.asked_at.replace(asked_at);
+		let instance = self.nested(span, 1, |checker| {
 			let (mut arguments, caller) =
 				checker.reflecting(usage.body(), explicit, |checker| {
 					let arguments = checker.explicit_arguments(template, explicit, span)?;
@@ -454,7 +458,9 @@ impl<'tree> Checker<'tree> {
 				checker.bind_callbacks(callbacks, &mut key)?;
 				checker.specialize(template, key)
 			})
-		})
+		});
+		self.generics.asked_at = asked_at;
+		instance
 	}
 
 	fn bind_generic_arguments(
@@ -551,6 +557,36 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
+	/// The function of the library for these arguments.
+	pub(crate) fn library_instance(
+		&mut self,
+		template: Template<'tree>,
+		arguments: Vec<Argument>,
+		span: SourceSpan,
+	) -> Option<FunctionId> {
+		let asked_at = self.asked_at(span);
+		let asked_at = self.generics.asked_at.replace(asked_at);
+		let instance = self.in_scope(template.scope, |checker| {
+			let names = template.parameters.iter();
+			let names = names.filter_map(|&index| syntax::generic_parameter(checker.tree, index));
+			let bound = names.map(|(name, ..)| name).zip(arguments.iter().cloned());
+			checker.generics.active.0.extend(bound);
+			match checker.specialize(template, arguments)? {
+				Instance::Function(position) => Some(FunctionId(position as u32)),
+				Instance::Type(_) => None,
+			}
+		});
+		self.generics.asked_at = asked_at;
+		instance
+	}
+
+	/// The place in the program of what a file of the library asks at this one.
+	pub(crate) fn asked_at(&self, span: SourceSpan) -> SourceSpan {
+		let asked_at = self.generics.asked_at;
+		let is_library = self.modules.is_library(self.modules.file());
+		asked_at.filter(|_| is_library).unwrap_or(span)
+	}
+
 	fn arguments_identity<'a>(&self, arguments: impl IntoIterator<Item = &'a Argument>) -> u64 {
 		let arguments = arguments.into_iter().map(|argument| match argument {
 			Argument::Type(ty) => self.types.identity(*ty),
@@ -602,7 +638,12 @@ impl<'tree> Checker<'tree> {
 			Instance::Type(position) => checker.reserve_members(position),
 			Instance::Function(position) => {
 				checker.read_function(position);
-				checker.check_function(position);
+				// A signature that the compiler writes says all that a caller needs, and the body calls
+				// the functions of the types inside.
+				let is_derived = checker.modules.derived_scope() == Some(template.scope);
+				if !is_derived || checker.functions[position].infers {
+					checker.check_function(position);
+				}
 			}
 		});
 		instance

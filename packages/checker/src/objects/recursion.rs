@@ -94,6 +94,15 @@ impl Checker<'_> {
 		None
 	}
 
+	/// Whether a type that names itself does not have its fields yet.
+	pub(crate) fn is_open(&self, ty: Type) -> bool {
+		let is_this = |&position: &usize| {
+			let slot = self.declared_types[position].recursive;
+			slot.is_some_and(|(slot, _)| slot == ty)
+		};
+		self.open_types.iter().any(is_this)
+	}
+
 	pub(super) fn finish_recursion(&mut self, index: usize, ty: Type) -> Option<Type> {
 		let Some((reserved, span)) = self.declared_types[index].recursive else {
 			return Some(ty);

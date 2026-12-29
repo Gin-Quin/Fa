@@ -1,0 +1,91 @@
+---
+Writes a JSON text. The compiler writes the function that writes a type with these methods.
+---
+
+export type = {
+	text: String = ""
+	-- No item was written since the last array or object began.
+	isEmpty: Boolean = true
+	-- The member of a union that the next object holds.
+	tag: String? = none
+
+	-- Begins an array or an object.
+	function open = (self, sign: String) mutates self => {
+		self.text += sign
+		self.isEmpty = true
+		let tag = self.tag
+		if tag is not none {
+			self.tag = none
+			self.field("type")
+			self.string(tag)
+		}
+	}
+
+	function close = (self, sign: String) mutates self => {
+		self.text += sign
+		self.isEmpty = false
+	}
+
+	-- Begins an item.
+	function item = (self) mutates self => {
+		if self.isEmpty { self.isEmpty = false } else { self.text += "," }
+	}
+
+	-- Begins a field whose name, between quotes, needs no escape.
+	function named = (self, name: String) mutates self => {
+		self.item()
+		self.text += name
+	}
+
+	-- Begins a field.
+	function field = (self, name: String) mutates self => {
+		self.item()
+		self.string(name)
+		self.text += ":"
+	}
+
+	-- JSON has no infinite number.
+	function number = (self, number: Float) mutates self => {
+		self.text += if number.isFinite() { (number + 0).toString() } else { "null" }
+	}
+
+	function single = (self, number: Float32) mutates self => {
+		if number.isFinite() and number != 0 { self.text += number.toString() } else { self.number(Float(number)) }
+	}
+
+	function string = (self, text: String) mutates self => {
+		self.text += "\"{if isPlain(text) { text } else { escaped(text) }}\""
+	}
+}
+
+-- Whether the text needs no escape.
+function isPlain = (text: String): Boolean => {
+	for byte in text.toUtf8() {
+		if byte < 32 or byte is 34 | 92 { return false }
+	}
+	text.isWellFormed()
+}
+
+function escaped = (text: String): String => {
+	mutable result = ""
+	for character in text {
+		let unit = character.codeUnitAt(0)
+		result += when unit is {
+			8 => "\\b"
+			9 => "\\t"
+			10 => "\\n"
+			12 => "\\f"
+			13 => "\\r"
+			34 => "\\\""
+			92 => "\\\\"
+			else => if unit < 32 or not character.isWellFormed() {
+				"\\u{[unit // 4096, unit // 256 %% 16, unit // 16 %% 16, unit %% 16].map(digit).join("")}"
+			} else {
+				character
+			}
+		}
+	}
+	result
+}
+
+function digit = (digit: Integer): String => "0123456789abcdef"[digit] catch _ => ""

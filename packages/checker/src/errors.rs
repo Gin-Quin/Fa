@@ -239,6 +239,10 @@ impl<'tree> Checker<'tree> {
 	/// The successful result can carry a record of past errors, but an error itself
 	/// leaves through `throws`. Check the alternatives after resolving aliases.
 	pub fn success_type(&mut self, result: Type, span: SourceSpan) -> Option<Type> {
+		// The code that the compiler writes reads the records too.
+		if self.modules.derived_scope() == Some(self.modules.current) {
+			return Some(result);
+		}
 		let error = self
 			.types
 			.members(&result)

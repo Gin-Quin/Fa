@@ -10,7 +10,9 @@ use fa_parser::{Name, SourceSpan};
 use rustc_hash::FxHashMap;
 
 use crate::check::{Checker, checked_body};
-use crate::checked::{self, Block, Callee, Expression, ExpressionKind, FunctionId, Type, Visit};
+use crate::checked::{
+	self, Block, Callee, Expression, ExpressionKind, FunctionId, IntegerBase, Type, Visit,
+};
 use crate::codes;
 use crate::constants::ConstantError;
 use crate::identity::identity;
@@ -483,7 +485,8 @@ impl<'tree> Checker<'tree> {
 		if let Wants::Type(Type::Integer(range)) = wants.value()
 			&& !range.base.is_wide()
 		{
-			let constant = self.evaluate(index, Wants::Value, key)?;
+			let whole = Type::Integer(IntegerBase::Integer.whole(self.target));
+			let constant = self.evaluate(index, Wants::Type(whole), key)?;
 			if let Data::Integer(number) = constant.data {
 				let (span, interval) = (self.span(index), Interval::exact(number));
 				let ty = Type::Integer(range);
@@ -497,7 +500,7 @@ impl<'tree> Checker<'tree> {
 	fn evaluate(&mut self, index: usize, wants: Wants, key: u64) -> Option<Constant> {
 		let mark = syntax::evaluated(self.tree, index);
 		if mark.is_some()
-			&& let Some(found) = self.operation(index, key)
+			&& let Some(found) = self.operation(index, wants, key)
 		{
 			let found = found?;
 			if let Wants::Type(expected) = wants.value() {
@@ -525,7 +528,7 @@ impl<'tree> Checker<'tree> {
 				"The compiler can only keep data, and this is {}",
 				self.describe(ty)
 			);
-			self.error(codes::NOT_DATA, message, span);
+			self.error(codes::NOT_DATA, message, self.asked_at(span));
 			return None;
 		}
 		if let Some(call) = self.unmarked_call(&value.expression, index, mark.is_some()) {
@@ -632,7 +635,7 @@ impl<'tree> Checker<'tree> {
 					_ => "",
 				};
 				let (code, message) = (*code, format!("{what}{message}"));
-				self.error(code, message, span);
+				self.error(code, message, self.asked_at(span));
 				None
 			}
 			None => {
@@ -670,7 +673,9 @@ impl<'tree> Checker<'tree> {
 
 	/// Whether something waits for a run of the compiler.
 	pub(crate) fn asks(&self) -> bool {
-		!self.compile_time.questions.is_empty() || !self.compile_time.reads.is_empty()
+		!self.compile_time.questions.is_empty()
+			|| !self.compile_time.reads.is_empty()
+			|| !self.derived.missing.is_empty()
 	}
 
 	/// Whether this call has the mark of the compiler, unless the compiler is running it.

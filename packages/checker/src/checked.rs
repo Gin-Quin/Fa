@@ -520,17 +520,25 @@ impl Tagged {
 	}
 
 	pub fn tag(&self) -> String {
-		if self.union_name.is_empty() {
-			return self.name.clone();
+		match self.owner_name() {
+			"" => self.name.clone(),
+			owner => format!("{owner}.{}", self.name),
 		}
-		format!("{}.{}", self.union_name, self.name)
+	}
+
+	/// The name of the union, unless the member has the same one, as in most errors with one member.
+	fn owner_name(&self) -> &str {
+		match self.union_name == self.name {
+			true => "",
+			false => &self.union_name,
+		}
 	}
 
 	/// A leading dot identifies a member of the root namespace.
 	pub fn ir_tag(&self) -> String {
 		match self.declaration {
-			0 => format!("{}.{}", self.union_name, self.name),
-			declaration => format!("{}.{}%{declaration}", self.union_name, self.name),
+			0 => format!("{}.{}", self.owner_name(), self.name),
+			declaration => format!("{}.{}%{declaration}", self.owner_name(), self.name),
 		}
 	}
 

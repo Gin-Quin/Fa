@@ -541,3 +541,5 @@ pub const NOT_DATA: &str = "META015";
 pub const UNMARKED_CALL: &str = "META016";
 /// Each item would declare the same name.
 pub const REPEATED_DECLARATION: &str = "MOD018";
+/// JSON has no form for the type.
+pub const NOT_JSON: &str = "JSON001";

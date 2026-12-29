@@ -1,0 +1,57 @@
+use { JsonError, JsonProblem, Reader } = std.json
+
+type Level = { path: String, isArray: Boolean, index: Integer }
+
+---
+Throws the error of a problem, with its place: the text before it is valid JSON, so it can be read again.
+---
+export function = (bytes: Bytes, position: Integer, message: String): Never throws JsonError => {
+	mutable reader = Reader { bytes = copy bytes }
+	mutable levels: Array<Level> = []
+	mutable path = ""
+	do {
+		while reader.start() < position {
+			let byte = reader.byte()
+			when byte is {
+				91 | 123 => {
+					reader.position += 1
+					levels.push({ path, isArray = byte == 91, index = 0 })
+					if byte == 91 { path = "{path}[0]" }
+				}
+				93 | 125 => {
+					reader.position += 1
+					path = levels.pop()?.path ?? ""
+				}
+				44 => {
+					reader.position += 1
+					let level = levels.pop() ?? break
+					let index = level.index + 1
+					path = if level.isArray { "{level.path}[{index}]" } else { level.path }
+					levels.push({ path = level.path, isArray = level.isArray, index })
+				}
+				34 => {
+					let text = reader.string()
+					let level = levels.get(-1) ?? break
+					if reader.next() == 58 {
+						reader.position += 1
+						path = if level.path == "" { text } else { "{level.path}.{text}" }
+					}
+				}
+				else => { reader.skip() }
+			}
+		}
+	} catch _ => {}
+	mutable (line, column) = (1, 1)
+	for byte, index in bytes {
+		if index >= position { break }
+		if byte == 10 {
+			line += 1
+			column = 1
+		} else if byte < 128 or byte >= 192 {
+			column += 1
+		}
+	}
+	let end = if path.length > 60 { "…{path[path.length - 60..]}" } else { path }
+	let place = if path == "" { "" } else { "`{end}`, " }
+	throw JsonError.JsonError { message = "{message} ({place}line {line}, column {column})", path }
+}

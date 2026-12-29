@@ -139,7 +139,8 @@ impl<'tree> Checker<'tree> {
 			return true;
 		}
 		let ambiguous = self.types.members(&given).iter().any(|&source| {
-			!self.types.members(&expected).contains(&source)
+			source != Type::Never
+				&& !self.types.members(&expected).contains(&source)
 				&& self
 					.types
 					.object_alternatives(expected)

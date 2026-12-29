@@ -617,6 +617,9 @@ impl<'tree> Checker<'tree> {
 		if self.is_evaluated(index) {
 			return self.evaluated_call(body, index, wants);
 		}
+		if let Some(derived) = self.derived_call(body, index) {
+			return derived;
+		}
 		if body.return_rule == ReturnRule::Constant
 			&& (self.compile_time.unfolded.take_if(|found| *found == index)).is_none()
 		{

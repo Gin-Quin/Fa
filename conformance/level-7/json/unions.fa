@@ -1,0 +1,143 @@
+-- The first sign of a value chooses the member of a union, then its literals, its tag or its fields.
+use { Json } = std.json
+
+type Shape = Union {
+	Circle = { radius: Float }
+	Labelled = String
+	Tagged = { type: String, size: Integer }
+	Many = Array<Shape>
+	Maybe = Integer?
+	Point
+	Origin = "origin"
+	Two = 2
+}
+type Problem = Errors { Timeout = { seconds: Integer }, Lost }
+type Step = { name: String, first: Move? }
+type Move = { kind: "move", x: Integer, y: Integer } | { kind: "say", text: String } | Step
+type Mixed = Integer | String | Boolean | None | Array<Integer | None> | { a: Integer }
+type Word = "a" | "b" | 1 | 2 | true
+
+let shapes: Array<Shape> = [
+	Shape.Circle { radius = 2 }
+	Shape.Labelled("hi")
+	Shape.Tagged { type = "t", size = 3 }
+	Shape.Many([Shape.Point, Shape.Origin])
+	Shape.Maybe(none)
+	Shape.Maybe(4)
+	Shape.Point
+	Shape.Origin
+	Shape.Two
+]
+let text = Json.stringify(shapes)
+console.log(text)
+let again: Array<Shape> = try Json.parse(text)
+console.log(again == shapes, again)
+
+let moves: Array<Move> = try Json.parse(
+	"[{{\"x\":1,\"kind\":\"move\",\"y\":2}},{{\"text\":\"x\",\"kind\":\"say\"}},{{\"first\":{{\"kind\":\"say\",\"text\":\"\"}},\"name\":\"n\"}},{{\"name\":\"m\"}}]"
+)
+console.log(moves)
+console.log(Json.stringify(moves))
+
+let mixed: Array<Mixed> = try Json.parse("[1,\"a\",true,null,[1,null],{{\"a\":2}}]")
+console.log(mixed)
+console.log(Json.stringify(mixed))
+
+let words: Array<Word> = try Json.parse("[\"a\",\"b\",1,2,true]")
+console.log(words, Json.stringify(words))
+
+type Report = { problem: Problem, last: Problem? }
+let report: Report = try Json.parse(
+	"{{\"problem\":{{\"type\":\"Timeout\",\"seconds\":3}},\"last\":{{\"type\":\"Lost\"}}}}"
+)
+console.log(report, Json.stringify(report))
+
+function shape = (text: String): String => {
+	let shape: Shape = Json.parse(text) catch error => return error.message
+	"{shape}"
+}
+for text in [
+	"{{\"type\":\"Square\"}}"
+	"{{\"radius\":1}}"
+	"{{\"type\":4}}"
+	"{{\"type\":\"Labelled\"}}"
+	"{{\"type\":\"Circle\",\"radius\":\"x\"}}"
+	"\"elsewhere\""
+	"3"
+	"[]"
+	"null"
+	"{{\"size\":1,\"type\":\"Point\",\"other\":[1]}}"
+] {
+	console.log(shape(text))
+}
+function move = (text: String): String => {
+	let move: Move = Json.parse(text) catch error => return error.message
+	"{move}"
+}
+for text in [
+	"{{}}"
+	"{{\"kind\":\"fly\"}}"
+	"{{\"kind\":\"move\",\"x\":1}}"
+	"{{\"kind\":\"move\",\"x\":1,\"y\":true}}"
+	"{{\"kind\":\"move\",\"x\":1,\"y\":1.5}}"
+] {
+	console.log(move(text))
+}
+function word = (text: String): String => {
+	let word: Word = Json.parse(text) catch error => return error.message
+	"{word}"
+}
+console.log(word("\"c\""))
+console.log(word("3"))
+console.log(word("false"))
+console.log(word("null"))
+
+-- Any literal tells two objects apart, even with a default, which the text then has to give.
+type Answer = { ok: true, data: String } | { ok: false, code: String }
+type Version = { version: 1, x: Integer } | { version: 2, x: Integer } | { version: 3, x: Integer }
+type Kind = { kind: "a" = "a", x: Integer } | { kind: "b" = "b", x: Integer }
+let answer: Answer = try Json.parse("{{\"ok\":true,\"data\":\"1\",\"code\":\"3\"}}")
+let versions: Array<Version> = try Json.parse(
+	"[{{\"version\":3,\"x\":1}},{{\"x\":2,\"version\":2.0}}]"
+)
+console.log(answer, versions)
+function kind = (text: String): String => {
+	let kind: Kind = Json.parse(text) catch error => return error.message
+	"{kind}"
+}
+console.log(kind("{{\"kind\":\"b\",\"x\":1}}"), kind("{{\"x\":1}}"))
+
+-- A required field can be such a union.
+type Holder = { shape: { width: Integer } | { radius: Integer }, half: 0.5 | 1.5 }
+let holder: Holder = try Json.parse("{{\"half\":1.5,\"shape\":{{\"radius\":1}}}}")
+console.log(holder)
+-- prints: [{"type":"Circle","radius":2},{"type":"Labelled","value":"hi"},{"type":"Tagged","value":{"type":"t","size":3}},{"type":"Many","value":[{"type":"Point"},"origin"]},{"type":"Maybe","value":null},{"type":"Maybe","value":4},{"type":"Point"},"origin",2]
+-- prints: true [Shape.Circle { radius = 2 }, Shape.Labelled("hi"), Shape.Tagged { type = "t", size = 3 }, Shape.Many([Shape.Point, "origin"]), Shape.Maybe(none), Shape.Maybe(4), Shape.Point, "origin", 2]
+-- prints: [{ kind = "move", x = 1, y = 2 }, { kind = "say", text = "x" }, { name = "n", first = { kind = "say", text = "" } }, { name = "m", first = none }]
+-- prints: [{"kind":"move","x":1,"y":2},{"kind":"say","text":"x"},{"name":"n","first":{"kind":"say","text":""}},{"name":"m"}]
+-- prints: [1, "a", true, none, [1, none], { a = 2 }]
+-- prints: [1,"a",true,null,[1,null],{"a":2}]
+-- prints: ["a", "b", 1, 2, true] ["a","b",1,2,true]
+-- prints: { problem = Problem.Timeout { seconds = 3 }, last = Problem.Lost } {"problem":{"type":"Timeout","seconds":3},"last":{"type":"Lost"}}
+-- prints: expected "Circle", "Labelled", "Tagged", "Many", "Maybe" or "Point", found "Square" (`type`, line 1, column 9)
+-- prints: the field `type` is missing (line 1, column 1)
+-- prints: expected "Circle", "Labelled", "Tagged", "Many", "Maybe" or "Point", found 4 (`type`, line 1, column 9)
+-- prints: the field `value` is missing (line 1, column 1)
+-- prints: expected a number, found a string (`radius`, line 1, column 27)
+-- prints: expected "origin", found "elsewhere" (line 1, column 1)
+-- prints: expected 2, found 3 (line 1, column 1)
+-- prints: expected a string, a number or an object, found an array (line 1, column 1)
+-- prints: expected a string, a number or an object, found null (line 1, column 1)
+-- prints: Shape.Point
+-- prints: no member of the union has the fields of this object (line 1, column 1)
+-- prints: no member of the union has the fields of this object (line 1, column 1)
+-- prints: no member of the union has the fields of this object (line 1, column 1)
+-- prints: no member of the union has the fields of this object (line 1, column 1)
+-- prints: expected an integer, found 1.5 (`y`, line 1, column 26)
+-- prints: expected "a" or "b", found "c" (line 1, column 1)
+-- prints: expected 1 or 2, found 3 (line 1, column 1)
+-- prints: expected true, found false (line 1, column 1)
+-- prints: expected a string, a number or a boolean, found null (line 1, column 1)
+-- prints: { ok = true, data = "1" } [{ version = 3, x = 1 }, { version = 2, x = 2 }]
+-- prints: { kind = "b", x = 1 } no member of the union has the fields of this object (line 1, column 1)
+-- prints: { shape = { radius = 1 }, half = 1.5 }

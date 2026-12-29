@@ -8,6 +8,12 @@ pub fn tokenize(source: &str) -> Vec<Token> {
 	tokenize_with_diagnostics(source).0
 }
 
+/// Whether a program can give this name to a field: it is not a word of the language.
+pub fn is_name(text: &str) -> bool {
+	let is_whole = |token: &Token| token.start == 0 && token.end == text.len();
+	matches!(tokenize(text)[..], [token] if is_whole(&token) && is_identifier_like(token.kind))
+}
+
 /// Tokenize a source, keeping the comments, and return the problems found (unknown characters,
 /// unclosed strings or comments...). The `End` token is not included.
 pub fn tokenize_with_diagnostics(source: &str) -> (Vec<Token>, Vec<Diagnostic>) {

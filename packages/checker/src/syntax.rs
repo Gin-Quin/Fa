@@ -641,9 +641,29 @@ pub const RENDERERS: [&str; 7] = [
 	"@displayPark",
 ];
 
+/// The functions that the compiler writes for each type, and the default of a field: only the
+/// library calls them.
+pub const DERIVED: [&str; 3] = ["@derivedRead", "@derivedWrite", "@derivedDefault"];
+
 /// Whether a name has the mark of the operations of the compiler.
 pub fn is_marked(text: &str) -> bool {
-	text.starts_with('@') && !RENDERERS.contains(&text)
+	text.starts_with('@') && !RENDERERS.contains(&text) && !DERIVED.contains(&text)
+}
+
+/// The name, the type and the arguments of a call of one of these functions.
+pub fn derived_call(tree: &TypedSyntaxTree, index: usize) -> Option<(&str, usize, &[usize])> {
+	let Node::FunctionCall {
+		function,
+		parameters: arguments,
+	} = node(tree, ungrouped(tree, index))
+	else {
+		return None;
+	};
+	let (name, &[ty]) = generic_type(tree, *function)? else {
+		return None;
+	};
+	let name = tree.name(name);
+	DERIVED.contains(&name).then_some((name, ty, arguments))
 }
 
 /// The name without the mark of the operations of the compiler.

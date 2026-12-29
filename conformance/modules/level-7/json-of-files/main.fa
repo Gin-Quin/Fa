@@ -1,0 +1,12 @@
+-- The defaults of a type are computed in its file, with what this file keeps for itself.
+use { Json } = std.json
+use Settings = folder.Settings
+
+let settings: Settings = try Json.parse("{{\"name\": \"a\", \"notes\": 3}}")
+console.log(settings.host, settings.port, settings.text())
+let all: Map<String, Settings> = try Json.parse(
+	"{{\"x\": {{\"port\": 1, \"name\": \"b\"}}, \"y\": {{\"name\": \"c\"}}}}"
+)
+console.log(Json.stringify(all))
+-- prints: localhost 8080 ["from 8000"]: {"host":"localhost","port":8080,"name":"a"}
+-- prints: {"x":{"host":"localhost","port":1,"name":"b"},"y":{"host":"localhost","port":8080,"name":"c"}}

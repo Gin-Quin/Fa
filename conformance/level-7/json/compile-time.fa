@@ -1,0 +1,13 @@
+-- The compiler reads and writes JSON like a program.
+use { Json } = std.json
+
+type Settings = { name: String, ports: Array<Integer>, debug: Boolean = false }
+static settings: Settings = @Json.parse("{{\"name\":\"shop\",\"ports\":[80,443]}}")
+static text = @Json.stringify(settings)
+console.log(settings, text)
+@for port in settings.ports { console.log(port) }
+@if settings.debug { console.log("debug") } @else { console.log("release") }
+-- prints: { name = "shop", ports = [80, 443], debug = false } {"name":"shop","ports":[80,443],"debug":false}
+-- prints: 80
+-- prints: 443
+-- prints: release

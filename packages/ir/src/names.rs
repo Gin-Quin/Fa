@@ -38,15 +38,15 @@ fn number(text: &str) -> bool {
 }
 
 pub(crate) fn is_tag(text: &str) -> bool {
-	if let Some(member) = text.strip_prefix('.') {
-		return identifier(member) && !is_reserved(member);
-	}
 	// The number of a declaration distinguishes repeated source labels.
 	let text = match text.split_once('%') {
 		Some((label, declaration)) if number(declaration) => label,
 		Some(_) => return false,
 		None => text,
 	};
+	if let Some(member) = text.strip_prefix('.') {
+		return identifier(member) && !is_reserved(member);
+	}
 	text.contains('.')
 		&& text
 			.split('.')

@@ -74,3 +74,18 @@ function counted = () => {
 	console.log(count, numbers)
 }
 counted() -- prints: 10 [0, 5, 10, "end 10"]
+
+-- An item that never runs can be a spread or a loop, like the others.
+function stopped = (numbers: Array<Integer>): Array<Integer> => {
+	let first = [0, for number in numbers {
+		return [number]
+		...numbers -- warning: W-DO-2
+	}]
+	let second = [for number in numbers {
+		return [number]
+		for other in numbers { other } -- warning: W-DO-2
+	}]
+	[...first, ...second]
+}
+console.log(stopped([7, 8])) -- prints: [7]
+console.log(stopped([]))     -- prints: [0]

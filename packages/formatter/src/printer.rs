@@ -802,7 +802,7 @@ impl<'a> Printer<'a> {
 				let target_document = self.node(*target);
 				let open = self.find(self.end(*target), b'{');
 				let close = tree.span(index).end - 1;
-				let members_document = match self.list_field(open + 1, close, members) {
+				let members_document = match self.list_field(close, members) {
 					Some(list) => self.members_around_list(open + 1, members, list),
 					None => self.members(open + 1, close, members),
 				};
@@ -1356,7 +1356,7 @@ impl<'a> Printer<'a> {
 
 	/// The list that ends the members of a named literal, when only its own lines can hold a
 	/// comment or a blank line.
-	fn list_field(&self, open: usize, close: usize, items: &[usize]) -> Option<usize> {
+	fn list_field(&self, close: usize, items: &[usize]) -> Option<usize> {
 		let &last = items.last()?;
 		let Node::Assignment {
 			type_expression: None,
@@ -1367,13 +1367,14 @@ impl<'a> Printer<'a> {
 			return None;
 		};
 		let is_list = matches!(self.tree.at(*list), Node::List { items } if !items.is_empty());
-		let mut end = open;
+		// The blank lines after the opening brace are never kept.
+		let mut end = self.start(items[0]);
 		let has_blank_line = items.iter().any(|&item| {
 			let start = std::mem::replace(&mut end, self.end(item));
 			self.has_blank_line(start, self.start(item))
 		});
 		let is_plain = !has_blank_line
-			&& !self.comments.any_before(self.start(*list))
+			&& !self.comments.any_before(self.start(last))
 			&& self.source[end..close]
 				.trim_matches([',', ' ', '\t', '\n', '\r'])
 				.is_empty();
@@ -1387,8 +1388,10 @@ impl<'a> Printer<'a> {
 		let is_written = self.has_newline(open, self.start(items[0]));
 		let (&last, others) = items.split_last().expect("the list is a member");
 		let mut members: Vec<_> = others.iter().map(|&item| self.member(item)).collect();
-		let name = &self.source[self.start(last)..self.start(list)];
-		let name = Document::text(name.trim_end_matches([' ', '=']));
+		let Node::Assignment { name, .. } = self.tree.at(last) else {
+			unreachable!("the list is a member");
+		};
+		let name = Document::text(self.text(*name));
 		let list = Document::shared(self.node(list));
 		let can_hug = !members.iter().any(Document::has_broken_group);
 		let mut hugged = Parts::new();
@@ -1402,7 +1405,7 @@ impl<'a> Printer<'a> {
 			hugged.push(Document::break_last(list.clone())).text(" }");
 		}
 		let last = concat![name, " = ", list];
-		let last_width = last.flat_width();
+		let last_width = last.flat_width().unwrap_or(usize::MAX);
 		members.push(last);
 		let mut standard = Parts::new();
 		for (position, member) in members.into_iter().enumerate() {
@@ -1429,7 +1432,7 @@ impl<'a> Printer<'a> {
 		Document::Choice {
 			standard: Box::new(standard),
 			hugged: Box::new(hugged.build()),
-			last_width,
+			last_width: Some(last_width),
 			sibling: Default::default(),
 		}
 	}

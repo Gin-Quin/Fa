@@ -79,7 +79,8 @@ pub enum Document<'a> {
 	Choice {
 		standard: Box<Document<'a>>,
 		hugged: Box<Document<'a>>,
-		/// The hugged layout is only for a last item longer than its own line. This is its width.
+		/// The hugged layout is only for a last item longer than its own line. This is its width,
+		/// the largest one when it takes several lines.
 		last_width: Option<usize>,
 		sibling: Box<OnceCell<Option<LineWidths>>>,
 	},

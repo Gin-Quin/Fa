@@ -145,15 +145,13 @@ impl<'tree> Checker<'tree> {
 				length,
 			)
 		} else {
-			let (gathered, length) = self.gathered_items(
-				body,
-				items,
-				ty,
-				span,
+			let destination = Destination {
+				collection: None,
 				joined,
-				&list.rounds,
-				Self::append_items,
-			)?;
+				rounds: &list.rounds,
+				append: Self::append_items,
+			};
+			let (gathered, length) = self.gathered_items(body, items, ty, span, destination)?;
 			if let Some(result) = &gathered.result
 				&& let ExpressionKind::Local(local) = result.kind
 			{
@@ -294,34 +292,35 @@ impl<'tree> Checker<'tree> {
 			};
 			Value::new(ExpressionKind::Item(Box::new(item)), Type::Void, span).expression
 		});
-		self.gathered_items(body, items.collect(), ty, span, None, &[], append)
+		let destination = Destination {
+			collection: None,
+			joined: None,
+			rounds: &[],
+			append,
+		};
+		self.gathered_items(body, items.collect(), ty, span, destination)
 			.map(|(block, _)| ExpressionKind::Sequence(block))
 	}
 
 	/// A list that the code of its items fills, and the bounds of its length.
-	#[expect(clippy::too_many_arguments)]
-	fn gathered_items(
+	fn gathered_items<Append>(
 		&mut self,
 		body: &mut Body<'tree>,
 		items: Vec<Expression>,
 		ty: Type,
 		span: SourceSpan,
-		joined: Option<Type>,
-		rounds: &[(LocalId, Interval)],
-		append: impl Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
-	) -> Option<(Block, Interval)> {
+		mut destination: Destination<Append>,
+	) -> Option<(Block, Interval)>
+	where
+		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+	{
 		let local = body.temporary(span, ty)?;
 		let list = Value::new(ExpressionKind::Local(local), ty, span);
 		let mut block = Block {
 			statements: items.into_iter().map(Statement::Expression).collect(),
 			result: None,
 		};
-		let destination = Destination {
-			collection: Some(list.clone()),
-			joined,
-			rounds,
-			append,
-		};
+		destination.collection = Some(list.clone());
 		let length = self.place_items(body, &mut block, &destination)?;
 		let empty = Value::new(ExpressionKind::Array(Vec::new()), ty, span);
 		let declaration = Statement::Declare {

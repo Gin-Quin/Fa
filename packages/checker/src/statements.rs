@@ -318,7 +318,12 @@ fn end_with<'tree>(
 	block: &mut BlockValue,
 ) -> bool {
 	if !block.effects.completes {
-		return dead_code(body, |body| checker.tail(body, index, Wants::Any));
+		// Nothing needs its type, but an item can be a spread or a loop.
+		let wants = match wants {
+			Wants::Item => Wants::Item,
+			_ => Wants::Any,
+		};
+		return dead_code(body, |body| checker.tail(body, index, wants));
 	}
 	let Some(value) = checker.tail(body, index, wants) else {
 		return false;

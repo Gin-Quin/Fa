@@ -105,7 +105,7 @@ console.log(commands(true)) -- ["open", "save", "saveAs"]
 - The items give the type of the list as in any other literal, whichever branch adds them.
 - `try` and `await` work in these blocks as in the rest of the function.
 - `break` and `continue` can't target such a `for` (`E-LOOP-12`): an `if` says which items are added. A `while` and a `loop` add nothing, so they are not items.
-- A block that ends without a value gives `E-DECL-9`, since it adds nothing.
+- A block that ends without a value is an error, since it adds nothing: `E-DECL-9`, or `E-IF-3` when the other branch gives a value.
 - The arguments of a call are not a list: write `console.log(...[for file in files { file.name }])`.
 
 To transform or filter one whole collection, prefer [`map` and `filter`](/control-flow/loops#iterating-with-methods). Use `if` and `for` for a list that mixes fixed, conditional and repeated items. In a [tree of elements](/advanced/components#the-tree), always use `for`, which keeps the instances.

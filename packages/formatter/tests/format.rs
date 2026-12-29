@@ -1095,3 +1095,89 @@ fn keeps_a_field_on_each_line_around_other_lists() {
 ";
 	assert_formats(short, short);
 }
+
+#[test]
+fn a_list_field_formats_the_same_twice() {
+	let long = "y".repeat(55);
+	let wide = "y".repeat(90);
+	for (source, expected) in [
+		(
+			"let e = Column { gap = 8, children =
+	[1, 2] }
+"
+			.to_string(),
+			"let e = Column { gap = 8, children = [1, 2] }
+"
+			.to_string(),
+		),
+		(
+			"let e = Column {
+
+	children = [
+		1
+	]
+}
+"
+			.to_string(),
+			"let e = Column { children = [
+	1
+] }
+"
+			.to_string(),
+		),
+		(
+			"let e = Column {
+	gap = 8
+	children = -- why
+	[
+		1
+	]
+}
+"
+			.to_string(),
+			"let e = Column { gap = 8, children = [ -- why
+	1
+] }
+"
+			.to_string(),
+		),
+		(
+			format!(
+				"show(Page {{ header = Row {{ title = \"{long}\", children = [] }}, children = [
+	text
+] }})
+"
+			),
+			format!(
+				"show(Page {{
+	header = Row {{
+		title = \"{long}\"
+		children = []
+	}}
+	children = [
+		text
+	]
+}})
+"
+			),
+		),
+		(
+			format!(
+				"show(first, Row {{
+	title = other
+	children = [\"{wide}\", \"z\"]
+}})
+"
+			),
+			format!(
+				"show(first, Row {{ title = other, children = [
+	\"{wide}\"
+	\"z\"
+] }})
+"
+			),
+		),
+	] {
+		assert_formats(&source, &expected);
+	}
+}

@@ -1,0 +1,64 @@
+-- A block that changes what a derived value reads does not run again for it, but for the next change.
+-- prints: runs 2
+-- prints: runs 100
+-- prints: changed 0
+-- prints: runs 8
+-- prints: runs 120
+-- prints: changed 0
+file "changes-what-it-reads.fa"
+entry main
+
+async function main(): Void {
+	local %number: Source = source()
+	local state number: Int53 = 1
+	local %0: Observer = observer()
+	local double: { value: Int53?, observer: Observer } = record(none, move(%0))
+	defer_drop(double, end_derived)
+	local %1: Source = source(%number)
+	local %2: Function<(): Boolean> = closure compute(borrow(number), move(%1), borrow(double))
+	call observer.derive(double.observer, move(%2))
+	local block: Observer = observer()
+	defer_drop(block, end_block)
+	local %3: Source = source(%number)
+	local %4: Function<(): Function<(): Void>?> = closure run(borrow(number), move(%3), borrow(double))
+	defer_drain()
+	call observer.watch(block, move(%4))
+	change(%number)
+	number = 50
+	call task.yield()
+	call console.log("changed", number)
+	change(%number)
+	number = 4
+	call task.yield()
+	change(%number)
+	number = 60
+	call task.yield()
+	call console.log("changed", number)
+}
+
+function compute(number: Int53, %number: Source, mut double: { value: Int53?, observer: Observer }): Boolean {
+	read(%number)
+	local next: Int53 = multiply(number, 2) or stop "integer overflow" at 5:1
+	local changed: Boolean = not_equal(double.value, next)
+	double.value = next
+	return changed
+}
+
+function run(mut number: Int53, %number: Source, mut double: { value: Int53?, observer: Observer }): Function<(): Void>? {
+	call observer.refresh(double.observer)
+	call console.log("runs", double.value)
+	local large: Boolean = greater(number, 20)
+	if large {
+		change(%number)
+		number = 0
+	}
+	return none
+}
+
+function end_derived(value: { value: Int53?, observer: Observer }): Void {
+	call observer.end(value.observer)
+}
+
+function end_block(value: Observer): Void {
+	call observer.end(value)
+}

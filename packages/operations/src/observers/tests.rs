@@ -150,6 +150,31 @@ fn a_block_runs_once_with_values_that_agree() {
 }
 
 #[test]
+fn a_block_that_changes_what_it_reads_still_follows_the_next_changes() {
+	let world = &mut World::default();
+	let number = State::default();
+	let input = number.clone();
+	let double = world.derive(move |world| world.read(&input) * 2);
+	let next = world.derive(move |world| world.value(&double) + 1);
+	let changed = number.clone();
+	world.watch(move |world| {
+		let value = world.value(&next);
+		world.log.push(value);
+		if value > 20 {
+			world.write(&changed, 0);
+		}
+	});
+	assert_eq!(world.done(), [1]);
+	for _ in 0..2 {
+		world.write(&number, 50);
+		assert_eq!(world.done(), [101]);
+		world.write(&number, 3);
+		world.write(&number, 4);
+		assert_eq!(world.done(), [9]);
+	}
+}
+
+#[test]
 fn an_equal_derived_value_stops_there() {
 	let world = &mut World::default();
 	let number = State::default();

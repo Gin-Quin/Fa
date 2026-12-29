@@ -53,6 +53,9 @@ pub struct Observer<Step: Ord, Code> {
 	dependencies: RefCell<Vec<Dependency<Step, Code>>>,
 	/// Who reads the derived value.
 	readers: Readers<Step, Code>,
+	/// Whether the run of a reader put this derived value out of date, which tells nothing to this
+	/// reader: the next change does.
+	is_silent: Cell<bool>,
 	/// Whether it ended while it was running.
 	ended: Cell<bool>,
 	/// What the engine runs.
@@ -265,6 +268,7 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 			dependencies: RefCell::default(),
 			readers: RefCell::default(),
 			ended: Cell::new(false),
+			is_silent: Cell::new(false),
 			code,
 		})
 	}
@@ -403,21 +407,30 @@ impl<Step: Ord + Clone, Code> Graph<Step, Code> {
 		let mut marked: Vec<_> = (observers.into_iter())
 			.map(|observer| (observer, freshness))
 			.collect();
+		let mut derived = Vec::new();
+		let mut is_silent = false;
 		while let Some((observer, freshness)) = marked.pop() {
 			if self.observes(&observer) {
+				is_silent = true;
 				continue;
 			}
 			let earlier = observer.freshness.get();
 			observer.freshness.set(earlier.max(freshness));
-			if earlier != Freshness::Fresh {
+			if !observer.is_silent.replace(false) && earlier != Freshness::Fresh {
 				continue;
 			}
 			if observer.is_derived.get() {
 				let readers = readers(&observer.readers).into_iter();
 				marked.extend(readers.map(|reader| (reader, Freshness::Doubtful)));
+				derived.push(observer);
 			} else {
 				self.pending.insert(observer.number, observer);
 			}
+		}
+		if is_silent {
+			derived
+				.iter()
+				.for_each(|derived| derived.is_silent.set(true));
 		}
 	}
 

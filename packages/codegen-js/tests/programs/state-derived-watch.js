@@ -86,6 +86,7 @@ function $Observer() {
 	this.freshness = "fresh";
 	this.dependencies = [];
 	this.readers = undefined;
+	this.isSilent = false;
 	this.cleanup = undefined;
 	this.started = 0;
 	this.isRunning = false;
@@ -150,17 +151,23 @@ function $forget(node, reader) {
 
 function $outdate(node) {
 	const outdated = [node];
+	let isSilent = false;
 	for (const { readers } of outdated) {
 		for (const reader of readers.keys()) {
-			if ($runsFor(reader)) continue;
+			if ($runsFor(reader)) {
+				isSilent = true;
+				continue;
+			}
 			const wasFresh = reader.freshness === "fresh";
 			if (readers === node.readers) reader.freshness = "stale";
 			else if (wasFresh) reader.freshness = "doubtful";
-			if (!wasFresh) continue;
+			if (!wasFresh && !reader.isSilent) continue;
+			reader.isSilent = false;
 			if (reader.readers !== undefined) outdated.push(reader);
 			else $pend(reader);
 		}
 	}
+	if (isSilent) for (const derived of outdated.slice(1)) derived.isSilent = true;
 }
 
 function $runsFor(observer) {

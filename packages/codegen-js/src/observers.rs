@@ -265,6 +265,7 @@ const OBSERVER: &str = "function $Observer() {
 	this.freshness = \"fresh\";
 	this.dependencies = [];
 [derived]	this.readers = undefined;
+[derived]	this.isSilent = false;
 [watch]	this.cleanup = undefined;
 [watch]	this.started = 0;
 	this.isRunning = false;
@@ -349,7 +350,8 @@ const FORGET: &str = "function $forget(node, reader) {
 }
 ";
 
-// What reads a derived value out of date is doubtful until this one has run again.
+// What reads a derived value out of date is doubtful until this one has run again. A run that puts a
+// derived value out of date is told nothing, so this value stays silent: the next change tells it.
 const OUTDATE: &str = "function $outdate(node) {
 [no derived]	for (const reader of node.readers.keys()) {
 [no derived]		if (reader.freshness === \"stale\" || $runsFor(reader)) continue;
@@ -357,17 +359,23 @@ const OUTDATE: &str = "function $outdate(node) {
 [no derived]		$pend(reader);
 [no derived]	}
 [derived]	const outdated = [node];
+[derived]	let isSilent = false;
 [derived]	for (const { readers } of outdated) {
 [derived]		for (const reader of readers.keys()) {
-[derived]			if ($runsFor(reader)) continue;
+[derived]			if ($runsFor(reader)) {
+[derived]				isSilent = true;
+[derived]				continue;
+[derived]			}
 [derived]			const wasFresh = reader.freshness === \"fresh\";
 [derived]			if (readers === node.readers) reader.freshness = \"stale\";
 [derived]			else if (wasFresh) reader.freshness = \"doubtful\";
-[derived]			if (!wasFresh) continue;
+[derived]			if (!wasFresh && !reader.isSilent) continue;
+[derived]			reader.isSilent = false;
 [derived]			if (reader.readers !== undefined) outdated.push(reader);
 [derived][watch]			else $pend(reader);
 [derived]		}
 [derived]	}
+[derived]	if (isSilent) for (const derived of outdated.slice(1)) derived.isSilent = true;
 }
 ";
 

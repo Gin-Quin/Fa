@@ -1,7 +1,7 @@
 # Introduction
 
 :::caution
-Fa is in active development. The [current compiler](/getting-started/installation) runs programs and projects with several files on Bun or as native executables. It enforces ownership, references, effects and requirements, and runs asynchronous tasks. This introduction describes the full language design. WebAssembly, reactivity and compile-time evaluation are planned for later levels.
+Fa is in active development. The [current compiler](/getting-started/installation) runs programs and projects with several files on Bun or as native executables. It enforces ownership, references, effects and requirements, and runs asynchronous tasks. This introduction describes the full language design. WebAssembly is planned for a later level.
 :::
 
 Fa is a programming language designed for **both AI agents and humans**.
@@ -97,7 +97,7 @@ Read more in [reactivity](/advanced/reactivity).
 
 Fa evaluates Fa at compile time, with the same syntax you write at runtime. No macro language, no code generator:
 
-```fa planned
+```fa
 static routes = @readDirectory("routes")
 let result = @add(2, 4) -- compiled to `let result = 6`
 ```

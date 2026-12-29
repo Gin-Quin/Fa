@@ -4,6 +4,8 @@ Metaprogramming is code that runs over code. In Fa, it means one thing: **evalua
 
 There is no macro language, no separate syntax, and no external code generator. There is one declaration keyword, `static`, for compile-time values, and one prefix, `@`, for compile-time operations.
 
+Everything on this page works today, except `@parseJson`, `@import` and `std.time.now`.
+
 ## Why it matters
 
 - **Performance**: computations moved to compile time cost nothing at runtime.
@@ -24,7 +26,9 @@ static version = @readFile("../version.txt")
 console.log(version)
 ```
 
-A static value must be computable by the compiler. It is not present in the output: every use of it is replaced by its value.
+A static value must be computable by the compiler. It is not present in the output: every use of it is replaced by its value. It holds data: numbers, texts, `none`, and the collections, objects, tuples and unions made of them. A function, a task or a resource can't be `static`.
+
+Like a type, a `static` has no order in its scope: a function written above can use it, unless it inspects a local value declared below that function. In a [generic function](/types/generics), it can use the generic parameters, and has one value for each application. A file can't export a `static` directly: export a namespace that holds it.
 
 ```fa
 static foo = 12
@@ -95,7 +99,7 @@ Reading the file system is allowed, because the files read become part of the bu
 
 Compile-time arithmetic follows the rules of the target being compiled: a value that fits on `native` may overflow when compiling for JavaScript, and an overflow at compile time is a compile error.
 
-Compile-time evaluation is bounded, so that an endless computation is reported instead of hanging the build: an `@` call that runs more than 100 million evaluation steps or uses more than 256 MB of memory is a compile error, and so are more than 256 nested applications of [type functions](/types/type-functions).
+Compile-time evaluation is bounded, so that an endless computation is reported instead of hanging the build: an `@` call that runs more than 100 million evaluation steps or uses more than 128 MB of memory is a compile error. So are a constant of more than 250,000 values or with more than 200 levels of nesting, a build that unrolls more than 100,000 turns of `@for`, and more than 256 nested applications of [type functions](/types/type-functions). `@readFile` reads files of 64 MB at most.
 
 ## Compile-time parameters
 
@@ -117,11 +121,11 @@ There is no `@` on compile-time parameters: being a generic parameter is what ma
 
 A compile-time parameter is always given explicitly, never inferred from the arguments of the call: in `repeatText<3>("ab")`, `<3>` gives `count`, then `("ab")` calls the function. See [explicit parameters](/types/generics#explicit-parameters).
 
-The body of an `@for` or an `@if` that depends on a compile-time parameter is checked once the parameter is known, for each value it receives: an error is reported at the call that gave the parameter.
+The body of an `@for` or an `@if` that depends on a compile-time parameter is checked once the parameter is known, for each value it receives. An error is reported in the body, with the values that cause it: ``(with `count` = 9)``.
 
 ## Compile-time conditions
 
-`@if` evaluates its condition at compile time, and keeps only the matching branch in the output. The other branch is parsed, but neither checked nor compiled, so it may use features that don't exist on the current target:
+`@if` evaluates its condition at compile time, and keeps only the matching branch in the output. The other branch is parsed, but neither checked nor compiled, so it may use features that don't exist on the current target. In a function, each branch is a block, as with `if`, and the whole can give a value:
 
 ```fa
 @if std.build.target is "native" {
@@ -135,13 +139,27 @@ The body of an `@for` or an `@if` that depends on a compile-time parameter is ch
 }
 ```
 
-The condition must be a `Boolean` known at compile time: static values, literals and compile-time operations.
+The condition must be a `Boolean` known at compile time: static values, literals and compile-time operations. What it tests of a constant holds in the branch, like with `if`, also for the code that runs while compiling. It says nothing after the `@if`: when the rest of the function needs it, write that rest in the `@else`. The errors that a function declares with `throws` stay the same when the branch that throws them is dropped.
+
+At the top level of a file, the kept branch adds its declarations to the file:
+
+```fa
+@if std.build.target is "web" {
+	function storageName = () => "browser"
+} @else {
+	function storageName = () => "disk"
+}
+
+console.log(storageName())
+```
+
+Such a condition only uses what stands outside an `@if`, or in an earlier one.
 
 Since each branch is only checked for the targets that keep it, `fa check` checks the code for every target of the configuration.
 
 ## Compile-time loops
 
-`@for` unrolls a loop at compile time. Its iterable must be a compile-time value. Over a [key set](/types/fields#key-sets-as-compile-time-parameters), it goes through its keys.
+`@for` unrolls a loop at compile time. Its iterable must be a compile-time value: a collection, a range, or a [key set](/types/fields#key-sets-as-compile-time-parameters), whose keys it goes through. The variable of the loop is a compile-time value too.
 
 ```fa
 static fruits = ["apple", "banana", "cherry"]
@@ -187,7 +205,7 @@ static settings = @parseJson(@readFile("settings.json"))
 console.log(settings.port)
 ```
 
-`@readFile` returns the content of a file as a `String`. `@readDirectory` returns the entries of a folder, sorted by name, as an `Array<DirectoryEntry>`, where a `DirectoryEntry` is a `{ name: String, path: String, isDirectory: Boolean }`. Paths are relative to the folder of the file that reads them.
+`@readFile` returns the content of a file as a `String`. `@readDirectory` returns the entries of a folder, sorted by name, as an `Array<DirectoryEntry>`, where a `DirectoryEntry` is a `{ name: String, path: String, isDirectory: Boolean }`. Paths are relative to the folder of the file that reads them, and stay inside the folder of its package.
 
 Every file read this way becomes a **build dependency**: change it, and the code that depends on it is recompiled.
 
@@ -221,9 +239,11 @@ Compile-time work happens on every build. Keep it proportionate: a type function
 :::implementation
 ## Implementation details
 
-- An evaluation step is one evaluated node of the checked tree; the limit of 100 million steps is counted per `@` call.
-- Fa function calls have a default depth limit of 10 000 (`META003`), including calls from defaults and callbacks. Type-function applications have their own limit of 256 (`META004`). Heap continuations make these limits independent of the native stack size, thread count and address-space limits. Frames and continuations count toward the 256 MB evaluation heap budget; preparation and resumption do not add evaluation steps.
-- The memory of an `@` call is checked before building a large value at once (a text, the items of a range), and every 1 024 steps against the heap of the compiler, which counts its allocations: the compiler stays below 512 MB. A value is copied on write: changing a collection that nothing else shares doesn't copy it.
-- The branch of `@if` that is not taken is parsed but not analyzed, like Rust's `cfg`. The analysis is parameterized by the target: `fa check` analyzes each configured target, sharing the analysis of every declaration that doesn't read a static namespace of `std`.
-- A named declaration inside a module-level `@for` is the error `MOD018`.
+The [design](../../design/compile-time.md) explains how the checker asks for a value and how the driver answers with the interpreter.
+
+- An evaluation step is a statement, or 64 bytes written. The limit of 100 million steps is counted per `@` call.
+- Calls inside one another have a limit (`META003`), about 10,000 for a function whose body has one more block. Applications of type functions have their own limit of 256.
+- The branch that `@if` drops is parsed and not checked, like Rust's `cfg`. The check depends on the target.
+- A text that holds half of a surrogate pair can't be a constant (`META015`), since a literal type and the output need well-formed text.
+- A named declaration inside an `@for` of a module is the error `MOD018`.
 :::

@@ -453,11 +453,11 @@ export namespace = {
 
 Every file sees the **prelude**, the names the compiler provides. It comes last in [name lookup](#name-lookup).
 
-This table describes the full language. Pools, columnars, foreign types and static configuration arrive at level 7. The `std` APIs below are planned, except `std.time.sleep`.
+This table describes the full language. Pools, columnars and foreign types arrive at level 7. Of the `std` APIs below, `std.time.sleep`, `std.ui`, `std.html`, `std.plainText` and the static namespaces are available.
 
 | Kind | Names |
 | --- | --- |
-| Types | `Boolean`, `String`, `Bytes`, `Integer`, `Float`, `BigInt`, `Percentage`, `Byte`, `Int8` to `Int128`, `UInt8` to `UInt128`, `Float32`, `Float64`, `None`, `Never`, `Void`, `Array`, `Set`, `Map`, `Pool`, `Columnar`, the `Growing` collections, `Tuple`, `Range`, `Task`, `Optional`, `Error`, `Schema`, `Subscription` |
+| Types | `Boolean`, `String`, `Bytes`, `Integer`, `Float`, `BigInt`, `Percentage`, `Byte`, `Int8` to `Int128`, `UInt8` to `UInt128`, `Float32`, `Float64`, `None`, `Never`, `Void`, `Array`, `Set`, `Map`, `Pool`, `Columnar`, the `Growing` collections, `Tuple`, `Range`, `Task`, `Optional`, `Error`, `Schema` with its [parts](/types/types-at-runtime#the-schema-type), `DirectoryEntry`, `Subscription` |
 | Type constructors and functions | `Enum`, `Union`, `Errors`, `Fields`, `CStruct`, `CArray`, `Pick`, `Omit`, `Type` and the other [type functions](/types/type-functions) |
 | Values | `console` (`console.log`, and `console.error` for the error output), `Math`, `Task` (with `Task.all`, `Task.any` and `Task.settled`) |
 | Errors | `IndexError`, `CapacityError`, `KeyNotFound`, `DivisionByZero`, `ArithmeticError`, `ParseError`, `Utf8Error`, `Cancelled` |

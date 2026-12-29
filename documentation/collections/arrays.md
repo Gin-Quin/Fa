@@ -27,7 +27,7 @@ mutable buffer = Array<Integer>.from([], capacity = 1000)
 ```
 
 :::note
-Every target supports [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. Pools, columnars and general compile-time execution are planned for level 7.
+Every target supports [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. Pools and columnars are planned for level 7.
 :::
 
 Arrays own their storage. The native design allows immutable values in read-only data or bounded stack storage. See [memory management](/advanced/memory-management).

@@ -3,7 +3,7 @@
 Use `for` to visit elements, `while` to repeat while a condition holds, and `loop` to repeat until an explicit exit. Both `for` and `while` are statements. `loop` can also be an [expression](#loop-as-an-expression). A `for` can also [build the items of a list](/collections/arrays#items-chosen-with-if-and-for).
 
 :::note
-Collection loops, object and tuple patterns, writes through loop variables, references, callback methods and iterators work today. Compile-time loops and parallel loops are planned for later levels.
+Collection loops, object and tuple patterns, writes through loop variables, references, callback methods and iterators work today. [Compile-time loops](#compile-time-for) work too. Parallel loops are planned for level 7.
 :::
 
 ## `for`
@@ -122,9 +122,9 @@ The [iteration rule](/advanced/reference-checking#iteration) covers all effects 
 
 ### Compile-time `for`
 
-The planned level 7 `@for` unrolls a loop at compile time. Its iterable must be a compile-time value, declared with `static` (see [metaprogramming](/advanced/metaprogramming)).
+`@for` unrolls a loop at compile time. Its iterable must be a compile-time value, like one declared with `static` (see [metaprogramming](/advanced/metaprogramming)).
 
-```fa planned
+```fa
 static fruits = ["apple", "banana", "cherry"]
 
 @for fruit in fruits {
@@ -141,7 +141,7 @@ console.log("Fruit: cherry")
 ```
 
 :::tip
-The planned compile-time syntax applies only to `for`.
+The compile-time syntax applies only to `for`, not to `while`.
 :::
 
 ### Parallel `for`
@@ -387,5 +387,5 @@ The checker writes [one loop](../../packages/checker/src/iterators.rs) for a who
 
 ### Later work
 
-The [reference checker](../../packages/checker/src/iteration.rs) follows writes through aliases and calls. [Loop cleanup](../../conformance/level-3/destroy/loops.foreign.fa) covers `break` and `continue`. Parallel loops require independent writes. Compile-time loops and parallel iteration belong to level 7.
+The [reference checker](../../packages/checker/src/iteration.rs) follows writes through aliases and calls. [Loop cleanup](../../conformance/level-3/destroy/loops.foreign.fa) covers `break` and `continue`. Parallel loops require independent writes. Parallel iteration belongs to level 7.
 :::

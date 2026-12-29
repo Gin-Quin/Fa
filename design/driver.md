@@ -117,7 +117,7 @@ The [documentation](../documentation/architecture/overview.md#command-line) spec
 
 | Command | Current behavior |
 | --- | --- |
-| `fa check [<file.fa> \| <package>]` | Writes diagnostics to standard error. A package check includes all library and application modules, scripts and tests, regardless of `test.include`. An explicit configuration path checks that configuration. The target is the first that the package names among `web`, `bun` and `native`, and what the file needs without a package: `web` when it exports a component, `bun` otherwise. |
+| `fa check [<file.fa> \| <package>]` | Writes diagnostics to standard error. A package check includes all library and application modules, scripts and tests, regardless of `test.include`. An explicit configuration path checks that configuration. A package is checked for each target that it names among `web`, `bun` and `native`: a diagnostic of several targets is written once, and one that does not hold for all is followed by `only for native`. A file without a package is checked for what it needs: `web` when it exports a component, `bun` otherwise. |
 | `fa test [<package> \| <file.test.fa>...]` | Discovers package tests or runs the named files. Outside a project the default is the current directory in file name order. |
 | `fa run [<package> \| <file.fa>] [args...]` | Runs one selected application, standalone file or script. Options precede the selector. The command drops a single `--` immediately after it and forwards the remaining arguments, decoding invalid UTF-8 lossily. |
 | `fa build [<package> \| <file.fa>] [--output=<directory>]` | Writes `bun/main.js` under the configured output for an application or `bun/<name>.js` under `build` beside an explicit file. For the native target, writes the optimized executable `native/<package>` or `native/<name>`. For a page, writes `web/index.html` and `web/index.js`, or `web/<name>.html` and `web/<name>.js`. |
@@ -172,7 +172,6 @@ The [driver tests](../packages/driver/tests/overflow.rs) run native IR and both 
 | Missing | Arrives with |
 | --- | --- |
 | Targets other than `bun`, `web` and `native` | Later engines |
-| `fa check` for every configured target. It checks for the first one. | A later task |
 | Remote dependencies, external paths, lockfiles, `fa update` | Dependency resolution |
 | `fa new`, `fa develop`, `fa preview`, `fa bind` | Later tooling |
 | `fa test --watch`, `--coverage` | Later tooling |
@@ -192,7 +191,7 @@ The [driver tests](../packages/driver/tests/overflow.rs) run native IR and both 
 Decided by Fable on 2026-12-20.
 
 - **A file with a syntax error is not checked.** On a tree the parser repaired, most diagnostics of the checker are consequences of the first error.
-- **`fa run` uses Bun, as the documentation says, not the interpreter.** The interpreter is the reference the engines are compared with, and it runs compile-time code later. The command for it is `fa compiler interpret`.
+- **`fa run` uses Bun, as the documentation says, not the interpreter.** The interpreter is the reference the engines are compared with, and it also runs compile-time code. The command for it is `fa compiler interpret`.
 - **Status 70 for an internal error**, the status the interpreter already uses for a broken promise of the checker. A script can tell a bug of the compiler from an error of the program.
 - **One line per diagnostic at level 0.** The text form is decided in the driver, the only place that writes diagnostics for a person.
 - **No library for the arguments.** The commands of level 0 take one file and one option.

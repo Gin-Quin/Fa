@@ -19,7 +19,7 @@ fa test library/math.test.fa  # <-- run a single file
 ```
 
 :::note
-Tests run on Bun or as a native executable, including tests that wait, use `provide` or own resources. Watch mode (`fa test --watch`), coverage, other targets and compile-time tests are planned.
+Tests run on Bun or as a native executable, including tests that wait, use `provide` or own resources. Watch mode (`fa test --watch`), coverage and other targets are planned.
 :::
 
 ## Writing a test
@@ -195,9 +195,9 @@ test "fetches a profile" {
 
 ## Compile-time tests
 
-A test declared with `@test` runs during compilation, on the compile-time interpreter, when `fa check` or `fa test` checks the test file (test files are not part of `fa build`). Use it for pure functions and type-level code: a failure is a compile error, and the test costs nothing at runtime. Like any compile-time code, its body must be [pure](/advanced/metaprogramming).
+A test declared with `@test` runs during compilation, on the compile-time interpreter, when `fa check` or `fa test` checks the test file (test files are not part of `fa build`). Use it for pure functions and type-level code: a failure is a compile error, and the test costs nothing at runtime. Like any compile-time code, its body must be [pure](/advanced/metaprogramming). `@test skip` checks the test without running it.
 
-```fa planned
+```fa
 @test "the version parses" {
 	let version = try folder.parseVersion("1.2.3")
 

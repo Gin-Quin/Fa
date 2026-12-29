@@ -15,7 +15,7 @@ A declaration introduces a name. The keyword determines what the name can design
 | `use` | Bind a reference returned by a user function | Available |
 | `state` | Maintain a mutable value whose changes can be observed | Available |
 | `derived` | Compute a value from reactive dependencies | Available |
-| `static` | Compute a value at compile time | Level 7 |
+| `static` | Compute a value at compile time | Available |
 
 The basic declaration form is `<declaration> <identifier>[: <type>] = <value>`. An initializer is required. For example, `let total: Integer` is incomplete. If present, a type annotation constrains the initializer and gives the binding its declared type. See [inferred types](#inferred-types).
 
@@ -74,7 +74,7 @@ console.log(another, ratio(false)) -- 100 2
 
 An initializer like `none` or an empty `[]` needs a type. For example, write `mutable best: Player? = none`. The compiler rejects `mutable best = none`.
 
-`Type<answer>` and generic inference use the binding's type. An annotation such as `let small: Int8 = 42` gives `small` type `Int8`. A planned [`static`](#compile-time-values) declaration keeps the literal type.
+`Type<answer>` and generic inference use the binding's type. An annotation such as `let small: Int8 = 42` gives `small` type `Int8`. A [`static`](#compile-time-values) declaration keeps the literal type.
 
 **Flow facts** include a known literal, an integer range, the current member of a union or the length of a collection. They can prove an assignment or read safe without changing the declared type.
 
@@ -230,9 +230,9 @@ Place references also support [destructuring](/operations/destructuring#declarin
 
 ## Compile-time values
 
-The planned `static` declaration computes a value at compile time. The compiler replaces each use with its value in the output.
+The `static` declaration computes a value at compile time. The compiler replaces each use with its value in the output.
 
-```fa planned
+```fa
 static maximumUsers = 1000
 static version = @readFile("version.txt")
 

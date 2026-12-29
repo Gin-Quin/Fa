@@ -171,9 +171,9 @@ The compiler never infers a compile-time key set. Supply [explicit arguments](/t
 
 ### Generating code for each key
 
-The `@for` and `static` examples below require compile-time evaluation, planned for level 7. A loop over `DeepKeys<Value>` can generate code for each selected field.
+A loop over `DeepKeys<Value>` can generate code for each selected field.
 
-```fa planned
+```fa
 function logProperties = <Value, keys: DeepKeys<Value>>(value: Value) => {
 	@for key in keys {
 		console.log("{key} = {value[key]}")
@@ -205,11 +205,11 @@ logProperties<Settings, { foo, baz, nested { foo } }>(settings)
 
 `@for` visits leaf paths in declaration order. A group selects all its leaves. Here the compiler generates three `console.log` calls with no runtime lookup. Each `key` is a compile-time path printed with dots, such as `"nested.foo"`. The expression `value[key]` reads the field at that path with its own type.
 
-The compiler checks the unrolled body once per key. A diagnostic for an invalid body (`TF011`) names the key and points to the application. Repeated errors are reported once.
+The compiler checks the unrolled body once per key. An error in the body says for which key it happens, like ``(with `key` = "foo")``. The same error of several keys is reported once.
 
 A key set declared with `static` works the same way.
 
-```fa planned
+```fa
 static loggedKeys: DeepKeys<Settings> = { foo, nested { bar } }
 
 @for key in loggedKeys {

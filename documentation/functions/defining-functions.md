@@ -380,7 +380,7 @@ A function is **pure** when a call can do nothing but compute its result:
 - it doesn't read a module-level `mutable` or [reactive](/advanced/reactivity) value,
 - it doesn't call, directly or not, a platform primitive that has an effect outside the program: input and output, `console`, the clock, randomness.
 
-Purity follows from the effects and the body. Planned uses include [compile-time evaluation](/advanced/metaprogramming), recomputing a [`derived`](/advanced/reactivity) value and combining a chain of [collection methods](/control-flow/loops#iterating-with-methods) into one pass.
+Purity follows from the effects and the body. [Compile-time evaluation](/advanced/metaprogramming) only runs pure functions. Planned uses include recomputing a [`derived`](/advanced/reactivity) value and combining a chain of [collection methods](/control-flow/loops#iterating-with-methods) into one pass.
 
 ```fa
 function square = (x: Integer) => x * x -- pure
@@ -640,7 +640,7 @@ function makeAdd = (y: Integer) => (x: Integer) => x + y
 function add3 = makeAdd(3)
 ```
 
-The compiler recognizes a factory that builds a closure from literals, known functions and local names for those values. General evaluation of [pure](#pure-functions) factories with compile-time arguments, including `static` values, is planned. Store a factory result with `let` when it needs runtime evaluation.
+The compiler recognizes a factory that builds a closure from literals, known functions and local names for those values. Store a factory result with `let` when it needs runtime evaluation: a function can't be a `static` value.
 
 ```fa
 function makeAdd = (y: Integer) => (x: Integer) => x + y

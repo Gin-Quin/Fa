@@ -44,7 +44,7 @@ The [contracts design](contracts.md) traces a single proof through the checker a
 | `fa-ir` | `packages/ir` | IR types, text format and validation | Level 6 |
 | `fa-checker` | `packages/checker` | Names, types, diagnostics | Level 6 |
 | `fa-lowering` | `packages/lowering` | Checked program to IR | Level 6 |
-| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR and, later, compile-time evaluation | Level 6 |
+| `fa-interpreter` | `packages/interpreter` | Reference execution of the IR, also for [compile-time evaluation](compile-time.md) | Level 6 |
 | `fa-codegen-js` | `packages/codegen-js` | IR to JavaScript | Level 6 |
 | `fa-codegen-native` | `packages/codegen-native` | IR to [native code](native-code.md) through LLVM | Level 6 |
 | `fa-driver` | `packages/driver` | Loads reachable files, chains the stages and runs the conformance programs | Level 6 |
@@ -81,7 +81,8 @@ An engine depends on `fa-ir`, on helpers that know nothing of the language, and 
 | 6 | Reactivity | [Runs on every engine](tasks/Implement%20language%20level%206.md) |
 | 6 | Components | [Runs on every engine](tasks/Implement%20components.md), and in a page |
 | 7 | Iterators | [Runs on every engine](tasks/Read%20collections%20with%20iterators.md) |
-| 7 | Compile-time evaluation, then JSON | [Next](tasks/Evaluate%20code%20at%20compile%20time.md) |
+| 7 | [Compile-time evaluation](compile-time.md) | [Runs on every engine](tasks/Evaluate%20code%20at%20compile%20time.md) |
+| 7 | JSON | [Next](tasks/Read%20and%20write%20JSON.md) |
 | 7 | Foreign code, then files and HTTP | [Backlog](tasks/Call%20C%20functions.md) |
 | 7 | Pools, relations, columnars | [Backlog](tasks/Store%20objects%20in%20pools.md) |
 | 7 | Workers, channels, locks, parallel loops | [Backlog](tasks/Run%20code%20on%20several%20threads.md) |

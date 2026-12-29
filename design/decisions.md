@@ -530,7 +530,7 @@ Interpreter brief §12, 2026-11-06. Owner, 2026-12-12.
 
 Check purity transitively and bound steps, calls, memory and type applications. The evaluation limit is independent of the host stack, including recursion through callbacks. Use the target's arithmetic. Resolve file inputs relative to the reading source within its permitted root.
 
-Expose [configuration at compile time](../documentation/architecture/configuration.md#configuration-at-compile-time) through static namespaces in `std`. Package metadata belongs to the source file's package. Build, development and test options follow the root program's merged configuration. One build supplies the same build start to all its targets. A change to a static input that compilation reads must invalidate the compiled result. Calling the clock remains impure.
+Expose [configuration at compile time](../documentation/architecture/configuration.md#configuration-at-compile-time) through static namespaces in `std`. Package metadata belongs to the source file's package. Build, development and test options follow the root program's merged configuration. One build supplies the same build start to all its targets. A change to a static input that compilation reads must invalidate the compiled result. Calling the clock remains impure. See [compile-time evaluation](compile-time.md).
 
 ### Resolve dependencies for the whole workspace
 

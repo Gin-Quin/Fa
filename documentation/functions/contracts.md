@@ -228,11 +228,11 @@ function read = (counter: Counter): Integer =>
 console.log(read({ n = 5 })) -- 5
 ```
 
-The table gives the full language rules. Paths through optional or union fields, fields of `result` and `static` constants remain planned.
+The table gives the full language rules. Paths through optional or union fields and fields of `result` remain planned.
 
 | Part | Allowed in a clause or predicate |
 | --- | --- |
-| Names | Named parameters including `self`, visible scalar `static` constants and integer type bounds such as `Integer.maxValue` |
+| Names | Named parameters including `self`, visible scalar `static` constants, also as a field like `limits.maximum`, and integer type bounds such as `Integer.maxValue` |
 | Observations | Visible data fields, `length`, `size`, and in postconditions the result and the two forms for mutable paths |
 | Tests | Boolean values, integer comparisons and chains, equality with literals, `is` and `is not` with literal, literal range, type or union member patterns |
 | Combinations | Parentheses, `not`, `and`, `or`, direct predicate calls and one constant offset per integer term |

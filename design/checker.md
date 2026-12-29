@@ -37,7 +37,7 @@ The checker reports a construct outside the current [language level](compiler-ar
 
 [Section 7](#7-level-2) describes the additional scopes, generic declarations, methods, function values, patterns, maps and sets. The level tables describe successive additions. A restriction that a later section lifts applies only to the earlier subset.
 
-A `use` alias can select a namespace or a declaration. [Section 8](#8-level-3) covers references, effects, requirements and recursive types, and [section 9](#9-level-5) tasks, `await` and `start`. Reactive constructs require level 6. Pools, foreign declarations, `static` and general compile-time calls with `@` require level 7.
+A `use` alias can select a namespace or a declaration. [Section 8](#8-level-3) covers references, effects, requirements and recursive types, and [section 9](#9-level-5) tasks, `await` and `start`. Reactive constructs require level 6. Pools and foreign declarations require level 7. [Section 11](#11-level-7) covers iterators and compile-time code.
 
 ### 2.3 Range analysis
 
@@ -67,7 +67,7 @@ The following decisions describe the original subset on 2026-12-20. The notes in
 - **Only a `loop` without `break` never completes.** The documentation gives it the type `Never` and says nothing of `while true`, which completes: the code after a `while true` is kept, and the code after a `loop` without `break` warns `W-DO-2`.
 - **A function whose body never completes has no result**: its inferred type was `Void` at level 0. Since level 1 a body written as an expression that never completes, and holds no `return`, gives `Never`. A block without a written type stays `Void` ([section 5.13](#513-never)).
 - **`return` takes no value in a function that gives none**, not even a call without result: `return console.log(text)` is refused like `return 1`. The documentation says that `return` has no value there.
-- **A `#` name is private** to a namespace or type. A name marked with `@` still requires level 7.
+- **A `#` name is private** to a namespace or type.
 - **A recursive procedure needs no written result.** The documentation asks a function that calls itself, directly or through other functions, to declare its return type, and says that `Void` is not written on a declaration, since a block without a return type already returns nothing. So a block body without a written result has a known result, and a call of it has no value, even from its own body. `EFF020` goes to the functions whose result is inferred from an expression body.
 
 ### 2.5 Reference rules
@@ -657,7 +657,7 @@ The design is [section 6.5](#65-loops). The documentation is [`for`](../document
 - **The passes.** The variable is the counter. Join the end of the body and every `continue` before advancing it. The usual loop facts keep `low <= i` and the test gives `i < high`, enough to prove a callee's `where`. A write to `high` leaves the counter below the value read on entry. The new value needs its own proof.
 - **The statement.** Keep the `for` intact until lowering. It gives no value. A range without an end completes only through a `break`, as for `loop`.
 - **The increment.** Lower to one loop, the one of a `while` on the counter. The counter advances at the end of the body and before each `continue`. A bounded increment needs no check. Leave after the last included value, even at the maximum. An open range uses the ordinary integer overflow stop at the range.
-- **Refusals.** A missing start gives `E-RNG-3`. A second name on a range loop gives `E-LOOP-3`. A source outside ranges, arrays, byte sequences and strings must be iterable (`E-LOOP-1`). Level 2 adds destructuring and iteration over maps and sets. Parallel and compile-time loops follow at level 7.
+- **Refusals.** A missing start gives `E-RNG-3`. A second name on a range loop gives `E-LOOP-3`. A source outside ranges, arrays, byte sequences and strings must be iterable (`E-LOOP-1`). Level 2 adds destructuring and iteration over maps and sets. Compile-time and parallel loops belong to level 7.
 - **An empty range.** Check the body as code never reached. There is no written condition to warn about.
 - **Rehearsals.** Walk the same code as on the last pass, silently.
 
@@ -1056,7 +1056,7 @@ The documentation is [`when`](../documentation/control-flow/conditionals.md#when
 
 A range bound may contain a block that writes a mutable subject. In that case the checker saves the original value once before the first test, for both `when` and `is`. Later tests and the branch binding read that value even after a write.
 
-**Limits.** Compile-time patterns wait for level 7. A redundant alternative of `is` has no branch to warn about. `W-WHEN-1` applies to a whole branch. A subject evaluated into a temporary has no source local to narrow after the test.
+**Limits.** A redundant alternative of `is` has no branch to warn about. `W-WHEN-1` applies to a whole branch. A subject evaluated into a temporary has no source local to narrow after the test.
 
 ### 5.18 Types and objects
 
@@ -1282,7 +1282,7 @@ A [common field](../conformance/level-1/unions/common-fields.fa) can be read fro
 6. **Narrowing and tests.** A literal alternative has a position like any other. A string literal beside an operand whose type holds literals takes its literal type (`Checker::adapted`, the rule that makes an integer literal a float beside a float, now applied to every operand of a comparison), and equality with an alternative of one value tests its position alone, as `== none` did: `direction == "north"`, `!=`, `is`, `is not`, alternatives and branches of `when` narrow both ways, through saved tests and early exits. `alternative_test` tests a literal alternative by equality with its string, so `is Vertical` on `Direction` is the `or` of two equalities. A literal pattern that the type cannot hold keeps `E-CMP-7`, `E-WHEN-3`, `W-CMP-1`.
 7. **Coverage.** A literal alternative starts with its one value and its literal covers it, so `when` needs no `else` once every literal has its branch. A missing one is named: `` `"west"` is not handled ``. A repeated literal warns `W-WHEN-1`, an `else` after all of them `W-WHEN-2`.
 8. **[Lowering](lowering.md#3-expressions).** A literal type is `String`, and the literals of a union are its one `String` alternative. A literal alternative is tested by `equal` with its string, never `is`.
-9. **[Narrowing an open string](../conformance/level-1/literal-types/open-string-tests.fa).** Equality, a literal pattern, an alias of literal types and membership in a literal array share the same position test. One extra position represents any other string. Excluding that position gives the finite set of literals, including their UTF-16 lengths. A failed comparison still permits other strings. A saved Boolean keeps this proof until the source is assigned again. Boolean and float literal types wait for level 2, and `static` for level 7.
+9. **[Narrowing an open string](../conformance/level-1/literal-types/open-string-tests.fa).** Equality, a literal pattern, an alias of literal types and membership in a literal array share the same position test. One extra position represents any other string. Excluding that position gives the finite set of literals, including their UTF-16 lengths. A failed comparison still permits other strings. A saved Boolean keeps this proof until the source is assigned again. Boolean and float literal types wait for level 2.
 
 **Decided while building it.**
 
@@ -1784,7 +1784,7 @@ The [level 2 programs](../conformance/level-2) and the [projects with several fi
 
 The [codebase](../packages/codebase-parser/src/codebase.rs) selects the starting table for a file. Each member lookup stays in that table. A bare name matching a neighbor can produce a suggestion like `folder.format`. Only a resolved path can request a [neighbor, script or dependency](driver.md#project-compilation) from the driver. Adding a file cannot redirect a path to another namespace.
 
-Every scope reserves its alias names before resolving the right sides. This lets a [forward alias](../conformance/level-2/modules/alias-before-prelude.fa) hide a prelude name. Only the alias being defined skips its own reservation. For example, `use User = folder.User` can [re-export a neighbor](../conformance/modules/level-2/reexport/index.fa). A [destructured alias](../conformance/level-2/modules/forward-aliases.fa) waits until the checker can resolve the whole pattern, including nested aliases. On the final pass the checker reports any missing members. A [standard namespace](../packages/checker/tests/cases/later-levels/standard-aliases.fa) such as `std.build` keeps the same level 7 diagnostic through a direct access, an alias or a pattern. The checker reports [unavailable declarations](../conformance/modules/level-2/static-member) when it collects the members of a namespace or a module, even when the entry never reads them.
+Every scope reserves its alias names before resolving the right sides. This lets a [forward alias](../conformance/level-2/modules/alias-before-prelude.fa) hide a prelude name. Only the alias being defined skips its own reservation. For example, `use User = folder.User` can [re-export a neighbor](../conformance/modules/level-2/reexport/index.fa). A [destructured alias](../conformance/level-2/modules/forward-aliases.fa) waits until the checker can resolve the whole pattern, including nested aliases. On the final pass the checker reports any missing members. A [standard namespace](../packages/checker/tests/cases/later-levels/standard-aliases.fa) of a later level keeps the same diagnostic through a direct access, an alias or a pattern. The checker reports unavailable declarations when it collects the members of a namespace or a module, even when the entry never reads them.
 
 A module exports one declaration. The file name designates that export. [Paths](../packages/checker/src/modules/paths.rs) follow folders, namespace members and aliases until a type, function or value takes over the remaining selectors. A `use` alias resolves in the original scope of its right side and keeps the selected declaration's identity. This also applies to a [generic export](../conformance/modules/level-2/generic-exports). Access to a private name is checked where the path crosses the namespace or type boundary. Only the declaring file can change a [mutable namespace member](../conformance/modules/level-2/member-writes). Assignments, iteration bindings and collection methods check the same permission. A [standalone statement](../conformance/level-2/modules/writes.fa) or a test can update a visible mutable binding. A [write from a function](../packages/checker/tests/cases/modules/effect-on-write.fa) requires a level 3 effect.
 
@@ -2157,3 +2157,18 @@ A [chain](../packages/checker/src/iterators.rs) starts at `values()` or `keys()`
 A method of a collection is the same traversal without steps. An item made by a `map` belongs to its round, so the end can move it. An item of the collection needs a `copy` to be kept, like in a method of the collection.
 
 The callbacks run in turn. The end of the chain therefore applies the effects of all of them, then checks the references that each one uses. A `for` does it at each round, and also joins [what was known when a step skipped the body](../packages/checker/src/statements.rs). The errors of the steps go to the `try` written before the chain, or to the code around the loop.
+
+### Compile-time code
+
+[Compile-time evaluation](compile-time.md) says how the checker asks for a value. In the checker, a [constant](../packages/checker/src/compile_time/constant.rs) stands wherever a value or an exact type is expected:
+
+| Place | What the checker writes |
+| --- | --- |
+| Use of a number, a text, a Boolean, `none` or a member without data | Its literal |
+| Use of any other constant | A read of its storage, which keeps what a test of the constant showed, also in a lambda |
+| Bound, literal type, pattern, generic argument | The exact type of the constant (`TY008` when it has none) |
+| Clause and predicate | The literal of a scalar constant, or of a scalar field of a constant |
+| `@if` | The block of one branch. The checker never visits the other one |
+| `@for` | [One block for each item](../packages/checker/src/compile_time/turns.rs), whose variable is a constant. An error in several rounds is reported once |
+
+The [schema of a type](../packages/checker/src/compile_time/reflection.rs) and the [type of a schema](../packages/checker/src/compile_time/reconstruction.rs) follow [types at runtime](../documentation/types/types-at-runtime.md).

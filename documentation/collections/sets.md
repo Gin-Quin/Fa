@@ -188,9 +188,9 @@ let published = select<User, { name, email }>(user)
 console.log(published.name) -- Ana
 ```
 
-Compile-time iteration with `@for` is planned for level 7.
+`@for` goes through a key set at compile time:
 
-```fa planned
+```fa
 function logProperties = <Item, keys: DeepKeys<Item>>(object: Item) => {
 	@for key in keys {
 		console.log("{key} = {object[key]}")

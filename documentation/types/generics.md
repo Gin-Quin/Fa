@@ -170,7 +170,7 @@ console.log(double(2), double(1.25)) -- 4 2.5
 
 Under a union constraint, each operation is checked once per member, and must give the same kind of result for every member: in `double` above, `value * 2` is an `Integer` for `Integer` and a `Float` for `Float`, so it is a `Value`, while `value / 2` is a `Float` for both. An operation valid for one member only, like `value.shiftLeft(1)`, is an error.
 
-Code that depends on a compile-time value is checked when the value is supplied. This includes the selected branch of a [type function](/types/type-functions). The planned [compile-time loops and conditionals](/advanced/metaprogramming) follow the same rule.
+Code that depends on a compile-time value is checked when the value is supplied. This includes the selected branch of a [type function](/types/type-functions). The [compile-time loops and conditionals](/advanced/metaprogramming) follow the same rule.
 
 Each use of a generic function is compiled for its actual parameters, so a method called on a type parameter is the method of the actual type.
 

@@ -5,7 +5,7 @@ Packages and workspaces are configured with Fa files: `package.fa`, `workspace.f
 Configuration files are **regular Fa files**. There is no separate configuration language to learn: you can use values, functions and libraries. Since the type of the configuration is known, the compiler and the editor check it: a typo in a field name or an invalid value is an error, with autocompletion.
 
 :::note
-The compiler evaluates configuration files and local helpers. Use `fa check package.fa`, `fa check workspace.fa` or `fa check dependencies.fa` to check a configuration directly. The CLI uses the package name, `entry`, `build.output`, `build.overflowChecks`, `test.include`, `test.timeout` and the overrides of the target being compiled. It checks dependency support for this target against `targets`. Other output options and development settings are validated but have no effect yet. `@readFile`, `@import` and the static configuration namespaces in `std` are planned.
+The compiler evaluates configuration files and local helpers. Use `fa check package.fa`, `fa check workspace.fa` or `fa check dependencies.fa` to check a configuration directly. The CLI uses the package name, `entry`, `build.output`, `build.overflowChecks`, `test.include`, `test.timeout` and the overrides of the target being compiled. It checks dependency support for this target against `targets`. Other output options and development settings are validated but have no effect yet. `@import` is planned.
 :::
 
 ## How configuration files are executed
@@ -226,7 +226,7 @@ export = {
 }
 ```
 
-When `targets` is not set, the package is built for `web`, `bun` and `native`.
+When `targets` is not set, the package is built for `web`, `bun` and `native`, or only for `web` when its application displays a component.
 
 :::tip
 Some features exist only on some targets. Code using a feature that a selected target does not support fails to compile, rather than degrading silently. See [concurrency](/advanced/concurrency).
@@ -381,7 +381,7 @@ The same rule applies to explicitly typed objects. Given `let options: BuildOpti
 
 ## Configuration at compile time
 
-Level 7 will expose the [merged configuration](#how-the-configuration-is-merged) through four namespaces in `std`. Use their values directly, without `@`, or import the names you need with `use`. The shape of `package.fa` stays the same.
+Four namespaces of `std` give the [merged configuration](#how-the-configuration-is-merged) to the code of a package. Use their values directly, without `@`, or import the names you need with `use`. The shape of `package.fa` stays the same.
 
 | Namespace | Static values |
 | --- | --- |
@@ -390,7 +390,7 @@ Level 7 will expose the [merged configuration](#how-the-configuration-is-merged)
 | `std.develop` | `port`, `open`, `hotReload` |
 | `std.test` | `include`, `timeout` |
 
-```fa planned
+```fa
 use { package, build } = std
 
 console.log("{package.name} v{package.version}")
@@ -407,7 +407,7 @@ console.log("Built at {build.builtAt} for {build.target}")
 
 The other three namespaces describe the current build of the application or library. `std.package.targets` lists the configured targets. `std.build.target` selects the current one. For example, the compiler only checks the matching branch of this function:
 
-```fa planned
+```fa
 use { target } = std.build
 
 function setUpStorage = () => {

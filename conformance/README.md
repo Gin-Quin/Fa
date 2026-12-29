@@ -68,7 +68,14 @@ A block prints at each of its runs, so that a missing run and a run too many bot
 
 The [display project](modules/level-6/display/) has a renderer that prints each operation: an element created, a property given, a child inserted or removed. Each file of its [`cases/`](modules/level-6/display/cases/) exports a component, and [`main.fa`](modules/level-6/display/main.fa) shows it, then clicks on buttons by their text or writes in text fields. Read the printed operations before accepting them: one that changes nothing on the display is a mistake. The [project of ended elements](modules/level-6/functions-of-ended-elements/) calls the functions that a platform received after the end of their element. The [project of written values](modules/level-6/values-written-by-the-platform/) has a platform that writes a mutable property, whose value the program refuses or changes. The [project of displays together](modules/level-6/displays-together/) opens and closes several ones.
 
-At level 7, [`iterators`](level-7/iterators/) reads collections element by element: the order of the callbacks, what they can change, and when an element is destroyed.
+At level 7, each folder covers one part of the last level:
+
+| Folder | Behavior |
+| --- | --- |
+| [`iterators`](level-7/iterators/) | Collections read element by element: the order of the callbacks, what they can change, and when an element is destroyed |
+| [`compile-time`](level-7/compile-time/) | [Values, conditions, loops and schemas](../design/compile-time.md) that the compiler computes. The projects with several files add [constants of other files](modules/level-7/constants-of-files/) |
+
+The [command tests](../packages/cli/tests/command/compile_time.rs) cover what the compiler reads outside the sources: the configuration, the date of the build and files.
 
 ## Programs with several files
 

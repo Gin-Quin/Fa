@@ -6,6 +6,24 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Compile-time evaluation
+
+Rust formatting and Clippy passed · 1,095 tests passed
+
+This is the first half of the second [step of level 7](tasks/Implement%20language%20level%207.md): `static` values, calls with `@`, `@if`, `@for`, and [types described and rebuilt](../documentation/types/types-at-runtime.md) while compiling. [The design](compile-time.md) explains it.
+
+- The checker asks for a value, the interpreter runs the program that gives it, and the check starts again with the answer. The later stages only see constants.
+- What the compiler read is part of the [reuse of results](driver.md#sessions): a changed file, folder or constant checks again what depends on it.
+- `fa check` checks a package once for each of its targets, since an `@if` can keep other code for each.
+
+Three reviews tried it. The main findings, all corrected:
+
+- A name could give the wrong declaration when a generic parameter, a local value and a constant had the same one. The declaration further in now counts.
+- What an `@if` tested of a constant held after it, in code that other values of the constant also run. It now holds [in the branch only](../documentation/advanced/metaprogramming.md).
+- A generic function inside a component gave an internal error, and a condition on a constant of one instance was reported as always true for all of them.
+- The type of a large schema was copied for each value that had it: 288 MB for ten levels of nested objects. The [types of the IR](intermediate-representation.md) now share their parts, and the same program takes 113 MB.
+- A program could make the compiler work without end. The steps, the memory, the values and the turns of `@for` [have limits](compile-time.md#limits).
+
 ### Iterators and blocking calls of a page
 
 Rust formatting and Clippy passed · 1,086 tests passed

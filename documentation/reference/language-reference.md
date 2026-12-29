@@ -668,9 +668,8 @@ See [concurrency](/advanced/concurrency).
 
 `@` marks compile-time operations only. Compile-time values are declared with `static`, and used plainly.
 
-```fa planned
+```fa
 static version = @readFile("version.txt")
-static configuration = @parseJson(@readFile("config.json"))
 static routes = @readDirectory("routes")
 static six = @add(2, 4)              -- a pure function called at compile time
 
@@ -687,6 +686,12 @@ static six = @add(2, 4)              -- a pure function called at compile time
 Type<value>                          -- the type of a value
 @typeToString(User)
 @typeToSchema(User)
+```
+
+`@parseJson` and `@import` are planned:
+
+```fa planned
+static configuration = @parseJson(@readFile("config.json"))
 
 use weather = @import("https://example.com/weather/types.fa")
 ```
@@ -743,7 +748,7 @@ test skip "not ready yet" { }
 test only "the one I am debugging" { }
 ```
 
-Level 7 adds compile-time tests.
+`@test "name" { … }` runs while compiling.
 
 ```fa planned
 @test "runs at compile time" {

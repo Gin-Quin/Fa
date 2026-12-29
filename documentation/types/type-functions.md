@@ -91,9 +91,9 @@ let end: Offset<4> = 3
 console.log(end) -- 3
 ```
 
-[Schema reflection](/types/types-at-runtime) and calls with `@` are planned for level 7. They will allow type functions to transform a schema before reconstructing the type.
+With [schema reflection](/types/types-at-runtime) and calls with `@`, a type function can transform a schema before it rebuilds the type. The local constants of the block can hold any compile-time value:
 
-```fa planned
+```fa
 type CapitalizeLiterals<Input> = do {
 	let schema = @typeToSchema(Input)
 	let capitalized = @capitalizeLiterals(schema)
@@ -121,9 +121,9 @@ For a function parameter, `Type<parameter>` is the type of the argument actually
 
 `Type<value>` gives the [inferred type](/types/declaring-types#inferred-types-and-known-values) of the value, without the facts known about it: after `let five = 5`, `Type<five>` is `Integer`, and inside `if value is String`, `Type<value>` is still the declared union. The expression is not evaluated: `Type<load()>` doesn't call `load`.
 
-The planned [`static` declarations](/values/declaring-values) distinguish these uses. The value used directly as a type denotes a literal type. `Type<answer>` gives the inferred type of the declaration.
+[`static` declarations](/values/declaring-values#compile-time-values) distinguish these uses. The value used directly as a type denotes a literal type. `Type<answer>` gives the inferred type of the declaration.
 
-```fa planned
+```fa
 static answer = 42
 
 type LiteralAnswer = answer

@@ -4,42 +4,41 @@ Types live at compile time. To use type information at runtime, you have to turn
 
 They run at compile time, so they can only be applied to types the compiler knows, and the value they produce is baked into the output. Like every compile-time operation, they are deterministic.
 
-The current compiler supports [type functions](/types/type-functions) and [union tests](#keeping-type-information-at-runtime). Turning a type into a string or schema and rebuilding a type from a schema require compile-time evaluation, planned for level 7.
-
 ## `@typeToString(Type): String`
 
 Returns the name of a type as a string.
 
-```fa planned
+```fa
 let name = @typeToString(String)
 -- name is "String"
 
 let numbers = [1, 2, 3]
-let itemType = @typeToString(Type<numbers[0]>)
--- itemType is "Integer"
+let listType = @typeToString(Type<numbers>)
+-- listType is "Array<Integer>"
 ```
 
 `Type<value>` returns the type of a value: see [type functions](/types/type-functions#typevalue).
 
-Since types are [structural](/advanced/structural-typing), two names can designate the same type. The name returned is the one written where the type is used:
+Since types are [structural](/advanced/structural-typing), two names can designate the same type. The name written in the call is the name returned:
 
-```fa planned
+```fa
 type UserId = Integer
+type Point<Value> = { x: Value, y: Value }
 
 assert @typeToString(UserId) == "UserId"
 assert @typeToString(Point<Integer>) == "Point<Integer>"
-assert @typeToString({ x: Integer, y: Integer }) == "{ x: Integer, y: Integer }"
+assert @typeToString({ x: Integer, y: Integer }) == "{{ x: Integer, y: Integer }}"
 ```
 
-For `Type<value>`, it is the name of the type the value was declared or created with, and the base type of a literal otherwise.
+Inside another type, and for `Type<value>`, the name is that of the declaration of the type: an object type, a `Union`, an `Enum` or a set of fields. When several declarations give the same type, one of them names it: the first that is not an alias of another. Any other alias is replaced by its type: with `type Id = Integer | String`, `@typeToString(Array<Id>)` is `"Array<Integer | String>"`.
 
-An anonymous type is printed as it is spelled: the fields of an object in declaration order, the members of a union in the order they are written, a ranged integer with the bounds that differ from its base type (`Integer<min = 0>`), and a function type with its parameter names and its effects.
+A type without a name is written out: the fields of an object in declaration order, the members of a union in an order that the compiler chooses, a ranged integer with the bounds that differ from its base type (`Integer<min = 0>`), and a function type with its parameter names, its result and its errors.
 
 ## `@typeToSchema(Type): Schema`
 
 Returns a description of a type as an ordinary value, of the built-in type `Schema`.
 
-```fa planned
+```fa
 type MyType = { foo: String = "hello", bar: Integer? }
 
 let myTypeSchema = @typeToSchema(MyType)
@@ -95,15 +94,15 @@ let json = Json.stringify(schema)
 | `Schema.Tuple` | `items: Array<Schema>` | a tuple |
 | `Schema.Collection` | `kind: String`, `key: Schema?`, `item: Schema` | a collection: `kind` is its name (`"Array"`, `"Map"`, ...), and `key` is set for maps |
 | `Schema.InlineArray` | `item: Schema`, `capacity: Integer<min = 0>` | an inline array, including its fixed capacity |
-| `Schema.Function` | `parameters: Array<SchemaProperty>`, `returns: Schema`, `throws: Schema?`, `async: Boolean` | a function type |
+| `Schema.Function` | `parameters: Array<SchemaProperty>`, `returns: Schema`, `errors: Schema?`, `isAsync: Boolean` | a function type |
 
 `Schema.InlineArray` retains both the item type and the capacity. `TypeFromSchema` reconstructs the same `InlineArray<Item, capacity>` and rejects a capacity outside 0…4,294,967,295 or a non-integer capacity. The capacity is a count, not a map key.
 
-A `Schema.Function` describes the parameters, the result, the errors and `async`, but not the `requires`, `mutates` and `invalidates` effects.
+A `Schema.Function` describes the parameters, the result, the errors and `async`, but not the `requires`, `mutates` and `invalidates` effects. A task and a subscription have no schema (`TF044`). The schema of an object lists its public fields: not its methods, nor its private fields.
 
 With:
 
-```fa planned
+```fa
 type SchemaProperty = {
 	name: String
 	definition: Schema
@@ -114,17 +113,15 @@ type SchemaMember = { name: String, definition: Schema? }
 type SchemaFlag = { name: String, flags: Array<SchemaFlag> }
 ```
 
-The `default` of a property is the literal type of its default value when that value is a literal, and `none` otherwise. A recursive type is described once: inside its own definition, it is a `Schema.Reference` to its name.
+These types are in the prelude, like `Schema`. The `default` of a property is the literal type of its default value when that value is a literal, and `none` otherwise. A recursive type is described once: inside its own definition, it is a `Schema.Reference` to its name.
 
-A named union or enumeration is described by `Schema.Named`, whose definition is `Schema.NamedUnion` or `Schema.Enum`. Function parameter names are positional (`parameter1`, `parameter2`, …): a function type keeps no parameter names.
+A named union or enumeration is described by `Schema.Named`, whose definition is `Schema.NamedUnion` or `Schema.Enum`. Function parameter names are positional (`parameter1`, `parameter2`, …): two function types that differ only by these names are the same type.
 
 ## `TypeFromSchema<Schema>: Type`
 
-When known at compile time or reconstructed as a type, `Schema.StringLiteral` must contain a well-formed string: a literal type cannot hold a lone surrogate. A compile-time string value with a lone surrogate has the type `String`, without an exact literal type. Using it as a literal type, including through `TypeFromSchema` or a `static` used as a type, is an error: use `String`, or make the value well-formed first.
+The inverse: a type function that builds a type from a schema known at compile time. A `Schema.Named` gives a type distinct from every other one, like any named type; applying the same declaration to equal schemas gives the same type, so builds stay deterministic. An `Errors` type can't be rebuilt: declare the errors of a program. Combined with `@typeToSchema` and an ordinary function called at compile time, it lets you transform types programmatically.
 
-The inverse: a type function that builds a type from a schema known at compile time. A `Schema.Named` gives a type distinct from every other one, like any named type; applying the same declaration to equal schemas gives the same type, so builds stay deterministic. Combined with `@typeToSchema` and an ordinary function called at compile time, it lets you transform types programmatically.
-
-```fa planned
+```fa
 type SchemaError = Errors {
 	Unsupported = { message: String }
 }
@@ -148,9 +145,7 @@ function capitalizeLiterals = (
 	}
 }
 
-type CapitalizeSecondLetter<Input> = TypeFromSchema<
-	@capitalizeLiterals(@typeToSchema(Input))
->
+type CapitalizeSecondLetter<Input> = TypeFromSchema<@capitalizeLiterals(@typeToSchema(Input))>
 
 type Shouted = CapitalizeSecondLetter<"hello" | "world">
 -- Shouted is "hEllo" | "wOrld"
@@ -158,7 +153,7 @@ type Shouted = CapitalizeSecondLetter<"hello" | "world">
 
 `@capitalizeLiterals(...)` calls the function at compile time. If it throws, the error is reported as a compile error at the place where the type function was applied:
 
-```fa planned
+```fa
 type Invalid = CapitalizeSecondLetter<Integer>
 -- compile error: Only string literals are supported
 ```
@@ -180,11 +175,11 @@ This works because the members of a union are always [distinguishable at runtime
 
 Reflection is only needed when you want the *shape* of a type as data: for schema validation, serialization, or generating a form from a type. For that, use `@typeToSchema`.
 
-A runtime `Schema.StringLiteral` is ordinary data and may carry an unknown `String`, including a lone surrogate. Known compile-time construction and reconstruction with `TypeFromSchema` enforce the well-formed literal-type rule.
+A `Schema.StringLiteral` made at runtime is ordinary data and may carry any `String`. At compile time, no text can hold a lone surrogate: a literal type is well formed.
 
 ## Stored links in reflection
 
-Reflection retains a field's storage kind (ordinary, relation or explicit link), exact symbolic owner path and list shape. It also preserves InlineArray capacity and GrowingPool/GrowingArray Index. A link is never expanded into an owned recursive field. `Schema.Reference` still means a recursive **type name**, not a pool element reference. `TypeFromSchema` rejects unresolved or escaping owner paths instead of manufacturing an unbound link.
+This section applies to [pools](/collections/pools) and [relations](/advanced/relations), planned for level 7. Reflection retains a field's storage kind (ordinary, relation or explicit link), exact symbolic owner path and list shape. It also preserves InlineArray capacity and GrowingPool/GrowingArray Index. A link is never expanded into an owned recursive field. `Schema.Reference` still means a recursive **type name**, not a pool element reference. `TypeFromSchema` rejects unresolved or escaping owner paths instead of manufacturing an unbound link.
 
 You can build a complete immutable graph at compile time under the same rules as at runtime. Printing, equality and hashing omit link fields; to export a graph as JSON, define a separate type containing its ordinary data and node identifiers.
 
@@ -197,9 +192,9 @@ The checker accepts distinguishable alternatives. Lowering records each test and
 
 A `Union` or `Errors` member has a distinct tag even when its payload is a literal. JavaScript assigns a number to each full tag in the program and writes it in `$t`. The payload shares that object for record members and occupies `value` for other data. A member without data has only its tag. Declarations with the same spelling in different scopes have different identities.
 
-### Type reconstruction at level 7
+### Schemas
 
-Reconstruction will need to preserve pinned enumeration values, flags and references to enclosing named schemas. Evaluate a generic schema at each application and report a failure there with the error message. A `Schema.StringLiteral` requires a well-formed string. Preserve lone surrogates in string values and reject them as literal types, including in nested schemas and static arguments. Lossy decoding would change the type.
+The checker [describes](../../packages/checker/src/compile_time/reflection.rs) a type with a constant of the type `Schema`, whose declaration is a [file of the library](../../packages/std/library/prelude/Schema.fa), and [rebuilds](../../packages/checker/src/compile_time/reconstruction.rs) a type from such a constant. A schema that describes no type is an error at the place that applies it: an unknown reference (`TF040`), two members with one name (`TF041`), an invalid part (`TF042`) or an unknown collection (`TF043`).
 
 ### Link metadata and constants at level 7
 

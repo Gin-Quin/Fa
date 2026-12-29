@@ -59,7 +59,7 @@ let step = 0.5 -- Float
 let numbers = [1, 2] -- Array<Integer>
 ```
 
-[`Type<answer>`](/types/type-functions#typevalue) and [generic inference](/types/generics#inference) use the binding's type. An annotation supplies that type explicitly. A [static](/advanced/metaprogramming#static-values) value keeps its literal type. Static declarations are planned for a later level.
+[`Type<answer>`](/types/type-functions#typevalue) and [generic inference](/types/generics#inference) use the binding's type. An annotation supplies that type explicitly. A [static](/advanced/metaprogramming#static-values) value keeps its literal type.
 
 The compiler also tracks **facts** about a value, including its exact literal, its integer range and the member of a union it holds. Facts can justify an assignment, prove an index is valid, make a `when` exhaustive and keep references precise.
 

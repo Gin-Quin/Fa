@@ -31,8 +31,10 @@ type Use = (Spot, Act, Option<usize>);
 pub(super) enum Changes {
 	None,
 	All,
-	/// A new item, or the replacement of one: the others stay in their place.
+	/// The value of a new key, or of one that the table has: the others stay in their place.
 	Item,
+	/// A new item, when the others stay in their place.
+	Added,
 	/// Those of the parameter that receives it.
 	Of(FunctionId, usize),
 }
@@ -44,6 +46,7 @@ impl Walk<'_, '_> {
 			Changes::None => Vec::new(),
 			Changes::All => vec![(lent, Act::Change)],
 			Changes::Item => vec![(lent.content(), Act::Change)],
+			Changes::Added => vec![(lent.added(), Act::Change)],
 			Changes::Of(function, position) => {
 				let expected = &self.code.program.function(function).locals[position].value_type;
 				let given = self.code.given(place, expected);
@@ -272,7 +275,7 @@ impl Walk<'_, '_> {
 				None => Changes::All,
 			},
 			Callee::Builtin(Builtin::TablePut) => Changes::Item,
-			Callee::Builtin(Builtin::ArrayPush) if self.keeps_items(input) => Changes::Item,
+			Callee::Builtin(Builtin::ArrayPush) if self.keeps_items(input) => Changes::Added,
 			Callee::Builtin(_) => Changes::All,
 		}
 	}

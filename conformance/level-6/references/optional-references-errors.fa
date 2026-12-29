@@ -1,8 +1,13 @@
--- A block can't follow the value that an optional reference found when a change can take it away.
+-- A block can't follow the value that an optional reference found when a change can take it away, nor
+-- the optional itself, which only exists during the call.
 type Todo = { title: String, state tags: Array<String> }
 type Lists = { state first: Map<String, Todo?>, state second: Array<Todo> }
 function follow = (todo: Todo): Subscription => watch {
 	console.log("todo {todo.title} {todo.tags}")
+}
+function follow_optional = (todo: Todo?): Subscription => watch { console.log("todo {todo}") }
+function given = (todos: Map<String, Todo>): Subscription => {
+	follow_optional(todos.get("a")) -- error: REA006
 }
 function removed = () => {
 	state todos: Map<String, Todo> = []

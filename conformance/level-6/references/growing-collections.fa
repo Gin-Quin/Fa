@@ -35,9 +35,20 @@ async function maps = () => {
 	rows["a"] = Row { value = 3, tags = ["b"] }
 	await Task.yield()
 }
+async function nested = () => {
+	state logs: GrowingArray<GrowingArray<Row>> = [[Row { value = 1, tags = ["a"] }]]
+	use log = logs[0]
+	if log.length > 0 {
+		let _block = follow("nested", log[0])
+		for _ in 10..200 { logs.push([]) }
+		log[0].value = 2
+		await Task.yield()
+	}
+}
 await growing()
 await inline()
 await maps()
+await nested()
 -- prints: growing 1 ["a"]
 -- prints: growing 2 ["a"]
 -- prints: growing 3 ["b"]
@@ -47,3 +58,5 @@ await maps()
 -- prints: map 1 ["a"]
 -- prints: map 2 ["a"]
 -- prints: map 3 ["b"]
+-- prints: nested 1 ["a"]
+-- prints: nested 2 ["a"]

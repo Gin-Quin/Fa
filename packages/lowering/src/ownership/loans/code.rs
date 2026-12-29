@@ -26,6 +26,8 @@ pub(super) enum Step {
 	Field(usize),
 	/// An item, or the value of an optional or of another union. A change above can take it away.
 	Content,
+	/// A new item, which leaves the others in their place.
+	Added,
 }
 
 /// An owner, or a part of it.
@@ -71,7 +73,8 @@ impl Spot {
 	pub fn removes(&self, part: &Self) -> bool {
 		let below = part.path.get(self.path.len()..).unwrap_or_default();
 		let holds_part = !part.is_exact || below.contains(&Step::Content);
-		self.shares(part) && holds_part && !self.is_plain
+		let takes = !self.is_plain && self.path.last() != Some(&Step::Added);
+		self.shares(part) && holds_part && takes
 	}
 
 	/// Whether a change can take the place away while its owner stays.
@@ -80,8 +83,17 @@ impl Spot {
 	}
 
 	/// What the place holds now: a change of the place takes it away.
-	pub fn content(mut self) -> Self {
-		self.path.extend(self.is_exact.then_some(Step::Content));
+	pub fn content(self) -> Self {
+		self.part(Step::Content)
+	}
+
+	/// The item that a collection receives.
+	pub fn added(self) -> Self {
+		self.part(Step::Added)
+	}
+
+	fn part(mut self, step: Step) -> Self {
+		self.path.extend(self.is_exact.then_some(step));
 		self
 	}
 
@@ -590,7 +602,7 @@ impl<'ir> Code<'ir> {
 	/// Whether a parameter of this type receives the place of the argument.
 	pub fn is_lent_itself(&self, argument: &Operand, expected: &Type) -> bool {
 		argument.place().is_some_and(|place| {
-			let given = place.value_type(self.function);
+			let given = self.stored(place);
 			let has_type =
 				|given: &Type| given == expected || given.alternatives().contains(expected);
 			given.is_some_and(has_type) && self.converted(argument).is_none()

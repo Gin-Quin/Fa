@@ -1,0 +1,29 @@
+-- A block follows an array whose items have the type of the whole, down to the part that it reads.
+type Nest = Array<Nest>
+state items: Nest = [[]]
+derived size = items.length
+watch { console.log("all {items}") }
+watch { console.log("size {size}") }
+watch { if items.length > 0 { console.log("first {items[0].length}") } }
+await Task.yield()
+console.log("a new item")
+items.push([])
+await Task.yield()
+console.log("inside an item")
+for item in items { item.push([]) }
+await Task.yield()
+console.log("nothing")
+items = []
+-- prints: all [[]]
+-- prints: size 1
+-- prints: first 0
+-- prints: a new item
+-- prints: all [[], []]
+-- prints: size 2
+-- prints: first 0
+-- prints: inside an item
+-- prints: all [[[]], [[]]]
+-- prints: first 1
+-- prints: nothing
+-- prints: all []
+-- prints: size 0

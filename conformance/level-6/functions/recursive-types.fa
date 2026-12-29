@@ -1,0 +1,14 @@
+-- A value can hold a function that receives values of its own type.
+type Cell = Union {
+	Formula = { compute: (Array<Cell>) => Integer }
+	Empty
+}
+state cells: Array<Cell> = [Cell.Formula { compute = (cells) => cells.length }]
+watch {
+	for cell in cells {
+		if cell is Cell.Formula { console.log(cell.compute(cells)) }
+	}
+}
+cells.push(Cell.Empty)
+-- prints: 1
+-- prints: 2

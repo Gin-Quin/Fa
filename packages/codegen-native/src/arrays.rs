@@ -63,6 +63,7 @@ impl<'a> Body<'_, 'a> {
 	pub fn sequence(&mut self, operand: &Operand) -> Result<(Word, &'a Type)> {
 		if let Some(place) = operand.place() {
 			let (address, value_type) = self.locate(place)?;
+			let (value_type, address) = self.writer.open(value_type, &address);
 			if let Type::Array(..) | Type::Bytes | Type::Set(_) | Type::Map(_) = value_type {
 				return Ok((address, value_type));
 			}

@@ -1342,7 +1342,11 @@ impl<'source> Builder<'source> {
 	) -> R {
 		let mut target = expected;
 		while let Some(source_item) = self.context.types.array_item(given) {
-			let Some((_, item)) = target.array() else {
+			// The items of a recursive array lead back to it.
+			let Some((_, item)) = target
+				.array()
+				.filter(|_| !self.context.types.is_recursive(given))
+			else {
 				break;
 			};
 			if source_item == Type::Never {

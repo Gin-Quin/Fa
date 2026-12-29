@@ -5,3 +5,11 @@ items.push([[], [[]]])
 let more = copy items
 console.log(items, more, items == more)
 -- prints: [[], [[], [[]]]] [[], [[], [[]]]] true
+console.log(items.length, items.map((item) => copy item)) -- prints: 2 [[], [[], [[]]]]
+let empty: Nest = items.map((_item): Nest => [])
+let long: Nest = items.filter((item) => item.length > 0)
+console.log(empty, long) -- prints: [[], []] [[[], [[]]]]
+
+type Pair = Array<Array<Pair>>
+let pairs: Pair = [[[]], []]
+console.log(pairs.length, pairs.map((item) => copy item)) -- prints: 2 [[[]], []]

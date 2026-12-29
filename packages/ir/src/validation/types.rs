@@ -815,7 +815,7 @@ impl Validator<'_, '_> {
 			UnaryOperator::Length(_) => (
 				given.is_none_or(|given| {
 					matches!(
-						given,
+						given.unfold(),
 						Type::Array(..) | Type::Map(_) | Type::Set(_) | Type::Bytes | Type::String
 					)
 				}),

@@ -87,24 +87,33 @@ impl Walk<'_, '_> {
 		});
 		let read: Vec<_> = read.map(|spot| (spot, Act::Read, None)).collect();
 		accesses.extend(read);
+		let is_refused = |access, act| match access {
+			Access::Read => act != Act::Read,
+			Access::Change => true,
+			// Nothing runs an observer of this function after its result.
+			Access::Follow => match act {
+				Act::Read | Act::Change => false,
+				Act::ChangeCopy | Act::Rename => true,
+				Act::Move => !matches!(statement, Statement::Return(_)),
+			},
+			Access::Rewrite => false,
+		};
+		// Most statements do nothing that an observer refuses, whatever the number of observers.
+		let refused = Access::ALL.map(|access| {
+			let refused = accesses
+				.iter()
+				.filter(|(_, act, _)| is_refused(access, *act));
+			refused.collect::<Vec<_>>()
+		});
+		if refused.iter().all(Vec::is_empty) {
+			return;
+		}
 		for (loan, &began) in state.values().flat_map(|loans| loans.iter()) {
 			let Some(access) = loan.access() else {
 				continue;
 			};
-			let is_refused = |act| match access {
-				Access::Read => act != Act::Read,
-				Access::Change => true,
-				// Nothing runs an observer of this function after its result.
-				Access::Follow => match act {
-					Act::Read | Act::Change => false,
-					Act::ChangeCopy | Act::Rename => true,
-					Act::Move => !matches!(statement, Statement::Return(_)),
-				},
-				Access::Rewrite => false,
-			};
-			let mut accesses = accesses.iter();
-			let conflict =
-				accesses.find(|(used, act, _)| is_refused(*act) && self.uses(loan, used));
+			let mut uses = refused[access as usize].iter();
+			let conflict = uses.find(|(used, ..)| self.uses(loan, used));
 			if let Some((used, act, input)) = conflict {
 				self.refusals.push(Refusal {
 					problem: match (access, act) {

@@ -167,15 +167,21 @@ fn functions_that_use_another_one_twice_lower_without_doubling_the_work() {
 }
 
 /// Each value reads the one before, so its observer follows all of them. The work for one observer
-/// must not grow with the places that all the others follow: this test would take minutes.
+/// or for one statement must not grow with the places that all the observers follow: this test would
+/// take minutes.
 #[test]
 fn a_long_chain_of_derived_values_lowers_quickly() {
 	let mut chain = String::from("state count = 0\nderived d0 = count\n");
-	for link in 1..250 {
-		chain.push_str(&format!("derived d{link} = d{} + 1\n", link - 1));
+	for link in 1..200 {
+		chain.push_str(&format!(
+			"derived d{link} = d{} + 1\nwatch {{ if d{link} > 500 {{ console.log(count) }} }}\n",
+			link - 1
+		));
 	}
-	chain.push_str("watch { console.log(d249) }\n");
-	assert!(lowered(&chain, "chain.fa", Target::JavaScript, true).is_some());
+	let in_function = format!("async function run = () => {{\n{chain}}}\nawait run()\n");
+	for source in [chain, in_function] {
+		assert!(lowered(&source, "chain.fa", Target::JavaScript, true).is_some());
+	}
 }
 
 #[test]

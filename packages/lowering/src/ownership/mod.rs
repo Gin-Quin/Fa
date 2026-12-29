@@ -585,7 +585,7 @@ impl Analysis<'_> {
 			return Diagnostic::error(message, span).with_code(codes::MOVED_VALUE);
 		}
 		let message = if is_unnamed {
-			"This store needs an independent structure. Write `copy` before the value".to_owned()
+			"This store needs an independent structure. Write `copy` before the value that it takes, as in `(copy rows).filter(…)`".to_owned()
 		} else {
 			let is_place = !places::is_derived(&self.function.local(place.local).value_type);
 			let borrow = match is_place {

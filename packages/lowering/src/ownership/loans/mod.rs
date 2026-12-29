@@ -39,6 +39,9 @@ enum Access {
 }
 
 impl Access {
+	/// In the order of their numbers.
+	const ALL: [Self; 4] = [Self::Read, Self::Change, Self::Follow, Self::Rewrite];
+
 	/// Whether an observer uses the place, and not a task.
 	fn is_observer(self) -> bool {
 		matches!(self, Self::Follow | Self::Rewrite)

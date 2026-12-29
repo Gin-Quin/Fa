@@ -74,7 +74,7 @@ let clamped = if value > maximum {
 
 Used as a statement, an `if` drops the values of its branches, and needs no `else`.
 
-As an item of a list, an `if` without an `else` will add its value or nothing: see [items chosen with `if` and `for`](/collections/arrays#items-chosen-with-if-and-for) (planned).
+As an item of a list, an `if` without an `else` adds its value or nothing: see [items chosen with `if` and `for`](/collections/arrays#items-chosen-with-if-and-for).
 
 ## Narrowing
 

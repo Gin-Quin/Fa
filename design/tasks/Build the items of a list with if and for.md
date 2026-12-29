@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
@@ -20,9 +20,11 @@ let menu = [
 ]
 ```
 
-Today, the first is `E-IF-1` and the second `E-LOOP-6`. The [decision](../decisions.md#build-the-items-of-a-list-with-if-and-for) gives the reasons, and [components](Implement%20components.md) need it for their trees.
+The checker turns them into ordinary code that fills the list, so the engines did not change: see the [literals of arrays](../checker.md#524-arrays). The [decision](../decisions.md#build-the-items-of-a-list-with-if-and-for) gives the reasons, and [components](Implement%20components.md) need it for their trees.
 
-## What to cover
+The programs are in `list-items` at levels [2](../../conformance/level-2/list-items/), [3](../../conformance/level-3/list-items/), [5](../../conformance/level-5/list-items/) and [6](../../conformance/level-6/list-items/).
+
+## What it covers
 
 - They nest, and a block of an `if`, a `for` or a `when` can end with `...list`.
 - The type of the literal, with and without an expected type, and the facts about its length.

@@ -205,7 +205,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-ERR-10` | A declared error that never leaves the body, at the `throws`: the message names each one, or says that the function never fails. | Documented |
 | `E-GEN-1` | A generic callback accepts fewer types than its parameter promises. | Level 2 |
 | `E-GEN-2` | A parameter needs a generic callback and receives an ordinary function or one of the wrong generic shape. | Level 2 |
-| `E-IF-1` | An `if` used as a value without `else`. | Documented |
+| `E-IF-1` | An `if` used as a value without `else`, except as an item of a list literal. | Documented |
 | `E-IF-3` | A branch without a value where the other one has one. | Documented |
 | `E-LEVEL-1` | The construct depends on a later language level. The message names the construct and that level. | Architecture rule 5 |
 | `E-LIMIT-1` | Code that nests deeper than `MAXIMUM_DEPTH` (rule 6): “This code nests deeper than 256 levels: split it into smaller parts”, followed, inside a chain of inferred results, by “or write the result type of `f`”. Expanding more than 256 defaults for one omitted field also reaches this limit. Reported once per file. | New |
@@ -213,11 +213,11 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `E-LOOP-2` | An iteration uses an array pattern. | Level 2 |
 | `E-LOOP-3` | A second name in a `for` over a range. A range has no index. | Decided |
 | `E-LOOP-4` | A write can change the structure of the array being iterated, or a `reuse` moves the reference to it. | Documented |
-| `E-LOOP-6` | A `for` or a `while` used as a value. | Documented |
+| `E-LOOP-6` | A `for` or a `while` used as a value. A `for` can be an item of a list literal. | Documented |
 | `E-LOOP-7` | `break` with a value in a `for` or a `while`. | Documented |
 | `E-LOOP-10` | `while let` on a source whose type excludes either a present value or `none`. | Documented |
 | `E-LOOP-11` | `break` without a value in a `loop` used as a value. | Documented |
-| `E-LOOP-12` | `break` or `continue` outside a loop. | Documented |
+| `E-LOOP-12` | `break` or `continue` outside a loop, or that targets the `for` of a list literal. | Documented |
 | `E-LOOP-14` | `break` followed by a name that is not a value, a function nor a name of the prelude: a label. | Documented |
 | `E-NAR-1` | An operation, field or index needs one alternative. The message names the union and suggests testing with `is`. A single type with `None` keeps `E-OPT-1`, a condition keeps `E-BOOL-1`. | Documented |
 | `E-NUM-6` | An integer literal that does not fit the type expected. | Documented |
@@ -1401,6 +1401,9 @@ The language specifies [arrays](../documentation/collections/arrays.md) and [ran
 
 1. **Type and stores.** `ArrayId` pairs an item type in `Types` with its storage. Dynamic, growing and inline arrays share the tuple kind. Two distinct arrays or an array and a tuple in a written union give `TY040`. Bytes have their own kind. A typed store checks storage and applies the field rule to each item, including structural conversions of records. A context can supply the missing item type and storage of an empty array. The active engines preserve copies. Ownership checks follow at level 3.
 2. **Literals.** A list literal takes the expected array type, including the array alternative of a union. Each item takes its expected type like a function argument, recursively. Otherwise `Checker::join` joins the items in order as it joins branches. Thus `[1, "a"]` has type `Array<Integer | String>`, `[1, 2.5]` gives `TY040` and `[]` contributes no item to a join.
+   **Items that an `if` or a `for` adds** (`list_items.rs`). The checker reads the `if`, the `for` or the `when` of a list as the statement of the same form, with `Wants::Item`. The value of a block is then an `Item`, an expression that only the checker knows. When every item is a single value the literal is an `Array` of them. Otherwise an unnamed local starts empty and each `Item` becomes the code that adds it: a `push`, a `put`, or a loop over a spread. So lowering, ownership and the engines see only a list filled by ordinary code. The type is known after the last item, which is why the items are placed at the end.
+
+   The bounds of the length follow the code: the sum of the items, both ends of the branches of an `if`, and the rounds of a `for` times what a round adds. They stay between 0 and 2⁴⁸. `break` and `continue` that target such a `for` are `E-LOOP-12`, and a block without a value is `E-DECL-9`.
 3. **Length.** The value of a plain array local in the [facts](#61-one-form-of-fact) is its length. `items.length` reads that side as an `Integer`. The range is 0 through 2⁴⁸, exact for a literal. A copy names the same value and a whole assignment writes a new side. Parameters and call results start with the range, subject to their contracts. A change in length writes the same place. Guards, saved tests, early exits, range loops, clauses and predicates all use the usual integer relations.
 4. **Read.** Evaluate the array, then its signed index, each once. The index can [change the length](../conformance/level-3/references/held-receivers.foreign.fa) of the array, which is read after it. Check the original index against this length before converting a negative index to a position. A successful read gives the item type. See the bounds below.
 5. **Comparison and printing.** For `==` and `!=` one array type must accept the other. The IR compares the lengths and the items in order. Length alone cannot establish equality. Ordering gives `E-CMP-2`. The console and templates use the same bracketed form with quoted strings, as in `["Ada", "Grace"]`.

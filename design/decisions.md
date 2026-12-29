@@ -252,9 +252,9 @@ An adapter or consumer uses up its input iterator. Keep the chain in its frame s
 
 ### Build the items of a list with `if` and `for`
 
-Owner, 2026-12-29. Planned feature.
+Owner, 2026-12-29.
 
-An `if` without an `else` adds an item or nothing, and a `for` adds one at each round, in [every list literal](../documentation/collections/arrays.md#items-chosen-with-if-and-for). Trees of elements need both, and a rule for trees alone would be a special case. They take no mark: a list holds only items, and `- 2` is already a number there. Both forms are errors today, so no program changes meaning. `map` stays the way to transform a whole collection.
+An `if` without an `else` adds an item or nothing, and a `for` adds one at each round, in [every list literal](../documentation/collections/arrays.md#items-chosen-with-if-and-for). Trees of elements need both, and a rule for trees alone would be a special case. They take no mark: a list holds only items, and `- 2` is already a number there. Both forms were errors before, so no program changed meaning. `map` stays the way to transform a whole collection.
 
 ## Tasks and workers
 

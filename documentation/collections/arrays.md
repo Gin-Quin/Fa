@@ -68,42 +68,45 @@ console.log(first, rest, unique.size) -- 1 [2, 2, 3, 4] 4
 
 ### Items chosen with `if` and `for`
 
-:::caution
-Specified, not implemented yet. Today an `if` in a list needs an `else`, and a `for` is refused there.
-:::
-
 An `if` without an `else` adds an item or nothing. A `for` adds the value of its body at each round:
 
-```fa planned
-let menu = [
+```fa
+let recentFiles = ["a.txt", "b.txt"]
+function menuItems = (canSave: Boolean) => [
 	"Open"
 	if canSave { "Save" }
-	for file in recentFiles { file.name }
+	for file in recentFiles { file.toUpperCase() }
 	"Quit"
 ]
+console.log(menuItems(false)) -- ["Open", "A.TXT", "B.TXT", "Quit"]
 ```
 
 The block works as everywhere else: it can hold other statements, and its last expression is its value. An `if` with an `else` adds the value of the chosen branch, as any `if` used as a value.
 
 The last expression of the block of an `if`, a `for` or a `when` is an item in turn. So they nest, and a block can end with a spread to add several items:
 
-```fa planned
+```fa
 let evens = [
-	for number in numbers {
+	for number in 1..=4 {
 		if number %% 2 == 0 { number * 10 }
 	}
 ]
+console.log(evens) -- [20, 40]
 
-let commands = [
+function commands = (canSave: Boolean) => [
 	"open"
 	if canSave { ...["save", "saveAs"] }
 ]
+console.log(commands(true)) -- ["open", "save", "saveAs"]
 ```
 
 - This holds in every list literal, so it builds a `Set` or a `Map` too: `if signedIn { ("Authorization", token) }` adds an entry.
 - The items are added in the order of the source.
+- The items give the type of the list as in any other literal, whichever branch adds them.
 - `try` and `await` work in these blocks as in the rest of the function.
-- `break` and `continue` can't target such a `for`: an `if` says which items are added. A `while` and a `loop` add nothing, so they are not items.
+- `break` and `continue` can't target such a `for` (`E-LOOP-12`): an `if` says which items are added. A `while` and a `loop` add nothing, so they are not items.
+- A block that ends without a value gives `E-DECL-9`, since it adds nothing.
+- The arguments of a call are not a list: write `console.log(...[for file in files { file.name }])`.
 
 To transform or filter one whole collection, prefer [`map` and `filter`](/control-flow/loops#iterating-with-methods). Use `if` and `for` for a list that mixes fixed, conditional and repeated items. In a [tree of elements](/advanced/components#the-tree), always use `for`, which keeps the instances.
 

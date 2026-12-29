@@ -123,12 +123,12 @@ What decided it:
 - **It costs little to write.** Most components will be written by an AI, which knows objects and lists already. A person reads them more than they write them, and the name says what the list is.
 - **It closes no door.** `Column { … } [ … ]` can be added later without breaking a program. Removing `- item` later would have broken them all.
 
-The indentation needs no syntax. `Row { children = [` … `] }` is already valid, and only `fa format` spreads it over two levels. **The formatter keeps one level** when the last field of a named literal is a list over several lines and the other fields fit on the first line. The rule holds for every type, not for the name `children`.
+The indentation needs no syntax: `Row { children = [` … `] }` is an ordinary literal. **The formatter keeps one level** when the last field of a named literal is a list over several lines and the other fields fit on the first line. The rule holds for every type, not for the name `children`.
 
 **`if` and `for` belong to every list**, and not to trees only (asked by the owner on 2026-12-29): a rule for components alone would be a special case.
 
 - They take no dash. In a list, `- 2` on its own line is the number −2 today. Everything between brackets is an item already, so a mark would say nothing.
-- Nothing changes meaning. An `if` without an `else` and a `for` are errors in a list today, and an `if` with an `else` keeps its value.
+- Nothing changed meaning. An `if` without an `else` and a `for` were errors in a list, and an `if` with an `else` keeps its value.
 - A list literal builds an `Array`, a `Set` or a `Map`, so all of them gain it at once.
 - Dart did the same in 2019, for the trees of Flutter: `if (canSave) SaveButton()` and `for (var file in recent) Text(file.name)` in a list. Fa keeps the braces of its blocks, so a block can hold a `let` before its value.
 - The cost: `[for file in files { file.name }]` says the same as `files.map((file) => file.name)`. The documentation keeps `map` for a whole collection and `for` for a mixed list.

@@ -1,6 +1,6 @@
 # Loops
 
-Use `for` to visit elements, `while` to repeat while a condition holds, and `loop` to repeat until an explicit exit. Both `for` and `while` are statements. `loop` can also be an [expression](#loop-as-an-expression). A `for` will also [build the items of a list](/collections/arrays#items-chosen-with-if-and-for) (planned).
+Use `for` to visit elements, `while` to repeat while a condition holds, and `loop` to repeat until an explicit exit. Both `for` and `while` are statements. `loop` can also be an [expression](#loop-as-an-expression). A `for` can also [build the items of a list](/collections/arrays#items-chosen-with-if-and-for).
 
 :::note
 Collection loops, object and tuple patterns, writes through loop variables, references and eager callback methods work today. Lazy iterators, compile-time loops and parallel loops are planned for later levels.

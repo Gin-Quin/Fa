@@ -540,8 +540,17 @@ impl<'a> Code<'a> {
 		};
 		let place = match operand {
 			Operand::Gather(items) => {
-				let places = items.iter().map(|item| self.part(&item.place));
-				return Argument::Gathered(places.collect());
+				let (_, seen) = seen.array().expect("a gathered list");
+				let parts = items.iter().map(|item| {
+					let given = item.place.value_type(self.function);
+					let given = given.map(|given| match item.spread {
+						true => given.sequence().expect("a spread collection").1,
+						false => given,
+					});
+					let part = self.part(&item.place);
+					part.seen_as(given.expect("a valid place"), seen)
+				});
+				return Argument::Gathered(parts.collect());
 			}
 			Operand::Borrow(place) | Operand::Forward(place) if taking != Taking::Detached => place,
 			Operand::Place(place) if is_lent(place) => place,

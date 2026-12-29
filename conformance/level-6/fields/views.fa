@@ -1,0 +1,48 @@
+-- The same fields without `state` are the same place: what a function does through this view, in an
+-- item of a collection too, counts as if it had the type of the object.
+type Counter = { state count: Integer }
+type Plain = { count: Integer }
+function add = (items: Array<Plain>) mutates items => { items.push(Plain { count = 2 }) }
+function growAll = (...items: Plain) mutates items => { for item in items { item.count += 10 } }
+function total = (...items: Plain): Integer => items.map((item) => item.count).sum()
+function first = (items: Array<Plain>): (Plain in items)? => items.get(0)
+function follow = (plain: Plain): Subscription => watch { console.log("kept {plain.count}") }
+async function reset = (plain: Plain) mutates plain => {
+	plain.count = 0
+	await Task.yield()
+	plain.count = -1
+}
+
+state counters = [Counter { count = 1 }]
+mutable counter = Counter { count = 4 }
+derived sum = total(counter, ...counters)
+watch { console.log("length {counters.length}") }
+watch { console.log("sum {sum}") }
+let _kept = follow(counter)
+console.log("first {first(counters)?.count}")
+await Task.yield()
+console.log("a new item")
+add(counters)
+console.log("sum is {sum}")
+await Task.yield()
+console.log("a change of an argument")
+growAll(counter)
+await Task.yield()
+console.log("a function that waits")
+await reset(counter)
+-- prints: length 1
+-- prints: sum 5
+-- prints: kept 4
+-- prints: first 1
+-- prints: a new item
+-- prints: sum is 7
+-- prints: length 2
+-- prints: sum 7
+-- prints: a change of an argument
+-- prints: sum 17
+-- prints: kept 14
+-- prints: a function that waits
+-- prints: sum 3
+-- prints: kept 0
+-- prints: sum 2
+-- prints: kept -1

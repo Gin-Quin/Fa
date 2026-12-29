@@ -7,6 +7,7 @@ mod references;
 pub use layouts::{Layouts, Recursive};
 pub use references::Reference;
 
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use fa_operations::integers::Operator;
@@ -191,12 +192,25 @@ pub enum Ownership {
 }
 
 /// A named field, in the order of the record type.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub struct Field {
 	pub name: String,
 	pub value_type: Type,
 	/// Declared with `state`: the reactivity pass follows it in every place that holds the record.
+	/// The records with and without it are the same type, so each one can stand for the other.
 	pub is_state: bool,
+}
+
+impl PartialEq for Field {
+	fn eq(&self, other: &Self) -> bool {
+		self.name == other.name && self.value_type == other.value_type
+	}
+}
+impl Eq for Field {}
+impl Hash for Field {
+	fn hash<H: Hasher>(&self, state: &mut H) {
+		(&self.name, &self.value_type).hash(state);
+	}
 }
 
 impl Field {

@@ -176,6 +176,31 @@ impl Type {
 		self.holds(|ty| matches!(ty, Type::Record(fields) if fields.iter().any(|f| f.is_state)))
 	}
 
+	/// Whether both types say the same about which fields are `state` fields.
+	pub fn has_states_of(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Record(left), Self::Record(right)) => {
+				left.len() == right.len()
+					&& left.iter().zip(right).all(|(left, right)| {
+						left.is_state == right.is_state
+							&& left.value_type.has_states_of(&right.value_type)
+					})
+			}
+			(Self::Union(left), Self::Union(right)) => {
+				left.len() == right.len()
+					&& (left.iter().zip(right)).all(|(left, right)| left.has_states_of(right))
+			}
+			(Self::Tagged(left), Self::Tagged(right)) => match (left.data(), right.data()) {
+				(Some(left), Some(right)) => left.has_states_of(right),
+				(left, right) => left == right,
+			},
+			(Self::Array(left, _), Self::Array(right, _))
+			| (Self::Set(left), Self::Set(right))
+			| (Self::Map(left), Self::Map(right)) => left.has_states_of(right),
+			_ => self == other,
+		}
+	}
+
 	fn holds(&self, is_wanted: fn(&Type) -> bool) -> bool {
 		fn holds(ty: &Type, is_wanted: fn(&Type) -> bool, open: &mut Vec<u64>) -> bool {
 			let mut inside = |ty: &Type| holds(ty, is_wanted, open);

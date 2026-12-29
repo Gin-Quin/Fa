@@ -514,7 +514,7 @@ Each test of a file makes the module values again, for the same functions. So th
 
 - A part that no path names stands for the nearest part around it that has a path. This is what a [computed index](../packages/lowering/tests/reactivity/unknown-places.observed.ir) of a returned reference gives, or a slice, or a key that is neither an integer nor a text.
 - A function that receives such a part gets a [source among others](intermediate-representation.md#sources), and so does one that receives several places in a variadic parameter: a change of one item is a change of all these places.
-- A function that receives `state` places, and also plain ones that have `state` fields, follows every part of both.
+- A function that receives `state` places, and also plain ones that have `state` fields, follows every part of both. So does one that sees a place [without its `state` fields](../conformance/level-6/fields/views.fa).
 
 **Incremental builds.** What a caller gives can change without a change of the function. So a lowered program [keeps its form before the pass](../packages/lowering/src/assembly.rs), from which the next build takes its functions. A function that the pass writes as in the earlier build is the same object, so the engines reuse their work.
 

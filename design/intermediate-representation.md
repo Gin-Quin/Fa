@@ -146,7 +146,7 @@ A **task type** must match exactly on a store too. A handle moves and is never c
 
 A **source** can have several handles, which `source(path)` and `copy` make. It stands in a local, a parameter, a module value or a closure, beside the place that it follows, and is never a part of a record, a collection or a member. So a copy, a move or a comparison of a value never meets one. A source has no equality and is never printed.
 
-A field or a local marked `state`, as in `{ state name: String }`, is a note of the lowering for the [reactivity pass](lowering.md#reactivity-pass). It is part of the type of the record, and means nothing to an engine.
+A field or a local marked `state`, as in `{ state name: String }`, is a note of the lowering for the [reactivity pass](lowering.md#reactivity-pass). It means nothing to an engine. The records with and without this mark are the same type, so a place of one is lent [as the other](../conformance/level-6/fields/views.fa) without a copy.
 
 A [byte sequence](../conformance/ir/level-1/bytes.ir) keeps its own kind. It can coexist with an array or tuple in a union. `to_bytes` and `bytes_to_array` explicitly copy between `Array<UInt8>` and `Bytes`. A path to an item can change a byte, and a slice can take any contiguous subsequence. Neither changes the length of the source.
 

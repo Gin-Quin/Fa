@@ -10,7 +10,7 @@ use crate::values::Value;
 
 impl Types {
 	/// A change of object alternative requires rebuilding the containing value.
-	/// A map also needs an explicit copy when its value type changes. The IR
+	/// A map also needs an explicit copy when the form of its values changes. The IR
 	/// only accepts maps with exactly matching key and value types.
 	pub(crate) fn changes_records(&self, source: Type, target: Type) -> bool {
 		self.changed_pair(source, target, &mut Vec::new())
@@ -47,7 +47,9 @@ impl Types {
 				(Type::Array(from), Type::Array(to)) => {
 					self.changed_pair(self.item_type(from), self.item_type(to), active)
 				}
-				(Type::Table(from), Type::Table(to)) => from != to && self.accepts(dest, item),
+				(Type::Table(_), Type::Table(_)) => {
+					self.accepts(dest, item) && !self.same_storage(dest, item)
+				}
 				_ => false,
 			}
 		});

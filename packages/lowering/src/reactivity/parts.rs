@@ -113,7 +113,7 @@ impl Part {
 	/// The same part for a reader that sees it in another type. The type can hide which fields are
 	/// `state` fields, so all of them count.
 	pub fn seen_as(mut self, given: &Type, seen: &Type) -> Self {
-		if self.reach == Reach::Around && given != seen {
+		if self.reach == Reach::Around && !seen.has_states_of(given) {
 			self.reach = Reach::Inside;
 		}
 		self

@@ -1,0 +1,23 @@
+-- The entries of a map are seen without their `state` fields as those of an array are.
+type Counter = { state count: Integer }
+type Plain = { count: Integer }
+function reset = (items: Map<String, Plain>) mutates items => {
+	for (_, item) in items { item.count = 0 }
+}
+function add = (items: Map<String, Plain>) mutates items => { items["b"] = Plain { count = 5 } }
+function show = (items: Map<String, Plain>): String => "{items}"
+mutable counters: Map<String, Counter> = [("a", { count = 1 })]
+watch { console.log(show(counters)) }
+watch { console.log(counters.get("a")?.count, counters.size) }
+await Task.yield()
+reset(counters)
+await Task.yield()
+add(counters)
+await Task.yield()
+console.log("end", counters)
+-- prints: [("a", { count = 1 })]
+-- prints: 1 1
+-- prints: [("a", { count = 0 })]
+-- prints: 0 1
+-- prints: [("a", { count = 0 }), ("b", { count = 5 })]
+-- prints: end [("a", { count = 0 }), ("b", { count = 5 })]

@@ -1,5 +1,5 @@
 use { screen } = folder
-use { Players, Rows } = folder.cases
+use { Inputs, Lists, Places, Players, Rows } = folder.cases
 
 export async function = () => {
 	await screen.show("rows", Rows { name = "Ada" }, [
@@ -10,6 +10,41 @@ export async function = () => {
 		"add c"
 	])
 	await screen.show("players", Players {}, ["toggle", "toggle"])
+	await screen.show("inputs", Inputs {}, [
+		{ field = 0, text = "Eve" }
+		"clear"
+		"twice"
+		"add"
+		"add"
+		"drop"
+		{ field = 1, text = "Bea" }
+	])
+	await screen.show("places", Places {}, [
+		"change"
+		"late"
+		"own"
+		"own"
+		"given"
+		"given"
+		"birthday"
+		"leave"
+		"birthday"
+	])
+	await screen.show("lists", Lists {}, [
+		"first"
+		"last first"
+		"+2"
+		"+3"
+		"drop"
+		"swap"
+		"tab two"
+		"tab one"
+		"loading"
+		"close"
+		"loading"
+		"double"
+		"self"
+	])
 }
 -- prints: == rows
 -- prints: 3 = Column
@@ -175,3 +210,386 @@ export async function = () => {
 -- prints: destroy 31
 -- prints: destroy 29
 -- prints: destroy 24
+-- prints: == inputs
+-- prints: name is Ada, person is Bob ["x"]
+-- prints: 34 = Column
+-- prints: 34.gap = 0
+-- prints: 36 = Column
+-- prints: 36.gap = 0
+-- prints: 37 = TextInput
+-- prints: 37.text = [Ada]
+-- prints: 38 = Button
+-- prints: 38.text = clear
+-- prints: 38.onClick
+-- prints: 39 = Button
+-- prints: 39.text = twice
+-- prints: 39.onClick
+-- prints: 36: insert 37 before none
+-- prints: 36: insert 38 before none
+-- prints: 36: insert 39 before none
+-- prints: 40 = Text
+-- prints: 40.value = Hello, Ada!
+-- prints: 40.fontWeight = normal
+-- prints: 41 = TextInput
+-- prints: 41.text = [Bob]
+-- prints: 43 = Column
+-- prints: 43.gap = 0
+-- prints: 44 = Text
+-- prints: 44.value = tags: x
+-- prints: 44.fontWeight = normal
+-- prints: 45 = Button
+-- prints: 45.text = add
+-- prints: 45.onClick
+-- prints: 46 = Button
+-- prints: 46.text = drop
+-- prints: 46.onClick
+-- prints: 43: insert 44 before none
+-- prints: 43: insert 45 before none
+-- prints: 43: insert 46 before none
+-- prints: 34: insert 36 before none
+-- prints: 34: insert 40 before none
+-- prints: 34: insert 41 before none
+-- prints: 34: insert 43 before none
+-- prints: display 34
+-- prints: -- 0 = Eve
+-- prints: name is Eve, person is Bob ["x"]
+-- prints: 37.text = [Eve]
+-- prints: 40.value = Hello, Eve!
+-- prints: -- clear
+-- prints: name is , person is Bob ["x"]
+-- prints: 37.text = []
+-- prints: 40.value = Hello, !
+-- prints: -- twice
+-- prints: in the field: !? 2
+-- prints: name is !?, person is Bob ["x"]
+-- prints: 37.text = [!?]
+-- prints: 40.value = Hello, !?!
+-- prints: -- add
+-- prints: name is !?, person is Bob ["x", "t1"]
+-- prints: 44.value = tags: x,t1
+-- prints: -- add
+-- prints: name is !?, person is Bob ["x", "t1", "t2"]
+-- prints: 44.value = tags: x,t1,t2
+-- prints: -- drop
+-- prints: dropped t2
+-- prints: name is !?, person is Bob ["x", "t1"]
+-- prints: 44.value = tags: x,t1
+-- prints: -- 1 = Bea
+-- prints: name is !?, person is Bea ["x", "t1"]
+-- prints: 41.text = [Bea]
+-- prints: -- end
+-- prints: destroy 37
+-- prints: destroy 38
+-- prints: destroy 39
+-- prints: destroy 36
+-- prints: destroy 40
+-- prints: destroy 41
+-- prints: destroy 44
+-- prints: destroy 45
+-- prints: destroy 46
+-- prints: destroy 43
+-- prints: destroy 34
+-- prints: == places
+-- prints: rows [{ name = "a", count = 1 }] totals [] shared 1
+-- prints: 49 = Column
+-- prints: 49.gap = 0
+-- prints: 51 = Column
+-- prints: 51.gap = 0
+-- prints: 52 = Button
+-- prints: 52.text = change
+-- prints: 52.onClick
+-- prints: 53 = Button
+-- prints: 53.text = late
+-- prints: 53.onClick
+-- prints: 51: insert 52 before none
+-- prints: 51: insert 53 before none
+-- prints: own counts 3
+-- prints: 55 = Button
+-- prints: 55.text = own
+-- prints: 55.onClick
+-- prints: given counts 1
+-- prints: 57 = Button
+-- prints: 57.text = given
+-- prints: 57.onClick
+-- prints: 59 = Column
+-- prints: 59.gap = 0
+-- prints: 60 = Text
+-- prints: 60.value = Ada 36
+-- prints: 60.fontWeight = normal
+-- prints: 61 = Button
+-- prints: 61.text = birthday
+-- prints: 61.onClick
+-- prints: 62 = Button
+-- prints: 62.text = leave
+-- prints: 62.onClick
+-- prints: 59: insert 60 before none
+-- prints: 59: insert 61 before none
+-- prints: 59: insert 62 before none
+-- prints: 49: insert 51 before none
+-- prints: 49: insert 55 before none
+-- prints: 49: insert 57 before none
+-- prints: 49: insert 59 before none
+-- prints: display 49
+-- prints: -- change
+-- prints: rows [{ name = "zero", count = 5 }, { name = "a", count = 1 }] [("a", 2), ("b", 1)]
+-- prints: rows [{ name = "zero", count = 5 }, { name = "a", count = 1 }] totals [("a", 2), ("b", 1)] shared 1
+-- prints: -- late
+-- prints: popped, 0 left
+-- prints: rows [] totals [("a", 2), ("b", 1)] shared 1
+-- prints: -- own
+-- prints: own counts 4
+-- prints: -- own
+-- prints: own counts 5
+-- prints: -- given
+-- prints: rows [] totals [("a", 2), ("b", 1)] shared 2
+-- prints: given counts 2
+-- prints: -- given
+-- prints: rows [] totals [("a", 2), ("b", 1)] shared 3
+-- prints: given counts 3
+-- prints: -- birthday
+-- prints: 60.value = Ada 37
+-- prints: -- leave
+-- prints: 60.value = nobody
+-- prints: -- birthday
+-- prints: -- end
+-- prints: destroy 52
+-- prints: destroy 53
+-- prints: destroy 51
+-- prints: destroy 55
+-- prints: destroy 57
+-- prints: destroy 60
+-- prints: destroy 61
+-- prints: destroy 62
+-- prints: destroy 59
+-- prints: destroy 49
+-- prints: == lists
+-- prints: 65 = Column
+-- prints: 65.gap = 0
+-- prints: line one 0
+-- prints: 67 = Button
+-- prints: 67.text = +1
+-- prints: 67.onClick
+-- prints: line two 0
+-- prints: 69 = Button
+-- prints: 69.text = +2
+-- prints: 69.onClick
+-- prints: line three 0
+-- prints: 71 = Button
+-- prints: 71.text = +3
+-- prints: 71.onClick
+-- prints: 72 = Text
+-- prints: 72.value = x
+-- prints: 72.fontWeight = normal
+-- prints: 73 = Text
+-- prints: 73.value = y
+-- prints: 73.fontWeight = normal
+-- prints: 74 = Text
+-- prints: 74.value = 1
+-- prints: 74.fontWeight = normal
+-- prints: 76 = Column
+-- prints: 76.gap = 0
+-- prints: 77 = Text
+-- prints: 77.value = Tabs of 3
+-- prints: 77.fontWeight = normal
+-- prints: 78 = Row
+-- prints: 78.gap = 0
+-- prints: 79 = Button
+-- prints: 79.text = tab one
+-- prints: 79.onClick
+-- prints: 80 = Button
+-- prints: 80.text = tab two
+-- prints: 80.onClick
+-- prints: 78: insert 79 before none
+-- prints: 78: insert 80 before none
+-- prints: 82 = Column
+-- prints: 82.gap = 0
+-- prints: 83 = Text
+-- prints: 83.value = in one
+-- prints: 83.fontWeight = normal
+-- prints: 82: insert 83 before none
+-- prints: 84 = Text
+-- prints: 84.value = copy of one
+-- prints: 84.fontWeight = normal
+-- prints: 85 = Text
+-- prints: 85.value = copy of two
+-- prints: 85.fontWeight = normal
+-- prints: 76: insert 77 before none
+-- prints: 76: insert 78 before none
+-- prints: 76: insert 82 before none
+-- prints: 76: insert 84 before none
+-- prints: 76: insert 85 before none
+-- prints: 87 = Text
+-- prints: 87.value = loaded
+-- prints: 87.fontWeight = normal
+-- prints: 88 = Button
+-- prints: 88.text = first
+-- prints: 88.onClick
+-- prints: 89 = Button
+-- prints: 89.text = last first
+-- prints: 89.onClick
+-- prints: 90 = Button
+-- prints: 90.text = drop
+-- prints: 90.onClick
+-- prints: 91 = Button
+-- prints: 91.text = swap
+-- prints: 91.onClick
+-- prints: 92 = Button
+-- prints: 92.text = loading
+-- prints: 92.onClick
+-- prints: 93 = Button
+-- prints: 93.text = double
+-- prints: 93.onClick
+-- prints: 94 = Button
+-- prints: 94.text = self
+-- prints: 94.onClick
+-- prints: 65: insert 67 before none
+-- prints: 65: insert 69 before none
+-- prints: 65: insert 71 before none
+-- prints: 65: insert 72 before none
+-- prints: 65: insert 73 before none
+-- prints: 65: insert 74 before none
+-- prints: 65: insert 76 before none
+-- prints: 65: insert 87 before none
+-- prints: 65: insert 88 before none
+-- prints: 65: insert 89 before none
+-- prints: 65: insert 90 before none
+-- prints: 65: insert 91 before none
+-- prints: 65: insert 92 before none
+-- prints: 65: insert 93 before none
+-- prints: 65: insert 94 before none
+-- prints: display 65
+-- prints: tab one opens
+-- prints: -- first
+-- prints: no more line one
+-- prints: no more line two
+-- prints: line two 0
+-- prints: no more line three
+-- prints: line three 0
+-- prints: 77.value = Tabs of 2
+-- prints: 65: remove 67
+-- prints: destroy 67
+-- prints: -- last first
+-- prints: no more line two
+-- prints: line two 0
+-- prints: no more line three
+-- prints: line three 0
+-- prints: 65: insert 71 before 69
+-- prints: -- +2
+-- prints: no more line two
+-- prints: line two 1
+-- prints: -- +3
+-- prints: no more line three
+-- prints: line three 1
+-- prints: -- drop
+-- prints: no more line two
+-- prints: no more line three
+-- prints: line three 1
+-- prints: 77.value = Tabs of 1
+-- prints: 65: remove 69
+-- prints: destroy 69
+-- prints: -- swap
+-- prints: 95 = Text
+-- prints: 95.value = z
+-- prints: 95.fontWeight = normal
+-- prints: no more line three
+-- prints: line three 1
+-- prints: 65: insert 95 before 74
+-- prints: 65: remove 72
+-- prints: destroy 72
+-- prints: -- tab two
+-- prints: tab one closes
+-- prints: 97 = Column
+-- prints: 97.gap = 0
+-- prints: 98 = Text
+-- prints: 98.value = in two 1
+-- prints: 98.fontWeight = normal
+-- prints: 97: insert 98 before none
+-- prints: 76: insert 97 before 84
+-- prints: 76: remove 82
+-- prints: destroy 83
+-- prints: destroy 82
+-- prints: tab two opens
+-- prints: -- tab one
+-- prints: tab two closes
+-- prints: 100 = Column
+-- prints: 100.gap = 0
+-- prints: 101 = Text
+-- prints: 101.value = in one
+-- prints: 101.fontWeight = normal
+-- prints: 100: insert 101 before none
+-- prints: 76: insert 100 before 84
+-- prints: 76: remove 97
+-- prints: destroy 98
+-- prints: destroy 97
+-- prints: tab one opens
+-- prints: -- loading
+-- prints: 103 = Button
+-- prints: 103.text = close
+-- prints: 103.onClick
+-- prints: 65: insert 103 before 88
+-- prints: 65: remove 87
+-- prints: destroy 87
+-- prints: closing
+-- prints: -- close
+-- prints: closed by its parent
+-- prints: 104 = Text
+-- prints: 104.value = loaded
+-- prints: 104.fontWeight = normal
+-- prints: 65: insert 104 before 88
+-- prints: 65: remove 103
+-- prints: destroy 103
+-- prints: -- loading
+-- prints: 106 = Button
+-- prints: 106.text = close
+-- prints: 106.onClick
+-- prints: 65: insert 106 before 88
+-- prints: 65: remove 104
+-- prints: destroy 104
+-- prints: closing
+-- prints: -- double
+-- prints: 107 = Text
+-- prints: 107.value = 2
+-- prints: 107.fontWeight = normal
+-- prints: no more line three
+-- prints: line three 1
+-- prints: 74.value = 2
+-- prints: 65: insert 107 before 76
+-- prints: -- self
+-- prints: 109 = Text
+-- prints: 109.value = never seen for long
+-- prints: 109.fontWeight = normal
+-- prints: no more line three
+-- prints: line three 1
+-- prints: 65: insert 109 before 88
+-- prints: leaves at once
+-- prints: no more line three
+-- prints: line three 1
+-- prints: 65: remove 109
+-- prints: destroy 109
+-- prints: -- end
+-- prints: no more line three
+-- prints: tab one closes
+-- prints: closed by its parent
+-- prints: destroy 71
+-- prints: destroy 73
+-- prints: destroy 95
+-- prints: destroy 74
+-- prints: destroy 107
+-- prints: destroy 77
+-- prints: destroy 79
+-- prints: destroy 80
+-- prints: destroy 78
+-- prints: destroy 101
+-- prints: destroy 100
+-- prints: destroy 84
+-- prints: destroy 85
+-- prints: destroy 76
+-- prints: destroy 106
+-- prints: destroy 88
+-- prints: destroy 89
+-- prints: destroy 90
+-- prints: destroy 91
+-- prints: destroy 92
+-- prints: destroy 93
+-- prints: destroy 94
+-- prints: destroy 65

@@ -1,0 +1,6 @@
+-- Two items with one key stop the program.
+console.log(["aa", "b", "cc"].keyedBy((name) => name.length))
+-- stderr: stop: assertion failed: `keyedBy` gives a different key to each item
+-- stderr:   value: false
+-- stderr:   at keyed-by-same-key.fa:2:13
+-- exit: 101

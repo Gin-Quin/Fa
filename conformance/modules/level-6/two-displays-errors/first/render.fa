@@ -1,0 +1,5 @@
+use { Element } = std.ui
+
+export async function = (element: Element): Void => { -- error: CMP005
+	await @display(element, (shown) => console.log("display {shown}"))
+}

@@ -130,6 +130,10 @@ impl<'tree> Checker<'tree> {
 		let ty = body.local(local)?.value_type?;
 		body.facts.set_fresh(local, false);
 		self.change_references(body, local, local, &[], span, &Change::Assign);
+		// Its place now has the value that the component wrote.
+		if body.set_property == Some(local) {
+			return Some(());
+		}
 		self.change_fields(body, local, &[], FieldChange::Store(None), span);
 		if let Some(range) = self.fact_range(ty)
 			&& let Some(slot) = self.length_slot(body, local, &[], ty, span)

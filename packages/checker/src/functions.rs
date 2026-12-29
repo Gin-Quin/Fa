@@ -47,7 +47,7 @@ use arguments::CallTarget;
 pub(crate) use arguments::DefaultArgument;
 pub(crate) use effects::Callbacks;
 pub(crate) use lambdas::bind_function;
-pub(crate) use local::{LocalDeclaration, LocalFunction};
+pub(crate) use local::{LocalDeclaration, LocalFunction, PropertyCode};
 pub(crate) use methods::MethodCall;
 
 pub struct FunctionEntry<'tree> {
@@ -1141,8 +1141,39 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// A call: of a function of the file, or of a built-in.
+	/// A call can change mutable properties: their places then receive the new values.
 	pub fn call(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		callee: usize,
+		arguments: &'tree [usize],
+		wants: Wants,
+	) -> Option<Value> {
+		let known = body.changed_properties.len();
+		let value = self.called_value(body, index, callee, arguments, wants)?;
+		if body.changed_properties.len() == known {
+			return Some(value);
+		}
+		let span = value.span();
+		if value.value_type() == Type::Void {
+			let mut block = value.into_block();
+			block
+				.block
+				.statements
+				.extend(self.set_changed(body, known, span)?);
+			return Some(block.into_value(span));
+		}
+		self.held(body, value, span, |checker, body, local| {
+			let statements = checker.set_changed(body, known, span)?;
+			let mut block = checker.local_value(body, local, span)?.into_block();
+			block.block.statements.splice(0..0, statements);
+			Some(block.into_value(span))
+		})
+	}
+
+	/// A call: of a function of the file, or of a built-in.
+	fn called_value(
 		&mut self,
 		body: &mut Body<'tree>,
 		index: usize,

@@ -1,0 +1,18 @@
+-- A component rendered to a value is never on a display, so its `mount` blocks don't run.
+use { html } = std
+use { Text } = std.ui
+
+component Player = {
+	state plays = 0
+
+	mount {
+		console.log("play")
+		plays += 1
+		() => console.log("stop")
+	}
+
+	render { Text { value = "{plays}" } }
+}
+
+console.log(html.render(Player {}))
+-- prints: <span>0</span>

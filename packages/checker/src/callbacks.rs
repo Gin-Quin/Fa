@@ -91,11 +91,13 @@ pub enum Traversal {
 	FindIndex,
 	Some,
 	Every,
+	KeyedBy,
 }
 
 impl Traversal {
-	pub fn named(name: &str) -> Option<Self> {
+	pub fn named(receiver: Type, name: &str) -> Option<Self> {
 		Some(match name {
+			"keyedBy" if matches!(receiver, Type::Array(_)) => Self::KeyedBy,
 			"map" => Self::Map,
 			"filter" => Self::Filter,
 			"reduce" => Self::Reduce,
@@ -108,7 +110,7 @@ impl Traversal {
 
 	fn callback_result(self, initial: Option<&Value>) -> Option<Type> {
 		match self {
-			Self::Map => None,
+			Self::Map | Self::KeyedBy => None,
 			Self::Reduce => initial.map(Value::value_type),
 			_ => Some(Type::Boolean),
 		}
@@ -139,6 +141,13 @@ impl Traversal {
 				};
 				Value::new(ExpressionKind::Array(Vec::new()), ty, span)
 			}
+			Self::KeyedBy => {
+				let fields = [mapped, item].into_iter().enumerate();
+				let fields = fields.map(|(position, ty)| Field::new(position.to_string(), ty));
+				let pair = Type::Object(checker.types.add_object(fields.collect()));
+				let ty = checker.types.table(pair, TableKind::Map);
+				Value::new(ExpressionKind::Array(Vec::new()), ty, span)
+			}
 			Self::Find => Value::new(ExpressionKind::None, checker.optional(item), span),
 			Self::FindIndex => Value::integer((-1).into(), Type::Integer(checker.integer()), span),
 			Self::Some | Self::Every => Value::boolean(self == Self::Every, span),
@@ -155,6 +164,18 @@ impl Traversal {
 		call: Value,
 		span: SourceSpan,
 	) -> Block {
+		if self == Self::KeyedBy {
+			let item = item.stored_item(&checker.types);
+			let is_new = checker.map_put(current, call, item, span);
+			return Block {
+				statements: vec![Statement::Assert {
+					text: "`keyedBy` gives a different key to each item".to_owned(),
+					condition: is_new.expression,
+					span,
+				}],
+				result: None,
+			};
+		}
 		let mut statements = Vec::new();
 		let assign = |value: Value| Statement::Assign {
 			local,
@@ -242,7 +263,9 @@ impl<'tree> Checker<'tree> {
 			)
 		};
 		let collection = match (method, inputs) {
-			(Traversal::Filter, _) => collection.giving_items(&self.types, item),
+			(Traversal::Filter | Traversal::KeyedBy, _) => {
+				collection.giving_items(&self.types, item)
+			}
 			(Traversal::Map, Inputs::Map(key, _)) => collection.giving_items(&self.types, key),
 			_ => collection,
 		};
@@ -323,6 +346,10 @@ impl<'tree> Checker<'tree> {
 							.unwrap_or_else(|| method.initial(checker, inputs, item, output, span));
 						if !initial.effects.completes {
 							return Some(initial.at(span));
+						}
+						if let Type::Table(table) = initial.value_type() {
+							let item = checker.types.table_item(table);
+							checker.checked_table(item, table.kind, span)?;
 						}
 						if errors != Type::Never {
 							checker.fails(body, errors, Some("callback"), span)?;

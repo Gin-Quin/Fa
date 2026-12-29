@@ -1,0 +1,5 @@
+export component = {
+	mutable property text: String
+
+	property onSubmit: () => Void = () => {}
+}

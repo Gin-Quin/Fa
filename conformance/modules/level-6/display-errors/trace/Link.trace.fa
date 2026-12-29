@@ -1,0 +1,1 @@
+export function = (element: Integer) => console.log("{element}") -- error: CMP005

@@ -390,7 +390,15 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			target,
 			operator,
 			value,
-		} => assignment(checker, body, index, target, operator, value, None),
+		} => assignment(
+			checker,
+			body,
+			index,
+			target,
+			operator,
+			Given::Code(value),
+			None,
+		),
 		View::For(range) => for_statement(checker, body, range, Wants::Discard),
 		View::While {
 			binding,
@@ -417,6 +425,7 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			} = syntax::view(checker.tree, covered) =>
 		{
 			checker.propagating(body, span, |checker, body| {
+				let value = Given::Code(value);
 				assignment(checker, body, covered, target, operator, value, Some(span))
 			})
 		}
@@ -528,7 +537,7 @@ fn for_statement<'tree>(
 			Source::Count(count) => count,
 		};
 		if wants == Wants::Item {
-			checker.count_rounds(body, &source, &count);
+			checker.count_rounds(body, &count);
 		}
 		let depth = body.iterations.len();
 		body.iterations.extend(count.iteration.take());
@@ -1061,13 +1070,66 @@ impl<'tree> Checker<'tree> {
 	}
 }
 
+/// The place receives the value of this parameter.
+pub(crate) fn place_written<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	place: usize,
+	parameter: LocalId,
+) -> Option<BlockValue> {
+	let mut value = checker.local_value(body, parameter, checker.span(place))?;
+	value.expression.wrap(ExpressionKind::Copy);
+	let given = Given::Value(Box::new(value));
+	let (statement, effects) = assignment(checker, body, place, place, None, given, None)?;
+	let mut block = BlockValue::empty();
+	block.block.statements.push(statement);
+	block.effects = effects;
+	Some(block)
+}
+
+/// What an assignment stores.
+enum Given {
+	Code(usize),
+	Value(Box<Value>),
+}
+
+/// A change of a mutable property goes to the place that it stands for.
 fn assignment<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	index: usize,
 	target: usize,
 	operator: Option<CompoundOperator>,
-	value: usize,
+	value: Given,
+	prefix: Option<SourceSpan>,
+) -> Checked {
+	let known = body.changed_properties.len();
+	let (statement, effects) = assigned(checker, body, index, target, operator, value, prefix)?;
+	if body.changed_properties.len() == known {
+		return Some((statement, effects));
+	}
+	let span = checker.span(index);
+	if let Statement::Assign { local, path, value } = &statement
+		&& path.is_empty()
+		&& body.changed_properties[known..] == [*local]
+	{
+		body.changed_properties.truncate(known);
+		let value = Value::new(value.kind.clone(), value.value_type, value.span);
+		let set = checker.set_property(body, *local, value, span)?;
+		return Some((Statement::Expression(set.expression), effects));
+	}
+	let mut statements = vec![statement];
+	statements.extend(checker.set_changed(body, known, span)?);
+	Some((statement_block(statements, span), effects))
+}
+
+fn assigned<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	index: usize,
+	target: usize,
+	operator: Option<CompoundOperator>,
+	value: Given,
 	prefix: Option<SourceSpan>,
 ) -> Checked {
 	body.selecting(|body, _| {
@@ -1105,7 +1167,7 @@ fn assignment<'tree>(
 			checker.misplaced_store_try(prefix);
 			return None;
 		}
-		let (statement, assigned) = if is_update {
+		let (statement, assigned) = if is_update && let Given::Code(value) = value {
 			update(checker, body, place?, value, (span, mark))?
 		} else {
 			assign_value(
@@ -1163,15 +1225,16 @@ fn assign_value<'tree>(
 	mut place: Option<AssignedPlace>,
 	(target, mark): (usize, usize),
 	operator: Option<CompoundOperator>,
-	value: usize,
+	value: Given,
 	needs_failure: Option<SourceSpan>,
 ) -> Checked {
 	let wants = place
 		.as_ref()
 		.map_or(Wants::Value, |place| Wants::Type(place.value_type));
-	let value = match operator.map(arithmetic_operator) {
-		None => checker.value(body, value, wants),
-		Some(operator) => {
+	let value = match (operator.map(arithmetic_operator), value) {
+		(_, Given::Value(value)) => checker.typed(body, *value, wants, false),
+		(None, Given::Code(value)) => checker.value(body, value, wants),
+		(Some(operator), Given::Code(value)) => {
 			// `a += b` reads `a` before `b`.
 			let current = place.as_mut().and_then(|place| {
 				let span = checker.span(target);
@@ -1546,7 +1609,7 @@ fn assigned_place<'tree>(
 		(LocalKind::ReadOnlyModule(declaration), _) => {
 			return checker.refuse_module_write(declaration, span);
 		}
-		(LocalKind::Mutable | LocalKind::State, false) => {
+		(LocalKind::Mutable | LocalKind::State | LocalKind::Property, false) => {
 			return Some(AssignedPlace {
 				local,
 				path: Vec::new(),
@@ -1555,7 +1618,7 @@ fn assigned_place<'tree>(
 				map_key: None,
 			});
 		}
-		(LocalKind::Mutable | LocalKind::State, true) => {
+		(LocalKind::Mutable | LocalKind::State | LocalKind::Property, true) => {
 			let (mut read, map_key) = assignment_read(checker, body, target, operator.is_none())?;
 			let path = if read.effects.completes {
 				if is_update {
@@ -1822,7 +1885,7 @@ fn return_statement<'tree>(
 		(ReturnRule::Watch, Some(_)) => {
 			checker.error(
 				codes::TYPE_MISMATCH,
-				"A `watch` block gives no value: end it with `return`, or with a lambda that cleans up",
+				"A `watch` or a `mount` block gives no value: end it with `return`, or with a lambda that cleans up",
 				span,
 			);
 			None

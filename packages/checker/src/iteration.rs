@@ -450,7 +450,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			match body.local(local)?.kind {
-				LocalKind::Mutable | LocalKind::State => return Some(local),
+				kind if kind.is_mutable() => return Some(local),
 				LocalKind::ReadOnlyModule(name) => {
 					return self.refuse_module_write(name, receiver.span());
 				}
@@ -580,6 +580,9 @@ impl<'tree> Checker<'tree> {
 			if let Some(writes) = &mut body.selections {
 				writes.push((root, path, change.clone()));
 			}
+		}
+		if body.local(root)?.kind == LocalKind::Property {
+			body.changed_properties.push(root);
 		}
 		self.change_derived(body, root, span)
 	}

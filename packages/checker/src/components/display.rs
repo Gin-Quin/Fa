@@ -35,6 +35,8 @@ struct Property {
 	name: Name,
 	/// What the component receives.
 	ty: Type,
+	/// The field is the function that writes a mutable property, and not one that computes it.
+	is_setter: bool,
 }
 
 /// The code of a block that the compiler writes, and the body around it.
@@ -355,10 +357,9 @@ impl<'tree> Checker<'tree> {
 			let ExpressionKind::Local(number) = number.expression.kind else {
 				return None;
 			};
-			let rule = ReturnRule::NotWritten;
 			let forget = checker.written_closure(
 				body,
-				(rule, "forget"),
+				(ReturnRule::NotWritten, "forget", &[]),
 				span,
 				&mut |checker, body, outer| {
 					let number = checker.captured(body, outer, number, span)?;
@@ -445,7 +446,10 @@ impl<'tree> Checker<'tree> {
 		let create = self.call_function(body, create, vec![number], span)?;
 		block.push(create.into_statement().0);
 		for (position, &index) in statements.iter().enumerate() {
-			let View::Property { name, .. } = syntax::view(self.tree, index) else {
+			let View::Property {
+				name, is_mutable, ..
+			} = syntax::view(self.tree, index)
+			else {
 				return None;
 			};
 			let text = self.text(name);
@@ -457,6 +461,7 @@ impl<'tree> Checker<'tree> {
 					position,
 					name,
 					ty,
+					is_setter: false,
 				};
 				self.follow_handler(body, property, (set, handler), block)?;
 				continue;
@@ -465,20 +470,37 @@ impl<'tree> Checker<'tree> {
 				body,
 				instance,
 				(position, name),
-				|_, _, value| Some(value),
+				&mut |_, _, _, value| Some(value),
 			)?);
 			let local = LocalId(body.locals.len() as u32 - 1);
 			if text == "children" {
 				self.follow_children(body, export, local, block)?;
 				continue;
 			}
-			let set = self.platform_function(export, text, &[integer, ty], false)??;
+			let setter = match is_mutable {
+				true => Some(self.setter_of(instance.component, name)?),
+				false => None,
+			};
+			let mut parameters = vec![integer, ty];
+			parameters.extend(setter.map(|(_, setter)| setter));
+			let set = self.platform_function(export, text, &parameters, false)??;
 			let watch = self.written_watch(body, name.span(), &mut |checker, body, outer| {
 				let number = checker.captured(body, outer, NUMBER, span)?;
 				let mut value = checker.captured(body, outer, local, span)?;
 				// The function can change what the property is computed from.
 				value.expression.wrap(ExpressionKind::Copy);
-				let set = checker.call_function(body, set.clone(), vec![number, value], span)?;
+				let mut values = vec![number.clone(), value];
+				if let Some((position, ty)) = setter {
+					let property = Property {
+						instance,
+						position,
+						name,
+						ty,
+						is_setter: true,
+					};
+					values.push(checker.platform_handler(property, ty, &number)?);
+				}
+				let set = checker.call_function(body, set.clone(), values, span)?;
 				Some(set.into_block())
 			})?;
 			block.push(watch);
@@ -501,17 +523,20 @@ impl<'tree> Checker<'tree> {
 	fn displayed_property(
 		&mut self,
 		body: &mut Body<'tree>,
-		component: usize,
-		position: usize,
+		property: Property,
 		number: Value,
 	) -> Option<Value> {
+		let component = property.instance.component;
 		let span = number.span();
 		let element = self.displayed_element(body, component, number)?;
 		let Type::Object(id) = element.value_type() else {
 			return None;
 		};
-		let property = self.field_at(element, id, position, span);
-		self.read_property(body, property)
+		let value = self.field_at(element, id, property.position, span);
+		if property.is_setter {
+			return Some(value);
+		}
+		self.read_property(body, value)
 	}
 
 	/// The function that the platform receives in place of an event handler, or of another function.
@@ -532,8 +557,7 @@ impl<'tree> Checker<'tree> {
 			let table = checker.displayed_elements(body, component, span)?;
 			let index = checker.key_index(table, number.clone(), false, span);
 			let is_displayed = checker.key_found(index, span)?;
-			let property =
-				checker.displayed_property(body, component, property.position, number)?;
+			let property = checker.displayed_property(body, property, number)?;
 			let ty = property.value_type();
 			let called = checker.held(body, property, span, |checker, body, local| {
 				let mut arguments = Vec::new();
@@ -584,7 +608,7 @@ impl<'tree> Checker<'tree> {
 			body,
 			property.instance,
 			(property.position, property.name),
-			|checker, compute, value| {
+			&mut |checker, compute, _, value| {
 				let is_given = checker.held(compute, value, span, |_, _, local| {
 					let alternative = Type::None;
 					let is_none = ExpressionKind::Is { local, alternative };
@@ -664,7 +688,9 @@ impl<'tree> Checker<'tree> {
 				return false;
 			};
 			let signature = self.types.function(id);
-			signature.parameters == parameters
+			let mut given = signature.parameters.iter().zip(parameters);
+			signature.parameters.len() == parameters.len()
+				&& given.all(|(&expected, &given)| self.types.accepts(expected, given))
 				&& signature.result == Type::Void
 				&& signature.errors == Type::Never
 				&& !signature.is_async
@@ -675,7 +701,8 @@ impl<'tree> Checker<'tree> {
 				"The file of a primitive, for a renderer that displays, exports a namespace with a function `{name}` that receives ({}) and gives nothing",
 				types.join(", ")
 			);
-			self.error(codes::RENDERER_SHAPE, message, span);
+			let written = function.map(|function| self.functions[function].declaration.span());
+			self.error(codes::RENDERER_SHAPE, message, written.unwrap_or(span));
 			return None;
 		}
 		Some(value)
@@ -700,7 +727,7 @@ impl<'tree> Checker<'tree> {
 		self.call_function(body, function, values, span)
 	}
 
-	fn call_function(
+	pub(super) fn call_function(
 		&mut self,
 		body: &mut Body<'tree>,
 		function: Value,
@@ -741,7 +768,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		code: Written<'_, 'tree>,
 	) -> Option<Statement> {
-		let block = self.written_closure(body, (ReturnRule::Watch, "watch"), span, code)?;
+		let block = self.written_closure(body, (ReturnRule::Watch, "watch", &[]), span, code)?;
 		let ty = self.subscription();
 		let kind = ExpressionKind::Watch(Box::new(block.expression));
 		let local = body.temporary(span, ty)?;

@@ -1,0 +1,19 @@
+-- `keyedBy` gives a map: the items of an array, by the keys that its function computes.
+type Todo = { id: Integer, title: String }
+
+function main = () => {
+	let todos: Array<Todo> = [{ id = 3, title = "c" }, { id = 1, title = "a" }]
+	console.log(todos.keyedBy((todo) => todo.id))
+	for (id, todo) in todos.keyedBy((todo) => todo.id) { console.log("{id} {todo.title}") }
+	let places: Map<String, String> = ["x", "y"].keyedBy((name, index) => "{name}{index}")
+	console.log(places)
+	let empty: Array<String> = []
+	console.log(empty.keyedBy((name) => name))
+}
+
+main()
+-- prints: [(3, { id = 3, title = "c" }), (1, { id = 1, title = "a" })]
+-- prints: 3 c
+-- prints: 1 a
+-- prints: [("x0", "x"), ("y1", "y")]
+-- prints: []

@@ -45,7 +45,13 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		for (position, &index) in statements.iter().enumerate() {
-			let View::Property { name, .. } = syntax::view(self.tree, index) else {
+			let View::Property {
+				name,
+				is_mutable,
+				default,
+				..
+			} = syntax::view(self.tree, index)
+			else {
 				let message = "This component has no `render` block, so it is a primitive, which only declares properties: add the block, or remove this";
 				self.error(codes::COMPONENT_STATEMENT, message, self.span(index));
 				return None;
@@ -59,7 +65,11 @@ impl<'tree> Checker<'tree> {
 				format!(
 					"The files of a renderer export a function `{text}`, so a primitive can't name a property `{text}`"
 				)
-			} else if text == "children" && !self.are_children(ty) {
+			} else if is_mutable && default.is_some() {
+				format!(
+					"A primitive has no value of its own, so its mutable property `{text}` has no default: declare a component with a default, which gives its value to the primitive"
+				)
+			} else if text == "children" && (is_mutable || !self.are_children(ty)) {
 				"The `children` of a primitive are an array of elements, like `Array<Element>`"
 					.into()
 			} else if text != "children" && !self.types.crosses(ty) {

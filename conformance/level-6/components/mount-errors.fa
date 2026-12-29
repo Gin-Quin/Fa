@@ -1,0 +1,31 @@
+-- A `mount` block gives nothing, or its cleanup function.
+use { Text } = std.ui
+
+component Value = {
+	mount { 3 } -- warning: W-DO-1
+
+	render { Text { value = "x" } }
+}
+
+component Returned = {
+	mount { return 3 } -- error: E-TYPE-1
+
+	render { Text { value = "x" } }
+}
+
+component Primitive = {
+	property text: String
+
+	mount { console.log("x") } -- error: CMP001
+}
+
+component Waits = {
+	mount { await Task.yield() } -- error: CONC014
+
+	render { Text { value = "x" } }
+}
+
+function main = () => {
+	mount { console.log("x") } -- error: CMP001
+	property text: String      -- error: CMP001
+}

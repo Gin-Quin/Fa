@@ -1,0 +1,7 @@
+export namespace = {
+	function create = (element: Integer) => console.log("{element}")
+
+	function gap = (_element: Integer, _gap: Integer) => {}
+
+	function insert = (_element: Integer, _child: Integer) => {} -- error: CMP005
+}

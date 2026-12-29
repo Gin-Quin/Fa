@@ -869,6 +869,14 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
+			View::Property { .. } | View::Mount | View::Render(_) => {
+				self.error(
+					codes::COMPONENT_STATEMENT,
+					"Only the body of a component declares this: write it directly there",
+					span,
+				);
+				return None;
+			}
 			_ => {
 				self.error(
 					codes::VOID_VALUE,

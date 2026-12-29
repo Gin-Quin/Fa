@@ -1,0 +1,22 @@
+-- What the files of a renderer that displays need. A program has only one of them.
+use { trace } = folder
+use { Button, Column, Element, Link, Text } = std.ui
+
+component Page = {
+	render {
+		Column { children = [
+			Text { value = "a" }
+			Button { text = "b", onClick = () => {} }
+			Link { text = "c", url = "d" }
+		] }
+	}
+}
+
+async function show = (element: Element): Void => {
+	await @display(element, (_shown) => {}) -- error: CMP005
+}
+
+export async function = () => {
+	await trace.render(Page {})
+	await show(Page {})
+}

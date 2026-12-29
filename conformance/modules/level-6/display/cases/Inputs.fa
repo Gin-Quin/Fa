@@ -1,0 +1,62 @@
+use { Button, Column, Text } = std.ui
+use { TextInput } = folder
+
+component Field = {
+	mutable property value: String
+
+	derived length = value.length
+
+	function clear = () => value = ""
+
+	function twice = () => {
+		value += "!"
+		value += "?"
+		console.log("in the field: {value} {length}")
+	}
+
+	render {
+		Column { children = [
+			TextInput { text = value }
+			Button { text = "clear", onClick = clear }
+			Button { text = "twice", onClick = twice }
+		] }
+	}
+}
+
+type Person = { name: String, tags: Array<String> }
+
+component Tags = {
+	mutable property tags: Array<String>
+
+	property title: String = "tags"
+
+	function drop = () => {
+		let last = tags.pop()
+		console.log("dropped {last}")
+	}
+
+	render {
+		Column { children = [
+			Text { value = "{title}: {tags.join(",")}" }
+			Button { text = "add", onClick = () => tags.push("t{tags.length}") }
+			Button { text = "drop", onClick = drop }
+		] }
+	}
+}
+
+export component = {
+	state name = "Ada"
+
+	state person: Person = { name = "Bob", tags = ["x"] }
+
+	watch { console.log("name is {name}, person is {person.name} {person.tags}") }
+
+	render {
+		Column { children = [
+			Field { value = name }
+			Text { value = "Hello, {name}!" }
+			TextInput { text = person.name }
+			Tags { tags = person.tags }
+		] }
+	}
+}

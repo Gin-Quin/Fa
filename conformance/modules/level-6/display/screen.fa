@@ -2,15 +2,23 @@ use { Element } = std.ui
 
 use { trace } = folder
 
+-- a click on the button with this text, or a text written in a field
+type Action = String | { field: Integer, text: String }
+
 export namespace = {
-	-- displays the element, clicks on the buttons with these texts, then ends the display
-	async function show = (name: String, element: Element, clicks: Array<String>): Void => {
+	-- displays the element, does these actions, then ends the display
+	async function show = (name: String, element: Element, actions: Array<Action>): Void => {
 		console.log("== {name}")
 		let display = start trace.render(element)
 		await rest()
-		for text in clicks {
-			console.log("-- {text}")
-			trace.events.click(text)
+		for action in actions {
+			if action is String {
+				console.log("-- {action}")
+				trace.events.click(action)
+			} else {
+				console.log("-- {action.field} = {action.text}")
+				trace.events.write(action.field, action.text)
+			}
 			await rest()
 		}
 		console.log("-- end")

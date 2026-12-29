@@ -1,0 +1,8 @@
+-- Only one renderer displays the components of a program.
+use { first, second } = folder
+use { Text } = std.ui
+
+export async function = () => {
+	await first.render(Text { value = "a" })
+	await second.render(Text { value = "b" })
+}

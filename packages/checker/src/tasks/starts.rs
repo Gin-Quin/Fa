@@ -375,7 +375,7 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 			let is_derived = matches!(argument.kind, ExpressionKind::Local(local)
-				if body.local(local)?.kind == LocalKind::Derived);
+				if body.local(local)?.kind.is_derived());
 			if !argument.is_settled()
 				|| is_derived
 				|| !self.is_copied(argument.value_type)
@@ -428,7 +428,7 @@ impl<'tree> Checker<'tree> {
 					// The task computes a derived value again when it reads it.
 					let is_derived = !task.is_detached
 						&& matches!(capture.kind, ExpressionKind::Local(local)
-							if body.local(local)?.kind == LocalKind::Derived);
+							if body.local(local)?.kind.is_derived());
 					if !is_derived && matches!(capture.value_type, Type::Function(_)) {
 						self.bind_operand(body, (capture, None, false), steps, task)?;
 					}

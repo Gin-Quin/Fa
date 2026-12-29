@@ -7,10 +7,8 @@ use std::collections::HashSet;
 use fa_parser::{Name, SourceSpan};
 
 use super::{FunctionEntry, ResultState, Signature};
-use crate::check::{Checker, checked_body};
-use crate::checked::{
-	Callee, Expression, ExpressionKind, FunctionId, FunctionType, LocalId, Statement, Type,
-};
+use crate::check::Checker;
+use crate::checked::{Callee, ExpressionKind, FunctionId, LocalId, Statement, Type};
 use crate::codes;
 use crate::components::{Instance, Rendering};
 use crate::contracts::Contract;
@@ -19,6 +17,10 @@ use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
 use crate::values::{BlockValue, CallFact, Value, Wants};
+
+/// What an instance keeps of the value of a property.
+pub(crate) type Kept<'a, 'tree> =
+	&'a mut dyn FnMut(&mut Checker<'tree>, &mut Body<'tree>, &Body<'tree>, Value) -> Option<Value>;
 
 impl<'tree> Checker<'tree> {
 	/// The function that creates an instance of the component for this renderer.
@@ -235,17 +237,20 @@ impl<'tree> Checker<'tree> {
 		for index in self.ordered_declarations(statements) {
 			is_valid &= match syntax::view(self.tree, index) {
 				View::Render(_) => true,
-				View::Property { name, .. } => {
-					let property = self.property_statement(
-						body,
-						instance,
-						(properties, name),
-						|_, _, value| Some(value),
-					);
+				View::Property {
+					name, is_mutable, ..
+				} => {
+					let property = (properties, name);
 					properties += 1;
-					let is_known = property.is_some();
-					block.block.statements.extend(property);
-					is_known
+					let declared = match is_mutable {
+						true => self.mutable_property(body, instance, property, &mut block),
+						false => self
+							.property_statement(body, instance, property, &mut |_, _, _, value| {
+								Some(value)
+							})
+							.map(|property| block.push(property)),
+					};
+					declared.is_some()
 				}
 				View::Function { .. }
 				| View::Declaration { .. }
@@ -327,45 +332,119 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// A property is a derived value, which the element computes. `kept` gives what the
-	/// instance keeps of it.
+	/// instance keeps of it, in the code of this value.
 	pub(crate) fn property_statement(
 		&mut self,
 		body: &mut Body<'tree>,
 		instance: Instance,
 		(position, name): (usize, Name),
-		kept: impl FnOnce(&mut Self, &mut Body<'tree>, Value) -> Option<Value>,
+		kept: Kept<'_, 'tree>,
 	) -> Option<Statement> {
-		let source = LocalId(0);
 		let span = name.span();
-		let mut compute = Body::new(ReturnRule::Derived);
-		let given = self.environment(&mut compute, body, source)?;
-		let given = self.local_value(&mut compute, given, span)?;
-		let source = Value::new(ExpressionKind::Local(source), given.value_type(), span);
-		let element = match instance.rendering {
-			Rendering::Display => {
-				self.displayed_element(&mut compute, instance.component, given)?
-			}
-			_ => given,
-		};
-		let Type::Object(id) = element.value_type() else {
+		let compute = self.written_closure(
+			body,
+			(ReturnRule::Derived, "property", &[]),
+			span,
+			&mut |checker, body, outer| {
+				let element = checker.given_element(body, outer, instance, span)?;
+				let value = checker.element_property(body, element, position)?;
+				Some(kept(checker, body, outer, value)?.into_block())
+			},
+		)?;
+		let ExpressionKind::Closure(function, _) = compute.expression.kind else {
 			return None;
 		};
-		let property = self.field_at(element, id, position, span);
-		let value = self.read_property(&mut compute, property)?;
-		let value = kept(self, &mut compute, value)?;
-		let ty = value.value_type();
-		let checked = checked_body(compute, value.into_block().block)?;
-		let function = self.generated_function("property", span, 0, ty, checked);
-		let compute = Expression {
-			kind: ExpressionKind::Closure(function, vec![source.expression]),
-			value_type: self.add_signature(FunctionType::of_block(ty)),
-			span,
+		let Type::Function(id) = compute.value_type() else {
+			return None;
 		};
-		let derived = self.derived_property(compute, function, (name, ty));
+		let ty = self.types.function(id).result;
+		let derived = self.derived_property(compute.expression, function, (name, ty));
 		let local = self.declare(body, name, LocalKind::Derived, Some(ty))?;
 		// It is a field of the element too, which the code around the component can read.
 		body.mark_read(local);
 		Some(self.derive(body, local, derived))
+	}
+
+	/// A mutable property, with the function that writes it. With a default, the instance keeps a
+	/// value of its own for an element that gives no place.
+	pub(crate) fn mutable_property(
+		&mut self,
+		body: &mut Body<'tree>,
+		instance: Instance,
+		(position, name): (usize, Name),
+		block: &mut BlockValue,
+	) -> Option<()> {
+		let span = name.span();
+		let (setter, ty) = self.setter_of(instance.component, name)?;
+		let mut own = None;
+		if ty.may_be_none() {
+			let given = self.local_value(body, LocalId(0), span)?;
+			let element = self.present_element(body, instance, given)?;
+			let value = self.element_property(body, element, position)?;
+			let (local, declared) = self.own_value(body, value)?;
+			block.push(declared);
+			own = Some(local);
+		}
+		let property = self.property_statement(
+			body,
+			instance,
+			(position, name),
+			&mut |checker, body, outer, value| {
+				let Some(own) = own else {
+					return Some(value);
+				};
+				let element = checker.given_element(body, outer, instance, span)?;
+				let has_place = checker.has_place(body, element, setter)?;
+				let own = checker.captured(body, outer, own, span)?;
+				let ty = value.value_type();
+				Some(Value::choice(has_place, value, own, ty, span))
+			},
+		)?;
+		block.push(property);
+		let property = body.lookup(self.text(name))?;
+		body.locals[property.0 as usize].kind = LocalKind::Property;
+		let setter = self.instance_setter(body, instance, (name, property), own)?;
+		block.push(setter);
+		Some(())
+	}
+
+	/// The element of the instance, in a function that its code writes.
+	pub(crate) fn given_element(
+		&mut self,
+		body: &mut Body<'tree>,
+		outer: &Body<'tree>,
+		instance: Instance,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let given = self.captured(body, outer, LocalId(0), span)?;
+		self.present_element(body, instance, given)
+	}
+
+	/// An instance on the display receives a number, which gives its present element.
+	fn present_element(
+		&mut self,
+		body: &mut Body<'tree>,
+		instance: Instance,
+		given: Value,
+	) -> Option<Value> {
+		match instance.rendering {
+			Rendering::Display => self.displayed_element(body, instance.component, given),
+			_ => Some(given),
+		}
+	}
+
+	fn element_property(
+		&mut self,
+		body: &mut Body<'tree>,
+		element: Value,
+		position: usize,
+	) -> Option<Value> {
+		let Type::Object(id) = element.value_type() else {
+			return None;
+		};
+		let span = element.span();
+		let property = self.field_at(element, id, position, span);
+		self.read_property(body, property)
 	}
 
 	/// A call that creates an instance and gives what its renderer makes of it. Its handlers and

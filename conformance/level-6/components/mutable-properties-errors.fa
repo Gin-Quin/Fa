@@ -1,0 +1,79 @@
+-- A mutable property needs a place that can change, of the same type.
+use { html } = std
+use { Column, Text } = std.ui
+
+component Field = {
+	mutable property value: String
+
+	function rename = () => {
+		mutable use place = value -- error: REF004
+		place = "x"
+	}
+
+	render { Text { value } }
+}
+
+component Total = {
+	mutable property total: Integer
+
+	render { Text { value = "{total}" } }
+}
+
+component Slider = {
+	mutable property position: Integer = 2 -- error: CMP006
+}
+
+component Fixed = {
+	let text = "x"
+
+	render { Field { value = text } } -- error: REF021
+}
+
+component Computed = {
+	property given: String
+
+	derived text = "{given}!"
+
+	render { Field { value = text } } -- error: REF021
+}
+
+component Received = {
+	property given: String
+
+	render { Field { value = given } } -- error: REF021
+}
+
+component Literal = { render { Field { value = "x" } } } -- error: E-DECL-3
+
+component Missing = { render { Field {} } } -- error: E-OBJ-2
+
+component Items = {
+	state texts = ["a"]
+
+	render {
+		Column { children = [for text in texts { Field { value = text } }] } -- error: REF021
+	}
+}
+
+component Ranged = {
+	state total: Integer<min = 0, max = 9> = 3
+
+	render { Total { total } } -- error: E-NUM-14
+}
+
+component Loop = {
+	mutable property names: Array<String>
+
+	function double = () => {
+		for name in names { names.push(name) } -- error: E-LOOP-4
+	}
+
+	render { Text { value = names.join(" ") } }
+}
+
+function main = () => {
+	mutable name = "x"
+	console.log(html.render(Field { value = name })) -- error: REF021
+}
+
+main()

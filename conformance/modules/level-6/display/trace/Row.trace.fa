@@ -1,0 +1,12 @@
+export namespace = {
+	function create = (element: Integer) => console.log("{element} = Row")
+
+	function gap = (element: Integer, gap: Integer) => console.log("{element}.gap = {gap}")
+
+	function insert = (element: Integer, child: Integer, before: Integer?) =>
+		console.log("{element}: insert {child} before {before}")
+
+	function remove = (element: Integer, child: Integer) => console.log("{element}: remove {child}")
+
+	function destroy = (element: Integer) => console.log("destroy {element}")
+}

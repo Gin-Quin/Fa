@@ -1,0 +1,7 @@
+export namespace = {
+	function create = (element: Integer): Integer => element -- error: CMP005
+
+	function text = (_element: Integer, _text: String) => {}
+
+	function onClick = (_element: Integer, _onClick: (name: String) => Void) => {}
+}

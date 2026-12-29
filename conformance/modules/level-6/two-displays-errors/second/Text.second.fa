@@ -1,0 +1,7 @@
+export namespace = {
+	function create = (_element: Integer) => {}
+
+	function value = (_element: Integer, value: String) => console.log(value)
+
+	function fontWeight = (_element: Integer, _fontWeight: "normal" | "bold") => {}
+}

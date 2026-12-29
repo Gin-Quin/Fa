@@ -1,0 +1,131 @@
+use { Button, Column, Element, Row, Text } = std.ui
+
+type Todo = { id: Integer, title: String }
+
+component Line = {
+	property todo: Todo
+
+	state count = 0
+
+	watch {
+		console.log("line {todo.title} {count}")
+		() => console.log("no more line {todo.title}")
+	}
+
+	render { Button { text = "+{todo.id}", onClick = () => count += 1 } }
+}
+
+component Tab = {
+	property title: String
+
+	property children: Array<Element> = []
+
+	mount {
+		console.log("tab {title} opens")
+		() => console.log("tab {title} closes")
+	}
+
+	render { Column { children } }
+}
+
+component Tabs = {
+	property header: Element
+
+	property children: Array<Tab>
+
+	state selected = 0
+
+	render {
+		Column { children = [
+			header
+			Row { children = [
+				for tab, index in children {
+					Button { text = "tab {tab.title}", onClick = () => selected = index }
+				}
+			] }
+			for tab, index in children { if index == selected { tab } }
+			...children.map((tab) => Text { value = "copy of {tab.title}" })
+		] }
+	}
+}
+
+component Closing = {
+	property onClose: () => Void
+
+	mount {
+		console.log("closing")
+		() => console.log("closed by its parent")
+	}
+
+	render { Button { text = "close", onClick = onClose } }
+}
+
+component Loader = {
+	property isLoading: Boolean
+
+	property done: () => Void
+
+	render {
+		if isLoading { Closing { onClose = done } } else { Text { value = "loaded" } }
+	}
+}
+
+component Brief = {
+	property leave: () => Void
+
+	mount {
+		console.log("leaves at once")
+		leave()
+	}
+
+	render { Text { value = "never seen for long" } }
+}
+
+export component = {
+	state todos: Array<Todo> = [
+		{ id = 1, title = "one" }
+		{ id = 2, title = "two" }
+		{ id = 3, title = "three" }
+	]
+
+	state isLoading = false
+
+	state isDouble = false
+
+	state words: Set<String> = ["x", "y"]
+
+	state isLeaving = false
+
+	function first = () => todos = todos.filter((todo) => todo.id != 1)
+
+	function lastFirst = () => {
+		let last = todos.pop()
+		if last != none { todos.insert(0, last) }
+	}
+
+	function swap = () => words = if words.includes("x") { ["y", "z"] } else { ["x", "y"] }
+
+	let shared = Text { value = if isDouble { "2" } else { "1" } }
+
+	render {
+		Column { children = [
+			for (_id, todo) in todos.keyedBy((todo) => todo.id) { Line { todo } }
+			for word in words { Text { value = word } }
+			shared
+			if isDouble { shared }
+			Tabs { header = Text { value = "Tabs of {todos.length}" }, children = [
+				Tab { title = "one", children = [Text { value = "in one" }] }
+				Tab { title = "two", children = [Text { value = "in two {todos.length}" }] }
+			] }
+			Loader { isLoading, done = () => isLoading = false }
+			if isLeaving { Brief { leave = () => isLeaving = false } }
+			Button { text = "first", onClick = first }
+			Button { text = "last first", onClick = lastFirst }
+			Button { text = "drop", onClick = () => do { todos.pop() } }
+			Button { text = "swap", onClick = swap }
+			Button { text = "loading", onClick = () => isLoading = true }
+			Button { text = "double", onClick = () => isDouble = not isDouble }
+			Button { text = "self", onClick = () => isLeaving = true }
+		] }
+	}
+}

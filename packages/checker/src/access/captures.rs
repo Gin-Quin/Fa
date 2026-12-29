@@ -16,7 +16,7 @@ use crate::facts::Side;
 use crate::field_facts::FieldChange;
 use crate::iteration::{overlaps, place};
 use crate::references::{Change, detach};
-use crate::scopes::{Body, LocalKind};
+use crate::scopes::Body;
 use crate::values::Value;
 
 #[derive(Clone, PartialEq)]
@@ -307,7 +307,7 @@ impl Checker<'_> {
 				self.error(codes::LENT_VALUE_KEPT, message, span);
 				continue;
 			}
-			let message = if state.kind == LocalKind::Derived {
+			let message = if state.kind.is_derived() {
 				format!(
 					"{function} is kept as a value, and can last longer than the `derived` value `{name}` that it reads. Declare `let value = {name}` before it, and read `value`"
 				)

@@ -55,13 +55,8 @@ struct Destination<'list, Append> {
 
 impl<'tree> Checker<'tree> {
 	/// Say how many times the `for` of a list literal adds its items, before its first round.
-	pub(crate) fn count_rounds(
-		&mut self,
-		body: &mut Body<'tree>,
-		source: &syntax::For,
-		count: &Count,
-	) {
-		let key = self.round_key(source, count);
+	pub(crate) fn count_rounds(&mut self, body: &mut Body<'tree>, count: &Count) {
+		let key = self.round_key(count);
 		let counter = &count.counter;
 		let start = body.facts.read(counter.local).map(|start| start.interval);
 		let mut rounds = match (&*counter.range, start, counter.end) {
@@ -85,7 +80,7 @@ impl<'tree> Checker<'tree> {
 
 	/// The way the collection identifies its items: the key of a map, the value of a set, the
 	/// position in an array. An element has a key of its own.
-	fn round_key(&mut self, source: &syntax::For, count: &Count) -> Option<Expression> {
+	fn round_key(&mut self, count: &Count) -> Option<Expression> {
 		self.components.display?;
 		let position = Value::new(
 			ExpressionKind::Local(count.counter.local),
@@ -93,7 +88,7 @@ impl<'tree> Checker<'tree> {
 			count.counter.range.span(),
 		);
 		let key = match &count.item {
-			Some(item) => self.item_key(source, item).unwrap_or(position),
+			Some(item) => self.item_key(item).unwrap_or(position),
 			None => position,
 		};
 		let site = format!("{:x}:", self.generated_identity());
@@ -107,18 +102,13 @@ impl<'tree> Checker<'tree> {
 		Some(Value::new(text, Type::String, span).expression)
 	}
 
-	fn item_key(&self, source: &syntax::For, item: &Value) -> Option<Value> {
+	fn item_key(&self, item: &Value) -> Option<Value> {
 		let ExpressionKind::Index { array, .. } = &item.expression.kind else {
 			return None;
 		};
-		let is_keyed = syntax::called_method(self.tree, source.iterable)
-			.is_some_and(|method| self.text(method) == "keyedBy");
 		match (array.value_type, item.value_type()) {
 			(Type::Table(id), _) if !id.is_map() => Some(item.clone()),
 			(Type::Table(_), Type::Object(pair)) => {
-				Some(self.field_at(item.clone(), pair, 0, item.span()))
-			}
-			(_, Type::Object(pair)) if is_keyed => {
 				Some(self.field_at(item.clone(), pair, 0, item.span()))
 			}
 			(_, Type::Object(element)) if self.types.is_element(item.value_type()) => {

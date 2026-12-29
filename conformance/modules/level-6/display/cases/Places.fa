@@ -1,0 +1,91 @@
+use { Button, Column, Text } = std.ui
+use { TextInput } = folder
+
+type Row = { name: String, count: Integer }
+
+type User = { name: String, age: Integer }
+
+function double = (rows: Array<Row>) mutates rows => do {
+	for row in copy rows { rows.push(row) }
+}
+
+component Rows = {
+	mutable property rows: Array<Row>
+
+	property before: () => Void
+
+	mutable property totals: Map<String, Integer>
+
+	function change = () => {
+		double(rows)
+		if rows.length > 0 { rows[0].name = "first" }
+		if rows.length > 0 { rows[0] .= { count = 5, name = "zero" } }
+		totals["a"] = rows.length
+		totals["b"] = (totals.get("b") ?? 0) + 1
+		console.log("rows {rows} {totals}")
+	}
+
+	function late = () => {
+		let taken = rows.pop()
+		if taken != none { rows.push(taken) }
+		before()
+		rows.push({ name = "late", count = rows.length })
+		if rows.pop() != none { console.log("popped, {rows.length} left") }
+	}
+
+	render {
+		Column { children = [
+			Button { text = "change", onClick = change }
+			Button { text = "late", onClick = late }
+		] }
+	}
+}
+
+component Counter = {
+	mutable property count: Integer = 3
+
+	property label: String
+
+	watch { console.log("{label} counts {count}") }
+
+	render { Button { text = label, onClick = () => count += 1 } }
+}
+
+component Person = {
+	mutable property user: User?
+
+	function birthday = () => {
+		if user != none { user.age += 1 }
+	}
+
+	function leave = () => user = none
+
+	render {
+		Column { children = [
+			Text { value = if user != none { "{user.name} {user.age}" } else { "nobody" } }
+			Button { text = "birthday", onClick = birthday }
+			Button { text = "leave", onClick = leave }
+		] }
+	}
+}
+
+state shared = 1
+
+export component = {
+	state rows: Array<Row> = [{ name = "a", count = 1 }]
+
+	state totals: Map<String, Integer> = []
+
+	state user: User? = { name = "Ada", age = 36 }
+
+	watch { console.log("rows {rows} totals {totals} shared {shared}") }
+
+	render {
+		Column { children = [
+			Rows { rows, totals, before = () => rows = [] }
+			Counter { label = "own" }
+			Counter { label = "given", count = shared }
+			Person { user }
+		] }
+	}
+}

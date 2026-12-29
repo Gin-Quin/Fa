@@ -186,7 +186,7 @@ impl<'tree> Checker<'tree> {
 				"a default or a module value is computed without waiting. Call the function without `await`"
 			}
 			ReturnRule::Watch => {
-				"a `watch` block can't wait. Start a task inside it, with `start do { … }`"
+				"a `watch` or a `mount` block can't wait. Start a task inside it, with `start do { … }`"
 			}
 			ReturnRule::Derived => {
 				"a `derived` value can't wait. Let a task change a `state` value"

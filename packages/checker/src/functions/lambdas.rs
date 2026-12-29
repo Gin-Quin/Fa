@@ -152,7 +152,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let known = declaration.function.take();
-		let is_property = declaration.is_property;
+		let is_property = declaration.property.is_some();
+		let writes_place = declaration.property == Some(super::PropertyCode::Writes);
 		let mut signature = match is_property {
 			true => syntax::Signature::of_body(index),
 			false => self.arrow_signature(index)?,
@@ -211,6 +212,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let state = result.map_or(ResultState::Pending, ResultState::Known);
 		body.return_rule = match (syntax::view(self.tree, index), result) {
+			_ if writes_place => ReturnRule::Written(Type::Void),
 			_ if is_property => ReturnRule::Property,
 			(syntax::View::Watch | syntax::View::Mount, _) => ReturnRule::Watch,
 			(syntax::View::Declaration { .. }, _) => ReturnRule::Derived,
@@ -359,7 +361,10 @@ impl<'tree> Checker<'tree> {
 		};
 		let (bindings, block) = within(outer, &mut body, |body| {
 			let bindings = self.parameter_bindings(body, signature.parameters, &defaults)?;
-			let block = statements::function_body(self, body, signature.body, wants);
+			let block = match writes_place {
+				true => statements::place_written(self, body, signature.body, LocalId(0)),
+				false => statements::function_body(self, body, signature.body, wants),
+			};
 			Some((bindings, block))
 		})?;
 		let recursive = own.filter(|id| body.locals[id.0 as usize].is_read);
@@ -796,11 +801,12 @@ impl<'tree> Checker<'tree> {
 	pub(crate) fn written_closure(
 		&mut self,
 		outer: &mut Body<'tree>,
-		(rule, label): (ReturnRule, &str),
+		(rule, label, parameters): (ReturnRule, &str, &[Type]),
 		span: SourceSpan,
 		code: crate::components::Written<'_, 'tree>,
 	) -> Option<Value> {
 		let mut body = Body::new(rule);
+		body.receive(parameters, span)?;
 		body.access.infer = true;
 		let mut block = code(self, &mut body, outer)?;
 		let mut result = block.value_type;
@@ -812,8 +818,12 @@ impl<'tree> Checker<'tree> {
 		let captures = captures(&body, outer, true, span);
 		self.follow_captures(&body, outer);
 		let checked = checked_body(body, block.block)?;
-		let function = self.generated_function(label, span, 0, result, checked);
-		let ty = self.add_signature(FunctionType::of_block(result));
+		let function = self.generated_function(label, span, parameters.len(), result, checked);
+		let ty = self.add_signature(FunctionType {
+			names: vec![Name::default(); parameters.len()],
+			parameters: parameters.to_vec(),
+			..FunctionType::of_block(result)
+		});
 		let kind = ExpressionKind::Closure(function, captures);
 		Some(Value::new(kind, ty, span))
 	}

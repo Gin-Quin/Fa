@@ -954,8 +954,15 @@ impl<'tree> Checker<'tree> {
 			Some((position, field_type)) => {
 				literal.positions.push(position);
 				if literal.component.is_some() {
-					let value = self.property_value(body, value, field_type)?;
-					return Some((position, value));
+					let computed = self.property_value(body, value, field_type)?;
+					let setter =
+						Field::find(literal.known(), &crate::components::setter_name(text));
+					if let Some((setter, ty)) = setter.map(|(at, field)| (at, field.value_type)) {
+						let set = self.property_setter(body, value, (text, ty))?;
+						literal.positions.push(setter);
+						literal.give_value(setter, set);
+					}
+					return Some((position, computed));
 				}
 				let wants = Wants::Type(written.flatten().unwrap_or(field_type));
 				let checked = self.value(body, value, wants)?;
@@ -991,6 +998,14 @@ impl<'tree> Checker<'tree> {
 			let value = if let Some(component) = literal.component {
 				if let Some(key) = self.written_key(&field, span) {
 					literal.give_value(position, key);
+					continue;
+				}
+				if crate::components::is_setter(&field.name) {
+					let none = Value::new(ExpressionKind::None, Type::None, span);
+					if field.value_type.may_be_none() {
+						literal
+							.give_value(position, self.record_store(body, none, field.value_type)?);
+					}
 					continue;
 				}
 				match self.property_default(component, position, field.value_type)? {

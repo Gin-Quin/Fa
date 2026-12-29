@@ -1,0 +1,4 @@
+-- The keys are compared, and only an array has `keyedBy`.
+let functions = [1, 2].keyedBy((item) => () => item) -- error: CL020
+let words: Set<String> = ["a"]
+let keyed = words.keyedBy((word: String) => word) -- error: E-OBJ-5

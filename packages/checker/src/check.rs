@@ -1461,7 +1461,7 @@ pub(crate) fn checked_local(body: &Body<'_>, id: LocalId) -> Option<Local> {
 		item_of: state.item_of,
 		is_lasting: state.capture_from.is_none() && body.is_lasting(id),
 		is_state: state.kind == LocalKind::State,
-		is_derived: state.kind == LocalKind::Derived,
+		is_derived: state.kind.is_derived(),
 		is_followed: state.is_followed && state.capture_from.is_some() && !state.is_snapshot,
 		value_type: match (access.views.get(&id), body.derived.get(&id)) {
 			(Some(view), _) => view.storage,

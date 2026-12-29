@@ -37,17 +37,24 @@ pub enum LocalKind {
 	State,
 	/// Computed again after a change of what it reads.
 	Derived,
+	/// A derived value that the code can change: a mutable property.
+	Property,
 	/// The binding needs either access from the declaring file or a mutation effect.
 	ReadOnlyModule(Name),
 }
 
 impl LocalKind {
 	pub(crate) fn is_mutable(self) -> bool {
-		matches!(self, Self::Mutable | Self::State)
+		matches!(self, Self::Mutable | Self::State | Self::Property)
+	}
+
+	/// Whether something else computes the value.
+	pub(crate) fn is_derived(self) -> bool {
+		matches!(self, Self::Derived | Self::Property)
 	}
 
 	pub(crate) fn is_reactive(self) -> bool {
-		matches!(self, Self::State | Self::Derived)
+		matches!(self, Self::State | Self::Derived | Self::Property)
 	}
 }
 
@@ -265,6 +272,12 @@ pub struct Body<'tree> {
 	pub started_functions: Vec<(LocalId, SourceSpan)>,
 	/// What each `derived` value of the body reads.
 	pub(crate) derived: BTreeMap<LocalId, Rc<Derivation>>,
+	/// The functions that write the mutable properties.
+	pub(crate) setters: HashMap<LocalId, LocalId>,
+	/// The mutable properties that the code in progress has changed.
+	pub(crate) changed_properties: Vec<LocalId>,
+	/// The one whose place receives its value.
+	pub(crate) set_property: Option<LocalId>,
 	/// The functions captured by each local function.
 	pub captured_functions: HashMap<LocalId, Vec<LocalId>>,
 	pub literal_parts: LiteralParts,
@@ -349,6 +362,9 @@ impl<'tree> Body<'tree> {
 			closures: HashMap::default(),
 			started_functions: Vec::new(),
 			derived: BTreeMap::new(),
+			setters: HashMap::default(),
+			changed_properties: Vec::new(),
+			set_property: None,
 			captured_functions: HashMap::default(),
 			literal_parts: LiteralParts::default(),
 			literal_tests: Vec::new(),
@@ -554,6 +570,15 @@ impl<'tree> Body<'tree> {
 			.ok()?;
 		self.mark_read(local);
 		Some(local)
+	}
+
+	/// Declares the parameters of a function that the compiler writes.
+	pub(crate) fn receive(&mut self, parameters: &[Type], span: SourceSpan) -> Option<()> {
+		for &parameter in parameters {
+			let local = self.declare("", span, LocalKind::Parameter, Some(parameter));
+			self.mark_read(local.ok()?);
+		}
+		Some(())
 	}
 
 	/// A local with the name of a function, which still designates the function itself.

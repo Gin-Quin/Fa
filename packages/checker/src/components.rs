@@ -10,17 +10,19 @@ use crate::checked::{
 	ExpressionKind, Field, FieldMode, FunctionId, FunctionType, ObjectOrigin, Type,
 };
 use crate::codes;
-use crate::functions::{DefaultArgument, LocalDeclaration};
+use crate::functions::{DefaultArgument, LocalDeclaration, PropertyCode};
 use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::Value;
 
 mod display;
+mod mutable;
 mod places;
 mod primitives;
 mod renderers;
 
 pub(crate) use display::Written;
+pub(crate) use mutable::{is_setter, setter_name};
 pub(crate) use renderers::Renderer;
 
 /// The components of the program.
@@ -79,6 +81,7 @@ impl<'tree> Checker<'tree> {
 			false => Vec::new(),
 		};
 		let mut defaults = Vec::new();
+		let mut setters = Vec::new();
 		let mut is_valid = true;
 		for &statement in statements {
 			let View::Property {
@@ -97,21 +100,23 @@ impl<'tree> Checker<'tree> {
 				is_valid = false;
 				continue;
 			}
-			if is_mutable {
-				self.later(syntax::later("a `mutable property`", 6), name.span());
-			}
 			let written = self.written_type(type_expression, false);
-			let Some(written) = written.filter(|_| !is_mutable && self.valid_name(name)) else {
+			let Some(written) = written.filter(|_| self.valid_name(name)) else {
 				is_valid = false;
 				continue;
 			};
 			let value_type = self.received_type(written);
+			if is_mutable {
+				setters.push(self.setter_field(text, value_type, default.is_some()));
+			}
 			fields.push(Field {
 				mode: FieldMode::Readonly,
 				..Field::new(text.to_owned(), self.property_type(value_type))
 			});
 			defaults.push(default);
 		}
+		defaults.resize(defaults.len() + setters.len(), None);
+		fields.append(&mut setters);
 		self.components.defaults.insert(position, defaults);
 		if self.components.display.is_some() && !self.is_any_element(position) {
 			fields.push(self.element_key());
@@ -179,7 +184,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let expected = self.types.function(id).clone();
 		let mut declaration = LocalDeclaration {
-			is_property: true,
+			property: Some(PropertyCode::Computes),
 			..LocalDeclaration::default()
 		};
 		let known = self.diagnostics.len();

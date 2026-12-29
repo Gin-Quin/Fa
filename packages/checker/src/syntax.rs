@@ -569,17 +569,6 @@ pub fn lambda_names(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 	signature.parameters.iter().flat_map(names).collect()
 }
 
-/// The method that a call names: `keyedBy` in `rows.keyedBy(…)`.
-pub fn called_method(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
-	let View::Call { callee, .. } = view(tree, index) else {
-		return None;
-	};
-	let View::Access(operands) = view(tree, callee) else {
-		return None;
-	};
-	identifier(tree, *operands.last()?)
-}
-
 /// The expression inside any number of parentheses.
 pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 	while let Node::Group { expression } = node(tree, index) {

@@ -443,7 +443,7 @@ impl<'tree> Checker<'tree> {
 						return self.delete_where(body, value.as_ref().clone(), arguments, span);
 					}
 					(Type::Array(_) | Type::Table(_), name)
-						if let Some(method) = Traversal::named(name) =>
+						if let Some(method) = Traversal::named(value.value_type(), name) =>
 					{
 						return self.traverse_collection(
 							body,
@@ -712,7 +712,7 @@ fn method_name(receiver: Type, name: &str) -> bool {
 				)
 		}
 		Type::Array(_) => {
-			Traversal::named(name).is_some()
+			Traversal::named(receiver, name).is_some()
 				|| Change::named(name).is_some()
 				|| matches!(
 					name,

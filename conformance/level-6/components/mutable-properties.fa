@@ -1,0 +1,46 @@
+-- A mutable property reads and writes a place of the code that gives it.
+use { html } = std
+use { Column, Text } = std.ui
+
+component Counter = {
+	mutable property count: Integer = 10
+
+	property label: String
+
+	watch { console.log("{label}: {count}") }
+
+	render { Text { value = "{label} {count}" } }
+}
+
+component Adder = {
+	mutable property names: Array<String>
+
+	watch { names.push("Bob") }
+
+	render { Text { value = names.join(", ") } }
+}
+
+state total = 3
+
+component Page = {
+	state names = ["Ada"]
+
+	render {
+		Column { children = [
+			Counter { label = "own" }
+			Counter { label = "given", count = total }
+			Adder { names }
+			Text { value = names.join(", ") }
+		] }
+	}
+}
+
+console.log(html.render(Page {}))
+console.log(plain())
+
+function plain = () => html.render(Counter { label = "alone" })
+-- prints: own: 10
+-- prints: given: 3
+-- prints: <div style="display: flex; flex-direction: column; gap: 0px"><span>own 10</span><span>given 3</span><span>Ada, Bob</span><span>Ada, Bob</span></div>
+-- prints: alone: 10
+-- prints: <span>alone 10</span>

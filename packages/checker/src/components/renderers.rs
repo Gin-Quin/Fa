@@ -236,10 +236,7 @@ impl<'tree> Checker<'tree> {
 		let span = element.span();
 		let mut body = Body::new(ReturnRule::Property);
 		let parameters = self.types.function(id).parameters.clone();
-		for &parameter in &parameters {
-			let local = body.declare("", span, LocalKind::Parameter, Some(parameter));
-			body.mark_read(local.ok()?);
-		}
+		body.receive(&parameters, span)?;
 		let kept = body
 			.declare("", span, LocalKind::Parameter, Some(element.value_type()))
 			.ok()?;

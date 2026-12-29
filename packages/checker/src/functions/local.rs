@@ -47,7 +47,15 @@ pub(crate) struct LocalDeclaration {
 	/// seeing what its cleanup function changes.
 	pub ends_seen: bool,
 	/// The expression that an element gives to a property, or the default of this one.
-	pub is_property: bool,
+	pub property: Option<PropertyCode>,
+}
+
+/// What the code of a property does with its expression.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PropertyCode {
+	Computes,
+	/// The expression is a place, which receives the parameter.
+	Writes,
 }
 
 impl LocalFunction {

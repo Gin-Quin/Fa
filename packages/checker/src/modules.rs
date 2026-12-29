@@ -620,9 +620,12 @@ impl<'tree> Checker<'tree> {
 					continue;
 				}
 				View::Watch if module => {
-					let name = syntax::watch(self.tree, index);
-					self.modules.owners.insert(name, self.modules.current);
-					self.globals.register(name, index, LocalKind::Let, true);
+					// The entry starts its own blocks, among its statements.
+					if self.modules.source().kind.is_module() {
+						let name = syntax::watch(self.tree, index);
+						self.modules.owners.insert(name, self.modules.current);
+						self.globals.register(name, index, LocalKind::Let, true);
+					}
 					continue;
 				}
 				// Only the entry's top-level statements are visited again.

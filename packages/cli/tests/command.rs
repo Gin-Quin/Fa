@@ -463,6 +463,23 @@ fn a_package_is_checked_for_the_first_target_that_it_names() {
 }
 
 #[test]
+fn the_blocks_of_the_entry_file_of_an_application_run_once() {
+	for function in ["function", "async function"] {
+		let main = format!(
+			"state isOpen = true\n\nwatch {{ console.log(\"open {{isOpen}}\") }}\n\n\
+			 export {function} = () => {{\n\tconsole.log(\"run\")\n}}\n"
+		);
+		let configuration = "export = { name = \"shop\" }\n";
+		let files = [
+			("package.fa", configuration),
+			("application/main.fa", &main),
+		];
+		let folder = folder("entry-blocks", &files);
+		assert_eq!(fa(&folder, &["run"]), outcome(0, "open true\nrun\n", ""));
+	}
+}
+
+#[test]
 fn the_native_target_gives_an_executable() {
 	let folder = folder(
 		"native",

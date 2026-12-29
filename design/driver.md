@@ -117,7 +117,7 @@ The [documentation](../documentation/architecture/overview.md#command-line) spec
 
 | Command | Current behavior |
 | --- | --- |
-| `fa check [<file.fa> \| <package>]` | Writes diagnostics to standard error. A package check includes all library and application modules, scripts and tests, regardless of `test.include`. An explicit configuration path checks that configuration. The target is the first that the package names among `web`, `bun` and `native`, and `web` for a standalone file. |
+| `fa check [<file.fa> \| <package>]` | Writes diagnostics to standard error. A package check includes all library and application modules, scripts and tests, regardless of `test.include`. An explicit configuration path checks that configuration. The target is the first that the package names among `web`, `bun` and `native`, and what the file needs without a package: `web` when it exports a component, `bun` otherwise. |
 | `fa test [<package> \| <file.test.fa>...]` | Discovers package tests or runs the named files. Outside a project the default is the current directory in file name order. |
 | `fa run [<package> \| <file.fa>] [args...]` | Runs one selected application, standalone file or script. Options precede the selector. The command drops a single `--` immediately after it and forwards the remaining arguments, decoding invalid UTF-8 lossily. |
 | `fa build [<package> \| <file.fa>] [--output=<directory>]` | Writes `bun/main.js` under the configured output for an application or `bun/<name>.js` under `build` beside an explicit file. For the native target, writes the optimized executable `native/<package>` or `native/<name>`. For a page, writes `web/index.html` and `web/index.js`, or `web/<name>.html` and `web/<name>.js`. |

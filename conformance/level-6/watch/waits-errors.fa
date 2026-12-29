@@ -1,0 +1,10 @@
+-- An observer can't wait: a block starts a task, and a derived value reads what a task changed.
+async function load = (): Integer => 1
+state count = 0
+watch { console.log(count, await load()) } -- error: CONC014
+derived first = await load()               -- error: CONC014
+function show = () => {
+	derived second = await load()               -- error: CONC014
+	watch { console.log(second, await load()) } -- error: CONC014
+}
+show()

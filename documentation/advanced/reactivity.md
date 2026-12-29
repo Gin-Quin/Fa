@@ -181,7 +181,7 @@ watch {
 
 Like every escaping closure, the cleanup function captures `channelName` by copy: it leaves the channel that was joined, even after `channelName` has changed. This holds for the reactive values declared at the top of a file too. A collection is never copied without a word in the code ([`MEM004`](/advanced/memory-management#explicit-copy)): copy what the cleanup needs in the block, `let previous = copy names`. A `mutable` value declared at the top of a file is read as it is when the cleanup runs.
 
-The end of a scope runs a cleanup function without a word in the code. So a cleanup function can change a module-level value only when its block is a statement of the top level, which ends with the program.
+The end of a scope runs a cleanup function without a word in the code. So a cleanup function can change a module-level value only when its block is a statement of the top level, which ends with the program. A change of a `state` value written in the cleanup function would change its copy (`REF021`): write it in a function of the top level, which the cleanup calls.
 
 ### Lifetime
 

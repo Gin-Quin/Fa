@@ -1324,10 +1324,12 @@ impl<'tree> Checker<'tree> {
 		self.escaping_writes(body);
 		self.kept_functions(body);
 		for local in body.unused() {
-			let message = format!(
-				"`{}` is never used: remove it, or start its name with `_`",
-				local.name
-			);
+			let holds = |ty| self.types.holds_subscription(ty);
+			let advice = match local.value_type.is_some_and(holds) {
+				true => "start its name with `_`. The `watch` block runs as long as it exists",
+				false => "remove it, or start its name with `_`",
+			};
+			let message = format!("`{}` is never used: {advice}", local.name);
 			self.warning(codes::UNUSED_VALUE, message, local.name_span);
 		}
 	}

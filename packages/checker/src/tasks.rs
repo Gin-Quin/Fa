@@ -184,6 +184,12 @@ impl<'tree> Checker<'tree> {
 			ReturnRule::Initializer | ReturnRule::FieldDefault => {
 				"a default or a module value is computed without waiting. Call the function without `await`"
 			}
+			ReturnRule::Watch => {
+				"a `watch` block can't wait. Start a task inside it, with `start do { … }`"
+			}
+			ReturnRule::Derived => {
+				"a `derived` value can't wait. Let a task change a `state` value"
+			}
 			_ => "write `async` before this function, or call without `await` to keep the thread",
 		};
 		let message = format!("`await` needs an async function: {advice}");

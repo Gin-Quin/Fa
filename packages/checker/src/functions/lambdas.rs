@@ -420,7 +420,9 @@ impl<'tree> Checker<'tree> {
 			.map(|state| state.direct_function)
 			.collect();
 		let writes = Captures::outward(&body, outer);
-		if escapes {
+		if ends_watch.is_some() {
+			self.reject_cleanup_writes(outer, &writes);
+		} else if escapes {
 			self.reject_captured_writes(&writes);
 		}
 		match ends_watch {

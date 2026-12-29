@@ -806,7 +806,12 @@ fn resolve_contextual_keywords(tokens: &mut [Token]) {
 			tokens[index + 1].kind = TokenKind::Identifier;
 			continue;
 		}
-		if !is_exported && !declares_a_name {
+		// `state { a } = b` can't be written: the declaration says it better than an assignment
+		let begins_a_line = index == 0 || tokens[index - 1].kind == TokenKind::Stop;
+		let declares_a_pattern = matches!(kind, TokenKind::State | TokenKind::Derived)
+			&& begins_a_line
+			&& (tokens.get(index + 1)).is_some_and(|token| token.kind == TokenKind::BracesOpen);
+		if !is_exported && !declares_a_name && !declares_a_pattern {
 			tokens[index].kind = TokenKind::Identifier;
 		}
 	}

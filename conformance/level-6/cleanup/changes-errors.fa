@@ -1,0 +1,25 @@
+-- A cleanup function has its own copies of the reactive values, so an assignment would change
+-- nothing outside. A function that it calls can change them.
+state query = "a"
+state isSearching = false
+function stopSearch = () mutates isSearching => {
+	isSearching = false
+}
+watch {
+	console.log("search {query}")
+
+	() => { isSearching = false } -- error: REF021
+}
+watch {
+	console.log("search {query} {isSearching}")
+
+	() => stopSearch()
+}
+function follow = (): Subscription => {
+	state count = 0
+	watch {
+		console.log("a value of the function")
+
+		() => { count = 2 } -- error: REF021
+	}
+}

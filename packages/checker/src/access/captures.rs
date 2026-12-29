@@ -178,6 +178,24 @@ impl Checker<'_> {
 		}
 	}
 
+	/// A cleanup function has copies of the values that its block follows.
+	pub(crate) fn reject_cleanup_writes(&mut self, outer: &Body, writes: &[Write]) {
+		for write in writes {
+			let Some(state) = outer.local(write.source) else {
+				continue;
+			};
+			let advice = match outer.is_module(write.source) {
+				true => ". Change it in a function of the top level, which the cleanup calls",
+				false => "",
+			};
+			let message = format!(
+				"The cleanup function has its own copy of `{}`, so this change would be lost{advice}",
+				self.written_name(state)
+			);
+			self.error(codes::CAPTURE_WRITE, message, write.span);
+		}
+	}
+
 	fn escape_error(&mut self, span: SourceSpan) {
 		self.error(
 			codes::CAPTURE_WRITE,

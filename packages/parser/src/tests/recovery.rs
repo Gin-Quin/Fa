@@ -425,8 +425,14 @@ fn use_needs_a_value() {
 }
 
 #[test]
-fn static_value_cannot_be_destructured() {
+fn some_declarations_have_no_pattern() {
 	assert_error_message("static { a } = b", "A `static` value can't be destructured");
+	assert_error_message("state { a } = b", "A `state` value can't be destructured");
+	assert_error_message(
+		"derived { a } = b",
+		"A `derived` value can't be destructured",
+	);
+	assert_statement("if state { a() }", "if state {\n\ta()\n}");
 }
 
 #[test]

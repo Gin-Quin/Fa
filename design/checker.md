@@ -2059,7 +2059,7 @@ A cycle is refused on each of its values (`REA001`), over every branch and every
 
 The last expression of a `watch` block can be its cleanup function, a stored closure with its own copies. A closure names a module value directly, but this one also [copies the reactive ones](../packages/checker/src/functions/environment.rs): the run that it ends saw these values, and the next one starts because they changed.
 
-It runs at the end of the block, which nothing in the code around it shows. It can therefore change a module value only when the block is a statement of the top level, which ends with the program.
+It runs at the end of the block, which nothing in the code around it shows. It can therefore change a module value only when the block is a statement of the top level, which ends with the program. A write to its own copy of a reactive value would be lost, so it is `REF021`: only a function that it calls can change this value.
 
 A `Subscription` is a unique value. `stop()` moves it into a block that ends at once, so no engine has a special case for it. Like a task and a function, it has no text (`E-STR-12`) and no equality (`E-CMP-1`).
 
@@ -2078,6 +2078,7 @@ A `watch` block of a file starts with the first module value that it reads, in t
 | `REA005` | A `state` or `derived` value that is exported or declared in a namespace |
 | `REA006` | An observer that can last longer than a place that it reads, or than the part that it follows, reported by the [lowering](lowering.md#loans-of-tasks-and-observers). Or a function kept as a value that reads a `derived` value, or whose observer follows a number, itself or through a local function |
 | `CONC014` | An `await` in an observer |
+| `REF021` | A cleanup function that assigns its copy of a reactive value |
 | `REF004` | A `use` of a derived value |
 | `REF012`, `REF013` | A loop that waits, or an async call, over a value that a live block changes |
 | `REF023` | An observer that reads a name for an item taken outside |

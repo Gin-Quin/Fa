@@ -85,6 +85,8 @@ pub enum FileKind {
 	Worker,
 	/// A `*.foreign.fa` file.
 	Foreign,
+	/// A `Text.html.fa` file: what the renderer `html` makes of the component `Text`.
+	Implementation,
 	/// A program: the standalone file, or a script of `scripts/`. Top-level
 	/// statements are allowed, the export is optional.
 	Program,
@@ -95,6 +97,13 @@ pub enum FileKind {
 /// A folder namespace (an index into [`Codebase::folders`]).
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, PartialOrd, Ord)]
 pub struct FolderId(pub u32);
+
+impl FileKind {
+	/// Whether the file belongs to the modules of its package: it has one export.
+	pub fn is_module(self) -> bool {
+		matches!(self, Self::Module | Self::Implementation)
+	}
+}
 
 impl FolderId {
 	/// The index.
@@ -144,6 +153,9 @@ pub struct Folder {
 	pub entries: BTreeMap<String, Entry>,
 	/// Its test files (never names).
 	pub tests: Vec<usize>,
+	/// The files that implement a component for a renderer (never names), by their names without
+	/// `.fa`.
+	pub implementations: BTreeMap<String, usize>,
 }
 
 /// A problem found by the scan: `MOD001`, `MOD002` or `MOD003`.
@@ -208,6 +220,12 @@ fn classify(file_name: &str) -> Option<(FileKind, &str)> {
 	}
 	if let Some(name) = stem.strip_suffix(".foreign") {
 		return Some((FileKind::Foreign, name));
+	}
+	if let Some((component, renderer)) = stem.split_once('.')
+		&& is_identifier(component)
+		&& is_identifier(&renderer.replace('-', "_"))
+	{
+		return Some((FileKind::Implementation, stem));
 	}
 	Some((FileKind::Module, stem))
 }
@@ -297,6 +315,7 @@ impl Codebase {
 				name: String::new(),
 				entries: BTreeMap::new(),
 				tests: Vec::new(),
+				implementations: BTreeMap::new(),
 			}],
 			diagnostics: Vec::new(),
 			roots: Vec::new(),
@@ -370,6 +389,7 @@ impl Codebase {
 							name: part.to_string(),
 							entries: BTreeMap::new(),
 							tests: Vec::new(),
+							implementations: BTreeMap::new(),
 						});
 						folder_ids.insert(key, next);
 						let is_root = layout == Layout::Package && depth == 0;
@@ -398,6 +418,10 @@ impl Codebase {
 			});
 			match kind {
 				FileKind::Test => codebase.folders[folder.index()].tests.push(index),
+				FileKind::Implementation => {
+					let implementations = &mut codebase.folders[folder.index()].implementations;
+					implementations.insert(name.to_string(), index);
+				}
 				FileKind::Configuration(_) => {}
 				_ => added
 					.entry((folder, name.to_string()))
@@ -407,10 +431,44 @@ impl Codebase {
 		}
 		codebase.roots.sort_by_key(|&(root, _)| root as u8);
 		codebase.fill_tables(added);
+		codebase.check_implementations();
 		if layout == Layout::Package {
 			codebase.add_dependencies(dependencies);
 		}
 		codebase
+	}
+
+	/// Names the library of each package, which can be a renderer.
+	pub fn with_names(mut self, names: &[String]) -> Codebase {
+		for &(root, folder) in &self.roots {
+			let folder = &mut self.folders[folder.index()];
+			if root == Root::Library {
+				folder.name.clone_from(&names[folder.package]);
+			}
+		}
+		self
+	}
+
+	/// A file like `Text.html.fa` is beside the component that it implements, or with the renderer.
+	fn check_implementations(&mut self) {
+		for folder in &self.folders {
+			for (name, &file) in &folder.implementations {
+				let component = name.split('.').next().unwrap_or_default();
+				if !folder.entries.contains_key(component) && !folder.entries.contains_key("render")
+				{
+					let message = format!(
+						"`{name}.fa` implements the component `{component}` for a renderer: put it beside `{component}.fa`, or in the folder of the renderer"
+					);
+					self.diagnostics.push(ScanDiagnostic {
+						code: "MOD001",
+						message,
+						path: self.files[file].path.clone(),
+						file,
+						conflict: None,
+					});
+				}
+			}
+		}
 	}
 
 	/// Adds the files of the namespace `std`, a package of its own after the others.
@@ -428,6 +486,9 @@ impl Codebase {
 		self.folders
 			.extend(library.folders.into_iter().map(|mut folder| {
 				folder.package = package;
+				for file in folder.implementations.values_mut() {
+					*file += files;
+				}
 				for entry in folder.entries.values_mut() {
 					*entry = match *entry {
 						Entry::File(file) => Entry::File(file + files),
@@ -489,6 +550,7 @@ impl Codebase {
 			path: name.into(),
 			entries: BTreeMap::new(),
 			tests: Vec::new(),
+			implementations: BTreeMap::new(),
 		});
 		id
 	}
@@ -1126,6 +1188,27 @@ mod tests {
 			Some(Entry::Folder(library))
 		);
 		assert_eq!(codebase.test_files().collect::<Vec<_>>(), [test]);
+	}
+
+	#[test]
+	fn the_files_of_a_renderer_are_not_names() {
+		let codebase = package(&[
+			"library/views/Chart.fa",
+			"library/views/Chart.html.fa",
+			"library/views/Chart.pdf-lines.fa",
+			"library/views/Graph.html.fa",
+			"library/lines/render.fa",
+			"library/lines/Text.lines.fa",
+		]);
+		let chart = codebase.file_by_module("library/views/Chart").unwrap();
+		let html = codebase.file_by_module("library/views/Chart.html").unwrap();
+		assert_eq!(codebase.files[html].kind, FileKind::Implementation);
+		let folder = &codebase.folders[codebase.files[chart].folder.index()];
+		assert_eq!(folder.entries.len(), 1);
+		assert_eq!(folder.implementations.get("Chart.html"), Some(&html));
+		assert!(folder.implementations.contains_key("Chart.pdf-lines"));
+		let stray = "library/views/Graph.html.fa".to_owned();
+		assert_eq!(codes(&codebase), [("MOD001", stray)]);
 	}
 
 	#[test]

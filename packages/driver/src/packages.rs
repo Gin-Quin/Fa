@@ -248,12 +248,12 @@ impl Package {
 				|| (source.root == Root::Scripts
 					&& file.root == Root::Scripts
 					&& file.kind == FileKind::Program)
-				|| (matches!(file.kind, FileKind::Module | FileKind::Test)
+				|| ((file.kind.is_module() || file.kind == FileKind::Test)
 					&& (file.root == Root::Library || file.root == source.root))
 		});
 		let mut codebase = self
 			.libraries
-			.codebase(modules.map(|file| file.path.as_str()));
+			.codebase(&self.config.name, modules.map(|file| file.path.as_str()));
 		let entry = codebase.file_by_path(path).expect("selected source");
 		for file in &mut codebase.files {
 			if file.path != path && file.kind == FileKind::Program {

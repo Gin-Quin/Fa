@@ -4,13 +4,15 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use fa_codebase_parser::{Codebase, FileKind, discover, find_workspace};
+use fa_codebase_parser::{Codebase, discover, find_workspace};
 
 use crate::{Target, configuration, target_name};
 
 #[derive(Debug)]
 pub(crate) struct Libraries {
 	pub directories: Vec<PathBuf>,
+	/// The names of the packages, from the first dependency.
+	names: Vec<String>,
 	aliases: Vec<BTreeMap<String, usize>>,
 	modules: Vec<Vec<String>>,
 }
@@ -114,6 +116,7 @@ impl Libraries {
 			.unwrap_or_default();
 		let mut libraries = Self {
 			directories: vec![directory],
+			names: Vec::new(),
 			aliases: Vec::new(),
 			modules: vec![Vec::new()],
 		};
@@ -122,12 +125,13 @@ impl Libraries {
 			let directory = &libraries.directories[index];
 			let local = read(directory, workspace)?;
 			if index != 0 {
-				let library = scan_library(directory, workspace, target)?;
+				let (name, library) = scan_library(directory, workspace, target)?;
+				libraries.names.push(name);
 				libraries.modules.push(
 					library
 						.files
 						.iter()
-						.filter(|file| file.kind == FileKind::Module)
+						.filter(|file| file.kind.is_module())
 						.map(|file| file.path.clone())
 						.collect(),
 				);
@@ -163,14 +167,16 @@ impl Libraries {
 
 	/// Supply the name tables of all dependencies. The checker requests
 	/// individual files when resolving a path through these tables.
-	pub fn codebase<'a>(&'a self, files: impl Iterator<Item = &'a str>) -> Codebase {
+	pub fn codebase<'a>(&'a self, name: &str, files: impl Iterator<Item = &'a str>) -> Codebase {
 		let main = files.map(|name| (0, name));
 		let libraries = self
 			.modules
 			.iter()
 			.enumerate()
 			.flat_map(|(index, paths)| paths.iter().map(move |name| (index, name.as_str())));
-		Codebase::from_packages(main.chain(libraries), self.aliases.clone())
+		let mut names = vec![name.to_owned()];
+		names.extend(self.names.iter().cloned());
+		Codebase::from_packages(main.chain(libraries), self.aliases.clone()).with_names(&names)
 	}
 }
 
@@ -178,7 +184,7 @@ fn scan_library(
 	directory: &Path,
 	workspace: Option<&Path>,
 	target: Target,
-) -> Result<Codebase, String> {
+) -> Result<(String, Codebase), String> {
 	let config = crate::Configuration::load(directory, workspace, target)?;
 	let target = target_name(target);
 	if !config.targets.iter().any(|supported| supported == target) {
@@ -188,5 +194,6 @@ fn scan_library(
 			config.name
 		));
 	}
-	Codebase::scan_library(directory).map_err(|error| error.to_string())
+	let library = Codebase::scan_library(directory).map_err(|error| error.to_string())?;
+	Ok((config.name, library))
 }

@@ -1,0 +1,42 @@
+-- The elements that a function or a name gives belong to the place where they stand.
+use { Button, Column, Element, Text } = std.ui
+
+component Line = {
+	property name: String
+
+	state count = 0
+
+	render { Button { text = "{name} {count}", onClick = () => count += 1 } }
+}
+
+function row = (name: String): Element => Line { name }
+function rows = (names: Array<String>): Array<Element> => names.map((name) => row(name))
+
+export component = {
+	state isOpen = false
+	state isFirst = true
+	state history: Array<String> = []
+
+	let shared = Line { name = "shared" }
+
+	function log = (text: String) => history.push(text)
+
+	-- the element of a function changes what the component declares
+	function reporting = (text: String): Element => Button { text, onClick = () => log(text) }
+
+	render {
+		Column { children = [
+			if isOpen { row("new") }
+			row("old")
+			if isOpen { shared }
+			shared
+			if isOpen { ...rows(["more"]) }
+			...rows(["kept"])
+			if isFirst { row("one") } else { row("other") }
+			reporting("log")
+			Text { value = "{history}" }
+			Button { text = "open", onClick = () => isOpen = not isOpen }
+			Button { text = "turn", onClick = () => isFirst = not isFirst }
+		] }
+	}
+}

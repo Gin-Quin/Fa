@@ -17,6 +17,9 @@ mutable keys: Map<Integer, String> = []
 -- the function that ends each primitive
 mutable primitives: Map<Integer, (element: Integer) => Void> = []
 
+-- how many times the platform wrote each mutable property of a primitive, by its position
+state writes: Map<Integer, Map<Integer, Integer>> = []
+
 -- the elements that each primitive holds, and all of them
 mutable placed: Map<Integer, Array<Integer>> = []
 mutable inserted: Set<Integer> = []
@@ -40,9 +43,22 @@ export namespace = {
 	---
 	Runs when the task of an instance ends.
 	---
-	function forget = (id: Integer) mutates children => {
+	function forget = (id: Integer) mutates children, writes => {
 		children.delete(id)
+		writes.delete(id)
 	}
+
+	---
+	Runs when the platform wrote a property. What the place holds then can be another value than the
+	one that the platform shows.
+	---
+	function wrote = (id: Integer, position: Integer) mutates writes => {
+		mutable use counts = writes.getOrInsert(id, [])
+		counts[position] = (counts.get(position) ?? 0) + 1
+	}
+
+	function writesOf = (id: Integer, position: Integer): Integer =>
+		writes.get(id)?.get(position) ?? 0
 
 	---
 	The end of a primitive whose renderer has nothing to do then.
@@ -59,9 +75,9 @@ export namespace = {
 		mutable current: Map<String, Integer> = []
 		for child in previous { current[keys.get(child) ?? ""] = child }
 		let wanted = distinct(elements.map((element) => @key(element)))
-		let kept = Set.from(wanted)
+		let stays = Set.from(wanted)
 		for child in previous {
-			if (keys.get(child) ?? "") is not in kept { end(child) }
+			if (keys.get(child) ?? "") is not in stays { end(child) }
 		}
 		mutable next: Array<Integer> = []
 		for element, index in elements {
@@ -125,7 +141,7 @@ export namespace = {
 	each other one that takes its place.
 	---
 	async function run = (element: Element, show: (element: Integer) => Void): Void
-		mutates count, tasks, known, children, keys, primitives, placed, inserted, ended =>
+		mutates count, tasks, known, children, keys, primitives, writes, placed, inserted, ended =>
 	{
 		count += 1
 		let display = count

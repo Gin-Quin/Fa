@@ -13,7 +13,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::names::Home;
-use crate::scopes::{Body, ReturnRule};
+use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::statements::initialize;
 use crate::syntax::{self, View};
 use crate::values::{BlockValue, CallFact, Effects, Value, Wants};
@@ -67,6 +67,33 @@ impl<'tree> Checker<'tree> {
 		display.is_some_and(|display| self.modules.displays(self.modules.current, display))
 	}
 
+	/// Refuses a function of the renderer that receives handlers or elements, in other code: it can
+	/// keep them for longer than the component that gives them.
+	pub(crate) fn stays_in_renderer(
+		&mut self,
+		function: FunctionId,
+		span: SourceSpan,
+	) -> Option<()> {
+		let entry = &self.functions[function.0 as usize];
+		let display = self.components.display.as_ref();
+		let mut received = entry
+			.parameters()
+			.iter()
+			.filter_map(|state| state.value_type);
+		if !display.is_some_and(|display| self.modules.displays(entry.scope, display))
+			|| self.displays()
+			|| !received.any(|ty| self.types.holds_lent(ty))
+		{
+			return Some(());
+		}
+		let message = format!(
+			"Only the files of the renderer can use `{}`, which receives functions or elements: it could keep them for longer than the component that gives them",
+			entry.name
+		);
+		self.error(codes::LENT_VALUE_KEPT, message, span);
+		None
+	}
+
 	pub(super) fn element_key(&self) -> Field {
 		Field {
 			mode: FieldMode::Readonly,
@@ -111,6 +138,41 @@ impl<'tree> Checker<'tree> {
 		Some(self.field_at(element, id, key, span))
 	}
 
+	/// The elements that a call gives, or that a list takes from a name, belong to this place of the
+	/// source: the same ones can stand elsewhere.
+	pub(crate) fn placed_elements(
+		&mut self,
+		body: &mut Body<'tree>,
+		mut value: Value,
+	) -> Option<Value> {
+		let ty = value.value_type();
+		let is_list = self.gives_elements(ty);
+		if !value.effects.completes
+			|| !is_list && !self.is_an_element(ty)
+			|| self.mark_awaited(&mut value.expression.clone())
+		{
+			return Some(value);
+		}
+		let site = ExpressionKind::String(format!("{:x}/", self.generated_identity()));
+		let site = Value::new(site, Type::String, value.span()).expression;
+		match is_list {
+			true => self.key_elements(body, &mut value.expression, &site)?,
+			false => self.key_element(body, &mut value.expression, &site)?,
+		}
+		Some(value)
+	}
+
+	/// Whether the value is an element, or can be one.
+	fn is_an_element(&self, ty: Type) -> bool {
+		let mut members = self.types.members(&ty).iter();
+		members.any(|&member| self.types.is_element(member))
+	}
+
+	fn gives_elements(&self, ty: Type) -> bool {
+		let item = self.types.collection_item(ty);
+		item.is_some_and(|item| self.is_an_element(item))
+	}
+
 	/// The same element, or an optional one, whose key begins with this text.
 	pub(crate) fn key_element(
 		&mut self,
@@ -120,7 +182,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		let (ty, span) = (element.value_type, element.span);
 		let members = self.types.members(&ty).to_vec();
-		if !members.iter().any(|&member| self.types.is_element(member)) {
+		if !self.is_an_element(ty) {
 			return Some(());
 		}
 		let kind = std::mem::replace(&mut element.kind, ExpressionKind::None);
@@ -170,11 +232,7 @@ impl<'tree> Checker<'tree> {
 		start: &Expression,
 	) -> Option<()> {
 		let (ty, span) = (elements.value_type, elements.span);
-		let holds_elements = self.types.collection_item(ty).is_some_and(|item| {
-			let mut members = self.types.members(&item).iter();
-			members.any(|&member| self.types.is_element(member))
-		});
-		if !holds_elements {
+		if !self.gives_elements(ty) {
 			return Some(());
 		}
 		let kind = std::mem::replace(&mut elements.kind, ExpressionKind::None);
@@ -520,6 +578,12 @@ impl<'tree> Checker<'tree> {
 			let mut parameters = vec![integer, ty];
 			parameters.extend(setter.map(|(_, setter)| setter));
 			let set = self.platform_function(file, text, &parameters, false)??;
+			let writes = match setter {
+				Some((position, _)) => {
+					Some(self.follow_writes(body, instance, (position, name), block)?)
+				}
+				None => None,
+			};
 			let watch = self.written_watch(body, name.span(), &mut |checker, body, outer| {
 				let number = checker.captured(body, outer, NUMBER, span)?;
 				let mut value = checker.captured(body, outer, local, span)?;
@@ -536,12 +600,48 @@ impl<'tree> Checker<'tree> {
 					};
 					values.push(checker.platform_handler(property, ty, &number)?);
 				}
-				let set = checker.call_function(body, set.clone(), values, span)?;
-				Some(set.into_block())
+				let mut set = checker
+					.call_function(body, set.clone(), values, span)?
+					.into_block();
+				if let Some(writes) = writes {
+					let writes = checker.captured(body, outer, writes, span)?;
+					set.prepend(Statement::Expression(writes.expression), Effects::NONE);
+				}
+				Some(set)
 			})?;
 			block.push(watch);
 		}
 		Some(())
+	}
+
+	/// A derived value that changes each time that the platform writes a mutable property.
+	fn follow_writes(
+		&mut self,
+		body: &mut Body<'tree>,
+		instance: Instance,
+		property: (usize, Name),
+		block: &mut BlockValue,
+	) -> Option<LocalId> {
+		let span = property.1.span();
+		let (derived, ty) = self.computed_property(
+			body,
+			instance,
+			property,
+			&mut |checker, compute, outer, _| {
+				let number = checker.captured(compute, outer, NUMBER, span)?;
+				let position = checker.written_position(property.0, span);
+				checker.call_manager(compute, "writesOf", vec![number, position], span)
+			},
+		)?;
+		let writes = body.declare("", span, LocalKind::Derived, Some(ty)).ok()?;
+		body.mark_read(writes);
+		block.push(self.derive(body, writes, derived));
+		Some(writes)
+	}
+
+	fn written_position(&self, position: usize, span: SourceSpan) -> Value {
+		let number = ExpressionKind::Integer((position as i128).into());
+		Value::new(number, Type::Integer(self.integer()), span)
 	}
 
 	/// The type of what a component receives for the property at this position.
@@ -576,7 +676,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The function that the platform receives in place of an event handler, or of another function.
-	/// It stays the same, and calls the present one. An event of an ended instance does nothing.
+	/// It stays the same, and calls the present one. An event of an ended instance does nothing, and
+	/// a function that has to give a value stops the program.
 	fn platform_handler(
 		&mut self,
 		property: Property,
@@ -593,15 +694,25 @@ impl<'tree> Checker<'tree> {
 			let table = checker.displayed_elements(body, component, span)?;
 			let index = checker.key_index(table, number.clone(), false, span);
 			let is_displayed = checker.key_found(index, span)?;
-			let property = checker.displayed_property(body, property, number)?;
-			let ty = property.value_type();
-			let called = checker.held(body, property, span, |checker, body, local| {
+			let given = checker.displayed_property(body, property, number.clone())?;
+			let ty = given.value_type();
+			let called = checker.held(body, given, span, |checker, body, local| {
 				let mut arguments = Vec::new();
 				for position in 0..signature.parameters.len() {
 					arguments.push(checker.local_value(body, LocalId(position as u32), span)?);
 				}
 				let present = Value::new(ExpressionKind::Local(local), handler, span);
-				let called = checker.call_function(body, present, arguments, span)?;
+				let mut called = checker.call_function(body, present, arguments, span)?;
+				if property.is_setter {
+					let given = vec![
+						number.clone(),
+						checker.written_position(property.position, span),
+					];
+					let wrote = checker.call_manager(body, "wrote", given, span)?;
+					let mut both = called.into_block();
+					both.push(wrote.into_statement().0);
+					called = both.into_value(span);
+				}
 				if ty == handler {
 					return Some(called);
 				}
@@ -610,7 +721,14 @@ impl<'tree> Checker<'tree> {
 				checker.select_alternative(body, local, choices, Type::Void, span)
 			})?;
 			if signature.result.has_values() {
-				return Some(called);
+				let mut called = called.into_block();
+				let shown = Statement::Assert {
+					condition: is_displayed.expression,
+					text: "the element is on the display".into(),
+					span,
+				};
+				called.prepend(shown, Effects::NONE);
+				return Some(called.into_value(span));
 			}
 			let nothing = BlockValue::empty().into_value(span);
 			Some(Value::choice(
@@ -720,7 +838,7 @@ impl<'tree> Checker<'tree> {
 			return Some(None);
 		}
 		let value = match function {
-			Some(function) => Some(self.function_value(FunctionId(function as u32), span)?),
+			Some(function) => Some(self.value_of_function(FunctionId(function as u32), span)?),
 			None => None,
 		};
 		let fits = value.as_ref().is_some_and(|value| {
@@ -753,7 +871,7 @@ impl<'tree> Checker<'tree> {
 		let export = self.modules.display_manager()?;
 		let scope = self.modules.namespace_scope(export)?;
 		let function = self.names.function(Home::Scope(scope), name)?;
-		self.function_value(FunctionId(function as u32), export.span())
+		self.value_of_function(FunctionId(function as u32), export.span())
 	}
 
 	pub(super) fn call_manager(

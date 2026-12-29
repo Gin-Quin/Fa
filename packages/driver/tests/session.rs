@@ -571,6 +571,43 @@ export async function = () => {
 }
 
 #[test]
+fn an_element_that_nothing_renders_follows_its_properties() {
+	let main = "use { Card } = folder
+
+function show = () => {
+	let card = Card { title = \"a\" }
+	console.log(\"{card.title}\")
+}
+show()
+";
+	let card = "use { Text } = std.ui
+
+export component = {
+	property title: String
+
+	render { Text { value = \"one\" } }
+}
+";
+	let files = [("main.fa", main), ("Card.fa", card)];
+	let files = files.map(|(name, text)| (name.to_owned(), text.to_owned()));
+	let mut program = Program::of(files.into_iter());
+	assert_eq!(program.run(), "a\n");
+	program.write("Card.fa", &card.replace("title: String", "title: Integer"));
+	assert!(program.run().contains("main.fa:4:"));
+	program.write(
+		"Card.fa",
+		&card.replace("String", "String\n\tproperty size: Integer"),
+	);
+	assert!(program.run().contains("error[E-OBJ-2]"));
+	program.restore("Card.fa");
+	assert_eq!(program.run(), "a\n");
+	// The callers do not depend on what the component displays.
+	program.write("Card.fa", &card.replace("\"one\"", "\"two\""));
+	assert_eq!(program.run(), "a\n");
+	assert_eq!(program.checked(), ["Card.fa"]);
+}
+
+#[test]
 fn a_page_follows_the_files_of_its_platform() {
 	let main = "use { Chart } = folder
 

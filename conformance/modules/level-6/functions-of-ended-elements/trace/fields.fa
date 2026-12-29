@@ -1,0 +1,26 @@
+mutable change: ((value: Integer) => Void)? = none
+
+mutable format: ((value: Integer) => String)? = none
+
+mutable set: ((value: Integer) => Void)? = none
+
+export namespace = {
+	function keepChange = (given: ((value: Integer) => Void)?) mutates change => change = given
+
+	function keepFormat = (given: (value: Integer) => String) mutates format => format = given
+
+	function keepValue = (given: (value: Integer) => Void) mutates set => set = given
+
+	-- the person writes this number
+	function write = (value: Integer) => {
+		let present = change
+		if present != none { present(value) }
+		let presentSet = set
+		if presentSet != none { presentSet(value) }
+	}
+
+	function written = (value: Integer): String => {
+		let present = format
+		if present != none { present(value) } else { "" }
+	}
+}

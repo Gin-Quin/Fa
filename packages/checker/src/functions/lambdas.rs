@@ -325,6 +325,7 @@ impl<'tree> Checker<'tree> {
 						.collect(),
 					writes: Vec::new(),
 					followed: Vec::new(),
+					given: Vec::new(),
 					code: None,
 					instances: declaration.instances.clone(),
 				})
@@ -441,6 +442,7 @@ impl<'tree> Checker<'tree> {
 			.map(|state| state.direct_function)
 			.collect();
 		let writes = Captures::outward(&body, outer);
+		let given = body.given_places();
 		if let Some((_, is_seen)) = ends_watch {
 			body.access.stored_code.is_cleanup = true;
 			self.reject_cleanup_writes(outer, &writes);
@@ -480,6 +482,7 @@ impl<'tree> Checker<'tree> {
 				borrowed,
 				writes,
 				followed,
+				given,
 				code: Some(function),
 				instances: declaration.instances.clone(),
 				defaults,
@@ -763,6 +766,7 @@ pub(crate) fn bind_function(
 		.access
 		.captures
 		.share(local, declaration.writes.clone());
+	outer.access.captures.give(local, declaration.given.clone());
 	let followed = declaration.followed.clone();
 	let state = &mut outer.locals[local.0 as usize];
 	state.local_function = Some(Box::new(declaration));
@@ -793,8 +797,6 @@ pub(crate) fn bind_function(
 	Some(())
 }
 
-/// The environment of a function. What it calls stays borrowed until the
-/// function itself is stored.
 impl<'tree> Checker<'tree> {
 	/// A closure that the compiler writes. Its code names what is around it with
 	/// [`Checker::captured`].
@@ -829,6 +831,7 @@ impl<'tree> Checker<'tree> {
 	}
 }
 
+/// The environment of a function. What it calls stays borrowed until the function itself is stored.
 fn captures(body: &Body, outer: &mut Body, borrowed: bool, span: SourceSpan) -> Vec<Expression> {
 	body.locals
 		.iter()

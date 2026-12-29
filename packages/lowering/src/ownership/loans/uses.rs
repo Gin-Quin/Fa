@@ -7,7 +7,7 @@ use fa_ir::{
 
 use super::super::flow::Point;
 use super::super::{places, value};
-use super::code::{Root, Spot};
+use super::code::{Closure, Root, Spot};
 use super::walk::{State, Walk};
 use super::{Access, Loan, Problem, Refusal};
 
@@ -39,7 +39,7 @@ pub(super) enum Changes {
 	Of(FunctionId, usize),
 }
 
-impl Walk<'_, '_> {
+impl<'ir> Walk<'_, 'ir> {
 	pub fn changed(&self, place: &Place, changes: Changes) -> impl Iterator<Item = (Spot, Act)> {
 		let lent = self.code.spot(place);
 		let parts = match changes {
@@ -249,6 +249,37 @@ impl Walk<'_, '_> {
 		found
 	}
 
+	/// The functions that the statement puts in an element, or gives to the code that does. They are
+	/// the event handlers of a component: they run later, at any wait.
+	pub fn handlers(&self, statement: &'ir Statement) -> Vec<Closure<'ir>> {
+		if let Statement::Assign {
+			value: Value::Closure(id, captures),
+			..
+		} = statement
+		{
+			return vec![(*id, captures)];
+		}
+		let is_name = matches!(statement, Statement::Declare { local, .. }
+			if self.code.closure(&(*local).into()).is_some());
+		if is_name || statement.callee().is_some() {
+			return Vec::new();
+		}
+		let places = statement.inputs().iter().filter_map(Operand::place);
+		let closures = places.filter_map(|place| self.code.closure(place));
+		closures.map(|(_, closure)| closure).collect()
+	}
+
+	/// The places of this function that a handler changes.
+	pub fn handled(&self, handler: Closure) -> Vec<Spot> {
+		let mut found = Vec::new();
+		self.captured_by(handler, None, &mut found);
+		let changed = found.into_iter().filter_map(|(spot, act, _)| {
+			let is_own = self.code.module(spot.root).is_none();
+			(is_own && act != Act::Read).then_some(spot)
+		});
+		changed.collect()
+	}
+
 	/// Whether other code can run before the end of what the statement calls or starts.
 	fn waits(&self, statement: &Statement) -> bool {
 		let Some(call) = statement.call().filter(|call| !call.blocks) else {
@@ -291,9 +322,12 @@ impl Walk<'_, '_> {
 
 	/// The places that a function given to a call captured.
 	fn captured(&self, function: Option<&Place>, input: Option<usize>, found: &mut Vec<Use>) {
-		let Some((_, (id, captures))) = function.and_then(|place| self.code.closure(place)) else {
-			return;
-		};
+		if let Some((_, closure)) = function.and_then(|place| self.code.closure(place)) {
+			self.captured_by(closure, input, found);
+		}
+	}
+
+	fn captured_by(&self, (id, captures): Closure, input: Option<usize>, found: &mut Vec<Use>) {
 		for (position, capture) in captures.iter().enumerate() {
 			if let Operand::Borrow(place) = capture {
 				found.push((self.code.spot(place), Act::Read, input));

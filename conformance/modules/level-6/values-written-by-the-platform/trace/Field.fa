@@ -1,0 +1,4 @@
+export component = {
+	mutable property text: String
+	mutable property size: Integer
+}

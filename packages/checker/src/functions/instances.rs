@@ -13,6 +13,7 @@ use crate::codes;
 use crate::components::{Instance, Rendering};
 use crate::contracts::Contract;
 use crate::identity::identity;
+use crate::observers::Derived;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
@@ -131,6 +132,8 @@ impl<'tree> Checker<'tree> {
 		self.with_declarations(body, statements, |checker, body| {
 			let mut block = checker.instance_declarations(body, instance, statements)?;
 			let element = checker.element()?;
+			// On a display, the tree follows the events.
+			checker.events_run(body, &[], checker.span(tree))?;
 			let mut tree = checker.tree_value(body, tree, element)?;
 			if let Rendering::Value(renderer) = instance.rendering {
 				tree = checker.rendered(body, tree, renderer)?;
@@ -160,18 +163,18 @@ impl<'tree> Checker<'tree> {
 
 	pub(crate) fn tree_expression(&mut self, tree: usize) -> Option<usize> {
 		let span = self.span(tree);
-		let is_one = match syntax::view(self.tree, tree) {
+		let given = match syntax::view(self.tree, tree) {
 			View::Block([only]) => {
 				Some(*only).filter(|&only| !syntax::is_statement(self.tree, only))
 			}
 			View::Block(_) => None,
 			_ => Some(tree),
 		};
-		if is_one.is_none() {
+		if given.is_none() {
 			let message = "A `render` block holds one expression, the element of the component: declare the values and the functions above it";
 			self.error(codes::COMPONENT_STATEMENT, message, span);
 		}
-		is_one
+		given
 	}
 
 	/// The declarations in the order where they run. A function can be named anywhere in the
@@ -340,6 +343,21 @@ impl<'tree> Checker<'tree> {
 		(position, name): (usize, Name),
 		kept: Kept<'_, 'tree>,
 	) -> Option<Statement> {
+		let (derived, ty) = self.computed_property(body, instance, (position, name), kept)?;
+		let local = self.declare(body, name, LocalKind::Derived, Some(ty))?;
+		// It is a field of the element too, which the code around the component can read.
+		body.mark_read(local);
+		Some(self.derive(body, local, derived))
+	}
+
+	/// The value of a property, which a derived value can hold.
+	pub(crate) fn computed_property(
+		&mut self,
+		body: &mut Body<'tree>,
+		instance: Instance,
+		(position, name): (usize, Name),
+		kept: Kept<'_, 'tree>,
+	) -> Option<(Derived, Type)> {
 		let span = name.span();
 		let compute = self.written_closure(
 			body,
@@ -359,10 +377,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let ty = self.types.function(id).result;
 		let derived = self.derived_property(compute.expression, function, (name, ty));
-		let local = self.declare(body, name, LocalKind::Derived, Some(ty))?;
-		// It is a field of the element too, which the code around the component can read.
-		body.mark_read(local);
-		Some(self.derive(body, local, derived))
+		Some((derived, ty))
 	}
 
 	/// A mutable property, with the function that writes it. With a default, the instance keeps a
@@ -395,7 +410,8 @@ impl<'tree> Checker<'tree> {
 				};
 				let element = checker.given_element(body, outer, instance, span)?;
 				let has_place = checker.has_place(body, element, setter)?;
-				let own = checker.captured(body, outer, own, span)?;
+				let mut own = checker.captured(body, outer, own, span)?;
+				own.expression.wrap(ExpressionKind::Copy);
 				let ty = value.value_type();
 				Some(Value::choice(has_place, value, own, ty, span))
 			},
@@ -479,6 +495,6 @@ impl<'tree> Checker<'tree> {
 		let scope = self.modules.scope_of(name);
 		let home = crate::names::Home::Scope(scope);
 		let function = self.names.function(home, self.text(name))?;
-		self.function_value(FunctionId(function as u32), span)
+		self.value_of_function(FunctionId(function as u32), span)
 	}
 }

@@ -102,20 +102,31 @@ impl<'tree> Checker<'tree> {
 		Some(Value::new(text, Type::String, span).expression)
 	}
 
-	fn item_key(&self, item: &Value) -> Option<Value> {
+	fn item_key(&mut self, item: &Value) -> Option<Value> {
 		let ExpressionKind::Index { array, .. } = &item.expression.kind else {
 			return None;
 		};
-		match (array.value_type, item.value_type()) {
-			(Type::Table(id), _) if !id.is_map() => Some(item.clone()),
+		let mut key = match (array.value_type, item.value_type()) {
+			(Type::Table(id), _) if !id.is_map() => item.clone(),
 			(Type::Table(_), Type::Object(pair)) => {
-				Some(self.field_at(item.clone(), pair, 0, item.span()))
+				self.field_at(item.clone(), pair, 0, item.span())
 			}
 			(_, Type::Object(element)) if self.types.is_element(item.value_type()) => {
-				self.element_key_of(item.clone(), element)
+				return self.element_key_of(item.clone(), element);
 			}
-			_ => None,
+			_ => return None,
+		};
+		if key.value_type().is_number() {
+			return Some(key);
 		}
+		// Inside an array the text has quotes: `"1"` is not `1`, and nothing in it ends the key.
+		let (ty, span) = (self.types.array(key.value_type()), key.span());
+		key.expression.wrap(ExpressionKind::Copy);
+		Some(Value::new(
+			ExpressionKind::Array(vec![key.expression]),
+			ty,
+			span,
+		))
 	}
 }
 
@@ -271,7 +282,11 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => Wants::Value,
 		};
-		let value = self.value(body, spread.unwrap_or(index), wants)?;
+		let source = spread.unwrap_or(index);
+		let mut value = self.value(body, source, wants)?;
+		if self.components.display.is_some() && is_name(syntax::view(self.tree, source)) {
+			value = self.placed_elements(body, value)?;
+		}
 		if !value.effects.completes {
 			return Some(value);
 		}
@@ -536,6 +551,14 @@ impl<'tree> Checker<'tree> {
 		};
 		Some(Statement::Expression(push.expression))
 	}
+}
+
+/// The code of the value is not here: a call gives elements of its own.
+fn is_name(source: View) -> bool {
+	matches!(
+		source,
+		View::Name(_) | View::Access(_) | View::Index { .. } | View::SafeAccess { .. }
+	)
 }
 
 fn single_value(item: &Expression) -> Option<&Expression> {

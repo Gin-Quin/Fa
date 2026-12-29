@@ -1,5 +1,16 @@
 use { screen } = folder
-use { Groups, Inputs, Lists, Places, Players, Rows } = folder.cases
+use {
+	Calls
+	Groups
+	Inputs
+	Lists
+	Loading
+	Places
+	Players
+	Rows
+	SameTexts
+	Steps
+} = folder.cases
 
 export async function = () => {
 	await screen.show("rows", Rows { name = "Ada" }, [
@@ -46,6 +57,30 @@ export async function = () => {
 		"self"
 	])
 	await screen.show("groups", Groups {}, ["b 0", "c's other line 0", "without the first", "b 1"])
+	await screen.show("calls", Calls {}, [
+		"old 0"
+		"shared 0"
+		"kept 0"
+		"one 0"
+		"open"
+		"log"
+		"turn"
+		"new 0"
+		"open"
+	])
+	await screen.show("same texts", SameTexts {}, [
+		"text 1 0"
+		"text none 0"
+		"number 1 0"
+		"drop"
+		"nothing 0"
+	])
+	await screen.show("loading", Loading {}, [
+		"begin 0"
+		"own: [\"default\"]"
+		"theirs: [\"given\"]"
+	])
+	await screen.show("steps", Steps {}, ["step 0", "step 1"])
 }
 -- prints: == rows
 -- prints: 3 = Column
@@ -655,3 +690,203 @@ export async function = () => {
 -- prints: destroy 125
 -- prints: destroy 126
 -- prints: destroy 112
+-- prints: == calls
+-- prints: 129 = Column
+-- prints: 129.gap = 0
+-- prints: 131 = Button
+-- prints: 131.text = old 0
+-- prints: 131.onClick
+-- prints: 133 = Button
+-- prints: 133.text = shared 0
+-- prints: 133.onClick
+-- prints: 135 = Button
+-- prints: 135.text = kept 0
+-- prints: 135.onClick
+-- prints: 137 = Button
+-- prints: 137.text = one 0
+-- prints: 137.onClick
+-- prints: 138 = Button
+-- prints: 138.text = log
+-- prints: 138.onClick
+-- prints: 139 = Text
+-- prints: 139.value = []
+-- prints: 139.fontWeight = normal
+-- prints: 140 = Button
+-- prints: 140.text = open
+-- prints: 140.onClick
+-- prints: 141 = Button
+-- prints: 141.text = turn
+-- prints: 141.onClick
+-- prints: 129: insert 131 before none
+-- prints: 129: insert 133 before none
+-- prints: 129: insert 135 before none
+-- prints: 129: insert 137 before none
+-- prints: 129: insert 138 before none
+-- prints: 129: insert 139 before none
+-- prints: 129: insert 140 before none
+-- prints: 129: insert 141 before none
+-- prints: display 129
+-- prints: -- old 0
+-- prints: 131.text = old 1
+-- prints: -- shared 0
+-- prints: 133.text = shared 1
+-- prints: -- kept 0
+-- prints: 135.text = kept 1
+-- prints: -- one 0
+-- prints: 137.text = one 1
+-- prints: -- open
+-- prints: 143 = Button
+-- prints: 143.text = new 0
+-- prints: 143.onClick
+-- prints: 145 = Button
+-- prints: 145.text = shared 0
+-- prints: 145.onClick
+-- prints: 147 = Button
+-- prints: 147.text = more 0
+-- prints: 147.onClick
+-- prints: 129: insert 143 before 131
+-- prints: 129: insert 145 before 133
+-- prints: 129: insert 147 before 135
+-- prints: -- log
+-- prints: 139.value = ["log"]
+-- prints: -- turn
+-- prints: 149 = Button
+-- prints: 149.text = other 0
+-- prints: 149.onClick
+-- prints: 129: insert 149 before 138
+-- prints: 129: remove 137
+-- prints: destroy 137
+-- prints: -- new 0
+-- prints: 143.text = new 1
+-- prints: -- open
+-- prints: 129: remove 143
+-- prints: destroy 143
+-- prints: 129: remove 145
+-- prints: destroy 145
+-- prints: 129: remove 147
+-- prints: destroy 147
+-- prints: -- end
+-- prints: destroy 131
+-- prints: destroy 133
+-- prints: destroy 135
+-- prints: destroy 149
+-- prints: destroy 138
+-- prints: destroy 139
+-- prints: destroy 140
+-- prints: destroy 141
+-- prints: destroy 129
+-- prints: == same texts
+-- prints: 152 = Column
+-- prints: 152.gap = 0
+-- prints: 154 = Button
+-- prints: 154.text = text 1 0
+-- prints: 154.onClick
+-- prints: 156 = Button
+-- prints: 156.text = number 1 0
+-- prints: 156.onClick
+-- prints: 158 = Button
+-- prints: 158.text = text none 0
+-- prints: 158.onClick
+-- prints: 160 = Button
+-- prints: 160.text = nothing 0
+-- prints: 160.onClick
+-- prints: 161 = Button
+-- prints: 161.text = drop
+-- prints: 161.onClick
+-- prints: 152: insert 154 before none
+-- prints: 152: insert 156 before none
+-- prints: 152: insert 158 before none
+-- prints: 152: insert 160 before none
+-- prints: 152: insert 161 before none
+-- prints: display 152
+-- prints: -- text 1 0
+-- prints: 154.text = text 1 1
+-- prints: -- text none 0
+-- prints: 158.text = text none 1
+-- prints: -- number 1 0
+-- prints: 156.text = number 1 1
+-- prints: -- drop
+-- prints: 152: remove 154
+-- prints: destroy 154
+-- prints: 152: remove 158
+-- prints: destroy 158
+-- prints: -- nothing 0
+-- prints: 160.text = nothing 1
+-- prints: -- end
+-- prints: destroy 156
+-- prints: destroy 160
+-- prints: destroy 161
+-- prints: destroy 152
+-- prints: == loading
+-- prints: 164 = Column
+-- prints: 164.gap = 0
+-- prints: 166 = Text
+-- prints: 166.value = page first 0
+-- prints: 166.fontWeight = normal
+-- prints: 168 = Text
+-- prints: 168.value = hello
+-- prints: 168.fontWeight = normal
+-- prints: 170 = Button
+-- prints: 170.text = begin 0
+-- prints: 170.onClick
+-- prints: 172 = Button
+-- prints: 172.text = own: ["default"]
+-- prints: 172.onClick
+-- prints: 174 = Button
+-- prints: 174.text = other: ["default"]
+-- prints: 174.onClick
+-- prints: 176 = Button
+-- prints: 176.text = theirs: ["given"]
+-- prints: 176.onClick
+-- prints: 177 = Text
+-- prints: 177.value = given
+-- prints: 177.fontWeight = normal
+-- prints: 164: insert 166 before none
+-- prints: 164: insert 168 before none
+-- prints: 164: insert 170 before none
+-- prints: 164: insert 172 before none
+-- prints: 164: insert 174 before none
+-- prints: 164: insert 176 before none
+-- prints: 164: insert 177 before none
+-- prints: display 164
+-- prints: 178 = Text
+-- prints: 178.value = reported 1
+-- prints: 178.fontWeight = normal
+-- prints: 166.value = page first 1
+-- prints: 164: insert 178 before 170
+-- prints: 179 = Text
+-- prints: 179.value = first 1 is loaded
+-- prints: 179.fontWeight = normal
+-- prints: 164: insert 179 before 166
+-- prints: -- begin 0
+-- prints: -- own: ["default"]
+-- prints: 172.text = own: ["default", "x"]
+-- prints: -- theirs: ["given"]
+-- prints: 176.text = theirs: ["given", "x"]
+-- prints: 177.value = given/x
+-- prints: -- end
+-- prints: destroy 179
+-- prints: destroy 166
+-- prints: destroy 168
+-- prints: destroy 178
+-- prints: destroy 170
+-- prints: destroy 172
+-- prints: destroy 174
+-- prints: destroy 176
+-- prints: destroy 177
+-- prints: destroy 164
+-- prints: == steps
+-- prints: 183 = Button
+-- prints: 183.text = step 0
+-- prints: 183.onClick
+-- prints: display 183
+-- prints: -- step 0
+-- prints: 183.text = step 1
+-- prints: -- step 1
+-- prints: 184 = Text
+-- prints: 184.value = last step
+-- prints: 184.fontWeight = normal
+-- prints: display 184
+-- prints: destroy 183
+-- prints: -- end
+-- prints: destroy 184

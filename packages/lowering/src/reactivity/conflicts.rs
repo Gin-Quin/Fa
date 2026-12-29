@@ -23,6 +23,10 @@ use crate::ownership::{Site, span, written_name};
 /// its own block.
 const ENTRIES: usize = 16;
 
+/// The file of the library that holds the instances on a display. Its blocks read the values that
+/// the functions of a renderer make it change, and the code of the program has nothing to repair.
+const INSTANCES: &str = "std/ui/Element.display.fa";
+
 /// Refuses the changes that would run their own block again. The list of errors is empty when the
 /// source of one is in a program that this build did not read.
 pub(crate) fn check(program: &Program, sites: &[Option<Vec<Site>>]) -> Result<(), Vec<Diagnostic>> {
@@ -266,7 +270,10 @@ impl<'c, 'a> Run<'c, 'a> {
 			entered: HashMap::default(),
 		};
 		while let Some(step) = run.pending.pop_front() {
-			if step.code.is_alone() && !run.observers.names_module[step.code.function.index()] {
+			let function = step.code.function;
+			if step.code.is_alone() && !run.observers.names_module[function.index()]
+				|| run.observers.program.function(function).file == INSTANCES
+			{
 				continue;
 			}
 			let entries = run.entered.entry(step.code.function).or_default();

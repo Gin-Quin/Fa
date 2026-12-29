@@ -1,0 +1,8 @@
+mutable kept: Array<() => Void> = []
+
+export namespace = {
+	function keep = (handler: () => Void) mutates kept => kept.push(handler)
+	function call = () => do {
+		for handler in copy kept { handler() }
+	}
+}

@@ -12,6 +12,17 @@ component Page = {
 	}
 }
 
+-- the renderer could call the function after the end of the component
+component Kept = {
+	state names = ["a"]
+
+	mount { trace.holder.keep(() => console.log(names)) } -- error: CMP002
+
+	render { Text { value = "a" } }
+}
+
+let keep = trace.holder.keep -- error: CMP002
+
 async function show = (element: Element): Void => {
 	await @display(element, (_shown) => {}) -- error: CMP005
 }
@@ -19,4 +30,7 @@ async function show = (element: Element): Void => {
 export async function = () => {
 	await trace.render(Page {})
 	await show(Page {})
+	await trace.render(Kept {})
+	trace.holder.call()
+	keep(() => {})
 }

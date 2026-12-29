@@ -15,16 +15,17 @@ component Chart = {
 }
 
 component Wrong = {
-	property header: Element                     -- error: CMP006
-	property insert: String                      -- error: CMP006
-	property tags: Set<String>                   -- error: CMP006
-	property mixed: String | Integer             -- error: CMP006
-	property row: (index: Integer) => Element    -- error: CMP006
-	property load: async () => Integer           -- error: CMP006
-	property check: () throws Failure => Integer -- error: CMP006
-	property actions: Array<() => Void>          -- error: CMP006
-	property wrap: (next: () => Void) => Void    -- error: CMP006
-	property children: Array<String>             -- error: CMP006
+	property header: Element                              -- error: CMP006
+	property insert: String                               -- error: CMP006
+	property tags: Set<String>                            -- error: CMP006
+	property mixed: String | Integer                      -- error: CMP006
+	property row: (index: Integer) => Element             -- error: CMP006
+	property load: async () => Integer                    -- error: CMP006
+	property check: () throws Failure => Integer          -- error: CMP006
+	property actions: Array<() => Void>                   -- error: CMP006
+	property wrap: (next: () => Void) => Void             -- error: CMP006
+	property format: ((value: Integer) => String)? = none -- error: CMP006
+	property children: Array<String>                      -- error: CMP006
 }
 
 component Shape = {

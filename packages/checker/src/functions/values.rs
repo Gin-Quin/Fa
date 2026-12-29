@@ -126,7 +126,18 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
+	/// The value of a function that the source names.
 	pub fn function_value(&mut self, function: FunctionId, span: SourceSpan) -> Option<Value> {
+		let value = self.value_of_function(function, span)?;
+		self.stays_in_renderer(function, span)?;
+		Some(value)
+	}
+
+	pub(crate) fn value_of_function(
+		&mut self,
+		function: FunctionId,
+		span: SourceSpan,
+	) -> Option<Value> {
 		let index = function.0 as usize;
 		self.read_function(index);
 		self.infer_signature(function, span)?;

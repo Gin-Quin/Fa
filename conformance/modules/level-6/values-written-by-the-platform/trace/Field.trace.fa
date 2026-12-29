@@ -1,0 +1,14 @@
+use { fields } = folder
+
+export namespace = {
+	function create = (_element: Integer) => {}
+	function text = (_element: Integer, text: String, set: (text: String) => Void) => {
+		console.log("text [{text}]")
+		if text != text.trim() { set(text.trim()) }
+		fields.keep(set)
+	}
+	function size = (_element: Integer, size: Integer, set: (size: Integer) => Void) => {
+		console.log("size {size}")
+		fields.keepSize(set)
+	}
+}

@@ -99,6 +99,13 @@ impl<'tree> Checker<'tree> {
 			}
 			let writes = outer.access.captures.changes(source);
 			self.share_writes(body, outer, local, writes)?;
+			let mut given = Vec::new();
+			for &place in outer.access.captures.given(source) {
+				let place = self.environment(body, outer, place)?;
+				body.give_place(&self.types, place);
+				given.push(place);
+			}
+			body.access.captures.give(local, given);
 			for (&source, &is_followed) in
 				outer.borrowed_captures.get(&source).into_iter().flatten()
 			{

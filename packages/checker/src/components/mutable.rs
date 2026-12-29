@@ -114,6 +114,8 @@ impl<'tree> Checker<'tree> {
 					let present = Value::new(ExpressionKind::Local(local), function, span);
 					let call = checker.call_function(body, present, vec![given.clone()], span)?;
 					checker.check_write(body, own, &[], span)?;
+					let mut given = given;
+					given.expression.wrap(ExpressionKind::Copy);
 					let mut keep = BlockValue::empty();
 					keep.push(Statement::Assign {
 						local: own,

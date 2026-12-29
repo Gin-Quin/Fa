@@ -1,0 +1,67 @@
+-- The platform keeps the functions of an element after its end. A click or a written text does nothing any more, and a
+-- function that has to give a value stops the program.
+use { trace } = folder
+
+component Page = {
+	state value = 1
+	state unit = "kg"
+	state isFollowed = true
+
+	function follow = (written: Integer) => {
+		console.log("follows {written}")
+		if written == 3 { unit = "lb" }
+		if written == 4 { isFollowed = false }
+	}
+
+	render {
+		trace.Field {
+			value
+			format = (value) => "{value} {unit}"
+			onChange = if isFollowed { follow } else { none }
+		}
+	}
+}
+
+async function rest = (): Void => {
+	await Task.yield()
+	await Task.yield()
+}
+
+export async function = () => {
+	let display = start trace.render(Page {})
+	await rest()
+	for value in 2..=5 {
+		trace.fields.write(value)
+		await rest()
+		console.log(trace.fields.written(value))
+	}
+	display.cancel()
+	await rest()
+	trace.fields.write(6)
+	console.log("ended")
+	console.log(trace.fields.written(6))
+}
+-- prints: 3 = Field
+-- prints: 3.onChange true
+-- prints: 3.format 1 kg
+-- prints: 3.value 1
+-- prints: display 3
+-- prints: follows 2
+-- prints: 3.value 2
+-- prints: 2 kg
+-- prints: follows 3
+-- prints: 3.value 3
+-- prints: 3 lb
+-- prints: follows 4
+-- prints: 3.onChange false
+-- prints: 3.value 4
+-- prints: 4 lb
+-- prints: 3.value 5
+-- prints: 5 lb
+-- prints: destroy 3
+-- prints: ended
+-- exit: 101
+-- stderr: stop: assertion failed: the element is on the display
+-- stderr:   left: -1
+-- stderr:   right: 0
+-- stderr:   at trace/Field.fa:4:11

@@ -219,6 +219,8 @@ impl<'tree> Checker<'tree> {
 	) {
 		let optional = self.optional(ty);
 		let is_flat = self.types.is_flat(ty) && self.comparable(ty, ty);
+		let is_event = (self.types.members(&ty).iter())
+			.all(|&member| member == Type::None || self.types.is_handler(member));
 		compute.value_type = self.add_signature(FunctionType::of_block(Type::Boolean));
 		self.types.computation = Some(compute.value_type);
 		compute.span = name.span();
@@ -254,6 +256,24 @@ impl<'tree> Checker<'tree> {
 				rest: vec![(
 					ComparisonOperator::NotEqual,
 					value(ExpressionKind::Local(next), ty),
+				)],
+			}
+		} else if is_event {
+			let is_none = |kind| {
+				let none = value(ExpressionKind::None, Type::None);
+				let kind = ExpressionKind::Comparison {
+					first: Box::new(value(kind, optional)),
+					rest: vec![(ComparisonOperator::Equal, none)],
+				};
+				value(kind, Type::Boolean)
+			};
+			let object = Box::new(value(ExpressionKind::Local(kept), derivation.place));
+			let before = is_none(ExpressionKind::Field { object, field: 0 });
+			ExpressionKind::Comparison {
+				first: Box::new(before),
+				rest: vec![(
+					ComparisonOperator::NotEqual,
+					is_none(ExpressionKind::Local(next)),
 				)],
 			}
 		} else {

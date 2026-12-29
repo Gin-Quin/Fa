@@ -1154,20 +1154,23 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let known = body.changed_properties.len();
 		let value = self.called_value(body, index, callee, arguments, wants);
-		if body.changed_properties.len() == known {
+		if self.components.display.is_none() && body.changed_properties.len() == known {
 			return value;
 		}
-		self.with_places_set(body, value?, known)
+		self.after_call(body, value?, known)
 	}
 
-	/// The value of a call, then the new values of the properties that it changed. It is apart from
-	/// `call`, which calls that nest repeat on the stack.
-	fn with_places_set(
-		&mut self,
-		body: &mut Body<'tree>,
-		value: Value,
-		known: usize,
-	) -> Option<Value> {
+	/// The value of a call, with the keys of its elements, then the new values of the properties that
+	/// it changed. It is apart from `call`, which calls that nest repeat on the stack.
+	fn after_call(&mut self, body: &mut Body<'tree>, value: Value, known: usize) -> Option<Value> {
+		let value = if self.components.display.is_some() {
+			self.placed_elements(body, value)?
+		} else {
+			value
+		};
+		if body.changed_properties.len() == known {
+			return Some(value);
+		}
 		let span = value.span();
 		if value.value_type() == Type::Void {
 			let mut block = value.into_block();
@@ -1376,6 +1379,9 @@ impl<'tree> Checker<'tree> {
 					.is_some_and(|s| s.start.access.infers_changes()))
 		{
 			self.infer_signature(function, span)?;
+		}
+		if let Some(Callee::Function(function)) = callee {
+			self.stays_in_renderer(function, span)?;
 		}
 		let entry = match callee {
 			Some(Callee::Function(function)) => self.functions.get(function.0 as usize),

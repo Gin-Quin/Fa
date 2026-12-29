@@ -1,0 +1,73 @@
+-- The function of a property writes another value, and a block refuses a value of the platform. The element shows what
+-- the place holds in the end.
+use { trace } = folder
+
+component Bounded = {
+	mutable property text: String
+	mutable property size: Integer
+
+	watch { if size > 5 { size = 5 } }
+
+	render { trace.Field { text, size } }
+}
+
+component Page = {
+	state text = " a"
+	state size = 1
+
+	watch { console.log("state [{text}] {size}") }
+
+	render { Bounded { text, size } }
+}
+
+async function rest = (): Void => {
+	await Task.yield()
+	await Task.yield()
+}
+
+export async function = () => {
+	let display = start trace.render(Page {})
+	await rest()
+	for text in ["b ", "c", "c", "d "] {
+		console.log("-- [{text}]")
+		trace.fields.write(text)
+		await rest()
+	}
+	for size in [1, 2, 9, 7] {
+		console.log("-- {size}")
+		trace.fields.resize(size)
+		await rest()
+	}
+	display.cancel()
+}
+-- prints: state [ a] 1
+-- prints: text [ a]
+-- prints: size 1
+-- prints: display 4
+-- prints: state [a] 1
+-- prints: -- [b ]
+-- prints: state [b ] 1
+-- prints: text [b ]
+-- prints: state [b] 1
+-- prints: -- [c]
+-- prints: state [c] 1
+-- prints: text [c]
+-- prints: -- [c]
+-- prints: text [c]
+-- prints: -- [d ]
+-- prints: state [d ] 1
+-- prints: text [d ]
+-- prints: state [d] 1
+-- prints: -- 1
+-- prints: size 1
+-- prints: -- 2
+-- prints: state [d] 2
+-- prints: size 2
+-- prints: -- 9
+-- prints: state [d] 9
+-- prints: size 5
+-- prints: state [d] 5
+-- prints: -- 7
+-- prints: state [d] 7
+-- prints: size 5
+-- prints: state [d] 5

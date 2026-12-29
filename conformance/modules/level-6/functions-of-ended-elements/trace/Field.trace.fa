@@ -1,0 +1,22 @@
+use { fields } = folder
+
+export namespace = {
+	function create = (element: Integer) => console.log("{element} = Field")
+
+	function onChange = (element: Integer, onChange: ((value: Integer) => Void)?) => {
+		console.log("{element}.onChange {onChange != none}")
+		fields.keepChange(onChange)
+	}
+
+	function format = (element: Integer, format: (value: Integer) => String) => {
+		console.log("{element}.format {format(1)}")
+		fields.keepFormat(format)
+	}
+
+	function value = (element: Integer, value: Integer, set: (value: Integer) => Void) => {
+		console.log("{element}.value {value}")
+		fields.keepValue(set)
+	}
+
+	function destroy = (element: Integer) => console.log("destroy {element}")
+}

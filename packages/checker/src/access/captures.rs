@@ -89,6 +89,10 @@ pub(crate) struct Captures {
 	stable: BTreeSet<LocalId>,
 	functions: BTreeMap<FunctionId, Vec<Write>>,
 	locals: BTreeMap<LocalId, Vec<Write>>,
+	/// The places that the elements of each local function can change later.
+	given: BTreeMap<LocalId, Vec<LocalId>>,
+	/// The places that the elements of this body can change later.
+	handled: BTreeSet<LocalId>,
 }
 
 impl Captures {
@@ -154,6 +158,17 @@ impl Captures {
 		if !writes.is_empty() {
 			self.locals.insert(local, writes);
 		}
+	}
+
+	/// A call of this local function can give elements that change these places.
+	pub(crate) fn give(&mut self, function: LocalId, places: Vec<LocalId>) {
+		if !places.is_empty() {
+			self.given.insert(function, places);
+		}
+	}
+
+	pub(crate) fn given(&self, function: LocalId) -> &[LocalId] {
+		self.given.get(&function).map_or(&[], Vec::as_slice)
 	}
 
 	/// What a call of this local function can change around it.
@@ -405,9 +420,13 @@ impl Checker<'_> {
 			let (root, path) = write.places(body, &self.types);
 			// The code that runs a handler already has these effects. It still needs the places.
 			if is_handler && (body.is_module(root) || body.is_lasting(root)) {
+				body.access.captures.handled.insert(root);
 				let around = body.local(root)?.capture_from;
 				for path in path {
 					body.share_write(&self.types, root, &path);
+					if let Some(task) = body.starting(span) {
+						task.writes.push((root, path.clone()));
+					}
 					if let Some(source) = around.filter(|_| runs_handlers) {
 						let captures = &mut body.access.captures;
 						captures.record(source, &path, &write.change, span);
@@ -521,12 +540,25 @@ impl Body<'_> {
 			if let Some(source) = state.capture_from.filter(|_| !state.is_snapshot)
 				&& function.access.captures.writes(local)
 			{
-				let (root, paths) = self.expand_paths(types, source, &[]);
-				for path in paths {
-					self.share_write(types, root, &path);
-				}
+				self.give_place(types, source);
 			}
 		}
+	}
+
+	pub(crate) fn give_place(&mut self, types: &Types, place: LocalId) {
+		self.access.captures.handled.insert(place);
+		let (root, paths) = self.expand_paths(types, place, &[]);
+		for path in paths {
+			self.share_write(types, root, &path);
+		}
+	}
+
+	/// The places around this body that its elements can change.
+	pub(crate) fn given_places(&self) -> Vec<LocalId> {
+		let handled = self.access.captures.handled.iter();
+		handled
+			.filter_map(|&local| self.local(local)?.capture_from)
+			.collect()
 	}
 
 	/// Two captures can name one place. After a write by either name, the

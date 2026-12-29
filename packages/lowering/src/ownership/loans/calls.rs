@@ -53,8 +53,9 @@ impl<'ir> Walk<'_, 'ir> {
 		state: &State,
 		loans: &mut Loans,
 	) {
+		let is_computed = self.code.is_computed(&part);
 		let part = match access {
-			Access::Follow if self.code.is_computed(&part) => part.content(),
+			Access::Follow if is_computed => part.content(),
 			_ => part,
 		};
 		let others = match access {
@@ -64,10 +65,21 @@ impl<'ir> Walk<'_, 'ir> {
 				vec![Loan::given(bounds, access)]
 			}
 			Access::Follow | Access::Rewrite => Vec::new(),
-			Access::Read | Access::Change => self.sources(part.root, state),
+			Access::Read | Access::Change => {
+				let mut sources = self.sources(part.root, state);
+				// The code that has the observer too computes it again after each wait.
+				if !is_computed {
+					sources.retain(|source| !self.is_shared(source));
+				}
+				sources
+			}
 		};
 		let lent = iter::once(Loan::given(part, access)).chain(others);
 		self.lend_all(here, lent, loans);
+	}
+
+	fn is_shared(&self, loan: &Loan) -> bool {
+		matches!(loan, Loan::Place { spot, .. } if self.code.module(spot.root).is_some())
 	}
 
 	fn lend_all(&mut self, here: Point, lent: impl Iterator<Item = Loan>, loans: &mut Loans) {
@@ -384,13 +396,17 @@ impl<'ir> Walk<'_, 'ir> {
 
 	/// A function given to a call can run during it. Gives the loans of what it leaves somewhere.
 	fn callback(&mut self, here: Point, argument: &Operand, state: &mut State) -> Loans {
-		let mut left = Loans::new();
-		if let Some((_, (id, captures))) = argument.place().and_then(|p| self.code.closure(p)) {
-			let captures: Vec<_> = captures.iter().collect();
-			left = self.kept(here, id, &captures, state);
-			for capture in captures {
-				left.extend(self.callback(here, capture, state));
-			}
+		match argument.place().and_then(|place| self.code.closure(place)) {
+			Some((_, closure)) => self.runs(here, closure, state),
+			None => Loans::new(),
+		}
+	}
+
+	pub fn runs(&mut self, here: Point, (id, captures): Closure, state: &mut State) -> Loans {
+		let captures: Vec<_> = captures.iter().collect();
+		let mut left = self.kept(here, id, &captures, state);
+		for capture in captures {
+			left.extend(self.callback(here, capture, state));
 		}
 		left
 	}

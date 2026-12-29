@@ -6,7 +6,7 @@ use std::rc::Rc;
 use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Place, Reference, Statement, Value};
 
 use super::super::{flow::Point, value};
-use super::code::{Code, Root, Spot, handles};
+use super::code::{Closure, Code, Root, Spot, handles};
 use super::derived::Derivations;
 use super::uses::Act;
 use super::{Access, Holder, Loan, Loans, Problem, Refusal, Summary};
@@ -98,6 +98,11 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					}
 				}
 				self.changes.push((spot, point));
+			}
+			for handler in self.handlers(statement) {
+				let mut handled = self.handled(handler);
+				handled.retain(|spot| self.code.is_changeable(spot.root));
+				self.summary.changes.extend(handled);
 			}
 		}
 	}
@@ -245,6 +250,9 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			for input in statement.inputs() {
 				loans.extend(self.held(input, &state));
 			}
+			for handler in self.handlers(statement) {
+				self.handle_events(here, handler, &mut state);
+			}
 			loans
 		};
 		for input in statement.inputs() {
@@ -281,6 +289,22 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			_ => {}
 		}
 		[state, failure]
+	}
+
+	/// The function runs at any wait from now on, as the blocks do. What it leaves in a module only
+	/// uses the values of the modules, which the tasks read by their names.
+	fn handle_events(&mut self, here: Point, handler: Closure, state: &mut State) {
+		let mut after = state.clone();
+		self.runs(here, handler, &mut after);
+		let is_own = |holder: &Holder| holder.is_some_and(|root| self.code.module(root).is_none());
+		Rc::make_mut(&mut after).retain(|holder, _| is_own(holder));
+		Rc::make_mut(state).extend(Rc::unwrap_or_clone(after));
+		for spot in self.handled(handler) {
+			let loan = Loan::given(spot, Access::Rewrite);
+			self.rewritten(here, &loan, here, state);
+			let handlers = Rc::make_mut(state).entry(None).or_default();
+			Rc::make_mut(handlers).entry(loan).or_insert(here);
+		}
 	}
 
 	/// The part of an argument that the function names by a part of its parameter.

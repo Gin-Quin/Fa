@@ -1,0 +1,15 @@
+mutable setText: ((value: String) => Void)? = none
+mutable setSize: ((value: Integer) => Void)? = none
+
+export namespace = {
+	function keep = (given: (value: String) => Void) mutates setText => setText = given
+	function keepSize = (given: (value: Integer) => Void) mutates setSize => setSize = given
+	function write = (value: String) => do {
+		let present = setText
+		if present != none { present(value) }
+	}
+	function resize = (value: Integer) => do {
+		let present = setSize
+		if present != none { present(value) }
+	}
+}

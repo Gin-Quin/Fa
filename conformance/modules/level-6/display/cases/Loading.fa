@@ -1,0 +1,67 @@
+-- A task that a component keeps reads its properties at each turn, and reports to its parent. A
+-- block that reports an event does not run again because its parent gives a new function.
+use { Button, Column, Text } = std.ui
+
+component Page = {
+	property name: String
+	property onLoaded: (text: String) => Void
+
+	let _task = start do {
+		await Task.yield()
+		onLoaded("{name} is loaded")
+	}
+
+	render { Text { value = "page {name}" } }
+}
+
+component Hello = {
+	property onReport: () => Void
+
+	watch { onReport() }
+
+	render { Text { value = "hello" } }
+}
+
+component Later = {
+	property onDone: () => Void
+
+	state count = 0
+
+	async function work = () => {
+		count += 1
+		onDone()
+	}
+
+	function begin = () => {
+		let _task = start work()
+	}
+
+	render { Button { text = "begin {count}", onClick = begin } }
+}
+
+component Names = {
+	property label: String
+	mutable property names: Array<String> = ["default"]
+
+	render { Button { text = "{label}: {names}", onClick = () => names.push("x") } }
+}
+
+export component = {
+	state log: Array<String> = []
+	state reports = 0
+	state given = ["given"]
+
+	render {
+		Column { children = [
+			for text in log { Text { value = text } }
+			Page { name = "first {reports}", onLoaded = (text) => log.push(text) }
+			Hello { onReport = () => reports += 1 }
+			if reports > 0 { Text { value = "reported {reports}" } }
+			Later { onDone = () => log.push("done") }
+			Names { label = "own" }
+			Names { label = "other" }
+			Names { label = "theirs", names = given }
+			Text { value = given.join("/") }
+		] }
+	}
+}

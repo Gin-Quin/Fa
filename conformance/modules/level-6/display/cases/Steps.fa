@@ -1,0 +1,25 @@
+-- The body of the component is an `if` on what an event changes.
+use { Button, Text } = std.ui
+
+component Line = {
+	mutable property step: Integer
+
+	render {
+		if step < 2 {
+			Button { text = "step {step}", onClick = () => step += 1 }
+		} else {
+			Text { value = "last step" }
+		}
+	}
+}
+
+export component = {
+	state isOpen = true
+	state step = 0
+
+	function open = () => isOpen = true
+
+	render {
+		if isOpen { Line { step } } else { Button { text = "open", onClick = open } }
+	}
+}

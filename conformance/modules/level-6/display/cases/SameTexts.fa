@@ -1,0 +1,32 @@
+-- Two keys that print the same text name two rows.
+use { Button, Column } = std.ui
+
+component Line = {
+	property name: String
+
+	state count = 0
+
+	render { Button { text = "{name} {count}", onClick = () => count += 1 } }
+}
+
+export component = {
+	state mixed: Set<String | Integer> = ["1", 1]
+	state optional: Set<String?> = ["none", none]
+
+	function drop = () => {
+		mixed = [1]
+		optional = [none]
+	}
+
+	render {
+		Column { children = [
+			for key in mixed {
+				Line { name = if key is String { "text {key}" } else { "number {key}" } }
+			}
+			for key in optional {
+				Line { name = if key is String { "text {key}" } else { "nothing" } }
+			}
+			Button { text = "drop", onClick = drop }
+		] }
+	}
+}

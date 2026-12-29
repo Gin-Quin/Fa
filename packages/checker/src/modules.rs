@@ -329,13 +329,13 @@ impl<'tree> Modules<'tree> {
 		(is_renderer(self.codebase, file) && !name.is_empty()).then_some((name, folder))
 	}
 
-	/// Whether a scope is a part of what displays the components: the files of the renderer, and the
-	/// one of the library that manages the instances.
+	/// Whether a scope is a part of what displays the components: the files of the renderer beside
+	/// `render.fa`, and the one of the library that manages the instances.
 	pub(crate) fn displays(&self, scope: usize, renderer: &Renderer) -> bool {
 		let file = &self.codebase.files[self.loaded[self.file_of(scope)]];
 		let implements = file.kind == FileKind::Implementation;
 		let suffix = file.name.split_once('.').map(|(_, suffix)| suffix);
-		file.folder == renderer.folder
+		file.folder == renderer.folder && self.file_of(scope) != renderer.file
 			|| implements && suffix == Some(renderer.name)
 			|| implements && file.module == DISPLAY_MANAGER
 	}
@@ -412,7 +412,7 @@ impl<'tree> Modules<'tree> {
 		self.exports[file]
 	}
 
-	fn loaded_file(&self, file: usize) -> &'tree SourceFile {
+	pub(crate) fn loaded_file(&self, file: usize) -> &'tree SourceFile {
 		&self.codebase.files[self.loaded[file]]
 	}
 

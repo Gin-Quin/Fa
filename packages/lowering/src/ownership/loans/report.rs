@@ -138,7 +138,7 @@ fn error(
 		Problem::Rewritten => {
 			let place = place.unwrap_or("this value".to_owned());
 			let message = format!(
-				"The `watch` block of line {line} could change {place} while a task uses it. Give a copy (`copy value`) to the task"
+				"The `watch` block or the event handler of line {line} could change {place} while a task uses it. Give a copy (`copy value`) to the task"
 			);
 			(codes::ARGUMENT_ALIAS, message)
 		}
@@ -215,7 +215,7 @@ fn error(
 		Problem::Used if is_followed => (used, began, "It reads the value here"),
 		Problem::Outlived if is_followed => (began, used, "Its subscription leaves here"),
 		Problem::Removed => (began, used, "This changes the value"),
-		Problem::Rewritten => (used, began, "The block is here"),
+		Problem::Rewritten => (used, began, "This code runs while the task waits"),
 		Problem::Used
 		| Problem::Converted
 		| Problem::Failing

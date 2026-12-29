@@ -15,19 +15,53 @@ use crate::values::{BlockValue, Effects, Value};
 /// What the file of a renderer that displays exports beside one function for each property.
 const PLATFORM_FUNCTIONS: [&str; 4] = ["create", "insert", "remove", "destroy"];
 
+/// The names that a file of JavaScript can't declare. The others are words of Fa too.
+const JAVASCRIPT_WORDS: [&str; 28] = [
+	"arguments",
+	"case",
+	"class",
+	"const",
+	"debugger",
+	"default",
+	"delete",
+	"enum",
+	"eval",
+	"extends",
+	"finally",
+	"implements",
+	"import",
+	"instanceof",
+	"interface",
+	"new",
+	"null",
+	"package",
+	"private",
+	"protected",
+	"public",
+	"super",
+	"switch",
+	"this",
+	"typeof",
+	"var",
+	"void",
+	"yield",
+];
+
 impl Types {
-	/// Whether the platform of a renderer can receive this value. A function only stands alone, or
-	/// with `none`: the platform receives another one in its place.
+	/// Whether the platform of a renderer can receive this value. A function stands alone, or with
+	/// `none` when it gives nothing: the platform receives another one in its place.
 	fn crosses(&self, ty: Type) -> bool {
 		let Some(Type::Function(id)) = self.alternative(ty, Kind::Function) else {
 			return self.crosses_inside(ty);
 		};
 		let signature = self.function(id);
 		let mut values = signature.parameters.iter().chain([&signature.result]);
+		let is_event = !signature.result.has_values();
 		values.all(|&value| self.crosses_inside(value))
 			&& (self.members(&ty).iter())
-				.all(|&member| member == Type::None || member == Type::Function(id))
+				.all(|&member| member == Type::Function(id) || is_event && member == Type::None)
 			&& !signature.is_async
+			&& !signature.variadic
 			&& signature.errors == Type::Never
 			&& signature.contract.preconditions.is_empty()
 	}
@@ -75,6 +109,10 @@ impl<'tree> Checker<'tree> {
 				format!(
 					"The files of a renderer export a function `{text}`, so a primitive can't name a property `{text}`"
 				)
+			} else if JAVASCRIPT_WORDS.contains(&text) {
+				format!(
+					"The file of a renderer in JavaScript can't export a function `{text}`, a word of this language: give this property another name"
+				)
 			} else if is_mutable && default.is_some() {
 				format!(
 					"A primitive has no value of its own, so its mutable property `{text}` has no default: declare a component with a default, which gives its value to the primitive"
@@ -84,7 +122,7 @@ impl<'tree> Checker<'tree> {
 					.into()
 			} else if text != "children" && !self.types.crosses(ty) {
 				format!(
-					"A renderer can't receive a value of type `{}`: a primitive takes numbers, texts, booleans, enumerations, unions of literals, objects and arrays of these types, a function that only takes and gives them, and its elements in `children`",
+					"A renderer can't receive a value of type `{}`: a primitive takes numbers, texts, booleans, enumerations, unions of literals, objects and arrays of these types, a function that only takes and gives them (an optional one gives nothing), and its elements in `children`",
 					self.type_name(ty)
 				)
 			} else {

@@ -1,0 +1,77 @@
+-- An event handler can run while a task waits: it can't change what the task uses.
+use { Button, Column, Element } = std.ui
+
+component Named = {
+	state names = ["none"]
+	let clear = Button { text = "clear", onClick = () => names = [] }
+
+	async function load = () => {
+		await Task.yield()
+		console.log(names.length)
+	}
+	let _task = start load() -- error: REF013
+
+	render { clear }
+}
+
+component Chosen = {
+	state names = ["none"]
+	state isOn = true
+
+	async function load = () => {
+		await Task.yield()
+		console.log(names.length)
+	}
+	let _task = start load()
+
+	render { Button { text = "clear", onClick = if isOn { () => names = [] } else { () => {} } } } -- error: REF013
+}
+
+component Input = {
+	mutable property names: Array<String>
+
+	render { Button { text = "clear", onClick = () => names = [] } }
+}
+
+component Lent = {
+	state names = ["none"]
+
+	async function load = () => {
+		await Task.yield()
+		console.log(names.length)
+	}
+	let _task = start load()
+
+	render { Input { names } } -- error: REF013
+}
+
+component Local = {
+	state names = ["none"]
+
+	async function load = () => {
+		await Task.yield()
+		console.log(names.length)
+	}
+	let _task = start load()
+
+	function clear = () => names = []
+	function button = (index: Integer): Element => Button {
+		text = "{index}"
+		onClick = () => clear()
+	}
+
+	render { Column { children = [for index in 0..3 { button(index) }] } } -- error: REF013
+}
+
+component Reading = {
+	state names = ["none"]
+	state count = 0
+
+	async function load = () => {
+		await Task.yield()
+		console.log(names.length)
+	}
+	let _task = start load()
+
+	render { Button { text = "{count}", onClick = () => count += names.length } }
+}

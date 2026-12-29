@@ -1,0 +1,6 @@
+-- A field that writes its number as the component wants.
+export component = {
+	property onChange: ((value: Integer) => Void)? = none
+	property format: (value: Integer) => String
+	mutable property value: Integer
+}

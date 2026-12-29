@@ -17,7 +17,7 @@ use crate::functions::Told;
 use crate::graph::Node;
 use crate::identity::identity;
 use crate::modules::{Use, is_renderer};
-use crate::syntax::{DISPLAY, RENDER, exported_component};
+use crate::syntax::{self, DISPLAY, RENDER, View, exported_component};
 
 /// The last program without error, by the files of its codebase.
 #[derive(Debug)]
@@ -306,10 +306,19 @@ impl<'tree> Checker<'tree> {
 	fn hidden_bodies(&self) -> Vec<Vec<SourceSpan>> {
 		let mut hidden = vec![Vec::new(); self.revision.files.len()];
 		for entry in &self.functions {
-			if let Some(file) = entry.file
-				&& let Some(body) = entry.hidden_body()
-			{
-				hidden[file].push(self.span(body));
+			let (Some(file), Some(body)) = (entry.file, entry.hidden_body()) else {
+				continue;
+			};
+			// The callers write the properties of a component.
+			match syntax::component(self.tree, body) {
+				Some(statements) => {
+					let is_property = |&&index: &&usize| {
+						matches!(syntax::view(self.tree, index), View::Property { .. })
+					};
+					let others = statements.iter().filter(|index| !is_property(index));
+					hidden[file].extend(others.map(|&index| self.span(index)));
+				}
+				None => hidden[file].push(self.span(body)),
 			}
 		}
 		for body in self.closed_templates() {

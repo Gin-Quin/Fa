@@ -697,6 +697,8 @@ impl<'tree> Checker<'tree> {
 		};
 		let fields = self.types.fields(object).to_vec();
 		let arguments = Field::find(&fields, "arguments").map(|(at, field)| (at, field.value_type));
+		// A mutable one needs a place, which the command line is not.
+		let arguments = arguments.filter(|_| Field::find(&fields, "#arguments").is_none());
 		let mut literal = Literal::new(Some(object), Some(fields), 0);
 		literal.component = Some(component);
 		if let Some((position, ty)) = arguments

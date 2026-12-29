@@ -360,6 +360,19 @@ export component = {
 }
 
 #[test]
+fn a_mutable_property_can_not_hold_the_arguments() {
+	let main = COUNTER.replace("property arguments", "mutable property arguments");
+	let message = errors(
+		&[CONFIGURATION, ("application/main.fa", &main)],
+		Target::Web,
+	);
+	assert!(
+		message.contains("nothing gives it `arguments`"),
+		"{message}"
+	);
+}
+
+#[test]
 fn a_file_of_the_platform_says_what_it_lacks() {
 	let chart = "export component = { property size: Integer }\n";
 	let main = "use { Chart } = library
@@ -569,4 +582,291 @@ export function = () => sleep(1)
 	let files = [CONFIGURATION, ("application/main.fa", main)];
 	let printed = output(&files, "");
 	starts(&printed, "stop: a page can't wait without `await`");
+}
+
+#[test]
+fn a_task_that_only_yields_leaves_its_turn_to_the_events() {
+	let main = "use { Button } = std.ui
+
+state turns = 0
+
+async function work = () mutates turns => {
+	loop {
+		turns += 1
+		await Task.yield()
+	}
+}
+
+export component = {
+	mount { start work() }
+
+	render {
+		Button { text = \"show\", onClick = () => console.log(\"{turns > 0}\") }
+	}
+}
+";
+	let events = "setTimeout(() => {
+	click(\"show\");
+	leave(false);
+	console.log(\"left\");
+}, 5);";
+	let files = [CONFIGURATION, ("application/main.fa", main)];
+	assert_eq!(output(&files, events), "true\nleft\n");
+}
+
+/// A field that writes its text without spaces, and a component that refuses long texts.
+const SHORT: [(&str, &str); 4] = [
+	CONFIGURATION,
+	(
+		"application/main.fa",
+		"use { Field } = library
+use { Column, Text, TextInput } = std.ui
+
+component Short = {
+	mutable property text: String
+
+	watch { if text.length > 3 { text = \"abc\" } }
+
+	render { TextInput { text = text } }
+}
+
+export component = {
+	state name = \"abc\"
+	state title = \" a\"
+	state size = 1
+
+	render {
+		Column { children = [
+			Short { text = name }
+			Field { text = title, size = size }
+			Text { value = \"{name} {title} {size}\" }
+		] }
+	}
+}
+",
+	),
+	(
+		"library/Field.fa",
+		"export component = {
+	mutable property text: String
+	mutable property size: Integer
+}
+",
+	),
+	(
+		"library/Field.dom.js",
+		"let field;
+
+export const create = () => (field = document.createElement(\"field\"));
+export const text = (field, text, set) => {
+	console.log(`text [${text}]`);
+	field.write = set;
+	if (text !== text.trim()) set(text.trim());
+};
+export const size = (field, size, set) => {
+	console.log(`size ${size}`);
+	field.resize = set;
+};
+
+globalThis.write2 = (text) => field.write(text);
+globalThis.resize = (size) => field.resize(size);
+",
+	),
+];
+
+#[test]
+fn a_field_shows_what_the_state_holds() {
+	let events = "show();
+write(\"abcd\");
+show();
+write(\"ab\");
+show();
+write2(\"b \");
+show();
+resize(1);
+resize(2);";
+	assert_eq!(
+		output(&SHORT, events),
+		"text [ a]
+size 1
+<div gap=0px><input value=abc></input><field></field><span>abc a 1</span></div>
+<div gap=0px><input value=abc></input><field></field><span>abc a 1</span></div>
+<div gap=0px><input value=ab></input><field></field><span>ab a 1</span></div>
+text [b ]
+<div gap=0px><input value=ab></input><field></field><span>ab b 1</span></div>
+size 1
+size 2
+"
+	);
+}
+
+/// A window whose platform closes the program during an event, or gives values of a class.
+const WINDOW: [(&str, &str); 3] = [
+	(
+		"library/Window.fa",
+		"type Place = { name: String, note: String? }
+
+export component = {
+	property onEvent: (place: Place) => Void
+	property compute: (value: Integer) => Integer
+}
+",
+	),
+	(
+		"library/win/render.js",
+		"let quit;
+
+export const start = (open, close) => {
+	quit = close;
+	open();
+};
+export const display = () => {};
+globalThis.quit = () => quit();
+",
+	),
+	(
+		"library/Window.win.js",
+		"/* Not exported:
+export const create = 1;
+*/
+class Place {
+	constructor(name, note) {
+		this.name = name;
+		this.note = note;
+	}
+}
+let window;
+export const create = () => (window = {});
+export const onEvent = (window, onEvent) => (window.onEvent = onEvent);
+export const compute = (window, compute) => (window.compute = compute);
+export const destroy = () => console.log(\"destroy\");
+globalThis.fire = (name) => window.onEvent(new Place(name, null));
+globalThis.compute = (value) => window.compute(value);
+",
+	),
+];
+
+const WINDOW_CONFIGURATION: (&str, &str) = (
+	"package.fa",
+	"export = { name = \"shop\", renderer = \"win\" }\n",
+);
+
+const WINDOW_MAIN: &str = "use { Window } = library
+use { sleep } = std.time
+
+state isOpen = true
+
+async function tick = () => {
+	loop {
+		await sleep(1)
+		console.log(\"tick\")
+	}
+}
+
+watch {
+	console.log(\"open {isOpen}\")
+	() => console.log(\"end of the module\")
+}
+
+export component = {
+	state events = 0
+
+	mount {
+		start tick()
+		() => console.log(\"cleanup\")
+	}
+
+	render {
+		Window {
+			onEvent = (place) => {
+				console.log(\"{place.name} {place.note ?? \"nothing\"}\")
+				events += 1
+				if place.name == \"last\" { isOpen = false }
+			}
+			compute = (value) => events + value * 4_503_599_627_370_496
+		}
+	}
+}
+";
+
+fn window(events: &str) -> String {
+	let mut files = vec![WINDOW_CONFIGURATION, ("application/main.fa", WINDOW_MAIN)];
+	files.extend(WINDOW);
+	output(&files, events)
+}
+
+#[test]
+fn a_page_closes_with_its_module_values() {
+	assert_eq!(
+		window("fire(\"a\");\nquit();\nfire(\"b\");\nquit();"),
+		"open true\na nothing\ncleanup\ndestroy\nend of the module\n"
+	);
+}
+
+#[test]
+fn a_page_closed_during_an_event_ends_after_it() {
+	let events = "const log = console.log;
+console.log = (text) => {
+	log(text);
+	if (text === \"open false\") quit();
+};
+fire(\"last\");
+fire(\"after\");";
+	assert_eq!(
+		window(events),
+		"open true\nlast nothing\nend of the module\nopen false\ncleanup\ndestroy\nend of the module\n"
+	);
+}
+
+#[test]
+fn a_stop_in_an_answer_ends_the_page() {
+	let events = "fire(\"a\");
+console.log(compute(1));
+try {
+	compute(2);
+} catch (error) {
+	console.log(error.message);
+}
+fire(\"b\");";
+	let printed = window(events);
+	starts(
+		&printed,
+		"open true
+a nothing
+4503599627370497
+The program stopped with the status 101
+",
+	);
+	assert!(
+		!printed.contains("tick") && !printed.contains("b nothing"),
+		"{printed}"
+	);
+}
+
+#[test]
+fn two_packages_with_the_same_file_keep_their_own_values() {
+	let dot = "export component = { property size: Integer }\n";
+	let platform = "let count = 0;
+export const create = () => document.createElement(`dot${++count}`);
+export const size = () => {};
+";
+	let main = "use { Dot, other } = library
+use { Column } = std.ui
+
+export component = {
+	render { Column { children = [Dot { size = 1 }, other.Dot { size = 1 }] } }
+}
+";
+	let files = [
+		CONFIGURATION,
+		("application/main.fa", main),
+		("library/Dot.fa", dot),
+		("library/Dot.dom.js", platform),
+		("library/other/Dot.fa", dot),
+		("library/other/Dot.dom.js", platform),
+	];
+	assert_eq!(
+		output(&files, "show();"),
+		"<div gap=0px><dot1></dot1><dot1></dot1></div>\n"
+	);
 }

@@ -429,7 +429,7 @@ fn the_web_target_gives_a_page_and_its_script() {
 	assert_eq!(files(&folder.join("build/web")), ["a & b.html", "a & b.js"]);
 	let page = read(folder.join("build/web/a & b.html"));
 	assert!(page.contains("<title>a &amp; b</title>"), "{page}");
-	assert!(page.contains("src=\"a &amp; b.js\""), "{page}");
+	assert!(page.contains("src=\"./a &amp; b.js\""), "{page}");
 	let run = fa(&folder, &["run", "--target=web", "a & b.fa"]);
 	let message = "fa: `fa run` can't open a page: write it with `fa build --target=web`\n";
 	assert_eq!(run, outcome(1, "", message));

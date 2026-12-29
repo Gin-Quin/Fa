@@ -16,6 +16,7 @@ use crate::syntax::{self, View};
 use crate::values::Value;
 
 mod display;
+mod exports;
 mod mutable;
 mod places;
 mod platform;

@@ -57,7 +57,7 @@ fn page(title: &str, script: &str) -> String {
 		text.replace('"', "&quot;")
 	};
 	let address = script.replace('%', "%25").replace('#', "%23");
-	let address = address.replace('?', "%3F");
+	let address = address.replace('?', "%3F").replace('\\', "%5C");
 	format!(
 		"<!doctype html>
 <html>
@@ -65,7 +65,7 @@ fn page(title: &str, script: &str) -> String {
 		<meta charset=\"utf-8\">
 		<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
 		<title>{}</title>
-		<script defer src=\"{}\"></script>
+		<script defer src=\"./{}\"></script>
 	</head>
 	<body></body>
 </html>

@@ -2852,6 +2852,7 @@ impl<'source> Builder<'source> {
 fn written_platform(checked::Platform { file, name }: &checked::Platform) -> fa_ir::Platform {
 	fa_ir::Platform {
 		file: fa_ir::PlatformFile {
+			package: file.package,
 			path: file.path.clone(),
 			text: file.text.clone(),
 			exports: file.exports.clone(),

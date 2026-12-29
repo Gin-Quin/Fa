@@ -2,12 +2,19 @@
 //! stand before it, outside its block, so that no name of the program hides one of the page.
 
 use std::fmt::Write;
-use std::sync::Arc;
 
 use fa_ir::{Function, Platform, PlatformFile, Program, Type};
 
 /// What the files of a renderer need, beside those that the program always has.
-pub const NAMES: [&str; 5] = ["$elements", "$event", "$received", "$close", "clearTimeout"];
+pub const NAMES: [&str; 7] = [
+	"$elements",
+	"$event",
+	"$answer",
+	"$write",
+	"$received",
+	"$close",
+	"clearTimeout",
+];
 
 const PROCESS: &str = r#"const process = {
 	argv: [],
@@ -17,8 +24,12 @@ const PROCESS: &str = r#"const process = {
 };
 "#;
 
-/// An event during a turn waits for its end, so it never sees half of a change. A value of the page
-/// can be `null`, and an array or an object of the page stays its own.
+/// An event during a turn waits for its end, so it never sees half of a change. A function that
+/// gives a value answers at once, and its stop ends the page too. What the function of a property
+/// gives to `set` before it returns is a change of the block that calls this function.
+///
+/// A value of the page can be `null`, and an array or an object of the page stays its own. The one
+/// of a class can have its fields in the class.
 const EVENTS: &str = r#"function $event(call) {
 	return (...values) => {
 		$wake(new $Task(call, values.map($received)));
@@ -26,11 +37,34 @@ const EVENTS: &str = r#"function $event(call) {
 	};
 }
 
+function $answer(call) {
+	return (...values) => {
+		try {
+			return call(...values.map($received));
+		} catch (error) {
+			$tasks.isTurning = true;
+			$limit(error);
+		}
+	};
+}
+
+function $write(run, call) {
+	const later = $event(call);
+	let runs = true;
+	run(value => runs ? call($received(value)) : later(value));
+	runs = false;
+}
+
 function $received(value) {
 	if (value === null || value === undefined) return undefined;
+	if (typeof value !== "object") return value;
+	if (ArrayBuffer.isView(value)) return value.slice();
 	if (Array.isArray(value)) return value.map($received);
-	if (Object.getPrototypeOf(value) !== Object.prototype) return value;
-	return Object.fromEntries(Object.entries(value).map(([name, value]) => [name, $received(value)]));
+	const fields = {};
+	for (const name in value) {
+		if (typeof value[name] !== "function") fields[name] = $received(value[name]);
+	}
+	return fields;
 }
 "#;
 
@@ -43,14 +77,11 @@ fn platforms(program: &Program) -> impl Iterator<Item = &Platform> {
 fn files(program: &Program) -> Vec<&PlatformFile> {
 	let mut files: Vec<&PlatformFile> = Vec::new();
 	for Platform { file, .. } in platforms(program) {
-		if !files
-			.iter()
-			.any(|known| Arc::ptr_eq(&known.text, &file.text) || known == &file)
-		{
+		if !files.contains(&file) {
 			files.push(file);
 		}
 	}
-	files.sort_by(|left, right| left.path.cmp(&right.path));
+	files.sort_by_key(|file| (&file.path, file.package));
 	files
 }
 
@@ -75,6 +106,9 @@ pub fn function(program: &Program, name: &str, function: &Function) -> Option<St
 		"destroy" => format!("{given}($elements.get(value0));\n\t$elements.delete(value0);"),
 		"insert" | "remove" => elements(&names, &given),
 		"display" if file.is_renderer => elements(&names, &given),
+		_ if names.len() == 3 => {
+			format!("$write(set => {given}($elements.get(value0), value1, set), value2);")
+		}
 		_ => {
 			let values = names
 				.iter()
@@ -108,7 +142,7 @@ fn argument(name: &str, ty: &Type) -> String {
 	};
 	let call = match signature.result {
 		Type::Void => format!("$event({name})"),
-		_ => format!("(...values) => {name}(...values.map($received))"),
+		_ => format!("$answer({name})"),
 	};
 	match ty {
 		Type::Function(_) => call,
@@ -128,10 +162,8 @@ pub fn script(program: &Program, sections: &str) -> String {
 	for (index, file) in files(program).into_iter().enumerate() {
 		let exports = file.exports.join(", ");
 		let _ = writeln!(text, "// {}\nconst $file{index} = (() => {{", file.path);
-		for line in file.text.lines() {
-			let _ = writeln!(text, "{}", line.strip_prefix("export ").unwrap_or(line));
-		}
-		let _ = writeln!(text, "return {{ {exports} }};\n}})();\n");
+		text.push_str(&file.text);
+		let _ = writeln!(text, "\nreturn {{ {exports} }};\n}})();\n");
 	}
 	if platforms(program).next().is_some() {
 		text.push_str("const $elements = new Map();\n");

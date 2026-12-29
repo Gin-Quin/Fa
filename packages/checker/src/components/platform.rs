@@ -3,7 +3,7 @@
 
 use fa_parser::{Name, SourceSpan};
 
-use super::Renderer;
+use super::{Renderer, exports};
 use crate::check::{Checker, checked_body};
 use crate::checked::{Block, ExpressionKind, FunctionType, Platform, PlatformFile, Target, Type};
 use crate::codes;
@@ -11,37 +11,6 @@ use crate::entry::Role;
 use crate::scopes::{Body, ReturnRule};
 use crate::syntax;
 use crate::values::{BlockValue, Value};
-
-/// What an exported function starts with. A file writes it at the start of a line.
-const EXPORTS: [&str; 4] = [
-	"export const ",
-	"export let ",
-	"export function ",
-	"export async function ",
-];
-
-/// The names that a file exports, or the start and the length of a line that can't stay in the file
-/// of the program.
-fn exported_names(text: &str) -> Result<Vec<&str>, (usize, usize)> {
-	let mut names = Vec::new();
-	let mut start = 0;
-	for line in text.split_inclusive('\n') {
-		let is_import = line.strip_prefix("import").is_some_and(|rest| {
-			rest.starts_with(|next: char| next.is_whitespace() || "{*\"'".contains(next))
-		});
-		if line.starts_with("export") || is_import {
-			let declared = EXPORTS.iter().find_map(|&start| line.strip_prefix(start));
-			let is_letter = |letter: char| letter.is_alphanumeric() || "_$".contains(letter);
-			let name = declared.and_then(|rest| rest.split(|letter| !is_letter(letter)).next());
-			match name.filter(|name| !name.is_empty()) {
-				Some(name) => names.push(name),
-				None => return Err((start, line.trim_end().len())),
-			}
-		}
-		start += line.len();
-	}
-	Ok(names)
-}
 
 impl<'tree> Checker<'tree> {
 	/// Finds what displays an application that starts with a component: the renderer that its
@@ -171,11 +140,13 @@ impl<'tree> Checker<'tree> {
 		}
 		let range = self.tree.source_map.file_range(file);
 		let text = &self.tree.source[range.start..range.end.min(self.tree.source.len()) - 1];
-		let read = match exported_names(text) {
-			Ok(names) => Some(PlatformFile {
-				path: self.modules.path(file).into(),
-				text: text.into(),
-				exports: names.into_iter().map(str::to_owned).collect(),
+		let source = self.modules.loaded_file(file);
+		let read = match exports::read(text) {
+			Ok(read) => Some(PlatformFile {
+				package: source.package,
+				path: source.path.as_str().into(),
+				text: read.text.into(),
+				exports: read.names.into_iter().map(str::to_owned).collect(),
 				is_renderer: self
 					.components
 					.display
@@ -222,31 +193,5 @@ impl<'tree> Checker<'tree> {
 			ty,
 			span,
 		))
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::exported_names;
-
-	#[test]
-	fn a_file_exports_the_names_that_start_a_line() {
-		let text = "const own = 1;\nexport const create = () => {};\nexport function text(a) {}\n\
-			// export const other = 1;\n\texport const inner = 1;\nimportant();\n";
-		assert_eq!(exported_names(text), Ok(vec!["create", "text"]));
-	}
-
-	#[test]
-	fn a_line_that_needs_another_file_is_found() {
-		for line in [
-			"import x from \"y\";",
-			"import{x} from \"y\";",
-			"export { x };",
-			"export default 1;",
-			"export * from \"y\";",
-		] {
-			let text = format!("let a;\n{line}\n");
-			assert_eq!(exported_names(&text), Err((7, line.len())), "{line}");
-		}
 	}
 }

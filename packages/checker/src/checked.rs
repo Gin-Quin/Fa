@@ -140,7 +140,10 @@ pub struct Platform {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlatformFile {
+	/// Two packages can have the same path.
+	pub package: usize,
 	pub path: Arc<str>,
+	/// Without the word `export`.
 	pub text: Arc<str>,
 	pub exports: Arc<[String]>,
 	/// It is the file of the renderer, whose function `start` begins the display.

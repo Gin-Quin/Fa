@@ -107,6 +107,8 @@ const CORE: &str = r#"function $scheduler() {
 		ends: 0,
 		turnStart: 0,
 		onJoined: undefined,
+[page]		isTurning: false,
+[page]		isClosed: false,
 		isClosing: false
 	};
 }
@@ -374,10 +376,12 @@ const BLOCK: &str = r#"function $block(calls) {
 }
 "#;
 
+// Nothing runs any more in a page that closes.
 const JOIN: &str = r#"function* $join() {
 [watch]	$flush();
 	const task = $tasks.current;
-	while ($tasks.detached > 0) {
+[no page]	while ($tasks.detached > 0) {
+[page]	while ($tasks.detached > 0 && !$tasks.isClosed) {
 		$tasks.onJoined = () => $wake(task);
 		yield;
 		$tasks.onJoined = undefined;
@@ -387,7 +391,8 @@ const JOIN: &str = r#"function* $join() {
 "#;
 
 // A timer of the host can ring early: the loop then finds no task and asks for the time left. A
-// delay above 31 bits would ring at once.
+// delay above 31 bits would ring at once. A task that only yields could run for ever: after some
+// time, the browser has its turn.
 const RUN: &str = r#"function $run(entry, finish) {
 	const { ready, yielded, sleeping, cancellations } = $tasks;
 	let readyTurns = 0;
@@ -406,12 +411,12 @@ const RUN: &str = r#"function $run(entry, finish) {
 		readyTurns = waits ? readyTurns + 1 : 0;
 		return ready.next;
 	};
-[page]	let isTurning = false;
 [page]	let timer;
 	const turns = () => {
-[page]		if (isTurning) return;
-[page]		isTurning = true;
+[page]		if ($tasks.isTurning) return;
+[page]		$tasks.isTurning = true;
 [page]		clearTimeout(timer);
+[page]		let start;
 		try {
 			while (root.rank === undefined) {
 				const task = next();
@@ -419,8 +424,16 @@ const RUN: &str = r#"function $run(entry, finish) {
 [parks][no page]					console.error("stop: every task waits, and nothing can wake one");
 [parks][no page]					process.exit(101);
 [parks][no page]				}
+[page]				if (task === yielded.next) {
+[page]					start ??= $tasks.turnStart;
+[page]					if ($tasks.turnStart - start > 8) {
+[page]						$tasks.isTurning = false;
+[page]						timer = setTimeout(turns);
+[page]						return;
+[page]					}
+[page]				}
 				if (task === undefined) {
-[page]					isTurning = false;
+[page]					$tasks.isTurning = false;
 [page]					if (sleeping.next === sleeping) return;
 					const delay = Math.ceil(sleeping.next.wakeTime - $tasks.turnStart);
 [no page]					setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
@@ -435,6 +448,7 @@ const RUN: &str = r#"function $run(entry, finish) {
 [watch]					$flush();
 [watch]				}
 				cancellations.length = 0;
+[page]				if ($tasks.isClosed) return end();
 			}
 			finish?.(root);
 		} catch (error) {
@@ -442,13 +456,18 @@ const RUN: &str = r#"function $run(entry, finish) {
 		}
 	};
 	const root = $start(entry, []);
+[page]	const end = () => {
+[page]		if (root.rank !== undefined) return;
+[page]		$cancel(root);
+[page][watch]		$flush();
+[page]	};
 [page]	$tasks.turns = turns;
 	turns();
 [page]	return () => {
-[page]		if (isTurning || root.rank !== undefined) return;
-[page]		isTurning = true;
-[page]		$cancel(root);
-[page][watch]		$flush();
+[page]		$tasks.isClosed = true;
+[page]		if ($tasks.isTurning) return;
+[page]		$tasks.isTurning = true;
+[page]		end();
 [page]	};
 }
 "#;

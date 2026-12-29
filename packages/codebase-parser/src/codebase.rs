@@ -484,6 +484,17 @@ impl Codebase {
 	/// A file like `Text.html.fa` is beside the component that it implements, or with the renderer.
 	fn check_implementations(&mut self) {
 		for folder in &self.folders {
+			if let Some(&file) = folder.implementations.get(PLATFORM_RENDERER)
+				&& let Some(&Entry::File(_)) = folder.entries.get("render")
+			{
+				self.diagnostics.push(ScanDiagnostic {
+					code: "MOD003",
+					message: "A renderer is written in Fa or in JavaScript: keep `render.fa` or `render.js`".into(),
+					path: self.files[file].path.clone(),
+					file,
+					conflict: None,
+				});
+			}
 			for (name, &file) in &folder.implementations {
 				let component = name.split('.').next().unwrap_or_default();
 				if self.files[file].kind == FileKind::Implementation
@@ -1277,6 +1288,9 @@ mod tests {
 		assert!(folder.implementations.contains_key("Chart.pdf-lines"));
 		let stray = "library/views/Graph.html.fa".to_owned();
 		assert_eq!(codes(&codebase), [("MOD001", stray)]);
+		let codebase = package(&["library/lines/render.fa", "library/lines/render.js"]);
+		let second = "library/lines/render.js".to_owned();
+		assert_eq!(codes(&codebase), [("MOD003", second)]);
 	}
 
 	#[test]

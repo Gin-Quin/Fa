@@ -247,7 +247,14 @@ const TREE_TEXT: &str = r#"function $treeText(layout, value) {
 }
 "#;
 
+// Most keys are a number or a text, which `===` compares. A `NaN` is the same key as another one.
 const KEY_INDEX: &str = r#"function $keyIndex(entries, key) {
+	if (typeof key !== "object" && key === key && !entries.$same) {
+		for (let index = 0; index < entries.length; index++) {
+			if ((entries.$map ? entries[index][0] : entries[index]) === key) return index;
+		}
+		return -1;
+	}
 	return entries.findIndex(item => {
 		const own = entries.$map ? item[0] : item;
 		return entries.$same ? entries.$same(0, own, key) : $tableEqual(own, key, true);

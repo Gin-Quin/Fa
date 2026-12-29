@@ -380,6 +380,9 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 
 	/// Refuses that a task uses a place while a block that can change it exists.
 	fn rewritten(&mut self, here: Point, loan: &Loan, began: Point, state: &State) {
+		if matches!(loan.access(), None | Some(Access::Follow)) {
+			return;
+		}
 		let mut loans = state.values().flat_map(|loans| loans.iter());
 		let found = loans.find_map(|(other, &point)| {
 			let is_block = |loan: &Loan| loan.access() == Some(Access::Rewrite);

@@ -84,10 +84,10 @@ impl<'a> Observers<'a> {
 		let mut modules = Modules::default();
 		for (id, function) in (0..).map(FunctionId).zip(&program.functions) {
 			for statement in function.body.all_statements() {
-				if let Statement::Expose { local, module } = statement {
-					if !modules.contains_key(module) {
-						modules.insert(*module, observers.exposed(id, *local, &modules));
-					}
+				if let Statement::Expose { local, module } = statement
+					&& !modules.contains_key(module)
+				{
+					modules.insert(*module, observers.exposed(id, *local, &modules));
 				}
 			}
 		}

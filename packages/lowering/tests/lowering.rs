@@ -166,6 +166,18 @@ fn functions_that_use_another_one_twice_lower_without_doubling_the_work() {
 	}
 }
 
+/// Each value reads the one before, so its observer follows all of them. The work for one observer
+/// must not grow with the places that all the others follow: this test would take minutes.
+#[test]
+fn a_long_chain_of_derived_values_lowers_quickly() {
+	let mut chain = String::from("state count = 0\nderived d0 = count\n");
+	for link in 1..250 {
+		chain.push_str(&format!("derived d{link} = d{} + 1\n", link - 1));
+	}
+	chain.push_str("watch { console.log(d249) }\n");
+	assert!(lowered(&chain, "chain.fa", Target::JavaScript, true).is_some());
+}
+
 #[test]
 fn each_example_lowers_exactly_as_written() {
 	let files = programs(Path::new("tests/programs"));

@@ -217,11 +217,14 @@ impl<'source> Builder<'source> {
 		match &value.kind {
 			ExpressionKind::Local(local) => {
 				let source = &self.source[local.0 as usize];
-				let mut lent = self.lent.get(local).cloned().unwrap_or_else(|| {
+				let built = self.lent.get(local).cloned();
+				// A component calls a function of its code where the places are.
+				let is_lent = built.is_some() && self.context.types.is_lent(value.value_type);
+				let mut lent = built.unwrap_or_else(|| {
 					let place = self.bindings[local].clone();
 					Lent::Value(Capture::of(Operand::Place(place), Some(*local), source))
 				});
-				if is_observed {
+				if is_observed || is_lent {
 					lent.captures_mut().into_iter().for_each(Capture::follow);
 				}
 				lent

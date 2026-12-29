@@ -12,15 +12,5 @@ function run = () mutates names => {
 		Integer => {}
 	}
 	show(view.text) -- error: REF013
-	state values = ["one", "two"]
-	derived local = View { label = "{values.length} values", text = "other" }
-	function process = (name: String) => {
-		values.clear()
-		console.log(local.text, name)
-	}
-	when local.label is {
-		String as text => process(text) -- error: REF013
-		Integer => {}
-	}
 }
 run()

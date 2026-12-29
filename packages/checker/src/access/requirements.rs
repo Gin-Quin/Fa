@@ -277,7 +277,7 @@ impl<'tree> Checker<'tree> {
 		self.supply_requirements(body, &hidden, &mut providers, span)?;
 		// The callback can reach a provider by another name, like the callee of a call here.
 		let mut call = body.clone();
-		self.capture_effects(&mut call, &function, &providers, span)?;
+		self.capture_effects(&mut call, &function, (&providers, true), span)?;
 		self.apply_access(&mut call, &hidden, &providers, span)?;
 		let code = Code::of(body, &self.types, &function.expression);
 		self.exclusive_call(body, &hidden, &providers, code, span);

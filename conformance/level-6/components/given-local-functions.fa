@@ -1,0 +1,34 @@
+-- A function given by its name reads the present values of its component.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+component Fire = {
+	property act: () => Void
+	property give: () => Integer
+	let first = give()
+	watch { act() }
+	render { Text { value = "{first} {give()}" } }
+}
+
+component Page = {
+	let fixed = ["x"]
+	state words = ["a", "b"]
+	state count = 0
+
+	function change = () => {
+		words.push("c")
+		count += 10
+	}
+	function size = (): Integer => words.length + count + fixed.length
+
+	render {
+		Column { children = [
+			Fire { act = change, give = size }
+			Fire { act = change, give = () => size() }
+		] }
+	}
+}
+
+console.log(plainText.render(Page {}))
+-- prints: 3 14
+-- prints: 14 25

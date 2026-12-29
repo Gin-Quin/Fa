@@ -37,3 +37,16 @@ component Tasks = {
 	watch { start do { onReady() } }               -- error: CMP002
 	render { Text { value = "" } }
 }
+
+async function later = (size: () => Integer) => {
+	await Task.yield()
+	console.log(size())
+}
+
+component Names = {
+	property size: () => Integer
+	watch { start later(size) }         -- error: CMP002
+	watch { start later(() => size()) } -- error: CMP002
+	watch { let _task = start later(size) }
+	render { Text { value = "" } }
+}

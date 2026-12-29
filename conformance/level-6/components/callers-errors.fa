@@ -28,7 +28,7 @@ function text = (save: () => Void): Text => {
 }
 
 function button = (save: Action): Text => {
-	save() -- error: EFF003
+	save()
 	Text { value = "" }
 }
 

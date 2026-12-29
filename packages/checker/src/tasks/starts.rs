@@ -273,6 +273,21 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Expression> {
 		let span = call.span;
 		let mut steps = Vec::new();
+		if task.is_detached && !task.is_block {
+			for (operand, _) in operands(&call) {
+				self.kept_closure(body, operand, false);
+			}
+			let function = match &call.kind {
+				ExpressionKind::IndirectCall { callee, .. } => Some(callee.as_ref()),
+				_ => None,
+			};
+			let mut given = operands(&call).map(|(operand, _)| operand).chain(function);
+			if given.any(|operand| self.types.holds_lent(operand.value_type)) {
+				let message = "Nothing waits for this task, so it can last longer than the component whose values it receives. Keep the task: `let task = start …`";
+				self.error(codes::LENT_VALUE_KEPT, message, span);
+				return None;
+			}
+		}
 		self.bind_operands(body, &mut call, &mut steps, task)?;
 		if !self.starts_directly(body, &call, task) {
 			call = self.started_function(body, call, task)?;
@@ -281,12 +296,6 @@ impl<'tree> Checker<'tree> {
 			for (operand, is_captured) in operands(&call) {
 				self.lend_to_task(body, operand, is_captured)?;
 			}
-		} else if !task.is_block
-			&& operands(&call).any(|(operand, _)| self.types.holds_lent(operand.value_type))
-		{
-			let message = "Nothing waits for this task, so it can last longer than the component whose values it receives. Keep the task: `let task = start …`";
-			self.error(codes::LENT_VALUE_KEPT, message, span);
-			return None;
 		}
 		let ty = if task.is_detached {
 			Type::Void
@@ -416,7 +425,11 @@ impl<'tree> Checker<'tree> {
 			// The task builds a function that only runs during its call.
 			ExpressionKind::Closure(_, captures) => {
 				for capture in captures {
-					if matches!(capture.value_type, Type::Function(_)) {
+					// The task computes a derived value again when it reads it.
+					let is_derived = !task.is_detached
+						&& matches!(capture.kind, ExpressionKind::Local(local)
+							if body.local(local)?.kind == LocalKind::Derived);
+					if !is_derived && matches!(capture.value_type, Type::Function(_)) {
 						self.bind_operand(body, (capture, None, false), steps, task)?;
 					}
 				}

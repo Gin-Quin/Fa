@@ -1476,8 +1476,9 @@ impl<'source> Builder<'source> {
 			String(text) => string(text),
 			None => Value::Use(Operand::Constant(Constant::None)),
 			ReadView { value, .. } => return self.expression(value, destination),
-			Local(local) if let Some(value) = self.lent.get(local) => {
-				let built = self.build(value.clone(), destination);
+			Local(local) if self.lent.contains_key(local) => {
+				let lent = self.lend(expression, false);
+				let built = self.build(lent, destination);
 				self.notes
 					.direct
 					.extend(built.place().map(|place| place.local));
@@ -2314,7 +2315,10 @@ impl<'source> Builder<'source> {
 		writes: impl Fn(usize) -> bool,
 		target: impl Fn(usize) -> Type,
 		dependent: impl Fn(usize) -> Option<&'a checked::Dependent>,
+		is_value: bool,
 	) -> Vec<Operand> {
+		let runs_functions = is_value
+			|| (arguments.iter()).any(|given| self.context.types.holds_function(given.value_type));
 		let mut operands = Vec::with_capacity(arguments.len());
 		for (position, argument) in arguments.iter().enumerate() {
 			let operand = if let ExpressionKind::Gather(items) = &argument.kind {
@@ -2345,26 +2349,44 @@ impl<'source> Builder<'source> {
 				// callback must not cause a snapshot of the collection.
 				Operand::Place(self.project(argument, Projection::SaveIndices))
 			} else {
-				self.lent(argument, &arguments[position + 1..])
+				self.lent(argument, &arguments[position + 1..], runs_functions)
 			};
 			operands.push(operand);
 		}
 		operands
 	}
 
-	/// The callee can change the variable that a computed argument only reads.
-	fn lent(&mut self, argument: &Expression, later: &[Expression]) -> Operand {
+	/// The callee can change the variable that a computed argument only reads. The caller also keeps
+	/// a text whose place can change while the callee uses it: that of a module value, or any place
+	/// when the call runs a function that can have captured it.
+	fn lent(
+		&mut self,
+		argument: &Expression,
+		later: &[Expression],
+		runs_functions: bool,
+	) -> Operand {
 		let known = self.locals.len();
 		let operand = self.before(argument, later);
-		match (&argument.kind, &operand) {
-			(ExpressionKind::Template(_) | ExpressionKind::Do(_), Operand::Place(place))
-				if place.local.index() < known && !self.place_type(place).is_immediate() =>
-			{
-				let copy = Value::Use(operand);
-				self.write(Destination::Temporary, argument.value_type, copy)
+		let Operand::Place(place) = &operand else {
+			return operand;
+		};
+		let is_module = |local| self.modules.iter().any(|&(named, _)| named == local);
+		let ty = self.place_type(place);
+		let is_kept = match &argument.kind {
+			ExpressionKind::Template(_) | ExpressionKind::Do(_) => true,
+			_ => {
+				ty.is_scalar()
+					&& order::depends_on(argument, &|local| runs_functions || is_module(local))
 			}
-			_ => operand,
+		};
+		if !is_kept || ty.is_immediate() || place.local.index() >= known {
+			return operand;
 		}
+		self.write(
+			Destination::Temporary,
+			argument.value_type,
+			Value::Use(operand),
+		)
 	}
 
 	/// A call that is not awaited keeps the thread until an async function returns.
@@ -2389,6 +2411,7 @@ impl<'source> Builder<'source> {
 				writes,
 				|i| signature.parameter(i),
 				|position| signature.dependent(position),
+				true,
 			);
 			let (function, arguments) = self.enter_call(closure, arguments);
 			return Call {
@@ -2405,6 +2428,7 @@ impl<'source> Builder<'source> {
 			writes,
 			|i| signature.parameter(i),
 			|position| signature.dependent(position),
+			true,
 		);
 		Call {
 			blocks,
@@ -2432,6 +2456,7 @@ impl<'source> Builder<'source> {
 			|position| parameter(position).is_place(),
 			|position| parameter(position).value_type,
 			|position| parameter(position).dependent.as_deref(),
+			false,
 		)
 	}
 

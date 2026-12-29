@@ -132,7 +132,8 @@ component Toggle = {
 - A function that gives **no value** reports an event. It can change what the component that wrote it declares, and the values of modules.
 - A function that **gives a value**, like `format: (price: Integer) => String`, only computes it, as the expression of a property does.
 - A call that reports an event can change any value that a component declares, and any module value, so the compiler forgets what it knew about them. A `for` over such a value refuses the call: loop over a copy, like `for row in copy rows`.
-- The component can call the functions it receives, give them to its own elements, and give them as arguments to ordinary functions. Nothing that can last longer than the component keeps them: neither a module-level value, nor a function stored there, nor a [task](/advanced/concurrency) that nothing waits for. `let task = start do { … }` keeps the task.
+- The component can call the functions it receives, give them to its own elements, and give them as arguments to ordinary functions. Nothing that can last longer than the component keeps them: neither a module-level value, nor a function stored there, nor a [task](/advanced/concurrency) that nothing waits for. `let task = start do { … }` keeps the task. A function kept in a variable can't use what the component received either.
+- The cleanup function of a `watch` block of the component can use all of it, and report an event.
 
 An optional function is read into a local value before the call:
 

@@ -39,7 +39,7 @@ impl<'tree> Checker<'tree> {
 		let cleanup = self.add_signature(FunctionType::of_block(Type::Void));
 		let expected = FunctionType::of_block(self.optional(cleanup));
 		let mut declaration = LocalDeclaration {
-			lasts: !is_held && body.lasts(),
+			ends_seen: !is_held && (body.lasts() || body.return_rule == ReturnRule::Component),
 			..LocalDeclaration::default()
 		};
 		let block = self.lending(body, index, |checker, body| {
@@ -122,18 +122,19 @@ impl<'tree> Checker<'tree> {
 		Some(ended.with(None, effects))
 	}
 
-	/// What the cleanup function changes counts as changed by its block. The code around a block
-	/// that ends before the program would not see these changes.
+	/// What the cleanup function changes counts as changed by its block. Code can follow the end of
+	/// the block without seeing these changes, unless the block ends with the program or with the
+	/// call that creates an instance.
 	pub(crate) fn cleanup_changes(
 		&mut self,
 		block: &mut Body,
 		cleanup: &Body,
-		lasts: bool,
+		is_seen: bool,
 		span: SourceSpan,
 	) -> Option<()> {
 		let changes = &cleanup.access.interface;
-		if !lasts && !changes.changes_nothing() {
-			let message = "The cleanup function of a `watch` block can change a module value only when the block is a statement of the top level, which lasts as long as the program";
+		if !is_seen && !changes.changes_nothing() {
+			let message = "The cleanup function of a `watch` block can change something outside only when the block is a statement of the top level or of a component";
 			self.error(codes::MUTATION_NOT_DECLARED, message, span);
 			return None;
 		}
@@ -204,7 +205,7 @@ impl<'tree> Checker<'tree> {
 				continue;
 			};
 			let is_number = (local.value_type).is_some_and(|ty| !self.types.may_have_places(ty));
-			if is_number && (local.is_followed || observes) {
+			if (is_number || body.is_lent) && (local.is_followed || observes) {
 				outer.locals[source.0 as usize].is_followed = true;
 				followed.extend(local.local_function.is_none().then_some(source));
 			}
@@ -260,5 +261,6 @@ impl<'tree> Checker<'tree> {
 			|| body.is_given(root) && self.types.may_have_places(ty)
 			|| state.direct_function
 			|| self.types.ownership(ty) == Category::Unique
+			|| self.types.holds_lent(ty)
 	}
 }

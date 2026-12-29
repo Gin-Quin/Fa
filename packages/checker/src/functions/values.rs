@@ -342,8 +342,9 @@ impl<'tree> Checker<'tree> {
 			values
 		};
 		let fact = self.leaves_blocks(body, signature.result, |checker, body| {
+			checker.check_arguments(body, &values, |_, _| true)?;
 			if site.is_some() {
-				checker.capture_effects(body, &function, &values, span)?;
+				checker.capture_effects(body, &function, (&values, true), span)?;
 			}
 			let called = site.map(|site| (&function.expression, site));
 			checker.invocation_fact(body, signature, &mut values, span, called)

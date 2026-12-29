@@ -25,6 +25,8 @@ struct Unwritten<'tree> {
 	components: HashSet<&'tree str>,
 	/// What runs event handlers: `@render`, and the properties that hold a function.
 	handlers: HashSet<&'tree str>,
+	/// The names of the types that hold a function.
+	functions: HashSet<&'tree str>,
 }
 
 /// The functions that make such a change, or that name one of them through any number of others.
@@ -84,6 +86,7 @@ impl<'tree> Unwritten<'tree> {
 			private: HashSet::default(),
 			components: HashSet::default(),
 			handlers: HashSet::from_iter([syntax::RENDER]),
+			functions: function_types(tree, &text),
 		};
 		let files = (0..tree.nodes.len()).map(|index| syntax::module(tree, index));
 		for &index in files.flatten() {
@@ -103,13 +106,25 @@ impl<'tree> Unwritten<'tree> {
 					type_expression,
 					..
 				} = syntax::view(tree, statement)
-					&& syntax::holds_function_type(tree, type_expression)
+					&& found.is_function_type(tree, type_expression, &text)
 				{
 					found.handlers.insert(text(name));
 				}
 			}
 		}
 		found
+	}
+
+	/// Whether a function is a part of this type, or of this parameter.
+	fn is_function_type(
+		&self,
+		tree: &TypedSyntaxTree,
+		index: usize,
+		text: impl Fn(Name) -> &'tree str,
+	) -> bool {
+		let mut names = syntax::every_name(tree, index).into_iter();
+		syntax::holds_function_type(tree, index)
+			|| names.any(|name| self.functions.contains(text(name)))
 	}
 
 	/// Whether the function creates an instance, or calls a handler that it received.
@@ -126,10 +141,44 @@ impl<'tree> Unwritten<'tree> {
 			let gives_elements =
 				(result.into_iter()).any(|name| self.components.contains(text(name)));
 			let mut parameters = signature.parameters.iter();
-			let receives = parameters.any(|&index| syntax::holds_function_type(tree, index));
+			let receives = parameters.any(|&index| self.is_function_type(tree, index, &text));
 			Some(gives_elements && receives)
 		};
 		names.iter().any(|name| self.handlers.contains(name)) || receives_handlers() == Some(true)
+	}
+}
+
+/// The names of the types that hold a function, through any number of others.
+fn function_types<'tree>(
+	tree: &'tree TypedSyntaxTree,
+	text: impl Fn(Name) -> &'tree str,
+) -> HashSet<&'tree str> {
+	let mut found = HashSet::default();
+	let mut unknown = Vec::new();
+	for index in 0..tree.nodes.len() {
+		if let Node::Type { expression, .. } | Node::ExportType { expression, .. } =
+			syntax::node(tree, index)
+		{
+			let name = syntax::block_declaration(tree, index).or(syntax::export(tree, index));
+			let name = text(name.expect("a type has a name"));
+			if syntax::holds_function_type(tree, *expression) {
+				found.insert(name);
+			}
+			unknown.push((name, syntax::every_name(tree, *expression)));
+		}
+		let aliases = syntax::aliases(tree, index).into_iter();
+		unknown.extend(aliases.map(|(alias, sources)| (text(alias), sources)));
+	}
+	loop {
+		let known = found.len();
+		unknown.retain(|(name, parts)| {
+			let holds = parts.iter().any(|&part| found.contains(text(part)));
+			found.extend(holds.then_some(*name));
+			!holds
+		});
+		if found.len() == known {
+			return found;
+		}
 	}
 }
 

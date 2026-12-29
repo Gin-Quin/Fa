@@ -1,0 +1,54 @@
+-- A text given to a function that changes where it comes from stays the same until the function ends.
+type User = { name: String, nickname: String?, age: Integer? }
+
+function each = (change: () => Void, ...values: String) => {
+	change()
+	for value in values { console.log(value) }
+}
+
+function apply = (nickname: String?, age: Integer?, change: () => Void) => {
+	change()
+	console.log(nickname, age)
+}
+
+function main = () => {
+	mutable user = User {
+		name = "the first {"y".repeat(20)}"
+		nickname = "short {"y".repeat(20)}"
+		age = 3
+	}
+	mutable big = 12345678901234567890123n
+	mutable rounds = 0
+	function change = () => {
+		user = User { name = "second {"z".repeat(20)}", nickname = none, age = none }
+		user.name = "third {"z".repeat(20)}"
+	}
+	each(change, user.name, "other")
+	user.nickname = "again {"y".repeat(20)}"
+	user.age = 4
+	apply(user.nickname, user.age, change)
+	console.log(user)
+
+	function step = (value: String, number: BigInt) => {
+		rounds += 1
+		if rounds < 4 { step(user.name, big) }
+		user.name = "{value}x{"z".repeat(20)}"
+		user.name = "{user.name}!"
+		big = number + 1n
+		big = big * 3n
+		console.log(value, number)
+	}
+	step(user.name, big)
+	console.log(user, big)
+}
+
+main()
+-- prints: the first yyyyyyyyyyyyyyyyyyyy
+-- prints: other
+-- prints: again yyyyyyyyyyyyyyyyyyyy 4
+-- prints: { name = "third zzzzzzzzzzzzzzzzzzzz", nickname = none, age = none }
+-- prints: third zzzzzzzzzzzzzzzzzzzz 12345678901234567890123
+-- prints: third zzzzzzzzzzzzzzzzzzzz 12345678901234567890123
+-- prints: third zzzzzzzzzzzzzzzzzzzz 12345678901234567890123
+-- prints: third zzzzzzzzzzzzzzzzzzzz 12345678901234567890123
+-- prints: { name = "third zzzzzzzzzzzzzzzzzzzzxzzzzzzzzzzzzzzzzzzzz!", nickname = none, age = none } 37037036703703703670372

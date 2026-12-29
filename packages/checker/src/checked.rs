@@ -1325,7 +1325,7 @@ impl Types {
 	}
 
 	/// Whether a function can be read from this value.
-	pub(crate) fn holds_function(&self, ty: Type) -> bool {
+	pub fn holds_function(&self, ty: Type) -> bool {
 		self.contains_type([ty], |held| matches!(held, Type::Function(_)))
 	}
 

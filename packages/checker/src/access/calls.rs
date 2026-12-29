@@ -34,17 +34,11 @@ impl<'tree> Checker<'tree> {
 		};
 		self.check_dependencies(body, access, values)?;
 		for value in values {
-			self.capture_effects(body, value, values, span)?;
+			self.capture_effects(body, value, (values, access.handles_events()), span)?;
 		}
-		// Earlier arguments may have lost their storage while evaluating a
-		// later argument. Check them again before applying the call itself.
-		for argument in values {
-			if !self.loaded(argument.value_type())
-				&& let Some(local) = place(&argument.expression, None)
-			{
-				self.check_reference(body, local, argument.span())?;
-			}
-		}
+		// What the callee captured can take the storage of an argument, but the call keeps the
+		// numbers and the texts that it receives.
+		self.check_arguments(body, values, |checker, ty| !checker.is_copied(ty))?;
 		if let Some((position, parts)) =
 			values
 				.iter()
@@ -60,6 +54,26 @@ impl<'tree> Checker<'tree> {
 			}
 			Some(())
 		}
+	}
+
+	/// The arguments that name a place of these types still have it. A later argument may have
+	/// taken the storage of an earlier one.
+	pub(crate) fn check_arguments(
+		&mut self,
+		body: &Body<'tree>,
+		values: &[Value],
+		is_checked: impl Fn(&Self, Type) -> bool,
+	) -> Option<()> {
+		for argument in values {
+			let ty = argument.value_type();
+			if !self.loaded(ty)
+				&& is_checked(self, ty)
+				&& let Some(local) = place(&argument.expression, None)
+			{
+				self.check_reference(body, local, argument.span())?;
+			}
+		}
+		Some(())
 	}
 
 	/// Each part is a separate argument for the purposes of aliasing.

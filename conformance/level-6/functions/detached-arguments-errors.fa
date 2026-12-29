@@ -1,0 +1,21 @@
+-- Nothing waits for a detached task, so a function given to it can't read a `derived` value again.
+function give = (value: Integer): (() => Integer) => () => value
+
+async function later = (size: () => Integer) => {
+	await Task.yield()
+	console.log(size())
+}
+
+async function main = () => {
+	derived count = 4
+	derived size = give(4)
+	start later(() => count) -- error: REA006
+	start later(() => size()) -- error: REA006
+	start later(size)
+	let value = count
+	start later(() => value)
+	let task = start later(() => count + size())
+	await task
+}
+
+await main()

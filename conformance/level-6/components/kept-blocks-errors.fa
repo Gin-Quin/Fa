@@ -10,3 +10,19 @@ component Child = {
 	watch { blocks.push(watch { console.log(label) }) }      -- error: REA006
 	render { Text { value = "" } }
 }
+
+function hold = (text: Text) mutates blocks => {
+	blocks.push(watch { console.log(text.value) }) -- error: REA006
+}
+
+component Elements = {
+	state words = ["a", "b"]
+	watch {
+		let text = Text { value = words.join("") }
+		let kept = { text }
+		blocks.push(watch { console.log(text.value) })      -- error: REA006
+		blocks.push(watch { console.log(kept.text.value) }) -- error: REA006
+		watch { console.log(text.value, kept.text.value) }
+	}
+	render { Text { value = "" } }
+}

@@ -1,0 +1,27 @@
+-- A task that the component keeps can use what the component received. It ends with the component,
+-- before its first turn here.
+use { plainText } = std
+use { Text } = std.ui
+
+component Page = {
+	property size: () => Integer
+	property onReady: (size: Integer) => Void
+
+	watch {
+		let _task = start do {
+			let found = size()
+			onReady(found)
+		}
+	}
+	watch { let _task = start size() }
+	render { Text { value = "{size()}" } }
+}
+
+state count = 3
+console.log(
+	plainText.render(Page {
+		size = () => count
+		onReady = (size) => console.log("ready", size)
+	})
+)
+-- prints: 3

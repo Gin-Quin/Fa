@@ -1,0 +1,48 @@
+-- A function type can have a name, also as a part of another type.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+type Action = () => Void
+type Actions = Action?
+
+component Child = {
+	property act: Action
+	property other: Actions = none
+	render { Text { value = "child" } }
+}
+
+function run = (child: Child) => {
+	child.act()
+	let other = child.other
+	if other != none { other() }
+}
+
+function button = (save: Action): Text => {
+	save()
+	Text { value = "saved" }
+}
+
+component Page = {
+	property onSave: Action
+
+	function both = () => {
+		onSave()
+		onSave()
+	}
+
+	let first = button(onSave)
+	let second = button(both)
+	render { Column { children = [first, second] } }
+}
+
+run(Child { act = () => console.log("acted") })
+run(Child { act = () => {}, other = () => console.log("other") })
+
+state saves = 0
+console.log(plainText.render(Page { onSave = () => saves += 1 }))
+console.log(saves)
+-- prints: acted
+-- prints: other
+-- prints: saved
+-- prints: saved
+-- prints: 3

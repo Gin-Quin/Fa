@@ -222,7 +222,7 @@ impl<'tree> Checker<'tree> {
 			ReturnRule::Watch => syntax::cleanup(self.tree, signature.body),
 			_ => None,
 		};
-		body.access.cleanup = cleanup.map(|cleanup| (cleanup, declaration.lasts));
+		body.access.cleanup = cleanup.map(|cleanup| (cleanup, declaration.ends_seen));
 		let ends_watch = outer
 			.access
 			.cleanup
@@ -436,10 +436,10 @@ impl<'tree> Checker<'tree> {
 			.map(|state| state.direct_function)
 			.collect();
 		let writes = Captures::outward(&body, outer);
-		if let Some((_, lasts)) = ends_watch {
+		if let Some((_, is_seen)) = ends_watch {
 			body.access.stored_code.is_cleanup = true;
 			self.reject_cleanup_writes(outer, &writes);
-			self.cleanup_changes(outer, &body, lasts, span)?;
+			self.cleanup_changes(outer, &body, is_seen, span)?;
 		} else {
 			if escapes {
 				self.reject_captured_writes(&writes);
@@ -517,7 +517,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let value = Value::new(ExpressionKind::Closure(function, captures), ty, span);
 		if escapes {
-			self.kept_closure(outer, &value.expression);
+			self.kept_closure(outer, &value.expression, ends_watch.is_some());
 		}
 		if is_lent && !is_property && result.has_values() {
 			self.gives_value(outer, &value)?;

@@ -43,8 +43,9 @@ pub(crate) struct LocalDeclaration {
 	pub function: Option<LocalFunction>,
 	/// Check the closure for the default of this parameter, in place of the function.
 	pub default: Option<usize>,
-	/// A `watch` statement of the top level, which lasts as long as the program.
-	pub lasts: bool,
+	/// A `watch` statement of the top level or of a component: no code follows its end without
+	/// seeing what its cleanup function changes.
+	pub ends_seen: bool,
 	/// The expression that an element gives to a property, or the default of this one.
 	pub is_property: bool,
 }

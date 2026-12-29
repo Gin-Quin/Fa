@@ -82,14 +82,15 @@ function %derived.1(names: Array<String>, mut upper: { value: Array<String>?, wa
 			break @0
 		}
 		local %7: Function<(String, Integer<0, 9007199254740991>): String> = %1
-		local %8: String = call @%7(names[%3], %3)
-		call array.push(%2, %8)
+		local %8: String = names[%3]
+		local %9: String = call @%7(%8, %3)
+		call array.push(%2, %9)
 		%3 = add(%3, 1)
 	}
 	local %0: Array<String> = move(%2)
-	local %9: Boolean = true
+	local %10: Boolean = true
 	upper.value = move(%0)
-	return %9
+	return %10
 }
 
 function %cleanup.2(value: { value: String?, watch: Observer }): Void {

@@ -8,11 +8,13 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ### Components rendered to a value
 
-**Checkpoint** `f104cb6ae` · Rust formatting and Clippy passed · 1,048 tests passed
+**Checkpoint** `f104cb6ae`, then the corrections of the second review · Rust formatting and Clippy passed · 1,048 tests passed
 
 A component [is a function](checker.md#components) that receives its element, and `html.render` or `plainText.render` a call. The IR and the engines learned nothing. A renderer is a file of Fa, in the program, in a package or in `std`.
 
 What a component receives can use the places of another one, so most of the work went to what may keep it. A first review found six ways to keep or to change such a place unseen: a function with a block body that creates an instance, a kept closure or a task that captures an element, a value moved after an element names it, a function given for a property that changes something, a local function that changes a local value, and a property that `requires` a value. Each has a program in [`components/`](../conformance/level-6/components/).
+
+A second review tried about 200 programs. Its findings concern the local functions of a component: what one [changes through an event](../conformance/level-6/components/calls-of-local-functions.fa), what it [keeps in an element](../conformance/level-6/components/elements-of-local-functions.fa) or [gives to a task](../conformance/level-6/components/received-in-tasks.fa), [when it is declared](../conformance/level-6/components/names-of-functions.fa), and the [cleanup of a block](../conformance/level-6/components/cleanup.fa). Accepting more programs showed that native code read a freed text when a function [changed where its argument came from](../conformance/level-6/components/texts-given-to-events.fa): the caller now keeps this text. 2,250 random components give the same output on the three engines, or the same error.
 
 A change of a private value of another file, or of what an event handler can reach, [needs no word](checker.md#effects) in the signature of a function with a block body.
 

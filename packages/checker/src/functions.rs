@@ -1878,6 +1878,7 @@ impl<'tree> Checker<'tree> {
 		let outcome = contract.require(self, body, &inputs.collect::<Vec<_>>(), &sides);
 		self.report_call(outcome, name, span)?;
 		if ordinary {
+			self.check_arguments(body, values, |_, _| true)?;
 			self.leaves_blocks(body, result, |checker, body| {
 				checker.apply_access(body, &contract.access, values, span)
 			})?;

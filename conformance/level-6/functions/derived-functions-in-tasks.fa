@@ -1,0 +1,31 @@
+-- A task that is kept computes a derived function again when it reads it. The others have a copy.
+function give = (value: Integer): (() => Integer) => () => value
+
+async function load = () => {}
+
+async function main = () => {
+	state on = true
+	derived size = if on { give(3) } else { give(5) }
+	start do { console.log("detached", size()) }
+	start do {
+		await Task.yield()
+		console.log("late", size())
+	}
+	let task = start do { console.log("kept", size()) }
+	await task
+	let last = start do {
+		await load()
+		on = false
+		console.log("last", size())
+	}
+	await last
+	let more = start size()
+	console.log(await more)
+}
+
+await main()
+-- prints: detached 3
+-- prints: kept 3
+-- prints: last 5
+-- prints: 5
+-- prints: late 3

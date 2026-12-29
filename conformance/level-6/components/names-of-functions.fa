@@ -1,0 +1,22 @@
+-- A name that stands for a field or a parameter does not declare the function earlier.
+use { plainText } = std
+use { Text } = std.ui
+
+type User = { title: String }
+
+component Page = {
+	let user = User { title = "Ada" }
+	let titles = [user].map((title) => title.title)
+	let first = early()
+	function title = (): String => "{user.title} {later()} {titles.length}"
+	function later = (): String => if first.length > 3 { early() } else { "few" }
+	let more = title()
+	function early = (): String => user.title
+	function even = (count: Integer): Boolean => {
+		if count == 0 { true } else { not even(count - 1) }
+	}
+	render { Text { value = "{title()}, {more}, {first}, {even(3)}" } }
+}
+
+console.log(plainText.render(Page {}))
+-- prints: Ada few 1, Ada few 1, Ada, false

@@ -1,0 +1,43 @@
+-- A number or a text given to a local function is a copy, so the function can change where it comes from.
+type User = { name: String, age: Integer }
+
+function apply = (value: String, change: (value: String) => Void) => {
+	change(value)
+	console.log("after", value)
+}
+
+function main = () => {
+	mutable user = User { name = "a long name", age = 3 }
+	mutable names = ["first long name"]
+	state title = "the title"
+	derived upper = "{title}!"
+
+	function rename = (name: String, age: Integer, item: String, last: String) => {
+		user = User { name = "new {name}", age = age + 1 }
+		names = []
+		title = "new title"
+		console.log(name, age, item, last, user, title, upper)
+	}
+	for name in copy names { rename(user.name, user.age, name, upper) }
+	apply(
+		user.name
+		(value) => do {
+			user = User { name = value, age = 0 }
+			user.name = "changed"
+		}
+	)
+	console.log(user)
+
+	mutable total = 1
+	function count = (step: Integer): Integer => {
+		total += step
+		if total > 100 { total } else { count(total) }
+	}
+	console.log(count(total), total)
+}
+
+main()
+-- prints: a long name 3 first long name the title! { name = "new a long name", age = 4 } new title new title!
+-- prints: after new a long name
+-- prints: { name = "changed", age = 0 }
+-- prints: 128 128

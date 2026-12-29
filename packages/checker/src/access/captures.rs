@@ -260,7 +260,8 @@ impl Checker<'_> {
 
 	/// A closure kept as a value also keeps the local functions that it uses. One that was checked
 	/// as if it was lent did not copy the values that it reads.
-	pub(crate) fn kept_closure(&mut self, body: &Body, closure: &Expression) {
+	/// The cleanup function of a `watch` block ends with the block, which holds the same places.
+	pub(crate) fn kept_closure(&mut self, body: &Body, closure: &Expression, is_cleanup: bool) {
 		let ExpressionKind::Closure(function, captures) = &closure.kind else {
 			return;
 		};
@@ -274,7 +275,8 @@ impl Checker<'_> {
 			let ExpressionKind::Local(source) = capture.kind else {
 				continue;
 			};
-			if !local.is_snapshot || self.types.holds_lent(capture.value_type) {
+			let is_lent = !is_cleanup && self.types.holds_lent(capture.value_type);
+			if !local.is_snapshot || is_lent {
 				*places.entry(source).or_default() |= local.is_followed;
 			}
 			let nested = body.borrowed_captures.get(&source);
@@ -389,22 +391,34 @@ impl Checker<'_> {
 		Some(applied)
 	}
 
+	/// The effects of a function that the code calls, or gives to a call that can run it. Only a call
+	/// that runs event handlers runs one that it receives.
 	pub(crate) fn capture_effects(
 		&mut self,
 		body: &mut Body,
 		value: &Value,
-		arguments: &[Value],
+		(arguments, runs_handlers): (&[Value], bool),
 		span: SourceSpan,
 	) -> Option<()> {
 		let is_handler = self.types.is_handler(value.value_type());
 		for write in body.access.captures.called(&value.expression) {
 			let (root, path) = write.places(body, &self.types);
-			// The code that runs a handler already has these effects.
+			// The code that runs a handler already has these effects. It still needs the places.
 			if is_handler && (body.is_module(root) || body.is_lasting(root)) {
+				let around = body.local(root)?.capture_from;
+				for path in path {
+					body.share_write(&self.types, root, &path);
+					if let Some(source) = around.filter(|_| runs_handlers) {
+						let captures = &mut body.access.captures;
+						captures.record(source, &path, &write.change, span);
+					}
+				}
 				continue;
 			}
 			for argument in arguments {
-				if body.supplies(&self.types, argument, root, &path) {
+				if !self.is_copied(argument.value_type())
+					&& body.supplies(&self.types, argument, root, &path)
+				{
 					self.error(
 						codes::ARGUMENT_ALIAS,
 						"This argument overlaps a capture the callback can change",

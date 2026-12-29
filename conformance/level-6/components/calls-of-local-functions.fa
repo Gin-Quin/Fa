@@ -1,0 +1,56 @@
+-- A function of a component changes a value and calls a received handler, wherever it is called from.
+use { plainText } = std
+use { Button, Column, Text } = std.ui
+
+component Press = {
+	property onClick: () => Void
+	watch { onClick() }
+	render { Button { text = "pressed", onClick } }
+}
+
+component Toggle = {
+	property onChange: (checked: Boolean) => Void
+	state checked = false
+	state words = ["a"]
+
+	function flip = () => {
+		checked = not checked
+		words.push("b")
+		onChange(checked)
+	}
+
+	function twice = () => {
+		words.push("c")
+		flip()
+		flip()
+	}
+
+	function named = (word: String) => {
+		words.push(word)
+		onChange(words.length > 6)
+	}
+
+	render {
+		Column { children = [
+			Press { onClick = () => flip() }
+			Press { onClick = () => twice() }
+			Press { onClick = flip }
+			Press { onClick = () => named("d{words.length}") }
+			Text { value = "{checked} {words.length}" }
+		] }
+	}
+}
+
+state changes: Array<Boolean> = []
+console.log(
+	plainText.render(Toggle {
+		onChange = (checked) => changes.push(checked)
+	})
+)
+console.log(changes)
+-- prints: pressed
+-- prints: pressed
+-- prints: pressed
+-- prints: pressed
+-- prints: false 7
+-- prints: [true, false, true, false, true]

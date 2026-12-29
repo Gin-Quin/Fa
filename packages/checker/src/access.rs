@@ -416,8 +416,8 @@ pub(crate) struct AccessState {
 	/// event handlers change.
 	pub(crate) infer_unwritten: bool,
 	pub(crate) infer_requirements: bool,
-	/// The cleanup function of this `watch` block, and whether the block lasts as long as the
-	/// program.
+	/// The cleanup function of this `watch` block, and whether what it changes at the end of the
+	/// block is seen.
 	pub(crate) cleanup: Option<(usize, bool)>,
 	default_needs: Vec<(Type, SourceSpan)>,
 	declarations: Vec<(SourceSpan, bool)>,

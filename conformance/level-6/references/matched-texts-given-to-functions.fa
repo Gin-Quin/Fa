@@ -1,0 +1,31 @@
+-- A text or a number read through a reference is a copy for the function that receives it, so this
+-- function can change where it comes from.
+type View = { label: String | Integer, text: String }
+
+function run = () => {
+	state values = ["one", "two"]
+	derived view = View { label = "{values.length} values", text = "{values.length} texts" }
+	mutable names = ["first {"y".repeat(20)}", "second"]
+	function process = (name: String) => {
+		values.push("three")
+		names.clear()
+		names.push("new {"z".repeat(20)}")
+		console.log(view.text, name)
+	}
+	when view.label is {
+		String as text => process(text)
+		Integer => {}
+	}
+	process(view.text)
+	if names.length > 0 {
+		use first = names[0]
+		process(first)
+	}
+	console.log(names)
+}
+
+run()
+-- prints: 3 texts 2 values
+-- prints: 4 texts 3 texts
+-- prints: 5 texts new zzzzzzzzzzzzzzzzzzzz
+-- prints: ["new zzzzzzzzzzzzzzzzzzzz"]

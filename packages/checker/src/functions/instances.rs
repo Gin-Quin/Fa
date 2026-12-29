@@ -2,6 +2,8 @@
 //! declares, and its result is what the renderer makes of its tree. Each component also has a
 //! function for no renderer, which checks its body.
 
+use std::collections::HashSet;
+
 use fa_parser::{Name, SourceSpan};
 
 use super::{FunctionEntry, ResultState, Signature};
@@ -158,30 +160,53 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The declarations in the order where they run. A function can be named anywhere in the
-	/// component, so it is declared just before the first statement that needs it.
+	/// component, so it is declared just before the first statement that needs it. One that names
+	/// what this statement or a later one declares can't be needed yet: its name stands there for
+	/// something else.
 	fn ordered_declarations(&self, statements: &[usize]) -> Vec<usize> {
 		let is_later = |&&index: &&usize| {
 			self.is_alias(index) || syntax::block_declaration(self.tree, index).is_some()
 		};
-		let mut functions = Vec::new();
-		let mut others = Vec::new();
-		for &index in statements.iter().filter(|index| !is_later(index)) {
-			match syntax::view(self.tree, index) {
-				View::Function { name, .. } => functions.push((index, name)),
-				_ => others.push(index),
-			}
-		}
+		let (mut functions, others): (Vec<_>, Vec<_>) = statements
+			.iter()
+			.filter(|index| !is_later(index))
+			.partition(|&&index| matches!(syntax::view(self.tree, index), View::Function { .. }));
 		let mut ordered = Vec::new();
-		for index in others {
-			self.functions_before(index, &mut functions, &mut ordered);
+		for (position, &index) in others.iter().enumerate() {
+			let undeclared = self.declared_names(&others[position..]);
+			for function in self.named_functions(index, &functions) {
+				if !functions.contains(&function) {
+					continue;
+				}
+				let mut needed = Vec::new();
+				self.functions_before(function, &functions, &mut needed);
+				let names = |&index: &usize| syntax::identifiers(self.tree, index);
+				let mut names = needed.iter().flat_map(names);
+				if !names.any(|name| undeclared.contains(self.text(name))) {
+					functions.retain(|function| !needed.contains(function));
+					ordered.append(&mut needed);
+				}
+			}
 			ordered.push(index);
 		}
-		while !functions.is_empty() {
-			let (index, _) = functions.remove(0);
-			self.functions_before(index, &mut functions, &mut ordered);
-			ordered.push(index);
+		let mut left = Vec::new();
+		for &function in &functions {
+			self.functions_before(function, &functions, &mut left);
 		}
+		ordered.append(&mut left);
 		ordered
+	}
+
+	fn declared_names(&self, statements: &[usize]) -> HashSet<&'tree str> {
+		let names = |&index: &usize| match syntax::view(self.tree, index) {
+			View::Property { name, .. }
+			| View::Declaration { name, .. }
+			| View::Use { name, .. } => vec![name],
+			View::Destructuring { pattern, .. } => syntax::binding_names(self.tree, pattern),
+			_ => Vec::new(),
+		};
+		let names = statements.iter().flat_map(names);
+		names.map(|name| self.text(name)).collect()
 	}
 
 	fn instance_declarations(
@@ -223,20 +248,32 @@ impl<'tree> Checker<'tree> {
 		is_valid.then_some(block)
 	}
 
-	/// The functions, among those not declared yet, that this code names or that these ones need.
-	fn functions_before(
-		&self,
-		index: usize,
-		functions: &mut Vec<(usize, Name)>,
-		needed: &mut Vec<usize>,
-	) {
-		for name in self.names(index) {
-			let text = self.text(name);
-			let named = (functions.iter()).position(|&(_, function)| self.text(function) == text);
-			if let Some(position) = named {
-				let (function, _) = functions.remove(position);
-				self.functions_before(function, functions, needed);
-				needed.push(function);
+	/// The functions that this code names.
+	fn named_functions(&self, code: usize, functions: &[usize]) -> Vec<usize> {
+		let names = syntax::identifiers(self.tree, code).into_iter();
+		let named = names.filter_map(|used| {
+			let is_named = |&&function: &&usize| {
+				matches!(syntax::view(self.tree, function), View::Function { name, .. }
+					if self.text(name) == self.text(used))
+			};
+			functions.iter().find(is_named).copied()
+		});
+		named.collect()
+	}
+
+	/// Adds the functions that this one needs, then itself.
+	fn functions_before(&self, function: usize, functions: &[usize], needed: &mut Vec<usize>) {
+		let mut path = vec![function];
+		while let Some(&function) = path.last() {
+			let is_new = |other: &usize| !needed.contains(other) && !path.contains(other);
+			let mut named = self.named_functions(function, functions).into_iter();
+			if let Some(other) = named.find(is_new) {
+				path.push(other);
+			} else {
+				path.pop();
+				if !needed.contains(&function) {
+					needed.push(function);
+				}
 			}
 		}
 	}

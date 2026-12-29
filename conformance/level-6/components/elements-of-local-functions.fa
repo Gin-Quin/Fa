@@ -1,0 +1,43 @@
+-- The element that a function of a component gives uses the places of this component.
+use { plainText } = std
+use { Column, Element, Text } = std.ui
+
+component Fire = {
+	property act: () => Void
+	watch { act() }
+	render { Text { value = "fired" } }
+}
+
+component Page = {
+	property title: String
+	property names: Array<String>
+	state words = ["a", "b"]
+	let fixed = ["x", "y"]
+
+	function inner = (mark: String): Element => Text {
+		value = "{title} {names.join(mark)} {words.join(mark)} {fixed.join(mark)}"
+	}
+	function outer = (count: Integer): Element => {
+		if count > 1 { outer(count - 1) } else { inner("{count}") }
+	}
+	function both = (): Array<Element> => [inner("+"), outer(3)]
+	function change = () => { words = ["new", "list"] }
+
+	let kept = both()
+	render {
+		Column { children = [
+			...kept
+			Fire { act = change }
+			...kept
+			outer(2)
+		] }
+	}
+}
+
+console.log(plainText.render(Page { title = "T", names = ["n", "m"] }))
+-- prints: T n+m a+b x+y
+-- prints: T n1m a1b x1y
+-- prints: fired
+-- prints: T n+m new+list x+y
+-- prints: T n1m new1list x1y
+-- prints: T n1m new1list x1y

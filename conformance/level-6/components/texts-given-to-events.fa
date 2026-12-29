@@ -1,0 +1,42 @@
+-- A text given to an event handler that changes where it comes from stays the same until it ends.
+use { plainText } = std
+use { Text } = std.ui
+
+type User = { name: String }
+
+mutable user = User { name = "the first {"y".repeat(20)}" }
+
+component Input = {
+	property onChange: (value: String, own: String) => Void
+	state count = 0
+	function report = () => onChange(user.name, "{count}")
+	function reportTwice = (value: String) => {
+		report()
+		console.log(value)
+		report()
+		console.log(value)
+	}
+
+	watch { reportTwice(user.name) }
+
+	render {
+		Text { value = "end" }
+	}
+}
+
+console.log(
+	plainText.render(Input {
+		onChange = (value, own) => do {
+			user = User { name = "another {user.name}" }
+			user.name = "again {user.name}"
+			console.log(value, own)
+		}
+	})
+)
+console.log(user)
+-- prints: the first yyyyyyyyyyyyyyyyyyyy 0
+-- prints: the first yyyyyyyyyyyyyyyyyyyy
+-- prints: again another the first yyyyyyyyyyyyyyyyyyyy 0
+-- prints: the first yyyyyyyyyyyyyyyyyyyy
+-- prints: end
+-- prints: { name = "again another again another the first yyyyyyyyyyyyyyyyyyyy" }

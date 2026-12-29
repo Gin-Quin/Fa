@@ -1,0 +1,53 @@
+-- The cleanup function of a component can use what the component received and report an event.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+mutable log: Array<String> = []
+mutable playing = 0
+
+function stop = (name: String) mutates playing, log => {
+	playing -= 1
+	log.push("stop {name}")
+}
+
+component Player = {
+	property topic: Text
+	property onClose: () => Void = () => {}
+
+	watch {
+		playing += 1
+		let name = topic.value
+		() => do {
+			stop(name)
+			log.push("leave {topic.value}")
+			onClose()
+		}
+	}
+	render { topic }
+}
+
+component Page = {
+	state closed = 0
+
+	function close = () mutates log => {
+		closed += 1
+		log.push("closed {closed}")
+	}
+
+	render {
+		Column { children = [
+			Player { topic = Text { value = "a" }, onClose = close }
+			Player { topic = Text { value = "b" }, onClose = close }
+			Text { value = "{closed}" }
+		] }
+	}
+}
+
+console.log(plainText.render(Page {}))
+if playing == 0 { console.log("silence") }
+console.log(playing, log)
+-- prints: a
+-- prints: b
+-- prints: 2
+-- prints: silence
+-- prints: 0 ["stop a", "leave a", "closed 1", "stop b", "leave b", "closed 2"]

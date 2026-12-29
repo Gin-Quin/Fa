@@ -408,7 +408,7 @@ A value of a module that the function reads by its name stays possible: the func
 
 Lead, 2026-12-28.
 
-The cleanup function of a `watch` block runs when the block ends, and a destructor when its value ends, often at the closing brace of a scope. A change of a module value there would end facts that the code around it relies on, with nothing written at this place. So a destructor changes no module value (`FFI011`). A cleanup function can change one only when its block is a statement of the top level, which ends with the program (`EFF003`).
+The cleanup function of a `watch` block runs when the block ends, and a destructor when its value ends, often at the closing brace of a scope. A change of a module value there would end facts that the code around it relies on, with nothing written at this place. So a destructor changes no module value (`FFI011`). A cleanup function can change one only when its block is a statement of the top level, which ends with the program, or of a component: creating an instance counts as a change of every module value (`EFF003`).
 
 ### Components separate elements from mounted instances
 

@@ -40,11 +40,17 @@ impl Builder<'_> {
 				kind: ExpressionKind::IndirectCall { .. },
 				..
 			}) => true,
-			// Another task can change any module value.
+			// Another task can change any module value, and the places of the component.
 			Visit::Expression(Expression {
 				kind: ExpressionKind::Await(_) | ExpressionKind::Join { .. },
 				..
-			}) => local(None) || self.modules.iter().any(|&(id, _)| local(Some(id))),
+			}) => {
+				let places = (0..).map(LocalId).zip(self.source);
+				let mut places = places.filter(|(_, place)| place.is_live);
+				local(None)
+					|| self.modules.iter().any(|&(id, _)| local(Some(id)))
+					|| places.any(|(id, _)| local(Some(id)))
+			}
 			_ => writes_here(visit, local),
 		}
 	}

@@ -502,7 +502,8 @@ impl<'tree> Checker<'tree> {
 			}
 			ExpressionKind::Gather(_) => return Some(()),
 			ExpressionKind::Local(local) if is_function => {
-				if task.borrows(body, *local) && body.local(*local)?.direct_function {
+				let is_direct = body.local(*local)?.direct_function;
+				if is_direct && (task.borrows(body, *local) || is_built_again(body, *local)) {
 					return Some(());
 				}
 				body.store_function(*local);
@@ -623,8 +624,8 @@ impl<'tree> Checker<'tree> {
 		block.statements = steps;
 		let mut pending = block.free_locals();
 		while let Some(local) = pending.pop_first() {
-			let is_borrowed = task.borrows(body, local);
-			let closure = body.closure(local).filter(|_| !is_borrowed);
+			let is_built = is_built_again(body, local) || !task.borrows(body, local);
+			let closure = body.closure(local).filter(|_| is_built);
 			let Some(closure) = closure else {
 				inputs.insert(local);
 				continue;
@@ -733,6 +734,13 @@ impl<'tree> Checker<'tree> {
 		};
 		Some(Value::new(kind, result, span).expression)
 	}
+}
+
+/// Whether a lambda uses places of the component. The task then builds it with the places themselves,
+/// to see what they hold at each turn.
+fn is_built_again(body: &Body, lambda: LocalId) -> bool {
+	let closure = body.closure(lambda);
+	closure.is_some_and(|closure| closure.free_locals().iter().any(|&used| body.is_lasting(used)))
 }
 
 /// A detached task borrows nothing: it receives the value of the place.

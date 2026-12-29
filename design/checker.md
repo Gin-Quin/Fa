@@ -130,6 +130,7 @@ The checker registers the declarations of all supplied files, resolves aliases, 
 | `modules.rs` | File and namespace scopes, exports, local declarations, aliases, qualified paths, privacy and names of requested dependencies. |
 | `startup.rs` | The storage of module values and how each one starts, at its statement or with an initializer. `order.rs` decides the initializers of each entry or test and reports cycles. |
 | `graph.rs` | What each function names, calls and reads, the cycles of calls. |
+| `function_names.rs` | The names of the module values that functions and observers can designate, found in the syntax before the bodies are checked. |
 | `names.rs` | The declarations by their place and their name, and the owner of each named union and enumeration. |
 | `identity.rs` | [Identities](incremental-compilation.md#identity-across-edits) of files, declarations and types, without positions. |
 | `portable.rs` | The form of a type that passes from one check to the next. |
@@ -1892,7 +1893,7 @@ An append keeps the items of a growing collection where they are, so it changes 
 
 ### Arguments that alias
 
-A changed argument is exclusive during its call. The [overlap check](../packages/checker/src/access/overlap.rs) refuses another argument, a captured local or a provider that reaches the same place (`REF013`). A callee can also reach a module value through the functions it calls, so this part runs once all bodies are known. A `let` list or record [stands for the functions](../conformance/level-3/effects/known-code.fa) that its initializer names. Any other stored function counts as code that can use every module value [that a function names](../conformance/level-3/effects/unnamed-by-functions.fa). The functions given by the arguments count only when the called code [runs one of them](../packages/checker/tests/cases/effects/held-code.fa): a function that [stores its callback](../conformance/level-3/effects/registered-handlers.fa) in a list of the module does not run it.
+A changed argument is exclusive during its call. The [overlap check](../packages/checker/src/access/overlap.rs) refuses another argument, a captured local or a provider that reaches the same place (`REF013`). A callee can also reach a module value through the functions it calls, so this part runs once all bodies are known. A `let` list or record [stands for the functions](../conformance/level-3/effects/known-code.fa) that its initializer names. Any other stored function counts as code that can use every module value [that a function names](../conformance/level-3/effects/unnamed-by-functions.fa), [under any name](#module-values-while-a-body-waits). The functions given by the arguments count only when the called code [runs one of them](../packages/checker/tests/cases/effects/held-code.fa): a function that [stores its callback](../conformance/level-3/effects/registered-handlers.fa) in a list of the module does not run it.
 
 What runs when a value ends counts too, because nothing in the code shows it: the destructors of the [values that a called function has](../conformance/level-3/destroy/lent-argument-errors.foreign.fa), and each [cleanup function](../conformance/level-6/cleanup/lent-values-errors.fa) of the program when one of these values can hold a `watch` block.
 
@@ -1997,6 +1998,8 @@ A call that takes an owner can't lend a part of it to another argument (`REF013`
 ### Module values while a body waits
 
 Other tasks run at each wait and can change the module values. After an `await`, the body [forgets](../packages/checker/src/tasks/waits.rs) the facts about them and the references into them. A value that some function can change can't be lent to code that waits (`REF013`), nor be iterated by a loop that waits (`REF012`). For a value of the top level, only [a function or a block that changes it](../conformance/level-6/turns/values-given-by-the-top-level.fa) counts. A function that captured a reference into such a value lends it too, even for a number. A `derived` value of the body that reads such a value [counts as it](../conformance/level-6/derived/held-across-waits-errors.fa). Which values change is only known once every function is checked, so the top level checks these uses last. A call that gives the value to a task of its result says nothing here: the [loans](lowering.md#loans-of-tasks-and-observers) refuse it.
+
+[Which values a function can designate](../packages/checker/src/function_names.rs) is needed earlier, before the bodies are checked, so it comes from the names in the syntax. A function of another file can write a path, as in `store.count`, and a [`use` can give the value another name](../conformance/level-3/effects/lent-by-another-name-errors.fa). Each name of a path and each name that an alias leads to therefore counts. A local of the same name can only make the check more careful.
 
 A loop of an async function gives its turn at each round with `task.turn()`. A loop over a module value that can change keeps the thread, and so does a loop of the top level.
 

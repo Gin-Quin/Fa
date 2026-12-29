@@ -350,6 +350,47 @@ fn a_task_that_reads_more_is_refused_in_an_unchanged_caller() {
 }
 
 #[test]
+fn a_function_that_names_a_lent_value_refuses_the_call_of_an_unchanged_file() {
+	let mut program = Program::of(
+		[
+			(
+				"store.fa",
+				"export namespace = {\n\
+				\tmutable names = [\"a\"]\n\
+				\tfunction change = () mutates names => folder.gather(names)\n\
+				}\n",
+			),
+			(
+				"gather.fa",
+				"export function = (...lists: Array<String>) mutates lists => {\n\
+				\tfor list in lists { list.push(\"b\") }\n\
+				\tfolder.show()\n\
+				}\n",
+			),
+			(
+				"show.fa",
+				"export function = () => console.log(\"changed\")\n",
+			),
+			(
+				"main.fa",
+				"folder.store.change()\nconsole.log(folder.store.names)\n",
+			),
+		]
+		.map(|(name, text)| (name.to_owned(), text.to_owned()))
+		.into_iter(),
+	);
+	assert_eq!(program.run(), "changed\n[\"a\", \"b\"]\n");
+	let reading =
+		"use { names as other } = folder.store\nexport function = () => console.log(other)\n";
+	program.write("show.fa", reading);
+	let refusal = program.run();
+	let expected = "store.fa:3:40: error[REF013]: The call can also reach this mutable argument";
+	assert!(refusal.starts_with(expected), "{refusal}");
+	program.restore("show.fa");
+	assert_eq!(program.run(), "changed\n[\"a\", \"b\"]\n");
+}
+
+#[test]
 fn an_unchanged_function_follows_what_its_caller_makes_reactive() {
 	let mut program = Program::of(
 		[

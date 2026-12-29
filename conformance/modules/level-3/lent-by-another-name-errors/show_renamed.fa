@@ -1,0 +1,2 @@
+use { renamed as other } = folder
+export function = () => console.log(other)

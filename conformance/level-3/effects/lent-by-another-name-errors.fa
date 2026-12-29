@@ -1,0 +1,17 @@
+-- A function can read the argument that a call changes by another name of the top level.
+type User = { name: String, items: Array<Integer> }
+mutable user = User { name = "u", items = [1] }
+mutable others = [2]
+mutable alone = [3]
+use { items } = user
+use first = others
+use same = first
+function show = () => console.log(items, same)
+function change = (...lists: Array<Integer>) mutates lists => {
+	for list in lists { list.push(2) }
+	show()
+}
+change(items)      -- error: REF013
+change(user.items) -- error: REF013
+change(others)     -- error: REF013
+change(alone)

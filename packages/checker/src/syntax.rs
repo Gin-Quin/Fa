@@ -376,12 +376,27 @@ pub fn watch(tree: &TypedSyntaxTree, index: usize) -> Name {
 /// Names written in an expression, for finding forward references among
 /// standalone declarations. Field names do not refer to module declarations.
 pub fn identifiers(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
+	names_within(tree, index, scoped_children)
+}
+
+/// Names written in an expression, also those of the fields and of the members of other files.
+fn every_name(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
+	names_within(tree, index, |tree, index| {
+		node(tree, index).children().collect()
+	})
+}
+
+fn names_within(
+	tree: &TypedSyntaxTree,
+	index: usize,
+	children: impl Fn(&TypedSyntaxTree, usize) -> Vec<usize>,
+) -> Vec<Name> {
 	let mut result = Vec::new();
 	let mut pending = vec![index];
 	while let Some(index) = pending.pop() {
 		match node(tree, index) {
 			Node::Identifier { name } => result.push(*name),
-			_ => pending.extend(scoped_children(tree, index)),
+			_ => pending.extend(children(tree, index)),
 		}
 	}
 	result
@@ -1478,40 +1493,96 @@ pub fn has_defaults(tree: &TypedSyntaxTree, pattern: usize) -> bool {
 
 /// Names in binding order, including nested fields and rest bindings.
 pub fn binding_names(tree: &TypedSyntaxTree, pattern: usize) -> Vec<Name> {
-	fn collect(tree: &TypedSyntaxTree, pattern: usize, names: &mut Vec<Name>) {
-		let rest = match binding_pattern(tree, pattern) {
-			BindingPattern::Name(name) => return names.push(name),
-			BindingPattern::Object(fields, rest) => {
-				for field in fields {
-					if let Some(nested) = field.nested {
-						collect(tree, nested, names);
-					} else {
-						names.push(field.alias.unwrap_or(field.name));
-					}
-				}
-				rest
-			}
-			BindingPattern::Tuple(items) => {
-				for &item in items {
-					collect(tree, item, names);
-				}
-				None
-			}
-			BindingPattern::Array(items, rest) => {
-				for &item in items {
-					collect(tree, item, names);
-				}
-				rest
-			}
-			BindingPattern::Invalid => None,
-		};
-		if let Some(rest) = rest {
-			collect(tree, rest, names);
-		}
-	}
 	let mut names = Vec::new();
-	collect(tree, pattern, &mut names);
+	each_binding(tree, pattern, &[], &mut |name, _| names.push(name));
 	names
+}
+
+/// Visits each name that a pattern binds, with the names that lead to its value: those of the
+/// source, then the fields.
+fn each_binding(
+	tree: &TypedSyntaxTree,
+	pattern: usize,
+	source: &[Name],
+	visit: &mut impl FnMut(Name, &[Name]),
+) {
+	let rest = match binding_pattern(tree, pattern) {
+		BindingPattern::Name(name) => return visit(name, source),
+		BindingPattern::Object(fields, rest) => {
+			for field in fields {
+				let source = [source, &[field.name]].concat();
+				match field.nested {
+					Some(nested) => each_binding(tree, nested, &source, visit),
+					None => visit(field.alias.unwrap_or(field.name), &source),
+				}
+			}
+			rest
+		}
+		BindingPattern::Tuple(items) => {
+			(items.iter()).for_each(|&item| each_binding(tree, item, source, visit));
+			None
+		}
+		BindingPattern::Array(items, rest) => {
+			(items.iter()).for_each(|&item| each_binding(tree, item, source, visit));
+			rest
+		}
+		BindingPattern::Invalid => None,
+	};
+	if let Some(rest) = rest {
+		each_binding(tree, rest, source, visit);
+	}
+}
+
+/// The names that a statement gives to parts of other values, each one with all the names that
+/// lead to them.
+pub fn aliases(tree: &TypedSyntaxTree, index: usize) -> Vec<(Name, Vec<Name>)> {
+	let (patterns, expression) = match node(tree, index) {
+		Node::Use {
+			name, expression, ..
+		}
+		| Node::Reuse { name, expression } => {
+			return vec![(*name, every_name(tree, *expression))];
+		}
+		Node::Destructuring {
+			kind: DeclarationKind::Use | DeclarationKind::MutableUse,
+			pattern,
+			expression,
+		} => (vec![*pattern], expression),
+		Node::For {
+			pattern, iterable, ..
+		} => (pattern.iter().copied().collect(), iterable),
+		Node::When {
+			expression,
+			branches,
+		} => {
+			let patterns = branches.iter().filter_map(|branch| branch.binding);
+			(patterns.collect(), expression)
+		}
+		_ => return Vec::new(),
+	};
+	let source = every_name(tree, *expression);
+	let mut found = Vec::new();
+	for pattern in patterns {
+		each_binding(tree, pattern, &source, &mut |name, source| {
+			found.push((name, source.to_vec()))
+		});
+	}
+	found
+}
+
+/// The names of a path, none for another expression. The first one is looked up in the scope.
+pub fn path_names(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
+	let names = |operands: &[usize]| {
+		let names = operands
+			.iter()
+			.map_while(|&operand| identifier(tree, ungrouped(tree, operand)));
+		names.collect()
+	};
+	match node(tree, index) {
+		Node::Identifier { .. } => names(&[index]),
+		Node::Access { operands } => names(operands),
+		_ => Vec::new(),
+	}
 }
 
 /// A named parameter, an anonymous object type, or a pattern with its type.

@@ -1,0 +1,11 @@
+-- The function of another file can read the argument that a call changes by its path, or by a name of
+-- this file.
+use { direct, renamed, alone, show_direct, show_renamed } = folder
+function change = (...lists: Array<Integer>) mutates lists => {
+	for list in lists { list.push(2) }
+	show_direct()
+	show_renamed()
+}
+change(direct)  -- error: REF013
+change(renamed) -- error: REF013
+change(alone)

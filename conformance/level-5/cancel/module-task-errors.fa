@@ -1,6 +1,11 @@
--- A function can cancel a task of the module: awaiting it can fail.
+-- A function can cancel a task of the module, also by another name: awaiting it can fail.
 async function compute = (value: Integer): Integer => value * 2
 let shared = start compute(3)
 function stop = () => shared.cancel()
 stop()
 console.log(await shared) -- error: E-ERR-3
+let renamed = start compute(4)
+use other = renamed
+function stopOther = () => other.cancel()
+stopOther()
+console.log(await renamed) -- error: E-ERR-3

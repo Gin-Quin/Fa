@@ -5,13 +5,15 @@ type Plain = { count: Integer }
 mutable counter = Counter { label = "a", count = 1 }
 mutable names = ["a"]
 mutable others = ["b"]
+mutable sizes = { values = [1] }
+use { values } = sizes
 mutable subscriptions: Array<Subscription> = []
 subscriptions.push(
 	watch {
 		console.log("on")
 
 		() => {
-			console.log("off {counter.count}")
+			console.log("off {counter.count} {values}")
 			show()
 		}
 	}
@@ -30,6 +32,10 @@ function add = (list: Array<String>) mutates list, subscriptions => {
 	list.push("c")
 	stop()
 }
+function widen = (...lists: Array<Integer>) mutates lists, subscriptions => {
+	for list in lists { list.push(2) }
+	stop()
+}
 function replace = (list: Array<String>, _by: Subscription) mutates list => {
 	list.push("c")
 }
@@ -37,6 +43,7 @@ function only_add = (list: Array<String>) mutates list => list.push("c")
 change(counter)                                        -- error: REF013
 gather(counter)                                        -- error: REF013
 add(names)                                             -- error: REF013
+widen(sizes.values)                                    -- error: REF013
 replace(names, _by = watch { console.log("another") }) -- error: REF013
 add(others)
 only_add(names)

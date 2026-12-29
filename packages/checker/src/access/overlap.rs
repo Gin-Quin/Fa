@@ -337,7 +337,10 @@ impl<'tree> Checker<'tree> {
 				.filter(|local| local.is_module_value)
 				.map(|local| &*local.name),
 		};
-		let shared = name.is_some_and(|name| self.is_named_by_functions(name));
+		if name.is_some() {
+			self.needs_program();
+		}
+		let shared = name.is_some_and(|name| self.named_by(name).is_some());
 		// Callers learn of a loan only to a parameter that is itself a function.
 		let stored = code.parameters.iter().any(|&parameter| {
 			(body.locals[parameter].value_type).is_some_and(|ty| !self.types.is_callback(ty))
@@ -368,7 +371,6 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		if shared {
-			self.needs_program();
 			self.exclusive.push(Exclusive {
 				owner: module.map(|(_, owner)| owner),
 				functions,

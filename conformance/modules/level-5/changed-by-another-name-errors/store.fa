@@ -1,0 +1,9 @@
+export namespace = {
+	mutable names = ["a", "b"]
+	mutable kept = ["c"]
+	use list = names
+	async function clear = () mutates list => {
+		await Task.yield()
+		list.clear()
+	}
+}

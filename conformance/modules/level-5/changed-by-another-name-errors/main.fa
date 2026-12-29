@@ -1,0 +1,11 @@
+-- What the top level knows of a value is lost at a wait when a function of the file of this value
+-- changes it by another name.
+use { store } = folder
+let clearing = start store.clear()
+if store.names.length > 0 and store.kept.length > 0 {
+	await Task.yield()
+	await Task.yield()
+	console.log(store.kept[0])
+	console.log(store.names[0]) -- error: E-ERR-3
+}
+await clearing

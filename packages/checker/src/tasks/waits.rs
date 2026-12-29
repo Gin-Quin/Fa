@@ -3,10 +3,8 @@
 //! of them to code that waits.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
-use fa_parser::{Name, Node, SourceSpan, TypedSyntaxTree};
-use rustc_hash::FxHashMap as HashMap;
+use fa_parser::SourceSpan;
 
 use crate::access::Code;
 use crate::check::Checker;
@@ -14,11 +12,11 @@ use crate::checked::{Builtin, Expression, ExpressionKind, LocalId, Statement, Ty
 use crate::codes;
 use crate::facts::Side;
 use crate::field_facts::FieldChange;
+use crate::function_names::NamedBy;
 use crate::iteration::place;
 use crate::observers::Reads;
 use crate::references::Change;
 use crate::scopes::{Body, ReturnRule};
-use crate::syntax::{self, Parameter};
 use crate::values::Value;
 
 use super::builtins::call;
@@ -112,7 +110,7 @@ impl<'tree> Checker<'tree> {
 			}
 			let is_named = |module| {
 				let name = self.text(self.globals.name_of(module));
-				self.names_in_functions().get(name) == Some(&NamedBy::Functions)
+				self.named_by(name) == Some(NamedBy::Functions)
 			};
 			let is_kept = body.return_rule == ReturnRule::TopLevel
 				&& !reads.reach(is_named)
@@ -256,80 +254,4 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 	}
-
-	/// Whether the code of a function or of an observer can designate this value. Its body can use a
-	/// local of the same name instead.
-	pub(crate) fn is_named_by_functions(&self, name: &str) -> bool {
-		self.names_in_functions().contains_key(name)
-	}
-
-	fn names_in_functions(&self) -> &HashMap<&'tree str, NamedBy> {
-		let names = || function_names(self.tree, |name| self.text(name));
-		self.function_names.get_or_init(names)
-	}
-}
-
-/// The code that names a value.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum NamedBy {
-	/// Only observers of the top level. What they change is known where each one is declared.
-	Observers,
-	Functions,
-}
-
-/// The names in the functions and in the observers of all the files, except those of their own
-/// values.
-fn function_names<'tree>(
-	tree: &'tree TypedSyntaxTree,
-	text: impl Fn(Name) -> &'tree str,
-) -> HashMap<&'tree str, NamedBy> {
-	let mut names = HashMap::default();
-	let files =
-		(tree.nodes.iter().enumerate()).filter(|(_, node)| matches!(node, Node::Module { .. }));
-	let roots = files.map(|(file, _)| (file, None::<Rc<Vec<_>>>, NamedBy::Functions));
-	let mut pending: Vec<_> = roots.collect();
-	while let Some((index, mut own, mut named_by)) = pending.pop() {
-		match syntax::node(tree, index) {
-			Node::ArrowFunction { signature, .. } => {
-				let written = signature.parameters.iter();
-				let written = written.filter_map(|&index| match syntax::parameter(tree, index) {
-					Parameter::Typed { name, .. } | Parameter::Untyped(name) => Some(text(name)),
-					_ => None,
-				});
-				Rc::make_mut(own.get_or_insert_default()).extend(written);
-				named_by = NamedBy::Functions;
-			}
-			Node::Start { .. } => {
-				own.get_or_insert_default();
-				named_by = NamedBy::Functions;
-			}
-			Node::Watch { .. } | Node::Derived { .. } if own.is_none() => {
-				own.get_or_insert_default();
-				named_by = NamedBy::Observers;
-			}
-			_ => {}
-		}
-		if let Some(own) = &own
-			&& let Some(name) = syntax::identifier(tree, index).map(&text)
-			&& !own.contains(&name)
-		{
-			let known = names.entry(name).or_insert(named_by);
-			if named_by == NamedBy::Functions {
-				*known = named_by;
-			}
-		}
-		for child in syntax::scoped_children(tree, index) {
-			pending.push((child, own.clone(), named_by));
-			if let Node::Let { name, .. }
-			| Node::Mutable { name, .. }
-			| Node::State { name, .. }
-			| Node::Derived { name, .. }
-			| Node::Use { name, .. } = syntax::node(tree, child)
-				&& let Some(own) = &mut own
-			{
-				Rc::make_mut(own).push(text(*name));
-			}
-		}
-	}
-	names
 }

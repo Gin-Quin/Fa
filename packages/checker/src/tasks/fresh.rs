@@ -102,7 +102,7 @@ impl Checker<'_> {
 			let state = &body.locals[local.0 as usize];
 			let is_variable =
 				state.kind.is_mutable() && !matches!(ty, Type::Array(_) | Type::Table(_));
-			let is_shared = state.is_module_value && self.is_named_by_functions(&state.name);
+			let is_shared = state.is_module_value && self.named_by(&state.name).is_some();
 			let is_fresh = !is_variable && !is_shared && self.is_fresh(body, value);
 			body.facts.set_fresh(local, is_fresh);
 		}

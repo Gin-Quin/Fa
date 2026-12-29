@@ -11,7 +11,7 @@ mod places;
 mod projection;
 mod temporaries;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -25,8 +25,8 @@ use fa_ir::{
 use flow::{Flow, Point};
 pub(super) use loans::{Root, check as check_loans};
 pub(super) use notes::{Notes, Site};
-pub(super) use places::written_name;
 use places::{Access, Places, contains, overlap};
+pub(super) use places::{written, written_name};
 
 use crate::assembly::Assembly;
 
@@ -97,17 +97,16 @@ impl Contracts {
 	}
 }
 
-/// Where the source writes a statement of the function.
-pub(super) fn span(
+/// Where the source writes each statement of the function.
+pub(super) fn spans(
 	program: &Program,
 	function: FunctionId,
 	sites: &[Site],
-	statement: &Statement,
-) -> SourceSpan {
-	let flow = Flow::new(program, program.function(function));
-	let is_same = |step: &&Statement| std::ptr::eq(*step, statement);
-	let point = flow.steps.iter().position(is_same);
-	sites[point.expect("a statement of the function")].span()
+) -> impl Fn(&Statement) -> SourceSpan {
+	let steps = Flow::new(program, program.function(function)).steps;
+	let steps = steps.into_iter().map(|step| step as *const Statement);
+	let spans: HashMap<_, _> = steps.zip(sites.iter().map(Site::span)).collect();
+	move |statement| spans[&(statement as *const Statement)]
 }
 
 /// What a call or a task runs.

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use fa_driver::{Compilation, Package, Target, interpret, packages, page};
+use fa_driver::{Compilation, Package, Project, Target, interpret, packages, page};
 use tempfile::TempDir;
 
 const CONFIGURATION: (&str, &str) = ("package.fa", "export = { name = \"shop\" }\n");
@@ -579,7 +579,7 @@ const WAITS: &str = "use { sleep } = std.time
 
 async function save = (): Void => await sleep(1)
 async function next = (count: Integer): Integer => count + 1
-async function run = (callback: () => Void): Void => callback()
+async function run = (callback: () => Void = later): Void => callback()
 async function twice = (callback: async () => Void): Void => {
 	await callback()
 	await callback()
@@ -597,6 +597,17 @@ async function handler = (): (() => Void) => () => later()
 async function inside = (): Void => {
 	save() -- save sleep
 }
+async function shown = (): Void => {
+	state count = 0
+	watch {
+		console.log(count)
+		() => later()
+	}
+}
+function wrap = (callback: () => Void): (() => Void) => () => callback()
+async function first = (): Void => await second()
+async function second = (): Void => await third()
+async function third = (): Void => await both()
 type Counter = {
 	count: Integer
 
@@ -614,6 +625,11 @@ export async function = () => {
 	console.log(next(1))
 	run(() => {})
 	run(() => later()) -- later save sleep
+	run() -- later save sleep
+	run(if next(1) > 1 { later } else { () => {} }) -- later save sleep
+	run(wrap(later)) -- later save sleep
+	shown() -- shown later save sleep
+	first() -- first second third … sleep
 	twice(async () => {}) -- twice callback
 	later()
 	through() -- through later save sleep
@@ -637,7 +653,7 @@ fn a_page_refuses_the_blocking_calls_that_can_wait() {
 			let call = code.find("counter.").unwrap_or(code.len() - code.trim_start().len());
 			let way = match names {
 				"" => String::new(),
-				names => format!(" (`{}`)", names.replace(' ', "` → `")),
+				names => format!(" (`{}`)", names.replace(' ', "` → `").replace("`…`", "…")),
 			};
 			Some(format!(
 				"application/main.fa:{line}:{}: error[CONC020]: This call can wait{way}, and a page has no other thread: `await` it, or `start` a task\n",
@@ -650,6 +666,58 @@ fn a_page_refuses_the_blocking_calls_that_can_wait() {
 	for target in [Target::Bun, Target::Native] {
 		assert!(compile(&files, target).1.program.is_some());
 	}
+}
+
+#[test]
+fn a_page_refuses_a_blocking_call_whose_destructor_waits() {
+	let resources = "use { sleep } = std.time
+
+async function save = (): Void => await sleep(1)
+
+export namespace = {
+	type Held = {
+		id: Integer
+
+		function destroy = (self) => { start save() }
+	}
+
+	function make = (id: Integer): Held => Held { id }
+}
+";
+	let main = "use { make } = folder.resources
+
+async function run = (): Void => {
+	let held = make(7)
+	console.log(held.id)
+}
+
+run()
+";
+	let folder = package(&[("main.fa", main), ("resources.foreign.fa", resources)]);
+	let project = Project::standalone(&folder.path().join("main.fa")).unwrap();
+	let compilation = project.compile(Target::Web, true).unwrap();
+	let directory = format!("{}/", folder.path().display());
+	starts(
+		&compilation.rendered_diagnostics().replace(&directory, ""),
+		"main.fa:8:1: error[CONC020]: This call can wait (`run` → `destroy` → `save` → `sleep`)",
+	);
+}
+
+#[test]
+fn a_test_can_wait_without_await_for_every_target() {
+	let test = "use { sleep } = std.time
+
+test \"waits\" {
+	sleep(1)
+}
+";
+	let folder = package(&[CONFIGURATION, ("application/main.test.fa", test)]);
+	let package = load(&folder, Target::Web);
+	let entries = package.check_entries().unwrap();
+	assert_eq!(entries, ["application/main.test.fa"]);
+	let project = package.project(entries[0]).unwrap();
+	let compilation = project.compile(Target::Web, true).unwrap();
+	assert!(compilation.program.is_some());
 }
 
 #[test]

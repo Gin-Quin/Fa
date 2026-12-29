@@ -128,10 +128,10 @@ error[CONC020]: This call can wait (`fetchData` → `get` → `fetch`), and a pa
 
 The last row means that on JavaScript and WebAssembly, a blocking call can't wait for a channel, a mutex or a worker: only native threads can wait without stopping every other task.
 
-A call of an async function that never waits is always accepted. An async function received as a value, such as a callback, counts as one that can wait.
+A call of an async function that never waits is accepted. An async function received as a value, such as a callback, counts as one that can wait. A plain function given as an argument counts as called, even when the function that receives it only keeps it: `await` this call instead.
 
 :::note
-The compiler can't know what a plain function kept in an object or a variable does. If a blocking call runs such a function, and it starts a task that has to wait, the page stops with a message.
+The compiler can't know what a plain function read from an object, a collection or a variable of a module does. If a blocking call runs such a function, and it starts a task that has to wait, the page stops with a message.
 :::
 
 Whether a function can be called blocking on a target is part of its **interface**: the compiler infers it from the function's body, shows it in the function's documentation, and a library that removes it from a function makes a [breaking change](/guides/deploy-a-library#version-it).

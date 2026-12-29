@@ -84,7 +84,8 @@ pub fn lower_after(
 			let Placed { mut lowered, sites } = assembly.finish(program.declared);
 			ownership::check_loans(&lowered.program, &sites, source_map)?;
 			reactivity::check(&lowered.program, &sites)?;
-			if program.target == Target::Web {
+			// A page runs no test.
+			if program.target == Target::Web && lowered.program.tests.is_empty() {
 				blocking::check(&lowered.program, &sites)?;
 			}
 			assembly::drain(&mut lowered.program);

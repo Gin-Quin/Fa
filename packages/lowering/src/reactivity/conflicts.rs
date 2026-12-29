@@ -15,7 +15,7 @@ use super::code::{Access, Code, Selections, is_selection, selections};
 use super::frame::{Closure, Frame, Meaning, Modules, Spot};
 use super::parts::{Part, Reach};
 use super::sources::{import, reaching};
-use crate::ownership::{Site, span, written_name};
+use crate::ownership::{Site, spans, written_name};
 
 /// How many times one block enters the same function, so its check costs at most this number of
 /// readings of the code that it reaches. A recursive function can name ever deeper parts of a place
@@ -39,7 +39,7 @@ pub(crate) fn check(program: &Program, sites: &[Option<Vec<Site>>]) -> Result<()
 		for (change, read) in Run::new(&mut observers, block).conflicts() {
 			let written = |cause: Cause| {
 				let sites = sites[cause.function.index()].as_ref()?;
-				Some(span(program, cause.function, sites, cause.statement))
+				Some(spans(program, cause.function, sites)(cause.statement))
 			};
 			let (Some(changed), Some(read_at)) = (written(change.cause), written(read.cause))
 			else {

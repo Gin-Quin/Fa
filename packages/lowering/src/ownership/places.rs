@@ -212,10 +212,12 @@ pub(super) fn whole_collection(place: &mut Place) {
 
 /// The IR numbers the locals of a function that have the same name.
 pub(crate) fn written_name(local: &Local) -> &str {
-	local
-		.name
-		.split_once('.')
-		.map_or(&local.name, |(name, _)| name)
+	written(&local.name)
+}
+
+/// A name without the number that makes it unique.
+pub(crate) fn written(name: &str) -> &str {
+	name.split_once('.').map_or(name, |(name, _)| name)
 }
 
 /// Whether the value stands beside the observer that computes it.

@@ -890,6 +890,7 @@ impl<'tree> Checker<'tree> {
 			unreachable!("initialized alias")
 		};
 		value.value_type = declared;
+		body.locals[local.0 as usize].is_borrowed = true;
 		Some((Statement::Borrow { local, value }, effects))
 	}
 

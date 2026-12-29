@@ -241,7 +241,7 @@ impl<'tree> Checker<'tree> {
 		if !key.effects.completes {
 			return Some(key.after(map).at(span));
 		}
-		let source = body.temporary(map.span(), Type::Table(id))?;
+		let source = body.searched(&map)?;
 		let saved = Value::new(ExpressionKind::Local(source), Type::Table(id), map.span());
 		let identity = Index::keyed(&key);
 		let position = if body.has_key(&map, &key) {

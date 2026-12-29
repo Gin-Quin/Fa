@@ -49,10 +49,11 @@ impl<'tree> Checker<'tree> {
 		self.cover_effect(body, Effect::events(), span)
 	}
 
-	/// Whether the end of this value can end a display. The cleanup functions of its components run
-	/// then, and change what an event handler can.
+	/// Whether the end of this value can end a display: a task, or a `watch` block that started one.
+	/// The cleanup functions of its components run then, and change what an event handler can.
 	pub(crate) fn can_display(&self, ty: Type) -> bool {
-		self.components.display.is_some() && self.types.holds_task(ty)
+		let can_hold = || self.types.holds_task(ty) || self.types.holds_subscription(ty);
+		self.components.display.is_some() && can_hold()
 	}
 
 	pub(crate) fn task_ends(&mut self, body: &mut Body, ty: Type, span: SourceSpan) -> Option<()> {
@@ -102,13 +103,12 @@ impl<'tree> Checker<'tree> {
 		if self.components.display.is_none() {
 			return Some(());
 		}
-		let locals = body.locals[first..].iter().filter(|local| ends(local));
-		let owned = locals.filter(|local| local.capture_from.is_none() && local.item_of.is_none());
-		let ended =
-			(owned.filter_map(|local| local.value_type)).find(|&ty| self.types.holds_task(ty));
-		match ended {
-			Some(ty) => self.task_ends(body, ty, span),
-			None => Some(()),
+		let locals = (0..).map(LocalId).zip(&body.locals).skip(first);
+		let owned = locals.filter(|&(id, local)| ends(local) && body.owns(id));
+		let mut types = owned.filter_map(|(_, local)| local.value_type);
+		match types.any(|ty| self.can_display(ty)) {
+			true => self.events_run(body, &[], span),
+			false => Some(()),
 		}
 	}
 }

@@ -127,6 +127,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		self.argument_count("stop", span, arguments, std::iter::empty())?;
+		body.ends_task |= self.can_display(Type::Subscription);
 		let ended = body.temporary(span, Type::Subscription)?;
 		body.locals[ended.0 as usize].is_provider = true;
 		let (moved, effects) = initialize(self, body, ended, subscription, None);

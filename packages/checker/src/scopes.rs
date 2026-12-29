@@ -17,7 +17,7 @@ use crate::field_facts::Observation;
 use crate::functions::LocalFunction;
 use crate::generics::Slot;
 use crate::intervals::Interval;
-use crate::iteration::Iteration;
+use crate::iteration::{Iteration, place_root};
 use crate::list_items::List;
 use crate::literal_parts::LiteralParts;
 use crate::membership::LiteralTest;
@@ -25,7 +25,7 @@ use crate::object_unions::Discriminant;
 use crate::observers::Derivation;
 use crate::references::Change;
 use crate::tables::MapTest;
-use crate::values::{Wants, Way};
+use crate::values::{Value, Wants, Way};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalKind {
@@ -96,6 +96,8 @@ pub struct LocalState<'tree> {
 	/// The number of an instance on a display. Code can outlast the one around it, so each function
 	/// has its own copy.
 	pub is_instance: bool,
+	/// It names a place, which ends with its owner.
+	pub is_borrowed: bool,
 }
 
 impl<'tree> LocalState<'tree> {
@@ -553,6 +555,7 @@ impl<'tree> Body<'tree> {
 			is_module_value: self.is_top_level(),
 			in_component: self.return_rule == ReturnRule::Component && self.scopes.len() == 1,
 			is_instance: false,
+			is_borrowed: false,
 		});
 		if let Some(scope) = self.scopes.last_mut() {
 			scope.locals.push(local);
@@ -576,6 +579,13 @@ impl<'tree> Body<'tree> {
 			.declare("", span, LocalKind::Let, Some(value_type))
 			.ok()?;
 		self.mark_read(local);
+		Some(local)
+	}
+
+	/// The collection of a search, which reads it where it is.
+	pub(crate) fn searched(&mut self, collection: &Value) -> Option<LocalId> {
+		let local = self.temporary(collection.span(), collection.value_type())?;
+		self.locals[local.0 as usize].is_reading = place_root(&collection.expression).is_some();
 		Some(local)
 	}
 
@@ -774,6 +784,20 @@ impl<'tree> Body<'tree> {
 
 	pub(crate) fn is_module(&self, local: LocalId) -> bool {
 		self.modules.iter().any(|&(id, _)| id == local)
+	}
+
+	/// Whether the value of this local ends with it. The others name a place of another owner: a
+	/// module value, a capture, an item, a reference, or an argument that is not taken.
+	pub(crate) fn owns(&self, local: LocalId) -> bool {
+		let position = local.0 as usize;
+		let state = &self.locals[position];
+		let is_lent = position < self.access.parameters && !self.access.interface.takes(position);
+		!is_lent
+			&& state.capture_from.is_none()
+			&& state.item_of.is_none()
+			&& !state.is_borrowed
+			&& !state.is_reading
+			&& !self.is_module(local)
 	}
 
 	pub fn mark_read(&mut self, local: LocalId) {

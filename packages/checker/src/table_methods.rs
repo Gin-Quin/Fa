@@ -153,7 +153,7 @@ impl<'tree> Checker<'tree> {
 			effects = effects.then(Effects::effect(false, true));
 		}
 		if by_ref {
-			let source = body.temporary(table.span(), ty)?;
+			let source = body.searched(&table)?;
 			let saved = Value::new(ExpressionKind::Local(source), ty, span);
 			let mut position = self.entry_position(body, saved, values, span)?.into_block();
 			position.block.statements.splice(..0, prefix);

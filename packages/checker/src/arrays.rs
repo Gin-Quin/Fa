@@ -203,7 +203,7 @@ impl<'tree> Checker<'tree> {
 	/// The length of an array when its index has run. The array itself is found
 	/// once, before the index, and named by the local.
 	fn found_length(&self, body: &mut Body, array: &Value) -> Option<(LocalId, Value)> {
-		let source = body.temporary(array.span(), array.value_type())?;
+		let source = body.searched(array)?;
 		let mut found = Value::new(
 			ExpressionKind::Local(source),
 			array.value_type(),
@@ -226,7 +226,7 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let source = body.temporary(collection.span(), collection.value_type())?;
+		let source = body.searched(&collection)?;
 		let saved = Value::new(
 			ExpressionKind::Local(source),
 			collection.value_type(),

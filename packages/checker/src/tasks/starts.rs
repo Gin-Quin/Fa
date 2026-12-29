@@ -740,7 +740,12 @@ impl<'tree> Checker<'tree> {
 /// to see what they hold at each turn.
 fn is_built_again(body: &Body, lambda: LocalId) -> bool {
 	let closure = body.closure(lambda);
-	closure.is_some_and(|closure| closure.free_locals().iter().any(|&used| body.is_lasting(used)))
+	closure.is_some_and(|closure| {
+		closure
+			.free_locals()
+			.iter()
+			.any(|&used| body.is_lasting(used))
+	})
 }
 
 /// A detached task borrows nothing: it receives the value of the place.

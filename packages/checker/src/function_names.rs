@@ -57,6 +57,20 @@ fn function_names<'tree>(
 				own.get_or_insert_default();
 				named_by = NamedBy::Observers;
 			}
+			// The code of a component and of a task runs while the top level waits.
+			Node::Component { .. } => {
+				own.get_or_insert_default();
+				named_by = NamedBy::Functions;
+			}
+			Node::Start { right }
+				if matches!(
+					syntax::node(tree, syntax::ungrouped(tree, *right)),
+					Node::Do { .. }
+				) =>
+			{
+				own.get_or_insert_default();
+				named_by = NamedBy::Functions;
+			}
 			_ => {}
 		}
 		let path = syntax::path_names(tree, index).into_iter().map(&text);

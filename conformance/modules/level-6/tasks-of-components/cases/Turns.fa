@@ -1,0 +1,66 @@
+-- Tasks inside tasks, a task that starts itself again, and what each one sees after a wait.
+use { Button, Column, Text } = std.ui
+
+async function pause = (turns: Integer): Integer => {
+	for _ in 0..turns { await Task.yield() }
+	turns
+}
+
+component Nested = {
+	mount {
+		start do {
+			await Task.yield()
+			start do { console.log("inside a mount block") }
+		}
+	}
+
+	watch {
+		start do {
+			await Task.yield()
+			start do { console.log("inside a watch block") }
+		}
+	}
+
+	render { Text { value = "nested" } }
+}
+
+export component = {
+	state count = 1
+	state rows = ["a"]
+	mutable kept: Task<Void>? = none
+
+	async function run = (say: () => Void) => {
+		await pause(1)
+		say()
+	}
+
+	async function poll = (step: Integer): Void => {
+		await pause(1)
+		count += step
+		if count < 20 { start poll(step) }
+	}
+
+	-- the first operand is read before the wait
+	async function add = () => {
+		let list = [count, await pause(3)]
+		console.log("{list[0]} {list[1]}, {count + (await pause(2))}")
+	}
+
+	render {
+		Column { children = [
+			Nested {}
+			Text { value = "{count}" }
+			Button { text = "add", onClick = () => {
+				start add()
+				count = 5
+			} }
+			Button { text = "tell", onClick = () => {
+				start run(() => console.log("detached {count} {rows.length}"))
+				kept = start run(() => console.log("kept {count} {rows.length}"))
+				count += 1
+				rows.push("b")
+			} }
+			Button { text = "poll", onClick = () => { start poll(6) } }
+		] }
+	}
+}

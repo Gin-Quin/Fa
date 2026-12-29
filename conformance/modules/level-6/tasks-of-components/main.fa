@@ -1,6 +1,6 @@
 use { html } = std
 use { screen } = folder
-use { Cleanups, Closing, Given, Kept, Rows, Search } = folder.cases
+use { Cleanups, Closing, Given, Kept, Rows, Search, Turns } = folder.cases
 
 export async function = () => {
 	await screen.show("rows", Rows {}, ["again 1", "both 2", "drop", "again 1"])
@@ -8,6 +8,7 @@ export async function = () => {
 	await screen.show("values", Given {}, ["rows", "add", "nested", "save", "tell", "each"])
 	await screen.show("kept", Kept {}, ["clear", "find", "stop"])
 	await screen.show("search", Search {}, ["type", "type"])
+	await screen.show("turns", Turns {}, ["add", "tell", "poll"])
 	await screen.show("cleanups", Cleanups {}, [])
 	-- an instance rendered to a value ends before its tasks could run
 	console.log(html.render(Cleanups {}))
@@ -254,17 +255,61 @@ export async function = () => {
 -- prints: destroy 69
 -- prints: destroy 70
 -- prints: destroy 68
--- prints: == cleanups
--- prints: 74 = Text
--- prints: 74.value = 0
--- prints: 74.fontWeight = normal
+-- prints: == turns
+-- prints: 74 = Column
+-- prints: 74.gap = 0
+-- prints: 77 = Text
+-- prints: 77.value = nested
+-- prints: 77.fontWeight = normal
+-- prints: 78 = Text
+-- prints: 78.value = 1
+-- prints: 78.fontWeight = normal
+-- prints: 79 = Button
+-- prints: 79.text = add
+-- prints: 79.onClick
+-- prints: 80 = Button
+-- prints: 80.text = tell
+-- prints: 80.onClick
+-- prints: 81 = Button
+-- prints: 81.text = poll
+-- prints: 81.onClick
+-- prints: 74: insert 77 before none
+-- prints: 74: insert 78 before none
+-- prints: 74: insert 79 before none
+-- prints: 74: insert 80 before none
+-- prints: 74: insert 81 before none
 -- prints: display 74
--- prints: 74.value = 1
--- prints: 74.value = 2
--- prints: 74.value = 3
+-- prints: inside a watch block
+-- prints: inside a mount block
+-- prints: - add
+-- prints: 78.value = 5
+-- prints: - tell
+-- prints: 78.value = 6
+-- prints: 5 3, 7
+-- prints: detached 6 2
+-- prints: kept 6 2
+-- prints: - poll
+-- prints: 78.value = 12
+-- prints: 78.value = 18
+-- prints: 78.value = 24
+-- prints: - close
+-- prints: destroy 77
+-- prints: destroy 78
+-- prints: destroy 79
+-- prints: destroy 80
+-- prints: destroy 81
+-- prints: destroy 74
+-- prints: == cleanups
+-- prints: 92 = Text
+-- prints: 92.value = 0
+-- prints: 92.fontWeight = normal
+-- prints: display 92
+-- prints: 92.value = 1
+-- prints: 92.value = 2
+-- prints: 92.value = 3
 -- prints: - close
 -- prints: stopped
--- prints: destroy 74
+-- prints: destroy 92
 -- prints: goodbye 3
 -- prints: the end
 -- prints: <span>0</span>

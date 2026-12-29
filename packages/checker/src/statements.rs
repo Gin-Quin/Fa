@@ -1236,7 +1236,7 @@ fn check_target(
 	if body.invalidated(&checker.types, mark, local, path, false) {
 		checker.error(
 			codes::CONFLICTING_CHANGE,
-			"This assignment replaces part of the target before the store. Evaluate the changing expression first",
+			"The assigned value changes the target before the store, or waits while other tasks can change it. Put this value in a `let` first",
 			span,
 		);
 		return None;

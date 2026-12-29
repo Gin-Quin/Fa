@@ -334,7 +334,7 @@ impl Analysis<'_> {
 		if self.function.local(place.local).ownership != Ownership::Owned
 			|| self.places.is_received(place.local)
 		{
-			return Err(self.cannot_take(place, span, true));
+			return Err(self.cannot_take(Some(here), place, span, true));
 		}
 		match self.next_use(here, place) {
 			Some((point, _, alias)) => Err(self.used_after_move(place, span, true, point, alias)),
@@ -369,7 +369,7 @@ impl Analysis<'_> {
 					if reason == Category::Unique {
 						self.unique_copy(place, span)
 					} else {
-						self.cannot_take(place, span, false)
+						self.cannot_take(Some(here), place, span, false)
 					}
 				})?;
 		}
@@ -456,7 +456,7 @@ impl Analysis<'_> {
 			|| self.places.modules[place.local.index()]
 			|| owner.ownership != Ownership::Owned
 		{
-			return Err(self.cannot_take(place, span, unique));
+			return Err(self.cannot_take(Some(here), place, span, unique));
 		}
 		// Reads of a sibling operand take place before the transfer.
 		// Two transfers in a single aggregate still need distinct owners.
@@ -479,14 +479,14 @@ impl Analysis<'_> {
 			|| self.enters_itself(here, &unit)
 			|| self.may_be_shown(here, &unit)
 		{
-			return Err(self.cannot_take(place, span, unique));
+			return Err(self.cannot_take(Some(here), place, span, unique));
 		}
 		if let Some((point, read, alias)) = self.next_use(here, &unit) {
 			let whole = unit.path.len() > read.path.len() && contains(read, &unit);
 			return Err(if unique || whole {
 				self.used_after_move(place, span, unique, point, alias)
 			} else {
-				self.cannot_take(place, span, false)
+				self.cannot_take(Some(here), place, span, false)
 			});
 		}
 		Ok(())
@@ -559,7 +559,7 @@ impl Analysis<'_> {
 	) -> Diagnostic {
 		let used = self.notes.statements[reader].span();
 		if used.end == 0 {
-			return self.cannot_take(place, moved, unique);
+			return self.cannot_take(None, place, moved, unique);
 		}
 		let name = places::name(self.function, place);
 		let line = self.map.file_position("", moved.start).1 + 1;
@@ -589,7 +589,13 @@ impl Analysis<'_> {
 			.with_related(moved, format!("`{name}` moves here"))
 	}
 
-	fn cannot_take(&self, place: &Place, span: SourceSpan, unique: bool) -> Diagnostic {
+	fn cannot_take(
+		&self,
+		here: Option<usize>,
+		place: &Place,
+		span: SourceSpan,
+		unique: bool,
+	) -> Diagnostic {
 		let name = places::name(self.function, place);
 		let is_unnamed = name.starts_with("this value");
 		if unique {
@@ -604,6 +610,12 @@ impl Analysis<'_> {
 		}
 		let message = if is_unnamed {
 			"This store needs an independent structure. Write `copy` before the value that it takes, as in `(copy rows).filter(…)`".to_owned()
+		} else if here
+			.is_some_and(|here| matches!(value(self.flow.steps[here]), Some(Value::Closure(..))))
+		{
+			format!(
+				"This function keeps a value of its own for `{name}`. Copy it in a variable before the function, `let kept = copy {name}`, and use this variable inside"
+			)
 		} else {
 			let is_place = !places::is_derived(&self.function.local(place.local).value_type);
 			let borrow = match is_place {

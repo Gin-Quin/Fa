@@ -4,21 +4,30 @@ use { Button } = std.ui
 
 state shared = 0
 
-mutable windows: Map<String, Task<Void>> = []
+state windows: Map<String, Task<Void>> = []
 
 function open = (name: String) mutates windows => {
 	let window = start trace.render(Window { name })
 	windows[name] = window
 }
 
+function openAll = (names: Array<String>) mutates windows => {
+	for name in names { open(name) }
+}
+
 function close = (name: String): Void => do {
 	windows.delete(name)
 }
+
+-- reading a value that holds tasks ends none of them
+function isOpen = (name: String): Boolean => windows.get(name) is not none
 
 component Window = {
 	property name: String
 
 	state own = 0
+
+	derived isLast = windows.size == 1
 
 	mount {
 		() => {
@@ -28,11 +37,11 @@ component Window = {
 
 	render {
 		Button {
-			text = "{name} {own} {shared}"
+			text = if isLast { "last" } else { "{name} {own} {shared}" }
 			onClick = () => {
 				own += 1
 				shared += 10
-				if name == "c" { close("b") }
+				if name == "c" and isOpen("b") { close("b") }
 			}
 		}
 	}
@@ -44,7 +53,7 @@ async function rest = (): Void => {
 }
 
 export async function = () => do {
-	for name in ["a", "b", "c"] { open(name) }
+	openAll(["a", "b", "c"])
 	await rest()
 	for text in ["a 0 0", "b 0 10", "c 0 20", "a 1 30"] {
 		console.log("-- click on {text}")

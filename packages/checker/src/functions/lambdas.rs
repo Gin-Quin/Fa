@@ -337,6 +337,7 @@ impl<'tree> Checker<'tree> {
 			let state = &mut body.locals[id.0 as usize];
 			state.local_function = public.map(Box::new);
 			state.direct_function = true;
+			state.in_component = outer.declares_for_component();
 			Some(id)
 		} else {
 			None

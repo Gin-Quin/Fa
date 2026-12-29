@@ -1,0 +1,70 @@
+-- prints: end
+file "main.fa"
+module 0: Array<Task<Void>>
+entry %entry
+
+async function run(): Void {
+	mut %0: Array<Task<Void>> = module 0
+	local text: String = "a text on the heap"
+	call task.yield()
+	local own: Task<Void>? = call array.pop(%0)
+	defer_drop(own, %cleanup)
+	local %1: Boolean = not_equal(own, none)
+	if %1 {
+		do {
+			borrow %2: Task<Void> = own
+			call task.wait(%2)
+			local %3: Boolean = call task.is_cancelled(%2)
+			if %3 {
+				local %4: .Cancelled = tag(.Cancelled)
+				throw %4
+			}
+			call task.result(%2)
+		} catch _: .Cancelled {
+			call console.log(text)
+		}
+	}
+	call console.log("never")
+}
+
+function %init(): Array<Task<Void>> {
+	local %0: Array<Task<Void>> = array()
+	return move(%0)
+}
+
+function %cleanup(value: Task<Void>?): Void {
+	local %1: Boolean = is(value, Task<Void>)
+	if %1 {
+		call %cleanup.2(borrow(value))
+	}
+}
+
+function %cleanup.1(value: Array<Task<Void>>): Void {
+	local %1: Int53 = 0
+	local %2: Int53 = length(value)
+	loop @0 {
+		local %3: Boolean = equal(%1, %2)
+		if %3 {
+			break @0
+		}
+		finalize(value[%1], %cleanup.2)
+		%1 = add(%1, 1)
+	}
+}
+
+function %cleanup.2(value: Task<Void>): Void {
+	call task.cancel(value)
+}
+
+async function %entry(): Void {
+	local kept: Array<Task<Void>> = call %init()
+	defer_drop(kept, %cleanup.1)
+	expose kept as module 0
+	local task: Task<Void> = start run()
+	local %0: Task<Void> = move(task)
+	call array.push(kept, move(%0))
+	drop_if_live(%0)
+	call task.yield()
+	call task.yield()
+	call console.log("end")
+}

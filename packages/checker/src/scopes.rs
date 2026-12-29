@@ -553,7 +553,7 @@ impl<'tree> Body<'tree> {
 			is_provider: false,
 			is_reading: false,
 			is_module_value: self.is_top_level(),
-			in_component: self.return_rule == ReturnRule::Component && self.scopes.len() == 1,
+			in_component: self.declares_for_component(),
 			is_instance: false,
 			is_borrowed: false,
 		});
@@ -784,6 +784,11 @@ impl<'tree> Body<'tree> {
 
 	pub(crate) fn is_module(&self, local: LocalId) -> bool {
 		self.modules.iter().any(|&(id, _)| id == local)
+	}
+
+	/// Whether this is the top of a component, whose declarations last as long as its elements.
+	pub(crate) fn declares_for_component(&self) -> bool {
+		self.return_rule == ReturnRule::Component && self.scopes.len() == 1
 	}
 
 	/// Whether the value of this local ends with it. The others name a place of another owner: a

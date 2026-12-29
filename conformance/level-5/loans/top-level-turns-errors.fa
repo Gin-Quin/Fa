@@ -1,0 +1,29 @@
+-- A task that the top level starts runs while the top level waits. What a `start do` block or a
+-- component changes counts as what a function does.
+use { Button } = std.ui
+
+mutable names = ["a", "b"]
+mutable name: String? = "a"
+mutable rows = ["a", "b"]
+
+let clearing = start do { names.clear() }
+if names.length > 1 {
+	use first = names[1]
+	await clearing
+	console.log(first) -- error: REF001
+}
+
+let forgetting = start do { name = none }
+if name != none {
+	await forgetting
+	console.log(name.length) -- error: E-OPT-1
+}
+
+component Clear = {
+	render { Button { text = "clear", onClick = () => rows.clear() } }
+}
+
+if rows.length > 1 {
+	await Task.yield()
+	console.log(rows[1]) -- error: E-ERR-3
+}

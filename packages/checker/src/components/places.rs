@@ -47,7 +47,9 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		if self.types.ownership(state.value_type?) == Category::Unique {
-			let message = format!("An element would copy `{name}`, which can't be copied");
+			let message = format!(
+				"The code that this element keeps would copy `{name}`, which can't be copied. Create it inside this code, or declare it at the top of the component"
+			);
 			self.error(codes::UNIQUE_COPY, message, span);
 			return None;
 		}

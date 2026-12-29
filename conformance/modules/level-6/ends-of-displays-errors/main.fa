@@ -106,6 +106,24 @@ async function afterFailure = (): Void => {
 	}
 }
 
+async function host = (): Void => {
+	await trace.render(Guard {})
+}
+
+-- the task belongs to a run of the block, and ends with the subscription
+async function ofSubscription = (): Void => {
+	let block = watch { start host() }
+	if names.length > 1 {
+		block.stop()
+		console.log(names[1]) -- error: E-ERR-3
+	}
+	mutable blocks = [watch { start host() }]
+	if names.length > 1 {
+		blocks.clear()
+		console.log(names[1]) -- error: E-ERR-3
+	}
+}
+
 async function given = (): Void => {
 	let task = open()
 	show(names, () => task.cancel()) -- error: REF013
@@ -123,5 +141,6 @@ export async function = () => do {
 	await ofField()
 	await afterBreak()
 	await afterFailure()
+	await ofSubscription()
 	await given()
 }

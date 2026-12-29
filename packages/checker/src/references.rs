@@ -1029,7 +1029,7 @@ impl<'tree> Checker<'tree> {
 			if body.invalidated(&self.types, mark, local, &path, false) {
 				self.error(
 					codes::ARGUMENT_ALIAS,
-					"This operation changes storage still borrowed by an earlier operand. Bind an independent copy first",
+					"This code changes a value that an earlier part of the expression still uses, or waits while other tasks can change it. Put its result in a `let` first",
 					span,
 				);
 				return None;

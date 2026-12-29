@@ -56,8 +56,10 @@ fn error(
 	let place = name.map(|name| format!("`{name}`"));
 	let temporary = refusal.spot.as_ref().map(|spot| temporary(code, spot));
 	let temporary = temporary.unwrap_or(Temporary::Value);
-	let is_followed = refusal.access.is_observer();
-	let observation = code.flow.steps[refusal.began].observation();
+	let began_at = &code.flow.steps[refusal.began];
+	// The task of a component uses its places as an observer does.
+	let is_followed = refusal.access.is_observer() && began_at.start().is_none();
+	let observation = began_at.observation();
 	let is_derived = observation.is_some_and(|observation| observation.is_derived);
 	let observer = match is_derived {
 		true => "`derived` value",

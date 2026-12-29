@@ -1039,7 +1039,7 @@ pub enum PathStep {
 
 impl PathStep {
 	pub fn for_sequence(ty: &Type) -> Option<Self> {
-		Some(match ty {
+		Some(match ty.unfold() {
 			Type::Array(..) => Self::AsArray,
 			Type::Set(_) => Self::AsSet,
 			Type::Map(_) => Self::AsMap,
@@ -1073,15 +1073,12 @@ impl PathStep {
 				}
 				Some((record, selected))
 			}
-			Self::AsArray | Self::AsSet | Self::AsMap => {
-				let record = current
-					.records()
-					.find(|r| Self::for_sequence(r.value_type).as_ref() == Some(self))?;
-				Some((record, record.value_type))
-			}
-			Self::View(_) => {
-				let sequence = current.alternatives().iter().find(|ty| {
-					matches!(ty.unfold(), Type::Array(..) | Type::Bytes | Type::String)
+			Self::AsArray | Self::AsSet | Self::AsMap | Self::View(_) => {
+				let sequence = current.alternatives().iter().find(|ty| match self {
+					Self::View(_) => {
+						matches!(ty.unfold(), Type::Array(..) | Type::Bytes | Type::String)
+					}
+					_ => Self::for_sequence(ty).as_ref() == Some(self),
 				})?;
 				Some((
 					Record {

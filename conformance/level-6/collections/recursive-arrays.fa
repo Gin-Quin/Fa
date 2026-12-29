@@ -14,6 +14,13 @@ for item in items { item.push([]) }
 await Task.yield()
 console.log("nothing")
 items = []
+await Task.yield()
+state optional: Nest? = []
+watch { console.log("optional {optional}") }
+await Task.yield()
+if optional is not none { optional.push([]) }
+await Task.yield()
+optional = none
 -- prints: all [[]]
 -- prints: size 1
 -- prints: first 0
@@ -27,3 +34,6 @@ items = []
 -- prints: nothing
 -- prints: all []
 -- prints: size 0
+-- prints: optional []
+-- prints: optional [[]]
+-- prints: optional none

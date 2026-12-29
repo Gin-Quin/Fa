@@ -36,16 +36,18 @@ impl<'a> Body<'_, 'a> {
 				(current, stored) = (selected, selected);
 				continue;
 			}
+			if step.is_narrowing() {
+				address = self.writer.payload(stored, &address);
+				(current, stored) = (selected, selected);
+				continue;
+			}
 			address = self.writer.contents(stored, record.kind(), &address);
 			address = match (step, record.value_type) {
 				(PathStep::Position(position), Type::Record(fields)) => {
 					let index = position - record.offset;
 					self.writer.offset(&address, field_offset(fields, index))
 				}
-				(
-					PathStep::Position(_) | PathStep::AsArray | PathStep::AsSet | PathStep::AsMap,
-					_,
-				) => address,
+				(PathStep::Position(_), _) => address,
 				(PathStep::Index(index) | PathStep::Byte(index), collection) => {
 					let index = self.index(index)?;
 					self.writer.item(collection, &address, &index)

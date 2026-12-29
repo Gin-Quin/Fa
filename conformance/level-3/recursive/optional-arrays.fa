@@ -1,0 +1,40 @@
+-- An optional array that holds itself is read, changed and lent as any optional array.
+type Nest = Array<Nest>
+type Holder = { nest: Nest? }
+function first = (nest: Nest): (Nest in nest)? => nest.get(0)
+function add = (nest: Nest) mutates nest => nest.push([])
+mutable nest: Nest? = []
+if nest is not none {
+	nest.push([])
+	nest.push([[]])
+	add(nest)
+	if nest.length > 1 {
+		use part = nest[1..]
+		console.log(part, nest.length)
+	}
+	use one = first(nest)
+	if one is not none { one.push([[]]) }
+	for child in nest { console.log(child) }
+}
+console.log(nest)
+let kept = copy nest
+if nest is not none { nest.clear() }
+console.log(nest, kept)
+nest = none
+mutable holder = Holder { nest = [[], [[]]] }
+if holder.nest is not none and holder.nest.length > 1 {
+	use last = holder.nest[1..]
+	use found = first(last)
+	console.log(found)
+	console.log(holder.nest.pop())
+}
+console.log(holder, nest)
+-- prints: [[[]], []] 3
+-- prints: [[[]]]
+-- prints: [[]]
+-- prints: []
+-- prints: [[[[]]], [[]], []]
+-- prints: [] [[[[]]], [[]], []]
+-- prints: [[]]
+-- prints: [[]]
+-- prints: { nest = [[]] } none

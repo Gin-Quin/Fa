@@ -3,7 +3,7 @@
 Use `for` to visit elements, `while` to repeat while a condition holds, and `loop` to repeat until an explicit exit. Both `for` and `while` are statements. `loop` can also be an [expression](#loop-as-an-expression). A `for` can also [build the items of a list](/collections/arrays#items-chosen-with-if-and-for).
 
 :::note
-Collection loops, object and tuple patterns, writes through loop variables, references and eager callback methods work today. Lazy iterators, compile-time loops and parallel loops are planned for later levels.
+Collection loops, object and tuple patterns, writes through loop variables, references, callback methods and iterators work today. Compile-time loops and parallel loops are planned for later levels.
 :::
 
 ## `for`
@@ -12,7 +12,7 @@ Collection loops, object and tuple patterns, writes through loop variables, refe
 for [<pattern> in] <iterable> { <code> }
 ```
 
-The loop evaluates its source once, before the first iteration. It can visit a range with a start, a collection or a string. The planned [iterator](#element-by-element-with-values) interface will also be iterable.
+The loop evaluates its source once, before the first iteration. It can visit a range with a start, a collection or a string. It can also visit an [iterator](#element-by-element-with-values).
 
 The pattern is a name, a name and an index (`item, index`), or a [destructuring](/operations/destructuring) pattern (`{ name, age }`, `(key, value)`). It is omitted when the elements are not used.
 
@@ -89,7 +89,7 @@ A collection loop binds each element in place. If the collection is immutable, i
 | Range | An immutable integer |
 | `String` | An immutable string containing one code point |
 | Planned `Pool` and `Columnar` | Elements, writable when the collection is mutable |
-| Planned iterator | The values the iterator yields |
+| [Iterator](#element-by-element-with-values) | The elements of the collection, or what the last `map` gave |
 
 A loop binding continues to name the current place even when the body updates the item by index. A `...rest` binding holds a separate value.
 
@@ -310,31 +310,32 @@ console.log(doubled) -- [4]
 
 ### Element by element with `values()`
 
-For now, `values()` on a map or set materializes an array. Map `keys()` does the same for keys. These calls use the eager rules above.
+`values()` reads any collection element by element, and `keys()` does so for the keys of a map. Each element goes through the whole chain before the next one is read. Nothing is read once the result is known.
 
-The planned iterator interface gives every collection a lazy `values()`. Each element goes through the whole chain before the next one is read. Computation starts when `toArray()`, `reduce`, `find` or a `for` loop consumes the iterator.
-
-```fa planned
+```fa
 let numbers = [1, 2, 6, 7]
 let firstLarge = numbers
 	.values()
 	.map((n) => n * 1000)
 	.find((n) => n > 5000) -- stops at 6000
+console.log(firstLarge ?? 0) -- 6000
 ```
 
-`firstValues(count = 1)` returns an iterator over at most the first `count` elements. It stops reading once it has enough. Use `find` for a single item.
+The steps of a chain are `map`, `filter` and `firstValues`. Their callbacks receive the element alone, without an index. `firstValues(count = 1)` keeps at most the first `count` elements.
 
-```fa planned
+```fa
+let numbers = [1, 2, 3, 4, 5, 6, 7, 8]
 let firstEvens = numbers
 	.values()
 	.filter((n) => n %% 2 == 0)
 	.firstValues(3)
 	.toArray() -- stops after the third even number
+console.log(firstEvens) -- [2, 4, 6]
 ```
 
-The effects of a lazy `filter` or `map` occur when the iterator is read. A callback that clears an array invalidates element references at that point. References the callback reads must still be valid then. Check a mutable array's length inside the callback before indexing it, since the array may change before the callback runs.
+A chain ends with `toArray()`, `reduce`, `find`, `some`, `every` or a `for` loop. The compiler turns it into one loop, without an intermediate array.
 
-```fa planned
+```fa
 let numbers = [1, 2, 3]
 let doubled = numbers
 	.values()
@@ -350,11 +351,26 @@ let doubled = numbers
 -- prints "filter 1", "filter 2", "map 2", "filter 3"
 ```
 
-The first read of a local iterator consumes it, including a method call, a `for` loop or a transfer to another local. A second read is an error. Call `values()` again or collect the results with `toArray()` to use them twice.
+In a `for` loop, the variable names the element of the collection, which the body can change. After a `map`, it names what the callback gave for this round.
 
-An iterator refers to its collection. A structural mutation invalidates it like a `use` reference. While it runs, the collection follows the same rules as during a `for` loop. Its structure must stay fixed and writable elements can be updated in place.
+```fa
+mutable scores: Map<String, Integer> = [("Ana", 4), ("Bao", 12)]
+for score in scores.values().filter((score) => score > 10) {
+	score += 1
+}
+console.log(scores) -- [("Ana", 4), ("Bao", 13)]
+```
 
-An iterator must be consumed inside the function that created it because callbacks may borrow that function's values. Returning it, storing it in a place that outlives the function or capturing it in an escaping closure gives `CL030`. Such places include module bindings, parameters and locals of an enclosing function. This rule also covers values containing iterators, including task results. Passing an iterator to a generic function that stores its parameter gives `CL030` at the call. Collect it first with `toArray()`.
+An iterator is not a value. Its chain ends in the expression that starts it, so a variable, a field, a parameter or a result can't hold one (`CL030`). Collect the elements with `toArray()` to keep them.
+
+```fa
+let numbers = [1, 2, 3]
+let large = numbers.values().filter((n) => n > 1) -- error: CL030
+```
+
+The collection follows the rules of a `for` loop while the chain reads it: its structure stays fixed. The callbacks run in turn with each other and with the body of the loop. A reference that one of them uses must therefore stay valid after what the others change.
+
+A callback that can fail makes the chain fail. Write `try` before the chain, also in `for text in try items.values().map(label)`, or handle the error around it.
 
 :::implementation
 ## Implementation details
@@ -365,7 +381,11 @@ The [checker](../../packages/checker/src/iteration.rs) evaluates a loop source o
 
 [Loop checking](../../packages/checker/src/statements.rs) combines the facts at entry, on later iterations and on each exit. [Lowering](../../packages/lowering/src/ranges.rs) emits the counter test and step for the shared IR. [Callbacks](../../packages/checker/src/callbacks.rs) run eager traversals with early exits for `find`, `some` and `every`. [Error tests](../../conformance/level-2/callback-errors.fa) cover a throwing callback.
 
+### Iterators
+
+The checker writes [one loop](../../packages/checker/src/iterators.rs) for a whole chain, so the lowering and the engines know nothing of iterators. The arguments of the steps run once, before the loop. The [conformance programs](../../conformance/level-7/iterators/) check the order of the callbacks, the changes and the destruction of the elements.
+
 ### Later work
 
-The [reference checker](../../packages/checker/src/iteration.rs) follows writes through aliases and calls. [Loop cleanup](../../conformance/level-3/destroy/loops.foreign.fa) covers `break` and `continue`. Lazy iterators require single consumption and delayed callback effects. Parallel loops require independent writes. Compile-time loops and parallel iteration belong to level 7.
+The [reference checker](../../packages/checker/src/iteration.rs) follows writes through aliases and calls. [Loop cleanup](../../conformance/level-3/destroy/loops.foreign.fa) covers `break` and `continue`. Parallel loops require independent writes. Compile-time loops and parallel iteration belong to level 7.
 :::

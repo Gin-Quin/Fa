@@ -2139,3 +2139,20 @@ A component also has a function for no renderer, which checks its body once. The
 | `CMP005` | A renderer or a file of it without the expected shape, two renderers with one name, a second renderer that displays, or `@render` or `@display` elsewhere |
 | `CMP006` | A property that a primitive can't have, or a default for a mutable one |
 | `CMP007` | An application that exports a component, and no renderer of the target or of the configuration to display it |
+
+## 11. Level 7
+
+### Iterators
+
+A [chain](../packages/checker/src/iterators.rs) starts at `values()` or `keys()` and goes up the calls that read it: each `map`, `filter` or `firstValues` adds a step to it, without checking its arguments. The end of the chain checks them, once it has the source. Code that wants a value gets none, and `CL030` is reported there. No type stands for an iterator.
+
+| Part of a chain | What the checker writes |
+| --- | --- |
+| Source | The place or the temporary, read once |
+| Arguments of the steps | One local each, in the order written, before the loop |
+| Round | A test for each `firstValues` that is full, then the steps on the item: `continue` when a `filter` refuses it, a new local when a `map` makes one |
+| End | The loop of the same method on a collection, or the body of the `for` |
+
+A method of a collection is the same traversal without steps. An item made by a `map` belongs to its round, so the end can move it. An item of the collection needs a `copy` to be kept, like in a method of the collection.
+
+The callbacks run in turn. The end of the chain therefore applies the effects of all of them, then checks the references that each one uses. A `for` does it at each round, and also joins [what was known when a step skipped the body](../packages/checker/src/statements.rs). The errors of the steps go to the `try` written before the chain, or to the code around the loop.

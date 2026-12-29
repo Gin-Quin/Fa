@@ -7,7 +7,7 @@ The checker runs on every target, before any code is generated. It has no runtim
 ## Vocabulary
 
 - A **place** is a memory location that holds a value: a local value, a parameter, a module-level value, a field of a place, an element of a collection, the characters of a string, the payload of a union.
-- A **local reference** is a name that designates a place without owning it: a `use` or `mutable use` alias, a parameter, a loop variable, an iterator, a `when … as` binding of a place (unless its value is loaded: a number, a boolean, a member of an enumeration). "Reference" means local reference on this page; a reference stored in a field is a relation or an explicit [link](/advanced/relations#links-without-a-reverse-side).
+- A **local reference** is a name that designates a place without owning it: a `use` or `mutable use` alias, a parameter, a loop variable, a `when … as` binding of a place (unless its value is loaded: a number, a boolean, a member of an enumeration). "Reference" means local reference on this page; a reference stored in a field is a relation or an explicit [link](/advanced/relations#links-without-a-reverse-side).
 - A reference is **valid** or **invalidated**. Using an invalidated reference (reading it, writing through it, passing it, moving another reference from it) is a compile error that names the operation that invalidated it.
 - A **fact** is what the checker knows about a value at a point of the program: an exact literal, an integer range, a narrowed union member (see [range analysis](/values/numbers#range-analysis) and [narrowing](/control-flow/conditionals#narrowing)). The facts used here are listed in [may designate](#may-designate).
 
@@ -189,7 +189,7 @@ The type of a reference is `T in path`: `T` is the type of the designated value,
 - `use y = x`, where `x` is a `mutable use`, designates the place `x` designates at that moment: a later `reuse x` doesn't move `y`.
 - A reference that [may designate nothing](#a-reference-that-may-designate-nothing) can't be written until a test proves it designates a place.
 - References to the elements of a `Set` or `GrowingSet` and to the keys of a `Map` or `GrowingMap` are read-only, including loop variables over a `mutable` collection: changing them would change their place in the table. A function cannot declare `mutates item` for a parameter `item: Item in items` when `items` is a set (`REF014`). These element types are invariant under [structural views](/advanced/structural-typing): a `Set<Hero>` is not a `Set<Human>`.
-- A local collection of references (`Array<Person in people>`) is not allowed in this version: keep indices, or declare a relation `Pool`. Besides `use` aliases, parameters and loop variables, an iterator (`values()`) is the only local value that holds references.
+- A local collection of references (`Array<Person in people>`) is not allowed in this version: keep indices, or declare a relation `Pool`.
 
 ### A reference that may designate nothing
 
@@ -248,7 +248,7 @@ While a `for` loop iterates over a collection place `L`, its body can't:
 - move with `reuse` the reference that `L` starts from;
 - invalidate a place that may designate an element of `L`.
 
-A loop inside a closure follows the same rules for collections the closure captures. Writing the elements, or places inside them, is allowed: `player.score += 1`, `scores[index] = 0`. Implied effects count (see [relations](#relations)). The same rules hold while an iterator into `L` is used. When `L` is a `derived` value, changing an input invalidates the iterator.
+A loop inside a closure follows the same rules for collections the closure captures. Writing the elements, or places inside them, is allowed: `player.score += 1`, `scores[index] = 0`. Implied effects count (see [relations](#relations)). The same rules hold for the callbacks of an [iterator](/control-flow/loops#element-by-element-with-values) over `L`.
 
 Nor can the body wait (`await`) when `L` is below a module-level `mutable` or `state` value: another task may change it meanwhile (without an `await`, such a loop [keeps the thread](/advanced/concurrency#letting-other-tasks-run): no other task runs before it ends). This includes a `derived` collection when another task can change one of its inputs. Loop over a copy (`for name in copy names`: the loop iterates the copy, not `L`) or a local. The top level of a program may wait in a loop over a value that no function nor block of its file changes, as it may [lend it](/advanced/concurrency#tasks-and-references).
 

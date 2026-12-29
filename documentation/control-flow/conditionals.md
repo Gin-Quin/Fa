@@ -203,7 +203,7 @@ function addLine = (order: Order, line: String) mutates order => {
 }
 ```
 
-An [escaping closure](/functions/defining-functions#closures) keeps facts about its own immutable snapshots. A closure borrowing a capture can use only facts that hold at **every possible invocation**. Drop any fact that a write between creation and use might change. Include writes by earlier invocations, other callbacks and the caller before a lazy iterator is consumed. Check repeated invocations like loop iterations. A check inside the closure can always establish a fresh narrowing.
+An [escaping closure](/functions/defining-functions#closures) keeps facts about its own immutable snapshots. A closure borrowing a capture can use only facts that hold at **every possible invocation**. Drop any fact that a write between creation and use might change. Include writes by earlier invocations, by the caller and by the other callbacks of an [iterator](/control-flow/loops#element-by-element-with-values). Check repeated invocations like loop iterations. A check inside the closure can always establish a fresh narrowing.
 
 ```fa
 mutable user: User? = findUser(id)

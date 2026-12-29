@@ -271,10 +271,13 @@ console.log(matrix, slice, filtered, mapped, concatenated)
 console.log(converted, spread, first, rest)
 ```
 
-The same rule applies to the planned iterator conversion.
+The same rule applies to the end of an [iterator](/control-flow/loops#element-by-element-with-values).
 
-```fa planned
+```fa
+let matrix = [[1], [2]]
 let collected = (copy matrix).values().toArray()
+let short = matrix.values().map((row) => copy row).find((row) => row.length == 1)
+console.log(matrix, collected, short)
 ```
 
 Without those copies, retaining `matrix` while storing its nested arrays is `MEM004`. `matrix.some((row) => row.length > 0)` still borrows and needs no copy. The same item rule applies to set algebra (`union`, `intersection`, `difference` and the planned `symmetricDifference`), non-in-place `sort`/`reverse`, map keys and values, and constructors building other collection kinds.

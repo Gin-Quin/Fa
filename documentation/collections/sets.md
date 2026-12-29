@@ -86,7 +86,7 @@ for tag in tags {
 }
 ```
 
-A callback receives the item. `reduce` passes the accumulator first. `filter` returns a new `Set`, including for a `GrowingSet`. `map` returns an array and keeps duplicate results. Use `Set.from` to merge them. `values()` also produces an array for now.
+A callback receives the item. `reduce` passes the accumulator first. `filter` returns a new `Set`, including for a `GrowingSet`. `map` returns an array and keeps duplicate results. Use `Set.from` to merge them. `values()` reads the set [element by element](/control-flow/loops#element-by-element-with-values).
 
 ```fa
 let tags: Set<String> = ["fa", "js", "docs"]

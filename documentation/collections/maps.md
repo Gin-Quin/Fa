@@ -112,7 +112,7 @@ for (name, score) in scores {
 console.log(scores.get("ana"), scores.get("bao")) -- 15 20
 ```
 
-Iteration order is unspecified. Adding or removing keys during iteration is a compile error. To iterate over keys or values separately, use `keys()` or `values()`. For now, these methods return arrays.
+Iteration order is unspecified. Adding or removing keys during iteration is a compile error. To iterate over keys or values separately, use `keys()` or `values()`. They read the map [element by element](/control-flow/loops#element-by-element-with-values). Write `users.keys().toArray()` to keep the keys.
 
 ```fa
 let users: Map<Integer, String> = [(1, "Ana"), (2, "Bao")]
@@ -174,7 +174,7 @@ console.log(counts.get("tea")) -- 2
 
 ## Keys
 
-A key needs well-defined equality. Numbers, strings, booleans, enumerations, tuples and objects can be keys. A function, task, iterator, reference or [thread-safe handle](/advanced/concurrency#thread-safety-and-synchronization) anywhere in a key prevents comparison.
+A key needs well-defined equality. Numbers, strings, booleans, enumerations, tuples and objects can be keys. A function, task, reference or [thread-safe handle](/advanced/concurrency#thread-safety-and-synchronization) anywhere in a key prevents comparison.
 
 Map keys use the same [structural comparison](/collections/sets#standard-hashing-and-equality) as set elements. Two `NaN` keys match, and both signs of zero denote one key. This applies at every depth. Map equality compares keys independently of order and compares their corresponding values with ordinary `==`. A `NaN` value therefore differs from itself.
 

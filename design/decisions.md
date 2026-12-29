@@ -96,7 +96,7 @@ Use the same ordered tree for [Fields and Keys](../documentation/types/fields.md
 
 Fable, 2026-12-11.
 
-Reject direct printing or interpolation of a function, task, iterator, pointer, built-in owner or synchronization handle, including a union that can hold one. Inside a larger value print a marker such as `<Task>`. This avoids exposing runtime internals and lets generic formatters handle containers without a new constraint on every element type.
+Reject direct printing or interpolation of a function, task, pointer, built-in owner or synchronization handle, including a union that can hold one. Inside a larger value print a marker such as `<Task>`. This avoids exposing runtime internals and lets generic formatters handle containers without a new constraint on every element type.
 
 ### Overflow checks belong to the build
 
@@ -244,11 +244,13 @@ Keep ordinary stored references as [relations](../documentation/advanced/relatio
 
 Copying or moving a [complete owner](../documentation/advanced/memory-management.md#complete-owners-of-links) preserves internal links, including cycles and shared children. A detached holder lacks the target storage needed to interpret its index. The same boundary applies to worker transport. Printing, equality and hashing skip links. JSON needs a data projection to avoid traversing a cyclic graph.
 
-### Iterator chains are single-use
+### An iterator ends where it is written
 
-Lead, 2026-11-25 and 2026-12-09.
+Lead, 2026-11-25, 2026-12-09 and 2026-12-29.
 
-An adapter or consumer uses up its input iterator. Keep the chain in its frame so borrowed items cannot escape through a deferred traversal. Process each item through the chain before obtaining the next. Stop before asking for another item when a limit is full. `every`, `some` and `find` stop at the deciding entry, including on maps and sets. Extra visits are observable through callback effects and destruction.
+An iterator has no value and no type: its chain ends in the expression that starts it. The checker writes one loop for the chain, and the engines have nothing to learn. The previous compiler let a name, a field or a mutex hold an iterator. It then needed rules for a chain read twice, for callbacks that run later than they are written, and for the functions that could keep one. A name for a part of a chain can be allowed later without breaking a program.
+
+Process each item through the chain before obtaining the next. Stop before asking for another item when a limit is full. `every`, `some` and `find` stop at the deciding entry, including on maps and sets. Extra visits are observable through callback effects and destruction.
 
 ### Build the items of a list with `if` and `for`
 

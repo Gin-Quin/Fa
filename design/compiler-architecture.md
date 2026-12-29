@@ -80,7 +80,11 @@ An engine depends on `fa-ir`, on helpers that know nothing of the language, and 
 | 5 | Tasks and cancellation | [Runs on every engine](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity | [Runs on every engine](tasks/Implement%20language%20level%206.md) |
 | 6 | Components | [Runs on every engine](tasks/Implement%20components.md), and in a page |
-| 7 | Pools, relations, columnars, foreign code, workers, channels, locks, parallel loops, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
+| 7 | Iterators | [Runs on every engine](tasks/Read%20collections%20with%20iterators.md) |
+| 7 | Compile-time evaluation, then JSON | [Next](tasks/Evaluate%20code%20at%20compile%20time.md) |
+| 7 | Foreign code, then files and HTTP | [Backlog](tasks/Call%20C%20functions.md) |
+| 7 | Pools, relations, columnars | [Backlog](tasks/Store%20objects%20in%20pools.md) |
+| 7 | Workers, channels, locks, parallel loops | [Backlog](tasks/Run%20code%20on%20several%20threads.md) |
 | After 4 | [Clean builds on every core](incremental-compilation.md#a-clean-build-in-parts) | Complete |
 | After 7 | Peak memory, throughput and generated code optimizations | Planned |
 

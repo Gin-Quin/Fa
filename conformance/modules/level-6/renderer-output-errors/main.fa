@@ -1,0 +1,5 @@
+-- What a renderer gives is a part of its contract with the files of the primitives.
+use { list } = folder
+use { Text } = std.ui
+
+console.log(list.render(Text { value = "a" }))

@@ -1,0 +1,42 @@
+-- A function that a component receives can change what the components declare, and is not kept.
+use { Text } = std.ui
+
+component Child = {
+	property items: Array<Integer>
+	property onReady: () => Void
+	state own = [1]
+
+	function walk = () => {
+		for item in own {
+			onReady() -- error: E-LOOP-4
+			console.log(item)
+		}
+		for item in items {
+			onReady() -- error: E-LOOP-4
+			console.log(item)
+		}
+		for item in copy own {
+			onReady()
+			console.log(item)
+		}
+	}
+
+	let kept = onReady
+	let plain: () => Void = onReady             -- error: CMP002
+	function give = (): (() => Void) => onReady -- error: CMP002
+	watch { walk() }
+
+	render { Text { value = "x" } }
+}
+
+component Known = {
+	property onReady: () => Void
+	state values = [1]
+	watch {
+		if values.length > 0 {
+			onReady()
+			console.log(values[0]) -- error: E-ERR-3
+		}
+	}
+	render { Text { value = "x" } }
+}

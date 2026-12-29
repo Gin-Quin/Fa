@@ -1,0 +1,6 @@
+use { Row } = std.ui
+
+export function = (element: Row, children: Array<String>): String => {
+	let style = "display: flex; flex-direction: row; gap: {element.gap}px"
+	"<div style=\"{style}\">{children.join("")}</div>"
+}

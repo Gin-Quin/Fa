@@ -16,12 +16,12 @@ use crate::checked::{Local, LocalId, MAXIMUM_DEPTH, ModuleId, StoredCode, Target
 use crate::functions::Told;
 use crate::graph::Node;
 use crate::identity::identity;
-use crate::modules::Use;
+use crate::modules::{Use, is_renderer};
 
 /// The last program without error, by the files of its codebase.
 #[derive(Debug)]
 pub struct Memory {
-	/// The paths and the target that every file depends on.
+	/// The paths, the renderers and the target that every file depends on.
 	settings: u64,
 	entry: usize,
 	files: Vec<Option<Arc<Record>>>,
@@ -67,6 +67,7 @@ pub(crate) struct Outline {
 	identity: u64,
 	named: Vec<u64>,
 	calls: Vec<u64>,
+	handlers: Vec<u64>,
 	destroys: Vec<u64>,
 	ends: Vec<u64>,
 	modules: Vec<u64>,
@@ -119,9 +120,9 @@ struct File {
 }
 
 impl Memory {
-	/// Whether it comes from the same paths and target.
-	pub(crate) fn fits(&self, codebase: &Codebase, target: Target) -> bool {
-		self.settings == settings(codebase, target)
+	/// Whether it comes from the same paths, renderers and target.
+	pub(crate) fn fits(&self, codebase: &Codebase, loaded: &[usize], target: Target) -> bool {
+		self.settings == settings(codebase, loaded, target)
 	}
 
 	/// Joins what the checks of different files found. Gives nothing when one of them knows more
@@ -542,7 +543,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		Some(Memory {
-			settings: settings(codebase, self.target),
+			settings: settings(codebase, self.modules.loaded(), self.target),
 			entry: revision.entry,
 			files,
 			errors,
@@ -560,7 +561,11 @@ impl<'tree> Checker<'tree> {
 		while let Some(node) = unit.get(next).map(|&function| &self.graph[function]) {
 			next += 1;
 			let destructors = node.destroys.iter().chain(&node.ends);
-			for &function in (node.named.iter()).chain(&node.calls).chain(destructors) {
+			for &function in (node.named.iter())
+				.chain(&node.calls)
+				.chain(&node.handlers)
+				.chain(destructors)
+			{
 				if self.functions[function].file.is_none() && seen.insert(function) {
 					unit.push(function);
 				}
@@ -595,6 +600,7 @@ impl<'tree> Checker<'tree> {
 			identity: entry.identity,
 			named: identities(&node.named),
 			calls: identities(&node.calls),
+			handlers: identities(&node.handlers),
 			destroys: identities(&node.destroys),
 			ends: identities(&node.ends),
 			modules: modules(&node.modules),
@@ -678,6 +684,7 @@ impl Outline {
 		Some(Node {
 			named: functions(&self.named)?,
 			calls: functions(&self.calls)?,
+			handlers: functions(&self.handlers)?,
 			destroys: functions(&self.destroys)?,
 			ends: functions(&self.ends)?,
 			modules: modules(&self.modules)?,
@@ -692,8 +699,11 @@ impl Outline {
 	}
 }
 
-fn settings(codebase: &Codebase, target: Target) -> u64 {
-	identity((codebase, target == Target::Native))
+fn settings(codebase: &Codebase, loaded: &[usize], target: Target) -> u64 {
+	// An element holds one function for each renderer that the program uses.
+	let renderers = loaded.iter().filter(|&&file| is_renderer(codebase, file));
+	let renderers: Vec<_> = renderers.collect();
+	identity((codebase, renderers, target == Target::Native))
 }
 
 /// The tokens of a file without its comments and these bodies.

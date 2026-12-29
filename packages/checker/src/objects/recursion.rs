@@ -46,6 +46,10 @@ impl Checker<'_> {
 			let name = self.text(declared.name);
 			let declaration = self.types.declarations[index];
 			let ty = match syntax::view(self.tree, declared.value) {
+				_ if syntax::component(self.tree, declared.value).is_some() => {
+					let origin = ObjectOrigin::Component(index);
+					Type::Object(self.types.object_with_origin(origin, Vec::new()))
+				}
 				View::Object(_) => {
 					let origin = ObjectOrigin::Declaration(index);
 					Type::Object(self.types.object_with_origin(origin, Vec::new()))

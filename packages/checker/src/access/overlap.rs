@@ -226,7 +226,7 @@ impl<'tree> Checker<'tree> {
 		for effect in &access.changes {
 			let position = match effect.root {
 				Root::Parameter(i) => i,
-				Root::Module(_) => continue,
+				Root::Module(_) | Root::Events => continue,
 				Root::Requirement(ty) => {
 					let Some(i) = access
 						.requirements
@@ -440,7 +440,7 @@ impl<'tree> Checker<'tree> {
 			}
 			unknown |= node.stored.runs_unknown;
 			holds_unknown |= node.stored.passes_unknown;
-			pending.extend(&node.calls);
+			pending.extend(node.calls.iter().chain(&node.handlers));
 			if with_endings {
 				pending.extend(&node.ends);
 			}

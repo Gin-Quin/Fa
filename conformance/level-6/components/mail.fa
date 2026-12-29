@@ -1,0 +1,40 @@
+-- One component gives a page and a text. The renderer escapes what it receives.
+use { html, plainText } = std
+use { Button, Column, Heading, Link, Paragraph, Row, Text } = std.ui
+
+type Order = { title: String, price: Integer }
+
+component WelcomeMail = {
+	property name: String
+	property orders: Array<Order>
+
+	render {
+		Column { gap = 8, children = [
+			Heading { value = "Welcome, {name}" }
+			for order in orders { Text { value = "{order.title}: {order.price}" } }
+			Paragraph { children = [
+				Text { value = "Your order has " }
+				Text { value = "shipped", fontWeight = "bold" }
+				Text { value = "." }
+			] }
+			Row { children = [
+				Link { text = "Your account", url = "https://example.com/?a=1&b=\"2\"" }
+				Button { text = "Do nothing" }
+			] }
+		] }
+	}
+}
+
+function main = () => {
+	let orders = [{ title = "Book <1>", price = 12 }, { title = "Pen", price = 2 }]
+	let mail = WelcomeMail { name = "Ada & co", orders }
+	console.log(html.render(mail))
+	console.log(plainText.render(mail))
+}
+main()
+-- prints: <div style="display: flex; flex-direction: column; gap: 8px"><h1>Welcome, Ada &amp; co</h1><span>Book &lt;1&gt;: 12</span><span>Pen: 2</span><p><span>Your order has </span><b>shipped</b><span>.</span></p><div style="display: flex; flex-direction: row; gap: 0px"><a href="https://example.com/?a=1&amp;b=&quot;2&quot;">Your account</a><button>Do nothing</button></div></div>
+-- prints: Welcome, Ada & co
+-- prints: Book <1>: 12
+-- prints: Pen: 2
+-- prints: Your order has shipped.
+-- prints: Your account (https://example.com/?a=1&b="2") Do nothing

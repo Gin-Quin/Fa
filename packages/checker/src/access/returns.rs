@@ -85,7 +85,7 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let local = match root {
-			Root::Requirement(_) => {
+			Root::Requirement(_) | Root::Events => {
 				self.error(
 					codes::RETURN_OWNER,
 					"Return a reference in an explicit parameter or a module value",
@@ -133,7 +133,7 @@ impl<'tree> Checker<'tree> {
 			return Some(());
 		};
 		let local = match result.root {
-			Root::Requirement(_) => return None,
+			Root::Requirement(_) | Root::Events => return None,
 			Root::Parameter(i) => LocalId(i as u32),
 			Root::Module(name) => self.module_local(body, name)?,
 		};
@@ -274,7 +274,7 @@ impl<'tree> Checker<'tree> {
 			let root = match root {
 				Root::Parameter(position) => PlaceRoot::Parameter(position),
 				Root::Module(name) => PlaceRoot::Module(name),
-				Root::Requirement(_) => return None,
+				Root::Requirement(_) | Root::Events => return None,
 			};
 			return Some(NamedPlace { root, fields });
 		}
@@ -370,7 +370,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let span = call.span();
 		let (local, ty, temporary) = match result.root {
-			Root::Requirement(_) => return None,
+			Root::Requirement(_) | Root::Events => return None,
 			Root::Module(name) => {
 				let local = self.module_local(body, name)?;
 				(local, body.local(local)?.value_type?, false)

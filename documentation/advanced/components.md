@@ -2,7 +2,7 @@
 
 A **component** is a reusable part of a user interface: some state, the functions that change it, and the tree of elements that shows it.
 
-```fa planned
+```fa
 use { Button, Column, Text } = std.ui
 
 component Counter = {
@@ -31,7 +31,7 @@ A component is not tied to an environment. It describes elements, and a [rendere
 The base components are in [`std.ui`](#the-base-components). Most examples of this page leave out the `use` line.
 
 :::caution
-Components are specified, but not implemented yet. The code blocks of this page are not checked by the compiler.
+What this page says of a component [rendered to a value](#rendering-to-a-value) works. Displaying one is not implemented yet: a tree that changes, mutable properties, `mount` blocks, `keyedBy`, a component as an entry point, and the renderers that display.
 :::
 
 ## The body of a component
@@ -47,6 +47,7 @@ A component is declared with the `component` keyword, following the same shape a
 | `render` | the tree of elements |
 
 - The declarations are initialized in order, each time an instance is created. A declaration can read the ones above it: `state count = initial` reads the property `initial`.
+- A component only holds declarations. A statement, like a call that prints, goes in a function, a `watch` block or a `mount` block.
 - There is no `self`. The names declared in the body are in scope in the whole body, and its functions are closures: `increment` changes `count` directly, and can be given as a value (`onClick = increment`).
 - A component has at most one `render` block. A component without one is a [primitive](#primitives-and-renderers).
 
@@ -73,7 +74,7 @@ This is the difference with a [type](/values/objects):
 
 A property is an input of the component. It is declared like a field: `property name: Type` must be given, `property name: Type = default` can be left out.
 
-```fa planned
+```fa
 component Greeting = {
 	property name: String
 	property punctuation: String = "!"
@@ -84,9 +85,9 @@ component Greeting = {
 }
 ```
 
-An element gives the properties as an object literal gives its fields, and follows the same rules: a property without a default must be given, and a name that is not a property is an error.
+An element gives the properties as an object literal gives its fields, and follows the same rules: a property without a default must be given, and a name that is not a property is an error. As for a field, a default can't read the other names of the component.
 
-```fa planned
+```fa
 Greeting { name = "Ada" }
 Greeting { name = "Ada", punctuation = "?" }
 Greeting {} -- error: the property `name` is missing
@@ -94,7 +95,7 @@ Greeting {} -- error: the property `name` is missing
 
 A property is **read-only** in the component, and it is **alive**, like a [`derived`](/advanced/reactivity#derived-values) value that the parent gives: when the expression written in the element reads reactive values, the property changes with them.
 
-```fa planned
+```fa
 component Page = {
 	state user = "Ada"
 
@@ -104,11 +105,13 @@ component Page = {
 }
 ```
 
+The component can read a property at any time, or never, so its expression **only computes** a value. It is an error when it, or a function that it calls, prints, changes something outside, starts a task or reads a `mutable` module value.
+
 Like every copy, a copy of a property is a plain value: `state count = initial` reads `initial` once, when the instance is created, and doesn't follow it afterwards.
 
 A property can hold a function. This is how a component reports an event:
 
-```fa planned
+```fa
 component Toggle = {
 	property label: String
 	property onChange: (checked: Boolean) => Void
@@ -123,6 +126,27 @@ component Toggle = {
 	render {
 		Button { text = label, onClick = flip }
 	}
+}
+```
+
+- A function that gives **no value** reports an event. It can change what the component that wrote it declares, and the values of modules.
+- A function that **gives a value**, like `format: (price: Integer) => String`, only computes it, as the expression of a property does.
+- A call that reports an event can change any value that a component declares, and any module value, so the compiler forgets what it knew about them. A `for` over such a value refuses the call: loop over a copy, like `for row in copy rows`.
+- The component can call the functions it receives, give them to its own elements, and give them as arguments to ordinary functions. It can't keep them elsewhere: `let kept = onChange` is an error, and `() => onChange(true)` is the function to write instead.
+
+An optional function is read into a local value before the call:
+
+```fa
+component Card = {
+	property title: String
+	property onOpen: (() => Void)? = none
+
+	function open = () => {
+		let report = onOpen
+		if report != none { report() }
+	}
+
+	render { Button { text = title, onClick = open } }
 }
 ```
 
@@ -169,7 +193,7 @@ The `render` block holds one expression, which gives the element of the componen
 
 An element is written like an object literal: the name of a component, then its properties between braces. Its children are a property too, a list named `children`:
 
-```fa planned
+```fa
 Column { gap = 8, children = [
 	Text { value = "Name" }
 	Text { value = name }
@@ -178,7 +202,7 @@ Column { gap = 8, children = [
 
 A tree has no syntax of its own. Its conditions and its loops are the [`if` and `for` of every list](/collections/arrays#items-chosen-with-if-and-for):
 
-```fa planned
+```fa
 Column { children = [
 	Text { value = title }
 
@@ -192,7 +216,7 @@ Column { children = [
 
 The expression of a `render` block can itself be an `if` or a `when` whose branches are elements:
 
-```fa planned
+```fa
 component Content = {
 	property loading: Boolean
 
@@ -263,7 +287,7 @@ An element is a value. It describes an instance (a component, and the values of 
 | `Element`, from `std.ui` | an element of any component |
 | a union, like `Tab \| Divider` | an element of one of them |
 
-```fa planned
+```fa
 let title = Text { value = "Animals" } -- a `Text`
 let anything: Element = title
 ```
@@ -271,15 +295,22 @@ let anything: Element = title
 - An element is an item of a list, is given to a property, bound with `let`, or returned by a function. Any expression of an element type can stand in a tree: `title`, `row(animal)`.
 - The properties of an element whose component is known can be read, and are alive: `title.value`. An `Element` has none.
 - Placing an element twice creates two instances, which share nothing. An element that is never placed creates none.
-- Like a [`derived`](/advanced/reactivity#derived-values) value, an element refers to the reactive values its properties read, and copies the other local values they use when it is written.
+- An element refers to the values that the component declares, and copies the other local values when it is written: the item of a loop, a local value of a function. A `state` or `derived` value declared in a block of the tree ends with this block, so an element can't read it: declare it in the component.
 - An element can't be stored in a `mutable` or a `state` value, nor in a module-level value: it lives in the trees and in the properties of the instance that wrote it. To show one element or another, choose with an `if` or a `when` in the tree.
-- Elements can't be compared: `==` on an element is an error, as on a function.
+- Elements can't be compared, printed nor spread: `==` on an element is an error, as on a function.
+- A function that returns elements receives functions as a component does: it can give them to these elements.
+
+```fa
+function toolbar = (save: () => Void, label: String): Element => Row {
+	children = [Button { text = label, onClick = save }]
+}
+```
 
 ## Children
 
 `children` is a property like the others. A component that takes children declares it, with the type of the elements it accepts, and places them in its own tree:
 
-```fa planned
+```fa
 component Card = {
 	property title: String
 	property children: Array<Element> = []
@@ -293,7 +324,7 @@ component Card = {
 }
 ```
 
-```fa planned
+```fa
 Card { title = "Farm", children = [
 	Text { value = "Three cows" }
 	Text { value = "Two pigs" }
@@ -306,7 +337,7 @@ Card { title = "Farm", children = [
 
 The type of `children` says which elements are accepted, and gives their properties:
 
-```fa planned
+```fa
 component Tab = {
 	property title: String
 	property children: Array<Element> = []
@@ -341,7 +372,7 @@ Here, a child of `Tabs` that is not a `Tab` is an error, and `Tabs` reads the `t
 
 There is no slot. A component that needs other parts from its parent takes them as other properties: an element, a list of elements, or a function that returns an element when the part depends on a value.
 
-```fa planned
+```fa
 component AnimalList = {
 	property header: Element
 	property actions: Array<Element> = []
@@ -361,7 +392,7 @@ component AnimalList = {
 }
 ```
 
-```fa planned
+```fa
 AnimalList {
 	header = Text { value = "Animals" }
 	actions = [Button { text = "Add", onClick = add }]
@@ -431,7 +462,7 @@ When the application closes, the cleanups of the `mount` blocks run, the instanc
 
 A component can also be rendered from the code, to HTML or to plain text. This is how a server writes an email:
 
-```fa planned
+```fa
 -- library/WelcomeMail.fa
 use { Column, Heading, Link, Text } = std.ui
 
@@ -453,7 +484,7 @@ export component = {
 }
 ```
 
-```fa planned
+```fa
 use { html, plainText } = std
 
 let mail = WelcomeMail { name = user.name, orders = orders }
@@ -463,9 +494,10 @@ send(user.email, html.render(mail), plainText.render(mail))
 
 `render` takes an element and gives a `String`. It creates the instance, reads its tree once, then destroys it:
 
-- `state` and `derived` values have their initial value, and each `watch` block runs once. The `mount` blocks don't run.
+- `state` and `derived` values have their initial value, and each `watch` block runs once, when its instance is created. The `mount` blocks don't run. A `watch` block of a child can report an event to its parent: what comes after this child in the tree sees the change.
 - It doesn't wait: load the data first, with `await`, and give it to the properties.
 - The primitives escape the text that they receive, so a name can't add tags to the page.
+- Rendering the same element twice creates two instances.
 
 It works on every target, native programs included. The same component can be shown in a page and sent by email.
 
@@ -473,7 +505,7 @@ It works on every target, native programs included. The same component can be sh
 
 A component without a `render` block is a **primitive**: an element that a renderer knows. Its properties are its contract.
 
-```fa planned
+```fa
 -- ui/Text.fa, in the standard library
 export component = {
 	property value: String
@@ -496,7 +528,7 @@ A **renderer** implements primitives, one file for each. There are two kinds:
 
 They are not in the [prelude](/architecture/modules#prelude), because many applications have a `Button` of their own. A file that needs both can name the namespace:
 
-```fa planned
+```fa
 -- Button.fa
 use { ui } = std
 
@@ -522,13 +554,15 @@ The file that implements a primitive has the name of the primitive, then the nam
 
 A renderer that gives a value is called the same way wherever it comes from: `html.render(mail)`, or `deps.pdf.render(mail)`.
 
-A package can declare other primitives, and implements them beside their declaration: `Chart.fa`, `Chart.dom.js` and `Chart.html.fa`. The compiler looks for a file beside the primitive, then in the renderer. Each primitive that a program uses needs a file for each renderer of this program. A missing file is an error when the program is built.
+A folder of a package can be a renderer too: what makes one is its `render.fa`.
+
+A package can declare other primitives, and implements them beside their declaration: `Chart.fa`, `Chart.dom.js` and `Chart.html.fa`. The compiler looks for a file beside the primitive, then in the renderer. Fa code can't name these files: only their renderer calls them. Each primitive that a program uses needs a file for each renderer of this program. A missing file is an error when the program is built.
 
 ### Text with several styles
 
 A `Paragraph` holds the parts of a text, which follow each other and wrap together. Each part with its own style is a `Text`:
 
-```fa planned
+```fa
 Paragraph { children = [
 	Text { value = "Your order has " }
 	Text { value = "shipped", fontWeight = "bold" }
@@ -553,18 +587,22 @@ A target without a default needs the field to build an application whose entry i
 
 For a renderer that gives a value, a primitive is a function. It receives the element, and the values of its children when the primitive has some:
 
-```fa planned
+```fa
 -- Text.html.fa
 use { escape } = std.html
 use { Text } = std.ui
 
 export function = (text: Text): String => {
 	let content = escape(text.value)
-	if text.fontWeight == "bold" { "<b>{content}</b>" } else { content }
+	if text.fontWeight == "bold" {
+		"<b>{content}</b>"
+	} else {
+		"<span>{content}</span>"
+	}
 }
 ```
 
-```fa planned
+```fa
 -- Column.html.fa
 use { Column } = std.ui
 
@@ -572,7 +610,16 @@ export function = (_column: Column, children: Array<String>): String =>
 	"<div>{children.join("")}</div>"
 ```
 
-All the functions of a renderer give the same type. A function property, like `onChange`, is never called.
+The renderer itself is the function of `render.fa`. `@render` creates the instance of an element and gives what these functions make of it. Only this file can write it:
+
+```fa
+-- render.fa
+use { Element } = std.ui
+
+export function = (element: Element): String => @render(element)
+```
+
+All the functions of a renderer give the type of this one, which doesn't have to be a `String`: a renderer that gives an `Array<String>` receives an `Array<Array<String>>` for the children. A function property, like `onChange`, is not called.
 
 ### Displaying
 
@@ -703,15 +750,16 @@ A property whose type has no C type (an object that is not a [`CStruct`](/advanc
 :::implementation
 ## Implementation details
 
-Nothing is implemented yet. The [design record](../../design/components.md) holds the reasons and the plan; this section gives the direction.
+The [design record](../../design/components.md) holds the reasons and the plan. Rendering to a value is implemented; the points marked *display* give the direction of the rest.
 
-- **Lowering**: the checker and the lowering turn a component into the existing forms. An instance is a scope: its `state` values are cells, its `derived` values and `watch` blocks are the nodes of [reactivity](/advanced/reactivity), destroyed with the scope. The engines learn no concept. An [observer can't outlive the places that it reads](../../design/decisions.md#an-observer-reads-places-so-it-cannot-outlive-them), so the instance must own its cells and its nodes together.
-- **Instances**: an instance is owned by its parent's instance, and never moves: the nodes of its `watch` blocks hold the addresses of its cells.
-- **Properties**: a property whose expression reads no reactive place (the checker knows it) is a plain value. Otherwise it is a derived value computed in the scope of the parent.
-- **Mutable properties**: an accessor over the place written in the element: a read and a write of that place, evaluated in the scope of the parent. On JavaScript it is the accessor object of an [`export mutable`](/architecture/modules#exporting-a-mutable-value) value; natively it is the address of the place when it can't move, else two functions.
-- **Elements**: an element is a function value: the code that creates the instance, and the scope that wrote the element. An element of a known component keeps its component, so its properties can be read and its creation inlined; `Element` erases it. A list of elements written without `if` nor `for` is a constant.
-- **Composite components** disappear at compile time: only the primitives call the renderer, through static calls to the functions of their file. A component that two renderers use is compiled once for each.
-- **Dynamic regions**: an `if`, a `for`, a `when` or a spread in a list of elements is a `watch` block that creates and destroys instances. A `for` keeps its instances by position, by key or by item, from the sources the collection already has for its reactive reads.
+- **Lowering**: the checker and the lowering turn a component into the existing forms, so the engines learn no concept. An instance is a call: a function whose locals are what the component declares, and whose result is what the renderer makes of its tree. *Display*: the same body, in a task that waits until the instance goes away.
+- **Order**: the declarations run in the order of the source. A function is declared just before the first statement that needs it, so it can be named above its declaration.
+- **Elements**: an element is an object with one function for each property, which computes its value in the code that wrote the element. The element refers to the places at the top of the component, and copies the others. An `Element` has one function for each renderer of the program, which creates the instance.
+- **Properties**: in the component, a property is a `derived` value that calls the function of the element. The functions of a component that hold its places are lent: the checker refuses to keep them where they could last longer than it.
+- **Events**: a function property without a result has an effect of its own, "events": it changes every module value and every place that a component declares. Creating an instance has this effect too, since its `watch` blocks can call such a function.
+- **Composite components** disappear at compile time: only the primitives reach the renderer, through static calls to the functions of their file. A component has one function for each renderer that the program calls.
+- **Mutable properties** (*display*): an accessor over the place written in the element: a read and a write of that place, evaluated in the scope of the parent.
+- **Dynamic regions** (*display*): an `if`, a `for`, a `when` or a spread in a list of elements is a `watch` block that creates and destroys instances. A `for` keeps its instances by position, by key or by item, from the sources the collection already has for its reactive reads.
 - **No virtual tree**, and no code for one platform generated by the compiler: a primitive's file is the only code that touches the platform.
 - **JavaScript**: the file of a primitive is a module, imported by the modules that use the primitive. In the standalone `main.js`, its text is wrapped in a function that returns its functions: their names are known from the contract, and the compiler reads no JavaScript. `destroy` is looked up when the program starts.
 - **WebAssembly**: the loader keeps a table of the elements of the platform, and the program holds their indices. It decodes the strings from the memory of the program, and wraps each function given to the platform so that it calls back into the program.

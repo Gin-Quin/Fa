@@ -227,6 +227,7 @@ impl<'source> Builder<'source> {
 				lent
 			}
 			ExpressionKind::Closure(function, captures) => {
+				let is_observed = is_observed || self.context.types.is_lent(value.value_type);
 				let values = self.first_values(*function, captures, is_observed);
 				Lent::Closure(self.closure(*function, values, value.value_type))
 			}
@@ -308,6 +309,7 @@ impl<'source> Builder<'source> {
 		}
 		let code = &self.context.functions[function.0 as usize];
 		let locals = &code.body.locals;
+		let is_lent = self.context.types.is_lent(value_type);
 		let mut values = values.into_iter();
 		let mut environment = Environment::default();
 		for ((name, local), value) in code.body.captures().zip(&mut values) {
@@ -329,7 +331,7 @@ impl<'source> Builder<'source> {
 				// The value of a number would be that of the call which declares the observer.
 				let is_number = !self.context.types.may_have_places(capture.value_type);
 				let received = &mut environment.captures;
-				capture.enter(received, locals, is_observed && is_number);
+				capture.enter(received, locals, is_lent || is_observed && is_number);
 			}
 		}
 		self.share(&mut environment.captures);

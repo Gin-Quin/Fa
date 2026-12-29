@@ -12,6 +12,7 @@ use fa_parser::{Name, SourceMap, SourceSpan, TypedSyntaxTree};
 
 use crate::check::Checker;
 use crate::codes;
+use crate::components::Renderer;
 use crate::destructuring;
 use crate::entry::Role;
 use crate::generics::Bindings;
@@ -122,6 +123,11 @@ impl Use {
 			copies: self.copies || other.copies,
 		}
 	}
+}
+
+/// Whether the function of this file can be that of a renderer.
+pub(crate) fn is_renderer(codebase: &Codebase, file: usize) -> bool {
+	codebase.files[file].name == "render"
 }
 
 impl<'tree> Modules<'tree> {
@@ -306,6 +312,61 @@ impl<'tree> Modules<'tree> {
 		}
 	}
 
+	/// The name of a renderer that this file can give, and the folder of its files.
+	pub(crate) fn renderer(&self, file: usize) -> Option<(&'tree str, FolderId)> {
+		let file = self.loaded[file];
+		let folder = self.codebase.files[file].folder;
+		let name = &self.codebase.folders[folder.index()].name;
+		(is_renderer(self.codebase, file) && !name.is_empty()).then_some((name, folder))
+	}
+
+	pub(crate) fn loaded(&self) -> &'tree [usize] {
+		self.loaded
+	}
+
+	/// What a file of the standard library exports, given its path there.
+	pub(crate) fn standard_export(&self, path: &[&str]) -> Option<Name> {
+		let mut entry = Entry::Folder(self.codebase.standard()?);
+		for &name in path {
+			let Entry::Folder(folder) = entry else {
+				return None;
+			};
+			entry = *self.codebase.folders[folder.index()].entries.get(name)?;
+		}
+		match self.entry_symbol(entry)? {
+			Symbol::Declaration(name) => Some(name),
+			_ => None,
+		}
+	}
+
+	/// Whether this scope is that of a file of the standard library, given its path there.
+	pub(crate) fn is_standard(&self, scope: usize, module: &str) -> bool {
+		let file = self.loaded[self.file_of(scope)];
+		self.scopes[scope].parent.is_none()
+			&& self.codebase.is_standard(file)
+			&& self.codebase.files[file].module == module
+	}
+
+	/// What the file that implements a primitive exports: it is beside the primitive or with the
+	/// renderer. The inner value is `None` when the file has no export, or is not loaded yet.
+	pub(crate) fn implementation(
+		&self,
+		scope: usize,
+		primitive: &str,
+		renderer: &Renderer,
+	) -> Option<Option<Name>> {
+		let beside = self.codebase.files[self.loaded[self.file_of(scope)]].folder;
+		let name = format!("{primitive}.{}", renderer.name);
+		let file = [beside, renderer.folder].into_iter().find_map(|folder| {
+			let folder = &self.codebase.folders[folder.index()];
+			folder.implementations.get(&name).copied()
+		})?;
+		Some(match self.entry_symbol(Entry::File(file)) {
+			Some(Symbol::Declaration(name)) => Some(name),
+			_ => None,
+		})
+	}
+
 	/// What a scope declares under this name. An alias counts as the path that it stands for.
 	fn declared(&self, scope: usize, name: &str) -> Option<Symbol> {
 		let binding = self.scopes[scope].names.get(name)?;
@@ -431,7 +492,7 @@ impl<'tree> Checker<'tree> {
 			self.modules.current = file;
 			self.modules.visit_folder(self.modules.source().folder);
 			let statements = syntax::module(self.tree, root);
-			let module = self.modules.source().kind == FileKind::Module;
+			let module = self.modules.source().kind.is_module();
 			self.declare_scope(
 				statements,
 				module || matches!(self.modules.role(), Role::Application | Role::Configuration),
@@ -445,6 +506,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		self.resolve_aliases();
+		self.declare_renderers(roots);
 		self.declare_adapters();
 		self.modules.current = entry;
 	}

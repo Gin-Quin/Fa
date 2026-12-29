@@ -12,11 +12,11 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::access::Exclusive;
 use crate::checked::{
-	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, FunctionId, IntegerBase,
-	IntegerType, Kind, Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type,
-	Types, UnionSource,
+	ArithmeticOperator, ArrayStorage, Block, Body as CheckedBody, IntegerBase, IntegerType, Kind,
+	Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type, Types, UnionSource,
 };
 use crate::codes;
+use crate::components::{Components, Computation};
 use crate::constants::ConstantError;
 use crate::entry::Role;
 use crate::errors::ErrorTypes;
@@ -62,8 +62,9 @@ pub struct Checker<'tree> {
 	pub globals: Globals,
 	pub exclusive: Vec<Exclusive>,
 	pub(crate) shared: Vec<crate::tasks::Shared>,
-	/// The derived values, whose code must be pure through all its calls.
-	pub(crate) derived: Vec<(Name, FunctionId)>,
+	/// The code of the derived values and of the properties, checked once all bodies are.
+	pub(crate) computations: Vec<Computation>,
+	pub(crate) components: Components<'tree>,
 	/// The names in the code of functions and of observers, once something needs them.
 	pub(crate) function_names: OnceCell<HashMap<&'tree str, crate::function_names::NamedBy>>,
 	pub callbacks: Callbacks,
@@ -222,7 +223,7 @@ pub fn check_after(
 	entry: usize,
 	target: Target,
 ) -> Result<Recheck, Vec<usize>> {
-	let parts = match previous.filter(|memory| memory.fits(codebase, target)) {
+	let parts = match previous.filter(|memory| memory.fits(codebase, loaded, target)) {
 		Some(_) => 1,
 		None if codebase.files[loaded[entry]].kind == FileKind::Test => 1,
 		None => parts::advised(files),
@@ -241,7 +242,7 @@ pub fn check_in_parts(
 	parts: usize,
 ) -> Result<Recheck, Vec<usize>> {
 	let sources = (loaded.iter().enumerate()).map(|(file, &index)| (index, files.text(file)));
-	let known = previous.filter(|memory| memory.fits(codebase, target));
+	let known = previous.filter(|memory| memory.fits(codebase, loaded, target));
 	let check = |revision| check_loaded(files, codebase, loaded, entry, target, revision);
 	let revision = |memory: Option<&Memory>| Revision::new(memory, sources.clone(), loaded[entry]);
 	if parts > 1 {
@@ -404,7 +405,8 @@ impl<'tree> Checker<'tree> {
 			globals: Default::default(),
 			exclusive: Vec::new(),
 			shared: Vec::new(),
-			derived: Vec::new(),
+			computations: Vec::new(),
+			components: Components::default(),
 			function_names: OnceCell::new(),
 			callbacks: Default::default(),
 			open_types: Vec::new(),
@@ -456,7 +458,7 @@ impl<'tree> Checker<'tree> {
 		let executable = self.finish_functions();
 		self.check_exclusive_calls();
 		self.check_shared();
-		self.check_derived();
+		self.check_computations();
 		// Only the whole program knows the order of its start.
 		let entry = entry.and_then(|entry| match self.revision.is_part {
 			true => checked_body(Body::new(ReturnRule::TopLevel), Block::default()),
@@ -671,6 +673,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<LocalId> {
 		let valid = self.valid_name(name);
 		let value_type = value_type.filter(|_| valid);
+		let is_kept = kind.is_mutable() || kind == LocalKind::Let && body.is_top_level();
+		let value_type = value_type.filter(|&ty| !is_kept || self.kept_type(ty, name.span()));
 		let local =
 			self.declare_local(body, self.text(name).into(), name.span(), kind, value_type)?;
 		valid.then_some(local)

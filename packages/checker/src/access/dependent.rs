@@ -34,7 +34,7 @@ impl Access {
 			}
 			// The argument is already known to come from its own module value.
 			Root::Module(_) => matches!(owner(other), Some(Owner::Module(_))),
-			Root::Requirement(_) => false,
+			Root::Requirement(_) | Root::Events => false,
 		}
 	}
 }
@@ -292,7 +292,7 @@ impl<'tree> Checker<'tree> {
 			};
 			let (owner, root) = match root {
 				Root::Parameter(i) if i < position => (Owner::Parameter(i), LocalId(i as u32)),
-				Root::Parameter(_) | Root::Requirement(_) => {
+				Root::Parameter(_) | Root::Requirement(_) | Root::Events => {
 					self.error(
 						codes::RETURN_OWNER,
 						"Declare the owning collection before this parameter",

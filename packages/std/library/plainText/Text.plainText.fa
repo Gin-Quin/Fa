@@ -1,0 +1,3 @@
+use { Text } = std.ui
+
+export function = (text: Text): String => text.value

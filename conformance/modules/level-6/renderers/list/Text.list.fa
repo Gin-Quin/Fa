@@ -1,0 +1,2 @@
+use { Text } = std.ui
+export function = (text: Text): Array<String> => [text.value]

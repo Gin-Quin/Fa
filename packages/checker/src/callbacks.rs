@@ -409,6 +409,7 @@ impl<'tree> Checker<'tree> {
 			let expected = FunctionType {
 				is_async: usage.is_async,
 				prints_arguments: false,
+				is_lent: false,
 				variadic: false,
 				names: Vec::new(),
 				parameters: parameters.clone(),
@@ -474,6 +475,7 @@ impl<'tree> Checker<'tree> {
 		let target = self.add_signature(FunctionType {
 			is_async: usage.is_async,
 			prints_arguments: false,
+			is_lent: false,
 			variadic: false,
 			names: Vec::new(),
 			parameters,

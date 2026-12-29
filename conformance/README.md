@@ -62,6 +62,7 @@ At level 6, each folder covers one part of [reactivity](../documentation/advance
 | [`facts`](level-6/facts/) | What the compiler still knows after a wait or the declaration of a block |
 | [`resources`](level-6/resources/) | Resources that blocks and derived values refer to, in `.foreign.fa` files |
 | [`list-items`](level-6/list-items/) | A block that follows what an `if` or a `for` of a list reads |
+| [`components`](level-6/components/) | Elements, instances and their trees, rendered to a value. The [projects with several files](modules/level-6/renderers/) add renderers and primitives. |
 
 A block prints at each of its runs, so that a missing run and a run too many both show.
 

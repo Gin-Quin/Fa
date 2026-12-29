@@ -1,0 +1,36 @@
+component Badge = {
+	property title: String
+}
+
+component Other = {
+	property title: Integer
+}
+
+function show = (item: Badge | Other) => {
+	console.log(item.title) -- error: E-NAR-1
+}
+
+function plain = (item: { title: String }) => console.log(item.title)
+
+function main = () => {
+	let badge = Badge { title = "a" }
+	let same = { ...badge } -- error: FN029
+	let { ...rest } = badge -- error: FN029
+	plain(badge)            -- error: E-TYPE-1
+	let object = { title = "b" }
+	let wrong: Badge = object                      -- error: E-TYPE-1
+	let missing = Badge {}                         -- error: E-OBJ-2
+	let unknown = Badge { title = "a", other = 1 } -- error: E-OBJ-1
+	let number = Badge { title = 1 }               -- error: E-TYPE-1
+	let spread = Badge { title = "a", ...object }  -- error: FN029
+	mutable kept = badge                           -- error: CMP002
+	console.log(badge)                             -- error: E-STR-12
+	console.log("{badge}")                         -- error: E-STR-12
+	console.log(badge == badge)                    -- error: E-CMP-1
+	badge.title = "b"                              -- error: E-DECL-4
+}
+
+mutable global = Badge { title = "a" } -- error: CMP002
+let constant = Badge { title = "a" }   -- error: CMP002
+
+main()

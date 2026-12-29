@@ -387,6 +387,21 @@ pub const OBSERVER_ERROR: &str = "REA004";
 pub const SHARED_STATE: &str = "REA005";
 /// An observer could last longer than a place that it reads.
 pub const OBSERVER_ESCAPE: &str = "REA006";
+
+/// What the body of a component can't hold.
+pub const COMPONENT_STATEMENT: &str = "CMP001";
+/// A value that can hold the places of a component is kept outside its code and its trees.
+pub const LENT_VALUE_KEPT: &str = "CMP002";
+/// The code of a property, or of a function that gives a value to a component, does more than
+/// computing it.
+pub const IMPURE_PROPERTY: &str = "CMP003";
+/// A primitive without a file for a renderer of the program.
+pub const MISSING_PRIMITIVE_FILE: &str = "CMP004";
+/// The files of a renderer don't have the expected shape.
+pub const RENDERER_SHAPE: &str = "CMP005";
+/// A property that a primitive can't have.
+pub const PRIMITIVE_PROPERTY: &str = "CMP006";
+
 /// A right side of `.=` that is not an object literal written in place: a spread.
 pub const UPDATE_NOT_IN_PLACE: &str = "E-OBJ-13";
 /// An object where a block is needed, or statements where fields are expected.

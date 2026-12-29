@@ -284,7 +284,7 @@ fn warn_never_runs(checker: &mut Checker, index: usize, block: &BlockValue, warn
 }
 
 /// Checks a statement and appends it to the block, unless the block never reaches it.
-fn run<'tree>(
+pub(crate) fn run<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	index: usize,
@@ -1786,7 +1786,9 @@ fn return_statement<'tree>(
 			| ReturnRule::Initializer
 			| ReturnRule::FieldDefault
 			| ReturnRule::Constant
-			| ReturnRule::Derived,
+			| ReturnRule::Derived
+			| ReturnRule::Property
+			| ReturnRule::Component,
 			_,
 		) => {
 			checker.error(

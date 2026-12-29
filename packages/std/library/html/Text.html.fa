@@ -1,0 +1,7 @@
+use { escape } = std.html
+use { Text } = std.ui
+
+export function = (text: Text): String => {
+	let content = escape(text.value)
+	if text.fontWeight == "bold" { "<b>{content}</b>" } else { "<span>{content}</span>" }
+}

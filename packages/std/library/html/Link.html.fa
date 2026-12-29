@@ -1,0 +1,4 @@
+use { escape } = std.html
+use { Link } = std.ui
+
+export function = (link: Link): String => "<a href=\"{escape(link.url)}\">{escape(link.text)}</a>"

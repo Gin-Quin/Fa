@@ -152,7 +152,11 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = self.span(index);
 		let known = declaration.function.take();
-		let mut signature = self.arrow_signature(index)?;
+		let is_property = declaration.is_property;
+		let mut signature = match is_property {
+			true => syntax::Signature::of_body(index),
+			false => self.arrow_signature(index)?,
+		};
 		let mut pending: &[usize] = &[];
 		if let Some(parameter) = declaration.default {
 			(signature, pending) = self.default_signature(signature, parameter)?;
@@ -161,13 +165,16 @@ impl<'tree> Checker<'tree> {
 			syntax::View::Function { name, .. } => Some(name),
 			_ => None,
 		};
-		let is_started = matches!(syntax::view(self.tree, index), syntax::View::Do(_));
+		let is_started =
+			!is_property && matches!(syntax::view(self.tree, index), syntax::View::Do(_));
+		let is_lent = name.is_none() && expected.is_some_and(|expected| expected.is_lent);
 		let named_block = name.is_some()
 			&& matches!(
 				syntax::view(self.tree, signature.body),
 				syntax::View::Block(_)
 			);
 		let mut body = Body::new(ReturnRule::NotWritten);
+		body.is_lent = is_lent;
 		body.is_async = signature.is_async || expected.is_some_and(|expected| expected.is_async);
 		body.facts = outer.facts.enclosed();
 		body.pending_parameters = pending;
@@ -204,6 +211,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let state = result.map_or(ResultState::Pending, ResultState::Known);
 		body.return_rule = match (syntax::view(self.tree, index), result) {
+			_ if is_property => ReturnRule::Property,
 			(syntax::View::Watch, _) => ReturnRule::Watch,
 			(syntax::View::Declaration { .. }, _) => ReturnRule::Derived,
 			(_, Some(result)) => ReturnRule::Written(result),
@@ -293,6 +301,7 @@ impl<'tree> Checker<'tree> {
 				self.add_signature(FunctionType {
 					is_async: body.is_async,
 					prints_arguments: false,
+					is_lent: false,
 					variadic,
 					names: names.clone(),
 					parameters: parameters.clone(),
@@ -326,7 +335,8 @@ impl<'tree> Checker<'tree> {
 		} else {
 			None
 		};
-		let escapes = name.is_none() && outer.access.captures.borrowed != Some(index);
+		let is_kept = name.is_none() && outer.access.captures.borrowed != Some(index);
+		let escapes = is_kept && !is_lent;
 		if ends_watch.is_some() {
 			self.keep_reactive_values(&mut body, outer, index)?;
 		}
@@ -375,14 +385,14 @@ impl<'tree> Checker<'tree> {
 		let label = match body.return_rule {
 			ReturnRule::Watch => "watch",
 			ReturnRule::Derived => "derived",
+			ReturnRule::Property => "property",
 			_ => name.map_or("lambda", |name| self.text(name)),
 		};
 		let errors = self.exact_errors(label, &body, signature.errors)?;
 		if declaration.default.is_none() {
 			self.report_unused(&body);
 		}
-		let borrowed = name.is_some() || outer.access.captures.borrowed == Some(index);
-		let captures = captures(&body, outer, borrowed, span);
+		let captures = captures(&body, outer, !escapes, span);
 		let followed = self.follow_captures(&body, outer);
 		for capture in &captures {
 			if let ExpressionKind::Local(local) = capture.kind {
@@ -410,10 +420,13 @@ impl<'tree> Checker<'tree> {
 				self.check_reference(outer, local, span)?;
 			}
 		}
-		let captures = match observes {
+		let captures = match observes || is_lent {
 			true => self.observed(&body, outer, captures)?,
 			false => captures,
 		};
+		if is_lent {
+			self.lend_places(&mut body, outer);
+		}
 		DefaultArgument::store_callbacks(&defaults, &mut body);
 		let borrowed = body.locals[..parameters.len()]
 			.iter()
@@ -444,6 +457,7 @@ impl<'tree> Checker<'tree> {
 		let ty = self.add_signature(FunctionType {
 			is_async,
 			prints_arguments: false,
+			is_lent,
 			variadic,
 			names,
 			parameters,
@@ -778,7 +792,7 @@ fn captures(body: &Body, outer: &mut Body, borrowed: bool, span: SourceSpan) -> 
 			outer.mark_read(source);
 			if !local.direct_function {
 				outer.store_function(source);
-			} else if !borrowed {
+			} else if !borrowed || local.is_snapshot {
 				outer.store_capture(source);
 			}
 			Some(Value::new(ExpressionKind::Local(source), local.value_type?, span).expression)

@@ -1,0 +1,31 @@
+-- An element refers to what the component declares. What a block of the tree declares ends with it.
+use { Button, Text } = std.ui
+
+component State = {
+	render {
+		do {
+			state inner = 0
+			Text { value = "{inner}" } -- error: REA006
+		}
+	}
+}
+
+component Copy = {
+	render {
+		do {
+			mutable plain = 0
+			Button { text = "{plain}", onClick = () => { plain += 1 } } -- error: REF021
+		}
+	}
+}
+
+component Function = {
+	state count = 0
+	render {
+		do {
+			let step = 2
+			function add = () => count += step
+			Button { text = "{count}", onClick = add } -- error: REA006
+		}
+	}
+}

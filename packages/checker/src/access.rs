@@ -21,6 +21,7 @@ mod captures;
 mod changes;
 mod declarations;
 mod dependent;
+mod events;
 mod identity;
 mod indices;
 mod inputs;
@@ -64,6 +65,9 @@ enum Root {
 	Requirement(Type),
 	Parameter(usize),
 	Module(Name),
+	/// What the event handlers of the components can reach: each module value, and each place that
+	/// a component declares.
+	Events,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -238,6 +242,17 @@ impl Access {
 		})
 	}
 
+	/// Whether it is that of an event handler.
+	pub(crate) fn handles_events(&self) -> bool {
+		(self.changes.iter()).any(|effect| effect.root == Root::Events)
+	}
+
+	/// The access of an event handler, which can change more than its type says.
+	pub(crate) fn handling_events(mut self) -> Self {
+		self.changes.push(Effect::events());
+		self
+	}
+
 	/// A borrowed callback can lend additional effects to the particular
 	/// call that executes it. Stored functions use `compatible_access`.
 	pub(crate) fn include_changes(&mut self, actual: &Self) -> bool {
@@ -407,7 +422,20 @@ pub(crate) struct AccessState {
 }
 
 impl Effect {
+	/// What a call of an event handler can change.
+	fn events() -> Self {
+		Self {
+			declared: Type::Void,
+			root: Root::Events,
+			path: Vec::new(),
+			invalidates: false,
+		}
+	}
+
 	fn covers(&self, actual: &Effect) -> bool {
+		if self.root == Root::Events && matches!(actual.root, Root::Module(_)) {
+			return true;
+		}
 		self.root == actual.root
 			&& self.path.len() <= actual.path.len()
 			&& (!actual.invalidates || self.invalidates || self.path.len() < actual.path.len())

@@ -112,6 +112,7 @@ impl<'tree> Checker<'tree> {
 		Some(self.add_signature(FunctionType {
 			is_async,
 			prints_arguments: false,
+			is_lent: false,
 			variadic,
 			names: FunctionType::parameter_names(&start.locals[..parameters.len()]),
 			parameters,
@@ -159,6 +160,7 @@ impl<'tree> Checker<'tree> {
 		let ty = self.add_signature(FunctionType {
 			is_async,
 			prints_arguments,
+			is_lent: false,
 			variadic: signature.variadic,
 			names: FunctionType::parameter_names(signature.parameters()),
 			parameters,
@@ -186,10 +188,15 @@ impl<'tree> Checker<'tree> {
 			(Kind::Subscription, "A subscription has no text"),
 		];
 		let ty = value.value_type();
+		let is_element = |&member: &Type| self.types.component(member).is_some();
 		let mut without_text = without_text.into_iter();
-		let Some((_, message)) =
+		let message = if self.types.members(&ty).iter().any(is_element) {
+			"An element has no text. Render it, or print one of its properties"
+		} else if let Some((_, message)) =
 			without_text.find(|&(kind, _)| self.types.alternative(ty, kind).is_some())
-		else {
+		{
+			message
+		} else {
 			return Some(());
 		};
 		self.error(codes::PRINT_VOID, message, value.span());
@@ -481,6 +488,14 @@ impl<'tree> Checker<'tree> {
 				span,
 			);
 			return None;
+		}
+		if source.is_lent && !target.is_lent {
+			let message = "A component receives this function, which can use the values of its parent: only another component can keep it. Write a lambda that calls it, or give it to a component";
+			self.error(codes::LENT_VALUE_KEPT, message, span);
+			return None;
+		}
+		if target.is_lent && !source.is_lent && !target.contract.access.handles_events() {
+			self.only_computes(&value.expression);
 		}
 		self.compatible_access(&source.contract.access, &target.contract.access, span)?;
 		let mut body = Body::new(ReturnRule::Written(target.result));

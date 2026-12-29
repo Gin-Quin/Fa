@@ -1,0 +1,15 @@
+-- Each primitive of the program needs a function for each renderer of the program.
+use { views, list } = folder
+use { html, plainText } = std
+use { Element, Text } = std.ui
+
+function main = () => {
+	let card = views.Card { title = "Sales", points = [3, 1] }
+	console.log(html.render(card))
+	console.log(plainText.render(card))
+	console.log(list.render(card))
+}
+
+function other = (element: Element): String => @render(element) -- error: CMP005
+
+main()

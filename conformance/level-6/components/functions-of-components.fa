@@ -1,0 +1,25 @@
+-- A function can be named above its declaration, as in a file, and functions can need each other.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+component Report = {
+	property start: Integer
+
+	let prefix = "value"
+	state count = twice(start)
+	derived label = describe(count)
+
+	function describe = (value: Integer): String => "{prefix} {twice(value)}"
+	function twice = (value: Integer): Integer => value * 2
+
+	watch { reset() }
+	function reset = () => count = start
+
+	render {
+		Column { children = [Text { value = label }, Text { value = "{count}" }] }
+	}
+}
+
+console.log(plainText.render(Report { start = 4 }))
+-- prints: value 8
+-- prints: 4

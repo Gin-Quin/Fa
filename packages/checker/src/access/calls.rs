@@ -194,6 +194,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		let mut path = Vec::new();
 		let (local, ty) = match effect.root {
+			Root::Events => return self.events_run(body, values, span),
 			Root::Requirement(_) => unreachable!("requirements have been bound at the call"),
 			Root::Parameter(position) => {
 				let value = values.get(position)?;

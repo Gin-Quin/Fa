@@ -68,6 +68,7 @@ impl Checker<'_> {
 				signature.prints_arguments,
 				signature.variadic,
 				signature.is_async,
+				signature.is_lent,
 			),
 			(signature.names.iter())
 				.map(|&name| self.text(name))
@@ -118,6 +119,9 @@ impl Types {
 					// Its fields can still be unknown.
 					ObjectOrigin::Declaration(owner) => {
 						identity(("object", self.declarations[owner]))
+					}
+					ObjectOrigin::Component(owner) => {
+						identity(("element", self.declarations[owner]))
 					}
 					ObjectOrigin::Payload(owner) => {
 						identity((self.declarations[owner], fields.collect::<Vec<_>>()))

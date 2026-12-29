@@ -1,0 +1,29 @@
+-- The code of a property can run at any time, or never: it only computes.
+use { Column, Text } = std.ui
+
+component Tree = {
+	state count = 0
+
+	render {
+		Column { children = [
+			Text {
+				value = do { -- error: CMP003
+					console.log("printed")
+					"x"
+				}
+			}
+			Text {
+				value = do { -- error: CMP003
+					count += 1
+					"x"
+				}
+			}
+		] }
+	}
+}
+
+mutable total = 0
+
+component Total = {
+	render { Text { value = "{total}" } } -- error: CMP003
+}

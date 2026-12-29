@@ -15,7 +15,7 @@ use crate::scopes::Body;
 use crate::syntax::{self, Member, View};
 use crate::values::{Value, Wants};
 
-fn literal_type(item: Type) -> bool {
+pub(crate) fn literal_type(item: Type) -> bool {
 	match item {
 		Type::Integer(integer) => integer.minimum == integer.maximum,
 		Type::Literal(_) | Type::FloatLiteral(_) | Type::BooleanLiteral(_) => true,
@@ -53,7 +53,10 @@ impl Types {
 	}
 
 	pub(crate) fn distinguish_objects(&self, first: ObjectId, second: ObjectId) -> bool {
-		if self.distinct_origins(first, second) {
+		let is_element = |id| self.component(Type::Object(id)).is_some();
+		if self.distinct_origins(first, second)
+			|| first != second && (is_element(first) || is_element(second))
+		{
 			return true;
 		}
 		let (first, second) = (self.fields(first), self.fields(second));
@@ -242,6 +245,8 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|&member| {
 				let object = match member {
+					// Each component computes its properties by its own functions.
+					_ if self.types.component(member).is_some() => return None,
 					Type::Object(id) if !self.types.is_tuple(id) => id,
 					Type::Tagged(id) => self.types.object_payload(id)?,
 					_ => return None,

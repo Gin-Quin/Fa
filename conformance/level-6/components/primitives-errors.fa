@@ -1,0 +1,37 @@
+-- A primitive is a component without `render`. The platform of a renderer receives its properties.
+use { Element, Text } = std.ui
+
+type Point = { x: Integer, y: Integer, label: String? }
+type Color = Enum { Red, Green }
+type Failure = Errors { Missing }
+
+component Chart = {
+	property points: Array<Point>
+	property color: Color
+	property align: "start" | "end" = "start"
+	property onSelect: ((index: Integer, point: Point) => Void)? = none
+	property describe: (point: Point) => String
+	property children: Array<Text | Chart> = []
+}
+
+component Wrong = {
+	property header: Element                     -- error: CMP006
+	property insert: String                      -- error: CMP006
+	property tags: Set<String>                   -- error: CMP006
+	property mixed: String | Integer             -- error: CMP006
+	property row: (index: Integer) => Element    -- error: CMP006
+	property load: async () => Integer           -- error: CMP006
+	property check: () throws Failure => Integer -- error: CMP006
+	property children: Array<String>             -- error: CMP006
+}
+
+component Shape = {
+	property width: Integer
+	state count = 0 -- error: CMP001
+}
+
+component Composed = {
+	property header: Element
+	property tags: Set<String>
+	render { if tags.isEmpty() { header } else { header } }
+}

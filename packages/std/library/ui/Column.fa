@@ -1,0 +1,6 @@
+use { Element } = std.ui
+
+export component = {
+	property gap: Integer = 0
+	property children: Array<Element> = []
+}

@@ -1,0 +1,58 @@
+-- An element can be left out, and a list can hold the elements of several components.
+use { plainText } = std
+use { Column, Element, Text } = std.ui
+
+component Divider = {
+	render { Text { value = "---" } }
+}
+component Entry = {
+	property title: String
+	render { Text { value = title } }
+}
+component Menu = {
+	property children: Array<Entry | Divider>
+	property footer: Element? = none
+	property format: (text: String) => String = (text) => text
+	render {
+		Column { children = [
+			for child in children {
+				child
+			}
+			for child in children {
+				if child is Entry { Text { value = format(child.title) } }
+			}
+			if footer != none { footer }
+		] }
+	}
+}
+
+function main = () => {
+	console.log(
+		plainText.render(Menu {
+			children = [Entry { title = "a" }, Divider {}, Entry { title = "b" }]
+		})
+	)
+	console.log(
+		plainText.render(Menu {
+			children = [Divider {}]
+			footer = Text { value = "end" }
+			format = (text) => text.toUpperCase()
+		})
+	)
+	console.log(
+		plainText.render(Menu {
+			children = [Entry { title = "up" }]
+			format = (text) => text.toUpperCase()
+		})
+	)
+}
+main()
+-- prints: a
+-- prints: ---
+-- prints: b
+-- prints: a
+-- prints: b
+-- prints: ---
+-- prints: end
+-- prints: up
+-- prints: UP

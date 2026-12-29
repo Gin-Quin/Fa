@@ -250,6 +250,7 @@ impl<'tree> Checker<'tree> {
 		let ty = self.add_signature(FunctionType {
 			is_async: source.is_async,
 			prints_arguments: false,
+			is_lent: false,
 			variadic: source.variadic,
 			names,
 			parameters: remaining,

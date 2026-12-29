@@ -84,6 +84,8 @@ pub struct LocalState<'tree> {
 	/// A local function used only as a callee can read its captures at each call.
 	pub direct_function: bool,
 	pub local_function: Option<Box<LocalFunction>>,
+	/// A component declares it, so it lasts as long as each element that names it.
+	pub in_component: bool,
 }
 
 impl<'tree> LocalState<'tree> {
@@ -115,12 +117,16 @@ pub enum ReturnRule {
 	Watch,
 	/// The expression of a `derived` value has no enclosing function.
 	Derived,
+	/// The expression of a property has none either.
+	Property,
+	/// The statements of a component, which declare an instance.
+	Component,
 }
 
 impl ReturnRule {
 	/// The body runs again after a change of what it reads.
 	pub(crate) fn observes(self) -> bool {
-		matches!(self, Self::Watch | Self::Derived)
+		matches!(self, Self::Watch | Self::Derived | Self::Property)
 	}
 }
 
@@ -222,6 +228,9 @@ struct LexicalScope<'tree> {
 
 #[derive(Clone)]
 pub struct Body<'tree> {
+	/// A component receives the function: it names the places of the component around it, and
+	/// copies the other values.
+	pub is_lent: bool,
 	/// An async context: the code can use `await`.
 	pub is_async: bool,
 	/// The code uses it.
@@ -320,6 +329,7 @@ pub enum Cover {
 impl<'tree> Body<'tree> {
 	pub fn new(return_rule: ReturnRule) -> Self {
 		Body {
+			is_lent: false,
 			is_async: false,
 			waits: false,
 			started: None,
@@ -509,6 +519,7 @@ impl<'tree> Body<'tree> {
 			is_provider: false,
 			is_reading: false,
 			is_module_value: self.is_top_level(),
+			in_component: self.return_rule == ReturnRule::Component && self.scopes.len() == 1,
 		});
 		if let Some(scope) = self.scopes.last_mut() {
 			scope.locals.push(local);
@@ -643,6 +654,13 @@ impl<'tree> Body<'tree> {
 
 	pub fn local(&self, local: LocalId) -> Option<&LocalState<'tree>> {
 		self.locals.get(local.0 as usize)
+	}
+
+	/// Whether the elements that name this local name its place.
+	pub(crate) fn is_lasting(&self, local: LocalId) -> bool {
+		self.local(local)
+			.is_some_and(|state| state.in_component && state.item_of.is_none())
+			&& !self.facts.references.contains(local)
 	}
 
 	/// The code of a function that its uses build again.

@@ -1,0 +1,18 @@
+-- A function that gives elements receives functions as a component does.
+use { html } = std
+use { Button, Column, Element, Text } = std.ui
+
+function toolbar = (save: () => Void, label: String): Element => Column {
+	children = [Button { text = label, onClick = save }]
+}
+
+function many = (count: Integer): Array<Element> => [for i in 0..count { Text { value = "{i}" } }]
+
+component Editor = {
+	state text = "x"
+	function save = () => { text = "saved" }
+	render { Column { children = [toolbar(save, copy text), ...many(2)] } }
+}
+
+console.log(html.render(Editor {}))
+-- prints: <div style="display: flex; flex-direction: column; gap: 0px"><div style="display: flex; flex-direction: column; gap: 0px"><button>x</button></div><span>0</span><span>1</span></div>

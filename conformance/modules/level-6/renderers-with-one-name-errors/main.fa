@@ -1,0 +1,6 @@
+-- The name of a renderer chooses the files of the primitives, so a program has one of each name.
+use { html } = std
+use { Text } = std.ui
+
+let text = html.render(Text { value = "a" })
+console.log(text, folder.html.render(Text { value = "b" }))

@@ -229,6 +229,7 @@ impl<'tree> Checker<'tree> {
 		let ty = self.add_signature(FunctionType {
 			is_async,
 			prints_arguments: false,
+			is_lent: false,
 			variadic: first.variadic,
 			names: first.names.clone(),
 			parameters: first.parameters.clone(),

@@ -1,0 +1,4 @@
+use { Paragraph } = std.ui
+
+export function = (_paragraph: Paragraph, children: Array<String>): String =>
+	"<p>{children.join("")}</p>"

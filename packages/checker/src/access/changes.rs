@@ -54,9 +54,13 @@ impl<'tree> Checker<'tree> {
 			// An unnamed capture stands for a place that this body reaches
 			// only through another function.
 			let state = body.local(root)?;
-			if state.is_snapshot && body.return_rule.observes() {
+			if state.is_snapshot && (body.is_lent || body.return_rule.observes()) {
+				let place = match body.is_lent {
+					true => " at the top of the component",
+					false => "",
+				};
 				let message = format!(
-					"This code has its own copy of `{}`, so the change would be lost: declare it with `state`",
+					"This code has its own copy of `{}`, so the change would be lost: declare it with `state`{place}",
 					state.name
 				);
 				self.error(codes::CAPTURE_WRITE, message, span);
@@ -209,6 +213,11 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		if covered {
+			return Some(());
+		}
+		// The checker counts it for the callers, which have no word to declare it.
+		if root == Root::Events {
+			body.access.interface.changes.push(actual);
 			return Some(());
 		}
 		if body.access.infer {

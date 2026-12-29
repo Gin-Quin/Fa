@@ -105,6 +105,7 @@ The checker registers the declarations of all supplied files, resolves aliases, 
 | `membership.rs` | Membership in a stored range, a flag set, an array, a set or the keys of a map. |
 | `members.rs` | The members of the built-in types, in one table: a property (`items.length`), a method (`ratio.round()`) and a constant of a type (`Float.nan`), with the refusal of each wrong form. |
 | `tuples.rs` | The written forms of tuples: the type `Tuple<…>`, the literal `(a, b)`, commas without parentheses, and the read of an item `pair[0]`. |
+| `components.rs` | The type of the elements of a component, the functions that compute their properties, and in its submodules the renderers, the primitives and what an element captures. `functions/instances.rs` writes the function that creates an instance. |
 | `functions/arguments.rs` | Direct calls with named or omitted arguments, including the internal functions that evaluate defaults. |
 | `functions.rs` | Function signatures, bodies and calls. Its submodules handle local functions, lambdas, methods, function values, factories, partial application, composition, console functions and variadic parameters. |
 | `contracts.rs` | Conditions published by a signature, checks at calls and returns, field inputs and predicate expansion. |
@@ -2092,3 +2093,35 @@ A `watch` block of a file starts with the first module value that it reads, in t
 | `REF004` | A `use` of a derived value |
 | `REF012`, `REF013` | A loop that waits, or an async call, over a value that a live block changes |
 | `REF023` | An observer that reads a name for an item taken outside |
+
+### Components
+
+The [component design](components.md#5-implementation) says why. The checker writes a component as functions and objects, so the next stages learn nothing.
+
+| Of a component | In the checked program |
+| --- | --- |
+| The type of its elements | [An object](../packages/checker/src/components.rs) with one function without parameters for each property. No other object stands for it, and two components are two types. |
+| `Element`, of `std.ui` | An object with one function for [each renderer](../packages/checker/src/components/renderers.rs) that the program loads. The conversion of an element writes closures that create an instance. |
+| An instance | [A function](../packages/checker/src/functions/instances.rs) for each renderer that the program calls. Its parameter is the element, its locals are what the component declares, and its result is what the renderer gives. |
+| A property, inside | A `derived` value that calls the function of the element |
+| `@render(element)` | A call of the function that creates the instance |
+| A [primitive](../packages/checker/src/components/primitives.rs) | A call of the exported function of its file, with the element and the rendered children |
+
+A component also has a function for no renderer, which checks its body once. The program keeps it, since the lowering reports the errors of ownership.
+
+**Lent functions.** A function that holds the places of a component is *lent*: the functions of an element, and each function that a component receives. `FunctionType.is_lent` is a part of its type. Its captures are the places themselves, so [it is not kept](../packages/checker/src/components/places.rs) by ordinary code (`CMP002`). An ordinary function can stand for a lent one. A lent one can only stand for the parameter of a function that calls it. A function whose result holds an element receives its functions lent, as a component does.
+
+**What an element captures.** The places at the top of the component, which last as long as it, and copies of the other locals. A `state`, a `derived` value, or a local function that changes something, declared in a block of the tree, is `REA006`.
+
+**Events.** A lent function without a result has the effect *events* (`Root::Events`): [every module value and every place that a component declares](../packages/checker/src/access/events.rs). Creating an instance has it too, since the `watch` blocks of a component can call what it received. A call ends the facts about these places, and a loop over one of them refuses it (`E-LOOP-4`). An element whose function is only given and never called has no effect.
+
+**Pure properties.** The code of a property, and a function given for a property that gives a value, only compute (`CMP003`). The check follows the calls, as for a derived value.
+
+| Code | Cause |
+| --- | --- |
+| `CMP001` | A statement in the body of a component, two `render` blocks, a `render` block without exactly one expression, or a declaration in a primitive |
+| `CMP002` | An element, or a function that a component received, kept in a `mutable` or `state` value, at the top level of a file, or as an ordinary function |
+| `CMP003` | A property, or a function that gives a value to a component, that does more than compute |
+| `CMP004` | A primitive without a file for a renderer of the program |
+| `CMP005` | A renderer or a file of it without the expected shape, two renderers with one name, or `@render` elsewhere |
+| `CMP006` | A property that a primitive can't have |

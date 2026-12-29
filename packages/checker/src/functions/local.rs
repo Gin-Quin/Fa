@@ -43,6 +43,8 @@ pub(crate) struct LocalDeclaration {
 	pub default: Option<usize>,
 	/// A `watch` statement of the top level, which lasts as long as the program.
 	pub lasts: bool,
+	/// The expression that an element gives to a property, or the default of this one.
+	pub is_property: bool,
 }
 
 impl LocalFunction {
@@ -253,7 +255,9 @@ impl<'tree> Checker<'tree> {
 			if forwards {
 				signature.errors = actual.errors;
 			}
-			if changes || forwards {
+			let lends = actual.is_lent && !signature.is_lent;
+			signature.is_lent |= lends;
+			if changes || forwards || lends {
 				target = Wants::Type(self.add_signature(signature));
 			}
 		}
@@ -331,10 +335,16 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let value = self.local_value(body, local, span)?;
-		let Some(declaration) = body.local(local)?.local_function.as_ref() else {
-			return Some(value);
-		};
-		self.public_local_reference(value, declaration)
+		if let Some(declaration) = body.local(local)?.local_function.as_ref() {
+			return self.public_local_reference(value, declaration);
+		}
+		// The function can change what the value is computed from while it runs.
+		let is_replaced =
+			body.derived.contains_key(&local) && matches!(value.value_type(), Type::Function(_));
+		Some(match is_replaced {
+			true => value.copied(),
+			false => value,
+		})
 	}
 
 	pub(crate) fn public_local_reference(

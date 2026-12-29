@@ -253,6 +253,17 @@ pub enum View<'tree> {
 		parameters: &'tree [usize],
 		value: usize,
 	},
+	/// `property name: Type = default`, in a component.
+	Property {
+		name: Name,
+		is_mutable: bool,
+		type_expression: usize,
+		default: Option<usize>,
+	},
+	/// `mount { … }`, in a component.
+	Mount,
+	/// `render { … }`, in a component.
+	Render(usize),
 	/// A function declaration, read by [`signature`].
 	Function {
 		name: Name,
@@ -312,6 +323,9 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			| View::Test { .. }
 			| View::Assert(_)
 			| View::TypeDeclaration { .. }
+			| View::Property { .. }
+			| View::Mount
+			| View::Render(_)
 			| View::Function { .. } => return true,
 			_ => return false,
 		}
@@ -398,6 +412,7 @@ pub fn export(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 		| Node::ExportFunction { .. }
 		| Node::ExportType { .. }
 		| Node::ExportNamespace { .. }
+		| Node::Component { name: None, .. }
 		| Node::Predicate { name: None, .. } => {
 			let start = span(tree, index).start;
 			Some(Name::new(start, start + "export".len()))
@@ -410,6 +425,17 @@ pub fn export(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 pub fn watch(tree: &TypedSyntaxTree, index: usize) -> Name {
 	let start = span(tree, index).start;
 	Name::new(start, start + "watch".len())
+}
+
+/// The statements of a component, given its declaration.
+pub fn component(tree: &TypedSyntaxTree, index: usize) -> Option<&[usize]> {
+	let Node::Component { body, .. } = node(tree, index) else {
+		return None;
+	};
+	match node(tree, *body) {
+		Node::Block { statements } => Some(statements),
+		_ => Some(&[]),
+	}
 }
 
 /// Names written in an expression, for finding forward references among
@@ -542,10 +568,12 @@ pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 	index
 }
 
+/// The function that a renderer calls to create an instance.
+pub const RENDER: &str = "@render";
+
 /// A private name is checked where it is declared or selected.
 pub fn marked_name(text: &str) -> Option<Later> {
-	text.starts_with('@')
-		.then(|| later("compile-time code (`@`)", 7))
+	(text.starts_with('@') && text != RENDER).then(|| later("compile-time code (`@`)", 7))
 }
 
 /// A single name or a group in a Fields declaration or a key set.
@@ -883,6 +911,25 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		Node::Throw { right } => View::Throw(*right),
 		Node::Await { right } => View::Await(*right),
 		Node::Start { right } => View::Start(*right),
+		// It declares the type of its elements: see `component`.
+		Node::Component { name, .. } => View::TypeDeclaration {
+			name: name.unwrap_or_else(|| export(tree, index).unwrap()),
+			parameters: &[],
+			value: index,
+		},
+		Node::Property {
+			is_mutable,
+			name,
+			type_expression,
+			expression,
+		} => View::Property {
+			name: *name,
+			is_mutable: *is_mutable,
+			type_expression: *type_expression,
+			default: *expression,
+		},
+		Node::Mount { .. } => View::Mount,
+		Node::Render { body } => View::Render(*body),
 		Node::Type {
 			name,
 			parameters,
@@ -1709,10 +1756,6 @@ fn later_construct(node: &Node) -> Option<Later> {
 			later("a relation", 7)
 		}
 		Node::Static { .. } => later("`static`", 7),
-		Node::Component { .. }
-		| Node::Property { .. }
-		| Node::Mount { .. }
-		| Node::Render { .. } => later("a component", 6),
 		Node::If { .. } | Node::For { .. } | Node::Test { .. } => {
 			later("compile-time code (`@`)", 7)
 		}

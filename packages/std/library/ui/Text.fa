@@ -1,0 +1,4 @@
+export component = {
+	property value: String
+	property fontWeight: "normal" | "bold" = "normal"
+}

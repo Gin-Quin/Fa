@@ -418,6 +418,26 @@ An element describes what to create. Placing it twice creates two scopes, each w
 
 Typed primitives have host implementations with a function per property. Static calls avoid a generic tagged value at every update and keep platform nodes outside Fa. This requires no general JavaScript binding. See the [component design](components.md) and [language proposal](../documentation/advanced/components.md).
 
+### A component reports events, and its properties only compute
+
+Lead, 2026-12-29.
+
+The code of a property runs when the component reads it, any number of times or never. So it only computes, and so does a function property that gives a value. A function property that gives nothing is how a component reports an event. Its type can't name what the parent changes, so the compiler counts every module value and every place that a component declares as changed. The cost is a fact to check again after such a call, and a copy to loop over. Naming the changes in the type would bind a `Button` to one program.
+
+A function that a component received holds the places of its parent. It can be called, given to an element or lent to a function, but not kept. No mark in the source says it.
+
+### An element refers to its component and copies the rest
+
+Lead, 2026-12-29.
+
+What the component declares lives as long as its elements, so an element refers to it. An item of a loop or a local of a function can end first, so the element copies it when it is written, as a closure does. A reactive value declared in a block of the tree would need one more owner, and is refused: it can be declared in the component, or in a component of its own.
+
+### An assignment is a whole body
+
+Lead, 2026-12-29.
+
+`() => count += 1` is a function that gives nothing. The documentation used the form in every event handler, and the compiler refused it. An assignment is still not a value: a function with a written result refuses it, and `let` takes none.
+
 ### The children of an element are an ordinary list
 
 Owner, 2026-12-29. Planned feature.

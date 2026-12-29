@@ -1,0 +1,63 @@
+-- The body of a component holds types and values as a file does, and a tree is any expression.
+use { html, plainText, ui } = std
+use { Column, Element, Paragraph, Row, Text } = std.ui
+
+type Status = Enum { idle, busy, done }
+
+component Button = {
+	property text: String
+	property onClick: () => Void = () => {}
+	render { ui.Button { text = text.toUpperCase(), onClick } }
+}
+
+component View = {
+	property status: Status
+	property items: Map<String, Integer>
+	type Pair = { name: String, value: Integer }
+	let pair: Pair = { name = "p", value = 3 }
+	let { name, value } = pair
+	mutable calls = 0
+	state open = { left = true, count = 1 }
+
+	function call = () => { calls += 1 }
+	watch { call() }
+
+	render {
+		when status is {
+			Status.idle => Text { value = "idle {name} {value} {calls}" }
+			Status.busy => Column { children = [
+				for (key, item) in items { Text { value = "{key}={item}" } }
+				Button { text = "stop", onClick = () => open.left = false }
+			] }
+			else => {
+				Text { value = "done" }
+			}
+		}
+	}
+}
+
+component Label = {
+	property label: String?
+	property pair: Tuple<Integer, String>
+	render {
+		Text { value = label ?? "none {pair[0]}" }
+	}
+}
+
+function main = () => {
+	let items = Map.from([("a", 1), ("b", 2)])
+	for status in [Status.idle, Status.busy, Status.done] {
+		console.log(plainText.render(View { status, items }))
+	}
+	for label in [none, "given"] {
+		console.log(plainText.render(Label { label, pair = (4, "x") }))
+	}
+}
+main()
+-- prints: idle p 3 1
+-- prints: a=1
+-- prints: b=2
+-- prints: STOP
+-- prints: done
+-- prints: none 4
+-- prints: given

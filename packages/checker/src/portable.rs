@@ -33,7 +33,9 @@ impl Checker<'_> {
 			}
 			Type::Tagged(_) | Type::Enumeration(_) => Portable::Declared(types.identity(ty)),
 			Type::Object(id) => match types.object_origin(id) {
-				ObjectOrigin::Declaration(_) => Portable::Declared(types.identity(ty)),
+				ObjectOrigin::Declaration(_) | ObjectOrigin::Component(_) => {
+					Portable::Declared(types.identity(ty))
+				}
 				ObjectOrigin::Structure => {
 					let field = |field: &Field| {
 						let is_plain = !field.required_method && field.default.is_none();

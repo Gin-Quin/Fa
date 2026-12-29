@@ -29,8 +29,10 @@ impl<'tree> Checker<'tree> {
 			// The body reads a shared value itself, even when it is stored.
 			let captured = outer.lookup(text).filter(|&local| !outer.is_module(local));
 			if let Some(local) = captured {
-				let is_snapshot =
-					escapes || body.return_rule.observes() && !self.follows(outer, local);
+				let is_snapshot = match body.is_lent {
+					true => !outer.is_lasting(local),
+					false => escapes || body.return_rule.observes() && !self.follows(outer, local),
+				};
 				capture(body, outer, local, text, name.span(), is_snapshot);
 			} else if let Some(local) = self.connected_module(outer, text)
 				&& outer.keeps(local)
@@ -200,6 +202,7 @@ fn capture<'tree>(
 	inner.capture_from = Some(source);
 	inner.is_snapshot = is_snapshot;
 	inner.is_given = !is_snapshot && outer.is_given(source);
+	inner.in_component = !is_snapshot && outer.is_lasting(source);
 	inner.kind = match state.kind {
 		kind if kind.is_reactive() && !is_snapshot => kind,
 		kind if kind.is_mutable() => LocalKind::Mutable,

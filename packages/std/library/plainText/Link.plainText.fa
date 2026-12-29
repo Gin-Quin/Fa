@@ -1,0 +1,3 @@
+use { Link } = std.ui
+
+export function = (link: Link): String => "{link.text} ({link.url})"

@@ -1,0 +1,2 @@
+-- An element of any component. The compiler knows this one: it accepts the elements of the others.
+export component = {}

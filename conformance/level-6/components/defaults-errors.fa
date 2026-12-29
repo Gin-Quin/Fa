@@ -1,0 +1,24 @@
+-- The default of a property is checked where it is written, whether an element uses it or not.
+use { Text } = std.ui
+
+mutable total = 0
+
+function noisy = (): String => {
+	console.log("noisy")
+	"x"
+}
+
+component Child = {
+	property name: String = noisy()                                -- error: CMP003
+	property other: String = "{total}"                             -- error: CMP003
+	property wrong: Integer = "a"                                  -- error: E-TYPE-1
+	property missing: Integer = nothing                            -- error: E-DECL-1
+	property previous: String = name                               -- error: E-DECL-1
+	property format: (text: String) => String = (_text) => noisy() -- error: CMP003
+	property act: () => Void = () => { total += 1 }
+	render { Text { value = "{name}{other}{wrong}{missing}{previous}{format("a")}" } }
+}
+
+component Chart = {
+	property title: String = noisy() -- error: CMP003
+}

@@ -131,6 +131,7 @@ impl Globals {
 				(None, None) => false,
 			};
 			uses.calls.append(&mut uses.destroys);
+			uses.calls.append(&mut uses.handlers);
 			let mut reads = graph.call(&uses.calls, &mut called);
 			// The entry reads the values that it starts from its own locals.
 			let own = uses.locals.iter().filter_map(|local| slots.get(local));
@@ -227,7 +228,8 @@ impl<'functions> Graph<'functions> {
 				&& let Some(function) = self.functions.get(call)
 			{
 				reads.extend(&function.modules);
-				pending.extend(function.calls.iter().chain(&function.destroys));
+				pending.extend(function.calls.iter().chain(&function.handlers));
+				pending.extend(&function.destroys);
 			}
 		}
 		reads

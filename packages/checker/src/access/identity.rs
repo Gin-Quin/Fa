@@ -94,6 +94,7 @@ impl Checker<'_> {
 			Root::Requirement(ty) => identity(("requirement", self.types.identity(ty))),
 			Root::Parameter(position) => identity(("parameter", position)),
 			Root::Module(name) => identity(("module", self.name_identity(name))),
+			Root::Events => identity("events"),
 		}
 	}
 

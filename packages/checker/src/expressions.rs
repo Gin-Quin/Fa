@@ -76,8 +76,10 @@ impl<'tree> Checker<'tree> {
 				}
 			},
 			Type::Object(_) if self.is_range(value_type) => "Range".to_string(),
+			Type::Object(_) if let Some(component) = self.types.component(value_type) => {
+				self.text(self.declared_types[component].name).to_owned()
+			}
 			Type::Object(object) => self.object_name(object),
-
 			Type::Table(id) => {
 				let name = id.kind;
 				match self.types.map_pair(id) {
@@ -237,6 +239,13 @@ impl<'tree> Checker<'tree> {
 		};
 		let value = self.nested(span, 1, |checker| checker.expression(body, index, request))?;
 		let mut value = self.typed(body, value, wants, accepts_void)?;
+		// A property gives its component a value of its own, like `Column { children = items }`.
+		if body.return_rule == ReturnRule::Property
+			&& matches!(wants, Wants::Result(_))
+			&& crate::iteration::place_root(&value.expression).is_some()
+		{
+			value = value.stored_item(&self.types);
+		}
 		// A written branch checks its own returns. An operation that merely
 		// uses a branch or a block internally still owes a proof here.
 		if let Wants::Result(expected) = wants
@@ -291,6 +300,9 @@ impl<'tree> Checker<'tree> {
 			}
 			self.scalar_literal(&mut value, expected, Some(body));
 			value = self.tagged_literal(value, expected);
+			if self.types.holds_lent(value.value_type()) {
+				value = self.as_any_element(body, value, expected)?;
+			}
 			if let Type::Function(given) = value.value_type()
 				&& let Some(Type::Function(target)) =
 					self.types.alternative(expected, Kind::Function)
@@ -628,7 +640,7 @@ impl<'tree> Checker<'tree> {
 		}
 		match syntax::view(self.tree, index) {
 			View::Template(parts) => self.template(body, parts, span),
-			View::Name(name) => self.name(body, name, span),
+			View::Name(name) => self.name(body, name, span, wants),
 			View::Fields(_) => {
 				self.error(
 					codes::TYPE_MISMATCH,
@@ -1142,7 +1154,13 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	fn name(&mut self, body: &mut Body<'tree>, name: Name, span: SourceSpan) -> Option<Value> {
+	fn name(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: Name,
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
 		let text = self.text(name);
 		let Some(local) = body.lookup(text) else {
 			if let Some(value) = self.bound_value(text, span) {
@@ -1182,7 +1200,10 @@ impl<'tree> Checker<'tree> {
 			}
 			return None;
 		};
-		body.store_function(local);
+		let is_lent = matches!(wants.value(), Wants::Type(expected) if self.lends_function(body, local, expected));
+		if !is_lent {
+			body.store_function(local);
+		}
 		self.local_reference(body, local, span)
 	}
 

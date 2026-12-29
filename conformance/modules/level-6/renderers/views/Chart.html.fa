@@ -1,0 +1,2 @@
+use { Chart } = folder
+export function = (chart: Chart): String => "<svg>{chart.points.length}</svg>"

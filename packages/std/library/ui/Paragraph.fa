@@ -1,0 +1,6 @@
+use { Text } = std.ui
+
+-- Each child is a part of the text, with its own style. Nothing is added between two parts.
+export component = {
+	property children: Array<Text> = []
+}

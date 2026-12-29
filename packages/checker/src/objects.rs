@@ -33,6 +33,11 @@ pub struct DeclaredType {
 }
 
 impl DeclaredType {
+	/// The expression that declares it.
+	pub(crate) fn value(&self) -> usize {
+		self.value
+	}
+
 	/// The type, once its declaration is read without error.
 	pub(crate) fn known(&self) -> Option<Type> {
 		match self.state {
@@ -156,7 +161,11 @@ impl<'tree> Checker<'tree> {
 			}
 			scope = self.declared_types[owner].parent;
 		}
-		let declaration = self.modules.lookup(text)?;
+		self.type_named(self.modules.lookup(text)?)
+	}
+
+	/// The position of the type that this name declares.
+	pub(crate) fn type_named(&self, declaration: Name) -> Option<usize> {
 		let scope = self.modules.scope_of(declaration);
 		let position = self
 			.names
@@ -234,6 +243,9 @@ impl<'tree> Checker<'tree> {
 			checker.type_scope = Some(position);
 			checker.activate_type(position);
 			let read = |checker: &mut Self| match syntax::view(checker.tree, value) {
+				_ if let Some(statements) = syntax::component(checker.tree, value) => {
+					checker.element_type(position, statements)
+				}
 				View::Object(members) => checker
 					.declared_object(ObjectSite::Declaration(position), members)
 					.map(Type::Object),
@@ -612,12 +624,21 @@ impl<'tree> Checker<'tree> {
 		};
 		let fields = expected.map(|object| self.types.fields(object).to_vec());
 		let mut literal = Literal::new(expected, fields, members.len());
+		literal.component = expected.and_then(|id| self.types.component(Type::Object(id)));
 		for &member in members {
 			let given = match syntax::member(self.tree, member) {
 				_ if matches!(syntax::view(self.tree, member), View::Function { .. }) => {
 					self.error(
 						codes::ANONYMOUS_METHOD,
 						"Declare this method inside a named type",
+						self.span(member),
+					);
+					None
+				}
+				Member::Spread(_) if literal.component.is_some() => {
+					self.error(
+						codes::INVALID_SPREAD,
+						"An element takes no spread: give each property its value",
 						self.span(member),
 					);
 					None
@@ -714,6 +735,7 @@ impl<'tree> Checker<'tree> {
 			literal.positions = (0..literal.known().len()).collect();
 			return None;
 		};
+		self.gives_all_fields(source.value_type(), span)?;
 		let mut fields = Vec::new();
 		let mut valid = true;
 		for (from, field) in self.types.fields(object).to_vec().into_iter().enumerate() {
@@ -931,6 +953,10 @@ impl<'tree> Checker<'tree> {
 		let (position, checked) = match field {
 			Some((position, field_type)) => {
 				literal.positions.push(position);
+				if literal.component.is_some() {
+					let value = self.property_value(body, value, field_type)?;
+					return Some((position, value));
+				}
 				let wants = Wants::Type(written.flatten().unwrap_or(field_type));
 				let checked = self.value(body, value, wants)?;
 				let checked = self.typed(body, checked, Wants::Type(field_type), false)?;
@@ -962,7 +988,18 @@ impl<'tree> Checker<'tree> {
 			if literal.positions.contains(&position) {
 				continue;
 			}
-			let value = if let Some(initial) = field.default {
+			let value = if let Some(component) = literal.component {
+				match self.property_default(component, position, field.value_type)? {
+					Some(value) => value,
+					None => match self.absent_property(field.value_type, span) {
+						Some(value) => value,
+						None => {
+							missing.push(format!("`{}`", field.name));
+							continue;
+						}
+					},
+				}
+			} else if let Some(initial) = field.default {
 				match initial {
 					FieldDefault::Expression { node, owner } => {
 						self.default_value(body, node, field.value_type, owner)?
@@ -1020,12 +1057,22 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
+		self.elsewhere(index, owner, |checker| {
+			body.expanding_default(|body| checker.value(body, index, Wants::Type(value_type)))
+		})
+	}
+
+	/// Checks an expression of a declaration for the code that uses it.
+	pub(crate) fn elsewhere<T>(
+		&mut self,
+		index: usize,
+		owner: Option<usize>,
+		check: impl FnOnce(&mut Self) -> Option<T>,
+	) -> Option<T> {
 		let loops = std::mem::take(&mut self.loops);
 		self.loops.rehearsing = loops.rehearsing.or(Some(Rehearsal::Default));
-		let value = self.nested(span, 1, |checker| {
-			checker.in_source(index, owner, |checker| {
-				body.expanding_default(|body| checker.value(body, index, Wants::Type(value_type)))
-			})
+		let value = self.nested(self.span(index), 1, |checker| {
+			checker.in_source(index, owner, check)
 		});
 		self.loops = loops;
 		value
@@ -1570,7 +1617,9 @@ impl<'tree> Checker<'tree> {
 		match object.value_type() {
 			Type::Object(id) => {
 				if let Some((position, _)) = Field::find(self.types.fields(id), text) {
-					return self.observed_field(body, self.field_at(object, id, position, span));
+					let field = self.field_at(object, id, position, span);
+					let field = self.observed_field(body, field)?;
+					return self.read_property(body, field);
 				}
 			}
 			Type::Enumeration(_) | Type::Tagged(_) => {}
@@ -1615,6 +1664,8 @@ impl Value {
 /// What an object literal has gathered so far.
 struct Literal<'tree> {
 	object: Option<ObjectId>,
+	/// The literal is an element of this component.
+	component: Option<usize>,
 	/// The names given, in the written order.
 	names: Vec<&'tree str>,
 	/// The fields of the type, when it is known.
@@ -1632,6 +1683,7 @@ impl Literal<'_> {
 	fn new(object: Option<ObjectId>, expected: Option<Vec<Field>>, capacity: usize) -> Self {
 		Literal {
 			object,
+			component: None,
 			names: Vec::with_capacity(capacity),
 			expected,
 			positions: Vec::with_capacity(capacity),

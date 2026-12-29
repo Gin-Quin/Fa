@@ -1,0 +1,3 @@
+use { Column } = std.ui
+
+export function = (_column: Column, children: Array<String>): String => children.join("\n")

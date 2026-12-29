@@ -454,7 +454,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Whether a task holds its own copy of such an argument, as every engine does.
-	pub(super) fn is_copied(&self, ty: Type) -> bool {
+	pub(crate) fn is_copied(&self, ty: Type) -> bool {
 		self.types.members(&ty).iter().all(|member| {
 			member.is_number()
 				|| matches!(

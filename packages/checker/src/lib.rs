@@ -14,6 +14,7 @@ mod check;
 pub mod checked;
 pub mod codes;
 mod comparisons;
+mod components;
 pub mod configuration;
 mod constants;
 mod construction;

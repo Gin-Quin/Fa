@@ -1,0 +1,51 @@
+use { plainText } = std
+use { Text } = std.ui
+
+component Statement = {
+	state count = 0
+	count = 1 -- error: CMP001
+	render { Text { value = "{count}" } }
+}
+
+component Twice = {
+	render { Text { value = "x" } }
+	render { Text { value = "x" } } -- error: CMP001
+}
+
+component Two = {
+	render { -- error: CMP001
+		Text { value = "x" }
+		Text { value = "y" }
+	}
+}
+
+component Unknown = {
+	render { Text { value = missing } } -- error: E-DECL-1
+}
+
+component Early = {
+	derived total = late -- error: E-DECL-1
+	state late = 1
+	render { Text { value = "{total}" } }
+}
+
+component Primitive = {
+	property size: Integer
+	state count = 1 -- error: CMP001
+}
+
+component Wrong = {
+	render { "text" } -- error: E-TYPE-1
+}
+
+component Same = {
+	property name: String
+	property name: Integer -- error: E-DECL-2
+}
+
+component Broken = {
+	let value = Integer.parse("a") -- error: E-ERR-3
+	render { Text { value = "{value}" } }
+}
+
+console.log(plainText.render(Statement {}))

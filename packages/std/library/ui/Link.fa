@@ -1,0 +1,4 @@
+export component = {
+	property text: String
+	property url: String
+}

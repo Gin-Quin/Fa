@@ -1,0 +1,42 @@
+-- An ordinary function can call what a component received. Each call sees the last value of a property.
+use { plainText } = std
+use { Button, Column, Element, Text } = std.ui
+
+function twice = (act: () => Void) => {
+	act()
+	act()
+}
+function apply = (act: (value: Integer) => Integer, value: Integer): Integer => act(value)
+
+component Child = {
+	property onReady: () => Void
+	property compute: (value: Integer) => Integer
+	state seen = 0
+	watch {
+		twice(onReady)
+		twice(() => onReady())
+		seen = apply(compute, 4) + compute(1)
+	}
+	render { Text { value = "seen {seen}" } }
+}
+
+component Parent = {
+	state ready = 0
+	state factor = 10
+	state list = [1, 2]
+	function add = () => {
+		ready += 1
+		list.push(ready)
+	}
+	watch { console.log("ready {ready} {list}") }
+	render {
+		Column { children = [
+			Child { onReady = add, compute = (value) => value * factor }
+			Text { value = "{ready} {list}" }
+		] }
+	}
+}
+console.log(plainText.render(Parent {}))
+-- prints: ready 0 [1, 2]
+-- prints: seen 50
+-- prints: 4 [1, 2, 1, 2, 3, 4]

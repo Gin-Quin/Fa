@@ -1,0 +1,38 @@
+-- The blocks of an instance run once when it is created, and end with it.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+component Child = {
+	property name: String
+	watch {
+		console.log("child {name}")
+		() => console.log("end child {name}")
+	}
+	render { Text { value = name } }
+}
+
+component Parent = {
+	state ready = 0
+	watch {
+		console.log("parent {ready}")
+		() => console.log("end parent")
+	}
+	render {
+		Column { children = [
+			Child { name = "a" }
+			Child { name = "b" }
+			Text { value = "{ready}" }
+		] }
+	}
+}
+
+console.log(plainText.render(Parent {}))
+-- prints: parent 0
+-- prints: child a
+-- prints: end child a
+-- prints: child b
+-- prints: end child b
+-- prints: end parent
+-- prints: a
+-- prints: b
+-- prints: 0

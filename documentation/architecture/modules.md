@@ -110,7 +110,7 @@ File and folder names follow these rules:
 - The name of a `.fa` file without its extension, and the name of a folder that contains `.fa` files, must be a valid [identifier](/getting-started/syntax-basics#identifiers). `my-file.fa` or `2d.fa` is a compile error.
 - `*.test.fa` files are never names: they can't be used from other files.
 - A [worker file](/advanced/concurrency#2-workers) `MathWorker.worker.fa` is named by the part before `.worker.fa`: `MathWorker`. So is a [foreign file](/advanced/foreign-code#foreign-files): `Database.foreign.fa` is `Database`.
-- The [files of a renderer](/advanced/components#the-files-of-a-renderer), like `Text.html.fa`, are never names (planned).
+- The [files of a renderer](/advanced/components#the-files-of-a-renderer), like `Text.html.fa`, are never names.
 - Two entries of the same folder whose names differ only by case (`User.fa` and `user.fa`) are a compile error, so a project behaves the same on every file system.
 - Files that don't end in `.fa`, and folders that contain no `.fa` file, are ignored: they can be read at compile time (`@readFile`), and their names don't have to be identifiers. Names that start with a `.` are ignored.
 

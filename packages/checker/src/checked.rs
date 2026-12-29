@@ -617,6 +617,9 @@ pub struct FunctionType {
 	pub is_async: bool,
 	/// The caller formats any printable arguments as one line for a console function.
 	pub(crate) prints_arguments: bool,
+	/// A component receives it, and it can hold the places of the component that gives it: see
+	/// [`Types::holds_lent`].
+	pub is_lent: bool,
 	/// The final formal is an array assembled by the caller.
 	pub variadic: bool,
 	/// Names for binding by name. They do not affect assignability.
@@ -633,6 +636,7 @@ impl FunctionType {
 		Self {
 			is_async: false,
 			prints_arguments: false,
+			is_lent: false,
 			variadic: false,
 			names: Vec::new(),
 			parameters: Vec::new(),
@@ -683,6 +687,8 @@ pub(crate) enum ObjectOrigin {
 	Structure,
 	/// The declaration of the type that has the methods and the private fields.
 	Declaration(usize),
+	/// An element of this declared component, which no other record stands for.
+	Component(usize),
 	/// A member of this declared union, with private fields.
 	Payload(usize),
 	/// The closures given to one generic parameter, with the identity of the call.
@@ -697,6 +703,8 @@ pub struct Types {
 	destructors: Vec<(usize, FunctionId)>,
 	/// The program declares a `watch` block or names `Subscription`.
 	pub(crate) has_subscriptions: bool,
+	/// A file declares a component.
+	pub(crate) has_components: bool,
 	/// The type of the functions that compute the `derived` values.
 	pub(crate) computation: Option<Type>,
 	open_error: Option<Type>,
@@ -1021,6 +1029,7 @@ impl Types {
 					&& a.errors == b.errors
 					&& a.contract == b.contract
 					&& a.is_async == b.is_async
+					&& a.is_lent == b.is_lent
 			}
 			(_, Type::Union(union)) => self
 				.alternatives(union)
@@ -1069,6 +1078,11 @@ impl Types {
 					}
 					_ => false,
 				}
+			}
+			(Type::Object(_), Type::Object(_))
+				if self.component(expected).is_some() || self.component(given).is_some() =>
+			{
+				false
 			}
 			(Type::Object(expected), Type::Object(given)) => {
 				let tuple = self.is_tuple(expected);
@@ -1224,6 +1238,24 @@ impl Types {
 	pub(crate) fn contains_type(
 		&self,
 		roots: impl IntoIterator<Item = Type>,
+		matches: impl FnMut(Type) -> bool,
+	) -> bool {
+		self.visits_type(roots, true, matches)
+	}
+
+	/// The same, without the types that a function receives and gives.
+	fn holds_data(
+		&self,
+		roots: impl IntoIterator<Item = Type>,
+		matches: impl FnMut(Type) -> bool,
+	) -> bool {
+		self.visits_type(roots, false, matches)
+	}
+
+	pub(crate) fn visits_type(
+		&self,
+		roots: impl IntoIterator<Item = Type>,
+		enters_functions: bool,
 		mut matches: impl FnMut(Type) -> bool,
 	) -> bool {
 		let mut roots = roots.into_iter();
@@ -1241,7 +1273,7 @@ impl Types {
 					pending.extend(self.fields(id).iter().map(|field| field.value_type))
 				}
 				Type::Array(_) | Type::Table(_) => pending.extend(self.collection_item(ty)),
-				Type::Function(id) => {
+				Type::Function(id) if enters_functions => {
 					let signature = self.function(id);
 					pending.extend(&signature.parameters);
 					pending.extend([signature.result, signature.errors]);
@@ -1827,8 +1859,41 @@ impl Types {
 	pub(crate) fn object_owner(&self, id: ObjectId) -> Option<usize> {
 		match self.object_origin(id) {
 			ObjectOrigin::Declaration(owner) | ObjectOrigin::Payload(owner) => Some(owner),
-			ObjectOrigin::Structure | ObjectOrigin::Callback(_) => None,
+			ObjectOrigin::Structure | ObjectOrigin::Callback(_) | ObjectOrigin::Component(_) => {
+				None
+			}
 		}
+	}
+
+	/// The declaration of the component that the elements of this type describe.
+	pub(crate) fn component(&self, ty: Type) -> Option<usize> {
+		let Type::Object(id) = ty else { return None };
+		match self.object_origin(id) {
+			ObjectOrigin::Component(declaration) => Some(declaration),
+			_ => None,
+		}
+	}
+
+	/// Whether a component receives this function to call it when something happens, or to create
+	/// an instance. The other functions that it receives only compute a value.
+	pub(crate) fn is_handler(&self, ty: Type) -> bool {
+		matches!(ty, Type::Function(id) if self.function(id).contract.access.handles_events())
+	}
+
+	/// Whether a component receives this function: it names the places of its code.
+	pub fn is_lent(&self, ty: Type) -> bool {
+		matches!(ty, Type::Function(id) if self.function(id).is_lent)
+	}
+
+	/// Whether the value holds an element, or a function that a component received. It can hold
+	/// the places of a component, so it stays in the trees and in the code that this one runs.
+	/// What a function gives is not a part of it.
+	pub(crate) fn holds_lent(&self, ty: Type) -> bool {
+		self.has_components
+			&& self.holds_data([ty], |held| match held {
+				Type::Function(id) => self.function(id).is_lent,
+				_ => self.component(held).is_some(),
+			})
 	}
 
 	pub(crate) fn object_origin(&self, id: ObjectId) -> ObjectOrigin {

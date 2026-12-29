@@ -495,8 +495,13 @@ impl<'tree> Checker<'tree> {
 		let span = field.name.span();
 		let text = self.text(field.name);
 		let read = if let Type::Object(id) = source.value_type() {
-			Field::find(self.types.fields(id), text)
-				.map(|(position, _)| self.field_at(source, id, position, span))
+			match Field::find(self.types.fields(id), text) {
+				Some((position, _)) => {
+					let field = self.field_at(source, id, position, span);
+					Some(self.read_property(body, field)?)
+				}
+				None => None,
+			}
 		} else if let Some(shared) = self.shared_field(source.value_type(), text) {
 			Some(self.read_shared_field(body, source, shared, span)?)
 		} else {
@@ -573,6 +578,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let actual = source.value_type();
+		self.gives_all_fields(actual, span)?;
 		if let Type::Object(id) = actual {
 			return Some(self.object_rest(source, id, fields, span));
 		}

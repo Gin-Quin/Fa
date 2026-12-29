@@ -1,0 +1,44 @@
+-- An element is a value. Each read of one of its properties computes its expression again.
+component Badge = {
+	property title: String
+	property count: Integer = 1
+	property onClick: (() => Void)? = none
+	property save: () => Void = () => {}
+}
+
+state total = 0
+
+function press = (badge: Badge) => {
+	badge.save()
+	let click = badge.onClick
+	if click != none { click() }
+}
+
+function main = () => {
+	let step = 2
+	let badge = Badge {
+		title = "Total {total}"
+		onClick = () => total += step
+		save = () => { total += 10 }
+	}
+	console.log(badge.title, badge.count)
+	press(badge)
+	console.log(badge.title)
+	-- The expected type gives the component.
+	press({ title = "Other", count = 3 })
+	let { title, count } = badge
+	press(badge)
+	console.log(title, count, badge.title)
+	let badges = [badge, Badge { title = "Second", save = () => { total = 0 } }]
+	for item in badges {
+		press(item)
+		console.log(item.title, badge.title)
+	}
+}
+
+main()
+-- prints: Total 0 1
+-- prints: Total 12
+-- prints: Total 12 1 Total 24
+-- prints: Total 36 Total 36
+-- prints: Second Total 0

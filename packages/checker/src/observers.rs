@@ -175,6 +175,13 @@ impl<'tree> Checker<'tree> {
 		let inner = inner.filter(|local| local.is_read && local.capture_from.is_some());
 		for (local, capture) in inner.zip(&mut captures) {
 			let source = local.capture_from?;
+			if body.is_lent {
+				if local.is_snapshot {
+					self.copied_by_element(outer, source, local.name_span)?;
+					capture.wrap(ExpressionKind::Copy);
+				}
+				continue;
+			}
 			let called = outer.borrowed_captures.get(&source);
 			for &place in called.into_iter().flat_map(BTreeMap::keys).chain([&source]) {
 				self.lasts(body, outer, place, local.name_span)?;
@@ -190,7 +197,7 @@ impl<'tree> Checker<'tree> {
 	/// only needs the value. An observer also needs the places of the functions that it calls.
 	/// Returns these places, with those that the observers of other functions follow.
 	pub(crate) fn follow_captures(&self, body: &Body, outer: &mut Body) -> Vec<LocalId> {
-		let observes = body.return_rule.observes();
+		let observes = body.is_lent || body.return_rule.observes();
 		let mut followed = Vec::new();
 		for (id, local) in (0..).map(LocalId).zip(&body.locals) {
 			let Some(source) = local.capture_from.filter(|_| !local.is_snapshot) else {

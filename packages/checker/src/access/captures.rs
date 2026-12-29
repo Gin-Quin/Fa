@@ -161,6 +161,12 @@ impl Captures {
 		self.locals.get(&local).cloned().unwrap_or_default()
 	}
 
+	/// Whether the code of this closure changes what is around it. It can also give functions that
+	/// do, which it does not call.
+	pub(crate) fn is_changing(&self, closure: &Expression) -> bool {
+		matches!(&closure.kind, ExpressionKind::Closure(id, _) if self.functions.contains_key(id))
+	}
+
 	pub(crate) fn called(&self, expr: &Expression) -> Vec<Write> {
 		match &expr.kind {
 			ExpressionKind::Closure(id, _) if let Some(writes) = self.functions.get(id) => {
@@ -383,6 +389,10 @@ impl Checker<'_> {
 		arguments: &[Value],
 		span: SourceSpan,
 	) -> Option<()> {
+		// The code that runs a handler has its effects, not the code that gives it.
+		if self.types.is_handler(value.value_type()) {
+			return Some(());
+		}
 		for write in body.access.captures.called(&value.expression) {
 			let (root, path) = write.places(body, &self.types);
 			for argument in arguments {
@@ -480,6 +490,21 @@ impl Body<'_> {
 		self.local(local)?
 			.capture_from
 			.filter(|_| self.access.captures.is_stable(local))
+	}
+
+	/// The code gives a function that can change these places: it needs them too, even if it never
+	/// calls the function.
+	pub(crate) fn give_places(&mut self, types: &Types, function: &Body) {
+		for (local, state) in (0..).map(LocalId).zip(&function.locals) {
+			if let Some(source) = state.capture_from.filter(|_| !state.is_snapshot)
+				&& function.access.captures.writes(local)
+			{
+				let (root, paths) = self.expand_paths(types, source, &[]);
+				for path in paths {
+					self.share_write(types, root, &path);
+				}
+			}
+		}
 	}
 
 	/// Two captures can name one place. After a write by either name, the

@@ -303,3 +303,67 @@ fn visiting_a_namespace_checks_its_table_even_when_the_path_goes_deeper() {
 		);
 	}
 }
+
+#[test]
+fn a_package_can_be_a_renderer() {
+	let directory = folder(
+		"renderer-package",
+		&[
+			("workspace.fa", "export = {}\n"),
+			(
+				"packages/pdf/package.fa",
+				"export = { name = \"pdf-lines\" }\n",
+			),
+			(
+				"packages/pdf/library/render.fa",
+				"use { Element } = std.ui\n\nexport function = (element: Element): Array<String> => @render(element)\n",
+			),
+			(
+				"packages/pdf/library/Text.pdf-lines.fa",
+				"use { Text } = std.ui\n\nexport function = (text: Text): Array<String> => [text.value]\n",
+			),
+			(
+				"packages/pdf/library/Column.pdf-lines.fa",
+				"use { Column } = std.ui\n\nexport function = (_column: Column, children: Array<Array<String>>): Array<String> => [\n\tfor child in children { ...child }\n]\n",
+			),
+			("packages/mail/package.fa", "export = { name = \"mail\" }\n"),
+			(
+				"packages/mail/dependencies.fa",
+				"export = { paper = \"../pdf\" }\n",
+			),
+			(
+				"packages/mail/library/Chart.fa",
+				"export component = { property points: Array<Integer> }\n",
+			),
+			(
+				"packages/mail/library/Chart.pdf-lines.fa",
+				"use { Chart } = folder\n\nexport function = (chart: Chart): Array<String> => [\"chart {chart.points.length}\"]\n",
+			),
+			(
+				"packages/mail/library/Chart.test.fa",
+				"use { Chart } = folder\n\ntest \"a chart\" {\n\tlet lines = deps.paper.render(Chart { points = [1] })\n\tassert lines == [\"chart 1\"]\n}\n",
+			),
+			(
+				"packages/mail/application/main.fa",
+				"use { Column, Text } = std.ui\nuse { Chart } = library\n\nexport function = () => {\n\tlet page = Column { children = [Text { value = \"a\" }, Chart { points = [1, 2] }] }\n\tconsole.log(deps.paper.render(page))\n}\n",
+			),
+		],
+	);
+	let mail = directory.join("packages/mail");
+	let printed = "[\"a\", \"chart 2\"]\n";
+	assert_eq!(fa(&mail, &["run"]), outcome(0, printed, ""));
+	assert_eq!(
+		fa(&mail, &["run", "--target=native"]),
+		outcome(0, printed, "")
+	);
+	let tested = fa(&mail, &["test"]);
+	assert_eq!(tested.status, 0, "{tested:?}");
+
+	fs::remove_file(mail.join("library/Chart.pdf-lines.fa")).unwrap();
+	let result = fa(&mail, &["check"]);
+	assert_eq!(result.status, 1, "{result:?}");
+	assert!(
+		result.errors.contains("add `Chart.pdf-lines.fa` beside it"),
+		"{result:?}"
+	);
+}

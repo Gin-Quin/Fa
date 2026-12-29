@@ -1,0 +1,3 @@
+use { Element } = std.ui
+
+export function = (element: Element): String => @render(element)

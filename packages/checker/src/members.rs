@@ -320,6 +320,7 @@ impl<'tree> Checker<'tree> {
 						let field_span = SourceSpan::new(value.span().start, name.span().end);
 						let function =
 							self.field_at(value.as_ref().clone(), id, position, field_span);
+						let function = self.read_property(body, function)?;
 						return self.indirect_call(body, function, arguments, span);
 					}
 					(number, "clamp")

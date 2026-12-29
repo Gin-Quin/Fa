@@ -372,7 +372,7 @@ The [builder](../packages/lowering/src/observers.rs) writes the code of an obser
 | A read of `total` | `call observer.refresh(total.watch)`, then the place `total.value`. Two refreshes in a row are one. |
 | `subscription.stop()` | A block that takes the subscription and ends |
 
-The checker has marked the captures. One written as a copy enters the closure as a value, and any other is a borrow of the place, whatever its type. A local function that an observer calls follows the same rule for its own captures, [through any number of functions](../conformance/level-6/functions/captured-functions.fa), so both read the same place.
+The checker has marked the captures. One written as a copy enters the closure as a value, and any other is a borrow of the place, whatever its type. A closure [lent to a component](checker.md#components) borrows its places in the same way. A local function that an observer calls follows the same rule for its own captures, [through any number of functions](../conformance/level-6/functions/captured-functions.fa), so both read the same place.
 
 Any write can change a derived value. An operand that reads one is therefore [held](#held-operands) as soon as a later operand writes something.
 

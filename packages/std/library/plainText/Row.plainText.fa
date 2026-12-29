@@ -1,0 +1,3 @@
+use { Row } = std.ui
+
+export function = (_row: Row, children: Array<String>): String => children.join(" ")

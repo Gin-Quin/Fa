@@ -1,0 +1,7 @@
+use { escape } = std.html
+use { Heading } = std.ui
+
+export function = (heading: Heading): String => {
+	let tag = "h{heading.level}"
+	"<{tag}>{escape(heading.value)}</{tag}>"
+}

@@ -1,0 +1,30 @@
+-- An element follows the values of its file, and each rendering reads them again.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+state total = 1
+mutable plain = 5
+
+component Total = {
+	derived twice = total * 2
+
+	render {
+		Column { children = [
+			Text { value = "{total} {twice}" }
+			for i in 0..total { Text { value = "{i}" } }
+		] }
+	}
+}
+
+function main = () mutates total => {
+	let element = Total {}
+	console.log(plainText.render(element))
+	total += 1
+	console.log(plainText.render(element))
+}
+main()
+-- prints: 1 2
+-- prints: 0
+-- prints: 2 4
+-- prints: 0
+-- prints: 1

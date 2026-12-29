@@ -1,0 +1,38 @@
+-- Two components are two types, whatever their properties are.
+component Badge = {
+	property title: String
+	property items: Array<Integer> = [1, 2]
+}
+
+component Other = {
+	property title: Integer
+}
+
+function text = (item: Badge | Other): String => {
+	if item is Badge {
+		return "badge {item.title}"
+	}
+	return "other {item.title}"
+}
+
+function main = () => {
+	let badge = Badge { title = "a" }
+	let { title, items } = badge
+	console.log(title, items)
+	console.log(text(badge), text(Other { title = 3 }))
+	for item in badge.items {
+		console.log(item)
+	}
+	let list = [Badge { title = "b", items = [] }, Other { title = 5 }]
+	for item in list {
+		console.log(text(item))
+	}
+}
+
+main()
+-- prints: a [1, 2]
+-- prints: badge a other 3
+-- prints: 1
+-- prints: 2
+-- prints: badge b
+-- prints: other 5

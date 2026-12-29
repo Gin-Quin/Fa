@@ -1,0 +1,4 @@
+use { Column } = std.ui
+export function = (_column: Column, children: Array<Array<String>>): Array<String> => [
+	for child in children { ...child }
+]

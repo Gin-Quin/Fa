@@ -149,9 +149,7 @@ impl Access {
 		self.result = None;
 		self.projections.clear();
 		for effect in &step.changes {
-			if matches!(effect.root, Root::Module(_) | Root::Requirement(_))
-				&& !self.changes.contains(effect)
-			{
+			if !matches!(effect.root, Root::Parameter(_)) && !self.changes.contains(effect) {
 				self.changes.push(effect.clone());
 			}
 		}

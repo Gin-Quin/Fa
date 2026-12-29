@@ -13,6 +13,7 @@ use crate::checked::{
 	Local, LocalId, ModuleId, OBSERVER_FIELD, PathStep, Statement, Type, Visit,
 };
 use crate::codes;
+use crate::components::Computation;
 use crate::facts::Side;
 use crate::scopes::{Body, LocalKind};
 use crate::syntax::{self, View};
@@ -75,21 +76,48 @@ impl<'tree> Checker<'tree> {
 		let derived = self.derived_value(body, index);
 		let ty = derived.as_ref().map(|derived| derived.ty);
 		let local = self.declare(body, name, LocalKind::Derived, ty)?;
+		let statement = self.derive(body, local, derived?);
+		Some((statement, Effects::effect(false, true)))
+	}
+
+	pub(crate) fn derive(&self, body: &mut Body, local: LocalId, derived: Derived) -> Statement {
 		let Derived {
 			compute,
 			ty,
 			derivation,
-		} = derived?;
+		} = derived;
 		body.derived.insert(local, Rc::new(derivation));
 		if let Some(range) = self.fact_range(ty) {
 			let is_union = matches!(ty, Type::Union(_));
 			body.facts
 				.declare(local, range, Side::within(range), is_union);
 		}
-		Some((
-			Statement::Derive { local, compute },
-			Effects::effect(false, true),
-		))
+		Statement::Derive { local, compute }
+	}
+
+	/// A property, which this generated function reads from the element. It can be made from any
+	/// value of the program.
+	pub(crate) fn derived_property(
+		&mut self,
+		mut compute: Expression,
+		function: FunctionId,
+		(name, ty): (Name, Type),
+	) -> Derived {
+		let derivation = Derivation {
+			compute: function,
+			place: self.derived_place(ty),
+			reads: Reads {
+				any_module: true,
+				..Reads::default()
+			},
+		};
+		self.store_computed(&mut compute, (name, ty), &derivation);
+		self.needs_program();
+		Derived {
+			compute,
+			ty,
+			derivation,
+		}
 	}
 
 	/// The value of the declaration at `index`.
@@ -132,7 +160,8 @@ impl<'tree> Checker<'tree> {
 			&& signature.contract.access.changes_nothing()
 			&& body.access.captures.called(&compute.expression).is_empty();
 		if !is_pure {
-			self.impure_derived(name);
+			let message = self.impure_derived(name);
+			self.error(codes::IMPURE_DERIVED, message, name.span());
 			return None;
 		}
 		let example = format!("derived {text}: Integer? = none");
@@ -154,7 +183,12 @@ impl<'tree> Checker<'tree> {
 		};
 		self.store_computed(&mut compute, (name, ty), &derivation);
 		if self.loops.rehearsing.is_none() {
-			self.derived.push((name, derivation.compute));
+			self.computations.push(Computation {
+				function: derivation.compute,
+				code: codes::IMPURE_DERIVED,
+				message: self.impure_derived(name),
+				span: name.span(),
+			});
 		}
 		if derivation.reads.any_module {
 			self.needs_program();
@@ -248,22 +282,22 @@ impl<'tree> Checker<'tree> {
 		]);
 	}
 
-	fn impure_derived(&mut self, name: Name) {
-		let message = format!(
+	fn impure_derived(&self, name: Name) -> String {
+		format!(
 			"`{}` can only compute a value. Its code, or a function that it calls, prints, changes something outside, starts a task, uses `requires` or reads a `mutable` module value: do this in a `watch` block",
 			self.text(name)
-		);
-		self.error(codes::IMPURE_DERIVED, message, name.span());
+		)
 	}
 
-	/// The program can compute a derived value again, skip it, or compute it earlier. The
+	/// The program can compute a derived value or a property again, skip it, or compute it earlier. The
 	/// signatures of the functions have already said what they change. What a function kept in a
 	/// value does is not known here.
-	pub(crate) fn check_derived(&mut self) {
-		let derived = std::mem::take(&mut self.derived);
-		let others: HashSet<_> = derived.iter().map(|(_, id)| id.0 as usize).collect();
-		for (name, compute) in derived {
-			let mut pending = vec![compute.0 as usize];
+	pub(crate) fn check_computations(&mut self) {
+		let computations = std::mem::take(&mut self.computations);
+		let others = computations.iter().map(|code| code.function.0 as usize);
+		let others: HashSet<_> = others.collect();
+		for code in computations {
+			let mut pending = vec![code.function.0 as usize];
 			let mut seen = others.clone();
 			let mut is_pure = true;
 			while let Some(node) = pending.pop().and_then(|function| self.graph.get(function)) {
@@ -272,7 +306,7 @@ impl<'tree> Checker<'tree> {
 				pending.extend(called.filter(|&&function| seen.insert(function)));
 			}
 			if !is_pure {
-				self.impure_derived(name);
+				self.error(code.code, code.message, code.span);
 			}
 		}
 	}

@@ -1,0 +1,4 @@
+use { escape } = std.html
+use { Button } = std.ui
+
+export function = (button: Button): String => "<button>{escape(button.text)}</button>"

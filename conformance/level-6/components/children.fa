@@ -1,0 +1,89 @@
+-- A component places the elements that it receives, reads their properties and chooses among them.
+use { html, plainText } = std
+use { Button, Column, Element, Text } = std.ui
+
+component Card = {
+	property title: String
+	property children: Array<Element> = []
+	render {
+		Column { children = [
+			Text { value = title }
+			...children
+		] }
+	}
+}
+
+component Tab = {
+	property title: String
+	property children: Array<Element> = []
+	render { Column { children } }
+}
+
+component Tabs = {
+	property children: Array<Tab>
+	state selected = 1
+	render {
+		Column { children = [
+			for tab, index in children {
+				Button { text = tab.title, onClick = () => selected = index }
+			}
+			for tab, index in children {
+				if index == selected { tab }
+			}
+		] }
+	}
+}
+
+component List = {
+	property header: Element
+	property row: (name: String) => Element
+	property names: Array<String>
+	render {
+		Column { children = [
+			header
+			for name in names { row(name) }
+		] }
+	}
+}
+
+component Choice = {
+	property loading: Boolean
+	render {
+		if loading { Text { value = "…" } } else { Card { title = "loaded" } }
+	}
+}
+
+function main = () => {
+	let names = ["x", "y"]
+	let extra = Text { value = "extra" }
+	console.log(
+		plainText.render(Card { title = "Farm", children = [
+			Text { value = "Three cows" }
+			extra
+			Tabs { children = [
+				Tab { title = "one", children = [Text { value = "first" }] }
+				Tab { title = "two", children = [Text { value = "second" }, extra] }
+			] }
+			List {
+				header = Text { value = "Names" }
+				names
+				row = (name) => Text { value = "- {name}" }
+			}
+			Choice { loading = true }
+			Choice { loading = false }
+		] })
+	)
+}
+main()
+-- prints: Farm
+-- prints: Three cows
+-- prints: extra
+-- prints: one
+-- prints: two
+-- prints: second
+-- prints: extra
+-- prints: Names
+-- prints: - x
+-- prints: - y
+-- prints: …
+-- prints: loaded

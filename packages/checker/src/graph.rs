@@ -20,6 +20,8 @@ pub(crate) struct Node {
 	pub named: Vec<usize>,
 	/// The functions that it calls or keeps.
 	pub calls: Vec<usize>,
+	/// The event handlers that it gives to components, which it never calls.
+	pub handlers: Vec<usize>,
 	/// The destructors of the resources that it creates, which run later.
 	pub destroys: Vec<usize>,
 	/// Those of the values that it has, which can end while it runs.
@@ -46,6 +48,7 @@ pub(crate) struct Node {
 #[derive(Default)]
 pub(crate) struct Uses {
 	pub calls: Vec<usize>,
+	pub handlers: Vec<usize>,
 	pub destroys: Vec<usize>,
 	pub locals: Vec<LocalId>,
 	/// Those that it reads outside their `state` fields.
@@ -76,6 +79,9 @@ impl Uses {
 				ExpressionKind::Field { object, field } => {
 					let is_plain = !types.follows_field(object.value_type, *field);
 					self.plain.extend(named(object, types).filter(|_| is_plain));
+				}
+				ExpressionKind::Closure(id, _) if types.is_handler(expression.value_type) => {
+					self.handlers.push(id.0 as usize)
 				}
 				ExpressionKind::Call {
 					callee: Callee::Function(id),
@@ -204,6 +210,7 @@ impl Checker<'_> {
 				node.changes = node.modules.iter().copied().filter(changes).collect();
 			}
 			node.calls = uses.calls;
+			node.handlers = uses.handlers;
 			// Whoever reads a derived value can run the code that computes it.
 			let read = node.reads.iter();
 			let computed = read.filter_map(|&module| globals.derivation(module));

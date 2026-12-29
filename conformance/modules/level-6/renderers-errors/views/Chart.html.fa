@@ -1,0 +1,2 @@
+use { Chart } = folder
+export function = (chart: Chart): Integer => chart.points.length -- error: CMP005

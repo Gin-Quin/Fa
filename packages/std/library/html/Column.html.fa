@@ -1,0 +1,6 @@
+use { Column } = std.ui
+
+export function = (element: Column, children: Array<String>): String => {
+	let style = "display: flex; flex-direction: column; gap: {element.gap}px"
+	"<div style=\"{style}\">{children.join("")}</div>"
+}

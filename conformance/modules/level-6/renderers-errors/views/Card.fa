@@ -1,0 +1,13 @@
+use { Chart } = folder
+use { Column, Text } = std.ui
+
+export component = {
+	property title: String
+	property points: Array<Integer>
+	render {
+		Column { children = [
+			Text { value = title }
+			Chart { points }
+		] }
+	}
+}

@@ -38,6 +38,7 @@ impl<'tree> Checker<'tree> {
 		let ty = self.add_signature(FunctionType {
 			is_async: false,
 			prints_arguments: true,
+			is_lent: false,
 			variadic: false,
 			names: Vec::new(),
 			parameters: vec![Type::String],

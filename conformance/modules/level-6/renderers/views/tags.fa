@@ -1,0 +1,11 @@
+use { Element, Text } = std.ui
+
+-- A file can export functions that give elements, and keep a component for itself.
+component Tag = {
+	property name: String
+	render { Text { value = "#{name}" } }
+}
+
+export function = (names: Array<String>): Array<Element> => [
+	for name in names { Tag { name } }
+]

@@ -11,6 +11,7 @@ use crate::checked::{
 	Block, Builtin, Callee, Expression, ExpressionKind, Function, FunctionId, LocalId, Type,
 };
 use crate::codes;
+use crate::components::Instance;
 use crate::contracts::Contract;
 use crate::facts::{Condition, Side};
 use crate::generics::{Definition, MemberInput, Usage};
@@ -33,6 +34,7 @@ mod declarations;
 mod effects;
 mod environment;
 mod factories;
+mod instances;
 mod lambdas;
 mod local;
 mod methods;
@@ -217,7 +219,16 @@ impl<'tree> Checker<'tree> {
 					name,
 					parameters,
 					value,
-				} => self.declare_type(name, parameters, value),
+				} => {
+					let component = self.declared_types.len();
+					self.declare_type(name, parameters, value);
+					if syntax::component(self.tree, value).is_some() {
+						self.instance_function(Instance {
+							component,
+							renderer: None,
+						});
+					}
+				}
 				View::Destructuring { pattern, .. } => {
 					self.top_level_values
 						.extend(syntax::binding_names(self.tree, pattern));
@@ -452,6 +463,9 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		is_predicate: bool,
 	) -> Option<(Signature<'tree>, ResultState)> {
+		if let Some(&instance) = self.components.instances.get(&function) {
+			return self.instance_signature(instance, index);
+		}
 		if let Some((annotation, expression)) = syntax::function_expression(self.tree, index) {
 			return self.expression_signature(annotation, expression, self.adapted_first(function));
 		}
@@ -497,6 +511,7 @@ impl<'tree> Checker<'tree> {
 			None if is_predicate => Some(Type::Boolean),
 			None => None,
 		};
+		self.receive_handlers(&mut start, &defaults, result_type);
 		let result = match result_type {
 			Some(result) => {
 				start.return_rule = ReturnRule::Written(result);
@@ -957,7 +972,10 @@ impl<'tree> Checker<'tree> {
 		let block = self
 			.parameter_bindings(&mut body, parameters, &defaults)
 			.and_then(|bindings| {
-				let mut block = if is_predicate {
+				let instance = self.components.instances.get(&function).copied();
+				let mut block = if let Some(instance) = instance {
+					self.instance_body(&mut body, instance)
+				} else if is_predicate {
 					self.predicate_body(function, &mut body, body_index)
 				} else {
 					statements::function_body(self, &mut body, body_index, wants)
@@ -1131,6 +1149,10 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let span = self.span(index);
+		if matches!(syntax::view(self.tree, callee), View::Name(name) if self.text(name) == syntax::RENDER)
+		{
+			return self.render_call(body, arguments, span);
+		}
 		if self.callback_at(body, callee).is_some() {
 			return self.call_callback_instance(body, callee, arguments, wants, span);
 		}

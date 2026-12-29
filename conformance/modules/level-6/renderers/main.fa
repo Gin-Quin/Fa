@@ -1,0 +1,24 @@
+-- A renderer is a folder with `render.fa`. The files of a primitive are beside it, or in this folder.
+use { views, list } = folder
+use { html, plainText } = std
+use { Column } = std.ui
+
+function main = () => {
+	let card = views.Card { title = "Sales", points = [3, 1] }
+	console.log(html.render(card))
+	console.log(plainText.render(card))
+	console.log(list.render(card))
+	let page = Column { children = [card, ...views.tags(["new", "farm"])] }
+	for line in list.render(page) { console.log("- {line}") }
+}
+
+main()
+-- prints: <div style="display: flex; flex-direction: column; gap: 0px"><span>Sales</span><svg>2</svg></div>
+-- prints: Sales
+-- prints: [2]
+-- prints: ["Sales", "point 3", "point 1"]
+-- prints: - Sales
+-- prints: - point 3
+-- prints: - point 1
+-- prints: - #new
+-- prints: - #farm

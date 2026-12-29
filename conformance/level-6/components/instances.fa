@@ -1,0 +1,33 @@
+-- Each element creates an instance, with its own state and its own derived values.
+use { html, plainText } = std
+use { Button, Column, Text } = std.ui
+
+component Counter = {
+	property initial: Integer = 0
+
+	state count = initial
+	derived doubled = count * 2
+
+	function increment = () => count += 1
+
+	render {
+		Column { gap = 8, children = [
+			Text { value = "Count: {count}" }
+			Text { value = "Doubled: {doubled}", fontWeight = "bold" }
+			Button { text = "+1", onClick = increment }
+			if count > 2 { Text { value = "big" } }
+			for i in 0..count { Text { value = "row {i}" } }
+		] }
+	}
+}
+
+console.log(html.render(Counter {}))
+console.log(plainText.render(Counter { initial = 3 }))
+-- prints: <div style="display: flex; flex-direction: column; gap: 8px"><span>Count: 0</span><b>Doubled: 0</b><button>+1</button></div>
+-- prints: Count: 3
+-- prints: Doubled: 6
+-- prints: +1
+-- prints: big
+-- prints: row 0
+-- prints: row 1
+-- prints: row 2

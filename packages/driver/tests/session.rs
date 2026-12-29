@@ -509,6 +509,27 @@ fn a_cycle_of_values_ends_and_comes_back() {
 }
 
 #[test]
+fn a_renderer_follows_the_files_of_the_primitives() {
+	let folder = "../../conformance/modules/level-6/renderers";
+	let mut program = Program::new(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder));
+	let first = program.run();
+	let chart = program.files["views/Chart.list.fa"].replace("point {point}", "{point}!");
+	program.write("views/Chart.list.fa", &chart);
+	assert_eq!(
+		program.run(),
+		first.replace("point 3", "3!").replace("point 1", "1!")
+	);
+	program.remove("views/Chart.list.fa");
+	assert!(program.run().contains("error[CMP004]"));
+	program.restore("views/Chart.list.fa");
+	assert_eq!(program.run(), first);
+	let card = program.files["views/Card.fa"].replace("value = title", "value = \"= {title}\"");
+	program.write("views/Card.fa", &card);
+	assert_eq!(program.run(), first.replace("Sales", "= Sales"));
+	assert_eq!(program.run_native().0, first.replace("Sales", "= Sales"));
+}
+
+#[test]
 fn random_edits_give_the_answers_of_a_new_project() {
 	let programs: Vec<_> = (0..4)
 		.flat_map(|seed| {

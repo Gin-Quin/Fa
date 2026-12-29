@@ -1,0 +1,30 @@
+-- A component can hold elements of itself.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+type Node = { name: String, children: Array<Node> }
+
+component Tree = {
+	property node: Node
+	property depth: Integer = 0
+	derived indent = "  ".repeat(depth.clamp(0, 9))
+	render {
+		Column { children = [
+			Text { value = "{indent}{node.name}" }
+			for child in node.children { Tree { node = child, depth = depth + 1 } }
+		] }
+	}
+}
+
+let tree: Node = {
+	name = "root"
+	children = [
+		{ name = "a", children = [{ name = "a1", children = [] }] }
+		{ name = "b", children = [] }
+	]
+}
+console.log(plainText.render(Tree { node = tree }))
+-- prints: root
+-- prints:   a
+-- prints:     a1
+-- prints:   b

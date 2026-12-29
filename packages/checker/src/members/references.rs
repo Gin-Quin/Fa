@@ -161,6 +161,7 @@ impl Checker<'_> {
 		let checked = checked_body(body, output.into_block().block)?;
 		let id = self.generated_function("method", span, parameters.len(), result, checked);
 		let ty = self.add_signature(FunctionType {
+			is_lent: false,
 			is_async: false,
 			prints_arguments: false,
 			parameters,

@@ -1,0 +1,31 @@
+-- A block of a child can call its handlers while the tree of the parent is read.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+component Child = {
+	property name: String
+	property onReady: (name: String) => Void
+	watch { onReady(name) }
+	render { Text { value = name } }
+}
+
+component Parent = {
+	state ready = 0
+	state names: Array<String> = []
+	function add = (name: String) => {
+		ready += 1
+		names.push(name)
+	}
+	render {
+		Column { children = [
+			Child { name = "a", onReady = add }
+			Child { name = "b", onReady = (name) => add(name) }
+			Text { value = "{ready} {names.length} {names.join("+")}" }
+		] }
+	}
+}
+
+console.log(plainText.render(Parent {}))
+-- prints: a
+-- prints: b
+-- prints: 2 2 a+b

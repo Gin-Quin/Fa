@@ -1,0 +1,3 @@
+use { Heading } = std.ui
+
+export function = (heading: Heading): String => heading.value

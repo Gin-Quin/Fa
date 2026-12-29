@@ -2,6 +2,9 @@ use crate::context::{Context, MAX_DEPTH};
 use crate::nodes::Node;
 use crate::parsing::is_stop_token::{can_start_expression, is_stop_token};
 use crate::parsing::parse_block_body::parse_keyword_block;
+use crate::parsing::parse_component::{
+	is_mutable_property, parse_component_statement, parse_property,
+};
 use crate::parsing::parse_declaration::{
 	TypeDeclarationKind, VariableDeclarationKind, parse_generic_function, parse_reuse,
 	parse_type_declaration, parse_variable_declaration,
@@ -175,6 +178,11 @@ fn parse_left_expression<'source>(
 			parse_test(context, false)
 		}
 		TokenKind::Identifier => {
+			if expression_context.is_statement_start
+				&& let Some(statement) = parse_component_statement(context, stop_at)
+			{
+				return Some(statement);
+			}
 			let name = context.name();
 			Single!(Node::Identifier { name })
 		}
@@ -311,6 +319,10 @@ fn parse_left_expression<'source>(
 		TokenKind::Provide => parse_provide(context, stop_at),
 		TokenKind::Let => {
 			parse_variable_declaration(context, VariableDeclarationKind::Let, stop_at)
+		}
+		TokenKind::Mutable if is_mutable_property(context) => {
+			context.go_to_next_token();
+			parse_property(context, start, true, stop_at)
 		}
 		TokenKind::Mutable => {
 			let kind = if context.lookup_next_token_kind() == TokenKind::Use {

@@ -665,6 +665,24 @@ impl<'a> Printer<'a> {
 			Node::Loop { body } => concat!["loop ", self.node(*body)],
 			Node::Do { body } => concat!["do ", self.node(*body)],
 			Node::Watch { body } => concat!["watch ", self.node(*body)],
+			Node::Mount { body } => concat!["mount ", self.node(*body)],
+			Node::Render { body } => concat!["render ", self.node(*body)],
+			Node::Component { name, body } => match name {
+				Some(name) => concat!["component ", self.name(*name), " = ", self.node(*body)],
+				None => concat!["export component = ", self.node(*body)],
+			},
+			Node::Property {
+				is_mutable,
+				name,
+				type_expression,
+				expression,
+			} => {
+				let keyword = match is_mutable {
+					true => "mutable property ",
+					false => "property ",
+				};
+				self.declaration(keyword, *name, Some(*type_expression), *expression)
+			}
 			Node::If {
 				is_compile_time,
 				condition,

@@ -1181,3 +1181,32 @@ fn a_list_field_formats_the_same_twice() {
 		assert_formats(&source, &expected);
 	}
 }
+
+#[test]
+fn a_component_is_printed_like_its_declarations() {
+	assert_formats(
+		"component  Counter={
+property initial : Integer=0
+  mutable   property value:String
+
+
+state count=initial
+mount{ start() }
+render{ Text{value=\"{count}\"} }
+}
+
+export  component={ property value:String }
+",
+		"component Counter = {
+	property initial: Integer = 0
+	mutable property value: String
+
+	state count = initial
+	mount { start() }
+	render { Text { value = \"{count}\" } }
+}
+
+export component = { property value: String }
+",
+	);
+}

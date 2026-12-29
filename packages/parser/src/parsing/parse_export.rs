@@ -1,5 +1,6 @@
 use crate::context::Context;
 use crate::nodes::Node;
+use crate::parsing::parse_component::parse_component;
 use crate::parsing::parse_declaration::{
 	GenericParameters, parse_declaration_value, parse_optional_generic_parameters,
 	parse_optional_type_annotation, report_generic_parameters_on_a_function_name,
@@ -109,6 +110,10 @@ pub(crate) fn parse_export(context: &mut Context<'_>, stop_at: &[TokenKind]) -> 
 			let end = context.last_end();
 			return context.insert(Node::Invalid, start, end);
 		}
+		TokenKind::Identifier if context.slice() == "component" => {
+			context.go_to_next_token();
+			return parse_component(context, start, false);
+		}
 		_ => {
 			let message = match context.kind() {
 				TokenKind::Let | TokenKind::Use => {
@@ -119,7 +124,7 @@ pub(crate) fn parse_export(context: &mut Context<'_>, stop_at: &[TokenKind]) -> 
 					context.slice()
 				),
 				_ => format!(
-					"Expected `=`, `mutable`, `function`, `predicate`, `type` or `namespace` after `export`, found {}",
+					"Expected `=`, `mutable`, `function`, `predicate`, `type`, `component` or `namespace` after `export`, found {}",
 					context.describe_token()
 				),
 			};

@@ -18,6 +18,7 @@ pub use typed_syntax_tree::TypedSyntaxTree;
 #[cfg(test)]
 mod tests {
 	mod assignment;
+	mod components;
 	mod contracts;
 	mod destructuring;
 	mod effects;

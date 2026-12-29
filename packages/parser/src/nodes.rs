@@ -566,6 +566,28 @@ pub enum Node {
 		angle_brackets: bool,
 		expression: usize,
 	},
+	Component {
+		// ex: `component Counter = { ... }`, `export component = { ... }`
+		// An exported component gets its name from the file.
+		name: Option<Name>,
+		// a `Block` node
+		body: usize,
+	},
+	Property {
+		// ex: `property gap: Integer = 0`, `mutable property value: String` (in a component)
+		is_mutable: bool,
+		name: Name,
+		type_expression: usize,
+		expression: Option<usize>,
+	},
+	Mount {
+		// ex: `mount { ... }` (in a component)
+		body: usize,
+	},
+	Render {
+		// ex: `render { Text { value = "Hello" } }` (in a component)
+		body: usize,
+	},
 	State {
 		name: Name,
 		type_expression: Option<usize>,
@@ -783,7 +805,20 @@ impl Node {
 			| Node::ExportNamespace { expression }
 			| Node::Reuse { expression, .. }
 			| Node::Namespace { expression, .. } => visit(*expression),
-			Node::Loop { body } | Node::Do { body } | Node::Watch { body } => visit(*body),
+			Node::Loop { body }
+			| Node::Do { body }
+			| Node::Watch { body }
+			| Node::Component { body, .. }
+			| Node::Mount { body }
+			| Node::Render { body } => visit(*body),
+			Node::Property {
+				type_expression,
+				expression,
+				..
+			} => {
+				visit(*type_expression);
+				optional(expression, visit);
+			}
 			Node::Return { expression } | Node::Break { expression } => optional(expression, visit),
 			Node::Catch {
 				expression,
@@ -1078,6 +1113,10 @@ impl Node {
 			Node::Loop { .. } => "Loop",
 			Node::Do { .. } => "Do",
 			Node::Watch { .. } => "Watch",
+			Node::Component { .. } => "Component",
+			Node::Property { .. } => "Property",
+			Node::Mount { .. } => "Mount",
+			Node::Render { .. } => "Render",
 			Node::If { .. } => "If",
 			Node::When { .. } => "When",
 			Node::Add { .. } => "Add",

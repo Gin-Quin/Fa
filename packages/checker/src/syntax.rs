@@ -1709,6 +1709,10 @@ fn later_construct(node: &Node) -> Option<Later> {
 			later("a relation", 7)
 		}
 		Node::Static { .. } => later("`static`", 7),
+		Node::Component { .. }
+		| Node::Property { .. }
+		| Node::Mount { .. }
+		| Node::Render { .. } => later("a component", 6),
 		Node::If { .. } | Node::For { .. } | Node::Test { .. } => {
 			later("compile-time code (`@`)", 7)
 		}

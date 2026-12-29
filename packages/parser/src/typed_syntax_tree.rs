@@ -467,6 +467,30 @@ impl TypedSyntaxTree {
 			}
 			Node::Loop { body } => format!("loop {}", self.node_to_string(*body)),
 			Node::Watch { body } => format!("watch {}", self.node_to_string(*body)),
+			Node::Component { name, body } => {
+				let start = match name {
+					Some(name) => format!("component {}", self.name(*name)),
+					None => "export component".to_string(),
+				};
+				format!("{start} = {}", self.node_to_string(*body))
+			}
+			Node::Property {
+				is_mutable,
+				name,
+				type_expression,
+				expression,
+			} => {
+				let mutable = if *is_mutable { "mutable " } else { "" };
+				let default = expression.map(|default| self.node_to_string(default));
+				format!(
+					"{mutable}property {}: {}{}",
+					self.name(*name),
+					self.node_to_string(*type_expression),
+					default.map_or(String::new(), |default| format!(" = {default}"))
+				)
+			}
+			Node::Mount { body } => format!("mount {}", self.node_to_string(*body)),
+			Node::Render { body } => format!("render {}", self.node_to_string(*body)),
 			Node::Do { body } => format!("do {}", self.node_to_string(*body)),
 			Node::Block { statements } => {
 				let content = ListWithoutParenthesis!("\n\t", statements);

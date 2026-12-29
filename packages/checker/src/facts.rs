@@ -786,6 +786,22 @@ impl Facts {
 			.filter_map(|(place, first)| Some((place, first, other.place(place)?)))
 	}
 
+	/// The places that name each value.
+	fn names(&self) -> HashMap<ValueId, Vec<LocalId>> {
+		let mut names: HashMap<_, Vec<_>> = HashMap::default();
+		for (place, named) in self.places() {
+			names.entry(named.origin.value).or_default().push(place);
+		}
+		names
+	}
+
+	/// The values that a chain links to that of `place`, in either direction.
+	fn linked(&self, place: LocalId) -> impl Iterator<Item = ValueId> {
+		let value = self.place(place).unwrap().origin.value;
+		let chains = [&self.forward, &self.backward].map(|bounds| bounds.chains(value).0);
+		chains.into_iter().flatten().map(|(value, _)| value)
+	}
+
 	/// The tightest bound between the value of `place` and the value of each other place of
 	/// `others`, in their order: the pair `(place, other)`, then the pair `(other, place)`.
 	/// One search in each direction answers for all of them.
@@ -961,7 +977,10 @@ impl Facts {
 			};
 			joined.store(left, right, kept);
 		}
-		let places: Vec<LocalId> = joined.places().map(|(place, _)| place).collect();
+		let paths = match rewritten.is_empty() {
+			true => Vec::new(),
+			false => vec![(&*self, self.names()), (&other, other.names())],
+		};
 		for place in rewritten {
 			// The two values that the place named come first, where both paths know them: on
 			// its own path the place is that value, and a chain through it gives most of what
@@ -977,6 +996,17 @@ impl Facts {
 			}
 			// Then each other place that a chain links on one path at least, for what the
 			// joined facts do not prove yet.
+			let mut places = Vec::new();
+			for (path, names) in &paths {
+				let named = path.linked(place).filter_map(|value| names.get(&value));
+				places.extend(
+					named
+						.flatten()
+						.filter(|&&other| joined.place(other).is_some()),
+				);
+			}
+			places.sort_unstable();
+			places.dedup();
 			let known = joined.differences(place, &places);
 			let firsts = self.differences(place, &places);
 			let seconds = other.differences(place, &places);

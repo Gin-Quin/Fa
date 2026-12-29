@@ -6,6 +6,24 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Calls of C
+
+Rust formatting and Clippy passed · 1,100 tests passed
+
+This starts the third [step of level 7](tasks/Implement%20language%20level%207.md): a `.foreign.fa` file [declares functions of C and calls them](../documentation/advanced/foreign-code.md), in native programs and on Bun. A package names the libraries that it needs, and the packages that use it need nothing. [The design](foreign-code.md) explains it.
+
+- A call of C is an ordinary call of a function whose body is in C. The later stages learned one kind of function and one scalar type, the pointer.
+- The two engines give C the same bytes. Bun copies a structure or an array into a block before the call, and back after it.
+- A function given to C can run at any time. It can't use a `mutable` value of a module, even through the functions that it calls.
+- An optional value that has a pointer inside no longer needs a tag in native code. This also makes `String?` and optional functions smaller.
+
+A review had fourteen findings, all corrected. The main ones:
+
+- A `GrowingArray` given to C corrupted the memory of a native program, and so did a `String` that C changes. Both are now refused.
+- What C changed in a `state` value did not reach its observers. The [reactivity pass](lowering.md#reactivity-pass) now tells it after the call.
+- On Bun, a call that changed an object with more fields than C knows deleted the others.
+- A native program that C ends lost the output that waited in its buffer.
+
 ### JSON
 
 Rust formatting and Clippy passed · 1,096 tests passed

@@ -514,6 +514,7 @@ Each test of a file makes the module values again, for the same functions. So th
 | `insert`, `delete`, `take` | `length` and `items` |
 | Puts an entry in a table | The value of the entry, or `length` and the item when it is new |
 | Removes an entry | `length` and the item |
+| Gives a place to [a function of C](foreign-code.md) that changes it | This place, after the call |
 
 **Coarse parts.** An observer can run once too often there, and never misses a change:
 

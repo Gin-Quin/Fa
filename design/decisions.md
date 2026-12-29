@@ -190,6 +190,16 @@ Foreign-code decisions, 2026-12-06 and 2026-12-09.
 
 Keep destruction in a Fa owner around a `CStruct`. Reject owning items in a `CArray` exposed by value to C, including nested arrays. Fa can own such arrays internally. A pointer passes an address, but reading a copy through it still requires a copyable referent. See [foreign code](../documentation/advanced/foreign-code.md).
 
+### A call of C is an ordinary call
+
+Decided by the lead on 2026-12-29, with the [design of foreign code](foreign-code.md).
+
+- A C function is a function of the program without a body. The compiler learns nothing new about what a call reads, changes or destroys.
+- C receives a function by its address and can call it later. Such a function uses no `mutable` value of a module: nothing in the code would show the change or the read.
+- An ordinary file calls no C function, even one without a pointer. Its foreign file exports a function of Fa, where the trust in C stops.
+- `none` is the null address in every optional of a value that has an address, not only in those of C. The rule is general, and each optional string takes 8 bytes less.
+- Structures by value, `CArray`, values of Fa behind a pointer, `fa bind` and C libraries written in Fa come later. None of the next steps of level 7 needs them.
+
 ## Text and collections
 
 ### Strings: UTF-16 semantics, UTF-8 storage

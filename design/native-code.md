@@ -49,6 +49,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Record, tuple | A structure with the fields in declared order. One without data takes a byte, so that two of them never share an address. |
 | Member with data | Its data |
 | Union | `{ tag, payload }`. The tag is the position of the alternative in [kind order](intermediate-representation.md#23-types), in the narrowest unsigned integer. The payload has the size and alignment of the largest alternative. |
+| Optional of a value that is never null: a string, a `BigInt`, a function, a task, an observer, a pointer, a `Rec<n>` | This value, or null for `none`. It has no tag. |
 | Array, `Bytes` | `{ items, length, capacity }`, with the items side by side |
 | Growing array | `{ segments, length, start }`, with the items in [segments](#growing-arrays) |
 | Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |
@@ -57,6 +58,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Source | A pointer to its [node](#sources-and-observers), in the runtime, or null while nobody needs one |
 | Observer | A pointer to its [node](#sources-and-observers) |
 | `Rec<n>` | A pointer to a heap block that holds the entry `n` of the layout table |
+| Pointer | An [address of C](foreign-code.md) |
 | Selection | [Where the selected place stands](#references), in an `i64`, then the value of a view when the item can be one |
 
 A **scalar** is a number, a Boolean, a string, a `BigInt`, a task or an observer: a value that one register holds. Every other value is an **aggregate** and is always handled through its address. So is a `Rec<n>`, because a change of its type, its equality and its printing go through its contents as those of a record do. So is a source, because its first reader writes the node in its place.

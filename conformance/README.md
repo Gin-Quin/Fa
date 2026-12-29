@@ -75,6 +75,7 @@ At level 7, each folder covers one part of the last level:
 | [`iterators`](level-7/iterators/) | Collections read element by element: the order of the callbacks, what they can change, and when an element is destroyed |
 | [`compile-time`](level-7/compile-time/) | [Values, conditions, loops and schemas](../design/compile-time.md) that the compiler computes. The projects with several files add [constants of other files](modules/level-7/constants-of-files/) |
 | [`json`](level-7/json/) | Values written and read as JSON: each type, each error with its place, and texts read by the compiler |
+| [`foreign`](level-7/foreign/) | [Functions of the C library](../design/foreign-code.md), called on Bun and native: the interpreter has no C. A project adds [a type that owns memory of C](modules/level-7/resource-of-c/). The [tests of the command](../packages/cli/tests/command/foreign.rs) build a library and link it. |
 
 The [command tests](../packages/cli/tests/command/compile_time.rs) cover what the compiler reads outside the sources: the configuration, the date of the build and files.
 

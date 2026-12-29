@@ -539,6 +539,22 @@ For the target `web`, the generator writes [a script](../packages/codegen-js/src
 
 **`$run` never reports a deadlock in a page**, because an event can come. It gives the function that closes the program, which cancels the entry. The program then no longer waits for its detached tasks, and nothing runs any more. A page that closes during a turn does all this at the end of the turn. After a stop, the loop no longer gives any turn: the error is in the console of the browser, and the display stays as it was.
 
+### 3.10 Functions of C
+
+A program that [calls C](foreign-code.md) starts with [the functions that reach it](../packages/codegen-js/src/foreign.rs), over `bun:ffi`. Each foreign function is written with its own name, and receives its arguments like any other:
+
+```js
+function split(value0, value1) {
+	const block1 = new DataView(new ArrayBuffer(8));
+	block1.setFloat64(0, value1.value, true);
+	const result = ($functions[2] ??= $link("modf", "f64", "f64", "ptr"))(value0, block1);
+	value1.value = block1.getFloat64(0, true);
+	return result;
+}
+```
+
+`$link` looks for the function at its first call. C gives and receives `null` for a missing pointer, so the calls convert it from and to `undefined`.
+
 ## 4. Presentation
 
 Each rewrite works on the JavaScript tree and keeps the order in which the calls and the checks run.

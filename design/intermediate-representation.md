@@ -74,6 +74,8 @@ A function that may fail also has an **error type**, written `throws` and a type
 
 An **async** function can wait, and let other [tasks](#35-tasks) run meanwhile: `async function load(id: Int53): String {`. Only an async function makes a call that waits.
 
+A **foreign** function has [a call of C](foreign-code.md) in place of its body, as in `function length(text: String): UInt64 foreign symbol strlen(text)`. It says how C receives each argument. A call of it is like any other: C can change what a `mut` parameter designates, and keeps nothing.
+
 A **local** has a name, a type and an [ownership mode](#ownership-modes). Ordinary declarations and handler bindings own their values. Source names gain `.1`, `.2` and so on when repeated in one function. Temporaries use `%0`, `%1` and so on. Each name is unique in its function.
 
 Parameters borrow by default. Write `mut values: Array<Int53>` for a parameter whose storage the call can change, and `own values: Array<Int53>` for one that takes ownership. An [indirect call](../conformance/ir/level-3/owned-argument.ir) carries the same mode in its signature, as in `Function<(own Array<Int53>): Void>`. The modes of the remaining parameters survive partial application. The [module interface](incremental-compilation.md#what-crosses-a-module-boundary) exposes these modes to callers. The choice of transfer at a particular call and the cleanup needed on each path belong to the calling body.
@@ -145,6 +147,8 @@ A **table** is a set or a map. Its item type is the element type for a set and t
 A **function type** describes a call after capture. Its parameters with their types, ownership modes and `followed` words, its result and its optional error type must match exactly on a store. Parameter names, defaults, source contracts and generic parameters have no IR representation. The checker specializes generic calls and supplies adapter functions when a conversion is needed.
 
 A **task type** must match exactly on a store too. A handle moves and is never copied. A task has no equality. It prints as `<Task>`, in another value only. An **observer** follows the same rules and prints as `<Subscription>`.
+
+A **pointer** is an [address in the memory of C](foreign-code.md), written `Pointer`. It is a scalar: a store copies it, and nothing destroys what it designates. It has an equality but no order, and prints as `<pointer>`, in another value only. A union that holds one has `None` as its only other alternative.
 
 A **source** can have several handles, which `source(path)` and `copy` make. It stands in a local, a parameter, a module value or a closure, beside the place that it follows, and is never a part of a record, a collection or a member. So a copy, a move or a comparison of a value never meets one. A source has no equality and is never printed.
 
@@ -551,7 +555,11 @@ The text form is the language of the tests, of the dumps and of the bug reports.
 ```
 program    = { "layout" number "=" type | "module" number ":" type } { "file" string | "entry" function_name | test | function }
 test       = "test" [ "only" | "skip" ] string function_name location
-function   = [ "async" ] "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ] block
+function   = [ "async" ] "function" function_name "(" [ parameter { "," parameter } ] ")" ":" type [ "throws" type ]
+             ( block | "foreign" foreign )
+foreign    = "symbol" identifier "(" [ passing { "," passing } ] ")" | ( "read" | "write" | "copy" | "text" ) "(" "value" { "," "value" } ")"
+           | "offset" "<" type ">" "(" "value" "," "value" ")"
+passing    = "value" | "address" | "items" | "text" | "code" function_name
 parameter  = [ mode | "mut" "shared" ] [ "followed" | "live" ] name ":" type
 mode       = "own" | "mut"
 block      = "{" { statement } "}"
@@ -630,7 +638,7 @@ record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
 field      = [ "state" ] field_name ":" type
 field_name = [ "#" ] identifier
-named_type = "Observer" | "Source" | "Float32" | "Float64" | "BigInt" | "Percentage" | "Boolean" | "String" | "Bytes"
+named_type = "Observer" | "Source" | "Pointer" | "Float32" | "Float64" | "BigInt" | "Percentage" | "Boolean" | "String" | "Bytes"
            | "None" | "Void" | "Never" | ( "Integer" | "WideInteger" ) "<" integer "," integer ">" | range name
 name       = identifier [ "." number ] | "%" ( identifier | number )
 function_name = identifier | "%" ( identifier | number )

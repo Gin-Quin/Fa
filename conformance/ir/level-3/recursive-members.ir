@@ -12,8 +12,8 @@
 -- prints: Tree.Leaf { name = "changed too", size = 1 }
 -- prints: false true
 file "main.fa"
-layout 0 = { size: Int53, name: String, left: Rec<1> | Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | None }
-layout 1 = Tree.Node({ name: String, size: Int53, below: Rec<1> | Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | None })
+layout 0 = { size: Int53, name: String, left: Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | Rec<1> | None }
+layout 1 = Tree.Node({ name: String, size: Int53, below: Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | Rec<1> | None })
 entry main
 
 function describe(tree: Tree.Big(Rec<0>) | Tree.Leaf({ name: String, size: Int53 }) | Rec<1>): Void {

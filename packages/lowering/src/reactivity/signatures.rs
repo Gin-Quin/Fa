@@ -32,7 +32,7 @@ impl<'a> Signatures<'a> {
 			is_needed: sources.changes_signatures(),
 			layouts: None,
 		};
-		// Only an unfolded definition has the order of the types that the functions use.
+		// Only the references of an unfolded definition lead to their own.
 		let references = sources.program.layouts.references();
 		let definitions = references.map(|reference| match &reference {
 			Type::Recursive(edge) => (edge.key(), reference.unfold().clone()),

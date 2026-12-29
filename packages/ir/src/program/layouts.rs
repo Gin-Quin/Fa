@@ -42,8 +42,12 @@ impl fmt::Debug for Recursive {
 }
 
 impl Layouts {
+	/// The definitions were written before the table existed, so only now is the order of their
+	/// unions known.
 	pub fn new(mut definitions: Vec<(u64, Type)>) -> Self {
 		definitions.sort_by_key(|&(key, _)| key);
+		let known = Self(definitions.clone().into());
+		(definitions.iter_mut()).for_each(|(_, definition)| definition.order(&known));
 		Self(definitions.into())
 	}
 
@@ -103,10 +107,14 @@ impl Recursive {
 		self.0.key
 	}
 
+	/// A reference written before its table has no definition yet: [`Layouts::new`] and
+	/// [`Type::attach`] order the unions again.
 	pub(super) fn kind(&self) -> Option<Kind<'_>> {
-		// During construction the unlinked layout has no type context.
-		// Union order is established again when attaching it.
-		match self.0.table.definition(self.key()) {
+		self.kind_in(&self.0.table)
+	}
+
+	fn kind_in<'t>(&self, table: &'t Layouts) -> Option<Kind<'t>> {
+		match table.definition(self.key()) {
 			Some(ty @ (Type::Record(_) | Type::Tagged(_) | Type::Array(..))) => ty.kind(),
 			_ => Some(Kind::Object),
 		}
@@ -221,7 +229,23 @@ impl Type {
 		holds(self, is_wanted, &mut Vec::new())
 	}
 
-	fn attach(&mut self, layouts: &Layouts) {
+	/// Orders the unions by the definitions of this table, which the references do not have yet.
+	fn order(&mut self, table: &Layouts) {
+		self.each_part(&mut |part| part.order(table));
+		if let Self::Union(items) = self {
+			items.sort_by(|a, b| a.kind_in(table).cmp(&b.kind_in(table)));
+		}
+	}
+
+	fn kind_in<'t>(&'t self, table: &'t Layouts) -> Option<Kind<'t>> {
+		match self {
+			Self::Recursive(edge) => edge.kind_in(table),
+			ty => ty.kind(),
+		}
+	}
+
+	/// Gives their definitions to the references, which were read before the table was complete.
+	pub(crate) fn attach(&mut self, layouts: &Layouts) {
 		if let Self::Recursive(edge) = self {
 			*self = layouts.reference(edge.key());
 			return;

@@ -123,6 +123,7 @@ impl<'text> Parser<'text> {
 					let name = self.function_name()?;
 					entry = Some(self.function_reference(name, "entry")?);
 					self.layouts = Layouts::new(std::mem::take(&mut layouts));
+					(modules.iter_mut()).for_each(|module: &mut Type| module.attach(&self.layouts));
 				}
 				"test" => {
 					let mode = if self.consume("skip") {

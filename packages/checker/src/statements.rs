@@ -65,6 +65,12 @@ pub fn function_body<'tree>(
 			statements_of(checker, body, statements, wants)
 		});
 	}
+	// `() => count += 1` gives no value.
+	let is_assignment = matches!(syntax::view(checker.tree, index), View::Assignment { .. });
+	let wants = match is_assignment && wants == Wants::Any {
+		true => Wants::Discard,
+		false => wants,
+	};
 	expression_block(checker, body, index, wants)
 }
 

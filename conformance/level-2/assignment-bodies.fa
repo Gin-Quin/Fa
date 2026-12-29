@@ -1,0 +1,28 @@
+-- An assignment can be the whole body of a function, which then gives nothing.
+type Counter = { count: Integer }
+
+mutable total = 0
+
+function add = (amount: Integer) => total += amount
+function reset = () => total = 0
+function grow = (counter: Counter) => counter.count += 1
+function each = (items: Array<Integer>, act: (item: Integer) => Void) => {
+	for item in items { act(item) }
+}
+
+function main = () mutates total => {
+	add(3)
+	add(4)
+	console.log(total)
+	reset()
+	mutable counter: Counter = { count = 1 }
+	grow(counter)
+	mutable last = 0
+	each([1, 2, 3], (item) => last = item)
+	each([1, 2, 3], (item) => total += item)
+	console.log(total, counter.count, last)
+}
+
+main()
+-- prints: 7
+-- prints: 6 2 3

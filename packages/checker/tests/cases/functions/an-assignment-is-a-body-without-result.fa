@@ -1,0 +1,8 @@
+mutable total = 0
+
+function add = (amount: Integer) => total += amount
+function give = (amount: Integer): Integer => total += amount -- error: E-DECL-9
+function change = (amount: Integer) => amount += 1 -- error: EFF006
+
+add(give(1))
+change(1)

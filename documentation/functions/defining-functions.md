@@ -71,6 +71,14 @@ function greet = (name: String) => {
 
 This way, the signature of a function with a non-trivial body always documents everything the function can do. Dropping the last value is a warning only when computing it has no effect, like `x + 1`: a block that ends with a call like `people.add(...)` drops its result silently.
 
+An assignment can be the whole body. It gives nothing:
+
+```fa
+state count = 0
+
+function increment = () => count += 1 -- returns `Void`, mutates `count`
+```
+
 A body made of an `if`, a `when` or a `do` is a single expression, even with blocks inside: the return type and the effects of the function follow the same inference rules.
 
 A function that calls itself, directly or through other functions, must declare its return type. Its effects follow the rules of any other function: they include what its calls to itself change.

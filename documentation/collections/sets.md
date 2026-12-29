@@ -144,7 +144,7 @@ The native target finds a value through a hash index. `includes` hashes the comp
 | `includes`, `add`, `delete` | constant on average |
 | iteration | linear in the capacity of the table |
 
-JavaScript finds a number or a text in constant time, as native code does for every value. It scans the stored values for an object, a tuple or a collection. `set.size` counts values. They have no positions. In the native design `set.capacity` counts how many values can fit before rebuilding. For now it [equals `set.size`](/collections/arrays#capacity-and-reservation) on every target.
+JavaScript finds a number or a text in constant time, as native code does for every value. It scans the stored values for an object, a tuple or a collection, and in a set that mixes `Integer` and `Int64`. `set.size` counts values. They have no positions. In the native design `set.capacity` counts how many values can fit before rebuilding. For now it [equals `set.size`](/collections/arrays#capacity-and-reservation) on every target.
 
 The [`GrowingSet`](/collections/growing-collections) design keeps values in stable slots so references can survive insertions.
 

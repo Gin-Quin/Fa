@@ -8,7 +8,7 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ### Tasks and long tables in components
 
-RESULTS
+Rust formatting and Clippy passed · 1,081 tests passed
 
 The owner questioned three limits that the last report gave as normal. Each one came from the implementation, so all three are gone.
 
@@ -18,7 +18,14 @@ The owner questioned three limits that the last report gave as normal. Each one 
 
 Older defects found on the way: a crash for a component with the name of its file, an internal error for a detached task with a lambda that changes a value, a native event handler that used a dangling address, and two false reports (`EFF003`, `W-DECL-2`).
 
-The random displays now start tasks from their rows, in one program out of two.
+Two reviews had twelve findings, corrected or now stated by the documentation. The main ones:
+
+- A task started by another task of a `mount` or `watch` block was lost: it read the number of its instance in a block that had ended.
+- In an expression with an `await`, a value of the component read before the wait differed from one engine to the other.
+- A `start do` block did not count as code that changes the values of a module, so a loop over such a value could read it after its change.
+- A component could not declare a function that starts itself, and four messages blamed a change where a wait was the problem.
+
+The random displays now start tasks from their rows, in one program out of two. The [programs of the test suite](../conformance/README.md) no longer depend on the speed of Bun: a loop that lasts 4 ms gives its turn, which changed the order of the tasks on a busy machine.
 
 ### Review of the displays and of the page
 

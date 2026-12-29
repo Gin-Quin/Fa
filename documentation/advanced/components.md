@@ -475,7 +475,7 @@ If this component is removed while it loads, `load` stops at its `await` and nev
 
 - **The tasks of a component take turns**, like [those that share module-level values](/advanced/concurrency#tasks-and-references). Each turn sees the current values, and an event handler can change them during any wait. So after an `await`, what the compiler knew about them is forgotten, and a loop over one of them can't wait in its body (`REF012`): loop over a copy.
 - **Arguments are read at the `start`.** In `start show(name)`, the task keeps the name of that moment. A function that names `name` itself reads the current one. An array or an object that can change needs a written copy: `start save(copy rows)` (`MEM004`).
-- **The variables of a handler are copied**, since the handler ends before its task. The task can't change them (`REF021`).
+- **The variables of a handler are copied**, the item of a loop included, since the handler ends before its task. The task can't change them (`REF021`), and can't use one that [can't be copied](/advanced/memory-management#copies-moves-unique-values-and-shared-handles) (`MEM003`).
 - **Errors are handled in the task**, as in any task that isn't kept.
 - **Cancelling happens at a wait.** A task that removes its own component goes on until its next `await`.
 

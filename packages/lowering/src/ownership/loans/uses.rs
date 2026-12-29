@@ -210,8 +210,9 @@ impl Walk<'_, '_> {
 						Operand::Copy(place) => vec![place],
 						_ => code.lent(input),
 					};
-					let act = match self.waits(statement) && code.is_converted(statement, position)
-					{
+					let in_copy = code.is_converted(statement, position)
+						|| callee.is_some_and(|callee| self.changes_copy(callee, position));
+					let act = match in_copy && self.waits(statement) {
 						true => Act::ChangeCopy,
 						false => Act::Change,
 					};

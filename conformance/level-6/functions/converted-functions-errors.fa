@@ -1,0 +1,37 @@
+-- A function used as a value can change a copy of its argument while it waits: its parameter has
+-- another type, or it gives the argument to such a parameter. A block would read the old value.
+type Counter = { label: String, state count: Integer }
+type Plain = { count: Integer }
+type Act = async (counter: Counter) mutates counter => Void
+type Actions = { act: Act }
+async function reset = (plain: Plain) mutates plain => {
+	plain.count = 0
+	await Task.yield()
+	plain.count = 5
+}
+async function apply = (counter: Counter, act: Act) mutates counter => { await act(counter) }
+async function apply_field = (counter: Counter, actions: Actions) mutates counter => {
+	await actions.act(counter)
+}
+async function apply_all = (counter: Counter, acts: Array<Act>) mutates counter => {
+	for act in acts { await act(counter) }
+}
+async function apply_any = <Item>(
+	item: Item
+	act: async (item: Item) mutates item => Void
+) mutates item => { await act(item) }
+async function start_it = (counter: Counter, act: Act) mutates counter => {
+	let task = start act(counter)
+	await task
+}
+async function run = () => {
+	mutable counter = Counter { label = "a", count = 1 }
+	watch { console.log("w {counter.count}") }
+	await apply(counter, reset)                                       -- error: REF013
+	await apply_field(counter, Actions { act = reset })               -- error: REF013
+	await apply_all(counter, [reset])                                 -- error: REF013
+	await apply_any<Counter>(counter, reset)                          -- error: REF013
+	await start_it(counter, reset)                                    -- error: REF013
+	await apply(counter, async (counter) => { await reset(counter) }) -- error: REF013
+}
+await run()

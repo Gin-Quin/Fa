@@ -157,6 +157,8 @@ pub(super) type Closure<'ir> = (FunctionId, &'ir [Operand]);
 pub(super) struct Code<'ir> {
 	pub program: &'ir Program,
 	pub function: &'ir fa_ir::Function,
+	/// Whether the program uses the function as a value.
+	pub is_value: bool,
 	pub flow: Flow<'ir>,
 	/// The functions that call each other with this one, when it can call itself.
 	pub cycle: Option<usize>,
@@ -186,6 +188,7 @@ impl<'ir> Code<'ir> {
 		let mut code = Self {
 			program,
 			function,
+			is_value: false,
 			conversions: Conversions::new(function, &flow),
 			flow,
 			cycle,

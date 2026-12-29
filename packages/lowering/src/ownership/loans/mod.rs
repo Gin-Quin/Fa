@@ -15,10 +15,11 @@ mod walk;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_checker::{Diagnostic, SourceMap, cycles};
-use fa_ir::{LocalId, ModuleId, Program, Reference};
+use fa_ir::{LocalId, ModuleId, Program, Reference, Value};
 
 use super::flow::Point;
 use super::notes::Site;
+use super::value;
 pub(crate) use code::Root;
 use code::{Code, Spot};
 use uses::Act;
@@ -100,6 +101,17 @@ struct Summary {
 	started: BTreeSet<LocalId>,
 }
 
+impl Summary {
+	/// The parts that it changes in a copy while it waits.
+	fn copies(&self) -> impl Iterator<Item = &Spot> {
+		let copies = self
+			.changes
+			.iter()
+			.filter(|(_, act)| **act == Act::ChangeCopy);
+		copies.map(|(spot, _)| spot)
+	}
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Problem {
 	/// The statement uses a place that a task changes, or changes a place that a task reads. It
@@ -172,6 +184,13 @@ pub(crate) fn check(
 	let mut codes: Vec<_> = functions
 		.map(|(function, cycle)| Code::new(program, function, cycle))
 		.collect();
+	for function in &program.functions {
+		for statement in function.body.all_statements() {
+			if let Some(Value::Closure(id, _)) = value(statement) {
+				codes[id.index()].is_value = true;
+			}
+		}
+	}
 	name_places(&mut codes, &order);
 	derived::name_sources(&mut codes, &order);
 	let derivations = derived::derivations(&codes);
@@ -197,11 +216,13 @@ pub(crate) fn check(
 			let (summary, found) = Walk::run((&codes, &derivations), function, &summaries);
 			refusals[function] = found;
 			let mut changed = Vec::new();
-			if summary.started != summaries[function].started {
-				// A function that is called through a value has callers that nothing lists.
+			let known = &summaries[function];
+			let is_same = summary.started == known.started && summary.copies().eq(known.copies());
+			if codes[function].is_value && !is_same {
+				// Nothing lists the callers of a function that is called through a value.
 				changed.extend(0..order.len());
 			}
-			if summary != summaries[function] {
+			if summary != *known {
 				summaries[function] = summary;
 				changed.extend(callers[function].iter().map(|&caller| ranks[caller]));
 			}

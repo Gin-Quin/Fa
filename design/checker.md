@@ -2022,6 +2022,7 @@ Two task types convert only when they are the same. A fresh task can also become
 | `CONC016` | A detached task that can fail |
 | `CONC017` | A detached task that would use a place, a reference or a requirement of its starter |
 | `CONC018` | A task that can last longer than a place that it uses |
+| `CONC020` | A blocking call that can wait, in a page, reported by the [lowering](lowering.md#blocking-calls-that-can-wait) |
 | `FN063` | An async function where the type says that calls don't wait |
 | `REF012` | A loop that waits over a module value that other tasks can change |
 | `REF013` | A use that conflicts with a pending task, or a module value lent to code that waits |

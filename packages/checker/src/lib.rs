@@ -84,6 +84,7 @@ pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
 pub use graph::cycles;
 pub use identity::identity;
 pub use memory::Memory;
+pub use syntax::exported_component;
 
 /// What the checker found in a syntax tree.
 #[derive(Clone, Debug)]

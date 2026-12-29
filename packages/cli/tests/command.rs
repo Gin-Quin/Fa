@@ -436,6 +436,18 @@ fn the_web_target_gives_a_page_and_its_script() {
 }
 
 #[test]
+fn a_file_alone_is_checked_for_a_page_when_it_starts_with_a_component() {
+	let wait = "use { sleep } = std.time\n\nsleep(1)\n";
+	let page = format!("use {{ sleep }} = std.time\n{PAGE}\nfunction wait = () => sleep(1)\n");
+	let folder = folder("alone", &[("wait.fa", wait), ("page.fa", &page)]);
+	assert_eq!(fa(&folder, &["check", "wait.fa"]), outcome(0, "", ""));
+	let checked = fa(&folder, &["check", "page.fa"]);
+	assert_eq!(checked.status, 1);
+	assert!(checked.errors.contains("page.fa:8:"), "{checked:?}");
+	assert!(checked.errors.contains("error[CONC020]"), "{checked:?}");
+}
+
+#[test]
 fn a_package_is_checked_for_the_first_target_that_it_names() {
 	let configuration = |targets| format!("export = {{ name = \"shop\"{targets} }}\n");
 	let files = [

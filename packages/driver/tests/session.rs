@@ -468,6 +468,38 @@ fn a_function_that_reads_more_refuses_the_block_of_an_unchanged_file() {
 }
 
 #[test]
+fn a_function_that_waits_refuses_the_call_of_an_unchanged_page() {
+	let load = "export async function = (): Integer => 1\n";
+	let files = [
+		("load.fa", load),
+		(
+			"show.fa",
+			"export async function = (): Integer => await folder.load()\n",
+		),
+		("main.fa", "console.log(folder.show())\n"),
+	];
+	let files = files.map(|(name, text)| (name.to_owned(), text.to_owned()));
+	let mut program = Program::of(files.into_iter());
+	let mut errors = |load: &str| {
+		program.write("load.fa", load);
+		let compilation = program.compile(Target::Web, true).unwrap();
+		compilation.rendered_diagnostics()
+	};
+	assert_eq!(errors(load), "");
+	let waiting = "use { sleep } = std.time
+
+export async function = (): Integer => {
+	await sleep(1)
+	1
+}
+";
+	let refusal = errors(waiting);
+	let expected = "main.fa:1:13: error[CONC020]: This call can wait (`show` → `load` → `sleep`)";
+	assert!(refusal.contains(expected), "{refusal}");
+	assert_eq!(errors(load), "");
+}
+
+#[test]
 fn an_unreadable_file_interrupts_a_build() {
 	let mut program = Program::conformance("private-helpers");
 	assert_eq!(program.run(), "1 21 3\n");

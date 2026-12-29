@@ -20,6 +20,7 @@ use fa_ir::{
 use fa_parallel::in_parallel;
 
 mod assembly;
+mod blocking;
 mod borrows;
 mod branches;
 mod closures;
@@ -83,6 +84,9 @@ pub fn lower_after(
 			let Placed { mut lowered, sites } = assembly.finish(program.declared);
 			ownership::check_loans(&lowered.program, &sites, source_map)?;
 			reactivity::check(&lowered.program, &sites)?;
+			if program.target == Target::Web {
+				blocking::check(&lowered.program, &sites)?;
+			}
 			assembly::drain(&mut lowered.program);
 			lowered.observe(&written);
 			return Ok(lowered);

@@ -573,11 +573,94 @@ export async function = (element: Element): Void => {
 	}
 }
 
+/// Each line that ends with a comment has one error, with these names on the way to the wait. The
+/// code of another function gives no name to a value of its file.
+const WAITS: &str = "use { sleep } = std.time
+
+async function save = (): Void => await sleep(1)
+async function next = (count: Integer): Integer => count + 1
+async function run = (callback: () => Void): Void => callback()
+async function twice = (callback: async () => Void): Void => {
+	await callback()
+	await callback()
+}
+function later = (): Void => { start save() }
+async function through = (): Void => later()
+async function both = (): Void => {
+	let first = start save()
+	await first
+}
+async function count = (limit: Integer): Void => {
+	if limit > 0 { await count(limit - 1) }
+}
+async function handler = (): (() => Void) => () => later()
+async function inside = (): Void => {
+	save() -- save sleep
+}
+type Counter = {
+	count: Integer
+
+	async function read = (self): Integer => {
+		await save()
+		self.count
+	}
+}
+mutable chosen: async () => Void = inside
+let counter = Counter { count = 1 }
+
+export async function = () => {
+	sleep(1) -- sleep
+	save() -- save sleep
+	console.log(next(1))
+	run(() => {})
+	run(() => later()) -- later save sleep
+	twice(async () => {}) -- twice callback
+	later()
+	through() -- through later save sleep
+	both() -- both save sleep
+	count(2)
+	handler()
+	inside()
+	console.log(counter.read()) -- read save sleep
+	chosen() -- 
+	await save()
+	start save()
+}
+";
+
 #[test]
-fn a_blocking_call_stops_the_page() {
+fn a_page_refuses_the_blocking_calls_that_can_wait() {
+	let lines = (1..).zip(WAITS.lines());
+	let expected: String = lines
+		.filter_map(|(line, text)| {
+			let (code, names) = text.split_once(" -- ")?;
+			let call = code.find("counter.").unwrap_or(code.len() - code.trim_start().len());
+			let way = match names {
+				"" => String::new(),
+				names => format!(" (`{}`)", names.replace(' ', "` → `")),
+			};
+			Some(format!(
+				"application/main.fa:{line}:{}: error[CONC020]: This call can wait{way}, and a page has no other thread: `await` it, or `start` a task\n",
+				call + 1,
+			))
+		})
+		.collect();
+	let files = [CONFIGURATION, ("application/main.fa", WAITS)];
+	assert_eq!(errors(&files, Target::Web), expected);
+	for target in [Target::Bun, Target::Native] {
+		assert!(compile(&files, target).1.program.is_some());
+	}
+}
+
+#[test]
+fn a_blocking_call_that_waits_by_an_unknown_function_stops_the_page() {
 	let main = "use { sleep } = std.time
 
-export function = () => sleep(1)
+type Action = { run: () => Void }
+
+async function run = (action: Action): Void => action.run()
+
+export function = () => run({ run = () => { start sleep(1) } })
 ";
 	let files = [CONFIGURATION, ("application/main.fa", main)];
 	let printed = output(&files, "");

@@ -536,6 +536,13 @@ Two uses conflict when the parts can be the same: two items, unless their indice
 
 The check says nothing where it does not know which function a value holds, such as one stored in an object. It enters each function at most 16 times for one block, so its cost is bounded by the code that the block reaches. A missed error does no harm: a run [never puts its own observer out of date](intermediate-representation.md#observers).
 
+### Blocking calls that can wait
+
+For the target `web`, a [check of the whole program](../packages/lowering/src/blocking.rs) refuses them (`CONC020`). It finds the shortest way from each function to `sleep`, through the calls and the tasks that it starts, since a blocking call [runs these tasks to their end](intermediate-representation.md#blocking-calls). The error gives the names on this way. A blocking call is no part of a longer way: it has its own error.
+
+- An async function called through a name can wait, because the check doesn't know which one it is. Whether a function can be called without `await` thus depends on its own code only.
+- A plain function given as an argument counts as called. The check says nothing of one that comes from an object or a variable. The page then stops when it has to wait.
+
 ## 6. Tests
 
 A test is a Fa program and the IR text expected for it, for one target. The program reports no diagnostic but the ones it announces, like `-- warning: W-DO-2` on a statement never reached. The harness also checks that every result passes the validator, on every program the checker accepts in its own cases and in the [conformance programs](../conformance/README.md).

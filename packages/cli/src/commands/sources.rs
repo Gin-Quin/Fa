@@ -50,6 +50,11 @@ fn compile(
 	Ok(result)
 }
 
+fn standalone(file: &str) -> Result<Project, Failure> {
+	Project::standalone(Path::new(file))
+		.map_err(|error| Failure::Message(format!("cannot read {file}: {error}")))
+}
+
 pub fn compile_file(
 	session: &mut Session,
 	file: &str,
@@ -63,10 +68,9 @@ pub fn compile_file(
 		let compilation = compile_member(session, &package, &relative, settings, default)?;
 		return Ok((compilation, package.config.timeout_ms));
 	}
-	let project = Project::standalone(path)
-		.map_err(|error| Failure::Message(format!("cannot read {file}: {error}")))?;
 	let checks = settings.overflow_checks.unwrap_or(default);
-	Ok((compile(session, project, settings.target, checks)?, 5000))
+	let compilation = compile(session, standalone(file)?, settings.target, checks)?;
+	Ok((compilation, 5000))
 }
 
 pub fn compile_member(
@@ -97,7 +101,11 @@ pub fn check(session: &mut Session, selection: Selection) -> Result<(), Failure>
 						let settings = settings(package.config.target);
 						compile_member(session, &package, &relative, settings, true)?
 					}
-					None => compile_file(session, &file, settings(Target::Web), true)?.0,
+					None => {
+						let project = standalone(&file)?;
+						let target = project.target_alone();
+						compile(session, project, target, true)?
+					}
 				};
 				failed = compilation.has_errors();
 			}

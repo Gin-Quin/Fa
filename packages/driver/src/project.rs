@@ -8,9 +8,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use fa_checker::{check_after, check_in_parts, identity};
+use fa_checker::{check_after, check_in_parts, exported_component, identity};
 use fa_codebase_parser::{Codebase, FileKind, Layout, Root, SourceFile};
-use fa_parser::ParsedFiles;
+use fa_parser::{ParsedFiles, parse};
 
 use crate::session::{Answer, Key, Known};
 use crate::{Compilation, InternalError, Options, Session, Target, Work, finish};
@@ -28,6 +28,15 @@ impl Project {
 		let (codebase, entry) = Codebase::scan_standalone(path)?;
 		let directory = path.parent().unwrap_or(Path::new(""));
 		Self::load(directory, codebase, entry)
+	}
+
+	/// The target of an entry without a configuration: a page for one that starts with a component.
+	pub fn target_alone(&self) -> Target {
+		let tree = parse(&self.sources[&self.entry]);
+		match exported_component(&tree, tree.root) {
+			Some(_) => Target::Web,
+			None => Target::Bun,
+		}
 	}
 
 	pub(crate) fn load(directory: &Path, codebase: Codebase, entry: usize) -> io::Result<Self> {

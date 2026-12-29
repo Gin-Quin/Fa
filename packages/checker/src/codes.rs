@@ -12,6 +12,8 @@ pub const DETACHED_ERRORS: &str = "CONC016";
 pub const DETACHED_LOAN: &str = "CONC017";
 /// A task could last longer than a place that it uses.
 pub const TASK_ESCAPE: &str = "CONC018";
+/// A call without `await` that can wait, where the thread of the program cannot.
+pub const BLOCKING_WAIT: &str = "CONC020";
 /// An async function where a call must not wait.
 pub const ASYNC_FUNCTION: &str = "FN063";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.

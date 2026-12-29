@@ -8,6 +8,12 @@ type Shape = Union {
 }
 function grow = (item: Fixed | Live) mutates item => { item.size += 1 }
 function total = (items: Array<Fixed | Live>): Integer => items.map((item) => item.size).sum()
+function growAll = (items: Array<Fixed | Live>) mutates items => {
+	for item in items { grow(item) }
+}
+function widenAll = (items: Array<Fixed | Live>) mutates items => {
+	for item in items { item.size += 1 }
+}
 async function run = () => {
 	mutable item: Fixed | Live = Live { kind = "live", size = 1 }
 	mutable items: Array<Fixed | Live> = [
@@ -20,9 +26,9 @@ async function run = () => {
 	await Task.yield()
 	item.size = 2
 	console.log("now {double}")
-	for each in items { grow(each) }
+	growAll(items)
 	await Task.yield()
-	for each in items { each.size += 1 }
+	widenAll(items)
 	await Task.yield()
 }
 await run()

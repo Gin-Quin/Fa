@@ -1,5 +1,6 @@
 -- A function used as a value changes its argument in place when its parameter has the same type: a
 -- block sees each step, through a parameter, a field, an item, a generic function or a task.
+-- A long loop would give a turn between two steps, so there is none here.
 type Counter = { label: String, state count: Integer }
 type Plain = { count: Integer }
 type Act = async (counter: Counter) mutates counter => Void
@@ -13,8 +14,8 @@ async function apply = (counter: Counter, act: Act) mutates counter => { await a
 async function apply_field = (counter: Counter, actions: Actions) mutates counter => {
 	await actions.act(counter)
 }
-async function apply_all = (counter: Counter, acts: Array<Act>) mutates counter => {
-	for act in acts { await act(counter) }
+async function apply_item = (counter: Counter, acts: Array<Act>) mutates counter => {
+	if acts.length > 0 { await acts[0](counter) }
 }
 async function apply_any = <Item>(
 	item: Item
@@ -29,7 +30,7 @@ async function run = () => {
 	watch { console.log("count {counter.count}") }
 	await apply(counter, same)
 	await apply_field(counter, Actions { act = same })
-	await apply_all(counter, [same])
+	await apply_item(counter, [same])
 	await apply_any<Counter>(counter, same)
 	await start_it(counter, same)
 	await apply(counter, async (counter) => { await same(counter) })

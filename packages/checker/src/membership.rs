@@ -116,16 +116,19 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let item_type = item.value_type();
-		if self.types.accepts(element, item_type) {
-			Some((array, self.record_store(body, item, element)?))
+		let (array, item) = if self.types.accepts(element, item_type) {
+			(array, self.record_store(body, item, element)?)
 		} else if self.types.accepts(item_type, element)
 			&& self.types.changes_records(element, item_type)
 		{
 			let target = self.types.array_with_storage(item_type, id.storage);
-			Some((self.record_store(body, array, target)?, item))
+			(self.record_store(body, array, target)?, item)
 		} else {
-			Some((array, item))
-		}
+			(array, item)
+		};
+		self.check_borrowed_input(body, &array);
+		self.check_borrowed_input(body, &item);
+		Some((array, item))
 	}
 
 	pub fn search_array(

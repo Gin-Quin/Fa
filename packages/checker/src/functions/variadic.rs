@@ -94,7 +94,8 @@ impl<'tree> Checker<'tree> {
 		mut bindings: Option<&mut Vec<Statement>>,
 	) -> Option<Value> {
 		let item = self.types.array_item(array)?;
-		if !mutable && !self.types.may_have_places(item) {
+		let is_unique = self.types.ownership(item) == Category::Unique;
+		if !mutable && !is_unique && !self.types.may_have_places(item) {
 			return self.array_literal(body, tail, span, Wants::Type(array));
 		}
 		let mut values = Vec::<VariadicItem>::new();
@@ -134,7 +135,7 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
-				if !mutable && self.types.ownership(item) == Category::Unique {
+				if !mutable && is_unique {
 					self.error(
 						codes::UNIQUE_COPY,
 						"Spreading this collection would copy a resource",

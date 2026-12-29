@@ -67,6 +67,17 @@ impl Checker<'_> {
 				"This expression would copy a resource for a borrow. Borrow its place directly or create a fresh value in each branch",
 				expr.span,
 			);
+		} else if let Some((_, stored)) = value.stored
+			&& self.types.ownership(stored) == Category::Unique
+		{
+			self.error(
+				codes::UNIQUE_COPY,
+				format!(
+					"The value would be copied here into another type, but {} owns a resource. Use it with its own type",
+					self.describe(stored)
+				),
+				expr.span,
+			);
 		} else if self.omits_resource(expr) {
 			self.error(
 				codes::UNIQUE_COPY,

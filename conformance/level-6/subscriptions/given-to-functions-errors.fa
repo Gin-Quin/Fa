@@ -1,0 +1,8 @@
+-- A subscription has one owner: a function can't keep nor give back one that it borrows.
+function keep = (...blocks: Subscription) mutates kept => {
+	for block in blocks { kept.push(block) } -- error: MEM002
+}
+function first = (...blocks: Subscription): Subscription? => {
+	if blocks.length > 0 { blocks[0] } else { none } -- error: MEM002
+}
+mutable kept: Array<Subscription> = []

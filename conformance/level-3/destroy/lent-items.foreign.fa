@@ -1,0 +1,31 @@
+-- A variadic parameter borrows its arguments as any other one: only the values made for the call end
+-- with it. One made for a parameter of a wider type does too.
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+type One = { kind: "one", ticket: Ticket }
+type Any = One | { kind: "none", reason: String }
+function make = (value: Integer): One => One { kind = "one", ticket = Ticket { value } }
+function read = (any: Any): Integer => if any.kind == "one" { any.ticket.value } else { 0 }
+function read_all = (...list: Any): Integer => list.map((any) => read(any)).sum()
+function sum = (...tickets: Ticket): Integer => tickets.map((ticket) => ticket.value).sum()
+function run = () => {
+	let first = Ticket { value = 1 }
+	let any: Any = make(2)
+	console.log(sum(first, Ticket { value = 3 }))
+	console.log(sum(first))
+	console.log(read(make(4)))
+	console.log(read_all(any, make(5)))
+	console.log(read(any))
+	console.log("end")
+}
+run()
+-- prints: 4
+-- prints: drop 3
+-- prints: 1
+-- prints: 4
+-- prints: drop 4
+-- prints: 7
+-- prints: drop 5
+-- prints: 2
+-- prints: end
+-- prints: drop 2
+-- prints: drop 1

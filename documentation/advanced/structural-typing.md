@@ -234,6 +234,8 @@ grow(circle) -- error, the place stores a `Circle`
 grow(shape)
 ```
 
+A function that only reads the union accepts both. An object that owns a resource, a task or a `Subscription` has no copy, so it can't be converted for the call, nor compared with a value of the union (`MEM003`). Declare its place with the type of the union.
+
 ## Structural constraints
 
 A [generic constraint](/types/generics#constraints) can describe a shape that any type with the required fields satisfies.

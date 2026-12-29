@@ -1,0 +1,22 @@
+-- An argument is borrowed, but a parameter of another type receives a copy: a value that owns a
+-- resource has none. The same holds for the operands of a comparison.
+type Ticket = { value: Integer, function destroy = (self) => console.log("drop {self.value}") }
+type One = { kind: "one", ticket: Ticket }
+type Any = One | { kind: "none", reason: String }
+function read = (any: Any): Integer => if any.kind == "one" { any.ticket.value } else { 0 }
+function read_optional = (any: Any?): Integer => if any is not none { read(any) } else { 0 }
+function read_list = (list: Array<Any>): Integer => list.map((any) => read(any)).sum()
+function read_all = (...list: Any): Integer => list.map((any) => read(any)).sum()
+let one = One { kind = "one", ticket = Ticket { value = 1 } }
+let any: Any = One { kind = "one", ticket = Ticket { value = 2 } }
+let ones = [One { kind = "one", ticket = Ticket { value = 3 } }]
+let list: Array<Any> = [One { kind = "one", ticket = Ticket { value = 4 } }]
+console.log(read(one))                       -- error: MEM003
+console.log(read(ones[0]))                   -- error: MEM003
+console.log(read_optional(one))              -- error: MEM003
+console.log(read_list(ones))                 -- error: MEM003
+console.log(read_all(any, one))              -- error: MEM003
+console.log(one == any)                      -- error: MEM003
+console.log(list.includes(one))              -- error: MEM003
+console.log(ones.includes(any))              -- error: MEM003
+for item in ones { console.log(read(item)) } -- error: MEM003

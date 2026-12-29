@@ -1923,7 +1923,7 @@ A declaration that reaches itself reserves its identity, completes it, and must 
 
 `Types::ownership` classifies a type once for the checker and the lowering. A type with a [destructor](../conformance/level-3/destroy/signature.foreign.fa) anywhere inside is unique. A collection, a recursive type and an open error are structures. Everything else is ordinary. The checker refuses what the type alone decides, such as a generic body that copies a unique `T` or an error that carries one (`MEM005`). The [ownership pass](lowering.md#5-ownership) decides moves and required copies, because they depend on the last use.
 
-A conditional can give a resource of which its reader sees only some fields. The lowering [keeps the complete owner](lowering.md#5-ownership) as long as the borrow. The [checker](../packages/checker/src/access/inputs.rs) refuses the two cases where this is impossible (`MEM003`): a branch that selects a resource from a place, and one whose narrower owner would leave resources behind.
+A conditional can give a resource of which its reader sees only some fields. The lowering [keeps the complete owner](lowering.md#5-ownership) as long as the borrow. The [checker](../packages/checker/src/access/inputs.rs) refuses the cases where this is impossible (`MEM003`): a branch that selects a resource from a place, one whose narrower owner would leave resources behind, and a place that [the call or the comparison converts](../conformance/level-3/destroy/converted-errors.foreign.fa) to another union of objects.
 
 ### Diagnostics of level 3
 

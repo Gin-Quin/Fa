@@ -195,6 +195,7 @@ impl<'tree> Checker<'tree> {
 				.into_iter()
 				.map(|value| self.record_store(body, value, target))
 				.collect::<Option<_>>()?;
+			(values.iter()).for_each(|value| self.check_borrowed_input(body, value));
 		}
 		let literal = match (&values[..], operators) {
 			([left, right], [ComparisonOperator::Equal | ComparisonOperator::NotEqual]) => {

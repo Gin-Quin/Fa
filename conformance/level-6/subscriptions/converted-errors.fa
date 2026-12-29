@@ -1,0 +1,9 @@
+-- A value that holds a subscription can't be given to a parameter of another type: the call would
+-- need a copy, and moving the value would stop its blocks.
+type Panel = { kind: "panel", blocks: Array<Subscription> }
+type Any = Panel | { kind: "text", text: String }
+function show = (any: Any): String => {
+	if any.kind == "panel" { "panel {any.blocks.length}" } else { any.text }
+}
+let panel = Panel { kind = "panel", blocks = [watch { console.log("on") }] }
+console.log(show(panel)) -- error: MEM003

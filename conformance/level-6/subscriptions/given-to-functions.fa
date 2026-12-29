@@ -1,0 +1,43 @@
+-- A function borrows the subscriptions that it receives, one by one or in a variadic parameter: the
+-- blocks run until the end of the caller. One made for the call stops with it.
+state count = 0
+function begin = (name: String): Subscription => watch {
+	console.log("{name} {count}")
+
+	() => console.log("off {name}")
+}
+function show = (_block: Subscription, other: Subscription?) => {
+	console.log("one", other is not none)
+}
+function show_all = (...blocks: Subscription) => console.log("all {blocks.length}")
+function show_lists = (...lists: Array<Subscription>) => console.log("lists {lists.length}")
+function show_optionals = (...blocks: Subscription?) => console.log("optionals {blocks.length}")
+async function run = () mutates count => {
+	let kept = begin("kept")
+	let several = [begin("listed")]
+	show(kept, kept)
+	show_all(kept, begin("made"))
+	show_all(kept, kept)
+	show_lists(several, several)
+	show_optionals(kept, none)
+	count = 1
+	await Task.yield()
+	console.log("end")
+}
+await run()
+-- prints: kept 0
+-- prints: listed 0
+-- prints: one true
+-- prints: made 0
+-- prints: all 2
+-- prints: off made
+-- prints: all 2
+-- prints: lists 2
+-- prints: optionals 2
+-- prints: off kept
+-- prints: kept 1
+-- prints: off listed
+-- prints: listed 1
+-- prints: end
+-- prints: off listed
+-- prints: off kept

@@ -12,7 +12,7 @@ use crate::checked::{
 	Callee, Expression, ExpressionKind, FunctionId, FunctionType, LocalId, Statement, Type,
 };
 use crate::codes;
-use crate::components::Instance;
+use crate::components::{Instance, Rendering};
 use crate::contracts::Contract;
 use crate::identity::identity;
 use crate::scopes::{Body, LocalKind, ReturnRule};
@@ -28,8 +28,11 @@ impl<'tree> Checker<'tree> {
 		}
 		let declared = &self.declared_types[instance.component];
 		let (name, scope, value) = (declared.name, declared.scope, declared.value());
-		let renderer = instance.renderer;
-		let renderer = renderer.map(|position| self.components.renderers[position].name);
+		let renderer = match instance.rendering {
+			Rendering::Checked => None,
+			Rendering::Value(renderer) => Some(self.components.renderers[renderer].name),
+			Rendering::Display => self.components.display.map(|renderer| renderer.name),
+		};
 		let arguments = identity(("instance", renderer));
 		let function = self.functions.len();
 		let entry = self.in_scope(scope, |checker| FunctionEntry {
@@ -58,7 +61,8 @@ impl<'tree> Checker<'tree> {
 		function
 	}
 
-	/// It receives the element. What it changes is known from its body.
+	/// It receives the element, or the number of an instance on the display. What it changes is known
+	/// from its body.
 	pub(super) fn instance_signature(
 		&mut self,
 		instance: Instance,
@@ -66,13 +70,15 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Signature<'tree>, ResultState)> {
 		let span = self.declared_types[instance.component].name.span();
 		let element = self.resolved(instance.component, span)?;
-		let result = match instance.renderer {
-			Some(renderer) => self.renderer_output(renderer)?,
-			None => Type::Void,
+		let (given, result) = match instance.rendering {
+			Rendering::Checked => (element, Type::Void),
+			Rendering::Value(renderer) => (element, self.renderer_output(renderer)?),
+			Rendering::Display => (Type::Integer(self.integer()), Type::Void),
 		};
 		let mut start = Body::new(ReturnRule::Component);
+		start.is_async = instance.rendering == Rendering::Display;
 		start
-			.declare("_", span, LocalKind::Parameter, Some(element))
+			.declare("_", span, LocalKind::Parameter, Some(given))
 			.ok()?;
 		start.declared_errors = Some(Type::Never);
 		start.access.parameters = 1;
@@ -99,7 +105,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<BlockValue> {
 		let value = self.declared_types[instance.component].value();
 		let statements = syntax::component(self.tree, value)?;
-		if instance.renderer.is_none() {
+		if instance.rendering == Rendering::Checked {
 			self.check_property_defaults(instance.component)?;
 		}
 		let renders = |&&index: &&usize| matches!(syntax::view(self.tree, index), View::Render(_));
@@ -110,53 +116,60 @@ impl<'tree> Checker<'tree> {
 			self.error(codes::COMPONENT_STATEMENT, message, self.span(second));
 			return None;
 		}
-		let Some(render) = render else {
+		let tree = render.map(|render| match syntax::view(self.tree, render) {
+			View::Render(tree) => tree,
+			_ => unreachable!("the statement is a `render` block"),
+		});
+		if instance.rendering == Rendering::Display {
+			return self.displayed(body, instance.component, statements, tree);
+		}
+		let Some(tree) = tree else {
 			return self.primitive_body(body, instance, statements);
 		};
 		self.with_declarations(body, statements, |checker, body| {
-			let mut block = checker.instance_declarations(body, statements)?;
-			let View::Render(tree) = syntax::view(checker.tree, render) else {
-				unreachable!("the statement is a `render` block")
-			};
+			let mut block = checker.instance_declarations(body, instance, statements)?;
 			let element = checker.element()?;
 			let mut tree = checker.tree_value(body, tree, element)?;
-			if let Some(renderer) = instance.renderer {
+			if let Rendering::Value(renderer) = instance.rendering {
 				tree = checker.rendered(body, tree, renderer)?;
 			}
 			let tree = tree.into_block();
 			block.effects = block.effects.then(tree.effects);
 			block.block.statements.extend(tree.block.statements);
-			match instance.renderer {
-				Some(_) => block.block.result = tree.block.result,
-				None => {
-					let result = tree.block.result.into_iter();
-					let result = result.map(|value| Statement::Expression(*value));
-					block.block.statements.extend(result);
-				}
+			if let Rendering::Value(_) = instance.rendering {
+				block.block.result = tree.block.result;
+				block.value_type = tree.value_type;
+			} else {
+				let result = tree.block.result.into_iter();
+				let result = result.map(|value| Statement::Expression(*value));
+				block.block.statements.extend(result);
+				block.value_type = Type::Void;
 			}
-			block.value_type = match instance.renderer {
-				Some(_) => tree.value_type,
-				None => Type::Void,
-			};
 			Some(block)
 		})
 	}
 
 	/// The one expression of a `render` block.
 	fn tree_value(&mut self, body: &mut Body<'tree>, tree: usize, element: Type) -> Option<Value> {
+		self.tree_expression(tree)?;
+		let block = statements::block(self, body, tree, Wants::Type(element))?;
+		Some(block.into_value(self.span(tree)))
+	}
+
+	pub(crate) fn tree_expression(&mut self, tree: usize) -> Option<usize> {
 		let span = self.span(tree);
 		let is_one = match syntax::view(self.tree, tree) {
-			View::Block([only]) => !syntax::is_statement(self.tree, *only),
-			View::Block(_) => false,
-			_ => true,
+			View::Block([only]) => {
+				Some(*only).filter(|&only| !syntax::is_statement(self.tree, only))
+			}
+			View::Block(_) => None,
+			_ => Some(tree),
 		};
-		if !is_one {
+		if is_one.is_none() {
 			let message = "A `render` block holds one expression, the element of the component: declare the values and the functions above it";
 			self.error(codes::COMPONENT_STATEMENT, message, span);
-			return None;
 		}
-		let block = statements::block(self, body, tree, Wants::Type(element))?;
-		Some(block.into_value(span))
+		is_one
 	}
 
 	/// The declarations in the order where they run. A function can be named anywhere in the
@@ -209,19 +222,26 @@ impl<'tree> Checker<'tree> {
 		names.map(|name| self.text(name)).collect()
 	}
 
-	fn instance_declarations(
+	pub(crate) fn instance_declarations(
 		&mut self,
 		body: &mut Body<'tree>,
+		instance: Instance,
 		statements: &'tree [usize],
 	) -> Option<BlockValue> {
 		let mut block = BlockValue::empty();
 		let mut is_valid = true;
 		let mut properties = 0;
+		let mut mounts = Vec::new();
 		for index in self.ordered_declarations(statements) {
 			is_valid &= match syntax::view(self.tree, index) {
 				View::Render(_) => true,
 				View::Property { name, .. } => {
-					let property = self.property_statement(body, properties, name);
+					let property = self.property_statement(
+						body,
+						instance,
+						(properties, name),
+						|_, _, value| Some(value),
+					);
 					properties += 1;
 					let is_known = property.is_some();
 					block.block.statements.extend(property);
@@ -234,8 +254,8 @@ impl<'tree> Checker<'tree> {
 				| View::Watch
 				| View::Later(..) => statements::run(self, body, index, &mut block),
 				View::Mount => {
-					self.later(syntax::later("a `mount` block", 6), self.span(index));
-					false
+					mounts.push(index);
+					true
 				}
 				_ => {
 					let message = "A component only holds declarations: put this statement in a function, a `watch` block or a `mount` block";
@@ -245,7 +265,35 @@ impl<'tree> Checker<'tree> {
 			};
 		}
 		self.declare_instances(body, &mut block.block.statements)?;
+		if is_valid && instance.rendering == Rendering::Checked {
+			for index in mounts {
+				self.mount(body, index, &mut block)?;
+			}
+		}
 		is_valid.then_some(block)
+	}
+
+	/// Runs a `mount` block. Its cleanup function is that of a `watch` block that reads nothing.
+	pub(crate) fn mount(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		block: &mut BlockValue,
+	) -> Option<()> {
+		let span = self.span(index);
+		let run = self.block_run(body, index, span, true)?;
+		let cleanup = body.temporary(span, run.value_type())?;
+		block.push(Statement::Declare {
+			local: cleanup,
+			value: run.expression,
+		});
+		let watch = self.written_watch(body, span, &mut |checker, body, outer| {
+			let mut cleanup = checker.captured(body, outer, cleanup, span)?;
+			cleanup.expression.wrap(ExpressionKind::Copy);
+			Some(cleanup.into_block())
+		})?;
+		block.push(watch);
+		Some(())
 	}
 
 	/// The functions that this code names.
@@ -278,28 +326,36 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// A property is a derived value, which the element computes.
-	fn property_statement(
+	/// A property is a derived value, which the element computes. `kept` gives what the
+	/// instance keeps of it.
+	pub(crate) fn property_statement(
 		&mut self,
 		body: &mut Body<'tree>,
-		position: usize,
-		name: Name,
+		instance: Instance,
+		(position, name): (usize, Name),
+		kept: impl FnOnce(&mut Self, &mut Body<'tree>, Value) -> Option<Value>,
 	) -> Option<Statement> {
 		let source = LocalId(0);
 		let span = name.span();
 		let mut compute = Body::new(ReturnRule::Derived);
-		let element = self.environment(&mut compute, body, source)?;
-		compute.mark_read(element);
-		let element = self.local_value(&mut compute, element, span)?;
+		let given = self.environment(&mut compute, body, source)?;
+		let given = self.local_value(&mut compute, given, span)?;
+		let source = Value::new(ExpressionKind::Local(source), given.value_type(), span);
+		let element = match instance.rendering {
+			Rendering::Display => {
+				self.displayed_element(&mut compute, instance.component, given)?
+			}
+			_ => given,
+		};
 		let Type::Object(id) = element.value_type() else {
 			return None;
 		};
 		let property = self.field_at(element, id, position, span);
 		let value = self.read_property(&mut compute, property)?;
+		let value = kept(self, &mut compute, value)?;
 		let ty = value.value_type();
 		let checked = checked_body(compute, value.into_block().block)?;
 		let function = self.generated_function("property", span, 0, ty, checked);
-		let source = Value::new(ExpressionKind::Local(source), Type::Object(id), span);
 		let compute = Expression {
 			kind: ExpressionKind::Closure(function, vec![source.expression]),
 			value_type: self.add_signature(FunctionType::of_block(ty)),
@@ -318,11 +374,16 @@ impl<'tree> Checker<'tree> {
 		&mut self,
 		body: &mut Body<'tree>,
 		element: Value,
-		instance: Instance,
+		component: usize,
+		renderer: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
+		let instance = Instance {
+			component,
+			rendering: Rendering::Value(renderer),
+		};
 		let function = FunctionId(self.instance_function(instance) as u32);
-		let output = self.renderer_output(instance.renderer?)?;
+		let output = self.renderer_output(renderer)?;
 		let callee: Callee = self.record_call(function, span)?;
 		self.events_run(body, &[], span)?;
 		let effects = element.effects;

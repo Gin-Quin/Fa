@@ -16,7 +16,7 @@ use crate::values::{Effects, Value};
 
 const AN_EFFECT: Effects = Effects::effect(false, true);
 
-pub(super) fn call(
+pub(crate) fn call(
 	builtin: Builtin,
 	arguments: Vec<Expression>,
 	ty: Type,

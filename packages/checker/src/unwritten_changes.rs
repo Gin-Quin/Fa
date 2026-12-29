@@ -23,7 +23,7 @@ struct Unwritten<'tree> {
 	/// The values that only their file can name.
 	private: HashSet<&'tree str>,
 	components: HashSet<&'tree str>,
-	/// What runs event handlers: `@render`, and the properties that hold a function.
+	/// What runs event handlers: `@render` and its like, and the properties that hold a function.
 	handlers: HashSet<&'tree str>,
 	/// The names of the types that hold a function.
 	functions: HashSet<&'tree str>,
@@ -85,7 +85,7 @@ impl<'tree> Unwritten<'tree> {
 		let mut found = Self {
 			private: HashSet::default(),
 			components: HashSet::default(),
-			handlers: HashSet::from_iter([syntax::RENDER]),
+			handlers: syntax::RENDERERS.into_iter().collect(),
 			functions: function_types(tree, &text),
 		};
 		let files = (0..tree.nodes.len()).map(|index| syntax::module(tree, index));

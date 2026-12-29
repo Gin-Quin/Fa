@@ -1,0 +1,250 @@
+---
+The instances of the components on the display. Each one has a number, which is also that of its
+element when it is a primitive. Only the compiler calls these functions.
+---
+use { Element } = std.ui
+
+mutable count = 0
+mutable tasks: Map<Integer, Task<Void>> = []
+
+-- the children of each instance, for the code and for the `watch` blocks
+mutable known: Map<Integer, Array<Integer>> = []
+state children: Map<Integer, Array<Integer>> = []
+
+-- what tells an instance apart from the other children of its parent
+mutable keys: Map<Integer, String> = []
+
+-- the function that ends each primitive
+mutable primitives: Map<Integer, (element: Integer) => Void> = []
+
+-- the elements that each primitive holds, and all of them
+mutable placed: Map<Integer, Array<Integer>> = []
+mutable inserted: Set<Integer> = []
+
+-- the elements to destroy once the last one, which holds the others, is removed
+mutable ended: Map<Integer, Array<Integer>> = []
+
+export namespace = {
+	function register = (id: Integer, destroy: (element: Integer) => Void) mutates primitives => {
+		primitives[id] = destroy
+	}
+
+	---
+	Runs the code of a new instance, until it only has to wait for its end.
+	---
+	function begin = (id: Integer, task: Task<Void>) mutates tasks => {
+		@begin(task)
+		tasks[id] = task
+	}
+
+	---
+	Runs when the task of an instance ends.
+	---
+	function forget = (id: Integer) mutates children => {
+		children.delete(id)
+	}
+
+	---
+	The end of a primitive whose renderer has nothing to do then.
+	---
+	function nothing = (_element: Integer) => {}
+
+	---
+	Gives these children to an instance: those that it already has with the same keys stay.
+	---
+	function sync = (parent: Integer, elements: Array<Element>)
+		mutates count, tasks, known, children, keys, primitives, placed, inserted, ended =>
+	{
+		let previous = known.take(parent) ?? []
+		mutable current: Map<String, Integer> = []
+		for child in previous { current[keys.get(child) ?? ""] = child }
+		let wanted = distinct(elements.map((element) => @key(element)))
+		let kept = Set.from(wanted)
+		for child in previous {
+			if (keys.get(child) ?? "") is not in kept { end(child) }
+		}
+		mutable next: Array<Integer> = []
+		for element, index in elements {
+			let key = wanted.get(index) ?? ""
+			let child = current.get(key)
+			if child != none {
+				@update(element, child)
+				next.push(child)
+			} else {
+				count += 1
+				let created = count
+				keys[created] = key
+				@create(element, created)
+				next.push(created)
+			}
+		}
+		if next != previous { children[parent] = copy next }
+		known[parent] = next
+	}
+
+	---
+	Puts the elements of the children of a primitive in this one, and moves as few of them as possible.
+	---
+	function place = (
+		parent: Integer
+		insert: (element: Integer, child: Integer, before: Integer?) => Void
+		remove: (element: Integer, child: Integer) => Void
+	) mutates primitives, placed, inserted, ended => {
+		mutable elements: Array<Integer> = []
+		use nested = children.get(parent)
+		if nested != none {
+			for child in nested {
+				let element = elementOf(child)
+				if element != none { elements.push(element) }
+			}
+		}
+		let previous = placed.take(parent) ?? []
+		let fixed = stable(elements, previous)
+		mutable passed = 0
+		for child in elements {
+			let next = fixed.get(passed)
+			if child == next {
+				passed += 1
+			} else {
+				insert(parent, child, next)
+				inserted.add(child)
+			}
+		}
+		let wanted = Set.from(elements)
+		for child in previous {
+			if child is not in wanted {
+				remove(parent, child)
+				destroy(ended.take(child) ?? [])
+			}
+		}
+		placed[parent] = elements
+	}
+
+	---
+	Displays an element until the task ends. `show` receives the number of its primitive, then that of
+	each other one that takes its place.
+	---
+	async function run = (element: Element, show: (element: Integer) => Void): Void
+		mutates count, tasks, known, children, keys, primitives, placed, inserted, ended =>
+	{
+		count += 1
+		let display = count
+		watch {
+			() => {
+				mutable part: Array<Integer> = []
+				close(display, part)
+				forget(display)
+				destroy(part)
+			}
+		}
+		sync(display, [element])
+		watch {
+			place(display, (_display, element, _next) => show(element), (_display, _element) => {})
+		}
+		await @park()
+	}
+}
+
+---
+The same key names several elements when one is placed twice.
+---
+function distinct = (keys: Array<String>): Array<String> => {
+	mutable times: Map<String, Integer> = []
+	keys.map((key) => do {
+		let time = times.get(key) ?? 0
+		times[key] = time + 1
+		"{time} {key}"
+	})
+}
+
+---
+The element of a primitive, or that of the primitive that a component gives.
+---
+function elementOf = (id: Integer): Integer? => {
+	if primitives.includes(id) { return id }
+	let child = children.get(id)?.get(0)
+	if child != none { elementOf(child) } else { none }
+}
+
+---
+Ends an instance. Its elements stay until the one that holds them is removed.
+---
+function end = (id: Integer)
+	mutates tasks, known, keys, primitives, placed, inserted, ended =>
+{
+	mutable part: Array<Integer> = []
+	close(id, part)
+	let last = part.get(part.length - 1)
+	if last != none and last is in inserted {
+		ended[last] = part
+	} else {
+		destroy(part)
+	}
+}
+
+---
+Ends the children of an instance, then its task. Gives the elements to destroy, in order.
+---
+function close = (id: Integer, part: Array<Integer>): Void
+	mutates part, tasks, known, keys, placed, ended =>
+{
+	for child in placed.take(id) ?? [] {
+		for element in ended.take(child) ?? [] { part.push(element) }
+	}
+	for child in known.take(id) ?? [] { close(child, part) }
+	tasks.delete(id)
+	keys.delete(id)
+	if primitives.includes(id) { part.push(id) }
+}
+
+function destroy = (part: Array<Integer>) mutates primitives, inserted => {
+	for element in part {
+		inserted.delete(element)
+		let end = primitives.take(element)
+		if end != none { end(element) }
+	}
+}
+
+type End = { element: Integer, position: Integer }
+
+---
+The elements that keep their place: the longest list of those whose order did not change.
+---
+function stable = (elements: Array<Integer>, previous: Array<Integer>): Array<Integer> => {
+	mutable positions: Map<Integer, Integer> = []
+	for element, position in previous { positions[element] = position }
+	-- the last element of the best list of each length, and the element before each one
+	mutable ends: Array<End> = []
+	mutable before: Map<Integer, Integer> = []
+	for element in elements {
+		let position = positions.get(element)
+		if position != none {
+			let length = rank(ends, position)
+			let shorter = ends.get(length - 1)
+			if shorter != none and length > 0 { before[element] = shorter.element }
+			let end = End { element, position }
+			if length < ends.length { ends[length] = end } else { ends.push(end) }
+		}
+	}
+	mutable found: Array<Integer> = []
+	mutable last = ends.get(ends.length - 1)?.element
+	while last != none {
+		found.push(last)
+		last = before.get(last)
+	}
+	found.reverse()
+}
+
+---
+The number of lists whose last position is before this one.
+---
+function rank = (ends: Array<End>, position: Integer): Integer<min = 0> => {
+	mutable low: Integer<min = 0> = 0
+	mutable high = ends.length
+	while low < high {
+		let middle = low + (high - low) // 2
+		let end = ends.get(middle)
+		if end != none and end.position < position { low = middle + 1 } else { high = middle }
+	}
+	low
+}

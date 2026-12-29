@@ -23,6 +23,9 @@ use crate::syntax::{self, View};
 mod paths;
 pub(crate) use paths::Reference;
 
+/// The file of the standard library that manages the instances on the display.
+pub(crate) const DISPLAY_MANAGER: &str = "ui/Element.display";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Symbol {
 	Declaration(Name),
@@ -318,6 +321,34 @@ impl<'tree> Modules<'tree> {
 		let folder = self.codebase.files[file].folder;
 		let name = &self.codebase.folders[folder.index()].name;
 		(is_renderer(self.codebase, file) && !name.is_empty()).then_some((name, folder))
+	}
+
+	/// Whether a scope is a part of what displays the components: the files of the renderer, and the
+	/// one of the library that manages the instances.
+	pub(crate) fn displays(&self, scope: usize, renderer: &Renderer) -> bool {
+		let file = &self.codebase.files[self.loaded[self.file_of(scope)]];
+		let implements = file.kind == FileKind::Implementation;
+		let suffix = file.name.split_once('.').map(|(_, suffix)| suffix);
+		file.folder == renderer.folder
+			|| implements && suffix == Some(renderer.name)
+			|| implements && file.module == DISPLAY_MANAGER
+	}
+
+	/// What the file that manages the instances on the display exports.
+	pub(crate) fn display_manager(&self) -> Option<Name> {
+		let mut files = self.codebase.files.iter();
+		let file = files.position(|file| {
+			file.kind == FileKind::Implementation && file.module == DISPLAY_MANAGER
+		})?;
+		match self.entry_symbol(Entry::File(file))? {
+			Symbol::Declaration(name) => Some(name),
+			_ => None,
+		}
+	}
+
+	/// The scope of an exported namespace.
+	pub(crate) fn namespace_scope(&self, name: Name) -> Option<usize> {
+		self.namespaces.get(&name).copied()
 	}
 
 	pub(crate) fn loaded(&self) -> &'tree [usize] {

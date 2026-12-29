@@ -53,7 +53,7 @@ fn function_names<'tree>(
 				Rc::make_mut(own.get_or_insert_default()).extend(parameters);
 				named_by = NamedBy::Functions;
 			}
-			Node::Watch { .. } | Node::Derived { .. } if own.is_none() => {
+			Node::Watch { .. } | Node::Mount { .. } | Node::Derived { .. } if own.is_none() => {
 				own.get_or_insert_default();
 				named_by = NamedBy::Observers;
 			}

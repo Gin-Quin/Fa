@@ -220,7 +220,7 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	fn table_lookup(
+	pub(crate) fn table_lookup(
 		&mut self,
 		body: &mut Body<'tree>,
 		table: Value,

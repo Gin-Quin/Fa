@@ -2823,6 +2823,10 @@ pub enum Builtin {
 	TaskYield,
 	/// A round of a loop: the task yields once its turn has lasted long enough.
 	TaskTurn,
+	/// Gives its turn now to a task that has not begun.
+	TaskBegin,
+	/// Waits until the task is cancelled.
+	TaskPark,
 	/// Stops the program once the values of the modules are being destroyed: no task can start
 	/// without a handle any more.
 	TaskDetach,
@@ -2838,6 +2842,7 @@ impl Builtin {
 				| Self::TaskFirstFailed
 				| Self::TaskYield
 				| Self::TaskTurn
+				| Self::TaskPark
 				| Self::Sleep
 		)
 	}

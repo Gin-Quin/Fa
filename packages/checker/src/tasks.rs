@@ -6,6 +6,7 @@ mod fresh;
 mod starts;
 mod waits;
 
+pub(crate) use builtins::call;
 pub(crate) use waits::Shared;
 
 use fa_parser::SourceSpan;
@@ -125,7 +126,7 @@ impl<'tree> Checker<'tree> {
 
 	/// The call that gives the value becomes awaited. A call through `?.`, or of a method that
 	/// several types share, has one in each branch.
-	fn mark_awaited(&self, expression: &mut Expression) -> bool {
+	pub(crate) fn mark_awaited(&self, expression: &mut Expression) -> bool {
 		let mark = |block: &mut Block| {
 			let last = match (&mut block.result, block.statements.last_mut()) {
 				(Some(result), _) => Some(&mut **result),

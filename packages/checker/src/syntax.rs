@@ -569,6 +569,17 @@ pub fn lambda_names(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 	signature.parameters.iter().flat_map(names).collect()
 }
 
+/// The method that a call names: `keyedBy` in `rows.keyedBy(…)`.
+pub fn called_method(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
+	let View::Call { callee, .. } = view(tree, index) else {
+		return None;
+	};
+	let View::Access(operands) = view(tree, callee) else {
+		return None;
+	};
+	identifier(tree, *operands.last()?)
+}
+
 /// The expression inside any number of parentheses.
 pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 	while let Node::Group { expression } = node(tree, index) {
@@ -577,12 +588,22 @@ pub fn ungrouped(tree: &TypedSyntaxTree, mut index: usize) -> usize {
 	index
 }
 
-/// The function that a renderer calls to create an instance.
+/// The function that a renderer calls to give the value of an element.
 pub const RENDER: &str = "@render";
+
+/// The function that a renderer calls to display an element.
+pub const DISPLAY: &str = "@display";
+
+/// The functions that belong to the renderers. Only the library calls those after the first two, to
+/// manage the instances on a display.
+pub const RENDERERS: [&str; 7] = [
+	RENDER, DISPLAY, "@key", "@create", "@update", "@begin", "@park",
+];
 
 /// A private name is checked where it is declared or selected.
 pub fn marked_name(text: &str) -> Option<Later> {
-	(text.starts_with('@') && text != RENDER).then(|| later("compile-time code (`@`)", 7))
+	(text.starts_with('@') && !RENDERERS.contains(&text))
+		.then(|| later("compile-time code (`@`)", 7))
 }
 
 /// A single name or a group in a Fields declaration or a key set.
@@ -1257,7 +1278,7 @@ pub fn specialized_signature(tree: &TypedSyntaxTree, index: usize) -> Option<Sig
 				..Signature::of_body(*body)
 			});
 		}
-		Node::Watch { body } => return Some(Signature::of_body(*body)),
+		Node::Watch { body } | Node::Mount { body } => return Some(Signature::of_body(*body)),
 		Node::Derived { expression, .. } => return expression.map(Signature::of_body),
 		Node::ArrowFunction { .. } => &index,
 		_ if function_expression(tree, index).is_some() => return None,

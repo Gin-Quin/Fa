@@ -36,10 +36,42 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		is_held: bool,
 	) -> Option<Value> {
+		let ends_seen = !is_held && (body.lasts() || body.return_rule == ReturnRule::Component);
+		let run = self.block_run(body, index, span, ends_seen)?;
+		let effects = run.effects;
+		let ExpressionKind::IndirectCall { mut callee, .. } = run.expression.kind else {
+			return None;
+		};
+		callee.span = syntax::watch(self.tree, index).span();
+		let mut writes = body.access.captures.called(&callee);
+		let Type::Function(id) = callee.value_type else {
+			return None;
+		};
+		let contract = self.types.function(id).contract.clone();
+		// The captures do not hold what the block changes through the functions that it calls.
+		for name in contract.access.changed_modules() {
+			writes.push(Write::whole(self.module_local(body, name)?, span));
+		}
+		match is_held {
+			true => self.hold_writes(body, &writes),
+			false => body.watch_writes(&writes, false),
+		}
+		let ty = self.subscription();
+		Some(Value::new(ExpressionKind::Watch(callee), ty, span).with(None, effects))
+	}
+
+	/// The first run of a `watch` or a `mount` block, which gives its cleanup function.
+	pub(crate) fn block_run(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		span: SourceSpan,
+		ends_seen: bool,
+	) -> Option<Value> {
 		let cleanup = self.add_signature(FunctionType::of_block(Type::Void));
 		let expected = FunctionType::of_block(self.optional(cleanup));
 		let mut declaration = LocalDeclaration {
-			ends_seen: !is_held && (body.lasts() || body.return_rule == ReturnRule::Component),
+			ends_seen,
 			..LocalDeclaration::default()
 		};
 		let block = self.lending(body, index, |checker, body| {
@@ -51,23 +83,7 @@ impl<'tree> Checker<'tree> {
 		};
 		let signature = self.types.function(id).clone();
 		let first = (block, Some("watch"));
-		let run = self.invoke(body, &signature, first, Vec::new(), Effects::NONE, span)?;
-		let effects = run.effects;
-		let ExpressionKind::IndirectCall { mut callee, .. } = run.expression.kind else {
-			return None;
-		};
-		callee.span = syntax::watch(self.tree, index).span();
-		let mut writes = body.access.captures.called(&callee);
-		// The captures do not hold what the block changes through the functions that it calls.
-		for name in signature.contract.access.changed_modules() {
-			writes.push(Write::whole(self.module_local(body, name)?, span));
-		}
-		match is_held {
-			true => self.hold_writes(body, &writes),
-			false => body.watch_writes(&writes, false),
-		}
-		let ty = self.subscription();
-		Some(Value::new(ExpressionKind::Watch(callee), ty, span).with(None, effects))
+		self.invoke(body, &signature, first, Vec::new(), Effects::NONE, span)
 	}
 
 	/// Other code can hold the `watch` blocks that make these changes: they can run at each wait
@@ -133,7 +149,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<()> {
 		let changes = &cleanup.access.interface;
-		if !is_seen && !changes.changes_nothing() {
+		if !is_seen && !changes.changes_nothing() && !self.displays() {
 			let message = "The cleanup function of a `watch` block can change something outside only when the block is a statement of the top level or of a component";
 			self.error(codes::MUTATION_NOT_DECLARED, message, span);
 			return None;

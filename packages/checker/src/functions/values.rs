@@ -109,7 +109,7 @@ impl<'tree> Checker<'tree> {
 			signature.preconditions,
 			signature.postconditions,
 		)?;
-		Some(self.add_signature(FunctionType {
+		let ty = self.add_signature(FunctionType {
 			is_async,
 			prints_arguments: false,
 			is_lent: false,
@@ -119,7 +119,11 @@ impl<'tree> Checker<'tree> {
 			result,
 			errors,
 			contract,
-		}))
+		});
+		Some(match self.displays() {
+			true => self.received_type(ty),
+			false => ty,
+		})
 	}
 
 	pub fn function_value(&mut self, function: FunctionId, span: SourceSpan) -> Option<Value> {

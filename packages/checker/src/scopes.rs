@@ -113,7 +113,8 @@ pub enum ReturnRule {
 	Written(Type),
 	/// A function whose result type is not written: `return` has no value.
 	NotWritten,
-	/// A `watch` block, which gives its cleanup function or `none`: `return` has no value.
+	/// A `watch` or a `mount` block, which gives its cleanup function or `none`: `return` has no
+	/// value.
 	Watch,
 	/// The expression of a `derived` value has no enclosing function.
 	Derived,

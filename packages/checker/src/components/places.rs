@@ -11,7 +11,7 @@ use crate::scopes::Body;
 impl<'tree> Checker<'tree> {
 	/// Refuses to keep a value that can hold the places of a component.
 	pub(crate) fn kept_type(&mut self, ty: Type, span: SourceSpan) -> bool {
-		if !self.types.holds_lent(ty) {
+		if !self.types.holds_lent(ty) || self.displays() {
 			return true;
 		}
 		let message = format!(

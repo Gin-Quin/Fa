@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::access::Code;
 use crate::check::{Checker, checked_body};
-use crate::checked::{FunctionId, LocalId, Module, ModuleId, Selection, Type};
+use crate::checked::{ExpressionKind, FunctionId, LocalId, Module, ModuleId, Selection, Type};
 use crate::codes;
 use crate::facts::Side;
 use crate::identity::identity;
@@ -19,7 +19,7 @@ use crate::observers::{Derivation, Derived};
 use crate::references::ModuleReference;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
-use crate::values::Wants;
+use crate::values::{Value, Wants};
 
 mod order;
 mod patterns;
@@ -147,6 +147,24 @@ impl<'tree> Checker<'tree> {
 			derivation: None,
 		});
 		ModuleId(self.globals.modules.len() as u32 - 1)
+	}
+
+	/// A `state` value of the modules that no code names, empty at first. It stands beside the
+	/// declaration that it serves.
+	pub(crate) fn hidden_state(&mut self, beside: Name, ty: Type) -> Option<Name> {
+		let name = Name::new(beside.start as usize, beside.start as usize);
+		let identity = identity((self.name_identity(beside), "hidden"));
+		self.globals.register(name, 0, LocalKind::State, false);
+		let empty = Value::new(ExpressionKind::Array(Vec::new()), ty, beside.span());
+		let checked = checked_body(Body::new(ReturnRule::Initializer), empty.into_block().block)?;
+		let init = self.producing(identity, |checker| {
+			checker.once(None, |checker| {
+				let id = checker.generated_function("init", beside.span(), 0, ty, checked);
+				checker.initialized(name, id, ty, None)
+			})
+		});
+		self.set_states(&[name], State::Ready(init));
+		Some(name)
 	}
 
 	fn initialized(

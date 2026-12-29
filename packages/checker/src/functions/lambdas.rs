@@ -212,7 +212,7 @@ impl<'tree> Checker<'tree> {
 		let state = result.map_or(ResultState::Pending, ResultState::Known);
 		body.return_rule = match (syntax::view(self.tree, index), result) {
 			_ if is_property => ReturnRule::Property,
-			(syntax::View::Watch, _) => ReturnRule::Watch,
+			(syntax::View::Watch | syntax::View::Mount, _) => ReturnRule::Watch,
 			(syntax::View::Declaration { .. }, _) => ReturnRule::Derived,
 			(_, Some(result)) => ReturnRule::Written(result),
 			_ => ReturnRule::NotWritten,
@@ -790,6 +790,35 @@ pub(crate) fn bind_function(
 
 /// The environment of a function. What it calls stays borrowed until the
 /// function itself is stored.
+impl<'tree> Checker<'tree> {
+	/// A closure that the compiler writes. Its code names what is around it with
+	/// [`Checker::captured`].
+	pub(crate) fn written_closure(
+		&mut self,
+		outer: &mut Body<'tree>,
+		(rule, label): (ReturnRule, &str),
+		span: SourceSpan,
+		code: crate::components::Written<'_, 'tree>,
+	) -> Option<Value> {
+		let mut body = Body::new(rule);
+		body.access.infer = true;
+		let mut block = code(self, &mut body, outer)?;
+		let mut result = block.value_type;
+		if rule == ReturnRule::Watch {
+			self.without_cleanup(&mut body, &mut block, span)?;
+			let cleanup = self.add_signature(FunctionType::of_block(Type::Void));
+			result = self.optional(cleanup);
+		}
+		let captures = captures(&body, outer, true, span);
+		self.follow_captures(&body, outer);
+		let checked = checked_body(body, block.block)?;
+		let function = self.generated_function(label, span, 0, result, checked);
+		let ty = self.add_signature(FunctionType::of_block(result));
+		let kind = ExpressionKind::Closure(function, captures);
+		Some(Value::new(kind, ty, span))
+	}
+}
+
 fn captures(body: &Body, outer: &mut Body, borrowed: bool, span: SourceSpan) -> Vec<Expression> {
 	body.locals
 		.iter()

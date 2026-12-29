@@ -4,13 +4,14 @@
 use fa_codebase_parser::FolderId;
 use fa_parser::{Name, SourceSpan};
 
-use super::Instance;
 use crate::array_methods::Change;
 use crate::check::{Checker, checked_body};
-use crate::checked::{ExpressionKind, Field, FieldMode, FunctionType, LocalId, ObjectPart, Type};
+use crate::checked::{
+	Expression, ExpressionKind, Field, FieldMode, FunctionType, LocalId, ObjectPart, Type,
+};
 use crate::codes;
 use crate::scopes::{Body, LocalKind, ReturnRule};
-use crate::syntax::{self, RENDER, View};
+use crate::syntax::{self, DISPLAY, RENDER, View};
 use crate::values::{Value, Wants};
 
 #[derive(Clone, Copy)]
@@ -19,10 +20,10 @@ pub(crate) struct Renderer<'tree> {
 	/// The folder of its files.
 	pub folder: FolderId,
 	/// The position of its file among the loaded ones.
-	file: usize,
+	pub(super) file: usize,
 	/// The type that its function gives, as written.
 	output: Option<usize>,
-	declaration: Name,
+	pub(super) declaration: Name,
 }
 
 impl Renderer<'_> {
@@ -44,11 +45,14 @@ impl<'tree> Checker<'tree> {
 				let Some(declaration) = syntax::export(self.tree, index) else {
 					continue;
 				};
-				if !matches!(syntax::view(self.tree, index), View::Function { .. })
-					|| !(self.names(index).into_iter()).any(|name| self.text(name) == RENDER)
-				{
+				let names = self.names(index).into_iter().map(|name| self.text(name));
+				let mut marks = names.filter(|name| [RENDER, DISPLAY].contains(name));
+				let mark = marks.next();
+				let Some(mark) = mark
+					.filter(|_| matches!(syntax::view(self.tree, index), View::Function { .. }))
+				else {
 					continue;
-				}
+				};
 				let signature = syntax::specialized_signature(self.tree, index);
 				let renderer = Renderer {
 					name,
@@ -57,6 +61,10 @@ impl<'tree> Checker<'tree> {
 					output: signature.and_then(|signature| signature.result_type),
 					declaration,
 				};
+				if mark == DISPLAY {
+					self.declare_display(renderer);
+					continue;
+				}
 				let mut known = self.components.renderers.iter();
 				if known.any(|known| known.field() == renderer.field()) {
 					let message = format!(
@@ -98,7 +106,8 @@ impl<'tree> Checker<'tree> {
 			.is_standard(self.declared_types[component].scope, "ui/Element")
 	}
 
-	/// An `Element` has one function for each renderer, which creates an instance.
+	/// An `Element` has one function for each renderer that gives a value, which creates an
+	/// instance, then what the display needs.
 	pub(super) fn any_element(&mut self) -> Option<Vec<Field>> {
 		let mut fields = Vec::new();
 		for renderer in 0..self.components.renderers.len() {
@@ -115,6 +124,7 @@ impl<'tree> Checker<'tree> {
 				..Field::new(name, self.add_signature(signature))
 			});
 		}
+		fields.extend(self.display_fields());
 		Some(fields)
 	}
 
@@ -198,32 +208,52 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let span = element.span();
-		let functions: Vec<_> = self.types.fields(id).iter().map(|f| f.value_type).collect();
+		let functions = self.types.fields(id).iter().map(|field| field.value_type);
+		let functions: Vec<_> = functions.take(self.components.renderers.len()).collect();
 		let mut parts = Vec::new();
 		for (renderer, function) in functions.into_iter().enumerate() {
-			let mut body = Body::new(ReturnRule::Property);
-			let kept = body
-				.declare("", span, LocalKind::Parameter, Some(element.value_type()))
-				.ok()?;
-			let state = &mut body.locals[kept.0 as usize];
-			(state.capture_from, state.is_snapshot) = (Some(LocalId(0)), true);
-			body.mark_read(kept);
-			let kept = self.local_value(&mut body, kept, span)?;
-			let instance = Instance {
-				component,
-				renderer: Some(renderer),
-			};
-			let call = self.instance_call(&mut body, kept, instance, span)?;
-			let output = call.value_type();
-			let checked = checked_body(body, call.into_block().block)?;
-			let created = self.generated_function("element", span, 0, output, checked);
-			let mut captured = element.expression.clone();
-			captured.wrap(ExpressionKind::Copy);
-			let kind = ExpressionKind::Closure(created, vec![captured]);
-			let value = Value::new(kind, function, span).expression;
+			let value = self.element_function(&element, function, |checker, body, kept| {
+				checker.instance_call(body, kept, component, renderer, span)
+			})?;
 			parts.push(ObjectPart::Value(renderer, value));
 		}
+		if self.components.display.is_some() {
+			self.display_parts(&element, component, id, &mut parts)?;
+		}
 		Some(Value::new(ExpressionKind::Object(parts), any, span))
+	}
+
+	/// A function of an `Element`, which holds a copy of the element of a known component.
+	pub(super) fn element_function(
+		&mut self,
+		element: &Value,
+		function: Type,
+		code: impl FnOnce(&mut Self, &mut Body<'tree>, Value) -> Option<Value>,
+	) -> Option<Expression> {
+		let Type::Function(id) = function else {
+			return None;
+		};
+		let span = element.span();
+		let mut body = Body::new(ReturnRule::Property);
+		let parameters = self.types.function(id).parameters.clone();
+		for &parameter in &parameters {
+			let local = body.declare("", span, LocalKind::Parameter, Some(parameter));
+			body.mark_read(local.ok()?);
+		}
+		let kept = body
+			.declare("", span, LocalKind::Parameter, Some(element.value_type()))
+			.ok()?;
+		let state = &mut body.locals[kept.0 as usize];
+		(state.capture_from, state.is_snapshot) = (Some(LocalId(0)), true);
+		let kept = self.local_value(&mut body, kept, span)?;
+		let result = code(self, &mut body, kept)?;
+		let output = result.value_type();
+		let checked = checked_body(body, result.into_block().block)?;
+		let created = self.generated_function("element", span, parameters.len(), output, checked);
+		let mut captured = element.expression.clone();
+		captured.wrap(ExpressionKind::Copy);
+		let kind = ExpressionKind::Closure(created, vec![captured]);
+		Some(Value::new(kind, function, span).expression)
 	}
 
 	/// What a renderer makes of an element.
@@ -238,12 +268,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(component) = self.types.component(element.value_type())
 			&& element.value_type() != any
 		{
-			let renderer = Some(renderer);
-			let instance = Instance {
-				component,
-				renderer,
-			};
-			return self.instance_call(body, element, instance, span);
+			return self.instance_call(body, element, component, renderer, span);
 		}
 		let element = self.typed(body, element, Wants::Type(any), false)?;
 		let Type::Object(id) = any else {
@@ -253,8 +278,23 @@ impl<'tree> Checker<'tree> {
 		self.read_property(body, create)
 	}
 
+	/// A call of a function that belongs to the renderers.
+	pub(crate) fn renderer_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		name: &str,
+		arguments: &[usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		match name {
+			RENDER => self.render_call(body, arguments, span),
+			DISPLAY => self.display_call(body, arguments, span),
+			_ => self.manager_call(body, name, arguments, span),
+		}
+	}
+
 	/// `@render(element)`, which only the function of a renderer can write.
-	pub(crate) fn render_call(
+	fn render_call(
 		&mut self,
 		body: &mut Body<'tree>,
 		arguments: &[usize],

@@ -989,6 +989,10 @@ impl<'tree> Checker<'tree> {
 				continue;
 			}
 			let value = if let Some(component) = literal.component {
+				if let Some(key) = self.written_key(&field, span) {
+					literal.give_value(position, key);
+					continue;
+				}
 				match self.property_default(component, position, field.value_type)? {
 					Some(value) => value,
 					None => match self.absent_property(field.value_type, span) {

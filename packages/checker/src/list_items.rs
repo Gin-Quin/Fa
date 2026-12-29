@@ -7,11 +7,11 @@ use crate::array_methods::Change;
 use crate::check::Checker;
 use crate::checked::{
 	ArithmeticOperator, ArrayStorage, Block, Expression, ExpressionKind, Integer, ListItem,
-	LocalId, Range, Statement, TableKind, Type,
+	LocalId, Range, Statement, TableKind, TemplatePart, Type,
 };
 use crate::codes;
 use crate::intervals::{Interval, arithmetic};
-use crate::iteration::Counter;
+use crate::iteration::Count;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Effects, Value, Wants, Way};
@@ -31,8 +31,16 @@ pub struct List {
 	joined: Option<Way>,
 	/// Whether every task that the items hold is fresh.
 	is_fresh: bool,
-	/// How many rounds the `for` with this counter makes.
-	rounds: Vec<(LocalId, Interval)>,
+	rounds: Vec<Rounds>,
+}
+
+/// The rounds of a `for` that adds items.
+#[derive(Clone)]
+struct Rounds {
+	counter: LocalId,
+	count: Interval,
+	/// What tells the elements of a round apart from those of the others, on a display.
+	key: Option<Expression>,
 }
 
 /// Where the items of a checked literal go.
@@ -41,14 +49,21 @@ struct Destination<'list, Append> {
 	collection: Option<Value>,
 	/// The type that the items joined, when the place of the literal gives none.
 	joined: Option<Type>,
-	rounds: &'list [(LocalId, Interval)],
+	rounds: &'list [Rounds],
 	append: Append,
 }
 
-impl Body<'_> {
+impl<'tree> Checker<'tree> {
 	/// Say how many times the `for` of a list literal adds its items, before its first round.
-	pub(crate) fn count_rounds(&mut self, counter: &Counter) {
-		let start = self.facts.read(counter.local).map(|start| start.interval);
+	pub(crate) fn count_rounds(
+		&mut self,
+		body: &mut Body<'tree>,
+		source: &syntax::For,
+		count: &Count,
+	) {
+		let key = self.round_key(source, count);
+		let counter = &count.counter;
+		let start = body.facts.read(counter.local).map(|start| start.interval);
 		let mut rounds = match (&*counter.range, start, counter.end) {
 			(Range::Direct { inclusive, .. }, Some(start), Some(end)) => {
 				arithmetic(ArithmeticOperator::Subtract, end.interval, start)
@@ -59,8 +74,57 @@ impl Body<'_> {
 		if counter.code_point.is_some() {
 			rounds.minimum = 0.into();
 		}
-		if let Some(list) = &mut self.list {
-			list.rounds.push((counter.local, rounds.within_lengths()));
+		if let Some(list) = &mut body.list {
+			list.rounds.push(Rounds {
+				counter: counter.local,
+				count: rounds.within_lengths(),
+				key,
+			});
+		}
+	}
+
+	/// The way the collection identifies its items: the key of a map, the value of a set, the
+	/// position in an array. An element has a key of its own.
+	fn round_key(&mut self, source: &syntax::For, count: &Count) -> Option<Expression> {
+		self.components.display?;
+		let position = Value::new(
+			ExpressionKind::Local(count.counter.local),
+			Type::Integer(self.integer()),
+			count.counter.range.span(),
+		);
+		let key = match &count.item {
+			Some(item) => self.item_key(source, item).unwrap_or(position),
+			None => position,
+		};
+		let site = format!("{:x}:", self.generated_identity());
+		let span = key.span();
+		let parts = [
+			TemplatePart::Text(site),
+			TemplatePart::Expression(key.expression),
+			TemplatePart::Text("/".into()),
+		];
+		let text = ExpressionKind::Template(parts.into());
+		Some(Value::new(text, Type::String, span).expression)
+	}
+
+	fn item_key(&self, source: &syntax::For, item: &Value) -> Option<Value> {
+		let ExpressionKind::Index { array, .. } = &item.expression.kind else {
+			return None;
+		};
+		let is_keyed = syntax::called_method(self.tree, source.iterable)
+			.is_some_and(|method| self.text(method) == "keyedBy");
+		match (array.value_type, item.value_type()) {
+			(Type::Table(id), _) if !id.is_map() => Some(item.clone()),
+			(Type::Table(_), Type::Object(pair)) => {
+				Some(self.field_at(item.clone(), pair, 0, item.span()))
+			}
+			(_, Type::Object(pair)) if is_keyed => {
+				Some(self.field_at(item.clone(), pair, 0, item.span()))
+			}
+			(_, Type::Object(element)) if self.types.is_element(item.value_type()) => {
+				self.element_key_of(item.clone(), element)
+			}
+			_ => None,
 		}
 	}
 }
@@ -362,11 +426,15 @@ impl<'tree> Checker<'tree> {
 				Statement::For {
 					local, body: round, ..
 				} => {
-					let added = self.place_items(body, round, destination)?;
 					let mut rounds = destination.rounds.iter().rev();
-					match rounds.find(|(counter, _)| counter == local) {
-						Some((_, rounds)) => {
-							arithmetic(ArithmeticOperator::Multiply, added, *rounds)
+					let rounds = rounds.find(|rounds| rounds.counter == *local);
+					if let Some(key) = rounds.and_then(|rounds| rounds.key.as_ref()) {
+						self.key_items(body, round, key)?;
+					}
+					let added = self.place_items(body, round, destination)?;
+					match rounds {
+						Some(rounds) => {
+							arithmetic(ArithmeticOperator::Multiply, added, rounds.count)
 						}
 						None => added,
 					}
@@ -403,6 +471,39 @@ impl<'tree> Checker<'tree> {
 			length = arithmetic(ArithmeticOperator::Add, length, added).within_lengths();
 		}
 		Some(length)
+	}
+
+	/// Adds the key of the round to those of the elements that the block gives to the list.
+	fn key_items(
+		&mut self,
+		body: &mut Body<'tree>,
+		block: &mut Block,
+		key: &Expression,
+	) -> Option<()> {
+		for statement in &mut block.statements {
+			match statement {
+				Statement::For { body: round, .. } => self.key_items(body, round, key)?,
+				Statement::Expression(expression) => match &mut expression.kind {
+					ExpressionKind::Item(item) if !item.is_spread => {
+						self.key_element(body, &mut item.value, key)?;
+					}
+					ExpressionKind::If {
+						then_block,
+						else_block,
+						..
+					} => {
+						self.key_items(body, then_block, key)?;
+						if let Some(other) = else_block {
+							self.key_items(body, other, key)?;
+						}
+					}
+					ExpressionKind::Sequence(block) => self.key_items(body, block, key)?,
+					_ => {}
+				},
+				_ => {}
+			}
+		}
+		Some(())
 	}
 
 	fn placed_item<Append>(

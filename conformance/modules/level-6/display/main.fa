@@ -1,0 +1,177 @@
+use { screen } = folder
+use { Players, Rows } = folder.cases
+
+export async function = () => {
+	await screen.show("rows", Rows { name = "Ada" }, [
+		"toggle"
+		"add b"
+		"toggle"
+		"remove a"
+		"add c"
+	])
+	await screen.show("players", Players {}, ["toggle", "toggle"])
+}
+-- prints: == rows
+-- prints: 3 = Column
+-- prints: 3.gap = 0
+-- prints: 4 = Text
+-- prints: 4.value = Hello, Ada
+-- prints: 4.fontWeight = normal
+-- prints: 5 = Button
+-- prints: 5.text = toggle
+-- prints: 5.onClick
+-- prints: row a: 0
+-- prints: 7 = Column
+-- prints: 7.gap = 0
+-- prints: 8 = Text
+-- prints: 8.value = a 0
+-- prints: 8.fontWeight = normal
+-- prints: 9 = Button
+-- prints: 9.text = add a
+-- prints: 9.onClick
+-- prints: 10 = Button
+-- prints: 10.text = remove a
+-- prints: 10.onClick
+-- prints: 7: insert 8 before none
+-- prints: 7: insert 9 before none
+-- prints: 7: insert 10 before none
+-- prints: row b: 0
+-- prints: 12 = Column
+-- prints: 12.gap = 0
+-- prints: 13 = Text
+-- prints: 13.value = b 0
+-- prints: 13.fontWeight = normal
+-- prints: 14 = Button
+-- prints: 14.text = add b
+-- prints: 14.onClick
+-- prints: 15 = Button
+-- prints: 15.text = remove b
+-- prints: 15.onClick
+-- prints: 12: insert 13 before none
+-- prints: 12: insert 14 before none
+-- prints: 12: insert 15 before none
+-- prints: row c: 0
+-- prints: 17 = Column
+-- prints: 17.gap = 0
+-- prints: 18 = Text
+-- prints: 18.value = c 0
+-- prints: 18.fontWeight = normal
+-- prints: 19 = Button
+-- prints: 19.text = add c
+-- prints: 19.onClick
+-- prints: 20 = Button
+-- prints: 20.text = remove c
+-- prints: 20.onClick
+-- prints: 17: insert 18 before none
+-- prints: 17: insert 19 before none
+-- prints: 17: insert 20 before none
+-- prints: 3: insert 4 before none
+-- prints: 3: insert 5 before none
+-- prints: 3: insert 7 before none
+-- prints: 3: insert 12 before none
+-- prints: 3: insert 17 before none
+-- prints: display 3
+-- prints: -- toggle
+-- prints: 3.gap = 4
+-- prints: 21 = Text
+-- prints: 21.value = open
+-- prints: 21.fontWeight = bold
+-- prints: 3: insert 21 before 5
+-- prints: -- add b
+-- prints: end of row b
+-- prints: row b: 1
+-- prints: 13.value = b 1
+-- prints: -- toggle
+-- prints: 3.gap = 0
+-- prints: 3: remove 21
+-- prints: destroy 21
+-- prints: -- remove a
+-- prints: end of row c
+-- prints: end of row a
+-- prints: row b: 0
+-- prints: 8.value = b 0
+-- prints: 9.text = add b
+-- prints: 10.text = remove b
+-- prints: end of row b
+-- prints: row c: 1
+-- prints: 13.value = c 1
+-- prints: 14.text = add c
+-- prints: 15.text = remove c
+-- prints: 3: remove 17
+-- prints: destroy 18
+-- prints: destroy 19
+-- prints: destroy 20
+-- prints: destroy 17
+-- prints: -- add c
+-- prints: end of row c
+-- prints: row c: 2
+-- prints: 13.value = c 2
+-- prints: -- end
+-- prints: end of row b
+-- prints: end of row c
+-- prints: destroy 4
+-- prints: destroy 5
+-- prints: destroy 8
+-- prints: destroy 9
+-- prints: destroy 10
+-- prints: destroy 7
+-- prints: destroy 13
+-- prints: destroy 14
+-- prints: destroy 15
+-- prints: destroy 12
+-- prints: destroy 3
+-- prints: == players
+-- prints: 24 = Column
+-- prints: 24.gap = 0
+-- prints: watch one 0
+-- prints: 26 = Text
+-- prints: 26.value = one 0
+-- prints: 26.fontWeight = normal
+-- prints: watch two 0
+-- prints: 28 = Text
+-- prints: 28.value = two 0
+-- prints: 28.fontWeight = normal
+-- prints: 29 = Button
+-- prints: 29.text = toggle
+-- prints: 29.onClick
+-- prints: 24: insert 26 before none
+-- prints: 24: insert 28 before none
+-- prints: 24: insert 29 before none
+-- prints: display 24
+-- prints: play one
+-- prints: second 1
+-- prints: unwatch one
+-- prints: watch one 1
+-- prints: 26.value = one 1
+-- prints: play two
+-- prints: second 1
+-- prints: unwatch two
+-- prints: watch two 1
+-- prints: 28.value = two 1
+-- prints: app is mounted
+-- prints: -- toggle
+-- prints: stop two
+-- prints: unwatch two
+-- prints: 24: remove 28
+-- prints: destroy 28
+-- prints: -- toggle
+-- prints: watch two 0
+-- prints: 31 = Text
+-- prints: 31.value = two 0
+-- prints: 31.fontWeight = normal
+-- prints: 24: insert 31 before 29
+-- prints: play two
+-- prints: second 1
+-- prints: unwatch two
+-- prints: watch two 1
+-- prints: 31.value = two 1
+-- prints: -- end
+-- prints: stop one
+-- prints: unwatch one
+-- prints: stop two
+-- prints: unwatch two
+-- prints: app goes away
+-- prints: destroy 26
+-- prints: destroy 31
+-- prints: destroy 29
+-- prints: destroy 24

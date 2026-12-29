@@ -36,6 +36,8 @@ pub struct Count {
 	pub prefix: Vec<Statement>,
 	pub bindings: Vec<Statement>,
 	pub iteration: Option<Iteration>,
+	/// The item of a collection, as each round reads it.
+	pub item: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -166,6 +168,7 @@ impl<'tree> Checker<'tree> {
 			prefix: Vec::new(),
 			bindings: Vec::new(),
 			iteration: None,
+			item: None,
 		}))
 	}
 
@@ -197,6 +200,7 @@ impl<'tree> Checker<'tree> {
 			prefix: Vec::new(),
 			bindings: Vec::new(),
 			iteration: None,
+			item: None,
 		})))
 	}
 
@@ -273,6 +277,7 @@ impl<'tree> Checker<'tree> {
 			prefix,
 			bindings,
 			iteration: None,
+			item: None,
 		}))
 	}
 
@@ -318,14 +323,15 @@ impl<'tree> Checker<'tree> {
 			length,
 			bindings: Vec::new(),
 		};
+		let read = ExpressionKind::Index {
+			input: None,
+			array: Box::new(collection.expression),
+			index: Index::plain(index),
+		};
+		let mut item = Value::new(read, item_type, span);
 		let bindings = if let Some(pattern) = source.pattern {
-			let read = ExpressionKind::Index {
-				input: None,
-				array: Box::new(collection.expression),
-				index: Index::plain(index),
-			};
-			let item = Value::new(read, item_type, self.span(pattern));
-			let bindings = self.iteration_bindings(body, pattern, item)?;
+			item.expression.span = self.span(pattern);
+			let bindings = self.iteration_bindings(body, pattern, item.clone())?;
 			self.iteration_places(body, &mut iteration, &bindings);
 			bindings
 		} else {
@@ -336,6 +342,7 @@ impl<'tree> Checker<'tree> {
 			prefix,
 			bindings,
 			iteration: Some(iteration),
+			item: Some(item),
 		}))
 	}
 

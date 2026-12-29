@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
@@ -15,10 +15,12 @@ use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::Value;
 
+mod display;
 mod places;
 mod primitives;
 mod renderers;
 
+pub(crate) use display::Written;
 pub(crate) use renderers::Renderer;
 
 /// The components of the program.
@@ -26,17 +28,32 @@ pub(crate) use renderers::Renderer;
 pub(crate) struct Components<'tree> {
 	/// The defaults of the properties of each one, by the position of its declaration.
 	defaults: HashMap<usize, Vec<Option<usize>>>,
+	/// Those that give a value.
 	pub renderers: Vec<Renderer<'tree>>,
+	/// The one that displays.
+	pub display: Option<Renderer<'tree>>,
+	/// The module value that keeps the elements of the instances of each component on the display.
+	displayed: HashMap<usize, Name>,
 	/// The functions that create the instances.
 	pub functions: HashMap<Instance, usize>,
 	pub instances: HashMap<usize, Instance>,
 }
 
-/// What creates an instance: a component, and the renderer of its tree.
+/// What creates an instance: a component, and what becomes of its tree.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Instance {
 	pub component: usize,
-	pub renderer: Option<usize>,
+	pub rendering: Rendering,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Rendering {
+	/// The body is only checked, since the program can leave it out.
+	Checked,
+	/// This renderer gives a value.
+	Value(usize),
+	/// It stays on the display.
+	Display,
 }
 
 /// Code that can only compute a value, through all its calls.
@@ -96,6 +113,9 @@ impl<'tree> Checker<'tree> {
 			defaults.push(default);
 		}
 		self.components.defaults.insert(position, defaults);
+		if self.components.display.is_some() && !self.is_any_element(position) {
+			fields.push(self.element_key());
+		}
 		let origin = ObjectOrigin::Component(position);
 		is_valid.then(|| Type::Object(self.types.object_with_origin(origin, fields)))
 	}

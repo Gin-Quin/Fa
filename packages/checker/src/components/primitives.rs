@@ -1,7 +1,9 @@
 //! A primitive is a component without a `render` block. A function of each renderer implements it, in
 //! a file named after both.
 
-use super::Instance;
+use super::{Instance, Renderer, Rendering};
+use fa_parser::Name;
+
 use crate::check::Checker;
 use crate::checked::{Block, ExpressionKind, Field, FunctionType, LocalId, Type, Types};
 use crate::codes;
@@ -95,7 +97,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<BlockValue> {
 		let declared = &self.declared_types[instance.component];
 		let (name, scope) = (declared.name, declared.scope);
-		let Some(renderer) = instance.renderer else {
+		let Rendering::Value(renderer) = instance.rendering else {
 			self.primitive_properties(instance.component, statements)?;
 			return Some(BlockValue::empty());
 		};
@@ -103,17 +105,7 @@ impl<'tree> Checker<'tree> {
 		let text = self.text(name);
 		let known = self.components.renderers[renderer];
 		let output = self.renderer_output(renderer)?;
-		let export = match self.modules.implementation(scope, text, &known) {
-			Some(export) => export?,
-			None => {
-				let message = format!(
-					"The program renders `{text}` with `{renderer}`, which has no file for it: add `{text}.{renderer}.fa` beside the component, or beside the `render.fa` of `{renderer}`",
-					renderer = known.name
-				);
-				self.error(codes::MISSING_PRIMITIVE_FILE, message, span);
-				return None;
-			}
-		};
+		let export = self.primitive_file((name, scope), &known)?;
 		let function = self.exported_function(export, export.span())?;
 		let element = self.local_value(body, LocalId(0), span)?;
 		body.mark_read(LocalId(0));
@@ -136,6 +128,24 @@ impl<'tree> Checker<'tree> {
 		});
 		let call = self.invoke(body, &signature, (function, None), arguments, effects, span)?;
 		Some(call.into_block())
+	}
+
+	/// What the file of a renderer for this primitive exports.
+	pub(super) fn primitive_file(
+		&mut self,
+		(name, scope): (Name, usize),
+		renderer: &Renderer,
+	) -> Option<Name> {
+		let text = self.text(name);
+		let export = self.modules.implementation(scope, text, renderer);
+		if export.is_none() {
+			let message = format!(
+				"The program renders `{text}` with `{renderer}`, which has no file for it: add `{text}.{renderer}.fa` beside the component, or beside the `render.fa` of `{renderer}`",
+				renderer = renderer.name
+			);
+			self.error(codes::MISSING_PRIMITIVE_FILE, message, name.span());
+		}
+		export?
 	}
 
 	/// The signature of the function that implements a primitive, once it is what the renderer needs.

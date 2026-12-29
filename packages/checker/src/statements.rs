@@ -528,7 +528,7 @@ fn for_statement<'tree>(
 			Source::Count(count) => count,
 		};
 		if wants == Wants::Item {
-			body.count_rounds(&count.counter);
+			checker.count_rounds(body, &source, &count);
 		}
 		let depth = body.iterations.len();
 		body.iterations.extend(count.iteration.take());

@@ -514,6 +514,14 @@ pub struct BlockValue {
 	pub effects: Effects,
 }
 
+impl BlockValue {
+	/// Adds a statement that acts, and completes.
+	pub(crate) fn push(&mut self, statement: Statement) {
+		self.effects = self.effects.then(Effects::effect(false, true));
+		self.block.statements.push(statement);
+	}
+}
+
 /// What a join reads of one way to a value: a branch of an `if`, the value of a `break`.
 #[derive(Clone, Copy)]
 pub struct Way {

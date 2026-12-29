@@ -11,7 +11,7 @@ use crate::checked::{
 	Block, Builtin, Callee, Expression, ExpressionKind, Function, FunctionId, LocalId, Type,
 };
 use crate::codes;
-use crate::components::Instance;
+use crate::components::{Instance, Rendering};
 use crate::contracts::Contract;
 use crate::facts::{Condition, Side};
 use crate::generics::{Definition, MemberInput, Usage};
@@ -225,7 +225,7 @@ impl<'tree> Checker<'tree> {
 					if syntax::component(self.tree, value).is_some() {
 						self.instance_function(Instance {
 							component,
-							renderer: None,
+							rendering: Rendering::Checked,
 						});
 					}
 				}
@@ -1151,9 +1151,10 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let span = self.span(index);
-		if matches!(syntax::view(self.tree, callee), View::Name(name) if self.text(name) == syntax::RENDER)
+		if let View::Name(name) = syntax::view(self.tree, callee)
+			&& syntax::RENDERERS.contains(&self.text(name))
 		{
-			return self.render_call(body, arguments, span);
+			return self.renderer_call(body, self.text(name), arguments, span);
 		}
 		if self.callback_at(body, callee).is_some() {
 			return self.call_callback_instance(body, callee, arguments, wants, span);
@@ -1599,7 +1600,7 @@ impl<'tree> Checker<'tree> {
 		Some(value)
 	}
 
-	fn record_call(&mut self, function: FunctionId, span: SourceSpan) -> Option<Callee> {
+	pub(crate) fn record_call(&mut self, function: FunctionId, span: SourceSpan) -> Option<Callee> {
 		let position = function.0 as usize;
 		self.read_function(position);
 		let entry = &self.functions[position];

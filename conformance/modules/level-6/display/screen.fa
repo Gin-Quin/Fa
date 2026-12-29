@@ -1,0 +1,25 @@
+use { Element } = std.ui
+
+use { trace } = folder
+
+export namespace = {
+	-- displays the element, clicks on the buttons with these texts, then ends the display
+	async function show = (name: String, element: Element, clicks: Array<String>): Void => {
+		console.log("== {name}")
+		let display = start trace.render(element)
+		await rest()
+		for text in clicks {
+			console.log("-- {text}")
+			trace.events.click(text)
+			await rest()
+		}
+		console.log("-- end")
+		display.cancel()
+	}
+
+	-- the blocks that wait for a turn have run
+	async function rest = (): Void => {
+		await Task.yield()
+		await Task.yield()
+	}
+}

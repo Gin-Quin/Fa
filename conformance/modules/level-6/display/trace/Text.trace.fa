@@ -1,0 +1,10 @@
+export namespace = {
+	function create = (element: Integer) => console.log("{element} = Text")
+
+	function value = (element: Integer, value: String) => console.log("{element}.value = {value}")
+
+	function fontWeight = (element: Integer, fontWeight: "normal" | "bold") =>
+		console.log("{element}.fontWeight = {fontWeight}")
+
+	function destroy = (element: Integer) => console.log("destroy {element}")
+}

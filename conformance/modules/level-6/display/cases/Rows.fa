@@ -1,0 +1,47 @@
+use { Button, Column, Text } = std.ui
+
+component Row = {
+	property label: String
+
+	property onRemove: () => Void
+
+	state count = 0
+
+	watch {
+		console.log("row {label}: {count}")
+		() => console.log("end of row {label}")
+	}
+
+	function add = () => count += 1
+
+	render {
+		Column { children = [
+			Text { value = "{label} {count}" }
+			Button { text = "add {label}", onClick = add }
+			Button { text = "remove {label}", onClick = onRemove }
+		] }
+	}
+}
+
+export component = {
+	property name: String
+
+	state isOpen = false
+
+	state names: Array<String> = ["a", "b", "c"]
+
+	function toggle = () => isOpen = not isOpen
+
+	function remove = (index: Integer) => names = names.filter((_, position) => position != index)
+
+	render {
+		Column { gap = if isOpen { 4 } else { 0 }, children = [
+			Text { value = "Hello, {name}" }
+			if isOpen { Text { value = "open", fontWeight = "bold" } }
+			Button { text = "toggle", onClick = toggle }
+			for name, index in names {
+				Row { label = name, onRemove = () => remove(index) }
+			}
+		] }
+	}
+}

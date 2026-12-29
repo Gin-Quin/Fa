@@ -2493,12 +2493,16 @@ impl<'source> Builder<'source> {
 			TaskFirstFailed => fa_ir::Builtin::TaskFirstFailed,
 			TaskYield => fa_ir::Builtin::TaskYield,
 			TaskTurn => fa_ir::Builtin::TaskTurn,
+			TaskBegin => fa_ir::Builtin::TaskBegin,
+			TaskPark => fa_ir::Builtin::TaskPark,
 			Sleep => fa_ir::Builtin::Sleep,
 			TaskDetach => unreachable!("a check, which has its own statements"),
 		};
 		let arguments = match builtin {
 			ConsoleLog | ConsoleError => self.operands(arguments, true, None),
-			TaskYield | TaskTurn | TaskDetach | Sleep => self.operands(arguments, false, None),
+			TaskYield | TaskTurn | TaskPark | TaskDetach | Sleep => {
+				self.operands(arguments, false, None)
+			}
 			_ => {
 				let (receiver, rest) = arguments.split_first().expect("a place");
 				let mut place = self.project(receiver, Projection::Place);

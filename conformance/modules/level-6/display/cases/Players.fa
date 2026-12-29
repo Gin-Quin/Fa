@@ -1,0 +1,41 @@
+use { Button, Column, Text } = std.ui
+
+component Player = {
+	property track: String
+
+	state plays = 0
+
+	watch {
+		console.log("watch {track} {plays}")
+		() => console.log("unwatch {track}")
+	}
+
+	mount {
+		console.log("play {track}")
+		plays += 1
+		() => console.log("stop {track}")
+	}
+
+	mount {
+		console.log("second {plays}")
+	}
+
+	render { Text { value = "{track} {plays}" } }
+}
+
+export component = {
+	state isOpen = true
+
+	mount {
+		console.log("app is mounted")
+		() => console.log("app goes away")
+	}
+
+	render {
+		Column { children = [
+			Player { track = "one" }
+			if isOpen { Player { track = "two" } }
+			Button { text = "toggle", onClick = () => isOpen = not isOpen }
+		] }
+	}
+}

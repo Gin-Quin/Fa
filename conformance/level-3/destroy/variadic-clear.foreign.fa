@@ -1,0 +1,19 @@
+-- `clear` ends the values of the collection that a caller lends, once.
+type Handle = { name: String, function destroy = (self) => console.log("end", self.name) }
+function clearAll = (...lists: Array<Handle>) mutates lists => {
+	for list in lists { list.clear() }
+}
+function clearTable = (table: Map<String, Handle>) mutates table => table.clear()
+mutable handles = [Handle { name = "a" }, Handle { name = "b" }]
+clearAll(handles)
+console.log(handles.length)
+handles.push(Handle { name = "c" })
+mutable table: Map<String, Handle> = [("x", Handle { name = "x" })]
+clearTable(table)
+console.log(table.size)
+-- prints: end a
+-- prints: end b
+-- prints: 0
+-- prints: end x
+-- prints: 0
+-- prints: end c

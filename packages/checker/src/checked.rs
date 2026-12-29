@@ -2445,6 +2445,8 @@ pub enum ExpressionKind {
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
+	/// The empty collection that `clear` leaves in the place of another one.
+	Cleared,
 	/// A variadic argument of borrowed items, each either one argument
 	/// or all the elements of a spread collection.
 	Gather(Vec<VariadicItem>),

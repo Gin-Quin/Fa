@@ -1,0 +1,50 @@
+-- A variadic parameter lends the collections of its arguments: `clear` empties these very ones,
+-- also when an argument can hold something else.
+function clearAll = (...lists: Array<Integer>) mutates lists => {
+	for list in lists { list.clear() }
+}
+function clearThrough = (...lists: Array<Integer>) mutates lists => {
+	for list in lists { clearOne(list) }
+}
+function clearOne = (list: Array<Integer>) mutates list => list.clear()
+function clearTables = (...tables: Map<String, Integer>) mutates tables => {
+	for table in tables { table.clear() }
+}
+function clearChoices = (...choices: Array<String> | Set<Integer> | None) mutates choices => {
+	for choice in choices {
+		if choice is Set<Integer> {
+			choice.clear()
+		} else if choice is Array<String> {
+			choice.clear()
+		}
+	}
+}
+mutable first = [1, 2]
+mutable second = [3]
+clearAll(first, second)
+first.push(4)
+console.log(first, second) -- prints: [4] []
+mutable lists = [[1], [2, 3]]
+clearThrough(first, ...lists)
+console.log(first, lists) -- prints: [] [[], []]
+
+mutable table: Map<String, Integer> = [("a", 1)]
+clearTables(table)
+table["b"] = 2
+console.log(table) -- prints: [("b", 2)]
+
+let numbers: Set<Integer> = [1, 2]
+mutable names: Array<String> | Set<Integer> | None = ["a"]
+mutable choice: Array<String> | Set<Integer> | None = numbers
+mutable nothing: Array<String> | Set<Integer> | None = none
+clearChoices(names, choice, nothing)
+if choice is Set<Integer> { choice.add(5) }
+console.log(names, choice, nothing) -- prints: [] [5] none
+
+-- a store in the same places replaces what they hold
+function resetAll = (lists: Array<Array<Integer>?>) mutates lists => {
+	for _list in lists { _list = [] }
+}
+mutable optional: Array<Array<Integer>?> = [none, [1]]
+resetAll(optional)
+console.log(optional) -- prints: [[], []]

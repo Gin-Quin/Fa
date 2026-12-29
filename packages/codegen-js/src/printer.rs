@@ -5,8 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_ir::{
-	Builtin, FloatFunction, FunctionId, Kind, Label, LocalId, ModuleId, Place, Program, Type,
-	field_names, is_tuple,
+	Builtin, FloatFunction, FunctionId, Kind, Label, LocalId, ModuleId, Ownership, Place, Program,
+	Type, field_names, is_tuple,
 };
 use fa_parallel::{BATCH, in_parallel};
 
@@ -582,6 +582,15 @@ impl<'program> Printer<'program> {
 
 	fn place(&self, place: &Place) -> String {
 		self.path(place, 0, &self.binding(place.local))
+	}
+
+	/// Whether a store takes every item out of a lent collection, which nothing can have moved
+	/// away. The caller can know this very array, as an item of a variadic argument.
+	fn empties(&self, place: &Place, value: &Expression) -> bool {
+		let root = self.program.function(self.function).local(place.local);
+		root.ownership != Ownership::Owned
+			&& matches!(value, Expression::Object(_, items) if items.is_empty())
+			&& self.place_type(place).sequence_item().is_some()
 	}
 
 	/// A place that receives a value.
@@ -1214,6 +1223,10 @@ impl<'program> Printer<'program> {
 				};
 				let value = self.expression(value, CONDITIONAL);
 				let text = format!("{keyword} {} = {value};", self.local(*local));
+				self.line(&text);
+			}
+			Statement::Assign { place, value } if self.empties(place, value) => {
+				let text = format!("{}.length = 0;", self.place(place));
 				self.line(&text);
 			}
 			Statement::Assign { place, value } => {

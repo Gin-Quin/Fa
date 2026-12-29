@@ -89,6 +89,7 @@ impl Expression {
 		use ExpressionKind::*;
 		match &self.kind {
 			Arguments
+			| Cleared
 			| Flags(_)
 			| BigInt(_)
 			| Integer(_)

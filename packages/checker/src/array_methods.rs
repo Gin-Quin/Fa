@@ -366,7 +366,7 @@ impl<'tree> Checker<'tree> {
 			// The active engines ignore a storage hint, once its argument has run.
 			(Change::Reserve, _) => None,
 			(Change::Clear, _) => {
-				let empty = Value::new(ExpressionKind::Array(Vec::new()), ty, span);
+				let empty = Value::new(ExpressionKind::Cleared, ty, span);
 				statements.push(Statement::Assign {
 					local,
 					path: path.clone(),

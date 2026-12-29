@@ -147,7 +147,7 @@ impl<'tree> Checker<'tree> {
 				prefix.push(Statement::Assign {
 					local: root,
 					path,
-					value: Value::new(ExpressionKind::Array(Vec::new()), ty, span).expression,
+					value: Value::new(ExpressionKind::Cleared, ty, span).expression,
 				});
 			}
 			effects = effects.then(Effects::effect(false, true));

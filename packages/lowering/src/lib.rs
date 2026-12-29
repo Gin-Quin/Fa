@@ -948,8 +948,16 @@ impl<'source> Builder<'source> {
 			Assign { local, path, value } => {
 				let ty = self.slot_type(self.source[local.0 as usize].value_type, path);
 				let place = self.binding(*local);
-				let place = self.path(place, path);
-				if self.context.types.ownership(ty) == checked::Category::Unique {
+				let mut place = self.path(place, path);
+				let ownership = self.locals[place.local.index()].ownership;
+				if value.kind == checked::ExpressionKind::Cleared
+					&& ownership != fa_ir::Ownership::Owned
+				{
+					// A lent place still has its value: the very collection that it holds is emptied.
+					self.sequence_storage(&mut place, value.value_type);
+					self.expression(value, Destination::Assign(place));
+					self.notes.replacement(value.value_type);
+				} else if self.context.types.ownership(ty) == checked::Category::Unique {
 					self.store_resource(place, value, Some(ty));
 				} else {
 					self.expression(value, Destination::Assign(place));
@@ -1621,6 +1629,7 @@ impl<'source> Builder<'source> {
 				}
 				return target;
 			}
+			Cleared => Value::Array(Vec::new()),
 			Array(items) => Value::Array(self.operands(
 				items,
 				false,

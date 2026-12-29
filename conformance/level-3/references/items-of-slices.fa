@@ -1,0 +1,43 @@
+-- A function finds an item, or a smaller slice, in a slice. A change of it changes the source.
+type Tree = { name: String, children: Array<Tree> }
+function first = (rows: Array<Array<Integer>>): Array<Integer> in rows
+	where rows.length > 0
+=> rows[0]
+function rest = (rows: Array<Array<Integer>>): (Array<Array<Integer>> in rows)? => {
+	if rows.length > 1 { rows[1..] } else { none }
+}
+function find = (trees: Array<Tree>): (Tree in trees)? => trees.get(0)
+
+mutable rows = [[1], [2], [3]]
+use part = rows[1..]
+use item = first(part)
+item.push(4)
+item[0] = 7
+use same = item
+same.push(8)
+console.log(item, rows)
+use after = rest(rows)
+if after is not none {
+	use last = rest(after)
+	if last is not none and last.length > 0 {
+		last[0].push(9)
+		last[0] = [5, 6]
+		console.log(last)
+	}
+}
+console.log(rows)
+
+mutable trees: Array<Tree> = [{ name = "a", children = [] }, { name = "b", children = [] }]
+use others = trees[1..]
+use found = find(others)
+if found is not none {
+	found.name = "c"
+	found.children.push({ name = "d", children = [] })
+	console.log(found.name, find(found.children)?.name)
+}
+console.log(trees)
+-- prints: [7, 4, 8] [[1], [7, 4, 8], [3]]
+-- prints: [[5, 6]]
+-- prints: [[1], [7, 4, 8], [5, 6]]
+-- prints: c d
+-- prints: [{ name = "a", children = [] }, { name = "c", children = [{ name = "d", children = [] }] }]

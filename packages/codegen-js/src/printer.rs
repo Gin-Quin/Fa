@@ -1020,8 +1020,13 @@ impl<'program> Printer<'program> {
 		{
 			// The empty path selects the root itself or its data, including on
 			// a later reseat. Keep both arms writable with the same final subscript.
+			// Nothing replaces a whole slice.
+			let setter = match self.is_slice(owner) {
+				true => String::new(),
+				false => format!(", set value($v) {{ {} = $v; }}", self.destination(owner)),
+			};
 			format!(
-				"({name}.length ? {parent} : {{ get value() {{ return {root}; }}, set value($v) {{ {root} = $v; }} }})[{name}.at(-1) ?? \"value\"]"
+				"({name}.length ? {parent} : {{ get value() {{ return {root}; }}{setter} }})[{name}.at(-1) ?? \"value\"]"
 			)
 		} else {
 			format!("{parent}[{name}.at(-1)]")

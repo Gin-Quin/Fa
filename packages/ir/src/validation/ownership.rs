@@ -64,9 +64,13 @@ impl Owners {
 		}
 	}
 
-	/// Whether a place is a view step, which shows a part of its owner and has no slot.
+	/// Whether a place is a view step, which shows a part of its owner and has no slot. A selection
+	/// in a view can be one of its items, so only the steps after it count.
 	pub fn is_part(&self, place: &Place) -> bool {
-		let place = self.resolve(place);
+		let place = match self.selected.contains_key(&place.local) {
+			true => Cow::Borrowed(place),
+			false => self.resolve(place),
+		};
 		let step = (place.path.iter()).rfind(|step| !step.is_narrowing());
 		matches!(step, Some(PathStep::View(_)))
 	}

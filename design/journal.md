@@ -8,7 +8,7 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ### Components rendered to a value
 
-**Checkpoint** `CHECKPOINT` · Rust formatting and Clippy passed · 1,048 tests passed
+**Checkpoint** `f104cb6ae` · Rust formatting and Clippy passed · 1,048 tests passed
 
 A component [is a function](checker.md#components) that receives its element, and `html.render` or `plainText.render` a call. The IR and the engines learned nothing. A renderer is a file of Fa, in the program, in a package or in `std`.
 

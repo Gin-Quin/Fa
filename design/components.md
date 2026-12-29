@@ -329,7 +329,6 @@ Two designs were studied and set aside. They are kept here in case a need outsid
 - **The platform files in a standalone `main.js`**: `fa build` writes one file that uses no other, and the compiler has no JavaScript parser. The names a file exports are known from the contract, so its text can be wrapped in a function that returns them. The runtime's `// @fa-helper <name> deps: <helpers>` convention (`collect_helpers`) does the same for the helpers; whether it can be reused was not checked in the code.
 - **An instance owns its cells and its nodes together.** Since 2026-12-28, an observer [can't outlive the places that it reads](decisions.md#an-observer-reads-places-so-it-cannot-outlive-them) (`REA006`), so a function that declares `state` values and returns can't stand for an instance.
 - **The order**: `if` and `for` in lists, then components rendered to a value, then updates, then the DOM and the `renderer` field. The [task](tasks/Implement%20components.md) details it.
-- **To check first**: a write through a `use` alias of a `state` value notifies nothing on every engine (journal, 2026-12-02), which a bound property would meet.
 
 ## 6. Which renderers
 

@@ -1,0 +1,11 @@
+use { names } = folder
+
+function erase = () => {
+	names.clear()
+}
+
+export namespace = {
+	function empty = () => {
+		erase()
+	}
+}

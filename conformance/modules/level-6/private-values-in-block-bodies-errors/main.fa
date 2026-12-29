@@ -1,0 +1,18 @@
+-- The callers of a function that changes a private value of another file count this change.
+use { actions, names } = folder
+
+state own = 0
+
+function main = () => {
+	use first = names.first()
+	actions.empty()
+	if first != none { console.log("kept") } -- error: REF001
+	own += 1                                 -- error: EFF003
+	function keep = () => { names.clear() }
+	keep()
+	names.show()
+	names.hide()
+	names.change()
+}
+
+main()

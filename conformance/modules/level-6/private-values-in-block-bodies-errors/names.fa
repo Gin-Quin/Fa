@@ -1,0 +1,23 @@
+type Name = { text: String }
+state values: Array<Name> = [{ text = "a" }, { text = "b" }]
+
+export namespace = {
+	function clear = () mutates values => values.clear()
+	function first = (): (Name in values)? => values.get(0)
+	function show = () mutates values => {
+		if values.length > 0 {
+			folder.actions.empty()
+			console.log(values[0].text) -- error: E-ERR-3
+		}
+		for value in values {
+			folder.actions.empty() -- error: E-LOOP-4
+			console.log(value.text)
+		}
+	}
+	function change = () mutates values => {
+		folder.actions.empty()
+	}
+	function hide = () => {
+		folder.actions.empty() -- error: EFF003
+	}
+}

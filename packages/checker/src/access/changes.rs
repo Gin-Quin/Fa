@@ -220,7 +220,8 @@ impl<'tree> Checker<'tree> {
 			body.access.interface.changes.push(actual);
 			return Some(());
 		}
-		if body.access.infer {
+		let is_private = matches!(root, Root::Module(name) if !self.modules.can_name(name));
+		if body.access.infer || body.access.infer_private && is_private {
 			let effect = self.nameable(actual);
 			body.access.interface.changes.push(effect);
 			return Some(());

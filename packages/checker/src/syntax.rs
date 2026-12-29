@@ -445,7 +445,7 @@ pub fn identifiers(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 }
 
 /// Names written in an expression, also those of the fields and of the members of other files.
-fn every_name(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
+pub fn every_name(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {
 	names_within(tree, index, |tree, index| {
 		node(tree, index).children().collect()
 	})

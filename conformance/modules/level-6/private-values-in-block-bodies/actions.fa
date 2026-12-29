@@ -1,0 +1,35 @@
+-- These bodies change private values of `names.fa`, which has no name here.
+use { names } = folder
+
+type Filler = {
+	size: Integer
+	function run = (self) => {
+		twice("run {self.size}")
+	}
+}
+
+function twice = (value: String) => {
+	names.add(value)
+	names.add(value)
+}
+
+-- Two functions that call each other.
+function down = (rest: Integer) => {
+	if rest > 0 {
+		twice("down {rest}")
+		up(rest - 1)
+	}
+}
+function up = (rest: Integer) => {
+	if rest > 0 { down(rest - 1) }
+}
+
+export namespace = {
+	function fill = (size: Integer) => {
+		for i in 0..size { twice("{i}") }
+	}
+	function walk = () => {
+		down(3)
+	}
+	function filler = (size: Integer): Filler => Filler { size }
+}

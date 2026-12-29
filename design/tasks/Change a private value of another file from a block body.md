@@ -1,5 +1,5 @@
 ---
-status: backlog
+status: done
 priority: P2
 milestone: beta
 area: Checker
@@ -10,7 +10,7 @@ depends-on: ["[[Implement language level 3]]"]
 
 # Change a private value of another file from a block body
 
-A file keeps a private `mutable` or `state` value and exports the functions that change it. A `state` value can't be exported, so this is the only way to share one. In another file, a function with a block body can't call these functions:
+A file keeps a private `mutable` or `state` value and exports the functions that change it. A `state` value can't be exported, so this is the only way to share one. In another file, a function with a block body could not call these functions:
 
 ```fa
 -- store.fa
@@ -29,7 +29,11 @@ function save = () => {
 }
 ```
 
-This file has no name for `names` (`EFF008`). Today `() => do { add("Ana") }` works, because the effects of a single expression are inferred, and the error says so.
+This file has no name for `names` (`EFF008`). Only `() => do { add("Ana") }` worked, because the effects of a single expression are inferred.
+
+## Result
+
+The first choice below, decided by the lead on 2026-12-29. The [checker notes](../checker.md#effects) say how. The [conformance project](../../conformance/modules/level-6/private-values-in-block-bodies/) shows functions, methods, local functions and a cycle.
 
 ## Choices
 

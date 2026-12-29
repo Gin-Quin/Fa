@@ -54,6 +54,7 @@ mod observers;
 mod parsing;
 mod parts;
 mod portable;
+mod private_changes;
 mod ranges;
 mod record_stores;
 mod references;

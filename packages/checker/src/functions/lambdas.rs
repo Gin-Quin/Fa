@@ -271,6 +271,8 @@ impl<'tree> Checker<'tree> {
 				&signature.invalidations,
 				infer,
 			)?;
+			// The code around it reads its body first.
+			body.access.infer_private = true;
 		}
 		let mut contract = if let Some(expected) = expected
 			&& name.is_none()

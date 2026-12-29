@@ -40,7 +40,7 @@ impl Checker<'_> {
 		let group = cycles.groups.get(&entry.declaration).copied();
 		let infers = matches!(entry.result, ResultState::Known(_))
 			&& (entry.signature.as_ref()).is_some_and(|signature| {
-				signature.start.access.infer
+				signature.start.access.infers_changes()
 					&& (group.is_some() || self.mentions(signature.body, entry.name))
 			});
 		if !infers {
@@ -112,7 +112,7 @@ impl Checker<'_> {
 			&& self.loops.rehearsing.is_none()
 			&& let Some(caller) = self.caller
 			&& let Some(signature) = &entry.signature
-			&& signature.start.access.infer
+			&& signature.start.access.infers_changes()
 		{
 			let access = (*signature.contract.access).clone();
 			self.callbacks.cycles.assumed.push(Assumed {

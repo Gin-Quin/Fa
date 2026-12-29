@@ -432,6 +432,12 @@ Lead, 2026-12-29.
 
 What the component declares lives as long as its elements, so an element refers to it. An item of a loop or a local of a function can end first, so the element copies it when it is written, as a closure does. A reactive value declared in a block of the tree would need one more owner, and is refused: it can be declared in the component, or in a component of its own.
 
+### A signature leaves out the private values of other files
+
+Lead, 2026-12-29.
+
+`mutates` names the places that a caller can know. A private value of another file has no name there, and a word for "something in this file" would tell the reader nothing to act on. So the compiler counts the change without a declaration. The cost is one more thing that a signature does not say, and only the owner of the value is concerned by it.
+
 ### An assignment is a whole body
 
 Lead, 2026-12-29.

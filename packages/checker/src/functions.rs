@@ -433,7 +433,7 @@ impl<'tree> Checker<'tree> {
 				.declared_errors
 				.map_or(ResultState::Pending, ResultState::Known);
 			entry.infers = is_predicate
-				|| signature.start.access.infer
+				|| signature.start.access.infers_changes()
 				|| [entry.errors, result].contains(&ResultState::Pending);
 			entry.signature = Some(signature);
 			entry.result = result;
@@ -532,6 +532,8 @@ impl<'tree> Checker<'tree> {
 			&signature.invalidations,
 			inferred,
 		)?;
+		let declaration = self.functions[function].declaration;
+		start.access.infer_private = !inferred && self.changes_elsewhere(declaration);
 		let contract = self.signature_contract(
 			&mut start,
 			result,
@@ -1326,7 +1328,7 @@ impl<'tree> Checker<'tree> {
 				|| self.functions[function.0 as usize]
 					.signature
 					.as_ref()
-					.is_some_and(|s| s.start.access.infer))
+					.is_some_and(|s| s.start.access.infers_changes()))
 		{
 			self.infer_signature(function, span)?;
 		}
@@ -1761,7 +1763,7 @@ impl<'tree> Checker<'tree> {
 			|| entry
 				.signature
 				.as_ref()
-				.is_some_and(|s| s.start.access.infer)
+				.is_some_and(|s| s.start.access.infers_changes())
 			|| entry
 				.signature
 				.as_ref()

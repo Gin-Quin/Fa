@@ -1,0 +1,20 @@
+state values: Array<String> = []
+mutable count = 0
+
+export namespace = {
+	function add = (value: String) mutates values, count => {
+		values.push(value)
+		count += 1
+	}
+	function clear = () mutates values => values.clear()
+	function size = (): Integer => values.length
+	function report = (act: () => Void) => {
+		act()
+		console.log(values, count)
+	}
+	-- This one names what the functions of the other file change.
+	function later = () mutates values, count => {
+		folder.actions.fill(2)
+		values.push("later")
+	}
+}

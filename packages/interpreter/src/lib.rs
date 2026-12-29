@@ -25,10 +25,14 @@ mod places;
 mod strings;
 mod tasks;
 
-pub use evaluation::{Evaluated, evaluate};
+pub use evaluation::{Evaluated, Evaluation, Failure, evaluate, evaluate_test};
 use observers::{Graph, Source, Subscription};
 use places::{Locals, Reference, Selected};
 use tasks::{Scheduler, Task};
+
+const STEP_LIMIT: &str = "compile-time evaluation step limit exceeded";
+const OUT_OF_MEMORY: &str = "out of memory";
+const STACK_OVERFLOW: &str = "stack overflow";
 
 const OUTSIDE_PROOF: &str = "Integer outside the proven range";
 
@@ -41,6 +45,9 @@ const STACK_SIZE: usize = MAXIMUM_DEPTH * 14_000;
 /// The bytes of live strings, records, big integers and locals a run may hold. With the stack above, the interpreter
 /// stays under 512 MB of address space.
 const MAXIMUM_MEMORY: usize = 128 << 20;
+
+/// Writing this many bytes takes about as long as a statement.
+const STEP_BYTES: usize = 64;
 /// The bytes of a code unit of a string.
 const UNIT: usize = size_of::<u16>();
 
@@ -91,7 +98,8 @@ pub fn run_test(
 enum Entry<'a> {
 	Program(&'a [String]),
 	Test(usize),
-	Evaluation,
+	/// The entry, or one of the tests, gives a value to the compiler.
+	Evaluation(Option<usize>),
 }
 
 fn execute<T: Send>(
@@ -104,7 +112,8 @@ fn execute<T: Send>(
 	let (function, arguments) = match entry {
 		Entry::Program(arguments) => (program.entry, arguments),
 		Entry::Test(index) => (program.tests[index].function, &[][..]),
-		Entry::Evaluation => (program.entry, &[][..]),
+		Entry::Evaluation(None) => (program.entry, &[][..]),
+		Entry::Evaluation(Some(index)) => (program.tests[index].function, &[][..]),
 	};
 	let worker = thread::Builder::new().stack_size(STACK_SIZE);
 	let result = thread::scope(|scope| {
@@ -116,7 +125,7 @@ fn execute<T: Send>(
 					meter: Meter::default(),
 					arguments,
 					testing: matches!(entry, Entry::Test(_)),
-					steps: matches!(entry, Entry::Evaluation).then(|| Cell::new(100_000_000)),
+					steps: matches!(entry, Entry::Evaluation(_)).then(|| Cell::new(100_000_000)),
 					has_lost_observer: Cell::new(false),
 				};
 				let shared = Rc::new(Shared {
@@ -199,8 +208,18 @@ impl Run<'_> {
 	/// Counts the bytes of a value, then lets `make` allocate it; stops when the live values
 	/// would take too much memory.
 	fn hold<T>(&self, bytes: usize, make: impl FnOnce() -> T) -> Result<Metered<'_, T>, i32> {
+		self.take_steps(bytes / STEP_BYTES)?;
 		let held = self.meter.hold(bytes, make);
-		held.ok_or_else(|| self.stop("out of memory"))
+		held.ok_or_else(|| self.stop(OUT_OF_MEMORY))
+	}
+
+	/// Counts the work of code that the compiler runs.
+	fn take_steps(&self, count: usize) -> Result<(), i32> {
+		if let Some(steps) = &self.steps {
+			let left = steps.get().checked_sub(count);
+			steps.set(left.ok_or_else(|| self.stop(STEP_LIMIT))?);
+		}
+		Ok(())
 	}
 
 	/// Check the allocation before Rc::make_mut invokes the infallible Clone.
@@ -209,7 +228,10 @@ impl Run<'_> {
 		shared: &'a mut Rc<Metered<'run, T>>,
 	) -> Result<&'a mut Metered<'run, T>, i32> {
 		if Rc::strong_count(shared) > 1 && !shared.meter.can_hold(shared.bytes) {
-			return Err(self.stop("out of memory"));
+			return Err(self.stop(OUT_OF_MEMORY));
+		}
+		if Rc::strong_count(shared) > 1 {
+			self.take_steps(shared.bytes / STEP_BYTES)?;
 		}
 		Ok(Rc::make_mut(shared))
 	}
@@ -1031,9 +1053,10 @@ impl<'run> Frame<'run> {
 	fn block(&mut self, block: &Block) -> Result<Flow<'run>, i32> {
 		let depth = self.shared.depth.get();
 		if depth == MAXIMUM_DEPTH {
-			return Err(self.run.stop("stack overflow"));
+			return Err(self.run.stop(STACK_OVERFLOW));
 		}
-		self.count_steps(block)?;
+		// An empty loop still takes one step per iteration.
+		self.run.take_steps(block.statements.len().max(1))?;
 		self.shared.depth.set(depth + 1);
 		let start = self.position.pop().unwrap_or(0);
 		let mut registered = start;
@@ -1063,16 +1086,6 @@ impl<'run> Frame<'run> {
 		}
 		self.shared.depth.set(depth);
 		Ok(flow)
-	}
-
-	/// An empty loop still takes one step per iteration.
-	fn count_steps(&self, block: &Block) -> Result<(), i32> {
-		if let Some(steps) = &self.run.steps {
-			let left = steps.get().checked_sub(block.statements.len().max(1));
-			let stop = || self.run.stop("compile-time evaluation step limit exceeded");
-			steps.set(left.ok_or_else(stop)?);
-		}
-		Ok(())
 	}
 
 	/// Gives the flow that ends the block, unless the cleanup has to wait.
@@ -1412,7 +1425,7 @@ impl<'run> Frame<'run> {
 		let bytes = values
 			.len()
 			.checked_mul(size_of::<Datum>())
-			.ok_or_else(|| self.run.stop("out of memory"))?;
+			.ok_or_else(|| self.run.stop(OUT_OF_MEMORY))?;
 		let count = values.len();
 		let mut fields = self.run.hold(bytes, || Slots {
 			values: Vec::with_capacity(count),
@@ -1424,7 +1437,7 @@ impl<'run> Frame<'run> {
 			if defaulted {
 				if fields.value.defaults.is_none() {
 					if !fields.meter.resize(bytes, bytes + count) {
-						return Err(self.run.stop("out of memory"));
+						return Err(self.run.stop(OUT_OF_MEMORY));
 					}
 					fields.bytes += count;
 				}
@@ -1471,7 +1484,7 @@ impl<'run> Frame<'run> {
 		let mut length = TextLength::default();
 		shown
 			.print(&mut length)
-			.map_err(|_| self.run.stop("out of memory"))?;
+			.map_err(|_| self.run.stop(OUT_OF_MEMORY))?;
 		self.text(length.0, || {
 			let mut text = Units(Vec::with_capacity(length.0));
 			shown.print(&mut text).unwrap();
@@ -1701,7 +1714,7 @@ impl<'run> Frame<'run> {
 			};
 			let bytes = count * size_of::<Datum>();
 			if !items.meter.resize(items.bytes, bytes) {
-				return Err(self.run.stop("out of memory"));
+				return Err(self.run.stop(OUT_OF_MEMORY));
 			}
 			items.bytes = bytes;
 			if let Some(value) = value {
@@ -1933,7 +1946,7 @@ impl<'run> Frame<'run> {
 					}
 					(FilledBytes, length, value) => {
 						let length = usize::try_from(length.integer())
-							.map_err(|_| self.run.stop("out of memory"))?;
+							.map_err(|_| self.run.stop(OUT_OF_MEMORY))?;
 						let (shape, byte) = target.bytes().expect("validated bytes");
 						let value = self.project(value, byte)?;
 						self.record(shape.value_type, (0..length).map(|_| Ok(value.clone())))?

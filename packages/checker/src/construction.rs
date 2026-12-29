@@ -143,7 +143,7 @@ impl<'tree> Checker<'tree> {
 					TableKind::Map | TableKind::GrowingMap => Kind::Map,
 				};
 				let expected = match (written, self.wanted(wants, category)) {
-					(Some(ty), _) => Some(self.written_type(ty, false)?),
+					(Some(ty), _) => Some(self.written_in(body, ty, false)?),
 					(None, Wants::Type(Type::Table(id)))
 						if id.kind == kind
 							&& matches!(syntax::view(self.tree, index), View::List(_)) =>
@@ -169,7 +169,7 @@ impl<'tree> Checker<'tree> {
 				let (index, capacity) = self.construction_arguments(arguments, span)?;
 				let literal = matches!(syntax::view(self.tree, index), View::List(_));
 				let expected = match (written, wants.value()) {
-					(Some(ty), _) => Some(self.written_type(ty, false)?),
+					(Some(ty), _) => Some(self.written_in(body, ty, false)?),
 					(None, Wants::Type(ty))
 						if literal
 							&& let Some(id) = self.types.array_id(ty)

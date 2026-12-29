@@ -1,0 +1,18 @@
+-- Static values of a namespace, and those that `std` gives for the configuration.
+use { develop } = std
+
+namespace inner = { static port: Integer<min = 1, max = 100> = 40 }
+type Size = { count: Integer<max = inner.port> }
+let size: Size = { count = 40 }
+
+function measure = (x: Integer<min = 0, max = 40>): Integer => x * 2
+type Other = { count: Integer<max = @measure(4) + inner.port - 1> }
+let other: Other = { count = 47 }
+
+type Port = { number: Integer<max = develop.port> }
+let port: Port = { number = 40 }
+console.log(size.count, other.count, port.number, inner.port)
+console.log("[{std.package.name}]", std.package.version, std.build.cLibrary)
+@if std.build.target is "web" { missing() }
+-- prints: 40 47 40 40
+-- prints: [] none none

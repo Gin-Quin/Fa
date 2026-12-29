@@ -2,16 +2,19 @@
 //! arguments reserves one ordinary type or function before its body is read.
 //! Recursive calls find the same declaration, including through an alias.
 
+use std::rc::Rc;
+
 use rustc_hash::FxHashMap as HashMap;
 
 use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
-use crate::checked::{FieldsId, FunctionId, ObjectId, Type};
+use crate::checked::{FieldsId, FunctionId, LocalId, ObjectId, Type};
 use crate::codes;
+use crate::compile_time::Constant;
 use crate::identity::identity;
 use crate::names::Home;
-use crate::scopes::Body;
+use crate::scopes::{Body, Site};
 use crate::syntax::{self, View};
 
 mod adapters;
@@ -59,7 +62,7 @@ impl Template<'_> {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Argument {
 	Type(Type),
-	Constant(constants::Constant),
+	Constant(Rc<Constant>),
 	Supplied(usize),
 }
 
@@ -138,7 +141,7 @@ pub struct Generics<'tree> {
 	pub(crate) probing: bool,
 	/// The first error of the last argument whose type a probe could not find.
 	pub(crate) refusal: Option<(&'static str, String, SourceSpan)>,
-	probes: HashMap<(Option<usize>, usize), Option<Type>>,
+	probes: HashMap<(Option<usize>, Site), Option<Type>>,
 	abstract_parameters: HashMap<Type, Name>,
 	keys: HashMap<(FieldsId, u128), usize>,
 	pending: Vec<Template<'tree>>,
@@ -247,14 +250,22 @@ impl<'tree> Checker<'tree> {
 		Some((template, explicit))
 	}
 
+	/// What a generic parameter received, unless a declaration further in has its name.
 	fn binding(&self, text: &str) -> Option<&Argument> {
-		self.generics
-			.active
-			.0
-			.iter()
-			.rev()
-			.find(|(name, _)| self.text(*name) == text)
-			.map(|(_, value)| value)
+		let (name, argument) = self.parameter_named(text)?;
+		self.modules.is_around(text, *name).then_some(argument)
+	}
+
+	/// The innermost generic parameter with this name.
+	fn parameter_named(&self, text: &str) -> Option<&(Name, Argument)> {
+		let mut bindings = self.generics.active.0.iter().rev();
+		bindings.find(|(name, _)| self.text(*name) == text)
+	}
+
+	/// Whether a generic parameter with the name of this local is declared further in.
+	pub(crate) fn is_bound_inside(&self, body: &Body, local: LocalId, text: &str) -> bool {
+		(self.parameter_named(text).zip(body.local(local)))
+			.is_some_and(|((name, _), local)| local.name_span.start < name.span().start)
 	}
 
 	pub fn bound_type(&self, text: &str) -> Option<Type> {
@@ -273,11 +284,11 @@ impl<'tree> Checker<'tree> {
 			.iter()
 			.map(|(_, value)| match value {
 				Argument::Type(ty) => self.type_name(*ty),
-				Argument::Constant(value) => value.spelling(),
+				Argument::Constant(value) => value.spelling(&self.types),
 				Argument::Supplied(i) => self.subject(self.span(*i)).to_string(),
 			})
 			.collect::<Vec<_>>()
-			.join(",");
+			.join(", ");
 		Some(format!("{name}<{args}>"))
 	}
 
@@ -362,15 +373,20 @@ impl<'tree> Checker<'tree> {
 		self.resolved(index, span)
 	}
 
-	/// A local in a type-producing block uses the same constants and bounds as
-	/// a value parameter. Its caller restores the enclosing bindings.
+	/// A local in a type-producing block has the bounds of a value parameter, and holds any
+	/// constant. Its caller restores the enclosing bindings.
 	pub(crate) fn bind_constant(
 		&mut self,
 		name: Name,
 		value: usize,
 		annotation: Option<usize>,
 	) -> Option<()> {
-		let mut argument = self.constant_argument(name, value, annotation, None)?;
+		let expected = match annotation {
+			Some(bound) => Some(self.written_type(bound, false)?),
+			None => None,
+		};
+		let constant = self.read_constant(name, value, expected)?;
+		let mut argument = Argument::Constant(constant);
 		if let Some(bound) = annotation {
 			self.check_bound(name, &mut argument, bound, name.span())?;
 		}
@@ -386,7 +402,16 @@ impl<'tree> Checker<'tree> {
 		usage: Usage<'_, 'tree>,
 	) -> Option<Instance> {
 		self.nested(span, 1, |checker| {
-			let mut arguments = checker.explicit_arguments(template, explicit, span)?;
+			let (mut arguments, caller) =
+				checker.reflecting(usage.body(), explicit, |checker| {
+					let arguments = checker.explicit_arguments(template, explicit, span)?;
+					let is_supplied = |slot: &_| matches!(slot, Some((Argument::Supplied(_), _)));
+					let caller = arguments
+						.iter()
+						.any(is_supplied)
+						.then(|| Context::capture(checker));
+					Some((arguments, caller))
+				})?;
 			let callbacks = checker.callback_arguments(template, &usage, span)?;
 			let partial = matches!(usage, Usage::Partial(..))
 				|| matches!(usage, Usage::Reference(_))
@@ -419,10 +444,6 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			let caller = arguments
-				.iter()
-				.any(|slot| matches!(slot, Some((Argument::Supplied(_), _))))
-				.then(|| Context::capture(checker));
 			checker.in_scope(template.scope, |checker| {
 				if let Some(owner) = template.owner {
 					checker.type_scope = Some(owner);
@@ -465,6 +486,8 @@ impl<'tree> Checker<'tree> {
 					self.span(node),
 				),
 				(None, Some(node)) => (self.read_argument(name, node)?, self.span(node)),
+				// The answers can tell it: the check starts again with them.
+				_ if self.asks() => return None,
 				_ => {
 					let message = format!("Supply an argument for `{}`", self.text(name));
 					let (code, message, span) = (self.generics.refusal.take()).unwrap_or((
@@ -528,11 +551,11 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	fn arguments_identity(&self, arguments: &[Argument]) -> u64 {
-		let arguments = arguments.iter().map(|argument| match argument {
+	fn arguments_identity<'a>(&self, arguments: impl IntoIterator<Item = &'a Argument>) -> u64 {
+		let arguments = arguments.into_iter().map(|argument| match argument {
 			Argument::Type(ty) => self.types.identity(*ty),
 			Argument::Constant(value) => value.identity(&self.types),
-			Argument::Supplied(_) => unreachable!("read before the instance"),
+			Argument::Supplied(index) => identity(self.place(*index)),
 		});
 		identity(arguments.collect::<Vec<_>>())
 	}

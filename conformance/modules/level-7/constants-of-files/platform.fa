@@ -1,0 +1,9 @@
+use { target } = std.build
+
+@if target is "web" {
+	function name = (): String => missing()
+} @else {
+	function name = (): String => "script or program"
+}
+
+export function = (): String => name()

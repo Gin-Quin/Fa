@@ -54,7 +54,7 @@ impl<'tree> Checker<'tree> {
 		}
 		match is_held {
 			true => self.hold_writes(body, &writes),
-			false => body.watch_writes(&writes, false),
+			false => body.watch_writes(&writes, body.lasts()),
 		}
 		let ty = self.subscription();
 		Some(Value::new(ExpressionKind::Watch(callee), ty, span).with(None, effects))

@@ -50,11 +50,13 @@ pub struct Failure {
 impl<'tree> Checker<'tree> {
 	/// Clauses and predicates admit the same expressions, including direct predicate calls.
 	pub fn validate_condition(&mut self, body: &Body, index: usize) -> Option<()> {
+		let constants = self.constants_in(body, index);
 		let refused = syntax::refused_in_contract(
 			self.tree,
 			body,
 			index,
 			|base, field| self.integer_constant(body, base, field),
+			|index| constants.contains(&index),
 			|path| self.contract_field(body, path),
 			|index| {
 				// Syntax accepts the predicate before its parameter types are

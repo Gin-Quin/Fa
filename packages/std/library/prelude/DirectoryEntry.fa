@@ -1,0 +1,2 @@
+-- An entry of a folder that the compiler reads.
+export type = { name: String, path: String, isDirectory: Boolean }

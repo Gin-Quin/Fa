@@ -1,0 +1,2 @@
+use { repeated, statements } = folder
+console.log(repeated(), statements())

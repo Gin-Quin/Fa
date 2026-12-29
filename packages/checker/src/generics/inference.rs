@@ -32,6 +32,18 @@ pub enum Usage<'body, 'tree> {
 	Call(&'body Body<'tree>, &'body [usize], usize, Wants),
 }
 
+impl<'body, 'tree> Usage<'body, 'tree> {
+	pub(super) fn body(&self) -> Option<&'body Body<'tree>> {
+		match *self {
+			Self::Literal(body, ..)
+			| Self::Member(body, ..)
+			| Self::Partial(body, ..)
+			| Self::Call(body, ..) => Some(body),
+			_ => None,
+		}
+	}
+}
+
 struct Inference<'a> {
 	names: Vec<Option<&'a str>>,
 	fixed: Vec<bool>,
@@ -278,7 +290,7 @@ impl<'tree> Checker<'tree> {
 		contextual: bool,
 		check: impl FnOnce(&mut Self) -> Option<Value>,
 	) -> Option<Type> {
-		let key = (self.caller, node);
+		let key = (self.caller, (self.context_identity(), node));
 		// A callback may now have input types that were missing on a previous probe.
 		if let Some(&answer) = self.generics.probes.get(&key)
 			&& (!contextual || answer.is_some())

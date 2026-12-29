@@ -1,0 +1,4 @@
+@for name in ["a", "b"] {
+	function show = (): String => name -- error: MOD018
+}
+export function = (): Integer => 2

@@ -2,7 +2,7 @@ let oversized: InlineArray<Integer, 1> = [1, 2] -- error: CL062
 let negative: InlineArray<String, -1> = [] -- error: CL061
 let excess: InlineArray<String, 4294967296> = [] -- error: CL061
 let fraction: InlineArray<String, 1.5> = [] -- error: CL061
-let division: InlineArray<String, 2 // 0> = [] -- error: CL061
+let division: InlineArray<String, 2 // 0> = [] -- error: E-NUM-12
 mutable zero: InlineArray<Integer, 0> = []
 zero.push(1) -- error: CL062
 zero.reserve(3) -- error: E-OBJ-5

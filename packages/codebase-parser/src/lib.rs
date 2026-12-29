@@ -6,7 +6,7 @@ pub mod workspace;
 
 pub use codebase::{
 	Codebase, Configuration, Entry, FileKind, Folder, FolderId, Layout, PLATFORM_RENDERER, Root,
-	SKIPPED_FOLDERS, ScanDiagnostic, SourceFile, is_package_source,
+	SKIPPED_FOLDERS, ScanDiagnostic, SourceFile, is_identifier, is_package_source, settings_of,
 };
 pub use workspace::{
 	Closest, Discovered, WorkspacePackages, discover, find_workspace, scan_workspace,

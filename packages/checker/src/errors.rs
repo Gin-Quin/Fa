@@ -111,7 +111,7 @@ impl<'tree> Checker<'tree> {
 		self.error_types.found.push(shape);
 		if reserved {
 			let union = self.error_types.reserved[position];
-			if !self.types.define_error(union, members) {
+			if !self.types.define_members(union, members) {
 				self.error(
 					codes::INFINITE_TYPE,
 					"This error has no finite payload",
@@ -551,6 +551,10 @@ impl<'tree> Checker<'tree> {
 			.collect();
 		if never_leaving.is_empty() {
 			return Some(body.errors);
+		}
+		// The code that an `@if` drops can throw them for another constant, with the same signature.
+		if body.drops_code {
+			return Some(declared);
 		}
 		let message = if body.errors == Type::Never {
 			format!(

@@ -41,7 +41,7 @@ impl<'tree> Checker<'tree> {
 			let Some((name, folder)) = self.modules.renderer(file) else {
 				continue;
 			};
-			for &index in syntax::module(self.tree, root) {
+			for index in self.kept(syntax::module(self.tree, root)) {
 				let Some(declaration) = syntax::export(self.tree, index) else {
 					continue;
 				};

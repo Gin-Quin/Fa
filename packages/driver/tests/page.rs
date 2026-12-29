@@ -909,7 +909,7 @@ state isOpen = true
 
 async function tick = () => {
 	loop {
-		await sleep(1)
+		await sleep(200)
 		console.log(\"tick\")
 	}
 }
@@ -1019,5 +1019,40 @@ export component = {
 	assert_eq!(
 		output(&files, "show();"),
 		"<div gap=0px><dot1></dot1><dot1></dot1></div>\n"
+	);
+}
+
+#[test]
+fn a_component_calls_the_instances_of_its_generic_functions() {
+	let main = "use { Button, Column, Text } = std.ui
+
+export component = {
+	state count = 0
+	function shown = <T>(value: T): String => \"{value} {count}\"
+
+	mount { console.log(shown(true)) }
+	watch { console.log(shown(\"watch\")) }
+
+	render {
+		Column { children = [
+			Text { value = shown(1.5) }
+			Button { text = \"add\", onClick = () => {
+				count += 1
+				console.log(shown(3))
+			} }
+		] }
+	}
+}
+";
+	let files = [CONFIGURATION, ("application/main.fa", main)];
+	assert_eq!(
+		output(&files, "show();\nclick(\"add\");\nshow();"),
+		"watch 0
+true 0
+<div gap=0px><span>1.5 0</span><button>add</button></div>
+3 1
+watch 1
+<div gap=0px><span>1.5 1</span><button>add</button></div>
+"
 	);
 }

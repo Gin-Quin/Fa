@@ -850,16 +850,14 @@ impl Type {
 		}
 		let mut pairs = self.shared(source).peekable();
 		let mut compare = |(target, actual): (&Type, &Type)| {
-			let edge = if let (Type::Recursive(a), Type::Recursive(b)) = (target, actual) {
+			let start = active.len();
+			if let (Type::Recursive(a), Type::Recursive(b)) = (target, actual) {
 				let pair = (a.key(), b.key());
 				if active.contains(&pair) {
 					return true;
 				}
 				active.push(pair);
-				true
-			} else {
-				false
-			};
+			}
 			let (target, actual) = (target.unfold(), actual.unfold());
 			let fits = match (target, actual) {
 				(
@@ -885,8 +883,9 @@ impl Type {
 					|a, b| a.accepts_pair(b, agreement, active),
 				),
 			};
-			if edge {
-				active.pop();
+			// What a refused pair supposed says nothing about the others.
+			if !fits {
+				active.truncate(start);
 			}
 			fits
 		};

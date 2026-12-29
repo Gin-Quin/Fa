@@ -140,6 +140,7 @@ pub(super) fn analyze(
 		let escaping = captures::escaping(&flow, notes, contracts, types);
 		captures::delayed_reads(program, &flow, &places, &escaping, &mut accesses);
 		let analysis = Analysis {
+			uses: Uses::new(function, &flow, &accesses),
 			contracts,
 			escaping,
 			function,
@@ -171,6 +172,40 @@ pub(super) fn analyze(
 	}
 }
 
+/// Tells most of the points without a next use at once, so that a long function takes a time in
+/// proportion to its length.
+struct Uses {
+	/// The last point that reads or changes each local.
+	last: Vec<Point>,
+	/// Whether each point can be followed by one that is not after it.
+	returns: Vec<bool>,
+}
+
+impl Uses {
+	fn new(function: &Function, flow: &Flow, accesses: &[Access]) -> Self {
+		let mut last = vec![0; function.locals.len()];
+		for (point, access) in accesses.iter().enumerate() {
+			let places = access.reads.iter().map(|read| &read.place);
+			for place in places.chain(&access.writes) {
+				last[place.local.index()] = point;
+			}
+		}
+		let mut returns = vec![false; accesses.len()];
+		// An edge back to an earlier point surrounds all those between.
+		let mut start = accesses.len();
+		for (point, edges) in flow.edges.iter().enumerate().rev() {
+			let targets = [edges.success, edges.other].into_iter().flatten();
+			start = targets.fold(start, Point::min);
+			returns[point] = start <= point;
+		}
+		Self { last, returns }
+	}
+
+	fn may_follow(&self, here: Point, place: &Place) -> bool {
+		self.returns[here] || self.last[place.local.index()] > here
+	}
+}
+
 struct Analysis<'a> {
 	contracts: &'a Contracts,
 	escaping: Vec<bool>,
@@ -178,6 +213,7 @@ struct Analysis<'a> {
 	flow: Flow<'a>,
 	places: Places,
 	accesses: Vec<Access>,
+	uses: Uses,
 	notes: &'a Notes,
 	types: &'a Types,
 	map: &'a SourceMap,
@@ -374,7 +410,12 @@ impl Analysis<'_> {
 		}
 		match input {
 			Operand::Copy(_) if category == Category::Unique => Err(self.unique_copy(place, span)),
-			Operand::Place(_) if category != Category::Ordinary => {
+			Operand::Place(_) if category == Category::Ordinary => Ok(()),
+			Operand::Place(_) if self.notes.constants.contains(&place.local) => {
+				decision.copies.push(index);
+				Ok(())
+			}
+			Operand::Place(_) => {
 				self.transfer(here, index, place, span, category)?;
 				decision.moves.push(index);
 				Ok(())
@@ -647,6 +688,9 @@ impl Analysis<'_> {
 	/// covering write. Follow a failed call with the original destination.
 	/// Loop heads can be visited from both the entry and the back edge.
 	fn next_use(&self, here: Point, place: &Place) -> Option<(Point, &Place, Option<LocalId>)> {
+		if !self.uses.may_follow(here, place) {
+			return None;
+		}
 		let mut pending = Vec::new();
 		let mut visited = HashSet::new();
 		let follow = |i: Point, pending: &mut Vec<Point>| {

@@ -177,13 +177,19 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let id = match value.value_type() {
 			Type::Function(_) if !writing => {
-				return Some(self.composition_slice(value, index, span)?.0);
+				let slice = self.reflecting(Some(body), &[index], |checker| {
+					checker.composition_slice(value, index, span)
+				});
+				return Some(slice?.0);
 			}
 			Type::Table(id) if id.is_map() => return self.map_item(body, value, id, index, span),
 			Type::Array(_) | Type::String => {
 				return self.sequence_item(body, value, index, span, writing);
 			}
 			Type::Object(id) if self.types.is_tuple(id) => id,
+			Type::Object(_) if let Some(key) = self.constant_key_of(body, index) => {
+				return self.field_named(body, value, &key?, index, span);
+			}
 			_ => {
 				let owner = self.describe(value.value_type());
 				self.error(
@@ -196,7 +202,10 @@ impl<'tree> Checker<'tree> {
 		};
 		let count = self.types.fields(id).len();
 		let index_span = self.span(index);
-		let (code, problem) = match self.constant_integer(index, IntegerBase::Integer) {
+		let position = self.reflecting(Some(body), &[index], |checker| {
+			checker.constant_integer(index, IntegerBase::Integer)
+		});
+		let (code, problem) = match position {
 			Ok(number) => match usize::try_from(number) {
 				Ok(position) if position < count => {
 					return self.observed_field(body, self.field_at(value, id, position, span));
@@ -206,7 +215,7 @@ impl<'tree> Checker<'tree> {
 					format!("This tuple has {count} items"),
 				),
 			},
-			Err(ConstantError::Limit) => return None,
+			Err(ConstantError::Reported) => return None,
 			Err(_) if matches!(syntax::view(self.tree, index), View::Invalid) => return None,
 			Err(ConstantError::Invalid) => (
 				codes::COMPUTED_INDEX,

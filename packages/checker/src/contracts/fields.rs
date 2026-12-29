@@ -10,7 +10,7 @@ use crate::facts::{Condition, Origin, Side};
 use crate::intervals::Interval;
 use crate::iteration::place;
 use crate::scopes::{Body, LocalKind};
-use crate::syntax;
+use crate::syntax::{self, View};
 use crate::values::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,7 +134,24 @@ impl Body<'_> {
 	}
 }
 
-impl Checker<'_> {
+impl<'tree> Checker<'tree> {
+	/// The names and the paths of a condition that give a constant which a clause can compare.
+	pub(super) fn constants_in(&mut self, body: &Body, index: usize) -> Vec<usize> {
+		let mut found = Vec::new();
+		let mut pending = vec![index];
+		while let Some(index) = pending.pop() {
+			if let View::Access(_) | View::Name(_) = syntax::view(self.tree, index) {
+				let constant = self.constant_path(Some(body), index).flatten();
+				if constant.is_some_and(|constant| constant.is_scalar()) {
+					found.push(index);
+				}
+			} else {
+				pending.extend(syntax::scoped_children(self.tree, index));
+			}
+		}
+		found
+	}
+
 	pub(super) fn contract_field(&self, body: &Body, path: &[usize]) -> bool {
 		let Some((&root, names)) = path.split_first() else {
 			return false;

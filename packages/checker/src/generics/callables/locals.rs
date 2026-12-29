@@ -133,7 +133,8 @@ impl<'tree> Checker<'tree> {
 			let name = callback.formal.name;
 			let value = self.instance_value(body, slot)?;
 			let mut declared = body.locals.iter_mut();
-			if let Some(function) = declared.find(|state| state.name_span == name.span()) {
+			// Each turn of an `@for` declares the function again.
+			if let Some(function) = declared.rfind(|state| state.name_span == name.span()) {
 				function.is_read = true;
 			}
 			let local = body.hidden(self.text(name), name.span(), value.value_type)?;

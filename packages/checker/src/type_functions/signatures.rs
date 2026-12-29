@@ -1,7 +1,7 @@
 //! Type<value> inspects an expression without scheduling its evaluation.
 //! Its local inputs have their declared type, even inside a narrowed branch.
 
-use fa_parser::SourceSpan;
+use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{Field, FieldMode, Type};
@@ -19,20 +19,76 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		is_result: bool,
 	) -> Option<Type> {
-		let start = self.reflected_locals.len();
-		for operand in syntax::type_operands(self.tree, index) {
-			for name in syntax::identifiers(self.tree, operand) {
-				if let Some(local) = body.lookup(self.text(name))
-					&& let Some(ty) = body.local(local).and_then(|state| state.value_type)
-				{
-					self.reflected_locals.push((name, ty));
-					body.mark_read(local);
-				}
+		self.read_reflected(body, index);
+		self.reflecting(Some(body), &[index], |checker| {
+			checker.written_type(index, is_result)
+		})
+	}
+
+	/// Notes the use of the locals that `Type<value>` inspects, and gives their types.
+	pub(crate) fn read_reflected(&self, body: &mut Body<'tree>, index: usize) -> Vec<u64> {
+		let mut types = Vec::new();
+		for name in self.inspected(index) {
+			if let Some(local) = body.lookup(name) {
+				body.mark_read(local);
+				let ty = body.local(local).and_then(|state| state.value_type);
+				types.extend(ty.map(|ty| self.types.identity(ty)));
 			}
 		}
-		let result = self.written_type(index, is_result);
-		self.reflected_locals.truncate(start);
+		types
+	}
+
+	/// The names in each `Type<value>` of this code.
+	pub(crate) fn inspected(&self, index: usize) -> Vec<&'tree str> {
+		let operands = syntax::type_operands(self.tree, index).into_iter();
+		let names = operands.flat_map(|operand| syntax::identifiers(self.tree, operand));
+		names.map(|name| self.text(name)).collect()
+	}
+
+	/// The names of this code that the body around it declares. They hide neither a type nor the
+	/// value of the module that they are.
+	pub(crate) fn locals_around(
+		&self,
+		body: &Body<'tree>,
+		index: usize,
+	) -> Vec<(&'tree str, Option<Type>)> {
+		let names = syntax::identifiers(self.tree, index).into_iter();
+		let found = names.filter_map(|name| {
+			let text = self.text(name);
+			let local = body.local(body.lookup(text)?)?;
+			let hides = |declared: Name| {
+				declared.span() != local.name_span && self.type_named(declared).is_none()
+			};
+			(self.modules.lookup(text).is_none_or(hides)).then_some((text, local.value_type))
+		});
+		found.collect()
+	}
+
+	/// Reads types or constants. The locals of the body around it have a type there, and no
+	/// value.
+	pub(crate) fn reflecting<T>(
+		&mut self,
+		body: Option<&Body<'tree>>,
+		code: &[usize],
+		work: impl FnOnce(&mut Self) -> T,
+	) -> T {
+		let saved = self.modules.current;
+		if let (Some(body), Some(&first)) = (body, code.first()) {
+			self.see_around(body, code, self.span(first));
+		}
+		let result = work(self);
+		self.modules.current = saved;
 		result
+	}
+
+	/// Enters a scope where the names of this code are locals of the body around it.
+	pub(crate) fn see_around(&mut self, body: &Body<'tree>, code: &[usize], bounds: SourceSpan) {
+		let locals = code.iter().map(|&index| self.locals_around(body, index));
+		let locals: Vec<_> = locals.flatten().collect();
+		if !locals.is_empty() {
+			let bindings = self.generics.active.clone();
+			self.modules.see(bounds, bindings, locals.into_iter());
+		}
 	}
 
 	fn value_type_of(&mut self, index: usize) -> Option<Type> {
@@ -40,11 +96,7 @@ impl<'tree> Checker<'tree> {
 		for name in syntax::identifiers(self.tree, index) {
 			let text = self.text(name);
 			if scope.lookup(text).is_none()
-				&& let Some(&(_, ty)) = self
-					.reflected_locals
-					.iter()
-					.rev()
-					.find(|(site, _)| *site == name)
+				&& let Some(ty) = self.modules.local_type(text)
 			{
 				scope
 					.declare(text, name.span(), LocalKind::Parameter, Some(ty))

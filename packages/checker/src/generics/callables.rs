@@ -481,7 +481,7 @@ impl<'tree> Checker<'tree> {
 		context: Context,
 		span: SourceSpan,
 	) -> ObjectId {
-		let place = (formal.name, span.start);
+		let place = (formal.name, (self.modules.turn(), span.start));
 		if let Some(&id) = self.loops.callbacks.get(&place)
 			&& let Some(callback) = self.generics.callbacks.get_mut(&id)
 			&& callback.receiver.bindings == self.generics.active
@@ -729,11 +729,13 @@ impl<'tree> Checker<'tree> {
 			self.generic_storage(index);
 			return None;
 		}
-		let mut slots = self.explicit_arguments(formal, explicit, span)?;
-		if slots.iter().any(Option::is_none) {
-			self.infer_arguments(formal, usage, &mut slots, span)?;
-		}
-		self.select_instance(local, id, slots, span)
+		self.reflecting(Some(body), explicit, |checker| {
+			let mut slots = checker.explicit_arguments(formal, explicit, span)?;
+			if slots.iter().any(Option::is_none) {
+				checker.infer_arguments(formal, usage, &mut slots, span)?;
+			}
+			checker.select_instance(local, id, slots, span)
+		})
 	}
 
 	fn select_instance(

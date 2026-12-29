@@ -1,3 +1,0 @@
-static foo = 12
-console.log(foo) -- prints: 12
--- note: the emitted JavaScript contains `console.log(12)`

@@ -1,3 +1,0 @@
--- error: TF021
--- brief: ✗ tf-7: TF021
-type K = Keys<Map<String, Integer>>

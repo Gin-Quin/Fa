@@ -1,0 +1,72 @@
+-- `@typeToSchema` describes each kind of type with a value.
+type MyType = { foo: String = "hello", bar: Integer?, readonly small: UInt8 }
+type Tree = { value: Integer, children: Array<Tree> }
+type Shape = Union { Circle = Float, Named = { name: String }, Empty }
+type Failure = Errors { Missing = { name: String } }
+type Color = Enum { red = 1, green = 5 }
+type Access = Fields { read, nested { deep, wide } }
+
+let schema = @typeToSchema(MyType)
+assert schema == Schema.Named {
+	name = "MyType"
+	definition = Schema.Object { properties = [
+		{
+			name = "foo"
+			definition = Schema.String
+			isReadonly = false
+			default = Schema.StringLiteral { value = "hello" }
+		}
+		{
+			name = "bar"
+			definition = Schema.Union {
+				items = [Schema.Integer { bits = 64 }, Schema.None]
+			}
+			isReadonly = false
+		}
+		{
+			name = "small"
+			definition = Schema.Integer { bits = 8, signed = false }
+			isReadonly = true
+		}
+	] }
+}
+console.log(@typeToSchema(Tree))
+console.log(@typeToSchema(Shape))
+console.log(@typeToSchema(Failure))
+console.log(@typeToSchema(Color))
+console.log(@typeToSchema(Access))
+console.log(@typeToSchema((name: String, Integer) => Boolean throws Failure))
+@for definition in [
+	@typeToSchema(Bytes)
+	@typeToSchema(Float32)
+	@typeToSchema(Integer<min = 0, max = 10>)
+	@typeToSchema(true)
+	@typeToSchema(1.5)
+	@typeToSchema(Tuple<Integer, String>)
+	@typeToSchema(Map<String, Set<Percentage>>)
+	@typeToSchema(InlineArray<BigInt, 4>)
+] {
+	console.log(definition)
+}
+
+function describe = (schema: Schema): String => when schema is {
+	Schema.Named as { name, definition } => "{name}: {describe(definition)}"
+	Schema.Object as { properties } => properties.map((property) => property.name).join(", ")
+	else => "another type"
+}
+console.log(describe(schema), @describe(@typeToSchema(Tree)))
+-- prints: Schema.Named { name = "Tree", definition = Schema.Object { properties = [{ name = "value", definition = Schema.Integer { bits = 64, signed = true, min = none, max = none }, isReadonly = false, default = none }, { name = "children", definition = Schema.Collection { kind = "Array", key = none, item = Schema.Reference { name = "Tree" } }, isReadonly = false, default = none }] } }
+-- prints: Schema.Named { name = "Shape", definition = Schema.NamedUnion { errors = false, members = [{ name = "Circle", definition = Schema.Float { bits = 64 } }, { name = "Named", definition = Schema.Object { properties = [{ name = "name", definition = Schema.String, isReadonly = false, default = none }] } }, { name = "Empty", definition = none }] } }
+-- prints: Schema.Named { name = "Failure", definition = Schema.NamedUnion { errors = true, members = [{ name = "Missing", definition = Schema.Object { properties = [{ name = "name", definition = Schema.String, isReadonly = false, default = none }] } }] } }
+-- prints: Schema.Named { name = "Color", definition = Schema.Enum { members = [{ name = "red", value = 1 }, { name = "green", value = 5 }] } }
+-- prints: Schema.Named { name = "Access", definition = Schema.Fields { flags = [{ name = "read", flags = [] }, { name = "nested", flags = [{ name = "deep", flags = [] }, { name = "wide", flags = [] }] }] } }
+-- prints: Schema.Function { parameters = [{ name = "parameter1", definition = Schema.String, isReadonly = false, default = none }, { name = "parameter2", definition = Schema.Integer { bits = 64, signed = true, min = none, max = none }, isReadonly = false, default = none }], returns = Schema.Boolean, errors = Schema.Named { name = "Failure", definition = Schema.NamedUnion { errors = true, members = [{ name = "Missing", definition = Schema.Object { properties = [{ name = "name", definition = Schema.String, isReadonly = false, default = none }] } }] } }, isAsync = false }
+-- prints: Schema.Bytes
+-- prints: Schema.Float { bits = 32 }
+-- prints: Schema.Integer { bits = 64, signed = true, min = 0, max = 10 }
+-- prints: Schema.BooleanLiteral { value = true }
+-- prints: Schema.FloatLiteral { value = 1.5 }
+-- prints: Schema.Tuple { items = [Schema.Integer { bits = 64, signed = true, min = none, max = none }, Schema.String] }
+-- prints: Schema.Collection { kind = "Map", key = Schema.String, item = Schema.Collection { kind = "Set", key = none, item = Schema.Percentage } }
+-- prints: Schema.InlineArray { item = Schema.BigInt, capacity = 4 }
+-- prints: MyType: foo, bar, small Tree: value, children

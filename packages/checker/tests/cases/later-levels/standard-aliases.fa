@@ -1,14 +1,13 @@
-use { package as info } = std -- error: E-LEVEL-1
-use { build { target } } = std -- error: E-LEVEL-1
-use { test as configuration } = tools -- error: E-LEVEL-1
+use { c as foreign } = std -- error: E-LEVEL-1
+use { concurrency { Channel } } = tools -- error: E-LEVEL-1
 use tools = std
 type Handle = tools.c.Pointer -- error: E-LEVEL-1
-console.log(info.name, target, configuration.timeout)
 
 namespace names = {
 	use system = std
 }
 function options = () => {
-	use { develop as server } = names.system -- error: E-LEVEL-1
-	console.log(server.port)
+	use { concurrency as threads } = names.system -- error: E-LEVEL-1
+	console.log(threads.count)
 }
+type Foreign = std.c.Pointer<Integer> -- error: E-LEVEL-1

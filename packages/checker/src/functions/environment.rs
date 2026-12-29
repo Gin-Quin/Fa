@@ -29,7 +29,9 @@ impl<'tree> Checker<'tree> {
 				continue;
 			}
 			// The body reads a shared value itself, even when it is stored.
-			let captured = outer.lookup(text).filter(|&local| !outer.is_module(local));
+			let captured = outer.lookup(text).filter(|&local| {
+				!outer.is_module(local) && !self.is_bound_inside(outer, local, text)
+			});
 			if let Some(local) = captured {
 				let is_snapshot = match body.is_lent {
 					true => !outer.is_lasting(local),
@@ -187,8 +189,7 @@ impl<'tree> Checker<'tree> {
 		source: LocalId,
 	) -> Option<LocalId> {
 		if let Some(&(_, id)) = outer.modules.iter().find(|(local, _)| *local == source) {
-			let name = self.globals.name_of(id);
-			return self.module_local(body, name);
+			return self.module_at(body, id);
 		}
 		let known = body.locals.iter().position(|state| {
 			state.capture_from == Some(source) && (!state.is_snapshot || state.is_instance)

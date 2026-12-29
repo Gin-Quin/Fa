@@ -448,7 +448,7 @@ fn a_file_alone_is_checked_for_a_page_when_it_starts_with_a_component() {
 }
 
 #[test]
-fn a_package_is_checked_for_the_first_target_that_it_names() {
+fn a_package_that_displays_a_component_is_a_page_unless_it_names_its_targets() {
 	let configuration = |targets| format!("export = {{ name = \"shop\"{targets} }}\n");
 	let files = [
 		("package.fa", &*configuration("")),
@@ -2135,6 +2135,9 @@ fn a_new_dependency_request_keeps_independent_diagnostics() {
 		"{unreadable:?}"
 	);
 }
+
+#[path = "command/compile_time.rs"]
+mod compile_time;
 
 #[path = "command/guides.rs"]
 mod guides;

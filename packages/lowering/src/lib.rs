@@ -142,7 +142,12 @@ fn assemble(
 			is_root: false,
 		});
 	}
-	let mut root = |name: String, result, body| {
+	// The compiler reads the value of a test that it runs.
+	let given = |body: &checked::Body| {
+		let result = body.block.result.as_ref();
+		result.map_or(Type::Void, |expression| expression.value_type)
+	};
+	let mut root = |name: String, body| {
 		pieces.push(Piece {
 			identity: 0,
 			source: None,
@@ -153,7 +158,7 @@ fn assemble(
 			name,
 			file,
 			parameter_count: 0,
-			result,
+			result: given(body),
 			body,
 			platform: None,
 			is_root: true,
@@ -172,12 +177,10 @@ fn assemble(
 				checked::TestMode::Only => fa_ir::TestMode::Only,
 			},
 			location: context.location(file, test.span),
-			function: root(format!("%test{index}"), Type::Void, &test.body),
+			function: root(format!("%test{index}"), &test.body),
 		});
 	let tests = tests.collect();
-	let result = &program.entry.block.result;
-	let result = (result.as_ref()).map_or(Type::Void, |expression| expression.value_type);
-	let entry = root("%entry".to_owned(), result, &program.entry);
+	let entry = root("%entry".to_owned(), &program.entry);
 	let (functions, notes) = context.functions(&sources, functions);
 	let contracts = ownership::Contracts::new(&program.functions, &functions);
 	let modules = program.modules.iter();
@@ -343,6 +346,7 @@ impl<'source> Context<'source> {
 			let checked::Module {
 				initializer,
 				selection,
+				is_constant,
 				..
 			} = self.modules[module.0 as usize];
 			let module = ModuleId(module.0);
@@ -380,6 +384,9 @@ impl<'source> Context<'source> {
 				let local = builder.local(name, binding.value_type);
 				if !root {
 					builder.lend_from(local, fa_ir::Ownership::Mutable);
+				}
+				if is_constant {
+					builder.notes.constants.push(local);
 				}
 				builder.emit(Statement::Declare {
 					local,
@@ -1479,9 +1486,15 @@ impl<'source> Builder<'source> {
 			ParseInteger(operand) => unary(UnaryOperator::ParseInteger, self.operand(operand)),
 			ParseFloat(operand) => unary(UnaryOperator::ParseFloat, self.operand(operand)),
 			ToBigInt(operand) => unary(UnaryOperator::ToBigInt, self.operand(operand)),
-			Float(bits) => Value::Use(Operand::Constant(Constant::Float64(fa_ir::Float64::new(
-				f64::from_bits(*bits),
-			)))),
+			Float(bits) => {
+				let number = fa_ir::Float64::new(f64::from_bits(*bits));
+				let value = Value::Use(Operand::Constant(Constant::Float64(number)));
+				if expression.value_type == Type::Percentage {
+					// Its destination gives a percentage its type, like that of a flag literal.
+					return self.write(destination.stored(), expression.value_type, value);
+				}
+				value
+			}
 			ToInteger(operand) => {
 				return self.integer_conversion(operand, destination, expression.value_type);
 			}

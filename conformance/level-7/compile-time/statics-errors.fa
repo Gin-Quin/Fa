@@ -1,0 +1,21 @@
+-- What a `static` value can hold, and where it can stand.
+static first = second + 1  -- error: META014
+static second = first      -- error: META014
+static itself = itself     -- error: META014
+static function1 = () => 2 -- error: META015
+static half = "😀"[0]       -- error: META015
+static unused: String = 3  -- error: E-TYPE-1
+static twice = 1
+static twice = 2          -- error: E-DECL-2
+static large: UInt8 = 300 -- error: E-NUM-6
+
+static numbers = [1, 2]
+function change = () => {
+	numbers.push(3) -- error: EFF007
+	numbers = [4]   -- error: E-DECL-3
+}
+type Row = numbers           -- error: TY008
+type Named = missing         -- error: TY007
+static shown = numbers.other -- error: E-OBJ-5
+static written = @numbers    -- error: META012
+static untyped = []          -- error: CL001

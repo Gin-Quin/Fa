@@ -12,6 +12,7 @@ use crate::access::Code;
 use crate::check::{Checker, checked_body};
 use crate::checked::{ExpressionKind, FunctionId, LocalId, Module, ModuleId, Selection, Type};
 use crate::codes;
+use crate::compile_time::Constant;
 use crate::facts::Side;
 use crate::identity::identity;
 use crate::intervals::Interval;
@@ -38,7 +39,9 @@ pub struct Globals {
 	pub(super) patterns: HashMap<usize, Vec<Name>>,
 	/// Empty patterns have no name that could demand their initializer.
 	pub(super) empty_patterns: BTreeMap<usize, usize>,
-	/// The `watch` blocks of the modules. Each one starts with the first value that it reads.
+	/// The `watch` blocks of the modules, by scope and place in the source.
+	pub(crate) watched: Vec<(usize, usize)>,
+	/// Their subscriptions. Each block starts with the first value that it reads.
 	blocks: Vec<ModuleId>,
 	reading: Vec<(Name, Option<usize>)>,
 }
@@ -70,7 +73,7 @@ enum State {
 }
 
 #[derive(Clone, Copy)]
-struct Initializer {
+pub(crate) struct Initializer {
 	id: ModuleId,
 	ty: Type,
 	interval: Option<Interval>,
@@ -139,6 +142,7 @@ impl<'tree> Checker<'tree> {
 			value_type,
 			initializer,
 			selection,
+			is_constant: false,
 		};
 		self.globals.modules.push(Stored {
 			name,
@@ -178,6 +182,62 @@ impl<'tree> Checker<'tree> {
 		Initializer { id, ty, interval }
 	}
 
+	/// The storage of a constant that has no name.
+	pub(crate) fn shared_value(
+		&mut self,
+		value: Value,
+		constant: &Constant,
+	) -> Option<Initializer> {
+		let (ty, span) = (constant.ty, value.span());
+		// What is known of the member doesn't describe the union.
+		let interval = value.interval.filter(|_| value.value_type() == ty);
+		let checked = checked_body(Body::new(ReturnRule::Initializer), value.into_block().block)?;
+		let place = Name::new(span.start, span.start);
+		Some(self.producing(constant.identity(&self.types), |checker| {
+			checker.once(None, |checker| {
+				let id = checker.generated_function("constant", span, 0, ty, checked);
+				let init = checker.initialized(place, id, ty, interval);
+				checker.globals.modules[init.id.0 as usize]
+					.module
+					.is_constant = true;
+				init
+			})
+		}))
+	}
+
+	/// The local of a body that reads a value without a name.
+	pub(crate) fn initialized_local(
+		&self,
+		body: &mut Body<'tree>,
+		init: Initializer,
+		span: SourceSpan,
+	) -> Option<LocalId> {
+		if let Some(&(local, _)) = body.modules.iter().find(|(_, id)| *id == init.id) {
+			if body.facts.read(local).is_none() {
+				self.know_module(body, local, init);
+			}
+			return Some(local);
+		}
+		let local = body.temporary(span, init.ty)?;
+		body.locals[local.0 as usize].kind = LocalKind::Let;
+		self.connect(body, local, init);
+		Some(local)
+	}
+
+	/// The local of a body that reads a value of the modules, which can have no name.
+	pub(crate) fn module_at(&mut self, body: &mut Body<'tree>, id: ModuleId) -> Option<LocalId> {
+		let name = self.globals.name_of(id);
+		if self.globals.values.contains_key(&name) {
+			return self.module_local(body, name);
+		}
+		let init = Initializer {
+			id,
+			ty: self.globals.module(id).value_type,
+			interval: None,
+		};
+		self.initialized_local(body, init, name.span())
+	}
+
 	pub fn global_named(&self, body: &Body, text: &str) -> Option<Name> {
 		let name = self.modules.lookup(text)?;
 		let value = self.globals.values.get(&name)?;
@@ -203,6 +263,16 @@ impl<'tree> Checker<'tree> {
 			if self.globals.values[&name].required {
 				self.initializer(name);
 			}
+		}
+		for (scope, index) in self.globals.watched.clone() {
+			let block = identity((self.modules.scope_identity(scope), "watch"));
+			self.nested(self.span(index), 1, |checker| {
+				checker.in_scope(scope, |checker| {
+					checker.producing(block, |checker| {
+						checker.once(None, |checker| checker.watched_block(index))
+					})
+				})
+			});
 		}
 	}
 
@@ -314,10 +384,17 @@ impl<'tree> Checker<'tree> {
 
 	/// The local of a module value that this body already reads.
 	pub(crate) fn connected_module(&self, body: &Body, text: &str) -> Option<LocalId> {
+		let read = |is_named: &dyn Fn(ModuleId) -> bool| {
+			let mut modules = body.modules.iter();
+			modules
+				.find(|(_, id)| is_named(*id))
+				.map(|(local, _)| *local)
+		};
+		if let Some(init) = self.storage_named(text) {
+			return read(&|id| id == init.id);
+		}
 		let name = self.global_named(body, text)?;
-		let mut modules = body.modules.iter();
-		let (local, _) = modules.find(|(_, id)| self.globals.name_of(*id) == name)?;
-		Some(*local)
+		read(&|id| self.globals.name_of(id) == name)
 	}
 
 	pub fn module_local(&mut self, body: &mut Body<'tree>, name: Name) -> Option<LocalId> {
@@ -457,8 +534,6 @@ impl<'tree> Checker<'tree> {
 				self.reference_declaration(&mut body, name, type_expression, source, mutable)?;
 			self.check_initializer_errors(&body, source)?;
 			self.reference_initializers(body, vec![binding], names)
-		} else if let View::Watch = syntax::view(self.tree, index) {
-			Some(vec![self.block_initializer(names[0], index)?])
 		} else {
 			Some(vec![self.check_initializer(index)?])
 		}
@@ -556,7 +631,8 @@ impl<'tree> Checker<'tree> {
 		Some(self.initialized(name, id, ty, interval))
 	}
 
-	fn block_initializer(&mut self, name: Name, index: usize) -> Option<Initializer> {
+	fn watched_block(&mut self, index: usize) -> Option<()> {
+		let name = syntax::watch(self.tree, index);
 		let mut body = Body::new(ReturnRule::Initializer);
 		let block = self.watch(&mut body, index, self.span(index), false)?;
 		let ty = block.value_type();
@@ -564,7 +640,7 @@ impl<'tree> Checker<'tree> {
 		let id = self.generated_function("watch", name.span(), 0, ty, checked);
 		let init = self.initialized(name, id, ty, None);
 		self.globals.blocks.push(init.id);
-		Some(init)
+		Some(())
 	}
 
 	fn check_initializer_errors(&mut self, body: &Body, value: usize) -> Option<()> {

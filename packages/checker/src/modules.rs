@@ -3,7 +3,7 @@
 //! the one declaration whose name is supplied by the file.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -13,6 +13,7 @@ use fa_codebase_parser::{
 use fa_parser::{Name, SourceMap, SourceSpan, TypedSyntaxTree};
 
 use crate::check::Checker;
+use crate::checked::Type;
 use crate::codes;
 use crate::components::Renderer;
 use crate::destructuring;
@@ -40,6 +41,8 @@ enum Symbol {
 	Later(syntax::Later),
 	/// A recognized declaration whose feature is unavailable in this compiler.
 	Refused,
+	/// A name of the code around a constant: only its type is known, once it is declared.
+	Local(Option<Type>),
 }
 
 /// What a name of a scope designates.
@@ -70,6 +73,10 @@ struct Scope<'tree> {
 	/// the same source spans. An alias still resolves to its original site.
 	block: Option<Box<Block>>,
 	names: HashMap<&'tree str, Binding>,
+	/// Names the turns of the `@for` around the scope, or zero.
+	turn: u64,
+	/// Whether it holds the names of a turn.
+	is_turn: bool,
 	/// A forward alias hides an outer declaration until its target is known.
 	alias_names: HashMap<&'tree str, usize>,
 }
@@ -101,9 +108,12 @@ pub struct Modules<'tree> {
 	namespaces: HashMap<Name, usize>,
 	resolved_aliases: HashSet<usize>,
 	aliases: Vec<(usize, usize)>,
+	/// The `@if` and `@for` around declarations that wait for their constant: the scope that receives
+	/// the declarations, the place in the source, and whether only declarations belong there.
+	pub(crate) pending: VecDeque<(usize, usize, bool)>,
 	/// A loop may enter a lexical scope repeatedly during checking. Each
 	/// specialization of its enclosing function needs its own declarations.
-	blocks: HashMap<(Option<usize>, usize), usize>,
+	blocks: HashMap<(Option<usize>, usize, u64), usize>,
 	/// The files that each file uses.
 	uses: RefCell<HashMap<(usize, usize), Use>>,
 	/// The files that the path of the alias being declared crosses.
@@ -160,6 +170,7 @@ impl<'tree> Modules<'tree> {
 			namespaces: HashMap::default(),
 			resolved_aliases: HashSet::default(),
 			aliases: Vec::new(),
+			pending: VecDeque::new(),
 			blocks: HashMap::default(),
 			uses: RefCell::default(),
 			crossed: RefCell::default(),
@@ -398,6 +409,11 @@ impl<'tree> Modules<'tree> {
 		})
 	}
 
+	/// Whether a loaded file is one of the standard library.
+	pub(crate) fn is_library(&self, file: usize) -> bool {
+		self.codebase.is_standard(self.loaded[file])
+	}
+
 	/// Whether a loaded file is written in the language of a platform.
 	pub(crate) fn is_platform(&self, file: usize) -> bool {
 		self.loaded_file(file).kind == FileKind::Platform
@@ -442,7 +458,16 @@ impl<'tree> Modules<'tree> {
 			}
 			scope = self.scopes[index].parent;
 		}
-		self.entry_symbol(self.codebase.lookup(self.loaded[self.file()], name)?)
+		let entry = self.codebase.lookup(self.loaded[self.file()], name);
+		self.entry_symbol(entry.or_else(|| self.codebase.prelude(name))?)
+	}
+
+	/// The declaration of the library for this name of the prelude.
+	pub(crate) fn prelude(&self, name: &str) -> Option<Name> {
+		match self.entry_symbol(self.codebase.prelude(name)?)? {
+			Symbol::Declaration(name) => Some(name),
+			_ => None,
+		}
 	}
 
 	/// A spelling offered in a diagnostic must never request the file.
@@ -456,6 +481,62 @@ impl<'tree> Modules<'tree> {
 
 	pub fn refused(&self, name: &str) -> bool {
 		self.resolve(name) == Some(Symbol::Refused)
+	}
+
+	/// Whether what this name designates is declared around a generic parameter, or nowhere.
+	pub(crate) fn is_around(&self, name: &str, parameter: Name) -> bool {
+		let mut scopes =
+			std::iter::successors(Some(self.current), |&scope| self.scopes[scope].parent);
+		let scope = scopes.find(|&scope| self.scopes[scope].names.contains_key(name));
+		let bounds = scope.and_then(|scope| self.scopes[scope].bounds);
+		bounds.is_none_or(|bounds| (bounds.start..bounds.end).contains(&parameter.span().start))
+	}
+
+	/// Whether the name has a value that only exists when the program runs.
+	pub(crate) fn is_local(&self, name: &str) -> bool {
+		matches!(self.resolve(name), Some(Symbol::Local(_)))
+	}
+
+	/// The type of a name that has a value when the program runs.
+	pub(crate) fn local_type(&self, name: &str) -> Option<Type> {
+		match self.resolve(name)? {
+			Symbol::Local(ty) => ty,
+			_ => None,
+		}
+	}
+
+	/// Adds the names of the code around a constant to the current scope.
+	pub(crate) fn see_locals(&mut self, locals: impl Iterator<Item = (&'tree str, Option<Type>)>) {
+		for (text, ty) in locals {
+			let scope = &mut self.scopes[self.current];
+			if !scope.alias_names.contains_key(text) {
+				(scope.names.entry(text)).or_insert(Symbol::Local(ty).into());
+			}
+		}
+	}
+
+	/// Whether the current block still has to declare the name.
+	pub(crate) fn waits_for(&self, name: &str) -> bool {
+		let found = self.scopes[self.current].names.get(name);
+		found.is_some_and(|name| name.symbol == Symbol::Local(None))
+	}
+
+	/// Gives its type to a value that the current block declares, and says whether it is new. The
+	/// constants that inspect it are then others.
+	pub(crate) fn declare_local(&mut self, name: &str, ty: Option<Type>) -> bool {
+		let scope = &mut self.scopes[self.current];
+		match scope.names.get_mut(name) {
+			Some(Binding {
+				symbol: Symbol::Local(known),
+				..
+			}) => std::mem::replace(known, ty) != ty,
+			_ => false,
+		}
+	}
+
+	pub(crate) fn change_turn(&mut self, types: &[u64]) {
+		let scope = &mut self.scopes[self.current];
+		scope.turn = identity((scope.turn, types));
 	}
 
 	pub fn lookup(&self, name: &str) -> Option<Name> {
@@ -481,6 +562,73 @@ impl<'tree> Modules<'tree> {
 		!self.is_member(name) || self.scopes[self.owners[&name]].file == self.file()
 	}
 
+	/// The turns of the `@for` around the code: each one checks the same nodes again.
+	pub(crate) fn turn(&self) -> u64 {
+		self.scopes[self.current].turn
+	}
+
+	/// The position in the codebase of a loaded file.
+	pub(crate) fn position(&self, file: usize) -> usize {
+		self.loaded[file]
+	}
+
+	/// A scope inside a body, with the generic arguments of the code around it.
+	fn block(&mut self, bounds: SourceSpan, identity: u64, bindings: Bindings) -> usize {
+		let scope = self.child(Some(bounds), identity);
+		self.scopes[scope].block = Some(Box::new(Block {
+			declarations: Vec::new(),
+			bindings,
+		}));
+		scope
+	}
+
+	/// The scope of one turn of an `@for`, and whether it is new.
+	pub(crate) fn turn_scope(
+		&mut self,
+		(caller, body): (Option<usize>, usize),
+		bounds: SourceSpan,
+		(turn, bindings): (u64, Bindings),
+	) -> (usize, bool) {
+		if let Some(&scope) = self.blocks.get(&(caller, body, turn)) {
+			return (scope, false);
+		}
+		let scope = self.block(bounds, turn, bindings);
+		self.scopes[scope].turn = turn;
+		self.scopes[scope].is_turn = true;
+		self.blocks.insert((caller, body, turn), scope);
+		(scope, true)
+	}
+
+	/// Enters a scope that only adds the names of the code around a constant.
+	pub(crate) fn see(
+		&mut self,
+		bounds: SourceSpan,
+		bindings: Bindings,
+		locals: impl Iterator<Item = (&'tree str, Option<Type>)>,
+	) {
+		self.current = self.block(bounds, self.scope_identity(self.current), bindings);
+		self.see_locals(locals);
+	}
+
+	/// The names that the `@for` around the code declare for each turn, with their scopes.
+	pub(crate) fn turn_names(&self) -> impl Iterator<Item = (usize, Name)> {
+		let scopes = std::iter::successors(Some(self.current), |&scope| self.scopes[scope].parent);
+		let turns = scopes.filter(|&scope| self.scopes[scope].is_turn);
+		turns.flat_map(|scope| {
+			let names = self.scopes[scope].names.values();
+			names.filter_map(move |name| match name.symbol {
+				Symbol::Declaration(name) => Some((scope, name)),
+				_ => None,
+			})
+		})
+	}
+
+	pub(crate) fn names_of(&self, scope: usize) -> impl Iterator<Item = &'tree str> {
+		let names = self.scopes[scope].names.iter();
+		let declared = names.filter(|(_, name)| !matches!(name.symbol, Symbol::Local(_)));
+		declared.map(|(&name, _)| name)
+	}
+
 	fn child(&mut self, bounds: Option<SourceSpan>, identity: u64) -> usize {
 		let scope = self.scopes.len();
 		self.scopes.push(Scope {
@@ -488,12 +636,13 @@ impl<'tree> Modules<'tree> {
 			file: self.file(),
 			parent: Some(self.current),
 			bounds,
+			turn: self.turn(),
 			..Scope::default()
 		});
 		scope
 	}
 
-	fn bind(&mut self, text: &'tree str, declaration: Name) {
+	pub(crate) fn bind(&mut self, text: &'tree str, declaration: Name) {
 		if let Some(block) = &mut self.scopes[self.current].block {
 			block.declarations.push(declaration);
 		} else {
@@ -546,7 +695,13 @@ impl<'tree> Checker<'tree> {
 				statements,
 				module || matches!(self.modules.role(), Role::Application | Role::Configuration),
 			);
-			if module && self.modules.exports[file].is_none() {
+		}
+		self.resolve_aliases();
+		self.declare_pending();
+		for (file, &root) in roots.iter().enumerate() {
+			if self.modules.loaded_file(file).kind.is_module()
+				&& self.modules.exports[file].is_none()
+			{
 				self.error(
 					codes::EXPORT_COUNT,
 					"This module needs one export. Write `export = value`, `export function = …` or `export type = …`",
@@ -554,7 +709,6 @@ impl<'tree> Checker<'tree> {
 				);
 			}
 		}
-		self.resolve_aliases();
 		self.declare_renderers(roots);
 		self.modules.current = entry;
 		self.declare_root(roots[entry]);
@@ -572,7 +726,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn declare_scope(&mut self, statements: &'tree [usize], module: bool) {
+	pub(crate) fn declare_scope(&mut self, statements: &'tree [usize], module: bool) {
 		for &index in statements {
 			if let Some(name) = syntax::export(self.tree, index) {
 				let file = self.modules.file();
@@ -608,7 +762,8 @@ impl<'tree> Checker<'tree> {
 				self.modules.aliases.push((self.modules.current, index));
 				continue;
 			}
-			let is_member = self.modules.scopes[self.modules.current].parent.is_some();
+			let scope = &self.modules.scopes[self.modules.current];
+			let is_member = scope.parent.is_some() && scope.turn == 0;
 			let name = match syntax::view(self.tree, index) {
 				View::Test { .. } if self.modules.is_test() => continue,
 				View::Watch if is_member => {
@@ -622,9 +777,22 @@ impl<'tree> Checker<'tree> {
 				View::Watch if module => {
 					// The entry starts its own blocks, among its statements.
 					if self.modules.source().kind.is_module() {
-						let name = syntax::watch(self.tree, index);
-						self.modules.owners.insert(name, self.modules.current);
-						self.globals.register(name, index, LocalKind::Let, true);
+						(self.globals.watched).push((self.modules.current, index));
+					}
+					continue;
+				}
+				View::StaticIf { .. } => {
+					self.modules
+						.pending
+						.push_back((self.modules.current, index, module));
+					continue;
+				}
+				View::StaticFor(source) if module => {
+					let is_known = self.modules.turn() != 0 || self.repeats(source.body);
+					if is_known && self.modules.source().kind.is_module() {
+						self.modules
+							.pending
+							.push_back((self.modules.current, index, module));
 					}
 					continue;
 				}
@@ -666,6 +834,10 @@ impl<'tree> Checker<'tree> {
 					self.register_reference(index, syntax::binding_names(self.tree, pattern), true);
 					continue;
 				}
+				View::Static { name, .. } => {
+					self.declare_static(self.modules.current, name, index);
+					name
+				}
 				View::Function { name, .. }
 				| View::TypeDeclaration { name, .. }
 				| View::Declaration { name, .. }
@@ -695,6 +867,44 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		self.declare_functions(statements);
+	}
+
+	/// Whether a file can repeat this code: it declares nothing that has a name.
+	fn repeats(&mut self, index: usize) -> bool {
+		let (code, message) = match syntax::view(self.tree, index) {
+			View::Watch => return true,
+			View::Test { .. } if self.modules.is_test() => return true,
+			View::Block(statements) => {
+				// Each one is reported.
+				let refused = statements.iter().filter(|&&index| !self.repeats(index));
+				return refused.count() == 0;
+			}
+			View::StaticFor(source) => return self.repeats(source.body),
+			View::StaticIf {
+				then_body,
+				else_body,
+				..
+			} => {
+				let is_repeated = self.repeats(then_body);
+				return else_body.is_none_or(|index| self.repeats(index)) && is_repeated;
+			}
+			View::Function { .. }
+			| View::TypeDeclaration { .. }
+			| View::Declaration { .. }
+			| View::Destructuring { .. }
+			| View::Static { .. }
+			| View::Use { .. }
+			| View::Later(_, Some(_)) => (
+				codes::REPEATED_DECLARATION,
+				"An `@for` of a file would declare this name once for each item: only `watch` blocks and tests can repeat",
+			),
+			_ => (
+				codes::MODULE_STATEMENT,
+				"Only declarations belong in a module. Put this statement inside a function",
+			),
+		};
+		self.error(code, message, self.span(index));
+		false
 	}
 
 	/// A standalone reference still binds in statement order unless it is

@@ -11,6 +11,7 @@ fa-codegen-native = { path = "../codegen-native" }
 fa-interpreter = { path = "../interpreter" }
 fa-ir = { path = "../ir" }
 fa-lowering = { path = "../lowering" }
+fa-parallel = { path = "../parallel" }
 fa-parser = { path = "../parser" }
 fa-std = { path = "../std" }
 

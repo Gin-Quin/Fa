@@ -1,0 +1,49 @@
+-- What the compiler cannot run, and the errors of the code that it runs.
+use { sleep } = std.time
+
+function add = (x: Integer, y: Integer): Integer => x + y
+function shout = (text: String): String => {
+	console.log(text)
+	text
+}
+mutable counter = 1
+state count = 0
+function fromCounter = (): Integer => counter
+function fromState = (): Integer => count
+function wait = (): Integer => {
+	sleep(1)
+	2
+}
+function needs = (): Integer requires base: Integer => base
+async function later = (): Integer => 2
+function endless = (n: Integer): Integer => endless(n + 1)
+function parse = (text: String): Integer throws ParseError => try Integer.parse(text)
+function smallest = (n: Integer): Integer
+	where n > 2
+=> n
+
+function fails = (): Integer => {
+	let sum = add(1, 2)
+	assert sum == 4
+	sum
+}
+
+let read = add(1, 2)
+let unknown = @add(read, 4)        -- error: META001
+let printed = @shout("a")          -- error: META002
+let changing = @fromCounter()      -- error: META002
+let reactive = @fromState()        -- error: META002
+let slept = @wait()                -- error: META002
+let required = @needs()            -- error: REQ001
+let awaited = @later()             -- error: META002
+let deep = @endless(0)             -- error: META003
+let thrown = @parse("x")           -- error: META005
+let stops = @fails()               -- error: META013
+let refused = @smallest(1)         -- error: E-CONTRACT-1
+let @marked = 1                    -- error: META012
+let misplaced = @add               -- error: META012
+static unmarked = add(1, 2)        -- error: META016
+static partly = @add(1, add(1, 2)) -- error: META016
+let wrong = @add("a", 2)           -- error: E-TYPE-1
+let missing = @unknownFunction(2)  -- error: E-DECL-1
+let few = @add(1)                  -- error: FN024

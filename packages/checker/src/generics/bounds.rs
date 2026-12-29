@@ -38,7 +38,7 @@ impl Checker<'_> {
 			let expected = self.type_or_constraint(index, false)?;
 			let valid = match *argument {
 				Argument::Type(ty) => self.satisfies(ty, expected, span, &mut required)?,
-				Argument::Constant(ref value) => value.matches(self, expected),
+				Argument::Constant(ref value) => value.matches(&self.types, expected),
 				Argument::Supplied(_) => {
 					unreachable!("a supplied constant has already been checked")
 				}

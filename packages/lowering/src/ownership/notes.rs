@@ -132,6 +132,8 @@ pub(crate) struct Notes {
 	pub(crate) direct: Vec<LocalId>,
 	/// What a component declares. An element can use it after the code that gave it a function.
 	pub(crate) lasting: Vec<LocalId>,
+	/// The places of constants: a use that takes the value takes a copy.
+	pub(crate) constants: Vec<LocalId>,
 	/// Generated declarations with no checked binding last one statement.
 	short: Vec<bool>,
 	ends: Vec<Option<usize>>,

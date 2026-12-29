@@ -1,0 +1,4 @@
+export namespace = {
+	static maximum = @folder.square(2) - 1
+	static names = ["a", "b"]
+}

@@ -1,0 +1,48 @@
+-- The compiler tells a set, a map, bytes and an array apart, also as members of a union.
+static numbers: Set<Integer> = [1, 1, 2]
+static ages: Map<String, Array<Integer>> = [("a", [1]), ("b", [])]
+static data = Bytes.from([7, 8])
+
+@for number in numbers { console.log("number", number) }
+@for (name, items) in ages { console.log(name, items) }
+@for byte, index in data { console.log("byte", byte + index) }
+console.log(numbers, ages, data, data.length, ages.get("a"))
+
+type Any = Bytes | Set<Integer> | Map<String, Integer> | Array<Integer>
+
+function pick = (kind: Integer): Any => {
+	if kind == 0 {
+		return Bytes.from([1, 2])
+	}
+	if kind == 1 {
+		let set: Set<Integer> = [3, 4]
+		return set
+	}
+	if kind == 2 {
+		let map: Map<String, Integer> = [("a", 5)]
+		return map
+	}
+	[6, 7]
+}
+
+function describe = (value: Any): String => when value is {
+	Bytes => "bytes"
+	Set<Integer> => "set"
+	Map<String, Integer> => "map"
+	else => "array"
+}
+
+@for kind in 0..4 {
+	console.log(describe(@pick(kind)))
+}
+-- prints: number 1
+-- prints: number 2
+-- prints: a [1]
+-- prints: b []
+-- prints: byte 7
+-- prints: byte 9
+-- prints: [1, 2] [("a", [1]), ("b", [])] [7, 8] 2 [1]
+-- prints: bytes
+-- prints: set
+-- prints: map
+-- prints: array

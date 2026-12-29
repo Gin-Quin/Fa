@@ -74,7 +74,8 @@ pub fn validate(program: &Program) -> Result<(), Vec<ValidationError>> {
 	validate_after(program, None, false)
 }
 
-/// A compile-time entry returns a value to the compiler instead of a process status.
+/// A compile-time entry returns a value to the compiler instead of a process status. So does
+/// each test, when there are some.
 pub fn validate_for_evaluation(program: &Program) -> Result<(), Vec<ValidationError>> {
 	validate_after(program, None, true)
 }
@@ -105,8 +106,9 @@ pub fn validate_after(
 		if !program
 			.functions
 			.get(test.function.index())
-			.is_some_and(|function| function.parameter_count == 0 && function.result == Type::Void)
-		{
+			.is_some_and(|function| {
+				function.parameter_count == 0 && (evaluating || function.result == Type::Void)
+			}) {
 			errors.push(ValidationError {
 				rule: Rule::EntryExists,
 				function: None,
@@ -277,7 +279,8 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 		let function = self.function;
 		if self.identifier == self.program.entry {
 			let (valid, expected) = if self.evaluating {
-				(function.result.has_values(), "a value")
+				let only_tests = !self.program.tests.is_empty();
+				(function.result.has_values() || only_tests, "a value")
 			} else {
 				(
 					matches!(

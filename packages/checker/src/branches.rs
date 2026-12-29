@@ -33,7 +33,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		Some(block.finish(span, ExpressionKind::Do))
+		Some(block.into_scope(span))
 	}
 }
 
@@ -54,6 +54,11 @@ impl BlockValue {
 
 	pub fn into_value(self, span: SourceSpan) -> Value {
 		self.finish(span, ExpressionKind::Sequence)
+	}
+
+	/// The same, where the end of the block ends what it declares.
+	pub fn into_scope(self, span: SourceSpan) -> Value {
+		self.finish(span, ExpressionKind::Do)
 	}
 
 	fn finish(self, span: SourceSpan, expression: impl FnOnce(Block) -> ExpressionKind) -> Value {

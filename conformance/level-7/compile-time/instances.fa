@@ -1,0 +1,70 @@
+-- Each instance and each turn has its own constants, also those of the blocks inside a constant.
+function sum = <n: Integer>(): Integer => {
+	static total = do {
+		static double = n * 2
+		mutable sum = double
+		@for i in [n, n * 10] { sum += i }
+		sum
+	}
+	total
+}
+console.log(sum<2>(), sum<3>())
+
+type Box<n: Integer> = {
+	x: Integer = do {
+		static double = n * 2
+		double + 1
+	}
+}
+let small: Box<2> = {}
+let large: Box<3> = {}
+console.log(small.x, large.x)
+
+type Pair<n: Integer> = do {
+	let doubled = do {
+		static double = n * 2
+		double
+	}
+	InlineArray<Integer, doubled>
+}
+console.log(@typeToString(Pair<2>), @typeToString(Pair<3>))
+
+function outer = (): String => {
+	function inner = <n: Integer>(): String => {
+		static next = n + 1
+		"{n}:{next}"
+	}
+	"{inner<1>()} {inner<5>()}"
+}
+console.log(outer())
+
+-- `Type<value>` follows the type of each instance.
+function shout = (text: String): String => text.toUpperCase()
+function both = (describe: <V>(v: V) => String): String => "{describe(1)} {describe("s")}"
+console.log(both((v) => @typeToString(Type<v>)))
+console.log(
+	both((v) => {
+		let wrapped = [v]
+		static name = @typeToString(Type<wrapped>)
+		static loud = @shout(name)
+		loud
+	})
+)
+
+-- A condition and a nested call can inspect a local.
+function describe = (x: Integer): String => {
+	static name = @typeToString(Type<x>)
+	@if Type<x> is Integer {
+		@if @shout(@typeToString(Type<x>)) == "INTEGER" { name } @else { "loud" }
+	} @else {
+		"other"
+	}
+}
+console.log(describe(1))
+-- prints: 26 39
+-- prints: 5 7
+-- prints: InlineArray<Integer, 4> InlineArray<Integer, 6>
+-- prints: 1:2 5:6
+-- prints: Integer String
+-- prints: ARRAY<INTEGER> ARRAY<STRING>
+-- prints: Integer

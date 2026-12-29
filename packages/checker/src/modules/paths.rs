@@ -1,6 +1,7 @@
 //! A path crosses folder and explicit namespaces until the first declaration
 //! with a type. Any remaining steps are ordinary field or method access.
 
+use fa_codebase_parser::Entry;
 use fa_parser::{Name, SourceSpan};
 
 use super::{Binding, Modules, Symbol};
@@ -8,6 +9,7 @@ use crate::check::Checker;
 use crate::checked::FunctionId;
 use crate::codes;
 use crate::entry::Role;
+use crate::identity::identity;
 use crate::names::Home;
 use crate::scopes::Body;
 use crate::syntax::{self, Alias, BindingPattern, View};
@@ -38,7 +40,7 @@ impl Modules<'_> {
 
 	fn namespace(&self, symbol: Symbol) -> bool {
 		match symbol {
-			Symbol::Refused | Symbol::Later(_) | Symbol::Sleep => false,
+			Symbol::Refused | Symbol::Local(_) | Symbol::Later(_) | Symbol::Sleep => false,
 			Symbol::Folder(_) | Symbol::Standard | Symbol::Time => true,
 			Symbol::Declaration(name) => self.namespaces.contains_key(&name),
 		}
@@ -66,13 +68,17 @@ impl Modules<'_> {
 
 	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
 		match symbol {
-			Symbol::Refused | Symbol::Later(_) | Symbol::Sleep => None,
+			Symbol::Refused | Symbol::Local(_) | Symbol::Later(_) | Symbol::Sleep => None,
 			Symbol::Time if name == "sleep" => Some(Symbol::Sleep),
 			Symbol::Time => {
 				let is_known = name == "now";
 				is_known.then(|| Symbol::Later(syntax::later("`std.time.now`", 7)))
 			}
 			Symbol::Standard if name == "time" => Some(Symbol::Time),
+			Symbol::Standard if name == "package" => {
+				let file = self.loaded[self.file()];
+				self.entry_symbol(Entry::File(self.codebase.settings(file)?))
+			}
 			Symbol::Standard => {
 				let written = self.codebase.standard();
 				let written = written.and_then(|library| self.codebase.member(library, name));
@@ -80,10 +86,6 @@ impl Modules<'_> {
 					return self.entry_symbol(entry);
 				}
 				let feature = match name {
-					"package" => "`std.package`",
-					"build" => "`std.build`",
-					"develop" => "`std.develop`",
-					"test" => "`std.test`",
 					"c" => "`std.c`",
 					"concurrency" => "`std.concurrency`",
 					_ => return None,
@@ -132,8 +134,9 @@ impl<'tree> Checker<'tree> {
 		if body.is_some_and(|b| b.lookup(text).is_some()) {
 			return Ok(None);
 		}
-		let Some(mut symbol) = self.modules.path_root(text, alias) else {
-			return Ok(None);
+		let mut symbol = match self.modules.path_root(text, alias) {
+			None | Some(Symbol::Local(_)) => return Ok(None),
+			Some(symbol) => symbol,
 		};
 		for (index, &operand) in operands.iter().enumerate().skip(1) {
 			if !self.modules.namespace(symbol) {
@@ -307,6 +310,18 @@ impl<'tree> Checker<'tree> {
 		(owner, len)
 	}
 
+	/// The declaration that a path starts with, and how many names it takes.
+	pub(crate) fn static_path(
+		&self,
+		body: Option<&Body>,
+		operands: &[usize],
+	) -> Option<(Name, usize)> {
+		match self.path(body, operands, None).ok()?? {
+			(Symbol::Declaration(name), len) => Some((name, len)),
+			_ => None,
+		}
+	}
+
 	pub fn referenced_declaration(&self, body: Option<&Body>, index: usize) -> Option<Name> {
 		let single = [syntax::ungrouped(self.tree, index)];
 		let operands = match syntax::view(self.tree, index) {
@@ -348,7 +363,7 @@ impl<'tree> Checker<'tree> {
 
 	/// Declare aliases only after file exports and namespace tables exist.
 	/// The right-hand side can refer to an outer name with the same spelling.
-	pub(super) fn resolve_aliases(&mut self) {
+	pub(crate) fn resolve_aliases(&mut self) {
 		let pending = std::mem::take(&mut self.modules.aliases);
 		self.aliases_in(pending, None);
 	}
@@ -398,6 +413,11 @@ impl<'tree> Checker<'tree> {
 				self.register_reference(index, self.alias_names(alias), required);
 				false
 			});
+		}
+		// An `@if` or an `@for` that waits can still declare what these name.
+		if body.is_none() && !self.modules.pending.is_empty() {
+			self.modules.aliases = pending;
+			return;
 		}
 		for (scope, index) in pending {
 			self.modules.current = scope;
@@ -620,7 +640,16 @@ impl<'tree> Checker<'tree> {
 			return check(self, body);
 		};
 		let saved = self.modules.current;
-		let key = (self.caller, first);
+		let is_declaration = |&index: &usize| syntax::block_declaration(self.tree, index).is_some();
+		let declarations: Vec<_> = statements.iter().copied().filter(is_declaration).collect();
+		let mut around = Vec::new();
+		let mut types = Vec::new();
+		for &index in &declarations {
+			types.extend(self.read_reflected(body, index));
+			around.extend(self.locals_around(body, index));
+		}
+		let key = identity((self.context_identity(), types));
+		let key = (self.caller, first, key);
 		if let Some(&scope) = self.modules.blocks.get(&key) {
 			self.modules.current = scope;
 		} else {
@@ -629,11 +658,8 @@ impl<'tree> Checker<'tree> {
 				self.span(statements[statements.len() - 1]).end,
 			);
 			let identity = self.generated_identity();
-			let scope = self.modules.child(Some(bounds), identity);
-			self.modules.scopes[scope].block = Some(Box::new(super::Block {
-				declarations: Vec::new(),
-				bindings: self.generics.active.clone(),
-			}));
+			let bindings = self.generics.active.clone();
+			let scope = self.modules.block(bounds, identity, bindings);
 			self.modules.blocks.insert(key, scope);
 			self.modules.current = scope;
 			self.once(None, |checker| {
@@ -643,6 +669,9 @@ impl<'tree> Checker<'tree> {
 					if let Some(name) = syntax::block_declaration(checker.tree, index) {
 						checker.bind_declaration(name);
 						checker.declare_functions(&[index]);
+						if let View::Static { .. } = syntax::view(checker.tree, index) {
+							checker.declare_static(scope, name, index);
+						}
 					}
 				}
 				let pending = statements
@@ -652,16 +681,22 @@ impl<'tree> Checker<'tree> {
 					.map(|index| (scope, index))
 					.collect();
 				checker.aliases_in(pending, Some(body));
+				// These statements declare some of their names later.
+				let later = checker.declared_names(statements).into_iter();
+				let later = later.map(|name| (name, None));
+				checker.modules.see_locals(around.into_iter().chain(later));
 				checker.check_declarations(first_type, first_function);
 				checker.check_bodies(first_function);
+				let is_waiting = |&index: &usize| {
+					let mut names = checker.inspected(index).into_iter();
+					names.any(|name| checker.modules.waits_for(name))
+				};
+				if !declarations.iter().any(is_waiting) {
+					checker.check_statics(|_, declared| declared == scope);
+				}
 			});
 		}
-		body.hide_outer(
-			self.modules.scopes[self.modules.current]
-				.names
-				.keys()
-				.copied(),
-		);
+		body.hide_outer(self.modules.names_of(self.modules.current));
 		let result = check(self, body);
 		for &index in statements {
 			let names = if let Some(name) = syntax::block_declaration(self.tree, index) {

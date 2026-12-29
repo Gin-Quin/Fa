@@ -1,0 +1,35 @@
+-- Compile-time code in the parts of a component.
+use { plainText } = std
+use { Column, Text } = std.ui
+
+static labels = ["one", "two"]
+type Shape = { width: Integer, height: Integer }
+
+component Page = {
+	property shape: Shape
+	static name = @typeToString(Shape)
+	state count = 0
+	mutable total = 0
+	watch {
+		@for label in labels { console.log("{label} {count}") }
+	}
+	function add = () => {
+		@if labels.length > 1 { total += 1 } @else { missing() }
+	}
+	mount { add() }
+	render {
+		Column { children = [
+			Text { value = "{name} {shape.width}" }
+			for label in labels { Text { value = "{label} {count}" } }
+			...labels.map((label) => Text { value = label })
+		] }
+	}
+}
+console.log(plainText.render(Page { shape = { width = 1, height = 2 } }))
+-- prints: one 0
+-- prints: two 0
+-- prints: Shape 1
+-- prints: one 0
+-- prints: two 0
+-- prints: one
+-- prints: two

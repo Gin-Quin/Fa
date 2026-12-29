@@ -128,6 +128,31 @@ impl Package {
 		})
 	}
 
+	/// The package for each of its other targets, after the one that it is for. An application that
+	/// displays a component is a page, unless the package names its targets.
+	pub fn for_other_targets(&self) -> Result<Vec<Self>, String> {
+		if !self.config.names_targets()
+			&& let Some(entry) = self.application()?
+			&& self.project(entry)?.target_alone() == self.config.target
+		{
+			return Ok(Vec::new());
+		}
+		let targets = self.config.known_targets().into_iter();
+		let others = targets.filter(|&target| target != self.config.target);
+		others.map(|target| self.for_target(target)).collect()
+	}
+
+	/// The package that runs its scripts and its tests: a page runs none.
+	pub fn for_scripts(&self) -> Result<Option<Self>, String> {
+		let is_page = self.config.target == Target::Web;
+		is_page.then(|| self.for_target(Target::Bun)).transpose()
+	}
+
+	fn for_target(&self, target: Target) -> Result<Self, String> {
+		let workspace = discover(&self.directory).workspace;
+		Self::load(self.directory.clone(), workspace.as_deref(), Some(target))
+	}
+
 	/// A file outside the package's source roots remains a standalone program.
 	pub fn containing(
 		path: &Path,
@@ -278,7 +303,8 @@ impl Package {
 			codebase.files[entry].kind = FileKind::Program;
 		}
 		codebase.renderer.clone_from(&self.config.renderer);
-		Project::load_from(codebase, entry, |file| {
+		let settings = std::iter::once(&self.config.settings).chain(&self.libraries.settings);
+		Project::load_from(codebase, entry, settings.cloned().collect(), |file| {
 			self.libraries.directories[file.package].join(&file.path)
 		})
 		.map_err(|error| format!("cannot read {path}: {error}"))

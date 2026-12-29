@@ -43,7 +43,7 @@ export namespace = {
 	Runs the code of a new instance, until it only has to wait for its end.
 	---
 	function begin = (id: Integer, task: Task<Void>) mutates tasks => {
-		@begin(task)
+		@displayBegin(task)
 		tasks[id] = task
 	}
 
@@ -98,7 +98,7 @@ export namespace = {
 		let previous = known.take(parent) ?? []
 		mutable current: Map<String, Integer> = []
 		for child in previous { current[keys.get(child) ?? ""] = child }
-		let wanted = distinct(elements.map((element) => @key(element)))
+		let wanted = distinct(elements.map((element) => @displayKey(element)))
 		let stays = Set.from(wanted)
 		for child in previous {
 			if (keys.get(child) ?? "") is not in stays { end(child) }
@@ -108,13 +108,13 @@ export namespace = {
 			let key = wanted.get(index) ?? ""
 			let child = current.get(key)
 			if child != none {
-				@update(element, child)
+				@displayUpdate(element, child)
 				next.push(child)
 			} else {
 				count += 1
 				let created = count
 				keys[created] = key
-				@create(element, created)
+				@displayCreate(element, created)
 				next.push(created)
 			}
 		}
@@ -181,7 +181,7 @@ export namespace = {
 		watch {
 			place(display, (_display, element, _next) => show(element), (_display, _element) => {})
 		}
-		await @park()
+		await @displayPark()
 	}
 }
 

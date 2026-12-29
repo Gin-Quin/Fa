@@ -14,7 +14,7 @@ use crate::codes;
 use crate::components::{Instance, Rendering};
 use crate::contracts::Contract;
 use crate::facts::{Condition, Side};
-use crate::generics::{Definition, MemberInput, Usage};
+use crate::generics::{Definition, MemberInput, Template, Usage};
 use crate::identity::identity;
 use crate::intervals::Interval;
 use crate::members::MethodTarget;
@@ -1214,22 +1214,8 @@ impl<'tree> Checker<'tree> {
 			return self.conversion(body, Type::Tagged(id), arguments, span);
 		}
 		if let Some((template, explicit)) = self.generic_at(Some(body), callee) {
-			if template.is_function() {
-				let function = self.applied_function(
-					template,
-					explicit.unwrap_or_default(),
-					span,
-					Usage::Call(body, arguments, 0, wants),
-				)?;
-				return self.user_call(body, function, None, arguments, span);
-			}
-			let destination = self.applied_type(template, explicit.unwrap_or_default(), span)?;
-			return match destination {
-				Type::Object(object) => {
-					self.constructor_call(self.text(template.name), object, span)
-				}
-				_ => self.conversion(body, destination, arguments, span),
-			};
+			let explicit = explicit.unwrap_or_default();
+			return self.generic_call(body, template, explicit, arguments, span, wants);
 		}
 		if let Some((target, _)) = syntax::application(self.tree, callee)
 			&& self.referenced_function(body, target).is_some()
@@ -1262,8 +1248,7 @@ impl<'tree> Checker<'tree> {
 				}
 				Some((Reference::Value(declaration), len)) if len == operands.len() => {
 					let local = self.module_local(body, declaration)?;
-					let function = self.local_value(body, local, self.span(callee))?;
-					return self.indirect_call(body, function, arguments, span);
+					return self.value_call(body, local, callee, arguments, span);
 				}
 				Some((Reference::Type(position), len)) if len == operands.len() => {
 					let name = self.text(self.declared_types[position].name);
@@ -1284,30 +1269,7 @@ impl<'tree> Checker<'tree> {
 			None
 		};
 		if let Some((qualifier, second)) = qualified_member {
-			if let View::Name(name) = syntax::view(self.tree, *second)
-				&& let Some(method) = self.method_id(qualifier, self.text(name))
-			{
-				return self.user_call(body, method, None, arguments, span);
-			}
-			if let Type::Enumeration(id) = qualifier
-				&& let View::Name(name) = syntax::view(self.tree, *second)
-			{
-				if self.text(name) == "parse" {
-					return self.parse_text(body, qualifier, arguments, span);
-				}
-				self.enumeration_property(id, name, span)?;
-				self.error(
-					codes::NOT_CALLABLE,
-					format!(
-						"`{}` is a value: write it without parentheses",
-						self.text(name)
-					),
-					span,
-				);
-				return None;
-			}
-			let member = self.constructor_type(callee)?;
-			return self.conversion(body, member, arguments, span);
+			return self.qualified_call(body, qualifier, *second, callee, arguments, span);
 		}
 		if let Some(name) = self.called_type(body, callee) {
 			return match self.constructor_type(callee)? {
@@ -1334,8 +1296,7 @@ impl<'tree> Checker<'tree> {
 							checker.local_call(body, local, arguments, span)
 						});
 					}
-					let function = self.local_value(body, local, self.span(callee))?;
-					return self.indirect_call(body, function, arguments, span);
+					return self.value_call(body, local, callee, arguments, span);
 				}
 				let text = self.text(name);
 				self.global_named(body, text).is_some() || self.modules.names_sleep(text)
@@ -1349,6 +1310,72 @@ impl<'tree> Checker<'tree> {
 		}
 		let callee = self.callee(body, callee);
 		self.direct_call(body, callee, None, arguments, span)
+	}
+
+	/// A call of a generic function, or of a generic type.
+	fn generic_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		template: Template<'tree>,
+		explicit: &'tree [usize],
+		arguments: &'tree [usize],
+		span: SourceSpan,
+		wants: Wants,
+	) -> Option<Value> {
+		if template.is_function() {
+			let usage = Usage::Call(body, arguments, 0, wants);
+			let function = self.applied_function(template, explicit, span, usage)?;
+			return self.user_call(body, function, None, arguments, span);
+		}
+		let ty = self.reflecting(Some(body), explicit, |checker| {
+			checker.applied_type(template, explicit, span)
+		})?;
+		match ty {
+			Type::Object(object) => self.constructor_call(self.text(template.name), object, span),
+			destination => self.conversion(body, destination, arguments, span),
+		}
+	}
+
+	/// A call of the function that a local holds.
+	fn value_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		local: LocalId,
+		callee: usize,
+		arguments: &'tree [usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		let function = self.local_value(body, local, self.span(callee))?;
+		self.indirect_call(body, function, arguments, span)
+	}
+
+	/// A call of a member of a type, like `Color.parse(text)`.
+	fn qualified_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		qualifier: Type,
+		member: usize,
+		callee: usize,
+		arguments: &'tree [usize],
+		span: SourceSpan,
+	) -> Option<Value> {
+		if let View::Name(name) = syntax::view(self.tree, member) {
+			let text = self.text(name);
+			if let Some(method) = self.method_id(qualifier, text) {
+				return self.user_call(body, method, None, arguments, span);
+			}
+			if let Type::Enumeration(id) = qualifier {
+				if text == "parse" {
+					return self.parse_text(body, qualifier, arguments, span);
+				}
+				self.enumeration_property(id, name, span)?;
+				let message = format!("`{text}` is a value: write it without parentheses");
+				self.error(codes::NOT_CALLABLE, message, span);
+				return None;
+			}
+		}
+		let member = self.constructor_type(callee)?;
+		self.conversion(body, member, arguments, span)
 	}
 
 	fn direct_call(

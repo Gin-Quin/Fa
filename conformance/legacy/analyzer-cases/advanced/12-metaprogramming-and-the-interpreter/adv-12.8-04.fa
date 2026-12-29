@@ -1,7 +1,0 @@
-static fruits = ["apple", "banana", "cherry"]
-@for fruit in fruits {
-	console.log("Fruit: {fruit}")
-}
--- prints: Fruit: apple
--- prints: Fruit: banana
--- prints: Fruit: cherry

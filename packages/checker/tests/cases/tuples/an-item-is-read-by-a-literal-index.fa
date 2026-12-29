@@ -14,7 +14,7 @@ let maybe: Tuple<Integer, Integer>? = if number > 0 { (1, 2) } else { none }
 if maybe is not none {
 	console.log(maybe[0])
 }
-let computed = pair[readIndex()] -- error: E-TUP-2
+let computed = pair[readIndex()] -- error: META016
 let negative = pair[-1] -- error: E-TUP-3
 let past = pair[2] -- error: E-TUP-3
 let dotted = pair.0 -- error: E-TUP-4

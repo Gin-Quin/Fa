@@ -1,0 +1,23 @@
+-- The conditions and the items of compile time, and what can stand at the top of a file.
+let known = [1, 2]
+static level = 3
+
+@if known.length == 2 { console.log("a") } -- error: META001
+@if level { console.log("b") }             -- error: META006
+@for item in known { console.log(item) }   -- error: META001
+@for item in level { console.log(item) }   -- error: META007
+@for item in [1, 2] {
+	console.log(item + "a") -- error: E-STR-7
+	item = 3                -- error: E-DECL-3
+}
+@for name in ["a", "b"] {
+	function show = () => console.log(name)
+}
+@for name in ["a"] {
+	let y = name
+	console.log(y)
+}
+@if level == 3 { let kept = 1 }
+console.log(kept, y) -- error: E-DECL-1
+@if level == 4 { let dropped = 1 }
+console.log(dropped) -- error: E-DECL-1

@@ -1,6 +1,0 @@
-function add = (x: Integer, y: Integer): Integer => x + y
-let result = @add(2, 4)
-console.log(result) -- prints: 6
-function readInput = (): Integer => 3
-let count = readInput()
-let total = @add(count, 4) -- error META001

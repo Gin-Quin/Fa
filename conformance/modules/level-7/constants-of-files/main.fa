@@ -1,0 +1,17 @@
+-- Constants that cross files: bounds, generic arguments, code chosen while compiling.
+use { limits, Row, describe, platform } = folder
+
+static doubled = limits.maximum * 2
+let row: Row = [1, 2, 3]
+type Count = Integer<min = 0, max = limits.maximum>
+let count: Count = 3
+
+console.log(doubled, row.length, count, limits.names)
+@for name in limits.names {
+	console.log(describe<limits.maximum>(name), @folder.square(limits.maximum))
+}
+console.log(platform())
+-- prints: 6 3 3 ["a", "b"]
+-- prints: a of 6 9
+-- prints: b of 6 9
+-- prints: script or program

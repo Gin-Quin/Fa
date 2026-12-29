@@ -7,19 +7,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use fa_checker::{check_after, check_in_parts, exported_component, identity};
+use fa_checker::{
+	Answers, Checked, Read, Recheck, check_after, check_in_parts, exported_component, identity,
+};
 use fa_codebase_parser::{Codebase, FileKind, Layout, Root, SourceFile};
 use fa_parser::{ParsedFiles, parse};
 
 use crate::session::{Answer, Key, Known};
-use crate::{Compilation, InternalError, Options, Session, Target, Work, finish};
+use crate::settings::{self, Settings};
+use crate::{
+	Compilation, InternalError, Options, Session, Target, Work, evaluation, finish, reading,
+};
 
 pub struct Project {
 	codebase: Codebase,
 	entry: usize,
 	paths: Vec<PathBuf>,
 	sources: BTreeMap<usize, String>,
+	/// Those of each package, for the code that reads them.
+	settings: Vec<Settings>,
 }
 
 impl Project {
@@ -40,12 +48,14 @@ impl Project {
 	}
 
 	pub(crate) fn load(directory: &Path, codebase: Codebase, entry: usize) -> io::Result<Self> {
-		Self::load_from(codebase, entry, |file| directory.join(&file.path))
+		let settings = vec![Settings::default()];
+		Self::load_from(codebase, entry, settings, |file| directory.join(&file.path))
 	}
 
 	pub(crate) fn load_from(
 		codebase: Codebase,
 		entry: usize,
+		settings: Vec<Settings>,
 		resolve: impl Fn(&SourceFile) -> PathBuf,
 	) -> io::Result<Self> {
 		let mut paths = Vec::new();
@@ -63,7 +73,9 @@ impl Project {
 			}
 			paths.push(path);
 		}
-		Ok(Self::with_standard(codebase, entry, paths, sources))
+		Ok(Self::with_standard(
+			codebase, entry, paths, sources, settings,
+		))
 	}
 
 	/// A program of one text, which sees no other file than those of the standard library.
@@ -73,7 +85,8 @@ impl Project {
 		let name = name.unwrap_or("main.fa");
 		let codebase = Codebase::from_paths(Layout::Standalone, [name], Some(name));
 		let sources = BTreeMap::from([(0, source.to_owned())]);
-		Self::with_standard(codebase, 0, vec![path.into()], sources)
+		let settings = vec![Settings::default()];
+		Self::with_standard(codebase, 0, vec![path.into()], sources, settings)
 	}
 
 	fn with_standard(
@@ -81,16 +94,36 @@ impl Project {
 		entry: usize,
 		mut paths: Vec<PathBuf>,
 		sources: BTreeMap<usize, String>,
+		settings: Vec<Settings>,
 	) -> Self {
+		// The configuration itself has none.
+		let generated = match settings.len() {
+			0 => Vec::new(),
+			packages => settings::paths(packages),
+		};
 		let files = fa_std::FILES.iter().map(|&(path, _)| path);
-		let codebase = codebase.with_standard(files.clone());
-		paths.extend(files.map(|path| Path::new("std").join(path)));
+		let files = files.chain(generated.iter().map(String::as_str));
+		let codebase = codebase.with_standard(files);
+		let standard = codebase.files[paths.len()..].iter();
+		paths.extend(standard.map(|file| Path::new("std").join(&file.path)));
 		Self {
 			codebase,
 			entry,
 			paths,
 			sources,
+			settings,
 		}
+	}
+
+	fn read(&self, read: &Read) -> fa_checker::Answer {
+		let (source, file) = (&self.paths[read.file], &self.codebase.files[read.file]);
+		// A configuration names the folder of the workspace otherwise.
+		let depth = match file.root {
+			Root::Workspace => 1,
+			_ => file.path.split('/').count(),
+		};
+		let root = source.ancestors().nth(depth);
+		reading::read(source, root.unwrap_or(Path::new("")), read)
 	}
 
 	pub fn compile(
@@ -114,11 +147,12 @@ impl Project {
 			overflow_checks,
 		};
 		session.work = Work::default();
-		let mut texts = Texts::new(self);
+		let mut texts = Texts::new(self, target, overflow_checks);
 		if let Some(answer) = session.answer(key)
 			&& (answer.files.iter())
 				.all(|&file| file < self.paths.len() && texts.read(file).is_ok())
 			&& texts.identity(answer.files.iter().copied()) == answer.inputs
+			&& (answer.reads.iter()).all(|(read, known)| self.read(read) == *known)
 		{
 			return Ok(answer.compilation.clone());
 		}
@@ -136,6 +170,9 @@ impl Project {
 		// Codebase indices stay fixed. A newly requested module can precede
 		// the entry, so map the entry back to its source position each time.
 		let mut loaded: BTreeSet<_> = self.sources.keys().copied().collect();
+		// What the compiler computed for the check, which starts again with it.
+		let mut answers = Arc::new(Answers::new());
+		let mut reads = Vec::new();
 		loop {
 			let files = match texts.parse(&loaded) {
 				Ok(files) => files,
@@ -152,11 +189,36 @@ impl Project {
 				let entry = order.binary_search(&self.entry).expect("entry is loaded");
 				let codebase = &self.codebase;
 				let recheck = if is_shared {
-					check_after(previous, &files, codebase, &order, entry, target)
+					check_after(previous, &files, codebase, &order, entry, target, &answers)
 				} else {
-					check_in_parts(None, &files, codebase, &order, entry, target, 1)
+					check_in_parts(None, &files, codebase, &order, entry, target, 1, &answers)
 				};
 				match recheck {
+					Ok(Recheck {
+						asked: Some(asked), ..
+					}) => {
+						let computed = Arc::make_mut(&mut answers);
+						let found = asked.reads.into_iter();
+						for (key, read) in found {
+							let found = self.read(&read);
+							computed.insert(key, found.clone());
+							reads.push((read, found));
+						}
+						let map = &files.tree.source_map;
+						let errors = match &asked.program {
+							Some(program) => {
+								evaluation::answer(program, &asked.questions, &file, map, computed)?
+							}
+							None => Vec::new(),
+						};
+						if errors.is_empty() {
+							continue;
+						}
+						Some(Checked {
+							program: None,
+							diagnostics: errors,
+						})
+					}
 					Ok(recheck) => {
 						let read = recheck.read.iter().map(|&index| self.paths[index].clone());
 						session.work.checked = read.collect();
@@ -189,6 +251,7 @@ impl Project {
 			let answer = Answer {
 				inputs: texts.identity(loaded.iter().copied()),
 				files: loaded.into_iter().collect(),
+				reads,
 				compilation: compilation.clone(),
 			};
 			session.publish(key, answer, program);
@@ -200,15 +263,19 @@ impl Project {
 /// The texts of the files, each read once in a compilation.
 struct Texts<'a> {
 	project: &'a Project,
+	target: Target,
+	overflow_checks: bool,
 	read: BTreeMap<usize, Cow<'a, str>>,
 }
 
 impl<'a> Texts<'a> {
-	fn new(project: &'a Project) -> Self {
+	fn new(project: &'a Project, target: Target, overflow_checks: bool) -> Self {
 		let read = project.sources.iter();
 		let read = read.map(|(&index, text)| (index, Cow::Borrowed(text.as_str())));
 		Self {
 			project,
+			target,
+			overflow_checks,
 			read: read.collect(),
 		}
 	}
@@ -219,8 +286,12 @@ impl<'a> Texts<'a> {
 				codebase, paths, ..
 			} = self.project;
 			if codebase.is_standard(file) {
-				let known = fa_std::text(&codebase.files[file].path);
-				text.insert(Cow::Borrowed(known.expect("a file of the table")));
+				let path = &codebase.files[file].path;
+				let settings = &self.project.settings;
+				text.insert(fa_std::text(path).map_or_else(
+					|| settings::text(path, settings, self.target, self.overflow_checks).into(),
+					Cow::Borrowed,
+				));
 				return Ok(());
 			}
 			let path = &paths[file];

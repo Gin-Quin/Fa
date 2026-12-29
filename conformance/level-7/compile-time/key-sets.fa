@@ -1,0 +1,18 @@
+-- `@for` over a key set visits its paths, and `value[key]` reads each field with its own type.
+type Settings = { name: String, nested: { foo: Integer, bar: String } }
+static logged: DeepKeys<Settings> = { name, nested { foo } }
+
+let settings = Settings { name = "n", nested = { foo = 1, bar = "b" } }
+@for key in logged {
+	console.log(key, settings[key])
+}
+
+function show = <Value, keys: DeepKeys<Value>>(value: Value) => {
+	@for key in keys { console.log("{key} = {value[key]}") }
+}
+show<Settings, { nested { foo, bar } }>(settings)
+show<Settings, {}>(settings)
+-- prints: name n
+-- prints: nested.foo 1
+-- prints: nested.foo = 1
+-- prints: nested.bar = b

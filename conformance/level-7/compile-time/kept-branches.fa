@@ -1,0 +1,36 @@
+-- What an `@if` drops keeps its declared errors, and what it tests holds in the branch.
+type Failure = Errors { Big }
+static isWeb = false
+function check = (n: Integer): Integer throws Failure => {
+	@if isWeb { throw Failure.Big }
+	n
+}
+console.log(try check(2))
+
+static port: Integer? = 4
+static names: Array<String>? = ["a"]
+@if port is not none {
+	@if names is not none { console.log(port + 1, names.length) }
+}
+function open = (): Integer => {
+	@if port is none { return 0 } @else { return port + 1 }
+}
+console.log(open())
+
+-- An alias can name what an `@if` declares.
+static on = true
+namespace tools = {
+	@if on { function name = () => "a" }
+	namespace inner = { @if on { function get = () => 3 } }
+}
+use { name } = tools
+use { get } = tools.inner
+console.log(name(), get())
+
+-- A call that gives nothing checks its arguments.
+function atLeast = (n: Integer) => { assert n > 2 }
+@atLeast(3)
+-- prints: 2
+-- prints: 5 1
+-- prints: 5
+-- prints: a 3

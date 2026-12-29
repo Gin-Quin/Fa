@@ -3,10 +3,13 @@
 
 mod configuration;
 mod dependencies;
+mod evaluation;
 mod formatting;
 mod packages;
 mod project;
+mod reading;
 mod session;
+mod settings;
 
 pub use configuration::Configuration;
 pub use formatting::format_sources;
@@ -19,6 +22,7 @@ use std::env;
 use std::fmt::{self, Display, Formatter, Write as _};
 use std::io::Write;
 use std::path::PathBuf;
+use std::slice;
 
 use fa_checker::Checked;
 use fa_codegen_js::{Host, Style};
@@ -162,6 +166,11 @@ impl Compilation {
 	/// The diagnostics as the command line writes them.
 	pub fn rendered_diagnostics(&self) -> String {
 		render_diagnostics(&self.diagnostics, &self.file, &self.source_map)
+	}
+
+	pub fn each_rendered_diagnostic(&self) -> impl Iterator<Item = String> {
+		(self.diagnostics.iter())
+			.map(|one| render_diagnostics(slice::from_ref(one), &self.file, &self.source_map))
 	}
 }
 

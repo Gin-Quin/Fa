@@ -1,0 +1,77 @@
+-- A constant keeps the member that it holds, and a test narrows it.
+type One = Union { Ok = Integer }
+type Two = Union { Ok = Integer }
+type Three = Union { Ok = String }
+static value: One | Two = Two.Ok(3)
+console.log(value, value is Two.Ok)
+static other: One | Three = Three.Ok("a")
+console.log(other, other is Three.Ok)
+type Color = Enum { red, green }
+static color: Color? = Color.green
+static ratio: Float32? = 0.1
+console.log(color, "{color}", ratio)
+static mixed: Color | String = Color.red
+if mixed is Color { console.log("{mixed}") }
+@for item in [mixed, "a"] { console.log(item) }
+type P = { x: Integer }
+type Q = { z: String }
+function make = (): P | Q => P { x = 1 }
+console.log(@make())
+static p: P | Q = P { x = 1 }
+if p is P { console.log(p.x + 1) }
+static many: Array<P | Q> = [P { x = 1 }, Q { z = "b" }]
+console.log(many, many.length)
+type Holder = { v: P | Q, c: Color? }
+static held: Holder = { v = Q { z = "z" }, c = Color.red }
+console.log(held, held.c, held.v)
+type Named = Union { A = P | Q, B }
+static named: Named = Named.A(Q { z = "n" })
+console.log(named)
+static text: String? = none
+console.log(text?.length, text ?? "no")
+type R = { x: Integer = 1, a: String? = "abc" }
+static q: R? = none
+static r: R = {}
+console.log(q?.x, r.a?.length)
+static port: Integer? = 4
+if port is not none { console.log(port + 1) }
+static known: Integer? = 5
+@if known is not none { console.log(known + 1) }
+static name: String | Integer = "me"
+when name is {
+	String => console.log(name.length)
+	Integer => {}
+}
+if r.a is not none { console.log(r.a.length) }
+let copied: Integer? = port
+console.log(copied, port == 4, port)
+mutable m = port
+m = none
+console.log(m)
+
+-- The members of two unions can have the same name.
+type Same = Union { Shared = { x: Integer }, X }
+type Other = Union { Shared = { y: String }, Y }
+function pick = (): Same | Other => Other.Shared { y = "text" }
+static picked = @pick()
+console.log(picked is Same, picked is Other, picked)
+-- prints: Two.Ok(3) true
+-- prints: Three.Ok("a") true
+-- prints: green green 0.1
+-- prints: red
+-- prints: red
+-- prints: a
+-- prints: { x = 1 }
+-- prints: 2
+-- prints: [{ x = 1 }, { z = "b" }] 2
+-- prints: { v = { z = "z" }, c = red } red { z = "z" }
+-- prints: Named.A({ z = "n" })
+-- prints: none no
+-- prints: none 3
+-- prints: 5
+-- prints: 6
+-- prints: 2
+-- prints: 3
+-- prints: 4 true 4
+-- prints: none
+-- prints: false true Other.Shared { y = "text" }

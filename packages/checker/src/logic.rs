@@ -290,7 +290,13 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		context: ConditionOf,
 	) -> (Option<Value>, Facts, Facts) {
+		let read = self.compile_time.read;
 		let condition = self.boolean(body, index);
+		// The same code can have another constant.
+		let context = match self.compile_time.read == read {
+			true => context,
+			false => ConditionOf::When,
+		};
 		self.outcomes(body, condition, context)
 	}
 
@@ -309,6 +315,8 @@ impl<'tree> Checker<'tree> {
 		let (when_true, when_false) = body.facts.outcomes(&condition.condition());
 		let decided = match (when_true.is_reached(), when_false.is_reached()) {
 			_ if context == ConditionOf::When || !body.facts.is_reached() => None,
+			// The facts can come from the constants of this instance alone.
+			_ if self.bound_constants().next().is_some() => None,
 			(false, _) => Some(false),
 			(_, false) => Some(true),
 			_ => None,

@@ -123,14 +123,6 @@ impl Alternative {
 			(Remaining::Floats(floats), _) if let Some(number) = value.literal_float() => {
 				Some(insert(floats, number))
 			}
-			(Remaining::Floats(floats), ExpressionKind::ToPercentage(operand)) => {
-				let value = match operand.kind {
-					ExpressionKind::Integer(value) => value.as_f64(),
-					ExpressionKind::Float(bits) => f64::from_bits(bits),
-					_ => return None,
-				};
-				Some(insert(floats, value / 100.0))
-			}
 			// the literal of a literal type covers its one value
 			(Remaining::All, _) if self.value_type == value.value_type() => {
 				self.remaining = Remaining::Empty;
@@ -718,7 +710,7 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 			Pattern::Type => {
-				let expected = self.written_type(index, false)?;
+				let expected = self.written_in(body, index, false)?;
 				if let Type::Tagged(id) = expected
 					&& self.types.tagged(id).union_name.is_empty()
 				{
@@ -764,7 +756,7 @@ impl<'tree> Checker<'tree> {
 					if let syntax::View::Name(name) = syntax::view(self.tree, first) {
 						let name = self.text(name);
 						if body.lookup(name).is_none() {
-							self.written_type(first, false)?;
+							self.written_in(body, first, false)?;
 						}
 					}
 					self.error(
@@ -777,7 +769,7 @@ impl<'tree> Checker<'tree> {
 				if let Type::Enumeration(_) = qualifier {
 					return self.literal_pattern(body, patterns, index);
 				}
-				let expected = self.written_type(index, false)?;
+				let expected = self.written_in(body, index, false)?;
 				if let Type::Tagged(id) = expected {
 					patterns.member = Some(id);
 				}

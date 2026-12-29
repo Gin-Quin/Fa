@@ -1,0 +1,24 @@
+-- At the top of a file, the kept branch adds its declarations to the file, and an `@for` can hold
+-- `watch` blocks.
+static debug = true
+state count = 0
+
+@if debug {
+	function show = (): Integer => shared.x
+	type Row = { x: Integer }
+	let shared = Row { x = 3 }
+} @else {
+	function show = () => nothingHere()
+	type Row = Missing
+}
+console.log(show(), shared)
+
+@for step in [1, 10] {
+	watch { console.log("by {step}: {count * step}") }
+}
+count += 1
+-- prints: 3 { x = 3 }
+-- prints: by 1: 0
+-- prints: by 10: 0
+-- prints: by 1: 1
+-- prints: by 10: 10

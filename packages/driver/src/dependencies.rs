@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use fa_codebase_parser::{Codebase, discover, find_workspace};
 
+use crate::settings::Settings;
 use crate::{Configuration, Target, configuration, target_name};
 
 #[derive(Debug)]
@@ -15,6 +16,8 @@ pub(crate) struct Libraries {
 	names: Vec<String>,
 	aliases: Vec<BTreeMap<String, usize>>,
 	modules: Vec<Vec<String>>,
+	/// From the first dependency, like the names.
+	pub settings: Vec<Settings>,
 }
 
 struct Source {
@@ -121,14 +124,16 @@ impl Libraries {
 			names: Vec::new(),
 			aliases: Vec::new(),
 			modules: vec![Vec::new()],
+			settings: Vec::new(),
 		};
 		while libraries.aliases.len() < libraries.directories.len() {
 			let index = libraries.aliases.len();
 			let directory = &libraries.directories[index];
 			let local = read(directory, workspace)?;
 			if index != 0 {
-				let (name, library) = scan_library(directory, workspace, target)?;
-				libraries.names.push(name);
+				let (config, library) = scan_library(directory, workspace, target)?;
+				libraries.names.push(config.name);
+				libraries.settings.push(config.settings);
 				libraries.modules.push(
 					library
 						.files
@@ -186,7 +191,7 @@ fn scan_library(
 	directory: &Path,
 	workspace: Option<&Path>,
 	target: Target,
-) -> Result<(String, Codebase), String> {
+) -> Result<(Configuration, Codebase), String> {
 	let config = Configuration::load(directory, workspace, target)?;
 	let target = target_name(target);
 	if !config.targets.iter().any(|supported| supported == target) {
@@ -197,5 +202,5 @@ fn scan_library(
 		));
 	}
 	let library = Codebase::scan_library(directory).map_err(|error| error.to_string())?;
-	Ok((config.name, library))
+	Ok((config, library))
 }

@@ -128,6 +128,7 @@ impl Types {
 					}
 					ObjectOrigin::Structure => identity(("record", fields.collect::<Vec<_>>())),
 					ObjectOrigin::Callback(table) => identity(("closures", table)),
+					ObjectOrigin::Rebuilt(schema) => identity(("rebuilt", schema)),
 				}
 			}
 			Type::Array(id) => match self.recursive_array(id) {

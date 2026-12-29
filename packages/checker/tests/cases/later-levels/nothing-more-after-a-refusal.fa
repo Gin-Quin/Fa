@@ -6,7 +6,7 @@ function h = (): Pool => { -- error: E-LEVEL-1
 	return 1
 }
 h()
-static s = 1 -- error: E-LEVEL-1
+static s = 1
 console.log(s)
 function outer = () => {
 	function inner = () => 1

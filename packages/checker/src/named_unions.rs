@@ -142,7 +142,9 @@ impl Checker<'_> {
 		literal.value_type = match &literal.kind {
 			ExpressionKind::String(text) => self.types.add_literal(text),
 			ExpressionKind::Boolean(value) => Type::BooleanLiteral(*value),
-			ExpressionKind::Float(bits) => Type::float_literal(f64::from_bits(*bits)),
+			ExpressionKind::Float(bits) if literal.value_type == Type::Float => {
+				Type::float_literal(f64::from_bits(*bits))
+			}
 			ExpressionKind::Integer(number) => Type::Integer(IntegerType {
 				minimum: *number,
 				maximum: *number,
@@ -321,14 +323,6 @@ fn same_literal(literal: &Expression, other: &Expression) -> bool {
 		(BigInt(a), BigInt(b)) => a == b,
 		(Float(a), Float(b)) => f64::from_bits(*a) == f64::from_bits(*b),
 		(Boolean(a), Boolean(b)) => a == b,
-		(ToPercentage(a), ToPercentage(b)) => {
-			let percentage = |value: &Expression| match value.kind {
-				Integer(number) => Some(number.as_f64() / 100.0),
-				Float(bits) => Some(f64::from_bits(bits) / 100.0),
-				_ => Option::None,
-			};
-			percentage(a) == percentage(b)
-		}
 		(None, None) => true,
 		_ => false,
 	}

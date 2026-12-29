@@ -1,0 +1,52 @@
+-- A constant of each kind of data, used as a value, compared, copied and changed.
+type Point = { x: Integer, y: Integer }
+type Color = Enum { red, green, blue }
+type Shape = Union {
+	Circle = Float
+	Named = { name: String }
+	Empty
+}
+
+function build = (count: Integer): Array<Point> => {
+	mutable points: Array<Point> = []
+	for index in 0..count {
+		points.push({ x = index, y = index * index })
+	}
+	points
+}
+
+static points = @build(3)
+static maybe: Integer? = none
+static some: Integer? = 4
+static color = Color.green
+static shape = Shape.Circle(1.5)
+static named = Shape.Named { name = "n" }
+static empty = Shape.Empty
+static pair = (1, "two")
+static nested = { a = { b = [1, 2, 3] }, c = "text" }
+static lines = "a\nb{{b}}é😀\"\\"
+
+console.log(points)
+console.log(points[1].y, points.length)
+console.log(maybe ?? 7, some ?? 7, maybe, some)
+console.log(color, shape, named, empty, pair)
+console.log(nested.a.b[1], nested.c, nested)
+console.log(lines)
+
+-- The uses share one storage, until one of them changes its own copy.
+let mine = points
+mutable other = points
+other.push({ x = 9, y = 9 })
+console.log(mine == points, other.length, points.length)
+
+function fromFunction = (): Integer => points.length + nested.a.b.length
+console.log(fromFunction())
+-- prints: [{ x = 0, y = 0 }, { x = 1, y = 1 }, { x = 2, y = 4 }]
+-- prints: 1 3
+-- prints: 7 4 none 4
+-- prints: green Shape.Circle(1.5) Shape.Named { name = "n" } Shape.Empty (1, "two")
+-- prints: 2 text { a = { b = [1, 2, 3] }, c = "text" }
+-- prints: a
+-- prints: b{b}é😀"\
+-- prints: true 4 3
+-- prints: 6

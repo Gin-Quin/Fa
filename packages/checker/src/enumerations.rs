@@ -24,10 +24,6 @@ impl<'tree> Checker<'tree> {
 		names: &mut HashSet<&'tree str>,
 	) -> Option<&'tree str> {
 		let text = self.text(member);
-		if let Some(later) = syntax::marked_name(text) {
-			self.later(later, span);
-			return None;
-		}
 		if !names.insert(text) {
 			self.error(
 				codes::DECLARED_TWICE,

@@ -11,8 +11,7 @@ namespace group = {
 	test "same" { }
 	test only "same" { } -- error: TEST002
 }
-test "bad {name}" { } -- error: TEST001
-@test "future" { } -- error: E-LEVEL-1
+test "bad {name}" { } -- error: E-DECL-1
 let count = 0
 namespace count = { } -- error: E-DECL-2
 namespace duplicate = { }

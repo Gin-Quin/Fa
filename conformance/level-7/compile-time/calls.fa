@@ -1,0 +1,41 @@
+-- What a call with `@` can run: recursion, closures, local changes, errors that it handles.
+function square = (x: Integer): Integer => x * x
+function factorial = (n: Integer): Integer => if n <= 1 { 1 } else { n * factorial(n - 1) }
+function describe = (name: String, count: Integer = 2): String => {
+	mutable text = name.toUpperCase()
+	for _index in 0..count {
+		text += "!"
+	}
+	text
+}
+function parsed = (text: String): Integer => Integer.parse(text) catch _error => -1
+function sum = (...values: Integer): Integer => values.reduce((total, value) => total + value, 0)
+
+type Row = {
+	cells: Array<Integer>
+	function widest = (self): Integer => self.cells.reduce((a, b) => if a > b { a } else { b }, 0)
+}
+
+let base = 40
+function fromModule = (): Integer => base + 2
+
+static total = @sum(1, 2, @square(3))
+static row = Row { cells = [4, 9, 2] }
+console.log(total, @factorial(10), @describe("hello"), @describe(name = "a", count = 0))
+console.log(@parsed("12"), @parsed("x"), @fromModule())
+console.log(row.widest(), @row.widest())
+
+function scaled = (factor: Integer): Integer => {
+	static limit = @square(4)
+	factor * limit
+}
+console.log(scaled(2), @scaled(3))
+
+-- The compiler keeps no common name for itself.
+function create = (key: Integer): Integer => key * 2
+console.log(@create(4))
+-- prints: 12 3628800 HELLO!! A
+-- prints: 12 -1 42
+-- prints: 9 9
+-- prints: 32 48
+-- prints: 8

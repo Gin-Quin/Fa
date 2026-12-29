@@ -1,13 +1,13 @@
 //! The data type of a result does not say where it lives. Keep the
 //! owner symbolic until all arguments have been evaluated and bound.
 
-use fa_parser::{Name, SourceSpan};
+use fa_parser::SourceSpan;
 
 use super::{Access, Root, Step, Term};
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, IndexInput, LocalId, ObjectId, PathStep, Returned, Selection,
-	Statement, Type,
+	Expression, ExpressionKind, IndexInput, LocalId, ModuleId, ObjectId, PathStep, Returned,
+	Selection, Statement, Type,
 };
 use crate::codes;
 use crate::generics::Instances;
@@ -33,7 +33,7 @@ pub(crate) struct NamedPlace {
 #[derive(Clone)]
 pub(super) enum PlaceRoot {
 	Parameter(usize),
-	Module(Name),
+	Module(ModuleId),
 	/// A local of the body that declares the function.
 	Around(Instances),
 }
@@ -273,7 +273,11 @@ impl<'tree> Checker<'tree> {
 		if rest.is_empty() {
 			let root = match root {
 				Root::Parameter(position) => PlaceRoot::Parameter(position),
-				Root::Module(name) => PlaceRoot::Module(name),
+				Root::Module(_) => {
+					let mut modules = body.modules.iter();
+					let &(_, id) = modules.find(|(module, _)| *module == local)?;
+					PlaceRoot::Module(id)
+				}
 				Root::Requirement(_) | Root::Events => return None,
 			};
 			return Some(NamedPlace { root, fields });
@@ -345,7 +349,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let local = match &named.root {
 			PlaceRoot::Parameter(position) => locals[*position]?,
-			PlaceRoot::Module(name) => self.module_local(body, *name)?,
+			PlaceRoot::Module(id) => self.module_at(body, *id)?,
 			PlaceRoot::Around(instances) => self.lent_local(body, instances, span)?,
 		};
 		let place = self.local_value(body, local, span)?;

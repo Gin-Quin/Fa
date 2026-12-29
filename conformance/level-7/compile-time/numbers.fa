@@ -1,0 +1,23 @@
+-- Constants keep the exact number, whatever its type.
+static ratio = 12.5%
+static doubled = ratio + ratio
+static half = 0.1 + 0.2
+static large = 1.5e300
+static nothing = 0.0 / 0.0
+static negative = -0.0
+static endless = 1.0 / 0.0
+static narrow: Float32 = 0.1
+static byte: Byte = 12
+static big = 12345678901234567890n
+static wide: UInt128 = 2 ** 100 + 1
+static long: Int64 = 9007199254740993
+static float: Float = 3
+static optional: Float? = 2
+static bytes: Array<UInt8> = [1 + 2, 4]
+
+console.log(ratio, doubled, half, large, nothing, negative, endless)
+console.log(narrow, byte, big, wide, long)
+console.log(float, optional, bytes)
+-- prints: 12.5% 25% 0.30000000000000004 1.5e+300 NaN 0 Infinity
+-- prints: 0.1 12 12345678901234567890 1267650600228229401496703205377 9007199254740993
+-- prints: 3 2 [3, 4]

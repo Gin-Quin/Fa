@@ -44,9 +44,12 @@ impl<'tree> Checker<'tree> {
 		if self.error_types.all == Some(value_type) {
 			return "Error".to_owned();
 		}
+		if let Some(name) = self.declared_name(value_type) {
+			return name;
+		}
 		match value_type {
 			Type::Integer(integer) => integer.name(self.target),
-			Type::Fields(id) => format!("Fields {{ {} }}", self.types.flags(id).join(", ")),
+			Type::Fields(id) => self.fields_name(id),
 			Type::BigInt => "BigInt".to_owned(),
 			Type::Enumeration(id) => self.types.enumeration_name(id),
 			Type::FloatLiteral(bits) => format!("{:?}", f64::from_bits(bits)),
@@ -107,13 +110,16 @@ impl<'tree> Checker<'tree> {
 					.iter()
 					.enumerate()
 					.map(|(i, &ty)| {
+						let name = signature.names.get(i).filter(|name| !name.is_empty());
+						let name = name.map(|&name| self.text(name));
+						let name = name.map_or(String::new(), |name| format!("{name}: "));
 						if signature.variadic
 							&& i + 1 == signature.parameters.len()
 							&& let Some(item) = self.types.array_item(ty)
 						{
-							format!("...{}", self.type_name(item))
+							format!("...{name}{}", self.type_name(item))
 						} else {
-							self.type_name(ty)
+							name + &self.type_name(ty)
 						}
 					})
 					.collect::<Vec<_>>()
@@ -395,7 +401,12 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// An integer has its own interval, which even its type can fail to contain in a clause.
-	fn goes_into(&mut self, body: &Body<'tree>, value: &mut Value, expected: Type) -> bool {
+	pub(crate) fn goes_into(
+		&mut self,
+		body: &Body<'tree>,
+		value: &mut Value,
+		expected: Type,
+	) -> bool {
 		let actual = value.value_type();
 		if !self.check_object_choice(expected, actual, value.span()) {
 			return false;
@@ -568,6 +579,29 @@ impl<'tree> Checker<'tree> {
 		false
 	}
 
+	/// A constant expression: the checker computes some of them itself.
+	fn closed_expression(
+		&mut self,
+		body: &mut Body<'tree>,
+		index: usize,
+		wants: Wants,
+	) -> Option<Value> {
+		match syntax::view(self.tree, index) {
+			View::Arithmetic { .. } | View::Negate(_) => {
+				if let Some(number) = self.constant_number(index, wants) {
+					return number;
+				}
+			}
+			View::Is { value, .. } if self.names_type(value) => {
+				let result = self.type_condition(index)?;
+				return Some(Value::boolean(result, self.span(index)));
+			}
+			_ => {}
+		}
+		self.compile_time.unfolded = Some(index);
+		self.expression(body, index, wants)
+	}
+
 	/// Every arm is a call: the frame of this function is on the stack once per level of
 	/// nesting, and it stays small only that way.
 	pub(crate) fn expression(
@@ -580,18 +614,13 @@ impl<'tree> Checker<'tree> {
 		if wants == Wants::Item && !syntax::chooses_items(self.tree, index) {
 			return self.list_item(body, index);
 		}
-		if body.return_rule == ReturnRule::Constant {
-			match syntax::view(self.tree, index) {
-				View::Arithmetic { .. } | View::Negate(_) => {
-					return self.constant_number(index, wants);
-				}
-				View::Not(_) | View::Logic { .. } | View::Comparison { .. } | View::Is { .. } => {
-					return self
-						.type_condition(index)
-						.map(|result| Value::boolean(result, span));
-				}
-				_ => {}
-			}
+		if self.is_evaluated(index) {
+			return self.evaluated_call(body, index, wants);
+		}
+		if body.return_rule == ReturnRule::Constant
+			&& (self.compile_time.unfolded.take_if(|found| *found == index)).is_none()
+		{
+			return self.closed_expression(body, index, wants);
 		}
 		if let Wants::Type(Type::Object(id)) = wants.value()
 			&& self.is_callback_table(id)
@@ -609,12 +638,11 @@ impl<'tree> Checker<'tree> {
 				self.type_as_value(span);
 				return None;
 			}
-			let id = self.applied_function(
-				template,
-				explicit.unwrap_or_default(),
-				span,
-				Usage::Reference(wants),
-			)?;
+			let explicit = explicit.unwrap_or_default();
+			let usage = Usage::Reference(wants);
+			let id = self.reflecting(Some(body), explicit, |checker| {
+				checker.applied_function(template, explicit, span, usage)
+			})?;
 			return self.function_value(id, span);
 		}
 		if let Some((target, _)) = syntax::application(self.tree, index) {
@@ -716,6 +744,8 @@ impl<'tree> Checker<'tree> {
 			View::For(source) if wants == Wants::Item => {
 				statements::for_items(self, body, source, span)
 			}
+			View::StaticIf { .. } => self.static_if(body, index, span, wants),
+			View::StaticFor(_) if wants == Wants::Item => self.static_code(body, index, wants),
 			View::Do(block) => self.do_block(body, block, span, wants),
 			View::Loop(loop_body) => {
 				statements::loop_expression(self, body, loop_body, span, wants)
@@ -1171,8 +1201,9 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let text = self.text(name);
 		let Some(local) = body.lookup(text) else {
-			if let Some(value) = self.bound_value(text, span) {
-				return Some(value);
+			if let Some(constant) = self.constant_named(text) {
+				let constant = self.refined(constant?, span);
+				return self.constant_value(body, &constant, span);
 			}
 			if self.modules.names_namespace(text) {
 				self.error(
@@ -1183,7 +1214,7 @@ impl<'tree> Checker<'tree> {
 				return None;
 			}
 			if let Some(declaration) = self.global_named(body, text) {
-				return self.read_module(body, declaration, span);
+				return self.read_global(body, declaration, span);
 			}
 			if self.modules.names_sleep(text) {
 				return self.sleep(span);
@@ -1213,6 +1244,24 @@ impl<'tree> Checker<'tree> {
 			body.store_function(local);
 		}
 		self.local_reference(body, local, span)
+	}
+
+	/// A value of a module. The compiler only knows the `static` ones outside the functions that
+	/// it runs.
+	pub(crate) fn read_global(
+		&mut self,
+		body: &mut Body<'tree>,
+		declaration: Name,
+		span: SourceSpan,
+	) -> Option<Value> {
+		if let Some(constant) = self.static_declared(declaration) {
+			return self.constant_value(body, &constant?, span);
+		}
+		if body.return_rule == ReturnRule::Constant {
+			self.unknown_value(self.text(declaration), span);
+			return None;
+		}
+		self.read_module(body, declaration, span)
 	}
 
 	/// A local keeps its side unless narrowing changes the type and hence the positions.

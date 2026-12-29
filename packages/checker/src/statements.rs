@@ -34,19 +34,17 @@ pub fn top_level<'tree>(
 ) -> Option<CheckedBody> {
 	let mut body = Body::new(ReturnRule::TopLevel);
 	body.is_async = checker.modules.role() == Role::Standalone;
-	let statements: Vec<usize> = statements
-		.iter()
-		.copied()
-		.filter(|&statement| {
-			syntax::namespace(checker.tree, statement).is_none()
-				&& !checker.is_alias(statement)
-				&& !matches!(
-					syntax::view(checker.tree, statement),
-					View::Function { .. } | View::TypeDeclaration { .. }
-				)
-		})
-		.collect();
+	let mut statements = checker.kept(statements);
+	statements.retain(|&statement| {
+		syntax::namespace(checker.tree, statement).is_none()
+			&& !checker.is_alias(statement)
+			&& !matches!(
+				syntax::view(checker.tree, statement),
+				View::Function { .. } | View::TypeDeclaration { .. } | View::Static { .. }
+			)
+	});
 	let mut block = check_statements(checker, &mut body, &statements, Wants::Discard)?;
+	checker.mark_dropped(&mut body);
 	checker.report_unused(&body);
 	checker.complete_entry(&mut body, &mut block, root)?;
 	checked_body(body, block.block)
@@ -262,9 +260,11 @@ pub(crate) fn check_statements<'tree>(
 	let mut warned = false;
 	for &index in leading {
 		if checker.is_alias(index) || syntax::block_declaration(checker.tree, index).is_some() {
+			checker.static_reached(body, index);
 			continue;
 		}
 		warn_never_runs(checker, index, &result, &mut warned);
+		let completed = result.effects.completes;
 		is_valid &= if body.is_top_level() {
 			checker.module_statement(body, index, |checker, body| {
 				run(checker, body, index, &mut result)
@@ -272,6 +272,12 @@ pub(crate) fn check_statements<'tree>(
 		} else {
 			run(checker, body, index, &mut result)
 		};
+		// The code after an `@if` or an `@for` can run for another constant.
+		let is_static = matches!(
+			syntax::view(checker.tree, index),
+			View::StaticIf { .. } | View::StaticFor(_)
+		);
+		warned |= completed && !result.effects.completes && is_static;
 	}
 	if let Some((_, last)) = tail {
 		warn_never_runs(checker, last, &result, &mut warned);
@@ -330,6 +336,17 @@ fn run_statement<'tree>(
 		block.effects = block.effects.then(bindings.effects);
 		return true;
 	}
+	if body.lasts()
+		&& let View::StaticFor(_) = syntax::view(checker.tree, index)
+	{
+		// The file keeps what each turn declares.
+		let Some(turns) = checker.static_block(body, index, Wants::Discard) else {
+			return false;
+		};
+		block.block.statements.extend(turns.block.statements);
+		block.effects = block.effects.then(turns.effects);
+		return true;
+	}
 	let Some((statement, effects)) = statement(checker, body, index) else {
 		return false;
 	};
@@ -368,7 +385,7 @@ fn end_with<'tree>(
 
 /// A `return` or a failure in code left out of the block decides neither the result
 /// nor the errors of the body or of an enclosing `try` or `catch`.
-fn dead_code<'tree, T>(
+pub(crate) fn dead_code<'tree, T>(
 	body: &mut Body<'tree>,
 	check: impl FnOnce(&mut Body<'tree>) -> Option<T>,
 ) -> bool {
@@ -423,6 +440,7 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			None,
 		),
 		View::For(range) => for_statement(checker, body, range, Wants::Discard),
+		View::StaticIf { .. } | View::StaticFor(_) => checker.static_statement(body, index),
 		View::While {
 			binding,
 			condition,
@@ -860,7 +878,8 @@ fn loop_pass<'tree>(
 	repetition: &Repetition,
 	loop_body: usize,
 ) -> Option<Pass> {
-	let found = checker.loops.found.entry(loop_body).or_default();
+	let site = (checker.modules.turn(), loop_body);
+	let found = checker.loops.found.entry(site).or_default();
 	found.apply(&mut body.facts);
 	let first = body.locals.len();
 	// The places that the loop declares are new ones at each round.
@@ -890,7 +909,7 @@ fn loop_pass<'tree>(
 	let destination = checker
 		.loops
 		.results
-		.remove(&loop_body)
+		.remove(&site)
 		.filter(|_| !checker.loops.is_rehearsal());
 	let enclosing = body
 		.jumps
@@ -905,13 +924,13 @@ fn loop_pass<'tree>(
 	body.rejoin(jumps.breaks);
 	body.rejoin(skipped);
 	checker.locals_end(body, first, checker.span(loop_body))?;
-	let found = checker.loops.found.get_mut(&loop_body)?;
+	let found = checker.loops.found.get_mut(&site)?;
 	checker.loops.changed |= found.update(&start, &back);
 	if checker.loops.is_rehearsal()
 		&& let Some(value) = jumps.value
 		&& checker.types.has_object_choice(value.value_type())
 	{
-		checker.loops.results.insert(loop_body, value.value_type());
+		checker.loops.results.insert(site, value.value_type());
 	}
 	Some((condition, block?, jumps.value))
 }
@@ -1604,6 +1623,11 @@ fn assigned_place<'tree>(
 				format!("`{name}` is a function: it can't be assigned"),
 				span,
 			);
+		} else if checker.constant_named(name).is_some() {
+			let message = format!(
+				"`{name}` is computed while compiling, so it can't change: declare it with `mutable`"
+			);
+			checker.error(codes::NOT_MUTABLE, message, span);
 		} else {
 			checker.unknown_name(body, name, span);
 		}
@@ -1795,7 +1819,7 @@ fn break_statement<'tree>(
 			return None;
 		}
 		(None, _) => None,
-		(Some(_), BreakValue::Unavailable) => return None,
+		(Some(_), BreakValue::Unavailable | BreakValue::Unrolled) => return None,
 	};
 	let jumps = body.jumps.as_mut()?;
 	gather(&mut jumps.breaks, body.facts.clone());
@@ -1833,15 +1857,14 @@ fn innermost_loop(
 			span,
 		);
 	}
-	if matches!(break_value, Some(BreakValue::Unavailable)) {
-		checker.error(
-			codes::OUTSIDE_LOOP,
-			format!("`{keyword}` can't leave the `for` of a list: choose its items with an `if`"),
-			span,
-		);
-		return None;
-	}
-	break_value
+	let left = match break_value {
+		Some(BreakValue::Unavailable) => "the `for` of a list: choose its items with an `if`",
+		Some(BreakValue::Unrolled) => "an `@for`, which only repeats its code: write an `@if`",
+		_ => return break_value,
+	};
+	let message = format!("`{keyword}` can't leave {left}");
+	checker.error(codes::OUTSIDE_LOOP, message, span);
+	None
 }
 
 /// Whether the name after `break` names nothing that is a value: then it is a label.

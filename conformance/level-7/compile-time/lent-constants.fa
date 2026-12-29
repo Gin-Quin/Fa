@@ -1,0 +1,50 @@
+-- A constant can be the default of a parameter, a field that only its type reads, or a limit.
+type P = { x: Integer }
+static list = [1]
+static point: P = { x = 4 }
+function make = (): Array<Integer> => [1, 2]
+function count = (items: Array<Integer> = list): Integer => items.length
+function read = (p: P = point): Integer => p.x
+function made = (items: Array<Integer> = @make()): Integer => items.length
+console.log(count(), read(), made())
+
+type User = {
+	#secret: Integer = 5
+	function show = (self): Integer => {
+		static k = user.#secret
+		@if user.#secret == 5 { return k + self.#secret }
+		0
+	}
+}
+static user = User {}
+console.log(user.show())
+
+static limit = 3
+function f = (x: Integer): Integer
+	where x + limit < 10
+=> x
+console.log(f(2))
+function g = (x: Integer, xs: Array<Integer>): Integer
+	where x < xs.length - limit
+=> x
+function h = <n: Integer>(x: Integer): Integer
+	where x < 100 - n
+=> x
+function k = (x: Integer): Integer
+	where x + n < 5
+=> x
+static n = 2
+console.log(h<3>(4), k(2))
+
+namespace one = { type Node = { v: Integer, other: two.Node } }
+namespace two = { type Node = { s: String } }
+console.log(@typeToSchema(one.Node))
+type Back = TypeFromSchema<@typeToSchema(one.Node)>
+let back: Back = { v = 1, other = { s = "a" } }
+console.log(back)
+-- prints: 1 4 2
+-- prints: 10
+-- prints: 2
+-- prints: 4 2
+-- prints: Schema.Named { name = "Node", definition = Schema.Object { properties = [{ name = "v", definition = Schema.Integer { bits = 64, signed = true, min = none, max = none }, isReadonly = false, default = none }, { name = "other", definition = Schema.Named { name = "Node2", definition = Schema.Object { properties = [{ name = "s", definition = Schema.String, isReadonly = false, default = none }] } }, isReadonly = false, default = none }] } }
+-- prints: { v = 1, other = { s = "a" } }

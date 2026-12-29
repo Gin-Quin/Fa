@@ -21,7 +21,7 @@ impl Interval {
 		}
 	}
 
-	fn for_big(value: &BigInt) -> Interval {
+	pub(crate) fn for_big(value: &BigInt) -> Interval {
 		if let Ok(n) = i128::try_from(value) {
 			return Interval::exact(n);
 		}
@@ -90,8 +90,7 @@ impl Value {
 	}
 
 	pub fn big_integer(value: Integer, span: SourceSpan) -> Value {
-		let magnitude = BigInt::from(value.unsigned_abs().as_u128());
-		Self::big(if value < 0 { -magnitude } else { magnitude }, span)
+		Self::big(big(value), span)
 	}
 
 	fn big(number: BigInt, span: SourceSpan) -> Value {
@@ -99,6 +98,11 @@ impl Value {
 		Value::new(ExpressionKind::BigInt(number), Type::BigInt, span)
 			.with(Some(interval), Effects::NONE)
 	}
+}
+
+pub(crate) fn big(value: Integer) -> BigInt {
+	let magnitude = BigInt::from(value.unsigned_abs().as_u128());
+	if value < 0 { -magnitude } else { magnitude }
 }
 
 impl<'tree> Checker<'tree> {

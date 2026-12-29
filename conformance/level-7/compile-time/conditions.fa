@@ -1,0 +1,39 @@
+-- The branch that `@if` drops is never checked. The other one is a block, with its value.
+static mode = "fast"
+static level = 2
+
+@if mode == "fast" and level > 1 {
+	console.log("fast")
+} @else {
+	missing(1, mode.unknown)
+}
+
+function kind = <Value>(value: Value): String => {
+	@if Value is Integer {
+		"integer {value + 1}"
+	} @else @if Value is String {
+		"string {value.length}"
+	} @else {
+		"other"
+	}
+}
+console.log(kind(4), kind("four"), kind(true))
+
+@for size in 1..4 {
+	let label = @if size > 2 { "many" } @else @if size == 2 { "two" } @else { "one" }
+	console.log(size, label)
+}
+
+function choose = (value: Integer): Integer => {
+	@if level == 2 {
+		if value > 3 { return 1 }
+	}
+	value
+}
+console.log(choose(2), choose(5))
+-- prints: fast
+-- prints: integer 5 string 4 other
+-- prints: 1 one
+-- prints: 2 two
+-- prints: 3 many
+-- prints: 2 1

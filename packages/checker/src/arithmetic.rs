@@ -131,7 +131,14 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		let kind = ExpressionKind::ToPercentage(Box::new(value.expression));
+		let written = match value.expression.kind {
+			ExpressionKind::Integer(number) => Some(number.as_f64()),
+			_ => value.literal_float(),
+		};
+		let kind = match written {
+			Some(number) => ExpressionKind::Float((number / 100.0).to_bits()),
+			None => ExpressionKind::ToPercentage(Box::new(value.expression)),
+		};
 		Some(Value::new(kind, Type::Percentage, span).with(None, value.effects))
 	}
 
@@ -342,9 +349,16 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub fn subject(&self, span: SourceSpan) -> String {
-		let text = self.tree.source.get(span.start..span.end);
-		let text = text.filter(|text| !text.contains('\n'));
-		text.map_or("This value".to_string(), |text| format!("`{text}`"))
+		let text = self.source(span);
+		match text.is_empty() || text.contains('\n') {
+			true => "This value".to_string(),
+			false => format!("`{text}`"),
+		}
+	}
+
+	/// The code there.
+	pub(crate) fn source(&self, span: SourceSpan) -> &'tree str {
+		(self.tree.source.get(span.start..span.end)).unwrap_or_default()
 	}
 
 	/// A possible failure guards the right operand. The ordinary lowering of a

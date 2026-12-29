@@ -1,0 +1,15 @@
+-- A test of a constant holds in the functions of its branch, as for a `let`.
+static value: String | Array<Integer> = [1, 2]
+if value is not String {
+	let sums = [10, 20].map((item) => item + value.length)
+	console.log(sums)
+}
+
+static schema: Schema = Schema.Fields { flags = [{ name = "a", flags = [] }] }
+let sizes = when schema is {
+	Schema.Fields as { flags } => [1, 2].map((item) => item + flags.length)
+	else => []
+}
+console.log(sizes)
+-- prints: [12, 22]
+-- prints: [2, 3]

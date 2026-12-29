@@ -10,7 +10,7 @@ function %entry(): Void {
 	local width: Int53 = 30
 	local %0: Int53 = add(width, 20)
 	local half: Percentage = to_percentage(%0)
-	local part: Percentage = to_percentage(12.5)
+	local part: Percentage = 0.125
 	local %1: Float64 = to_float(half)
 	local %2: Float64 = divide(half, part)
 	local %3: Percentage = multiply(part, half)

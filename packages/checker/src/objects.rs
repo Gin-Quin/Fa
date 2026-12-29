@@ -526,7 +526,8 @@ impl<'tree> Checker<'tree> {
 				false => {
 					let state = match field.mode {
 						FieldMode::State => "state ",
-						_ => "",
+						FieldMode::Readonly => "readonly ",
+						FieldMode::Plain => "",
 					};
 					format!(
 						"{state}{}: {}",
@@ -1071,6 +1072,7 @@ impl<'tree> Checker<'tree> {
 					FieldDefault::Expression { node, owner } => {
 						self.default_value(body, node, field.value_type, owner)?
 					}
+					FieldDefault::Literal(ty) => self.only_value(ty, span)?,
 					FieldDefault::Configuration(default) => {
 						let value = self.configuration_default(default, field.value_type, span);
 						literal.give(
@@ -1335,6 +1337,12 @@ impl<'tree> Checker<'tree> {
 		operands: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
+		// A test narrows the place of a union in the storage of the constant that holds it.
+		if let Some(constant) = self.constant_field(Some(body), operands)
+			&& !(constant.as_ref()).is_some_and(|constant| matches!(constant.ty, Type::Union(_)))
+		{
+			return self.constant_value(body, &constant?, span);
+		}
 		let (&first, names) = operands.split_first()?;
 		self.nested(span, names.len().saturating_sub(1), |checker| {
 			let qualified = checker.qualified(Some(body), operands)?;
@@ -1343,7 +1351,7 @@ impl<'tree> Checker<'tree> {
 					(Some(checker.resolved(position, span)?), &operands[len..])
 				}
 				Some((Reference::Value(declaration), len)) => {
-					let value = checker.read_module(body, declaration, span)?;
+					let value = checker.read_global(body, declaration, span)?;
 					return operands[len..].iter().try_fold(value, |value, &name| {
 						checker.step(body, value, Step::Field(name))
 					});
@@ -1641,16 +1649,29 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
+	/// The declarations of the objects that a value of this type can be.
+	fn owners(&self, ty: Type) -> Vec<Option<usize>> {
+		let owner = |member: &Type| {
+			let object = match *member {
+				Type::Object(id) => Some(id),
+				Type::Tagged(id) => self.types.object_payload(id),
+				_ => None,
+			};
+			object.and_then(|id| self.types.object_owner(id))
+		};
+		self.types.members(&ty).iter().map(owner).collect()
+	}
+
+	/// Whether the code being checked can name a field of this type.
+	pub(crate) fn sees_field(&self, ty: Type, text: &str) -> bool {
+		let is_own = |&owner: &Option<usize>| self.same_declaration(owner, self.method_owner);
+		!text.starts_with('#') || self.owners(ty).iter().all(is_own)
+	}
+
 	pub fn field_access(&mut self, ty: Type, name: Name) -> Option<()> {
 		let text = self.text(name);
 		if text.starts_with('#') {
-			for member in self.types.members(&ty).to_vec() {
-				let object = match member {
-					Type::Object(id) => Some(id),
-					Type::Tagged(id) => self.types.object_payload(id),
-					_ => None,
-				};
-				let owner = object.and_then(|id| self.types.object_owner(id));
+			for owner in self.owners(ty) {
 				self.require_access(owner, text, name.span())?;
 			}
 		}

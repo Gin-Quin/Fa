@@ -1,2 +1,0 @@
-function fail = (): Integer throws ParseError => try Integer.parse("x")
-static broken = @fail() -- error META005

@@ -150,6 +150,8 @@ pub enum BreakValue {
 	Refused,
 	/// The `for` of a list literal can't be left before its end.
 	Unavailable,
+	/// An `@for` runs nothing: only its body is there.
+	Unrolled,
 	/// A `loop` used as a statement drops it.
 	Dropped,
 	/// A `loop` used as a value gives it, where `Wants` says.
@@ -188,16 +190,19 @@ pub enum Rehearsal {
 	Default,
 }
 
+/// A place of the code: its node or its start, and the turns of the `@for` around it.
+pub(crate) type Site = (u64, usize);
+
 /// All the loops in one outermost loop share a pass. A function called for its
 /// inferred result has its own passes.
 #[derive(Default)]
 pub struct LoopPass {
-	/// Indexed by the syntax node of the loop body.
-	pub found: HashMap<usize, LoopFacts>,
+	/// Indexed by the loop body.
+	pub found: HashMap<Site, LoopFacts>,
 	/// Record alternatives need a tag only if another break introduces a second shape.
-	pub results: HashMap<usize, Type>,
+	pub results: HashMap<Site, Type>,
 	/// The specialization table of each generic callback that a pass met.
-	pub callbacks: HashMap<(fa_parser::Name, usize), ObjectId>,
+	pub callbacks: HashMap<(fa_parser::Name, Site), ObjectId>,
 	/// What the `watch` blocks whose subscription can outlive a round change at each wait.
 	pub watched: Vec<Write>,
 	/// Whether the pass changed what the next one reads: loop facts changed or a result was inferred.
@@ -248,6 +253,10 @@ pub struct Body<'tree> {
 	pub is_async: bool,
 	/// The code uses it.
 	pub waits: bool,
+	/// An `@if` or an `@for` of the body left code out.
+	pub(crate) drops_code: bool,
+	/// The open scopes of an `@for` of a file: what they declare belongs to the file.
+	pub(crate) unrolled: usize,
 	/// The call that `start` gives to a task.
 	pub started: Option<Box<Started>>,
 	pub(crate) access: Box<AccessState>,
@@ -353,6 +362,8 @@ impl<'tree> Body<'tree> {
 			is_lent: false,
 			is_async: false,
 			waits: false,
+			drops_code: false,
+			unrolled: 0,
 			started: None,
 			access: Box::default(),
 			locals: Vec::new(),
@@ -485,7 +496,8 @@ impl<'tree> Body<'tree> {
 
 	/// Whether what this scope declares lasts as long as the program.
 	pub(crate) fn lasts(&self) -> bool {
-		self.is_top_level() || self.return_rule == ReturnRule::Initializer && self.scopes.len() == 1
+		let is_kept = [ReturnRule::TopLevel, ReturnRule::Initializer].contains(&self.return_rule);
+		is_kept && self.scopes.len() == 1 + self.unrolled
 	}
 
 	/// Whether this is the body of a declaration that other code calls, and not a closure.
@@ -679,6 +691,12 @@ impl<'tree> Body<'tree> {
 		if let Some(scope) = self.scopes.last_mut() {
 			scope.declarations.extend(names);
 		}
+	}
+
+	/// Whether the compiler runs this code.
+	pub(crate) fn is_constant(&self) -> bool {
+		self.return_rule == ReturnRule::Constant
+			|| self.outer.as_ref().is_some_and(|outer| outer.is_constant())
 	}
 
 	/// The innermost local of this name, up to the nearest lexical declaration.

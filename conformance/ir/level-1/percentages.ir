@@ -10,7 +10,7 @@ entry main
 
 function main(): Void {
 	local half: Percentage = to_percentage(50)
-	local part: Percentage = to_percentage(12.5)
+	local part: Percentage = 0.125
 	local fraction: Float64 = to_float(half)
 	local small: Float32 = to_float(half)
 	call console.log(half, part, fraction, small)

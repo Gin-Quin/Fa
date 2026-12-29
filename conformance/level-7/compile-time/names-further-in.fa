@@ -1,0 +1,56 @@
+-- A generic parameter hides the names around its declaration, and a declaration further in hides it.
+function fromStatic = (): Integer => {
+	static n = 2
+	function inner = <n: Integer>(): Integer => n
+	type Row<n: Integer> = InlineArray<Integer, n>
+	let row: Row<3> = [1, 2, 3]
+	inner<7>() * 100 + row.length * 10 + n
+}
+console.log(fromStatic())
+
+function fromParameter = (n: Integer): Integer => {
+	function inner = <n: Integer>(x: Integer): Integer => {
+		mutable sum = 0
+		@for i in 0..n { sum += i + x }
+		sum + n
+	}
+	type Box<n: Integer> = { items: InlineArray<Integer, n> }
+	let box: Box<2> = { items = [1, 2] }
+	inner<3>(1) * 100 + box.items.length * 10 + n
+}
+console.log(fromParameter(5))
+
+function furtherIn = <n: Integer>(): Integer => {
+	let first = n
+	static wide = n * 2
+	if first > 0 {
+		static n = 9
+		console.log(n, first, wide)
+	}
+	n
+}
+console.log(furtherIn<1>())
+
+-- The value of a type block hides a parameter of the function around it.
+function twice = (doubled: Integer): Integer => {
+	type Twice<k: Integer> = do {
+		let doubled = k * 2
+		InlineArray<Integer, doubled>
+	}
+	let items: Twice<1> = [1, 2]
+	items.length + doubled
+}
+console.log(twice(10))
+
+@for n in [1, 2] {
+	function inner = <n: Integer>(): Integer => n
+	function same = <T>(value: T): T => value
+	console.log(inner<7>(), n, same("x"))
+}
+-- prints: 732
+-- prints: 925
+-- prints: 9 1 2
+-- prints: 1
+-- prints: 12
+-- prints: 7 1 x
+-- prints: 7 2 x

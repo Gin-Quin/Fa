@@ -1,0 +1,7 @@
+@for name in ["a", "b"] {
+	console.log(name) -- error: MOD006
+}
+@if true {
+	console.log("b") -- error: MOD006
+}
+export function = (): Integer => 2

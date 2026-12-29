@@ -1,173 +1,84 @@
-//! Closed values are stored by type and data, independently of source spans.
-//! Fold integer arithmetic in the caller and read the parameter constraint
-//! in the defining module. Record parts are canonicalized in field order.
+//! The constants that generic parameters receive. Fold integer arithmetic in the
+//! caller and read the parameter constraint in the defining module.
+
+use std::rc::Rc;
 
 use fa_parser::{Name, SourceSpan};
 
 use super::{Argument, Context};
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, Integer, IntegerBase, ObjectPart, Type, Types};
+use crate::checked::{IntegerBase, Type};
 use crate::codes;
+use crate::compile_time::{Constant, Data};
+use crate::constants::ConstantError;
 use crate::identity::identity;
-use crate::intervals::Interval;
-use crate::scopes::{Body, ReturnRule};
 use crate::syntax::{self, View};
-use crate::values::{Effects, Value, Wants};
+use crate::values::{Value, Wants};
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct Constant {
-	ty: Type,
-	data: Data,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Data {
-	Integer(Integer),
-	Boolean(bool),
-	String(String),
-	Flags(u128),
-	Array(Vec<Constant>),
-	Object(Vec<Constant>),
-}
-
-impl Constant {
-	pub(super) fn spelling(&self) -> String {
-		match &self.data {
-			Data::Integer(n) => n.to_string(),
-			Data::Boolean(b) => b.to_string(),
-			Data::String(s) => format!("{s:?}"),
-			Data::Flags(bits) => bits.to_string(),
-			Data::Array(items) | Data::Object(items) => format!(
-				"[{}]",
-				items
-					.iter()
-					.map(Self::spelling)
-					.collect::<Vec<_>>()
-					.join(",")
-			),
-		}
-	}
-
-	pub(super) fn identity(&self, types: &Types) -> u64 {
-		let parts =
-			|items: &[Self]| -> Vec<_> { items.iter().map(|item| item.identity(types)).collect() };
-		let ty = types.identity(self.ty);
-		match &self.data {
-			Data::Array(items) | Data::Object(items) => identity((ty, parts(items))),
-			value => identity((ty, value)),
-		}
-	}
-
-	fn read(value: &Expression) -> Option<Self> {
-		let ty = value.value_type;
-		let data = match &value.kind {
-			ExpressionKind::Integer(number) => Data::Integer(*number),
-			ExpressionKind::Boolean(value) => Data::Boolean(*value),
-			ExpressionKind::String(text) => Data::String(text.clone()),
-			ExpressionKind::Flags(bits) => Data::Flags(*bits),
-			ExpressionKind::Array(items) => {
-				Data::Array(items.iter().map(Self::read).collect::<Option<_>>()?)
-			}
-			ExpressionKind::Object(parts) => {
-				let mut fields = vec![None; parts.len()];
-				for part in parts {
-					let ObjectPart::Value(position, field) = part else {
-						return None;
-					};
-					*fields.get_mut(*position)? = Some(Self::read(field)?);
-				}
-				Data::Object(fields.into_iter().collect::<Option<_>>()?)
-			}
-			_ => return None,
-		};
-		Some(Self { ty, data })
-	}
-
-	fn value(&self, span: SourceSpan) -> Value {
-		match &self.data {
-			Data::Integer(number) => Value::integer(*number, self.ty, span),
-			Data::Boolean(value) => Value::new(ExpressionKind::Boolean(*value), self.ty, span)
-				.with(Some(Interval::exact(i128::from(*value))), Effects::NONE),
-			Data::String(text) => Value::new(ExpressionKind::String(text.clone()), self.ty, span)
-				.with(Some(Interval::units(text)), Effects::NONE),
-			Data::Flags(bits) => Value::new(ExpressionKind::Flags(*bits), self.ty, span),
-			Data::Array(items) => {
-				let elements = items
-					.iter()
-					.map(|item| item.value(span).expression)
-					.collect();
-				Value::new(ExpressionKind::Array(elements), self.ty, span)
-					.with(Some(Interval::exact(items.len() as i128)), Effects::NONE)
-			}
-			Data::Object(fields) => {
-				let parts = fields
-					.iter()
-					.enumerate()
-					.map(|(i, field)| ObjectPart::Value(i, field.value(span).expression))
-					.collect();
-				Value::new(ExpressionKind::Object(parts), self.ty, span)
-			}
-		}
-	}
-
-	pub(super) fn matches(&self, checker: &Checker, expected: Type) -> bool {
-		if let (Data::Integer(number), Type::Integer(_), Type::Integer(required)) =
-			(&self.data, self.ty, expected)
-		{
-			return Interval::of(required).contains(Interval::exact(*number));
-		}
-		checker.types.accepts(expected, self.ty)
-	}
-}
-
-impl Checker<'_> {
-	pub fn bound_integer(&self, text: &str) -> Option<Integer> {
+impl<'tree> Checker<'tree> {
+	/// The constant that a generic parameter received.
+	pub(crate) fn bound_constant(&self, text: &str) -> Option<Rc<Constant>> {
 		match self.binding(text)? {
-			Argument::Constant(Constant {
-				ty: Type::Integer(_),
-				data: Data::Integer(value),
-			}) => Some(*value),
+			Argument::Constant(constant) => Some(constant.clone()),
 			_ => None,
 		}
 	}
 
-	pub fn bound_value(&self, text: &str, span: SourceSpan) -> Option<Value> {
-		match self.binding(text)? {
-			Argument::Constant(constant) => Some(constant.value(span)),
+	/// The constants that the generic parameters around the code received.
+	pub(crate) fn bound_constants(&self) -> impl Iterator<Item = (Name, &Rc<Constant>)> {
+		let bound = self.generics.active.0.iter();
+		bound.filter_map(|(name, argument)| match argument {
+			Argument::Constant(constant) => Some((*name, constant)),
 			_ => None,
-		}
+		})
 	}
 
-	pub fn bound_keys(&self, index: usize) -> Option<usize> {
+	/// Names the turn of an `@for` and the generic arguments of this code, which is checked again
+	/// for each of them.
+	pub(crate) fn context_identity(&self) -> u64 {
+		let arguments = self.generics.active.0.iter().map(|(_, argument)| argument);
+		identity((self.modules.turn(), self.arguments_identity(arguments)))
+	}
+
+	pub fn bound_keys(&mut self, index: usize) -> Option<usize> {
 		let View::Name(name) = syntax::view(self.tree, index) else {
 			return None;
 		};
-		let Argument::Constant(Constant {
-			ty: Type::Fields(id),
-			data: Data::Flags(bits),
-		}) = self.binding(self.text(name))?
-		else {
+		let constant = self.constant_named(self.text(name))??;
+		let (Type::Fields(id), Data::Flags(bits)) = (constant.ty, &constant.data) else {
 			return None;
 		};
-		self.generics.keys.get(&(*id, *bits)).copied()
+		self.generics.keys.get(&(id, *bits)).copied()
+	}
+
+	/// The type functions read the keys of a constant where the source writes them.
+	pub(crate) fn keep_keys(&mut self, constant: &Constant, index: usize) {
+		if let (Type::Fields(id), Data::Flags(bits)) = (constant.ty, &constant.data)
+			&& syntax::key_set(self.tree, index)
+		{
+			self.generics.keys.entry((id, *bits)).or_insert(index);
+		}
 	}
 
 	/// Arithmetic inside a composite argument follows the same rules as
 	/// an integer argument. Its destination still checks the final range.
-	pub(crate) fn constant_number(&mut self, index: usize, wants: Wants) -> Option<Value> {
+	pub(crate) fn constant_number(&mut self, index: usize, wants: Wants) -> Option<Option<Value>> {
 		let span = self.span(index);
 		let ty = match wants.value() {
 			Wants::Type(Type::Integer(ty)) => ty,
 			_ => self.integer(),
 		};
-		let number = self.constant_integer(index, ty.base).ok()?;
+		let number = self.constant_expression(index, ty.base).ok()?.value;
 		let literal = if ty.base.is_wide() {
 			ty
 		} else {
-			self.default_integer(number, span)?;
+			if self.default_integer(number, span).is_none() {
+				return Some(None);
+			}
 			self.integer()
 		};
-		Some(Value::integer_literal(number, Type::Integer(literal), span))
+		let ty = Type::Integer(literal);
+		Some(Some(Value::integer_literal(number, ty, span)))
 	}
 
 	pub(super) fn constant_type(&mut self, index: usize) -> Option<Type> {
@@ -175,10 +86,14 @@ impl Checker<'_> {
 		if self.exact_constant_type(ty) {
 			return Some(ty);
 		}
+		self.inexact_constant(self.span(index))
+	}
+
+	fn inexact_constant<T>(&mut self, span: SourceSpan) -> Option<T> {
 		self.error(
 			codes::GENERIC_KIND,
 			"A constant parameter needs a type with exact, comparable values",
-			self.span(index),
+			span,
 		);
 		None
 	}
@@ -214,71 +129,54 @@ impl Checker<'_> {
 			None => None,
 		};
 		let read = |checker: &mut Self| checker.read_constant(name, index, expected);
-		if let Some(caller) = caller {
-			self.in_context(caller.clone(), read)
-		} else {
-			read(self)
+		let constant = match caller {
+			Some(caller) => self.in_context(caller.clone(), read),
+			None => read(self),
+		}?;
+		if !self.exact_constant_type(constant.ty) {
+			return self.inexact_constant(self.span(index));
 		}
+		Some(Argument::Constant(constant))
 	}
 
-	fn read_constant(
+	pub(super) fn read_constant(
 		&mut self,
 		name: Name,
 		index: usize,
 		expected: Option<Type>,
-	) -> Option<Argument> {
+	) -> Option<Rc<Constant>> {
 		let span = self.span(index);
 		let hint = if let Some(Type::Integer(range)) = expected {
 			range.base
 		} else {
 			IntegerBase::Integer
 		};
-		if let Ok(number) = self.constant_integer(index, hint) {
+		let whole = Type::Integer(hint.whole(self.target));
+		if let Ok(number) = self.constant_expression(index, hint) {
+			let number = number.value;
 			if expected.is_none() {
 				self.default_integer(number, span)?;
 			}
-			let ty = Type::Integer(hint.whole(self.target));
-			return Some(Argument::Constant(Constant {
-				ty,
+			return Some(Rc::new(Constant {
+				ty: whole,
 				data: Data::Integer(number),
 			}));
 		}
-		if let View::Name(name) = syntax::view(self.tree, index)
-			&& let Some(Argument::Constant(value)) = self.binding(self.text(name))
-		{
-			return Some(Argument::Constant(value.clone()));
-		}
-		if matches!(
-			syntax::view(self.tree, index),
-			View::Boolean(_)
-				| View::Not(_)
-				| View::Logic { .. }
-				| View::Comparison { .. }
-				| View::Is { .. }
-				| View::String(_)
-				| View::Access(_)
-				| View::List(_)
-				| View::Object(_)
-				| View::Tuple { .. }
-				| View::TypedObject { .. }
-		) {
-			let start = self.diagnostics.len();
-			let mut body = Body::new(ReturnRule::Constant);
-			let wants = expected.map_or(Wants::Value, Wants::Type);
-			if let Some(value) = self.value(&mut body, index, wants)
-				&& let Some(literal) = Constant::read(&value.expression)
-			{
-				if let (Type::Fields(id), Data::Flags(bits)) = (literal.ty, &literal.data) {
-					self.generics.keys.entry((id, *bits)).or_insert(index);
-				}
-				return Some(Argument::Constant(literal));
+		// The bound of the parameter explains itself what it refuses.
+		let expected = expected.filter(|ty| !matches!(ty, Type::Integer(_)));
+		let wants = expected.map_or(Wants::Value, Wants::Type);
+		match self.constant_at(index, wants) {
+			Ok(constant) => {
+				return Some(match constant.ty {
+					Type::Integer(_) => Rc::new(Constant {
+						ty: whole,
+						data: constant.data.clone(),
+					}),
+					_ => constant,
+				});
 			}
-			if self.diagnostics[start..].iter().any(|diagnostic| {
-				diagnostic.is_error() && diagnostic.code != Some(codes::UNDECLARED)
-			}) {
-				return None;
-			}
-			self.diagnostics.truncate(start);
+			Err(ConstantError::Reported) => return None,
+			Err(ConstantError::Invalid) => {}
 		}
 		self.error(
 			codes::GENERIC_CONSTANT,

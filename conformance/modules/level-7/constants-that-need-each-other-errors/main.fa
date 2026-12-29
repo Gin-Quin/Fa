@@ -1,0 +1,2 @@
+use { first } = folder
+console.log(first.value)

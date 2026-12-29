@@ -398,6 +398,7 @@ impl<'tree> Checker<'tree> {
 					block = checker.instance_declarations(body, instance, statements)?;
 					checker.follow_tree(body, tree, &mut block)?;
 					checker.mount_all(body, statements, &mut block)?;
+					checker.declare_instances(body, &mut block.block.statements)?;
 				}
 				None => checker.primitive_display(body, instance, statements, &mut block)?,
 			}
@@ -982,12 +983,12 @@ impl<'tree> Checker<'tree> {
 			))
 		};
 		match name {
-			"@park" => task(Builtin::TaskPark, Vec::new()),
-			"@begin" => task(Builtin::TaskBegin, values.collect()),
+			"@displayPark" => task(Builtin::TaskPark, Vec::new()),
+			"@displayBegin" => task(Builtin::TaskBegin, values.collect()),
 			_ => {
 				let name = match name {
-					"@key" => KEY,
-					"@create" => CREATE,
+					"@displayKey" => KEY,
+					"@displayCreate" => CREATE,
 					_ => UPDATE,
 				};
 				let element = values.next()?;

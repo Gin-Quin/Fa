@@ -96,7 +96,10 @@ impl<'tree> Checker<'tree> {
 				.types
 				.fields(id)
 				.iter()
-				.map(|field| format!("{}:{}", field.name, self.type_name(field.value_type)))
+				.map(|field| {
+					let ty = self.types.storage_identity(field.value_type);
+					format!("{}:{ty}", field.name)
+				})
 				.collect();
 			fields.sort();
 			let arguments = self
@@ -106,7 +109,7 @@ impl<'tree> Checker<'tree> {
 				.unwrap_or_default();
 			format!("{arguments}{{{}}}", fields.join(","))
 		} else {
-			self.type_name(ty)
+			self.types.storage_identity(ty).to_string()
 		};
 		let order = shape.bytes().fold(0xcbf29ce484222325u64, |state, b| {
 			(state ^ u64::from(b)).wrapping_mul(0x100000001b3)

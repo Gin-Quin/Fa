@@ -1,0 +1,2 @@
+-- A flag of a `Fields` type, or a group with its own flags.
+export type = { name: String, flags: Array<SchemaFlag> }

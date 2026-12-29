@@ -1,0 +1,33 @@
+-- The description of a type.
+export type = Union {
+	Named = { name: String, definition: Schema }
+	Reference = { name: String }
+	Boolean
+	String
+	Bytes
+	Percentage
+	BigInt
+	None
+	Never
+	Void
+	Integer = { bits: 8 | 16 | 32 | 64 | 128, signed: Boolean = true, min: BigInt?, max: BigInt? }
+	Float = { bits: 32 | 64 }
+	BooleanLiteral = { value: Boolean }
+	IntegerLiteral = { value: BigInt }
+	FloatLiteral = { value: Float }
+	StringLiteral = { value: String }
+	Object = { properties: Array<SchemaProperty> }
+	Union = { items: Array<Schema> }
+	NamedUnion = { errors: Boolean, members: Array<SchemaMember> }
+	Enum = { members: Array<{ name: String, value: Integer }> }
+	Fields = { flags: Array<SchemaFlag> }
+	Tuple = { items: Array<Schema> }
+	Collection = { kind: String, key: Schema?, item: Schema }
+	InlineArray = { item: Schema, capacity: Integer<min = 0> }
+	Function = {
+		parameters: Array<SchemaProperty>
+		returns: Schema
+		errors: Schema?
+		isAsync: Boolean
+	}
+}

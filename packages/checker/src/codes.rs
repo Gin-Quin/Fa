@@ -111,6 +111,16 @@ pub const TYPE_FUNCTION_SUBJECT: &str = "TF021";
 pub const REQUIRED_NONE: &str = "TF024";
 /// A string type function received a non-string member.
 pub const STRING_TYPE_SUBJECT: &str = "TF028";
+/// A reference of a schema names no schema around it.
+pub const UNKNOWN_SCHEMA_REFERENCE: &str = "TF040";
+/// Two members of a schema have the same name.
+pub const DUPLICATE_SCHEMA_MEMBER: &str = "TF041";
+/// A schema describes no type.
+pub const INVALID_SCHEMA: &str = "TF042";
+/// A schema describes a collection that does not exist.
+pub const UNKNOWN_SCHEMA_COLLECTION: &str = "TF043";
+/// A type has no schema.
+pub const NO_SCHEMA: &str = "TF044";
 /// A Parameters field requires a named parameter.
 pub const UNNAMED_PARAMETER: &str = "TF026";
 /// A map literal gives two values for the same literal key.
@@ -471,6 +481,8 @@ pub const CONVERSION_TOO_NARROW: &str = "E-NUM-16";
 pub const MISPLACED_TEST: &str = "MOD014";
 /// A test name must be literal.
 pub const INVALID_TEST_NAME: &str = "TEST001";
+/// A test that the compiler runs fails.
+pub const COMPILED_TEST: &str = "TEST003";
 /// Two tests have the same name in one namespace.
 pub const DUPLICATE_TEST: &str = "TEST002";
 /// A test file can only declare helpers and tests.
@@ -504,3 +516,28 @@ pub const BOUND_ARGUMENT: &str = "FN102";
 pub const NAMED_VARIADIC: &str = "FN026";
 pub const VARIADIC_POSITION: &str = "FN028";
 pub const INVALID_SPREAD: &str = "FN029";
+
+/// The value of a name is not known while compiling.
+pub const UNKNOWN_VALUE: &str = "META001";
+/// The compiler only runs pure code.
+pub const IMPURE: &str = "META002";
+/// An evaluation takes too many steps, or too much memory.
+pub const EVALUATION_LIMIT: &str = "META003";
+/// The code that the compiler runs threw an error.
+pub const EVALUATION_ERROR: &str = "META005";
+/// The condition of an `@if` is not a Boolean.
+pub const STATIC_CONDITION: &str = "META006";
+/// An `@for` needs items known while compiling.
+pub const STATIC_ITEMS: &str = "META007";
+/// `@` only marks the operations of the compiler.
+pub const MISPLACED_MARK: &str = "META012";
+/// The code that the compiler runs stopped.
+pub const EVALUATION_STOP: &str = "META013";
+/// A value needs itself.
+pub const COMPILE_TIME_CYCLE: &str = "META014";
+/// The compiler only keeps data.
+pub const NOT_DATA: &str = "META015";
+/// The compiler only runs the calls written with `@`.
+pub const UNMARKED_CALL: &str = "META016";
+/// Each item would declare the same name.
+pub const REPEATED_DECLARATION: &str = "MOD018";

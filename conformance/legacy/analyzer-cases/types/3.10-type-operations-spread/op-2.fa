@@ -1,5 +1,0 @@
--- error: TY101
--- brief: ✗ op-2: TY101
-type ParentA = { foo: String }
-type ParentB = { foo: Integer }
-type Child = { ...ParentA, ...ParentB }

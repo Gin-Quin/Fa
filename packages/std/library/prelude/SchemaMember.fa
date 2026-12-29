@@ -1,0 +1,2 @@
+-- A member of a named union, with the type of its data.
+export type = { name: String, definition: Schema? }

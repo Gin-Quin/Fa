@@ -1,0 +1,68 @@
+-- A name of the program hides the constant around it, and has no value while compiling.
+static a = 1
+function up = (text: String): String => text
+function plus = (n: Integer): Integer => n + 1
+function id = <n: Integer>(): Integer => n
+console.log(@plus(a), id<a>(), up("a"))
+
+function argument = (a: Integer): Integer => @plus(a)        -- error: META001
+function called = (up: Integer): String => "{up}" + @up("a") -- error: META001
+function kept = (a: Integer): Integer => {
+	static b = a + 1 -- error: META001
+	b
+}
+function condition = (a: Integer): Integer => {
+	@if a == 1 { return 2 } -- error: META001
+	1
+}
+function bound = (a: Integer): Integer => {
+	let x: Integer<max = a> = 3 -- error: E-NUM-13
+	x
+}
+function later = (): Integer => {
+	static c = a + 1 -- error: META001
+	let a = 5
+	c + a
+}
+function repeated = (): Integer => {
+	let a = [1]
+	@for x in a { console.log(x) } -- error: META001
+	2
+}
+function generic = (a: Integer): Integer => id<a>() -- error: GN008
+for a in 0..2 { console.log(@plus(a)) }             -- error: META001
+function local = (a: Integer): Integer => {
+	function inner = <n: Integer>(): Integer => n + 1
+	inner<a>() -- error: GN008
+}
+function taken = (f: <n: Integer>() => Integer, a: Integer): Integer => f<a>() -- error: GN008
+static size = 2
+static mode = "fast"
+type Row<n: Integer> = { a: Integer = n }
+function signature = (size: Integer): Integer => {
+	function g = (r: Row<size>): Integer => r.a -- error: GN008
+	g({}) + size
+}
+function capacity = (): Integer => {
+	let size = 5
+	function g = (r: InlineArray<Integer, size>): Integer => r.length -- error: CL061
+	g([1, 2]) + size
+}
+function clause = (size: Integer): Integer => {
+	function g = (k: Integer): Integer
+		where k <= size -- error: E-DECL-1
+	=> k
+	g(3) + size
+}
+function test = (x: "fast" | "slow", mode: String): Boolean => x is mode -- error: TY008
+function match = (x: "fast" | "slow", mode: String): Integer => when x is {
+	mode => 1 -- error: TY008
+	else => 2
+}
+function item = (pair: Tuple<Integer, Integer, Integer>, size: Integer): Integer => pair[size] -- error: E-TUP-2
+function above = (): String => {
+	function show = (): String => kind
+	let a = 1
+	static kind = @typeToString(Type<a>) -- error: E-DECL-1
+	show()
+}

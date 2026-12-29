@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use fa_parser::{Diagnostic, SourceSpan};
 
 use crate::check::{Checker, checked_body};
-use crate::checked::{Block, Body as CheckedBody, StoredCode, Test, Type};
+use crate::checked::{Block, Body as CheckedBody, StoredCode, Test, TestMode, Type};
 use crate::codes;
+use crate::compile_time::Data;
 use crate::scopes::{Body, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
@@ -20,17 +21,14 @@ pub fn check<'tree>(
 	tests: &mut Vec<Test>,
 ) -> Option<CheckedBody> {
 	let mut body = Body::new(ReturnRule::TopLevel);
-	let declarations: Vec<_> = statements
-		.iter()
-		.copied()
-		.filter(|&index| {
-			!checker.is_alias(index)
-				&& matches!(
-					syntax::view(checker.tree, index),
-					View::Declaration { .. } | View::Destructuring { .. } | View::Use { .. }
-				)
-		})
-		.collect();
+	let mut declarations = checker.kept(statements);
+	declarations.retain(|&index| {
+		!checker.is_alias(index)
+			&& matches!(
+				syntax::view(checker.tree, index),
+				View::Declaration { .. } | View::Destructuring { .. } | View::Use { .. }
+			)
+	});
 	let setup = statements::check_statements(checker, &mut body, &declarations, Wants::Discard);
 	if setup.is_some() {
 		checker.report_unused(&body);
@@ -40,7 +38,7 @@ pub fn check<'tree>(
 		}
 	}
 	let mut suite = Suite { body, setup, tests };
-	suite.group(checker, statements, "");
+	suite.group(checker, statements, "", &mut HashMap::new());
 	suite.setup?;
 	// Initializers run at the start of each test, never at the top level.
 	Some(CheckedBody {
@@ -64,10 +62,15 @@ struct Suite<'tree, 'tests> {
 }
 
 impl<'tree> Suite<'tree, '_> {
-	fn group(&mut self, checker: &mut Checker<'tree>, statements: &[usize], prefix: &str) {
-		let mut names = HashMap::new();
-
-		for &index in statements {
+	/// `names` are those of the tests found so far in the group.
+	fn group(
+		&mut self,
+		checker: &mut Checker<'tree>,
+		statements: &[usize],
+		prefix: &str,
+		names: &mut HashMap<String, SourceSpan>,
+	) {
+		for index in checker.kept(statements) {
 			let span = checker.span(index);
 			if syntax::export(checker.tree, index).is_some() {
 				checker.error(
@@ -81,18 +84,29 @@ impl<'tree> Suite<'tree, '_> {
 				let group = checker.text(name);
 				checker.nested(span, 1, |checker| {
 					checker.in_namespace(name, |checker| {
-						self.group(checker, members, &format!("{prefix}{group}."))
+						let prefix = format!("{prefix}{group}.");
+						self.group(checker, members, &prefix, &mut HashMap::new())
 					})?;
 					Some(())
 				});
 				continue;
 			}
 			match syntax::view(checker.tree, index) {
-				View::Test { name, mode, body } => {
-					let Some(name) = Self::test_name(checker, name, &mut names) else {
+				View::Test {
+					name: written,
+					mode,
+					is_compiled,
+					body,
+				} => {
+					let Some(name) = Self::test_name(checker, written, names) else {
 						continue;
 					};
-					if let Some(body) = self.test(checker, body) {
+					if is_compiled {
+						let body = compiled(checker, body);
+						if let Some(body) = body.filter(|_| mode != TestMode::Skip) {
+							checker.compiled_test(index, written, &name, body);
+						}
+					} else if let Some(body) = self.test(checker, body) {
 						let name = format!("{prefix}{name}");
 						self.tests.push(Test {
 							name,
@@ -102,7 +116,28 @@ impl<'tree> Suite<'tree, '_> {
 						});
 					}
 				}
+				View::StaticFor(source) => {
+					for (turn, bound) in checker.turns(None, &source).unwrap_or_default() {
+						checker.in_turn(None, source.body, turn, bound, |checker, _| {
+							self.branch(checker, source.body, prefix, names);
+						});
+					}
+				}
+				// One of a file is known already: this one depends on the turn around it.
+				View::StaticIf {
+					condition,
+					then_body,
+					else_body,
+				} => {
+					let holds = checker.static_condition(None, condition);
+					let kept =
+						holds.and_then(|holds| if holds { Some(then_body) } else { else_body });
+					if let Some(kept) = kept {
+						self.branch(checker, kept, prefix, names);
+					}
+				}
 				View::TypeDeclaration { .. }
+				| View::Static { .. }
 				| View::Function { .. }
 				| View::Declaration { .. }
 				| View::Destructuring { .. } => {}
@@ -117,14 +152,29 @@ impl<'tree> Suite<'tree, '_> {
 		}
 	}
 
+	/// The code of an `@if` or an `@for`.
+	fn branch(
+		&mut self,
+		checker: &mut Checker<'tree>,
+		index: usize,
+		prefix: &str,
+		names: &mut HashMap<String, SourceSpan>,
+	) {
+		match syntax::view(checker.tree, index) {
+			View::Block(statements) => self.group(checker, statements, prefix, names),
+			_ => self.group(checker, &[index], prefix, names),
+		}
+	}
+
 	fn test_name(
 		checker: &mut Checker<'tree>,
 		name: usize,
-		names: &mut HashMap<&'tree str, SourceSpan>,
-	) -> Option<&'tree str> {
+		names: &mut HashMap<String, SourceSpan>,
+	) -> Option<String> {
 		let name_span = checker.span(name);
-		let View::String(name) = syntax::view(checker.tree, name) else {
-			let message = "A test name must be a string without interpolation";
+		let constant = checker.computed(None, name, Wants::Value)?;
+		let Data::String(name) = &constant.data else {
+			let message = "The name of a test is a string";
 			checker.error(codes::INVALID_TEST_NAME, message, name_span);
 			return None;
 		};
@@ -136,9 +186,9 @@ impl<'tree> Suite<'tree, '_> {
 					.with_related(first, "The first test is here"),
 			);
 		} else {
-			names.insert(name, name_span);
+			names.insert(name.clone(), name_span);
 		}
-		Some(name)
+		Some(name.clone())
 	}
 
 	fn test(&self, checker: &mut Checker<'tree>, index: usize) -> Option<CheckedBody> {
@@ -153,4 +203,12 @@ impl<'tree> Suite<'tree, '_> {
 		}
 		checked_body(body, block)
 	}
+}
+
+/// The body of a test that the compiler runs reads the values of the file like a function.
+fn compiled<'tree>(checker: &mut Checker<'tree>, index: usize) -> Option<CheckedBody> {
+	let mut body = Body::new(ReturnRule::TopLevel);
+	let test = statements::block(checker, &mut body, index, Wants::Discard)?;
+	checker.report_unused(&body);
+	checked_body(body, test.block)
 }

@@ -198,6 +198,10 @@ pub struct Codebase {
 	dependencies: Vec<FolderId>,
 	/// The files that the compiler holds: see [`Codebase::with_standard`].
 	standard: Option<FolderId>,
+	/// The names that every file sees, of those that the library declares.
+	prelude: Option<FolderId>,
+	/// The files of `std` that hold the settings of each package.
+	settings: Vec<usize>,
 	/// The renderer that the configuration of the application names.
 	pub renderer: Option<String>,
 }
@@ -210,6 +214,11 @@ pub fn is_identifier(name: &str) -> bool {
 		.next()
 		.is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
 		&& chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The file of `std` that holds the settings of a package. No program can name it.
+pub fn settings_of(package: usize) -> String {
+	format!("package{package}.fa")
 }
 
 /// Whether a folder name is a group: `(name)`.
@@ -340,6 +349,8 @@ impl Codebase {
 			files: Vec::new(),
 			dependencies: Vec::new(),
 			standard: None,
+			prelude: None,
+			settings: Vec::new(),
 			renderer: None,
 			folders: vec![Folder {
 				package: 0,
@@ -544,7 +555,29 @@ impl Codebase {
 			}));
 		self.roots.push((Root::Standalone, FolderId(folders)));
 		self.standard = Some(FolderId(folders));
+		let entries = &mut self.folders[folders as usize].entries;
+		if let Some(Entry::Folder(prelude)) = entries.remove("prelude") {
+			self.prelude = Some(prelude);
+		}
+		self.settings = (0..)
+			.map_while(|package| {
+				match entries.remove(settings_of(package).trim_end_matches(".fa"))? {
+					Entry::File(file) => Some(file),
+					Entry::Folder(_) => None,
+				}
+			})
+			.collect();
 		self
+	}
+
+	/// A name of the prelude that the library declares.
+	pub fn prelude(&self, name: &str) -> Option<Entry> {
+		self.member(self.prelude?, name)
+	}
+
+	/// The file `std.package` for the code of this one.
+	pub fn settings(&self, file: usize) -> Option<usize> {
+		(self.settings.get(self.files[file].package)).copied()
 	}
 
 	/// The folder of the files that the compiler holds.

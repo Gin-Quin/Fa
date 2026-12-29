@@ -1,0 +1,46 @@
+-- `TypeFromSchema` rebuilds a type, which a function can have changed before.
+type Shape = Union { Circle = { radius: Float }, Point }
+type ShapeCopy = TypeFromSchema<@typeToSchema(Shape)>
+function area = (shape: ShapeCopy): Float => when shape is {
+	ShapeCopy.Circle as { radius } => radius * radius
+	ShapeCopy.Point => 0.0
+}
+console.log(area(ShapeCopy.Circle { radius = 2.0 }), area(ShapeCopy.Point))
+
+type Status = Enum { pending = 0, archived = 9 }
+type StatusCopy = TypeFromSchema<@typeToSchema(Status)>
+console.log(StatusCopy.archived, Integer(StatusCopy.archived))
+
+type Convert = TypeFromSchema<@typeToSchema((value: Integer) => String)>
+function convert: Convert = (value: Integer) => "value {value}"
+console.log(convert(3))
+
+type Tree = { value: Integer, children: Array<Tree> }
+type TreeCopy = TypeFromSchema<@typeToSchema(Tree)>
+let tree: TreeCopy = { value = 1, children = [{ value = 2, children = [] }] }
+console.log(tree.children.length, tree)
+
+type Access = TypeFromSchema<@typeToSchema(Fields { read, nested { deep } })>
+let access: Access = { nested { deep } }
+type Options = TypeFromSchema<@typeToSchema({ name: String = "none", port: UInt8 = 80 })>
+let options: Options = { port = 81 }
+type Small = TypeFromSchema<Schema.Integer { bits = 8, signed = false }>
+let small: Small = 255
+type Data = TypeFromSchema<Schema.Bytes>
+let data: Data = Bytes.from([1])
+console.log(access, options, small, data)
+
+function louder = (schema: Schema): Schema => when schema is {
+	Schema.StringLiteral as { value } => Schema.StringLiteral { value = value.toUpperCase() }
+	Schema.Union as { items } => Schema.Union { items = items.map((item) => louder(item)) }
+	else => copy schema
+}
+type Shouted<Input> = TypeFromSchema<@louder(@typeToSchema(Input))>
+let shouted: Shouted<"north" | "south"> = "NORTH"
+console.log(shouted)
+-- prints: 4 0
+-- prints: archived 9
+-- prints: value 3
+-- prints: 1 { value = 1, children = [{ value = 2, children = [] }] }
+-- prints: { nested { deep } } { name = "none", port = 81 } 255 [1]
+-- prints: NORTH

@@ -14,6 +14,7 @@ mod check;
 pub mod checked;
 pub mod codes;
 mod comparisons;
+mod compile_time;
 mod components;
 pub mod configuration;
 mod constants;
@@ -80,6 +81,9 @@ pub use check::{
 	is_test_file,
 };
 pub use checked::{Program, Target};
+pub use compile_time::{
+	Answer, Answers, Asked, Data, MAXIMUM_NESTING, MAXIMUM_VALUES, Read, too_large,
+};
 pub use fa_parser::{Diagnostic, Severity, SourceMap, SourceSpan};
 pub use graph::cycles;
 pub use identity::identity;
@@ -105,4 +109,6 @@ pub struct Recheck {
 	pub memory: Option<Memory>,
 	/// The files whose bodies were checked, by their positions in the codebase.
 	pub read: Vec<usize>,
+	/// The values that the check needs first. It starts again with them.
+	pub asked: Option<Asked>,
 }

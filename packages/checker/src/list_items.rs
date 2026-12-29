@@ -466,7 +466,7 @@ impl<'tree> Checker<'tree> {
 							None => Interval::exact(0),
 						})
 					}
-					ExpressionKind::Sequence(block) => {
+					ExpressionKind::Do(block) | ExpressionKind::Sequence(block) => {
 						self.place_items(body, block, destination)?
 					}
 					_ => continue,
@@ -503,7 +503,9 @@ impl<'tree> Checker<'tree> {
 							self.key_items(body, other, key)?;
 						}
 					}
-					ExpressionKind::Sequence(block) => self.key_items(body, block, key)?,
+					ExpressionKind::Do(block) | ExpressionKind::Sequence(block) => {
+						self.key_items(body, block, key)?;
+					}
 					_ => {}
 				},
 				_ => {}

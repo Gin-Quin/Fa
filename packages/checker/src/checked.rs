@@ -111,6 +111,8 @@ pub struct Module {
 	pub initializer: Option<FunctionId>,
 	/// The storage of a reference is the path from its owner to its place.
 	pub selection: Option<Selection>,
+	/// Whether it holds a constant of the compiler: each use of it is a value of its own.
+	pub is_constant: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +176,20 @@ pub struct Body {
 }
 
 impl Function {
+	/// It takes the place of a function that a partial program does not run.
+	pub(crate) fn unused(position: usize, body: Body) -> Self {
+		Self {
+			name: format!("%unused{position}"),
+			identity: 0,
+			is_reused: false,
+			span: SourceSpan::new(0, 0),
+			parameter_count: 0,
+			result: Type::Void,
+			body,
+			platform: None,
+		}
+	}
+
 	/// What the body receives, in the order of the arguments.
 	pub fn inputs(&self) -> impl Iterator<Item = &Local> {
 		let inputs = self.body.inputs(self.parameter_count);
@@ -517,6 +533,14 @@ impl Tagged {
 			declaration => format!("{}.{}%{declaration}", self.union_name, self.name),
 		}
 	}
+
+	/// Whether this is its tag in the IR.
+	pub(crate) fn has_tag(&self, tag: &str) -> bool {
+		let (path, declaration) = tag.split_once('%').unwrap_or((tag, "0"));
+		let name = path.strip_prefix(self.union_name.as_str());
+		let name = name.and_then(|name| name.strip_prefix('.'));
+		name == Some(self.name.as_str()) && declaration.parse() == Ok(self.declaration)
+	}
 }
 
 /// A collection's storage determines which operations may change it.
@@ -556,6 +580,12 @@ impl ArrayId {
 	pub fn is_bytes(self) -> bool {
 		self.storage == ArrayStorage::Bytes
 	}
+
+	/// The ordinary array of the same items.
+	pub(crate) fn dynamic(self) -> Self {
+		let storage = ArrayStorage::Dynamic;
+		Self { storage, ..self }
+	}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -584,7 +614,12 @@ pub struct ObjectId(u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FieldDefault {
-	Expression { node: usize, owner: Option<usize> },
+	Expression {
+		node: usize,
+		owner: Option<usize>,
+	},
+	/// The value of this type, which has no other.
+	Literal(Type),
 	Configuration(Initial),
 }
 
@@ -728,6 +763,8 @@ pub(crate) enum ObjectOrigin {
 	Payload(usize),
 	/// The closures given to one generic parameter, with the identity of the call.
 	Callback(u64),
+	/// An object that holds itself, built from a schema with this identity.
+	Rebuilt(u64),
 }
 
 /// One entry per enumeration, literal, named union member, union, array or object type.
@@ -1034,17 +1071,20 @@ impl Types {
 		let pair = (expected, given);
 		// Compare two recursive layouts coinductively. The first visit is
 		// still responsible for checking every sibling of this edge.
-		if self.is_recursive(expected) {
-			if active.contains(&pair) {
-				return true;
-			}
-			active.push(pair);
-			let fits = self.accepts_shape(expected, given, numbers, active);
-			active.pop();
-			fits
-		} else {
-			self.accepts_shape(expected, given, numbers, active)
+		if !self.is_recursive(expected) {
+			return self.accepts_shape(expected, given, numbers, active);
 		}
+		if active.contains(&pair) {
+			return true;
+		}
+		let start = active.len();
+		active.push(pair);
+		let fits = self.accepts_shape(expected, given, numbers, active);
+		// What a refused pair supposed says nothing about the others.
+		if !fits {
+			active.truncate(start);
+		}
+		fits
 	}
 
 	fn accepts_shape(
@@ -1251,7 +1291,7 @@ impl Types {
 
 	/// Fill the reserved tags in declaration order. Their positions in
 	/// existing unions and facts are already fixed.
-	pub(crate) fn define_error(
+	pub(crate) fn define_members(
 		&mut self,
 		union: Type,
 		members: Vec<(String, Option<Payload>)>,
@@ -1259,7 +1299,7 @@ impl Types {
 		let tags = self.members(&union).to_vec();
 		for (tag, (name, payload)) in tags.into_iter().zip(members) {
 			let Type::Tagged(id) = tag else {
-				unreachable!("reserved error member")
+				unreachable!("reserved member")
 			};
 			let item = &mut self.tagged[id.0 as usize];
 			debug_assert_eq!(item.name, name);
@@ -1894,9 +1934,10 @@ impl Types {
 	pub(crate) fn object_owner(&self, id: ObjectId) -> Option<usize> {
 		match self.object_origin(id) {
 			ObjectOrigin::Declaration(owner) | ObjectOrigin::Payload(owner) => Some(owner),
-			ObjectOrigin::Structure | ObjectOrigin::Callback(_) | ObjectOrigin::Component(_) => {
-				None
-			}
+			ObjectOrigin::Structure
+			| ObjectOrigin::Callback(_)
+			| ObjectOrigin::Component(_)
+			| ObjectOrigin::Rebuilt(_) => None,
 		}
 	}
 
@@ -2094,6 +2135,9 @@ impl IntegerType {
 	/// The name a stop prints, as the documentation writes the type: `Int8`,
 	/// `Integer<min = 0, max = 200>`. A bound of the base is not written.
 	pub fn name(self, target: Target) -> String {
+		if self.minimum == self.maximum {
+			return self.minimum.to_string();
+		}
 		let whole = self.base.whole(target);
 		let bounds: Vec<String> = [
 			("min", self.minimum, whole.minimum),

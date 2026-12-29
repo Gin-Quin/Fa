@@ -4,4 +4,4 @@ function zero = (): Integer<min = 0, max = 0> => {
 	console.log("effect")
 	0
 }
-pair[zero() * 0] = 7 -- error: E-TUP-2
+pair[zero() * 0] = 7 -- error: META016

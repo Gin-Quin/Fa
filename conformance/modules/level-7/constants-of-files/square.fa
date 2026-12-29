@@ -1,0 +1,1 @@
+export function = (x: Integer): Integer => x * x

@@ -1,0 +1,37 @@
+-- `@typeToString` gives the name of a type, or writes the type when it has none.
+type Point<Value: Integer | Float> = { x: Value, y: Value }
+type Tagged = { name: String, readonly id: Integer }
+type UserId = Integer
+type Color = Enum { red, green }
+type Access = Fields { read, write, nested { deep } }
+type Shape = Union { Circle = Float, Empty }
+type Mode = "slow" | "fast"
+
+console.log(@typeToString(String), @typeToString(UserId), @typeToString(Tagged))
+console.log(@typeToString(Point<Integer>), @typeToString(Array<Point<Float>>))
+console.log(@typeToString({ x: Integer, readonly y: String? }))
+console.log(@typeToString(Color), @typeToString(Access), @typeToString(Shape), @typeToString(Mode))
+console.log(@typeToString(Fields { read, nested { deep } }))
+console.log(@typeToString(Integer<min = 0>), @typeToString(UInt8), @typeToString(12))
+console.log(@typeToString((name: String, Integer) => Boolean))
+console.log(@typeToString(Map<String, Set<Integer>>), @typeToString(Tuple<Integer, String>))
+
+let numbers = [1, 2, 3]
+let point: Point<Float> = { x = 1, y = 2 }
+console.log(@typeToString(Type<numbers>), @typeToString(Type<point.x>), @typeToString(Type<point>))
+
+function describe = <Value>(value: Value, other: Array<Value>): String => {
+	let kept = 12
+	"{@typeToString(Value)} {@typeToString(Type<value>)} {@typeToString(Type<other>)} {@typeToString(Type<kept>)}"
+}
+console.log(describe("a", []), describe(point, [point]))
+-- prints: String UserId Tagged
+-- prints: Point<Integer> Array<Point<Float>>
+-- prints: { x: Integer, readonly y: String? }
+-- prints: Color Access Shape Mode
+-- prints: Fields { read, nested { deep } }
+-- prints: Integer<min = 0> UInt8 12
+-- prints: (name: String, Integer) => Boolean
+-- prints: Map<String, Set<Integer>> Tuple<Integer, String>
+-- prints: Array<Integer> Float Point<Float>
+-- prints: String String Array<String> Integer Point<Float> Point<Float> Array<Point<Float>> Integer

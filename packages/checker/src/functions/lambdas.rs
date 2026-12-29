@@ -132,12 +132,19 @@ impl<'tree> Checker<'tree> {
 			..LoopPass::default()
 		};
 		std::mem::swap(&mut self.loops, &mut loops);
+		let scope = self.modules.current;
+		if declaration.property.is_none()
+			&& let Some(signature) = syntax::specialized_signature(self.tree, index)
+		{
+			self.see_around(outer, &signature.written(), self.span(index));
+		}
 		// Its contract and control flow are local, but its result can depend
 		// on a call back into the enclosing declaration during inference.
 		if recursive.is_some() {
 			self.rehearse_local(outer, index, expected, declaration);
 		}
 		let value = self.lambda_body(outer, index, expected, infer_result, declaration);
+		self.modules.current = scope;
 		self.loops = loops;
 		value
 	}

@@ -1,0 +1,7 @@
+-- A field of an object, or a parameter of a function.
+export type = {
+	name: String
+	definition: Schema
+	isReadonly: Boolean
+	default: Schema?
+}

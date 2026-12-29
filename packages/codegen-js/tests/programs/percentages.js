@@ -1,5 +1,5 @@
 const half = 50 / 100;
-const part = 12.5 / 100;
+const part = 0.125;
 const fraction = half;
 const small = Math.fround(half);
 console.log($percentageText(half), $percentageText(part), String(fraction), $float32Text(small));

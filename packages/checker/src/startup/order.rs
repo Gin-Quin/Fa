@@ -153,6 +153,10 @@ impl Globals {
 		initial.retain(|id| needed.contains(id) && !self.is_in_place(*id));
 		let before = graph.read(initial.clone(), &mut HashSet::new());
 		early.extend(before.into_iter().filter(|&id| self.is_in_place(id)));
+		// Code that the compiler runs has no statement that starts them.
+		let started: HashSet<_> = slots.values().collect();
+		let missing = needed.iter().filter(|id| !started.contains(id));
+		early.extend(missing.filter(|&&id| self.is_in_place(id)));
 
 		let bound = std::mem::take(&mut body.modules);
 		for id in initial {

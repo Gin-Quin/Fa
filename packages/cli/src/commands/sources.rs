@@ -86,36 +86,24 @@ pub fn compile_member(
 }
 
 pub fn check(session: &mut Session, selection: Selection) -> Result<(), Failure> {
-	let settings = |target| Settings {
-		target,
-		overflow_checks: None,
-	};
 	let mut failed = false;
 	match selection {
 		Selection::File(file) => {
 			let path = cwd()?.join(&file);
 			if !Configuration::check_file(&path).map_err(Failure::Message)? {
-				let package = Package::containing(&path, None).map_err(Failure::Message)?;
-				let compilation = match package {
-					Some((package, relative)) => {
-						let settings = settings(package.config.target);
-						compile_member(session, &package, &relative, settings, true)?
-					}
+				failed = match Package::containing(&path, None).map_err(Failure::Message)? {
+					Some((package, relative)) => check_package(session, package, Some(&relative))?,
 					None => {
 						let project = standalone(&file)?;
 						let target = project.target_alone();
-						compile(session, project, target, true)?
+						compile(session, project, target, true)?.has_errors()
 					}
 				};
-				failed = compilation.has_errors();
 			}
 		}
 		Selection::Packages(name) => {
 			for package in selected("check", name.as_deref(), None)? {
-				let settings = settings(package.config.target);
-				for path in package.check_entries().map_err(Failure::Message)? {
-					failed |= compile_member(session, &package, path, settings, true)?.has_errors();
-				}
+				failed |= check_package(session, package, None)?;
 			}
 		}
 	}
@@ -123,6 +111,46 @@ pub fn check(session: &mut Session, selection: Selection) -> Result<(), Failure>
 		return Err(Failure::Reported);
 	}
 	Ok(())
+}
+
+/// Checks one file or all those of the package, for each of its targets. Says once what several targets say, and
+/// names them when it does not hold for all.
+fn check_package(
+	session: &mut Session,
+	package: Package,
+	file: Option<&str>,
+) -> Result<bool, Failure> {
+	let mut packages = package.for_other_targets().map_err(Failure::Message)?;
+	packages.insert(0, package);
+	let mut failed = false;
+	let mut said: Vec<(String, Vec<&str>)> = Vec::new();
+	for package in &packages {
+		let target = package.config.target;
+		let scripts = package.for_scripts().map_err(Failure::Message)?;
+		let entries = file.map_or_else(|| package.check_entries(), |file| Ok(vec![file]));
+		for path in entries.map_err(Failure::Message)? {
+			let is_script = path.starts_with("scripts/") || fa_driver::is_test_file(path);
+			let package = scripts.as_ref().filter(|_| is_script).unwrap_or(package);
+			let project = package.project(path).map_err(Failure::Message)?;
+			let checks = package.config.overflow_checks.unwrap_or(true);
+			let compilation = project.compile_in(session, package.config.target, checks)?;
+			failed |= compilation.has_errors();
+			for text in compilation.each_rendered_diagnostic() {
+				match said.iter_mut().find(|(known, _)| *known == text) {
+					Some((_, targets)) if targets.contains(&target_name(target)) => {}
+					Some((_, targets)) => targets.push(target_name(target)),
+					None => said.push((text, vec![target_name(target)])),
+				}
+			}
+		}
+	}
+	for (text, targets) in said {
+		eprint!("{text}");
+		if targets.len() < packages.len() {
+			eprintln!("  only for {}", targets.join(" and "));
+		}
+	}
+	Ok(failed)
 }
 
 fn program(compiled: Compilation) -> Result<Program, Failure> {

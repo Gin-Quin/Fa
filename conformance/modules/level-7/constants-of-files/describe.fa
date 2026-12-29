@@ -1,0 +1,4 @@
+export function = <count: Integer>(name: String): String => {
+	static text = "of {@folder.square(count) - count}"
+	"{name} {text}"
+}

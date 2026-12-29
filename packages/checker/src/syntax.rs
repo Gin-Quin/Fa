@@ -2,6 +2,8 @@
 //! disappears here, before anything classifies the node. Forms reserved for a
 //! later language level carry the name of the feature and its level.
 
+use std::collections::HashSet;
+
 use fa_parser::nodes::{
 	CompoundOperator, ContractKind, DeclarationKind, EffectKind, IntegerLiteral, PatternField,
 	StringPart, TestModifier, WhenBranch,
@@ -228,6 +230,8 @@ pub enum View<'tree> {
 	Test {
 		name: usize,
 		mode: TestMode,
+		/// Written `@test`: the compiler runs it.
+		is_compiled: bool,
 		body: usize,
 	},
 	/// `assert condition`.
@@ -247,6 +251,21 @@ pub enum View<'tree> {
 	Start(usize),
 	/// `watch { … }`.
 	Watch,
+	/// `static name = value`.
+	Static {
+		name: Name,
+		type_expression: Option<usize>,
+		value: usize,
+	},
+	/// `@if`, whose condition chooses the branch that the program keeps.
+	StaticIf {
+		condition: usize,
+		then_body: usize,
+		/// A block, or an `@if` for `@else if`.
+		else_body: Option<usize>,
+	},
+	/// `@for`, which repeats its body once for each item of a constant.
+	StaticFor(For),
 	/// `type Name = value`, with its generic parameters.
 	TypeDeclaration {
 		name: Name,
@@ -305,9 +324,16 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 			View::If {
 				else_body: Some(else_body),
 				..
+			}
+			| View::StaticIf {
+				else_body: Some(else_body),
+				..
 			} => index = else_body,
 			View::Try(covered) => index = covered,
 			View::If { .. }
+			| View::StaticIf { .. }
+			| View::StaticFor(_)
+			| View::Static { .. }
 			| View::Declaration { .. }
 			| View::Use { .. }
 			| View::Provide { .. }
@@ -337,15 +363,20 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 pub fn chooses_items(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 	loop {
 		match view(tree, index) {
-			View::For(_) => return true,
+			View::For(_) | View::StaticFor(_) => return true,
 			View::If {
+				then_body,
+				else_body,
+				..
+			}
+			| View::StaticIf {
 				then_body,
 				else_body,
 				..
 			} => match else_body {
 				Some(_) if branch_chooses_items(tree, then_body) => return true,
 				Some(else_body) => match view(tree, else_body) {
-					View::If { .. } => index = else_body,
+					View::If { .. } | View::StaticIf { .. } => index = else_body,
 					_ => return branch_chooses_items(tree, else_body),
 				},
 				None => return true,
@@ -381,7 +412,7 @@ pub fn cleanup(tree: &TypedSyntaxTree, body: usize) -> Option<usize> {
 
 pub fn identifier(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 	match node(tree, index) {
-		Node::Identifier { name } => Some(*name),
+		Node::Identifier { name } => Some(unmarked(tree, *name)),
 		_ => None,
 	}
 }
@@ -468,7 +499,7 @@ fn names_within(
 	let mut pending = vec![index];
 	while let Some(index) = pending.pop() {
 		match node(tree, index) {
-			Node::Identifier { name } => result.push(*name),
+			Node::Identifier { name } => result.push(unmarked(tree, *name)),
 			_ => pending.extend(children(tree, index)),
 		}
 	}
@@ -500,6 +531,7 @@ pub fn scoped_children(tree: &TypedSyntaxTree, index: usize) -> Vec<usize> {
 pub fn block_declaration(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 	match view(tree, index) {
 		View::TypeDeclaration { name, .. }
+		| View::Static { name, .. }
 		| View::Function {
 			name,
 			is_predicate: true,
@@ -598,15 +630,70 @@ pub const RENDER: &str = "@render";
 pub const DISPLAY: &str = "@display";
 
 /// The functions that belong to the renderers. Only the library calls those after the first two, to
-/// manage the instances on a display.
+/// manage the instances on a display. A program can call its own `create` with `@create(…)`.
 pub const RENDERERS: [&str; 7] = [
-	RENDER, DISPLAY, "@key", "@create", "@update", "@begin", "@park",
+	RENDER,
+	DISPLAY,
+	"@displayKey",
+	"@displayCreate",
+	"@displayUpdate",
+	"@displayBegin",
+	"@displayPark",
 ];
 
-/// A private name is checked where it is declared or selected.
-pub fn marked_name(text: &str) -> Option<Later> {
-	(text.starts_with('@') && !RENDERERS.contains(&text))
-		.then(|| later("compile-time code (`@`)", 7))
+/// Whether a name has the mark of the operations of the compiler.
+pub fn is_marked(text: &str) -> bool {
+	text.starts_with('@') && !RENDERERS.contains(&text)
+}
+
+/// The name without the mark of the operations of the compiler.
+fn unmarked(tree: &TypedSyntaxTree, name: Name) -> Name {
+	match is_marked(tree.name(name)) {
+		true => Name::new(name.start as usize + 1, name.end as usize),
+		false => name,
+	}
+}
+
+/// The marked name of a call that the compiler runs, like `@name(…)`, `@name<…>(…)` or
+/// `@folder.name(…)`.
+pub fn evaluated(tree: &TypedSyntaxTree, index: usize) -> Option<usize> {
+	let Node::FunctionCall { function, .. } = node(tree, ungrouped(tree, index)) else {
+		return None;
+	};
+	let function = application(tree, *function).map_or(*function, |(target, _)| target);
+	let function = ungrouped(tree, function);
+	let first = match node(tree, function) {
+		Node::Access { operands } => *operands.first()?,
+		_ => function,
+	};
+	matches!(node(tree, first), Node::Identifier { name } if is_marked(tree.name(*name)))
+		.then_some(first)
+}
+
+/// Whether the last branch of an `@if` has no condition.
+pub fn has_last_else(tree: &TypedSyntaxTree, mut index: usize) -> bool {
+	while let View::StaticIf { else_body, .. } = view(tree, index) {
+		let Some(other) = else_body else {
+			return false;
+		};
+		index = other;
+	}
+	true
+}
+
+/// The marked names that no call of the compiler needs.
+pub fn misplaced_marks(tree: &TypedSyntaxTree) -> Vec<usize> {
+	if !tree.source.contains('@') {
+		return Vec::new();
+	}
+	let nodes = 0..tree.nodes.len();
+	let is_marked = |&index: &usize| matches!(node(tree, index), Node::Identifier { name } if is_marked(tree.name(*name)));
+	let called: HashSet<_> = (nodes.clone())
+		.filter_map(|index| evaluated(tree, index))
+		.collect();
+	(nodes.filter(is_marked))
+		.filter(|index| !called.contains(index))
+		.collect()
 }
 
 /// A single name or a group in a Fields declaration or a key set.
@@ -660,10 +747,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		},
 		Node::Range { .. } => View::Range(range(tree, index).unwrap()),
 		Node::StringTemplate { parts } => View::Template(parts),
-		Node::Identifier { name } => match marked_name(tree.name(*name)) {
-			Some(later) => View::Later(later, None),
-			None => View::Name(*name),
-		},
+		Node::Identifier { name } => View::Name(unmarked(tree, *name)),
 		Node::EmptyGroup => View::EmptyGroup,
 		Node::Provide {
 			type_expression,
@@ -776,6 +860,25 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			then_body: *then_body,
 			else_body: *else_body,
 		},
+		Node::If {
+			is_compile_time: true,
+			condition,
+			then_body,
+			else_body,
+		} => View::StaticIf {
+			condition: *condition,
+			then_body: *then_body,
+			else_body: *else_body,
+		},
+		Node::Static {
+			name,
+			type_expression,
+			expression,
+		} => View::Static {
+			name: *name,
+			type_expression: *type_expression,
+			value: *expression,
+		},
 		Node::When {
 			expression,
 			branches,
@@ -868,18 +971,24 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			value: *expression,
 		},
 		Node::For {
-			is_compile_time: false,
+			is_compile_time,
 			parallel: None,
 			pattern,
 			index,
 			iterable,
 			body,
-		} => View::For(For {
-			pattern: *pattern,
-			index: *index,
-			iterable: *iterable,
-			body: *body,
-		}),
+		} => {
+			let source = For {
+				pattern: *pattern,
+				index: *index,
+				iterable: *iterable,
+				body: *body,
+			};
+			match is_compile_time {
+				true => View::StaticFor(source),
+				false => View::For(source),
+			}
+		}
 		Node::WhileLet {
 			pattern,
 			expression,
@@ -909,8 +1018,9 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 			name,
 			body,
 			modifier,
-			is_compile_time: false,
+			is_compile_time,
 		} => View::Test {
+			is_compiled: *is_compile_time,
 			name: *name,
 			body: *body,
 			mode: match modifier {
@@ -1116,10 +1226,24 @@ pub fn generic_type(tree: &TypedSyntaxTree, index: usize) -> Option<(Name, &[usi
 	let Node::GenericApplication { target, arguments } = node(tree, ungrouped(tree, index)) else {
 		return None;
 	};
-	match node(tree, ungrouped(tree, *target)) {
-		Node::Identifier { name } => Some((*name, arguments)),
-		_ => None,
-	}
+	Some((identifier(tree, ungrouped(tree, *target))?, arguments))
+}
+
+/// Whether an expression holds a test with `is`.
+pub fn has_test(tree: &TypedSyntaxTree, index: usize) -> bool {
+	let is_test = matches!(node(tree, index), Node::Is { .. });
+	is_test
+		|| node(tree, index)
+			.children()
+			.any(|child| has_test(tree, child))
+}
+
+/// Whether a type declaration only gives another name to a type, like `type Shade = Color`.
+pub fn names_type(tree: &TypedSyntaxTree, index: usize) -> bool {
+	matches!(
+		node(tree, ungrouped(tree, index)),
+		Node::Identifier { .. } | Node::Access { .. } | Node::GenericApplication { .. }
+	)
 }
 
 /// Expressions whose type is requested inside an annotation.
@@ -1196,7 +1320,7 @@ fn ordering(operator: fa_parser::nodes::ComparisonOperator) -> ComparisonOperato
 /// The name that a refused declaration declares, so that its uses report nothing more.
 fn declared_name(node: &Node) -> Option<Name> {
 	match node {
-		Node::Static { name, .. } | Node::Namespace { name, .. } => Some(*name),
+		Node::Namespace { name, .. } => Some(*name),
 		_ => None,
 	}
 }
@@ -1221,6 +1345,17 @@ pub struct Signature<'tree> {
 	pub preconditions: Vec<(SourceSpan, usize)>,
 	pub postconditions: Vec<(SourceSpan, usize)>,
 	pub body: usize,
+}
+
+impl Signature<'_> {
+	/// The code before the body.
+	pub fn written(&self) -> Vec<usize> {
+		let clauses = self.preconditions.iter().chain(&self.postconditions);
+		let mut written = self.parameters.to_vec();
+		written.extend([self.result_type, self.errors].into_iter().flatten());
+		written.extend(clauses.map(|&(_, clause)| clause));
+		written
+	}
 }
 
 /// The annotation and right side of a declaration with a separate function value.
@@ -1309,7 +1444,12 @@ pub fn specialized_signature(tree: &TypedSyntaxTree, index: usize) -> Option<Sig
 	let mut invalidations = signature.invalidations.clone();
 	let mut errors = signature.errors;
 	let mut result_type = signature.return_type_expression;
-	if signature.is_type {
+	// An `@typeToSchema(…)` holds a type where the parser expects a value.
+	let has_effects = matches!(
+		node(tree, *body),
+		Node::Throws { .. } | Node::Effect { .. } | Node::Requires { .. }
+	);
+	if signature.is_type || has_effects {
 		let mut result = *body;
 		loop {
 			match node(tree, result) {
@@ -1382,6 +1522,7 @@ pub fn refused_in_contract<'signature>(
 	body: &Body,
 	index: usize,
 	integer_constant: impl Fn(usize, &str) -> bool,
+	is_constant: impl Fn(usize) -> bool,
 	observed_field: impl Fn(&[usize]) -> bool,
 	predicate_parameters: impl Fn(usize) -> Option<&'signature [LocalState<'signature>]>,
 ) -> Option<SourceSpan> {
@@ -1407,24 +1548,22 @@ pub fn refused_in_contract<'signature>(
 			&& (matches!(expression(value), Node::Identifier { name } if optional(*name))
 				|| marker(value))
 	};
+	let is_constant = |index| is_constant(ungrouped(tree, index));
+	let is_number = |index| matches!(expression(index), Node::Integer(_)) || is_constant(index);
+	let is_term = |index| {
+		let named = matches!(
+			expression(index),
+			Node::Identifier { .. } | Node::Access { .. }
+		);
+		// Both operands are visited below to check member access.
+		named || is_number(index)
+	};
 	let offset = |operands: &[usize], addition: bool| {
 		let &[left, right] = operands else {
 			return false;
 		};
-		if (marker(left) && matches!(expression(right), Node::Integer(_)))
-			|| (addition && marker(right) && matches!(expression(left), Node::Integer(_)))
-		{
-			return true;
-		}
-		match (expression(left), expression(right)) {
-			// Both operands are visited below to check member access.
-			(
-				Node::Identifier { .. } | Node::Access { .. } | Node::Integer(_),
-				Node::Integer(_),
-			) => true,
-			(Node::Integer(_), Node::Identifier { .. } | Node::Access { .. }) => addition,
-			_ => false,
-		}
+		(marker(left) || is_term(left)) && is_number(right)
+			|| addition && is_number(left) && (marker(right) || is_term(right))
 	};
 	let mut pending = vec![index];
 	while let Some(index) = pending.pop() {
@@ -1442,7 +1581,7 @@ pub fn refused_in_contract<'signature>(
 					return Some(span(tree, index));
 				}
 			}
-			Node::Access { operands } if observed_field(operands) => {}
+			Node::Access { operands } if is_constant(index) || observed_field(operands) => {}
 			Node::Access { operands }
 				if let &[base, field] = operands.as_slice()
 					&& let Node::Identifier { name } = expression(base)
@@ -1541,18 +1680,16 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 			type_expression,
 			expression,
 		} => match node(tree, *name) {
-			Node::Identifier { name } => field(tree, mode, *name, *type_expression, *expression),
+			Node::Identifier { name } => field(mode, *name, *type_expression, *expression),
 			Node::Invalid => Member::Invalid,
 			_ => Member::NotField,
 		},
-		Node::Identifier { name } => field(tree, mode, *name, None, Some(index)),
+		Node::Identifier { name } => field(mode, *name, None, Some(index)),
 		Node::State {
 			name,
 			type_expression,
 			expression,
-		} if mode == FieldMode::Plain => {
-			field(tree, FieldMode::State, *name, *type_expression, *expression)
-		}
+		} if mode == FieldMode::Plain => field(FieldMode::State, *name, *type_expression, *expression),
 		Node::Spread { right } if mode == FieldMode::Plain => Member::Spread(*right),
 		Node::Invalid => Member::Invalid,
 		other => later_construct(other).map_or(Member::NotField, Member::Later),
@@ -1560,20 +1697,16 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 }
 
 fn field(
-	tree: &TypedSyntaxTree,
 	mode: FieldMode,
 	name: Name,
 	type_expression: Option<usize>,
 	value: Option<usize>,
 ) -> Member {
-	match marked_name(tree.name(name)) {
-		Some(later) => Member::Later(later),
-		None => Member::Field {
-			mode,
-			name,
-			type_expression,
-			value,
-		},
+	Member::Field {
+		mode,
+		name,
+		type_expression,
+		value,
 	}
 }
 
@@ -1781,16 +1914,9 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 /// context, such as a statement between the fields of an object.
 fn later_construct(node: &Node) -> Option<Later> {
 	Some(match node {
-		Node::For {
-			is_compile_time: false,
-			..
-		} => later("a parallel `for`", 7),
+		Node::For { .. } => later("a parallel `for`", 7),
 		Node::InRelation { .. } | Node::Relation { .. } | Node::Link { .. } => {
 			later("a relation", 7)
-		}
-		Node::Static { .. } => later("`static`", 7),
-		Node::If { .. } | Node::For { .. } | Node::Test { .. } => {
-			later("compile-time code (`@`)", 7)
 		}
 		_ => return None,
 	})

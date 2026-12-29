@@ -1,3 +1,0 @@
--- error: TF026
--- brief: ✗ tf-14: TF026
-type Bad = Parameters<(Integer, Integer) => Integer>

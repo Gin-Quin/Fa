@@ -7,10 +7,13 @@ use fa_parser::SourceSpan;
 use fa_parser::nodes::WhenBranchPattern;
 
 use crate::check::Checker;
-use crate::checked::{ComparisonOperator, ExpressionKind, Integer, IntegerBase, Type};
+use crate::checked::{ComparisonOperator, IntegerBase, Type};
 use crate::codes;
+use crate::compile_time::Data;
+use crate::constants::ConstantError;
 use crate::scopes::LocalKind;
 use crate::syntax::{self, LogicOperator, View};
+use crate::values::Wants;
 
 impl Checker<'_> {
 	pub(crate) fn type_function_result(
@@ -146,7 +149,7 @@ impl Checker<'_> {
 					value,
 					pattern,
 					negated,
-				} => {
+				} if !checker.is_only_value(value) => {
 					let subject = checker.written_type(value, false)?;
 					let wanted = checker.written_type(pattern, false)?;
 					return Some(checker.types.accepts(wanted, subject) != negated);
@@ -158,7 +161,7 @@ impl Checker<'_> {
 					let mut previous = checker.constant_operand(operands[0])?;
 					for (operator, &next) in operators.into_iter().zip(&operands[1..]) {
 						let next = checker.constant_operand(next)?;
-						let Some(order) = previous.compare(&next) else {
+						let Some(order) = compare(&previous, &next) else {
 							checker.error(
 								codes::TYPE_MISMATCH,
 								"A type condition must compare constants of the same type",
@@ -166,7 +169,7 @@ impl Checker<'_> {
 							);
 							return None;
 						};
-						if matches!(previous, Constant::Boolean(_))
+						if matches!(previous, Data::Boolean(_))
 							&& operator.opposite_equality().is_none()
 						{
 							checker.error(
@@ -193,7 +196,7 @@ impl Checker<'_> {
 				}
 				_ => {}
 			}
-			if let Constant::Boolean(value) = checker.constant_operand(index)? {
+			if let Data::Boolean(value) = checker.constant_operand(index)? {
 				return Some(value);
 			}
 			checker.error(
@@ -205,22 +208,30 @@ impl Checker<'_> {
 		})
 	}
 
-	fn constant_operand(&mut self, index: usize) -> Option<Constant> {
+	/// Whether an expression names a constant that no type can stand for, like a schema.
+	fn is_only_value(&mut self, index: usize) -> bool {
+		let constant = self.constant_path(None, index).flatten();
+		constant.is_some_and(|constant| self.exact_type(&constant).is_none())
+	}
+
+	fn constant_operand(&mut self, index: usize) -> Option<Data> {
 		let span = self.span(index);
 		match syntax::view(self.tree, index) {
-			View::Boolean(value) => return Some(Constant::Boolean(value)),
-			View::String(value) => return Some(Constant::String(value.into())),
-			View::Name(name) if let Some(value) = self.bound_value(self.text(name), span) => {
-				match value.expression.kind {
-					ExpressionKind::Boolean(value) => return Some(Constant::Boolean(value)),
-					ExpressionKind::String(value) => return Some(Constant::String(value)),
-					_ => {}
-				}
-			}
+			View::Boolean(value) => return Some(Data::Boolean(value)),
+			View::String(value) => return Some(Data::String(value.into())),
 			_ => {}
 		}
-		if let Ok(number) = self.constant_integer(index, IntegerBase::Integer) {
-			return Some(Constant::Integer(number));
+		if let Ok(number) = self.constant_expression(index, IntegerBase::Integer) {
+			return Some(Data::Integer(number.value));
+		}
+		match self.constant_at(index, Wants::Value) {
+			Ok(found) => {
+				if let Data::Boolean(_) | Data::Integer(_) | Data::String(_) = &found.data {
+					return Some(found.data.clone());
+				}
+			}
+			Err(ConstantError::Reported) => return None,
+			Err(ConstantError::Invalid) => {}
 		}
 		self.error(
 			codes::GENERIC_CONSTANT,
@@ -231,19 +242,12 @@ impl Checker<'_> {
 	}
 }
 
-enum Constant {
-	Boolean(bool),
-	Integer(Integer),
-	String(String),
-}
-
-impl Constant {
-	fn compare(&self, other: &Self) -> Option<Ordering> {
-		Some(match (self, other) {
-			(Self::Integer(a), Self::Integer(b)) => a.cmp(b),
-			(Self::Boolean(a), Self::Boolean(b)) => a.cmp(b),
-			(Self::String(a), Self::String(b)) => a.encode_utf16().cmp(b.encode_utf16()),
-			_ => return None,
-		})
-	}
+/// The order of two numbers, Booleans or texts.
+fn compare(first: &Data, second: &Data) -> Option<Ordering> {
+	Some(match (first, second) {
+		(Data::Integer(a), Data::Integer(b)) => a.cmp(b),
+		(Data::Boolean(a), Data::Boolean(b)) => a.cmp(b),
+		(Data::String(a), Data::String(b)) => a.encode_utf16().cmp(b.encode_utf16()),
+		_ => return None,
+	})
 }

@@ -328,7 +328,7 @@ impl<'tree> Checker<'tree> {
 		hidden
 	}
 
-	fn file_range(&self, file: usize) -> Range<usize> {
+	pub(crate) fn file_range(&self, file: usize) -> Range<usize> {
 		let range = self.tree.source_map.file_range(file);
 		range.start..range.end.min(self.tree.source.len())
 	}

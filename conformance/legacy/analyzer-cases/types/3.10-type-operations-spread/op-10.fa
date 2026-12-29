@@ -1,3 +1,0 @@
--- error: TY100
--- brief: ✗ op-10: TY100
-type T = { ...Integer }

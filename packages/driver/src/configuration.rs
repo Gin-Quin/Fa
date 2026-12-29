@@ -8,6 +8,7 @@ use fa_checker::configuration::{self as schema, Initial, Shape};
 use fa_codebase_parser::{Codebase, Layout, find_workspace};
 use fa_interpreter::Evaluated;
 
+use crate::settings::Settings;
 use crate::{Project, Target, target_name};
 
 /// The first of the default targets.
@@ -26,38 +27,21 @@ pub struct Configuration {
 	pub overflow_checks: Option<bool>,
 	pub include: Vec<String>,
 	pub timeout_ms: u64,
-}
-
-#[derive(Clone, Default)]
-struct File {
-	name: Option<String>,
-	targets: Option<Vec<String>>,
-	base: Options,
-	/// The overrides of the target of the command.
-	target: Options,
-}
-
-#[derive(Clone, Default)]
-struct Options {
-	entry: Option<String>,
-	renderer: Option<String>,
-	output: Option<String>,
-	overflow_checks: Option<bool>,
-	include: Option<Vec<String>>,
-	timeout_ms: Option<u64>,
+	/// All that the files write, for the values of `std.package` and of its neighbors.
+	pub(crate) settings: Settings,
 }
 
 /// Evaluate workspace defaults once per command, even for an empty workspace.
 pub(crate) struct Workspace<'a> {
 	root: Option<&'a Path>,
 	target: Target,
-	defaults: File,
+	defaults: Settings,
 }
 
 impl<'a> Workspace<'a> {
 	pub(crate) fn load(root: Option<&'a Path>, target: Target) -> Result<Self, String> {
 		let defaults = root
-			.map(|path| read(path, "workspace.fa", None, target))
+			.map(|path| read(path, "workspace.fa", None))
 			.transpose()?
 			.unwrap_or_default();
 		Ok(Self {
@@ -68,7 +52,7 @@ impl<'a> Workspace<'a> {
 	}
 
 	pub(crate) fn package(&self, directory: &Path) -> Result<Configuration, String> {
-		let package = read(directory, "package.fa", self.root, self.target)?;
+		let package = read(directory, "package.fa", self.root)?;
 		Configuration::merge(directory, self.defaults.clone(), package, self.target)
 	}
 }
@@ -113,83 +97,81 @@ impl Configuration {
 		}
 	}
 
-	/// The same configuration for the first target that it names, of those that the compiler has.
+	/// The same configuration for the first target that it names.
 	pub(crate) fn for_its_target(
 		self,
 		directory: &Path,
 		workspace: Option<&Path>,
 	) -> Result<Self, String> {
-		let known = [Target::Web, Target::Bun, Target::Native];
-		let named = |name: &String| {
-			known
-				.into_iter()
-				.find(|&target| target_name(target) == name)
-		};
-		match self.targets.iter().find_map(named) {
-			Some(target) if target != self.target => {
+		match self.known_targets().first() {
+			Some(&target) if target != self.target => {
 				Workspace::load(workspace, target)?.package(directory)
 			}
 			_ => Ok(self),
 		}
 	}
 
+	pub(crate) fn names_targets(&self) -> bool {
+		self.settings.list("targets").is_some()
+	}
+
+	/// The targets that it has, of those that the compiler has.
+	pub(crate) fn known_targets(&self) -> Vec<Target> {
+		let known = |name: &String| {
+			let mut all = [Target::Web, Target::Bun, Target::Native].into_iter();
+			all.find(|&target| target_name(target) == name)
+		};
+		let mut targets = Vec::new();
+		for target in self.targets.iter().filter_map(known) {
+			if !targets.contains(&target) {
+				targets.push(target);
+			}
+		}
+		targets
+	}
+
 	fn merge(
 		directory: &Path,
-		defaults: File,
-		package: File,
+		mut defaults: Settings,
+		mut package: Settings,
 		target: Target,
 	) -> Result<Self, String> {
-		let Some(name) = package.name else {
+		let Some(name) = package.text("name") else {
 			return Err(format!(
 				"{}: error[STR001]: the package needs a name",
 				directory.join("package.fa").display()
 			));
 		};
-		let targets = package
-			.targets
-			.or(defaults.targets)
-			.unwrap_or_else(|| strings(schema::DEFAULT_TARGETS));
-		let mut result = Self {
+		let of_target = |settings: &mut Settings| {
+			let overrides = settings.remove("overrides");
+			overrides.and_then(|mut overrides| overrides.remove(target_name(target)))
+		};
+		let overrides = [of_target(&mut defaults), of_target(&mut package)];
+		let mut settings = defaults;
+		settings.replace(package);
+		for layer in overrides.into_iter().flatten() {
+			settings.replace(layer);
+		}
+		let (build, test) = (settings.object("build"), settings.object("test"));
+		let targets = settings.list("targets");
+		let include = test.and_then(|test| test.list("include"));
+		Ok(Self {
 			target,
 			name,
-			targets,
-			entry: schema::ENTRY.into(),
-			renderer: None,
-			output: schema::OUTPUT.into(),
-			overflow_checks: None,
-			include: strings(schema::TESTS),
-			timeout_ms: schema::TIMEOUT,
-		};
-		for options in [defaults.base, package.base, defaults.target, package.target] {
-			if let Some(entry) = options.entry {
-				result.entry = entry;
-			}
-			if options.renderer.is_some() {
-				result.renderer = options.renderer;
-			}
-			if let Some(output) = options.output {
-				result.output = output;
-			}
-			if let Some(checks) = options.overflow_checks {
-				result.overflow_checks = Some(checks);
-			}
-			if let Some(include) = options.include {
-				result.include = include;
-			}
-			if let Some(timeout) = options.timeout_ms {
-				result.timeout_ms = timeout;
-			}
-		}
-		Ok(result)
+			targets: targets.unwrap_or_else(|| strings(schema::DEFAULT_TARGETS)),
+			entry: (settings.text("entry")).unwrap_or_else(|| schema::ENTRY.into()),
+			renderer: settings.text("renderer"),
+			output: (build.and_then(|build| build.text("output")))
+				.unwrap_or_else(|| schema::OUTPUT.into()),
+			overflow_checks: build.and_then(|build| build.boolean("overflowChecks")),
+			include: include.unwrap_or_else(|| strings(schema::TESTS)),
+			timeout_ms: (test.and_then(|test| test.number("timeout"))).unwrap_or(schema::TIMEOUT),
+			settings,
+		})
 	}
 }
 
-fn read(
-	directory: &Path,
-	file: &str,
-	workspace: Option<&Path>,
-	target: Target,
-) -> Result<File, String> {
+fn read(directory: &Path, file: &str, workspace: Option<&Path>) -> Result<Settings, String> {
 	let shape = if file == "workspace.fa" {
 		"WorkspaceConfiguration"
 	} else {
@@ -197,7 +179,7 @@ fn read(
 	};
 	evaluate(directory, file, workspace, |value| {
 		check_object(shape, value)?;
-		Ok(File::read(value, target))
+		Ok(Settings::read(value).unwrap_or_default())
 	})
 }
 
@@ -229,7 +211,7 @@ pub(crate) fn evaluate<T: Send>(
 	}
 	let codebase = Codebase::from_paths(Layout::Package, paths.iter().map(String::as_str), None);
 	let entry = codebase.file_by_path(file).expect("configuration file");
-	let project = Project::load_from(codebase, entry, |source| {
+	let project = Project::load_from(codebase, entry, Vec::new(), |source| {
 		let name = &source.path;
 		match (workspace, name.strip_prefix("workspace/")) {
 			(Some(path), Some(relative)) => path.join(relative),
@@ -265,10 +247,6 @@ fn field<'a>(value: Evaluated<'a>, name: &str) -> Option<Evaluated<'a>> {
 		.find(|(key, _)| *key == name)
 		.map(|(_, item)| item)
 		.filter(|item| !item.is_none())
-}
-
-fn list(value: Evaluated) -> Option<Vec<String>> {
-	value.items()?.map(Evaluated::text).collect()
 }
 
 fn check_object(shape: &str, value: Evaluated) -> Result<(), String> {
@@ -318,39 +296,4 @@ fn check_object(shape: &str, value: Evaluated) -> Result<(), String> {
 		}
 	}
 	Ok(())
-}
-
-impl File {
-	fn read(export: Evaluated, target: Target) -> Self {
-		let name = target_name(target);
-		let overrides = field(export, "overrides").and_then(|value| field(value, name));
-		Self {
-			name: field(export, "name").and_then(Evaluated::text),
-			targets: field(export, "targets").and_then(list),
-			base: Options::read(export),
-			target: overrides.map(Options::read).unwrap_or_default(),
-		}
-	}
-}
-
-impl Options {
-	fn read(value: Evaluated) -> Self {
-		let build = field(value, "build");
-		let test = field(value, "test");
-		Self {
-			entry: field(value, "entry").and_then(Evaluated::text),
-			renderer: field(value, "renderer").and_then(Evaluated::text),
-			output: build
-				.and_then(|v| field(v, "output"))
-				.and_then(Evaluated::text),
-			overflow_checks: build
-				.and_then(|v| field(v, "overflowChecks"))
-				.and_then(Evaluated::boolean),
-			include: test.and_then(|v| field(v, "include")).and_then(list),
-			timeout_ms: test
-				.and_then(|v| field(v, "timeout"))
-				.and_then(Evaluated::integer)
-				.map(|n| n.as_u64()),
-		}
-	}
 }

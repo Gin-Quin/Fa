@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fa_checker::{Memory, Target};
+use fa_checker::{Memory, Read, Target};
 use fa_codegen_native::{Linker, Options};
 use fa_lowering::Lowered;
 
@@ -58,6 +58,8 @@ pub(crate) struct Answer {
 	pub files: Vec<usize>,
 	/// The identity of these files, their texts and their neighbors.
 	pub inputs: u64,
+	/// What the compiler read for the program.
+	pub reads: Vec<(Read, fa_checker::Answer)>,
 	pub compilation: Compilation,
 }
 

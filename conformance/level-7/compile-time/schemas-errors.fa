@@ -1,0 +1,33 @@
+-- A schema that describes no type, and operations without their one argument.
+type Nowhere = TypeFromSchema<Schema.Reference { name = "Nowhere" }> -- error: TF040
+type Twice = TypeFromSchema<Schema.Object { properties = [           -- error: TF041
+		{ name = "a", definition = Schema.String, isReadonly = false }
+		{ name = "a", definition = Schema.String, isReadonly = false }
+	] }
+>
+type Bag = TypeFromSchema<Schema.Collection { kind = "Bag", item = Schema.String }> -- error: TF043
+type Nothing = TypeFromSchema<Schema.Union { items = [] }>
+type Wrong = TypeFromSchema<Schema.Object { properties = [ -- error: TF042
+		{
+			name = "a"
+			definition = Schema.String
+			isReadonly = false
+			default = Schema.IntegerLiteral { value = 3 }
+		}
+	] }
+>
+type NotSchema = TypeFromSchema<12>                              -- error: E-TYPE-1
+type Failing = TypeFromSchema<@typeToSchema(Errors { Missing })> -- error: E-TYPE-1
+let waiting = @typeToSchema(Task<Integer>)                       -- error: TF044
+let few = @typeToSchema()                                        -- error: FN024
+let many = @typeToString(Integer, String)                        -- error: FN025
+let unknown = @typeToString(Unknown)                             -- error: TY007
+
+type Unsupported = Errors { NotAText = { name: String } }
+function onlyTexts = (schema: Schema): Schema throws Unsupported => when schema is {
+	Schema.String => copy schema
+	else => throw Unsupported.NotAText { name = "this type" }
+}
+type Text<Input> = TypeFromSchema<@onlyTexts(@typeToSchema(Input))>
+type Fine = Text<String>
+type Broken = Text<Integer> -- error: META005

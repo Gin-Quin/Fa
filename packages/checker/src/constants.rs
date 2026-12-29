@@ -1,11 +1,15 @@
 //! Closed integer expressions in type arguments and tuple positions.
 //! A known interval on a runtime value cannot make it a constant.
 
+use std::rc::Rc;
+
 use crate::check::Checker;
-use crate::checked::{ArithmeticOperator, Integer, IntegerBase, Target};
+use crate::checked::{ArithmeticOperator, Integer, IntegerBase, Target, Type};
+use crate::compile_time::{self, Data};
 use crate::expressions::signed;
 use crate::intervals::{self, Interval};
 use crate::syntax::{self, View};
+use crate::values::Wants;
 
 pub(crate) struct Constant {
 	pub value: Integer,
@@ -33,10 +37,23 @@ impl Constant {
 }
 
 /// A malformed constant needs the diagnostic of its use. A limit error
-/// has already been reported, once for the entire file.
+/// or an error in the value has already been reported.
 pub enum ConstantError {
 	Invalid,
-	Limit,
+	Reported,
+}
+
+/// Nothing stands for an error or a question.
+fn integer_of(constant: Option<Rc<compile_time::Constant>>) -> Result<Constant, ConstantError> {
+	let constant = constant.ok_or(ConstantError::Reported)?;
+	match (constant.ty, &constant.data) {
+		(Type::Integer(_), Data::Integer(value)) => Ok(Constant {
+			value: *value,
+			from_parameter: true,
+			base: None,
+		}),
+		_ => Err(ConstantError::Invalid),
+	}
 }
 
 impl Checker<'_> {
@@ -45,7 +62,13 @@ impl Checker<'_> {
 		index: usize,
 		hint: IntegerBase,
 	) -> Result<Integer, ConstantError> {
-		Ok(self.constant_expression(index, hint)?.value)
+		match self.constant_expression(index, hint) {
+			Err(ConstantError::Invalid) => match self.constant_at(index, Wants::Value)?.data {
+				Data::Integer(value) => Ok(value),
+				_ => Err(ConstantError::Invalid),
+			},
+			constant => Ok(constant?.value),
+		}
 	}
 
 	pub(crate) fn constant_expression(
@@ -59,9 +82,16 @@ impl Checker<'_> {
 			_ => 1,
 		};
 		self.nested(self.span(index), levels, |checker| {
-			Some(checker.evaluate_integer(view, hint))
+			let named = checker.constant_path(None, index).or_else(|| {
+				let is_marked = syntax::evaluated(checker.tree, index).is_some();
+				is_marked.then(|| checker.computed(None, index, Wants::Value))
+			});
+			Some(match named {
+				Some(constant) => integer_of(constant),
+				None => checker.evaluate_integer(view, hint),
+			})
 		})
-		.ok_or(ConstantError::Limit)?
+		.ok_or(ConstantError::Reported)?
 	}
 
 	fn evaluate_integer(
@@ -71,11 +101,6 @@ impl Checker<'_> {
 	) -> Result<Constant, ConstantError> {
 		use ConstantError::Invalid;
 		Ok(match view {
-			View::Name(name) => Constant {
-				value: self.bound_integer(self.text(name)).ok_or(Invalid)?,
-				from_parameter: true,
-				base: None,
-			},
 			View::Integer(literal) => Constant {
 				value: signed(literal),
 				from_parameter: false,

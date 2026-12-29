@@ -1,0 +1,42 @@
+-- Constants in the places that accept no other value: bounds, literal types, patterns, clauses.
+static limit = 10
+static limits = { low = 1, high = 5 }
+static mode = "fast"
+static tiny = 0.5
+
+function half = (n: Integer): Integer
+	where n < limit
+=> n
+function clamped = (value: Integer): Integer
+	where value <= limits.high
+	where value >= limits.low
+=> value
+predicate isSmall = (value: Integer) => value <= limits.high and value >= limits.low
+function small = (value: Integer): Integer
+	where isSmall(value)
+=> value
+function test = (n: Integer): Integer => if isSmall(n) { small(n) } else { -1 }
+console.log(half(9), clamped(5), test(3), test(12))
+
+type Percent = Integer<min = 0, max = limit * 10>
+let percent: Percent = 100
+type Exact = limit
+let exact: Exact = 10
+let same: Type<limit> = 12
+type Bounded = { count: Integer<max = limits.high> }
+let bounded: Bounded = { count = 5 }
+console.log(percent, exact, same, bounded)
+
+type Mode = "fast" | "slow"
+function pick = (value: Mode): Integer => when value is {
+	mode => 1
+	"slow" => 2
+}
+function near = (x: Float): Boolean => when x is {
+	tiny => true
+	else => false
+}
+console.log(pick("fast"), pick("slow"), near(0.5), near(0.6))
+-- prints: 9 5 3 -1
+-- prints: 100 10 12 { count = 5 }
+-- prints: 1 2 true false

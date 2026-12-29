@@ -103,6 +103,7 @@ dependencies = [
  "fa-interpreter",
  "fa-ir",
  "fa-lowering",
+ "fa-parallel",
  "fa-parser",
  "fa-std",
  "tempfile",

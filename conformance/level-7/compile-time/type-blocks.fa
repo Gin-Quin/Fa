@@ -1,0 +1,25 @@
+-- The block of a type function holds any constant: a schema, a list, a Boolean.
+function louder = (schema: Schema): Schema => when schema is {
+	Schema.StringLiteral as { value } => Schema.StringLiteral { value = value.toUpperCase() }
+	else => copy schema
+}
+type Louder<Input> = do {
+	let schema = @typeToSchema(Input)
+	let changed = @louder(schema)
+	TypeFromSchema<changed>
+}
+let loud: Louder<"a"> = "A"
+
+type Maybe<Input> = do {
+	let schema = @typeToSchema(Input)
+	if schema is Schema.String { Input? } else { Input }
+}
+type Sized<count: Integer> = do {
+	let sizes = [1, 2, 4]
+	let isKnown = count is in sizes
+	if isKnown and sizes.length == 3 { InlineArray<Integer, count> } else { Array<Integer> }
+}
+console.log(loud, @typeToString(Maybe<String>), @typeToString(Maybe<Integer>))
+console.log(@typeToString(Sized<4>), @typeToString(Sized<5>))
+-- prints: A String? Integer
+-- prints: InlineArray<Integer, 4> Array<Integer>

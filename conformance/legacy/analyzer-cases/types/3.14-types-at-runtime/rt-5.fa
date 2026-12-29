@@ -1,6 +1,0 @@
--- brief: ✓ rt-5: composition type → "(n: Integer) => Integer"
-function stringLength = (text: String): Integer => text.length
-function toText = (n: Integer): String => n.toString()
-function getDigitCount = toText then stringLength
-console.log(@typeToString(Type<getDigitCount>))
--- prints: (n: Integer) => Integer

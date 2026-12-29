@@ -31,7 +31,7 @@ impl<'tree> Checker<'tree> {
 		let item = self.written_type(*item, false)?;
 		let capacity = match self.constant_integer(*bound, IntegerBase::Integer) {
 			Ok(value) => u32::try_from(value).ok(),
-			Err(ConstantError::Limit) => return None,
+			Err(ConstantError::Reported) => return None,
 			Err(ConstantError::Invalid) => None,
 		};
 		let Some(capacity) = capacity else {

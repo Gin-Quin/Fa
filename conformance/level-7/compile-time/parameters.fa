@@ -1,0 +1,36 @@
+-- A `static` in a generic function belongs to each application, and takes its parameters.
+function square = (x: Integer): Integer => x * x
+static size = @square(2) + 1
+type Row = InlineArray<Integer, size>
+
+function repeat = <count: Integer<min = 0>>(text: String): String => {
+	static last = count - 1
+	mutable result = ""
+	@for index in 0..count {
+		result += text
+		@if index != last { result += "," }
+	}
+	result
+}
+
+static names = ["read", "write"]
+function callers = (): Array<() => String> => {
+	mutable result: Array<() => String> = []
+	@for name in names {
+		function show = (): String => "I {name}"
+		result.push(show)
+		result.push(() => "you {name}")
+	}
+	result
+}
+
+let row: Row = [1, 2, 3, 4, 5]
+console.log(row.length, size)
+console.log(repeat<3>("ab"), repeat<1>("c"), repeat<@square(2)>("d"), repeat<0>("e").length)
+for caller in callers() { console.log(caller()) }
+-- prints: 5 5
+-- prints: ab,ab,ab c d,d,d,d 0
+-- prints: I read
+-- prints: you read
+-- prints: I write
+-- prints: you write

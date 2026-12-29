@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use fa_codebase_parser::{Codebase, FileKind, Layout};
 use fa_parser::{Diagnostic, Name, ParsedFiles, SourceSpan, TypedSyntaxTree};
@@ -16,6 +16,7 @@ use crate::checked::{
 	Local, LocalId, MAXIMUM_DEPTH, Program, TableKind, Target, Test, Type, Types, UnionSource,
 };
 use crate::codes;
+use crate::compile_time::{Answers, Asked, CompileTime};
 use crate::components::{Components, Computation};
 use crate::constants::ConstantError;
 use crate::entry::Role;
@@ -40,6 +41,7 @@ pub struct Checker<'tree> {
 	pub modules: Modules<'tree>,
 	pub target: Target,
 	pub generics: Generics<'tree>,
+	pub(crate) compile_time: CompileTime<'tree>,
 	pub(crate) names: Names<'tree>,
 	/// The definitions of compound and nominal types.
 	pub types: Types,
@@ -81,7 +83,6 @@ pub struct Checker<'tree> {
 	/// Names introduced by top-level declarations, including destructuring.
 	pub top_level_values: Vec<Name>,
 	/// Names inside Type<value>, keyed by their exact source occurrence.
-	pub reflected_locals: Vec<(Name, Type)>,
 	/// How deep the code being checked nests: see [`Checker::nested`].
 	pub depth: usize,
 	/// Only the first exhausted check reports `E-LIMIT-1`. A probe can
@@ -122,14 +123,15 @@ const PRELUDE: &[(u8, &str)] = &[
 	),
 	(
 		2,
-		"Capitalize DeepKeys GrowingMap GrowingSet KeyType Keys Lowercase Map Omit Parameters \
-		 Partial Pick Record Required Return Set Type Uppercase Values arguments std",
+		"Capitalize DeepKeys DirectoryEntry GrowingMap GrowingSet KeyType Keys Lowercase Map Omit Parameters \
+		 Partial Pick Record Required Return Schema SchemaFlag SchemaMember SchemaProperty Set Type \
+		 TypeFromSchema Uppercase Values arguments std",
 	),
 	(5, "Cancelled Task"),
 	(6, "Subscription"),
 	(
 		7,
-		"CArray CStruct Columnar GrowingColumnar GrowingPool Pool Schema",
+		"CArray CStruct Columnar GrowingColumnar GrowingPool Pool",
 	),
 ];
 
@@ -188,7 +190,8 @@ pub fn check_file(tree: &TypedSyntaxTree, target: Target, file: &str) -> Checked
 		.unwrap_or("main.fa");
 	let codebase = Codebase::from_paths(Layout::Standalone, [name], Some(name));
 	let modules = || Modules::project(&codebase, &[0], &[], &tree.source_map);
-	let result = check_sources(tree, modules, &[tree.root], 0, target, Revision::default());
+	let context = (0, target, Arc::default());
+	let result = check_sources(tree, modules, &[tree.root], context, Revision::default());
 	result.expect("nothing comes from an earlier check").checked
 }
 
@@ -214,14 +217,16 @@ pub fn check_loaded_modules(
 	target: Target,
 ) -> Result<Checked, Vec<usize>> {
 	let revision = Revision::default();
-	let checked = check_loaded(files, codebase, loaded, entry, target, revision);
+	let context = (entry, target, Arc::default());
+	let checked = check_loaded(files, codebase, loaded, context, revision);
 	Ok(checked
 		.expect("nothing comes from an earlier check")?
 		.checked)
 }
 
 /// Check the loaded sources like [`check_loaded_modules`], but take the bodies of the functions
-/// that nothing changed from an earlier check. The answer is the same.
+/// that nothing changed from an earlier check. The answer is the same. `answers` are the values
+/// that the last check asked for.
 pub fn check_after(
 	previous: Option<&Memory>,
 	files: &ParsedFiles,
@@ -229,17 +234,23 @@ pub fn check_after(
 	loaded: &[usize],
 	entry: usize,
 	target: Target,
+	answers: &Arc<Answers>,
 ) -> Result<Recheck, Vec<usize>> {
 	let settings = settings(files, codebase, loaded, entry, target);
 	let parts = match previous.filter(|memory| memory.fits(settings)) {
 		Some(_) => 1,
 		None if codebase.files[loaded[entry]].kind == FileKind::Test => 1,
+		// A program with values of the compiler is checked whole.
+		None if !answers.is_empty() => 1,
 		None => parts::advised(files),
 	};
-	check_in_parts(previous, files, codebase, loaded, entry, target, parts)
+	check_in_parts(
+		previous, files, codebase, loaded, entry, target, parts, answers,
+	)
 }
 
 /// Checks like [`check_after`], with at most this number of checks at the same time.
+#[expect(clippy::too_many_arguments)]
 pub fn check_in_parts(
 	previous: Option<&Memory>,
 	files: &ParsedFiles,
@@ -248,11 +259,15 @@ pub fn check_in_parts(
 	entry: usize,
 	target: Target,
 	parts: usize,
+	answers: &Arc<Answers>,
 ) -> Result<Recheck, Vec<usize>> {
 	let sources = sources(files, loaded);
 	let settings = settings(files, codebase, loaded, entry, target);
 	let known = previous.filter(|memory| memory.fits(settings));
-	let check = |revision| check_loaded(files, codebase, loaded, entry, target, revision);
+	let check = |revision| {
+		let context = (entry, target, answers.clone());
+		check_loaded(files, codebase, loaded, context, revision)
+	};
 	let revision =
 		|memory: Option<&Memory>| Revision::new(memory, sources.clone(), (loaded[entry], settings));
 	if parts > 1 {
@@ -281,8 +296,7 @@ fn check_loaded(
 	files: &ParsedFiles,
 	codebase: &Codebase,
 	loaded: &[usize],
-	entry: usize,
-	target: Target,
+	context: Context,
 	revision: Revision,
 ) -> Option<Result<Recheck, Vec<usize>>> {
 	let requested = vec![Cell::new(false); codebase.files.len()];
@@ -291,8 +305,7 @@ fn check_loaded(
 		&files.tree,
 		|| Modules::project(codebase, loaded, &requested, &files.tree.source_map),
 		&files.roots,
-		entry,
-		target,
+		context,
 		revision,
 	);
 	let pending: Vec<_> = requested
@@ -308,13 +321,15 @@ fn check_loaded(
 	}
 }
 
+/// The entry among the files, the target and the values that the compiler computed.
+type Context = (usize, Target, Arc<Answers>);
+
 /// Gives nothing when the revision takes too much from an earlier check.
 fn check_sources<'tree>(
 	tree: &'tree TypedSyntaxTree,
 	modules: impl Fn() -> Modules<'tree>,
 	roots: &[usize],
-	entry: usize,
-	target: Target,
+	(entry, target, answers): Context,
 	mut revision: Revision,
 ) -> Option<Recheck> {
 	// Alternative positions are part of the proof of a match. If specialization
@@ -327,6 +342,7 @@ fn check_sources<'tree>(
 		let errors = ErrorTypes::new(expected);
 		let mut checker = Checker::new(tree, modules(), target, errors, revision);
 		checker.callbacks = callbacks;
+		checker.compile_time.answers = answers.clone();
 		checker.globals.early = early.clone();
 		let (body, tests, end) = checker.check_entries(roots, entry);
 		if checker.revision.grows {
@@ -343,7 +359,24 @@ fn check_sources<'tree>(
 			revision = checker.revision;
 			continue;
 		}
+		if checker.compile_time.is_used && checker.revision.is_partial() {
+			return None;
+		}
+		if checker.asks()
+			&& checker.modules.is_complete()
+			&& let Some(asked) = checker.asked()
+		{
+			let found = std::mem::take(&mut checker.globals.early);
+			if found == early {
+				return Some(Recheck::asking(asked, checker.revision.read()));
+			}
+			early = found;
+			expected = checker.error_types.found;
+			revision = checker.revision;
+			continue;
+		}
 		let (candidate, memory) = checker.finish(body, tests, end);
+		let memory = memory.filter(|_| !checker.compile_time.is_used);
 		let found = std::mem::take(&mut checker.globals.early);
 		if found != early {
 			early = found;
@@ -366,6 +399,7 @@ fn check_sources<'tree>(
 				checked,
 				parts: Vec::new(),
 				read,
+				asked: None,
 			});
 		}
 		// Symbolic instances used to validate unused generic declarations
@@ -390,7 +424,23 @@ fn check_sources<'tree>(
 		parts: Vec::new(),
 		memory: None,
 		read: revision.read(),
+		asked: None,
 	})
+}
+
+impl Recheck {
+	fn asking(asked: Asked, read: Vec<usize>) -> Self {
+		Self {
+			checked: Checked {
+				program: None,
+				diagnostics: Vec::new(),
+			},
+			parts: Vec::new(),
+			memory: None,
+			read,
+			asked: Some(asked),
+		}
+	}
 }
 
 impl<'tree> Checker<'tree> {
@@ -408,6 +458,7 @@ impl<'tree> Checker<'tree> {
 			types: Types::default(),
 			error_types,
 			generics: Default::default(),
+			compile_time: Default::default(),
 			names: Names::default(),
 			declared_types: Vec::new(),
 			diagnostics: Vec::new(),
@@ -419,7 +470,6 @@ impl<'tree> Checker<'tree> {
 			discarded_closures: 0,
 			type_scope: None,
 			top_level_values: Vec::new(),
-			reflected_locals: Vec::new(),
 			globals: Default::default(),
 			exclusive: Vec::new(),
 			shared: Vec::new(),
@@ -453,7 +503,9 @@ impl<'tree> Checker<'tree> {
 	) -> (Option<CheckedBody>, Vec<Test>, usize) {
 		let tree = self.tree;
 		self.declare_modules(roots, entry);
-		if self.diagnostics.iter().any(Diagnostic::is_error) && roots.len() > 1 {
+		// What the files declare can depend on a value that the check asks for.
+		let has_errors = self.diagnostics.iter().any(Diagnostic::is_error);
+		if has_errors && !self.asks() && roots.len() > 1 {
 			self.revision.is_stale = true;
 			return (None, vec![], 0);
 		}
@@ -461,7 +513,9 @@ impl<'tree> Checker<'tree> {
 		self.declared = self.functions.len();
 		self.compare_files();
 		let statements = syntax::module(tree, roots[entry]);
+		self.check_marks();
 		self.check_initializers();
+		self.check_statics(|checker, scope| !checker.modules.is_block(scope));
 		if self.revision.is_part
 			&& self.modules.is_complete()
 			&& self.diagnostics.iter().any(Diagnostic::is_error)
@@ -513,6 +567,16 @@ impl<'tree> Checker<'tree> {
 			}
 			_ => {}
 		}
+		let is_said = |known: &Diagnostic| known.span == span && known.code == Some(code);
+		// The same code is checked again for each value of the constants around it.
+		let around = self.constants_around();
+		if around.is_some() && self.diagnostics.iter().any(is_said) {
+			return;
+		}
+		let message = match around {
+			Some(around) => format!("{} (with {around})", message.into()),
+			None => message.into(),
+		};
 		if code == codes::DECLARED_TWICE
 			&& self.diagnostics.iter().any(|d| {
 				d.span == span
@@ -639,6 +703,7 @@ impl<'tree> Checker<'tree> {
 				span,
 			);
 		} else if prelude_level(text).is_some()
+			&& !self.modules.is_library(self.modules.file())
 			&& (text != "arguments" || self.modules.role() == Role::Standalone)
 			&& !self
 				.diagnostics
@@ -664,11 +729,7 @@ impl<'tree> Checker<'tree> {
 			);
 			return false;
 		}
-		if let Some(later) = syntax::marked_name(text) {
-			self.later(later, name.span());
-			return false;
-		}
-		true
+		!syntax::is_marked(text) || self.misplaced_mark(name.span())
 	}
 
 	/// Tags and key sets identify public members.
@@ -679,10 +740,6 @@ impl<'tree> Checker<'tree> {
 				"Use a public name here. Only fields and functions of a type can be private",
 				span,
 			);
-			return None;
-		}
-		if let Some(later) = syntax::marked_name(name) {
-			self.later(later, span);
 			return None;
 		}
 		Some(())
@@ -763,6 +820,26 @@ impl<'tree> Checker<'tree> {
 		if self.modules.refused(name) {
 			return;
 		}
+		if body.is_constant() && self.modules.is_local(name) {
+			return self.unknown_value(name, span);
+		}
+		if self.modules.is_local(name) && self.modules.local_type(name).is_none() {
+			let message = format!(
+				"`{name}` has no type yet: use the `static` value that inspects it after the declaration of `{name}`"
+			);
+			self.error(codes::UNDECLARED, message, span);
+			return;
+		}
+		if let Some(constant) = self.constant_named(name) {
+			// The error of the constant already stands at its declaration.
+			if constant.is_some() {
+				let message = format!(
+					"`{name}` is a value that the compiler computes: only a function can be called"
+				);
+				self.error(codes::NOT_CALLABLE, message, span);
+			}
+			return;
+		}
 		let is_later = |&item: &usize| {
 			matches!(
 				syntax::parameter(self.tree, item),
@@ -815,6 +892,22 @@ impl<'tree> Checker<'tree> {
 			"This name denotes a type or a namespace. Construct a value or select a member",
 			span,
 		);
+	}
+
+	/// Whether an expression names a type.
+	pub(crate) fn names_type(&self, index: usize) -> bool {
+		let name = match syntax::view(self.tree, index) {
+			View::Name(name) => name,
+			_ => match syntax::generic_type(self.tree, index) {
+				Some((name, _)) => name,
+				None => return false,
+			},
+		};
+		let text = self.text(name);
+		matches!(text, "Type" | "Return" | "Parameters")
+			|| self.bound_type(text).is_some()
+			|| self.declared_type(text).is_some()
+			|| prelude_level(text).is_some() && !self.modules.has_binding(text)
 	}
 
 	/// A call can name a prelude conversion, a ranged integer or a declared type.
@@ -951,6 +1044,9 @@ impl<'tree> Checker<'tree> {
 				return self.nested(span, 1, |checker| {
 					checker.collection_type_function(name, arguments, span)
 				});
+			}
+			if name == "TypeFromSchema" {
+				return self.type_from_schema(arguments, span);
 			}
 			if let Some(kind) = TableKind::named(name) {
 				return self.nested(span, 1, |checker| checker.table_type(kind, arguments, span));
@@ -1110,13 +1206,16 @@ impl<'tree> Checker<'tree> {
 		if self.modules.refused(name) {
 			return None;
 		}
-		if self.modules.has_binding(name) {
-			self.error(
-				codes::TYPE_VALUE_CONTEXT,
-				format!("`{name}` does not denote a type. Write its type or use `Type<{name}>`"),
-				span,
-			);
-			return None;
+		let constant = self.constant_named(name);
+		if let Some(constant) = &constant
+			&& let constant = self.refined(constant.clone()?, span)
+			&& let Some(ty) = self.exact_type(&constant)
+		{
+			return Some(ty);
+		}
+		let is_value = self.modules.has_binding(name) && !self.modules.is_local(name);
+		if constant.is_some() || is_value {
+			return self.value_as_type(name, span);
 		}
 		if let Some(value_type) = conversion_type(name, self.target) {
 			return Some(value_type);
@@ -1146,6 +1245,9 @@ impl<'tree> Checker<'tree> {
 				if prelude_level(name).is_none() && self.suggest_module(name, span) {
 					return None;
 				}
+				if self.modules.is_local(name) {
+					return self.value_as_type(name, span);
+				}
 				let message = match name {
 					"Array" | "GrowingArray" | "Optional" => {
 						format!("Give `{name}` an item type, for example `{name}<Integer>`")
@@ -1167,6 +1269,13 @@ impl<'tree> Checker<'tree> {
 				None
 			}
 		}
+	}
+
+	fn value_as_type(&mut self, name: &str, span: SourceSpan) -> Option<Type> {
+		let message =
+			format!("`{name}` does not denote a type. Write its type or use `Type<{name}>`");
+		self.error(codes::TYPE_VALUE_CONTEXT, message, span);
+		None
 	}
 
 	fn written_union(&mut self, operands: &[usize], span: SourceSpan) -> Option<Type> {
@@ -1298,7 +1407,7 @@ impl<'tree> Checker<'tree> {
 					parameterized |= bound.from_parameter;
 					bound.value
 				}
-				Err(ConstantError::Limit) => return None,
+				Err(ConstantError::Reported) => return None,
 				Err(ConstantError::Invalid) => {
 					self.error(
 						codes::INVALID_RANGE,
@@ -1380,6 +1489,7 @@ impl<'tree> Checker<'tree> {
 		if let Some(entry) = &mut entry {
 			self.startup(entry, &mut tests);
 		}
+		self.report_unused_constants();
 		let mut diagnostics = std::mem::take(&mut self.diagnostics);
 		if !diagnostics.iter().any(Diagnostic::is_error) && entry.is_none() {
 			diagnostics.extend(self.postponed.take());

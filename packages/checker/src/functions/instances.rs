@@ -153,6 +153,7 @@ impl<'tree> Checker<'tree> {
 				block.block.statements.extend(result);
 				block.value_type = Type::Void;
 			}
+			checker.declare_instances(body, &mut block.block.statements)?;
 			Some(block)
 		})
 	}
@@ -186,7 +187,9 @@ impl<'tree> Checker<'tree> {
 	/// something else.
 	fn ordered_declarations(&self, statements: &[usize]) -> Vec<usize> {
 		let is_later = |&&index: &&usize| {
-			self.is_alias(index) || syntax::block_declaration(self.tree, index).is_some()
+			let declares = syntax::block_declaration(self.tree, index).is_some();
+			let is_static = matches!(syntax::view(self.tree, index), View::Static { .. });
+			self.is_alias(index) || declares && !is_static
 		};
 		let (mut functions, others): (Vec<_>, Vec<_>) = statements
 			.iter()
@@ -218,7 +221,8 @@ impl<'tree> Checker<'tree> {
 		ordered
 	}
 
-	fn declared_names(&self, statements: &[usize]) -> HashSet<&'tree str> {
+	/// The names of the values that these statements declare.
+	pub(crate) fn declared_names(&self, statements: &[usize]) -> HashSet<&'tree str> {
 		let names = |&index: &usize| match syntax::view(self.tree, index) {
 			View::Property { name, .. }
 			| View::Declaration { name, .. }
@@ -243,6 +247,10 @@ impl<'tree> Checker<'tree> {
 		for index in self.ordered_declarations(statements) {
 			is_valid &= match syntax::view(self.tree, index) {
 				View::Render(_) => true,
+				View::Static { .. } => {
+					self.static_reached(body, index);
+					true
+				}
 				View::Property {
 					name, is_mutable, ..
 				} => {
@@ -275,7 +283,6 @@ impl<'tree> Checker<'tree> {
 				}
 			};
 		}
-		self.declare_instances(body, &mut block.block.statements)?;
 		for index in mounts {
 			if is_valid && instance.rendering == Rendering::Checked {
 				self.mount(body, index, &mut block)?;

@@ -1213,10 +1213,12 @@ fn fits(expected: &Type, given: &Type, operand: Option<&Operand>) -> bool {
 				None => false,
 			}
 		}
-		Some(Operand::Constant(Constant::Float64(value))) => match expected.float() {
-			Some(Type::Float32) => value.is_binary32(),
-			float => float.is_some(),
-		},
+		Some(Operand::Constant(Constant::Float64(value))) => {
+			match expected.alternative(Kind::Number) {
+				Some(Type::Float32) => value.is_binary32(),
+				number => matches!(number, Some(Type::Float64 | Type::Percentage)),
+			}
+		}
 		_ => expected.accepts(given),
 	}
 }

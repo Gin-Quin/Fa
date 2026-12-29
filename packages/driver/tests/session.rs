@@ -59,6 +59,15 @@ impl Program {
 		)
 	}
 
+	fn compile_time(name: &str) -> Self {
+		let folder = "../../conformance/modules/level-7";
+		Self::new(
+			&Path::new(env!("CARGO_MANIFEST_DIR"))
+				.join(folder)
+				.join(name),
+		)
+	}
+
 	fn write(&self, name: &str, text: &str) {
 		let path = self.folder.path().join(name);
 		fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -688,6 +697,86 @@ console.log(\"{chart.size}\")
 ";
 	assert!(!written("main.fa", plain).contains("$file"));
 	assert_eq!(written("main.fa", main), first);
+}
+
+#[test]
+fn a_constant_reaches_every_file_that_uses_it() {
+	let mut program = Program::compile_time("constants-of-files");
+	let first = program.run();
+	assert!(first.starts_with("6 3 3 [\"a\", \"b\"]\n"), "{first}");
+	let square = program.files["square.fa"].replace("x * x", "x * x + 1");
+	program.write("square.fa", &square);
+	assert!(program.run().starts_with("8 3 3 "));
+	let count = program.files["main.fa"].replace("Count = 3", "Count = 5");
+	program.write("main.fa", &count);
+	assert!(program.run().starts_with("main.fa:7:20: error[E-NUM-6]"));
+	program.restore("main.fa");
+	let limits = program.files["limits.fa"].replace("\"b\"", "\"b\", \"c\"");
+	program.write("limits.fa", &limits);
+	assert!(program.run().ends_with("c of 13 17\nscript or program\n"));
+	for name in ["square.fa", "limits.fa"] {
+		program.restore(name);
+	}
+	assert_eq!(program.run(), first);
+}
+
+#[test]
+fn a_file_read_while_compiling_is_read_again() {
+	let main = "use { notes } = folder\n\nconsole.log(notes.text)\n";
+	let notes = "export namespace = {
+	static text = @readFile(\"notes.txt\")
+	static count = @readDirectory(\"pages\").length
+}
+";
+	let files = [("main.fa", main), ("notes.fa", notes), ("notes.txt", "one")];
+	let files = files.map(|(name, text)| (name.to_owned(), text.to_owned()));
+	let mut program = Program::of(files.into_iter());
+	program.write("pages/first.txt", "");
+	assert_eq!(program.run(), "one\n");
+	program.write("notes.txt", "two");
+	assert_eq!(program.run(), "two\n");
+	program.remove("notes.txt");
+	assert!(program.run().contains("notes.fa:2:26: error[META009]"));
+	program.write("notes.txt", "one");
+	assert_eq!(program.run(), "one\n");
+	program.write("main.fa", &main.replace("text", "count"));
+	assert_eq!(program.run(), "1\n");
+	program.write("pages/second.txt", "");
+	assert_eq!(program.run(), "2\n");
+}
+
+#[test]
+fn a_type_named_in_another_file_changes_its_name() {
+	let points = "type Point = { x: Integer }
+export namespace = {
+	let zero: Point = { x = 0 }
+}
+";
+	let main = "type First = { a: { x: Integer } }
+type Second = { b: { x: Integer } }
+let p = folder.points.zero
+provide First = First { a = { x = 1 } }
+provide Second = Second { b = { x = 2 } }
+console.log(folder.name(), folder.sum(), p.x)
+";
+	let name = "function tag = <name: String>(): String => name
+export function = (): String => tag<@typeToString(Array<{ x: Integer }>)>()
+";
+	let sum = "type First = { a: { x: Integer } }
+type Second = { b: { x: Integer } }
+export function = (): Integer requires first: First, second: Second => first.a.x + second.b.x
+";
+	let files = [
+		("main.fa", main),
+		("points.fa", points),
+		("name.fa", name),
+		("sum.fa", sum),
+	];
+	let files = files.map(|(name, text)| (name.to_owned(), text.to_owned()));
+	let mut program = Program::of(files.into_iter());
+	assert_eq!(program.run(), "Array<Point> 3 0\n");
+	program.write("points.fa", &points.replace("Point", "Place"));
+	assert_eq!(program.run(), "Array<Place> 3 0\n");
 }
 
 #[test]

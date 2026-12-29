@@ -96,6 +96,9 @@ impl Executable {
 	pub fn run(&self, arguments: &[String]) -> Result<i32, Failure> {
 		let status =
 			(self.command().args(arguments).status()).map_err(|error| self.cannot_run(error))?;
+		if status.code().is_none() {
+			eprintln!("fa: the program crashed: {status}");
+		}
 		Ok(status.code().unwrap_or(1))
 	}
 

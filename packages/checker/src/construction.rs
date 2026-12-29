@@ -9,6 +9,7 @@ use crate::checked::{
 	ArrayStorage, Block, ExpressionKind, Integer, Kind, Statement, TableKind, Type,
 };
 use crate::codes;
+use crate::list_items::ListItems;
 use crate::scopes::Body;
 use crate::syntax::{self, View};
 use crate::values::{Value, Wants};
@@ -275,6 +276,7 @@ impl<'tree> Checker<'tree> {
 		expected: Option<Type>,
 	) -> Option<Value> {
 		if let View::List(items) = syntax::view(self.tree, index) {
+			let items = ListItems::Written(items);
 			return self.list_literal(body, items, self.span(index), expected, Some(kind));
 		}
 		let source = self.value(body, index, Wants::Value)?;

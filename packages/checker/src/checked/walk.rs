@@ -128,6 +128,7 @@ impl Expression {
 			Bits {
 				receiver, argument, ..
 			} => changes(receiver) || argument.as_deref().is_some_and(changes),
+			Item(item) => changes(&item.value),
 			Tag(_, data) => data.as_deref().is_some_and(changes),
 			Throw(operand)
 			| Await(operand)

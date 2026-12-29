@@ -126,7 +126,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let wants = wants.branch();
 		let needs_else = matches!(wants.value(), Wants::Value | Wants::Type(_));
-		let branch_wants = if matches!(end, ChainEnd::Open) && !needs_else {
+		let branch_wants = if matches!(end, ChainEnd::Open) && !needs_else && wants != Wants::Item {
 			Wants::Discard
 		} else {
 			wants

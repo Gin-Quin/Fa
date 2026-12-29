@@ -83,10 +83,7 @@ impl Interval {
 				minimum: Integer::ZERO,
 				maximum: capacity.into(),
 			}),
-			Type::Array(_) | Type::Table(_) | Type::String => Some(Interval {
-				minimum: Integer::ZERO,
-				maximum: Integer::ONE << 48,
-			}),
+			Type::Array(_) | Type::Table(_) | Type::String => Some(Interval::lengths()),
 			Type::Union(union) => Some(Interval {
 				minimum: Integer::ZERO,
 				maximum: Integer::from(union.length) - 1,
@@ -98,6 +95,14 @@ impl Interval {
 			}),
 			Type::None => Some(Interval::exact(0)),
 			_ => None,
+		}
+	}
+
+	/// The length of any array, table or string.
+	pub fn lengths() -> Self {
+		Interval {
+			minimum: Integer::ZERO,
+			maximum: Integer::ONE << 48,
 		}
 	}
 

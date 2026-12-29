@@ -1,0 +1,10 @@
+-- The bounds of a length stay in the range of an array, however deep the loops are.
+function deep = (items: Array<Integer>) => [
+	for items {
+		for items {
+			for items {
+				for items { ...items }
+			}
+		}
+	}
+]

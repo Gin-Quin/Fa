@@ -1,0 +1,35 @@
+-- Each item moves into the list, which destroys what it holds when the code leaves early.
+type Handle = { id: Integer, function destroy = (self) => console.log("drop", self.id) }
+type Failure = Errors { stopped = Integer }
+
+function open = (id: Integer): Handle throws Failure => {
+	if id == 3 { throw Failure.stopped(id) }
+	Handle { id }
+}
+
+function openAll = (first: Integer, last: Integer): Array<Handle> throws Failure => [
+	Handle { id = 0 }
+	for id in first..=last {
+		let _extra = Handle { id = id * 10 }
+		try open(id)
+	}
+	if last > 1 { Handle { id = 100 } }
+]
+
+do {
+	let handles = openAll(1, 2) catch _ => []
+	console.log("length", handles.length)
+}
+-- prints: drop 10
+-- prints: drop 20
+-- prints: length 4
+-- prints: drop 0
+-- prints: drop 1
+-- prints: drop 2
+-- prints: drop 100
+let failed = openAll(2, 3) catch _ => []
+-- prints: drop 20
+-- prints: drop 30
+-- prints: drop 0
+-- prints: drop 2
+console.log("failed", failed.length) -- prints: failed 0

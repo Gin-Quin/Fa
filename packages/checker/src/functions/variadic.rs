@@ -4,6 +4,7 @@ use crate::check::Checker;
 use crate::checked::{Category, ExpressionKind, Statement, Type, VariadicItem};
 use crate::codes;
 use crate::intervals::Interval;
+use crate::list_items::ListItems;
 use crate::scopes::Body;
 use crate::syntax::{self, Parameter};
 use crate::values::{Effects, Value, Wants};
@@ -96,7 +97,7 @@ impl<'tree> Checker<'tree> {
 		let item = self.types.array_item(array)?;
 		let is_unique = self.types.ownership(item) == Category::Unique;
 		if !mutable && !is_unique && !self.types.may_have_places(item) {
-			return self.array_literal(body, tail, span, Wants::Type(array));
+			return self.array_literal(body, ListItems::Arguments(tail), span, Wants::Type(array));
 		}
 		let mut values = Vec::<VariadicItem>::new();
 		let mut sources = Vec::new();

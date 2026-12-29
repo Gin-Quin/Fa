@@ -14,6 +14,7 @@ use crate::codes;
 use crate::contracts::{Contract, Failure};
 use crate::facts::Side;
 use crate::intervals::Interval;
+use crate::list_items::ListItems;
 use crate::scopes::{Body, LocalKind, LocalState, ReturnRule};
 use crate::syntax::{self, Parameter};
 use crate::values::{CallFact, ConditionOf, Effects, Value, Wants};
@@ -307,7 +308,8 @@ impl<'tree> Checker<'tree> {
 				|checker, body| {
 					let (expected, mutable) = (parameters[fixed].1, signature.mutates(fixed));
 					if signature.contract.access.takes(fixed) {
-						return checker.array_literal(body, tail, span, Wants::Type(expected));
+						let items = ListItems::Arguments(tail);
+						return checker.array_literal(body, items, span, Wants::Type(expected));
 					}
 					checker.variadic_value(body, tail, span, expected, mutable, None)
 				},

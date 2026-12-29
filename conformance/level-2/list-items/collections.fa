@@ -1,0 +1,33 @@
+-- The items of a set and the entries of a map are chosen in the same way.
+
+function headers = (token: String?, extra: Map<String, String>): Map<String, String> => [
+	("Accept", "text/html")
+	if token is not none { ("Authorization", token) }
+	for (name, value) in extra { ("X-{name}", value) }
+	if extra.size > 1 { ("Accept", "*/*") }
+]
+console.log(headers(none, []))
+-- prints: [("Accept", "text/html")]
+console.log(headers("secret", [("A", "1"), ("B", "2")]))
+-- prints: [("Accept", "*/*"), ("Authorization", "secret"), ("X-A", "1"), ("X-B", "2")]
+
+function initials = (names: Array<String>): Set<String> => [
+	"-"
+	for name in names { if name.length > 0 { name[0] } }
+]
+console.log(initials(["Ana", "Bob", "Alice"])) -- prints: ["-", "A", "B"]
+
+let squares = Set.from([for number in -2..=2 { number * number }])
+console.log(squares) -- prints: [4, 1, 0]
+let lengths = Map.from([
+	for word in ["one", "three"] { (word, word.length) }
+])
+console.log(lengths["three"] catch _ => 0) -- prints: 5
+
+let growing = GrowingArray.from([for index in 0..2 { "item {index}" }])
+console.log(growing) -- prints: ["item 0", "item 1"]
+let fixed: InlineArray<Integer, 4> = [
+	1
+	for index in 0..3 { index }
+]
+console.log(fixed) -- prints: [1, 0, 1, 2]

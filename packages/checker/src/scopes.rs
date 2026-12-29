@@ -18,6 +18,7 @@ use crate::functions::LocalFunction;
 use crate::generics::Slot;
 use crate::intervals::Interval;
 use crate::iteration::Iteration;
+use crate::list_items::List;
 use crate::literal_parts::LiteralParts;
 use crate::membership::LiteralTest;
 use crate::object_unions::Discriminant;
@@ -128,6 +129,8 @@ impl ReturnRule {
 pub enum BreakValue {
 	/// A `for` or a `while`, which may run zero times, has no value.
 	Refused,
+	/// The `for` of a list literal can't be left before its end.
+	Unavailable,
 	/// A `loop` used as a statement drops it.
 	Dropped,
 	/// A `loop` used as a value gives it, where `Wants` says.
@@ -263,6 +266,8 @@ pub struct Body<'tree> {
 	pub return_rule: ReturnRule,
 	/// The jumps of the innermost loop body.
 	pub jumps: Option<Jumps>,
+	/// What the list literal being checked knows of its items.
+	pub(crate) list: Option<Box<List>>,
 	/// Array places whose structure must stay fixed until their loops end.
 	pub iterations: Vec<Iteration>,
 	/// Writes while evaluating a destination, its indices and the following operands.
@@ -341,6 +346,7 @@ impl<'tree> Body<'tree> {
 			offsets: OffsetRule::Checked,
 			return_rule,
 			jumps: None,
+			list: None,
 			iterations: Vec::new(),
 			selections: None,
 			called: None,

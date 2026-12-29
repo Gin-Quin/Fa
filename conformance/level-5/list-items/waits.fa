@@ -1,0 +1,28 @@
+-- The blocks of a list can wait, and start one task for each item.
+use { sleep } = std.time
+
+async function load = (name: String, delay: Integer): String => {
+	await sleep(delay)
+	console.log("loaded", name)
+	name.toUpperCase()
+}
+
+async function loadAll = (names: Array<String>): Array<String> => [
+	"first"
+	for name in names { await load(name, 1) }
+	if names.length > 1 { await load("last", 1) }
+]
+console.log(await loadAll(["a", "b"]))
+-- prints: loaded a
+-- prints: loaded b
+-- prints: loaded last
+-- prints: ["first", "A", "B", "LAST"]
+
+console.log(
+	await Task.all([
+		for delay, position in [120, 1] { start load("task {position}", delay) }
+	])
+)
+-- prints: loaded task 1
+-- prints: loaded task 0
+-- prints: ["TASK 0", "TASK 1"]

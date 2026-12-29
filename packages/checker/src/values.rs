@@ -570,6 +570,8 @@ pub enum Wants {
 	Operand,
 	/// A numeric operand can adapt to a wide destination or its other operand.
 	NumericOperand(Option<IntegerBase>),
+	/// An item of the list literal around this code, or none: the code adds it to the list.
+	Item,
 	/// A constructor supplies a type for list literals in its source.
 	/// A stored inline array keeps its capacity until the copy.
 	ArraySource(Type),

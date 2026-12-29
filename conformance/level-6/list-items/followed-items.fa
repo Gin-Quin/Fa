@@ -1,0 +1,22 @@
+-- A derived list depends on what its conditions and its loops read.
+state names = ["Ana", "Bob"]
+state showCount = false
+state title = "Names"
+
+derived lines = [
+	title
+	for name in names { "- {name}" }
+	if showCount { "{names.length} names" }
+]
+
+watch {
+	console.log(lines.join(", "))
+}
+-- prints: Names, - Ana, - Bob
+names.push("Eve")
+await Task.yield() -- prints: Names, - Ana, - Bob, - Eve
+showCount = true
+await Task.yield() -- prints: Names, - Ana, - Bob, - Eve, 3 names
+title = "People"
+names[0] = "Al"
+await Task.yield() -- prints: People, - Al, - Bob, - Eve, 3 names

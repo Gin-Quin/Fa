@@ -1,0 +1,10 @@
+-- An item of a collection is copied with `copy`, as in any other store.
+type Team = { name: String, members: Array<String> }
+
+mutable teams = [Team { name = "red", members = ["Ana"] }]
+let members = [for team in teams { copy team.members }]
+let all = [for team in teams { ...copy team.members }]
+teams[0].members.push("Bob")
+console.log(members, all) -- prints: [["Ana"]] ["Ana"]
+
+let shared = [for team in teams { team.members }] -- error: MEM004

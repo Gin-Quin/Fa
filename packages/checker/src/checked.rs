@@ -2476,6 +2476,9 @@ pub enum ExpressionKind {
 	/// An object literal: its parts, in the written order.
 	Object(Vec<ObjectPart>),
 	Array(Vec<Expression>),
+	/// An item of the list literal being checked, which replaces it once it knows the type of
+	/// its items. None is left in a checked program.
+	Item(Box<ListItem>),
 	/// The empty collection that `clear` leaves in the place of another one.
 	Cleared,
 	/// A variadic argument of borrowed items, each either one argument
@@ -2624,6 +2627,15 @@ pub enum ExpressionKind {
 	/// `throw error`: fails with the error. It never completes, so it stands where a statement
 	/// stands, as a call of type `Never` does.
 	Throw(Box<Expression>),
+}
+
+/// What a place of a list literal adds to the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListItem {
+	pub value: Expression,
+	/// `...value`: every item of the collection.
+	pub(crate) is_spread: bool,
+	pub(crate) length: Interval,
 }
 
 /// A part of an object literal.

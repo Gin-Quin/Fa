@@ -1,0 +1,455 @@
+//! The items of a list literal: values, spreads, and those that an `if`, a `for` or a `when`
+//! adds (design/checker.md, section 5.24).
+
+use fa_parser::SourceSpan;
+
+use crate::array_methods::Change;
+use crate::check::Checker;
+use crate::checked::{
+	ArithmeticOperator, ArrayStorage, Block, Expression, ExpressionKind, Integer, ListItem,
+	LocalId, Range, Statement, TableKind, Type,
+};
+use crate::codes;
+use crate::intervals::{Interval, arithmetic};
+use crate::iteration::Counter;
+use crate::scopes::Body;
+use crate::syntax::{self, View};
+use crate::values::{Effects, Value, Wants, Way};
+
+#[derive(Clone, Copy)]
+pub enum ListItems<'items> {
+	/// Between the brackets of a literal, where an `if` and a `for` can add items.
+	Written(&'items [usize]),
+	/// The arguments that a variadic parameter gathers.
+	Arguments(&'items [usize]),
+}
+
+/// What a list literal knows of its items while it is checked.
+#[derive(Clone)]
+pub struct List {
+	expected: Option<Type>,
+	joined: Option<Way>,
+	/// Whether every task that the items hold is fresh.
+	is_fresh: bool,
+	/// How many rounds the `for` with this counter makes.
+	rounds: Vec<(LocalId, Interval)>,
+}
+
+/// Where the items of a checked literal go.
+struct Destination<'list, Append> {
+	/// Nothing when the code before the last item never completes.
+	collection: Option<Value>,
+	/// The type that the items joined, when the place of the literal gives none.
+	joined: Option<Type>,
+	rounds: &'list [(LocalId, Interval)],
+	append: Append,
+}
+
+impl Body<'_> {
+	/// Say how many times the `for` of a list literal adds its items, before its first round.
+	pub(crate) fn count_rounds(&mut self, counter: &Counter) {
+		let start = self.facts.read(counter.local).map(|start| start.interval);
+		let mut rounds = match (&*counter.range, start, counter.end) {
+			(Range::Direct { inclusive, .. }, Some(start), Some(end)) => {
+				arithmetic(ArithmeticOperator::Subtract, end.interval, start)
+					.plus(i128::from(*inclusive))
+			}
+			_ => Interval::lengths(),
+		};
+		if counter.code_point.is_some() {
+			rounds.minimum = 0.into();
+		}
+		if let Some(list) = &mut self.list {
+			list.rounds.push((counter.local, rounds.within_lengths()));
+		}
+	}
+}
+
+impl Interval {
+	/// No list has fewer items or more, whatever the numbers that its code multiplies.
+	fn within_lengths(self) -> Self {
+		let all = Interval::lengths();
+		let bound = |number: Integer| number.max(all.minimum).min(all.maximum);
+		Interval {
+			minimum: bound(self.minimum),
+			maximum: bound(self.maximum),
+		}
+	}
+}
+
+impl<'tree> Checker<'tree> {
+	pub(crate) fn list_literal(
+		&mut self,
+		body: &mut Body<'tree>,
+		items: ListItems,
+		span: SourceSpan,
+		target: Option<Type>,
+		infer: Option<TableKind>,
+	) -> Option<Value> {
+		let expected = target.and_then(|ty| self.types.collection_item(ty));
+		let list = List {
+			expected,
+			joined: None,
+			is_fresh: true,
+			rounds: Vec::new(),
+		};
+		let outer = body.list.replace(Box::new(list));
+		let checked = self.checked_items(body, items);
+		let list = std::mem::replace(&mut body.list, outer)?;
+		let (items, effects) = checked?;
+		if !effects.completes {
+			let mut block = Block {
+				statements: items.into_iter().map(Statement::Expression).collect(),
+				result: None,
+			};
+			let nowhere = Destination {
+				collection: None,
+				joined: None,
+				rounds: &[],
+				append: Self::append_items,
+			};
+			self.place_items(body, &mut block, &nowhere)?;
+			return Some(Value::stopped(block.statements, effects, span));
+		}
+		let item = expected
+			.or_else(|| list.joined?.value_type)
+			.unwrap_or(Type::Never);
+		let ty = match (target, infer) {
+			(Some(ty), _) => ty,
+			(None, Some(kind)) => {
+				let array = self.types.array(item);
+				self.inferred_type(array, span)?;
+				self.checked_table(item, kind, span)?
+			}
+			_ => self.types.array(item),
+		};
+		let origin = if let Type::Table(id) = ty
+			&& id.is_map()
+		{
+			let entries = items.iter().filter_map(single_value);
+			Some(self.map_literal_keys(body, entries, id)?)
+		} else {
+			None
+		};
+		let joined = expected.is_none().then_some(item);
+		let (kind, length) = if items.iter().all(|item| single_value(item).is_some()) {
+			let length = Interval::exact(items.len() as i128);
+			let values = items.into_iter().map(|item| {
+				let ExpressionKind::Item(item) = item.kind else {
+					unreachable!("every item is a single value")
+				};
+				self.placed_value(body, item.value, joined)
+			});
+			(
+				ExpressionKind::Array(values.collect::<Option<_>>()?),
+				length,
+			)
+		} else {
+			let (gathered, length) = self.gathered_items(
+				body,
+				items,
+				ty,
+				span,
+				joined,
+				&list.rounds,
+				Self::append_items,
+			)?;
+			if let Some(result) = &gathered.result
+				&& let ExpressionKind::Local(local) = result.kind
+			{
+				body.facts.set_fresh(local, list.is_fresh);
+			}
+			(ExpressionKind::Sequence(gathered), length)
+		};
+		if let Type::Array(id) = ty
+			&& let ArrayStorage::Inline(limit) = id.storage
+			&& length.maximum > i128::from(limit)
+		{
+			self.error(
+				codes::INLINE_FULL,
+				format!("The items of this literal must fit the inline capacity of {limit}"),
+				span,
+			);
+			return None;
+		}
+		// Even distinct expressions can evaluate to the same table key.
+		let length = matches!(ty, Type::Array(_)).then_some(length);
+		let mut result = Value::new(kind, ty, span).with(length, effects);
+		result.origin = origin;
+		Some(result)
+	}
+
+	/// The items as far as the code completes, each one an `Item` or the code that adds some.
+	fn checked_items(
+		&mut self,
+		body: &mut Body<'tree>,
+		items: ListItems,
+	) -> Option<(Vec<Expression>, Effects)> {
+		let (items, chooses) = match items {
+			ListItems::Written(items) => (items, true),
+			ListItems::Arguments(items) => (items, false),
+		};
+		let mut checked = Vec::with_capacity(items.len());
+		let mut effects = Effects::NONE;
+		for &index in items {
+			let item = if chooses && syntax::chooses_items(self.tree, index) {
+				self.value(body, index, Wants::Item)?
+			} else {
+				self.list_item(body, index)?
+			};
+			effects = effects.then(item.effects);
+			checked.push(item.expression);
+			if !effects.completes {
+				break;
+			}
+		}
+		Some((checked, effects))
+	}
+
+	/// One value of the list literal around this code, or a spread.
+	pub(crate) fn list_item(&mut self, body: &mut Body<'tree>, index: usize) -> Option<Value> {
+		let expected = body.list.as_ref()?.expected;
+		let spread = syntax::spread(self.tree, index);
+		let wants = match (spread, expected) {
+			(None, Some(ty)) => Wants::Type(ty),
+			(Some(source), Some(ty))
+				if matches!(syntax::view(self.tree, source), View::List(_)) =>
+			{
+				Wants::Type(self.types.array(ty))
+			}
+			_ => Wants::Value,
+		};
+		let value = self.value(body, spread.unwrap_or(index), wants)?;
+		if !value.effects.completes {
+			return Some(value);
+		}
+		let (way, length) = if spread.is_some() {
+			let ty = self.spread_type(&value)?;
+			let way = Way {
+				value_type: (ty != Type::Never).then_some(ty),
+				is_literal: false,
+				interval: Interval::of_type(ty),
+				span: value.span(),
+			};
+			(way, value.side().interval)
+		} else {
+			if value.value_type() == Type::Void {
+				self.no_item(value.span());
+				return None;
+			}
+			(Way::of_value(&value), Interval::exact(1))
+		};
+		if !self.is_fresh(body, &value.expression) {
+			body.list.as_mut()?.is_fresh = false;
+		}
+		if expected.is_none() && way.value_type.is_some() {
+			let joined = match body.list.as_ref()?.joined {
+				None => way,
+				Some(previous) => self.join(previous, way, Wants::Value)?,
+			};
+			body.list.as_mut()?.joined = Some(joined);
+		}
+		let (span, effects) = (value.span(), value.effects);
+		let item = ExpressionKind::Item(Box::new(ListItem {
+			value: value.expression,
+			is_spread: spread.is_some(),
+			length,
+		}));
+		Some(Value::new(item, Type::Void, span).with(None, effects))
+	}
+
+	fn no_item(&mut self, span: SourceSpan) {
+		self.error(
+			codes::VOID_VALUE,
+			"This code gives no value for the item of the list",
+			span,
+		);
+	}
+
+	/// The block of an `if`, a `for` or a `when` ends with the item that it adds.
+	pub(crate) fn gives_item(&mut self, statements: &[usize], block: SourceSpan) -> Option<()> {
+		let last = statements.last();
+		if last.is_some_and(|&last| syntax::gives_item(self.tree, last)) {
+			return Some(());
+		}
+		self.no_item(last.map_or(block, |&last| self.span(last)));
+		None
+	}
+
+	/// Lists and the console take each spread before the next argument runs.
+	pub(crate) fn spread_items(
+		&mut self,
+		body: &mut Body<'tree>,
+		items: Vec<(bool, Value)>,
+		ty: Type,
+		span: SourceSpan,
+		append: impl Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+	) -> Option<ExpressionKind> {
+		let items = items.into_iter().map(|(is_spread, value)| {
+			let span = value.span();
+			let item = ListItem {
+				length: value.side().interval,
+				value: value.expression,
+				is_spread,
+			};
+			Value::new(ExpressionKind::Item(Box::new(item)), Type::Void, span).expression
+		});
+		self.gathered_items(body, items.collect(), ty, span, None, &[], append)
+			.map(|(block, _)| ExpressionKind::Sequence(block))
+	}
+
+	/// A list that the code of its items fills, and the bounds of its length.
+	#[expect(clippy::too_many_arguments)]
+	fn gathered_items(
+		&mut self,
+		body: &mut Body<'tree>,
+		items: Vec<Expression>,
+		ty: Type,
+		span: SourceSpan,
+		joined: Option<Type>,
+		rounds: &[(LocalId, Interval)],
+		append: impl Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+	) -> Option<(Block, Interval)> {
+		let local = body.temporary(span, ty)?;
+		let list = Value::new(ExpressionKind::Local(local), ty, span);
+		let mut block = Block {
+			statements: items.into_iter().map(Statement::Expression).collect(),
+			result: None,
+		};
+		let destination = Destination {
+			collection: Some(list.clone()),
+			joined,
+			rounds,
+			append,
+		};
+		let length = self.place_items(body, &mut block, &destination)?;
+		let empty = Value::new(ExpressionKind::Array(Vec::new()), ty, span);
+		let declaration = Statement::Declare {
+			local,
+			value: empty.expression,
+		};
+		block.statements.insert(0, declaration);
+		block.result = Some(Box::new(list.expression));
+		Some((block, length))
+	}
+
+	/// In an inferred join the type of the list was unknown while the item was checked.
+	fn placed_value(
+		&mut self,
+		body: &mut Body<'tree>,
+		value: Expression,
+		joined: Option<Type>,
+	) -> Option<Expression> {
+		match joined {
+			Some(item) => self.joined_record(body, value, item),
+			None => Some(value),
+		}
+	}
+
+	/// Replace each `Item` of the block by the code that adds it. Give the bounds of what a run of
+	/// the block adds.
+	fn place_items<Append>(
+		&mut self,
+		body: &mut Body<'tree>,
+		block: &mut Block,
+		destination: &Destination<Append>,
+	) -> Option<Interval>
+	where
+		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+	{
+		let mut length = Interval::exact(0);
+		for statement in &mut block.statements {
+			let added = match statement {
+				Statement::For {
+					local, body: round, ..
+				} => {
+					let added = self.place_items(body, round, destination)?;
+					let mut rounds = destination.rounds.iter().rev();
+					match rounds.find(|(counter, _)| counter == local) {
+						Some((_, rounds)) => {
+							arithmetic(ArithmeticOperator::Multiply, added, *rounds)
+						}
+						None => added,
+					}
+				}
+				Statement::Expression(expression) => match &mut expression.kind {
+					ExpressionKind::Item(_) => {
+						let ExpressionKind::Item(item) =
+							std::mem::replace(&mut expression.kind, ExpressionKind::None)
+						else {
+							unreachable!()
+						};
+						let length = item.length;
+						*statement = self.placed_item(body, *item, destination)?;
+						length
+					}
+					ExpressionKind::If {
+						then_block,
+						else_block,
+						..
+					} => {
+						let added = self.place_items(body, then_block, destination)?;
+						added.hull(match else_block {
+							Some(other) => self.place_items(body, other, destination)?,
+							None => Interval::exact(0),
+						})
+					}
+					ExpressionKind::Sequence(block) => {
+						self.place_items(body, block, destination)?
+					}
+					_ => continue,
+				},
+				_ => continue,
+			};
+			length = arithmetic(ArithmeticOperator::Add, length, added).within_lengths();
+		}
+		Some(length)
+	}
+
+	fn placed_item<Append>(
+		&mut self,
+		body: &mut Body<'tree>,
+		item: ListItem,
+		destination: &Destination<Append>,
+	) -> Option<Statement>
+	where
+		Append: Fn(&mut Self, &mut Body<'tree>, Value, Value) -> Option<Value>,
+	{
+		let span = item.value.span;
+		let Some(collection) = destination.collection.clone() else {
+			return Some(Statement::Expression(item.value));
+		};
+		let ty = item.value.value_type;
+		if item.is_spread {
+			if self.types.collection_item(ty) == Some(Type::Never) {
+				return Some(Statement::Expression(item.value));
+			}
+			let source =
+				Value::new(item.value.kind, ty, span).with(Some(item.length), Effects::NONE);
+			let ExpressionKind::Local(local) = collection.expression.kind else {
+				unreachable!("a list is filled in a local")
+			};
+			let folded = (destination.append)(self, body, source, collection)?;
+			return Some(Statement::Assign {
+				local,
+				path: Vec::new(),
+				value: folded.expression,
+			});
+		}
+		let value = self.placed_value(body, item.value, destination.joined)?;
+		let value = Value::new(value.kind, value.value_type, span);
+		let list = collection.span();
+		let push = match collection.value_type() {
+			Type::Table(_) => crate::table_methods::table_put(collection, value, list),
+			_ => Change::Push.call(vec![collection, value], Type::Void, list),
+		};
+		Some(Statement::Expression(push.expression))
+	}
+}
+
+fn single_value(item: &Expression) -> Option<&Expression> {
+	match &item.kind {
+		ExpressionKind::Item(item) if !item.is_spread => Some(&item.value),
+		_ => None,
+	}
+}

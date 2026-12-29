@@ -24,6 +24,7 @@ At level 3, each folder covers one part of the ownership rules:
 | [`contracts`](level-3/contracts/) | Guarantees about the state before and after a call |
 | [`recursive`](level-3/recursive/) | Types that contain themselves, including deep values |
 | [`destroy`](level-3/destroy/) | Destruction on each exit, in `.foreign.fa` files because only these can declare a destructor |
+| [`list-items`](level-3/list-items/) | Items that an `if` or a `for` of a list moves, copies or destroys |
 
 The [IR programs](ir/level-3/) exercise the same instructions without the checker.
 
@@ -38,6 +39,7 @@ At level 5, each folder covers one part of [tasks and cancellation](../documenta
 | [`loans`](level-5/loans/), [`turns`](level-5/turns/) | Places used by a pending task, module values between two turns, and the order of turns |
 | [`owned`](level-5/owned/) | Moves of tasks, and of the values that hold one |
 | [`resources`](level-5/resources/) | When a task destroys what it owns, in `.foreign.fa` files |
+| [`list-items`](level-5/list-items/) | Waits between the items of a list |
 
 The [IR programs](ir/level-5/) check the scheduler alone.
 
@@ -59,6 +61,7 @@ At level 6, each folder covers one part of [reactivity](../documentation/advance
 | [`turns`](level-6/turns/), [`errors`](level-6/errors/) | Pending blocks at a wait, at the end of a task, after an error and at a stop |
 | [`facts`](level-6/facts/) | What the compiler still knows after a wait or the declaration of a block |
 | [`resources`](level-6/resources/) | Resources that blocks and derived values refer to, in `.foreign.fa` files |
+| [`list-items`](level-6/list-items/) | A block that follows what an `if` or a `for` of a list reads |
 
 A block prints at each of its runs, so that a missing run and a run too many both show.
 

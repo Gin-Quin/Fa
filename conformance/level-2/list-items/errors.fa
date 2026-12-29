@@ -1,0 +1,12 @@
+type Failure = Errors { missing = String }
+function find = (name: String): Integer throws Failure =>
+	if name == "" { throw Failure.missing("name") } else { name.length }
+
+-- `try` in a block leaves the function, and drops what the list already had.
+function measure = (names: Array<String>): Array<Integer> throws Failure => [
+	-1
+	for name in names { try find(name) }
+]
+console.log(measure(["a", "bc"]) catch _ => [])                    -- prints: [-1, 1, 2]
+console.log(measure(["a", "", "c"]) catch error => [0])            -- prints: [0]
+console.log([for name in ["a", ""] { find(name) catch _ => 100 }]) -- prints: [1, 100]

@@ -1,0 +1,49 @@
+function refused = (flag: Boolean, names: Array<String>) => {
+	let broken = [
+		for name in names {
+			if name == "" { break }     -- error: E-LOOP-12
+			if name == " " { continue } -- error: E-LOOP-12
+			name
+		}
+	]
+	let outer = [
+		for name in names {
+			for letter in name { break }
+			name
+		}
+	]
+	for name in names {
+		let inner = [
+			for letter in name {
+				if letter == "a" { break } -- error: E-LOOP-12
+				letter
+			}
+		]
+	}
+}
+
+-- A block without a last expression gives no item.
+let nothing = [
+	1
+	if empty.length > 1 {
+		let two = 2 -- error: E-DECL-9
+	}
+]
+let looped: Array<Integer> = [
+	while false { 1 } -- error: E-LOOP-6
+]
+
+-- The items still have the type of the list.
+let numbers: Array<Integer> = [
+	for name in ["a"] { name } -- error: E-TYPE-1
+]
+let others: Array<Integer> = [
+	for index in 0..2 { ...["b"] } -- error: E-TYPE-1
+]
+let empty = [for name in ["a"] { if name == "b" { ...[] } }] -- error: CL001
+
+-- Only a list literal has such items.
+function value = (flag: Boolean) => {
+	let one = if flag { 1 } -- error: E-IF-1
+}
+console.log(for name in ["a"] { name }) -- error: E-LOOP-6

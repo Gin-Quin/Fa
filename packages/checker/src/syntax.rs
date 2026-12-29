@@ -318,6 +318,45 @@ pub fn is_statement(tree: &TypedSyntaxTree, mut index: usize) -> bool {
 	}
 }
 
+/// Whether an item of a list literal is code that adds items one by one: a `for`, or a
+/// condition with a branch that adds none or several.
+pub fn chooses_items(tree: &TypedSyntaxTree, mut index: usize) -> bool {
+	loop {
+		match view(tree, index) {
+			View::For(_) => return true,
+			View::If {
+				then_body,
+				else_body,
+				..
+			} => match else_body {
+				Some(_) if branch_chooses_items(tree, then_body) => return true,
+				Some(else_body) => match view(tree, else_body) {
+					View::If { .. } => index = else_body,
+					_ => return branch_chooses_items(tree, else_body),
+				},
+				None => return true,
+			},
+			View::When { branches, .. } => {
+				return (branches.iter()).any(|branch| branch_chooses_items(tree, branch.value));
+			}
+			_ => return false,
+		}
+	}
+}
+
+fn branch_chooses_items(tree: &TypedSyntaxTree, index: usize) -> bool {
+	let last = match view(tree, index) {
+		View::Block(statements) => statements.last().copied(),
+		_ => Some(index),
+	};
+	last.is_some_and(|last| spread(tree, last).is_some() || chooses_items(tree, last))
+}
+
+/// Whether the last expression of a block gives an item of a list literal.
+pub fn gives_item(tree: &TypedSyntaxTree, index: usize) -> bool {
+	chooses_items(tree, index) || !is_statement(tree, index)
+}
+
 /// The cleanup function of a `watch` block: a lambda that is its last expression.
 pub fn cleanup(tree: &TypedSyntaxTree, body: usize) -> Option<usize> {
 	match view(tree, body) {

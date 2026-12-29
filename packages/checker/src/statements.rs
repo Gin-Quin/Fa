@@ -180,6 +180,9 @@ pub fn branch_body<'tree>(
 			None => None,
 		};
 		let mut block = statements_of(checker, body, statements, wants)?;
+		if wants == Wants::Item && block.effects.completes {
+			checker.gives_item(statements, span)?;
+		}
 		if let Some(value) = &block.block.result {
 			checker.keep_fresh(body, value);
 		}
@@ -223,7 +226,11 @@ pub(crate) fn check_statements<'tree>(
 ) -> Option<BlockValue> {
 	let tail = match statements.split_last() {
 		Some((&last, leading))
-			if wants != Wants::Discard && !syntax::is_statement(checker.tree, last) =>
+			if match wants {
+				Wants::Discard => false,
+				Wants::Item => syntax::gives_item(checker.tree, last),
+				_ => !syntax::is_statement(checker.tree, last),
+			} =>
 		{
 			Some((leading, last))
 		}
@@ -373,7 +380,7 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			operator,
 			value,
 		} => assignment(checker, body, index, target, operator, value, None),
-		View::For(range) => for_statement(checker, body, range),
+		View::For(range) => for_statement(checker, body, range, Wants::Discard),
 		View::While {
 			binding,
 			condition,
@@ -450,7 +457,8 @@ fn expression_statement<'tree>(
 enum Repetition<'counter> {
 	Forever(BreakValue),
 	While(Option<Name>, usize),
-	For(&'counter Counter),
+	/// A `for` of a list literal wants the items of each round.
+	For(&'counter Counter, Wants),
 }
 
 /// The condition of a loop, if any, its body, and the join of the values of its `break`s.
@@ -500,6 +508,7 @@ fn for_statement<'tree>(
 	checker: &mut Checker<'tree>,
 	body: &mut Body<'tree>,
 	source: syntax::For,
+	wants: Wants,
 ) -> Checked {
 	body.open_scope();
 	let result = checker.count(body, &source).and_then(|iterable| {
@@ -507,9 +516,17 @@ fn for_statement<'tree>(
 			Source::Leaves(value) => return Some(value.into_statement()),
 			Source::Count(count) => count,
 		};
+		if wants == Wants::Item {
+			body.count_rounds(&count.counter);
+		}
 		let depth = body.iterations.len();
 		body.iterations.extend(count.iteration.take());
-		let pass = repeat(checker, body, &Repetition::For(&count.counter), source.body);
+		let pass = repeat(
+			checker,
+			body,
+			&Repetition::For(&count.counter, wants),
+			source.body,
+		);
 		let gives_turns = checker.gives_turns(body);
 		body.iterations.truncate(depth);
 		let (_, mut block, _) = pass?;
@@ -521,6 +538,21 @@ fn for_statement<'tree>(
 	});
 	body.close_scope();
 	result
+}
+
+/// A `for` that adds items to the list literal around it.
+pub fn for_items<'tree>(
+	checker: &mut Checker<'tree>,
+	body: &mut Body<'tree>,
+	source: syntax::For,
+	span: SourceSpan,
+) -> Option<Value> {
+	let (statement, effects) = for_statement(checker, body, source, Wants::Item)?;
+	let block = Block {
+		statements: vec![statement],
+		result: None,
+	};
+	Some(Value::new(ExpressionKind::Sequence(block), Type::Void, span).with(None, effects))
 }
 
 fn finish_count(count: Box<Count>, mut block: BlockValue) -> (Statement, Effects) {
@@ -631,7 +663,15 @@ impl Repetition<'_> {
 	fn break_value(&self) -> BreakValue {
 		match self {
 			Self::Forever(break_value) => *break_value,
+			Self::For(_, Wants::Item) => BreakValue::Unavailable,
 			_ => BreakValue::Refused,
+		}
+	}
+
+	fn wants(&self) -> Wants {
+		match self {
+			Self::For(_, wants) => *wants,
+			_ => Wants::Discard,
 		}
 	}
 
@@ -695,15 +735,18 @@ impl Repetition<'_> {
 					exit,
 				)
 			}
-			Self::For(counter) if matches!(*counter.range, Range::Stored(_)) => {
+			Self::For(counter, _) if matches!(*counter.range, Range::Stored(_)) => {
 				return Some((None, body.facts.clone()));
 			}
-			Self::For(Counter {
-				local,
-				range,
-				end: Some(end),
-				..
-			}) => {
+			Self::For(
+				Counter {
+					local,
+					range,
+					end: Some(end),
+					..
+				},
+				_,
+			) => {
 				let maximum = if range.inclusive() { 0 } else { -1 };
 				let test = Condition::at_most(body.facts.read(*local)?, *end, maximum);
 				let (enter, exit) = body.facts.outcomes(&test);
@@ -722,13 +765,16 @@ impl Repetition<'_> {
 	/// The last included value leaves the loop. Overflow stops the program, so it
 	/// contributes neither to the exit nor to the next round.
 	fn advance(&self, checker: &Checker, facts: &mut Facts, exit: &mut Facts) -> Option<()> {
-		let Self::For(Counter {
-			local,
-			code_point,
-			range,
-			end,
-			..
-		}) = self
+		let Self::For(
+			Counter {
+				local,
+				code_point,
+				range,
+				end,
+				..
+			},
+			_,
+		) = self
 		else {
 			return Some(());
 		};
@@ -804,7 +850,7 @@ fn loop_pass<'tree>(
 	let enclosing = body
 		.jumps
 		.replace(Jumps::new(repetition.break_value(), destination));
-	let block = block(checker, body, loop_body, Wants::Discard);
+	let block = block(checker, body, loop_body, repetition.wants());
 	let jumps = std::mem::replace(&mut body.jumps, enclosing)?;
 	body.rejoin(jumps.continues);
 	repetition.advance(checker, &mut body.facts, &mut exit)?;
@@ -1621,6 +1667,7 @@ fn break_statement<'tree>(
 			return None;
 		}
 		(None, _) => None,
+		(Some(_), BreakValue::Unavailable) => return None,
 	};
 	let jumps = body.jumps.as_mut()?;
 	gather(&mut jumps.breaks, body.facts.clone());
@@ -1657,6 +1704,14 @@ fn innermost_loop(
 			format!("`{keyword}` is only valid inside a loop: use `return` to leave a function"),
 			span,
 		);
+	}
+	if matches!(break_value, Some(BreakValue::Unavailable)) {
+		checker.error(
+			codes::OUTSIDE_LOOP,
+			format!("`{keyword}` can't leave the `for` of a list: choose its items with an `if`"),
+			span,
+		);
+		return None;
 	}
 	break_value
 }

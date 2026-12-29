@@ -1,0 +1,21 @@
+-- The compiler knows between which bounds the length of the list is.
+
+let known = [
+	"first"
+	for index in 0..3 { "item {index}" }
+]
+console.log(known[0], known[3]) -- prints: first item 2
+
+function pick = (flag: Boolean): String => {
+	let names = [
+		"always"
+		if flag { "sometimes" } else { ...["never", "nowhere"] }
+	]
+	names[1]
+}
+console.log(pick(true), pick(false)) -- prints: sometimes never
+
+function last = (flag: Boolean): String => {
+	let names = ["always", if flag { "sometimes" }]
+	names[1] -- error: E-ERR-3
+}

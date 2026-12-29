@@ -1,0 +1,38 @@
+-- Without an expected type, the items of every block join like those of a plain list.
+
+function mixed = (flag: Boolean) => [
+	1
+	if flag { "two" }
+	for number in [3, 5] { number > 4 }
+]
+let items: Array<Integer | String | Boolean> = mixed(true)
+console.log(items) -- prints: [1, "two", false, true]
+
+type Point = { x: Integer, y: Integer? }
+let points: Array<Point> = [
+	{ x = 1, y = none }
+	for x in 2..=3 { { x, y = x * 2 } }
+]
+console.log(points) -- prints: [{ x = 1, y = none }, { x = 2, y = 4 }, { x = 3, y = 6 }]
+
+-- The objects of two blocks can have different fields.
+function shapes = (count: Integer) => [
+	{ kind = "origin", size = 0 }
+	for index in 0..count { { kind = "point", size = index } }
+]
+for shape in shapes(2) { console.log(shape.kind, shape.size) }
+-- prints: origin 0
+-- prints: point 0
+-- prints: point 1
+
+let maybe: Array<Integer?> = [for text in ["1", "x"] { Integer.parse(text) catch _ => none }]
+console.log(maybe) -- prints: [1, none]
+
+let steps: Array<(Integer) => Integer> = [
+	(value) => value + 1
+	for factor in 2..=3 { (value) => value * factor }
+]
+console.log(steps.map((step) => step(10))) -- prints: [11, 20, 30]
+
+let bytes: Array<UInt8> = [for index in 0..3 { 250 + index }]
+console.log(bytes) -- prints: [250, 251, 252]

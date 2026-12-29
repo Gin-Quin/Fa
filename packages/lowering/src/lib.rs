@@ -1604,6 +1604,7 @@ impl<'source> Builder<'source> {
 			}
 			Object(fields) => self.record(fields),
 			Gather(_) => unreachable!("a gathered list is a call argument"),
+			Item(_) => unreachable!("the checker places the items of a list"),
 			Array(items)
 				if let Type::Table(id) = expression.value_type
 					&& !items.is_empty()

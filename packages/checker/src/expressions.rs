@@ -13,6 +13,7 @@ use crate::codes;
 use crate::entry::Role;
 use crate::generics::{MemberInput, Usage};
 use crate::intervals::Interval;
+use crate::list_items::ListItems;
 use crate::scopes::{Body, OffsetRule, ReturnRule};
 use crate::statements;
 use crate::syntax::{self, View};
@@ -564,6 +565,9 @@ impl<'tree> Checker<'tree> {
 		wants: Wants,
 	) -> Option<Value> {
 		let span = self.span(index);
+		if wants == Wants::Item && !syntax::chooses_items(self.tree, index) {
+			return self.list_item(body, index);
+		}
 		if body.return_rule == ReturnRule::Constant {
 			match syntax::view(self.tree, index) {
 				View::Arithmetic { .. } | View::Negate(_) => {
@@ -685,7 +689,7 @@ impl<'tree> Checker<'tree> {
 			View::TypedObject { type_name, members } => {
 				self.object_literal(body, Some(type_name), members, span, wants)
 			}
-			View::List(items) => self.array_literal(body, items, span, wants),
+			View::List(items) => self.array_literal(body, ListItems::Written(items), span, wants),
 			View::Tuple {
 				items,
 				is_grouped: true,
@@ -696,6 +700,9 @@ impl<'tree> Checker<'tree> {
 			View::If { .. } => self.if_expression(body, index, wants),
 			View::When { subject, branches } => {
 				self.when_expression(body, subject, branches, span, wants)
+			}
+			View::For(source) if wants == Wants::Item => {
+				statements::for_items(self, body, source, span)
 			}
 			View::Do(block) => self.do_block(body, block, span, wants),
 			View::Loop(loop_body) => {

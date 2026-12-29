@@ -6,6 +6,16 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Components in a page
+
+Rust formatting and Clippy passed · 1,068 tests passed
+
+An application can start with a component. `fa build --target=web` writes [a page and its script](javascript-output.md#39-a-page), displayed by the renderer `dom` or by the one that `package.fa` names. The files of a renderer in JavaScript are functions without a body for the checker, so the page uses the same file of the standard library as the renderers in Fa.
+
+200 random trees, changed by random events, show in Chromium the tree of a model written from the documentation.
+
+`fa check` now checks a package for the first target that it names. It checked every package for Bun, and an application for a page has nothing to display there.
+
 ### Components on a display
 
 Rust formatting and Clippy passed · 1,049 tests passed

@@ -596,8 +596,10 @@ export async function = (): Integer throws HttpError => {
 
 An application with a user interface exports a component instead of a function. The [renderer of the target](/advanced/components#starting-an-application) displays it:
 
-```fa planned
+```fa
 -- application/main.fa
+use { Text } = std.ui
+
 export component = {
 	render {
 		Text { value = "Hello, World!" }

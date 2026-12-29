@@ -52,7 +52,7 @@ type PackageConfiguration = {
 	version: String?
 	targets: Array<Target> = ["web", "bun", "native"]
 	entry: String = "application/main.fa"
-	renderer: String? -- planned
+	renderer: String?
 
 	description: String?
 	license: String?
@@ -96,7 +96,7 @@ type TestOptions = {
 
 type TargetOverride = {
 	entry: String?
-	renderer: String? -- planned
+	renderer: String?
 	build: BuildOptions?
 	develop: DevelopOptions?
 	test: TestOptions?
@@ -203,7 +203,7 @@ export = {
 | `version` | `String` | [Semantic version](https://semver.org) of the package. Required for a published library. |
 | `targets` | `Array<Target>` | Targets the application is compiled for. Defaults to `["web", "bun", "native"]`. |
 | `entry` | `String` | Entry file of the application. Defaults to `"application/main.fa"`. |
-| `renderer` | `String` | What displays an application whose entry is a component (planned). |
+| `renderer` | `String` | What displays an application whose entry is a component. |
 | `description` | `String` | Short description of a published library. |
 | `license` | `String` | License of a published library. |
 | `repository` | `String` | Where the source code of a published library lives. |
@@ -234,7 +234,7 @@ Some features exist only on some targets. Code using a feature that a selected t
 
 ### `entry`
 
-The entry file of the application, which exports the function called when the program starts (see [modules](/architecture/modules#the-entry-point)). Defaults to `application/main.fa`.
+The entry file of the application, which exports the function called when the program starts, or the component that it displays (see [modules](/architecture/modules#the-entry-point)). Defaults to `application/main.fa`.
 
 ```fa
 export = {
@@ -245,11 +245,11 @@ export = {
 
 ### `renderer`
 
-:::note
-Planned with [components](/advanced/components). The compiler refuses this field today.
-:::
+The renderer that displays an application whose entry [exports a component](/advanced/components#starting-an-application). When it is not set, each target uses [its own default](/advanced/components#choosing-a-renderer). The name is the first of these that exists:
 
-The renderer that displays an application whose entry [exports a component](/advanced/components#starting-an-application). It is `"dom"`, `"uikit"`, or the key of a dependency that provides one. When it is not set, each target uses [its own default](/advanced/components#choosing-a-renderer).
+1. a renderer of Fa: `"dom"`, and later `"uikit"`;
+2. the key of a dependency that is a renderer;
+3. a folder of `library/` that is a renderer.
 
 ```fa planned
 export = {

@@ -2,7 +2,7 @@
 
 The design record of Fa's user interfaces: what a component is, how it reaches a screen, which renderers are planned, and what stays open. The specification is [`documentation/advanced/components.md`](../documentation/advanced/components.md); this file holds the reasons, the rejected alternatives and the plan. The decisions are dated in [`decisions.md`](decisions.md).
 
-Components are implemented with the renderers written in Fa, those that display included. The renderers of a platform are not. [Implement components](tasks/Implement%20components.md) says where it stands. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when that part is designed.
+Components are implemented, with a renderer for the page and the renderers written in Fa. The renderers of the other platforms are not. [Implement components](tasks/Implement%20components.md) says where it stands. Written by the lead on 2026-12-03, from the discussion with the owner of 2026-12-02 and 2026-12-03, against the previous implementation: where a section names the analyzer or the backends, read it as an intention to restate when that part is designed.
 
 Revised on 2026-12-29 with the owner: children are [an ordinary list](#34-children-are-an-ordinary-list), an application [starts with a component](#312-an-application-starts-with-a-component), a target can have [several renderers](#313-a-renderer-is-chosen-for-each-target), the code can [render a component to a value](#314-a-component-can-be-rendered-to-a-value), and the base components are [in `std.ui`](#315-the-base-components-are-a-package-in-fa).
 
@@ -249,8 +249,8 @@ One element, or an `if` or a `when` whose branches are elements. Validated by th
 - `create()` takes nothing; every property function is then called once, in the order of the declarations. One path for the first value and for a change. Rejected: `create(properties)`, which gives two paths to write and to test.
 - A mutable property's function receives `set` as a third argument at each call.
 - `insert(element, child, before)` also moves; `remove(element, child)`; a part of a tree is built bottom-up and inserted last, removed by its root and destroyed child first.
-- `destroy` is optional. The compiler reads no JavaScript, so it is looked up when the program starts.
-- The types that cross are a closed list (booleans, numbers, strings, unions of literals, enumerations, optionals, objects and tuples and arrays of these, functions over these). A function given to the platform is not `async` and declares no `throws` nor `requires`.
+- `destroy` is optional.
+- The types that cross are a closed list (booleans, numbers, strings, unions of literals, enumerations, optionals, objects and tuples and arrays of these, functions over these). A function is a whole property: the compiler gives the platform another one in its place, which it could not do inside an object nor for the argument of a call. A function given to the platform is not `async` and declares no `throws` nor `requires`.
 - `fa develop` checks what the platform gives; `fa build` trusts it.
 - On `wasm` the same JavaScript files are used, and the loader converts the values (a table of elements, strings decoded from the memory): the conversion is derived from the contract, which is why the contract is declarative. On `native`, one C function per function of the contract (`Text_value`), called like an `@extern` function; a function crosses as a C function pointer and a context.
 
@@ -322,7 +322,7 @@ packages/std/library/
 	ui/         Text.fa      Column.fa          Paragraph.fa
 	html/       render.fa    Text.html.fa       Column.html.fa
 	plainText/  render.fa    Text.plainText.fa  Column.plainText.fa
-	dom/        dom.js       Text.dom.js        Column.dom.js
+	dom/        render.js    Text.dom.js        Column.dom.js
 ```
 
 - **`std` becomes a package like the others**, held by the `fa` binary. Its files are parsed and checked as those of a dependency, and only when a program names them. What needs the platform, like `std.time.sleep`, stays given by the compiler. A name is given by one of the two, never by both.
@@ -333,6 +333,7 @@ Details decided by the lead:
 
 - `Element` is in `std.ui`, with the components that it stands for.
 - The files of a renderer are in its own folder, since a package can't write beside `Text.fa`. Those of a primitive declared by a package are beside it. The compiler looks beside the primitive first.
+- What makes a folder a renderer is `render.fa`, or `render.js` when it is written for a page. One name for both replaces `dom.js`, whose name depended on the folder.
 - The name in `Text.pdf.fa` is the name of the package, not the key that a program gives it in `dependencies.fa`.
 - `std.html.escape` is exported: the `Chart.html.fa` of a package needs it.
 
@@ -382,10 +383,17 @@ Rejected for 2: writing `mutates` in the type of the property. A `Button` would 
 
 **Known limits.** Two functions of a component can't call each other, as in a block of a function. A literal of an element takes no spread. A block that reads and writes the place of a mutable property is an error (`REA003`) only when the compiler knows this place; otherwise its own change [does not run it again](../documentation/advanced/reactivity.md#when-watch-blocks-run). An object given to a property counts as changed each time its list is computed, [even when it is equal](tasks/Keep%20an%20element%20whose%20values%20did%20not%20change.md).
 
-**Still to come**:
+**In a page.**
 
 - **No virtual DOM**, no code for the DOM generated by the compiler, no template language.
-- **The platform files in a standalone `main.js`**: `fa build` writes one file that uses no other, and the compiler has no JavaScript parser. The names a file exports are known from the contract, so its text can be wrapped in a function that returns them.
+- **A renderer in JavaScript is a renderer in Fa whose functions have no body.** The same maps, the same keys and the same order serve both. The IR holds the text of each file, and [the JavaScript generator](javascript-output.md#39-a-page) puts it in the script.
+- **One script, without an import.** The compiler has no JavaScript parser, so a file of the platform declares each exported function at the start of a line. This makes a missing function an error of the build, and not of the page.
+- **The platform starts first**, then the module values are initialized: a system can take control before the program exists.
+- **`fa build` writes the smallest page**: a title, the script and an empty body. The renderer adds the root to it.
+- **The base components have no style of their own**, but the direction and the gap of `Row` and `Column`: those of the browser apply. Styles belong to the [vocabulary](#8-open-questions), which is not settled.
+- **Checked against a model**: 200 random trees, changed by random events, show in Chromium the tree computed from the documentation.
+
+**What a task can't do.** A task that nothing waits for can't change the values of a component, which can go away before it. A component that loads something keeps it in a module-level `state` value. [Tie a task to a component](tasks/Tie%20a%20task%20to%20a%20component.md) says what is missing.
 
 ## 6. Which renderers
 
@@ -449,7 +457,7 @@ To take:
 
 | Question | Note |
 | --- | --- |
-| The page of an application on `web` | What `fa build` writes beside `main.js`. |
+| The page of an application on `web` | `fa build` writes the smallest one. How a program adds an icon, a style or a font is open. |
 | A reference to an element | For what a property or an event can't say. |
 | The choice of a renderer at run time | Left out of the first version. |
 | The vocabulary itself | Which primitives, which properties; "author, then platform, then default". |

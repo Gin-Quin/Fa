@@ -79,7 +79,7 @@ An engine depends on `fa-ir`, on helpers that know nothing of the language, and 
 | After 4 | [Incremental builds](incremental-compilation.md) in one process, checked against clean builds | [Complete](tasks/Reuse%20compilation%20results%20across%20edits.md) |
 | 5 | Tasks and cancellation | [Runs on every engine](tasks/Implement%20language%20level%205.md) |
 | 6 | Reactivity | [Runs on every engine](tasks/Implement%20language%20level%206.md) |
-| 6 | Components | [Rendered to a value and displayed by a renderer in Fa](tasks/Implement%20components.md) on every engine. The DOM remains. |
+| 6 | Components | [Runs on every engine](tasks/Implement%20components.md), and in a page |
 | 7 | Pools, relations, columnars, foreign code, workers, channels, locks, parallel loops, compile-time evaluation | [Backlog](tasks/Implement%20language%20level%207.md) |
 | After 4 | [Clean builds on every core](incremental-compilation.md#a-clean-build-in-parts) | Complete |
 | After 7 | Peak memory, throughput and generated code optimizations | Planned |

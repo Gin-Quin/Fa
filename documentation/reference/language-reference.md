@@ -592,7 +592,7 @@ See [reactivity](/advanced/reactivity).
 
 ## Components
 
-Components work with the renderers written in Fa. A component as an entry point and the renderers of a platform are not implemented yet.
+Components are displayed in a page by the `web` target, and on every target by a renderer written in Fa. The renderers of the other platforms are not implemented yet.
 
 ```fa
 component Counter = {
@@ -625,7 +625,7 @@ component Counter = {
 - A `mount` block runs once the component is on the display, a child's before its parent's, and can end with a cleanup function, which runs before the elements are removed.
 - An application whose entry exports a component is displayed by the renderer of its target: `dom` on `web`, or the one named by `renderer` in `package.fa`.
 - The base components and the type `Element` are in `std.ui`. `std.html.render(element)` and `std.plainText.render(element)` give a `String`, on every target.
-- A component without `render` is a primitive. Each renderer implements it in one file: in the language of the platform to display (`Text.dom.js`, which exports `create`, one function per property, `insert` and `remove` for children, and optionally `destroy`), or in Fa to give a value (`Text.html.fa`, which exports a function). The function of `render.fa`, in the folder of such a renderer, gives `@render(element)`. A renderer that displays can also be written in Fa: `render.fa` calls `@display(element, show)`, and the file of a primitive exports a namespace of these functions, which receive the number of the element first.
+- A component without `render` is a primitive. Each renderer implements it in one file: in the language of the platform to display (`Text.dom.js`, beside the primitive or the `render.js` of the renderer, which exports `create`, one function per property, `insert` and `remove` for children, and optionally `destroy`), or in Fa to give a value (`Text.html.fa`, which exports a function). The function of `render.fa`, in the folder of such a renderer, gives `@render(element)`. A renderer that displays can also be written in Fa: `render.fa` calls `@display(element, show)`, and the file of a primitive exports a namespace of these functions, which receive the number of the element first.
 
 See [components](/advanced/components).
 
@@ -786,7 +786,7 @@ use greet = library.greet
 - Module-level values are initialized in dependency order, and destroyed in reverse order at exit; a cycle between their initializers is an error. Statements other than declarations are only allowed at the top of standalone files and scripts.
 - `#name` members are private.
 - `*.worker.fa` and `*.foreign.fa` files are named by the part before their suffix. Test files (`*.test.fa`) never introduce names.
-- `application/main.fa` exports the entry function. It may be `async`, take `arguments: Array<String>` (empty on `web`; `arguments.get(0)` is the first argument) and return an exit code (`Integer`, ignored on `web`); its errors are declared with `throws`, its other effects are inferred. It can export a [component](/advanced/components#starting-an-application) instead (planned). The top level of a standalone file or a script sees the same implicit `arguments`.
+- `application/main.fa` exports the entry function. It may be `async`, take `arguments: Array<String>` (empty on `web`; `arguments.get(0)` is the first argument) and return an exit code (`Integer`, ignored on `web`); its errors are declared with `throws`, its other effects are inferred. It can export a [component](/advanced/components#starting-an-application) instead. The top level of a standalone file or a script sees the same implicit `arguments`.
 - A `mutable` member of an exported namespace can be read by every file but written only by its own file. `state`, `derived` and `static` values can't be exported, and `state` and `derived` values can't be declared in a namespace. A generic export is written `export type<First, Second> = ...` or `export function = <Item>(...) => ...`.
 - `(group)` folders can appear at any level: their contents merge into the parent folder. See [name lookup](/architecture/modules#name-lookup) and the [prelude](/architecture/modules#prelude).
 

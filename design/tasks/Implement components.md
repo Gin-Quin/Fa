@@ -1,5 +1,5 @@
 ---
-status: todo
+status: done
 priority: P1
 milestone: alpha
 area: Compiler
@@ -27,7 +27,8 @@ Implement [components](../../documentation/advanced/components.md) on the [react
 3. **Updates**: live properties, `mutable property`, `mount`, and the parts of a tree that appear, move and go away. A renderer that prints each operation shows a missing update and a useless one.
    Complete on the three engines, in the [display project](../../conformance/modules/level-6/display/). The [design](../components.md#5-implementation) says how an instance lives on a display.
 4. **The DOM**: the `web` target, an entry that exports a component, the `renderer` field and the files of the primitives.
+   Complete. The [driver tests](../../packages/driver/tests/page.rs) run pages with a small document, and random pages show in Chromium what their model says.
 
-Left for later: the `ios` target and UIKit, the other native renderers, the takeover of a page already rendered, hot reloading, several windows, and a `for` over a `Pool` (level 7). [A row given to a mutable property](Give%20a%20row%20of%20a%20collection%20to%20a%20mutable%20property.md) and [an equal object given again](Keep%20an%20element%20whose%20values%20did%20not%20change.md) have notes of their own.
+Left for later: the `ios` target and UIKit, the other native renderers, the takeover of a page already rendered, hot reloading, several windows, and a `for` over a `Pool` (level 7). [A task tied to a component](Tie%20a%20task%20to%20a%20component.md) and [the blocking calls of a page](Refuse%20a%20blocking%20wait%20in%20a%20page.md) have notes of their own. [A row given to a mutable property](Give%20a%20row%20of%20a%20collection%20to%20a%20mutable%20property.md) and [an equal object given again](Keep%20an%20element%20whose%20values%20did%20not%20change.md) have notes of their own.
 
 Follow the [level rules](../compiler-architecture.md#rules-of-the-rebuild) and [review legacy cases](../../conformance/README.md#admitting-a-legacy-program) before admitting them.

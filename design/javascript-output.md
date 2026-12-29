@@ -472,7 +472,7 @@ $run(main);
 
 **`defer_drain` is `yield* $join()`** in the [`finally` of the entry](../packages/codegen-js/tests/programs/detached.js). This block also gets a `catch` that calls `$limit`: a limit reached by the entry ends the program before the detached tasks go on.
 
-**A [blocking call](../packages/codegen-js/tests/programs/blocking.js) runs the generator with one `next()`.** Nothing yields while `$tasks.blocking` is above zero. `$pause` keeps the thread with `Atomics.wait`, which browsers refuse on their main thread.
+**A [blocking call](../packages/codegen-js/tests/programs/blocking.js) runs the generator with one `next()`.** Nothing yields while `$tasks.blocking` is above zero. `$pause` keeps the thread with `Atomics.wait`, which browsers refuse on their main thread, so it stops a page with a message.
 
 **`$forward` has a second text in a module with tasks.** It also guards the generator that a call gives, since its failure comes later than the call.
 
@@ -499,6 +499,35 @@ count = 2;
 **With tasks, a run stands in the chain of `$tasks.current`.** It looks like a task that has ended, whose starter is the task that declared the observer: the tasks that it starts and the cancellations follow. `$run` calls `$flush` after each turn, and `$detach` tells the current run about its task.
 
 **`defer_drain` is `$flush()`** in an entry that is not async, and `$join` starts with it in the others.
+
+### 3.9 A page
+
+For the target `web`, the generator writes [a script](../packages/codegen-js/src/page.rs) instead of a module. It is a classic script, so a page opened from a file runs it too.
+
+```js
+"use strict";
+{
+	const process = { … };
+	// dom/Text.dom.js
+	const $file0 = (() => { …; return { create, value, fontWeight }; })();
+	const $elements = new Map();
+	{
+		// the functions and the runtime of the program
+		let $close;
+		$file1.start(() => {
+			$close = $run(main);
+		}, () => $close?.());
+	}
+}
+```
+
+**The files of the renderer stand outside the block of the program.** A function named `document` in the program then hides nothing from them. Each file is in a function of its own, so two files can use the same names. `export` is removed from the start of its lines, and the checker has read the exported names.
+
+**A function of the platform changes numbers into elements.** The program knows an element by the number of its instance, and `$elements` holds the element of each number. `create` adds it and `destroy` removes it, also when the file has no `destroy`.
+
+**An event is a task.** `$event` puts it in the queue of the ready tasks, then gives the turns until nothing is ready, so the display is up to date when the event returns. An event that comes during a turn only waits in the queue. `$received` copies the arrays and the objects of the page, and gives `undefined` for `null`.
+
+**`$run` never reports a deadlock in a page**, because an event can come. It gives the function that closes the program, which cancels the entry. After a stop, the loop no longer gives any turn: the error is in the console of the browser, and the display stays as it was.
 
 ## 4. Presentation
 
@@ -566,6 +595,7 @@ A different root or prefix, a different absent value or a copy such as `{...user
 | Presentation off | The same runs with the direct translation only: both forms behave the same |
 | Limits (`tests/limits.rs`) | The conditions for the `try` around the entry, the rethrow of other errors by `$limit`, the folds and merges bounded in depth, and console calls of 256 arguments or with every byte of a string |
 | Tasks (`tests/tasks.rs`) | Async tests, the limits of the host in a later turn, the names that the runtime reads, and a timer that rings early |
+| Pages ([driver](../packages/driver/tests/page.rs)) | Applications that run with a small document written for the tests: events, sleeps, the order of the start, a stop |
 | Refusals (`tests/refusals.rs`) | Native integer ranges and enumeration members outside `Int53`, and exact wide constants |
 
 The [level 2 IR programs](../conformance/ir/level-2/) exercise the operations directly. The driver also runs [Fa programs](../conformance/level-2/) through the interpreter and both JavaScript styles.

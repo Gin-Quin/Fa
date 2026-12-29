@@ -125,7 +125,7 @@ The target list specifies which outputs an application can request.
 
 | Target | Output |
 |---|---|
-| `web` | JavaScript for the browser |
+| `web` | a page for the browser, with its script |
 | `bun` | JavaScript for the server, running on [Bun](https://bun.sh) (the default server runtime) |
 | `node` | JavaScript for the server, running on [Node.js](https://nodejs.org) |
 | `native` | a native binary for the machine running the compiler |
@@ -135,7 +135,7 @@ The target list specifies which outputs an application can request.
 
 On `web`, `arguments` is empty: a browser page has no command-line arguments. A page also cannot report a deadlock when its event loop becomes idle, because it has no process-exit hook. Tests that require command-line arguments or a deadlock report do not apply to this target.
 
-The default list is `["web", "bun", "native"]`. The current CLI builds the Bun output, or the native one with `--target=native`.
+The default list is `["web", "bun", "native"]`. The current CLI builds the Bun output, the page with `--target=web`, or the native output with `--target=native`. It checks a package for the first of its targets among these three.
 
 ### Cross-compilation
 

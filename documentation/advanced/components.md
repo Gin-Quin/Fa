@@ -31,7 +31,7 @@ A component is not tied to an environment. It describes elements, and a [rendere
 The base components are in [`std.ui`](#the-base-components). Most examples of this page leave out the `use` line.
 
 :::caution
-Displaying a component in a page or natively is not implemented yet: a component as an entry point, the `renderer` field, and the primitives written in the language of a platform. The rest of this page works on every target, with a renderer [written in Fa](#displaying-with-a-renderer-in-fa).
+The platform of the `web` target is a page. The other platforms, `ios` and the windows of a computer, have no renderer yet. Everything but the display in a page works on every target, with a renderer [written in Fa](#displaying-with-a-renderer-in-fa).
 :::
 
 ## The body of a component
@@ -447,7 +447,7 @@ What a `mount` block reads is not followed: it runs once. It can change what the
 
 An application with a user interface has a component as its [entry point](/architecture/modules#the-entry-point), instead of a function:
 
-```fa planned
+```fa
 -- application/main.fa
 use { Button, Column, Text } = std.ui
 
@@ -463,16 +463,44 @@ export component = {
 }
 ```
 
-The root can declare `property arguments: Array<String>`, to receive the command-line arguments as an entry function does. Its other properties need a default, since nothing gives them.
+```bash
+fa build --target=web  # <-- write build/web/index.html and its script
+```
+
+The root can declare `property arguments: Array<String>`, to receive the command-line arguments as an entry function does. A page has none. Its other properties need a default, since nothing gives them.
 
 The [renderer of the target](#choosing-a-renderer) displays the root: in the page, in a window or on the screen. The program starts in this order:
 
-1. The module-level values are initialized.
-2. The renderer starts the platform.
-3. When the display is ready, the instance of the root is created, then displayed.
+1. The renderer starts the platform.
+2. When the display is ready, the module-level values are initialized.
+3. The instance of the root is created, then displayed.
 4. The `mount` blocks run.
 
-When the application closes, the cleanups of the `mount` blocks run, the instances are destroyed, then the module-level values.
+When the application closes, the cleanups of the `mount` blocks run, the instances are destroyed, then the module-level values. A page closes when the person leaves it. If the browser keeps it to show it again, the program goes on as it was.
+
+A component can't start a task that changes its own values: the task could still run once the component is gone. Keep what a task changes in a module-level `state` value:
+
+```fa
+use { Button } = std.ui
+use { sleep } = std.time
+
+state seconds = 0
+
+async function count = () mutates seconds => {
+	while seconds < 60 {
+		await sleep(1000)
+		seconds += 1
+	}
+}
+
+export component = {
+	mount { start count() }
+
+	render {
+		Button { text = "{seconds} s", onClick = () => seconds = 0 }
+	}
+}
+```
 
 ## Rendering to a value
 
@@ -565,12 +593,12 @@ The file that implements a primitive has the name of the primitive, then the nam
 | Folder or package | Its files |
 | --- | --- |
 | `html`, in `std` | `render.fa`, `Text.html.fa`, `Column.html.fa` |
-| `dom`, in `std` | `dom.js`, `Text.dom.js`, `Column.dom.js` |
+| `dom`, in `std` | `render.js`, `Text.dom.js`, `Column.dom.js` |
 | the package `pdf` | `render.fa`, `Text.pdf.fa`, `Column.pdf.fa` |
 
 A renderer that gives a value is called the same way wherever it comes from: `html.render(mail)`, or `deps.pdf.render(mail)`.
 
-A folder of a package can be a renderer too: what makes one is its `render.fa`.
+A folder of a package can be a renderer too: what makes one is its `render.fa`, or its `render.js` when it is written in JavaScript.
 
 A package can declare other primitives, and implements them beside their declaration: `Chart.fa`, `Chart.dom.js` and `Chart.html.fa`. The compiler looks for a file beside the primitive, then in the renderer. Fa code can't name these files: only their renderer calls them. Each primitive that a program uses needs a file for each renderer of this program. A missing file is an error when the program is built.
 
@@ -590,7 +618,7 @@ The spaces are those of the strings: nothing is added between two parts.
 
 ### Choosing a renderer
 
-Each target with a display has a renderer by default. The [`renderer`](/architecture/configuration#renderer) field of `package.fa` chooses another one, given by Fa or by a dependency:
+Each target with a display has a renderer by default. The [`renderer`](/architecture/configuration#renderer) field of `package.fa` chooses another one, given by Fa, by a dependency or by a folder of `library/`:
 
 | Target | Default | What it is |
 | --- | --- | --- |
@@ -654,7 +682,7 @@ export const fontWeight = (span, fontWeight) => {
 
 The element of the platform never becomes a Fa value. What a component needs from the platform goes through a property (`focused = true`) or through a function it gives (`onResize = …`).
 
-The renderer itself has two functions, in a file of its own:
+The renderer itself has two functions, in its `render.js`:
 
 | Function | Role |
 | --- | --- |
@@ -662,12 +690,31 @@ The renderer itself has two functions, in a file of its own:
 | `display(element)` | puts the element of the root on the display |
 
 ```js
-// dom.js
-export const start = (open) => open();
-export const display = (element) => document.body.append(element);
+// render.js
+let shown;
+
+export const start = (open, close) => {
+	addEventListener("pagehide", (event) => {
+		if (!event.persisted) close();
+	});
+	open();
+};
+
+export const display = (element) => {
+	if (shown) shown.replaceWith(element);
+	else document.body.append(element);
+	shown = element;
+};
 ```
 
-The platform can keep control after `start`, as iOS does: the program only runs when the platform calls it.
+`display` is called again when the element of the root changes. The platform can keep control after `start`, as iOS does: the program only runs when the platform calls it.
+
+The compiler puts these files in the script of the program. It reads the names that they export, and nothing else:
+
+- An exported function is declared at the start of a line, by `export const name = …` or `export function name`.
+- A file imports nothing, and has no `export default` nor `export { … }`.
+- What a file declares without `export` stays its own.
+- A property that needs a function here can't have the name of a keyword of JavaScript, such as `class`.
 
 ### The functions of a primitive
 
@@ -712,16 +759,17 @@ A property of a primitive has one of these types. The file receives the value as
 | `T?` | the value, or `undefined` for `none` |
 | an object or a tuple of these types | an object with the same fields; an array |
 | an `Array` of these types | an array |
-| a function whose parameters and result have these types | a function |
+| a function whose parameters and result have these types, or an optional one | a function |
 | `Array` of an element type | only for `children`, through `insert` and `remove` |
 
-Any other type is an error at the declaration of the primitive.
+Any other type is an error at the declaration of the primitive. A function can't be a part of an object or of an array, nor a parameter of another function.
 
 - A value given to a function of the file is valid during the call: the file copies an array or an object it keeps.
 - A function is given once, and stays valid until `destroy`: calling it always runs the function that the property holds at this moment. An optional one is given again when it becomes `none` or stops being it. A call after `destroy` does nothing.
 - A function property of a primitive can't be `async`, and can't declare `throws` nor `requires`: the platform could neither wait for it, handle its errors, nor provide what it needs.
-- The platform calls a function with arguments of the types of its parameters; a `null` is read as `none`. The call is a [callback called by the platform](/advanced/reactivity#when-watch-blocks-run): the pending `watch` blocks run when it returns.
-- `fa develop` checks the values that the platform gives (the arguments of a function, the value given to `set`), and stops the program with the name of the primitive and of the property when one has the wrong type. `fa build` trusts them.
+- The platform calls a function with arguments of the types of its parameters; a `null` is read as `none`. The arguments are copied, so the platform can change its own later. The call is a [callback called by the platform](/advanced/reactivity#when-watch-blocks-run): the pending `watch` blocks run before it returns, and the display is up to date.
+- A call made while the program runs, such as an event that `remove` causes, waits until the display is up to date. A function that gives a result is called at once.
+- `fa develop` (planned) checks the values that the platform gives (the arguments of a function, the value given to `set`), and stops the program with the name of the primitive and of the property when one has the wrong type. `fa build` trusts them.
 
 A primitive with a mutable property receives the function that writes it:
 
@@ -743,7 +791,9 @@ export const text = (input, text, set) => {
 	input.oninput = () => set(input.value);
 };
 export const onSubmit = (input, onSubmit) => {
-	input.onchange = () => onSubmit();
+	input.onkeydown = (event) => {
+		if (event.key === "Enter" && !event.isComposing) onSubmit();
+	};
 };
 ```
 
@@ -813,6 +863,10 @@ let display = start trace.render(Page {})
 
 ### Native targets
 
+:::note
+Planned: no native renderer is written yet, except in Fa.
+:::
+
 The contract is the same on every target; only the language of the implementation changes.
 
 - **`wasm`**: the program is loaded by JavaScript, and uses the same files as `web` (`Text.dom.js`). The loader converts the values between the memory of the program and JavaScript.
@@ -830,7 +884,7 @@ A property whose type has no C type (an object that is not a [`CStruct`](/advanc
 :::implementation
 ## Implementation details
 
-The [design record](../../design/components.md#5-implementation) holds the reasons. The points marked *planned* need a platform.
+The [design record](../../design/components.md#5-implementation) holds the reasons. The points marked *planned* need another platform.
 
 - **Lowering**: the checker and the lowering turn a component into the existing forms, so the engines learn no concept. An instance is a call: a function whose locals are what the component declares. Rendered to a value, its result is what the renderer makes of its tree. On a display, the same body is a task, which waits until the instance goes away.
 - **Order**: the declarations run in the order of the source. A function is declared just before the first statement that needs it, so it can be named above its declaration.
@@ -841,7 +895,7 @@ The [design record](../../design/components.md#5-implementation) holds the reaso
 - **Composite components** disappear at compile time: only the primitives reach the renderer, through static calls to the functions of their file. A component has one function for each renderer that the program calls.
 - **Instances on a display** have a number. [`Element.display.fa`](../../packages/std/library/ui/Element.display.fa), in the standard library, holds their tasks, their children and the order of their elements. It moves as few elements as possible.
 - **A list of elements** is one `watch` block, which computes the list again when what it reads changes. Each element has a key: the place in the source that wrote it, after the position, the key or the value of each round of a `for` around it. The instances of the keys that stay are kept, and receive the new element. No tree is compared, and a component below the list runs again only for a property that changed.
-- **JavaScript** (*planned*): the file of a primitive is a module, imported by the modules that use the primitive. In the standalone `main.js`, its text is wrapped in a function that returns its functions: their names are known from the contract, and the compiler reads no JavaScript. `destroy` is looked up when the program starts.
+- **JavaScript**: the script of a page holds the text of each file that the program uses, in a function that returns the exported ones. The compiler has no JavaScript parser: it reads the lines that begin with `export` or `import`. The elements of the page are in a map, by the number of their instance. An event starts a task, and gives the turns of the program until nothing is ready.
 - **WebAssembly** (*planned*): the loader keeps a table of the elements of the platform, and the program holds their indices. It decodes the strings from the memory of the program, and wraps each function given to the platform so that it calls back into the program.
 - **Native** (*planned*): one typed C symbol per function of the contract. No dynamic value crosses the boundary. A function given to the platform is a generated function without captures, and its context.
 :::

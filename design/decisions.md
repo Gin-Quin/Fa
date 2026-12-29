@@ -472,13 +472,21 @@ An element is written like an object, and its children like a list, in a propert
 
 ### Choose what a component becomes
 
-Owner and lead, 2026-12-29. Planned feature.
+Owner and lead, 2026-12-29.
 
 An application whose entry exports a component is displayed by the renderer of its target, and `package.fa` can name another one. The choice is made when the program is built, so the calls stay static. On iOS, UIKit is the default: its objects are created and changed like those of the DOM, where SwiftUI would follow the changes a second time.
 
 A renderer implements every primitive of the vocabulary, with the closest equivalent when it has no exact one. A component written with it then works everywhere.
 
 The code can also render a component to a value, such as the HTML of an email. Such a renderer is written in Fa, so it works on every target. See [the two kinds of renderers](components.md#314-a-component-can-be-rendered-to-a-value).
+
+### Put the files of a renderer in the script of the page
+
+Lead, 2026-12-29.
+
+`fa build --target=web` writes one page and one script. The functions of `Text.dom.js` are in it, in a scope of their own, and the program calls them by their names. The compiler reads only the names that a file exports, at the start of its lines, so it needs no JavaScript parser and still refuses a file that lacks a function.
+
+An event of the page runs as a task, until nothing is ready. The person then never sees half of a change, and two events never mix.
 
 ### Write the base components as a package
 

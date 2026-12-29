@@ -2108,6 +2108,8 @@ The [component design](components.md#5-implementation) says why. The checker wri
 | A [mutable property](../packages/checker/src/components/mutable.rs), inside | A `derived` value, and a function of the element that writes the place |
 | A `mount` block | A call after a turn, then a `watch` block that reads nothing and holds the cleanup function |
 | `@render(element)` | A call of the function that creates the instance |
+| A file for the platform | [A function without a body](../packages/checker/src/components/platform.rs) for each one that the program calls. It holds the text of the file and the names that it exports, for the engine. |
+| An entry that exports a component | An element without written properties, given to `run` of the library with the function that displays an element, or to the function of a `render.fa` |
 | A [primitive](../packages/checker/src/components/primitives.rs) | A call of the exported function of its file, with the element and the rendered children |
 
 A component also has a function for no renderer, which checks its body once. The program keeps it, since the lowering reports the errors of ownership.
@@ -2122,7 +2124,7 @@ A component also has a function for no renderer, which checks its body once. The
 
 **The keys of a list of elements.** Each literal of an element holds a key, which names its place in the source. A `for` puts the position of the round, or the key or the value of the item, before the keys of its elements, those of a spread included. The library adds a number to tell equal keys apart, so an element that is placed twice, or made by a function called twice, gives two instances.
 
-**A display in the memory of a session.** The checked code of a component depends on whether the program displays it, so [the settings of the memory](../packages/checker/src/memory.rs) say which `render.fa` files write `@render` or `@display`.
+**A display in the memory of a session.** The checked code of a component depends on whether the program displays it, so [the settings of the memory](../packages/checker/src/memory.rs) say which `render.fa` files write `@render` or `@display`, and whether the entry exports a component. The whole text of a file for the platform belongs to its interface.
 
 **Pure properties.** The code of a property, and a function given for a property that gives a value, only compute (`CMP003`). The check follows the calls, as for a derived value. Nothing provides a value to them: they [can't use `requires`](../conformance/level-6/components/requirements-errors.fa) (`REQ007`), nor can the body of a component (`REQ001`).
 
@@ -2134,3 +2136,4 @@ A component also has a function for no renderer, which checks its body once. The
 | `CMP004` | A primitive without a file for a renderer of the program |
 | `CMP005` | A renderer or a file of it without the expected shape, two renderers with one name, a second renderer that displays, or `@render` or `@display` elsewhere |
 | `CMP006` | A property that a primitive can't have, or a default for a mutable one |
+| `CMP007` | An application that exports a component, and no renderer of the target or of the configuration to display it |

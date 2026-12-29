@@ -130,6 +130,10 @@ error: `fetchData` cannot be called blocking on target `web`
 
 The last row means that on JavaScript and WebAssembly, a blocking call can't wait for a channel, a mutex or a worker: only native threads can wait without stopping every other task.
 
+:::note
+The compiler does not refuse these calls yet. On `web`, the page stops with a message when a blocking call has to wait.
+:::
+
 Whether a function can be called blocking on a target is part of its **interface**: the compiler infers it from the function's body, shows it in the function's documentation, and a library that removes it from a function makes a [breaking change](/guides/deploy-a-library#version-it).
 
 ## Tasks

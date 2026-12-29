@@ -7,7 +7,7 @@ use core::cmp::Ordering;
 use core::ptr::NonNull;
 use core::slice;
 
-use crate::memory::{Owners, allocate, give_back, share, size_with_header};
+use crate::memory::{ALIGNMENT, Owners, allocate, fa_resize, give_back, share, size_with_header};
 
 /// What stands before the bytes. A constant of the program has the same form.
 #[repr(C)]
@@ -48,6 +48,15 @@ pub(crate) unsafe fn is_ascii(text: Text) -> bool {
 	unsafe { (*text).units == (*text).bytes }
 }
 
+/// The size of the block of a string with this many bytes. It leaves some room after the bytes,
+/// so that a string made of many small parts seldom moves. The room is a fourth of the block at
+/// most, and nothing has to keep its size: the length gives it.
+fn block_size(bytes: usize) -> usize {
+	let size = size_with_header(size_of::<Header>(), bytes);
+	let step = (size.next_power_of_two() / 8).max(ALIGNMENT);
+	size.next_multiple_of(step)
+}
+
 /// A new string holding these parts, one after the other.
 pub(crate) fn join(parts: [&[u8]; 2]) -> Text {
 	join_counted(parts, parts.map(units).iter().sum())
@@ -62,7 +71,7 @@ fn join_counted([left, right]: [&[u8]; 2], units: usize) -> Text {
 		None => (left, &[][..], right),
 	};
 	let length = size_with_header(left.len(), middle.len() + right.len());
-	let block = allocate(size_with_header(size_of::<Header>(), length));
+	let block = allocate(block_size(length));
 	let text: NonNull<Header> = block.cast();
 	// SAFETY: the block has room for the header, then for the three parts.
 	unsafe {
@@ -186,6 +195,39 @@ pub unsafe extern "C" fn fa_text_concatenate(left: Text, right: Text) -> Text {
 	unsafe { join_counted([bytes(left), bytes(right)], length(left) + length(right)) }
 }
 
+/// Adds a string at the end of the one in a slot, in the same block when nothing else shares it.
+///
+/// # Safety
+/// `slot` holds a string, and `right` is the string of a live slot, which can be the same.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fa_text_append(slot: *mut Text, right: Text) {
+	// SAFETY: the caller lends both strings and the slot. A block with one owner belongs to the
+	// slot, and `block_size` tells the room that it has.
+	unsafe {
+		let left = *slot;
+		let units = length(left) + length(right);
+		let (old, added) = (bytes(left).len(), bytes(right).len());
+		if (*left).owners != Owners::ONE || surrogate_halves(bytes(left), bytes(right)).is_some() {
+			*slot = join_counted([bytes(left), bytes(right)], units);
+			give_back(left);
+			return;
+		}
+		let size = block_size(size_with_header(old, added));
+		let block: Text = match size == block_size(old) {
+			true => left,
+			false => fa_resize(left.cast(), size).cast(),
+		};
+		let source = if right == left { block } else { right };
+		let start: *mut u8 = block.add(1).cast();
+		start
+			.add(old)
+			.copy_from_nonoverlapping(source.add(1).cast(), added);
+		(*block).bytes = old + added;
+		(*block).units = units;
+		*slot = block;
+	}
+}
+
 /// # Safety
 /// Both are strings of live slots.
 #[unsafe(no_mangle)]
@@ -290,6 +332,40 @@ mod tests {
 					"{left:x?} {right:x?}"
 				);
 			}
+		}
+	}
+
+	#[test]
+	fn adding_at_the_end_gives_what_joining_gives() {
+		let mut expected = Vec::new();
+		let mut slot = join([b"", b""]);
+		// SAFETY: the slot holds the string, and each copy is released once.
+		unsafe {
+			for round in 0..300 {
+				let shared = fa_text_copy(slot);
+				let part = [UNITS[round % 12], UNITS[round / 12 % 12]];
+				let part = join([&encode(&part[..1]), &encode(&part[1..])]);
+				let whole = join([bytes(shared), bytes(part)]);
+				if round % 3 == 0 {
+					// The block then has one owner, and the string can grow in place.
+					fa_text_release(shared);
+				}
+				fa_text_append(&mut slot, part);
+				expected.extend([round % 12, round / 12 % 12].map(|unit| UNITS[unit]));
+				assert_eq!(bytes(slot), bytes(whole));
+				assert_eq!(length(slot), expected.len());
+				if round % 3 != 0 {
+					assert_eq!(length(shared), expected.len() - 2);
+					fa_text_release(shared);
+				}
+				fa_text_release(part);
+				fa_text_release(whole);
+			}
+			assert_eq!(bytes(slot), encode(&expected));
+			let itself = slot;
+			fa_text_append(&mut slot, itself);
+			assert_eq!(length(slot), 2 * expected.len());
+			fa_text_release(slot);
 		}
 	}
 

@@ -13,34 +13,18 @@ declare void @fa_print_literal(ptr, i64) nounwind
 declare void @fa_print_quoted_text(ptr) nounwind
 declare void @fa_print_text(ptr) nounwind
 declare void @fa_release(ptr) nounwind
-declare ptr @fa_text_concatenate(ptr, ptr) nounwind
+declare void @fa_text_append(ptr, ptr) nounwind
 declare ptr @fa_text_copy(ptr) nounwind
 declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
 define hidden void @"fa.mark"(ptr %.argument0) #0 {
-	%".1" = alloca ptr, align 8
-	%".9" = alloca ptr, align 8
-	%.2 = load ptr, ptr %.argument0
-	%.3 = getelementptr inbounds { ptr }, ptr %.2, i64 0
-	%.4 = load ptr, ptr %.3
-	%.5 = call ptr @fa_text_concatenate(ptr %.4, ptr @.0)
-	store ptr %.5, ptr %".1"
-	%.6 = load ptr, ptr %.argument0
-	%.7 = getelementptr inbounds { ptr }, ptr %.6, i64 0
-	%.8 = load ptr, ptr %.7
-	call void @fa_text_release(ptr %.8)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.7, ptr %".1", i64 8, i1 false)
-	%.10 = load ptr, ptr %.argument0
-	%.11 = getelementptr inbounds { ptr }, ptr %.10, i64 1
-	%.12 = load ptr, ptr %.11
-	%.13 = call ptr @fa_text_concatenate(ptr %.12, ptr @.0)
-	store ptr %.13, ptr %".9"
-	%.14 = load ptr, ptr %.argument0
-	%.15 = getelementptr inbounds { ptr }, ptr %.14, i64 1
-	%.16 = load ptr, ptr %.15
-	call void @fa_text_release(ptr %.16)
-	call void @llvm.memcpy.p0.p0.i64(ptr %.15, ptr %".9", i64 8, i1 false)
+	%.1 = load ptr, ptr %.argument0
+	%.2 = getelementptr inbounds { ptr }, ptr %.1, i64 0
+	call void @fa_text_append(ptr %.2, ptr @.0)
+	%.3 = load ptr, ptr %.argument0
+	%.4 = getelementptr inbounds { ptr }, ptr %.3, i64 1
+	call void @fa_text_append(ptr %.4, ptr @.0)
 	ret void
 }
 

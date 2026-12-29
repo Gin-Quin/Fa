@@ -29,6 +29,7 @@ pub unsafe extern "C" fn fa_release(block: *mut u8) {
 	if block.is_null() {
 		return;
 	}
+	crate::strings::forget_cursor(block);
 	#[cfg(feature = "checked")]
 	checked::released(block);
 	// SAFETY: the caller owns the block.
@@ -44,6 +45,7 @@ pub unsafe extern "C" fn fa_resize(block: *mut u8, size: usize) -> *mut u8 {
 	if block.is_null() {
 		return fa_allocate(size);
 	}
+	crate::strings::forget_cursor(block);
 	// The program has to forget the old address, even when the block could stay there.
 	#[cfg(feature = "checked")]
 	// SAFETY: the caller owns the block and forgets it.

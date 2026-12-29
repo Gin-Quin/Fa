@@ -4,10 +4,12 @@
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use core::mem::MaybeUninit;
+use core::ptr::null_mut;
 use core::str;
 
 use fa_operations::text::{self, code_points, is_space};
 
+use crate::Global;
 use crate::arrays::Array;
 use crate::memory::size_with_header;
 use crate::output::replace_surrogates;
@@ -53,16 +55,89 @@ fn strings<'a>(parts: impl Iterator<Item = &'a [u8]>) -> Array {
 	Array::of(&parts.map(string).collect::<Vec<_>>())
 }
 
-/// The code units from a position. That of an ASCII string is a byte offset. Another string is
-/// read from its start.
+/// A character in a string: its position, and the offset of its first byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cursor {
+	text: Text,
+	position: usize,
+	offset: usize,
+}
+
+impl Cursor {
+	const fn start(text: Text) -> Self {
+		Self {
+			text,
+			position: 0,
+			offset: 0,
+		}
+	}
+
+	/// The character that holds the code unit at `position`, which is not before this one.
+	fn move_to(&mut self, bytes: &[u8], position: usize) {
+		while let Some(&byte) = bytes.get(self.offset) {
+			let (size, count) = match byte {
+				0..0x80 => (1, 1),
+				0x80..0xe0 => (2, 1),
+				0xe0..0xf0 => (3, 1),
+				_ => (4, 2),
+			};
+			if self.position + count > position {
+				return;
+			}
+			self.position += count;
+			self.offset += size;
+		}
+	}
+}
+
+/// The last character found in a string that is not ASCII. A loop over the characters of a string
+/// thus never counts them again from its start.
+#[cfg(not(test))]
+static CURSOR: Global<Cursor> = Global::new(Cursor::start(null_mut()));
+
+#[cfg(test)]
+extern crate std;
+
+// The tests of the runtime run in several threads.
+#[cfg(test)]
+std::thread_local! {
+	static CURSOR: Global<Cursor> = const { Global::new(Cursor::start(null_mut())) };
+}
+
+fn with_cursor<R>(change: impl FnOnce(&mut Cursor) -> R) -> R {
+	#[cfg(not(test))]
+	return CURSOR.with(change);
+	#[cfg(test)]
+	return CURSOR.with(|cursor| cursor.with(change));
+}
+
+/// Another string can take the address of a block that ends.
+pub(crate) fn forget_cursor(block: *mut u8) {
+	with_cursor(|cursor| {
+		if cursor.text.cast() == block {
+			cursor.text = null_mut();
+		}
+	});
+}
+
+/// The code units from a position. That of an ASCII string is a byte offset.
 ///
 /// # Safety
 /// `text` is the string of a live slot, and it stays live for `'a`.
 unsafe fn units_from<'a>(text: Text, position: usize) -> impl Iterator<Item = u16> + 'a {
 	// SAFETY: the caller lends the string.
 	let (bytes, ascii) = unsafe { (bytes(text), is_ascii(text)) };
-	let skipped = if ascii { position } else { 0 };
-	code_units(&bytes[skipped..]).skip(position - skipped)
+	let (skipped, offset) = match ascii {
+		true => (position, position),
+		false => with_cursor(|cursor| {
+			if cursor.text != text || cursor.position > position {
+				*cursor = Cursor::start(text);
+			}
+			cursor.move_to(bytes, position);
+			(cursor.position, cursor.offset)
+		}),
+	};
+	code_units(&bytes[offset..]).skip(position - skipped)
 }
 
 /// The text without the spaces at its start, at its end, or both.

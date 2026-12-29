@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use fa_ir::{
-	Assertion, Block, Function, FunctionId, Label as LoopLabel, LocalId, ModuleId, Operand,
-	Ownership, Statement, Type, Value,
+	Assertion, BinaryOperator, Block, Function, FunctionId, Label as LoopLabel, LocalId, ModuleId,
+	Operand, Ownership, Statement, Type, Value,
 };
 
 use crate::calls::Ending;
@@ -215,6 +215,21 @@ impl<'a> Body<'_, 'a> {
 				Ok(())
 			}
 			Statement::Declare { local, value } => self.declare(*local, value.as_ref()),
+			Statement::Assign {
+				place,
+				value:
+					Value::Binary {
+						operator: BinaryOperator::Concatenate,
+						left: Operand::Place(left),
+						right,
+						..
+					},
+			} if left == place && *self.stored_type(place) == Type::String => {
+				let right = self.read(right, &Type::String)?;
+				let (address, _) = self.designate(place)?;
+				self.writer.call(&runtime::TEXT_APPEND, &[address, right]);
+				Ok(())
+			}
 			Statement::Assign { place, value } => {
 				let value_type = self.stored_type(place);
 				let result = self.writer.temporary(value_type);

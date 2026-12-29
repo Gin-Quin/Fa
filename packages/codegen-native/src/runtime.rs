@@ -153,6 +153,7 @@ pub const TEXT_COPY: Function = function("fa_text_copy", Some(POINTER), &[POINTE
 pub const TEXT_RELEASE: Function = function("fa_text_release", None, &[POINTER]);
 pub const TEXT_CONCATENATE: Function =
 	function("fa_text_concatenate", Some(POINTER), &[POINTER, POINTER]);
+pub const TEXT_APPEND: Function = function("fa_text_append", None, &[POINTER, POINTER]);
 pub const TEXT_EQUAL: Function = function("fa_text_equal", Some(BOOLEAN), &[POINTER, POINTER]);
 pub const TEXT_ORDER: Function = function(
 	"fa_text_order",

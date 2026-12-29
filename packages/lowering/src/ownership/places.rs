@@ -230,7 +230,7 @@ pub(super) const UNNAMED: &str = "this value";
 
 pub(super) fn name(function: &Function, place: &Place) -> String {
 	let local = function.local(place.local);
-	if local.name.starts_with('%') {
+	if local.is_temporary() {
 		return UNNAMED.to_owned();
 	}
 	let mut name = written_name(local).to_owned();

@@ -10,8 +10,9 @@ use super::super::flow::Flow;
 
 #[derive(Default)]
 pub(super) struct Conversions<'ir> {
-	/// The places whose value each temporary holds, none for a value of its own.
+	/// The places whose value each temporary holds. One that computes its value has no place.
 	places: HashMap<LocalId, Vec<&'ir Place>>,
+	/// The temporaries that hold an object built again.
 	converted: BTreeSet<LocalId>,
 }
 
@@ -27,8 +28,7 @@ impl<'ir> Conversions<'ir> {
 				Statement::Assign { place, value } if place.path.is_empty() => (place.local, value),
 				_ => continue,
 			};
-			let is_temporary = function.local(local).name.starts_with('%');
-			if is_temporary && !matches!(value, Value::Module(_)) {
+			if function.local(local).is_temporary() && !matches!(value, Value::Module(_)) {
 				found.hold(function, local, value);
 			}
 		}
@@ -36,13 +36,9 @@ impl<'ir> Conversions<'ir> {
 	}
 
 	fn hold(&mut self, function: &'ir Function, local: LocalId, value: &'ir Value) {
-		let (is_whole, converts) = match value {
-			Value::Use(_) => (true, false),
-			Value::Tag(tag, _) if chooses_object(&function.local(local).value_type, tag) => {
-				(true, true)
-			}
-			_ => (false, false),
-		};
+		let converts = matches!(value, Value::Tag(tag, _)
+			if chooses_object(&function.local(local).value_type, tag));
+		let is_whole = converts || matches!(value, Value::Use(_));
 		self.places.entry(local).or_default();
 		for input in value.inputs() {
 			let Operand::Place(place) = input else {

@@ -90,8 +90,10 @@ type Holder = Option<Root>;
 #[derive(Clone, Default, PartialEq)]
 struct Summary {
 	/// The parts of the modules and of its mutable parameters that it changes. For the entry, those
-	/// of the modules are its own locals. A change can be one of a copy.
-	changes: BTreeMap<Spot, Act>,
+	/// of the modules are its own locals.
+	changes: BTreeSet<Spot>,
+	/// Those that it changes in a copy while it waits.
+	copies: BTreeSet<Spot>,
 	/// The values of the modules that it can read by their names.
 	reads: BTreeSet<ModuleId>,
 	result: BTreeSet<Loan>,
@@ -102,13 +104,12 @@ struct Summary {
 }
 
 impl Summary {
-	/// The parts that it changes in a copy while it waits.
-	fn copies(&self) -> impl Iterator<Item = &Spot> {
-		let copies = self
-			.changes
-			.iter()
-			.filter(|(_, act)| **act == Act::ChangeCopy);
-		copies.map(|(spot, _)| spot)
+	/// How it changes one of these parts.
+	fn act(&self, changed: &Spot) -> Act {
+		match self.copies.contains(changed) {
+			true => Act::ChangeCopy,
+			false => Act::Change,
+		}
 	}
 }
 
@@ -217,7 +218,7 @@ pub(crate) fn check(
 			refusals[function] = found;
 			let mut changed = Vec::new();
 			let known = &summaries[function];
-			let is_same = summary.started == known.started && summary.copies().eq(known.copies());
+			let is_same = summary.started == known.started && summary.copies == known.copies;
 			if codes[function].is_value && !is_same {
 				// Nothing lists the callers of a function that is called through a value.
 				changed.extend(0..order.len());
@@ -281,7 +282,7 @@ fn is_certain(
 	};
 	(codes.iter().zip(summaries).enumerate()).any(|(other, (code, summary))| {
 		let is_own = other == function && code.exposes_modules();
-		(summary.changes.keys())
+		(summary.changes.iter())
 			.filter(|change| code.module(change.root) == Some(module))
 			.any(|change| match refusal.problem {
 				Problem::Shared => !is_own,

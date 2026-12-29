@@ -58,6 +58,7 @@ impl<'tree> Checker<'tree> {
 		};
 		callee.span = syntax::watch(self.tree, index).span();
 		let mut writes = body.access.captures.called(&callee);
+		// The captures do not hold what the block changes through the functions that it calls.
 		for name in signature.contract.access.changed_modules() {
 			writes.push(Write::whole(self.module_local(body, name)?, span));
 		}

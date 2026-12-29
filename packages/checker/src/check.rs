@@ -64,9 +64,8 @@ pub struct Checker<'tree> {
 	pub(crate) shared: Vec<crate::tasks::Shared>,
 	/// The derived values, whose code must be pure through all its calls.
 	pub(crate) derived: Vec<(Name, FunctionId)>,
-	/// The names that the code of functions writes, once something needs them, and whether something
-	/// else than an observer of the top level writes each one.
-	pub(crate) function_names: OnceCell<HashMap<&'tree str, bool>>,
+	/// The names in the code of functions and of observers, once something needs them.
+	pub(crate) function_names: OnceCell<HashMap<&'tree str, crate::tasks::NamedBy>>,
 	pub callbacks: Callbacks,
 	/// The declared types being resolved, the outermost first.
 	pub(crate) open_types: Vec<usize>,

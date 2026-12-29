@@ -245,7 +245,7 @@ fn name(codes: &[Code<'_>], code: &Code<'_>, spot: &Spot) -> String {
 		Root::Module(module) => {
 			let found = [code].into_iter().chain(codes).find_map(|code| {
 				let local = code.name_of(module)?;
-				let is_named = !code.function.local(local).name.starts_with('%');
+				let is_named = !code.function.local(local).is_temporary();
 				is_named.then_some((code.function, local))
 			});
 			match found {

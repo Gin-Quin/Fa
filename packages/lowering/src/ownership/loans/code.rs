@@ -552,21 +552,7 @@ impl<'ir> Code<'ir> {
 
 	/// The parameter that receives the input. Those of a built-in are not in the program.
 	fn parameter(&self, statement: &Statement, input: usize) -> Option<(Ownership, &Type)> {
-		let callee = match (statement.start(), statement.call()) {
-			(Some(start), _) => Callee::Function(start.function),
-			(None, call) => call?.callee,
-		};
-		match callee {
-			Callee::Function(id) => {
-				let parameter = &self.program.function(id).locals[input];
-				Some((parameter.ownership, &parameter.value_type))
-			}
-			Callee::Indirect(local) => {
-				let parameter = &self.function.signature(local).parameters[input];
-				Some((parameter.ownership, &parameter.value_type))
-			}
-			Callee::Builtin(_) => None,
-		}
+		(statement.callee()?).parameter(self.program, self.function, input)
 	}
 
 	/// Whether the input lends a copy to its parameter, which gives back the changes when the call

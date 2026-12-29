@@ -419,7 +419,7 @@ fn name(program: &Program, change: &Spot, read: &Spot) -> String {
 		false => read,
 	};
 	let local = program.function(common.function).local(common.part.root);
-	if local.name.starts_with('%') {
+	if local.is_temporary() {
 		return "a value".to_owned();
 	}
 	let mut name = format!("`{}", written_name(local));

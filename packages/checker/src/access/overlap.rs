@@ -394,10 +394,15 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn check_exclusive_calls(&mut self) {
+		let is_cleanup = |id: &usize| self.graph[*id].stored.is_cleanup;
+		let cleanups: Vec<_> = (0..self.graph.len()).filter(is_cleanup).collect();
 		for check in std::mem::take(&mut self.exclusive) {
-			if self.can_reach(&check, false) {
+			if !self.can_reach(&check, Some(&cleanups)) {
+				continue;
+			}
+			if self.can_reach(&check, None) {
 				self.exclusive_error(check.span);
-			} else if self.can_reach(&check, true) {
+			} else {
 				self.error(
 					codes::ARGUMENT_ALIAS,
 					"The call can end a value whose destructor, or a `watch` block whose cleanup function, reads this mutable argument. Pass an independent value",
@@ -407,13 +412,12 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	/// Whether the code that a call runs can read its mutable argument by another name: that of a
-	/// function, or also what runs when a value ends.
-	fn can_reach(&self, check: &Exclusive, with_endings: bool) -> bool {
+	/// Whether the code that a call runs can read its mutable argument by another name. It also runs
+	/// the destructors of the values that it ends and, if it ends blocks, these cleanup functions.
+	fn can_reach(&self, check: &Exclusive, mut cleanups: Option<&[usize]>) -> bool {
 		let of =
 			|ids: &BTreeSet<FunctionId>| -> Vec<_> { ids.iter().map(|id| id.0 as usize).collect() };
-		let is_cleanup = |id: &usize| self.graph[*id].stored.is_cleanup;
-		let mut cleanups = with_endings.then(|| (0..self.graph.len()).filter(is_cleanup));
+		let with_endings = cleanups.is_some();
 		let mut pending = of(&check.functions);
 		let mut seen = BTreeSet::new();
 		let mut unknown = false;

@@ -111,27 +111,22 @@ impl Types {
 		}
 		match (stored, written) {
 			(Type::Object(a), Type::Object(b)) => {
-				let fields = self.fields(a).iter().zip(self.fields(b)).enumerate();
-				let mut opened = fields.map(|(index, (a, b))| {
+				let mut fields = self.fields(a).iter().zip(self.fields(b)).enumerate();
+				fields.find_map(|(index, (a, b))| {
 					if a.mode == FieldMode::Readonly && b.mode != FieldMode::Readonly {
 						return Some((stored, index));
 					}
 					self.opened_field(a.value_type, b.value_type)
-				});
-				opened.find_map(|field| field)
-			}
-			(Type::Array(a), Type::Array(b)) => {
-				self.opened_field(self.item_type(a), self.item_type(b))
-			}
-			(Type::Table(a), Type::Table(b)) => {
-				self.opened_field(self.table_item(a), self.table_item(b))
+				})
 			}
 			(Type::Union(_), Type::Union(_)) => {
-				let members = self.members(&stored).iter().zip(self.members(&written));
-				let mut opened = members.map(|(&a, &b)| self.opened_field(a, b));
-				opened.find_map(|field| field)
+				let mut members = self.members(&stored).iter().zip(self.members(&written));
+				members.find_map(|(&a, &b)| self.opened_field(a, b))
 			}
-			_ => None,
+			_ => self.opened_field(
+				self.collection_item(stored)?,
+				self.collection_item(written)?,
+			),
 		}
 	}
 }

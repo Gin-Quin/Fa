@@ -77,22 +77,29 @@ impl<'tree> Checker<'tree> {
 		self.wait_with(body, &[], span)
 	}
 
-	/// Waits for a call that receives these values: no other code can change them meanwhile.
+	/// Waits for a call that receives these values. Nothing changes those that it borrows, and its
+	/// `await` forgets the others.
 	fn wait_with(
 		&mut self,
 		body: &mut Body<'tree>,
 		given: &[LocalId],
 		span: SourceSpan,
 	) -> Option<()> {
+		if (body.iterations.iter()).any(|iteration| self.is_watched(body, iteration.root)) {
+			self.error(
+				codes::ITERATION_WAIT,
+				"A `watch` block can change this collection while the loop waits. Iterate over a copy (`for item in copy items`)",
+				span,
+			);
+			return None;
+		}
 		let named = body.modules.iter().map(|&(local, _)| local);
 		let locals: BTreeSet<_> = named.chain(body.derived.keys().copied()).collect();
 		for local in locals {
 			let Some(reads) = self.shared_reads(body, local) else {
 				continue;
 			};
-			if body.iterations.iter().any(|loops| loops.root == local)
-				&& !self.is_watched(body, local)
-			{
+			if body.iterations.iter().any(|loops| loops.root == local) {
 				self.refuse_shared(
 					body,
 					Shared {
@@ -103,25 +110,16 @@ impl<'tree> Checker<'tree> {
 					},
 				)?;
 			}
-			let is_changed = |module| {
+			let is_named = |module| {
 				let name = self.text(self.globals.name_of(module));
-				self.names_in_functions().get(name) == Some(&true)
-					|| (body.watched()).any(|write| body.module(write.source) == Some(module))
+				self.names_in_functions().get(name) == Some(&NamedBy::Functions)
 			};
-			if given.contains(&local)
-				|| body.return_rule == ReturnRule::TopLevel && !reads.reach(is_changed)
-			{
-				continue;
+			let is_kept = body.return_rule == ReturnRule::TopLevel
+				&& !reads.reach(is_named)
+				&& !self.is_watched(body, local);
+			if !is_kept && !given.contains(&local) {
+				self.forget(body, local, span)?;
 			}
-			self.forget(body, local, span)?;
-		}
-		if (body.iterations.iter()).any(|iteration| self.is_watched(body, iteration.root)) {
-			self.error(
-				codes::ITERATION_WAIT,
-				"A `watch` block can change this collection while the loop waits. Iterate over a copy (`for item in copy items`)",
-				span,
-			);
-			return None;
 		}
 		for write in body.watched().cloned().collect::<Vec<_>>() {
 			self.write_again(body, &write, span)?;
@@ -265,24 +263,32 @@ impl<'tree> Checker<'tree> {
 		self.names_in_functions().contains_key(name)
 	}
 
-	fn names_in_functions(&self) -> &HashMap<&'tree str, bool> {
+	fn names_in_functions(&self) -> &HashMap<&'tree str, NamedBy> {
 		let names = || function_names(self.tree, |name| self.text(name));
 		self.function_names.get_or_init(names)
 	}
 }
 
-/// The names that the functions and the observers of all the files write, except those of their
-/// own values, and whether something else than an observer of the top level writes each one.
+/// The code that names a value.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum NamedBy {
+	/// Only observers of the top level. What they change is known where each one is declared.
+	Observers,
+	Functions,
+}
+
+/// The names in the functions and in the observers of all the files, except those of their own
+/// values.
 fn function_names<'tree>(
 	tree: &'tree TypedSyntaxTree,
 	text: impl Fn(Name) -> &'tree str,
-) -> HashMap<&'tree str, bool> {
+) -> HashMap<&'tree str, NamedBy> {
 	let mut names = HashMap::default();
 	let files =
 		(tree.nodes.iter().enumerate()).filter(|(_, node)| matches!(node, Node::Module { .. }));
-	let roots = files.map(|(file, _)| (file, None::<Rc<Vec<_>>>, false));
+	let roots = files.map(|(file, _)| (file, None::<Rc<Vec<_>>>, NamedBy::Functions));
 	let mut pending: Vec<_> = roots.collect();
-	while let Some((index, mut own, mut is_observer)) = pending.pop() {
+	while let Some((index, mut own, mut named_by)) = pending.pop() {
 		match syntax::node(tree, index) {
 			Node::ArrowFunction { signature, .. } => {
 				let written = signature.parameters.iter();
@@ -291,16 +297,15 @@ fn function_names<'tree>(
 					_ => None,
 				});
 				Rc::make_mut(own.get_or_insert_default()).extend(written);
-				is_observer = false;
+				named_by = NamedBy::Functions;
 			}
 			Node::Start { .. } => {
 				own.get_or_insert_default();
-				is_observer = false;
+				named_by = NamedBy::Functions;
 			}
-			// What an observer of the top level changes is known where it is declared.
-			Node::Watch { .. } | Node::Derived { .. } => {
-				is_observer |= own.is_none();
+			Node::Watch { .. } | Node::Derived { .. } if own.is_none() => {
 				own.get_or_insert_default();
+				named_by = NamedBy::Observers;
 			}
 			_ => {}
 		}
@@ -308,10 +313,13 @@ fn function_names<'tree>(
 			&& let Some(name) = syntax::identifier(tree, index).map(&text)
 			&& !own.contains(&name)
 		{
-			*names.entry(name).or_default() |= !is_observer;
+			let known = names.entry(name).or_insert(named_by);
+			if named_by == NamedBy::Functions {
+				*known = named_by;
+			}
 		}
 		for child in syntax::scoped_children(tree, index) {
-			pending.push((child, own.clone(), is_observer));
+			pending.push((child, own.clone(), named_by));
 			if let Node::Let { name, .. }
 			| Node::Mutable { name, .. }
 			| Node::State { name, .. }

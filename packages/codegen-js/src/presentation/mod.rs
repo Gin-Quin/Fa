@@ -173,7 +173,7 @@ impl<'program> Presenter<'program> {
 	}
 
 	fn temporary(&self, local: LocalId) -> bool {
-		self.locals[local.index()].name.starts_with('%')
+		self.locals[local.index()].is_temporary()
 	}
 
 	/// Whether no call can change what a read of this place gives: a variable that keeps its

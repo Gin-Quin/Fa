@@ -32,18 +32,15 @@ impl<'a> Signatures<'a> {
 			is_needed: sources.changes_signatures(),
 			layouts: None,
 		};
-		// Only the references of an unfolded definition lead to their own.
-		let references = sources.program.layouts.references();
-		let definitions = references.map(|reference| match &reference {
-			Type::Recursive(edge) => (edge.key(), reference.unfold().clone()),
-			_ => unreachable!("a reference to a layout"),
-		});
-		let definitions: Vec<_> = definitions.collect();
-		let written = definitions.iter();
-		let written = written.map(|(key, ty)| (*key, signatures.written(ty.clone())));
-		let written: Vec<_> = written.collect();
-		if written != definitions {
-			signatures.layouts = Some(Layouts::new(written));
+		let layouts = &sources.program.layouts;
+		let definitions = layouts.definitions().cloned();
+		let written: Vec<_> = definitions.map(|ty| signatures.written(ty)).collect();
+		if !layouts.definitions().eq(&written) {
+			let keys = layouts.references().map(|reference| match reference {
+				Type::Recursive(edge) => edge.key(),
+				_ => unreachable!("a reference to a layout"),
+			});
+			signatures.layouts = Some(Layouts::new(keys.zip(written).collect()));
 		}
 		signatures
 	}

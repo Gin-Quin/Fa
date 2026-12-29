@@ -161,6 +161,7 @@ impl Types {
 			(Type::Object(a), Type::Object(b)) => {
 				let (a, b) = (self.fields(a), self.fields(b));
 				let names = a.iter().map(|f| &f.name).cmp(b.iter().map(|f| &f.name));
+				// Two unions with the same storage have their members at the same positions.
 				let storage = |ty| self.storage_identity(ty);
 				(names.then_with(|| storage(first).cmp(&storage(second))))
 					.then_with(|| self.identity(first).cmp(&self.identity(second)))

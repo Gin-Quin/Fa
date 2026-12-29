@@ -131,7 +131,7 @@ impl<'a> Writer<'a> {
 			true => (Ownership::Owned, optional_source()),
 		};
 		let name = format!("%{}", declared.name);
-		if declared.name.starts_with('%') || !self.names.insert(name.clone()) {
+		if declared.is_temporary() || !self.names.insert(name.clone()) {
 			return self.local(ownership, value_type);
 		}
 		self.add(Local::new(name, ownership, value_type))

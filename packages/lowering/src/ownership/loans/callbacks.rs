@@ -58,7 +58,7 @@ impl Walk<'_, '_> {
 			return false;
 		};
 		(self.receivers(function, input)).any(|(function, parameter)| {
-			let mut copies = self.summaries[function].copies();
+			let mut copies = self.summaries[function].copies.iter();
 			copies.any(|spot| spot.root == Root::Local(parameter))
 		})
 	}

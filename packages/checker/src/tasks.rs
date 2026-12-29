@@ -6,7 +6,7 @@ mod fresh;
 mod starts;
 mod waits;
 
-pub(crate) use waits::Shared;
+pub(crate) use waits::{NamedBy, Shared};
 
 use fa_parser::SourceSpan;
 

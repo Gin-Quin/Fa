@@ -167,9 +167,10 @@ impl<'ir> Walk<'_, 'ir> {
 			.function(callee)
 			.local(parameter)
 			.value_type;
+		let is_lent_itself = self.code.is_lent_itself(argument, expected);
 		let mut loans = Loans::new();
 		for place in self.code.lent(argument) {
-			if !self.code.is_lent_itself(argument, expected) {
+			if !is_lent_itself {
 				self.refusals.push(Refusal {
 					problem: Problem::Converted,
 					point: here,
@@ -219,6 +220,8 @@ impl<'ir> Walk<'_, 'ir> {
 				continue;
 			}
 			loans.extend(match parameter.ownership {
+				// The task owns the copy of a converted object. The object can't change meanwhile:
+				// the task would not see it.
 				Ownership::Owned if self.code.converted(argument).is_none() => {
 					self.held(argument, state)
 				}

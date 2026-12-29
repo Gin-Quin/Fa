@@ -1438,7 +1438,7 @@ impl Types {
 	}
 
 	/// Whether no value of the type has a part: a scalar, or a member of a named union whose data
-	/// is one.
+	/// is one. `is_compared` of the lowering has the same rule for the types of the IR.
 	pub(crate) fn is_flat(&self, ty: Type) -> bool {
 		(self.members(&ty).iter()).all(|&member| match member {
 			_ if self.is_recursive(member) => false,
@@ -1766,8 +1766,8 @@ impl Types {
 		Some(id)
 	}
 
-	/// The same for the walks from an array to the arrays that it holds. The items of an array
-	/// that holds itself lead back to it, so it has none here.
+	/// The type of the items of an array, for the walks from an array to those that it holds. The
+	/// items of one that holds itself lead back to it, so it has none here.
 	pub fn nested_item(&self, value_type: Type) -> Option<Type> {
 		let id = self.array_id(value_type)?;
 		(!self.is_recursive(Type::Array(id))).then(|| self.item_type(id))

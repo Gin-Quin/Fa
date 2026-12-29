@@ -1,5 +1,5 @@
--- A block that changes a value of the top level, or a function that names it, could change it while
--- the function that receives it waits.
+-- A block or a function that changes a value of the top level could change it while the function
+-- that receives it waits.
 async function show = (names: Array<String>) => {
 	await Task.yield()
 	console.log(names)

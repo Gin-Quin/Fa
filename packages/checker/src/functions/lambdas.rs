@@ -420,15 +420,15 @@ impl<'tree> Checker<'tree> {
 			.map(|state| state.direct_function)
 			.collect();
 		let writes = Captures::outward(&body, outer);
-		if ends_watch.is_some() {
+		if let Some((_, lasts)) = ends_watch {
 			body.access.stored_code.is_cleanup = true;
 			self.reject_cleanup_writes(outer, &writes);
-		} else if escapes {
-			self.reject_captured_writes(&writes);
-		}
-		match ends_watch {
-			Some((_, lasts)) => self.cleanup_changes(outer, &body, lasts, span)?,
-			None => *contract.access = body.access.interface.clone(),
+			self.cleanup_changes(outer, &body, lasts, span)?;
+		} else {
+			if escapes {
+				self.reject_captured_writes(&writes);
+			}
+			*contract.access = body.access.interface.clone();
 		}
 		let is_async = body.is_async;
 		let gives_fresh = self.gives_fresh(&body, &block.block);

@@ -12,7 +12,7 @@ use super::walk::{State, Walk};
 use super::{Access, Loan, Problem, Refusal};
 
 /// What a statement does with a place.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Act {
 	Read,
 	Change,
@@ -48,10 +48,11 @@ impl Walk<'_, '_> {
 				let expected = &self.code.program.function(function).locals[position].value_type;
 				let given = self.code.given(place, expected);
 				let parameter = Root::Local(LocalId(position as u32));
-				let changes = self.summaries[function.index()].changes.iter();
-				let changes = changes.filter(|(spot, _)| spot.root == parameter);
-				let changes =
-					changes.map(|(spot, &act)| (self.part(function, given.clone(), spot), act));
+				let summary = &self.summaries[function.index()];
+				let changes = summary.changes.iter();
+				let changes = changes.filter(|spot| spot.root == parameter);
+				let changes = changes
+					.map(|spot| (self.part(function, given.clone(), spot), summary.act(spot)));
 				changes.collect()
 			}
 		};
@@ -190,10 +191,8 @@ impl Walk<'_, '_> {
 			add(place, Act::Read, None);
 		}
 		let is_closure = matches!(value(statement), Some(Value::Closure(..)));
-		let callee = match (statement.start(), statement.call()) {
-			(Some(start), _) => Some(Callee::Function(start.function)),
-			(None, call) => call.map(|call| call.callee),
-		};
+		let callee = statement.callee();
+		let waits = self.waits(statement);
 		let mut changed = Vec::new();
 		for (position, input) in statement.inputs().iter().enumerate() {
 			match input {
@@ -210,17 +209,15 @@ impl Walk<'_, '_> {
 						Operand::Copy(place) => vec![place],
 						_ => code.lent(input),
 					};
-					let in_copy = code.is_converted(statement, position)
-						|| callee.is_some_and(|callee| self.changes_copy(callee, position));
-					let act = match in_copy && self.waits(statement) {
-						true => Act::ChangeCopy,
-						false => Act::Change,
-					};
+					let in_copy = waits
+						&& (code.is_converted(statement, position)
+							|| callee.is_some_and(|callee| self.changes_copy(callee, position)));
 					for place in places {
 						add(place, Act::Read, Some(position));
-						let parts = self.changed(place, changes);
-						changed
-							.extend(parts.map(|(spot, own)| (spot, own.max(act), Some(position))));
+						changed.extend(self.changed(place, changes).map(|(spot, act)| {
+							let act = if in_copy { Act::ChangeCopy } else { act };
+							(spot, act, Some(position))
+						}));
 					}
 				}
 			}
@@ -315,12 +312,12 @@ impl Walk<'_, '_> {
 				pending.extend(captures.iter().filter_map(Operand::place).cloned());
 			}
 		}
-		let changes = functions
-			.iter()
-			.flat_map(|id| &self.summaries[id.index()].changes);
+		let changes = functions.iter().flat_map(|id| {
+			let summary = &self.summaries[id.index()];
+			(summary.changes.iter()).map(|spot| (spot.clone(), summary.act(spot)))
+		});
 		let changes = changes.filter(|(spot, _)| matches!(spot.root, Root::Module(_)));
-		let changes = changes.map(|(spot, &act)| {
-			let mut spot = spot.clone();
+		let changes = changes.map(|(mut spot, act)| {
 			spot.root = self.code.root(spot.root);
 			(spot, act)
 		});

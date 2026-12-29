@@ -541,17 +541,8 @@ impl<'a> Code<'a> {
 
 	/// A parameter of a function or of a function value.
 	pub fn parameter(&self, callee: Callee, position: usize) -> (Ownership, &Type) {
-		match callee {
-			Callee::Function(id) => {
-				let parameter = &self.program.function(id).parameters()[position];
-				(parameter.ownership, &parameter.value_type)
-			}
-			Callee::Indirect(local) => {
-				let parameter = &self.function.signature(local).parameters[position];
-				(parameter.ownership, &parameter.value_type)
-			}
-			Callee::Builtin(_) => unreachable!("the function of a program"),
-		}
+		let parameter = callee.parameter(self.program, self.function, position);
+		parameter.expect("the function of a program")
 	}
 
 	/// What a parameter of this type receives.
@@ -568,13 +559,12 @@ impl<'a> Code<'a> {
 			Operand::Gather(items) => {
 				let (_, seen) = seen.array().expect("a gathered list");
 				let parts = items.iter().map(|item| {
-					let given = item.place.value_type(self.function);
-					let given = given.map(|given| match item.spread {
+					let given = item.place.value_type(self.function).expect("a valid place");
+					let given = match item.spread {
 						true => given.sequence().expect("a spread collection").1,
 						false => given,
-					});
-					let part = self.part(&item.place);
-					part.seen_as(given.expect("a valid place"), seen)
+					};
+					self.part(&item.place).seen_as(given, seen)
 				});
 				return Argument::Gathered(parts.collect());
 			}

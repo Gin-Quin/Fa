@@ -177,6 +177,11 @@ impl Local {
 			is_static: false,
 		}
 	}
+
+	/// Whether the compiler added the local: the source has no name for its value.
+	pub fn is_temporary(&self) -> bool {
+		self.name.starts_with('%')
+	}
 }
 
 /// A borrowed parameter or place never transfers ownership of its contents.
@@ -1663,6 +1668,26 @@ impl Callee {
 			Callee::Builtin(_) => unreachable!("user call"),
 		}
 	}
+
+	/// What receives an argument. The parameters of a built-in are not in the program.
+	pub fn parameter<'a>(
+		self,
+		program: &'a Program,
+		caller: &'a Function,
+		position: usize,
+	) -> Option<(Ownership, &'a Type)> {
+		match self {
+			Callee::Function(id) => {
+				let parameter = &program.function(id).parameters()[position];
+				Some((parameter.ownership, &parameter.value_type))
+			}
+			Callee::Indirect(local) => {
+				let parameter = &caller.signature(local).parameters[position];
+				Some((parameter.ownership, &parameter.value_type))
+			}
+			Callee::Builtin(_) => None,
+		}
+	}
 }
 
 /// The functions every engine provides. The list is closed: an engine matches on it.
@@ -2007,6 +2032,12 @@ impl Statement {
 			} => Some(call),
 			_ => None,
 		}
+	}
+
+	/// What the statement or its task runs.
+	pub fn callee(&self) -> Option<Callee> {
+		let started = self.start().map(|start| Callee::Function(start.function));
+		started.or_else(|| Some(self.call()?.callee))
 	}
 
 	/// The function that the statement or its task runs, with the arguments.

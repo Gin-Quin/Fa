@@ -215,8 +215,9 @@ impl Checker<'_> {
 			let held: HashSet<_> = body.locals.iter().map(|local| local.value_type).collect();
 			for ty in held {
 				let ending = endings.entry(ty).or_insert_with(|| types.ending(ty));
-				(node.ends).extend(ending.0.iter().map(|id| id.0 as usize));
-				node.stored.ends_blocks |= ending.1;
+				let (destructors, ends_blocks) = &*ending;
+				(node.ends).extend(destructors.iter().map(|id| id.0 as usize));
+				node.stored.ends_blocks |= ends_blocks;
 			}
 			node
 		});

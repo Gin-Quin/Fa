@@ -1,6 +1,7 @@
 //! What the program writes: the text under construction, then the two streams.
 
 use alloc::vec::Vec;
+use core::ffi::c_int;
 use core::fmt::{self, Display, Write};
 use core::slice;
 
@@ -208,7 +209,7 @@ pub(crate) fn try_write(stream: i32, mut bytes: &[u8]) -> bool {
 		let written = unsafe { libc::write(stream, bytes.as_ptr().cast(), bytes.len()) };
 		match usize::try_from(written) {
 			Ok(count) if count > 0 => bytes = &bytes[count..],
-			Err(_) if interrupted() => {}
+			Err(_) if error_number() == libc::EINTR => {}
 			_ => return false,
 		}
 	}
@@ -224,9 +225,16 @@ pub(crate) fn held_blocks() -> isize {
 		.sum()
 }
 
-fn interrupted() -> bool {
+/// Why the last call of the system failed.
+pub(crate) fn error_number() -> c_int {
 	// SAFETY: the address of the thread's error number is always readable.
-	unsafe { *libc::__errno_location() == libc::EINTR }
+	unsafe { *libc::__errno_location() }
+}
+
+/// For a call that says nothing else of its failure.
+pub(crate) fn clear_error_number() {
+	// SAFETY: the address of the thread's error number is always writable.
+	unsafe { *libc::__errno_location() = 0 };
 }
 
 #[cfg(test)]

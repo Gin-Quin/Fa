@@ -1,0 +1,33 @@
+use { HttpError, Method, Response, parts } = std.http
+
+-- Without an answer, the message says why, and the status is zero without a connection, -1 when the
+-- answer has no sense, or -2 after a long silence.
+type Answer = {
+	status: Integer
+	message: String
+	headers: Array<Tuple<String, String>>
+	body: Bytes
+}
+
+function sendRequest: async (
+	method: String
+	url: String
+	headers: Array<Tuple<String, String>>
+	body: Bytes
+	timeout: Integer
+) => Answer = @platform("sendRequest")
+
+export async function = (
+	method: Method
+	url: String
+	headers: Map<String, String>
+	body: Bytes
+	timeout: Integer
+): Response throws HttpError.ConnectionFailed | HttpError.InvalidResponse | HttpError.Timeout => {
+	let answer = await sendRequest(method, url, parts.sent(headers), body, timeout)
+	let status = answer.status
+	if status == -2 { throw HttpError.Timeout { url } }
+	if status == 0 { throw HttpError.ConnectionFailed { url, message = answer.message } }
+	if status is not 200..=599 { throw HttpError.InvalidResponse { url, message = answer.message } }
+	Response { status, headers = parts.received(answer.headers), body = answer.body }
+}

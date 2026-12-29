@@ -648,10 +648,14 @@ pub const DERIVED: [&str; 3] = ["@derivedRead", "@derivedWrite", "@derivedDefaul
 /// The mark of a function of C.
 pub const EXTERN: &str = "@extern";
 
+/// The mark of a function that the platform gives to the standard library.
+pub const PLATFORM: &str = "@platform";
+
 /// Whether a name has the mark of the operations of the compiler.
 pub fn is_marked(text: &str) -> bool {
 	text.starts_with('@')
 		&& text != EXTERN
+		&& text != PLATFORM
 		&& !RENDERERS.contains(&text)
 		&& !DERIVED.contains(&text)
 }
@@ -664,14 +668,18 @@ pub fn is_c_structure(tree: &TypedSyntaxTree, index: usize) -> bool {
 	matches!(node(tree, *target), Node::Identifier { name } if tree.name(*name) == "CStruct")
 }
 
-/// The name that `@extern("name")` gives.
-pub fn foreign_symbol(tree: &TypedSyntaxTree, index: usize) -> Option<&str> {
+/// The name that `@extern("name")` gives, or `@platform("name")`.
+pub fn outside_name<'tree>(
+	tree: &'tree TypedSyntaxTree,
+	index: usize,
+	mark: &str,
+) -> Option<&'tree str> {
 	let View::Call { callee, arguments } = view(tree, index) else {
 		return None;
 	};
-	let is_extern = matches!(view(tree, callee), View::Name(name) if tree.name(name) == EXTERN);
+	let is_marked = matches!(view(tree, callee), View::Name(name) if tree.name(name) == mark);
 	match *arguments {
-		[symbol] if is_extern && let View::String(text) = view(tree, symbol) => Some(text),
+		[name] if is_marked && let View::String(text) = view(tree, name) => Some(text),
 		_ => None,
 	}
 }

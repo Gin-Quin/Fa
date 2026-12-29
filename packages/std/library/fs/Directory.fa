@@ -1,0 +1,21 @@
+use { FileError, system } = std.fs
+
+export namespace = {
+	-- The entries of the directory, sorted by name.
+	async function read = (path: String): Array<DirectoryEntry> throws FileError => {
+		let start = if path.endsWith("/") { path } else { "{path}/" }
+		(try system.names(path)).sort().map((name) => {
+			let isDirectory = name.endsWith("\0")
+			let bare = name.replace("\0", "")
+			DirectoryEntry { name = bare, path = start + bare, isDirectory }
+		})
+	}
+
+	-- Creates the directory and those that contain it. It can already exist.
+	async function create = (path: String) throws FileError => try system.create(path)
+
+	-- Deletes an empty directory.
+	async function delete = (path: String) throws FileError => try system.deleteEmpty(path)
+
+	async function exists = (path: String): Boolean => system.isDirectory(path)
+}

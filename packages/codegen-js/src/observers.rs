@@ -38,6 +38,8 @@ pub struct Uses {
 	pub detached: bool,
 	/// A task can wait for ever.
 	pub parks: bool,
+	/// A task can wait for the platform.
+	pub external: bool,
 	/// The program runs in a page, whose events start tasks.
 	pub page: bool,
 }
@@ -59,6 +61,7 @@ impl Uses {
 			tasks: runtime.contains(&tasks::Helper::Core),
 			detached: runtime.contains(&tasks::Helper::Detach),
 			parks: runtime.contains(&tasks::Helper::Park),
+			external: runtime.contains(&tasks::Helper::External),
 			page: host == Host::Page,
 		}
 	}
@@ -97,7 +100,10 @@ impl Uses {
 			"tasks" => self.tasks,
 			"detached" => self.detached,
 			"parks" => self.parks,
+			"external" => self.external,
 			"page" => self.page,
+			// The loop of the host can call the one of the tasks.
+			"events" => self.page || self.external,
 			// A run leaves something that ends before the next one.
 			"left" => self.watch || self.detached,
 			_ => unreachable!("the mark of a line"),

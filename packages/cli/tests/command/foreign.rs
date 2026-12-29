@@ -252,7 +252,11 @@ fn the_interpreter_and_a_page_refuse_a_call_of_c() {
 	let interpreted = fa(&root, &["compiler", "interpret", "main.foreign.fa"]);
 	assert_eq!(
 		interpreted,
-		outcome(1, "", "fa: the interpreter can't call C: use `fa run`\n")
+		outcome(
+			1,
+			"",
+			"fa: the interpreter can't call C, nor reach the files, the network and the clock: use `fa run`\n"
+		)
 	);
 	let page = finish(&mut command(
 		&root,

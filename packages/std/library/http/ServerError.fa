@@ -1,0 +1,2 @@
+-- Why a server could not start: another program uses the port, or the system refuses it.
+export type = Errors { ServerError = { port: Integer, message: String } }

@@ -1,0 +1,115 @@
+use { HttpError, Method, Response, parts } = std.http
+use { ReadError, Reader, Socket, SocketError } = std.http.native
+
+-- As many as in a browser.
+static maximumRedirections = 20
+
+export async function = (
+	method: Method
+	url: String
+	headers: Map<String, String>
+	body: Bytes
+	timeout: Integer
+): Response throws HttpError.ConnectionFailed | HttpError.InvalidResponse | HttpError.Timeout => {
+	mutable asked = method
+	mutable place = url
+	mutable lines = parts.sent(headers)
+	mutable sent = copy body
+	for _count in 0..=maximumRedirections {
+		let response = await once(asked, place, lines, sent, timeout) catch error => when error is {
+			SocketError.Failed as { message } =>
+				throw HttpError.ConnectionFailed { url = place, message }
+			SocketError.Silent => throw HttpError.Timeout { url = place }
+			ReadError.Refused as { message } =>
+				throw HttpError.InvalidResponse { url = place, message }
+		}
+		let location = response.headers.get("location")
+		if location is none or response.status is not 301 | 302 | 303 | 307 | 308 {
+			return response
+		}
+		-- The answer of a form is another page, to read.
+		if response.status == 303 and asked != "HEAD"
+			or response.status is 301 | 302 and asked == "POST" {
+			asked = "GET"
+			sent = Bytes.from([])
+			lines = lines.filter((line) => line[0] != "content-type")
+		}
+		let next = resolved(place, location)
+		-- These headers are secrets for the first server only.
+		if parts.address(next)?.place != parts.address(place)?.place {
+			lines = lines.filter(
+				(line) => line[0] is not "authorization" | "cookie" | "proxy-authorization"
+			)
+		}
+		place = next
+	}
+	throw HttpError.InvalidResponse {
+		url
+		message = "more than {maximumRedirections} redirections"
+	}
+}
+
+async function once = (
+	method: Method
+	url: String
+	headers: Array<Tuple<String, String>>
+	body: Bytes
+	timeout: Integer
+): Response throws SocketError | ReadError => {
+	let address = parts.address(url)
+	if address is none {
+		throw ReadError.Refused { status = 400, message = "the server redirects to `{url}`" }
+	}
+	if address.isSecure {
+		throw SocketError.Failed { message = "a native program cannot use `https` yet" }
+	}
+	mutable reader = Reader {
+		socket = try await Socket.connect(address.host, address.port, timeout)
+	}
+	mutable lines = [("host", address.place), ...headers, ("connection", "close")]
+	if body.length > 0 or method is not "GET" | "HEAD" {
+		lines.push(("content-length", "{body.length}"))
+	}
+	-- A server can answer before the end of a request that it refuses, then close the connection.
+	await reader.socket.sendMessage(
+		"{method} {address.target} HTTP/1.1"
+		lines
+		body
+	) catch error => {
+		if error is SocketError.Silent { throw error }
+	}
+	loop {
+		let { first, headers } = try await reader.head()
+		let status = Integer.parse(first.split(" ").get(1) ?? "") catch _error => 0
+		if not first.startsWith("HTTP/1.") or status is not 100..=599 {
+			throw ReadError.Refused {
+				status = 400
+				message = "the server does not answer in HTTP/1.1"
+			}
+		}
+		-- Another answer follows these ones.
+		if status is 100..=199 { continue }
+		let isEmpty = method == "HEAD" or status is 204 | 304
+		let content = if isEmpty { Bytes.from([]) } else {
+			try await reader.body(headers, maximumBody, true)
+		}
+		return Response { status, headers, body = content }
+	}
+}
+
+static maximumBody = 2 ** 40
+
+-- The address that a page at `url` calls `location`.
+function resolved = (url: String, location: String): String => {
+	let address = parts.address(url)
+	let hasScheme = parts.cut(parts.cut(location, "?")[0], "/")[0].includes(":")
+	if hasScheme or address is none { return location }
+	if location.startsWith("//") { return "http:{location}" }
+	let origin = "http://{address.place}"
+	if location.startsWith("/") { return "{origin}{location}" }
+	let path = parts.cut(address.target, "?")[0]
+	if location.startsWith("?") { return "{origin}{path}{location}" }
+	if location == "" or location.startsWith("#") { return "{origin}{address.target}" }
+	let end = path.lastIndexOf("/") ?? 0
+	"{origin}{path[0..end] catch _error => ""}/{location}"
+}

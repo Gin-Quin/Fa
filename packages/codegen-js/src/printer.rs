@@ -16,7 +16,7 @@ use crate::tree::{
 	Callee, Duration, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read,
 	Source, Statement, TemplatePart, inline_data,
 };
-use crate::{Host, foreign, observers, page, tasks};
+use crate::{Host, foreign, observers, page, platform, tasks};
 
 /// The precedence levels of the operators the output uses, from the loosest.
 const CONDITIONAL: u8 = 1;
@@ -80,6 +80,9 @@ pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> S
 		exact_copies: false,
 	};
 	let mut sections = Vec::from_iter(foreign::start(program));
+	if let Host::Bun = host {
+		sections.push(platform::files(program));
+	}
 	if !program.modules.is_empty() {
 		sections.push("const $modules = [];\n".to_string());
 	}
@@ -474,6 +477,12 @@ impl<'program> Printer<'program> {
 		let name = self.names.function(function.id);
 		let source = self.program.function(function.id);
 		if let Some(text) = page::function(self.program, name, source) {
+			return self.output.push_str(&text);
+		}
+		if let Some(text) = platform::function(self.program, name, source) {
+			if source.is_async {
+				self.task_helper(tasks::Helper::External);
+			}
 			return self.output.push_str(&text);
 		}
 		if let Some(text) = foreign::function(self.program, self.names, function.id) {

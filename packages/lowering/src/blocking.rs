@@ -1,11 +1,12 @@
-//! Refuses a blocking call that can wait (`CONC020`), for a target whose only thread is that of a
-//! page. An async function that never waits can still be called this way.
+//! Refuses a blocking call that can wait (`CONC020`), for a target whose only thread has to receive
+//! what the call waits for. An async function that never waits can still be called this way.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use fa_checker::{Diagnostic, codes};
+use fa_checker::{Diagnostic, Target, codes};
 use fa_ir::{
-	Builtin, Callee, Constant, FunctionId, Local, LocalId, Operand, Program, Statement, Type, Value,
+	Builtin, Callee, Constant, Function, FunctionId, Local, LocalId, Operand, Program, Statement,
+	Type, Value,
 };
 
 use crate::ownership::{Site, spans, written, written_name};
@@ -17,15 +18,28 @@ enum Called<'a> {
 	/// A place whose function is not known here, so it can wait.
 	Value(&'a Local),
 	Timer,
+	/// What the platform gives later.
+	Platform,
 }
 
 /// The list of errors is empty when the source of one is in a program that this build did not read.
-pub(crate) fn check(program: &Program, sites: &[Option<Vec<Site>>]) -> Result<(), Vec<Diagnostic>> {
+pub(crate) fn check(
+	program: &Program,
+	sites: &[Option<Vec<Site>>],
+	target: Target,
+) -> Result<(), Vec<Diagnostic>> {
+	let place = match target {
+		// A page runs no test.
+		Target::Web if program.tests.is_empty() => "a page",
+		// Bun can keep the thread for a timer, but not for the network.
+		Target::Bun if program.functions.iter().any(|f| waits_for_platform(f)) => "Bun",
+		_ => return Ok(()),
+	};
 	let ids = || (0..).map(FunctionId).zip(&program.functions);
 	if !ids().any(|(_, function)| function.body.all_statements().any(blocks)) {
 		return Ok(());
 	}
-	let calls = Calls::new(program);
+	let calls = Calls::new(program, target == Target::Web);
 	let waits = calls.waits();
 	let mut errors = Vec::new();
 	for (id, function) in ids() {
@@ -44,7 +58,7 @@ pub(crate) fn check(program: &Program, sites: &[Option<Vec<Site>>]) -> Result<()
 		let span = spans(program, id, sites);
 		errors.extend(refused.into_iter().map(|(statement, names)| {
 			let message = format!(
-				"This call can wait{}, and a page has no other thread: `await` it, or `start` a task",
+				"This call can wait{}, and {place} has no other thread: `await` it, or `start` a task",
 				written_way(&names)
 			);
 			Diagnostic::error(message, span(statement)).with_code(codes::BLOCKING_WAIT)
@@ -58,6 +72,10 @@ pub(crate) fn check(program: &Program, sites: &[Option<Vec<Site>>]) -> Result<()
 	}
 }
 
+fn waits_for_platform(function: &Function) -> bool {
+	function.is_async && function.platform().is_some()
+}
+
 fn blocks(statement: &Statement) -> bool {
 	statement.call().is_some_and(|call| call.blocks)
 }
@@ -67,14 +85,17 @@ struct Calls<'a> {
 	program: &'a Program,
 	given: Vec<HashMap<LocalId, Vec<&'a Value>>>,
 	returned: Vec<Vec<LocalId>>,
+	/// Whether a timer needs the thread too.
+	has_timers: bool,
 }
 
 impl<'a> Calls<'a> {
-	fn new(program: &'a Program) -> Self {
+	fn new(program: &'a Program, has_timers: bool) -> Self {
 		let mut calls = Self {
 			program,
 			given: Vec::new(),
 			returned: Vec::new(),
+			has_timers,
 		};
 		for function in &program.functions {
 			let mut given: HashMap<_, Vec<_>> = HashMap::new();
@@ -106,6 +127,10 @@ impl<'a> Calls<'a> {
 		let mut callers = vec![Vec::new(); functions.len()];
 		let mut pending = VecDeque::new();
 		for (id, function) in (0..).map(FunctionId).zip(functions) {
+			if waits_for_platform(function) {
+				waits[id.index()] = Some(Called::Platform);
+				pending.push_back(id);
+			}
 			let statements = function.body.all_statements().filter(|s| !blocks(s));
 			for called in statements.flat_map(|statement| self.runs(id, statement)) {
 				if let Called::Function(callee) = called {
@@ -169,7 +194,7 @@ impl<'a> Calls<'a> {
 					None => held.into_iter().map(Called::Function).collect(),
 				}
 			}
-			Callee::Builtin(Builtin::Sleep) => vec![Called::Timer],
+			Callee::Builtin(Builtin::Sleep) if self.has_timers => vec![Called::Timer],
 			Callee::Builtin(_) => Vec::new(),
 		}
 	}
@@ -256,6 +281,7 @@ fn way<'a>(
 				names.push("sleep");
 				return Some(names);
 			}
+			Called::Platform => return Some(names),
 		};
 		names.extend((!name.starts_with('%')).then(|| written(name)));
 	}

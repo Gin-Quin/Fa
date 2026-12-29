@@ -93,7 +93,7 @@ impl<'tree> Checker<'tree> {
 			variadic: false,
 			parameter_nodes: &[],
 			forward: None,
-			foreign: None,
+			outside: None,
 			start,
 			defaults: vec![None],
 			contract: Contract::default(),

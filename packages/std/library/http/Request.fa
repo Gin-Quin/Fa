@@ -1,0 +1,34 @@
+use { parts } = std.http
+
+---
+What a client asks. The names of the headers are in lower case.
+---
+export type = {
+	method: String = "GET"
+	-- The path of the address, as the client wrote it.
+	path: String = "/"
+	-- The parts of the path that the route names.
+	parameters: Map<String, String> = []
+	query: Map<String, String> = []
+	headers: Map<String, String> = []
+	body: Bytes = Bytes.from([])
+
+	function readText = (self): String => String.fromUtf8Lossy(self.body)
+
+	-- The request of a client, from the address that it wrote.
+	function asked = (
+		method: String
+		address: String
+		headers: Map<String, String>
+		body: Bytes
+	): Request => {
+		let (path, query) = parts.cut(address, "?")
+		Request {
+			method
+			path
+			query = parts.query(query)
+			headers = copy headers
+			body = copy body
+		}
+	}
+}

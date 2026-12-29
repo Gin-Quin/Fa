@@ -1,0 +1,83 @@
+use { Method, Request, Response, ServerError, parts } = std.http
+
+@if std.build.target is "native" {
+	use { Listener } = std.http.native
+} @else {
+	use { Listener } = std.http.host
+}
+
+type Handler = async (request: Request) => Response
+
+-- A `{name}` of the pattern stands for any part of a path that is not empty.
+type Route = { method: Method, pattern: Array<String>, handler: Handler }
+
+---
+Answers to the requests of a port with the handler of the first route that fits.
+---
+export type = {
+	-- Zero lets the system choose a free port.
+	port: Integer<min = 0, max = 65535> = 3000
+	-- The address of the machine that receives the clients. This one receives all of them.
+	host: String = "0.0.0.0"
+	-- How many bytes a request can hold.
+	maximumBody: Integer<min = 0> = 16_777_216
+	routes: Array<Route> = []
+
+	function on = (self, method: Method, pattern: String, handler: Handler) mutates self =>
+		self.routes.push(Route { method, pattern = pattern.split("/"), handler })
+
+	function get = (self, pattern: String, handler: Handler) mutates self =>
+		self.on("GET", pattern, handler)
+	function post = (self, pattern: String, handler: Handler) mutates self =>
+		self.on("POST", pattern, handler)
+	function put = (self, pattern: String, handler: Handler) mutates self =>
+		self.on("PUT", pattern, handler)
+	function patch = (self, pattern: String, handler: Handler) mutates self =>
+		self.on("PATCH", pattern, handler)
+	function delete = (self, pattern: String, handler: Handler) mutates self =>
+		self.on("DELETE", pattern, handler)
+
+	-- Answers to a request without any connection, for a test.
+	async function handle = (self, request: Request): Response => {
+		let path = request.path.split("/")
+		mutable isKnown = false
+		for route in self.routes {
+			let parameters = matched(route.pattern, path)
+			if parameters is none { continue }
+			isKnown = true
+			if route.method == request.method
+				or route.method == "GET" and request.method == "HEAD" {
+				return await route.handler(Request { ...copy request, parameters })
+			}
+		}
+		if isKnown { Response.text("This path has another method", 405) } else {
+			Response.notFound()
+		}
+	}
+
+	-- Answers to the clients until its task is cancelled. `onStart` receives the port.
+	async function listen = (
+		self
+		onStart: (port: Integer<min = 0, max = 65535>) => Void = (_port) => {}
+	) throws ServerError => {
+		let listener = try Listener.open(self.host, self.port, self.maximumBody)
+		onStart(listener.port())
+		let server = copy self
+		await listener.serve((request) => await server.handle(request))
+	}
+}
+
+-- The parameters of a path, if it has the form of a pattern.
+function matched = (pattern: Array<String>, path: Array<String>): Map<String, String>? => {
+	if pattern.length != path.length { return none }
+	mutable parameters: Map<String, String> = []
+	for part, index in pattern {
+		let given = path.get(index) ?? ""
+		if part.startsWith("{{") and part.endsWith("}}") and given != "" {
+			parameters[part.replace("{{", "").replace("}}", "")] = parts.decoded(given)
+		} else if parts.decoded(given) != part {
+			return none
+		}
+	}
+	parameters
+}

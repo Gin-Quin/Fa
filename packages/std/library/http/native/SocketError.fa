@@ -1,0 +1,6 @@
+-- What ends a connection too early.
+export type = Errors {
+	Failed = { message: String }
+	-- Nothing came for too long.
+	Silent
+}

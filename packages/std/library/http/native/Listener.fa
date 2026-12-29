@@ -1,0 +1,31 @@
+use { Request, Response, ServerError } = std.http
+use { Connection, Reader, Socket } = std.http.native
+
+type Handler = async (request: Request) => Response
+
+---
+Receives the clients of a port.
+---
+export type = {
+	socket: Socket
+	maximumBody: Integer
+
+	function open = (
+		host: String
+		port: Integer
+		maximumBody: Integer
+	): Self throws ServerError => {
+		let socket = Socket.listen(host, port) catch error =>
+			throw ServerError.ServerError { port, message = error.message }
+		Self { socket, maximumBody }
+	}
+
+	function port = (self): Integer<min = 0, max = 65535> => self.socket.port
+
+	-- Answers to each client in its own task.
+	async function serve = (self, handle: Handler): Never => loop {
+		let reader = Reader { socket = await self.socket.accept() }
+		mutable connection = Connection { reader, maximumBody = self.maximumBody }
+		start connection.serve(handle)
+	}
+}

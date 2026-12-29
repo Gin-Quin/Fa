@@ -26,8 +26,11 @@ impl<'tree> Checker<'tree> {
 		expression: usize,
 		first: Option<FunctionId>,
 	) -> Option<(Signature<'tree>, ResultState)> {
-		if let Some(symbol) = syntax::foreign_symbol(self.tree, expression) {
+		if let Some(symbol) = syntax::outside_name(self.tree, expression, syntax::EXTERN) {
 			return self.foreign_signature(annotation, symbol, expression);
+		}
+		if let Some(name) = syntax::outside_name(self.tree, expression, syntax::PLATFORM) {
+			return self.platform_signature(annotation, name, expression);
 		}
 		let span = self.span(expression);
 		let mut scope = Body::new(ReturnRule::FieldDefault);
@@ -173,7 +176,7 @@ impl<'tree> Checker<'tree> {
 			parameter_nodes: &[],
 			body,
 			forward: None,
-			foreign: None,
+			outside: None,
 		};
 		Some((signature, ResultState::Known(interface.result)))
 	}

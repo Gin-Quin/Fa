@@ -23,7 +23,7 @@ pub unsafe extern "C" fn fa_encode_utf8(text: Text, target: &mut MaybeUninit<Arr
 }
 
 /// The bytes of a string in UTF-8.
-fn encoded(text: &[u8]) -> Vec<u8> {
+pub(crate) fn encoded(text: &[u8]) -> Vec<u8> {
 	let mut encoded = text.to_vec();
 	replace_surrogates(&mut encoded);
 	encoded

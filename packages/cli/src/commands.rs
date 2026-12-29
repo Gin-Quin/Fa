@@ -120,13 +120,13 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 	Ok(0)
 }
 
-/// The interpreter has no C.
+/// The interpreter only runs code in Fa.
 fn interpretable(program: &Program) -> Result<(), Failure> {
-	if program.calls_c() {
-		let message = "the interpreter can't call C: use `fa run`";
-		return Err(Failure::Message(message.to_owned()));
+	if program.is_whole() {
+		return Ok(());
 	}
-	Ok(())
+	let message = "the interpreter can't call C, nor reach the files, the network and the clock: use `fa run`";
+	Err(Failure::Message(message.to_owned()))
 }
 
 fn read(file: &str) -> Result<String, Failure> {

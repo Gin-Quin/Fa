@@ -1,0 +1,90 @@
+-- Two engines can run this program at the same time, each in its own directory.
+use { Directory, File, FileError } = std.fs
+
+function processId: () => Int32 = @extern("getpid")
+let home = "/tmp/fa-file-errors-{processId()}"
+try Directory.create("{home}/full/inside")
+try File.writeText("{home}/file", "text")
+
+function show = (action: String, error: FileError) =>
+	console.log(action, "{error}".replace(home, "~"))
+
+function shownText = (path: String) => {
+	let text = File.readText(path) catch error => {
+		show("read", error)
+		return
+	}
+	console.log(text)
+}
+
+function shownDirectory = (path: String) => {
+	let entries = Directory.read(path) catch error => {
+		show("read the directory", error)
+		return
+	}
+	console.log(entries.length)
+}
+
+shownText("{home}/file")
+shownText("{home}/missing")
+shownText("{home}/full")
+shownText("{home}/file/below")
+shownText("")
+shownText("a\0b")
+try File.write("{home}/file", Bytes.from([255]))
+shownText("{home}/file")
+
+File.writeText("{home}/missing/file", "") catch error => show("write", error)
+File.writeText("{home}/full", "") catch error => show("write", error)
+File.delete("{home}/missing") catch error => show("delete", error)
+File.delete("{home}/full") catch error => show("delete", error)
+File.move("{home}/missing", "{home}/other") catch error => show("move", error)
+File.move("{home}/file", "a\0b") catch error => show("move", error)
+
+shownDirectory("{home}")
+shownDirectory("{home}/missing")
+shownDirectory("{home}/file")
+Directory.create("{home}/file") catch error => show("create", error)
+Directory.create("{home}/file/below") catch error => show("create", error)
+Directory.create("") catch error => show("create", error)
+Directory.delete("{home}/full") catch error => show("delete the directory", error)
+Directory.delete("{home}/file") catch error => show("delete the directory", error)
+console.log(File.exists("a\0b"), Directory.exists(""))
+
+-- A caller can answer to one reason.
+function readOr = (path: String, fallback: String): String =>
+	File.readText(path) catch error => when error is {
+		FileError.NotFound => fallback
+		else => "{error}".replace(home, "~")
+	}
+console.log(readOr("{home}/missing", "nothing"))
+console.log(readOr("{home}/file", "nothing"))
+
+try File.delete("{home}/file")
+try Directory.delete("{home}/full/inside")
+try Directory.delete("{home}/full")
+try Directory.delete(home)
+-- prints: text
+-- prints: read FileError.NotFound { path = "~/missing" }
+-- prints: read FileError.IsDirectory { path = "~/full" }
+-- prints: read FileError.NotDirectory { path = "~/file/below" }
+-- prints: read FileError.NotFound { path = "" }
+-- prints: read FileError.Other { path = "a\0b", message = "a path cannot contain a zero character" }
+-- prints: read FileError.InvalidText { path = "~/file" }
+-- prints: write FileError.NotFound { path = "~/missing/file" }
+-- prints: write FileError.IsDirectory { path = "~/full" }
+-- prints: delete FileError.NotFound { path = "~/missing" }
+-- prints: delete FileError.IsDirectory { path = "~/full" }
+-- prints: move FileError.NotFound { path = "~/missing" }
+-- prints: move FileError.Other { path = "~/file", message = "a path cannot contain a zero character" }
+-- prints: 2
+-- prints: read the directory FileError.NotFound { path = "~/missing" }
+-- prints: read the directory FileError.NotDirectory { path = "~/file" }
+-- prints: create FileError.AlreadyExists { path = "~/file" }
+-- prints: create FileError.NotDirectory { path = "~/file/below" }
+-- prints: create FileError.NotFound { path = "" }
+-- prints: delete the directory FileError.NotEmpty { path = "~/full" }
+-- prints: delete the directory FileError.NotDirectory { path = "~/file" }
+-- prints: false false
+-- prints: nothing
+-- prints: FileError.InvalidText { path = "~/file" }

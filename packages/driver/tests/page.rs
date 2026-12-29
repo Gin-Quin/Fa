@@ -2,8 +2,9 @@
 //! `support/document.js`, which stands for the document of a browser.
 
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use fa_driver::{Compilation, Package, Project, Target, interpret, packages, page};
 use tempfile::TempDir;
@@ -370,6 +371,21 @@ fn a_mutable_property_can_not_hold_the_arguments() {
 		message.contains("nothing gives it `arguments`"),
 		"{message}"
 	);
+}
+
+#[test]
+fn a_page_has_no_files() {
+	let main = "use { Directory, File } = std.fs
+
+export component = { render { std.ui.Text { content = \"Hello\" } } }
+";
+	let message = errors(&[CONFIGURATION, ("application/main.fa", main)], Target::Web);
+	for (place, name) in [("1:7", "Directory"), ("1:18", "File")] {
+		let expected = format!(
+			"application/main.fa:{place}: error[MOD020]: A page has no `std.fs.{name}`: use another target"
+		);
+		assert!(message.contains(&expected), "{message}");
+	}
 }
 
 #[test]
@@ -1054,5 +1070,116 @@ true 0
 watch 1
 <div gap=0px><span>1.5 1</span><button>add</button></div>
 "
+	);
+}
+
+/// A process that ends with the test, even when the test fails.
+struct Ended(std::process::Child);
+
+impl Drop for Ended {
+	fn drop(&mut self) {
+		let _ = self.0.kill();
+		let _ = self.0.wait();
+	}
+}
+
+/// A page and a server of one workspace give each other the values of a type that they share.
+#[test]
+fn a_page_exchanges_values_with_a_server() {
+	let server = "use { Note } = deps.shared
+use { Json } = std.json
+use { Response, Server } = std.http
+
+export async function = () => {
+	mutable server = Server { port = 0, host = \"127.0.0.1\" }
+	server.post(\"/notes\", (request) => {
+		let note: Note = Json.parse(request.body) catch error => return Response.badRequest(error.message)
+		Response.json([Note { text = \"first\" }, note], status = 201)
+	})
+	await server.listen((port) => console.log(port)) catch error => console.error(error)
+}
+";
+	let page_entry = "use { Note } = deps.shared
+use { Json } = std.json
+
+export component = {
+	state notes: Array<Note> = []
+
+	async function add = (text: String): Void => {
+		let answer = await std.http.post(\"/notes\", Json.stringify(Note { text, isDone = true }))
+			catch error => {
+				console.log(error)
+				return
+			}
+		notes = Json.parse(answer.body) catch error => {
+			console.log(answer.status, error.message)
+			return
+		}
+		console.log(answer.status, notes)
+	}
+
+	mount { start add(\"second\") }
+
+	render { std.ui.Text { value = \"{notes.length} notes\" } }
+}
+";
+	let application = |name: &str| format!("export = {{ name = \"{name}\" }}\n");
+	let folder = package(&[
+		("workspace.fa", "export = {}\n"),
+		(
+			"dependencies.fa",
+			"export = { shared = \"packages/shared\" }\n",
+		),
+		("packages/shared/package.fa", &application("shared")),
+		(
+			"packages/shared/library/Note.fa",
+			"export type = { text: String, isDone: Boolean = false }\n",
+		),
+		("packages/api/package.fa", &application("api")),
+		("packages/api/application/main.fa", server),
+		("packages/web/package.fa", &application("web")),
+		("packages/web/application/main.fa", page_entry),
+	]);
+	let compiled = |name, target| {
+		let mut found = packages(folder.path(), Some(name), target)
+			.unwrap()
+			.unwrap();
+		let project = found.remove(0).project("application/main.fa").unwrap();
+		let compilation = project.compile(target, true).unwrap();
+		assert!(
+			compilation.program.is_some(),
+			"{}",
+			compilation.rendered_diagnostics()
+		);
+		compilation.program.unwrap()
+	};
+	let script = fa_codegen_js::generate(
+		&compiled("api", Target::Bun),
+		fa_codegen_js::Style::Presented,
+	);
+	let page_script = page(&compiled("web", Target::Web)).unwrap();
+	let path = folder.path().join("server.js");
+	fs::write(&path, script.unwrap()).unwrap();
+	let mut server = Ended(
+		Command::new(fa_driver::bun().expect("Bun"))
+			.arg(&path)
+			.stdout(Stdio::piped())
+			.spawn()
+			.unwrap(),
+	);
+	let mut port = String::new();
+	BufReader::new(server.0.stdout.take().unwrap())
+		.read_line(&mut port)
+		.unwrap();
+	let origin = format!(
+		"const fetchUrl = fetch;
+globalThis.fetch = (path, options) => fetchUrl(`http://127.0.0.1:{}${{path}}`, options);
+",
+		port.trim()
+	);
+	let output = run(&folder, &(origin + &page_script));
+	assert_eq!(
+		output,
+		"201 [{ text = \"first\", isDone = false }, { text = \"second\", isDone = true }]\n"
 	);
 }

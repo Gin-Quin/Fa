@@ -1,0 +1,53 @@
+-- The routes of a server choose the handler of a request, without any connection.
+use { Request, Response, Server } = std.http
+
+mutable server = Server {}
+server.get("/", (_request) => Response.text("home"))
+server.get("/users/new", (_request) => Response.html("<form></form>"))
+server.get("/users/{{id}}", (request) => Response.json(request.parameters))
+server.get("/users/{{id}}/notes/{{note}}", (request) => Response.json(request.parameters))
+server.post("/users", (request) => Response.text("{request.readText()}!", status = 201))
+server.delete("/users/{{id}}", (_request) => Response { status = 204 })
+server.on("GET", "/slow", (_request) => {
+	await std.time.sleep(1)
+	Response.text("later")
+})
+
+async function show = (method: String, address: String, body: String = "") => {
+	let request = Request.asked(method, address, [("x-kind", "test")], body.toUtf8())
+	let response = await (copy server).handle(request)
+	console.log(
+		method
+		address
+		response.status
+		response.headers.get("content-type")
+		response.readText()
+	)
+}
+
+await show("GET", "/")
+await show("GET", "/users/new")
+await show("GET", "/users/12?full=yes")
+await show("GET", "/users/a%20b%2Fc/notes/%C3%A9")
+await show("GET", "/users/")
+await show("HEAD", "/users/12")
+await show("POST", "/users", "Ada")
+await show("DELETE", "/users/12")
+await show("PUT", "/users/12")
+await show("GET", "/users/12/notes")
+await show("GET", "/slow")
+
+let asked = Request.asked("GET", "/find?q=a+b&tag=%C3%A9&empty=&alone&&q=last", [], Bytes.from([]))
+console.log(asked.path, asked.query)
+-- prints: GET / 200 text/plain; charset=utf-8 home
+-- prints: GET /users/new 200 text/html; charset=utf-8 <form></form>
+-- prints: GET /users/12?full=yes 200 application/json {"id":"12"}
+-- prints: GET /users/a%20b%2Fc/notes/%C3%A9 200 application/json {"id":"a b/c","note":"é"}
+-- prints: GET /users/ 404 text/plain; charset=utf-8 Not found
+-- prints: HEAD /users/12 200 application/json {"id":"12"}
+-- prints: POST /users 201 text/plain; charset=utf-8 Ada!
+-- prints: DELETE /users/12 204 none 
+-- prints: PUT /users/12 405 text/plain; charset=utf-8 This path has another method
+-- prints: GET /users/12/notes 404 text/plain; charset=utf-8 Not found
+-- prints: GET /slow 200 text/plain; charset=utf-8 later
+-- prints: /find [("q", "last"), ("tag", "é"), ("empty", ""), ("alone", "")]

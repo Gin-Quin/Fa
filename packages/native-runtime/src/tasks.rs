@@ -7,6 +7,7 @@ use alloc::collections::VecDeque;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::Cell;
+use core::ffi::c_int;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
@@ -15,6 +16,7 @@ use fa_operations::turns::{Place, Turns, WAITS};
 use crate::Global;
 use crate::arrays::Array;
 use crate::memory::{fa_allocate, fa_release, shared};
+use crate::output::fa_flush;
 use crate::stop;
 
 /// The start of the frame of a coroutine. The handles of coroutines of C++ rely on it too.
@@ -70,6 +72,8 @@ pub struct Task {
 	runs: Cell<usize>,
 	/// Where the task waits for a turn.
 	place: Cell<Option<Place>>,
+	/// The socket that the task waits for.
+	socket: Cell<Option<c_int>>,
 	/// The tasks that this one waits for, and how many successes make it go on.
 	awaited: Cell<Vec<Rc<Task>>>,
 	missing: Cell<usize>,
@@ -82,6 +86,8 @@ struct Tasks {
 	/// The task that has the turn, then those that it runs or cancels itself.
 	running: Vec<Rc<Task>>,
 	turn_start: u64,
+	/// When the sockets were last asked.
+	events_time: u64,
 	/// The outermost frame that the current wait has suspended so far.
 	suspended: *mut Frame,
 	/// How the last coroutine ended.
@@ -104,6 +110,7 @@ impl Tasks {
 			turns: Turns::EMPTY,
 			running: Vec::new(),
 			turn_start: 0,
+			events_time: 0,
 			suspended: null_mut(),
 			status: null_mut(),
 			cancellations: VecDeque::new(),
@@ -145,11 +152,26 @@ pub(crate) struct Observers {
 /// The first observer fills it, so a program without any does not contain their code.
 pub(crate) static OBSERVERS: Global<Option<Observers>> = Global::new(None);
 
+/// What the tasks ask of the sockets.
+#[derive(Clone, Copy)]
+pub(crate) struct Events {
+	/// Whether a task waits for a socket.
+	pub are_awaited: fn() -> bool,
+	/// Keeps the thread until a socket is ready, or until this time, then wakes the tasks.
+	pub wait: fn(Option<u64>),
+	pub forget: fn(c_int),
+}
+
+/// The first wait fills it, as [`OBSERVERS`].
+pub(crate) static EVENTS: Global<Option<Events>> = Global::new(None);
+
 /// The times are in nanoseconds.
 const MILLISECOND: u64 = 1_000_000;
 const SECOND: u64 = 1000 * MILLISECOND;
 /// How long a turn lasts before `task.turn` ends it.
 const LONG_TURN: u64 = 4 * MILLISECOND;
+/// How long the tasks that are ready hide the sockets.
+const HIDDEN_EVENTS: u64 = MILLISECOND;
 
 impl End {
 	fn has_failed(self) -> bool {
@@ -172,6 +194,7 @@ impl Task {
 			is_detached,
 			runs: Cell::new(0),
 			place: Cell::new(None),
+			socket: Cell::new(None),
 			awaited: Cell::new(Vec::new()),
 			missing: Cell::new(0),
 			waiter: Cell::new(None),
@@ -222,8 +245,13 @@ impl Task {
 		self.runs.update(|runs| runs - 1);
 	}
 
+	/// The task also goes on when a socket is ready.
+	pub(crate) fn wait_for_socket(&self, socket: c_int) {
+		self.socket.set(Some(socket));
+	}
+
 	/// Makes a task ready.
-	fn wake(self: Rc<Self>) {
+	pub(crate) fn wake(self: Rc<Self>) {
 		self.stop_waiting();
 		let place = TASKS.with(|tasks| tasks.turns.make_ready(self.clone()));
 		self.place.set(Some(place));
@@ -233,6 +261,9 @@ impl Task {
 	fn stop_waiting(&self) {
 		if let Some(place) = self.place.take() {
 			TASKS.with(|tasks| tasks.turns.remove(place));
+		}
+		if let (Some(socket), Some(events)) = (self.socket.take(), events()) {
+			(events.forget)(socket);
 		}
 		for task in self.awaited.take() {
 			task.waiter.take();
@@ -366,6 +397,10 @@ impl Drop for Task {
 			starter = task.starter.take();
 		}
 	}
+}
+
+fn events() -> Option<Events> {
+	EVENTS.with(|events| *events)
 }
 
 fn observers() -> Option<Observers> {
@@ -605,20 +640,34 @@ pub extern "C" fn fa_task_turn(frame: *mut Frame) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_task_sleep(milliseconds: i64, frame: *mut Frame) -> bool {
-	let duration = (milliseconds.max(0) as u64).saturating_mul(MILLISECOND);
-	let end = now().saturating_add(duration);
-	let waits = TASKS.with(|tasks| {
-		let task = tasks.suspend(frame);
-		if let Some(task) = &task {
-			let place = tasks.turns.sleep_until(end, task.clone());
-			task.place.set(Some(place));
-		}
-		task.is_some()
-	});
+	let end = end_after(milliseconds);
+	let waits = suspend_until(end, frame).is_some();
 	if !waits {
 		sleep_until(end);
 	}
 	waits
+}
+
+/// The time after so many milliseconds.
+pub(crate) fn end_after(milliseconds: i64) -> u64 {
+	let duration = (milliseconds.max(0) as u64).saturating_mul(MILLISECOND);
+	now().saturating_add(duration)
+}
+
+/// The running task, which sleeps from now on. Without any when a blocking call keeps the thread.
+pub(crate) fn suspend_until(end: u64, frame: *mut Frame) -> Option<Rc<Task>> {
+	TASKS.with(|tasks| {
+		let task = tasks.suspend(frame)?;
+		let place = tasks.turns.sleep_until(end, task.clone());
+		task.place.set(Some(place));
+		Some(task)
+	})
+}
+
+/// The milliseconds until a time, for the calls of the system.
+pub(crate) fn milliseconds_until(end: u64) -> c_int {
+	let left = end.saturating_sub(now()).div_ceil(MILLISECOND);
+	c_int::try_from(left).unwrap_or(c_int::MAX)
 }
 
 /// Runs the pending blocks at the end of the entry, then waits for the detached tasks. An entry
@@ -721,6 +770,13 @@ fn end_turn() {
 
 fn give_turn() {
 	let now = now();
+	let events = events().filter(|events| (events.are_awaited)());
+	if let Some(events) = events
+		&& now - TASKS.with(|tasks| tasks.events_time) > HIDDEN_EVENTS
+	{
+		TASKS.with(|tasks| tasks.events_time = now);
+		(events.wait)(Some(now));
+	}
 	while let Some(task) = TASKS.with(|tasks| tasks.turns.wake(now)) {
 		task.wake();
 	}
@@ -728,19 +784,34 @@ fn give_turn() {
 		tasks.turn_start = now;
 		tasks.turns.next_turn().ok_or(tasks.turns.first_end())
 	});
-	match next {
-		Ok(task) => task.run(),
-		Err(Some(end)) => sleep_until(end),
-		Err(None) => stop::nothing_to_run(),
+	if next.is_err() {
+		// Someone can read what the program wrote while it waits.
+		fa_flush();
+	}
+	match (next, events) {
+		(Ok(task), _) => task.run(),
+		(Err(end), Some(events)) => (events.wait)(end),
+		(Err(Some(end)), None) => sleep_until(end),
+		(Err(None), None) => stop::nothing_to_run(),
 	}
 }
 
 /// The time of a clock that never goes back.
 fn now() -> u64 {
+	time_of(libc::CLOCK_MONOTONIC)
+}
+
+/// The milliseconds since the beginning of 1970, for `std.time.now`.
+#[unsafe(no_mangle)]
+pub extern "C" fn fa_read_clock() -> i64 {
+	(time_of(libc::CLOCK_REALTIME) / MILLISECOND) as i64
+}
+
+fn time_of(clock: libc::clockid_t) -> u64 {
 	let mut time = MaybeUninit::<libc::timespec>::uninit();
 	// SAFETY: the system fills the time.
 	let time = unsafe {
-		libc::clock_gettime(libc::CLOCK_MONOTONIC, time.as_mut_ptr());
+		libc::clock_gettime(clock, time.as_mut_ptr());
 		time.assume_init()
 	};
 	time.tv_sec as u64 * SECOND + time.tv_nsec as u64

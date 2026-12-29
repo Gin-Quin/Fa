@@ -1,0 +1,2 @@
+-- What a request asks for. These methods work with every platform.
+export type = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"

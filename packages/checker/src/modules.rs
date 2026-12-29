@@ -13,7 +13,7 @@ use fa_codebase_parser::{
 use fa_parser::{Name, SourceMap, SourceSpan, TypedSyntaxTree};
 
 use crate::check::Checker;
-use crate::checked::Type;
+use crate::checked::{Target, Type};
 use crate::codes;
 use crate::components::Renderer;
 use crate::destructuring;
@@ -29,6 +29,9 @@ pub(crate) use paths::Reference;
 /// The file of the standard library that manages the instances on the display.
 pub(crate) const DISPLAY_MANAGER: &str = "ui/Element.display";
 
+/// The parts of the standard library that need a system.
+const WITHOUT_PAGE: &[&str] = &["fs/File.fa", "fs/Directory.fa", "http/Server.fa"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Symbol {
 	Declaration(Name),
@@ -38,11 +41,18 @@ enum Symbol {
 	Time,
 	/// The function `std.time.sleep`.
 	Sleep,
-	Later(syntax::Later),
+	Unavailable(Unavailable),
 	/// A recognized declaration whose feature is unavailable in this compiler.
 	Refused,
 	/// A name of the code around a constant: only its type is known, once it is declared.
 	Local(Option<Type>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unavailable {
+	Later(syntax::Later),
+	/// A file of the library that needs what a page does not have, by its position in the codebase.
+	OnPage(usize),
 }
 
 /// What a name of a scope designates.
@@ -111,6 +121,7 @@ pub struct Modules<'tree> {
 	/// The `@if` and `@for` around declarations that wait for their constant: the scope that receives
 	/// the declarations, the place in the source, and whether only declarations belong there.
 	pub(crate) pending: VecDeque<(usize, usize, bool)>,
+	is_page: bool,
 	/// A loop may enter a lexical scope repeatedly during checking. Each
 	/// specialization of its enclosing function needs its own declarations.
 	blocks: HashMap<(Option<usize>, usize, u64), usize>,
@@ -151,6 +162,7 @@ impl<'tree> Modules<'tree> {
 		loaded: &'tree [usize],
 		requested: &'tree [Cell<bool>],
 		sources: &SourceMap,
+		target: Target,
 	) -> Self {
 		Self {
 			codebase,
@@ -171,6 +183,7 @@ impl<'tree> Modules<'tree> {
 			resolved_aliases: HashSet::default(),
 			aliases: Vec::new(),
 			pending: VecDeque::new(),
+			is_page: target == Target::Web,
 			blocks: HashMap::default(),
 			uses: RefCell::default(),
 			crossed: RefCell::default(),
@@ -321,6 +334,9 @@ impl<'tree> Modules<'tree> {
 
 	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {
 		match entry {
+			Entry::File(file) if self.is_refused_on_page(file) => {
+				Some(Symbol::Unavailable(Unavailable::OnPage(file)))
+			}
 			Entry::File(file) => {
 				let index = self.needed(file)?;
 				self.exports[index].map(Symbol::Declaration)
@@ -330,6 +346,11 @@ impl<'tree> Modules<'tree> {
 				Some(Symbol::Folder(folder))
 			}
 		}
+	}
+
+	fn is_refused_on_page(&self, file: usize) -> bool {
+		let path = &self.codebase.files[file].path;
+		self.is_page && self.codebase.is_standard(file) && WITHOUT_PAGE.contains(&path.as_str())
 	}
 
 	/// The name of a renderer that this file can give, and the folder of its files.
@@ -407,6 +428,14 @@ impl<'tree> Modules<'tree> {
 			let folder = &self.codebase.folders[folder.index()];
 			folder.implementations.get(&name).copied()
 		})
+	}
+
+	/// The file of the platform with the name of the current file and this ending.
+	pub(crate) fn beside(&self, ending: &str) -> Option<usize> {
+		let file = self.loaded_file(self.file());
+		let folder = &self.codebase.folders[file.folder.index()];
+		let name = format!("{}{ending}", file.name);
+		self.needed(*folder.implementations.get(&name)?)
 	}
 
 	/// The scope of the functions that the compiler writes, once one was asked.

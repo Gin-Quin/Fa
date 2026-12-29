@@ -179,8 +179,8 @@ pub(crate) struct Signature<'tree> {
 	parameter_nodes: &'tree [usize],
 	/// A declaration forwarding calls to a statically known function value.
 	forward: Option<Box<declarations::Forward>>,
-	/// The function of C that the declaration names.
-	foreign: Option<Box<foreign::Symbol>>,
+	/// What gives the function, when no code of the program does.
+	outside: Option<Box<foreign::Given>>,
 	start: Body<'tree>,
 	defaults: Vec<Option<DefaultArgument>>,
 	pub(crate) contract: Contract,
@@ -549,7 +549,7 @@ impl<'tree> Checker<'tree> {
 				variadic,
 				parameter_nodes: signature.parameters,
 				forward: None,
-				foreign: None,
+				outside: None,
 				start,
 				defaults,
 				contract,
@@ -956,8 +956,8 @@ impl<'tree> Checker<'tree> {
 			self.functions[function].checked = checked;
 			return;
 		}
-		if signature.foreign.is_some() {
-			self.functions[function].checked = self.declared_foreign(function);
+		if signature.outside.is_some() {
+			self.functions[function].checked = self.declared_outside(function);
 			return;
 		}
 		let written_errors = signature.errors;

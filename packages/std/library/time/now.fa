@@ -1,0 +1,4 @@
+function readClock: () => Integer = @platform("readClock")
+
+-- The milliseconds since the beginning of 1970, UTC. The person can change this clock.
+export function = (): Integer => readClock()

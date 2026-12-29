@@ -1,0 +1,173 @@
+---
+The parts of an address, shared by the server and the client.
+---
+
+export namespace = {
+	-- The value of a digit, in base 16.
+	function digit = (byte: Byte?): Integer<min = 0, max = 15>? => when byte is {
+		none => none
+		48..=57 as digit => digit - 48
+		65..=70 as digit => digit - 55
+		97..=102 as digit => digit - 87
+		else => none
+	}
+
+	-- Whether a header can have this name, in lower case.
+	function isName = (name: String): Boolean => {
+		for byte in name.toUtf8() {
+			if byte is not 48..=57 | 94..=122 | 33 | 35..=39 | 42 | 43 | 45 | 46 | 124 | 126 {
+				return false
+			}
+		}
+		name != ""
+	}
+
+	-- What stands before a sign, and after it.
+	function cut = (text: String, sign: String): Tuple<String, String> => {
+		let position = text.indexOf(sign) ?? text.length
+		let before = text[0..position] catch _error => ""
+		(before, text[position + sign.length..] catch _error => "")
+	}
+
+	-- Replaces each `%C3`.
+	function decoded = (text: String): String => {
+		if not text.includes("%") { return text }
+		let bytes = text.toUtf8()
+		mutable read: Array<Byte> = []
+		mutable position: Integer<min = 0> = 0
+		while position < bytes.length {
+			let byte = bytes.get(position) ?? 0
+			let high = digit(bytes.get(position + 1))
+			let low = digit(bytes.get(position + 2))
+			if byte == 37 and high is not none and low is not none {
+				read.push(high * 16 + low)
+				position += 3
+			} else {
+				read.push(byte)
+				position += 1
+			}
+		}
+		String.fromUtf8Lossy(Bytes.from(read))
+	}
+
+	-- What follows the `?` of an address.
+	function query = (text: String): Map<String, String> => {
+		mutable values: Map<String, String> = []
+		for part in text.split("&") {
+			if part == "" { continue }
+			let (name, value) = cut(part, "=")
+			values[decoded(name.replaceAll("+", " "))] = decoded(value.replaceAll("+", " "))
+		}
+		values
+	}
+
+	-- The path and the query of an address, in the form that a browser gives them.
+	function target = (text: String): String => {
+		let (path, query) = cut(cut(text, "#")[0], "?")
+		let written = path.replaceAll("\\", "/").split("/")
+		mutable names: Array<String> = []
+		for name, index in written {
+			let plain = name.toLowerCase().replaceAll("%2e", ".")
+			if plain is not "." | ".." {
+				names.push(name)
+				continue
+			}
+			if plain == ".." and names.length > 1 { names.pop() }
+			if index == written.length - 1 { names.push("") }
+		}
+		let place = encoded(names.join("/"), " \"<>`{{}}")
+		if query == "" { place } else { "{place}?{encoded(query, " \"<>")}" }
+	}
+
+	-- The headers of a message to send.
+	function sent = (headers: Map<String, String>): Array<Tuple<String, String>> => {
+		mutable lines: Array<Tuple<String, String>> = []
+		for (written, value) in headers {
+			let name = written.toLowerCase()
+			-- The writer of the message knows where it goes and how it ends.
+			let isOwn = name is "host" | "content-length" | "transfer-encoding" | "connection"
+			if isName(name) and not isOwn { lines.push((name, line(value))) }
+		}
+		lines
+	}
+
+	-- The headers of a message that came, in the order of their names. A name can come several times.
+	function received = (lines: Array<Tuple<String, String>>): Map<String, String> => {
+		mutable headers: Map<String, String> = []
+		for (written, value) in lines.sort(
+			(a, b) => if a[0] < b[0] { -1 } else if a[0] == b[0] { 0 } else { 1 }
+		) {
+			let name = written.toLowerCase()
+			let known = headers.get(name)
+			headers[name] = if known is none { value } else { "{known}, {value}" }
+		}
+		headers
+	}
+
+	-- The parts of the address of a server, or none when it is not one.
+	function address = (url: String): Address? => {
+		-- A browser removes these characters too.
+		let text = url.replaceAll("\t", "").replaceAll("\r", "").replaceAll("\n", "")
+		let (scheme, rest) = cut(text, "://")
+		let isSecure = scheme.toLowerCase() == "https"
+		if not isSecure and scheme.toLowerCase() != "http" { return none }
+		let path = cut(cut(rest, "#")[0], "?")[0]
+		let end = path.indexOf("/") ?? path.length
+		let place = rest[0..end] catch _error => ""
+		let target = target(rest[end..] catch _error => "")
+		-- Colons also separate the parts of an address of IPv6, between brackets.
+		let bracket = place.indexOf("]")
+		let (host, port) = if bracket is none {
+			cut(place, ":")
+		} else {
+			(place[1..bracket] catch _error => "", (place[bracket..] catch _error => "")
+				.replace("]:", "")
+				.replace("]", ""))
+		}
+		let number = if port == "" { if isSecure { 443 } else { 80 } } else {
+			Integer.parse(port) catch _error => 0
+		}
+		if host == ""
+			or place.includes("@")
+			or place.toUtf8().toArray().some((byte) => byte <= 32)
+			or number is not 1..=65535 {
+			return none
+		}
+		Address {
+			isSecure
+			place
+			host
+			port = number
+			target = if target.startsWith("/") { target } else { "/{target}" }
+		}
+	}
+}
+
+type Address = { isSecure: Boolean, place: String, host: String, port: Integer, target: String }
+
+-- Writes a digit in base 16.
+function digitOf = (value: Integer<min = 0, max = 15>): Byte =>
+	if value < 10 { value + 48 } else { value + 55 }
+
+-- A text on one line. The end of a line would begin another header.
+function line = (text: String): String => {
+	mutable written: Array<Byte> = []
+	for byte in text.toUtf8() {
+		written.push(if byte < 32 and byte != 9 or byte == 127 { 32 } else { byte })
+	}
+	String.fromUtf8Lossy(Bytes.from(written))
+}
+
+-- Replaces the bytes that an address can't hold, and these signs.
+function encoded = (text: String, signs: String): String => {
+	let refused = signs.toUtf8().toArray()
+	mutable written: Array<Byte> = []
+	for byte in text.toUtf8() {
+		if byte is 33..=126 and not refused.includes(byte) {
+			written.push(byte)
+		} else {
+			for part in [37, digitOf(byte // 16), digitOf(byte %% 16)] { written.push(part) }
+		}
+	}
+	String.fromUtf8Lossy(Bytes.from(written))
+}

@@ -1,0 +1,27 @@
+use { HttpError, Method, Response, parts } = std.http
+
+@if std.build.target is "native" {
+	use { exchange } = std.http.native
+} @else {
+	use { exchange } = std.http.host
+}
+
+---
+Sends a request, and gives the answer of the server, whatever its status.
+---
+export async function = (
+	url: String
+	method: Method = "GET"
+	headers: Map<String, String> = []
+	body: String | Bytes = ""
+	-- How long the server can stay silent, in milliseconds.
+	timeout: Integer = 60_000
+): Response throws HttpError => {
+	let isLocal = std.build.target is "web" and url.startsWith("/")
+	if not isLocal and parts.address(url) is none { throw HttpError.InvalidUrl { url } }
+	let isRead = method is "GET" | "HEAD"
+	let content = if isRead { Bytes.from([]) } else if body is String { body.toUtf8() } else {
+		copy body
+	}
+	try await exchange(method, url, headers, content, timeout)
+}

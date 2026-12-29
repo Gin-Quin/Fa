@@ -1,0 +1,2 @@
+-- Why a message was refused, with the status that says it to a client.
+export type = Errors { Refused = { status: Integer<min = 400, max = 599>, message: String } }

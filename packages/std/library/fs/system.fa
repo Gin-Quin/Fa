@@ -1,0 +1,63 @@
+use { FileError } = std.fs
+
+---
+What the platform answers: a status of `check`, what the system says of it, and what was read.
+---
+type Answer = { status: Integer, message: String, content: Bytes }
+
+function readFile: (path: String) => Answer = @platform("readFile")
+function writeFile: (path: String, content: Bytes, isAppended: Boolean) => Answer = @platform("writeFile")
+function deleteFile: (path: String) => Answer = @platform("deleteFile")
+function movePath: (path: String, target: String) => Answer = @platform("movePath")
+function pathKind: (path: String) => Integer = @platform("pathKind")
+function readDirectory: (path: String) => Answer = @platform("readDirectory")
+function createDirectory: (path: String) => Answer = @platform("createDirectory")
+function deleteDirectory: (path: String) => Answer = @platform("deleteDirectory")
+
+-- Throws the error that a status names. Each platform gives the same ones.
+function check = (path: String, answer: Answer) throws FileError => {
+	when answer.status is {
+		0 => {}
+		1 => throw FileError.NotFound { path }
+		2 => throw FileError.PermissionDenied { path }
+		3 => throw FileError.AlreadyExists { path }
+		4 => throw FileError.IsDirectory { path }
+		5 => throw FileError.NotDirectory { path }
+		6 => throw FileError.NotEmpty { path }
+		7 => throw FileError.InvalidText { path }
+		else => throw FileError.Other { path, message = answer.message }
+	}
+}
+
+export namespace = {
+	function read = (path: String): Bytes throws FileError => {
+		let answer = readFile(path)
+		try check(path, answer)
+		answer.content
+	}
+
+	function write = (path: String, content: Bytes, isAppended: Boolean) throws FileError =>
+		try check(path, writeFile(path, content, isAppended))
+
+	function delete = (path: String) throws FileError => try check(path, deleteFile(path))
+
+	function move = (path: String, target: String) throws FileError =>
+		try check(path, movePath(path, target))
+
+	function isFile = (path: String): Boolean => pathKind(path) == 1
+
+	function isDirectory = (path: String): Boolean => pathKind(path) == 2
+
+	-- The name of each entry. A zero character ends the name of a directory.
+	function names = (path: String): Array<String> throws FileError => {
+		let answer = readDirectory(path)
+		try check(path, answer)
+		let names = String.fromUtf8Lossy(answer.content)
+		if names == "" { [] } else { names.split("/") }
+	}
+
+	function create = (path: String) throws FileError => try check(path, createDirectory(path))
+
+	function deleteEmpty = (path: String) throws FileError =>
+		try check(path, deleteDirectory(path))
+}

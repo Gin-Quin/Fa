@@ -24,13 +24,14 @@ pub enum Helper {
 	YieldIfLong,
 	Sleep,
 	Pause,
+	External,
 	Block,
 	Join,
 	Run,
 }
 
 /// The names of the helpers in the order of [`Helper`], then the others of [`CORE`].
-pub const NAMES: [&str; 34] = [
+pub const NAMES: [&str; 35] = [
 	"$scheduler",
 	"$start",
 	"$detach",
@@ -50,6 +51,7 @@ pub const NAMES: [&str; 34] = [
 	"$yieldIfLong",
 	"$sleep",
 	"$pause",
+	"$external",
 	"$block",
 	"$join",
 	"$run",
@@ -76,11 +78,13 @@ pub fn name(helper: Helper) -> &'static str {
 pub const STATE: &str = "const $tasks = $scheduler();\n";
 
 /// The globals that the runtime reads.
-pub const GLOBALS: [&str; 6] = [
+pub const GLOBALS: [&str; 8] = [
+	"AbortController",
 	"Atomics",
 	"Int32Array",
 	"SharedArrayBuffer",
 	"Symbol",
+	"clearTimeout",
 	"performance",
 	"setTimeout",
 ];
@@ -107,7 +111,8 @@ const CORE: &str = r#"function $scheduler() {
 		ends: 0,
 		turnStart: 0,
 		onJoined: undefined,
-[page]		isTurning: false,
+[external]		external: 0,
+[events]		isTurning: false,
 [page]		isClosed: false,
 		isClosing: false
 	};
@@ -365,6 +370,30 @@ const PAUSE: &str = r#"function $pause(duration) {
 }
 "#;
 
+// The platform does something for the task, which goes on with what it gives. The signal says that
+// nobody waits any more.
+const EXTERNAL: &str = r#"function* $external(begin) {
+	const task = $tasks.current;
+	const left = new AbortController();
+	let given, error;
+	const receive = () => {
+		if (left.signal.aborted) return;
+		$wake(task);
+		$tasks.turns();
+	};
+	begin(left.signal).then(value => { given = value; }, thrown => { error = thrown; }).then(receive);
+	$tasks.external += 1;
+	try {
+		yield* $waitFor([]);
+	} finally {
+		$tasks.external -= 1;
+		left.abort();
+	}
+	if (error !== undefined) throw error;
+	return given;
+}
+"#;
+
 // Nothing yields in a blocking call, so the first step of the generator is its end.
 const BLOCK: &str = r#"function $block(calls) {
 	$tasks.blocking += 1;
@@ -411,33 +440,34 @@ const RUN: &str = r#"function $run(entry, finish) {
 		readyTurns = waits ? readyTurns + 1 : 0;
 		return ready.next;
 	};
-[page]	let timer;
+[events]	let timer;
 	const turns = () => {
-[page]		if ($tasks.isTurning) return;
-[page]		$tasks.isTurning = true;
-[page]		clearTimeout(timer);
-[page]		let start;
+[events]		if ($tasks.isTurning) return;
+[events]		$tasks.isTurning = true;
+[events]		clearTimeout(timer);
+[events]		let start;
 		try {
 			while (root.rank === undefined) {
 				const task = next();
-[parks][no page]				if (task === undefined && sleeping.next === sleeping) {
+[parks][no events]				if (task === undefined && sleeping.next === sleeping) {
+[parks][events][no page]				if (task === undefined && sleeping.next === sleeping && $tasks.external === 0) {
 [parks][no page]					console.error("stop: every task waits, and nothing can wake one");
 [parks][no page]					process.exit(101);
 [parks][no page]				}
-[page]				if (task === yielded.next) {
-[page]					start ??= $tasks.turnStart;
-[page]					if ($tasks.turnStart - start > 8) {
-[page]						$tasks.isTurning = false;
-[page]						timer = setTimeout(turns);
-[page]						return;
-[page]					}
-[page]				}
+[events]				if (task === yielded.next) {
+[events]					start ??= $tasks.turnStart;
+[events]					if ($tasks.turnStart - start > 8) {
+[events]						$tasks.isTurning = false;
+[events]						timer = setTimeout(turns);
+[events]						return;
+[events]					}
+[events]				}
 				if (task === undefined) {
-[page]					$tasks.isTurning = false;
-[page]					if (sleeping.next === sleeping) return;
+[events]					$tasks.isTurning = false;
+[events]					if (sleeping.next === sleeping) return;
 					const delay = Math.ceil(sleeping.next.wakeTime - $tasks.turnStart);
-[no page]					setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
-[page]					timer = setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
+[no events]					setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
+[events]					timer = setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
 					return;
 				}
 				$advance(task);
@@ -461,7 +491,7 @@ const RUN: &str = r#"function $run(entry, finish) {
 [page]		$cancel(root);
 [page][watch]		$flush();
 [page]	};
-[page]	$tasks.turns = turns;
+[events]	$tasks.turns = turns;
 	turns();
 [page]	return () => {
 [page]		$tasks.isClosed = true;
@@ -521,6 +551,7 @@ pub fn text(helper: Helper) -> (&'static str, &'static [Helper]) {
 		Helper::YieldIfLong => (YIELD_IF_LONG, &[Helper::Yield]),
 		Helper::Sleep => (SLEEP, &[Helper::Core, Helper::Pause]),
 		Helper::Pause => (PAUSE, &[]),
+		Helper::External => (EXTERNAL, &[Helper::WaitFor]),
 		Helper::Block => (BLOCK, &[Helper::Core]),
 		Helper::Join => (JOIN, &[Helper::Core]),
 		Helper::Run => (RUN, &[Helper::Start]),

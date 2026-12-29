@@ -1,0 +1,95 @@
+-- A client follows the redirections of a server, as a browser does.
+use { Method, Response, Server } = std.http
+
+let methods: Array<Method> = ["GET", "POST", "PUT"]
+
+function redirection = (
+	location: String
+	status: Integer<min = 200, max = 599> = 302
+): Response => Response { status, headers = [("location", location)] }
+
+mutable port: Integer<min = 0, max = 65535> = 0
+let serving = start do {
+	mutable server = Server { port = 0, host = "127.0.0.1" }
+	for method in methods {
+		server.on(
+			method
+			"/end"
+			(request) => Response.text("{request.method} {request.readText()} {request.query}")
+		)
+		server.on(method, "/see", (_request) => redirection("/end", 303))
+		server.on(method, "/found", (_request) => redirection("end?found=yes"))
+		server.on(method, "/kept", (_request) => redirection("/end", 307))
+	}
+	server.get("/deep/first", (_request) => redirection("second"))
+	server.get("/deep/second", (_request) => redirection("http://127.0.0.1:{port}/end"))
+	server.get(
+		"/lists/first"
+		(request) =>
+			if request.query.get("page") == "1" { redirection("?page=2") } else {
+				Response.text("list {request.query}")
+			}
+	)
+	server.get("/up/down/first", (_request) => redirection("../é?a=b c#part"))
+	server.get("/up/é", (request) => Response.text("{request.path} {request.query}"))
+	server.get("/other", (_request) => redirection("http://localhost:{port}/secrets"))
+	server.get("/same", (_request) => redirection("/secrets"))
+	server.get(
+		"/secrets"
+		(request) =>
+			Response.json([request.headers.get("authorization"), request.headers.get("x-kind")])
+	)
+	server.get("/loop", (_request) => redirection("/loop"))
+	server.get("/nowhere", (_request) => Response { status = 302 })
+	await server.listen((chosen) => port = chosen) catch error => console.error(error)
+}
+while port == 0 { await Task.yield() }
+let base = "http://127.0.0.1:{port}"
+
+for path in ["see", "found", "kept"] {
+	for method in methods {
+		let body = if method == "GET" { "" } else { "text" }
+		console.log(
+			path
+			method
+			(try await std.http.send("{base}/{path}", method, [], body)).readText()
+		)
+	}
+}
+console.log((try await std.http.get("{base}/deep/first")).readText())
+console.log((try await std.http.get("{base}/nowhere")).status)
+
+for path in ["lists/first?page=1", "up/down/first"] {
+	console.log((try await std.http.get("{base}/{path}")).readText())
+}
+-- The secrets of a server stay with it.
+for path in ["same", "other"] {
+	let headers: Map<String, String> = [("Authorization", "secret"), ("x-kind", "a")]
+	console.log((try await std.http.get("{base}/{path}", headers)).readText())
+}
+
+async function turn = () => {
+	let answer = await std.http.get("{base}/loop") catch error => {
+		console.log(error is std.http.HttpError.InvalidResponse)
+		return
+	}
+	console.log(answer.status)
+}
+await turn()
+serving.cancel()
+-- prints: see GET GET  []
+-- prints: see POST GET  []
+-- prints: see PUT GET  []
+-- prints: found GET GET  [("found", "yes")]
+-- prints: found POST GET  [("found", "yes")]
+-- prints: found PUT PUT text [("found", "yes")]
+-- prints: kept GET GET  []
+-- prints: kept POST POST text []
+-- prints: kept PUT PUT text []
+-- prints: GET  []
+-- prints: 302
+-- prints: list [("page", "2")]
+-- prints: /up/%C3%A9 [("a", "b c")]
+-- prints: ["secret","a"]
+-- prints: [null,"a"]
+-- prints: true

@@ -1,0 +1,92 @@
+-- A client and a server exchange requests and answers.
+use { Response, Server } = std.http
+
+mutable port: Integer<min = 0, max = 65535> = 0
+let serving = start do {
+	mutable server = Server { port = 0, host = "127.0.0.1" }
+	server.get("/", (_request) => Response.text("home"))
+	server.get("/query", (request) => Response.json(request.query))
+	server.post(
+		"/echo"
+		(request) => Response {
+			status = 201
+			headers = [("X-Kind", request.headers.get("x-kind") ?? "none")]
+			body = copy request.body
+		}
+	)
+	server.post("/size", (request) => Response.text("{request.body.length}"))
+	server.get("/large", (_request) => Response.text("0123456789".repeat(100_000)))
+	server.delete("/", (_request) => Response { status = 204 })
+	server.on("OPTIONS", "/", (request) => Response.text(request.method))
+	server.get("/slow", (_request) => {
+		await std.time.sleep(30)
+		Response.text("slow")
+	})
+	server.get("/fast", (_request) => Response.text("fast"))
+	await server.listen((chosen) => port = chosen) catch error => console.error(error)
+}
+while port == 0 { await Task.yield() }
+let base = "http://127.0.0.1:{port}"
+
+let home = try await std.http.get(base)
+console.log(home.status, home.isSuccess(), home.headers.get("content-type"), home.readText())
+console.log((try await std.http.get("{base}/query?name=Ada+L&city=%C3%89vian#part")).readText())
+
+let echo = try await std.http.post("{base}/echo", "héllo 😀", [("X-Kind", "é😀")])
+console.log(echo.status, echo.headers.get("x-kind"), echo.readText())
+let bytes = try await std.http.post("{base}/echo", Bytes.from([0, 255, 13, 10, 128]))
+console.log(bytes.body)
+console.log((try await std.http.post("{base}/echo", "")).body.length)
+
+let large = try await std.http.get("{base}/large")
+console.log(large.body.length, large.readText().endsWith("0123456789"))
+console.log((try await std.http.post("{base}/size", large.body)).readText())
+
+console.log((try await std.http.send(base, "DELETE")).status)
+console.log((try await std.http.send(base, "OPTIONS")).readText())
+let head = try await std.http.send("{base}/large", "HEAD")
+console.log(head.status, head.headers.get("content-length"), head.body.length)
+let missing = try await std.http.get("{base}/missing")
+console.log(missing.status, missing.isSuccess(), missing.readText())
+console.log((try await std.http.post("{base}/large", "")).status)
+
+-- An address and a header hold one line.
+let odd = try await std.http.get("{base}/query?a=1 HTTP/1.1\nx: é&b=<c>/d", [
+	("x-kind", "a\r\nb\0")
+])
+console.log(odd.readText())
+console.log(
+	(try await std.http.post("{base}/echo", "", [("x-kind", "a\r\nb\0")])).headers.get("x-kind")
+)
+console.log((try await std.http.get("http://127.0.0.1:{port}?x=/a")).readText())
+
+-- A slow handler makes no other client wait.
+async function ask = (path: String) => {
+	let answer = await std.http.get("{base}/{path}") catch error => {
+		console.log(error)
+		return
+	}
+	console.log(answer.readText())
+}
+let slow = start ask("slow")
+let fast = start ask("fast")
+await slow
+await fast
+serving.cancel()
+-- prints: 200 true text/plain; charset=utf-8 home
+-- prints: {"name":"Ada L","city":"Évian"}
+-- prints: 201 é😀 héllo 😀
+-- prints: [0, 255, 13, 10, 128]
+-- prints: 0
+-- prints: 1000000 true
+-- prints: 1000000
+-- prints: 204
+-- prints: OPTIONS
+-- prints: 200 1000000 0
+-- prints: 404 false Not found
+-- prints: 405
+-- prints: {"a":"1 HTTP/1.1x: é","b":"<c>/d"}
+-- prints: a  b
+-- prints: home
+-- prints: fast
+-- prints: slow

@@ -1,9 +1,9 @@
 //! A program for a page: section 3.9 of `design/javascript-output.md`. The files of its renderer
 //! stand before it, outside its block, so that no name of the program hides one of the page.
 
-use std::fmt::Write;
+use fa_ir::{Function, Platform, Program, Type};
 
-use fa_ir::{Function, Platform, PlatformFile, Program, Type};
+use crate::platform::{self, constant, needed};
 
 /// What the files of a renderer need, beside those that the program always has.
 pub const NAMES: [&str; 7] = [
@@ -68,32 +68,9 @@ function $received(value) {
 }
 "#;
 
-fn platforms(program: &Program) -> impl Iterator<Item = &Platform> {
-	let functions = program.functions.iter();
-	functions.filter_map(|function| function.platform())
-}
-
-/// The files of the platform that the program needs, each once.
-fn files(program: &Program) -> Vec<&PlatformFile> {
-	let mut files: Vec<&PlatformFile> = Vec::new();
-	for Platform { file, .. } in platforms(program) {
-		if !files.contains(&file) {
-			files.push(file);
-		}
-	}
-	files.sort_by_key(|file| (&file.path, file.package));
-	files
-}
-
-/// The constant that holds the functions of a file.
-fn constant(program: &Program, file: &PlatformFile) -> String {
-	let position = files(program).iter().position(|known| *known == file);
-	format!("$file{}", position.expect("a file of the program"))
-}
-
 /// What a function of the platform receives. The program names an element by its number.
 pub fn function(program: &Program, name: &str, function: &Function) -> Option<String> {
-	let Platform { file, name: export } = function.platform()?;
+	let Platform { file, name: export } = function.element()?;
 	let given = format!("{}.{export}", constant(program, file));
 	let locals = function.parameters().iter();
 	let types: Vec<_> = locals.map(|local| &local.value_type).collect();
@@ -152,23 +129,21 @@ fn argument(name: &str, ty: &Type) -> String {
 
 /// The function that starts the platform of the renderer.
 pub fn start(program: &Program) -> Option<String> {
-	let renderer = files(program).into_iter().find(|file| file.is_renderer)?;
+	let renderer = needed(program).into_iter().find(|file| file.is_renderer)?;
 	Some(format!("{}.start", constant(program, renderer)))
 }
 
 /// The script of the page, given the sections of the program.
 pub fn script(program: &Program, sections: &str) -> String {
-	let mut text = format!("\"use strict\";\n{{\n{PROCESS}\n");
-	for (index, file) in files(program).into_iter().enumerate() {
-		let exports = file.exports.join(", ");
-		let _ = writeln!(text, "// {}\nconst $file{index} = (() => {{", file.path);
-		text.push_str(&file.text);
-		let _ = writeln!(text, "\nreturn {{ {exports} }};\n}})();\n");
-	}
-	if platforms(program).next().is_some() {
-		text.push_str("const $elements = new Map();\n");
+	let files = platform::files(program);
+	let text = format!("\"use strict\";\n{{\n{PROCESS}\n{files}");
+	if program
+		.functions
+		.iter()
+		.any(|function| function.element().is_some())
+	{
 		// They call the runtime of the tasks, which the block of the program holds.
-		return format!("{text}{{\n{sections}\n{EVENTS}}}\n}}\n");
+		return format!("{text}const $elements = new Map();\n{{\n{sections}\n{EVENTS}}}\n}}\n");
 	}
 	format!("{text}{{\n{sections}}}\n}}\n")
 }

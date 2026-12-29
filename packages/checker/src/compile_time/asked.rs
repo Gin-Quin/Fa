@@ -171,7 +171,7 @@ impl Checker<'_> {
 			found.is_some()
 		});
 		let found = found.or(checked.outside.as_ref().map(|outside| match outside {
-			Outside::Platform(_) => "calls code of the platform",
+			Outside::Element(_) | Outside::Platform(_) => "calls code of the platform",
 			Outside::Foreign(_) => "calls C",
 		}));
 		let found = found.or(checked.body.is_async.then_some("is `async`"))?;

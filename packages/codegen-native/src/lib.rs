@@ -20,6 +20,7 @@ mod llvm;
 mod module;
 mod observers;
 mod places;
+mod platform;
 mod printing;
 mod recursive;
 mod references;

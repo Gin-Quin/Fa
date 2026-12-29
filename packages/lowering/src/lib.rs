@@ -85,10 +85,7 @@ pub fn lower_after(
 			let Placed { mut lowered, sites } = assembly.finish(program.declared);
 			ownership::check_loans(&lowered.program, &sites, source_map)?;
 			reactivity::check(&lowered.program, &sites)?;
-			// A page runs no test.
-			if program.target == Target::Web && lowered.program.tests.is_empty() {
-				blocking::check(&lowered.program, &sites)?;
-			}
+			blocking::check(&lowered.program, &sites, program.target)?;
 			assembly::drain(&mut lowered.program);
 			lowered.observe(&written);
 			return Ok(lowered);
@@ -244,6 +241,9 @@ impl<'source> Context<'source> {
 
 	fn outside(&self, outside: &checked::Outside) -> Outside {
 		let foreign = match outside {
+			checked::Outside::Element(element) => {
+				return Outside::Element(written_platform(element));
+			}
 			checked::Outside::Platform(platform) => {
 				return Outside::Platform(written_platform(platform));
 			}

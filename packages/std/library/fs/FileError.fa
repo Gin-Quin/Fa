@@ -1,0 +1,12 @@
+-- Why the system refused a file or a directory.
+export type = Errors {
+	NotFound = { path: String }
+	PermissionDenied = { path: String }
+	AlreadyExists = { path: String }
+	IsDirectory = { path: String }
+	NotDirectory = { path: String }
+	NotEmpty = { path: String }
+	-- The file is not valid UTF-8.
+	InvalidText = { path: String }
+	Other = { path: String, message: String }
+}

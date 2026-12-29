@@ -1,0 +1,93 @@
+use { Request, Response, parts } = std.http
+use { ReadError, Reader, SocketError } = std.http.native
+
+type Handler = async (request: Request) => Response
+
+-- What a client asks, and how it wants the answer.
+type Asked = { request: Request, isLast: Boolean }
+
+---
+What a client asks on one connection, one request after the other.
+---
+export type = {
+	reader: Reader
+	maximumBody: Integer
+
+	async function serve = (self, handle: Handler) mutates self => {
+		await self.answer(handle) catch error => when error is {
+			ReadError.Refused as { status, message } => {
+				await self.refuse(Response.text(message, status)) catch _error => {}
+			}
+			-- The client left, or says nothing any more.
+			else => {}
+		}
+	}
+
+	async function answer = (self, handle: Handler) throws SocketError | ReadError mutates self => {
+		loop {
+			if self.reader.isEmpty() and not try await self.reader.goesOn() { return }
+			let { request, isLast } = try await self.next()
+			let hasBody = request.method != "HEAD"
+			let response = await handle(request)
+			try await self.send(response, hasBody, isLast)
+			if isLast { return }
+		}
+	}
+
+	async function next = (self): Asked throws SocketError | ReadError mutates self => {
+		let { first, headers } = try await self.reader.head()
+		let words = first.split(" ")
+		let version = words.get(2)
+		if words.length != 3 or version is not "HTTP/1.0" | "HTTP/1.1" {
+			throw ReadError.Refused {
+				status = 400
+				message = "`{first}` is not a request of HTTP/1.1"
+			}
+		}
+		let isOld = version == "HTTP/1.0"
+		let host = headers.get("host")
+		if host is none and not isOld or host is not none and host.includes(",") {
+			throw ReadError.Refused { status = 400, message = "one header `host` is needed" }
+		}
+		if headers.get("expect") == "100-continue" {
+			try await self.reader.socket.send("HTTP/1.1 100 Continue\r\n\r\n".toUtf8())
+		}
+		let body = try await self.reader.body(headers, self.maximumBody, false)
+		let wishes = (headers.get("connection") ?? "")
+			.toLowerCase()
+			.split(",")
+			.map((wish) => wish.trim())
+		let isLast = wishes.includes("close") or isOld and not wishes.includes("keep-alive")
+		-- A client can also write the whole address.
+		let target = words.get(1) ?? ""
+		let address = parts.address(target)
+		let place = if address is none { parts.target(target) } else { copy address.target }
+		let request = Request.asked(words.get(0) ?? "", place, headers, body)
+		Asked { request, isLast }
+	}
+
+	-- Says why a message is refused. A client that still writes would lose this answer if the
+	-- connection closed at once, so what it writes is read first.
+	async function refuse = (self, response: Response) throws SocketError => {
+		try await self.send(response, true, true)
+		self.reader.socket.end()
+		for _part in 0..256 {
+			if (try await self.reader.socket.receive()).isEmpty() { return }
+		}
+	}
+
+	async function send = (
+		self
+		response: Response
+		hasBody: Boolean
+		isLast: Boolean
+	) throws SocketError => {
+		let status = response.status
+		let isEmpty = status is 204 | 304
+		mutable lines = parts.sent(response.headers)
+		if not isEmpty { lines.push(("content-length", "{response.body.length}")) }
+		if isLast { lines.push(("connection", "close")) }
+		let body = if hasBody and not isEmpty { copy response.body } else { Bytes.from([]) }
+		try await self.reader.socket.sendMessage("HTTP/1.1 {status} ", lines, body)
+	}
+}

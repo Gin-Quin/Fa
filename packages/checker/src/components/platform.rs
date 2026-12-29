@@ -115,7 +115,7 @@ impl<'tree> Checker<'tree> {
 		let function = self.generated_function("platform", span, count, Type::Void, body);
 		let entry = self.functions.get_mut(function.0 as usize);
 		if let Some(checked) = entry.and_then(|entry| entry.checked.as_mut()) {
-			checked.outside = Some(Outside::Platform(Platform {
+			checked.outside = Some(Outside::Element(Platform {
 				file: read,
 				name: name.to_owned(),
 			}));
@@ -136,7 +136,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Reads the names that a file of the platform exports, once.
-	fn platform_file(&mut self, file: usize) -> Option<PlatformFile> {
+	pub(crate) fn platform_file(&mut self, file: usize) -> Option<PlatformFile> {
 		if let Some(known) = self.components.platform.get(&file) {
 			return known.clone();
 		}
@@ -166,7 +166,12 @@ impl<'tree> Checker<'tree> {
 		read
 	}
 
-	fn exported_by(&mut self, read: &PlatformFile, file: usize, name: &str) -> Option<()> {
+	pub(crate) fn exported_by(
+		&mut self,
+		read: &PlatformFile,
+		file: usize,
+		name: &str,
+	) -> Option<()> {
 		if read.exports.iter().any(|export| export == name) {
 			return Some(());
 		}

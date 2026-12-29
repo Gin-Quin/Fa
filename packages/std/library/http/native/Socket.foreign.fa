@@ -1,0 +1,133 @@
+use { SocketError } = std.http.native
+
+-- The functions of `packages/native-runtime/src/sockets.rs`.
+type Opened = { socket: Integer, port: Integer<min = 0, max = 65535>, message: String }
+type Answer = { status: Integer, message: String, content: Bytes }
+
+function openListener: (host: String, port: Integer) => Opened = @platform("openListener")
+function acceptConnection: (listener: Integer) => Integer = @platform("acceptConnection")
+function openConnection: (host: String, port: Integer, position: Integer) => Opened = @platform(
+	"openConnection"
+)
+function checkConnection: (socket: Integer) => Answer = @platform("checkConnection")
+function receiveBytes: (socket: Integer) => Answer = @platform("receiveBytes")
+function sendBytes: (socket: Integer, content: Bytes, start: Integer) => Integer = @platform(
+	"sendBytes"
+)
+function endSending: (socket: Integer) => Void = @platform("endSending")
+function closeSocket: (socket: Integer) => Void = @platform("closeSocket")
+function waitSocket: async (
+	socket: Integer
+	isWriting: Boolean
+	milliseconds: Integer
+) => Void = @platform("waitSocket")
+
+-- What a call answers when it has to wait first, or to try later.
+static mustWait = -1
+static mustRetry = -2
+
+---
+An end of a connection, or what receives them. Its owner closes it.
+---
+export type = {
+	#number: Integer
+	port: Integer<min = 0, max = 65535> = 0
+	-- How long the other side can stay silent, in milliseconds.
+	patience: Integer = 60_000
+
+	-- Receives the connections of a port. Zero lets the system choose the port.
+	function listen = (host: String, port: Integer): Self throws SocketError.Failed => {
+		let opened = openListener(host, port)
+		if opened.socket < 0 { throw SocketError.Failed { message = opened.message } }
+		Self { #number = opened.socket, port = opened.port }
+	}
+
+	async function accept = (self): Self => {
+		loop {
+			let number = acceptConnection(self.#number)
+			if number >= 0 { return Self { #number = number } }
+			if number == mustRetry { await std.time.sleep(100) } else {
+				await waitSocket(self.#number, false, self.patience)
+			}
+		}
+	}
+
+	-- Tries each address of the host.
+	async function connect = (
+		host: String
+		port: Integer
+		patience: Integer
+	): Self throws SocketError => {
+		mutable problem: SocketError = SocketError.Failed { message = "the host has no address" }
+		mutable position = 0
+		loop {
+			let opened = openConnection(host, port, position)
+			if opened.socket >= 0 {
+				let socket = Self { #number = opened.socket, patience }
+				await waitSocket(socket.#number, true, patience)
+				let answer = checkConnection(socket.#number)
+				if answer.status == 0 { return socket }
+				problem = if answer.status == mustWait {
+					SocketError.Silent
+				} else {
+					SocketError.Failed { message = answer.message }
+				}
+			} else if opened.message == "" {
+				throw problem
+			} else {
+				problem = SocketError.Failed { message = opened.message }
+			}
+			position += 1
+		}
+	}
+
+	-- The bytes that arrive next. There are none after the end.
+	async function receive = (self): Bytes throws SocketError => {
+		mutable answer = receiveBytes(self.#number)
+		if answer.status == mustWait {
+			await waitSocket(self.#number, false, self.patience)
+			answer = receiveBytes(self.#number)
+		}
+		if answer.status == mustWait { throw SocketError.Silent }
+		if answer.status != 0 { throw SocketError.Failed { message = answer.message } }
+		answer.content
+	}
+
+	async function send = (self, content: Bytes) throws SocketError => {
+		mutable sent = 0
+		while sent < content.length {
+			mutable count = sendBytes(self.#number, content, sent)
+			if count == mustWait {
+				await waitSocket(self.#number, true, self.patience)
+				count = sendBytes(self.#number, content, sent)
+			}
+			if count == mustWait { throw SocketError.Silent }
+			if count < 0 { throw SocketError.Failed { message = "the connection is closed" } }
+			sent += count
+		}
+	}
+
+	-- Sends the first line of a message, its headers and its body.
+	async function sendMessage = (
+		self
+		first: String
+		headers: Array<Tuple<String, String>>
+		body: Bytes
+	) throws SocketError => {
+		mutable head = "{first}\r\n"
+		for (name, value) in headers { head += "{name}: {value}\r\n" }
+		head += "\r\n"
+		-- A small message leaves in one piece.
+		if body.length < 65_536 {
+			try await self.send(Bytes.from([...head.toUtf8(), ...body]))
+		} else {
+			try await self.send(head.toUtf8())
+			try await self.send(body)
+		}
+	}
+
+	-- Tells the other side that nothing follows.
+	function end = (self) => endSending(self.#number)
+
+	function destroy = (self) => closeSocket(self.#number)
+}

@@ -96,6 +96,8 @@ pub const UNQUALIFIED_METHOD: &str = "FN043";
 
 /// The file name already designates its export.
 pub const FILE_NAME_CONFLICT: &str = "MOD004";
+/// A page has no files, and cannot be a server.
+pub const UNAVAILABLE_ON_PAGE: &str = "MOD020";
 /// A binding would hide the starting point of a module path.
 pub const RESERVED_NAMESPACE: &str = "MOD019";
 /// An inner declaration takes priority over a prelude name.

@@ -1,0 +1,36 @@
+use { FileError, system } = std.fs
+
+function textOf = (path: String, content: Bytes): String throws FileError.InvalidText =>
+	String.fromUtf8(content) catch _error => throw FileError.InvalidText { path }
+
+export namespace = {
+	async function read = (path: String): Bytes throws FileError => try system.read(path)
+
+	async function readText = (path: String): String throws FileError => {
+		let content = try system.read(path)
+		try textOf(path, content)
+	}
+
+	-- Writes the whole file, which is created or replaced.
+	async function write = (path: String, content: Bytes) throws FileError =>
+		try system.write(path, content, false)
+
+	async function writeText = (path: String, text: String) throws FileError =>
+		try system.write(path, text.toUtf8(), false)
+
+	-- Writes after the end of the file, which is created if needed.
+	async function append = (path: String, content: Bytes) throws FileError =>
+		try system.write(path, content, true)
+
+	async function appendText = (path: String, text: String) throws FileError =>
+		try system.write(path, text.toUtf8(), true)
+
+	async function delete = (path: String) throws FileError => try system.delete(path)
+
+	-- Gives a file or a directory another path. A file at this path is replaced.
+	async function move = (path: String, target: String) throws FileError =>
+		try system.move(path, target)
+
+	-- Whether a file, not a directory, is at this path.
+	async function exists = (path: String): Boolean => system.isFile(path)
+}

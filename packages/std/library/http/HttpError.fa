@@ -1,0 +1,9 @@
+-- Why a request received no response.
+export type = Errors {
+	InvalidUrl = { url: String }
+	-- The host is unknown, nobody answers there, or the connection ended before the answer.
+	ConnectionFailed = { url: String, message: String }
+	-- What the server wrote is not HTTP, or it redirects without end.
+	InvalidResponse = { url: String, message: String }
+	Timeout = { url: String }
+}

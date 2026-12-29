@@ -65,10 +65,11 @@ impl<'tree> Checker<'tree> {
 		);
 		let wants = if is_call { wants } else { Wants::Operand };
 		let mut value = self.expression(body, operand, wants)?;
+		let is_awaited = is_call && self.mark_awaited(&mut value.expression);
 		if !value.effects.completes {
 			return Some(value.at(span));
 		}
-		if is_call && self.mark_awaited(&mut value.expression) {
+		if is_awaited {
 			self.waited(body, span)?;
 			return Some(value.at(span));
 		}

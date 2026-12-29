@@ -5,6 +5,7 @@ mod helpers;
 mod names;
 mod observers;
 mod page;
+mod platform;
 mod presentation;
 mod printer;
 mod tasks;

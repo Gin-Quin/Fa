@@ -66,6 +66,13 @@ impl Program {
 			.any(|function| function.foreign().is_some())
 	}
 
+	/// Whether all its code is in Fa: the interpreter has neither C nor a platform.
+	pub fn is_whole(&self) -> bool {
+		self.functions
+			.iter()
+			.all(|function| function.outside.is_none())
+	}
+
 	/// The function, taken out of any other program that shares it.
 	pub fn function_mut(&mut self, function: FunctionId) -> &mut Function {
 		Arc::make_mut(&mut self.functions[function.index()])
@@ -131,7 +138,9 @@ pub struct Function {
 /// Where the code of a function without a body comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outside {
-	/// The text of the IR leaves this one out.
+	/// What the program asks of an element on the display. The text of the IR leaves it out.
+	Element(Platform),
+	/// The text of the IR leaves it out too.
 	Platform(Platform),
 	Foreign(Foreign),
 }
@@ -184,7 +193,8 @@ impl Foreign {
 	}
 }
 
-/// A function of a file written in the language of the platform.
+/// A function of a file written in the language of the platform. In native code, the runtime has a
+/// function `fa_` with the same name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Platform {
 	pub file: PlatformFile,
@@ -205,6 +215,21 @@ pub struct PlatformFile {
 }
 
 impl Function {
+	/// The file of the platform that gives this function.
+	pub fn platform_file(&self) -> Option<&PlatformFile> {
+		match &self.outside {
+			Some(Outside::Element(given) | Outside::Platform(given)) => Some(&given.file),
+			_ => None,
+		}
+	}
+
+	pub fn element(&self) -> Option<&Platform> {
+		match &self.outside {
+			Some(Outside::Element(element)) => Some(element),
+			_ => None,
+		}
+	}
+
 	pub fn platform(&self) -> Option<&Platform> {
 		match &self.outside {
 			Some(Outside::Platform(platform)) => Some(platform),

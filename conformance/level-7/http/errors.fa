@@ -1,0 +1,82 @@
+-- Why a client or a server fails.
+use { HttpError, Response, Server, ServerError } = std.http
+
+mutable port: Integer<min = 0, max = 65535> = 0
+let serving = start do {
+	mutable server = Server { port = 0, host = "127.0.0.1", maximumBody = 10 }
+	server.get("/slow", (_request) => {
+		await std.time.sleep(2000)
+		Response.text("late")
+	})
+	server.post("/", (request) => Response.text(request.readText()))
+	await server.listen((chosen) => port = chosen) catch error => console.error(error)
+}
+while port == 0 { await Task.yield() }
+let base = "http://127.0.0.1:{port}"
+
+async function ask = (url: String) => {
+	let answer = await std.http.send(url, timeout = 50) catch error => {
+		console.log(when error is {
+			HttpError.InvalidUrl as { url } => "invalid: {url}"
+			HttpError.ConnectionFailed => "failed"
+			HttpError.InvalidResponse => "no sense"
+			HttpError.Timeout => "silent"
+		})
+		return
+	}
+	console.log(answer.status)
+}
+await ask("not an address")
+await ask("ftp://127.0.0.1/")
+await ask("/relative")
+await ask("http://host.invalid/")
+await ask("{base}/slow")
+console.log((try await std.http.post(base, "0123456789")).readText())
+console.log((try await std.http.post(base, "0123456789a")).status)
+
+async function second = () => {
+	mutable server = Server { port, host = "127.0.0.1" }
+	server.get("/", (_request) => Response.text("second"))
+	await server.listen() catch error => console.log(error.port == port, error.message != "")
+}
+await second()
+
+-- The server frees its port when its task ends.
+serving.cancel()
+await ask(base)
+let again = start do {
+	mutable server = Server { port, host = "127.0.0.1" }
+	server.get("/", (_request) => Response.text("again"))
+	await server.listen() catch error => console.error(error)
+}
+await Task.yield()
+console.log((try await std.http.get(base)).readText())
+again.cancel()
+
+-- The requests that a cancelled server receives keep their answer.
+let last = start do {
+	mutable server = Server { port, host = "127.0.0.1" }
+	server.get("/", (_request) => {
+		await std.time.sleep(100)
+		Response.text("last")
+	})
+	await server.listen() catch error => console.error(error)
+}
+await Task.yield()
+let answer = start std.http.get(base)
+await std.time.sleep(50)
+last.cancel()
+await ask(base)
+console.log((try await answer).readText())
+-- prints: invalid: not an address
+-- prints: invalid: ftp://127.0.0.1/
+-- prints: invalid: /relative
+-- prints: failed
+-- prints: silent
+-- prints: 0123456789
+-- prints: 413
+-- prints: true true
+-- prints: failed
+-- prints: again
+-- prints: failed
+-- prints: last

@@ -1,0 +1,43 @@
+use { Directory, File } = std.fs
+
+function processId: () => Int32 = @extern("getpid")
+let home = "/tmp/fa-directories-{processId()}"
+
+-- The directories that contain it come first. Nothing changes when it exists.
+try Directory.create("{home}/one/two/")
+try Directory.create("{home}/one/two")
+console.log(Directory.exists("{home}/one/two"), Directory.exists("{home}/two"))
+console.log(try Directory.read("{home}/one/two"))
+
+for name in ["b.txt", "a", "é", "a.txt", "a-b"] {
+	try File.writeText("{home}/{name}", name)
+}
+for { name, path, isDirectory } in try Directory.read(home) {
+	console.log(name, path.replace(home, "~"), isDirectory)
+}
+console.log((try Directory.read("{home}/")).map((entry) => entry.path.replace(home, "~")))
+console.log(Directory.exists("{home}/a"), File.exists("{home}/one"))
+
+-- A directory moves with what it contains.
+try File.move("{home}/one", "{home}/first")
+console.log((try Directory.read("{home}/first")).map((entry) => entry.name))
+
+try Directory.delete("{home}/first/two")
+try Directory.delete("{home}/first")
+for entry in try Directory.read(home) {
+	try File.delete(entry.path)
+}
+try Directory.delete(home)
+console.log(Directory.exists(home))
+-- prints: true false
+-- prints: []
+-- prints: a ~/a false
+-- prints: a-b ~/a-b false
+-- prints: a.txt ~/a.txt false
+-- prints: b.txt ~/b.txt false
+-- prints: one ~/one true
+-- prints: é ~/é false
+-- prints: ["~/a", "~/a-b", "~/a.txt", "~/b.txt", "~/one", "~/é"]
+-- prints: false false
+-- prints: ["two"]
+-- prints: false

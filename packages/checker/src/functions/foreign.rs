@@ -14,7 +14,8 @@ use crate::access::Access;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
 	ArrayStorage, Block, ExpressionKind, Field, Foreign, ForeignCode, Function, FunctionId,
-	FunctionTypeId, IntegerBase, ObjectId, ObjectOrigin, Outside, Passing, Target, Type,
+	FunctionTypeId, IntegerBase, ObjectId, ObjectOrigin, Outside, Passing, Platform, PlatformFile,
+	Target, Type,
 };
 use crate::codes;
 use crate::contracts::Contract;
@@ -22,6 +23,13 @@ use crate::identity::identity;
 use crate::scopes::{Body, LocalKind, ReturnRule};
 use crate::syntax::{self, View};
 use crate::values::Wants;
+
+/// What gives the function of a declaration.
+#[derive(Clone)]
+pub(crate) enum Given {
+	Symbol(Symbol),
+	Platform(Platform),
+}
 
 /// The C function of a declaration, and the type that it writes.
 #[derive(Clone)]
@@ -180,7 +188,8 @@ impl<'tree> Checker<'tree> {
 	/// Whether the declaration of the function gives its symbol.
 	pub(super) fn names_symbol(&self, function: FunctionId) -> bool {
 		let signature = self.functions[function.0 as usize].signature.as_ref();
-		signature.is_some_and(|signature| signature.foreign.is_some())
+		let given = signature.and_then(|signature| signature.outside.as_deref());
+		matches!(given, Some(Given::Symbol(_)))
 	}
 
 	/// What a pointer designates, which can be `none`.
@@ -257,10 +266,44 @@ impl<'tree> Checker<'tree> {
 		let mut signature = self.interface_signature(id, None, expression)?;
 		signature.0.start.access.interface = Access::default();
 		signature.0.contract = Default::default();
-		signature.0.foreign = Some(Box::new(Symbol {
+		signature.0.outside = Some(Box::new(Given::Symbol(Symbol {
 			name: symbol.to_owned(),
 			interface: id,
-		}));
+		})));
+		Some(signature)
+	}
+
+	/// The signature of `function name: Type = @platform("name")`. The file of the platform is beside
+	/// the one of the declaration.
+	pub(super) fn platform_signature(
+		&mut self,
+		annotation: Option<usize>,
+		name: &str,
+		expression: usize,
+	) -> Option<(Signature<'tree>, ResultState)> {
+		if !self.modules.is_library(self.modules.file()) {
+			let message = "Only the standard library can write `@platform`";
+			self.error(codes::FOREIGN_DECLARATION, message, self.span(expression));
+			return None;
+		}
+		let Type::Function(id) = self.written_type(annotation?, false)? else {
+			return None;
+		};
+		// A native program finds the function in its runtime.
+		let file = match self.target {
+			Target::Native => PlatformFile::default(),
+			_ => {
+				let beside = self.modules.beside(".platform.js")?;
+				let file = self.platform_file(beside)?;
+				self.exported_by(&file, beside, name)?;
+				file
+			}
+		};
+		let mut signature = self.interface_signature(id, None, expression)?;
+		signature.0.outside = Some(Box::new(Given::Platform(Platform {
+			file,
+			name: name.to_owned(),
+		})));
 		Some(signature)
 	}
 
@@ -316,7 +359,9 @@ impl<'tree> Checker<'tree> {
 		let entry = &self.functions[function.0 as usize];
 		let name = entry.name;
 		let signature = entry.signature.as_ref()?;
-		let symbol = signature.foreign.as_deref()?.clone();
+		let Some(Given::Symbol(symbol)) = signature.outside.as_deref().cloned() else {
+			return None;
+		};
 		let parameters: Vec<_> = (entry.parameters().iter())
 			.filter_map(|parameter| Some((parameter.parameter_name(), parameter.value_type?)))
 			.collect();
@@ -625,11 +670,18 @@ impl<'tree> Checker<'tree> {
 		})
 	}
 
-	/// The function of the declaration itself, which gives C each parameter as it is.
-	pub(super) fn declared_foreign(&self, function: usize) -> Option<Function> {
+	/// The function of a declaration that something else gives. C receives each parameter as it is.
+	pub(super) fn declared_outside(&self, function: usize) -> Option<Function> {
 		let entry = &self.functions[function];
 		let signature = entry.signature.as_ref()?;
 		let count = signature.parameters().len();
+		let outside = match signature.outside.as_deref()? {
+			Given::Symbol(symbol) => Outside::Foreign(Foreign {
+				code: ForeignCode::Symbol(symbol.name.clone()),
+				arguments: vec![Passing::Value; count],
+			}),
+			Given::Platform(platform) => Outside::Platform(platform.clone()),
+		};
 		Some(Function {
 			name: self.function_label(function),
 			identity: entry.identity,
@@ -638,10 +690,7 @@ impl<'tree> Checker<'tree> {
 			parameter_count: count,
 			result: entry.outcome()?.0,
 			body: checked_body(signature.start.clone(), Block::default())?,
-			outside: Some(Outside::Foreign(Foreign {
-				code: ForeignCode::Symbol(signature.foreign.as_ref()?.name.clone()),
-				arguments: vec![Passing::Value; count],
-			})),
+			outside: Some(outside),
 		})
 	}
 
@@ -676,7 +725,7 @@ impl<'tree> Checker<'tree> {
 			variadic: false,
 			parameter_nodes: &[],
 			forward: None,
-			foreign: None,
+			outside: None,
 			condition: None,
 			errors: None,
 			body: 0,

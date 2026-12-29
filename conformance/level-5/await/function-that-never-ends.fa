@@ -1,0 +1,24 @@
+-- The other tasks run while a function of type `Never` waits.
+async function tick = (): Never => {
+	mutable count = 0
+	loop {
+		await std.time.sleep(1)
+		count += 1
+		if count == 2 { console.log("tick") }
+	}
+}
+
+async function run = () => await tick()
+
+let ticking = start run()
+let other = start do {
+	await std.time.sleep(100)
+	console.log("other")
+}
+await other
+ticking.cancel()
+console.log("end")
+
+-- prints: tick
+-- prints: other
+-- prints: end

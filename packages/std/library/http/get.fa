@@ -1,0 +1,7 @@
+use { HttpError, Response, send } = std.http
+
+-- Asks for what is at an address.
+export async function = (
+	url: String
+	headers: Map<String, String> = []
+): Response throws HttpError => try await send(url, headers = headers)

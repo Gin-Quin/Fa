@@ -15,6 +15,7 @@ use crate::foreign;
 use crate::layout::Layout;
 use crate::llvm::{Label, Word};
 use crate::module::{HIDDEN, Module, Writer};
+use crate::platform;
 use crate::printing::Context;
 use crate::references::Reference;
 use crate::runtime;
@@ -60,6 +61,10 @@ pub fn write(module: &mut Module<'_>, id: FunctionId) -> Result<()> {
 	let function = module.program.function(id);
 	if let Some(foreign) = function.foreign() {
 		return foreign::write(module, function, foreign);
+	}
+	if let Some(given) = function.platform() {
+		platform::write(module, function, given);
+		return Ok(());
 	}
 	write_body(
 		module,

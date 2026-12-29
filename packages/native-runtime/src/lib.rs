@@ -14,6 +14,7 @@ pub mod bytes;
 pub mod destructors;
 pub mod environments;
 pub mod fields;
+pub mod files;
 pub mod growing_arrays;
 pub mod hashes;
 pub mod memory;
@@ -23,6 +24,7 @@ pub mod output;
 #[cfg(feature = "program")]
 mod program;
 pub mod recursive;
+pub mod sockets;
 pub mod stop;
 pub mod strings;
 pub mod tables;

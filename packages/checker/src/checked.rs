@@ -136,6 +136,8 @@ pub struct Function {
 /// Where the code of a function without a body comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outside {
+	/// What the program asks of an element on the display.
+	Element(Platform),
 	Platform(Platform),
 	Foreign(Foreign),
 }
@@ -188,7 +190,7 @@ pub struct Platform {
 	pub name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlatformFile {
 	/// Two packages can have the same path.
 	pub package: usize,

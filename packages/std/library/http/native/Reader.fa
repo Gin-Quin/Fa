@@ -1,0 +1,197 @@
+use { parts } = std.http
+use { ReadError, Socket, SocketError } = std.http.native
+
+-- How many bytes the lines before a body can take.
+static maximumHead = 65_536
+
+type Head = { first: String, headers: Map<String, String> }
+
+---
+Reads the messages of a connection. The bytes after a message belong to the next one.
+---
+export type = {
+	socket: Socket
+	bytes: Bytes = Bytes.from([])
+	position: Integer<min = 0> = 0
+
+	-- Whether nothing came after the last message.
+	function isEmpty = (self): Boolean => self.position == self.bytes.length
+
+	-- Whether other bytes follow. They stand after those that nobody read.
+	async function goesOn = (self): Boolean throws SocketError mutates self => {
+		let received = try await self.socket.receive()
+		if received.isEmpty() { return false }
+		if self.isEmpty() {
+			self.bytes = received
+		} else {
+			let left = self.taken(self.bytes.length)
+			self.bytes = Bytes.from([...left, ...received])
+		}
+		self.position = 0
+		true
+	}
+
+	async function needMore = (self) throws SocketError mutates self => {
+		if not try await self.goesOn() {
+			throw SocketError.Failed { message = "the connection ended before the message" }
+		}
+	}
+
+	-- The bytes from the position to this one.
+	function taken = (self, end: Integer<min = 0>): Bytes mutates self => {
+		let taken = self.bytes[self.position..end] catch _error => Bytes.from([])
+		self.position = end
+		taken
+	}
+
+	-- A line without its end, and without more bytes than a limit.
+	async function line = (
+		self
+		maximum: Integer
+	): String throws SocketError | ReadError mutates self => {
+		mutable length: Integer<min = 0> = 0
+		loop {
+			let byte = self.bytes.get(self.position + length)
+			if byte is none {
+				try await self.needMore()
+				continue
+			}
+			if byte == 10 { break }
+			if length >= maximum {
+				throw ReadError.Refused { status = 431, message = "the headers are too long" }
+			}
+			length += 1
+		}
+		let line = String.fromUtf8Lossy(self.taken(self.position + length))
+		self.position += 1
+		let text = if line.endsWith("\r") { line[0..-1] catch _error => "" } else { line }
+		-- Another reader of this message could end the line there.
+		if text.includes("\r") or text.includes("\0") {
+			throw ReadError.Refused { status = 400, message = "a line holds a control character" }
+		}
+		text
+	}
+
+	-- The lines before a body.
+	async function head = (self): Head throws SocketError | ReadError mutates self => {
+		let first = try await self.line(maximumHead)
+		mutable left = maximumHead - first.length
+		mutable lines: Array<Tuple<String, String>> = []
+		loop {
+			let line = try await self.line(left)
+			if line == "" { break }
+			let (name, value) = parts.cut(line, ":")
+			if name == line or not parts.isName(name.toLowerCase()) {
+				throw ReadError.Refused { status = 400, message = "`{line}` is not a header" }
+			}
+			left -= line.length + 2
+			lines.push((name, value.trim()))
+		}
+		Head { first, headers = parts.received(lines) }
+	}
+
+	-- The body of a message. Without any length, it is empty, or lasts until the end of the connection.
+	async function body = (
+		self
+		headers: Map<String, String>
+		maximum: Integer
+		untilEnd: Boolean
+	): Bytes throws SocketError | ReadError mutates self => {
+		let coding = headers.get("transfer-encoding")
+		let length = headers.get("content-length")
+		if coding is not none {
+			-- Two lengths let a message hide inside another one.
+			if coding.toLowerCase() != "chunked" or length is not none {
+				throw ReadError.Refused {
+					status = 400
+					message = "the length of the body is not clear"
+				}
+			}
+			return try await self.chunks(maximum)
+		}
+		if length is not none {
+			let size = try sizeOf(length, 10, maximum)
+			mutable read: Array<Byte> = []
+			try await self.readTo(read, size)
+			return Bytes.from(read)
+		}
+		mutable read: Array<Byte> = []
+		if untilEnd {
+			loop {
+				self.moveTo(read, self.bytes.length)
+				if read.length > maximum { try tooLarge() }
+				if not try await self.goesOn() { break }
+			}
+		}
+		Bytes.from(read)
+	}
+
+	async function chunks = (
+		self
+		maximum: Integer
+	): Bytes throws SocketError | ReadError mutates self => {
+		mutable read: Array<Byte> = []
+		loop {
+			let line = try await self.line(maximumHead)
+			let size = try sizeOf(parts.cut(line, ";")[0].trim(), 16, maximum - read.length)
+			if size == 0 { break }
+			try await self.readTo(read, size)
+			if (try await self.line(maximumHead)) != "" {
+				throw ReadError.Refused {
+					status = 400
+					message = "a chunk is longer than its size"
+				}
+			}
+		}
+		loop {
+			if (try await self.line(maximumHead)) == "" { break }
+		}
+		Bytes.from(read)
+	}
+
+	-- Adds the next bytes to others.
+	async function readTo = (
+		self
+		read: Array<Byte>
+		length: Integer<min = 0>
+	) throws SocketError mutates self, read => {
+		let end = read.length + length
+		loop {
+			let reachable = self.position + end - read.length
+			self.moveTo(
+				read
+				if reachable < self.bytes.length { reachable } else { self.bytes.length }
+			)
+			if read.length >= end { break }
+			try await self.needMore()
+		}
+	}
+
+	-- Adds the bytes from the position to this one to others.
+	function moveTo = (self, read: Array<Byte>, end: Integer) mutates self, read => {
+		for index in self.position..end { read.push(self.bytes.get(index) ?? 0) }
+		if end > self.position { self.position = end }
+	}
+}
+
+function tooLarge = (): Never throws ReadError =>
+	throw ReadError.Refused { status = 413, message = "the body is too large" }
+
+-- The size that some digits write.
+function sizeOf = (
+	text: String
+	base: Integer
+	maximum: Integer
+): Integer<min = 0> throws ReadError => {
+	mutable size: Integer<min = 0> = 0
+	for byte in text.toUtf8() {
+		let digit = parts.digit(byte)
+		if digit is none or digit >= base {
+			throw ReadError.Refused { status = 400, message = "`{text}` is not a size" }
+		}
+		size = size * base + digit
+		if size > maximum { try tooLarge() }
+	}
+	if text == "" { throw ReadError.Refused { status = 400, message = "a size is missing" } }
+	size
+}

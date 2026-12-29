@@ -7,7 +7,6 @@ use fa_ir::{
 
 use super::super::flow::Point;
 use super::super::{places, value};
-use super::calls::lent;
 use super::code::{Root, Spot};
 use super::walk::{State, Walk};
 use super::{Access, Loan, Problem, Refusal};
@@ -209,7 +208,7 @@ impl Walk<'_, '_> {
 					};
 					let places = match input {
 						Operand::Copy(place) => vec![place],
-						_ => lent(input),
+						_ => code.lent(input),
 					};
 					let act = match self.waits(statement) && code.is_converted(statement, position)
 					{

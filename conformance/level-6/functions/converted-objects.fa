@@ -1,0 +1,45 @@
+-- An object given to a union of other types is read as it is at the call, and a block that calls the
+-- function reads the object. A task that ends before the next change can receive it too.
+type One = { kind: "a", state count: Integer }
+type Wide = { kind: "a", state count: Integer, extra: String } | { kind: "b", other: Integer }
+type Both = { kind: "a", count: Integer } | { kind: "b", other: Integer }
+function count = (value: Both): Integer => if value.kind == "a" { value.count } else { 0 }
+function follow = (value: Both): Subscription => watch { console.log("kept {count(value)}") }
+async function show = (value: Both) => {
+	await Task.yield()
+	console.log("shown {count(value)}")
+}
+async function run = () => {
+	mutable one = One { kind = "a", count = 1 }
+	mutable wide: Wide = { kind = "a", count = 10, extra = "e" }
+	derived sum = count(one) + count(wide)
+	watch { console.log("one {count(one)}") }
+	watch { console.log("sum {sum}") }
+	let snapshot: Both = copy one
+	let _kept = follow(snapshot)
+	await show(one)
+	let task = start show(wide)
+	await task
+	one.count = 2
+	await show(one)
+	let copied = start show(copy one)
+	one.count = 3
+	await copied
+	if wide.kind == "a" { wide.count = 20 }
+	await Task.yield()
+	console.log("snapshot {count(snapshot)}")
+}
+await run()
+-- prints: one 1
+-- prints: sum 11
+-- prints: kept 1
+-- prints: shown 1
+-- prints: shown 10
+-- prints: one 2
+-- prints: sum 12
+-- prints: shown 2
+-- prints: one 3
+-- prints: sum 13
+-- prints: shown 2
+-- prints: sum 23
+-- prints: snapshot 1

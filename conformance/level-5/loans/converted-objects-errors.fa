@@ -1,0 +1,18 @@
+-- An object given to a union of other types is built again for the call. A task that reads this copy
+-- counts as reading the object, and so does a function that waits with a module value.
+type Point = { kind: "point", x: Integer }
+type Shape = { kind: "point", x: Integer } | { kind: "line", length: Integer }
+async function show = (shape: Shape) => {
+	await Task.yield()
+	console.log(shape.kind)
+}
+mutable shared = Point { kind = "point", x = 1 }
+let fixed = Point { kind = "point", x = 2 }
+function move = () mutates shared => { shared.x += 1 }
+async function giveShared = () => {
+	await show(fixed)
+	await show(copy shared)
+	await show(shared) -- error: REF013
+}
+await giveShared()
+move()

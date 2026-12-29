@@ -6,6 +6,7 @@
 mod callbacks;
 mod calls;
 mod code;
+mod conversions;
 mod derived;
 mod report;
 mod uses;

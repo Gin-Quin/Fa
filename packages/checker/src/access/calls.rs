@@ -265,15 +265,14 @@ impl<'tree> Checker<'tree> {
 		None
 	}
 
-	/// The argument is no place. A place converted to a union keeps its own type, which the
-	/// function could replace.
+	/// The argument is no place, or the function would change what a conversion built from it.
 	pub(crate) fn refuse_change(&mut self, value: &Value) {
-		let (code, message) = if let ExpressionKind::ObjectAlternative(_, stored) =
-			&value.expression.kind
-			&& place(stored, None).is_some()
-		{
+		let (code, message) = if let Some((_, stored)) = value.stored {
 			let changed = self.describe(value.value_type());
-			let stored = self.describe(stored.value_type);
+			let mut stored = self.describe(stored);
+			if stored == changed {
+				stored += " with other methods";
+			}
 			(
 				codes::NARROWER_WRITE,
 				format!(

@@ -1,0 +1,30 @@
+-- An alternative with the same fields is the same place, whatever its fields say of themselves. A
+-- function changes the value of its caller, alone, in an object, in an array and in a map.
+type Stock = { kind: "stock", count: Integer = 3, readonly label: String } | { kind: "none" }
+type Line = { kind: "stock", count: Integer, readonly label: String } | { kind: "none" }
+type Shelf = { stock: Stock, name: String }
+type PlainShelf = { stock: Line, name: String }
+function add = (line: Line) mutates line => { if line.kind == "stock" { line.count += 1 } }
+function empty = (lines: Array<Line>) mutates lines => {
+	for index in 0..lines.length { lines[index] = { kind = "none" } }
+}
+function addTo = (shelf: PlainShelf) mutates shelf => { add(shelf.stock) }
+function forget = (lines: Map<String, Line>) mutates lines => { lines["old"] = { kind = "none" } }
+
+mutable stock: Stock = { kind = "stock", label = "nails" }
+add(stock)
+console.log(stock)
+mutable shelf = Shelf { stock = { kind = "stock", count = 7, label = "bolts" }, name = "top" }
+addTo(shelf)
+add(shelf.stock)
+console.log(shelf)
+mutable stocks: Array<Stock> = [{ kind = "stock", label = "nuts" }]
+empty(stocks)
+console.log(stocks)
+mutable byAge: Map<String, Stock> = [("new", { kind = "stock", label = "pins" })]
+forget(byAge)
+console.log(byAge)
+-- prints: { kind = "stock", count = 4, label = "nails" }
+-- prints: { stock = { kind = "stock", count = 9, label = "bolts" }, name = "top" }
+-- prints: [{ kind = "none" }]
+-- prints: [("new", { kind = "stock", count = 3, label = "pins" }), ("old", { kind = "none" })]

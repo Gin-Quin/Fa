@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap as HashMap;
 
 use super::super::flow::{Flow, Point};
 use super::super::places::is_derived;
+use super::conversions::Conversions;
 use super::derived::operands;
 
 /// The owner of a place.
@@ -168,6 +169,7 @@ pub(super) struct Code<'ir> {
 	/// The local of the entry or of a test that holds each value of the modules.
 	exposed: HashMap<ModuleId, LocalId>,
 	modules: HashMap<LocalId, ModuleId>,
+	conversions: Conversions<'ir>,
 	closures: Vec<Option<Closure<'ir>>>,
 	scopes: Vec<Scope>,
 }
@@ -180,10 +182,12 @@ impl<'ir> Code<'ir> {
 	) -> Self {
 		let count = function.locals.len();
 		let own = |local| Spot::whole(Root::Local(LocalId(local as u32)));
+		let flow = Flow::new(program, function);
 		let mut code = Self {
 			program,
 			function,
-			flow: Flow::new(program, function),
+			conversions: Conversions::new(function, &flow),
+			flow,
 			cycle,
 			spots: (0..count).map(own).collect(),
 			slices: (function.locals.iter().enumerate())
@@ -572,10 +576,30 @@ impl<'ir> Code<'ir> {
 
 	/// Whether a parameter of this type receives the place of the argument.
 	pub fn is_lent_itself(&self, argument: &Operand, expected: &Type) -> bool {
-		let given = argument
-			.place()
-			.and_then(|place| place.value_type(self.function));
-		given.is_some_and(|given| given == expected || given.alternatives().contains(expected))
+		argument.place().is_some_and(|place| {
+			let given = place.value_type(self.function);
+			let has_type =
+				|given: &Type| given == expected || given.alternatives().contains(expected);
+			given.is_some_and(has_type) && self.converted(argument).is_none()
+		})
+	}
+
+	/// The places that a call converts to give this argument.
+	pub fn converted(&self, argument: &Operand) -> Option<&[&'ir Place]> {
+		self.conversions.of(argument.place()?)
+	}
+
+	/// The places that a call can lend through the operand, or that it converts.
+	pub fn lent<'a>(&self, operand: &'a Operand) -> Vec<&'a Place>
+	where
+		'ir: 'a,
+	{
+		match operand {
+			_ if let Some(places) = self.converted(operand) => places.to_vec(),
+			Operand::Gather(parts) => parts.iter().map(|part| &part.place).collect(),
+			Operand::Constant(_) | Operand::Copy(_) => Vec::new(),
+			_ => operand.place().into_iter().collect(),
+		}
 	}
 
 	pub fn has_handles(&self) -> bool {

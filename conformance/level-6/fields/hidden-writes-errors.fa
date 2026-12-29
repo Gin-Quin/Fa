@@ -1,0 +1,16 @@
+-- A block that changes what it reads is refused when the field is common to several objects, and when
+-- a function that sees no `state` field returned the reference.
+type Counter = { state count: Integer }
+type Plain = { count: Integer }
+type Fixed = { kind: "fixed", size: Integer }
+type Live = { kind: "live", state size: Integer }
+function first = (items: Array<Plain>): (Plain in items)? => items.get(0)
+
+mutable item: Fixed | Live = Live { kind = "live", size = 1 }
+watch { if item.size < 5 { item.size += 1 } } -- error: REA003
+mutable counters = [Counter { count = 1 }]
+watch {
+	console.log(counters.map((counter) => counter.count))
+	use head = first(counters)
+	if head is not none { head.count += 1 } -- error: REA003
+}

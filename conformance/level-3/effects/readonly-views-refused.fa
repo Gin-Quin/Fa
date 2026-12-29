@@ -1,0 +1,23 @@
+-- A function can't write a `readonly` field through a type that says nothing of it, however deep.
+type Account = { readonly owner: String, balance: Integer }
+type Plain = { owner: String, balance: Integer }
+type Bank = { main: Account }
+type PlainBank = { main: Plain }
+type Entry = { kind: "account", readonly owner: String } | { kind: "none" }
+type PlainEntry = { kind: "account", owner: String } | { kind: "none" }
+function take = (bank: PlainBank) mutates bank => { bank.main.owner = "me" }
+function takeAll = (accounts: Array<Plain>) mutates accounts => {
+	for account in accounts { account.owner = "me" }
+}
+function takeEntry = (entry: PlainEntry) mutates entry => {
+	if entry.kind == "account" { entry.owner = "me" }
+}
+function pay = (bank: PlainBank) mutates bank.main.balance => { bank.main.balance += 1 }
+
+mutable bank: Bank = { main = { owner = "Ana", balance = 1 } }
+mutable accounts: Array<Account> = [{ owner = "Ana", balance = 1 }]
+mutable entry: Entry = { kind = "account", owner = "Ana" }
+take(bank)        -- error: E-OBJ-10
+takeAll(accounts) -- error: E-OBJ-10
+takeEntry(entry)  -- error: E-OBJ-10
+pay(bank)

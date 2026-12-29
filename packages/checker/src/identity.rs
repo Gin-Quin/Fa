@@ -81,8 +81,18 @@ impl Checker<'_> {
 impl Types {
 	/// A nominal type is its declaration, so that no cycle of types is ever followed.
 	pub fn identity(&self, ty: Type) -> u64 {
-		let parts =
-			|types: &[Type]| -> Vec<_> { types.iter().map(|&ty| self.identity(ty)).collect() };
+		self.identity_with(ty, true)
+	}
+
+	/// The identity that a type shares with those whose fields only differ by how the source
+	/// declares them: `state`, `readonly` or with a default.
+	pub(crate) fn storage_identity(&self, ty: Type) -> u64 {
+		self.identity_with(ty, false)
+	}
+
+	fn identity_with(&self, ty: Type, has_marks: bool) -> u64 {
+		let part = |ty| self.identity_with(ty, has_marks);
+		let parts = |types: &[Type]| -> Vec<_> { types.iter().map(|&ty| part(ty)).collect() };
 		match ty {
 			Type::Literal(id) => identity(("literal", self.literal(id))),
 			Type::Fields(id) => identity(("fields", self.flags(id))),
@@ -97,9 +107,12 @@ impl Types {
 			Type::Object(id) => {
 				let fields = self.fields(id).iter();
 				let fields = fields.map(|field| {
-					let ty = self.identity(field.value_type);
-					let traits = (field.mode, field.required_method);
-					(&field.name, ty, traits, field.default.is_some())
+					let marks = (field.mode, field.required_method, field.default.is_some());
+					(
+						&field.name,
+						part(field.value_type),
+						has_marks.then_some(marks),
+					)
 				});
 				match self.object_origin(id) {
 					// Its fields can still be unknown.
@@ -115,9 +128,9 @@ impl Types {
 			}
 			Type::Array(id) => match self.recursive_array(id) {
 				Some(declaration) => identity(("recursive", declaration)),
-				None => identity(("array", self.identity(self.item_type(id)), id.storage)),
+				None => identity(("array", part(self.item_type(id)), id.storage)),
 			},
-			Type::Table(id) => identity(("table", self.identity(self.table_item(id)), id.kind)),
+			Type::Table(id) => identity(("table", part(self.table_item(id)), id.kind)),
 			Type::Union(id) => identity(("union", parts(self.alternatives(id)))),
 			Type::Function(id) => identity(("function", self.function_identity(id))),
 			Type::Task(id) => {
@@ -148,7 +161,9 @@ impl Types {
 			(Type::Object(a), Type::Object(b)) => {
 				let (a, b) = (self.fields(a), self.fields(b));
 				let names = a.iter().map(|f| &f.name).cmp(b.iter().map(|f| &f.name));
-				names.then_with(|| self.identity(first).cmp(&self.identity(second)))
+				let storage = |ty| self.storage_identity(ty);
+				(names.then_with(|| storage(first).cmp(&storage(second))))
+					.then_with(|| self.identity(first).cmp(&self.identity(second)))
 			}
 			(Type::Array(_), Type::Array(_))
 			| (Type::Table(_), Type::Table(_))

@@ -3,7 +3,9 @@
 //! Perform these conversions explicitly while literal field types are available.
 
 use crate::check::Checker;
-use crate::checked::{Block, Expression, ExpressionKind, Field, ObjectId, ObjectPart, Type, Types};
+use crate::checked::{
+	Block, Expression, ExpressionKind, Field, FieldMode, ObjectId, ObjectPart, Type, Types,
+};
 use crate::iteration::place;
 use crate::scopes::Body;
 use crate::values::Value;
@@ -30,7 +32,7 @@ impl Types {
 					let was_tagged = !self.is_tuple(from) && self.has_object_choice(source);
 					let will_tag = !self.is_tuple(to) && self.has_object_choice(target);
 					was_tagged != will_tag
-						|| (was_tagged && from != to)
+						|| (was_tagged && !self.same_alternative(from, to))
 						|| (from != to
 							&& self.fields(to).iter().any(|target| {
 								Field::find(self.fields(from), &target.name).is_some_and(
@@ -57,17 +59,19 @@ impl Types {
 		changed
 	}
 
+	/// Whether two objects are the same alternative of the unions that hold them.
+	fn same_alternative(&self, left: ObjectId, right: ObjectId) -> bool {
+		let storage = |id| self.storage_identity(Type::Object(id));
+		left == right || storage(left) == storage(right)
+	}
+
 	/// Whether a place of one type can be written as the other. The engines hold both in the
-	/// same form: a record keeps the order of its fields, a recursive type and an object
-	/// alternative keep their declaration.
+	/// same form: a record keeps the order of its fields, a recursive type its declaration.
 	pub(crate) fn same_storage(&self, left: Type, right: Type) -> bool {
 		if left == right {
 			return true;
 		}
-		if [left, right]
-			.iter()
-			.any(|&ty| self.is_recursive(ty) || self.has_object_choice(ty))
-		{
+		if self.is_recursive(left) || self.is_recursive(right) {
 			return false;
 		}
 		match (left, right) {
@@ -86,9 +90,48 @@ impl Types {
 			}
 			(Type::Union(_), Type::Union(_)) => {
 				let (a, b) = (self.members(&left), self.members(&right));
-				a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| self.same_storage(a, b))
+				let has_choice = self.has_object_choice(left);
+				a.len() == b.len()
+					&& a.iter().zip(b).all(|(&a, &b)| match (a, b) {
+						(Type::Object(a), Type::Object(b)) if has_choice => {
+							self.same_alternative(a, b)
+						}
+						_ => self.same_storage(a, b),
+					})
 			}
 			_ => self.accepts(left, right) && self.accepts(right, left),
+		}
+	}
+
+	/// A `readonly` field of a place that code seeing the place as `written` could change. The
+	/// types have the same storage.
+	pub(crate) fn opened_field(&self, stored: Type, written: Type) -> Option<(Type, usize)> {
+		if stored == written {
+			return None;
+		}
+		match (stored, written) {
+			(Type::Object(a), Type::Object(b)) => {
+				let fields = self.fields(a).iter().zip(self.fields(b)).enumerate();
+				let mut opened = fields.map(|(index, (a, b))| {
+					if a.mode == FieldMode::Readonly && b.mode != FieldMode::Readonly {
+						return Some((stored, index));
+					}
+					self.opened_field(a.value_type, b.value_type)
+				});
+				opened.find_map(|field| field)
+			}
+			(Type::Array(a), Type::Array(b)) => {
+				self.opened_field(self.item_type(a), self.item_type(b))
+			}
+			(Type::Table(a), Type::Table(b)) => {
+				self.opened_field(self.table_item(a), self.table_item(b))
+			}
+			(Type::Union(_), Type::Union(_)) => {
+				let members = self.members(&stored).iter().zip(self.members(&written));
+				let mut opened = members.map(|(&a, &b)| self.opened_field(a, b));
+				opened.find_map(|field| field)
+			}
+			_ => None,
 		}
 	}
 }
@@ -146,6 +189,7 @@ impl<'tree> Checker<'tree> {
 			ExpressionKind::Copy(source) => source,
 			_ => &value.expression,
 		};
+		let stored = place(&value.expression, None).map(|local| (local, source));
 		if let Type::Union(union) = target
 			&& let Some(local) = place(read, Some(&mut path))
 			&& body.storage(&self.types, local, &path).is_none()
@@ -157,7 +201,7 @@ impl<'tree> Checker<'tree> {
 		if !self.check_object_choice(target, source, span) {
 			return None;
 		}
-		self.nested(span, 1, |checker| match source {
+		let converted = self.nested(span, 1, |checker| match source {
 			Type::Union(union) => {
 				let members = checker.types.alternatives(union).to_vec();
 				let (value, copies) = value.copy_source();
@@ -209,6 +253,10 @@ impl<'tree> Checker<'tree> {
 				Some(copy)
 			}
 			_ => Some(value),
+		})?;
+		Some(Value {
+			stored,
+			..converted
 		})
 	}
 

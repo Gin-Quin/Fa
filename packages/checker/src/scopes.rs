@@ -71,6 +71,8 @@ pub struct LocalState<'tree> {
 	pub is_module_value: bool,
 	/// An anonymous declaration kept by a `provide` statement.
 	pub is_provider: bool,
+	/// A temporary that holds a value of the program, which does not see its changes.
+	pub is_reading: bool,
 	pub capture_from: Option<LocalId>,
 	/// The capture holds the value that its source had when the function was made.
 	pub is_snapshot: bool,
@@ -499,6 +501,7 @@ impl<'tree> Body<'tree> {
 				&& matches!(value_type, Some(Type::Function(_))),
 			local_function: None,
 			is_provider: false,
+			is_reading: false,
 			is_module_value: self.is_top_level(),
 		});
 		if let Some(scope) = self.scopes.last_mut() {

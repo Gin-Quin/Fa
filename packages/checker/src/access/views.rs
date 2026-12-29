@@ -213,6 +213,9 @@ impl Checker<'_> {
 			if self.types.cleanup_projection(stored, written) == Cleanup::Same
 				&& self.types.cleanup_projection(written, stored) == Cleanup::Same
 			{
+				if let Some((object, index)) = self.types.opened_field(stored, written) {
+					self.writable_field(object, index, span)?;
+				}
 				return Some(());
 			}
 			"This write would change which destructor runs. Use the same resource type for the changed fields".to_owned()

@@ -6,8 +6,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	Block, Category, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, ObjectPart,
-	Statement, Type, Types, UnionId,
+	Block, Category, Expression, ExpressionKind, FloatFunction, Integer, IntegerBase, LocalId,
+	ObjectPart, Statement, Type, Types, UnionId,
 };
 use crate::facts::{Condition, Facts, Origin, Side};
 use crate::intervals::Interval;
@@ -76,6 +76,8 @@ pub enum CallFact {
 pub struct Value {
 	/// What was known of the scalar fields and sizes of a record when it was converted.
 	pub(crate) converted: Vec<(Vec<String>, Type, Side)>,
+	/// The owner and the type of the place from which a conversion built this value.
+	pub(crate) stored: Option<(LocalId, Type)>,
 	/// Only an unsuffixed literal can adapt to BigInt. A constant such as
 	/// `Int64.maxValue` retains its type even when its value is known.
 	pub integer_literal: bool,
@@ -167,6 +169,7 @@ impl Value {
 		Value {
 			integer_literal: false,
 			converted: Vec::new(),
+			stored: None,
 			narrowed_from: None,
 			discriminant: None,
 			integer_payload: None,

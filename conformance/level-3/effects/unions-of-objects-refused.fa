@@ -1,0 +1,24 @@
+-- A function that changes an object of another union would change the copy that the conversion makes.
+type Wide = { kind: "a", count: Integer, extra: String } | { kind: "b", other: Integer }
+type Turned = { count: Integer, kind: "a" } | { kind: "b", other: Integer }
+type One = { kind: "a", count: Integer }
+type Named = { kind: "a", count: Integer, function text = (self): String => "{self.count}" }
+type Two = { kind: "b", other: Integer }
+type Both = { kind: "a", count: Integer } | { kind: "b", other: Integer }
+type Count = { count: Integer }
+type Labelled = { label: String, count: Integer }
+function bump = (value: Both) mutates value => { if value.kind == "a" { value.count += 1 } }
+function bumpCount = (value: Count) mutates value => { value.count += 1 }
+
+mutable wide: Wide = { kind = "a", count = 1, extra = "e" }
+mutable turned: Turned = { kind = "a", count = 1 }
+mutable one: One = { kind = "a", count = 1 }
+mutable named: Named | Two = Named { kind = "a", count = 1 }
+mutable either: One | Labelled = One { kind = "a", count = 1 }
+bump(wide)        -- error: EF004
+bump(turned)      -- error: EF004
+bump(one)         -- error: EF004
+bump(named)       -- error: EF004
+bumpCount(either) -- error: EF004
+bump(copy wide)
+console.log(wide.kind)

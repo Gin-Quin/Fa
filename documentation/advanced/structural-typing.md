@@ -217,6 +217,23 @@ The same rule prevents writing a `String` into a `"ready" | "done"` field or a `
 
 Only the places named by `mutates` count, down to the fields actually written. A function that writes `player.name` can accept a `Player` with a narrower `score`. A function that writes `contact.address.city` needs an exact match for `city` alone. A `readonly` field cannot be written from outside its type. The order of the fields is part of a type here: a function that adds a `{ name: String, count: Integer }` to an array cannot receive an array of `{ count: Integer, name: String }`.
 
+A function that changes an object through a union needs a place that stores the same union. An object given to a union, or a union whose objects have other fields, is converted for the call, and the change would be lost (`EF004`):
+
+```fa
+type Circle = { kind: "circle", radius: Integer }
+type Square = { kind: "square", side: Integer }
+type Shape = Circle | Square
+
+function grow = (shape: Shape) mutates shape => {
+	if shape.kind == "circle" { shape.radius += 1 } else { shape.side += 1 }
+}
+
+mutable circle = Circle { kind = "circle", radius = 1 }
+mutable shape: Shape = Circle { kind = "circle", radius = 1 }
+grow(circle) -- error, the place stores a `Circle`
+grow(shape)
+```
+
 ## Structural constraints
 
 A [generic constraint](/types/generics#constraints) can describe a shape that any type with the required fields satisfies.

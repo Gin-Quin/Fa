@@ -28,7 +28,7 @@ impl<'ir> Walk<'_, 'ir> {
 			true => (Access::Follow, Access::Rewrite),
 			false => (Access::Read, Access::Change),
 		};
-		for place in lent(operand) {
+		for place in self.code.lent(operand) {
 			self.lend_part(
 				here,
 				place,
@@ -168,7 +168,7 @@ impl<'ir> Walk<'_, 'ir> {
 			.local(parameter)
 			.value_type;
 		let mut loans = Loans::new();
-		for place in lent(argument) {
+		for place in self.code.lent(argument) {
 			if !self.code.is_lent_itself(argument, expected) {
 				self.refusals.push(Refusal {
 					problem: Problem::Converted,
@@ -219,7 +219,9 @@ impl<'ir> Walk<'_, 'ir> {
 				continue;
 			}
 			loans.extend(match parameter.ownership {
-				Ownership::Owned => self.held(argument, state),
+				Ownership::Owned if self.code.converted(argument).is_none() => {
+					self.held(argument, state)
+				}
 				Ownership::Borrowed
 					if !parameter.is_followed
 						&& (parameter.value_type.is_scalar()
@@ -502,14 +504,5 @@ impl<'ir> Walk<'_, 'ir> {
 			}
 		}
 		loans
-	}
-}
-
-/// The places that a call can lend through the operand.
-pub(super) fn lent(operand: &Operand) -> Vec<&Place> {
-	match operand {
-		Operand::Gather(parts) => parts.iter().map(|part| &part.place).collect(),
-		Operand::Constant(_) | Operand::Copy(_) => Vec::new(),
-		_ => operand.place().into_iter().collect(),
 	}
 }

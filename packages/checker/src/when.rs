@@ -449,6 +449,8 @@ impl<'tree> Checker<'tree> {
 		}
 		self.holding(body, span, test, |checker, body| {
 			let local = body.temporary(subject.span(), subject.value_type())?;
+			body.locals[local.0 as usize].is_reading =
+				!checker.fresh_input(body, &subject.expression);
 			let (declaration, effects) =
 				statements::initialize(checker, body, local, subject, None);
 			Some((local, declaration, effects))

@@ -1810,7 +1810,7 @@ impl Types {
 
 	/// The tag of an object beside others in a union, in the compiler's namespace.
 	pub fn object_tag(&self, id: ObjectId) -> String {
-		format!("Fa.Object%{}", self.identity(Type::Object(id)))
+		format!("Fa.Object%{}", self.storage_identity(Type::Object(id)))
 	}
 
 	pub fn fields(&self, id: ObjectId) -> &[Field] {

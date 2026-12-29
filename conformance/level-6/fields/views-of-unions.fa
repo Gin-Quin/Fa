@@ -1,0 +1,62 @@
+-- A union of objects with `state` fields is the same place as the union of these objects without
+-- `state`: a function changes the value that its caller gave, and the blocks see it.
+type Light = { kind: "lamp", state power: Integer } | { kind: "sun", readonly name: String }
+type Plain = { kind: "lamp", power: Integer } | { kind: "sun", readonly name: String }
+type Room = { light: Light, state label: String }
+type PlainRoom = { light: Plain, label: String }
+function brighten = (light: Plain) mutates light => { if light.kind == "lamp" { light.power += 1 } }
+function brightenAll = (lights: Array<Plain>) mutates lights => {
+	for light in lights { brighten(light) }
+}
+function addSun = (lights: Map<String, Plain>) mutates lights => {
+	lights["sun"] = { kind = "sun", name = "Sol" }
+}
+function replace = (room: PlainRoom) mutates room => {
+	room.light = { kind = "lamp", power = 50 }
+}
+function power = (light: Plain): Integer => if light.kind == "lamp" { light.power } else { 1000 }
+function follow = (light: Plain): Subscription => watch { console.log("kept {power(light)}") }
+
+mutable light: Light = { kind = "lamp", power = 1 }
+mutable lights: Array<Light> = [{ kind = "lamp", power = 10 }, { kind = "sun", name = "Sol" }]
+state byName: Map<String, Light> = [("desk", { kind = "lamp", power = 20 })]
+mutable room = Room { light = { kind = "lamp", power = 30 }, label = "kitchen" }
+watch { console.log("light {power(light)} {light}") }
+watch { console.log("lights {lights.map((item) => power(item)).sum()}") }
+watch { console.log("names {byName.size}") }
+watch { console.log("room {power(room.light)}") }
+let _kept = follow(light)
+await Task.yield()
+console.log("changes through the views")
+brighten(light)
+brightenAll(lights)
+addSun(byName)
+brighten(room.light)
+await Task.yield()
+console.log("another object")
+replace(room)
+light = { kind = "sun", name = "Ra" }
+await Task.yield()
+console.log("a change in place")
+if room.light.kind == "lamp" { room.light.power = 60 }
+let copied: Plain = copy room.light
+brighten(room.light)
+console.log("{power(copied)} {power(room.light)}")
+-- prints: light 1 { kind = "lamp", power = 1 }
+-- prints: lights 1010
+-- prints: names 1
+-- prints: room 30
+-- prints: kept 1
+-- prints: changes through the views
+-- prints: light 2 { kind = "lamp", power = 2 }
+-- prints: lights 1011
+-- prints: names 2
+-- prints: room 31
+-- prints: kept 2
+-- prints: another object
+-- prints: light 1000 { kind = "sun", name = "Ra" }
+-- prints: room 50
+-- prints: kept 1000
+-- prints: a change in place
+-- prints: 60 61
+-- prints: room 61

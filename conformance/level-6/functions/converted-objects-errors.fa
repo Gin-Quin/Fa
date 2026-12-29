@@ -1,0 +1,39 @@
+-- An object given to a union of other types is built again for the call. What stays after the call
+-- would follow this copy, and a task would read it while the object changes.
+type One = { kind: "a", state count: Integer }
+type Wide = { kind: "a", state count: Integer, extra: String } | { kind: "b", other: Integer }
+type Both = { kind: "a", count: Integer } | { kind: "b", other: Integer }
+type Pair = { left: One, right: Integer }
+type PlainPair = { left: Both, right: Integer }
+function count = (value: Both): Integer => if value.kind == "a" { value.count } else { 0 }
+function follow = (value: Both): Subscription => watch { console.log(count(value)) }
+function followPair = (pair: PlainPair): Subscription => watch { console.log(count(pair.left)) }
+function addTo = (value: Both, kept: Array<Subscription>) mutates kept => {
+	kept.push(watch { console.log(count(value)) })
+}
+async function show = (value: Both) => {
+	await Task.yield()
+	console.log(count(value))
+}
+mutable shared = One { kind = "a", count = 1 }
+function change = () mutates shared => { shared.count += 1 }
+function followShared = (): Subscription => follow(shared) -- error: REA006
+
+async function run = () => {
+	mutable one = One { kind = "a", count = 1 }
+	mutable wide: Wide = { kind = "a", count = 1, extra = "e" }
+	mutable pair = Pair { left = { kind = "a", count = 1 }, right = 2 }
+	mutable kept: Array<Subscription> = []
+	let first = follow(one)      -- error: REA006
+	let second = follow(wide)    -- error: REA006
+	let third = followPair(pair) -- error: REA006
+	addTo(one, kept)             -- error: REA006
+	let task = start show(wide)
+	if wide.kind == "a" { wide.count = 2 } -- error: REF013
+	await task
+	first.stop()
+	second.stop()
+	third.stop()
+}
+await run()
+change()

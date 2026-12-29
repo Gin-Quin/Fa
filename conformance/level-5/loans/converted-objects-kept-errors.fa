@@ -1,0 +1,26 @@
+-- The task has a copy of an object that it receives as a union of other types, and the object can't
+-- change before the end of the task: the reads of the task would be those of the past.
+type Point = { kind: "point", x: Integer }
+type Shape = { kind: "point", x: Integer } | { kind: "line", length: Integer }
+async function show = (shape: Shape) => {
+	await Task.yield()
+	console.log(shape.kind)
+}
+async function run = () => {
+	mutable point = Point { kind = "point", x = 1 }
+	let task = start show(point)
+	point.x = 2 -- error: REF013
+	await task
+	let other = start show(copy point)
+	point.x = 3
+	await other
+}
+mutable shared = Point { kind = "point", x = 1 }
+function move = () mutates shared => { shared.x += 1 }
+async function keep = () => {
+	let task = start show(shared) -- error: REF013
+	await task
+}
+await run()
+await keep()
+move()

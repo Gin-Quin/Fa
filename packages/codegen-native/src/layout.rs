@@ -304,11 +304,14 @@ mod tests {
 	#[test]
 	fn aggregates_follow_the_alignment_of_their_parts() {
 		let field = |name: &str, value_type| Field::new(name, value_type);
-		let record = Type::Record(vec![
-			field("a", Type::Boolean),
-			field("b", Type::Integer(Range::INT64)),
-			field("c", Type::Boolean),
-		]);
+		let record = Type::Record(
+			vec![
+				field("a", Type::Boolean),
+				field("b", Type::Integer(Range::INT64)),
+				field("c", Type::Boolean),
+			]
+			.into(),
+		);
 		assert_eq!(text(&record), ("{ i1, i64, i1 }".into(), 24, 8));
 		let optional = Type::union([record, Type::None]);
 		assert_eq!(text(&optional), ("{ i8, [3 x i64] }".into(), 32, 8));

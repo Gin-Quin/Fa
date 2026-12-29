@@ -813,7 +813,7 @@ impl<'program> Translator<'program> {
 						if change.method == Builtin::ArrayPop && !matches!(item, Type::Union(_)) {
 							assigned(
 								value,
-								&Type::Union(vec![Type::None, item.clone()]),
+								&Type::Union([Type::None, item.clone()].into()),
 								target,
 								self.rounds_integers,
 							)

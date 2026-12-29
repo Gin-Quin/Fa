@@ -70,7 +70,7 @@ impl Environment {
 			.map(|(_, parameter)| Field::new(&parameter.name, parameter.value_type.clone()))
 			.collect();
 		let mut positions = 0..fields.len();
-		let values = Type::Record(fields.clone());
+		let values = Type::Record(fields.clone().into());
 		// A record without fields would take a byte.
 		let end = if fields.is_empty() {
 			0

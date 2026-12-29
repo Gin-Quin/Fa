@@ -129,7 +129,7 @@ impl Display for Type {
 				Ok(())
 			}
 			Type::Union(types) => {
-				if let [member, Type::None] = types.as_slice() {
+				if let [member, Type::None] = &**types {
 					return write!(output, "{member}?");
 				}
 				for (index, member) in types.iter().enumerate() {

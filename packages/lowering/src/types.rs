@@ -1,6 +1,9 @@
 //! Compile source types to finite layouts. Recursive occurrences are
 //! references on the first pass, and bound to the table on the second.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use fa_checker::checked::{self, ArrayStorage, Type};
 use fa_ir::{Field, Layouts, Range};
 
@@ -9,6 +12,7 @@ use super::Builder;
 pub(super) fn layouts(types: &checked::Types) -> Layouts {
 	let raw = Layouts::default();
 	let shapes = Shapes {
+		known: &Known::default(),
 		types,
 		layouts: &raw,
 		empty: &fa_ir::Type::None,
@@ -23,6 +27,7 @@ pub(super) fn layouts(types: &checked::Types) -> Layouts {
 
 pub(super) fn storage(types: &checked::Types, layouts: &Layouts, ty: Type) -> fa_ir::Type {
 	Shapes {
+		known: &Known::default(),
 		types,
 		layouts,
 		empty: &fa_ir::Type::None,
@@ -37,6 +42,7 @@ pub(super) fn module(
 	module: &checked::Module,
 ) -> fa_ir::Type {
 	let shapes = Shapes {
+		known: &Known::default(),
 		types,
 		layouts,
 		empty: &fa_ir::Type::None,
@@ -47,7 +53,11 @@ pub(super) fn module(
 	)
 }
 
+/// The types that a function already uses, for its locals to share them.
+pub(super) type Known = RefCell<HashMap<Type, fa_ir::Type>>;
+
 struct Shapes<'a> {
+	known: &'a Known,
 	types: &'a checked::Types,
 	layouts: &'a Layouts,
 	empty: &'a fa_ir::Type,
@@ -56,6 +66,7 @@ struct Shapes<'a> {
 impl Builder<'_> {
 	fn shapes(&self) -> Shapes<'_> {
 		Shapes {
+			known: &self.known_types,
 			types: self.context.types,
 			layouts: self.context.layouts,
 			empty: &self.empty_item,
@@ -87,7 +98,20 @@ impl Shapes<'_> {
 		if self.types.is_recursive(value_type) {
 			return self.layouts.reference(self.types.identity(value_type));
 		}
-		self.definition(value_type)
+		// The type of an empty item changes the types that hold it.
+		let is_shared = matches!(
+			value_type,
+			Type::Object(_) | Type::Union(_) | Type::Tagged(_)
+		) && *self.empty == fa_ir::Type::None;
+		if !is_shared {
+			return self.definition(value_type);
+		}
+		if let Some(known) = self.known.borrow().get(&value_type) {
+			return known.clone();
+		}
+		let definition = self.definition(value_type);
+		(self.known.borrow_mut()).insert(value_type, definition.clone());
+		definition
 	}
 
 	fn definition(&self, value_type: Type) -> fa_ir::Type {

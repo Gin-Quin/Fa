@@ -14,7 +14,7 @@ pub(super) struct Signatures<'a> {
 }
 
 pub(super) fn optional_source() -> Type {
-	Type::Union(vec![Type::Source, Type::None])
+	Type::Union([Type::Source, Type::None].into())
 }
 
 /// The type of the source of a module value of this type. What a reference leads to can have none.

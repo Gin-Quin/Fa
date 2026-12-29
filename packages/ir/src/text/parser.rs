@@ -310,7 +310,7 @@ impl<'text> Parser<'text> {
 					}
 				}
 				self.require("}")?;
-				Ok(Type::Record(fields))
+				Ok(Type::Record(fields.into()))
 			}
 			"Rec" => {
 				self.require("<")?;
@@ -368,7 +368,7 @@ impl<'text> Parser<'text> {
 					}
 				}
 				self.require(")")?;
-				Ok(Type::Record(fields))
+				Ok(Type::Record(fields.into()))
 			}
 			"Selection" | "OptionalSelection" => {
 				self.require("<")?;
@@ -426,10 +426,9 @@ impl<'text> Parser<'text> {
 					"Map" => {
 						self.require(",")?;
 						let value = self.value_type()?;
-						Type::Map(Box::new(Type::Record(vec![
-							Field::new("0", item),
-							Field::new("1", value),
-						])))
+						Type::Map(Box::new(Type::Record(
+							[Field::new("0", item), Field::new("1", value)].into(),
+						)))
 					}
 					"GrowingArray" => Type::Array(Box::new(item), ArrayStorage::Growing),
 					"InlineArray" => {

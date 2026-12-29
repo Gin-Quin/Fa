@@ -399,7 +399,8 @@ enum Agreement {
 	Equality,
 }
 
-/// A finite type tree. Recursive edges name entries in the program's layout table.
+/// A finite type tree, whose copies share their parts. Recursive edges name entries in the
+/// program's layout table.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
 	Recursive(Recursive),
@@ -417,7 +418,7 @@ pub enum Type {
 	String,
 	Bytes,
 	/// An object, or a tuple when the fields are named by their positions: see [`is_tuple`].
-	Record(Vec<Field>),
+	Record(Arc<[Field]>),
 	Array(Box<Type>, ArrayStorage),
 	Set(Box<Type>),
 	/// A map item is a pair of its key and its value.
@@ -435,7 +436,7 @@ pub enum Type {
 	/// The type whose only value is `none`.
 	None,
 	/// Alternatives in kind order, with at most one of each kind (including its tag).
-	Union(Vec<Type>),
+	Union(Arc<[Type]>),
 	/// Only the result of a function that returns nothing.
 	Void,
 	/// Only the result of a function that never returns: a call of it ends its path.
@@ -570,8 +571,8 @@ impl Type {
 		fn collect(value_type: Type, alternatives: &mut Vec<Type>) {
 			match value_type {
 				Type::Union(types) => {
-					for member in types {
-						collect(member, alternatives);
+					for member in types.iter() {
+						collect(member.clone(), alternatives);
 					}
 				}
 				other => alternatives.push(other),
@@ -585,7 +586,7 @@ impl Type {
 			return alternatives.pop().unwrap();
 		}
 		alternatives.sort_by(|left, right| left.kind().cmp(&right.kind()));
-		Type::Union(alternatives)
+		Type::Union(alternatives.into())
 	}
 
 	pub fn alternatives(&self) -> &[Type] {
@@ -2112,7 +2113,7 @@ mod tests {
 	#[test]
 	fn unions_flatten_and_follow_kind_order() {
 		let inner = Type::union([Type::None, Type::String, Type::Boolean]);
-		let union = Type::union([inner, Type::Record(vec![]), Type::Float64]);
+		let union = Type::union([inner, Type::Record([].into()), Type::Float64]);
 		assert_eq!(union.to_string(), "Float64 | Boolean | String | { } | None");
 	}
 

@@ -365,7 +365,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			{
 				self.report(Rule::ValidUnion, format!("invalid union {value_type}"));
 			}
-			for member in types {
+			for member in types.iter() {
 				self.written_type(member);
 			}
 		}
@@ -447,7 +447,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 				);
 			}
 			let mut names = HashSet::default();
-			for field in fields {
+			for field in fields.iter() {
 				let name = &field.name;
 				let key = name.strip_prefix('#').unwrap_or(name);
 				if !tuple && (!identifier(key) || is_reserved(name) || !names.insert(name)) {

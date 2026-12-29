@@ -185,14 +185,14 @@ impl Type {
 		match (self, other) {
 			(Self::Record(left), Self::Record(right)) => {
 				left.len() == right.len()
-					&& left.iter().zip(right).all(|(left, right)| {
+					&& left.iter().zip(&**right).all(|(left, right)| {
 						left.is_state == right.is_state
 							&& left.value_type.has_states_of(&right.value_type)
 					})
 			}
 			(Self::Union(left), Self::Union(right)) => {
 				left.len() == right.len()
-					&& (left.iter().zip(right)).all(|(left, right)| left.has_states_of(right))
+					&& (left.iter().zip(&**right)).all(|(left, right)| left.has_states_of(right))
 			}
 			(Self::Tagged(left), Self::Tagged(right)) => match (left.data(), right.data()) {
 				(Some(left), Some(right)) => left.has_states_of(right),
@@ -233,7 +233,7 @@ impl Type {
 		}
 		self.each_part(&mut |part| part.attach(layouts));
 		if let Self::Union(items) = self {
-			items.sort_by(|a, b| a.kind().cmp(&b.kind()));
+			Arc::make_mut(items).sort_by(|a, b| a.kind().cmp(&b.kind()));
 		}
 	}
 
@@ -267,8 +267,10 @@ impl Type {
 	/// The types written directly inside this one. A reference has none.
 	pub fn each_part(&mut self, visit: &mut impl FnMut(&mut Type)) {
 		match self {
-			Self::Record(fields) => fields.iter_mut().for_each(|f| visit(&mut f.value_type)),
-			Self::Union(items) => items.iter_mut().for_each(visit),
+			Self::Record(fields) => Arc::make_mut(fields)
+				.iter_mut()
+				.for_each(|f| visit(&mut f.value_type)),
+			Self::Union(items) => Arc::make_mut(items).iter_mut().for_each(visit),
 			Self::Tagged(tag) => tag.data.iter_mut().for_each(|f| visit(&mut f.value_type)),
 			Self::Array(item, _) | Self::Set(item) | Self::Map(item) => visit(item),
 			Self::Function(signature) => {

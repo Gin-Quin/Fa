@@ -128,7 +128,7 @@ fn a_tuple_names_its_items_by_their_positions_from_zero_in_order() {
 		else {
 			panic!()
 		};
-		for (field, name) in fields.iter_mut().zip(names) {
+		for (field, name) in std::sync::Arc::make_mut(fields).iter_mut().zip(names) {
 			field.name = name.into();
 		}
 		// Each field that is neither a position in order nor an identifier is reported.

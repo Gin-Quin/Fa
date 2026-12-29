@@ -63,7 +63,7 @@ fn invalid_unions_built_in_memory() {
 	] {
 		let mut program =
 			parse("file \"main.fa\" entry main function main(): Void { local x: String }").unwrap();
-		program.function_mut(FunctionId(0)).locals[0].value_type = Type::Union(members);
+		program.function_mut(FunctionId(0)).locals[0].value_type = Type::Union(members.into());
 		assert_eq!(only_error(&program), Rule::ValidUnion);
 	}
 }

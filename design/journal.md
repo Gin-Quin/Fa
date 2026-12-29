@@ -6,6 +6,22 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-29
 
+### Iterators and blocking calls of a page
+
+Rust formatting and Clippy passed · 1,086 tests passed
+
+This is the first of the [five steps of level 7](tasks/Implement%20language%20level%207.md).
+
+- **[Iterators](checker.md#iterators)**: a chain that starts at `values()` or `keys()` becomes one loop, without an array between two steps. It has no value of its own, so it can't be kept (`CL030`). 420 random programs of 25 chains give the results of their model on the three engines.
+- **[Blocking calls in a page](lowering.md#blocking-calls-that-can-wait)**: a call without `await` that can wait is refused (`CONC020`), with the functions that lead to the wait.
+
+Two reviews had fourteen findings. The main ones:
+
+- An argument of a chain could destroy the collection that the chain then read, and a native program read freed memory. It is now refused, like the same argument of a direct method.
+- A count whose type excludes 0 gave an internal error, and a chain after `?.` was refused.
+- A blocking call could still wait through a default argument, a destructor or the cleanup of a `watch` block.
+- An error in the argument of a generic function was reported as a missing generic argument.
+
 ### Tasks and long tables in components
 
 Rust formatting and Clippy passed · 1,081 tests passed

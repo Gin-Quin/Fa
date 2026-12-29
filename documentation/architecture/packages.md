@@ -118,7 +118,7 @@ See [configuration](/architecture/configuration) for every available field.
 ## Targets
 
 :::note
-The current CLI produces JavaScript for Bun. It checks the names in `targets` and requires Bun support from dependencies. Multiple outputs, other runtimes and cross-compilation are planned.
+The current CLI produces one target at a time: `web`, `bun` or `native`, chosen with `--target`. Its dependencies must support this target. Several outputs in one command, `node`, `wasm` and cross-compilation are planned.
 :::
 
 The target list specifies which outputs an application can request.

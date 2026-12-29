@@ -1,0 +1,41 @@
+-- A task can take its own handle, or that of a task that waits for it, from a module value. It then
+-- never ends, and the program does not wait for it.
+mutable kept: Array<Task<Void>> = []
+mutable left: Array<Task<Void>> = []
+mutable right: Array<Task<Void>> = []
+
+async function alone = () mutates kept => {
+	let text = "a text that is long enough to be on the heap"
+	await Task.yield()
+	let mine = kept.pop()
+	if mine is not none { await mine catch _ => console.log("caught {text}") }
+	console.log("after {text}")
+}
+
+async function first = () mutates right => {
+	await Task.yield()
+	console.log("first waits")
+	let other = right.pop()
+	if other is not none { await other catch _ => console.log("cancelled 1") }
+	console.log("first ends")
+}
+
+async function second = () mutates left => {
+	await Task.yield()
+	console.log("second waits")
+	let other = left.pop()
+	if other is not none { await other catch _ => console.log("cancelled 2") }
+	console.log("second ends")
+}
+
+let task = start alone()
+kept.push(task)
+let a = start first()
+let b = start second()
+left.push(a)
+right.push(b)
+for _ in 0..6 { await Task.yield() }
+console.log("end {kept.length} {left.length} {right.length}")
+-- prints: first waits
+-- prints: second waits
+-- prints: end 0 0 0

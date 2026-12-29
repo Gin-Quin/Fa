@@ -124,6 +124,12 @@ pub(super) struct Scheduler<'run> {
 	blocks: bool,
 }
 
+impl Scheduler<'_> {
+	pub(super) fn has_waiting(&self) -> bool {
+		!self.waiting.is_empty()
+	}
+}
+
 impl<'run> Scheduler<'run> {
 	fn current(&self) -> Rc<Task<'run>> {
 		self.running.last().expect("a turn").clone()

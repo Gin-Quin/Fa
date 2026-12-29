@@ -129,7 +129,7 @@ fn execute<T: Send>(
 				});
 				let outcome = shared.run_root(function);
 				// The activations that still wait and what the run shares refer to each other.
-				shared.tasks.take();
+				let is_left = shared.tasks.take().has_waiting();
 				drop(shared);
 				let result = match outcome? {
 					Flow::Throw(error) => {
@@ -139,7 +139,11 @@ fn execute<T: Send>(
 					Flow::Return(value) => Ok(read(value.as_ref())),
 					_ => Ok(read(None)),
 				};
-				debug_assert_eq!(run.meter.used.get(), 0, "bytes that nothing can reach");
+				// A task that waits for itself keeps its values.
+				debug_assert!(
+					is_left || run.meter.used.get() == 0,
+					"bytes that nothing can reach"
+				);
 				result
 			})
 			.map(thread::ScopedJoinHandle::join)

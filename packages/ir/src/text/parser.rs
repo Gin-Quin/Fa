@@ -207,6 +207,7 @@ impl<'text> Parser<'text> {
 			is_async,
 			locals,
 			body,
+			platform: None,
 		})
 	}
 

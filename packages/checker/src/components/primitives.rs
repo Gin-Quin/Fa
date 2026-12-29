@@ -5,7 +5,7 @@ use super::{Instance, Renderer, Rendering};
 use fa_parser::Name;
 
 use crate::check::Checker;
-use crate::checked::{Block, ExpressionKind, Field, FunctionType, LocalId, Type, Types};
+use crate::checked::{Block, ExpressionKind, Field, FunctionType, Kind, LocalId, Type, Types};
 use crate::codes;
 use crate::object_unions::literal_type;
 use crate::scopes::Body;
@@ -16,17 +16,27 @@ use crate::values::{BlockValue, Effects, Value};
 const PLATFORM_FUNCTIONS: [&str; 4] = ["create", "insert", "remove", "destroy"];
 
 impl Types {
-	/// Whether the platform of a renderer can receive this value.
+	/// Whether the platform of a renderer can receive this value. A function only stands alone, or
+	/// with `none`: the platform receives another one in its place.
 	fn crosses(&self, ty: Type) -> bool {
-		!self.visits_type([ty], true, |part| match part {
+		let Some(Type::Function(id)) = self.alternative(ty, Kind::Function) else {
+			return self.crosses_inside(ty);
+		};
+		let signature = self.function(id);
+		let mut values = signature.parameters.iter().chain([&signature.result]);
+		values.all(|&value| self.crosses_inside(value))
+			&& (self.members(&ty).iter())
+				.all(|&member| member == Type::None || member == Type::Function(id))
+			&& !signature.is_async
+			&& signature.errors == Type::Never
+			&& signature.contract.preconditions.is_empty()
+	}
+
+	fn crosses_inside(&self, ty: Type) -> bool {
+		!self.visits_type([ty], false, |part| match part {
+			Type::Function(_) => true,
 			Type::Task(_) | Type::Subscription | Type::Tagged(_) | Type::Table(_) => true,
 			Type::Object(_) => self.is_element(part),
-			Type::Function(id) => {
-				let signature = self.function(id);
-				signature.is_async
-					|| signature.errors != Type::Never
-					|| !signature.contract.preconditions.is_empty()
-			}
 			Type::Union(id) => {
 				let values = self.alternatives(id).iter();
 				let mut values = values.filter(|&&value| value != Type::None);
@@ -74,7 +84,7 @@ impl<'tree> Checker<'tree> {
 					.into()
 			} else if text != "children" && !self.types.crosses(ty) {
 				format!(
-					"A renderer can't receive a value of type `{}`: a primitive takes numbers, texts, booleans, enumerations, unions of literals, objects and arrays of these types, functions that only take and give them, and its elements in `children`",
+					"A renderer can't receive a value of type `{}`: a primitive takes numbers, texts, booleans, enumerations, unions of literals, objects and arrays of these types, a function that only takes and gives them, and its elements in `children`",
 					self.type_name(ty)
 				)
 			} else {
@@ -115,7 +125,8 @@ impl<'tree> Checker<'tree> {
 		let text = self.text(name);
 		let known = self.components.renderers[renderer];
 		let output = self.renderer_output(renderer)?;
-		let export = self.primitive_file((name, scope), &known)?;
+		let file = self.primitive_file((name, scope), &known)?;
+		let export = self.modules.exported_by(file)?;
 		let function = self.exported_function(export, export.span())?;
 		let element = self.local_value(body, LocalId(0), span)?;
 		body.mark_read(LocalId(0));
@@ -140,22 +151,26 @@ impl<'tree> Checker<'tree> {
 		Some(call.into_block())
 	}
 
-	/// What the file of a renderer for this primitive exports.
+	/// The file of a renderer for this primitive.
 	pub(super) fn primitive_file(
 		&mut self,
 		(name, scope): (Name, usize),
 		renderer: &Renderer,
-	) -> Option<Name> {
+	) -> Option<usize> {
 		let text = self.text(name);
-		let export = self.modules.implementation(scope, text, renderer);
-		if export.is_none() {
+		let file = self.modules.implementation(scope, text, renderer);
+		if file.is_none() {
+			let extension = match self.modules.is_platform(renderer.file) {
+				true => "js",
+				false => "fa",
+			};
 			let message = format!(
-				"The program renders `{text}` with `{renderer}`, which has no file for it: add `{text}.{renderer}.fa` beside the component, or beside the `render.fa` of `{renderer}`",
+				"The program renders `{text}` with `{renderer}`, which has no file for it: add `{text}.{renderer}.{extension}` beside the component, or beside the `render.{extension}` of `{renderer}`",
 				renderer = renderer.name
 			);
 			self.error(codes::MISSING_PRIMITIVE_FILE, message, name.span());
 		}
-		export?
+		self.modules.needed(file?)
 	}
 
 	/// The signature of the function that implements a primitive, once it is what the renderer needs.

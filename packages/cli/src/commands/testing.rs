@@ -30,7 +30,9 @@ pub fn run(
 	let mut checked = Vec::new();
 	let package = files.first().filter(|file| !fa_driver::is_test_file(file));
 	if files.is_empty() || package.is_some() {
-		if let Some(packages) = sources::packages(package.map(String::as_str), settings.target)? {
+		if let Some(packages) =
+			sources::packages(package.map(String::as_str), Some(settings.target))?
+		{
 			for package in packages {
 				for path in package.tests() {
 					let file = package.directory.join(path);

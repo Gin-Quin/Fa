@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
-use fa_codebase_parser::{Codebase, Entry, FileKind, FolderId, Root, ScanDiagnostic, SourceFile};
+use fa_codebase_parser::{
+	Codebase, Entry, FileKind, FolderId, PLATFORM_RENDERER, Root, ScanDiagnostic, SourceFile,
+};
 use fa_parser::{Name, SourceMap, SourceSpan, TypedSyntaxTree};
 
 use crate::check::Checker;
@@ -128,9 +130,9 @@ impl Use {
 	}
 }
 
-/// Whether the function of this file can be that of a renderer.
+/// Whether this file can be that of a renderer.
 pub(crate) fn is_renderer(codebase: &Codebase, file: usize) -> bool {
-	codebase.files[file].name == "render"
+	["render", PLATFORM_RENDERER].contains(&codebase.files[file].name.as_str())
 }
 
 impl<'tree> Modules<'tree> {
@@ -220,14 +222,12 @@ impl<'tree> Modules<'tree> {
 		&self.codebase.files[self.loaded[file]].name
 	}
 
-	fn source(&self) -> &SourceFile {
-		&self.codebase.files[self.loaded[self.file()]]
+	fn source(&self) -> &'tree SourceFile {
+		self.loaded_file(self.file())
 	}
 
 	pub fn is_foreign(&self, file: usize) -> bool {
-		self.codebase.files[self.loaded[file]]
-			.path
-			.ends_with(".foreign.fa")
+		self.path(file).ends_with(".foreign.fa")
 	}
 
 	pub fn in_configuration(&self) -> bool {
@@ -298,14 +298,20 @@ impl<'tree> Modules<'tree> {
 		!self.requested.iter().any(Cell::get)
 	}
 
+	/// The position of a file that the current one needs, or `None` after asking for it.
+	pub(crate) fn needed(&self, file: usize) -> Option<usize> {
+		let Ok(index) = self.loaded.binary_search(&file) else {
+			self.requested[file].set(true);
+			return None;
+		};
+		self.cross(index);
+		Some(index)
+	}
+
 	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {
 		match entry {
 			Entry::File(file) => {
-				let Ok(index) = self.loaded.binary_search(&file) else {
-					self.requested[file].set(true);
-					return None;
-				};
-				self.cross(index);
+				let index = self.needed(file)?;
 				self.exports[index].map(Symbol::Declaration)
 			}
 			Entry::Folder(folder) => {
@@ -374,24 +380,40 @@ impl<'tree> Modules<'tree> {
 			&& self.codebase.files[file].module == module
 	}
 
-	/// What the file that implements a primitive exports: it is beside the primitive or with the
-	/// renderer. The inner value is `None` when the file has no export, or is not loaded yet.
+	/// The file that implements a primitive: it is beside the primitive or with the renderer.
 	pub(crate) fn implementation(
 		&self,
 		scope: usize,
 		primitive: &str,
 		renderer: &Renderer,
-	) -> Option<Option<Name>> {
+	) -> Option<usize> {
 		let beside = self.codebase.files[self.loaded[self.file_of(scope)]].folder;
-		let name = format!("{primitive}.{}", renderer.name);
-		let file = [beside, renderer.folder].into_iter().find_map(|folder| {
+		let mut name = format!("{primitive}.{}", renderer.name);
+		if self.is_platform(renderer.file) {
+			name.push_str(".js");
+		}
+		[beside, renderer.folder].into_iter().find_map(|folder| {
 			let folder = &self.codebase.folders[folder.index()];
 			folder.implementations.get(&name).copied()
-		})?;
-		Some(match self.entry_symbol(Entry::File(file)) {
-			Some(Symbol::Declaration(name)) => Some(name),
-			_ => None,
 		})
+	}
+
+	/// Whether a loaded file is written in the language of a platform.
+	pub(crate) fn is_platform(&self, file: usize) -> bool {
+		self.loaded_file(file).kind == FileKind::Platform
+	}
+
+	pub(crate) fn path(&self, file: usize) -> &'tree str {
+		&self.loaded_file(file).path
+	}
+
+	/// What a loaded file exports.
+	pub(crate) fn exported_by(&self, file: usize) -> Option<Name> {
+		self.exports[file]
+	}
+
+	fn loaded_file(&self, file: usize) -> &'tree SourceFile {
+		&self.codebase.files[self.loaded[file]]
 	}
 
 	/// What a scope declares under this name. An alias counts as the path that it stands for.
@@ -534,6 +556,8 @@ impl<'tree> Checker<'tree> {
 		}
 		self.resolve_aliases();
 		self.declare_renderers(roots);
+		self.modules.current = entry;
+		self.declare_root(roots[entry]);
 		self.declare_adapters();
 		self.modules.current = entry;
 	}

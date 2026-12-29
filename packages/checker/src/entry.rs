@@ -7,6 +7,7 @@ use crate::check::Checker;
 use crate::checked::{Callee, ExpressionKind, FunctionId, IntegerBase, Type};
 use crate::codes;
 use crate::scopes::Body;
+use crate::syntax;
 use crate::values::{BlockValue, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,15 @@ impl<'tree> Checker<'tree> {
 			));
 			return Some(());
 		}
+		if let Some(name) = syntax::exported_component(self.tree, root) {
+			let component = self.type_named(name)?;
+			let shown = self.display_root(body, component, span)?;
+			if block.effects.completes {
+				block.block.statements.extend(shown.block.statements);
+				block.block.result = shown.block.result;
+			}
+			return Some(());
+		}
 		let function = export.and_then(|name| {
 			self.functions
 				.iter()
@@ -66,7 +76,7 @@ impl<'tree> Checker<'tree> {
 			if role == Role::Application {
 				self.error(
 					codes::ENTRY_SIGNATURE,
-					"An application needs an entry function. Write `export function = () => { … }`",
+					"An application needs an entry: write `export function = () => { … }`, or `export component = { … }`",
 					span,
 				);
 				return None;
@@ -110,7 +120,9 @@ impl<'tree> Checker<'tree> {
 			};
 			let is_async = self.is_async_function(id);
 			(body.is_async, body.waits) = (is_async, is_async);
-			let invocation = self.awaited(Value::new(call, ty, span)).into_block();
+			let mut call = Value::new(call, ty, span);
+			call.effects.completes = ty != Type::Never;
+			let invocation = self.awaited(call).into_block();
 			block.block.statements.extend(invocation.block.statements);
 			block.block.result = invocation.block.result;
 		}

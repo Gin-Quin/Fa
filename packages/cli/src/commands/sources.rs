@@ -19,11 +19,18 @@ pub(super) fn cwd() -> Result<PathBuf, Failure> {
 	env::current_dir().map_err(|error| Failure::Message(error.to_string()))
 }
 
-pub fn packages(name: Option<&str>, target: Target) -> Result<Option<Vec<Package>>, Failure> {
+pub fn packages(
+	name: Option<&str>,
+	target: Option<Target>,
+) -> Result<Option<Vec<Package>>, Failure> {
 	fa_driver::packages(&cwd()?, name, target).map_err(Failure::Message)
 }
 
-fn selected(command: &str, name: Option<&str>, target: Target) -> Result<Vec<Package>, Failure> {
+fn selected(
+	command: &str,
+	name: Option<&str>,
+	target: Option<Target>,
+) -> Result<Vec<Package>, Failure> {
 	packages(name, target)?.ok_or_else(|| {
 		Failure::Message(match name {
 			Some(name) => format!("no package named `{name}`"),
@@ -75,21 +82,29 @@ pub fn compile_member(
 }
 
 pub fn check(session: &mut Session, selection: Selection) -> Result<(), Failure> {
-	let settings = Settings {
-		target: Target::JavaScript,
+	let settings = |target| Settings {
+		target,
 		overflow_checks: None,
 	};
 	let mut failed = false;
 	match selection {
 		Selection::File(file) => {
-			if !Configuration::check_file(&cwd()?.join(&file), settings.target)
-				.map_err(Failure::Message)?
-			{
-				failed = compile_file(session, &file, settings, true)?.0.has_errors();
+			let path = cwd()?.join(&file);
+			if !Configuration::check_file(&path).map_err(Failure::Message)? {
+				let package = Package::containing(&path, None).map_err(Failure::Message)?;
+				let compilation = match package {
+					Some((package, relative)) => {
+						let settings = settings(package.config.target);
+						compile_member(session, &package, &relative, settings, true)?
+					}
+					None => compile_file(session, &file, settings(Target::Web), true)?.0,
+				};
+				failed = compilation.has_errors();
 			}
 		}
 		Selection::Packages(name) => {
-			for package in selected("check", name.as_deref(), settings.target)? {
+			for package in selected("check", name.as_deref(), None)? {
+				let settings = settings(package.config.target);
 				for path in package.check_entries().map_err(Failure::Message)? {
 					failed |= compile_member(session, &package, path, settings, true)?.has_errors();
 				}
@@ -114,7 +129,7 @@ pub fn runnable(
 	let compilation = match selection {
 		Selection::File(file) => compile_file(session, &file, settings, true)?.0,
 		Selection::Packages(name) => {
-			let packages = selected("run", name.as_deref(), settings.target)?;
+			let packages = selected("run", name.as_deref(), Some(settings.target))?;
 			let [package] = packages.as_slice() else {
 				return Err(Failure::Message("choose one package to run".into()));
 			};
@@ -147,10 +162,10 @@ pub fn build(
 			let program = program(compile_file(session, &file, settings, false)?.0)?;
 			let output = output.map_or_else(|| source.with_file_name("build"), PathBuf::from);
 			let path = directory(output, target)?.join(file_name(&name, target));
-			emit(session, &program, target, true, &path)?;
+			emit(session, (&name, &program), target, true, &path)?;
 		}
 		Selection::Packages(name) => {
-			let packages = selected("build", name.as_deref(), target)?;
+			let packages = selected("build", name.as_deref(), Some(target))?;
 			let current = cwd()?;
 			let mut planned = BTreeMap::new();
 			for package in &packages {
@@ -188,18 +203,19 @@ pub fn build(
 					)));
 				}
 			}
-			for (path, (_, program)) in planned {
-				emit(session, &program, target, true, &path)?;
+			for (path, (name, program)) in planned {
+				emit(session, (name, &program), target, true, &path)?;
 			}
 		}
 	}
 	Ok(())
 }
 
-/// The entry of a JavaScript build has one name. An executable has that of its package.
+/// The entry of a JavaScript build and a page have one name. An executable has that of its package.
 fn application(package: &str, target: Target) -> String {
 	match target {
-		Target::JavaScript => file_name("main", target),
+		Target::Bun => file_name("main", target),
+		Target::Web => file_name("index", target),
 		Target::Native => file_name(package, target),
 	}
 }

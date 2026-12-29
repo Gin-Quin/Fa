@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::tasks;
+use crate::{Host, tasks};
 
 /// The helpers that a program calls, then those that they need, in the order of [`HELPERS`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -38,10 +38,17 @@ pub struct Uses {
 	pub detached: bool,
 	/// A task can wait for ever.
 	pub parks: bool,
+	/// The program runs in a page, whose events start tasks.
+	pub page: bool,
 }
 
 impl Uses {
-	pub fn of(called: &BTreeSet<Helper>, parts: bool, runtime: &BTreeSet<tasks::Helper>) -> Self {
+	pub fn of(
+		called: &BTreeSet<Helper>,
+		parts: bool,
+		runtime: &BTreeSet<tasks::Helper>,
+		host: Host,
+	) -> Self {
 		let among = called.contains(&Helper::Among);
 		Self {
 			parts: parts || among,
@@ -52,6 +59,7 @@ impl Uses {
 			tasks: runtime.contains(&tasks::Helper::Core),
 			detached: runtime.contains(&tasks::Helper::Detach),
 			parks: runtime.contains(&tasks::Helper::Park),
+			page: host == Host::Page,
 		}
 	}
 
@@ -89,6 +97,7 @@ impl Uses {
 			"tasks" => self.tasks,
 			"detached" => self.detached,
 			"parks" => self.parks,
+			"page" => self.page,
 			// A run leaves something that ends before the next one.
 			"left" => self.watch || self.detached,
 			_ => unreachable!("the mark of a line"),

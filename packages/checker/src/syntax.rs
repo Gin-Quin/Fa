@@ -438,6 +438,14 @@ pub fn component(tree: &TypedSyntaxTree, index: usize) -> Option<&[usize]> {
 	}
 }
 
+/// The component that a file exports.
+pub fn exported_component(tree: &TypedSyntaxTree, root: usize) -> Option<Name> {
+	let components = module(tree, root)
+		.iter()
+		.filter(|&&index| component(tree, index).is_some());
+	components.filter_map(|&index| export(tree, index)).next()
+}
+
 /// Names written in an expression, for finding forward references among
 /// standalone declarations. Field names do not refer to module declarations.
 pub fn identifiers(tree: &TypedSyntaxTree, index: usize) -> Vec<Name> {

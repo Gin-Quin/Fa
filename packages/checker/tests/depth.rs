@@ -8,7 +8,7 @@ use fa_checker::{Checked, Target, check};
 fn checked(source: &str) -> Checked {
 	let tree = fa_parser::parse(source);
 	assert!(!tree.has_errors(), "the parser refused the source");
-	check(&tree, Target::JavaScript)
+	check(&tree, Target::Bun)
 }
 
 fn codes(checked: &Checked) -> Vec<&str> {
@@ -271,7 +271,7 @@ fn do_blocks_and_loop_values_nest_down_to_what_the_parser_accepts() {
 				let (open, close) = (open.repeat(count), close.repeat(count));
 				let source = format!("{start}{open}{middle}{close}\n");
 				let tree = fa_parser::parse(&source);
-				!tree.has_errors() && check(&tree, Target::JavaScript).program.is_some()
+				!tree.has_errors() && check(&tree, Target::Bun).program.is_some()
 			})
 			.max();
 		assert!(
@@ -403,7 +403,7 @@ fn nested_matches_fit_the_test_thread() {
 				close.repeat(count)
 			);
 			let tree = fa_parser::parse(&source);
-			if tree.has_errors() || check(&tree, Target::JavaScript).program.is_none() {
+			if tree.has_errors() || check(&tree, Target::Bun).program.is_none() {
 				break;
 			}
 			deepest = count;

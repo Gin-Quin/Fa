@@ -382,6 +382,7 @@ impl Plans<'_> {
 			is_async: false,
 			locals,
 			body,
+			platform: None,
 		}
 	}
 
@@ -396,6 +397,7 @@ impl Plans<'_> {
 			is_async: false,
 			locals: vec![Local::new("value", Ownership::Borrowed, shape.clone())],
 			body: Block::default(),
+			platform: None,
 		};
 		let recursive = self.types.contains_recursion(ty);
 		let root = Place::from(LocalId(0));

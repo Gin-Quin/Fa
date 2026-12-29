@@ -16,7 +16,7 @@ use crate::tree::{
 	Callee, Duration, Expression, Function, Helper, ITEM, Iteration, Module, Operator, PEER, Read,
 	Source, Statement, TemplatePart, inline_data,
 };
-use crate::{observers, tasks};
+use crate::{Host, observers, page, tasks};
 
 /// The precedence levels of the operators the output uses, from the loosest.
 const CONDITIONAL: u8 = 1;
@@ -36,7 +36,7 @@ const MULTIPLICATIVE: u8 = 12;
 const UNARY: u8 = 13;
 const PRIMARY: u8 = 14;
 
-pub fn print(module: &Module, program: &Program, names: &Names) -> String {
+pub fn print(module: &Module, program: &Program, names: &Names, host: Host) -> String {
 	let layouts = program.layouts.references().collect::<Vec<_>>();
 	let tables = typed_tables(program);
 	let functions = program.functions.iter();
@@ -50,6 +50,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		catch_limits: module.catch_limits,
 		uses_observers: module.uses_observers,
 		reads_closing: module.reads_closing,
+		host,
 		program,
 		names,
 		output: String::new(),
@@ -159,7 +160,7 @@ pub fn print(module: &Module, program: &Program, names: &Names) -> String {
 		sections.push(text);
 	}
 	let runtime = printer.runtime();
-	let uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime);
+	let uses = observers::Uses::of(&printer.observers, printer.observes_parts, &runtime, host);
 	if !printer.observers.is_empty() {
 		sections.splice(0..0, uses.state());
 		sections.extend(uses.texts(&printer.observers));
@@ -210,6 +211,7 @@ struct Printer<'program> {
 	catch_limits: bool,
 	uses_observers: bool,
 	reads_closing: bool,
+	host: Host,
 	program: &'program Program,
 	names: &'program Names,
 	output: String,
@@ -443,16 +445,37 @@ impl<'program> Printer<'program> {
 		}
 		let run = self.task_helper(tasks::Helper::Run);
 		let name = self.names.function(entry.id);
+		// The renderer starts the platform first, and says when the page closes.
+		let start = page::start(self.program);
+		let run = match &start {
+			Some(start) => {
+				self.line("let $close;");
+				self.line(&format!("{start}(() => {{"));
+				self.depth += 1;
+				format!("$close = {run}")
+			}
+			None => run.to_owned(),
+		};
 		if entry.body.is_empty() {
-			return self.line(&format!("{run}({name});"));
+			self.line(&format!("{run}({name});"));
+		} else {
+			let task = self.parameter("task");
+			self.line(&format!("{run}({name}, {task} => {{"));
+			self.block(&entry.body);
+			self.line("});");
 		}
-		let task = self.parameter("task");
-		self.line(&format!("{run}({name}, {task} => {{"));
-		self.block(&entry.body);
-		self.line("});");
+		if start.is_some() {
+			self.depth -= 1;
+			self.line("}, () => $close?.());");
+		}
 	}
 
 	fn function(&mut self, function: &Function) {
+		let name = self.names.function(function.id);
+		let source = self.program.function(function.id);
+		if let Some(text) = page::function(self.program, name, source) {
+			return self.output.push_str(&text);
+		}
 		self.enter(function);
 		let parameters: Vec<&str> = (0..self.program.function(function.id).parameter_count)
 			.map(|index| self.names.local(function.id, LocalId(index as u32)))
@@ -1764,6 +1787,8 @@ impl<'program> Printer<'program> {
 				self.calls_stop = true;
 				"$stop"
 			}
+			// A page has no status, and the entry ends here.
+			Callee::Exit if self.host == Host::Page => "void ",
 			Callee::Exit => "process.exit",
 			Callee::String => "String",
 			Callee::Number => "Number",

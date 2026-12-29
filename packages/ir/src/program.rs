@@ -106,6 +106,25 @@ pub struct Function {
 	pub is_async: bool,
 	pub locals: Vec<Local>,
 	pub body: Block,
+	/// The engine gives this function, and its body is empty. The text of the IR leaves this out.
+	pub platform: Option<Platform>,
+}
+
+/// A function of a file written in the language of the platform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Platform {
+	pub file: PlatformFile,
+	pub name: String,
+}
+
+/// Its functions are the exported ones. That of a renderer has a function `start`, which begins the
+/// display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformFile {
+	pub path: Arc<str>,
+	pub text: Arc<str>,
+	pub exports: Arc<[String]>,
+	pub is_renderer: bool,
 }
 
 impl Function {

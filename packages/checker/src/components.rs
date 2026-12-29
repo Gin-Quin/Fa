@@ -7,7 +7,7 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	ExpressionKind, Field, FieldMode, FunctionId, FunctionType, ObjectOrigin, Type,
+	ExpressionKind, Field, FieldMode, FunctionId, FunctionType, ObjectOrigin, PlatformFile, Type,
 };
 use crate::codes;
 use crate::functions::{DefaultArgument, LocalDeclaration, PropertyCode};
@@ -18,6 +18,7 @@ use crate::values::Value;
 mod display;
 mod mutable;
 mod places;
+mod platform;
 mod primitives;
 mod renderers;
 
@@ -36,6 +37,8 @@ pub(crate) struct Components<'tree> {
 	pub display: Option<Renderer<'tree>>,
 	/// The module value that keeps the elements of the instances of each component on the display.
 	displayed: HashMap<usize, Name>,
+	/// The files of its platform, by their positions, or `None` for one that can't be used.
+	platform: HashMap<usize, Option<PlatformFile>>,
 	/// The functions that create the instances.
 	pub functions: HashMap<Instance, usize>,
 	pub instances: HashMap<usize, Instance>,

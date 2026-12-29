@@ -34,7 +34,7 @@ fn differences(path: &Path) -> Vec<String> {
 		Err(error) => return vec![error],
 	};
 	let target = if expectations.concern(fa_conformance::Target::Bun) {
-		Target::JavaScript
+		Target::Bun
 	} else {
 		Target::Native
 	};

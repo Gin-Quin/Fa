@@ -1,0 +1,6 @@
+-- An entry function can always fail.
+type Problem = Errors { Late }
+
+export function = () throws Problem => throw Problem.Late
+-- stderr: error: Problem.Late
+-- exit: 1

@@ -20,9 +20,9 @@ pub(crate) struct Renderer<'tree> {
 	/// The folder of its files.
 	pub folder: FolderId,
 	/// The position of its file among the loaded ones.
-	pub(super) file: usize,
+	pub(crate) file: usize,
 	/// The type that its function gives, as written.
-	output: Option<usize>,
+	pub(super) output: Option<usize>,
 	pub(super) declaration: Name,
 }
 

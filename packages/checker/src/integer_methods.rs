@@ -4,9 +4,7 @@
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
-use crate::checked::{
-	ArithmeticOperator, ExpressionKind, Integer, IntegerBase, Overflow, Target, Type,
-};
+use crate::checked::{ArithmeticOperator, ExpressionKind, Integer, IntegerBase, Overflow, Type};
 use crate::codes;
 use crate::scopes::Body;
 use crate::values::Value;
@@ -122,7 +120,7 @@ impl<'tree> Checker<'tree> {
 				left: Box::new(checked.expression),
 				right: Box::new(failure.expression),
 			}
-		} else if self.target == Target::JavaScript && value_type == Type::Integer(self.integer()) {
+		} else if self.target.is_javascript() && value_type == Type::Integer(self.integer()) {
 			// Wrapping and saturation operate at 64 bits. The final store into
 			// Integer requires an unconditional check against the JS safe range.
 			let wide = Type::Integer(IntegerBase::Int64.whole(self.target));

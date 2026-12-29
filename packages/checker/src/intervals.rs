@@ -284,7 +284,7 @@ mod tests {
 			ArithmeticOperator::Add,
 			Interval::exact(1),
 			Interval::exact(2),
-			Interval::bounds(Target::JavaScript),
+			Interval::bounds(Target::Bun),
 		);
 		assert_eq!(verdict, Verdict::Impossible(Interval::exact(3)));
 	}
@@ -329,9 +329,9 @@ mod tests {
 	fn a_result_that_may_leave_the_bounds_is_possible() {
 		let verdict = checked_arithmetic(
 			ArithmeticOperator::Add,
-			Interval::bounds(Target::JavaScript),
+			Interval::bounds(Target::Bun),
 			Interval::exact(1),
-			Interval::bounds(Target::JavaScript),
+			Interval::bounds(Target::Bun),
 		);
 		assert_eq!(verdict, Verdict::Possible);
 	}
@@ -342,7 +342,7 @@ mod tests {
 			ArithmeticOperator::Add,
 			Interval::exact(JAVASCRIPT_MAXIMUM),
 			Interval::exact(1),
-			Interval::bounds(Target::JavaScript),
+			Interval::bounds(Target::Bun),
 		);
 		assert_eq!(
 			verdict,

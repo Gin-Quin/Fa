@@ -3,6 +3,7 @@
 mod helpers;
 mod names;
 mod observers;
+mod page;
 mod presentation;
 mod printer;
 mod tasks;
@@ -22,8 +23,20 @@ pub enum Style {
 	Presented,
 }
 
+/// What runs the JavaScript.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Host {
+	Bun,
+	/// The script of a page, which can hold a display.
+	Page,
+}
+
 /// Generates the JavaScript module of a program that passed `fa_ir::validate`.
 pub fn generate(program: &Program, style: Style) -> Result<String, Unsupported> {
+	generate_for(program, style, Host::Bun)
+}
+
+pub fn generate_for(program: &Program, style: Style, host: Host) -> Result<String, Unsupported> {
 	unsupported::check(program)?;
 	let program = &translate::with_entry_error(program);
 	let mut module = translate::module(program);
@@ -39,5 +52,9 @@ pub fn generate(program: &Program, style: Style) -> Result<String, Unsupported> 
 		present(&mut module.top_level);
 	}
 	let names = names::Names::of(program, &module);
-	Ok(printer::print(&module, program, &names))
+	let text = printer::print(&module, program, &names, host);
+	Ok(match host {
+		Host::Bun => text,
+		Host::Page => page::script(program, &text),
+	})
 }

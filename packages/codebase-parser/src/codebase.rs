@@ -18,7 +18,7 @@
 //! [`Codebase::lookup`] selects a namespace available in the file's context.
 //! [`Codebase::member`] looks up one component in exactly that table.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -87,6 +87,8 @@ pub enum FileKind {
 	Foreign,
 	/// A `Text.html.fa` file: what the renderer `html` makes of the component `Text`.
 	Implementation,
+	/// A `Text.dom.js` file, or the `render.js` of its renderer: code for the platform.
+	Platform,
 	/// A program: the standalone file, or a script of `scripts/`. Top-level
 	/// statements are allowed, the export is optional.
 	Program,
@@ -102,6 +104,11 @@ impl FileKind {
 	/// Whether the file belongs to the modules of its package: it has one export.
 	pub fn is_module(self) -> bool {
 		matches!(self, Self::Module | Self::Implementation)
+	}
+
+	/// Whether the other files of its package, and those that depend on it, can need it.
+	pub fn is_shared(self) -> bool {
+		self.is_module() || self == Self::Platform
 	}
 }
 
@@ -154,7 +161,7 @@ pub struct Folder {
 	/// Its test files (never names).
 	pub tests: Vec<usize>,
 	/// The files that implement a component for a renderer (never names), by their names without
-	/// `.fa`.
+	/// `.fa`, and the files for the platform, by their whole names.
 	pub implementations: BTreeMap<String, usize>,
 }
 
@@ -191,6 +198,8 @@ pub struct Codebase {
 	dependencies: Vec<FolderId>,
 	/// The files that the compiler holds: see [`Codebase::with_standard`].
 	standard: Option<FolderId>,
+	/// The renderer that the configuration of the application names.
+	pub renderer: Option<String>,
 }
 
 /// Whether a name is a valid identifier: an ASCII letter or `_`, then ASCII
@@ -211,6 +220,9 @@ fn is_group(name: &str) -> bool {
 /// The kind and name of a file from its file name (`format.fa`,
 /// `math.test.fa`, `MathWorker.worker.fa`).
 fn classify(file_name: &str) -> Option<(FileKind, &str)> {
+	if is_platform_file(file_name) {
+		return Some((FileKind::Platform, file_name));
+	}
 	let stem = file_name.strip_suffix(".fa")?;
 	if let Some(name) = stem.strip_suffix(".test") {
 		return Some((FileKind::Test, name));
@@ -221,13 +233,31 @@ fn classify(file_name: &str) -> Option<(FileKind, &str)> {
 	if let Some(name) = stem.strip_suffix(".foreign") {
 		return Some((FileKind::Foreign, name));
 	}
-	if let Some((component, renderer)) = stem.split_once('.')
-		&& is_identifier(component)
-		&& is_identifier(&renderer.replace('-', "_"))
-	{
+	if is_implementation(stem) {
 		return Some((FileKind::Implementation, stem));
 	}
 	Some((FileKind::Module, stem))
+}
+
+/// Whether a file with this name, without its extension, implements a component for a renderer.
+fn is_implementation(stem: &str) -> bool {
+	stem.split_once('.').is_some_and(|(component, renderer)| {
+		is_identifier(component) && is_identifier(&renderer.replace('-', "_"))
+	})
+}
+
+/// The file that makes a folder a renderer written in the language of its platform.
+pub const PLATFORM_RENDERER: &str = "render.js";
+
+/// Whether a JavaScript file has the name of a file that a renderer can need.
+fn is_platform_file(file_name: &str) -> bool {
+	let stem = file_name.strip_suffix(".js");
+	file_name == PLATFORM_RENDERER || stem.is_some_and(is_implementation)
+}
+
+/// Whether a scan keeps a file with this name.
+fn is_source(file_name: &str) -> bool {
+	file_name.ends_with(".fa") || is_platform_file(file_name)
 }
 
 /// The configuration file a top-level file name is.
@@ -257,7 +287,7 @@ pub fn is_package_source(relative: &Path) -> bool {
 		return false;
 	};
 	let root = folders.first().map(|first| first.as_ref());
-	file.ends_with(".fa")
+	is_source(file)
 		&& !file.starts_with('.')
 		&& matches!(root, None | Some("library" | "application" | "scripts"))
 		&& folders
@@ -300,15 +330,17 @@ impl Codebase {
 	) -> Codebase {
 		let mut paths: Vec<_> = paths
 			.into_iter()
-			.filter(|(_, path)| path.ends_with(".fa"))
+			.filter(|(_, path)| is_source(path.rsplit('/').next().unwrap_or(path)))
 			.collect();
 		paths.sort_unstable();
 		paths.dedup();
+		leave_unrelated_scripts(&mut paths);
 		let mut codebase = Codebase {
 			layout,
 			files: Vec::new(),
 			dependencies: Vec::new(),
 			standard: None,
+			renderer: None,
 			folders: vec![Folder {
 				package: 0,
 				path: String::new(),
@@ -418,7 +450,7 @@ impl Codebase {
 			});
 			match kind {
 				FileKind::Test => codebase.folders[folder.index()].tests.push(index),
-				FileKind::Implementation => {
+				FileKind::Implementation | FileKind::Platform => {
 					let implementations = &mut codebase.folders[folder.index()].implementations;
 					implementations.insert(name.to_string(), index);
 				}
@@ -454,7 +486,9 @@ impl Codebase {
 		for folder in &self.folders {
 			for (name, &file) in &folder.implementations {
 				let component = name.split('.').next().unwrap_or_default();
-				if !folder.entries.contains_key(component) && !folder.entries.contains_key("render")
+				if self.files[file].kind == FileKind::Implementation
+					&& !folder.entries.contains_key(component)
+					&& !folder.entries.contains_key("render")
 				{
 					let message = format!(
 						"`{name}.fa` implements the component `{component}` for a renderer: put it beside `{component}.fa`, or in the folder of the renderer"
@@ -505,6 +539,24 @@ impl Codebase {
 	/// The folder of the files that the compiler holds.
 	pub fn standard(&self) -> Option<FolderId> {
 		self.standard
+	}
+
+	/// The folder of a renderer and the file that makes it one, given its name in the standard library,
+	/// its key among the dependencies of the application, or its folder in the library of the program.
+	pub fn renderer_named(&self, name: &str) -> Option<(FolderId, usize)> {
+		let library = self.root_folder(Root::Library);
+		let known = [self.standard, self.dependencies.first().copied(), library];
+		known.into_iter().flatten().find_map(|namespace| {
+			let Entry::Folder(id) = self.member(namespace, name)? else {
+				return None;
+			};
+			let folder = &self.folders[id.index()];
+			let file = match folder.entries.get("render") {
+				Some(&Entry::File(file)) => file,
+				_ => *folder.implementations.get(PLATFORM_RENDERER)?,
+			};
+			Some((id, file))
+		})
 	}
 
 	/// Whether the compiler holds this file.
@@ -681,7 +733,7 @@ impl Codebase {
 				continue;
 			}
 			let kind = entry.file_type()?;
-			if kind.is_file() && name.ends_with(".fa") {
+			if kind.is_file() && is_source(&name) {
 				paths.push(name);
 			} else if kind.is_dir()
 				&& matches!(name.as_str(), "library" | "application" | "scripts")
@@ -857,7 +909,23 @@ fn suggest_identifier(name: &str) -> String {
 	out
 }
 
-/// Collects the relative paths of the `.fa` files under a folder (skipping
+/// Leaves the JavaScript files of the folders that hold neither Fa files nor a renderer, as those of
+/// another tool. Such a folder is not a namespace.
+fn leave_unrelated_scripts(paths: &mut Vec<(usize, &str)>) {
+	let folder = |path: &str| path.rfind('/').unwrap_or(0);
+	let is_script = |path: &str| path.ends_with(".js");
+	let known = paths
+		.iter()
+		.filter(|(_, path)| !is_script(path) || path.rsplit('/').next() == Some(PLATFORM_RENDERER));
+	let known: BTreeSet<_> = known
+		.map(|&(package, path)| (package, &path[..folder(path)]))
+		.collect();
+	paths.retain(|&(package, path)| {
+		!is_script(path) || known.contains(&(package, &path[..folder(path)]))
+	});
+}
+
+/// Collects the relative paths of the source files under a folder (skipping
 /// names that start with `.` and the output folders).
 fn collect_fa_files(directory: &Path, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
 	// The builder sorts all paths once, including entries from other roots.
@@ -879,7 +947,7 @@ fn collect_fa_files(directory: &Path, prefix: &str, out: &mut Vec<String>) -> io
 				// an unreadable folder is skipped, like a folder without `.fa` files
 				let _ = collect_fa_files(&entry.path(), &relative, out);
 			}
-		} else if kind.is_file() && name.ends_with(".fa") {
+		} else if kind.is_file() && is_source(&name) {
 			out.push(relative);
 		}
 	}
@@ -1209,6 +1277,35 @@ mod tests {
 		assert!(folder.implementations.contains_key("Chart.pdf-lines"));
 		let stray = "library/views/Graph.html.fa".to_owned();
 		assert_eq!(codes(&codebase), [("MOD001", stray)]);
+	}
+
+	#[test]
+	fn a_scan_keeps_the_javascript_files_of_the_renderers() {
+		let codebase = package(&[
+			"library/views/Chart.fa",
+			"library/views/Chart.dom.js",
+			"library/views/helper.js",
+			"library/views/jquery.min.js",
+			"library/canvas/render.js",
+			"library/canvas/Text.canvas.js",
+			"library/vendor/jquery.min.js",
+		]);
+		assert_eq!(codes(&codebase), []);
+		let chart = codebase.file_by_path("library/views/Chart.dom.js").unwrap();
+		assert_eq!(codebase.files[chart].kind, FileKind::Platform);
+		let folder = &codebase.folders[codebase.files[chart].folder.index()];
+		assert_eq!(folder.implementations.get("Chart.dom.js"), Some(&chart));
+		assert!(
+			codebase
+				.file_by_path("library/canvas/Text.canvas.js")
+				.is_some()
+		);
+		for path in ["library/views/helper.js", "library/vendor/jquery.min.js"] {
+			assert_eq!(codebase.file_by_path(path), None);
+		}
+		let library = &codebase.folders[codebase.root_folder(Root::Library).unwrap().index()];
+		assert!(library.entries.contains_key("canvas"));
+		assert!(!library.entries.contains_key("vendor"));
 	}
 
 	#[test]

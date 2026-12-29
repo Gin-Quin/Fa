@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use fa_codebase_parser::{Codebase, discover, find_workspace};
 
-use crate::{Target, configuration, target_name};
+use crate::{Configuration, Target, configuration, target_name};
 
 #[derive(Debug)]
 pub(crate) struct Libraries {
@@ -87,13 +87,15 @@ impl Source {
 	}
 }
 
-pub(crate) fn check(directory: &Path, target: Target) -> Result<(), String> {
+pub(crate) fn check(directory: &Path) -> Result<(), String> {
 	let file = directory.join("dependencies.fa");
 	if !file.is_file() {
 		return Err(format!("cannot read {}", file.display()));
 	}
 	if directory.join("package.fa").is_file() {
-		Libraries::load(directory, target)?;
+		let workspace = find_workspace(directory);
+		let package = Configuration::load(directory, workspace.as_deref(), None)?;
+		Libraries::load(directory, package.target)?;
 	} else {
 		let workspace = find_workspace(directory);
 		for (name, source) in read(directory, None)? {
@@ -131,7 +133,7 @@ impl Libraries {
 					library
 						.files
 						.iter()
-						.filter(|file| file.kind.is_module())
+						.filter(|file| file.kind.is_shared())
 						.map(|file| file.path.clone())
 						.collect(),
 				);
@@ -185,7 +187,7 @@ fn scan_library(
 	workspace: Option<&Path>,
 	target: Target,
 ) -> Result<(String, Codebase), String> {
-	let config = crate::Configuration::load(directory, workspace, target)?;
+	let config = Configuration::load(directory, workspace, target)?;
 	let target = target_name(target);
 	if !config.targets.iter().any(|supported| supported == target) {
 		return Err(format!(

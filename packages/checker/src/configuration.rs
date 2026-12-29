@@ -59,6 +59,7 @@ pub fn settings(object: &str) -> Option<&'static [Setting]> {
 			("version", Text, Optional),
 			("targets", Targets, List(DEFAULT_TARGETS)),
 			("entry", Text, String(ENTRY)),
+			("renderer", Text, Optional),
 			("description", Text, Optional),
 			("license", Text, Optional),
 			("repository", Text, Optional),
@@ -95,6 +96,7 @@ pub fn settings(object: &str) -> Option<&'static [Setting]> {
 		],
 		"TargetOverride" => &[
 			("entry", Text, Optional),
+			("renderer", Text, Optional),
 			("build", Object("BuildOptions"), Optional),
 			("develop", Object("DevelopOptions"), Optional),
 			("test", Object("TestOptions"), Optional),

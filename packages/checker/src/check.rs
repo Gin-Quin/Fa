@@ -225,7 +225,7 @@ pub fn check_after(
 	entry: usize,
 	target: Target,
 ) -> Result<Recheck, Vec<usize>> {
-	let settings = settings(codebase, sources(files, loaded), target);
+	let settings = settings(files, codebase, loaded, entry, target);
 	let parts = match previous.filter(|memory| memory.fits(settings)) {
 		Some(_) => 1,
 		None if codebase.files[loaded[entry]].kind == FileKind::Test => 1,
@@ -245,7 +245,7 @@ pub fn check_in_parts(
 	parts: usize,
 ) -> Result<Recheck, Vec<usize>> {
 	let sources = sources(files, loaded);
-	let settings = settings(codebase, sources.clone(), target);
+	let settings = settings(files, codebase, loaded, entry, target);
 	let known = previous.filter(|memory| memory.fits(settings));
 	let check = |revision| check_loaded(files, codebase, loaded, entry, target, revision);
 	let revision =

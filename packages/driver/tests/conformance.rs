@@ -61,7 +61,7 @@ fn on_each_target(
 	check: impl Fn(Target) -> Result<(), String>,
 ) -> Result<(), String> {
 	for (target, name) in [
-		(Target::JavaScript, fa_conformance::Target::Bun),
+		(Target::Bun, fa_conformance::Target::Bun),
 		(Target::Native, fa_conformance::Target::Native),
 	] {
 		if expected.concern(name) {
@@ -107,7 +107,7 @@ fn check_execution(
 		.compare(&run)
 		.map_err(|message| format!("interpreter: {message}\n{program}"))?;
 	match target {
-		Target::JavaScript => run_javascript(path, program, expected),
+		Target::Bun | Target::Web => run_javascript(path, program, expected),
 		Target::Native => run_native(program, expected),
 	}
 }

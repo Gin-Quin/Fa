@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use fa_driver::{InternalError, Session, SourceMap, render_diagnostics};
+use fa_driver::{InternalError, Session, SourceMap, Target, render_diagnostics};
 
 use crate::arguments::{Command, HELP, Selection};
 use executable::Executable;
@@ -103,6 +103,10 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 			arguments,
 			settings,
 		} => {
+			if settings.target == Target::Web {
+				let message = "the interpreter has no page: use another target";
+				return Err(Failure::Message(message.to_owned()));
+			}
 			let program = sources::runnable(session, Selection::File(file), settings)?;
 			return Ok(fa_driver::interpret_with_arguments(
 				&program,

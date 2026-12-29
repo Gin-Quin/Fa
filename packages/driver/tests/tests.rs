@@ -23,7 +23,7 @@ test "compare" { assert [count, 1] == [1, 2] }
 test "throw" { throw Problem.Missing }
 test "stop" { console.log(increment(9_007_199_254_740_991)) }
 "#;
-	let compilation = compile(source, "example.test.fa", Target::JavaScript).unwrap();
+	let compilation = compile(source, "example.test.fa", Target::Bun).unwrap();
 	assert!(
 		!compilation.has_errors(),
 		"{}",
@@ -84,7 +84,7 @@ let current: Box<Array<Integer>> = { item = [3] }
 test "first" { console.log(current.item) }
 test "second" { console.log(current.item.length) }
 "#;
-	let compilation = compile(source, "generic.test.fa", Target::JavaScript).unwrap();
+	let compilation = compile(source, "generic.test.fa", Target::Bun).unwrap();
 	assert!(
 		!compilation.has_errors(),
 		"{}",
@@ -153,7 +153,7 @@ fn namespace_writes_are_visible_to_helpers_in_one_test_only() {
 	}
 	test "read" { console.log(read()) }
 }"#;
-	let compilation = compile(source, "counter.test.fa", Target::JavaScript).unwrap();
+	let compilation = compile(source, "counter.test.fa", Target::Bun).unwrap();
 	assert!(
 		!compilation.has_errors(),
 		"{}",
@@ -181,7 +181,7 @@ test "write" {
 }
 test "read" { console.log("double {double}") }
 test "nothing" { console.log("nothing") }"#;
-	let compilation = compile(source, "reactive.test.fa", Target::JavaScript).unwrap();
+	let compilation = compile(source, "reactive.test.fa", Target::Bun).unwrap();
 	assert!(
 		!compilation.has_errors(),
 		"{}",

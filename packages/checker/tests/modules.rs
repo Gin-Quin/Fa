@@ -17,7 +17,7 @@ fn package(inputs: &[(&str, &str)], path: &str) -> Checked {
 		.collect();
 	let files = fa_parser::parse_files(&inputs);
 	assert!(!files.tree.has_errors(), "{:?}", files.tree.diagnostics);
-	check_modules(&files, &codebase, entry, Target::JavaScript)
+	check_modules(&files, &codebase, entry, Target::Bun)
 }
 
 fn errors(checked: &Checked) -> Vec<&str> {
@@ -291,7 +291,7 @@ fn checking_a_string_uses_the_same_paths_as_checking_a_standalone_file() {
 	let tree = fa_parser::parse(
 		"use { total } = root\nuse local = folder\nconsole.log(total, local.total)\n",
 	);
-	let checked = fa_checker::check_file(&tree, Target::JavaScript, "scripts/total.fa");
+	let checked = fa_checker::check_file(&tree, Target::Bun, "scripts/total.fa");
 	assert_eq!(
 		errors(&checked),
 		["E-DECL-1", "E-DECL-1"],
@@ -305,7 +305,7 @@ fn checking_a_string_uses_the_same_paths_as_checking_a_standalone_file() {
 			.all(|d| d.message.contains("no member named `total`"))
 	);
 	let tree = fa_parser::parse("export = 1\nconsole.log(folder.total, root.total)\n");
-	let checked = fa_checker::check_file(&tree, Target::JavaScript, "scripts/total.fa");
+	let checked = fa_checker::check_file(&tree, Target::Bun, "scripts/total.fa");
 	assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
 }
 

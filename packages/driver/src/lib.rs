@@ -21,7 +21,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use fa_checker::Checked;
-use fa_codegen_js::Style;
+use fa_codegen_js::{Host, Style};
 use fa_lowering::{Lowered, lower_after};
 use fa_parser::{SourceSpan, TypedSyntaxTree};
 
@@ -201,7 +201,16 @@ pub fn render_diagnostics(
 
 /// The JavaScript module of a program compiled for JavaScript.
 pub fn javascript(program: &fa_ir::Program) -> Result<String, InternalError> {
-	fa_codegen_js::generate(program, Style::Presented).map_err(|refusal| {
+	javascript_for(program, Host::Bun)
+}
+
+/// The script of a page that runs a program compiled for the web.
+pub fn page(program: &fa_ir::Program) -> Result<String, InternalError> {
+	javascript_for(program, Host::Page)
+}
+
+fn javascript_for(program: &fa_ir::Program, host: Host) -> Result<String, InternalError> {
+	fa_codegen_js::generate_for(program, Style::Presented, host).map_err(|refusal| {
 		InternalError(format!(
 			"the JavaScript generator refused the program: {refusal}"
 		))
@@ -211,7 +220,8 @@ pub fn javascript(program: &fa_ir::Program) -> Result<String, InternalError> {
 /// The name of a target in a configuration, on the command line and in the output folder.
 pub fn target_name(target: Target) -> &'static str {
 	match target {
-		Target::JavaScript => "bun",
+		Target::Bun => "bun",
+		Target::Web => "web",
 		Target::Native => "native",
 	}
 }

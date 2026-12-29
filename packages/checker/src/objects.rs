@@ -658,7 +658,19 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		let object = match expected {
-			Some(object) => self.missing_fields(body, object, &mut literal, span)?,
+			Some(object) => {
+				let missing = self.missing_fields(body, object, &mut literal, span)?;
+				if !missing.is_empty() {
+					let message = format!(
+						"This object has no {}, which {} needs: give each a value",
+						missing.join(", "),
+						self.describe(Type::Object(object))
+					);
+					self.error(codes::MISSING_FIELD, message, span);
+					return None;
+				}
+				object
+			}
 			None => self.types.add_object(literal.fields),
 		};
 		if !literal.effects.completes {
@@ -670,6 +682,40 @@ impl<'tree> Checker<'tree> {
 			Some(Type::Tagged(id)) => Value::tag(id, Some(value), span),
 			_ => value,
 		})
+	}
+
+	/// The element that an application displays: nothing gives its properties but their defaults, and
+	/// the command line.
+	pub(crate) fn root_element(
+		&mut self,
+		body: &mut Body<'tree>,
+		component: usize,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let Type::Object(object) = self.resolved(component, span)? else {
+			return None;
+		};
+		let fields = self.types.fields(object).to_vec();
+		let arguments = Field::find(&fields, "arguments").map(|(at, field)| (at, field.value_type));
+		let mut literal = Literal::new(Some(object), Some(fields), 0);
+		literal.component = Some(component);
+		if let Some((position, ty)) = arguments
+			&& let Some(value) = self.root_arguments(ty, span)
+		{
+			literal.positions.push(position);
+			literal.give_value(position, value);
+		}
+		let missing = self.missing_fields(body, object, &mut literal, span)?;
+		if !missing.is_empty() {
+			let message = format!(
+				"An application starts with this component, so nothing gives it {}: write a default for each",
+				missing.join(", ")
+			);
+			self.error(codes::MISSING_FIELD, message, span);
+			return None;
+		}
+		let kind = ExpressionKind::Object(literal.given?);
+		Some(Value::new(kind, Type::Object(object), span).with(None, literal.effects))
 	}
 
 	/// The object type written before a literal.
@@ -982,14 +1028,14 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// After the written values, take defaults in field order, then `none` for an
-	/// optional field without one.
+	/// optional field without one. Gives the names of the fields that still have no value.
 	fn missing_fields(
 		&mut self,
 		body: &mut Body<'tree>,
 		object: ObjectId,
 		literal: &mut Literal<'tree>,
 		span: SourceSpan,
-	) -> Option<ObjectId> {
+	) -> Option<Vec<String>> {
 		let mut missing = Vec::new();
 		for (position, field) in literal.expected.take()?.into_iter().enumerate() {
 			if literal.positions.contains(&position) {
@@ -1044,16 +1090,7 @@ impl<'tree> Checker<'tree> {
 				break;
 			}
 		}
-		if missing.is_empty() {
-			return Some(object);
-		}
-		let message = format!(
-			"This object has no {}, which {} needs: give each a value",
-			missing.join(", "),
-			self.describe(Type::Object(object))
-		);
-		self.error(codes::MISSING_FIELD, message, span);
-		None
+		Some(missing)
 	}
 
 	/// Recheck in the literal's body. A loop inside a default has its own passes:

@@ -69,10 +69,8 @@ fn check_interface_change(
 	let mut compile = |path: &str| {
 		fs::write(&dependency, declaration.replace("$path", path)).unwrap();
 		let project = Project::standalone(&entry).unwrap();
-		let retained = project
-			.compile_in(&mut session, Target::JavaScript, true)
-			.unwrap();
-		let alone = project.compile(Target::JavaScript, true).unwrap();
+		let retained = project.compile_in(&mut session, Target::Bun, true).unwrap();
+		let alone = project.compile(Target::Bun, true).unwrap();
 		assert_eq!(alone.diagnostics, retained.diagnostics);
 		assert_eq!(alone.program, retained.program);
 		retained
@@ -102,7 +100,7 @@ fn the_number_of_resources_does_not_increase_javascript_nesting() {
 		source.push_str(&format!("let _item{i} = Handle {{ id = {i} }}\n"));
 	}
 	source.push_str("console.log(42)\n}\n");
-	let compilation = fa_driver::compile(&source, "scope.foreign.fa", Target::JavaScript).unwrap();
+	let compilation = fa_driver::compile(&source, "scope.foreign.fa", Target::Bun).unwrap();
 	let program = compilation.program.expect("valid resource declarations");
 	let output = fa_driver::javascript(&program).unwrap();
 	assert_eq!(output.matches("finally {").count(), 1);
@@ -111,7 +109,7 @@ fn the_number_of_resources_does_not_increase_javascript_nesting() {
 #[test]
 fn a_temporary_that_always_moves_does_not_need_a_cleanup_guard() {
 	let source = "type Handle = { id: Integer, function destroy = (self) => {} }\nlet items = [Handle { id = 1 }, Handle { id = 2 }]\nconsole.log(items.length)\n";
-	let program = fa_driver::compile(source, "transfer.foreign.fa", Target::JavaScript)
+	let program = fa_driver::compile(source, "transfer.foreign.fa", Target::Bun)
 		.unwrap()
 		.program
 		.unwrap();

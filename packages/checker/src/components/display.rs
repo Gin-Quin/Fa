@@ -469,16 +469,16 @@ impl<'tree> Checker<'tree> {
 		let (primitive, scope) = (declared.name, declared.scope);
 		let span = primitive.span();
 		let renderer = self.components.display?;
-		let export = self.primitive_file((primitive, scope), &renderer)?;
+		let file = self.primitive_file((primitive, scope), &renderer)?;
 		let integer = Type::Integer(self.integer());
-		let destroy = match self.platform_function(export, "destroy", &[integer], true)? {
+		let destroy = match self.platform_function(file, "destroy", &[integer], true)? {
 			Some(destroy) => destroy,
 			None => self.manager_function("nothing")?,
 		};
 		let number = self.local_value(body, NUMBER, span)?;
 		let register = self.call_manager(body, "register", vec![number.clone(), destroy], span)?;
 		block.push(register.into_statement().0);
-		let create = self.platform_function(export, "create", &[integer], false)??;
+		let create = self.platform_function(file, "create", &[integer], false)??;
 		let create = self.call_function(body, create, vec![number], span)?;
 		block.push(create.into_statement().0);
 		for (position, &index) in statements.iter().enumerate() {
@@ -491,7 +491,7 @@ impl<'tree> Checker<'tree> {
 			let text = self.text(name);
 			let ty = self.property_of(instance.component, position)?;
 			if let Some(handler) = self.types.alternative(ty, Kind::Function) {
-				let set = self.platform_function(export, text, &[integer, ty], false)??;
+				let set = self.platform_function(file, text, &[integer, ty], false)??;
 				let property = Property {
 					instance,
 					position,
@@ -510,7 +510,7 @@ impl<'tree> Checker<'tree> {
 			)?);
 			let local = LocalId(body.locals.len() as u32 - 1);
 			if text == "children" {
-				self.follow_children(body, export, local, block)?;
+				self.follow_children(body, file, local, block)?;
 				continue;
 			}
 			let setter = match is_mutable {
@@ -519,7 +519,7 @@ impl<'tree> Checker<'tree> {
 			};
 			let mut parameters = vec![integer, ty];
 			parameters.extend(setter.map(|(_, setter)| setter));
-			let set = self.platform_function(export, text, &parameters, false)??;
+			let set = self.platform_function(file, text, &parameters, false)??;
 			let watch = self.written_watch(body, name.span(), &mut |checker, body, outer| {
 				let number = checker.captured(body, outer, NUMBER, span)?;
 				let mut value = checker.captured(body, outer, local, span)?;
@@ -671,7 +671,7 @@ impl<'tree> Checker<'tree> {
 	fn follow_children(
 		&mut self,
 		body: &mut Body<'tree>,
-		export: Name,
+		file: usize,
 		children: LocalId,
 		block: &mut BlockValue,
 	) -> Option<()> {
@@ -689,8 +689,8 @@ impl<'tree> Checker<'tree> {
 		let integer = Type::Integer(self.integer());
 		let before = self.optional(integer);
 		let insert = [integer, integer, before];
-		let insert = self.platform_function(export, "insert", &insert, false)??;
-		let remove = self.platform_function(export, "remove", &[integer, integer], false)??;
+		let insert = self.platform_function(file, "insert", &insert, false)??;
+		let remove = self.platform_function(file, "remove", &[integer, integer], false)??;
 		let place = self.written_watch(body, span, &mut |checker, body, outer| {
 			let number = checker.captured(body, outer, NUMBER, span)?;
 			let values = vec![number, insert.clone(), remove.clone()];
@@ -704,11 +704,15 @@ impl<'tree> Checker<'tree> {
 	/// A function that the file of a primitive exports, with these parameters.
 	fn platform_function(
 		&mut self,
-		export: Name,
+		file: usize,
 		name: &str,
 		parameters: &[Type],
 		is_optional: bool,
 	) -> Option<Option<Value>> {
+		if self.modules.is_platform(file) {
+			return self.function_of_platform(file, name, parameters).map(Some);
+		}
+		let export = self.modules.exported_by(file)?;
 		let span = export.span();
 		let scope = self.modules.namespace_scope(export);
 		let function = scope.and_then(|scope| self.names.function(Home::Scope(scope), name));
@@ -752,7 +756,7 @@ impl<'tree> Checker<'tree> {
 		self.function_value(FunctionId(function as u32), export.span())
 	}
 
-	fn call_manager(
+	pub(super) fn call_manager(
 		&mut self,
 		body: &mut Body<'tree>,
 		name: &str,

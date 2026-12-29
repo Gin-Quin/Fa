@@ -646,6 +646,7 @@ impl<'tree> Checker<'tree> {
 			parameter_count,
 			result,
 			body,
+			platform: None,
 		}));
 		id
 	}

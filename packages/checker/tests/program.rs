@@ -20,11 +20,11 @@ fn program_for(source: &str, target: Target) -> Program {
 }
 
 fn program(source: &str) -> Program {
-	program_for(source, Target::JavaScript)
+	program_for(source, Target::Bun)
 }
 
 fn javascript_integer() -> Type {
-	Type::Integer(IntegerBase::Integer.whole(Target::JavaScript))
+	Type::Integer(IntegerBase::Integer.whole(Target::Bun))
 }
 
 /// The value of the top-level statement at `position`, a declaration or an assignment.
@@ -276,7 +276,7 @@ fn a_break_never_reached_does_not_end_the_loop() {
 /// The text that the only diagnostic of `source` points at.
 fn pointed_text(source: &str) -> (String, String) {
 	let tree = fa_parser::parse(source);
-	let checked = check(&tree, Target::JavaScript);
+	let checked = check(&tree, Target::Bun);
 	let [diagnostic] = checked.diagnostics.as_slice() else {
 		panic!("not one diagnostic: {:?}", checked.diagnostics);
 	};
@@ -350,7 +350,7 @@ function _run = () => {
 #[test]
 fn an_integer_type_is_named_as_the_documentation_writes_it() {
 	let source = "let a: Int8 = 1\nlet b: Integer<min = 0> = 1\nlet c: UInt8<max = 100> = 1\nlet d: Int16<min = -32768> = 1\nconsole.log(a, b, c, d)\n";
-	for target in [Target::JavaScript, Target::Native] {
+	for target in [Target::Bun, Target::Native] {
 		let program = program_for(source, target);
 		let names: Vec<String> = program
 			.entry
@@ -420,8 +420,8 @@ fn a_bound_beyond_the_javascript_integers_is_refused_only_on_javascript() {
 fn an_arithmetic_result_has_the_type_it_is_checked_against() {
 	let source = "function read = (): Int8 => 1\nlet a = read()\nlet wide: Int16 = a + a\nlet same = a + a\nlet total = a + a + a\nconsole.log(wide, same, total, a * a > 0)\n";
 	let program = program(source);
-	let int8 = Type::Integer(IntegerBase::Int8.whole(Target::JavaScript));
-	let int16 = Type::Integer(IntegerBase::Int16.whole(Target::JavaScript));
+	let int8 = Type::Integer(IntegerBase::Int8.whole(Target::Bun));
+	let int16 = Type::Integer(IntegerBase::Int16.whole(Target::Bun));
 	let wide = value_of(&program, 1);
 	assert_eq!(
 		(wide.value_type, overflow(wide)),
@@ -497,7 +497,7 @@ fn every_inferred_function_that_calls_itself_gets_eff020() {
 			}
 			source.push_str("a()\nb()\nc()\n");
 			let tree = fa_parser::parse(&source);
-			let checked = check(&tree, Target::JavaScript);
+			let checked = check(&tree, Target::Bun);
 			// the condition `1 < 2` is always true: a warning
 			let mut found: Vec<usize> = checked
 				.diagnostics
@@ -555,7 +555,7 @@ fn negating_a_literal_cannot_overflow() {
 fn the_javascript_bound_is_an_error_only_for_javascript() {
 	let source = "let next = 9007199254740991 + 1\nconsole.log(next)\n";
 	let tree = fa_parser::parse(source);
-	let checked = check(&tree, Target::JavaScript);
+	let checked = check(&tree, Target::Bun);
 	assert!(checked.program.is_none());
 	let codes: Vec<Option<&str>> = checked
 		.diagnostics
@@ -844,7 +844,7 @@ fn explicit_int64_wins_over_integer_on_both_targets() {
 let wide: Int64 = 9007199254740993
 let sum = ordinary + wide
 console.log(sum)";
-	for target in [Target::JavaScript, Target::Native] {
+	for target in [Target::Bun, Target::Native] {
 		let checked = program_for(source, target);
 		assert_eq!(
 			value_of(&checked, 2).value_type,
@@ -864,7 +864,7 @@ let a: Integer = x",
 	] {
 		let tree = fa_parser::parse(source);
 		assert!(!tree.has_errors(), "{source}");
-		let javascript = check(&tree, Target::JavaScript);
+		let javascript = check(&tree, Target::Bun);
 		assert!(javascript.program.is_none(), "{source}");
 		let native = check(&tree, Target::Native);
 		assert!(
@@ -884,7 +884,7 @@ let b: Array<Integer> = a",
 let b: Array<Int64> = a",
 	] {
 		let tree = fa_parser::parse(source);
-		for target in [Target::JavaScript, Target::Native] {
+		for target in [Target::Bun, Target::Native] {
 			let checked = check(&tree, target);
 			assert_eq!(checked.diagnostics[0].code, Some("E-TYPE-1"), "{source}");
 		}
@@ -910,7 +910,7 @@ let wrapped: Int64 = x.wrappingAdd(10)
 let saturated: Integer = x.saturatingMul(2)
 let checked: Int16 = try x.checkedSub(255)",
 	);
-	let byte = Type::Integer(IntegerBase::UInt8.whole(Target::JavaScript));
+	let byte = Type::Integer(IntegerBase::UInt8.whole(Target::Bun));
 	for position in 1..=3 {
 		assert_eq!(value_of(&program, position).value_type, byte);
 	}
@@ -927,7 +927,7 @@ let checked: Int16 = try x.checkedSub(255)",
 #[test]
 fn constant_integer_bounds_follow_the_target() {
 	let source = "let x: Integer<min = Integer.minValue + 1, max = Integer.maxValue - 1> = 0";
-	for target in [Target::JavaScript, Target::Native] {
+	for target in [Target::Bun, Target::Native] {
 		let checked = program_for(source, target);
 		let Type::Integer(actual) = checked.entry.locals[0].value_type else {
 			panic!()
@@ -938,7 +938,7 @@ fn constant_integer_bounds_follow_the_target() {
 	let narrow = "let x: Integer<max = Integer.jsMaxSafeInteger + 1> = 0";
 	program_for(narrow, Target::Native);
 	assert_eq!(
-		check(&fa_parser::parse(narrow), Target::JavaScript).diagnostics[0].code,
+		check(&fa_parser::parse(narrow), Target::Bun).diagnostics[0].code,
 		Some("E-NUM-19")
 	);
 }
@@ -1037,7 +1037,7 @@ fn error_keeps_only_the_concrete_members_used_in_the_program() {
 fn an_error_context_rejects_an_ordinary_value_by_name() {
 	let source = "let invalid: Error = 1";
 	let tree = fa_parser::parse(source);
-	let checked = check(&tree, Target::JavaScript);
+	let checked = check(&tree, Target::Bun);
 	let diagnostic = checked.diagnostics.iter().find(|d| d.is_error()).unwrap();
 	assert_eq!(
 		diagnostic.message,

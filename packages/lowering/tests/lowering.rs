@@ -37,7 +37,7 @@ fn lowered(source: &str, file: &str, target: Target, golden: bool) -> Option<Str
 		Ok(program) => program,
 		Err(errors) => {
 			if golden
-				|| (target == Target::JavaScript
+				|| (target == Target::Bun
 					&& file.contains("conformance")
 					&& !errors.iter().all(|e| is_announced(&e)))
 			{
@@ -63,7 +63,7 @@ fn every_accepted_program_lowers_to_valid_intermediate_representation_on_each_ta
 	for folder in folders {
 		let files = programs(&folder);
 		let folder = folder.display();
-		for target in [Target::JavaScript, Target::Native] {
+		for target in [Target::Bun, Target::Native] {
 			let accepted = on_every_core(&files, |path| validated(path, target, false).is_some())
 				.into_iter()
 				.filter(|&is_accepted| is_accepted)
@@ -119,7 +119,7 @@ fn the_deepest_accepted_code_lowers_to_valid_intermediate_representation() {
 				open.repeat(size),
 				close.repeat(size)
 			);
-			lowered(&source, "deep.fa", Target::JavaScript, false).is_some()
+			lowered(&source, "deep.fa", Target::Bun, false).is_some()
 		});
 		let deepest = accepted.iter().rposition(|&is_accepted| is_accepted);
 		assert!(
@@ -162,7 +162,7 @@ fn functions_that_use_another_one_twice_lower_without_doubling_the_work() {
 	parts
 		.push_str("let node = Node { count = 0, left = [], right = [] }\nlet _block = f39(node)\n");
 	for source in [nested, parts] {
-		assert!(lowered(&source, "levels.fa", Target::JavaScript, true).is_some());
+		assert!(lowered(&source, "levels.fa", Target::Bun, true).is_some());
 	}
 }
 
@@ -180,7 +180,7 @@ fn a_long_chain_of_derived_values_lowers_quickly() {
 	}
 	let in_function = format!("async function run = () => {{\n{chain}}}\nawait run()\n");
 	for source in [chain, in_function] {
-		assert!(lowered(&source, "chain.fa", Target::JavaScript, true).is_some());
+		assert!(lowered(&source, "chain.fa", Target::Bun, true).is_some());
 	}
 }
 
@@ -189,7 +189,7 @@ fn each_example_lowers_exactly_as_written() {
 	let files = programs(Path::new("tests/programs"));
 	assert!(!files.is_empty());
 	for path in files {
-		compare(&path, Target::JavaScript, "ir");
+		compare(&path, Target::Bun, "ir");
 		if path.with_extension("native.ir").exists() {
 			compare(&path, Target::Native, "native.ir");
 		}
@@ -226,7 +226,7 @@ fn a_template_without_parts_is_the_empty_string() {
 
 	// The parser makes "" a literal, so no source file gives this template.
 	let tree = parse("let text = \"\"");
-	let mut program = check(&tree, Target::JavaScript).program.unwrap();
+	let mut program = check(&tree, Target::Bun).program.unwrap();
 	let lower = |program: &fa_checker::Program| {
 		fa_lowering::lower(program, "empty.fa", &tree.source_map).unwrap()
 	};
@@ -266,7 +266,7 @@ fn an_ownership_error_names_a_place_as_written() {
 	];
 	for (source, name) in cases {
 		let tree = parse(source);
-		let program = check(&tree, Target::JavaScript).program.unwrap();
+		let program = check(&tree, Target::Bun).program.unwrap();
 		let errors = fa_lowering::lower(&program, "names.fa", &tree.source_map).unwrap_err();
 		assert!(errors[0].message.contains(name), "{errors:?}");
 	}

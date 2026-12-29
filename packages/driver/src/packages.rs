@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use fa_codebase_parser::{Codebase, FileKind, Root, SourceFile, discover, scan_workspace};
 
-use crate::configuration::Workspace;
+use crate::configuration::{FIRST_TARGET, Workspace};
 use crate::dependencies::Libraries;
 use crate::{Configuration, Project, Target};
 
@@ -19,12 +19,14 @@ pub struct Package {
 }
 
 /// An explicit directory, the nearest package or the workspace's packages
-/// by declared name. Outside a project the CLI keeps its standalone mode.
+/// by declared name. Outside a project the CLI keeps its standalone mode. Without a target, each
+/// package is for the first one that it names.
 pub fn packages(
 	start: &Path,
 	selected: Option<&str>,
-	target: Target,
+	target: impl Into<Option<Target>>,
 ) -> Result<Option<Vec<Package>>, String> {
+	let target = target.into();
 	let found = discover(start);
 	if let Some(path) = selected.map(|path| start.join(path))
 		&& path.join("package.fa").is_file()
@@ -48,17 +50,22 @@ pub fn packages(
 	let Some(workspace) = found.workspace else {
 		return Ok(None);
 	};
-	let defaults = Workspace::load(Some(&workspace), target)?;
+	let first = target.unwrap_or(FIRST_TARGET);
+	let defaults = Workspace::load(Some(&workspace), first)?;
 	let found = scan_workspace(&workspace).map_err(|error| error.to_string())?;
 	if let Some(path) = found.nested.first() {
 		return Err(nested(path));
 	}
 	if found.packages.is_empty() && workspace.join("dependencies.fa").is_file() {
-		crate::dependencies::check(&workspace, target)?;
+		crate::dependencies::check(&workspace)?;
 	}
 	let mut all = BTreeMap::new();
 	for directory in found.packages {
 		let config = defaults.package(&directory)?;
+		let config = match target {
+			Some(_) => config,
+			None => config.for_its_target(&directory, Some(&workspace))?,
+		};
 		let name = config.name.clone();
 		if all.insert(name.clone(), (directory, config)).is_some() {
 			return Err(format!(
@@ -88,7 +95,11 @@ fn nested(path: &Path) -> String {
 }
 
 impl Package {
-	fn load(directory: PathBuf, workspace: Option<&Path>, target: Target) -> Result<Self, String> {
+	fn load(
+		directory: PathBuf,
+		workspace: Option<&Path>,
+		target: Option<Target>,
+	) -> Result<Self, String> {
 		let config = Configuration::load(&directory, workspace, target)?;
 		Self::configured(directory, config)
 	}
@@ -118,7 +129,10 @@ impl Package {
 	}
 
 	/// A file outside the package's source roots remains a standalone program.
-	pub fn containing(path: &Path, target: Target) -> Result<Option<(Self, String)>, String> {
+	pub fn containing(
+		path: &Path,
+		target: impl Into<Option<Target>>,
+	) -> Result<Option<(Self, String)>, String> {
 		let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
 		let Some(parent) = path.parent() else {
 			return Ok(None);
@@ -139,7 +153,7 @@ impl Package {
 			return Ok(None);
 		}
 		Ok(Some((
-			Self::load(directory, found.workspace.as_deref(), target)?,
+			Self::load(directory, found.workspace.as_deref(), target.into())?,
 			relative,
 		)))
 	}
@@ -248,7 +262,7 @@ impl Package {
 				|| (source.root == Root::Scripts
 					&& file.root == Root::Scripts
 					&& file.kind == FileKind::Program)
-				|| ((file.kind.is_module() || file.kind == FileKind::Test)
+				|| ((file.kind.is_shared() || file.kind == FileKind::Test)
 					&& (file.root == Root::Library || file.root == source.root))
 		});
 		let mut codebase = self
@@ -263,6 +277,7 @@ impl Package {
 		if source.root == Root::Application && path == self.config.entry {
 			codebase.files[entry].kind = FileKind::Program;
 		}
+		codebase.renderer.clone_from(&self.config.renderer);
 		Project::load_from(codebase, entry, |file| {
 			self.libraries.directories[file.package].join(&file.path)
 		})

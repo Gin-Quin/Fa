@@ -133,6 +133,7 @@ fn assemble(
 			parameter_count: function.parameter_count,
 			result: function.result,
 			body: &function.body,
+			platform: function.platform.as_ref(),
 			is_root: false,
 		});
 	}
@@ -149,6 +150,7 @@ fn assemble(
 			parameter_count: 0,
 			result,
 			body,
+			platform: None,
 			is_root: true,
 		});
 		FunctionId(functions.len() as u32 - 1)
@@ -215,6 +217,7 @@ struct Source<'source> {
 	parameter_count: usize,
 	result: Type,
 	body: &'source checked::Body,
+	platform: Option<&'source checked::Platform>,
 	is_root: bool,
 }
 
@@ -242,6 +245,7 @@ impl<'source> Context<'source> {
 			is_async: function.body.is_async,
 			locals: Vec::new(),
 			body: Block::default(),
+			platform: None,
 		}
 	}
 
@@ -287,6 +291,7 @@ impl<'source> Context<'source> {
 			parameter_count,
 			result,
 			body,
+			platform,
 			is_root: root,
 		} = source;
 		let mut builder = Builder {
@@ -408,6 +413,7 @@ impl<'source> Context<'source> {
 			is_async: body.is_async,
 			locals: builder.locals,
 			body: builder.block,
+			platform: platform.map(written_platform),
 		};
 		(function, builder.notes, builder.environments)
 	}
@@ -1870,9 +1876,9 @@ impl<'source> Builder<'source> {
 		argument: Option<&Expression>,
 	) -> Value {
 		use checked::BitOperator::*;
-		let overflow = if self.context.target == Target::JavaScript
+		let overflow = if self.context.target.is_javascript()
 			&& expression.value_type
-				== Type::Integer(checked::IntegerBase::Integer.whole(Target::JavaScript))
+				== Type::Integer(checked::IntegerBase::Integer.whole(Target::Bun))
 		{
 			Overflow::Stop {
 				type_name: "Integer".to_owned(),
@@ -2293,8 +2299,8 @@ impl<'source> Builder<'source> {
 			return Overflow::Impossible;
 		};
 		if overflow == checked::Overflow::Possible && !self.context.overflow_checks {
-			return if self.context.target == Target::JavaScript
-				&& integer == checked::IntegerBase::Integer.whole(Target::JavaScript)
+			return if self.context.target.is_javascript()
+				&& integer == checked::IntegerBase::Integer.whole(Target::Bun)
 			{
 				Overflow::Round
 			} else {
@@ -2840,6 +2846,18 @@ impl<'source> Builder<'source> {
 				self.printed(expression.value_type, operand),
 			),
 		}
+	}
+}
+
+fn written_platform(checked::Platform { file, name }: &checked::Platform) -> fa_ir::Platform {
+	fa_ir::Platform {
+		file: fa_ir::PlatformFile {
+			path: file.path.clone(),
+			text: file.text.clone(),
+			exports: file.exports.clone(),
+			is_renderer: file.is_renderer,
+		},
+		name: name.clone(),
 	}
 }
 

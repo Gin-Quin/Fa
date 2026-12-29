@@ -914,6 +914,7 @@ impl<'tree> Checker<'tree> {
 			parameter_count: defaults.len(),
 			result: known(entry.result),
 			body: checked_body(signature.start.clone(), Block::default())?,
+			platform: None,
 		};
 		recalled.body.errors = known(entry.errors);
 		let recalled = self.with_entry_defaults(recalled, &defaults);
@@ -1009,6 +1010,7 @@ impl<'tree> Checker<'tree> {
 				parameter_count,
 				result,
 				body,
+				platform: None,
 			};
 			Some(self.with_entry_defaults(function, &defaults))
 		});

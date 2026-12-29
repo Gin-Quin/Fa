@@ -45,7 +45,8 @@ impl Project {
 			let path = resolve(file);
 			// A standalone neighbor or another script can be an unrelated
 			// program. Only a resolved name can bring it into this entry.
-			let is_member = file.package == 0 && file.kind != FileKind::Test;
+			let is_member =
+				file.package == 0 && !matches!(file.kind, FileKind::Test | FileKind::Platform);
 			if index == entry
 				|| (is_member && !matches!(file.root, Root::Standalone | Root::Scripts))
 			{

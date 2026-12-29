@@ -81,9 +81,10 @@ Commands:
   version                                   write the version of fa
 
 Target:
-  --target=bun|native                       what run, test and build compile for: JavaScript
-                                            that runs on Bun (the default) or a native
-                                            executable; applies to compiler commands too
+  --target=bun|web|native                   what run, test and build compile for: JavaScript
+                                            that runs on Bun (the default), a page (build
+                                            only) or a native executable; applies to
+                                            compiler commands too
 
 Arithmetic:
   --overflow-checks=true|false              stop on possible integer overflow (on by
@@ -157,11 +158,12 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 					return Err("`--target` is given twice".to_owned());
 				}
 				target = Some(match &option["--target=".len()..] {
-					"bun" => Target::JavaScript,
+					"bun" => Target::Bun,
+					"web" => Target::Web,
 					"native" => Target::Native,
 					other => {
 						return Err(format!(
-							"unknown target `{other}`: choose `bun` or `native`"
+							"unknown target `{other}`: choose `bun`, `web` or `native`"
 						));
 					}
 				});
@@ -204,7 +206,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 	let settings = Settings {
 		target: match name.as_str() {
 			"compiler llvm" => Target::Native,
-			_ => target.unwrap_or(Target::JavaScript),
+			_ => target.unwrap_or(Target::Bun),
 		},
 		overflow_checks,
 	};

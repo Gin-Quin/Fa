@@ -6,7 +6,7 @@ use fa_driver::{
 use fa_parser::SourceSpan;
 
 fn compiled(source: &str) -> fa_driver::Compilation {
-	compile(source, "main.fa", Target::JavaScript).unwrap()
+	compile(source, "main.fa", Target::Bun).unwrap()
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn a_program_runs_on_the_interpreter_and_becomes_javascript() {
 fn a_stop_names_the_file_given_to_the_compilation() {
 	let source =
 		"mutable big = largest()\nbig += 1\nfunction largest = (): Integer => 9007199254740991\n";
-	let compilation = compile(source, "examples/limit.fa", Target::JavaScript).unwrap();
+	let compilation = compile(source, "examples/limit.fa", Target::Bun).unwrap();
 	let mut output = Vec::new();
 	let mut errors = Vec::new();
 	let status = interpret(

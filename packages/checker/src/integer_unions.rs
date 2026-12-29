@@ -173,7 +173,7 @@ impl Value {
 		let wide =
 			types.integer_destination(expected, self.side().interval, source.base.is_wide())?;
 		let constant = matches!(self.expression.kind, ExpressionKind::Integer(_));
-		let default_wide = !Interval::bounds(Target::JavaScript).contains(self.side().interval);
+		let default_wide = !Interval::bounds(Target::Bun).contains(self.side().interval);
 		if wide != source.base.is_wide() || constant && wide != default_wide {
 			self.expression = Expression {
 				span: self.span(),

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fa_conformance::on_every_core;
-use fa_driver::{Compilation, Project, Session, Target, Work, interpret, javascript, llvm};
+use fa_driver::{Compilation, Project, Session, Target, Work, interpret, javascript, llvm, page};
 use tempfile::TempDir;
 
 /// A copy of a program whose files change, with the session that follows them.
@@ -84,7 +84,7 @@ impl Program {
 
 	/// The output of the program or its diagnostics, the same for both targets.
 	fn run(&mut self) -> String {
-		let [first, second] = [Target::JavaScript, Target::Native].map(|target| {
+		let [first, second] = [Target::Bun, Target::Native].map(|target| {
 			let compilation = self.compile(target, true);
 			self.output(&compilation.unwrap_or_else(|message| panic!("{message}")))
 		});
@@ -145,7 +145,8 @@ fn compare(alone: &Compilation, retained: &Compilation, target: Target) -> Resul
 	};
 	same(&first.to_string(), &second.to_string())?;
 	let generate = |program| match target {
-		Target::JavaScript => javascript(program).unwrap(),
+		Target::Bun => javascript(program).unwrap(),
+		Target::Web => page(program).unwrap(),
 		Target::Native => llvm(program).unwrap(),
 	};
 	same(&generate(first), &generate(second))
@@ -294,16 +295,16 @@ fn the_place_of_a_default_follows_its_declaration() {
 	let moved = format!("-- A comment.\n{}", program.files["example.fa"]);
 	program.write("example.fa", &moved);
 	assert_eq!(program.run(), stop(3));
-	let unchecked = program.compile(Target::JavaScript, false).unwrap();
+	let unchecked = program.compile(Target::Bun, false).unwrap();
 	assert_eq!(program.output(&unchecked), "-2147483648\n");
-	program.compile(Target::JavaScript, true).unwrap();
+	program.compile(Target::Bun, true).unwrap();
 	assert_eq!(program.session.work, Work::default());
 }
 
 #[test]
 fn a_layout_changes_with_the_target_under_an_unchanged_reader() {
 	let mut program = Program::conformance("reexport");
-	program.compile(Target::JavaScript, true).unwrap();
+	program.compile(Target::Bun, true).unwrap();
 	let wider = "export type = { age: Integer = 7, name: String }\n";
 	program.write("User.fa", wider);
 	let native = program.compile(Target::Native, true).unwrap();
@@ -570,6 +571,57 @@ export async function = () => {
 }
 
 #[test]
+fn a_page_follows_the_files_of_its_platform() {
+	let main = "use { Chart } = folder
+
+export component = { render { Chart { size = 1 } } }
+";
+	let chart = "export component = { property size: Integer }\n";
+	let platform = "export const create = () => 1;
+export const size = () => 2;
+";
+	let files = [
+		("main.fa", main),
+		("Chart.fa", chart),
+		("Chart.dom.js", platform),
+	];
+	let files = files.map(|(name, text)| (name.to_owned(), text.to_owned()));
+	let mut program = Program::of(files.into_iter());
+	let mut written = |name: &str, text: &str| {
+		program.write(name, text);
+		let compilation = program.compile(Target::Web, true).unwrap();
+		match &compilation.program {
+			Some(program) => page(program).unwrap(),
+			None => compilation.rendered_diagnostics(),
+		}
+	};
+	let first = written("main.fa", main);
+	assert!(first.contains("const size = () => 2;"));
+	let changed = written("Chart.dom.js", &platform.replace('2', "3 -- 4"));
+	assert!(changed.contains("const size = () => 3 -- 4;"));
+	let changed = written("Chart.dom.js", &platform.replace('2', "3 -- 5"));
+	assert!(changed.contains("const size = () => 3 -- 5;"));
+	let missing = written("Chart.dom.js", "export const create = () => 1;\n");
+	assert!(missing.contains("error[CMP005]"));
+	assert!(
+		written(
+			"Chart.dom.js",
+			&(platform.to_owned() + "export const destroy = 1;\n")
+		)
+		.contains("$file0.destroy(")
+	);
+	assert_eq!(written("Chart.dom.js", platform), first);
+	// Without a root, nothing displays: an element then has other fields.
+	let plain = "use { Chart } = folder
+
+let chart = Chart { size = 1 }
+console.log(\"{chart.size}\")
+";
+	assert!(!written("main.fa", plain).contains("$file"));
+	assert_eq!(written("main.fa", main), first);
+}
+
+#[test]
 fn random_edits_give_the_answers_of_a_new_project() {
 	let programs: Vec<_> = (0..4)
 		.flat_map(|seed| {
@@ -592,7 +644,7 @@ fn random_edits_give_the_answers_of_a_new_project() {
 		for _ in 0..24 {
 			edits.push(edit(&mut program, &mut random));
 			program.entry = entries[random.below(entries.len())].clone();
-			for target in [Target::JavaScript, Target::Native] {
+			for target in [Target::Bun, Target::Native] {
 				let result = program.compile(target, true);
 				let compilation = result.map_err(|message| {
 					let files = edits.join("\n");

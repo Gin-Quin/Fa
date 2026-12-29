@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use fa_ir::{FunctionId, Kind, LocalId, Program, Record, Type};
 
-use crate::{helpers, observers, tasks, tree};
+use crate::{helpers, observers, page, tasks, tree};
 
 /// The reserved words of ECMAScript (keywords, future reserved words, the words reserved in
 /// strict mode, `await`), and the names a module cannot bind or should not hide.
@@ -125,7 +125,10 @@ impl Names {
 		taken.insert("$modules".to_owned());
 		taken.extend(helpers::NAMES.iter().map(|name| name.to_string()));
 		if module.uses_tasks {
-			let names = tasks::NAMES.iter().chain(&tasks::GLOBALS);
+			let names = tasks::NAMES
+				.iter()
+				.chain(&tasks::GLOBALS)
+				.chain(&page::NAMES);
 			taken.extend(names.map(|name| name.to_string()));
 		}
 		if module.uses_observers {

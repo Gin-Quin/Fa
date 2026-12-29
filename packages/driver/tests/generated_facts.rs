@@ -219,7 +219,7 @@ fn generated_facts_hold_at_runtime() {
 	let runs = on_every_core(&indices, |index| {
 		let seed = index.wrapping_mul(0x75ac_3e97_dc34_1b29);
 		let mut random = Random(seed);
-		let target = random.pick(&[Target::Native, Target::JavaScript]);
+		let target = random.pick(&[Target::Native, Target::Bun]);
 		let source = random.program(target);
 		panic::catch_unwind(|| run(&source, target))
 			.unwrap_or_else(|_| panic!("seed {seed:#x} ({target:?})\n{source}"))
@@ -270,7 +270,7 @@ fn removing_an_item_preserves_only_references_before_it() {
 }
 
 fn check_removal(source: &str, expected: Option<&str>) {
-	for target in [Target::JavaScript, Target::Native] {
+	for target in [Target::Bun, Target::Native] {
 		let result = compile(source, "removal.fa", target).unwrap();
 		let Some(expected) = expected else {
 			assert!(result.program.is_none(), "{source}");

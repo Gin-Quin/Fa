@@ -168,8 +168,8 @@ fn an_option_that_is_not_built_yet_is_unknown() {
 			"unknown option `--output=out` for `fa format`",
 		),
 		(
-			&["run", "--target=web", "main.fa"],
-			"unknown target `web`: choose `bun` or `native`",
+			&["build", "--target=wasm", "main.fa"],
+			"unknown target `wasm`: choose `bun`, `web` or `native`",
 		),
 		(
 			&["build", "main.fa", "--target=bun", "--target=native"],
@@ -383,7 +383,7 @@ fn run_without_bun_fails_with_a_message() {
 // fa build
 
 fn module(source: &str) -> String {
-	let compilation = compile(source, "main.fa", Target::JavaScript).unwrap();
+	let compilation = compile(source, "main.fa", Target::Bun).unwrap();
 	javascript(compilation.program.as_ref().unwrap()).unwrap()
 }
 
@@ -411,6 +411,55 @@ fn build_writes_the_module_in_the_output_directory() {
 	assert_eq!(files(&folder), ["main.fa", "out"]);
 	assert_eq!(files(&folder.join("out/web/bun")), ["main.js"]);
 	assert_eq!(read(folder.join("out/web/bun/main.js")), module(HELLO));
+}
+
+const PAGE: &str = "use { Text } = std.ui
+
+export component = {
+	render { Text { value = \"hello\" } }
+}
+";
+
+#[test]
+fn the_web_target_gives_a_page_and_its_script() {
+	let folder = folder("web", &[("a & b.fa", PAGE)]);
+	assert_eq!(fa(&folder, &["check", "a & b.fa"]), outcome(0, "", ""));
+	let build = ["build", "--target=web", "a & b.fa"];
+	assert_eq!(fa(&folder, &build), outcome(0, "", ""));
+	assert_eq!(files(&folder.join("build/web")), ["a & b.html", "a & b.js"]);
+	let page = read(folder.join("build/web/a & b.html"));
+	assert!(page.contains("<title>a &amp; b</title>"), "{page}");
+	assert!(page.contains("src=\"a &amp; b.js\""), "{page}");
+	let run = fa(&folder, &["run", "--target=web", "a & b.fa"]);
+	let message = "fa: `fa run` can't open a page: write it with `fa build --target=web`\n";
+	assert_eq!(run, outcome(1, "", message));
+}
+
+#[test]
+fn a_package_is_checked_for_the_first_target_that_it_names() {
+	let configuration = |targets| format!("export = {{ name = \"shop\"{targets} }}\n");
+	let files = [
+		("package.fa", &*configuration("")),
+		("application/main.fa", PAGE),
+	];
+	let folder = folder("checked-target", &files);
+	assert_eq!(fa(&folder, &["check"]), outcome(0, "", ""));
+	assert_eq!(
+		fa(&folder, &["check", "application/main.fa"]),
+		outcome(0, "", "")
+	);
+	assert_eq!(fa(&folder, &["build", "--target=web"]), outcome(0, "", ""));
+	assert_eq!(
+		self::files(&folder.join("build/web")),
+		["index.html", "index.js"]
+	);
+	let native = configuration(", targets = [\"wasm\", \"native\"]");
+	fs::write(folder.join("package.fa"), native).unwrap();
+	for arguments in [&["check"][..], &["check", "application/main.fa"]] {
+		let checked = fa(&folder, arguments);
+		assert_eq!(checked.status, 1);
+		assert!(checked.errors.contains("error[CMP007]"), "{checked:?}");
+	}
 }
 
 #[test]

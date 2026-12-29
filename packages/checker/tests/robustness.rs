@@ -37,7 +37,7 @@ fn fails(path: &Path) -> bool {
 	let result = panic::catch_unwind(|| {
 		let tree = fa_parser::parse(&source);
 		let file = path.to_string_lossy();
-		for target in [Target::JavaScript, Target::Native] {
+		for target in [Target::Bun, Target::Native] {
 			let checked = check_file(&tree, target, &file);
 			let failed = tree.has_errors() || checked.diagnostics.iter().any(|d| d.is_error());
 			assert_eq!(checked.program.is_none(), failed, "{file} ({target:?})");

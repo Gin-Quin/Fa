@@ -22,6 +22,8 @@ component Wrong = {
 	property row: (index: Integer) => Element    -- error: CMP006
 	property load: async () => Integer           -- error: CMP006
 	property check: () throws Failure => Integer -- error: CMP006
+	property actions: Array<() => Void>          -- error: CMP006
+	property wrap: (next: () => Void) => Void    -- error: CMP006
 	property children: Array<String>             -- error: CMP006
 }
 

@@ -401,6 +401,8 @@ pub const MISSING_PRIMITIVE_FILE: &str = "CMP004";
 pub const RENDERER_SHAPE: &str = "CMP005";
 /// A property that a primitive can't have.
 pub const PRIMITIVE_PROPERTY: &str = "CMP006";
+/// An application starts with a component that nothing displays.
+pub const ROOT_RENDERER: &str = "CMP007";
 
 /// A right side of `.=` that is not an object literal written in place: a spread.
 pub const UPDATE_NOT_IN_PLACE: &str = "E-OBJ-13";

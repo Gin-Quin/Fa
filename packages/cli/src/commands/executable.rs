@@ -1,5 +1,5 @@
-//! What a target makes of a program: a JavaScript module for Bun or a native executable, in its
-//! place or in a private temporary file.
+//! What a target makes of a program: a JavaScript module for Bun, a page or a native executable, in
+//! its place or in a private temporary file.
 
 use std::env;
 use std::fs;
@@ -16,21 +16,28 @@ use super::{Failure, write};
 /// The name of the file that holds a program, after a name of its source.
 pub fn file_name(name: &str, target: Target) -> String {
 	match target {
-		Target::JavaScript => format!("{name}.js"),
+		Target::Bun => format!("{name}.js"),
+		Target::Web => format!("{name}.html"),
 		Target::Native => format!("{name}{}", env::consts::EXE_SUFFIX),
 	}
 }
 
-/// Writes the program that a target runs.
+/// Writes the program that a target runs. A page also has a script, beside it.
 pub fn emit(
 	session: &mut Session,
-	program: &Program,
+	(name, program): (&str, &Program),
 	target: Target,
 	optimize: bool,
 	path: &Path,
 ) -> Result<(), Failure> {
 	match target {
-		Target::JavaScript => write(path, &fa_driver::javascript(program)?),
+		Target::Web => {
+			let script = path.with_extension("js");
+			write(&script, &fa_driver::page(program)?)?;
+			let script = script.file_name().unwrap_or_default().to_string_lossy();
+			write(path, &page(name, &script))
+		}
+		Target::Bun => write(path, &fa_driver::javascript(program)?),
 		Target::Native => {
 			let written = session.executable(program, optimize, path);
 			written.map_err(|failure| match failure {
@@ -41,6 +48,31 @@ pub fn emit(
 			})
 		}
 	}
+}
+
+/// A page that only holds what its script displays.
+fn page(title: &str, script: &str) -> String {
+	let written = |text: &str| {
+		let text = text.replace('&', "&amp;").replace('<', "&lt;");
+		text.replace('"', "&quot;")
+	};
+	let address = script.replace('%', "%25").replace('#', "%23");
+	let address = address.replace('?', "%3F");
+	format!(
+		"<!doctype html>
+<html>
+	<head>
+		<meta charset=\"utf-8\">
+		<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+		<title>{}</title>
+		<script defer src=\"{}\"></script>
+	</head>
+	<body></body>
+</html>
+",
+		written(title),
+		written(&address)
+	)
 }
 
 /// A program compiled for `fa run` or for a file of `fa test`, removed at the end.
@@ -64,11 +96,16 @@ impl Executable {
 		action: &str,
 	) -> Result<Self, Failure> {
 		let bun = match target {
-			Target::JavaScript => Some(fa_driver::bun().ok_or_else(|| {
+			Target::Bun => Some(fa_driver::bun().ok_or_else(|| {
 				Failure::Message(format!(
 					"Bun is not found in PATH nor in ~/.bun/bin: `fa {action}` needs it"
 				))
 			})?),
+			Target::Web => {
+				return Err(Failure::Message(format!(
+					"`fa {action}` can't open a page: write it with `fa build --target=web`"
+				)));
+			}
 			Target::Native => None,
 		};
 		let time = SystemTime::now()
@@ -78,7 +115,7 @@ impl Executable {
 		let name = format!("fa-{action}-{}-{time}", process::id());
 		let path = env::temp_dir().join(file_name(&name, target));
 		let executable = Self { bun, path };
-		emit(session, program, target, false, &executable.path)?;
+		emit(session, (&name, program), target, false, &executable.path)?;
 		Ok(executable)
 	}
 

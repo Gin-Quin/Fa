@@ -303,7 +303,7 @@ impl<'tree> Checker<'tree> {
 		// outside the JavaScript bounds alone: past a bound of `Integer`, inside the native ones
 		let (range, bounds) = (Interval::of(destination), Interval::bounds(self.target));
 		let is_javascript_only = destination.base == IntegerBase::Integer
-			&& self.target == Target::JavaScript
+			&& self.target.is_javascript()
 			&& !interval.is_disjoint(Interval::bounds(Target::Native))
 			&& ((interval.minimum > range.maximum && range.maximum == bounds.maximum)
 				|| (interval.maximum < range.minimum && range.minimum == bounds.minimum));

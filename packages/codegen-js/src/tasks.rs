@@ -357,7 +357,9 @@ const SLEEP: &str = r#"function* $sleep(duration) {
 "#;
 
 const PAUSE: &str = r#"function $pause(duration) {
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(duration, 0));
+[page]	console.error("stop: a page can't wait without `await`");
+[page]	process.exit(101);
+[no page]	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(duration, 0));
 }
 "#;
 
@@ -404,17 +406,25 @@ const RUN: &str = r#"function $run(entry, finish) {
 		readyTurns = waits ? readyTurns + 1 : 0;
 		return ready.next;
 	};
+[page]	let isTurning = false;
+[page]	let timer;
 	const turns = () => {
+[page]		if (isTurning) return;
+[page]		isTurning = true;
+[page]		clearTimeout(timer);
 		try {
 			while (root.rank === undefined) {
 				const task = next();
-[parks]				if (task === undefined && sleeping.next === sleeping) {
-[parks]					console.error("stop: every task waits, and nothing can wake one");
-[parks]					process.exit(101);
-[parks]				}
+[parks][no page]				if (task === undefined && sleeping.next === sleeping) {
+[parks][no page]					console.error("stop: every task waits, and nothing can wake one");
+[parks][no page]					process.exit(101);
+[parks][no page]				}
 				if (task === undefined) {
+[page]					isTurning = false;
+[page]					if (sleeping.next === sleeping) return;
 					const delay = Math.ceil(sleeping.next.wakeTime - $tasks.turnStart);
-					setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
+[no page]					setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
+[page]					timer = setTimeout(turns, Math.min(delay, 2 ** 31 - 1));
 					return;
 				}
 				$advance(task);
@@ -432,7 +442,14 @@ const RUN: &str = r#"function $run(entry, finish) {
 		}
 	};
 	const root = $start(entry, []);
+[page]	$tasks.turns = turns;
 	turns();
+[page]	return () => {
+[page]		if (isTurning || root.rank !== undefined) return;
+[page]		isTurning = true;
+[page]		$cancel(root);
+[page][watch]		$flush();
+[page]	};
 }
 "#;
 

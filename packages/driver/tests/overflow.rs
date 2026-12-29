@@ -22,7 +22,7 @@ fn run(source: &str, target: Target, checks: bool, status: i32, stdout: &str, st
 		"{}",
 		String::from_utf8_lossy(&errors)
 	);
-	if target == Target::JavaScript {
+	if target == Target::Bun {
 		for style in [Style::Direct, Style::Presented] {
 			let javascript = fa_codegen_js::generate(&program, style).unwrap();
 			let result = Command::new(bun().unwrap())
@@ -46,7 +46,7 @@ fn run(source: &str, target: Target, checks: bool, status: i32, stdout: &str, st
 
 #[test]
 fn the_checker_rejects_certain_overflow_in_both_modes() {
-	for target in [Target::JavaScript, Target::Native] {
+	for target in [Target::Bun, Target::Native] {
 		let source = "let x: Int8 = 127 + 1\nconsole.log(x)\n";
 		let diagnostics = |checks| {
 			let compiled = compile_with_overflow_checks(source, "main.fa", target, checks).unwrap();
@@ -77,7 +77,7 @@ console.log(next(Integer.maxValue))
 	);
 	run(
 		source,
-		Target::JavaScript,
+		Target::Bun,
 		false,
 		0,
 		"1 6 1 1\n9007199254740992\n",
@@ -100,7 +100,7 @@ console.log(difference(9007199254740993, 9007199254740992))
 "#;
 	run(
 		source,
-		Target::JavaScript,
+		Target::Bun,
 		false,
 		0,
 		"9007199254740992 9007199254740992 true 3\n42\n23 none\n1\n",
@@ -120,7 +120,7 @@ if y >= 9007199254740991 {
 "#;
 	run(
 		source,
-		Target::JavaScript,
+		Target::Bun,
 		false,
 		101,
 		"",
@@ -139,7 +139,7 @@ if y >= 9007199254740991 {
 "#;
 	run(
 		source,
-		Target::JavaScript,
+		Target::Bun,
 		false,
 		101,
 		"",
@@ -156,7 +156,7 @@ console.log(large(2))
 "#;
 	run(
 		source,
-		Target::JavaScript,
+		Target::Bun,
 		false,
 		101,
 		"-1\n",
@@ -190,7 +190,7 @@ console.log(output(Float.nan), output(Float.infinity))
 		);
 		run(
 			source,
-			Target::JavaScript,
+			Target::Bun,
 			checks,
 			0,
 			&format!(
@@ -215,7 +215,7 @@ if y >= 9007199254740991 {{
 		);
 		run(
 			&source,
-			Target::JavaScript,
+			Target::Bun,
 			false,
 			101,
 			"",
@@ -239,7 +239,7 @@ let two = 2
 console.log(two.wrappingPow(64))
 "#;
 	for checks in [true, false] {
-		for target in [Target::JavaScript, Target::Native] {
+		for target in [Target::Bun, Target::Native] {
 			run(
 				source,
 				target,
@@ -260,7 +260,7 @@ fn an_explicit_integer_policy_observes_the_javascript_bound_after_64_bit_arithme
 			run(&source, Target::Native, checks, 0, "9007199254740992\n", "");
 			run(
 				&source,
-				Target::JavaScript,
+				Target::Bun,
 				checks,
 				101,
 				"",
@@ -282,7 +282,7 @@ fn an_explicit_integer_policy_observes_the_javascript_bound_after_64_bit_arithme
 			);
 			run(
 				&source,
-				Target::JavaScript,
+				Target::Bun,
 				checks,
 				101,
 				"",
@@ -293,7 +293,7 @@ fn an_explicit_integer_policy_observes_the_javascript_bound_after_64_bit_arithme
 		}
 		let source = "let n = 9007199254740991\nconsole.log(n.checkedAdd(1) catch error => 37)\n";
 		run(source, Target::Native, checks, 0, "9007199254740992\n", "");
-		run(source, Target::JavaScript, checks, 0, "37\n", "");
+		run(source, Target::Bun, checks, 0, "37\n", "");
 	}
 }
 
@@ -305,7 +305,7 @@ console.log(parse("9007199254740992"), parse("-9223372036854775808"))
 console.log(parse("9223372036854775807"), parse("9223372036854775808"))
 "#;
 	for checks in [true, false] {
-		run(source, Target::JavaScript, checks, 0, "0 0\n0 0\n", "");
+		run(source, Target::Bun, checks, 0, "0 0\n0 0\n", "");
 		run(
 			source,
 			Target::Native,

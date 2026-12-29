@@ -10,6 +10,9 @@ use fa_interpreter::Evaluated;
 
 use crate::{Project, Target, target_name};
 
+/// The first of the default targets.
+pub(crate) const FIRST_TARGET: Target = Target::Web;
+
 /// The settings of a package for one target.
 #[derive(Debug)]
 pub struct Configuration {
@@ -17,6 +20,8 @@ pub struct Configuration {
 	pub name: String,
 	pub targets: Vec<String>,
 	pub entry: String,
+	/// What displays a component, when it is not the default of the target.
+	pub renderer: Option<String>,
 	pub output: String,
 	pub overflow_checks: Option<bool>,
 	pub include: Vec<String>,
@@ -35,6 +40,7 @@ struct File {
 #[derive(Clone, Default)]
 struct Options {
 	entry: Option<String>,
+	renderer: Option<String>,
 	output: Option<String>,
 	overflow_checks: Option<bool>,
 	include: Option<Vec<String>>,
@@ -70,34 +76,61 @@ impl<'a> Workspace<'a> {
 impl Configuration {
 	/// Check an explicitly named configuration in its own root. No package
 	/// application or script is involved in this check.
-	pub fn check_file(path: &Path, target: Target) -> Result<bool, String> {
+	pub fn check_file(path: &Path) -> Result<bool, String> {
 		let Some(directory) = path.parent() else {
 			return Ok(false);
 		};
 		match path.file_name().and_then(|name| name.to_str()) {
 			Some("workspace.fa") => {
-				Workspace::load(Some(directory), target)?;
+				Workspace::load(Some(directory), FIRST_TARGET)?;
 			}
 			Some("package.fa") => {
-				Self::load(directory, find_workspace(directory).as_deref(), target)?;
+				Self::load(directory, find_workspace(directory).as_deref(), None)?;
 			}
 			Some("dependencies.fa")
 				if directory.join("package.fa").is_file()
 					|| directory.join("workspace.fa").is_file() =>
 			{
-				crate::dependencies::check(directory, target)?
+				crate::dependencies::check(directory)?
 			}
 			_ => return Ok(false),
 		}
 		Ok(true)
 	}
 
+	/// Without a target, the configuration is for the first one that the package names.
 	pub fn load(
 		directory: &Path,
 		workspace: Option<&Path>,
-		target: Target,
+		target: impl Into<Option<Target>>,
 	) -> Result<Self, String> {
-		Workspace::load(workspace, target)?.package(directory)
+		match target.into() {
+			Some(target) => Workspace::load(workspace, target)?.package(directory),
+			None => {
+				let first = Workspace::load(workspace, FIRST_TARGET)?.package(directory)?;
+				first.for_its_target(directory, workspace)
+			}
+		}
+	}
+
+	/// The same configuration for the first target that it names, of those that the compiler has.
+	pub(crate) fn for_its_target(
+		self,
+		directory: &Path,
+		workspace: Option<&Path>,
+	) -> Result<Self, String> {
+		let known = [Target::Web, Target::Bun, Target::Native];
+		let named = |name: &String| {
+			known
+				.into_iter()
+				.find(|&target| target_name(target) == name)
+		};
+		match self.targets.iter().find_map(named) {
+			Some(target) if target != self.target => {
+				Workspace::load(workspace, target)?.package(directory)
+			}
+			_ => Ok(self),
+		}
 	}
 
 	fn merge(
@@ -121,6 +154,7 @@ impl Configuration {
 			name,
 			targets,
 			entry: schema::ENTRY.into(),
+			renderer: None,
 			output: schema::OUTPUT.into(),
 			overflow_checks: None,
 			include: strings(schema::TESTS),
@@ -129,6 +163,9 @@ impl Configuration {
 		for options in [defaults.base, package.base, defaults.target, package.target] {
 			if let Some(entry) = options.entry {
 				result.entry = entry;
+			}
+			if options.renderer.is_some() {
+				result.renderer = options.renderer;
 			}
 			if let Some(output) = options.output {
 				result.output = output;
@@ -201,7 +238,7 @@ pub(crate) fn evaluate<T: Send>(
 	})
 	.map_err(error)?;
 	let compilation = project
-		.compile(Target::JavaScript, true)
+		.compile(Target::Bun, true)
 		.map_err(|error| error.to_string())?;
 	let Some(program) = &compilation.program else {
 		return Err(compilation.rendered_diagnostics().trim_end().to_owned());
@@ -302,6 +339,7 @@ impl Options {
 		let test = field(value, "test");
 		Self {
 			entry: field(value, "entry").and_then(Evaluated::text),
+			renderer: field(value, "renderer").and_then(Evaluated::text),
 			output: build
 				.and_then(|v| field(v, "output"))
 				.and_then(Evaluated::text),

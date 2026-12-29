@@ -96,6 +96,7 @@ impl<'a> Writer<'a> {
 			is_async: function.is_async,
 			locals: self.locals,
 			body,
+			platform: function.platform.clone(),
 		};
 		written.order_locals(parameters);
 		written

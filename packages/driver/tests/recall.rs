@@ -44,7 +44,7 @@ fn every_program_is_the_same_with_the_functions_of_other_checks() {
 /// Gives how many functions came from another check, and how many times no part was possible.
 fn compare(sources: &Sources) -> Result<(usize, usize), String> {
 	let [mut reused, mut whole] = [0, 0];
-	for target in [Target::JavaScript, Target::Native] {
+	for target in [Target::Bun, Target::Native] {
 		let alone = sources.build(None, target, 1);
 		let parts = sources.build(None, target, sources.loaded.len().max(2));
 		reused += parts.same("in parts", &alone)?;
@@ -99,7 +99,7 @@ impl Sources {
 			};
 			let mut missing = Vec::new();
 			if !sources.files.tree.has_errors() {
-				for target in [Target::JavaScript, Target::Native] {
+				for target in [Target::Bun, Target::Native] {
 					missing.extend(sources.check(None, target, 1).err().into_iter().flatten());
 				}
 			}

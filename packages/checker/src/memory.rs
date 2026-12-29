@@ -9,7 +9,7 @@ use std::sync::Arc;
 use fa_codebase_parser::Codebase;
 use fa_parser::tokenize::tokenize;
 use fa_parser::tokens::TokenKind;
-use fa_parser::{Diagnostic, SourceSpan};
+use fa_parser::{Diagnostic, ParsedFiles, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{Local, LocalId, MAXIMUM_DEPTH, ModuleId, StoredCode, Target, Type};
@@ -17,7 +17,7 @@ use crate::functions::Told;
 use crate::graph::Node;
 use crate::identity::identity;
 use crate::modules::{Use, is_renderer};
-use crate::syntax::{DISPLAY, RENDER};
+use crate::syntax::{DISPLAY, RENDER, exported_component};
 
 /// The last program without error, by the files of its codebase.
 #[derive(Debug)]
@@ -282,6 +282,7 @@ impl<'tree> Checker<'tree> {
 			let record = state.record.as_deref();
 			if state.interface == 0 && (state.is_selected || record.is_some()) {
 				state.interface = match record {
+					_ if self.modules.is_platform(file) => state.contents,
 					Some(record) if record.contents == state.contents => record.interface,
 					_ => interface(&self.tree.source[range.clone()], range.start, hidden),
 				};
@@ -704,15 +705,20 @@ impl Outline {
 
 /// What every file depends on. An element holds the functions that each renderer of the program
 /// needs.
-pub(crate) fn settings<'a>(
+pub(crate) fn settings(
+	files: &ParsedFiles,
 	codebase: &Codebase,
-	files: impl Iterator<Item = (usize, &'a str)>,
+	loaded: &[usize],
+	entry: usize,
 	target: Target,
 ) -> u64 {
-	let renderers = files.filter(|&(file, _)| is_renderer(codebase, file));
+	let renderers = loaded.iter().enumerate();
+	let renderers = renderers.filter(|&(_, &index)| is_renderer(codebase, index));
 	let marks = |text: &str| [RENDER, DISPLAY].map(|mark| text.contains(mark));
-	let renderers: Vec<_> = renderers.map(|(file, text)| (file, marks(text))).collect();
-	identity((codebase, renderers, target == Target::Native))
+	let renderers = renderers.map(|(file, index)| (index, marks(files.text(file))));
+	let renderers: Vec<_> = renderers.collect();
+	let displays_root = exported_component(&files.tree, files.roots[entry]).is_some();
+	identity((codebase, renderers, displays_root, target))
 }
 
 /// The tokens of a file without its comments and these bodies.

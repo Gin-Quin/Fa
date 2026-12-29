@@ -5,6 +5,7 @@
 //! meaning of the syntax is decided in this crate and nowhere else.
 
 use std::hash::Hash;
+use std::sync::Arc;
 
 pub use ethnum::I256 as Integer;
 use fa_parser::{Name, SourceSpan};
@@ -28,15 +29,22 @@ pub const MAXIMUM_DEPTH: usize = 256;
 /// What the program is compiled for. It sets the bounds of `Integer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
-	JavaScript,
+	/// JavaScript for a server.
+	Bun,
+	/// JavaScript for a page.
+	Web,
 	Native,
 }
 
 impl Target {
+	pub fn is_javascript(self) -> bool {
+		self != Self::Native
+	}
+
 	/// The smallest and the largest `Integer`. A JavaScript number is exact up to 2^53 − 1.
 	pub fn integer_bounds(self) -> (i128, i128) {
 		match self {
-			Target::JavaScript => (-((1 << 53) - 1), (1 << 53) - 1),
+			Target::Bun | Target::Web => (-((1 << 53) - 1), (1 << 53) - 1),
 			Target::Native => (i64::MIN as i128, i64::MAX as i128),
 		}
 	}
@@ -119,6 +127,24 @@ pub struct Function {
 	pub result: Type,
 	/// The result of the block is the result of the function, when the block completes.
 	pub body: Body,
+	/// The engine gives this function, and its body is empty.
+	pub platform: Option<Platform>,
+}
+
+/// A function of a file written in the language of the platform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Platform {
+	pub file: PlatformFile,
+	pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformFile {
+	pub path: Arc<str>,
+	pub text: Arc<str>,
+	pub exports: Arc<[String]>,
+	/// It is the file of the renderer, whose function `start` begins the display.
+	pub is_renderer: bool,
 }
 
 /// The code of a function or of the top level, with every value it declares.

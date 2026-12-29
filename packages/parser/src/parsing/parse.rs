@@ -57,6 +57,8 @@ pub fn parse_files(files: &[(&str, &str)]) -> ParsedFiles {
 	let mut roots = Vec::with_capacity(files.len());
 	for (file, start, end) in ranges {
 		tree.source_map.add_file(start, file);
+		// A file for the platform is no Fa code: its module is empty, and its text stays.
+		let end = if file.ends_with(".js") { start } else { end };
 		tree = parse_module(Context::module(&shared[..end], tree, start), start);
 		roots.push(tree.root);
 	}

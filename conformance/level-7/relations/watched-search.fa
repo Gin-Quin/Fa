@@ -1,0 +1,33 @@
+-- A side that the function given to `find` reads makes the derived value be computed again.
+state people: Pool<Person> = []
+type Person = {
+	name: String
+	bestFriend: (Person in people)?
+	bestFriendOf: Pool<people->bestFriend>
+}
+function befriend = (name: String, friend: String?): Void mutates people => {
+	use person = people.find((other) => other.name == name)
+	use chosen = people.find((other) => other.name == friend)
+	if person is none {
+		return
+	}
+	if chosen is none {
+		person.bestFriend = none
+	} else {
+		person.bestFriend = chosen
+	}
+}
+people.add({ name = "Ana" })
+people.add({ name = "Bao" })
+derived alone = people.find((person) => person.bestFriendOf.size == 0)?.name ?? "nobody"
+watch {
+	console.log("alone {alone}")
+}
+befriend("Ana", "Bao") -- Ana is still alone: the derived value is the same
+await Task.yield()
+befriend("Bao", "Ana")
+await Task.yield()
+befriend("Ana", none)
+-- prints: alone Ana
+-- prints: alone nobody
+-- prints: alone Bao

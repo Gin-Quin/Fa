@@ -202,6 +202,7 @@ pub struct Codebase {
 	prelude: Option<FolderId>,
 	/// The file of `std` that holds [`DERIVED`].
 	derived: Option<usize>,
+	relations: Option<usize>,
 	/// The files of `std` that hold the settings of each package.
 	settings: Vec<usize>,
 	/// The renderer that the configuration of the application names.
@@ -220,6 +221,9 @@ pub fn is_identifier(name: &str) -> bool {
 
 /// The file of `std` that holds the functions that the compiler writes. No program can name it.
 pub const DERIVED: &str = "derived.fa";
+
+/// The file of `std` that maintains the links of the relations. No program can name it.
+const RELATIONS: &str = "relations.fa";
 
 /// The file of `std` that holds the settings of a package. No program can name it.
 pub fn settings_of(package: usize) -> String {
@@ -356,6 +360,7 @@ impl Codebase {
 			standard: None,
 			prelude: None,
 			derived: None,
+			relations: None,
 			settings: Vec::new(),
 			renderer: None,
 			folders: vec![Folder {
@@ -570,6 +575,7 @@ impl Codebase {
 			Entry::Folder(_) => None,
 		};
 		self.derived = hidden(DERIVED);
+		self.relations = hidden(RELATIONS);
 		self.settings = (0..)
 			.map_while(|package| hidden(&settings_of(package)))
 			.collect();
@@ -579,6 +585,11 @@ impl Codebase {
 	/// A name of the prelude that the library declares.
 	pub fn prelude(&self, name: &str) -> Option<Entry> {
 		self.member(self.prelude?, name)
+	}
+
+	/// The file that maintains the links of the relations.
+	pub fn relations(&self) -> Option<usize> {
+		self.relations
 	}
 
 	/// The file of the functions that the compiler writes.

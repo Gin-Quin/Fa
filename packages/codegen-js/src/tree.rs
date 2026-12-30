@@ -177,8 +177,8 @@ pub enum Expression {
 	},
 	TableKind(Place),
 	Select(Box<fa_ir::Selected>),
-	/// The slot of the item of a pool that a place designates.
-	SlotOf(Place),
+	/// The slot of the item of this pool that a place designates.
+	SlotOf(Box<Expression>, Place),
 	TagIdentifier(String),
 	/// The place of a recursive layout, by its key.
 	Layout(u64),
@@ -412,6 +412,7 @@ pub enum Helper {
 	PoolSize,
 	PoolIsLive,
 	PoolDepartures,
+	PoolSlot,
 	PoolCopy,
 	PoolEqual,
 }
@@ -655,7 +656,6 @@ impl Expression {
 			| Expression::Loan { .. }
 			| Expression::View { .. }
 			| Expression::Select(_)
-			| Expression::SlotOf(_)
 			| Expression::Integer(_)
 			| Expression::BigInt(_)
 			| Expression::Float64(_)
@@ -663,6 +663,7 @@ impl Expression {
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
 			Expression::Take(operand, _)
+			| Expression::SlotOf(operand, _)
 			| Expression::Lent(operand)
 			| Expression::Boxed(operand)
 			| Expression::Wait(operand)
@@ -710,7 +711,6 @@ impl Expression {
 			| Expression::Loan { .. }
 			| Expression::View { .. }
 			| Expression::Select(_)
-			| Expression::SlotOf(_)
 			| Expression::Integer(_)
 			| Expression::BigInt(_)
 			| Expression::Float64(_)
@@ -718,6 +718,7 @@ impl Expression {
 			| Expression::String(_)
 			| Expression::Undefined => Vec::new(),
 			Expression::Take(operand, _)
+			| Expression::SlotOf(operand, _)
 			| Expression::Lent(operand)
 			| Expression::Boxed(operand)
 			| Expression::Wait(operand)
@@ -791,7 +792,7 @@ impl Expression {
 				read_indices(place, found);
 			}
 		}
-		if let Expression::SlotOf(place) = self {
+		if let Expression::SlotOf(_, place) = self {
 			found.push(place.local);
 			read_indices(place, found);
 		}
@@ -913,7 +914,6 @@ impl Expression {
 			| Self::Loan { .. }
 			| Self::View { .. }
 			| Self::Select(_)
-			| Self::SlotOf(_)
 			| Self::TagIdentifier(_)
 			| Self::Layout(_)
 			| Self::Integer(_)

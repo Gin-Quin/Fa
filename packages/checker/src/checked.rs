@@ -701,6 +701,8 @@ pub(crate) enum FieldDefault {
 	},
 	/// The value of this type, which has no other.
 	Literal(Type),
+	/// An object made of the defaults of its own fields.
+	Empty,
 	Configuration(Initial),
 }
 

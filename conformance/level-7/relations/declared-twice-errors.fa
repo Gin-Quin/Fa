@@ -1,0 +1,33 @@
+-- The name of a side belongs to the type, like the name of a field.
+state people: Pool<Person> = []
+type Person = {
+	name: String
+	friend: (Person in people)?
+	friend: String -- error: E-DECL-2
+	friendOf: Pool<people->friend>
+	function friendOf = (self): Integer => 1 -- error: E-DECL-2
+}
+state tags: Pool<Tag> = []
+type Tag = {
+	name: String
+	parent: (Tag in tags)?
+	children: Pool<tags->parent>
+	#next: (Tag in tags)?
+	previous: Pool<tags->#next>
+}
+use root1 = tags.add({ name = "root" })
+tags.add({ name = "a", parent = root1, parent = none }) -- error: E-OBJ-3
+tags.add({ name = "b", #next = root1 })                 -- error: E-OBJ-4
+
+-- One name for the two sides means that they are the same side.
+state users: Pool<User> = []
+state posts: Pool<Post> = []
+type User = { name: String, pair: (Post in posts)? }
+type Post = { title: String, pair: (users->pair)? } -- error: REL007
+
+-- An owner field has one target.
+type Team = {
+	members: Pool<Member> = []
+	leaders: Pool<Member in members> -- error: REL007
+	type Member = { name: String }
+}

@@ -1,0 +1,33 @@
+-- A component receives an owner. Its properties and its derived values read the links.
+use { Column, Text } = std.ui
+use { plainText } = std
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		spouse: (people->spouse)?
+	}
+}
+component Screen = {
+	property town: Town
+	derived names = town.people.map((person) => "{person.name}+{person.spouse?.name ?? "-"}")
+	render {
+		Column { children = [
+			Text { value = "{names}" }
+			for person in town.people {
+				let spouse = person.spouse?.name ?? "alone"
+				Text { value = spouse }
+			}
+		] }
+	}
+}
+mutable town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+town.people.add({ name = "Bao", spouse = ana })
+town.people.add({ name = "Cleo" })
+let shown = copy town
+console.log(plainText.render(Screen { town = shown }))
+-- prints: ["Ana+Bao", "Bao+Ana", "Cleo+-"]
+-- prints: Bao
+-- prints: Ana
+-- prints: alone

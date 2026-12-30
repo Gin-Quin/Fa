@@ -1,0 +1,38 @@
+-- Relations inside a generic type.
+type Tree<Data> = {
+	nodes: GrowingPool<Node> = []
+	type Node = {
+		data: Data
+		parent: (Node in nodes)?
+		children: Pool<nodes->parent>
+	}
+	root: (Node in nodes)?
+	function depth = (self, node: Node in self.nodes): Integer => {
+		use parent = node.parent
+		if parent is none {
+			return 0
+		}
+		return 1 + self.depth(parent)
+	}
+	function grow = (
+		self
+		parent: Node in self.nodes
+		data: Data
+	): Node in self.nodes mutates self.nodes.size, self.nodes[..].parent => {
+		self.nodes.add({ data, parent })
+	}
+}
+mutable numbers: Tree<Integer> = {}
+mutable words: Tree<String> = {}
+use top = numbers.nodes.add({ data = 1 })
+numbers.root = top
+use child = numbers.grow(top, 2)
+use leaf = numbers.grow(child, 3)
+console.log(
+	"{numbers.depth(leaf)} {top.children.size} {leaf.parent?.data ?? 0} {numbers.root?.data ?? 0}"
+)
+use word = words.nodes.add({ data = "a" })
+words.grow(word, "b")
+console.log("{word.children.map((node) => node.data)} {words.root is none}")
+-- prints: 2 1 2 1
+-- prints: ["b"] true

@@ -540,6 +540,61 @@ pub fn block_declaration(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 	}
 }
 
+/// The type of a field that is a side of a relation.
+pub struct RelationSide {
+	pub collection: usize,
+	pub kind: SideKind,
+	/// Whether the field is a pool.
+	pub is_many: bool,
+	/// Whether the field always has a target, which nothing can promise.
+	pub is_required: bool,
+}
+
+pub enum SideKind {
+	/// `Item in collection`.
+	Direct { item: usize },
+	/// `collection->field`, or `in collection->field` when that field is a pool.
+	Reverse { field: Name, is_inside: bool },
+}
+
+/// `(Item in items)?`, `Pool<Item in items>`, `(items->field)?`, `Pool<items->field>` or
+/// `Pool<in items->field>`.
+pub fn relation_side(tree: &TypedSyntaxTree, index: usize) -> Option<RelationSide> {
+	let (named, is_many, is_required) = match view(tree, index) {
+		View::Optional(inner) => (inner, false, false),
+		_ => match generic_type(tree, index) {
+			Some((name, &[item])) if tree.name(name) == "Pool" => (item, true, false),
+			Some(_) => return None,
+			None => (index, false, true),
+		},
+	};
+	let named = ungrouped(tree, named);
+	let (relation, is_inside) = match node(tree, named) {
+		Node::In { left, right } => {
+			return Some(RelationSide {
+				collection: ungrouped(tree, *right),
+				kind: SideKind::Direct { item: *left },
+				is_many,
+				is_required,
+			});
+		}
+		Node::InRelation { right } => (ungrouped(tree, *right), true),
+		_ => (named, false),
+	};
+	let Node::Relation { left, right } = node(tree, relation) else {
+		return None;
+	};
+	Some(RelationSide {
+		collection: ungrouped(tree, *left),
+		kind: SideKind::Reverse {
+			field: identifier(tree, ungrouped(tree, *right))?,
+			is_inside,
+		},
+		is_many,
+		is_required,
+	})
+}
+
 /// Only the outer reference annotation on a binding describes its owner.
 pub fn reference_type(tree: &TypedSyntaxTree, index: usize) -> Option<(usize, usize)> {
 	match node(tree, ungrouped(tree, index)) {
@@ -1967,9 +2022,7 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 fn later_construct(node: &Node) -> Option<Later> {
 	Some(match node {
 		Node::For { .. } => later("a parallel `for`", 7),
-		Node::InRelation { .. } | Node::Relation { .. } | Node::Link { .. } => {
-			later("a relation", 7)
-		}
+		Node::Link { .. } => later("a link", 7),
 		_ => return None,
 	})
 }

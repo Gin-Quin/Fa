@@ -57,8 +57,19 @@ pub struct Iteration {
 	pub(crate) root: LocalId,
 	paths: Vec<FieldPath>,
 	length: Side,
-	/// Each name and the full path from the original collection.
-	bindings: Vec<(LocalId, Vec<FieldPath>)>,
+	/// Each name, with the root and the full paths of the item. The items that links give are in
+	/// another collection.
+	bindings: Vec<(LocalId, LocalId, Vec<FieldPath>)>,
+}
+
+impl Iteration {
+	/// The names of the items that a value gives, with their only path.
+	pub(crate) fn items(&self, value: LocalId) -> impl Iterator<Item = (LocalId, &FieldPath)> {
+		(self.bindings.iter()).filter_map(move |(local, root, paths)| match paths.as_slice() {
+			[path] if *root == value => Some((*local, path)),
+			_ => None,
+		})
+	}
 }
 
 impl<'tree> Checker<'tree> {
@@ -88,7 +99,10 @@ impl<'tree> Checker<'tree> {
 		if let Some(range) = syntax::range(self.tree, iterable) {
 			return self.range_count(body, source, range);
 		}
-		let read = |checker: &mut Self| checker.value(body, iterable, Wants::Value);
+		let read = |checker: &mut Self| {
+			checker.reads_side = Some(checker.span(iterable));
+			checker.value(body, iterable, Wants::Value)
+		};
 		let value = match self.chain_or(iterable, read) {
 			Ok(chain) => return self.chain_count(body, source, chain),
 			Err(value) => value?,
@@ -96,6 +110,9 @@ impl<'tree> Checker<'tree> {
 		self.check_borrowed_input(body, &value);
 		if !value.effects.completes {
 			return Some(Source::Leaves(Box::new(value)));
+		}
+		if value.side.is_some() {
+			return self.chain_count(body, source, Chain::linked(value));
 		}
 		match value.value_type() {
 			other if self.is_range(other) => self.stored_count(body, source, value),
@@ -434,7 +451,6 @@ impl<'tree> Checker<'tree> {
 			for path in &mut paths {
 				body.facts.references.date(path);
 			}
-			debug_assert_eq!(root, iteration.root);
 			let owner = body.local(root).map(|state| state.kind);
 			let state = &mut body.locals[local.0 as usize];
 			state.item_of = Some(root);
@@ -445,7 +461,7 @@ impl<'tree> Checker<'tree> {
 			{
 				state.kind = kind;
 			}
-			iteration.bindings.push((*local, paths));
+			iteration.bindings.push((*local, root, paths));
 		}
 	}
 
@@ -652,12 +668,9 @@ impl<'tree> Checker<'tree> {
 				self.record_change(body, named, suffix, &change, span)?;
 			}
 			self.change_references(body, local, root, &path, span, &change);
-			for iteration in body
-				.iterations
-				.iter()
-				.filter(|iteration| root == iteration.root)
-			{
-				for (item, bound) in &iteration.bindings {
+			for iteration in &body.iterations {
+				let bindings = iteration.bindings.iter();
+				for (item, _, bound) in bindings.filter(|(_, from, _)| *from == root) {
 					let ty = body.local(*item)?.value_type;
 					let keeps =
 						matches!(change, Change::Payload) && matches!(ty, Some(Type::Union(_)));
@@ -786,12 +799,14 @@ impl Body<'_> {
 				.expect("reference binding");
 		}
 		for iteration in &self.iterations {
-			if let Some((_, prefix)) = iteration.bindings.iter().find(|(item, _)| *item == local) {
+			if let Some((_, root, prefix)) =
+				iteration.bindings.iter().find(|(item, ..)| *item == local)
+			{
 				let mut full = prefix.clone();
 				for item in &mut full {
 					item.extend_from_slice(path);
 				}
-				return (iteration.root, full);
+				return (*root, full);
 			}
 		}
 		(local, vec![path.to_vec()])

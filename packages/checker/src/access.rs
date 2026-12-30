@@ -12,6 +12,7 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::contracts::Moments;
+use crate::relations::is_links_name;
 use crate::scopes::Body;
 use crate::values::Value;
 
@@ -31,6 +32,7 @@ mod returns;
 mod taken;
 mod views;
 
+pub(crate) use calls::Changed;
 pub(crate) use captures::{Captures, Write};
 pub(crate) use indices::{IndexFacts, before};
 pub(crate) use overlap::{Code, Exclusive};
@@ -52,6 +54,9 @@ pub(crate) struct Access {
 	taken: Vec<usize>,
 }
 
+/// A place as a signature names it.
+pub(crate) type EffectPath = (Root, Vec<Step>);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Effect {
 	declared: Type,
@@ -61,7 +66,7 @@ struct Effect {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Root {
+pub(crate) enum Root {
 	Requirement(Type),
 	Parameter(usize),
 	Module(Name),
@@ -71,7 +76,7 @@ enum Root {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Step {
+pub(crate) enum Step {
 	Field(String),
 	Count,
 	Capacity,
@@ -79,7 +84,7 @@ enum Step {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Selection {
+pub(crate) enum Selection {
 	One(Term),
 	Range {
 		start: Option<Term>,
@@ -89,13 +94,13 @@ enum Selection {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Term {
+pub(crate) struct Term {
 	base: Base,
 	offset: Integer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Base {
+pub(crate) enum Base {
 	Zero,
 	Parameter(usize),
 	Count(usize),
@@ -377,20 +382,23 @@ impl Access {
 	/// Whether a declared change can reach this parameter, by its own name or
 	/// through the collection that owns it.
 	fn may_change(&self, types: &Types, position: usize) -> bool {
-		let owner = self
-			.dependent(position)
-			.filter(|dependent| dependent.changes_with_owner(types))
-			.map(|dependent| dependent.owner);
-		self.changes
-			.iter()
-			.any(|change| match (change.root, owner) {
+		let dependent = self.dependent(position);
+		self.changes.iter().any(|change| {
+			// The links of an element are beside its collection.
+			let is_link =
+				matches!(change.path.last(), Some(Step::Field(name)) if is_links_name(name));
+			let owner = dependent
+				.filter(|dependent| is_link || dependent.changes_with_owner(types))
+				.map(|dependent| dependent.owner);
+			match (change.root, owner) {
 				(Root::Parameter(changed), Some(checked::Owner::Parameter(owner))) => {
 					changed == position || changed == owner
 				}
 				(Root::Parameter(changed), _) => changed == position,
 				(Root::Module(_), Some(checked::Owner::Module(_))) => true,
 				_ => false,
-			})
+			}
+		})
 	}
 
 	pub(crate) fn mutates(&self, position: usize) -> bool {

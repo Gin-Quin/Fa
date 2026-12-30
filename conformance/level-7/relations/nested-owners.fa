@@ -1,0 +1,47 @@
+-- Each owner has its own links, wherever it is stored.
+type Town = {
+	name: String
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+	}
+}
+mutable towns: Array<Town> = [{ name = "A" }, { name = "B" }]
+for town, index in towns {
+	use ana = town.people.add({ name = "Ana{index}" })
+	use bao = town.people.add({ name = "Bao{index}", bestFriend = ana })
+	ana.bestFriend = bao
+}
+for town in towns {
+	for person in town.people {
+		console.log(
+			"{town.name} {person.name} {person.bestFriend?.name ?? "-"} {person.bestFriendOf.size}"
+		)
+	}
+}
+mutable byName: Map<String, Town> = []
+function fill = (town: Town): Integer mutates town => {
+	use one = town.people.add({ name = "One" })
+	one.bestFriend = one
+	use two = town.people.add({ name = "Two", bestFriend = one })
+	town.people.delete(two)
+	use three = town.people.add({ name = "Three" })
+	console.log("{three.bestFriend is none} {one.bestFriendOf.size}")
+	town.people.size
+}
+console.log("{fill(towns[1])}")
+towns.push({ name = "C" })
+for town in towns {
+	console.log(town.people.map((person) => "{person.name}>{person.bestFriend?.name ?? "-"}"))
+}
+-- prints: A Ana0 Bao0 1
+-- prints: A Bao0 Ana0 1
+-- prints: B Ana1 Bao1 1
+-- prints: B Bao1 Ana1 1
+-- prints: true 1
+-- prints: 4
+-- prints: ["Ana0>Bao0", "Bao0>Ana0"]
+-- prints: ["Ana1>Bao1", "Bao1>Ana1", "One>One", "Three>-"]
+-- prints: []

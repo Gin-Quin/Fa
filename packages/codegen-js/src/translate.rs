@@ -1030,7 +1030,7 @@ impl<'program> Translator<'program> {
 		if operator == BinaryOperator::SlotOf {
 			let item = right.place().expect("validated item").clone();
 			return represent(
-				Expression::SlotOf(item),
+				Expression::SlotOf(Box::new(self.operand(left)), item),
 				&Type::Integer(Range::INT53),
 				wide(target),
 			);

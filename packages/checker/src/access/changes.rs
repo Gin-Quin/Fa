@@ -227,8 +227,12 @@ impl<'tree> Checker<'tree> {
 				|| (removed.and_then(|effect| effect.count()))
 					.is_some_and(|count| count.covers(&actual))
 			{
-				if let Some((_, used)) = body.access.declarations.get_mut(index) {
-					*used = true;
+				if let Some(&(written, _)) = body.access.declarations.get(index) {
+					// The effects that a declaration implies stand for it.
+					let implied = body.access.declarations.iter_mut();
+					implied
+						.filter(|(span, _)| *span == written)
+						.for_each(|one| one.1 = true);
 				}
 				covered = true;
 			}

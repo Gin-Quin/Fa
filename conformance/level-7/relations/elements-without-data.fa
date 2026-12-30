@@ -1,0 +1,33 @@
+-- Elements that hold nothing still have their own links.
+type Graph = {
+	nodes: Pool<Node> = []
+	type Node = {
+		next: (Node in nodes)?
+		previous: Pool<nodes->next>
+	}
+}
+function count = (graph: Graph, node: Graph.Node in graph.nodes): Integer => node.previous.size
+function join = (
+	graph: Graph
+	from: Graph.Node in graph.nodes
+	to: Graph.Node in graph.nodes
+): Void mutates from.next => {
+	from.next = to
+}
+mutable graph: Graph = {}
+use a = graph.nodes.add({})
+use b = graph.nodes.add({})
+use c = graph.nodes.add({})
+join(graph, a, c)
+join(graph, b, c)
+console.log("{count(graph, a)} {count(graph, b)} {count(graph, c)}")
+for node in graph.nodes {
+	console.log("{count(graph, node)}")
+}
+graph.nodes.delete(b)
+console.log("{count(graph, c)}")
+-- prints: 0 0 2
+-- prints: 0
+-- prints: 0
+-- prints: 2
+-- prints: 1

@@ -1,0 +1,17 @@
+-- The item of a loop in a function is not the reference of the same name outside.
+type Person = { name: String }
+state people: Pool<Person> = []
+
+function countNamed = (names: Array<String>, wanted: String): Integer => {
+	mutable count = 0
+	for person in names {
+		if person == wanted { count += 1 }
+	}
+	count
+}
+
+use person = people.add({ name = "Ana" })
+await Task.yield()
+person.name = "Bao"
+console.log(countNamed([person.name, "Bao", "Ana"], "Bao"))
+-- prints: 2

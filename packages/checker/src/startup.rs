@@ -153,14 +153,18 @@ impl<'tree> Checker<'tree> {
 		ModuleId(self.globals.modules.len() as u32 - 1)
 	}
 
-	/// A `state` value of the modules that no code names, empty at first. It stands beside the
-	/// declaration that it serves.
-	pub(crate) fn hidden_state(&mut self, beside: Name, ty: Type) -> Option<Name> {
+	/// A value of the modules that no code names, empty at first. It stands beside the declaration
+	/// that it serves.
+	pub(crate) fn hidden_value(&mut self, beside: Name, kind: LocalKind, ty: Type) -> Option<Name> {
 		let name = Name::new(beside.start as usize, beside.start as usize);
 		let identity = identity((self.name_identity(beside), "hidden"));
-		self.globals.register(name, 0, LocalKind::State, false);
-		let empty = Value::new(ExpressionKind::Array(Vec::new()), ty, beside.span());
-		let checked = checked_body(Body::new(ReturnRule::Initializer), empty.into_block().block)?;
+		self.globals.register(name, 0, kind, false);
+		let mut body = Body::new(ReturnRule::Initializer);
+		let empty = match ty {
+			Type::Object(_) => self.empty_object(&mut body, ty, beside.span())?,
+			_ => Value::new(ExpressionKind::Array(Vec::new()), ty, beside.span()),
+		};
+		let checked = checked_body(body, empty.into_block().block)?;
 		let init = self.producing(identity, |checker| {
 			checker.once(None, |checker| {
 				let id = checker.generated_function("init", beside.span(), 0, ty, checked);
@@ -246,6 +250,28 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		Some(name)
+	}
+
+	/// Whether the name declares a value that the modules store.
+	pub(crate) fn is_stored(&self, name: Name) -> bool {
+		self.globals.values.contains_key(&name)
+	}
+
+	pub(crate) fn stored_kind(&self, name: Name) -> Option<LocalKind> {
+		Some(self.globals.values.get(&name)?.kind)
+	}
+
+	/// The type of a stored value, without its initializer when the declaration says it.
+	pub(crate) fn stored_type(&mut self, name: Name) -> Option<Type> {
+		let index = self.globals.values.get(&name)?.index;
+		if let View::Declaration {
+			type_expression: Some(written),
+			..
+		} = syntax::view(self.tree, index)
+		{
+			return self.in_declaration(name, |checker| checker.written_type(written, false));
+		}
+		Some(self.initializer(name)?.ty)
 	}
 
 	pub(crate) fn reactive_named(&self, body: &Body, text: &str) -> Option<Name> {

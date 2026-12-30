@@ -12,6 +12,7 @@ use crate::codes;
 use crate::field_facts::FieldChange;
 use crate::iteration::place;
 use crate::references::Change;
+use crate::relations::slot_of;
 use crate::scopes::Body;
 use crate::table_methods::table_put;
 use crate::values::{Effects, Value, Wants};
@@ -56,6 +57,10 @@ impl<'tree> Checker<'tree> {
 		}
 		let parameters = [("value", item)];
 		let positions = self.positions("add", span, arguments, &parameters, |_| false)?;
+		let given = match positions.as_slice() {
+			&[(_, argument)] => self.given_sides(item, argument)?,
+			_ => Vec::new(),
+		};
 		let mut statements = Vec::new();
 		let (root, path) = if is_temporary || wants == Wants::Discard {
 			self.pool_place(body, &mut pool, "add", &mut statements)?
@@ -77,6 +82,12 @@ impl<'tree> Checker<'tree> {
 		if !effects.completes {
 			return Some(Value::stopped(statements, effects, span));
 		}
+		let place = (&pool, (root, path.as_slice()));
+		let (targets, ran) = self.given_targets(body, place, given, &mut statements)?;
+		effects = effects.then(ran);
+		if !effects.completes {
+			return Some(Value::stopped(statements, effects, span));
+		}
 		let value = values.remove(0);
 		let is_fresh = self.is_fresh(body, &value.expression) && self.holds_fresh(body, root);
 		self.check_change(body, root, &path, span, Change::RetainItems)?;
@@ -85,14 +96,26 @@ impl<'tree> Checker<'tree> {
 		}
 		self.pool_resized(body, (root, &path), &mut pool, 1);
 		effects = effects.then(Effects::effect(false, true));
-		if wants == Wants::Discard {
+		let is_discarded = wants == Wants::Discard;
+		if is_discarded && targets.is_empty() {
 			let put = self.pool_put(pool, value, span);
 			statements.push(Statement::Expression(put.expression));
 			return Some(block(statements, None, effects, span));
 		}
 		let source = body.searched(&pool)?;
-		let held = Value::new(ExpressionKind::Local(source), ty, span);
-		let slot = self.pool_put(held, value, span);
+		let mut slot = if is_discarded {
+			self.pool_put(pool.clone(), value, span)
+		} else {
+			let held = Value::new(ExpressionKind::Local(source), ty, span);
+			self.pool_put(held, value, span)
+		};
+		if !targets.is_empty() {
+			slot = held_slot(body, slot, &mut statements)?;
+			self.link_given(body, &slot, targets, &mut statements)?;
+			if is_discarded {
+				return Some(block(statements, None, effects, span));
+			}
+		}
 		let slot = block(statements, Some(slot), effects, span);
 		let mut element = pool.indexed(Some(IndexInput::Within(source)), slot, item, span);
 		element.index_facts(body.facts.references.added());
@@ -131,16 +154,21 @@ impl<'tree> Checker<'tree> {
 		{
 			return self.no_element(element_span);
 		}
-		self.check_own_element(body, (element, &[]), element_span)?;
+		let item = self.types.collection_item(pool.value_type())?;
+		// The engines find an object again from its place alone.
+		if !matches!(item, Type::Object(_)) {
+			self.check_own_element(body, (element, &[]), element_span)?;
+		}
+		let linked = self.linked_by(body, (root, &path), (pool.value_type(), span))?;
 		self.check_change(body, element, &[], span, Change::Element)?;
 		self.pool_resized(body, (root, &path), &mut pool, -1);
-		let item = self.types.collection_item(pool.value_type())?;
 		let designated = Value::new(ExpressionKind::Local(element), item, element_span);
-		let slot = ExpressionKind::Slot {
-			pool: Box::new(pool.expression.clone()),
-			element: Box::new(designated.expression),
-		};
-		let slot = Value::new(slot, Type::Integer(self.integer()), span);
+		let integer = Type::Integer(self.integer());
+		let mut slot = slot_of(pool.clone(), designated, integer, span);
+		if !linked.is_empty() {
+			slot = held_slot(body, slot, &mut statements)?;
+			self.end_links(body, &linked, &slot, &mut statements)?;
+		}
 		let (change, result) = match name {
 			"take" => (ArrayChange::Take, item),
 			_ => (ArrayChange::Delete, Type::Void),
@@ -164,7 +192,7 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// Whether the local designates whole elements of a pool.
-	fn names_element(&self, body: &Body, local: LocalId) -> bool {
+	pub(crate) fn names_element(&self, body: &Body, local: LocalId) -> bool {
 		let (_, paths) = body.expand_paths(&self.types, local, &[]);
 		(paths.iter()).all(|path| matches!(path.last(), Some(PathStep::Index(..))))
 	}
@@ -221,4 +249,13 @@ fn block(
 		result: result.map(|value| Box::new(value.expression)),
 	};
 	Value::new(ExpressionKind::Sequence(block), ty, span).with(None, effects)
+}
+
+/// Computes a slot once, for the calls that need it.
+fn held_slot(body: &mut Body, slot: Value, statements: &mut Vec<Statement>) -> Option<Value> {
+	let (ty, span) = (slot.value_type(), slot.span());
+	let local = body.temporary(span, ty)?;
+	let value = slot.expression;
+	statements.push(Statement::Declare { local, value });
+	Some(Value::new(ExpressionKind::Local(local), ty, span))
 }

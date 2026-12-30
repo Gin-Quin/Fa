@@ -1,0 +1,27 @@
+-- The field of the owner that names an element, and another name of the collection.
+type Bag = {
+	#items: Pool<Item> = []
+	first: (Item in #items)?
+	type Item = { label: String }
+	function fill = (self): Void mutates self => {
+		self.#items.add({ label = "a" })
+		self.first = self.#items.add({ label = "b" })
+	}
+	function clearAll = (self): Void mutates self.#items => {
+		use items = self.#items
+		items.clear()
+	}
+}
+mutable bag: Bag = {}
+bag.fill()
+console.log(bag.first?.label ?? "none")
+mutable other = copy bag
+bag.clearAll()
+console.log(bag.first?.label ?? "none", other.first?.label ?? "none")
+other.first = none
+console.log(other.first?.label ?? "none")
+console.log("{bag == other}")
+-- prints: b
+-- prints: none b
+-- prints: none
+-- prints: true

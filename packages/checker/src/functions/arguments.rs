@@ -1035,6 +1035,47 @@ impl<'tree> Checker<'tree> {
 		self.returned_call(body, &access, call)
 	}
 
+	/// Calls a method that the library declares for the compiler. The code around the call gives the
+	/// place of its receiver.
+	pub(crate) fn written_call(
+		&mut self,
+		body: &mut Body<'tree>,
+		receiver: Value,
+		method: &str,
+		arguments: Vec<Value>,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let function = self.method_id(receiver.value_type(), method)?;
+		self.record_call(function, span)?;
+		let entry = &self.functions[function.0 as usize];
+		let parameters = (entry.parameters().iter())
+			.map(|parameter| Some((parameter.parameter_name(), parameter.value_type?)))
+			.collect::<Option<Vec<_>>>()?;
+		let mut statements = Vec::new();
+		let mut effects = Effects::NONE;
+		let mut locals = vec![Some(self.borrow_argument(
+			body,
+			receiver,
+			&mut statements,
+		)?)];
+		for (value, &(_, ty)) in arguments.into_iter().zip(&parameters[1..]) {
+			effects = effects.then(value.effects);
+			locals.push(Some(self.bind_argument(
+				body,
+				ty,
+				value,
+				&mut statements,
+			)?));
+		}
+		let supplied = Supplied {
+			gathered: None,
+			locals,
+			statements,
+			effects,
+		};
+		self.complete_call(body, function, span, &parameters, supplied)
+	}
+
 	/// A fact can name the alternative of a bound argument, but its parameter receives the
 	/// layout of the whole union.
 	pub(crate) fn whole_argument(

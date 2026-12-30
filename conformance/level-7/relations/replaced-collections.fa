@@ -1,0 +1,55 @@
+-- The elements of a new collection have no links.
+type Town = {
+	name: String = "town"
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+	}
+}
+type Item = {
+	label: String
+	next: (Item in items)?
+	previous: (items->next)?
+}
+function describe = (town: Town): String => {
+	return town.people
+		.map(
+			(person) => "{person.name}:{person.bestFriend?.name ?? "-"}:{person.bestFriendOf.size}"
+		)
+		.join(" ")
+}
+mutable items: Pool<Item> = []
+mutable town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+use bao = town.people.add({ name = "Bao", bestFriend = ana })
+ana.bestFriend = bao
+console.log(describe(town))
+mutable other = copy town
+town.people = copy other.people
+console.log(describe(town))
+console.log(describe(other))
+use first = other.people.find((person) => person.name == "Ana")
+if first is not none {
+	first.bestFriend = none
+}
+console.log(describe(other))
+other .= { people = [], name = "empty" }
+use dan = other.people.add({ name = "Dan" })
+dan.bestFriend = dan
+console.log(describe(other))
+use one = items.add({ label = "one" })
+use two = items.add({ label = "two" })
+one.next = two
+console.log("{two.previous?.label ?? "-"}")
+items = []
+use three = items.add({ label = "three" })
+console.log("{three.previous?.label ?? "-"} {three.next?.label ?? "-"}")
+-- prints: Ana:Bao:1 Bao:Ana:1
+-- prints: Ana:-:0 Bao:-:0
+-- prints: Ana:Bao:1 Bao:Ana:1
+-- prints: Ana:-:1 Bao:Ana:0
+-- prints: Dan:Dan:1
+-- prints: one
+-- prints: - -

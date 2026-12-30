@@ -1,0 +1,47 @@
+-- A block follows the sides of the elements that it reads in a loop.
+state town: Town = {}
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		friends: Pool<Person in people>
+		friendOf: Pool<in people->friends>
+		mentor: (Person in people)?
+		mentee: (people->mentor)?
+	}
+}
+use ana = town.people.add({ name = "Ana" })
+use bao = town.people.add({ name = "Bao" })
+use cleo = town.people.add({ name = "Cleo" })
+watch {
+	for person in town.people {
+		if person.name == "Ana" {
+			mutable names = ""
+			for friend in person.friendOf {
+				names += friend.name
+			}
+			console.log("Ana is liked by {names} and mentored by {person.mentor?.name ?? "-"}")
+		}
+	}
+}
+bao.friends.add(ana)
+await Task.yield()
+bao.friends.add(cleo)
+await Task.yield()
+use anna = town.people.find((person) => person.name == "Ana")
+use third = town.people.find((person) => person.name == "Cleo")
+if anna is not none and third is not none {
+	anna.mentor = third
+}
+await Task.yield()
+use other = town.people.find((person) => person.name == "Cleo")
+if other is not none {
+	town.people.delete(other)
+}
+await Task.yield()
+town.people = []
+await Task.yield()
+-- prints: Ana is liked by  and mentored by -
+-- prints: Ana is liked by Bao and mentored by -
+-- prints: Ana is liked by Bao and mentored by Cleo
+-- prints: Ana is liked by Bao and mentored by -

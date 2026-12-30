@@ -21,6 +21,10 @@ use crate::values::{Effects, Value, Wants};
 pub(crate) struct Chain {
 	pub source: Value,
 	pub items: Items,
+	/// The collection of the items, as the code names it.
+	elements: Value,
+	/// Whether the source has the slots of the items, in the pool of the elements.
+	is_linked: bool,
 	steps: Vec<Step>,
 }
 
@@ -72,6 +76,8 @@ impl StepKind {
 /// The steps once their arguments have run, in the order written.
 pub(crate) struct Stages {
 	column: Option<usize>,
+	pub elements: Value,
+	pub is_linked: bool,
 	stages: Vec<Stage>,
 	callbacks: Vec<Value>,
 	/// The type of the items that the chain gives.
@@ -99,10 +105,36 @@ impl Chain {
 
 	pub fn over(source: Value, items: Items) -> Self {
 		Self {
+			elements: source.clone(),
 			source,
 			items,
+			is_linked: false,
 			steps: Vec::new(),
 		}
+	}
+
+	/// The elements that the side of a relation gives.
+	pub fn linked(mut side: Value) -> Self {
+		match side.side.take() {
+			Some(many) => Self {
+				is_linked: true,
+				..Self::held(side, many.items.clone())
+			},
+			None => Self::entries(side),
+		}
+	}
+
+	/// The items of a collection that the code around already holds in `source`.
+	pub fn held(source: Value, elements: Value) -> Self {
+		Self {
+			elements,
+			..Self::entries(source)
+		}
+	}
+
+	/// The type of the collection that the code sees.
+	pub fn collection_type(&self) -> Type {
+		self.elements.value_type()
 	}
 
 	fn makes_items(&self) -> bool {
@@ -199,10 +231,9 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		operation: impl FnOnce(&mut Self, &mut Body<'tree>, Value, &Stages) -> Option<Value>,
 	) -> Option<Value> {
-		let ty = chain.source.value_type();
-		let item = self.items_of(ty, chain.items)?;
+		let item = self.items_of(chain.collection_type(), chain.items)?;
 		let mut source = chain.source.clone();
-		if is_kept && !chain.makes_items() {
+		if is_kept && !chain.is_linked && !chain.makes_items() {
 			source = source.giving_items(&self.types, item);
 		}
 		self.held_operand(body, source, span, later, |checker, body, local| {
@@ -244,6 +275,7 @@ impl<'tree> Checker<'tree> {
 		chain: Chain,
 		statements: &mut Vec<Statement>,
 	) -> Option<(Stages, Effects)> {
+		let item = self.items_of(chain.collection_type(), chain.items)?;
 		let mut stages = Stages {
 			column: match chain.items {
 				Items::Column(field) => Some(field),
@@ -251,7 +283,9 @@ impl<'tree> Checker<'tree> {
 			},
 			stages: Vec::new(),
 			callbacks: Vec::new(),
-			item: self.items_of(source.value_type(), chain.items)?,
+			elements: chain.elements,
+			is_linked: chain.is_linked,
+			item,
 			is_tried: false,
 			is_made: false,
 		};
@@ -268,7 +302,10 @@ impl<'tree> Checker<'tree> {
 					let argument =
 						self.single_argument(name, step.span, &step.arguments, "callback")?;
 					let result = (step.kind == StepKind::Filter).then_some(Type::Boolean);
-					let usage = CallbackUse::borrowing(vec![stages.item], result);
+					let usage = CallbackUse {
+						elements: (!stages.is_made).then_some((&stages.elements, 0)),
+						..CallbackUse::borrowing(vec![stages.item], result)
+					};
 					self.callback(body, Some(source), argument, usage)?
 				}
 			};
@@ -353,7 +390,17 @@ impl<'tree> Checker<'tree> {
 		stages: &Stages,
 		item: Value,
 	) -> Option<(Vec<Statement>, Value)> {
+		let mut statements = Vec::new();
 		let mut item = match stages.column {
+			None if stages.is_linked => {
+				let pool = &stages.elements;
+				let span = item.span();
+				let slot = body.temporary(span, item.value_type())?;
+				let ty = self.types.collection_item(pool.value_type())?;
+				let index = Value::new(ExpressionKind::Local(slot), item.value_type(), span);
+				statements.push(initialize(self, body, slot, item, None).0);
+				pool.clone().indexed(None, index, ty, span)
+			}
 			Some(field) => {
 				let Type::Object(entry) = item.value_type() else {
 					unreachable!("the entry of a map")
@@ -364,7 +411,6 @@ impl<'tree> Checker<'tree> {
 			None => item,
 		};
 		// A full chain ends before it reads another item, or runs a function for it.
-		let mut statements = Vec::new();
 		let integer = Type::Integer(self.integer());
 		for stage in &stages.stages {
 			if stage.kind == StepKind::FirstValues {
@@ -394,7 +440,7 @@ impl<'tree> Checker<'tree> {
 				continue;
 			}
 			let function = self.local_value(body, stage.local, span)?;
-			let arguments = vec![item.clone()];
+			let arguments = self.with_slots(&function, vec![item.clone()]);
 			let call = function.invoke_callback(arguments, stage.count, stage.result, span);
 			if stage.kind == StepKind::Map {
 				let local = body.temporary(span, stage.result)?;

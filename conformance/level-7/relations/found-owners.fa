@@ -1,0 +1,79 @@
+-- The code reaches the owner of a relation in many ways. The links are those of this owner.
+type Town = {
+	name: String
+	people: Pool<Person> = []
+	chief: (Person in people)?
+	type Person = {
+		name: String
+		friend: (Person in people)?
+		friendOf: Pool<people->friend>
+	}
+}
+type Place = Union { Empty, Built = { town: Town } }
+
+function build = (name: String): Town => {
+	mutable town: Town = { name }
+	use first = town.people.add({ name = "{name}1" })
+	town.people.add({ name = "{name}2", friend = first })
+	town.chief = first
+	town
+}
+
+function links = (town: Town): Array<String> => {
+	town.people.map((person) => "{person.name}>{person.friend?.name ?? "-"}")
+}
+
+mutable towns: Array<Town> = [build("a"), build("b")]
+mutable byName: Map<String, Town> = [("c", build("c"))]
+mutable places: Pool<Town> = [build("d")]
+mutable maybe: { town: Town? } = { town = build("e") }
+
+use found = towns.find((town) => town.name == "b")
+if found is not none {
+	use second = found.people.find((person) => person.name == "b2")
+	if second is not none {
+		second.friend = second
+	}
+	console.log(links(found), found.people.map((person) => person.friendOf.size))
+}
+
+use third = byName.get("c")
+if third is not none {
+	third.people.deleteWhere((person) => person.friendOf.size > 0)
+	console.log(links(third), third.chief is none)
+}
+
+use fourth = places.add(build("f"))
+fourth.people.clear()
+for place in places {
+	console.log(place.name, place.people.map((person) => person.friend?.name ?? "-"))
+}
+
+if maybe.town is not none {
+	console.log(maybe.town.people.map((person) => person.friendOf.size))
+	maybe.town.people.clear()
+	console.log(maybe.town.chief is none)
+}
+
+let built: Place = Place.Built { town = build("g") }
+when built is {
+	Place.Built as { town } => console.log(links(town))
+	Place.Empty => console.log("empty")
+}
+
+mutable index = 0
+use town = towns[index]
+use person = town.people.add({ name = "a3" })
+index = 1
+person.friend = person
+console.log(links(towns[0]), links(towns[1]))
+console.log(build("h").chief?.name ?? "-")
+-- prints: ["b1>-", "b2>b2"] [0, 1]
+-- prints: ["c2>-"] true
+-- prints: d ["-", "d1"]
+-- prints: f []
+-- prints: [1, 0]
+-- prints: true
+-- prints: ["g1>-", "g2>g1"]
+-- prints: ["a1>-", "a2>a1", "a3>a3"] ["b1>-", "b2>b2"]
+-- prints: h1

@@ -1,0 +1,47 @@
+-- Paths that go through several links.
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		mother: (Person in people)?
+		children: Pool<people->mother>
+	}
+}
+mutable town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+use bao = town.people.add({ name = "Bao", mother = ana })
+use cleo = town.people.add({ name = "Cleo", mother = bao })
+console.log("{cleo.mother?.mother?.name ?? "-"} {ana.mother?.mother?.name ?? "-"}")
+console.log("{ana.children.includes(bao)} {ana.children.includes(ana)}")
+console.log("{ana.children.find((child) => child.name == "Bao")?.children.size ?? 0}")
+use mother = cleo.mother
+if mother is not none {
+	mother.name = "Bea"
+	mother.mother = none
+}
+console.log("{bao.name} {ana.children.size}")
+use found = town.people.find((person) => person.name == "Cleo")
+if found is not none {
+	use its = found.mother
+	if its is not none {
+		console.log("{its.name}")
+	}
+}
+when cleo.mother is {
+	none => console.log("none")
+	Town.Person => console.log("some")
+}
+function show = (town: Town): String =>
+	town.people.find((person) => person.name == "Cleo")?.mother?.name ?? "-"
+console.log(show(town))
+console.log(cleo)
+console.log("{town}")
+-- prints: Ana -
+-- prints: true false
+-- prints: 1
+-- prints: Bea 0
+-- prints: Bea
+-- prints: some
+-- prints: Bea
+-- prints: { name = "Cleo" }
+-- prints: { people = [{ name = "Ana" }, { name = "Bea" }, { name = "Cleo" }] }

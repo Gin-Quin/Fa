@@ -1,0 +1,12 @@
+type Person = {
+	name: String
+	bestFriend: (Person in people)?
+	bestFriendOf: Pool<people->bestFriend>
+}
+mutable people: Pool<Person> = []
+function join = (name: String, friend: Person in people) mutates people.size => {
+	people.add({ name, bestFriend = friend }) -- error: EFF003
+}
+function befriend = (person: Person in people, friend: Person in people) mutates person.name => {
+	person.bestFriend = friend -- error: EFF003
+}

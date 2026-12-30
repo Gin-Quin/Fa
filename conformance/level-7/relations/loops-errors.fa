@@ -1,0 +1,18 @@
+type Person = {
+	name: String
+	friends: Pool<Person in people>
+	friendOf: Pool<in people->friends>
+}
+mutable people: Pool<Person> = []
+use ana = people.add({ name = "Ana" })
+use bao = people.add({ name = "Bao" })
+ana.friends.add(bao)
+for friend in ana.friends {
+	people.add({ name = "Dan" })
+}
+for friend in ana.friends {
+	ana.friends.delete(friend) -- error: E-LOOP-4
+}
+for friend in ana.friends {
+	people.delete(friend) -- error: E-LOOP-4
+}

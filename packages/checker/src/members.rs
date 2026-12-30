@@ -189,7 +189,7 @@ impl<'tree> Checker<'tree> {
 			(None, _) => self.receiver(body, receiver, span),
 		};
 		let held = match &receiver {
-			Some(Receiver::Value(value)) => Some(value.expression.clone()),
+			Some(Receiver::Value(value)) if value.side.is_none() => Some(value.expression.clone()),
 			_ => None,
 		};
 		self.after_arguments(body, &held, |checker, body| {
@@ -238,6 +238,16 @@ impl<'tree> Checker<'tree> {
 					return Some(value.as_ref().clone().at(span));
 				}
 				self.check_borrowed_input(body, value);
+				if value.side.is_some() {
+					self.no_generic_arguments(explicit, span)?;
+					if self.text(*name) == "values" {
+						self.argument_count("values", span, arguments, std::iter::empty())?;
+						self.give_chain(Chain::linked(value.as_ref().clone()), is_read, span);
+						return None;
+					}
+					let value = value.as_ref().clone();
+					return self.side_method(body, value, *name, arguments, span);
+				}
 				if let Some(method) = self.value_method(value.value_type(), self.text(*name)) {
 					let function = method.function(self, body, call)?;
 					return self.user_call(
@@ -617,10 +627,11 @@ impl<'tree> Checker<'tree> {
 		operands: &[usize],
 		span: SourceSpan,
 	) -> Option<Receiver> {
-		if let &[first] = operands
-			&& let Some(value_type) = self.builtin_type(body, first)
-		{
-			return Some(Receiver::Type(value_type));
+		if let &[first] = operands {
+			if let Some(value_type) = self.builtin_type(body, first) {
+				return Some(Receiver::Type(value_type));
+			}
+			self.reads_side = Some(self.span(first));
 		}
 		let end = self.span(*operands.last()?).end;
 		let value = self.access(body, operands, SourceSpan::new(span.start, end))?;

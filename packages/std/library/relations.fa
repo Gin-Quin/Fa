@@ -1,0 +1,262 @@
+---
+The links of the relations, by slot. The compiler keeps one of these values beside the collections of
+each relation, and writes the calls. A `Link` of -1 means that there is none. An array grows when the
+first link reaches a slot, so a pool can grow without its relations.
+---
+
+type Slot = Integer<min = 0>
+type Link = Integer<min = -1>
+type Links = GrowingArray<Link>
+-- The list of a slot is one place further: the first one stays empty, for the slots without a list.
+type Lists = GrowingArray<Array<Slot>>
+
+function linkAt = (links: Links, slot: Slot): Link => links.get(slot) ?? -1
+
+function setLink = (links: Links, slot: Slot, link: Link) mutates links[..], links.length => {
+	if link < 0 and links.length <= slot { return }
+	while links.length <= slot { links.push(-1) }
+	links[slot] = link
+}
+
+-- The place of the list of a slot.
+function listAt = (lists: Lists, slot: Slot): Slot => {
+	if lists.get(slot + 1) is none { 0 } else { slot + 1 }
+}
+
+function itemAt = (lists: Lists, slot: Slot, place: Slot): Link => {
+	lists.get(slot + 1)?.get(place) ?? -1
+}
+
+function setItem = (lists: Lists, slot: Slot, place: Slot, item: Slot) mutates lists[..] => {
+	use list = lists.get(slot + 1)
+	if list is not none and place < list.length { list[place] = item }
+}
+
+-- Gives the place of the item in the list.
+function addTo = (lists: Lists, slot: Slot, item: Slot): Slot mutates lists[..], lists.length => {
+	while lists.length <= slot + 1 { lists.push([]) }
+	use list = lists.get(slot + 1)
+	if list is none { return 0 }
+	list.push(item)
+	list.length - 1
+}
+
+function placeIn = (list: Array<Slot>, item: Slot): Link => {
+	for other, place in list {
+		if other == item { return place }
+	}
+	-1
+}
+
+-- The last item takes the place of the one removed.
+function removeFrom = (lists: Lists, slot: Slot, place: Slot) mutates lists[..] => {
+	use list = lists.get(slot + 1)
+	if list is none { return }
+	let last = list.pop()
+	if last is not none and place < list.length { list[place] = last }
+}
+
+-- Many holders can have the same target.
+type OneToMany = {
+	targets: Links = []
+	holders: Lists = [[]]
+	-- The place of each holder in the list of its target.
+	places: Links = []
+
+	function clear = (self) mutates self => {
+		self.targets = []
+		self.holders = [[]]
+		self.places = []
+	}
+
+	function targetOf = (self, holder: Slot): Link => linkAt(self.targets, holder)
+	function holdersAt = (self, target: Slot): Slot => listAt(self.holders, target)
+	function includes = (self, holder: Slot, target: Slot): Boolean => self.targetOf(holder) == target
+
+	function link = (self, holder: Slot, target: Link) mutates self => {
+		self.removeHolder(holder)
+		if target >= 0 {
+			setLink(self.targets, holder, target)
+			setLink(self.places, holder, addTo(self.holders, target, holder))
+		}
+	}
+
+	function removeHolder = (self, holder: Slot) mutates self => {
+		let target = self.targetOf(holder)
+		let place = linkAt(self.places, holder)
+		if target < 0 or place < 0 { return }
+		setLink(self.targets, holder, -1)
+		removeFrom(self.holders, target, place)
+		let moved = itemAt(self.holders, target, place)
+		if moved >= 0 { setLink(self.places, moved, place) }
+	}
+
+	function removeTarget = (self, target: Slot) mutates self => {
+		use holders = self.holders.get(target + 1)
+		if holders is none { return }
+		for holder in holders { setLink(self.targets, holder, -1) }
+		holders.clear()
+	}
+}
+
+-- A target has one holder.
+type OneToOne = {
+	targets: Links = []
+	holders: Links = []
+
+	function clear = (self) mutates self => {
+		self.targets = []
+		self.holders = []
+	}
+
+	function targetOf = (self, holder: Slot): Link => linkAt(self.targets, holder)
+	function holderOf = (self, target: Slot): Link => linkAt(self.holders, target)
+
+	function link = (self, holder: Slot, target: Link) mutates self => {
+		self.removeHolder(holder)
+		if target >= 0 {
+			self.removeTarget(target)
+			setLink(self.targets, holder, target)
+			setLink(self.holders, target, holder)
+		}
+	}
+
+	function removeHolder = (self, holder: Slot) mutates self => {
+		let target = self.targetOf(holder)
+		if target >= 0 {
+			setLink(self.targets, holder, -1)
+			setLink(self.holders, target, -1)
+		}
+	}
+
+	function removeTarget = (self, target: Slot) mutates self => {
+		let holder = self.holderOf(target)
+		if holder >= 0 { self.removeHolder(holder) }
+	}
+}
+
+type ManyToMany = {
+	targets: Lists = [[]]
+	holders: Lists = [[]]
+	-- The place of the holder in the list of each target, and the converse.
+	targetPlaces: Lists = [[]]
+	holderPlaces: Lists = [[]]
+
+	function clear = (self) mutates self => {
+		self.targets = [[]]
+		self.holders = [[]]
+		self.targetPlaces = [[]]
+		self.holderPlaces = [[]]
+	}
+
+	function targetsAt = (self, holder: Slot): Slot => listAt(self.targets, holder)
+	function holdersAt = (self, target: Slot): Slot => listAt(self.holders, target)
+	function includes = (self, holder: Slot, target: Slot): Boolean => self.placeOf(holder, target) >= 0
+
+	-- The place of a target in the list of its holder. The shorter list gives it.
+	function placeOf = (self, holder: Slot, target: Slot): Link => {
+		use targets = self.targets.get(holder + 1)
+		use holders = self.holders.get(target + 1)
+		if targets is none or holders is none { return -1 }
+		if targets.length <= holders.length { return placeIn(targets, target) }
+		let place = placeIn(holders, holder)
+		if place < 0 { -1 } else { itemAt(self.holderPlaces, target, place) }
+	}
+
+	-- Whether the link is new.
+	function link = (self, holder: Slot, target: Slot): Boolean mutates self => {
+		if self.includes(holder, target) { return false }
+		let targetPlace = addTo(self.targets, holder, target)
+		let holderPlace = addTo(self.holders, target, holder)
+		addTo(self.targetPlaces, holder, holderPlace)
+		addTo(self.holderPlaces, target, targetPlace)
+		true
+	}
+
+	-- Whether there was a link.
+	function unlink = (self, holder: Slot, target: Slot): Boolean mutates self => {
+		let place = self.placeOf(holder, target)
+		if place < 0 { return false }
+		self.unlinkAt(holder, target, place)
+		true
+	}
+
+	function unlinkAt = (self, holder: Slot, target: Slot, targetPlace: Slot) mutates self => {
+		let holderPlace = itemAt(self.targetPlaces, holder, targetPlace)
+		if holderPlace < 0 { return }
+		removeFrom(self.targets, holder, targetPlace)
+		removeFrom(self.targetPlaces, holder, targetPlace)
+		removeFrom(self.holders, target, holderPlace)
+		removeFrom(self.holderPlaces, target, holderPlace)
+		let movedTarget = itemAt(self.targets, holder, targetPlace)
+		let itsPlace = itemAt(self.targetPlaces, holder, targetPlace)
+		if movedTarget >= 0 and itsPlace >= 0 {
+			setItem(self.holderPlaces, movedTarget, itsPlace, targetPlace)
+		}
+		let movedHolder = itemAt(self.holders, target, holderPlace)
+		let itsTargetPlace = itemAt(self.holderPlaces, target, holderPlace)
+		if movedHolder >= 0 and itsTargetPlace >= 0 {
+			setItem(self.targetPlaces, movedHolder, itsTargetPlace, holderPlace)
+		}
+	}
+
+	function removeHolder = (self, holder: Slot) mutates self => {
+		loop {
+			let target = itemAt(self.targets, holder, 0)
+			if target < 0 { break }
+			self.unlinkAt(holder, target, 0)
+		}
+	}
+
+	function removeTarget = (self, target: Slot) mutates self => {
+		loop {
+			let holder = itemAt(self.holders, target, 0)
+			let place = itemAt(self.holderPlaces, target, 0)
+			if holder < 0 or place < 0 { break }
+			self.unlinkAt(holder, target, place)
+		}
+	}
+}
+
+-- Each element has at most one partner, which has it in return.
+type Symmetric = {
+	partners: Links = []
+
+	function clear = (self) mutates self => self.partners = []
+
+	function targetOf = (self, holder: Slot): Link => linkAt(self.partners, holder)
+
+	function link = (self, holder: Slot, target: Link) mutates self => {
+		self.removeHolder(holder)
+		if target >= 0 {
+			self.removeHolder(target)
+			setLink(self.partners, holder, target)
+			setLink(self.partners, target, holder)
+		}
+	}
+
+	function removeHolder = (self, holder: Slot) mutates self => {
+		let partner = self.targetOf(holder)
+		if partner >= 0 {
+			setLink(self.partners, holder, -1)
+			setLink(self.partners, partner, -1)
+		}
+	}
+}
+
+-- The field of an owner. Its only holder is the owner itself.
+type OwnerField = {
+	target: Link = -1
+
+	function clear = (self) mutates self => self.target = -1
+
+	function targetOf = (self, _holder: Slot): Link => self.target
+
+	function link = (self, _holder: Slot, target: Link) mutates self => self.target = target
+
+	function removeTarget = (self, target: Slot) mutates self => {
+		if self.target == target { self.target = -1 }
+	}
+}
+
+export = 0

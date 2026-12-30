@@ -1,0 +1,2 @@
+use { people, write } = folder
+console.log(people.length)

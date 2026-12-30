@@ -1209,6 +1209,13 @@ fn assigned<'tree>(
 		let is_update = operator == Some(CompoundOperator::Update);
 		let mut declarations = Vec::new();
 		let place = assigned_place(checker, body, target, operator, &mut declarations);
+		if let Some(assigned) = checker.relations.assigned.take() {
+			let value = match value {
+				Given::Code(value) if operator.is_none() => Some(value),
+				_ => None,
+			};
+			return checker.assign_side(body, *assigned, value, checker.span(target));
+		}
 		if let Some(destination) = &place
 			&& let Some(variadic) = body.access.variadic
 		{
@@ -1392,16 +1399,27 @@ fn assign_value<'tree>(
 		checker.span(target),
 	);
 	let value = value?;
+	let span = checker.span(target);
 	checker.write_start(body, local, &path, value.value_type());
 	let effects = value.effects.then(AN_EFFECT);
-	Some((
-		Statement::Assign {
-			local,
-			path,
-			value: value.expression,
-		},
-		effects,
-	))
+	let mut ended = Vec::new();
+	let collection = (value.value_type(), span);
+	checker.end_all_links(body, (local, &path), collection, &mut ended)?;
+	let assign = Statement::Assign {
+		local,
+		path,
+		value: value.expression,
+	};
+	Some((with_links_ended(assign, ended, span), effects))
+}
+
+/// The elements of a collection that an assignment replaces keep no link.
+fn with_links_ended(assign: Statement, mut ended: Vec<Statement>, span: SourceSpan) -> Statement {
+	if ended.is_empty() {
+		return assign;
+	}
+	ended.insert(0, assign);
+	statement_block(ended, span)
 }
 
 /// `target .= { field = value, … }`: each value checked as in a literal of the type of the
@@ -1465,6 +1483,8 @@ fn update<'tree>(
 			let (declaration, declared) = initialize(checker, body, held, value, None);
 			statements.push(declaration);
 			effects = effects.then(declared);
+			let collection = (value_type, value_span);
+			checker.end_all_links(body, (place.local, &path), collection, &mut assignments)?;
 			assignments.push(Statement::Assign {
 				local: place.local,
 				path,

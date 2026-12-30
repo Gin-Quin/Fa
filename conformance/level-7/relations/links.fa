@@ -1,0 +1,59 @@
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+		mentor: (Person in people)?
+		mentee: (people->mentor)?
+		friends: Pool<Person in people>
+		friendOf: Pool<in people->friends>
+		spouse: (people->spouse)?
+	}
+}
+mutable town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+use bao = town.people.add({ name = "Bao" })
+use cleo = town.people.add({ name = "Cleo" })
+
+ana.bestFriend = bao
+ana.bestFriend = cleo
+console.log(bao.bestFriendOf.size)
+console.log(cleo.bestFriendOf.size)
+
+ana.friends.add(bao)
+console.log(bao.friendOf.size)
+console.log(ana.friends.add(bao))
+ana.friends.delete(bao)
+console.log(bao.friendOf.size)
+
+ana.mentor = bao
+cleo.mentor = bao
+console.log(bao.mentee?.name ?? "none")
+console.log(ana.mentor?.name ?? "none")
+
+ana.spouse = bao
+console.log(bao.spouse?.name ?? "none")
+cleo.spouse = bao
+console.log(bao.spouse?.name ?? "none")
+console.log(ana.spouse?.name ?? "none")
+
+ana.bestFriend = bao
+cleo.friends.add(bao)
+town.people.delete(bao)
+console.log(ana.bestFriend?.name ?? "none")
+console.log(cleo.friends.size)
+console.log(cleo.spouse?.name ?? "none")
+-- prints: 0
+-- prints: 1
+-- prints: 1
+-- prints: false
+-- prints: 0
+-- prints: Cleo
+-- prints: none
+-- prints: Ana
+-- prints: Cleo
+-- prints: none
+-- prints: none
+-- prints: 0
+-- prints: none

@@ -366,6 +366,7 @@ impl<'tree> Checker<'tree> {
 			// The active engines ignore a storage hint, once its argument has run.
 			(Change::Reserve, _) => None,
 			(Change::Clear, _) => {
+				self.end_all_links(body, (local, &path), (ty, span), &mut statements)?;
 				let empty = Value::new(ExpressionKind::Cleared, ty, span);
 				statements.push(Statement::Assign {
 					local,

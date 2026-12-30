@@ -1,0 +1,15 @@
+use { people, befriend } = folder
+export function = () mutates people => {
+	use ana = people.add({ name = "Ana" })
+	use bao = people.add({ name = "Bao" })
+	use cleo = people.add({ name = "Cleo", bestFriend = bao, friends = [ana, bao] })
+	befriend(ana, bao)
+	console.log(bao.bestFriendOf.size, ana.friendOf.size)
+	ana.mentor = bao
+	cleo.mentor = bao
+	console.log(bao.mentee?.name ?? "none", ana.mentor?.name ?? "none")
+	ana.spouse = cleo
+	console.log(cleo.spouse?.name ?? "none")
+	people.delete(bao)
+	console.log(ana.bestFriend?.name ?? "none", cleo.friends.size, cleo.mentor?.name ?? "none")
+}

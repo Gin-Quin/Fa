@@ -366,6 +366,10 @@ impl<'tree> Checker<'tree> {
 			self.share_recursion(&mut body, outer, own)?;
 		}
 		body.enclose();
+		let element = match escapes {
+			true => None,
+			false => self.name_element(&mut body, outer, (index, signature.parameters))?,
+		};
 		let wants = match result {
 			Some(Type::Void) => Wants::Discard,
 			Some(_) if body.return_rule == ReturnRule::Watch && cleanup.is_none() => Wants::Discard,
@@ -398,7 +402,7 @@ impl<'tree> Checker<'tree> {
 				.get_or_insert(Type::Never);
 		}
 		let mut block = block?;
-		block.block.statements.splice(..0, bindings);
+		(block.block.statements).splice(..0, element.into_iter().chain(bindings));
 		if body.return_rule == ReturnRule::Watch {
 			self.without_cleanup(&mut body, &mut block, self.end_of(signature.body))?;
 		}

@@ -1,0 +1,31 @@
+-- The targets of a new element are found before it is in its collection.
+state people: Pool<Person> = []
+state posts: Pool<Post> = []
+type Person = {
+	name: String
+	friend: (Person in people)?
+	friendOf: Pool<people->friend>
+	posts: Pool<posts->author>
+}
+type Post = {
+	title: String
+	author: (Person in people)?
+}
+people.add({ name = "Ana", friend = people.find((person) => person.name == "Ana") })
+people.add({ name = "Ana", friend = people.find((person) => person.name == "Ana") })
+console.log(people.map((person) => "{person.friend is none} {person.friendOf.size}"))
+
+-- A block that reads a side follows the links, whichever collection holds them.
+watch {
+	for person in people {
+		console.log(person.posts.values().map((post) => post.title).toArray())
+	}
+}
+use ana = people.find((person) => person.friend is none)
+posts.add({ title = "Hello", author = ana })
+await Task.yield()
+-- prints: ["true 1", "false 0"]
+-- prints: []
+-- prints: []
+-- prints: ["Hello"]
+-- prints: []

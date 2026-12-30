@@ -492,7 +492,8 @@ impl<'tree> Checker<'tree> {
 			);
 			return None;
 		}
-		self.field_access(source.value_type(), field.name)?;
+		let source_type = source.value_type();
+		self.field_access(source_type, field.name)?;
 		let span = field.name.span();
 		let text = self.text(field.name);
 		let read = if let Type::Object(id) = source.value_type() {
@@ -542,11 +543,13 @@ impl<'tree> Checker<'tree> {
 				self.required_default(body, default)?
 			}
 			(None, _) => {
-				self.error(
-					codes::MISSING_PATTERN_FIELD,
-					format!("This object has no field `{text}`"),
-					span,
-				);
+				let message = match self.side_named(source_type, text) {
+					Some(_) => {
+						format!("`{text}` is a side of a relation: read it from its element")
+					}
+					None => format!("This object has no field `{text}`"),
+				};
+				self.error(codes::MISSING_PATTERN_FIELD, message, span);
 				return None;
 			}
 		};

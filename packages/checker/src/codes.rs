@@ -557,5 +557,26 @@ pub const NOT_DATA: &str = "META015";
 pub const UNMARKED_CALL: &str = "META016";
 /// Each item would declare the same name.
 pub const REPEATED_DECLARATION: &str = "MOD018";
+/// The direct side of a relation has no reverse side.
+pub const NO_REVERSE: &str = "REL001";
+/// Without a target, the direct side of a relation needs an absent value.
+pub const REQUIRED_SIDE: &str = "REL002";
+/// A relation links the elements of a pool, which never move.
+pub const MOVING_ELEMENTS: &str = "REL003";
+pub const SECOND_REVERSE: &str = "REL006";
+/// The two sides of a relation don't match.
+pub const RELATION_SHAPE: &str = "REL007";
+/// A reverse side names a field that refers to nothing.
+pub const UNKNOWN_DIRECT: &str = "REL008";
+/// A reverse side changes through the direct side.
+pub const REVERSE_WRITE: &str = "REL010";
+/// A copy of an element has no links.
+pub const COPY_LINK: &str = "REL011";
+/// The two elements belong to different owners.
+pub const OTHER_OWNER: &str = "REL012";
+/// A side starts empty.
+pub const SIDE_INITIALIZER: &str = "REL013";
+/// A linked collection is changed through its owner.
+pub const LONE_COLLECTION: &str = "REL016";
 /// JSON has no form for the type.
 pub const NOT_JSON: &str = "JSON001";

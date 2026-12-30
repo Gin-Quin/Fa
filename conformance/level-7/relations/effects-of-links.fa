@@ -1,0 +1,54 @@
+-- Declared effects on the links of a generic owner and of a requirement.
+type Chain<Data> = {
+	nodes: Pool<Node> = []
+	first: (Node in nodes)?
+	type Node = {
+		data: Data
+		next: (Node in nodes)?
+		previous: (nodes->next)?
+	}
+	function add = (self, data: Data) mutates self.nodes, self.first => {
+		use node = self.nodes.add({ data })
+		node.next = self.first
+		self.first = node
+	}
+	function cut = (self, node: Node in self.nodes) mutates node.next => {
+		node.next = none
+	}
+}
+mutable chain: Chain<String> = {}
+chain.add("c")
+chain.add("b")
+chain.add("a")
+use first = chain.first
+if first is not none {
+	chain.cut(first)
+	console.log(first.next is none, chain.nodes.map((node) => node.previous?.data ?? "-"))
+}
+
+type Town = {
+	people: Pool<Person> = []
+	chief: (Person in people)?
+	type Person = {
+		name: String
+		friends: Pool<Person in people>
+		friendOf: Pool<in people->friends>
+	}
+}
+function dismiss = () requires town: Town mutates town.chief, town.people[..].friends => {
+	town.chief = none
+	for person in town.people {
+		person.friends.clear()
+	}
+}
+mutable town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+town.people.add({ name = "Bao", friends = [ana] })
+town.chief = ana
+console.log(ana.friendOf.size)
+provide Town = town
+dismiss()
+console.log(town.chief is none, town.people.map((person) => person.friendOf.size))
+-- prints: true ["b", "-", "-"]
+-- prints: 1
+-- prints: true [0, 0]

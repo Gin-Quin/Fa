@@ -1,0 +1,5 @@
+use { people, Person } = folder
+export function = (ana: Person in people, bao: Person in people) mutates ana.bestFriend => { -- error: EFF008
+	bao.bestFriendOf.add(ana)
+	ana.bestFriend = bao
+}

@@ -1,0 +1,14 @@
+type Item = { value: Integer }
+function run = (): Void => {
+	mutable items: Pool<Item> = [{ value = 1 }, { value = 2 }]
+	items.deleteWhere((item) => { -- error: REF013
+		items.add({ value = 3 })
+		return item.value == 1
+	})
+	items.deleteWhere((item) => { -- error: REF013
+		items = []
+		return item.value == 1
+	})
+	console.log("{items.size}")
+}
+run()

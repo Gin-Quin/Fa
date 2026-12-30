@@ -1,0 +1,43 @@
+-- Local functions link the elements of an owner that is around them.
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+	}
+}
+function build = (names: Array<String>): Town => {
+	mutable town: Town = {}
+	function link = (name: String): Void => {
+		use person = town.people.add({ name })
+		use first = town.people.find((other) => other.name == "Ana")
+		person.bestFriend = first
+	}
+	for name in names {
+		link(name)
+	}
+	town
+}
+let town = build(["Ana", "Bao", "Cleo"])
+for person in town.people {
+	console.log("{person.name} {person.bestFriend?.name ?? "-"} {person.bestFriendOf.size}")
+}
+let sizes = town.people.map(
+	(person) =>
+		town.people.filter((other) => other.bestFriend is not none).length
+			+ person.bestFriendOf.size
+)
+console.log(sizes)
+async function wait = (town: Town): Integer mutates town => {
+	town.people.add({ name = "Dan" })
+	await Task.yield()
+	town.people.size
+}
+mutable other = copy town
+console.log("{await wait(other)}")
+-- prints: Ana Ana 3
+-- prints: Bao Ana 0
+-- prints: Cleo Ana 0
+-- prints: [6, 3, 3]
+-- prints: 4

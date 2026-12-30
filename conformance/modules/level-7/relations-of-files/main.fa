@@ -1,0 +1,15 @@
+use { people, introduce } = folder
+introduce()
+use dan = people.add({ name = "Dan" })
+use eve = people.add({ name = "Eve", bestFriend = dan })
+console.log(dan.bestFriendOf.size, people.size)
+people.delete(dan)
+console.log(eve.bestFriend?.name ?? "none")
+console.log(eve)
+-- prints: 2 1
+-- prints: Cleo none
+-- prints: Ana
+-- prints: none 1 none
+-- prints: 1 4
+-- prints: none
+-- prints: { name = "Eve" }

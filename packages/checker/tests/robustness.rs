@@ -30,6 +30,13 @@ fn the_checker_handles_each_legacy_program_or_reports_an_error() {
 	);
 }
 
+/// Whether a type names the collection of its elements: `(Person in people)?`.
+fn names_target(source: &str) -> bool {
+	let is_name = |letter: char| letter.is_alphanumeric() || letter == '#';
+	let mut names = source.split(" in ").skip(1);
+	names.any(|rest| rest.trim_start_matches(is_name).starts_with([')', '>']))
+}
+
 /// Whether the checker panics, or returns neither a program nor an error.
 fn fails(path: &Path) -> bool {
 	let source =
@@ -40,8 +47,10 @@ fn fails(path: &Path) -> bool {
 		for target in [Target::Bun, Target::Native] {
 			let checked = check_file(&tree, target, &file);
 			let failed = tree.has_errors() || checked.diagnostics.iter().any(|d| d.is_error());
-			// A check that asks for a value of the compiler has no result yet.
-			let can_ask = source.contains('@') || source.contains("static ");
+			// A check that asks for a value of the compiler or for the links of a relation has no
+			// result yet.
+			let asking = ["@", "static ", "->"];
+			let can_ask = asking.iter().any(|text| source.contains(text)) || names_target(&source);
 			let is_valid = checked.program.is_none() == failed || !failed && can_ask;
 			assert!(is_valid, "{file} ({target:?})");
 		}

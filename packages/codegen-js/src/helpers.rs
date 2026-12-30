@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 70] = [
+pub const NAMES: [&str; 71] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -72,6 +72,7 @@ pub const NAMES: [&str; 70] = [
 	"$poolSize",
 	"$poolIsLive",
 	"$poolDepartures",
+	"$poolSlot",
 	"$poolCopy",
 	"$poolEqual",
 	"$overflow",
@@ -146,6 +147,15 @@ const POOL_IS_LIVE: &str = r#"function $poolIsLive(pool, slot) {
 
 const POOL_DEPARTURES: &str = r#"function $poolDepartures(pool, slot) {
 	return pool.departures?.[slot] ?? 0;
+}
+"#;
+
+// The items that a function received alone are often the last ones.
+const POOL_SLOT: &str = r#"function $poolSlot(pool, item) {
+	const slots = (pool.slots ??= new WeakMap());
+	let slot = slots.get(item);
+	if (slot === undefined || pool[slot] !== item) slots.set(item, (slot = pool.lastIndexOf(item)));
+	return slot;
 }
 "#;
 
@@ -761,6 +771,7 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::PoolSize => return POOL_SIZE.to_string(),
 		Helper::PoolIsLive => return POOL_IS_LIVE.to_string(),
 		Helper::PoolDepartures => return POOL_DEPARTURES.to_string(),
+		Helper::PoolSlot => return POOL_SLOT.to_string(),
 		Helper::PoolCopy => return POOL_COPY.to_string(),
 		Helper::PoolEqual => return POOL_EQUAL.to_string(),
 		Helper::EqualBytes => return EQUAL_BYTES.to_string(),

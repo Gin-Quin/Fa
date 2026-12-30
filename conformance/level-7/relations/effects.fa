@@ -1,0 +1,48 @@
+-- What the functions that change a relation declare.
+mutable people: Pool<Person> = []
+type Person = {
+	name: String
+	bestFriend: (Person in people)?
+	bestFriendOf: Pool<people->bestFriend>
+}
+function befriend = (
+	person: Person in people
+	friend: Person in people
+) mutates person.bestFriend => {
+	person.bestFriend = friend
+}
+function join = (
+	name: String
+	friend: Person in people
+) mutates people.size, people[..].bestFriend => {
+	people.add({ name, bestFriend = friend })
+}
+function joinAll = (name: String, friend: Person in people) mutates people => {
+	people.add({ name, bestFriend = friend })
+}
+function leave = (person: Person in people) invalidates person => {
+	people.delete(person)
+}
+function renameAll = () mutates people[..].name => {
+	for person in people {
+		person.name = "{person.name}!"
+	}
+}
+use ana = people.add({ name = "Ana" })
+befriend(ana, ana)
+join("Bao", ana)
+renameAll()
+console.log(ana.bestFriendOf.size, ana.name)
+use bao = people.find((person) => person.name == "Bao!")
+if bao is not none {
+	befriend(ana, bao)
+	leave(bao)
+}
+use again = people.find((person) => person.name == "Ana!")
+console.log(again?.bestFriend is none, again?.bestFriendOf.size ?? 0)
+use kept = people.add({ name = "Dan" })
+joinAll("Cleo", kept)
+console.log(people.map((person) => person.bestFriend?.name ?? "none"))
+-- prints: 2 Ana!
+-- prints: true 0
+-- prints: ["none", "none", "Dan"]

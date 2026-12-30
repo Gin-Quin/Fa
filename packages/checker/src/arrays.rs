@@ -240,7 +240,7 @@ impl<'tree> Checker<'tree> {
 		);
 		let position = self.traverse_collection(
 			body,
-			Chain::entries(saved),
+			Chain::held(saved, collection.clone()),
 			Traversal::FindIndex,
 			arguments,
 			span,

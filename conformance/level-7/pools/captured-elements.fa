@@ -1,0 +1,30 @@
+-- A local function removes an element that the code around it found.
+type Node = { value: Integer }
+
+function f = () => {
+	mutable nodes: Pool<Node> = []
+	use first = nodes.add({ value = 1 })
+	use second = nodes.add({ value = 2 })
+	use third = nodes.add({ value = 3 })
+	function drop = (ready: Boolean) => {
+		if not ready { return }
+		use other = second
+		nodes.delete(other)
+		nodes.add({ value = 4 })
+		nodes.delete(third)
+	}
+	drop(first.value == 1)
+	console.log(nodes, first.value)
+}
+f()
+
+function g = (nodes: Pool<Node>) mutates nodes => {
+	use last = nodes.add({ value = 9 })
+	function drop = (ready: Boolean) => { if ready { nodes.delete(last) } }
+	drop(nodes.size == 1)
+	console.log(nodes)
+}
+mutable nodes: Pool<Node> = []
+g(nodes)
+-- prints: [{ value = 1 }, { value = 4 }] 1
+-- prints: []

@@ -1,0 +1,50 @@
+-- Local functions and nested lambdas read the sides of the elements around them.
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		friends: Pool<Person in people>
+		friendOf: Pool<in people->friends>
+		mentor: (Person in people)?
+		mentee: (people->mentor)?
+	}
+}
+function run = (count: Integer): Void => {
+	mutable town: Town = {}
+	use ana = town.people.add({ name = "Ana" })
+	use bao = town.people.add({ name = "Bao" })
+	function link = (): Void => {
+		ana.friends.add(bao)
+		bao.mentor = ana
+		if bao.mentor is not none {
+			console.log("{bao.friendOf.size} {ana.mentee?.name ?? "-"}")
+		}
+		for friend in ana.friends {
+			console.log(friend.name)
+		}
+	}
+	link()
+	function linked = (): Integer => ana.friends.size
+	ana.friends.clear()
+	console.log(linked())
+	ana.friends.add(bao)
+	mutable names: Array<String> = []
+	for person in town.people {
+		let found = town.people.filter(
+			(other) => person.friends.includes(other) or other.mentee is none
+		)
+		names.push("{person.name}{found.length}")
+		let same = town.people.filter(
+			(other) => other.friends.find((friend) => friend.name == person.name) is not none
+		)
+		names.push("{same.length}")
+	}
+	console.log(names)
+	console.log(count)
+}
+run(1)
+-- prints: 1 Bao
+-- prints: Bao
+-- prints: 0
+-- prints: ["Ana1", "0", "Bao1", "1"]
+-- prints: 1

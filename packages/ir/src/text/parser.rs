@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::ParseError;
 use super::tokens::{Token, tokenize};
-use crate::names::{identifier, is_name, is_reserved, is_tag};
+use crate::names::{is_name, is_private_field, is_reserved, is_tag};
 use crate::*;
 
 type Parsed<Output> = Result<Output, ParseError>;
@@ -541,9 +541,7 @@ impl<'text> Parser<'text> {
 
 	/// A private field begins with `#`.
 	fn field_name(&mut self) -> Parsed<String> {
-		let text = self.current().text;
-		let is_private = text.strip_prefix('#').is_some_and(identifier);
-		let name = if is_private {
+		let name = if is_private_field(self.current().text) {
 			self.take()
 		} else {
 			self.name()?

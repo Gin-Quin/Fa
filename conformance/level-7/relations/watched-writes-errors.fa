@@ -1,0 +1,17 @@
+-- The write of a direct side changes its reverse side too, which this block reads.
+state people: Pool<Person> = []
+type Person = {
+	name: String
+	bestFriend: (Person in people)?
+	bestFriendOf: Pool<people->bestFriend>
+}
+people.add({ name = "Ana" })
+people.add({ name = "Bao" })
+watch {
+	use ana = people.find((person) => person.name == "Ana")
+	use bao = people.find((person) => person.name == "Bao")
+	if ana is not none and bao is not none {
+		console.log(bao.bestFriendOf.size)
+		ana.bestFriend = bao -- error: REA003
+	}
+}

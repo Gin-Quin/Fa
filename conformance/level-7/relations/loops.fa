@@ -1,0 +1,66 @@
+-- Loops and methods read the elements that a side gives.
+type Team = {
+	title: String
+	players: Pool<Player in players>
+}
+type Player = {
+	name: String
+	score: Integer = 0
+	teams: Pool<in teams->players>
+}
+mutable teams: Pool<Team> = []
+mutable players: Pool<Player> = []
+use red = teams.add({ title = "Red" })
+use blue = teams.add({ title = "Blue" })
+use ana = players.add({ name = "Ana" })
+use bao = players.add({ name = "Bao" })
+red.players.add(ana)
+red.players.add(bao)
+blue.players.add(bao)
+function win = (player: Player in players): Void mutates player.score => {
+	player.score += 1
+}
+for team in teams {
+	for player in team.players {
+		player.score += 1
+		win(player)
+		console.log("{team.title} {player.name} {player.score} {player.teams.size}")
+	}
+}
+for player in players {
+	for team in player.teams {
+		console.log("{player.name} {team.title} {team.players.size}")
+	}
+	let names = [for team in player.teams { team.title }]
+	console.log(names)
+}
+blue.players.add(ana)
+console.log("{blue.players.size} {ana.teams.size}")
+let total = red.players.reduce((sum, player) => sum + player.score, 0)
+console.log("{total}")
+console.log(
+	"{red.players.some((player) => player.name == "Bao")} {red.players.every((player) => player.score > 2)}"
+)
+console.log(red.players.map((player) => player.name))
+for player in red.players {
+	console.log("{player.name}")
+}
+for { name, score } in red.players {
+	console.log("{name} {score}")
+}
+-- prints: Red Ana 2 1
+-- prints: Red Bao 2 2
+-- prints: Blue Bao 4 2
+-- prints: Ana Red 2
+-- prints: ["Red"]
+-- prints: Bao Red 2
+-- prints: Bao Blue 1
+-- prints: ["Red", "Blue"]
+-- prints: 2 2
+-- prints: 6
+-- prints: true false
+-- prints: ["Ana", "Bao"]
+-- prints: Ana
+-- prints: Bao
+-- prints: Ana 2
+-- prints: Bao 4

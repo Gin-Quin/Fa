@@ -1,0 +1,5 @@
+use { Mentor, people } = folder
+use ana = people.add({ name = "Ana" })
+ana.bestFriendOf.add(ana) -- error: REL010
+let mentor: Mentor = {}
+console.log(mentor)

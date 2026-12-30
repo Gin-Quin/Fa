@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use fa_parser::SourceSpan;
 
-use super::{Access, Root, Step, StructuralView};
+use super::{Access, EffectPath, Root, Step, StructuralView};
 use crate::check::Checker;
 use crate::checked::{
 	Dependent, Expression, ExpressionKind, FieldMode, Index, LocalId, Owner, PathStep, Selection,
@@ -199,6 +199,20 @@ impl<'tree> Checker<'tree> {
 			self.bind_dependency(body, root, slot, &dependent, span)?;
 		}
 		Some(())
+	}
+
+	/// The path of the collection that holds the element given to a parameter.
+	pub(crate) fn owner_of_argument(&self, access: &Access, position: usize) -> Option<EffectPath> {
+		let dependent = access.dependent(position)?;
+		let root = match dependent.owner {
+			Owner::Parameter(position) => Root::Parameter(position),
+			Owner::Module(id) => Root::Module(self.globals.name_of(id)),
+		};
+		let fields = dependent.fields.iter().map(|&(ty, field)| match ty {
+			Type::Object(id) => Some(Step::Field(self.types.fields(id)[field].name.clone())),
+			_ => None,
+		});
+		Some((root, fields.collect::<Option<_>>()?))
 	}
 
 	/// The parameter can show fewer fields than its place stores.

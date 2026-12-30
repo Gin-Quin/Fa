@@ -1,0 +1,13 @@
+use { people, copies } = folder
+use ana = people.add({ name = "Ana" })
+use bao = people.add({ name = "Bao", bestFriend = ana })
+let copied = copies(people)
+for duplicate in copied {
+	console.log(duplicate.name, duplicate.bestFriend?.name ?? "none", duplicate.bestFriendOf.size)
+}
+console.log(ana.bestFriendOf.size)
+-- prints: { name = "Ana" }
+-- prints: { name = "Bao" }
+-- prints: Ana none 0
+-- prints: Bao none 0
+-- prints: 1

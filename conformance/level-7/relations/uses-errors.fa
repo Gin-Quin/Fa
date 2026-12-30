@@ -1,0 +1,21 @@
+-- What a side can't be, and which values have links.
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		mother: (Person in people)?
+		children: Pool<people->mother>
+		function label = (self): String => self.mother?.name ?? "nobody" -- error: REL011
+	}
+}
+function mother = (person: Town.Person): String => person.mother?.name ?? "nobody" -- error: REL011
+mutable town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+let kept = ana.children                                 -- error: CL030
+let person = Town.Person { name = "Bao", mother = ana } -- error: REL013
+let wider = { ...town, name = "a town" }                -- error: FN029
+ana.children = []                                       -- error: REL010
+ana.mother = Town.Person { name = "Cleo" }              -- error: REL012
+console.log("{kept.size} {person.name} {wider.name} {mother(ana)}")
+type Pair = { left: Pool<Pair in pairs>, right: Pool<in pairs->left> }
+let pairs: Pool<Pair> = []

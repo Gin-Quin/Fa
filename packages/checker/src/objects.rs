@@ -17,6 +17,7 @@ use crate::generics::{Definition, MemberInput};
 use crate::members::{MethodTarget, Receiver};
 use crate::modules::Reference;
 use crate::names::Home;
+use crate::relations;
 use crate::scopes::{Body, LocalKind, Rehearsal, ReturnRule};
 use crate::syntax::{self, Member, Step, View};
 use crate::values::{Effects, Value, Wants};
@@ -230,6 +231,7 @@ impl<'tree> Checker<'tree> {
 				if self.open_types.is_empty() {
 					self.check_open_unions();
 					self.check_field_defaults();
+					self.check_sides();
 				}
 				value_type
 			}
@@ -286,6 +288,7 @@ impl<'tree> Checker<'tree> {
 		let mut valid = true;
 		let mut explicit = Vec::new();
 		let mut methods = Vec::new();
+		let mut has_sides = false;
 		for &member in members {
 			if named
 				&& matches!(
@@ -304,6 +307,20 @@ impl<'tree> Checker<'tree> {
 					valid = false;
 				}
 				methods.push(name);
+				continue;
+			}
+			if self.is_side(member) {
+				let Member::Field { name, value, .. } = syntax::member(self.tree, member) else {
+					unreachable!("a side")
+				};
+				if self.declared_once(name, &mut explicit).is_none() {
+					valid = false;
+				}
+				if value.is_some() {
+					let message = format!("Remove this value: `{}` starts empty", self.text(name));
+					self.error(codes::SIDE_INITIALIZER, message, name.span());
+				}
+				has_sides = true;
 				continue;
 			}
 			let Some(additions) = self.written_fields(member, &mut explicit) else {
@@ -328,10 +345,21 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 		}
+		if let ObjectSite::Declaration(position) = site {
+			fields.extend(self.links_fields(members)?);
+			if has_sides {
+				self.declares_sides(position);
+			}
+		} else if has_sides {
+			let message = "Declare a relation inside a named type";
+			self.error(codes::RELATION_SHAPE, message, self.span(members[0]));
+			valid = false;
+		}
 		let private = fields.iter().any(|field| field.name.starts_with('#'));
 		let origin = match site {
 			ObjectSite::Declaration(index)
 				if private
+					|| has_sides
 					|| !methods.is_empty()
 					|| self.is_specialization(index)
 					|| syntax::is_c_structure(self.tree, self.declared_types[index].value()) =>
@@ -353,7 +381,7 @@ impl<'tree> Checker<'tree> {
 		}
 		for method in methods {
 			let name = self.text(method);
-			if Field::find(&fields, name).is_some() {
+			if Field::find(&fields, name).is_some() || explicit.contains(&name) {
 				self.error(
 					codes::DECLARED_TWICE,
 					format!("A field already has the name `{name}`"),
@@ -418,15 +446,7 @@ impl<'tree> Checker<'tree> {
 			Member::Invalid => return None,
 		};
 		let text = self.text(name);
-		if explicit.contains(&text) {
-			self.error(
-				codes::DECLARED_TWICE,
-				format!("The field `{text}` is already declared: give this field another name"),
-				name.span(),
-			);
-			return None;
-		}
-		explicit.push(text);
+		self.declared_once(name, explicit)?;
 		let required_method = type_expression.is_some_and(|index| self.method_requirement(index));
 		let written = type_expression.map(|index| {
 			if required_method {
@@ -474,6 +494,20 @@ impl<'tree> Checker<'tree> {
 			}),
 			mode,
 		}])
+	}
+
+	fn declared_once(&mut self, name: Name, explicit: &mut Vec<&'tree str>) -> Option<()> {
+		let text = self.text(name);
+		if explicit.contains(&text) {
+			self.error(
+				codes::DECLARED_TWICE,
+				format!("The field `{text}` is already declared: give this field another name"),
+				name.span(),
+			);
+			return None;
+		}
+		explicit.push(text);
+		Some(())
 	}
 
 	fn check_field_defaults(&mut self) {
@@ -636,6 +670,9 @@ impl<'tree> Checker<'tree> {
 		let mut literal = Literal::new(expected, fields, members.len());
 		literal.component = expected.and_then(|id| self.types.component(Type::Object(id)));
 		for &member in members {
+			if self.relations.given.contains(&member) {
+				continue;
+			}
 			let given = match syntax::member(self.tree, member) {
 				_ if matches!(syntax::view(self.tree, member), View::Function { .. }) => {
 					self.error(
@@ -798,6 +835,11 @@ impl<'tree> Checker<'tree> {
 		let mut valid = true;
 		for (from, field) in self.types.fields(object).to_vec().into_iter().enumerate() {
 			let name = field.name;
+			if relations::is_links_name(&name) {
+				let message = "The elements of this value have links, which a spread doesn't take: copy the whole value, then change the copy";
+				self.error(codes::INVALID_SPREAD, message, span);
+				valid = false;
+			}
 			if name.starts_with('#') {
 				continue;
 			}
@@ -991,6 +1033,17 @@ impl<'tree> Checker<'tree> {
 			None if literal.expected.is_none() => Some(None),
 			None => None,
 		};
+		if field.is_none()
+			&& let Some(object) = literal.object
+			&& let Some(side) = self.side_named(Type::Object(object), text)
+		{
+			let message = format!(
+				"Only a literal given to `add` can link its element: assign `{}` once the element is stored",
+				self.text(side.name)
+			);
+			self.error(codes::SIDE_INITIALIZER, message, name.span());
+			return None;
+		}
 		let Some(field) = field.filter(|_| !is_repeated) else {
 			// the value is still checked, for its own errors
 			let _ = self.value(body, value, Wants::Value);
@@ -1113,10 +1166,28 @@ impl<'tree> Checker<'tree> {
 				self.default_value(body, node, value_type, owner)
 			}
 			FieldDefault::Literal(ty) => self.only_value(ty, span),
+			FieldDefault::Empty => self.empty_object(body, value_type, span),
 			FieldDefault::Configuration(default) => {
 				Some(self.configuration_default(default, value_type, span))
 			}
 		}
+	}
+
+	/// An object whose fields all have a default.
+	pub(crate) fn empty_object(
+		&mut self,
+		body: &mut Body<'tree>,
+		ty: Type,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let Type::Object(object) = ty else {
+			return None;
+		};
+		let fields = self.types.fields(object).to_vec();
+		let mut literal = Literal::new(Some(object), Some(fields), 0);
+		self.missing_fields(body, object, &mut literal, span)?;
+		let kind = ExpressionKind::Object(literal.given?);
+		Some(Value::new(kind, ty, span).with(None, literal.effects))
 	}
 
 	/// Recheck in the literal's body. A loop inside a default has its own passes:
@@ -1556,7 +1627,7 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 			match rest {
-				[] => Some(value),
+				[] => checker.no_side(&value).map(|()| value),
 				_ => checker.safe_read(body, value, rest),
 			}
 		};
@@ -1593,7 +1664,8 @@ impl<'tree> Checker<'tree> {
 				};
 				Some(Value::new(kind, value_type, span).with(None, effects))
 			};
-			if steps.iter().all(|(_, step)| matches!(step, Step::Field(_))) {
+			let names_side = checker.names_side(left.value_type(), steps);
+			if !names_side && steps.iter().all(|(_, step)| matches!(step, Step::Field(_))) {
 				if let ExpressionKind::Local(local) = left.expression.kind {
 					return test_receiver(checker, body, local, Some(left.expression));
 				}
@@ -1612,12 +1684,32 @@ impl<'tree> Checker<'tree> {
 				body.close_scope();
 				result
 			} else {
-				let calls = steps.iter().any(|(_, step)| matches!(step, Step::Call(_)));
+				let calls =
+					names_side || steps.iter().any(|(_, step)| matches!(step, Step::Call(_)));
 				checker.held_receiver(body, left, span, calls, |checker, body, local| {
 					test_receiver(checker, body, local, None)
 				})
 			}
 		})
+	}
+
+	/// Whether a path reads a side, which needs the place of its element.
+	fn names_side(&mut self, ty: Type, steps: &[(bool, Step)]) -> bool {
+		let mut ty = self.without_none(ty).unwrap_or(ty);
+		for (_, step) in steps {
+			let (Type::Object(id), Step::Field(node)) = (ty, step) else {
+				return false;
+			};
+			let Some(name) = syntax::identifier(self.tree, *node) else {
+				return false;
+			};
+			let text = self.text(name);
+			let Some((_, field)) = Field::find(self.types.fields(id), text) else {
+				return self.side_named(ty, text).is_some();
+			};
+			ty = field.value_type;
+		}
+		false
 	}
 
 	/// One step of a path on a value: the field that a name reads, or an item.
@@ -1704,7 +1796,15 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The field `name` of an object, with the facts of its place when it has one.
-	fn field(&mut self, body: &mut Body<'tree>, object: Value, name: Name) -> Option<Value> {
+	fn field(&mut self, body: &mut Body<'tree>, mut object: Value, name: Name) -> Option<Value> {
+		if let Some(many) = object.side.take() {
+			let span = SourceSpan::new(object.span().start, name.span().end);
+			if self.text(name) == "size" {
+				return Some(self.length(object, span));
+			}
+			let pool = Receiver::Type(many.items.value_type());
+			return self.builtin_member(pool, name, None, span);
+		}
 		self.field_access(object.value_type(), name)?;
 		if self
 			.value_method(object.value_type(), self.text(name))
@@ -1741,11 +1841,20 @@ impl<'tree> Checker<'tree> {
 					let field = self.observed_field(body, field)?;
 					return self.read_property(body, field);
 				}
+				if let Some(side) = self.side_named(object.value_type(), text) {
+					if body.assigned_field == Some(name.span()) {
+						self.relations.assigned = Some(Box::new((object, side)));
+						return None;
+					}
+					return self.read_side(body, object, side, span);
+				}
 			}
 			Type::Enumeration(_) | Type::Tagged(_) => {}
 			_ => return self.builtin_member(Receiver::Value(Box::new(object)), name, None, span),
 		}
-		if self.unconstrained_operation(object.value_type(), text, name.span()) {
+		if self.unconstrained_operation(object.value_type(), text, name.span())
+			|| self.is_wrong_side(object.value_type(), text)
+		{
 			return None;
 		}
 		let message = format!(

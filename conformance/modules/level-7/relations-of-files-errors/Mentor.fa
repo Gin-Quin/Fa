@@ -1,0 +1,4 @@
+use { people, Person } = folder
+export type = {
+	mentor: (Person in people)? -- error: REL001
+}

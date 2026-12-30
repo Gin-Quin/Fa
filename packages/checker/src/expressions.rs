@@ -250,6 +250,9 @@ impl<'tree> Checker<'tree> {
 			wants
 		};
 		let value = self.nested(span, 1, |checker| checker.expression(body, index, request))?;
+		if self.reads_side != Some(span) {
+			self.no_side(&value)?;
+		}
 		let mut value = self.typed(body, value, wants, accepts_void)?;
 		self.stays_foreign(value.value_type(), span)?;
 		// A property gives its component a value of its own, like `Column { children = items }`.
@@ -509,10 +512,14 @@ impl<'tree> Checker<'tree> {
 			(Type::Object(wanted), Type::Object(given))
 				if let Some(name) = self.types.missing_field(wanted, given) =>
 			{
+				let missing = match crate::relations::is_links_name(name) {
+					true => "relations between its collections".to_owned(),
+					false => format!("`{name}`"),
+				};
 				(
 					codes::TYPE_MISMATCH,
 					format!(
-						"Expected {} here, but this `{}` has no `{name}`",
+						"Expected {} here, but this `{}` has no {missing}",
 						self.describe(expected),
 						self.type_name(actual)
 					),

@@ -3,7 +3,7 @@
 
 use super::{Base, Effect, Root, Selection, Step, Term};
 use crate::check::Checker;
-use crate::checked::{ArithmeticOperator, Integer, PathStep, Type};
+use crate::checked::{ArithmeticOperator, Integer, LocalId, PathStep, Type};
 use crate::codes;
 use crate::expressions::signed;
 use crate::scopes::{Body, LocalKind};
@@ -69,6 +69,7 @@ impl<'tree> Checker<'tree> {
 					);
 					return None;
 				}
+				let implied = self.implied_effects(start, (root, &steps), invalidates)?;
 				start.access.interface.changes.push(Effect {
 					declared: ty,
 					root,
@@ -76,6 +77,16 @@ impl<'tree> Checker<'tree> {
 					invalidates,
 				});
 				start.access.declarations.push((span, false));
+				for (root, path) in implied {
+					let declared = self.effect_root(start, root)?;
+					start.access.interface.changes.push(Effect {
+						declared,
+						root,
+						path,
+						invalidates: false,
+					});
+					start.access.declarations.push((span, true));
+				}
 			}
 		}
 		for (effect, span) in std::mem::take(&mut start.access.defaults) {
@@ -96,6 +107,7 @@ impl<'tree> Checker<'tree> {
 		changing: bool,
 	) -> Option<(Root, Type, Vec<Step>)> {
 		let mut steps = Vec::new();
+		let span = self.span(node);
 		let name = loop {
 			match syntax::view(self.tree, node) {
 				View::Name(name) => break self.text(name),
@@ -170,7 +182,8 @@ impl<'tree> Checker<'tree> {
 		steps.reverse();
 		let ty = start.local(local)?.value_type?;
 		let mut current = ty;
-		for step in &mut steps {
+		for position in 0..steps.len() {
+			let step = &mut steps[position];
 			if let Type::Object(object) = current
 				&& self.types.is_tuple(object)
 				&& let Step::Item(Selection::One(Term {
@@ -190,12 +203,34 @@ impl<'tree> Checker<'tree> {
 			{
 				*step = Step::Capacity;
 			}
-			current = self.step_type(current, step)?;
+			let Some(next) = self.step_type(current, step) else {
+				let Step::Field(name) = step.clone() else {
+					return None;
+				};
+				let is_last = position + 1 == steps.len();
+				let place = (root, &steps[..position]);
+				let (root, steps) = self
+					.side_effect(start, place, (current, &name), span)
+					.filter(|_| is_last)?;
+				let ty = self.effect_root(start, root)?;
+				return Some((root, ty, steps));
+			};
+			current = next;
 		}
 		Some((root, ty, steps))
 	}
 
-	pub(super) fn step_type(&self, ty: Type, step: &Step) -> Option<Type> {
+	pub(crate) fn effect_root(&mut self, start: &mut Body<'tree>, root: Root) -> Option<Type> {
+		let local = match root {
+			Root::Parameter(position) => LocalId(position as u32),
+			Root::Module(name) => self.module_local(start, name)?,
+			Root::Requirement(ty) => return Some(ty),
+			Root::Events => return None,
+		};
+		start.local(local)?.value_type
+	}
+
+	pub(crate) fn step_type(&self, ty: Type, step: &Step) -> Option<Type> {
 		match (ty, step) {
 			(Type::Object(id), Step::Field(name)) => Some(
 				self.types

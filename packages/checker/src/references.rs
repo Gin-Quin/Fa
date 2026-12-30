@@ -1335,6 +1335,31 @@ fn same_choice(left: Option<&Rc<Vec<Target>>>, right: Option<&Rc<Vec<Target>>>) 
 }
 
 impl Body<'_> {
+	/// The name of this body that designates the longest part of a path before its last step, and
+	/// the length of this part. An index on the way can have changed since, so only a name says
+	/// which item it was.
+	pub(crate) fn name_on_way(
+		&self,
+		root: LocalId,
+		steps: &[PathStep],
+	) -> Option<(LocalId, usize)> {
+		let needed = last_index(steps).map_or(1, |last| last + 1);
+		let references = self.facts.references.known.iter();
+		let references = references.filter_map(|(&local, reference)| {
+			let [target] = reference.targets.as_slice() else {
+				return None;
+			};
+			let is_usable = reference.invalid.is_none() && !self.access.views.contains_key(&local);
+			(is_usable && reference.root == root).then_some((local, &target.path))
+		});
+		let items = self.iterations.iter().flat_map(|loops| loops.items(root));
+		(references.chain(items))
+			.filter(|(_, path)| (needed..steps.len()).contains(&path.len()))
+			.filter(|(_, path)| same_path(path, &steps[..path.len()]))
+			.map(|(local, path)| (local, path.len()))
+			.max_by_key(|&(_, length)| length)
+	}
+
 	/// The nearest collection must agree on every incoming path. When two
 	/// names each have a choice, compare alternatives only if both still
 	/// refer to the very same choice, not two independent branch outcomes.
@@ -1420,6 +1445,13 @@ fn same_projection(left: &[PathStep], right: &[PathStep]) -> bool {
 		})
 }
 
+/// Whether two values are the same number, whatever it is.
+pub(crate) fn same_position(left: Side, right: Side) -> bool {
+	let is_exact = |side: Side| side.interval.minimum == side.interval.maximum;
+	left.origin.is_some() && left.origin == right.origin
+		|| is_exact(left) && left.interval == right.interval
+}
+
 fn same_path(left: &[PathStep], right: &[PathStep]) -> bool {
 	left.len() == right.len()
 		&& left
@@ -1428,13 +1460,7 @@ fn same_path(left: &[PathStep], right: &[PathStep]) -> bool {
 			.all(|(left, right)| match (left, right) {
 				(PathStep::Index(_, a), PathStep::Index(_, b)) => {
 					match (a.position(), b.position()) {
-						(Some(x), Some(y)) if x.origin.is_some() && x.origin == y.origin => true,
-						(Some(x), Some(y))
-							if x.interval.minimum == x.interval.maximum
-								&& x.interval == y.interval =>
-						{
-							true
-						}
+						(Some(x), Some(y)) if same_position(x, y) => true,
 						_ => a == b || crate::tables::same_literal(&a.operand, &b.operand),
 					}
 				}

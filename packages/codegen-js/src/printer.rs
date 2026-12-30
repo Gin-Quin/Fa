@@ -607,8 +607,9 @@ impl<'program> Printer<'program> {
 		self.root(local).0.into()
 	}
 
-	/// The last index on the way to an item, which a reference keeps with the others.
-	fn slot_of(&self, place: &Place) -> String {
+	/// The last index on the way to an item, which a reference keeps with the others. A function
+	/// that receives the item alone searches for it.
+	fn slot_of(&mut self, pool: &Expression, place: &Place) -> String {
 		if let Some(index) = place.indices().last() {
 			return self.index(index);
 		}
@@ -617,10 +618,12 @@ impl<'program> Printer<'program> {
 			return format!("{keys}.at(-1)");
 		}
 		let reference = self.references[local.index()].as_ref();
-		let index = reference.and_then(|reference| reference.indices.last());
-		self.saved(index.expect("an item of a pool").clone(), |_| {
-			self.rebound[local.index()]
-		})
+		if let Some(index) = reference.and_then(|reference| reference.indices.last()) {
+			return self.saved(index.clone(), |_| self.rebound[local.index()]);
+		}
+		self.helpers.entry(Helper::PoolSlot).or_default();
+		let pool = self.expression(pool, 0);
+		format!("$poolSlot({pool}, {})", self.place(place))
 	}
 
 	fn is_slice(&self, place: &Place) -> bool {
@@ -1518,7 +1521,7 @@ impl<'program> Printer<'program> {
 				(position.to_string(), PRIMARY)
 			}
 			Expression::Select(source) => self.selection(source),
-			Expression::SlotOf(place) => (self.slot_of(place), PRIMARY),
+			Expression::SlotOf(pool, place) => (self.slot_of(pool, place), PRIMARY),
 			Expression::Forward(place) => (self.place(place), PRIMARY),
 			Expression::Lent(value) => return self.expression(value, minimum),
 			Expression::View { place, target } => self.writable_view(place, target),

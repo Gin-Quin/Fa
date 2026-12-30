@@ -2,6 +2,8 @@
 //! effects, a block as a value, one way to a joined value, and what the place of an expression
 //! wants of it.
 
+use std::rc::Rc;
+
 use fa_parser::SourceSpan;
 
 use crate::check::Checker;
@@ -12,6 +14,7 @@ use crate::checked::{
 use crate::facts::{Condition, Facts, Origin, Side};
 use crate::intervals::Interval;
 use crate::object_unions::Discriminant;
+use crate::relations::ManySide;
 use crate::scopes::Body;
 
 /// What running some code may do: have an effect, reach a `break` of the innermost loop
@@ -94,6 +97,8 @@ pub struct Value {
 	pub origin: Option<Origin>,
 	/// For a predicate call, comparison, `not`, `and` or `or`, what it says when it is true.
 	pub condition: Option<Condition>,
+	/// The side of a relation that this set of links stands for.
+	pub(crate) side: Option<Rc<ManySide>>,
 	pub effects: Effects,
 }
 
@@ -181,6 +186,7 @@ impl Value {
 			interval: None,
 			origin: None,
 			condition: None,
+			side: None,
 			effects: Effects::NONE,
 		}
 	}

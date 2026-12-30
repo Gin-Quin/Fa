@@ -1,0 +1,9 @@
+-- The function of `deleteWhere` can read the elements that remain.
+type Item = { value: Integer }
+function run = (): Void => {
+	mutable items: Pool<Item> = [{ value = 1 }, { value = 2 }]
+	items.deleteWhere((item) => items.size > 1 and item.value == 1)
+	console.log("{items.size}")
+}
+run()
+-- prints: 1

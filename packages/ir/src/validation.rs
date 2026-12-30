@@ -4,7 +4,7 @@ use std::sync::Arc;
 use fa_parallel::{BATCH, in_parallel};
 use rustc_hash::FxHashSet as HashSet;
 
-use crate::names::{identifier, is_name, is_reserved, is_tag};
+use crate::names::{identifier, is_name, is_private_field, is_reserved, is_tag};
 use crate::walk::{Step, walk};
 use crate::*;
 
@@ -455,8 +455,8 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			let mut names = HashSet::default();
 			for field in fields.iter() {
 				let name = &field.name;
-				let key = name.strip_prefix('#').unwrap_or(name);
-				if !tuple && (!identifier(key) || is_reserved(name) || !names.insert(name)) {
+				let is_valid = is_private_field(name) || identifier(name) && !is_reserved(name);
+				if !tuple && (!is_valid || !names.insert(name)) {
 					self.report(
 						Rule::ValidRecord,
 						format!("invalid or duplicate field {name:?}"),

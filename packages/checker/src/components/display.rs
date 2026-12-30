@@ -349,7 +349,8 @@ impl<'tree> Checker<'tree> {
 				let fields = fields.map(|(position, ty)| Field::new(position.to_string(), ty));
 				let pair = Type::Object(self.types.add_object(fields.collect()));
 				let ty = self.types.table(pair, TableKind::Map);
-				let name = self.hidden_state(self.declared_types[component].name, ty)?;
+				let beside = self.declared_types[component].name;
+				let name = self.hidden_value(beside, LocalKind::State, ty)?;
 				self.components.displayed.insert(component, name);
 				name
 			}

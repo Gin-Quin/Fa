@@ -32,6 +32,7 @@ use crate::modules::Modules;
 use crate::modules::Reference;
 use crate::names::Names;
 use crate::objects::DeclaredType;
+use crate::relations::Relations;
 use crate::scopes::{Body, LocalKind, LocalState, LoopPass, Rehearsal, ReturnRule};
 use crate::startup::Globals;
 use crate::syntax::{self, Later, View};
@@ -71,6 +72,7 @@ pub struct Checker<'tree> {
 	pub(crate) components: Components<'tree>,
 	pub(crate) foreign: crate::functions::foreign::Instances,
 	pub(crate) derived: derived::Functions,
+	pub(crate) relations: Relations,
 	/// The names in the code of functions and of observers, once something needs them.
 	pub(crate) function_names: OnceCell<HashMap<&'tree str, crate::function_names::NamedBy>>,
 	/// The functions that can change what their signature can't name.
@@ -97,6 +99,8 @@ pub struct Checker<'tree> {
 	pub loops: LoopPass,
 	/// The call whose result the code around it reads item by item.
 	pub(crate) reads_chain: Option<SourceSpan>,
+	/// The expression whose reader accepts the side of a relation.
+	pub(crate) reads_side: Option<SourceSpan>,
 	/// The chain that this call gave.
 	pub(crate) chain: Option<Box<Chain>>,
 	/// The function whose body is being checked, which makes the calls.
@@ -480,6 +484,7 @@ impl<'tree> Checker<'tree> {
 			components: Components::default(),
 			foreign: Default::default(),
 			derived: derived::Functions::default(),
+			relations: Relations::default(),
 			function_names: OnceCell::new(),
 			changing_unwritten: OnceCell::new(),
 			callbacks: Default::default(),
@@ -491,6 +496,7 @@ impl<'tree> Checker<'tree> {
 			depth_errors: 0,
 			loops: LoopPass::default(),
 			reads_chain: None,
+			reads_side: None,
 			chain: None,
 			caller: None,
 			holder: None,

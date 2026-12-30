@@ -1,0 +1,24 @@
+-- An index can change after a reference was taken. Only a name keeps the owner.
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		friend: (Person in people)?
+		friendOf: Pool<people->friend>
+	}
+}
+mutable towns: Array<Town> = [{}, {}]
+mutable index = 0
+use ana = towns[index].people.add({ name = "Ana" })
+use people = towns[index].people
+index = 1
+ana.friend = ana                -- error: REL012
+people.clear()                  -- error: REL012
+console.log(ana.friend is none) -- error: REL012
+
+-- A function that sees a part of the owner doesn't have the links.
+type Crowd = { people: Pool<Town.Person> }
+function lonely = (crowd: Crowd): Integer => {
+	crowd.people.filter((person) => person.friend is none).length -- error: REL011
+}
+console.log(lonely(towns[0]))

@@ -1,0 +1,29 @@
+type Town = {
+	name: String = "town"
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		bestFriend: (Person in people)?
+		bestFriendOf: Pool<people->bestFriend>
+	}
+}
+function empty = (people: Pool<Town.Person>): Void mutates people => {
+	people.clear()
+}
+type Crowd = { people: Pool<Town.Person> }
+function leave = (crowd: Crowd): Void mutates crowd => {
+	crowd.people.clear()
+}
+function forget = (town: Town): Void mutates town => {
+	town.people.clear()
+}
+function forget2 = (town: Town): Void mutates town.people => {
+	town.people.clear()
+}
+mutable town: Town = {}
+use ana = town.people.add({ name = "Ana" })
+use bao = town.people.add({ name = "Bao", bestFriend = ana })
+forget(town)
+forget2(town)
+empty(town.people) -- error: REL016
+leave(town)        -- error: REL016

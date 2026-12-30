@@ -27,6 +27,8 @@ pub(crate) struct CallbackUse<'a> {
 	/// The positions of the arguments that the function takes.
 	pub owned: &'a [usize],
 	pub is_async: bool,
+	/// The collection of the elements, and the parameter that receives one.
+	pub elements: Option<(&'a Value, usize)>,
 }
 
 impl CallbackUse<'_> {
@@ -37,6 +39,7 @@ impl CallbackUse<'_> {
 			result,
 			owned: &[],
 			is_async: false,
+			elements: None,
 		}
 	}
 }
@@ -253,7 +256,7 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let ty = self.inferred_type(chain.source.value_type(), chain.source.span())?;
+		let ty = self.inferred_type(chain.collection_type(), chain.source.span())?;
 		let (callback, seed, seed_first) = if method == Traversal::Reduce {
 			let ordered = self.builtin_arguments(
 				"reduce",
@@ -344,8 +347,10 @@ impl<'tree> Checker<'tree> {
 					};
 					let expected =
 						method.callback_result(seed.as_ref().filter(|v| v.effects.completes));
+					let position = usize::from(method == Traversal::Reduce);
 					let usage = CallbackUse {
 						owned,
+						elements: (!stages.is_made).then_some((&stages.elements, position)),
 						..CallbackUse::borrowing(parameters, expected)
 					};
 					let callback = if let Some(value) = supplied {
@@ -392,11 +397,16 @@ impl<'tree> Checker<'tree> {
 									args.push(current.clone());
 								}
 								let matched = match method {
-									Traversal::FindIndex => position.clone(),
+									Traversal::FindIndex => {
+										let slot = item.selected_slot();
+										slot.filter(|_| stages.is_linked)
+											.unwrap_or_else(|| position.clone())
+									}
 									Traversal::Find => stages.kept(checker, item.clone()),
 									_ => item.clone(),
 								};
 								inputs.arguments(&mut args, item, position);
+								let args = checker.with_slots(&function, args);
 								let called = function.invoke_callback(args, count, output, span);
 								let mut step =
 									method.step(checker, local, current, matched, called, span);
@@ -447,9 +457,14 @@ impl<'tree> Checker<'tree> {
 		body: &mut Body<'tree>,
 		receiver: Option<&Value>,
 		index: usize,
-		usage: CallbackUse<'_>,
+		mut usage: CallbackUse<'_>,
 	) -> Option<Value> {
 		let span = self.span(index);
+		if let Some(elements) = usage.elements
+			&& let Some(slot) = self.lends_elements(body, index, elements)
+		{
+			usage.parameters[elements.1] = slot;
+		}
 		let (parameters, result) = (&usage.parameters, usage.result);
 		let value = if self.callback_at(body, index).is_some() {
 			self.callback_instance(body, index, Usage::Callback(parameters, result))?

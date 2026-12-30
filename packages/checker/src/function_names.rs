@@ -88,8 +88,25 @@ fn function_names<'tree>(
 				}
 			}
 		}
+		let around = own.clone();
+		let mut iterated = None;
+		if let Some(own) = &mut own
+			&& let Node::For {
+				pattern: Some(pattern),
+				iterable,
+				..
+			} = syntax::node(tree, index)
+		{
+			Rc::make_mut(own).extend(syntax::binding_names(tree, *pattern).into_iter().map(&text));
+			iterated = Some(*iterable);
+		}
 		for child in syntax::scoped_children(tree, index) {
-			pending.push((child, own.clone(), named_by));
+			let own_there = if iterated == Some(child) {
+				&around
+			} else {
+				&own
+			};
+			pending.push((child, own_there.clone(), named_by));
 			if let Node::Let { name, .. }
 			| Node::Mutable { name, .. }
 			| Node::State { name, .. }

@@ -45,7 +45,10 @@ impl<'tree> Checker<'tree> {
 			Inputs::Array(item, _) | Inputs::Set(item) => vec![item],
 			Inputs::Map(key, value) => vec![key, value],
 		};
-		let usage = CallbackUse::borrowing(parameters, Some(Type::Boolean));
+		let usage = CallbackUse {
+			elements: Some((&collection, 0)),
+			..CallbackUse::borrowing(parameters, Some(Type::Boolean))
+		};
 		let predicate = self.callback(body, Some(&collection), argument, usage)?;
 		let effects = collection.effects.then(predicate.effects);
 		if !effects.completes {
@@ -54,6 +57,7 @@ impl<'tree> Checker<'tree> {
 		}
 		self.collection_write(body, root, &path, ty, span)?;
 		self.exclusive_receiver(body, &collection, &predicate)?;
+		let linked = self.linked_by(body, (root, &path), (ty, span))?;
 		let Type::Function(id) = predicate.value_type() else {
 			unreachable!("predicate")
 		};
@@ -82,6 +86,7 @@ impl<'tree> Checker<'tree> {
 					Value::array_read(collection.clone(), None, index.clone(), element, span);
 				let mut args = Vec::new();
 				inputs.arguments(&mut args, item, position);
+				let args = checker.with_slots(&function, args);
 				let test = function.invoke_callback(args, count, Type::Boolean, span);
 				let one = Value::integer(1.into(), integer, span);
 				let next = checker.binary(
@@ -91,6 +96,8 @@ impl<'tree> Checker<'tree> {
 					one,
 					Wants::Type(integer),
 				)?;
+				let mut leaving = Vec::new();
+				checker.end_links(body, &linked, &index, &mut leaving)?;
 				let remove = match ty {
 					Type::Table(_) => Value::new(
 						ExpressionKind::Call {
@@ -102,10 +109,11 @@ impl<'tree> Checker<'tree> {
 					),
 					_ => Change::Delete.call(vec![collection, index], Type::Void, span),
 				};
+				leaving.push(Statement::Expression(remove.expression));
 				let kind = ExpressionKind::If {
 					condition: Box::new(test.expression),
 					then_block: Block {
-						statements: vec![Statement::Expression(remove.expression)],
+						statements: leaving,
 						result: None,
 					},
 					else_block: (!is_pool).then(|| Block {

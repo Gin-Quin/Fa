@@ -1,0 +1,10 @@
+export function = <Item>(items: Pool<Item>): Array<Item> => {
+	mutable copied: Array<Item> = []
+	for item in items {
+		copied.push(item)
+	}
+	for item in copied {
+		console.log(item)
+	}
+	copied
+}

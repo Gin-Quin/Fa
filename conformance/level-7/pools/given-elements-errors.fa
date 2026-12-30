@@ -55,7 +55,7 @@ function around = () => {
 	function drop = (ready: Boolean) => {
 		mutable use found = captured
 		if not ready { reuse found = heroes.add({ name = "b", age = 2 }) }
-		heroes.delete(found) -- error: REF020
+		remove(heroes, found) -- error: REF020
 	}
 	drop(true)
 }

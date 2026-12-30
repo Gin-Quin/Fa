@@ -285,7 +285,19 @@ impl<'tree> Checker<'tree> {
 			&& let Some(local) = place(&receiver.expression, Some(&mut path))
 		{
 			let (root, paths) = body.expand_paths(&self.types, local, &path);
-			let code = Code::of(body, &self.types, &callback.expression);
+			let mut code = Code::of(body, &self.types, &callback.expression);
+			// The other elements of a pool stay in their places. The callback can look for one, but
+			// a reference to it can be the one that leaves.
+			if receiver.value_type().is_pool() {
+				code.captures.retain(|&id| {
+					let (_, places) = body.expand_paths(&self.types, id, &[]);
+					places.iter().any(|place| place.len() > paths[0].len())
+				});
+				code = Code {
+					captures: code.captures,
+					..Code::default()
+				};
+			}
 			let held = Code::default();
 			if !self.exclusive(body, (root, None), &paths, (&code, held), callback.span()) {
 				return None;

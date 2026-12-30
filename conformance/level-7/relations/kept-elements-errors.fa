@@ -1,0 +1,35 @@
+-- A function that runs later keeps a copy of an element, and a copy has no links.
+use { Column, Text } = std.ui
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		spouse: (people->spouse)?
+		friends: Pool<Person in people>
+		friendOf: Pool<in people->friends>
+	}
+}
+component Screen = {
+	property town: Town
+	render {
+		Column { children = [
+			for person in town.people {
+				Text { value = person.spouse?.name ?? "alone" } -- error: REL011
+			}
+		] }
+	}
+}
+function run = (): Void => {
+	mutable town: Town = {}
+	mutable shown: Array<() => String> = []
+	use ana = town.people.add({ name = "Ana" })
+	town.people.add({ name = "Bao", spouse = ana })
+	for person in town.people {
+		shown.push(() => person.spouse?.name ?? "alone")                          -- error: REL011
+		shown.push(() => "{town.people.map((other) => "{person.friends.size}")}") -- error: REL011
+		let spouse = person.spouse?.name ?? "alone"
+		shown.push(() => spouse)
+	}
+	console.log(shown.map((show) => show()))
+}
+run()

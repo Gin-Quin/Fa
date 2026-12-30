@@ -1,0 +1,57 @@
+-- A reference moves along the links of a list, in both directions.
+type LinkedList = {
+	#nodes: Pool<Node> = []
+	type Node = {
+		data: Integer
+		next: (Node in #nodes)?
+		previous: (#nodes->next)?
+	}
+	first: (Node in #nodes)?
+	last: (Node in #nodes)?
+	function add = (self, data: Integer): Void mutates self => {
+		use node = self.#nodes.add({ data })
+		use last = self.last
+		if last is none {
+			self.first = node
+		} else {
+			last.next = node
+		}
+		self.last = node
+	}
+	function sum = (self): Integer => {
+		mutable total = 0
+		mutable use current = self.first
+		loop {
+			if current is none {
+				break
+			}
+			total += current.data
+			reuse current = current.next
+		}
+		total
+	}
+	function backwards = (self): Array<Integer> => {
+		mutable values: Array<Integer> = []
+		mutable use current = self.last
+		loop {
+			if current is none {
+				break
+			}
+			values.push(current.data)
+			reuse current = current.previous
+		}
+		values
+	}
+	function removeOdd = (self): Void mutates self => {
+		self.#nodes.deleteWhere((node) => node.data %% 2 == 1)
+	}
+}
+mutable list: LinkedList = {}
+for i in 1..6 {
+	list.add(i)
+}
+console.log("{list.sum()} {list.backwards()}")
+list.removeOdd()
+console.log("{list.sum()} {list.backwards()} {list.first is none}")
+-- prints: 15 [5, 4, 3, 2, 1]
+-- prints: 0 [] true

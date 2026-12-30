@@ -1,0 +1,81 @@
+-- Random changes of links give the same links as lists of texts.
+state people: Pool<Person> = []
+type Person = {
+	id: Integer<min = 0>
+	friends: Pool<Person in people>
+	friendOf: Pool<in people->friends>
+	mentor: (Person in people)?
+	mentees: Pool<people->mentor>
+}
+-- The naive model: links as texts "holder>target".
+mutable friendLinks: Array<String> = []
+mutable mentorLinks: Array<String> = []
+mutable seed = 7
+function next = (limit: Integer<min = 1>): Integer<min = 0> mutates seed => {
+	seed = (seed * 48271) %% 2147483647
+	seed %% limit
+}
+function sorted = (list: Array<String>): String => list.sort().join(",")
+
+mutable nextId: Integer<min = 0> = 0
+mutable failures = 0
+mutable operations = 0
+
+loop {
+	operations += 1
+	if operations > 1500 { break }
+	if people.size < 12 {
+		people.add({ id = nextId })
+		nextId += 1
+		continue
+	}
+	let first = nextId - 1 - next(16)
+	let second = nextId - 1 - next(16)
+	let action = next(12)
+	use holder = people.find((one) => one.id == first)
+	use target = people.find((one) => one.id == second)
+	if holder is none or target is none { continue }
+	let key = "{first}>{second}"
+	if action < 5 {
+		let isNew = holder.friends.add(target)
+		if isNew == (key is in friendLinks) { failures += 1 }
+		if isNew { friendLinks.push(key) }
+	} else if action < 8 {
+		let was = holder.friends.delete(target)
+		if was != (key is in friendLinks) { failures += 1 }
+		friendLinks.deleteWhere((link) => link == key)
+	} else if action < 10 {
+		holder.mentor = target
+		mentorLinks.deleteWhere((link) => link.startsWith("{first}>"))
+		mentorLinks.push(key)
+	} else if action == 10 {
+		holder.mentor = none
+		mentorLinks.deleteWhere((link) => link.startsWith("{first}>"))
+	} else {
+		people.delete(holder)
+		friendLinks.deleteWhere((link) => link.startsWith("{first}>") or link.endsWith(">{first}"))
+		mentorLinks.deleteWhere((link) => link.startsWith("{first}>") or link.endsWith(">{first}"))
+	}
+	if operations %% 10 == 0 {
+		mutable a: Array<String> = []
+		mutable b: Array<String> = []
+		mutable c: Array<String> = []
+		mutable d: Array<String> = []
+		for one in people {
+			for friend in one.friends {
+				a.push("{one.id}>{friend.id}")
+				if not one.friends.includes(friend) { failures += 1 }
+			}
+			for friend in one.friendOf { b.push("{friend.id}>{one.id}") }
+			let mentor = one.mentor?.id
+			if mentor is not none { c.push("{one.id}>{mentor}") }
+			for mentee in one.mentees { d.push("{mentee.id}>{one.id}") }
+		}
+		let friends = sorted(friendLinks)
+		let mentors = sorted(mentorLinks)
+		if sorted(a) != friends or sorted(b) != friends { failures += 1 }
+		if sorted(c) != mentors or sorted(d) != mentors { failures += 1 }
+	}
+}
+console.log(nextId > 20, friendLinks.length > 0, mentorLinks.length > 0, failures)
+-- prints: true true true 0

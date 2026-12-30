@@ -443,6 +443,11 @@ impl<'tree> Modules<'tree> {
 		self.loaded.binary_search(&self.codebase.derived()?).ok()
 	}
 
+	/// The scope of the file that maintains the links of the relations, once it is loaded.
+	pub(crate) fn relations_scope(&self) -> Option<usize> {
+		self.needed(self.codebase.relations()?)
+	}
+
 	/// Whether a loaded file is one of the standard library.
 	pub(crate) fn is_library(&self, file: usize) -> bool {
 		self.codebase.is_standard(self.loaded[file])

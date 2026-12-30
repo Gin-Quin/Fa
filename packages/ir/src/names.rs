@@ -33,6 +33,12 @@ pub(crate) fn identifier(text: &str) -> bool {
 			.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
+/// The name of a private field, `#name`. The compiler writes others that no program can declare, with
+/// several parts: `#people#friend`.
+pub(crate) fn is_private_field(text: &str) -> bool {
+	text.starts_with('#') && text.trim_start_matches('#').split('#').all(identifier)
+}
+
 fn number(text: &str) -> bool {
 	!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }

@@ -17,6 +17,14 @@ use crate::references::{Change, Removal};
 use crate::scopes::Body;
 use crate::values::Value;
 
+/// The places that an effect of a call changes.
+pub(crate) struct Changed {
+	pub root: LocalId,
+	pub places: Vec<FieldPath>,
+	/// The type of the places, or `None` when they are elements that leave their pool.
+	pub collection: Option<Type>,
+}
+
 impl<'tree> Checker<'tree> {
 	pub(crate) fn apply_access(
 		&mut self,
@@ -49,10 +57,11 @@ impl<'tree> Checker<'tree> {
 				}) {
 			self.apply_variadic(body, access, values, position, parts, span)
 		} else {
+			let mut changed = Vec::new();
 			for effect in &access.changes {
-				self.apply_visible(body, access, effect, values, false, span)?;
+				changed.extend(self.apply_visible(body, access, effect, values, false, span)?);
 			}
-			Some(())
+			self.links_follow(body, &changed, span)
 		}
 	}
 
@@ -116,10 +125,11 @@ impl<'tree> Checker<'tree> {
 				changes.push((change, part.spread));
 			}
 		}
+		let mut changed = Vec::new();
 		for (effect, spread) in &changes {
-			self.apply_visible(body, access, effect, &expanded, *spread, span)?;
+			changed.extend(self.apply_visible(body, access, effect, &expanded, *spread, span)?);
 		}
-		Some(())
+		self.links_follow(body, &changed, span)
 	}
 
 	fn variadic_path(&mut self, change: &mut Effect, part: &VariadicItem) -> Option<()> {
@@ -163,7 +173,8 @@ impl<'tree> Checker<'tree> {
 		values: &[Value],
 		spread: bool,
 		span: SourceSpan,
-	) -> Option<()> {
+	) -> Option<Vec<Changed>> {
+		let mut changed = Vec::new();
 		let view = if spread && matches!(effect.path.as_slice(), [Step::Item(_)]) {
 			self.types.array_item(effect.declared)
 		} else if effect.path.is_empty()
@@ -190,12 +201,12 @@ impl<'tree> Checker<'tree> {
 			for name in fields {
 				let mut visible = effect.clone();
 				visible.path.push(Step::Field(name));
-				self.apply_change(body, access, &visible, values, spread, span)?;
+				changed.extend(self.apply_change(body, access, &visible, values, spread, span)?);
 			}
 		} else {
-			self.apply_change(body, access, effect, values, spread, span)?;
+			changed.extend(self.apply_change(body, access, effect, values, spread, span)?);
 		}
-		Some(())
+		Some(changed)
 	}
 
 	fn apply_change(
@@ -206,15 +217,19 @@ impl<'tree> Checker<'tree> {
 		values: &[Value],
 		spread: bool,
 		span: SourceSpan,
-	) -> Option<()> {
+	) -> Option<Option<Changed>> {
 		let mut path = Vec::new();
 		let (local, ty) = match effect.root {
-			Root::Events => return self.events_run(body, values, span),
+			Root::Events => {
+				self.events_run(body, values, span)?;
+				return Some(None);
+			}
 			Root::Requirement(_) => unreachable!("requirements have been bound at the call"),
 			Root::Parameter(position) => {
 				let value = values.get(position)?;
 				let Some(local) = place(&value.expression, Some(&mut path)) else {
-					return self.change_temporary(body, effect, value);
+					self.change_temporary(body, effect, value)?;
+					return Some(None);
 				};
 				let passed = self.check_changed_argument(body, effect, value, local, &path)?;
 				(local, passed)
@@ -261,14 +276,21 @@ impl<'tree> Checker<'tree> {
 		}
 		self.check_other_arguments(body, access, effect.root, values, owner, &selected)?;
 		if matches!(change, Change::Capacity) {
-			return self.check_change(body, local, &path, span, change);
+			self.check_change(body, local, &path, span, change)?;
+			return Some(None);
 		}
 		self.check_change(body, local, &path, span, change.clone())?;
 		if matches!(change, Change::Element) {
 			body.calls_write(local, &path, change, span);
 			self.element_left(body, owner, &selected, span);
-			return Some(());
+			return Some(Some(Changed {
+				root: owner,
+				places: selected,
+				collection: None,
+			}));
 		}
+		// Elements that arrive have no links yet.
+		let is_kept = matches!(change, Change::RetainItems);
 		body.calls_write(local, &path, change, span);
 		self.change_fields(body, local, &path, fields, span);
 		if let Some(range) = self.fact_range(ty)
@@ -277,7 +299,11 @@ impl<'tree> Checker<'tree> {
 			body.facts.assign(slot, Side::within(range));
 			self.sync_aliases(body, slot, None);
 		}
-		Some(())
+		Some((!is_kept).then_some(Changed {
+			root: owner,
+			places: selected,
+			collection: Some(ty),
+		}))
 	}
 
 	/// Only a whole element can leave its pool.

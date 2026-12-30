@@ -79,17 +79,6 @@ function parts = (trees: Pool<Tree>, tree: Tree in trees) mutates trees => {
 	trees.delete(tree) -- error: REF020
 }
 
-function captured = () => {
-	mutable nodes: Pool<Node> = []
-	use first = nodes.add({ value = 1 })
-	function change = () => {
-		use second = nodes.add({ value = 2 })
-		nodes.delete(second)
-		nodes.delete(first) -- error: REF020
-	}
-	change()
-}
-
 function own = (nodes: Pool<Node>, first: Node in nodes) mutates nodes.size => {
 	use second = nodes.add({ value = 2 })
 	second.value += 1

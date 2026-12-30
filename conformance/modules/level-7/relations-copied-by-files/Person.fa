@@ -1,0 +1,6 @@
+use { people } = folder
+export type = {
+	name: String
+	bestFriend: (Person in people)?
+	bestFriendOf: Pool<people->bestFriend>
+}

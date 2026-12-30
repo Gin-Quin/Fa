@@ -1,0 +1,2 @@
+use { Person } = folder
+export mutable: Array<Person> = []

@@ -1,0 +1,45 @@
+-- The literal given to `add` links its element, and a removal ends the links.
+type Person = {
+	name: String
+	friends: Pool<Person in people>
+	friendOf: Pool<in people->friends>
+	spouse: (people->spouse)?
+	mentor: (Person in people)?
+	mentee: (people->mentor)?
+}
+state people: Pool<Person> = []
+use ana = people.add({ name = "Ana" })
+use bao = people.add({ name = "Bao", spouse = ana })
+use cleo = people.add({ name = "Cleo", friends = [ana, bao], spouse = bao, mentor = ana })
+console.log("{ana.spouse?.name ?? "-"} {bao.spouse?.name ?? "-"} {cleo.spouse?.name ?? "-"}")
+console.log("{cleo.friends.size} {ana.friendOf.size} {ana.mentee?.name ?? "-"}")
+cleo = { name = "Clea" }
+console.log("{cleo.friends.size} {ana.mentee?.name ?? "-"}")
+console.log(ana.friends.add(ana))
+console.log(ana.friends.add(ana))
+console.log("{ana.friendOf.map((person) => person.name).length}")
+bao.mentor = ana
+console.log("{cleo.mentor is none} {ana.mentee?.name ?? "-"}")
+let taken = people.take(ana)
+console.log(taken)
+console.log("{cleo.friends.size} {bao.mentor is none} {taken.friends.size}")
+let copied = copy cleo
+console.log("{copied.friends.size} {copied == cleo} {cleo}")
+for person in people {
+	person.friends.clear()
+}
+console.log("{cleo.friends.size}")
+people.deleteWhere((person) => person.spouse is not none)
+console.log("{people.size}")
+-- prints: - Cleo Bao
+-- prints: 2 1 Cleo
+-- prints: 2 Clea
+-- prints: true
+-- prints: false
+-- prints: 2
+-- prints: true Bao
+-- prints: { name = "Ana" }
+-- prints: 1 true 0
+-- prints: 0 true { name = "Clea" }
+-- prints: 0
+-- prints: 1

@@ -8,7 +8,9 @@ use fa_parser::SourceSpan;
 
 use super::{Access, AccessState, Root};
 use crate::check::Checker;
-use crate::checked::{Expression, ExpressionKind, FieldPath, FunctionId, LocalId, ModuleId, Types};
+use crate::checked::{
+	Expression, ExpressionKind, FieldPath, FunctionId, LocalId, ModuleId, Owner, Types,
+};
 use crate::codes;
 use crate::iteration::{overlaps, place};
 use crate::scopes::{Body, LocalKind};
@@ -198,7 +200,8 @@ impl<'tree> Checker<'tree> {
 			{
 				let callback = Code::of(body, &self.types, &argument.expression);
 				let held = Code::default();
-				separate &= self.exclusive(body, owner, &[Vec::new()], (&callback, held), span);
+				separate &=
+					self.exclusive(body, (owner, None), &[Vec::new()], (&callback, held), span);
 			}
 		}
 		let initial = code.clone();
@@ -220,7 +223,7 @@ impl<'tree> Checker<'tree> {
 			for write in body.access.captures.called(&value.expression) {
 				let (owner, path) = write.places(body, &self.types);
 				let held = Code::default();
-				separate &= self.exclusive(body, owner, &path, (&initial, held), span);
+				separate &= self.exclusive(body, (owner, None), &path, (&initial, held), span);
 			}
 		}
 		for effect in &access.changes {
@@ -241,11 +244,17 @@ impl<'tree> Checker<'tree> {
 			let Some(value) = values.get(position) else {
 				continue;
 			};
+			// The function knows that `T in items` is inside the module value `items`.
+			let known = match access.dependent(position).map(|dependent| dependent.owner) {
+				Some(Owner::Module(id)) => Some(id),
+				_ => None,
+			};
 			let mut check = |expression: &Expression| {
 				let mut path = Vec::new();
 				if let Some(local) = place(expression, Some(&mut path)) {
 					let (root, path) = body.expand_paths(&self.types, local, &path);
-					separate &= self.exclusive(body, root, &path, (&code, held.clone()), span);
+					let code = (&code, held.clone());
+					separate &= self.exclusive(body, (root, known), &path, code, span);
 				}
 			};
 			if let ExpressionKind::Gather(parts) = &value.expression.kind {
@@ -278,7 +287,7 @@ impl<'tree> Checker<'tree> {
 			let (root, paths) = body.expand_paths(&self.types, local, &path);
 			let code = Code::of(body, &self.types, &callback.expression);
 			let held = Code::default();
-			if !self.exclusive(body, root, &paths, (&code, held), callback.span()) {
+			if !self.exclusive(body, (root, None), &paths, (&code, held), callback.span()) {
 				return None;
 			}
 		}
@@ -325,7 +334,7 @@ impl<'tree> Checker<'tree> {
 	fn exclusive(
 		&mut self,
 		body: &mut Body,
-		root: LocalId,
+		(root, known): (LocalId, Option<ModuleId>),
 		paths: &[FieldPath],
 		(code, held): (&Code, Code),
 		span: SourceSpan,
@@ -372,7 +381,9 @@ impl<'tree> Checker<'tree> {
 		}
 		if shared {
 			self.exclusive.push(Exclusive {
-				owner: module.map(|(_, owner)| owner),
+				owner: module
+					.map(|(_, owner)| owner)
+					.filter(|owner| known != Some(*owner)),
 				functions,
 				held,
 				span,

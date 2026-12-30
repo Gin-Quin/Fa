@@ -87,23 +87,38 @@ impl Target {
 		changed
 	}
 
+	/// Whether an element of a pool is on the way.
+	pub(super) fn has_moment(&self) -> bool {
+		(self.path.iter()).any(|step| matches!(step, PathStep::Index(ty, _) if ty.is_pool()))
+	}
+
 	fn includes(&self, other: &Self) -> bool {
 		self == other || self.descendants && other.path.starts_with(&self.path)
 	}
 }
 
 impl Reference {
+	/// Whether two references that can designate several places selected them separately.
+	pub(super) fn chooses_apart(&self, other: &Self) -> bool {
+		self.targets.len() > 1 && !Rc::ptr_eq(&self.targets, &other.targets)
+	}
+
 	/// The set is nonempty even for an absent selection. In that case the
 	/// last target still identifies its owner for a later `reuse`.
 	pub(super) fn join_targets(&mut self, other: &Self, back_edge: bool) -> bool {
-		if !self.mutable
-			|| other.designation == Designation::Absent
-			|| self.targets == other.targets
-		{
+		if !self.mutable || other.designation == Designation::Absent {
 			return false;
 		}
+		// Nothing tells which place is selected now, even when each side has the same ones.
+		if self.chooses_apart(other) {
+			self.targets = Rc::new(self.targets.to_vec());
+		}
 		if self.designation == Designation::Absent {
-			self.targets = other.targets.clone();
+			// Each round selects again, so the next one starts with a choice of its own.
+			self.targets = match back_edge {
+				true => Rc::new(other.targets.to_vec()),
+				false => other.targets.clone(),
+			};
 			return true;
 		}
 		let mut changed = false;

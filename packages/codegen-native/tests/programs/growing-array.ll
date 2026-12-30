@@ -21,29 +21,29 @@ define linkonce_odr hidden void @"print GrowingArray<Int53>"(ptr %.first) #0 {
 	%.8 = icmp ult i64 %.7, %.2
 	br i1 %.8, label %.5, label %.6
 .5:
-	%.9 = icmp eq i64 %.7, 0
-	br i1 %.9, label %.10, label %.11
-.10:
-	br label %.12
-.11:
+	%.9 = getelementptr inbounds i8, ptr %.first, i64 16
+	%.10 = load i64, ptr %.9
+	%.11 = add i64 %.10, %.7
+	%.12 = and i64 %.11, 4611686018427387903
+	%.13 = or i64 %.12, 4
+	%.14 = call i64 @llvm.ctlz.i64(i64 %.13, i1 true)
+	%.15 = sub i64 61, %.14
+	%.16 = lshr i64 -9223372036854775808, %.14
+	%.17 = and i64 %.16, -8
+	%.18 = sub i64 %.12, %.17
+	%.19 = load ptr, ptr %.first
+	%.20 = getelementptr inbounds ptr, ptr %.19, i64 %.15
+	%.21 = load ptr, ptr %.20
+	%.22 = getelementptr inbounds i64, ptr %.21, i64 %.18
+	%.23 = icmp eq i64 %.7, 0
+	br i1 %.23, label %.24, label %.25
+.24:
+	br label %.26
+.25:
 	call void @fa_print_literal(ptr @.1, i64 2)
-	br label %.12
-.12:
-	%.13 = getelementptr inbounds i8, ptr %.first, i64 16
-	%.14 = load i64, ptr %.13
-	%.15 = add i64 %.14, %.7
-	%.16 = and i64 %.15, 4611686018427387903
-	%.17 = or i64 %.16, 4
-	%.18 = call i64 @llvm.ctlz.i64(i64 %.17, i1 true)
-	%.19 = sub i64 61, %.18
-	%.20 = lshr i64 -9223372036854775808, %.18
-	%.21 = and i64 %.20, -8
-	%.22 = sub i64 %.16, %.21
-	%.23 = load ptr, ptr %.first
-	%.24 = getelementptr inbounds ptr, ptr %.23, i64 %.19
-	%.25 = load ptr, ptr %.24
-	%.26 = getelementptr inbounds i64, ptr %.25, i64 %.22
-	%.27 = load i64, ptr %.26
+	br label %.26
+.26:
+	%.27 = load i64, ptr %.22
 	call void @fa_print_integer(i64 %.27)
 	%.28 = add i64 %.7, 1
 	store i64 %.28, ptr %".3"

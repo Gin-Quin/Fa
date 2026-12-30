@@ -70,6 +70,9 @@ impl Writer<'_, '_> {
 					self.return_equal_fields(equality, (right, second), (left, first))
 				}
 			}
+			(Type::Array(..), _) if left.is_pool() => {
+				self.return_equal_pools(equality, (left, first), (right, second))
+			}
 			(Type::Array(..) | Type::Bytes, Type::Array(..) | Type::Bytes) => {
 				self.return_equal_items(equality, (left, first), (right, second))
 			}

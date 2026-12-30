@@ -13,9 +13,8 @@ use super::{FunctionEntry, ResultState, Signature};
 use crate::access::Access;
 use crate::check::{Checker, checked_body};
 use crate::checked::{
-	ArrayStorage, Block, ExpressionKind, Field, Foreign, ForeignCode, Function, FunctionId,
-	FunctionTypeId, IntegerBase, ObjectId, ObjectOrigin, Outside, Passing, Platform, PlatformFile,
-	Target, Type,
+	Block, ExpressionKind, Field, Foreign, ForeignCode, Function, FunctionId, FunctionTypeId,
+	IntegerBase, ObjectId, ObjectOrigin, Outside, Passing, Platform, PlatformFile, Target, Type,
 };
 use crate::codes;
 use crate::contracts::Contract;
@@ -447,8 +446,8 @@ impl<'tree> Checker<'tree> {
 			}
 			(Passing::Text, _) => Type::String,
 			(Passing::Items, Type::Array(array)) => {
-				if array.storage == ArrayStorage::Growing {
-					let message = "C needs items that follow one another, and a `GrowingArray` has several blocks of them: give it an `Array`";
+				if array.only_grows() || array.is_pool() {
+					let message = "C needs items that follow one another, and this collection has several blocks of them: give it an `Array`";
 					self.error(codes::FOREIGN_LAYOUT, message, span);
 					return None;
 				}

@@ -108,6 +108,12 @@ impl Writer<'_> {
 				self.change(&length);
 				self.change(&collection.item(Some(next)));
 			}
+			// Nothing has read the place of the item yet.
+			Builtin::PoolAdd => self.change(&length),
+			Builtin::ArrayDelete | Builtin::ArrayTake if change.is_pool(code.function) => {
+				self.change(&length);
+				self.change(&collection.item(Some(change.indices[0].clone())));
+			}
 			Builtin::ArrayPop => {
 				let count = self.length(change.place);
 				let is_filled = self.compute(

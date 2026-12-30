@@ -1,0 +1,62 @@
+-- prints: 1 0 9 9
+-- prints: [80] 1
+-- prints: [50, 80] 0
+file "pool-references.fa"
+entry main
+
+function pick(pool: Pool<Int53>, slot: Int53): Selection<Pool<Int53>, Int53> {
+	local picked: Selection<Pool<Int53>, Int53> = select(pool, pool[slot])
+	return picked
+}
+
+function remove(mut pool: Pool<Int53>, item: Selection<Pool<Int53>, Int53>): Int53 {
+	resolve number: Int53 = pool from item
+	local slot: Int53 = slot_of(pool, number)
+	call array.delete(pool, slot)
+	return slot
+}
+
+function main(): Void {
+	local pool: Pool<Int53> = array()
+	local next: Int53 = 0
+	loop @0 {
+		local done: Boolean = equal(next, 10)
+		if done {
+			break @0
+		}
+		local slot: Int53 = call pool.add(pool, next)
+		next = add(next, 1)
+	}
+	borrow first: Int53 = pool[1]
+	reborrow first = pool[0]
+	local chosen: Selection<Pool<Int53>, Int53> = call pick(pool, 9)
+	resolve last: Int53 = pool from chosen
+	borrow same: Int53 = last
+	local a: Int53 = slot_of(pool, pool[1])
+	local b: Int53 = slot_of(pool, first)
+	local c: Int53 = slot_of(pool, last)
+	local d: Int53 = slot_of(pool, same)
+	call console.log(a, b, c, d)
+	last = 80
+	local position: Int53 = 0
+	loop @1 {
+		local given: Selection<Pool<Int53>, Int53> = select(pool, pool[position])
+		local removed: Int53 = call remove(borrow(pool), given)
+		position = add(removed, 1)
+		local over: Boolean = equal(position, 9)
+		if over {
+			break @1
+		}
+	}
+	local size: Int53 = length(pool)
+	call console.log(pool, size)
+	local filled: Int53 = call pool.add(pool, 50)
+	local taken: Selection<Pool<Int53>, Int53> = select(pool, pool[filled])
+	local gone: Int53 = call remove(borrow(pool), taken)
+	local again: Int53 = call pool.add(pool, 50)
+	local kept: Boolean = equal(gone, again)
+	if kept {
+		again = 0
+	}
+	call console.log(pool, again)
+}

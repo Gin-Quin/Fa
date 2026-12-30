@@ -199,7 +199,7 @@ impl Validator<'_, '_> {
 		let fits = match (method, &given, argument) {
 			(Sleep, _, _) => integer(&given),
 			(TaskFirst | TaskFirstFailed, Type::Array(item, _), Operand::Place(_)) => {
-				matches!(**item, Type::Task(_))
+				!given.is_pool() && matches!(**item, Type::Task(_))
 			}
 			(TaskFirst | TaskFirstFailed, ..) => false,
 			(_, Type::Task(_), Operand::Place(_)) => true,
@@ -368,12 +368,17 @@ impl Validator<'_, '_> {
 			}
 			return None;
 		};
-		if matches!(shape.value_type, Type::Array(_, ArrayStorage::Growing)) && method != ArrayPush
-		{
-			self.report(
-				Rule::CallArguments,
-				format!("{method} would move or remove the items of a growing array"),
-			);
+		let refused = match shape.value_type {
+			Type::Array(_, ArrayStorage::Growing) if method != ArrayPush => {
+				Some("would move or remove the items of a growing array")
+			}
+			Type::Array(_, ArrayStorage::Pool) => {
+				(!matches!(method, PoolAdd | ArrayDelete | ArrayTake)).then_some("needs an array")
+			}
+			_ => (method == PoolAdd).then_some("needs a pool"),
+		};
+		if let Some(reason) = refused {
+			self.report(Rule::CallArguments, format!("{method} {reason}"));
 		}
 		if method == ArraySort
 			&& !matches!(
@@ -400,6 +405,7 @@ impl Validator<'_, '_> {
 		Some(match method {
 			ArrayPop if !item.has_none() => Type::union([item.clone(), Type::None]),
 			TablePut => Type::Boolean,
+			PoolAdd => Type::Integer(Range::new(0, 1_i64 << 48)),
 			TableTake | ArrayTake | ArrayPop => item.clone(),
 			_ => Type::Void,
 		})
@@ -466,7 +472,7 @@ impl Validator<'_, '_> {
 				for part in parts {
 					if let Some(ty) = self.place(&part.place, false) {
 						let given = if part.spread {
-							ty.sequence().map(|(_, item)| item)
+							(ty.sequence().filter(|_| !ty.is_pool())).map(|(_, item)| item)
 						} else {
 							Some(&ty)
 						};
@@ -560,7 +566,10 @@ impl Validator<'_, '_> {
 				continue;
 			};
 			let valid = match (operation, position) {
-				(Join, 0) => matches!(&given, Type::Array(item, _) if **item == Type::String),
+				(Join, 0) => {
+					!given.is_pool()
+						&& matches!(&given, Type::Array(item, _) if **item == Type::String)
+				}
 				(Repeat | PadStart | PadEnd, 1) => integer(&given),
 				_ => given == Type::String,
 			};
@@ -693,7 +702,12 @@ impl Validator<'_, '_> {
 				self.index(start, Rule::OperandTypes);
 				self.index(end, Rule::OperandTypes);
 				match given {
-					Some(Type::Array(..) | Type::Bytes | Type::String) | None => given,
+					None => None,
+					Some(Type::Array(..) | Type::Bytes | Type::String)
+						if !given.as_ref().is_some_and(Type::is_pool) =>
+					{
+						given
+					}
 					Some(_) => {
 						self.report(
 							Rule::OperandTypes,
@@ -803,9 +817,10 @@ impl Validator<'_, '_> {
 				},
 			),
 			UnaryOperator::ToBytes => (
-				given.is_none_or(
-					|given| matches!(given, Type::Array(item, _) if **item == Type::Integer(Range::UINT8)),
-				),
+				given.is_none_or(|given| {
+					!given.is_pool()
+						&& matches!(given, Type::Array(item, _) if **item == Type::Integer(Range::UINT8))
+				}),
 				Output::Exact(Type::Bytes),
 			),
 			UnaryOperator::BytesToArray => (
@@ -893,6 +908,32 @@ impl Validator<'_, '_> {
 		output
 	}
 
+	/// The left operand is a pool. The right one is a slot of it, or a place in it.
+	fn pool_operation(
+		&mut self,
+		operator: BinaryOperator,
+		pool: &Operand,
+		right: &Operand,
+	) -> Output {
+		if self.operand(pool).is_some_and(|given| !given.is_pool()) {
+			self.report(Rule::OperandTypes, format!("{operator} requires a pool"));
+		} else if operator != BinaryOperator::SlotOf {
+			self.index(right, Rule::OperandTypes);
+		} else if self.operand(right).is_some() {
+			let is_item = |place: &Place| {
+				self.function.local(place.local).ownership != Ownership::Owned
+					|| (place.path.iter()).any(|step| matches!(step, PathStep::Index(_)))
+			};
+			if !right.place().is_some_and(is_item) {
+				self.report(Rule::OperandTypes, "slot_of requires an item of the pool");
+			}
+		}
+		Output::Exact(match operator {
+			BinaryOperator::IsLive => Type::Boolean,
+			_ => Type::Integer(Range::new(0, 1_i64 << 48)),
+		})
+	}
+
 	fn binary(
 		&mut self,
 		operator: BinaryOperator,
@@ -930,6 +971,9 @@ impl Validator<'_, '_> {
 			self.argument(right, given, key, false, Rule::OperandTypes);
 			return Output::Exact(Type::Integer(Range::new(-1, 1_i64 << 48)));
 		}
+		if matches!(operator, IsLive | Departures | SlotOf) {
+			return self.pool_operation(operator, left, right);
+		}
 		if operator == FilledBytes
 			&& (matches!(left, Operand::Constant(Constant::Integer(n)) if *n < 0)
 				|| matches!(right, Operand::Constant(Constant::Integer(n)) if !(0..=255).contains(n)))
@@ -948,7 +992,7 @@ impl Validator<'_, '_> {
 		let floats = float.is_some_and(|float| both(left, right, float));
 		let percentages = both(left, right, &Type::Percentage);
 		let (valid, output) = match operator {
-			KeyIndex => unreachable!("checked above"),
+			KeyIndex | IsLive | SlotOf | Departures => unreachable!("checked above"),
 			FilledBytes => (integers(left, right), Output::Exact(Type::Bytes)),
 			Add | Subtract | Multiply | Minimum | Maximum if percentages => {
 				(true, Output::Exact(Type::Percentage))

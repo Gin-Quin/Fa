@@ -607,6 +607,22 @@ impl<'program> Printer<'program> {
 		self.root(local).0.into()
 	}
 
+	/// The last index on the way to an item, which a reference keeps with the others.
+	fn slot_of(&self, place: &Place) -> String {
+		if let Some(index) = place.indices().last() {
+			return self.index(index);
+		}
+		let local = place.local;
+		if let Some((_, keys)) = self.selections.get(&local) {
+			return format!("{keys}.at(-1)");
+		}
+		let reference = self.references[local.index()].as_ref();
+		let index = reference.and_then(|reference| reference.indices.last());
+		self.saved(index.expect("an item of a pool").clone(), |_| {
+			self.rebound[local.index()]
+		})
+	}
+
 	fn is_slice(&self, place: &Place) -> bool {
 		let last = place.path.last().or_else(|| {
 			let reference = self.references[place.local.index()].as_ref()?;
@@ -757,6 +773,12 @@ impl<'program> Printer<'program> {
 		body: &Expression,
 	) -> String {
 		let item = self.place_type(place).sequence().unwrap().1;
+		let is_pool = self.place_type(place).is_pool();
+		// The filter skips the free slots.
+		let source = match method {
+			Iteration::Join if is_pool => format!("{source}.filter(() => true)"),
+			_ => source,
+		};
 		if matches!(method, Iteration::Join) && matches!(body, Expression::Place(_)) {
 			return format!(r#"{source}.join(", ")"#);
 		}
@@ -769,6 +791,7 @@ impl<'program> Printer<'program> {
 				bindings.push((peer, self.place_type(other).array().unwrap().1));
 				format!("({parameter}, {index})")
 			}
+			Iteration::Pair(other) => return self.pair_items(source, item, other, body),
 			_ => parameter,
 		};
 		self.callbacks.push(bindings);
@@ -781,12 +804,42 @@ impl<'program> Printer<'program> {
 			Iteration::Join | Iteration::Map => "map",
 			Iteration::Every(_) => "every",
 			Iteration::Some(_) => "some",
+			Iteration::Pair(_) => unreachable!("written above"),
 		};
 		let mut call = format!("{source}.{name}({parameters} => {text})");
 		if matches!(method, Iteration::Join) {
 			call.push_str(r#".join(", ")"#);
 		}
 		call
+	}
+
+	/// The equality of two pools, whose items have no order.
+	fn pair_items(
+		&mut self,
+		source: String,
+		item: &'program Type,
+		other: &Place,
+		body: &Expression,
+	) -> String {
+		let [one, peer] = ["item", "peer"].map(|name| self.parameter(name));
+		let (_, other_item) = self.place_type(other).array().expect("a pool");
+		(self.callbacks).push(vec![(one.clone(), item), (peer.clone(), other_item)]);
+		// The search needs each answer at once.
+		let child_equality = std::mem::replace(&mut self.child_equality, "$treeEqual");
+		let same = self.expression_outside_block(body);
+		if same.contains("$treeEqual(") {
+			self.helpers.entry(Helper::TreeEqual).or_default();
+		}
+		self.child_equality = child_equality;
+		self.callbacks.pop();
+		self.helpers.entry(Helper::PoolEqual).or_default();
+		let other = self.place(other);
+		format!("$poolEqual({source}, {other}, ({one}, {peer}) => {same})")
+	}
+
+	fn copy_free_slots(&mut self, pool: &Place, items: String) -> String {
+		self.helpers.entry(Helper::PoolCopy).or_default();
+		format!("$poolCopy({}, {items})", self.place(pool))
 	}
 
 	fn line(&mut self, text: &str) {
@@ -1261,8 +1314,11 @@ impl<'program> Printer<'program> {
 				self.line(&text);
 			}
 			Statement::Assign { place, value } if self.empties(place, value) => {
-				let text = format!("{}.length = 0;", self.place(place));
-				self.line(&text);
+				let items = self.place(place);
+				self.line(&format!("{items}.length = 0;"));
+				if self.place_type(place).is_pool() {
+					self.line(&format!("{items}.free = {items}.departures = undefined;"));
+				}
 			}
 			Statement::Assign { place, value } => {
 				let text = self.expression(value, CONDITIONAL);
@@ -1462,6 +1518,7 @@ impl<'program> Printer<'program> {
 				(position.to_string(), PRIMARY)
 			}
 			Expression::Select(source) => self.selection(source),
+			Expression::SlotOf(place) => (self.slot_of(place), PRIMARY),
 			Expression::Forward(place) => (self.place(place), PRIMARY),
 			Expression::Lent(value) => return self.expression(value, minimum),
 			Expression::View { place, target } => self.writable_view(place, target),
@@ -1751,6 +1808,17 @@ impl<'program> Printer<'program> {
 			Callee::Builtin(Builtin::ArraySwap) => {
 				self.helpers.entry(Helper::ArraySwap).or_default();
 				helpers::name(Helper::ArraySwap)
+			}
+			Callee::Builtin(Builtin::PoolAdd) => {
+				self.helpers.entry(Helper::PoolAdd).or_default();
+				helpers::name(Helper::PoolAdd)
+			}
+			Callee::Builtin(Builtin::ArrayDelete | Builtin::ArrayTake)
+				if let Expression::Place(place) = &arguments[0]
+					&& self.place_type(place).is_pool() =>
+			{
+				self.helpers.entry(Helper::PoolTake).or_default();
+				helpers::name(Helper::PoolTake)
 			}
 			Callee::Builtin(Builtin::TablePut) => {
 				self.helpers.entry(Helper::TablePut).or_default();
@@ -2149,9 +2217,12 @@ impl<'program> Printer<'program> {
 		let (view, _) = self.writable_view(&ITEM.into(), target);
 		self.callbacks.pop();
 		if view == item {
-			items
-		} else {
-			format!("{items}.map({item} => ({view}))")
+			return items;
+		}
+		let view = format!("{items}.map({item} => ({view}))");
+		match self.place_type(place).is_pool() {
+			true => self.copy_free_slots(place, view),
+			false => view,
 		}
 	}
 
@@ -2245,7 +2316,12 @@ impl<'program> Printer<'program> {
 		if crate::tree::copied_records(item, target).next().is_none()
 			&& !crate::translate::converts_number(item, target)
 		{
-			return slice.unwrap_or_else(|| format!("[...{}]", self.place(place)));
+			let source = self.place(place);
+			return slice.unwrap_or_else(|| match self.place_type(place).is_pool() {
+				// It keeps the holes.
+				true => format!("{source}.slice()"),
+				false => format!("[...{source}]"),
+			});
 		}
 		let body = Expression::Copy {
 			place: ITEM.into(),
@@ -2275,7 +2351,10 @@ impl<'program> Printer<'program> {
 			selected
 				.path
 				.push(fa_ir::PathStep::for_sequence(given.value_type).unwrap());
-			let copy = self.copy_array(&selected, None, target);
+			let mut copy = self.copy_array(&selected, None, target);
+			if given.value_type.is_pool() {
+				copy = self.copy_free_slots(&selected, copy);
+			}
 			if expected.value_type.key().is_some() {
 				let map = matches!(expected.value_type, Type::Map(_));
 				let same = self.same_items(expected.value_type);
@@ -2352,15 +2431,15 @@ fn data_records<'a>(
 	(place, given, expected)
 }
 
-/// The tables whose items have an integer that can be a number or a bigint. The integers `5` and
-/// `5n` are equal in `Integer | Int64` and differ in `Integer | BigInt`: only the type tells.
+/// The tables that can't compare their items without their type. The integers `5` and `5n` are equal
+/// in `Integer | Int64` and differ in `Integer | BigInt`, and a pool looks like an array.
 fn typed_tables(program: &Program) -> Vec<&Type> {
 	let mut tables = Vec::new();
 	crate::names::visit_program_records(program, &mut |record| {
 		let table = record.value_type;
 		if table.key().is_some()
 			&& !tables.contains(&table)
-			&& has_two_integers(table, &mut Vec::new())
+			&& compares_by_type(table, &mut Vec::new())
 		{
 			tables.push(table);
 		}
@@ -2368,8 +2447,8 @@ fn typed_tables(program: &Program) -> Vec<&Type> {
 	tables
 }
 
-fn has_two_integers<'a>(value_type: &'a Type, recursive: &mut Vec<&'a Type>) -> bool {
-	if value_type.both_integer_kinds() {
+fn compares_by_type<'a>(value_type: &'a Type, recursive: &mut Vec<&'a Type>) -> bool {
+	if value_type.both_integer_kinds() || value_type.is_pool() {
 		return true;
 	}
 	value_type.alternatives().iter().any(|member| {
@@ -2382,7 +2461,7 @@ fn has_two_integers<'a>(value_type: &'a Type, recursive: &mut Vec<&'a Type>) -> 
 		member
 			.records()
 			.flat_map(|record| record.slots(1))
-			.any(|(_, part)| has_two_integers(part, recursive))
+			.any(|(_, part)| compares_by_type(part, recursive))
 	})
 }
 

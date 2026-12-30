@@ -43,6 +43,8 @@ pub(super) enum PlaceRoot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Projection {
 	Index(Type, Option<Term>),
+	/// An element of a pool that the call adds.
+	Added(Type),
 	View(Type),
 	Field(Type, usize),
 	/// The rest of the path has no name that a caller could compare.
@@ -220,6 +222,12 @@ impl<'tree> Checker<'tree> {
 		for step in path {
 			projection.push(match step {
 				PathStep::View(ty, _) => Projection::View(*ty),
+				PathStep::Index(ty, index) if ty.is_pool() => {
+					match body.facts.references.is_added(index) {
+						true => Projection::Added(*ty),
+						false => Projection::Index(*ty, None),
+					}
+				}
 				PathStep::Index(ty, index) => {
 					Projection::Index(*ty, Term::of(body, &index.operand))
 				}
@@ -448,6 +456,15 @@ impl<'tree> Checker<'tree> {
 				path.push(match p {
 					Projection::Field(ty, n) if exact => PathStep::Field(*ty, *n),
 					Projection::View(ty) => PathStep::View(*ty, key(ExpressionKind::Local(local))),
+					Projection::Added(ty) if exact => {
+						let operand = *key(ExpressionKind::Local(local));
+						let facts = body.facts.references.added();
+						PathStep::Index(*ty, Box::new(crate::checked::Index { operand, facts }))
+					}
+					Projection::Added(ty) => PathStep::Index(
+						*ty,
+						crate::checked::Index::plain(*key(ExpressionKind::Local(local))),
+					),
 					Projection::Index(ty, term) => {
 						let kind = term
 							.as_ref()

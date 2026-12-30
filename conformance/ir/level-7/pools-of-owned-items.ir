@@ -1,0 +1,57 @@
+-- prints: { names = ["a", "c"], pairs = [(1, ["x"]), none] } 2 2
+-- prints: ["d", "c"] ["a", "c"] ["c", "d"]
+-- prints: false true true false
+-- prints: ["a", "c", "a"] ["a", "a", "c"] ["a", "c", "c"] true false
+-- prints: [] 0 1 []
+-- prints: [] true
+file "pools-of-owned-items.fa"
+entry main
+
+function name(mut named: Pool<String>, slot: Int53): Void {
+	borrow name: String = named[slot]
+	name = concatenate(name, "!")
+}
+
+function main(): Void {
+	local pairs: Pool<(Int53, Array<String>)?> = array()
+	local letters: Array<String> = array("x")
+	local pair: (Int53, Array<String>) = record(1, move(letters))
+	local pair_slot: Int53 = call pool.add(pairs, move(pair))
+	local none_slot: Int53 = call pool.add(pairs, none)
+	local texts: Array<String> = array("a", "b", "c")
+	local names: Pool<String> = move(texts)
+	call array.delete(names, 1)
+	local both: { names: Pool<String>, pairs: Pool<(Int53, Array<String>)?> } = record(copy(names), move(pairs))
+	local count: Int53 = length(both.names)
+	local others: Int53 = length(both.pairs)
+	call console.log(both, count, others)
+	call array.delete(names, 0)
+	local slot: Int53 = call pool.add(names, "d")
+	local reversed: Pool<String> = array("c", "d")
+	call console.log(names, both.names, reversed)
+	local same: Boolean = equal(names, both.names)
+	local alike: Boolean = equal(names, reversed)
+	local optional: Pool<String>? = copy(reversed)
+	local held: Boolean = equal(optional, names)
+	local differs: Boolean = not_equal(optional, names)
+	call console.log(same, alike, held, differs)
+	local first: Pool<String> = array("a", "c", "a")
+	local second: Pool<String> = array("a", "a", "c")
+	local third: Pool<String> = array("a", "c", "c")
+	local counted: Boolean = equal(first, second)
+	local miscounted: Boolean = equal(first, third)
+	call console.log(first, second, third, counted, miscounted)
+	call array.delete(both.names, 2)
+	local taken: String = call array.take(both.names, 0)
+	local free: Int53 = call pool.add(both.names, taken)
+	call name(borrow(both.names), free)
+	local left: String = call array.take(both.names, free)
+	local empty: Int53 = length(both.names)
+	local next: Int53 = call pool.add(names, left)
+	local wide: Pool<{ x: Int53, y: String }> = array()
+	call console.log(both.names, empty, next, wide)
+	local narrow: Pool<{ x: Int53 }> = copy(wide)
+	local nothing: Pool<{ x: Int53 }> = array()
+	local equals: Boolean = equal(narrow, nothing)
+	call console.log(narrow, equals)
+}

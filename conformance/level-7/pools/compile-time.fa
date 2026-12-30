@@ -1,0 +1,18 @@
+-- A pool that the compiler builds has no empty slot.
+function build = (): Pool<Integer> => {
+	mutable pool: Pool<Integer> = [1, 2, 3]
+	pool.deleteWhere((number) => number == 2)
+	use added = pool.add(7)
+	pool.add(8)
+	pool.delete(added)
+	pool
+}
+static made = @build()
+console.log(made.size)
+let kept: Pool<Integer> = @build()
+console.log(kept, kept.size)
+let array = @build().filter((number) => number > 1)
+console.log(array)
+-- prints: 3
+-- prints: [1, 3, 8] 3
+-- prints: [3, 8]

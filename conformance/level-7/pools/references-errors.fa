@@ -1,0 +1,125 @@
+-- Deleting an element ends the references that may designate it, and no other.
+type Node = { value: Integer }
+type Group = { name: String, nodes: Pool<Node> }
+type Tree = { name: String, children: Pool<Tree> }
+
+function deleted = () => {
+	mutable nodes: Pool<Node> = []
+	use first = nodes.add({ value = 1 })
+	use same = first
+	use second = nodes.add({ value = 2 })
+	nodes.delete(first)
+	console.log(second.value)
+	console.log(first.value) -- error: REF001
+	console.log(same.value)  -- error: REF001
+}
+
+function found = () => {
+	mutable nodes: Pool<Node> = [{ value = 1 }]
+	use before = nodes.find((node) => node.value == 1)
+	use added = nodes.add({ value = 1 })
+	use after = nodes.find((node) => node.value == 1)
+	if before is not none {
+		nodes.delete(before)
+		console.log(added.value)
+		console.log(after?.value) -- error: REF001
+	}
+}
+
+function foundAfter = () => {
+	mutable nodes: Pool<Node> = []
+	use added = nodes.add({ value = 1 })
+	use after = nodes.find((node) => node.value == 1)
+	if after is not none {
+		nodes.delete(after)
+	}
+	console.log(added.value) -- error: REF002
+}
+
+function emptied = () => {
+	mutable nodes: Pool<Node> = []
+	use cleared = nodes.add({ value = 1 })
+	nodes.clear()
+	console.log(cleared.value) -- error: REF001
+	use chosen = nodes.add({ value = 1 })
+	nodes.deleteWhere((node) => node.value > 1)
+	console.log(chosen.value) -- error: REF001
+	use kept = nodes.add({ value = 1 })
+	nodes.reserve(100)
+	console.log(kept.value)
+	nodes = []
+	console.log(kept.value) -- error: REF001
+}
+
+function read = () => {
+	mutable nodes: Pool<Node> = []
+	use limit = nodes.add({ value = 1 })
+	nodes.deleteWhere((node) => node.value < limit.value) -- error: REF013
+}
+
+function owners = () => {
+	mutable groups: Pool<Group> = []
+	mutable others: Pool<Node> = []
+	use first = groups.add({ name = "a", nodes = [] })
+	use second = groups.add({ name = "b", nodes = [] })
+	use node = first.nodes.add({ value = 1 })
+	others.delete(node)                                     -- error: REF020
+	second.nodes.delete(node)                               -- error: REF020
+	groups.delete(node)                                     -- error: REF020
+	others.delete({ value = 1 })                            -- error: REF020
+	others.delete(others.find((other) => other.value == 1)) -- error: REF022
+	first.nodes.delete(node)
+	groups.delete(first)
+	console.log(second.name, first.name) -- error: REF001
+}
+
+function parts = (trees: Pool<Tree>, tree: Tree in trees) mutates trees => {
+	use child = tree.children.add({ name = "child", children = [] })
+	tree.children.delete(child)
+	trees.delete(tree) -- error: REF020
+}
+
+function captured = () => {
+	mutable nodes: Pool<Node> = []
+	use first = nodes.add({ value = 1 })
+	function change = () => {
+		use second = nodes.add({ value = 2 })
+		nodes.delete(second)
+		nodes.delete(first) -- error: REF020
+	}
+	change()
+}
+
+function own = (nodes: Pool<Node>, first: Node in nodes) mutates nodes.size => {
+	use second = nodes.add({ value = 2 })
+	second.value += 1
+	nodes.delete(second)
+	first.value += 1 -- error: EFF004
+}
+
+function rounds = () => {
+	mutable nodes: Pool<Node> = []
+	mutable use last = nodes.add({ value = 0 })
+	mutable use previous = last
+	for value in 1..3 {
+		use next = nodes.add({ value })
+		reuse previous = last
+		reuse last = next
+		nodes.delete(previous)
+		console.log(last.value)
+	}
+	console.log(last.value)
+	console.log(previous.value) -- error: REF002
+}
+
+function between = () => {
+	mutable nodes: Pool<Node> = []
+	mutable use first = nodes.add({ value = 0 })
+	mutable use second = first
+	for value in 1..3 {
+		nodes.delete(first)
+		console.log(second.value) -- error: REF001
+		reuse first = nodes.add({ value })
+		reuse second = nodes.add({ value })
+	}
+}

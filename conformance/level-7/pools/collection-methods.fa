@@ -1,0 +1,74 @@
+type Item = { name: String, weight: Integer }
+
+mutable items: Pool<Item> = [
+	{ name = "a", weight = 3 }
+	{ name = "b", weight = 1 }
+	{ name = "c", weight = 4 }
+]
+console.log(items.size, items.isEmpty())
+console.log(
+	items.map((item) => item.weight).sum()
+	items.some((item) => item.weight > 3)
+	items.every((item) => item.weight > 3)
+)
+console.log(items.reduce((sum, item) => sum + item.weight, 0))
+let heavy = items.filter((item) => item.weight > 2)
+console.log(heavy.length, heavy.map((item) => item.name))
+items.deleteWhere((item) => item.weight == 3)
+console.log(
+	items.size
+	{ name = "b", weight = 1 } is in items
+	items.includes({ name = "a", weight = 3 })
+)
+use found = items.find((item) => item.name == "c")
+if found is not none {
+	found.weight = 10
+	console.log(found.weight)
+}
+let byName = items.keyedBy((item) => item.name)
+console.log(byName.get("c")?.weight)
+items.clear()
+console.log(items.size, items.isEmpty())
+items.add({ name = "z", weight = 0 })
+console.log(items.values().map((item) => item.name).toArray())
+
+mutable numbers: Pool<Integer> = [1, 2, 3]
+numbers.add(4)
+console.log(numbers.sum(), numbers.size, 3 is in numbers, 9 is in numbers)
+numbers.deleteWhere((number) => number %% 2 == 0)
+console.log(numbers.sum(), numbers.size)
+for number in numbers {
+	number *= 10
+}
+console.log(numbers)
+let copied = copy numbers
+console.log(copied == numbers, copied.size)
+numbers.add(5)
+console.log(copied == numbers)
+let array = Array.from(numbers)
+console.log(array.length, array)
+let grown = GrowingPool.from(array)
+console.log(grown)
+let pool = Pool.from(grown, capacity = 100)
+console.log(pool, pool == numbers, pool.capacity >= 3)
+let joined = [...pool, 7]
+console.log(joined)
+numbers.reserve(1000)
+-- prints: 3 false
+-- prints: 8 true false
+-- prints: 8
+-- prints: 2 ["a", "c"]
+-- prints: 2 true false
+-- prints: 10
+-- prints: 10
+-- prints: 0 true
+-- prints: ["z"]
+-- prints: 10 4 true false
+-- prints: 4 2
+-- prints: [10, 30]
+-- prints: true 2
+-- prints: false
+-- prints: 3 [10, 30, 5]
+-- prints: [10, 30, 5]
+-- prints: [10, 30, 5] true true
+-- prints: [10, 30, 5, 7]

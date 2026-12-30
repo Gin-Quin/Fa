@@ -183,6 +183,14 @@ impl<'tree> Checker<'tree> {
 				return Some(slice?.0);
 			}
 			Type::Table(id) if id.is_map() => return self.map_item(body, value, id, index, span),
+			ty @ Type::Array(_) if ty.is_pool() => {
+				self.error(
+					codes::TYPE_MISMATCH,
+					"The elements of a pool have no positions. Keep the reference that `add` gives, or look for one with `find`",
+					span,
+				);
+				return None;
+			}
 			Type::Array(_) | Type::String => {
 				return self.sequence_item(body, value, index, span, writing);
 			}

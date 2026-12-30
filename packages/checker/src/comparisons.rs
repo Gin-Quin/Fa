@@ -193,7 +193,16 @@ impl<'tree> Checker<'tree> {
 			}) {
 			values = values
 				.into_iter()
-				.map(|value| self.record_store(body, value, target))
+				.map(|value| {
+					let mut value = self.record_store(body, value, target)?;
+					// The list `[]` becomes the pool that it is compared with.
+					if matches!(value.expression.kind, ExpressionKind::Array(_))
+						&& self.types.holds_data(vec![target], Type::is_pool)
+					{
+						value.expression.value_type = target;
+					}
+					Some(value)
+				})
 				.collect::<Option<_>>()?;
 			(values.iter()).for_each(|value| self.check_borrowed_input(body, value));
 		}

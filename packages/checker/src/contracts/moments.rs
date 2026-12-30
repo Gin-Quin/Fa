@@ -138,9 +138,7 @@ impl<'tree> Checker<'tree> {
 			}
 			let name = self.text(syntax::identifier(self.tree, index)?);
 			match (ty, name) {
-				(Type::Array(_) | Type::String, "length") | (Type::Table(_), "size") => {
-					count = true
-				}
+				(ty, name) if ty.has_count(name) => count = true,
 				(Type::Object(id), name) if !name.starts_with('#') => {
 					let (_, field) = Field::find(self.types.fields(id), name)?;
 					if field.required_method {

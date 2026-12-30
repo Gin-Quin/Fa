@@ -1,0 +1,54 @@
+-- prints: [1, 2, 4, 5, 6, 7, 80, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] 15 17 20 false true
+-- prints: 0 15 3 20 80
+-- prints: [1, 2, 4, 5, 6, 7, 80, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] [100, 1, 2, 102, 4, 5, 6, 7, 80, 9, 10, 11, 12, 13, 14, 101, 16, 17, 18, 19, 103] false 17
+-- prints: true
+file "pools.fa"
+entry main
+
+function fill(mut pool: Pool<Int53>, end: Int53): Void {
+	local next: Int53 = walk(pool)
+	loop @0 {
+		local done: Boolean = equal(next, end)
+		if done {
+			break @0
+		}
+		local slot: Int53 = call pool.add(pool, next)
+		local same: Boolean = equal(slot, next)
+		if same {
+		} else {
+			call console.log(slot, next)
+		}
+		next = add(next, 1)
+	}
+}
+
+function main(): Void {
+	local pool: Pool<Int53> = array()
+	call fill(borrow(pool), 9)
+	borrow last: Int53 = pool[8]
+	call fill(borrow(pool), 20)
+	last = 80
+	call array.delete(pool, 3)
+	local taken: Int53 = call array.take(pool, 15)
+	call array.delete(pool, 0)
+	local count: Int53 = length(pool)
+	local slots: Int53 = walk(pool)
+	local gone: Boolean = is_live(pool, 3)
+	local there: Boolean = is_live(pool, 4)
+	call console.log(pool, taken, count, slots, gone, there)
+	local copied: Pool<Int53> = copy(pool)
+	local first: Int53 = call pool.add(pool, 100)
+	local second: Int53 = call pool.add(pool, 101)
+	local third: Int53 = call pool.add(pool, 102)
+	local fourth: Int53 = call pool.add(pool, 103)
+	call console.log(first, second, third, fourth, last)
+	local same: Boolean = equal(copied, pool)
+	local size: Int53 = length(copied)
+	call console.log(copied, pool, same, size)
+	call array.delete(pool, second)
+	call array.delete(pool, 0)
+	call array.delete(pool, 3)
+	call array.delete(pool, 20)
+	local again: Boolean = equal(copied, pool)
+	call console.log(again)
+}

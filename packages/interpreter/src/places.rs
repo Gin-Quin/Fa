@@ -193,6 +193,19 @@ impl<'run> Frame<'run> {
 		Ok(Datum::Selection(Some(Rc::new(below))))
 	}
 
+	/// The slot that a place goes through in a pool.
+	pub(super) fn slot_of(&self, pool: &Place, item: &Place) -> Result<i128, i32> {
+		let (pool, ()) = self.designate(pool, |_| Ok(()))?;
+		let (item, ()) = self.designate(item, |_| Ok(()))?;
+		let is_inside = Rc::ptr_eq(&pool.locals, &item.locals)
+			&& pool.slot == item.slot
+			&& item.path.starts_with(&pool.path);
+		match item.path.get(pool.path.len()) {
+			Some(step) if is_inside => Ok(step.position as i128),
+			_ => Err(self.internal_error("an item outside its pool")),
+		}
+	}
+
 	pub(super) fn resolve_selection(
 		&self,
 		local: LocalId,
@@ -462,6 +475,9 @@ impl<'run> Frame<'run> {
 					}
 					_ => unreachable!("handled above"),
 				};
+				if matches!(record[position], Datum::Free) {
+					return Err(self.internal_error("no item in the slot"));
+				}
 				visit(Visit::Step(actual, record, position));
 				found.value = &record[position];
 			}

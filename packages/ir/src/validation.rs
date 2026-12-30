@@ -433,7 +433,7 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 			self.report(Rule::ValidArray, format!("invalid map entry type {item}"));
 		}
 		if let Some(key) = value_type.key()
-			&& !key.accepts_for_equality(key)
+			&& !key.can_be_key()
 		{
 			self.report(Rule::ValidArray, format!("table key {key} has no equality"));
 		}

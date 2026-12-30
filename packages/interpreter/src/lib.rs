@@ -13,8 +13,8 @@ use std::thread;
 
 use fa_ir::{
 	ArrayChange, BigInt, BinaryOperator, Block, Builtin, Call, Callee, Constant, FieldOrigin,
-	Function, Integer, Kind, Label, LocalId, Location, Operand, Overflow, PathStep, Place, Program,
-	Range, Statement, Type, UnaryOperator, Value,
+	Function, Integer, Kind, Label, LengthUse, LocalId, Location, Operand, Overflow, PathStep,
+	Place, Program, Range, Statement, Type, UnaryOperator, Value,
 };
 use fa_operations::integers::{self, Operator};
 use fa_operations::{big_integers, fields, floats, text};
@@ -309,6 +309,15 @@ impl<T> Drop for Metered<'_, T> {
 	}
 }
 
+/// What a pool knows of the slots that items left.
+#[derive(Clone, Default)]
+struct Holes {
+	/// Those without an item. The one freed last comes last.
+	free: Vec<usize>,
+	/// How many items left each slot. Nothing left those after them.
+	departures: Vec<usize>,
+}
+
 /// A configuration record may carry a mark for each setting filled in by
 /// the checker. The marks share the record's lifetime and copy on write.
 #[derive(Clone)]
@@ -317,6 +326,7 @@ struct Slots<'run> {
 	defaults: Option<Box<[bool]>>,
 	/// The items of a variadic parameter that changes them are places lent one by one.
 	gathered: bool,
+	holes: Holes,
 }
 
 /// A list can be much deeper than the host stack. Drain the children of
@@ -367,6 +377,8 @@ enum FloatFormat {
 /// A value while the program runs. A string is shared by its holders, never copied.
 #[derive(Clone)]
 enum Datum<'run> {
+	/// A free slot of a pool, which no operation gives.
+	Free,
 	Selection(Option<Rc<Selected<'run>>>),
 	/// The place that a borrowing local, capture or gathered item designates. Reading it never
 	/// exposes the loan as Fa data.
@@ -439,6 +451,25 @@ impl<'run> Datum<'run> {
 		}
 	}
 
+	/// Whether each item has an equal one of its own in the other pool. The search starts after the
+	/// last one found, so pools filled in the same order compare in one pass.
+	fn equal_pools(first: &Slots<'run>, second: &Slots<'run>, members: bool, key: bool) -> bool {
+		let items = |slots: &Slots<'run>| {
+			let live = slots.iter().filter(|item| !matches!(item, Self::Free));
+			live.cloned().collect::<Vec<_>>()
+		};
+		let [first, mut second] = [items(first), items(second)];
+		first.len() == second.len()
+			&& first.iter().enumerate().all(|(position, item)| {
+				let mut left = position..second.len();
+				let found = left.find(|&other| Self::equal((item, &second[other], members), key));
+				found.is_some_and(|found| {
+					second[position..=found].rotate_right(1);
+					true
+				})
+			})
+	}
+
 	fn equal_node<'a>(
 		(one, other, members): Pair<'a, 'run>,
 		key: bool,
@@ -464,6 +495,11 @@ impl<'run> Datum<'run> {
 			(Self::Record(left, first), Self::Record(right, second))
 				if one.kind() == other.kind() =>
 			{
+				if left.is_pool() {
+					let types = [left, right].map(|shape| shape.sequence_item().unwrap_or(shape));
+					let members = compares_members(types[0], types[1]);
+					return Self::equal_pools(&first.value, &second.value, members, key);
+				}
 				if matches!(left, Type::Array(..) | Type::Bytes) {
 					if first.value.len() != second.value.len() {
 						return false;
@@ -619,7 +655,7 @@ impl Datum<'_> {
 			Self::Task(_) => Kind::Task,
 			Self::Observer(_) => Kind::Observer,
 			Self::Source(_) => Kind::Source,
-			Self::Live(_) => unreachable!("a borrowed place is read through"),
+			Self::Live(_) | Self::Free => unreachable!("read through or skipped"),
 			Self::Selection(_) => Kind::Selection,
 			Self::None => Kind::None,
 		}
@@ -662,7 +698,7 @@ impl Datum<'_> {
 			Self::Task(_) => output.write_str("<Task>"),
 			Self::Observer(_) => output.write_str("<Subscription>"),
 			Self::Source(_) => output.write_str("<source>"),
-			Self::Live(_) => unreachable!("a borrowed place is read through"),
+			Self::Live(_) | Self::Free => unreachable!("read through or skipped"),
 			Self::Selection(_) => output.write_str("<selection>"),
 			Self::None => output.write_str("none"),
 		}
@@ -752,6 +788,9 @@ impl Datum<'_> {
 			pending.push(Part::Text(close));
 			let mut last = true;
 			for (index, value) in record.value.iter().enumerate().rev() {
+				if matches!(value, Self::Free) {
+					continue;
+				}
 				if names.is_some_and(|fields| fields[index].is_private()) {
 					continue;
 				}
@@ -981,13 +1020,14 @@ impl<'run> Frame<'run> {
 					return Err(self.outside(&value, expected));
 				}
 				if let Type::Array(item, _) = shape {
-					return self.record(
-						shape,
-						record
-							.value
-							.iter()
-							.map(|value| self.project(value.clone(), item)),
-					);
+					let items = record.value.iter().map(|value| match value {
+						Datum::Free => Ok((Datum::Free, false)),
+						_ => Ok((self.project(value.clone(), item)?, false)),
+					});
+					let mut items = self.stored(None, items)?;
+					let slots = &mut Rc::get_mut(&mut items).expect("a new array").value;
+					slots.holes.clone_from(&record.value.holes);
+					return Ok(Datum::Record(shape, items));
 				}
 				let fields = shape.fields().unwrap();
 				let given = source.fields().unwrap();
@@ -1431,6 +1471,7 @@ impl<'run> Frame<'run> {
 			values: Vec::with_capacity(count),
 			defaults: None,
 			gathered: false,
+			holes: Holes::default(),
 		})?;
 		for (index, value) in values.enumerate() {
 			let (value, defaulted) = value?;
@@ -1686,6 +1727,13 @@ impl<'run> Frame<'run> {
 		if reference.view.is_some() {
 			return Err(self.internal_error("a mutable view changed length"));
 		}
+		if shape.value_type.is_pool() {
+			let value = value.map(|operand| self.read_as(operand, item));
+			let slot = indices
+				.first()
+				.map(|slot| self.array_index(slot, length, false));
+			return self.change_pool(&reference, method, slot.transpose()?, value.transpose()?);
+		}
 		let index = match indices.first() {
 			Some(index) => self.array_index(index, length, method == ArrayInsert)?,
 			None if matches!(method, ArrayPush | TablePut) => length,
@@ -1733,6 +1781,47 @@ impl<'run> Frame<'run> {
 				}
 			}
 			Ok(Flow::Completed)
+		})
+	}
+
+	/// Fills a slot of a pool, or frees one.
+	fn change_pool(
+		&self,
+		reference: &places::Reference<'run>,
+		method: Builtin,
+		slot: Option<usize>,
+		value: Option<Datum<'run>>,
+	) -> Result<Flow<'run>, i32> {
+		self.change_items(reference, |items| {
+			let Some(value) = value else {
+				let slot = slot.expect("validated change");
+				let removed = std::mem::replace(&mut items.value[slot], Datum::Free);
+				if matches!(removed, Datum::Free) {
+					return Err(self.internal_error("the slot is already free"));
+				}
+				let holes = &mut items.value.holes;
+				holes.free.push(slot);
+				let count = holes.departures.len().max(slot + 1);
+				holes.departures.resize(count, 0);
+				holes.departures[slot] += 1;
+				return Ok(match method {
+					Builtin::ArrayTake => Flow::Return(Some(removed)),
+					_ => Flow::Completed,
+				});
+			};
+			let slot = items.value.holes.free.pop().unwrap_or(items.value.len());
+			if slot == items.value.len() {
+				let bytes = items.bytes + size_of::<Datum>();
+				if !items.meter.resize(items.bytes, bytes) {
+					return Err(self.run.stop(OUT_OF_MEMORY));
+				}
+				items.bytes = bytes;
+				items.value.push(value);
+			} else {
+				items.value[slot] = value;
+			}
+			let slot = Datum::Integer((slot as i128).into(), None);
+			Ok(Flow::Return(Some(slot)))
 		})
 	}
 
@@ -1850,8 +1939,13 @@ impl<'run> Frame<'run> {
 					let (array, _) = target.array().expect("validated byte array");
 					Record(array.value_type, items)
 				}
-				(Length(_), Record(_, items)) => {
-					self.integer_result(target, (items.value.len() as i128).into(), overflow)?
+				(Length(reason), Record(_, items)) => {
+					let free = match reason {
+						LengthUse::Walk => 0,
+						_ => items.value.holes.free.len(),
+					};
+					let count = items.value.len() - free;
+					self.integer_result(target, (count as i128).into(), overflow)?
 				}
 				(Length(_), Text(text)) => {
 					self.integer_result(target, (text.value.len() as i128).into(), overflow)?
@@ -1921,6 +2015,26 @@ impl<'run> Frame<'run> {
 						.key_index(shape, &entries.value)
 						.map_or(-1, |i| i as i128);
 					return self.integer_result(target, position.into(), overflow);
+				}
+				if *operator == IsLive {
+					let Record(_, slots) = self.read(left)? else {
+						unreachable!("validated pool")
+					};
+					let slot = self.array_index(right, slots.value.len(), false)?;
+					return Ok(Boolean(!matches!(slots.value[slot], Free)));
+				}
+				if *operator == Departures {
+					let Record(_, slots) = self.read(left)? else {
+						unreachable!("validated pool")
+					};
+					let slot = self.array_index(right, slots.value.len(), false)?;
+					let count = slots.value.holes.departures.get(slot).copied();
+					let count = count.unwrap_or_default() as i128;
+					return self.integer_result(target, count.into(), overflow);
+				}
+				if *operator == SlotOf {
+					let [pool, item] = [left, right].map(|side| side.place().expect("validated"));
+					return self.integer_result(target, self.slot_of(pool, item)?.into(), overflow);
 				}
 				let operands = [left, right];
 				let (left, right) = (self.read(left)?, self.read(right)?);

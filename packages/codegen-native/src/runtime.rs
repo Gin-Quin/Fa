@@ -87,6 +87,20 @@ pub const TABLE_RELEASE: Function = function("fa_table_release", None, &[POINTER
 
 pub const GROWING_EXTEND: Function = function("fa_growing_extend", None, &[POINTER, WORD, WORD]);
 pub const GROWING_RELEASE: Function = function("fa_growing_release", None, &[POINTER]);
+pub const POOL_OPEN: Function = function("fa_pool_open", Some(WORD), &[POINTER, WORD]);
+pub const POOL_CLOSE: Function = function("fa_pool_close", None, &[POINTER, WORD]);
+pub const POOL_SIZE: Function = function("fa_pool_size", Some(WORD), &[POINTER]);
+pub const POOL_IS_LIVE: Function = function("fa_pool_is_live", Some(BOOLEAN), &[POINTER, WORD]);
+pub const POOL_DEPARTURES: Function = function("fa_pool_departures", Some(WORD), &[POINTER, WORD]);
+pub const POOL_SLOT_OF: Function =
+	function("fa_pool_slot_of", Some(WORD), &[POINTER, POINTER, WORD]);
+pub const POOL_COPY_HOLES: Function = function("fa_pool_copy_holes", None, &[POINTER, POINTER]);
+pub const POOL_RELEASE: Function = function("fa_pool_release", None, &[POINTER]);
+pub const POOL_EQUAL: Function = function(
+	"fa_pool_equal",
+	Some(BOOLEAN),
+	&[POINTER, WORD, POINTER, WORD, POINTER],
+);
 
 pub const ENCODE_UTF8: Function = function("fa_encode_utf8", None, &[POINTER, POINTER]);
 pub const DECODE_UTF8: Function = function("fa_decode_utf8", Some(POINTER), &[POINTER, POINTER]);

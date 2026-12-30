@@ -110,6 +110,8 @@ pub enum Iteration {
 	Join,
 	Every(Place),
 	Some(Place),
+	/// Whether each item of a pool has an equal one of its own in the other pool.
+	Pair(Place),
 }
 
 /// Reading a position or searching a string.
@@ -175,6 +177,8 @@ pub enum Expression {
 	},
 	TableKind(Place),
 	Select(Box<fa_ir::Selected>),
+	/// The slot of the item of a pool that a place designates.
+	SlotOf(Place),
 	TagIdentifier(String),
 	/// The place of a recursive layout, by its key.
 	Layout(u64),
@@ -403,6 +407,13 @@ pub enum Helper {
 	EncodeUtf8,
 	DecodeUtf8,
 	DecodeUtf8Lossy,
+	PoolAdd,
+	PoolTake,
+	PoolSize,
+	PoolIsLive,
+	PoolDepartures,
+	PoolCopy,
+	PoolEqual,
 }
 
 impl Helper {
@@ -644,6 +655,7 @@ impl Expression {
 			| Expression::Loan { .. }
 			| Expression::View { .. }
 			| Expression::Select(_)
+			| Expression::SlotOf(_)
 			| Expression::Integer(_)
 			| Expression::BigInt(_)
 			| Expression::Float64(_)
@@ -698,6 +710,7 @@ impl Expression {
 			| Expression::Loan { .. }
 			| Expression::View { .. }
 			| Expression::Select(_)
+			| Expression::SlotOf(_)
 			| Expression::Integer(_)
 			| Expression::BigInt(_)
 			| Expression::Float64(_)
@@ -778,6 +791,10 @@ impl Expression {
 				read_indices(place, found);
 			}
 		}
+		if let Expression::SlotOf(place) = self {
+			found.push(place.local);
+			read_indices(place, found);
+		}
 		if let Expression::Select(source) = self {
 			for place in [&source.owner, &source.place] {
 				found.push(place.local);
@@ -792,7 +809,7 @@ impl Expression {
 			read_indices(place, found);
 		}
 		if let Expression::Iterate {
-			method: Iteration::Every(other) | Iteration::Some(other),
+			method: Iteration::Every(other) | Iteration::Some(other) | Iteration::Pair(other),
 			..
 		} = self
 		{
@@ -896,6 +913,7 @@ impl Expression {
 			| Self::Loan { .. }
 			| Self::View { .. }
 			| Self::Select(_)
+			| Self::SlotOf(_)
 			| Self::TagIdentifier(_)
 			| Self::Layout(_)
 			| Self::Integer(_)

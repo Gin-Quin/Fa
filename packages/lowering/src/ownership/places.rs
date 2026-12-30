@@ -240,6 +240,10 @@ pub(super) fn name(function: &Function, place: &Place) -> String {
 	let mut is_entry = false;
 	let mut ty = &local.value_type;
 	for step in &place.path {
+		// Nothing in the program names an element of a pool.
+		if ty.is_pool() {
+			return UNNAMED.to_owned();
+		}
 		let Some((record, next)) = step.resolve(ty) else {
 			break;
 		};

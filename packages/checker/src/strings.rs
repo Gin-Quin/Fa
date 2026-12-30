@@ -23,7 +23,7 @@ impl StringOperation {
 			(Type::String, "codePoints") => Self::CodePoints,
 			(Type::String, "characters") => Self::Characters,
 			(Type::String, "split") => Self::Split,
-			(Type::Array(_), "join") => Self::Join,
+			(Type::Array(id), "join") if !id.is_pool() => Self::Join,
 			(Type::String, "replace") => Self::Replace,
 			(Type::String, "replaceAll") => Self::ReplaceAll,
 			(Type::String, "repeat") => Self::Repeat,

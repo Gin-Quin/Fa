@@ -1,0 +1,19 @@
+-- A function empties the pool of its caller, which starts again with its first slot.
+function reset = (pool: Pool<Integer>) mutates pool => {
+	pool.deleteWhere((number) => number > 4)
+	pool.clear()
+	console.log(pool.size, pool.isEmpty())
+	pool.add(7)
+	pool.add(8)
+}
+mutable pool: Pool<Integer> = [1, 2, 3, 4, 5, 6]
+reset(pool)
+console.log(pool.size, pool)
+state followed: Pool<Integer> = [1, 2, 3, 4, 5, 6]
+watch { console.log("followed", followed.size, followed) }
+reset(followed)
+-- prints: 0 true
+-- prints: 2 [7, 8]
+-- prints: followed 6 [1, 2, 3, 4, 5, 6]
+-- prints: 0 true
+-- prints: followed 2 [7, 8]

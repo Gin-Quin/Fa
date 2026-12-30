@@ -121,7 +121,10 @@ impl Checker<'_> {
 							"items.push(item) catch _ => try reader.fail(\"expected at most {capacity} items\")"
 						));
 					}
-					None => code.line(&format!("items.push({read})")),
+					None => {
+						let method = if id.is_pool() { "add" } else { "push" };
+						code.line(&format!("items.{method}({read})"));
+					}
 				}
 				code.line("}\nitems");
 			}

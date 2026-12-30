@@ -296,6 +296,8 @@ impl Checker<'_> {
 					}
 					ArrayStorage::Growing => "GrowingArray",
 					ArrayStorage::Dynamic => "Array",
+					ArrayStorage::Pool => "Pool",
+					ArrayStorage::GrowingPool => "GrowingPool",
 				};
 				self.collection_schema(kind, None, item, within, span)?
 			}

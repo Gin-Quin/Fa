@@ -1,0 +1,7 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local pool: Pool<Int53> = array(1)
+	local slot: Int53 = call pool.add(pool, "a")
+}

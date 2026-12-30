@@ -181,8 +181,8 @@ impl<'tree> Checker<'tree> {
 				*step = Step::Field(offset.to_string());
 			}
 			if let Step::Field(name) = step
-				&& (name == "length" && matches!(current, Type::Array(_))
-					|| name == "size" && matches!(current, Type::Table(_)))
+				&& current != Type::String
+				&& current.has_count(name)
 			{
 				*step = Step::Count;
 			} else if matches!(current, Type::Array(_) | Type::Table(_))

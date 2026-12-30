@@ -144,6 +144,8 @@ impl Expression {
 			Transform(_, operands) => operands.iter().any(changes),
 			InRange { item, range } => changes(item) || changes(range),
 			KeyIndex { table, key, .. } => changes(table) || changes(key),
+			Slot { pool, element } => changes(pool) || changes(element),
+			Departures { pool, slot } => changes(pool) || changes(slot),
 			InArray { item, array } | FindInArray { array, item } => {
 				changes(item) || changes(array)
 			}

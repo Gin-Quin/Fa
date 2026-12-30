@@ -1,0 +1,15 @@
+-- An inner loop doesn't forget what the round of the outer one invalidated.
+function last = (ready: Boolean): Integer => {
+	mutable numbers: Array<Integer> = [1, 2]
+	mutable use number = numbers.find((number) => number > 0)
+	mutable total = 0
+	for _i in 0..2 {
+		for _j in 0..3 {
+			if not ready { reuse number = numbers.find((number) => number > 0) }
+		}
+		if number is not none { total += number } -- error: REF002, REF002
+		numbers = [3, 4]
+	}
+	total
+}
+console.log(last(true))

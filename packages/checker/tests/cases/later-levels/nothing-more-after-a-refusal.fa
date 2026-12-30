@@ -2,7 +2,7 @@ let x = missing -- error: E-DECL-1
 x()
 function g = ({z: Integer}) => z
 g(1) -- error: E-TYPE-1
-function h = (): Pool => { -- error: E-LEVEL-1
+function h = (): Columnar => { -- error: E-LEVEL-1
 	return 1
 }
 h()

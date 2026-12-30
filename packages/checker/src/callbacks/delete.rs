@@ -23,9 +23,12 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let ty = collection.value_type();
-		if let Type::Table(id) = ty
-			&& matches!(id.kind, TableKind::GrowingMap | TableKind::GrowingSet)
-		{
+		let only_grows = match ty {
+			Type::Table(id) => matches!(id.kind, TableKind::GrowingMap | TableKind::GrowingSet),
+			Type::Array(id) => id.only_grows(),
+			_ => false,
+		};
+		if only_grows {
 			self.error(
 				codes::GROWING_CHANGE,
 				"A growing collection cannot remove entries",
@@ -63,7 +66,8 @@ impl<'tree> Checker<'tree> {
 		let function = self.local_value(body, local, span)?;
 
 		// The range captures the original length. Each deletion shifts the
-		// next entry into the same position, so only retained items advance it.
+		// next entry into the same position, so only retained items advance it. The slots of a
+		// pool stay where they are.
 		let integer = Type::Integer(self.integer());
 		let zero = Value::integer(0.into(), integer, span);
 		let element = self.types.collection_item(ty)?;
@@ -71,7 +75,9 @@ impl<'tree> Checker<'tree> {
 			body,
 			collection.clone(),
 			zero,
-			|checker, body, local, index, _, position| {
+			|checker, body, local, kept, _, position| {
+				let is_pool = ty.is_pool();
+				let index = if is_pool { position.clone() } else { kept };
 				let item =
 					Value::array_read(collection.clone(), None, index.clone(), element, span);
 				let mut args = Vec::new();
@@ -102,7 +108,7 @@ impl<'tree> Checker<'tree> {
 						statements: vec![Statement::Expression(remove.expression)],
 						result: None,
 					},
-					else_block: Some(Block {
+					else_block: (!is_pool).then(|| Block {
 						statements: vec![Statement::Assign {
 							local,
 							path: Vec::new(),

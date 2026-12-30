@@ -135,17 +135,17 @@ define linkonce_odr hidden void @"print Array<Int32>"(ptr %.first) #0 {
 	%.8 = icmp ult i64 %.7, %.2
 	br i1 %.8, label %.5, label %.6
 .5:
-	%.9 = icmp eq i64 %.7, 0
-	br i1 %.9, label %.10, label %.11
-.10:
-	br label %.12
-.11:
-	call void @fa_print_literal(ptr @.7, i64 2)
-	br label %.12
+	%.9 = load ptr, ptr %.first
+	%.10 = getelementptr inbounds i32, ptr %.9, i64 %.7
+	%.11 = icmp eq i64 %.7, 0
+	br i1 %.11, label %.12, label %.13
 .12:
-	%.13 = load ptr, ptr %.first
-	%.14 = getelementptr inbounds i32, ptr %.13, i64 %.7
-	%.15 = load i32, ptr %.14
+	br label %.14
+.13:
+	call void @fa_print_literal(ptr @.7, i64 2)
+	br label %.14
+.14:
+	%.15 = load i32, ptr %.10
 	%.16 = sext i32 %.15 to i64
 	call void @fa_print_integer(i64 %.16)
 	%.17 = add i64 %.7, 1

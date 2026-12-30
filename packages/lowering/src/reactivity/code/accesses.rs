@@ -227,6 +227,20 @@ impl Accesses<'_, '_> {
 			self.look(item.with([SourceStep::Present]));
 			return self.read(right);
 		}
+		if matches!(
+			operator,
+			BinaryOperator::IsLive | BinaryOperator::Departures
+		) {
+			let pool = left.place().expect("the place of a pool");
+			self.way(pool);
+			let item = self.code.part(pool).item(Some(right.clone()));
+			self.look(item.with([SourceStep::Present]));
+			return self.read(right);
+		}
+		if operator == BinaryOperator::SlotOf {
+			let places = [left, right].map(|operand| operand.place().expect("a place"));
+			return places.into_iter().for_each(|place| self.way(place));
+		}
 		let is_none = |operand: &Operand| match operand {
 			Operand::Constant(constant) => constant.value_type() == Type::None,
 			_ => false,
@@ -315,6 +329,15 @@ impl Accesses<'_, '_> {
 					self.look(item.clone());
 					self.store(item);
 				}
+			}
+			Builtin::PoolAdd => self.store(length),
+			Builtin::ArrayDelete | Builtin::ArrayTake if change.is_pool(self.code.function) => {
+				let item = collection.item(Some(change.indices[0].clone()));
+				if is_used {
+					self.look(item.clone());
+				}
+				self.store(item);
+				self.store(length);
 			}
 			Builtin::TablePut => {
 				let entry = change.value.expect("the entry to put");

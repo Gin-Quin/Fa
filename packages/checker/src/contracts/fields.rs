@@ -178,11 +178,7 @@ impl<'tree> Checker<'tree> {
 			};
 			let text = self.text(name);
 			let Type::Object(id) = ty else {
-				return i + 1 == names.len()
-					&& matches!(
-						(ty, text),
-						(Type::Array(_) | Type::String, "length") | (Type::Table(_), "size")
-					);
+				return i + 1 == names.len() && ty.has_count(text);
 			};
 			let Some((_, field)) = Field::find(self.types.fields(id), text) else {
 				return false;

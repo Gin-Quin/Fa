@@ -1,0 +1,25 @@
+type Human = { name: String, age: Integer }
+
+mutable pool: Pool<Human> = []
+use john = pool.add({ name = "John", age = 20 })
+use jane = pool.add({ name = "Jane", age = 21 })
+pool.add({ name = "John", age = 22 })
+john.age += 1
+console.log(john.age, jane.age, pool.size)
+for human in pool {
+	console.log(human.name, human.age)
+}
+pool.delete(john)
+console.log(jane.name, pool.size)
+let removed = pool.take(jane)
+console.log(removed.name, removed.age, pool.size)
+for human in pool {
+	console.log(human.name, human.age)
+}
+-- prints: 21 21 3
+-- prints: John 21
+-- prints: Jane 21
+-- prints: John 22
+-- prints: Jane 2
+-- prints: Jane 21 1
+-- prints: John 22

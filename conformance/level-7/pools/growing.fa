@@ -1,0 +1,21 @@
+-- A growing pool keeps every element, in the order in which they came.
+type Human = { name: String, age: Integer }
+
+mutable humans: GrowingPool<Human> = []
+use john = humans.add({ name = "John", age = 30 })
+for age in 0..200 { humans.add({ name = "x", age }) }
+john.age += 1
+console.log(john.age, humans.size)
+console.log(humans.filter((human) => human.name != "x").length)
+
+mutable pool: Pool<Integer> = [1, 2, 3, 4]
+pool.deleteWhere((number) => number %% 2 == 0)
+let growing = GrowingPool.from(pool)
+pool.add(5)
+console.log(growing, pool.size, Pool.from(growing) == pool)
+let spread: GrowingPool<Integer> = [0, ...growing, ...pool]
+console.log(spread.size, spread.sum())
+-- prints: 31 201
+-- prints: 1
+-- prints: [1, 3] 3 false
+-- prints: 6 13

@@ -501,6 +501,21 @@ pub enum ArrayStorage {
 	Growing,
 	/// Room for this many items at most. A new last item moves no other one.
 	Inline(u32),
+	/// No item ever moves. One that leaves makes its slot free, for the next one that is added.
+	Pool,
+}
+
+impl ArrayStorage {
+	/// The items of a pool have no order, and its free slots hold nothing. An array can give its
+	/// items to a pool, but no value of a pool is one of an array.
+	fn takes_items_of(self, source: Self, agreement: Agreement) -> bool {
+		match agreement {
+			Agreement::Store => self == Self::Pool || source != Self::Pool,
+			Agreement::Loan => self == source,
+			Agreement::Equality => (self == Self::Pool) == (source == Self::Pool),
+			Agreement::Key => self != Self::Pool && source != Self::Pool,
+		}
+	}
 }
 
 /// What two types have to agree on.
@@ -510,6 +525,8 @@ enum Agreement {
 	/// The value is read or changed where it stands, so its arrays keep their storage.
 	Loan,
 	Equality,
+	/// The equality of two keys of a set or a map, which hold no pool.
+	Key,
 }
 
 /// A finite type tree, whose copies share their parts. Recursive edges name entries in the
@@ -641,6 +658,10 @@ impl<'a> Record<'a> {
 impl Type {
 	pub fn dynamic_array(item: Type) -> Self {
 		Self::Array(Box::new(item), ArrayStorage::Dynamic)
+	}
+
+	pub fn is_pool(&self) -> bool {
+		matches!(self.unfold(), Self::Array(_, ArrayStorage::Pool))
 	}
 
 	pub fn kind(&self) -> Option<Kind<'_>> {
@@ -959,7 +980,7 @@ impl Type {
 		agreement: Agreement,
 		active: &mut Vec<(u64, u64)>,
 	) -> bool {
-		let equality = agreement == Agreement::Equality;
+		let equality = matches!(agreement, Agreement::Equality | Agreement::Key);
 		if !equality && self == source {
 			return true;
 		}
@@ -991,7 +1012,7 @@ impl Type {
 				}
 				(Type::Float64, Type::Float32) if !equality => true,
 				(Type::Array(_, target), Type::Array(_, actual))
-					if agreement == Agreement::Loan && target != actual =>
+					if !target.takes_items_of(*actual, agreement) =>
 				{
 					false
 				}
@@ -1024,6 +1045,11 @@ impl Type {
 	/// A record comparison follows one direction through all of its fields.
 	pub fn accepts_for_equality(&self, other: &Type) -> bool {
 		self.accepts_pair(other, Agreement::Equality, &mut Vec::new())
+	}
+
+	/// Whether a set or a map can have keys of this type.
+	pub fn can_be_key(&self) -> bool {
+		self.accepts_pair(self, Agreement::Key, &mut Vec::new())
 	}
 
 	fn compare_alternatives(&self, other: &Type, compare: fn(&Type, &Type) -> bool) -> bool {
@@ -1221,6 +1247,7 @@ impl PathStep {
 				let sequence = current.alternatives().iter().find(|ty| match self {
 					Self::View(_) => {
 						matches!(ty.unfold(), Type::Array(..) | Type::Bytes | Type::String)
+							&& !ty.is_pool()
 					}
 					_ => Self::for_sequence(ty).as_ref() == Some(self),
 				})?;
@@ -1620,7 +1647,7 @@ pub enum UnaryOperator {
 }
 
 /// Why the program reads a length. It is the same number for the engines, but what the code then
-/// depends on differs.
+/// depends on differs. For a pool, a walk counts the slots and the others count the items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LengthUse {
 	Value,
@@ -1657,6 +1684,12 @@ impl FloatFunction {
 pub enum BinaryOperator {
 	/// The position of a key under structural SameValueZero, or -1 on a miss.
 	KeyIndex,
+	/// Whether a slot of a pool holds an item.
+	IsLive,
+	/// The slot of the item of a pool that a place designates.
+	SlotOf,
+	/// How many items have left a slot of a pool.
+	Departures,
 	FilledBytes,
 	Add,
 	Subtract,
@@ -1838,12 +1871,15 @@ pub enum Builtin {
 	ConsoleError,
 	ArrayPush,
 	ArrayInsert,
+	/// In a pool, the item leaves its slot free and moves no other one. So does a take.
 	ArrayDelete,
 	ArrayTake,
 	ArrayPop,
 	ArraySort,
 	ArraySwap,
 	ArrayReverse,
+	/// Add an item to a pool, in the slot freed last or in a new one, and give the slot.
+	PoolAdd,
 	TablePut,
 	TableTake,
 	/// Wait until the task has ended, for any reason.
@@ -1916,6 +1952,7 @@ impl Builtin {
 				| Self::ArraySort
 				| Self::ArraySwap
 				| Self::ArrayReverse
+				| Self::PoolAdd
 				| Self::TablePut
 				| Self::TableTake
 		)
@@ -1928,6 +1965,14 @@ pub struct ArrayChange<'a> {
 	pub place: &'a Place,
 	pub indices: &'a [Operand],
 	pub value: Option<&'a Operand>,
+}
+
+impl ArrayChange<'_> {
+	/// Whether the items keep their places.
+	pub fn is_pool(&self, function: &Function) -> bool {
+		let ty = self.place.value_type(function);
+		matches!(ty, Some(Type::Array(_, ArrayStorage::Pool)))
+	}
 }
 
 impl Call {
@@ -1943,7 +1988,7 @@ impl Call {
 			return None;
 		};
 		let (indices, value): (&[_], _) = match (method, arguments) {
-			(ArrayPush | TablePut, [value]) => (&[], Some(value)),
+			(ArrayPush | PoolAdd | TablePut, [value]) => (&[], Some(value)),
 			(ArrayInsert, [_, value]) => (&arguments[..1], Some(value)),
 			(ArrayDelete | ArrayTake | TableTake, [_])
 			| (ArraySwap, [_, _])

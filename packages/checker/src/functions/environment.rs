@@ -95,6 +95,7 @@ impl<'tree> Checker<'tree> {
 		outer: &Body<'tree>,
 		mut position: usize,
 	) -> Option<()> {
+		body.facts.references.open(&outer.facts.references);
 		while let Some(state) = body.locals.get(position) {
 			let local = LocalId(position as u32);
 			position += 1;
@@ -174,7 +175,7 @@ impl<'tree> Checker<'tree> {
 	) -> Option<()> {
 		for write in &mut writes {
 			write.source = self.environment(body, outer, write.source)?;
-			write.detach(body, |local| body.capture_of(local));
+			write.detach(body, body, |local| body.capture_of(local));
 		}
 		body.access.captures.share(local, writes);
 		Some(())

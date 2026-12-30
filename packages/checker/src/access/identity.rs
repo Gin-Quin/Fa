@@ -43,6 +43,7 @@ impl Checker<'_> {
 		let projections = access.projections.iter().flat_map(|path| {
 			let steps = path.iter().map(|step| match step {
 				Projection::Index(ty, term) => identity(("index", types.identity(*ty), term)),
+				Projection::Added(ty) => identity(("added", types.identity(*ty))),
 				Projection::View(ty) => identity(("view", types.identity(*ty))),
 				Projection::Field(ty, index) => identity(("field", types.identity(*ty), index)),
 				Projection::Within => 0,

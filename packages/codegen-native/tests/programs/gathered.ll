@@ -55,17 +55,17 @@ define linkonce_odr hidden void @"print Array<{ name: String }>"(ptr %.first) #0
 	%.8 = icmp ult i64 %.7, %.2
 	br i1 %.8, label %.5, label %.6
 .5:
-	%.9 = icmp eq i64 %.7, 0
-	br i1 %.9, label %.10, label %.11
-.10:
-	br label %.12
-.11:
-	call void @fa_print_literal(ptr @.5, i64 2)
-	br label %.12
+	%.9 = load ptr, ptr %.first
+	%.10 = getelementptr inbounds { ptr }, ptr %.9, i64 %.7
+	%.11 = icmp eq i64 %.7, 0
+	br i1 %.11, label %.12, label %.13
 .12:
-	%.13 = load ptr, ptr %.first
-	%.14 = getelementptr inbounds { ptr }, ptr %.13, i64 %.7
-	call void @"print inside { name: String }"(ptr %.14)
+	br label %.14
+.13:
+	call void @fa_print_literal(ptr @.5, i64 2)
+	br label %.14
+.14:
+	call void @"print inside { name: String }"(ptr %.10)
 	%.15 = add i64 %.7, 1
 	store i64 %.15, ptr %".3"
 	br label %.4

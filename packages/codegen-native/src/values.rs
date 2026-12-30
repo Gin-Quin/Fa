@@ -216,7 +216,7 @@ impl Body<'_, '_> {
 					))
 				}
 				UnaryOperator::Length(_) if self.is_text(operand) => self.text_length(operand),
-				UnaryOperator::Length(_) => self.length(operand),
+				UnaryOperator::Length(reason) => self.length(operand, *reason),
 				UnaryOperator::DecodeUtf8Lossy => {
 					let (bytes, _) = self.sequence(operand)?;
 					let text = (self.writer).compute(&runtime::DECODE_UTF8_LOSSY, &[bytes]);
@@ -283,6 +283,9 @@ impl Body<'_, '_> {
 				))
 			}
 			KeyIndex => self.key_index(left, right),
+			IsLive => self.is_live(left, right),
+			SlotOf => self.slot_of(left, right),
+			Departures => self.departures(left, right),
 			Equal | NotEqual | Less | LessOrEqual | Greater | GreaterOrEqual => {
 				Ok((self.compare(operator, left, right)?, Type::Boolean))
 			}

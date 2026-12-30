@@ -247,10 +247,8 @@ impl Clause {
 						return None;
 					}
 					match parameter {
-						Type::Array(_) | Type::String => Some(format!("{name}.length")),
-						Type::Table(_) => Some(format!("{name}.size")),
 						Type::Integer(_) => Some(name.to_string()),
-						_ => None,
+						ty => Some(format!("{name}.{}", ty.count_name()?)),
 					}
 				})
 			} else {

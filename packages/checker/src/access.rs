@@ -455,6 +455,21 @@ impl Effect {
 		self.root == Root::Events && matches!(actual.root, Root::Module(_)) || self.covers(actual)
 	}
 
+	/// What the removal of an element of a collection changes besides.
+	fn count(&self) -> Option<Effect> {
+		let Some((Step::Item(_), owner)) = self.path.split_last().filter(|_| self.invalidates)
+		else {
+			return None;
+		};
+		let mut path = owner.to_vec();
+		path.push(Step::Count);
+		Some(Effect {
+			path,
+			invalidates: false,
+			..self.clone()
+		})
+	}
+
 	fn covers(&self, actual: &Effect) -> bool {
 		self.root == actual.root
 			&& self.path.len() <= actual.path.len()

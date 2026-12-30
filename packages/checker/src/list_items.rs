@@ -3,7 +3,6 @@
 
 use fa_parser::SourceSpan;
 
-use crate::array_methods::Change;
 use crate::check::Checker;
 use crate::checked::{
 	ArithmeticOperator, ArrayStorage, Block, Expression, ExpressionKind, Integer, ListItem,
@@ -79,7 +78,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	/// The way the collection identifies its items: the key of a map, the value of a set, the
-	/// position in an array. An element has a key of its own.
+	/// position in an array, the slot of a pool and the items that left it. An element has a key of
+	/// its own.
 	fn round_key(&mut self, count: &Count) -> Option<Expression> {
 		self.components.display?;
 		let position = Value::new(
@@ -87,18 +87,30 @@ impl<'tree> Checker<'tree> {
 			Type::Integer(self.integer()),
 			count.counter.range.span(),
 		);
-		let key = match &count.item {
-			Some(item) => self.item_key(item).unwrap_or(position),
-			None => position,
-		};
+		let (item, span) = (count.item.as_ref(), position.span());
 		let site = format!("{:x}:", self.generated_identity());
-		let span = key.span();
-		let parts = [
-			TemplatePart::Text(site),
-			TemplatePart::Expression(key.expression),
+		let mut parts = vec![TemplatePart::Text(site)];
+		let key = item.and_then(|item| self.item_key(item));
+		if key.is_none()
+			&& let Some(ExpressionKind::Index { array: pool, .. }) =
+				item.map(|item| &item.expression.kind)
+			&& pool.value_type.is_pool()
+		{
+			let departures = ExpressionKind::Departures {
+				pool: pool.clone(),
+				slot: Box::new(position.expression.clone()),
+			};
+			let departures = Value::new(departures, position.value_type(), span);
+			parts.extend([
+				TemplatePart::Expression(departures.expression),
+				TemplatePart::Text(".".into()),
+			]);
+		}
+		parts.extend([
+			TemplatePart::Expression(key.unwrap_or(position).expression),
 			TemplatePart::Text("/".into()),
-		];
-		let text = ExpressionKind::Template(parts.into());
+		]);
+		let text = ExpressionKind::Template(parts);
 		Some(Value::new(text, Type::String, span).expression)
 	}
 
@@ -547,10 +559,7 @@ impl<'tree> Checker<'tree> {
 		let value = self.placed_value(body, item.value, destination.joined)?;
 		let value = Value::new(value.kind, value.value_type, span);
 		let list = collection.span();
-		let push = match collection.value_type() {
-			Type::Table(_) => crate::table_methods::table_put(collection, value, list),
-			_ => Change::Push.call(vec![collection, value], Type::Void, list),
-		};
+		let push = self.put_item(collection, value, list);
 		Some(Statement::Expression(push.expression))
 	}
 }

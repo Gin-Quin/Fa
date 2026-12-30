@@ -101,7 +101,8 @@ impl Export for Datum<'_> {
 			Datum::Flags(bits, _) => Evaluation::Flags(*bits),
 			Datum::Record(ty, items) => {
 				let written = &items.value;
-				let mut items = written.iter().map(|item| Evaluated(item));
+				let live = written.iter().filter(|item| !matches!(item, Datum::Free));
+				let mut items = live.map(|item| Evaluated(item));
 				match ty {
 					Type::Record(fields) => {
 						let fields = fields.iter().zip(items).enumerate();

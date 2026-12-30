@@ -610,6 +610,8 @@ pub enum ArrayStorage {
 	Growing,
 	Inline(u32),
 	Bytes,
+	Pool,
+	GrowingPool,
 }
 
 impl ArrayStorage {
@@ -617,8 +619,14 @@ impl ArrayStorage {
 		match name {
 			"Array" => Some(Self::Dynamic),
 			"GrowingArray" => Some(Self::Growing),
+			"Pool" => Some(Self::Pool),
+			"GrowingPool" => Some(Self::GrowingPool),
 			_ => None,
 		}
+	}
+
+	pub(crate) fn is_pool(self) -> bool {
+		matches!(self, Self::Pool | Self::GrowingPool)
 	}
 }
 
@@ -639,6 +647,19 @@ impl ArrayId {
 
 	pub fn is_bytes(self) -> bool {
 		self.storage == ArrayStorage::Bytes
+	}
+
+	/// Whether its items have no positions, only places that they keep.
+	pub fn is_pool(self) -> bool {
+		self.storage.is_pool()
+	}
+
+	/// Whether nothing removes an item before the end of the whole collection.
+	pub(crate) fn only_grows(self) -> bool {
+		matches!(
+			self.storage,
+			ArrayStorage::Growing | ArrayStorage::GrowingPool
+		)
 	}
 
 	/// The ordinary array of the same items.
@@ -955,6 +976,26 @@ impl Seen {
 		*place = ty;
 		self.count += 1;
 		true
+	}
+}
+
+impl Type {
+	/// Whether a member reads how many items the collection has, under the name that it gives.
+	pub(crate) fn has_count(self, name: &str) -> bool {
+		self.count_name() == Some(name)
+	}
+
+	pub(crate) fn count_name(self) -> Option<&'static str> {
+		match self {
+			Self::Array(id) if id.is_pool() => Some("size"),
+			Self::Table(_) => Some("size"),
+			Self::Array(_) | Self::String => Some("length"),
+			_ => None,
+		}
+	}
+
+	pub fn is_pool(self) -> bool {
+		matches!(self, Self::Array(id) if id.is_pool())
 	}
 }
 
@@ -1407,7 +1448,7 @@ impl Types {
 	}
 
 	/// The same, without the types that a function receives and gives.
-	fn holds_data(
+	pub(crate) fn holds_data(
 		&self,
 		roots: impl IntoIterator<Item = Type>,
 		matches: impl FnMut(Type) -> bool,
@@ -1451,6 +1492,19 @@ impl Types {
 			}
 		}
 		false
+	}
+
+	/// Whether a value of the type can hold another one of the same type.
+	pub(crate) fn nests(&self, ty: Type) -> bool {
+		let parts = match ty {
+			Type::Object(id) => self
+				.fields(id)
+				.iter()
+				.map(|field| field.value_type)
+				.collect(),
+			_ => self.public_parts(ty),
+		};
+		self.holds_data(parts, |held| held == ty)
 	}
 
 	/// The types of the parts of a value that another file can read.
@@ -1916,17 +1970,20 @@ impl Types {
 		let Some(entry) = self.collection_item(selection.owner) else {
 			return Vec::new();
 		};
+		let mut steps = Vec::new();
+		let mut whole = entry;
 		if let Type::Table(id) = selection.owner
 			&& let Some((_, value)) = self.map_pair(id)
 			&& value == selection.item
 		{
-			return vec![PathStep::Field(entry, 1)];
+			steps.push(PathStep::Field(entry, 1));
+			whole = value;
 		}
-		if entry == selection.item {
-			Vec::new()
-		} else {
-			vec![PathStep::Within]
+		// The item can also be a part of another one of its type.
+		if whole != selection.item || self.nests(whole) {
+			steps.push(PathStep::Within);
 		}
+		steps
 	}
 
 	pub fn table_item(&self, id: TableId) -> Type {
@@ -2717,6 +2774,16 @@ pub enum ExpressionKind {
 		key: Box<Expression>,
 		key_first: bool,
 	},
+	/// The slot of the element of a pool that a place designates.
+	Slot {
+		pool: Box<Expression>,
+		element: Box<Expression>,
+	},
+	/// How many elements have left the slot of a pool that an index selects.
+	Departures {
+		pool: Box<Expression>,
+		slot: Box<Expression>,
+	},
 	/// Membership compares the left operand against each array element with `==`.
 	InArray {
 		item: Box<Expression>,
@@ -2997,6 +3064,8 @@ pub enum Builtin {
 	ConsoleLog,
 	ConsoleError,
 	ArrayPush,
+	/// Gives the slot of the new item.
+	PoolAdd,
 	ArrayInsert,
 	ArrayDelete,
 	ArrayTake,
@@ -3042,6 +3111,7 @@ impl Builtin {
 		matches!(
 			self,
 			Self::ArrayPush
+				| Self::PoolAdd
 				| Self::ArrayInsert
 				| Self::ArrayDelete
 				| Self::ArrayTake

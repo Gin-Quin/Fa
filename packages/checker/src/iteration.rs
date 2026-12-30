@@ -99,12 +99,14 @@ impl<'tree> Checker<'tree> {
 		}
 		match value.value_type() {
 			other if self.is_range(other) => self.stored_count(body, source, value),
-			Type::Array(_) => return self.collection_count(body, source, Chain::entries(value)),
-			Type::Table(_) => {
+			Type::Array(id) if !id.is_pool() => {
+				return self.collection_count(body, source, Chain::entries(value));
+			}
+			Type::Array(_) | Type::Table(_) => {
 				if let Some(index) = source.index {
 					self.error(
 						codes::RANGE_INDEX,
-						"Maps and sets have no index. Remove the second name",
+						"The items of this collection have no index. Remove the second name",
 						index.span(),
 					);
 					return None;
@@ -426,9 +428,12 @@ impl<'tree> Checker<'tree> {
 			let Statement::Declare { local, value } = binding else {
 				continue;
 			};
-			let Some((root, paths)) = body.read_place(&self.types, value) else {
+			let Some((root, mut paths)) = body.read_place(&self.types, value) else {
 				continue;
 			};
+			for path in &mut paths {
+				body.facts.references.date(path);
+			}
 			debug_assert_eq!(root, iteration.root);
 			let owner = body.local(root).map(|state| state.kind);
 			let state = &mut body.locals[local.0 as usize];
@@ -479,7 +484,7 @@ impl<'tree> Checker<'tree> {
 				.find(|c| paths.iter().any(|path| overlaps(c, path)))
 		{
 			// A copy would not help if the loop itself forbids this call.
-			self.can_change(body, root, changed, receiver.span)?;
+			self.can_change(body, root, (changed, false), receiver.span)?;
 			self.error(
 				codes::ALIASED_ARGUMENT,
 				format!("`{method}` changes the collection containing this argument. Copy the argument to a local first"),
@@ -561,18 +566,25 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
+	/// Whether no loop goes over a collection that the change can move, remove or, when its items
+	/// `stay`, resize.
 	fn can_change(
 		&mut self,
 		body: &Body,
 		root: LocalId,
-		path: &[PathStep],
+		(path, stay): (&[PathStep], bool),
 		span: SourceSpan,
 	) -> Option<()> {
-		if body.iterations.iter().any(|iteration| {
-			root == iteration.root
-				&& (iteration.paths.iter())
-					.any(|source| reaches(path, source) && !enters_view(path, source))
-		}) {
+		let disturbs = |source: &FieldPath| {
+			reaches(path, source)
+				&& !enters_view(path, source)
+				&& (!stay || path.len() == source.len() || unclear(path, source).is_some())
+		};
+		if body
+			.iterations
+			.iter()
+			.any(|iteration| root == iteration.root && iteration.paths.iter().any(disturbs))
+		{
 			self.error(
 				codes::ITERATION_WRITE,
 				"Cannot change the structure of a collection while iterating over it",
@@ -624,7 +636,12 @@ impl<'tree> Checker<'tree> {
 		}
 		body.facts.set_fresh(root, false);
 		for path in paths {
-			self.can_change(body, root, &path, span)?;
+			let stay = matches!(change, Change::RetainItems | Change::Capacity);
+			self.can_change(body, root, (&path, stay), span)?;
+			if matches!(change, Change::Element) {
+				let pool = crate::references::owner_path(&path)?;
+				self.can_change(body, root, (pool, true), span)?;
+			}
 			body.share_write(&self.types, root, &path);
 			if !alias {
 				let (named, suffix) = body
@@ -708,7 +725,7 @@ impl Body<'_> {
 										Change::RetainItems | Change::Capacity | Change::Cancel => {
 											false
 										}
-										Change::Assign => true,
+										Change::Assign | Change::Element => true,
 										// A new entry goes last. A removal can move the others.
 										Change::Table {
 											key,

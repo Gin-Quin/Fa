@@ -1,0 +1,17 @@
+type Node = { value: Integer }
+
+function create = (nodes: Pool<Node>, value: Integer): Node in nodes mutates nodes.size =>
+	nodes.add({ value })
+
+function remove = (nodes: Pool<Node>, node: Node in nodes) invalidates node => nodes.delete(node)
+
+mutable nodes: Pool<Node> = []
+use first = create(nodes, 1)
+use second = create(nodes, 2)
+remove(nodes, first)
+console.log(second.value, nodes.size)
+use third = nodes.add({ value = 3 })
+nodes.delete(second)
+console.log(third.value, nodes.size)
+-- prints: 2 1
+-- prints: 3 1

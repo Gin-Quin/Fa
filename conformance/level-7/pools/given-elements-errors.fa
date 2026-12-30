@@ -1,0 +1,64 @@
+-- A function removes the element that it receives, whatever it can see of it.
+type Hero = { name: String, age: Integer }
+function remove = (heroes: Pool<Hero>, hero: { name: String } in heroes) invalidates hero =>
+	heroes.delete(hero)
+
+function f = () => {
+	mutable heroes: Pool<Hero> = []
+	use first = heroes.add({ name = "a", age = 1 })
+	remove(heroes, first)
+	heroes.add({ name = "b", age = 2 })
+	console.log(first.name)                     -- error: REF001
+	for hero in heroes { remove(heroes, hero) } -- error: E-LOOP-4
+}
+f()
+
+-- A parameter can be a part of an element of the same type, under any name.
+type Tree = { name: String, left: Tree? }
+function drop = (trees: Pool<Tree>, tree: Tree in trees) mutates trees => {
+	use same = tree
+	trees.delete(same) -- error: REF020
+}
+function dropMatched = (trees: Pool<Tree>, tree: Tree in trees) mutates trees => {
+	when tree is { Tree as found => trees.delete(found) } -- error: REF020
+}
+function given = (trees: Pool<Tree>, tree: Tree in trees): Tree in trees => tree
+function dropGiven = (trees: Pool<Tree>, tree: Tree in trees) mutates trees => {
+	trees.delete(given(trees, tree)) -- error: REF020
+}
+
+-- A nested loop doesn't forget what the round of the outer one removed.
+function rounds = (ready: Boolean) => {
+	mutable heroes: Pool<Hero> = []
+	mutable use hero = heroes.add({ name = "a", age = 1 })
+	for _i in 0..2 {
+		for _j in 0..3 {
+			if not ready { reuse hero = heroes.add({ name = "b", age = 1 }) }
+		}
+		console.log(hero.name) -- error: REF002
+		heroes.delete(hero)    -- error: REF002
+	}
+}
+rounds(true)
+
+-- A local function takes an element from around it without its place in the pool.
+function around = () => {
+	mutable heroes: Pool<Hero> = []
+	use captured = heroes.add({ name = "a", age = 1 })
+	function move = () => {
+		mutable use found = heroes.find((hero) => hero.age == 5)
+		reuse found = captured -- error: REF020
+		console.log(found is none)
+	}
+	move()
+	-- One branch is enough.
+	function drop = (ready: Boolean) => {
+		mutable use found = captured
+		if not ready { reuse found = heroes.add({ name = "b", age = 2 }) }
+		heroes.delete(found) -- error: REF020
+	}
+	drop(true)
+}
+around()
+
+let numbers: Pool = [1] -- error: TY007

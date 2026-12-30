@@ -1,0 +1,8 @@
+-- A function that receives an element of a module value can also use this value.
+type Node = { value: Integer }
+mutable nodes: GrowingArray<Node> = [{ value = 1 }, { value = 2 }]
+function add = (node: Node in nodes) mutates node.value => node.value += nodes.length
+use node = nodes.find((node) => node.value == 2)
+if node is not none { add(node) }
+console.log(nodes)
+-- prints: [{ value = 1 }, { value = 4 }]

@@ -13,7 +13,7 @@ declare void @fa_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
 define linkonce_odr hidden void @"copy Array<Int8> to Array<Int53>"(ptr %.first, ptr %.second) #0 {
-	%".6" = alloca i64, align 8
+	%".8" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
 	%.3 = call ptr @fa_allocate_items(i64 %.2, i64 8)
@@ -22,24 +22,26 @@ define linkonce_odr hidden void @"copy Array<Int8> to Array<Int53>"(ptr %.first,
 	store i64 %.2, ptr %.4
 	%.5 = getelementptr inbounds i8, ptr %.second, i64 16
 	store i64 %.2, ptr %.5
-	store i64 0, ptr %".6"
-	br label %.7
-.7:
-	%.10 = load i64, ptr %".6"
-	%.11 = icmp ult i64 %.10, %.2
-	br i1 %.11, label %.8, label %.9
-.8:
-	%.12 = load ptr, ptr %.first
-	%.13 = getelementptr inbounds i8, ptr %.12, i64 %.10
-	%.14 = load ptr, ptr %.second
-	%.15 = getelementptr inbounds i64, ptr %.14, i64 %.10
-	%.16 = load i8, ptr %.13
-	%.17 = sext i8 %.16 to i64
-	store i64 %.17, ptr %.15
-	%.18 = add i64 %.10, 1
-	store i64 %.18, ptr %".6"
-	br label %.7
+	%.6 = getelementptr inbounds i8, ptr %.first, i64 8
+	%.7 = load i64, ptr %.6
+	store i64 0, ptr %".8"
+	br label %.9
 .9:
+	%.12 = load i64, ptr %".8"
+	%.13 = icmp ult i64 %.12, %.7
+	br i1 %.13, label %.10, label %.11
+.10:
+	%.14 = load ptr, ptr %.first
+	%.15 = getelementptr inbounds i8, ptr %.14, i64 %.12
+	%.16 = load ptr, ptr %.second
+	%.17 = getelementptr inbounds i64, ptr %.16, i64 %.12
+	%.18 = load i8, ptr %.15
+	%.19 = sext i8 %.18 to i64
+	store i64 %.19, ptr %.17
+	%.20 = add i64 %.12, 1
+	store i64 %.20, ptr %".8"
+	br label %.9
+.11:
 	ret void
 }
 
@@ -90,17 +92,17 @@ define linkonce_odr hidden void @"print Array<Int53>"(ptr %.first) #0 {
 	%.8 = icmp ult i64 %.7, %.2
 	br i1 %.8, label %.5, label %.6
 .5:
-	%.9 = icmp eq i64 %.7, 0
-	br i1 %.9, label %.10, label %.11
-.10:
-	br label %.12
-.11:
-	call void @fa_print_literal(ptr @.4, i64 2)
-	br label %.12
+	%.9 = load ptr, ptr %.first
+	%.10 = getelementptr inbounds i64, ptr %.9, i64 %.7
+	%.11 = icmp eq i64 %.7, 0
+	br i1 %.11, label %.12, label %.13
 .12:
-	%.13 = load ptr, ptr %.first
-	%.14 = getelementptr inbounds i64, ptr %.13, i64 %.7
-	%.15 = load i64, ptr %.14
+	br label %.14
+.13:
+	call void @fa_print_literal(ptr @.4, i64 2)
+	br label %.14
+.14:
+	%.15 = load i64, ptr %.10
 	call void @fa_print_integer(i64 %.15)
 	%.16 = add i64 %.7, 1
 	store i64 %.16, ptr %".3"

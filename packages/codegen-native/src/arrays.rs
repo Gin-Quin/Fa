@@ -4,7 +4,10 @@
 
 use std::slice;
 
-use fa_ir::{ArrayChange, ArrayStorage, BinaryOperator, Builtin, Kind, Operand, Range, Type};
+use fa_ir::{
+	ArrayChange, ArrayStorage, BinaryOperator, Builtin, Kind, LengthUse, Operand, PathStep, Range,
+	Type,
+};
 
 use crate::comparison::Equality;
 use crate::function::Body;
@@ -91,9 +94,41 @@ impl<'a> Body<'_, 'a> {
 	}
 
 	/// The number of items, as an operation of the IR gives it.
-	pub fn length(&mut self, operand: &Operand) -> Result<(Word, Type)> {
-		let (array, _) = self.sequence(operand)?;
-		Ok((self.writer.length(&array), POSITION.clone()))
+	pub fn length(&mut self, operand: &Operand, reason: LengthUse) -> Result<(Word, Type)> {
+		let (array, value_type) = self.sequence(operand)?;
+		let length = match value_type.is_pool() && reason != LengthUse::Walk {
+			true => self.writer.compute(&runtime::POOL_SIZE, &[array]),
+			false => self.writer.length(&array),
+		};
+		Ok((length, POSITION.clone()))
+	}
+
+	pub fn is_live(&mut self, pool: &Operand, slot: &Operand) -> Result<(Word, Type)> {
+		let (pool, _) = self.sequence(pool)?;
+		let slot = self.index(slot)?;
+		Ok((self.writer.is_live(&pool, &slot), Type::Boolean))
+	}
+
+	pub fn departures(&mut self, pool: &Operand, slot: &Operand) -> Result<(Word, Type)> {
+		let (pool, _) = self.sequence(pool)?;
+		let arguments = [pool, self.index(slot)?];
+		let count = self.writer.compute(&runtime::POOL_DEPARTURES, &arguments);
+		Ok((count, Type::Integer(Range::new(0, 1_i64 << 48))))
+	}
+
+	/// The slot of an item, which the last index gives when the place goes through one.
+	pub fn slot_of(&mut self, pool: &Operand, item: &Operand) -> Result<(Word, Type)> {
+		let place = item.place().expect("validated item");
+		let slot = match place.path.last() {
+			Some(PathStep::Index(slot)) => self.index(slot)?,
+			_ => {
+				let (pool, value_type) = self.sequence(pool)?;
+				let (item, _) = self.designate(place)?;
+				let arguments = [pool, item, size(item_type(value_type))];
+				self.writer.compute(&runtime::POOL_SLOT_OF, &arguments)
+			}
+		};
+		Ok((slot, Type::Integer(Range::new(0, 1_i64 << 48))))
 	}
 
 	pub fn slice(
@@ -179,6 +214,14 @@ impl<'a> Body<'_, 'a> {
 			}
 			(Builtin::ArrayDelete | Builtin::ArrayTake | Builtin::TableTake, [index], _) => {
 				writer.remove(collection, &array, index, result)?;
+			}
+			(Builtin::PoolAdd, [], Some(new)) => {
+				let slot = writer.compute(&runtime::POOL_OPEN, &[array.clone(), size(item)]);
+				let place = writer.item(collection, &array, &slot);
+				writer.copy_bytes(&new, &place, Layout::of(item).size);
+				if let Some((to, target)) = result {
+					writer.store_as(slot, &POSITION, to, target)?;
+				}
 			}
 			(Builtin::TablePut, [], Some(new)) => {
 				let is_new = writer.put(collection, &array, &new)?;
@@ -314,7 +357,7 @@ impl Writer<'_, '_> {
 	/// Writes a new array whose items hold anything.
 	pub fn create_items(&mut self, array: &Type, length: &Word, target: &Word) {
 		let capacity = match array {
-			Type::Array(_, ArrayStorage::Growing) => {
+			Type::Array(_, ArrayStorage::Growing | ArrayStorage::Pool) => {
 				return self.create_segments(array, length, target);
 			}
 			// An empty array takes its block with its first item.
@@ -348,21 +391,21 @@ impl Writer<'_, '_> {
 		let (given, item) = (item_type(from), item_type(to));
 		let length = self.length(source);
 		self.create_items(to, &length, target);
-		self.each_position(&length, |writer, position| {
-			let source = writer.item(from, source, position);
+		if from.is_pool() {
+			self.call(&runtime::POOL_COPY_HOLES, &[source.clone(), target.clone()]);
+		}
+		self.each_item(from, source, |writer, position, source| {
 			let target = writer.item(to, target, position);
-			writer.transfer(transfer, given, &source, item, &target)
+			writer.transfer(transfer, given, source, item, &target)
 		})
 	}
 
 	/// Gives back to an array the items that were lent in a block of their own.
 	fn return_items(&mut self, from: &Type, source: &Word, to: &Type, target: &Word) -> Result<()> {
 		let (lent, item) = (item_type(from), item_type(to));
-		let length = self.length(source);
-		self.each_position(&length, |writer, position| {
-			let source = writer.item(from, source, position);
+		self.each_item(from, source, |writer, position, source| {
 			let target = writer.item(to, target, position);
-			writer.transfer(Transfer::Return, lent, &source, item, &target)
+			writer.transfer(Transfer::Return, lent, source, item, &target)
 		})
 	}
 
@@ -404,6 +447,7 @@ impl Writer<'_, '_> {
 		self.release(item, &place)?;
 		let [array, position] = [array, position].map(Word::clone);
 		match collection {
+			_ if collection.is_pool() => self.call(&runtime::POOL_CLOSE, &[array, position]),
 			Type::Array(..) => self.call(&runtime::ARRAY_CLOSE, &[array, position, size(item)]),
 			_ => self.call(&runtime::TABLE_REMOVE, &[array, position]),
 		}
@@ -510,17 +554,29 @@ impl Writer<'_, '_> {
 	pub fn print_items(&mut self, value_type: &Type, array: &Word) -> Result<()> {
 		let item = item_type(value_type);
 		self.print_literal("[");
-		let length = self.length(array);
-		self.each_position(&length, |writer, position| {
-			let is_first = writer.result(BOOLEAN, format_args!("icmp eq {position}, 0"));
+		// The first item of a pool can have any slot.
+		let count = value_type.is_pool().then(|| self.temporary(&POSITION));
+		if let Some(count) = &count {
+			self.store(&Word::new(WORD, 0), count);
+		}
+		self.each_item(value_type, array, |writer, position, place| {
+			let printed = match &count {
+				None => position.clone(),
+				Some(count) => {
+					let printed = writer.load(WORD, count);
+					let next = writer.result(WORD, format_args!("add {printed}, 1"));
+					writer.store(&next, count);
+					printed
+				}
+			};
+			let is_first = writer.result(BOOLEAN, format_args!("icmp eq {printed}, 0"));
 			writer.choose(is_first, |writer, is_first| {
 				if !is_first {
 					writer.print_literal(", ");
 				}
 				Ok(())
 			})?;
-			let place = writer.item(value_type, array, position);
-			writer.print(Context::Inside, item, &place)
+			writer.print(Context::Inside, item, place)
 		})?;
 		self.print_literal("]");
 		Ok(())
@@ -529,10 +585,8 @@ impl Writer<'_, '_> {
 	pub fn release_items(&mut self, value_type: &Type, array: &Word) -> Result<()> {
 		let item = item_type(value_type);
 		if Layout::of(item).managed {
-			let length = self.length(array);
-			self.each_position(&length, |writer, position| {
-				let place = writer.item(value_type, array, position);
-				writer.release(item, &place)
+			self.each_item(value_type, array, |writer, _, place| {
+				writer.release(item, place)
 			})?;
 		}
 		if value_type.key().is_some() {
@@ -545,7 +599,11 @@ impl Writer<'_, '_> {
 
 	pub fn release_items_block(&mut self, array_type: &Type, array: &Word) {
 		if is_growing(array_type) {
-			return self.call(&runtime::GROWING_RELEASE, slice::from_ref(array));
+			let release = match array_type.is_pool() {
+				true => &runtime::POOL_RELEASE,
+				false => &runtime::GROWING_RELEASE,
+			};
+			return self.call(release, slice::from_ref(array));
 		}
 		let items = self.load(Machine::Pointer, array);
 		self.call(&runtime::RELEASE, &[items]);
@@ -554,13 +612,35 @@ impl Writer<'_, '_> {
 	/// Ends the loan of an array whose items were lent as items of another type.
 	pub fn release_lent_items(&mut self, from: &Type, to: &Type, array: &Word) -> Result<()> {
 		let (given, item) = (item_type(from), item_type(to));
-		let length = self.length(array);
-		self.each_position(&length, |writer, position| {
-			let place = writer.item(to, array, position);
-			writer.release_lent(given, item, &place)
+		self.each_item(to, array, |writer, _, place| {
+			writer.release_lent(given, item, place)
 		})?;
 		self.release_items_block(to, array);
 		Ok(())
+	}
+
+	/// Repeats what `write` writes for each item, with its position and its place.
+	fn each_item(
+		&mut self,
+		collection: &Type,
+		array: &Word,
+		write: impl FnOnce(&mut Self, &Word, &Word) -> Result<()>,
+	) -> Result<()> {
+		let length = self.length(array);
+		self.each_position(&length, |writer, position| {
+			let next = collection.is_pool().then(|| {
+				let is_live = writer.is_live(array, position);
+				let next = writer.label();
+				writer.go_on_if(&is_live, &next);
+				next
+			});
+			let place = writer.item(collection, array, position);
+			write(writer, position, &place)?;
+			if let Some(next) = next {
+				writer.place(&next);
+			}
+			Ok(())
+		})
 	}
 
 	/// Repeats what `write` writes for each position from zero up to `length`.

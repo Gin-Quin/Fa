@@ -930,8 +930,12 @@ impl<'program> Translator<'program> {
 				},
 				arguments: vec![value],
 			},
-			UnaryOperator::Length(_) => represent(
-				Expression::Length(Box::new(value)),
+			UnaryOperator::Length(reason) => represent(
+				if reason != fa_ir::LengthUse::Walk && self.value_type(operand).is_pool() {
+					helper_call(Helper::PoolSize, vec![value], false)
+				} else {
+					Expression::Length(Box::new(value))
+				},
 				&Type::Integer(Range::INT53),
 				wide(target),
 			),
@@ -1013,6 +1017,23 @@ impl<'program> Translator<'program> {
 			let key = self.argument(right, ty.key().expect("validated table"));
 			let index = helper_call(Helper::KeyIndex, vec![self.operand(left), key], false);
 			return represent(index, &Type::Integer(Range::INT53), wide(target));
+		}
+		if operator == BinaryOperator::IsLive {
+			let arguments = vec![self.operand(left), self.index(right)];
+			return helper_call(Helper::PoolIsLive, arguments, false);
+		}
+		if operator == BinaryOperator::Departures {
+			let arguments = vec![self.operand(left), self.index(right)];
+			let count = helper_call(Helper::PoolDepartures, arguments, false);
+			return represent(count, &Type::Integer(Range::INT53), wide(target));
+		}
+		if operator == BinaryOperator::SlotOf {
+			let item = right.place().expect("validated item").clone();
+			return represent(
+				Expression::SlotOf(item),
+				&Type::Integer(Range::INT53),
+				wide(target),
+			);
 		}
 		if operator == BinaryOperator::FilledBytes {
 			self.may_exceed_limit = true;
@@ -1318,7 +1339,11 @@ impl<'program> Translator<'program> {
 			BinaryOperator::IndexOf | BinaryOperator::LastIndexOf => {
 				unreachable!("handled with the optional integer representation")
 			}
-			BinaryOperator::KeyIndex | BinaryOperator::FilledBytes => {
+			BinaryOperator::KeyIndex
+			| BinaryOperator::IsLive
+			| BinaryOperator::SlotOf
+			| BinaryOperator::Departures
+			| BinaryOperator::FilledBytes => {
 				unreachable!("handled as a construction")
 			}
 			BinaryOperator::UnitAt => return read_string(Read::Unit, left, right),
@@ -1442,26 +1467,35 @@ impl<'program> Translator<'program> {
 		if let (Type::Array(left_item, _), Type::Array(right_item, _)) =
 			(first.value_type, second.value_type)
 		{
-			tests.push(Expression::binary(
-				operator,
-				Expression::Length(Box::new(Expression::Place(left.clone()))),
-				Expression::Length(Box::new(Expression::Place(right.clone()))),
-			));
+			let is_pool = first.value_type.is_pool();
+			if !is_pool {
+				tests.push(Expression::binary(
+					operator,
+					Expression::Length(Box::new(Expression::Place(left.clone()))),
+					Expression::Length(Box::new(Expression::Place(right.clone()))),
+				));
+			}
 			let body = Self::compare(
-				(operator, keys),
+				(if is_pool { Operator::Equal } else { operator }, keys),
 				(&tree::ITEM.into(), left_item),
 				(&tree::PEER.into(), right_item),
 			);
 			let mut array = left.clone();
 			array.path.push(fa_ir::PathStep::AsArray);
-			tests.push(Expression::Iterate {
+			let method = match equal {
+				_ if is_pool => Iteration::Pair(right.clone()),
+				true => Iteration::Every(right.clone()),
+				false => Iteration::Some(right.clone()),
+			};
+			let test = Expression::Iterate {
 				place: array,
-				method: if equal {
-					Iteration::Every(right.clone())
-				} else {
-					Iteration::Some(right.clone())
-				},
+				method,
 				body: Box::new(body),
+			};
+			tests.push(if is_pool && !equal {
+				test.negated()
+			} else {
+				test
 			});
 		}
 		for (index, member) in first.fields.iter().enumerate() {

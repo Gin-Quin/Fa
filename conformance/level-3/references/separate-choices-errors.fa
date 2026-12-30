@@ -1,0 +1,24 @@
+-- Two references that can designate the same places may still have selected different ones.
+type Group = { numbers: Array<Integer> }
+
+function increment = (numbers: Array<Integer>, number: Integer in numbers) mutates number =>
+	number += 1
+
+function f = (first: Boolean, second: Boolean) => {
+	mutable groups: Array<Group> = [{ numbers = [1] }, { numbers = [2] }]
+	mutable use group = groups[0]
+	if first { reuse group = groups[1] }
+	use number = group.numbers.find((number) => number > 0)
+	if second {
+		if first { reuse group = groups[0] } else { reuse group = groups[1] }
+	}
+	if number is not none { increment(group.numbers, number) } -- error: REF020
+
+	-- The way back of a loop too
+	use other = group.numbers.find((number) => number > 0)
+	for _i in 0..2 {
+		if other is not none { increment(group.numbers, other) } -- error: REF020
+		if first { reuse group = groups[0] } else { reuse group = groups[1] }
+	}
+}
+f(true, true)

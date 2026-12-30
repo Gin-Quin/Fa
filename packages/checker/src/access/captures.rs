@@ -73,7 +73,14 @@ impl Write {
 		body.expand_paths(types, self.source, &self.path)
 	}
 
-	pub(crate) fn detach(&mut self, body: &Body, names: impl Fn(LocalId) -> Option<LocalId>) {
+	/// The write as `body` sees it, on the other side of the function that `inner` is the body of.
+	pub(crate) fn detach(
+		&mut self,
+		body: &Body,
+		inner: &Body,
+		names: impl Fn(LocalId) -> Option<LocalId>,
+	) {
+		inner.facts.references.forget_inner(&mut self.path);
 		detach(&mut self.path, body, self.source, &names);
 		self.change.detach(body, self.source, names);
 	}
@@ -138,7 +145,7 @@ impl Captures {
 				true => write.repeated(),
 				false => write.clone(),
 			};
-			write.detach(outer, |local| body.source_of(local));
+			write.detach(outer, body, |local| body.source_of(local));
 			write
 		});
 		writes.collect()
@@ -471,6 +478,12 @@ impl Checker<'_> {
 		let is_kept = change == Change::Cancel;
 		self.check_change(body, write.source, &write.path, span, change.clone())?;
 		if is_kept {
+			return Some(());
+		}
+		if change == Change::Element {
+			let (root, selected) = write.places(body, &self.types);
+			self.element_left(body, root, &selected, span);
+			body.calls_write(write.source, &write.path, change, span);
 			return Some(());
 		}
 		let unknown = FieldChange::Store(None);

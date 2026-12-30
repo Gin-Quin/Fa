@@ -52,6 +52,7 @@ enum Inputs {
 impl Inputs {
 	fn new(checker: &Checker, source: Type) -> Self {
 		match source {
+			Type::Array(id) if id.is_pool() => Self::Set(checker.types.item_type(id)),
 			Type::Array(id) => {
 				let mut index = checker.integer();
 				index.minimum = 0.into();
@@ -120,22 +121,30 @@ impl Traversal {
 	fn initial(
 		self,
 		checker: &mut Checker,
-		inputs: Inputs,
+		receiver: Type,
 		item: Type,
 		mapped: Type,
 		span: SourceSpan,
 	) -> Value {
 		match self {
 			Self::Map | Self::Filter => {
-				let ty = match (self, inputs) {
-					(Self::Map, Inputs::Map(key, _)) => {
+				let ty = match (self, receiver) {
+					(Self::Map, Type::Table(id))
+						if let Some((key, _)) = checker.types.map_pair(id) =>
+					{
 						let fields =
 							vec![Field::new("0".into(), key), Field::new("1".into(), mapped)];
 						let pair = Type::Object(checker.types.add_object(fields));
 						checker.types.table(pair, TableKind::Map)
 					}
-					(Self::Filter, Inputs::Map(..)) => checker.types.table(item, TableKind::Map),
-					(Self::Filter, Inputs::Set(_)) => checker.types.table(item, TableKind::Set),
+					(Self::Filter, Type::Table(id)) => {
+						let kind = if id.is_map() {
+							TableKind::Map
+						} else {
+							TableKind::Set
+						};
+						checker.types.table(item, kind)
+					}
 					_ => checker
 						.types
 						.array(if self == Self::Map { mapped } else { item }),
@@ -355,8 +364,8 @@ impl<'tree> Checker<'tree> {
 							signature.result,
 							signature.errors,
 						);
-						let initial = seed
-							.unwrap_or_else(|| method.initial(checker, inputs, item, output, span));
+						let initial =
+							seed.unwrap_or_else(|| method.initial(checker, ty, item, output, span));
 						if !initial.effects.completes {
 							return Some(initial.at(span));
 						}

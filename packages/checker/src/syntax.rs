@@ -1642,11 +1642,8 @@ pub fn refused_in_contract<'signature>(
 					&& let Node::Identifier { name } = expression(base)
 					&& let Node::Identifier { name: field } = expression(field)
 					&& (integer_constant(base, tree.name(*field))
-						|| matches!(
-							(tree.name(*field), parameter_type(*name)),
-							("length", Some(Type::Array(_) | Type::String))
-								| ("size", Some(Type::Table(_)))
-						)) => {}
+						|| parameter_type(*name)
+							.is_some_and(|ty| ty.has_count(tree.name(*field)))) => {}
 			Node::Integer(_) | Node::Boolean(_) => {}
 			Node::FunctionCall {
 				function,

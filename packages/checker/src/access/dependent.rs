@@ -350,6 +350,25 @@ impl<'tree> Checker<'tree> {
 		Some(())
 	}
 
+	/// A reference taken around a local function comes to it as a place, without the way to it from
+	/// its collection.
+	pub(crate) fn check_own_element(
+		&mut self,
+		body: &Body,
+		(local, path): (LocalId, &[PathStep]),
+		span: SourceSpan,
+	) -> Option<()> {
+		let Some(lent) = body.facts.references.lent(local, path) else {
+			return Some(());
+		};
+		let message = format!(
+			"`{}` is a reference taken around this function. Find the element again here, or receive its collection and the element as parameters",
+			self.written_name(body.local(lent)?)
+		);
+		self.error(codes::DEPENDENT_ARGUMENT, message, span);
+		None
+	}
+
 	pub(super) fn check_dependencies(
 		&mut self,
 		body: &mut Body<'tree>,
@@ -394,6 +413,7 @@ impl<'tree> Checker<'tree> {
 				&& body.proves_owner(&self.types, root, &prefix, local, &suffix)
 			{
 				self.check_stored_type(body, given, (local, &suffix), dependent.selection)?;
+				self.check_own_element(body, (local, &suffix), given.span())?;
 				continue;
 			}
 			self.error(

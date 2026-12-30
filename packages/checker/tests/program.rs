@@ -964,7 +964,6 @@ fn a_refusal_names_the_feature_and_its_later_level() {
 			7,
 		),
 		("type Handle = std.c.Pointer", "std.c", 7),
-		("type Bucket = Pool<Integer>", "Pool", 7),
 		("use { Channel } = std.concurrency", "std.concurrency", 7),
 		("type Rows = Columnar<Integer>", "Columnar", 7),
 		("for parallel i in 0..3 { }", "parallel", 7),

@@ -57,6 +57,26 @@ impl IndexFacts {
 		}
 	}
 
+	/// The element that a pool received between two moments. A signature has no name for it.
+	pub(crate) fn added(first: Integer, last: Integer) -> Self {
+		let moment = Side::within(Interval {
+			minimum: first,
+			maximum: last,
+		});
+		Self {
+			written: Some(Selection::every()),
+			..Self::at(moment)
+		}
+	}
+
+	/// What is known of an element of a pool that nothing tells from the others.
+	pub(crate) fn any() -> Self {
+		Self {
+			written: Some(Selection::every()),
+			..Self::default()
+		}
+	}
+
 	pub(crate) fn at(position: Side) -> Self {
 		Self {
 			first: Some(position),
@@ -130,12 +150,9 @@ impl Index {
 	}
 
 	/// Any index that this expression can compute.
-	pub(super) fn repeated(&mut self) {
+	pub(crate) fn repeated(&mut self) {
 		if !same_literal(self.key(), self.key()) {
-			self.facts = IndexFacts {
-				written: Some(Selection::every()),
-				..IndexFacts::default()
-			};
+			self.facts = IndexFacts::any();
 		}
 	}
 

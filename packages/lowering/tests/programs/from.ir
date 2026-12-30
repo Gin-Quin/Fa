@@ -6,10 +6,9 @@ function %entry(): Void {
 	local %0: Array<Int53> = copy(source)
 	source = array()
 	local copied: Array<Int53> = move(%0)
-	local %2: Array<Float64> = array(1.0)
-	local %1: Array<Float64> = copy(%2)
+	local %1: Array<Float64> = array(1.0)
 	local typed: Array<Float64> = move(%1)
-	local %3: String = "abc"
-	local text: String = %3
+	local %2: String = "abc"
+	local text: String = %2
 	call console.log(source, copied, typed, text)
 }

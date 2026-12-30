@@ -12,7 +12,7 @@ declare void @fa_text_release(ptr) nounwind
 declare void @fa_write_line(i1 zeroext) nounwind
 
 define linkonce_odr hidden void @"copy Array<String> to Array<String>"(ptr %.first, ptr %.second) #0 {
-	%".6" = alloca i64, align 8
+	%".8" = alloca i64, align 8
 	%.1 = getelementptr inbounds i8, ptr %.first, i64 8
 	%.2 = load i64, ptr %.1
 	%.3 = call ptr @fa_allocate_items(i64 %.2, i64 8)
@@ -21,24 +21,26 @@ define linkonce_odr hidden void @"copy Array<String> to Array<String>"(ptr %.fir
 	store i64 %.2, ptr %.4
 	%.5 = getelementptr inbounds i8, ptr %.second, i64 16
 	store i64 %.2, ptr %.5
-	store i64 0, ptr %".6"
-	br label %.7
-.7:
-	%.10 = load i64, ptr %".6"
-	%.11 = icmp ult i64 %.10, %.2
-	br i1 %.11, label %.8, label %.9
-.8:
-	%.12 = load ptr, ptr %.first
-	%.13 = getelementptr inbounds ptr, ptr %.12, i64 %.10
-	%.14 = load ptr, ptr %.second
-	%.15 = getelementptr inbounds ptr, ptr %.14, i64 %.10
-	%.16 = load ptr, ptr %.13
-	%.17 = call ptr @fa_text_copy(ptr %.16)
-	store ptr %.17, ptr %.15
-	%.18 = add i64 %.10, 1
-	store i64 %.18, ptr %".6"
-	br label %.7
+	%.6 = getelementptr inbounds i8, ptr %.first, i64 8
+	%.7 = load i64, ptr %.6
+	store i64 0, ptr %".8"
+	br label %.9
 .9:
+	%.12 = load i64, ptr %".8"
+	%.13 = icmp ult i64 %.12, %.7
+	br i1 %.13, label %.10, label %.11
+.10:
+	%.14 = load ptr, ptr %.first
+	%.15 = getelementptr inbounds ptr, ptr %.14, i64 %.12
+	%.16 = load ptr, ptr %.second
+	%.17 = getelementptr inbounds ptr, ptr %.16, i64 %.12
+	%.18 = load ptr, ptr %.15
+	%.19 = call ptr @fa_text_copy(ptr %.18)
+	store ptr %.19, ptr %.17
+	%.20 = add i64 %.12, 1
+	store i64 %.20, ptr %".8"
+	br label %.9
+.11:
 	ret void
 }
 

@@ -1,0 +1,43 @@
+use { Button, Column } = std.ui
+
+type Player = { name: String }
+
+component Line = {
+	property name: String
+
+	state count = 0
+
+	mount {
+		console.log("{name} comes")
+		() => console.log("{name} leaves")
+	}
+
+	function add = () => count += 1
+
+	render {
+		Button { text = "{name} {count}", onClick = add }
+	}
+}
+
+-- A line follows its player, whoever leaves, also when another one takes its slot in one turn.
+export component = {
+	state players: Pool<Player> = [{ name = "a" }, { name = "b" }, { name = "c" }]
+
+	function leave = (name: String) => players.deleteWhere((player) => player.name == name)
+
+	function replace = () => {
+		leave("c")
+		players.add({ name = "d" })
+	}
+
+	render {
+		Column { children = [
+			for player in players {
+				Line { name = player.name }
+			}
+			Button { text = "drop a", onClick = () => leave("a") }
+			Button { text = "replace c", onClick = replace }
+			Button { text = "add", onClick = () => players.add({ name = "e" }) }
+		] }
+	}
+}

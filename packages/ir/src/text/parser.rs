@@ -464,7 +464,7 @@ impl<'text> Parser<'text> {
 				self.require(">")?;
 				Ok(Type::Task(Box::new(TaskType { result, errors })))
 			}
-			"Array" | "GrowingArray" | "InlineArray" | "Set" | "Map" => {
+			"Array" | "GrowingArray" | "InlineArray" | "Pool" | "Set" | "Map" => {
 				self.require("<")?;
 				let item = self.value_type()?;
 				let sequence = match token.text {
@@ -477,6 +477,7 @@ impl<'text> Parser<'text> {
 						)))
 					}
 					"GrowingArray" => Type::Array(Box::new(item), ArrayStorage::Growing),
+					"Pool" => Type::Array(Box::new(item), ArrayStorage::Pool),
 					"InlineArray" => {
 						self.require(",")?;
 						Type::Array(Box::new(item), ArrayStorage::Inline(self.number()?))

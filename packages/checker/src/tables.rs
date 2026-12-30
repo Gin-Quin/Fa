@@ -83,6 +83,11 @@ impl Checker<'_> {
 			);
 			return None;
 		}
+		if self.types.contains_type([key], Type::is_pool) {
+			let message = "A pool has no order, so it can't be in a key";
+			self.error(codes::INCOMPARABLE_KEY, message, span);
+			return None;
+		}
 		Some(ty)
 	}
 

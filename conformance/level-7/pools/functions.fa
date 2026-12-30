@@ -1,0 +1,64 @@
+-- A function can add an element, remove one, or give a reference to it.
+type Node = { value: Integer }
+
+function create = (nodes: Pool<Node>, value: Integer): Node in nodes mutates nodes.size =>
+	nodes.add({ value })
+
+function first = (nodes: Pool<Node>): (Node in nodes)? => nodes.find((_node) => true)
+
+function remove = (nodes: Pool<Node>, node: Node in nodes) invalidates node => {
+	use added = nodes.add({ value = node.value * 10 })
+	nodes.delete(node)
+	console.log("removed, then", added.value)
+}
+
+function removeAny = (nodes: Pool<Node>, node: Node in nodes) invalidates nodes[..] => {
+	nodes.delete(node)
+}
+
+function inferred = (nodes: Pool<Node>, node: Node in nodes) => do {
+	let taken = nodes.take(node)
+	taken.value
+}
+
+function change = (node: Node) mutates node => { node.value += 100 }
+
+mutable nodes: Pool<Node> = []
+use a = create(nodes, 1)
+use b = create(nodes, 2)
+use c = create(nodes, 3)
+remove(nodes, a)
+console.log(b.value, c.value, nodes.size)
+console.log(inferred(nodes, b), nodes.size)
+change(c)
+console.log(c.value, nodes)
+use found = first(nodes)
+if found is not none {
+	removeAny(nodes, found)
+}
+console.log(nodes.size)
+
+function local = () => {
+	mutable numbers: Pool<Integer> = []
+	use one = numbers.add(1)
+	use two = numbers.add(2)
+	function twice = () => {
+		use three = numbers.add(3)
+		one += 1
+		numbers.delete(three)
+		console.log(one, two, numbers.size)
+	}
+	twice()
+	twice()
+	numbers.delete(one)
+	console.log(two, numbers)
+}
+local()
+-- prints: removed, then 10
+-- prints: 2 3 3
+-- prints: 2 2
+-- prints: 103 [{ value = 103 }, { value = 10 }]
+-- prints: 1
+-- prints: 2 2 2
+-- prints: 3 2 2
+-- prints: 2 [2]

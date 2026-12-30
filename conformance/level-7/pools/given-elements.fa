@@ -1,0 +1,69 @@
+-- Elements that go through functions, other names and local functions.
+type Node = { value: Integer }
+type Group = { nodes: Pool<Node> }
+
+function create = (nodes: Pool<Node>, value: Integer): Node in nodes mutates nodes.size =>
+	nodes.add({ value })
+function remove = <Item>(items: Pool<Item>, item: Item in items) invalidates item => {
+	items.delete(item)
+}
+
+function f = () => {
+	mutable nodes: Pool<Node> = []
+	mutable use node = nodes.add({ value = 1 })
+	use second = create(nodes, 2)
+	reuse node = second
+	node.value += 10
+	console.log(nodes)
+	remove(nodes, node)
+	console.log(nodes)
+
+	mutable groups: Pool<Group> = []
+	use first = groups.add({ nodes = [] })
+	use last = groups.add({ nodes = [] })
+	mutable use left = first
+	mutable use right = last
+	reuse right = first
+	use shared = left.nodes.add({ value = 3 })
+	remove(right.nodes, shared)
+	reuse left = last
+
+	-- A local function changes a group and leaves the other one.
+	use kept = first.nodes.add({ value = 4 })
+	left.nodes.add({ value = 5 })
+	function removeLast = () => {
+		use found = last.nodes.find((node) => node.value == 5)
+		if found is not none { last.nodes.delete(found) }
+	}
+	removeLast()
+	console.log(kept.value, groups)
+
+	-- A loop over a pool lets the pool around it grow, and lose other elements.
+	for node in first.nodes {
+		groups.add({ nodes = [copy node] })
+	}
+	use other = groups.add({ nodes = [] })
+	for _node in first.nodes {
+		groups.delete(other)
+		break
+	}
+	console.log(groups)
+}
+f()
+
+-- A function that receives an element of a pool of the module
+mutable heroes: Pool<Node> = []
+function retire = (hero: Node in heroes) invalidates hero => {
+	heroes.delete(hero)
+	console.log("left", heroes.size)
+}
+use hero = heroes.add({ value = 1 })
+heroes.add({ value = 2 })
+retire(hero)
+console.log(heroes)
+-- prints: [{ value = 1 }, { value = 12 }]
+-- prints: [{ value = 1 }]
+-- prints: 4 [{ nodes = [{ value = 4 }] }, { nodes = [] }]
+-- prints: [{ nodes = [{ value = 4 }] }, { nodes = [] }, { nodes = [{ value = 4 }] }]
+-- prints: left 1
+-- prints: [{ value = 2 }]

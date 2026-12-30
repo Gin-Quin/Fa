@@ -1470,6 +1470,9 @@ impl<'source> Builder<'source> {
 				let operand = self.operand(source);
 				return self.item_source(operand, expression.value_type, destination);
 			}
+			Copy(source) if is_made(source) => {
+				return self.expression(source, destination.stored());
+			}
 			Copy(source) => {
 				let operand = match self.operand(source) {
 					Operand::Place(place) => Operand::Copy(place),
@@ -1550,6 +1553,18 @@ impl<'source> Builder<'source> {
 					(self.before(table, [key.as_ref()]), self.operand(key))
 				};
 				binary(BinaryOperator::KeyIndex, table, key)
+			}
+			Slot { pool, element } => {
+				let [pool, element] = [pool, element].map(|side| self.place(side));
+				binary(
+					BinaryOperator::SlotOf,
+					Operand::Place(pool),
+					Operand::Place(element),
+				)
+			}
+			Departures { pool, slot } => {
+				let pool = Operand::Place(self.place(pool));
+				binary(BinaryOperator::Departures, pool, self.operand(slot))
 			}
 			InArray { item, array } => {
 				let ty = item.value_type;
@@ -2528,6 +2543,7 @@ impl<'source> Builder<'source> {
 			ConsoleLog => fa_ir::Builtin::ConsoleLog,
 			ConsoleError => fa_ir::Builtin::ConsoleError,
 			ArrayPush => fa_ir::Builtin::ArrayPush,
+			PoolAdd => fa_ir::Builtin::PoolAdd,
 			ArrayInsert => fa_ir::Builtin::ArrayInsert,
 			ArrayDelete => fa_ir::Builtin::ArrayDelete,
 			ArrayTake => fa_ir::Builtin::ArrayTake,
@@ -3019,5 +3035,24 @@ fn string_operation(operation: checked::StringOperation) -> fa_ir::StringOperati
 		Repeat => fa_ir::StringOperation::Repeat,
 		PadStart => fa_ir::StringOperation::PadStart,
 		PadEnd => fa_ir::StringOperation::PadEnd,
+	}
+}
+
+/// Whether the expression makes its value, which nothing else then holds.
+fn is_made(expression: &Expression) -> bool {
+	match &expression.kind {
+		ExpressionKind::Array(_) | ExpressionKind::Call { .. } => true,
+		ExpressionKind::Sequence(block) => {
+			let Some(ExpressionKind::Local(result)) =
+				block.result.as_ref().map(|result| &result.kind)
+			else {
+				return false;
+			};
+			block.statements.iter().any(|statement| {
+				matches!(statement, checked::Statement::Declare { local, value }
+					if local == result && is_made(value))
+			})
+		}
+		_ => false,
 	}
 }

@@ -1,0 +1,31 @@
+-- Pools are equal when they hold equal elements, whatever their order and their past.
+type Tree = { value: Integer, children: Pool<Tree> }
+let first: Tree = {
+	value = 1
+	children = [{ value = 2, children = [] }, { value = 3, children = [] }]
+}
+let second: Tree = {
+	value = 1
+	children = [{ value = 3, children = [] }, { value = 2, children = [] }]
+}
+let third: Tree = {
+	value = 1
+	children = [{ value = 3, children = [] }, { value = 3, children = [] }]
+}
+console.log(first == second, first == third)
+
+-- In a map
+mutable pool: Pool<Integer> = [1, 2, 3]
+pool.deleteWhere((number) => number == 1)
+let map: Map<String, Pool<Integer>> = [("a", pool)]
+let same: Map<String, Pool<Integer>> = [("a", [3, 2])]
+let other: Map<String, Pool<Integer>> = [("a", [3, 3])]
+console.log(map == same, map == other)
+
+-- With an empty list
+let empty: Pool<Integer> = []
+let pools: Array<Pool<Integer>> = [[]]
+console.log(empty == [], [] != empty, same.get("a") == [], pools == [[]])
+-- prints: true false
+-- prints: true false
+-- prints: true false false true

@@ -100,6 +100,8 @@ impl<'tree> Checker<'tree> {
 					ArrayStorage::Inline(limit) => format!("InlineArray<{item}, {limit}>"),
 					ArrayStorage::Growing => format!("GrowingArray<{item}>"),
 					ArrayStorage::Bytes => "Bytes".to_string(),
+					ArrayStorage::Pool => format!("Pool<{item}>"),
+					ArrayStorage::GrowingPool => format!("GrowingPool<{item}>"),
 					ArrayStorage::Dynamic => format!("Array<{item}>"),
 				}
 			}

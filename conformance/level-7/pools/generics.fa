@@ -1,0 +1,27 @@
+-- Pools in generic functions, fields of generic types, optionals and other owners.
+function addAll = <T>(pool: Pool<T>, items: Array<T>) mutates pool.size => {
+	for item in items { pool.add(copy item) }
+}
+function sizeOf = <T>(pool: Pool<T>) => pool.size
+mutable names: Pool<String> = []
+addAll(names, ["a", "b"])
+console.log(names, sizeOf(names))
+use moved = names.add("c")
+let owner = names
+console.log(owner)
+let x: Pool<Float> = [1.5, 2]
+console.log(x, 2.0 is in x)
+let y: Pool<Integer>? = none
+console.log(y?.size)
+type Bag<T> = { items: Pool<T> = [] }
+mutable bag: Bag<Integer> = {}
+bag.items.add(4)
+console.log(bag)
+let first = bag.items.find((item) => item == 4)
+console.log(first)
+-- prints: ["a", "b"] 2
+-- prints: ["a", "b", "c"]
+-- prints: [1.5, 2] true
+-- prints: none
+-- prints: { items = [4] }
+-- prints: 4

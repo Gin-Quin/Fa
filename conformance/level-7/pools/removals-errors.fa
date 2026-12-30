@@ -1,0 +1,49 @@
+-- What a pool refuses: positions, a change during its loop, a removal that nothing declares.
+type Node = { value: Integer }
+
+function loops = (nodes: Pool<Node>) mutates nodes => {
+	for node in nodes {
+		nodes.delete(node) -- error: E-LOOP-4
+	}
+	for node in nodes {
+		nodes.add({ value = node.value }) -- error: E-LOOP-4
+	}
+	for node, index in nodes { -- error: E-LOOP-3
+		console.log(node.value)
+	}
+}
+
+function positions = (nodes: Pool<Node>) mutates nodes => {
+	console.log(nodes[0])                                   -- error: E-TYPE-1
+	nodes[0] = { value = 1 }                                -- error: E-TYPE-1
+	let [first] = nodes                                     -- error: E-DST-2
+	nodes.push({ value = 1 })                               -- error: E-OBJ-5
+	console.log(nodes.length, nodes.indexOf({ value = 1 })) -- error: E-OBJ-5, E-OBJ-5
+}
+
+function undeclared = (nodes: Pool<Node>, node: Node in nodes) => {
+	nodes.delete(node) -- error: EFF002
+}
+
+function another = (
+	nodes: Pool<Node>
+	first: Node in nodes
+	second: Node in nodes
+) invalidates first => {
+	nodes.delete(first)
+	console.log(second.value) -- error: REF001
+}
+
+function readOnly = (nodes: Pool<Node>) => {
+	nodes.add({ value = 1 }) -- error: EFF003
+}
+
+function growing = () => {
+	mutable nodes: GrowingPool<Node> = []
+	use node = nodes.add({ value = 1 })
+	nodes.delete(node)                          -- error: CL040
+	nodes.clear()                               -- error: CL040
+	nodes.deleteWhere((node) => node.value > 1) -- error: CL040
+}
+
+let key: Set<Pool<Integer>> = [] -- error: CL020

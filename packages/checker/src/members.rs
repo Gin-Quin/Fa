@@ -10,8 +10,8 @@ use crate::array_methods::Change;
 use crate::callbacks::Traversal;
 use crate::check::{Checker, conversion_type};
 use crate::checked::{
-	ArrayStorage, BitOperator, ComparisonOperator, ExpressionKind, Field, FloatFunction, Integer,
-	IntegerBase, StringOperation, StringSearch, TemplatePart, Type,
+	BitOperator, ComparisonOperator, ExpressionKind, Field, FloatFunction, Integer, IntegerBase,
+	StringOperation, StringSearch, TemplatePart, Type,
 };
 use crate::codes;
 use crate::functions::MethodCall;
@@ -376,6 +376,10 @@ impl<'tree> Checker<'tree> {
 						self.argument_count("abs", span, arguments, std::iter::empty())?;
 						return self.integer_absolute(body, value.as_ref().clone(), span);
 					}
+					(Type::Array(id), name) if id.is_pool() && !is_pool_method(name) => {}
+					(Type::Array(id), "add") if id.is_pool() => {
+						return self.pool_add(body, value.as_ref().clone(), arguments, span, wants);
+					}
 					(Type::Array(_) | Type::Table(_) | Type::String, "isEmpty") => {
 						self.argument_count("isEmpty", span, arguments, std::iter::empty())?;
 						let length = self.length(value.as_ref().clone(), span);
@@ -454,15 +458,25 @@ impl<'tree> Checker<'tree> {
 						Type::Array(id),
 						name @ ("insert" | "pop" | "take" | "delete" | "clear" | "deleteWhere"
 						| "sortInPlace" | "reverseInPlace"),
-					) if id.storage == ArrayStorage::Growing => {
+					) if id.only_grows() => {
 						self.error(
 							codes::GROWING_CHANGE,
 							format!(
-								"A growing array cannot remove or move items. Use an Array to call `{name}`"
+								"A growing collection cannot remove or move items: only `{}` has `{name}`",
+								if id.is_pool() { "Pool" } else { "Array" }
 							),
 							span,
 						);
 						return None;
+					}
+					(Type::Array(id), name @ ("delete" | "take")) if id.is_pool() => {
+						return self.pool_remove(
+							body,
+							value.as_ref().clone(),
+							name,
+							arguments,
+							span,
+						);
 					}
 					(collection @ (Type::Array(_) | Type::Table(_)), name)
 						if let Some(items) = Items::named(collection, name) =>
@@ -734,6 +748,7 @@ fn method_name(receiver: Type, name: &str) -> bool {
 					"get" | "isEmpty" | "reserve" | "codeUnitAt" | "toUtf8"
 				)
 		}
+		Type::Array(id) if id.is_pool() => is_pool_method(name),
 		Type::Array(_) => {
 			Traversal::named(receiver, name).is_some()
 				|| Change::named(name).is_some()
@@ -750,20 +765,47 @@ fn method_name(receiver: Type, name: &str) -> bool {
 	}
 }
 
+/// The elements of a pool have no positions: it lacks the methods that take or give one.
+fn is_pool_method(name: &str) -> bool {
+	matches!(
+		name,
+		"add"
+			| "delete"
+			| "take"
+			| "deleteWhere"
+			| "clear"
+			| "reserve"
+			| "find"
+			| "includes"
+			| "isEmpty"
+			| "map"
+			| "filter"
+			| "reduce"
+			| "some"
+			| "every"
+			| "sum"
+			| "keyedBy"
+			| "values"
+	)
+}
+
 /// The table of the built-in members: the member `name` of a value of the type `receiver`, or of
 /// that type itself when `of_type`; `None` when the type does not have it.
 fn member_of(receiver: Type, of_type: bool, name: &str) -> Option<BuiltinMember> {
 	Some(match (receiver, of_type) {
 		(_, false) if name == "toString" => BuiltinMember::Operation,
-		(Type::Table(_), false) if matches!(name, "size" | "capacity") => BuiltinMember::Length,
+		(collection @ (Type::Array(_) | Type::Table(_)), false)
+			if !matches!(collection, Type::Array(id) if id.is_bytes())
+				&& (name == "capacity" || collection.has_count(name)) =>
+		{
+			BuiltinMember::Length
+		}
 		(Type::Array(id), false) if id.is_bytes() => match name {
 			"length" => BuiltinMember::Length,
 			"get" | "isEmpty" | "toArray" => BuiltinMember::Operation,
 			_ => return None,
 		},
-		(Type::Array(_) | Type::String, false) if matches!(name, "length" | "capacity") => {
-			BuiltinMember::Length
-		}
+		(Type::String, false) if matches!(name, "length" | "capacity") => BuiltinMember::Length,
 		(Type::Fields(_), false) => match name {
 			"toStringArray" => BuiltinMember::FlagNames,
 			_ => return None,

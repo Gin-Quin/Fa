@@ -347,6 +347,7 @@ impl<'tree> Checker<'tree> {
 			BindingPattern::Array(items, rest) => {
 				if let Type::Array(id) = actual
 					&& !id.is_bytes()
+					&& !id.is_pool()
 				{
 					bindings.has_array = true;
 					self.check_pattern_length(body, bindings, &value, items.len())?;

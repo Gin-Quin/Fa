@@ -8,7 +8,7 @@ pub const CAUGHT: &str = "$caught";
 
 /// The names in the order of [`Helper`], followed by the stops, the handler of the limits of the
 /// engine and the names of failures.
-pub const NAMES: [&str; 63] = [
+pub const NAMES: [&str; 70] = [
 	"$add",
 	"$subtract",
 	"$multiply",
@@ -67,6 +67,13 @@ pub const NAMES: [&str; 63] = [
 	"$encodeUtf8",
 	"$decodeUtf8",
 	"$decodeUtf8Lossy",
+	"$poolAdd",
+	"$poolTake",
+	"$poolSize",
+	"$poolIsLive",
+	"$poolDepartures",
+	"$poolCopy",
+	"$poolEqual",
 	"$overflow",
 	"$stop",
 	"$limit",
@@ -109,6 +116,62 @@ fn report(signature: &str, reason: &str, status: &str) -> String {
 "
 	)
 }
+
+// A pool is an array, where a free slot is a hole. `free` holds the free slots, once there is one.
+const POOL_ADD: &str = r#"function $poolAdd(pool, item) {
+	const slot = pool.free?.pop() ?? pool.length;
+	pool[slot] = item;
+	return slot;
+}
+"#;
+
+const POOL_TAKE: &str = r#"function $poolTake(pool, slot) {
+	const item = pool[slot];
+	delete pool[slot];
+	(pool.free ??= []).push(slot);
+	(pool.departures ??= [])[slot] = (pool.departures[slot] ?? 0) + 1;
+	return item;
+}
+"#;
+
+const POOL_SIZE: &str = r#"function $poolSize(pool) {
+	return pool.length - (pool.free?.length ?? 0);
+}
+"#;
+
+const POOL_IS_LIVE: &str = r#"function $poolIsLive(pool, slot) {
+	return slot in pool;
+}
+"#;
+
+const POOL_DEPARTURES: &str = r#"function $poolDepartures(pool, slot) {
+	return pool.departures?.[slot] ?? 0;
+}
+"#;
+
+const POOL_COPY: &str = r#"function $poolCopy(pool, items) {
+	if (pool.free) {
+		items.free = pool.free.slice();
+		items.departures = pool.departures.slice();
+	}
+	return items;
+}
+"#;
+
+// Each item needs an equal one of its own. The search starts after the last one found, so pools
+// filled in the same order compare in one pass.
+const POOL_EQUAL: &str = r#"function $poolEqual(left, right, same) {
+	const others = right.filter(() => true);
+	const items = left.filter(() => true);
+	return items.length === others.length && items.every((item, position) => {
+		let found = position;
+		while (found < others.length && !same(item, others[found])) found++;
+		if (found === others.length) return false;
+		if (found > position) others.splice(position, 0, ...others.splice(found, 1));
+		return true;
+	});
+}
+"#;
 
 const FILLED_BYTES: &str = r#"function $filledBytes(length, value) {
 	const bytes = new Uint8Array(length);
@@ -693,6 +756,13 @@ pub fn text(helper: Helper, bounded: bool) -> String {
 		Helper::Forward => return FORWARD.to_string(),
 		Helper::KeyIndex => return KEY_INDEX.to_string(),
 		Helper::View => return VIEW.to_string(),
+		Helper::PoolAdd => return POOL_ADD.to_string(),
+		Helper::PoolTake => return POOL_TAKE.to_string(),
+		Helper::PoolSize => return POOL_SIZE.to_string(),
+		Helper::PoolIsLive => return POOL_IS_LIVE.to_string(),
+		Helper::PoolDepartures => return POOL_DEPARTURES.to_string(),
+		Helper::PoolCopy => return POOL_COPY.to_string(),
+		Helper::PoolEqual => return POOL_EQUAL.to_string(),
 		Helper::EqualBytes => return EQUAL_BYTES.to_string(),
 		Helper::BytesText => return BYTES_TEXT.to_string(),
 		Helper::EncodeUtf8 => return ENCODE_UTF8.to_string(),

@@ -128,16 +128,13 @@ const PRELUDE: &[(u8, &str)] = &[
 	),
 	(
 		2,
-		"Capitalize DeepKeys DirectoryEntry GrowingMap GrowingSet KeyType Keys Lowercase Map Omit Parameters \
-		 Partial Pick Record Required Return Schema SchemaFlag SchemaMember SchemaProperty Set Type \
+		"Capitalize DeepKeys DirectoryEntry GrowingMap GrowingPool GrowingSet KeyType Keys Lowercase Map Omit Parameters \
+		 Partial Pick Pool Record Required Return Schema SchemaFlag SchemaMember SchemaProperty Set Type \
 		 TypeFromSchema Uppercase Values arguments std",
 	),
 	(5, "Cancelled Task"),
 	(6, "Subscription"),
-	(
-		7,
-		"CArray CString CStruct Columnar GrowingColumnar GrowingPool Pointer Pool",
-	),
+	(7, "CArray CString CStruct Columnar GrowingColumnar Pointer"),
 ];
 
 fn reserved_namespace(name: &str) -> bool {
@@ -1269,7 +1266,7 @@ impl<'tree> Checker<'tree> {
 					return self.value_as_type(name, span);
 				}
 				let message = match name {
-					"Array" | "GrowingArray" | "Optional" => {
+					"Array" | "GrowingArray" | "Pool" | "GrowingPool" | "Optional" => {
 						format!("Give `{name}` an item type, for example `{name}<Integer>`")
 					}
 					"Task" => "Write what the task gives, for example `Task<Integer>`".into(),

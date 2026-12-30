@@ -241,10 +241,12 @@ export component = {
 	watch { console.log(\"{count}\") }
 }
 ";
-	let events = "setTimeout(() => {
-	click(\"count\");
-	setTimeout(() => leave(false), 50);
-}, 15);";
+	let events = "const print = console.log;
+console.log = (text) => {
+	print(text);
+	if (text === \"1\") setTimeout(() => click(\"count\"));
+	if (text === \"102\") setTimeout(() => leave(false), 50);
+};";
 	let files = [CONFIGURATION, ("application/main.fa", main)];
 	let printed = output(&files, events);
 	starts(&printed, "0\n1\n101\n102\n");

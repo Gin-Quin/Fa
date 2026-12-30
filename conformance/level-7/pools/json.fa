@@ -1,0 +1,15 @@
+-- JSON writes a pool as an array of what it holds, and reads it back.
+use { Json } = std.json
+type Node = { name: String, sizes: Pool<Integer> }
+mutable nodes: Pool<Node> = [{ name = "a", sizes = [1, 2, 3] }, { name = "b", sizes = [] }]
+nodes.deleteWhere((node) => node.name == "b")
+for node in nodes { node.sizes.deleteWhere((size) => size == 2) }
+let text = Json.stringify(nodes)
+console.log(text)
+let read = Json.parse<Pool<Node>>(text) catch _error => []
+console.log(read == nodes, read)
+let grown = Json.parse<GrowingPool<Integer>>("[1, 2]") catch _error => []
+console.log(grown)
+-- prints: [{"name":"a","sizes":[1,3]}]
+-- prints: true [{ name = "a", sizes = [1, 3] }]
+-- prints: [1, 2]

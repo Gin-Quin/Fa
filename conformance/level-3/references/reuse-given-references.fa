@@ -1,0 +1,59 @@
+-- `reuse` can take a reference that a parameter or a call gives, and two names can designate one
+-- place.
+type Node = { value: Integer }
+type Group = { nodes: Array<Node> }
+
+function largest = (nodes: Array<Node>): (Node in nodes)? => {
+	mutable use found = nodes.find((_node) => true)
+	for node in nodes {
+		if found is not none and node.value > found.value {
+			reuse found = nodes.find((other) => other.value == node.value)
+		}
+	}
+	found
+}
+
+function raise = (nodes: Array<Node>, given: Node in nodes) mutates nodes => {
+	mutable use node = nodes.find((node) => node.value == 100)
+	reuse node = given
+	if node is not none { node.value += 10 }
+	use best = largest(nodes)
+	reuse node = best
+	if node is not none { node.value += 100 }
+}
+
+mutable nodes: Array<Node> = [{ value = 1 }, { value = 2 }]
+use first = nodes.find((node) => node.value == 1)
+if first is not none { raise(nodes, first) }
+console.log(nodes)
+
+function rename = (nodes: Array<Node>, node: Node in nodes) mutates node => node.value = 0
+
+function f = () => {
+	mutable groups: Array<Group> = [{ nodes = [{ value = 1 }] }, { nodes = [{ value = 2 }] }]
+	mutable use left = groups[0]
+	mutable use right = groups[1]
+	reuse right = groups[0]
+	use node = left.nodes.find((_node) => true)
+	if node is not none { rename(right.nodes, node) }
+	reuse left = groups[1]
+	console.log(groups, left, right)
+}
+f()
+
+-- Each round of a loop starts again from the name that has no place yet.
+function lastOf = (count: Integer<min = 0>) => {
+	mutable numbers: Array<Integer> = [1, 2]
+	mutable use last = numbers.find((number) => number > 0)
+	reuse last = none
+	for i in 0..count {
+		if i %% 2 == 0 { reuse last = numbers[0] } else { reuse last = numbers[1] }
+	}
+	console.log(last)
+}
+lastOf(0)
+lastOf(4)
+-- prints: [{ value = 111 }, { value = 2 }]
+-- prints: [{ nodes = [{ value = 0 }] }, { nodes = [{ value = 2 }] }] { nodes = [{ value = 2 }] } { nodes = [{ value = 0 }] }
+-- prints: none
+-- prints: 2

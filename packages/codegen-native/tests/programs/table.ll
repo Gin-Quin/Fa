@@ -91,18 +91,18 @@ define linkonce_odr hidden void @"print Map<String, Int53>"(ptr %.first) #0 {
 	%.8 = icmp ult i64 %.7, %.2
 	br i1 %.8, label %.5, label %.6
 .5:
-	%.9 = icmp eq i64 %.7, 0
-	br i1 %.9, label %.10, label %.11
-.10:
-	br label %.12
-.11:
+	%.9 = load ptr, ptr %.first
+	%.10 = getelementptr inbounds ptr, ptr %.9, i64 %.7
+	%.11 = load ptr, ptr %.10
+	%.12 = icmp eq i64 %.7, 0
+	br i1 %.12, label %.13, label %.14
+.13:
+	br label %.15
+.14:
 	call void @fa_print_literal(ptr @.2, i64 2)
-	br label %.12
-.12:
-	%.13 = load ptr, ptr %.first
-	%.14 = getelementptr inbounds ptr, ptr %.13, i64 %.7
-	%.15 = load ptr, ptr %.14
-	call void @"print inside (String, Int53)"(ptr %.15)
+	br label %.15
+.15:
+	call void @"print inside (String, Int53)"(ptr %.11)
 	%.16 = add i64 %.7, 1
 	store i64 %.16, ptr %".3"
 	br label %.4

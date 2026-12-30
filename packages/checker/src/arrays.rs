@@ -10,8 +10,9 @@ use crate::checked::{
 };
 use crate::codes;
 use crate::constants::ConstantError;
-use crate::facts::Proof;
+use crate::facts::{Proof, Side};
 use crate::indices::Bounds;
+use crate::intervals::Interval;
 use crate::iteration::place;
 use crate::iterators::Chain;
 use crate::list_items::ListItems;
@@ -112,7 +113,11 @@ impl<'tree> Checker<'tree> {
 	}
 
 	pub(crate) fn length_for(&self, purpose: LengthUse, array: Value, span: SourceSpan) -> Value {
-		let side = array.side();
+		// A pool walks its free slots too, and nothing says how many it has.
+		let side = match array.value_type().is_pool() && purpose == LengthUse::Walk {
+			true => Side::within(Interval::lengths()),
+			false => array.side(),
+		};
 		let kind = ExpressionKind::Length(Box::new(array.expression), purpose);
 		let mut value = Value::new(kind, Type::Integer(self.integer()), span)
 			.with(Some(side.interval), array.effects);
@@ -312,7 +317,7 @@ impl Value {
 		array.indexed(length.map(IndexInput::Length), index, item, span)
 	}
 
-	fn index_facts(&mut self, facts: IndexFacts) {
+	pub(crate) fn index_facts(&mut self, facts: IndexFacts) {
 		let ExpressionKind::Index { index, .. } = &mut self.expression.kind else {
 			unreachable!()
 		};
@@ -326,7 +331,10 @@ impl Value {
 		item: Type,
 		span: SourceSpan,
 	) -> Self {
-		let facts = IndexFacts::at(index.side());
+		let facts = match self.value_type().is_pool() {
+			true => IndexFacts::any(),
+			false => IndexFacts::at(index.side()),
+		};
 		let effects = self.effects.then(index.effects);
 		let kind = ExpressionKind::Index {
 			array: Box::new(self.expression),

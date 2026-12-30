@@ -7,8 +7,8 @@ use fa_parser::SourceSpan;
 
 use crate::check::Checker;
 use crate::checked::{
-	ArithmeticOperator, ArrayId, ArrayStorage, Block, Builtin, Callee, ComparisonOperator,
-	Expression, ExpressionKind, Integer, IntegerType, LengthUse, LocalId, Range, Statement, Type,
+	ArithmeticOperator, ArrayId, Block, Builtin, Callee, ComparisonOperator, Expression,
+	ExpressionKind, Integer, IntegerType, LengthUse, LocalId, Range, Statement, Type,
 };
 use crate::codes;
 use crate::facts::{Bound, Proof, Side};
@@ -341,7 +341,7 @@ impl<'tree> Checker<'tree> {
 		}
 		let length = array.side();
 		let stable = matches!(ty, Type::Array(id)
-			if id.storage == ArrayStorage::Growing || id.capacity().is_some());
+			if id.only_grows() || id.is_pool() || id.capacity().is_some());
 		let mut change = match method {
 			Change::Reserve if stable => ReferenceChange::Capacity,
 			Change::Push if stable => ReferenceChange::RetainItems,

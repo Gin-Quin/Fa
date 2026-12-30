@@ -7,6 +7,7 @@ use {
 	Loading
 	Places
 	Players
+	Pools
 	Rows
 	SameTexts
 	Steps
@@ -81,6 +82,7 @@ export async function = () => {
 		"theirs: [\"given\"]"
 	])
 	await screen.show("steps", Steps {}, ["step 0", "step 1"])
+	await screen.show("pools", Pools {}, ["b 0", "c 0", "drop a", "replace c", "add", "b 1", "d 0"])
 }
 -- prints: == rows
 -- prints: 3 = Column
@@ -890,3 +892,72 @@ export async function = () => {
 -- prints: destroy 183
 -- prints: -- end
 -- prints: destroy 184
+-- prints: == pools
+-- prints: 187 = Column
+-- prints: 187.gap = 0
+-- prints: 189 = Button
+-- prints: 189.text = a 0
+-- prints: 189.onClick
+-- prints: 191 = Button
+-- prints: 191.text = b 0
+-- prints: 191.onClick
+-- prints: 193 = Button
+-- prints: 193.text = c 0
+-- prints: 193.onClick
+-- prints: 194 = Button
+-- prints: 194.text = drop a
+-- prints: 194.onClick
+-- prints: 195 = Button
+-- prints: 195.text = replace c
+-- prints: 195.onClick
+-- prints: 196 = Button
+-- prints: 196.text = add
+-- prints: 196.onClick
+-- prints: 187: insert 189 before none
+-- prints: 187: insert 191 before none
+-- prints: 187: insert 193 before none
+-- prints: 187: insert 194 before none
+-- prints: 187: insert 195 before none
+-- prints: 187: insert 196 before none
+-- prints: display 187
+-- prints: a comes
+-- prints: b comes
+-- prints: c comes
+-- prints: -- b 0
+-- prints: 191.text = b 1
+-- prints: -- c 0
+-- prints: 193.text = c 1
+-- prints: -- drop a
+-- prints: a leaves
+-- prints: 187: remove 189
+-- prints: destroy 189
+-- prints: -- replace c
+-- prints: c leaves
+-- prints: 198 = Button
+-- prints: 198.text = d 0
+-- prints: 198.onClick
+-- prints: 187: insert 198 before 194
+-- prints: 187: remove 193
+-- prints: destroy 193
+-- prints: d comes
+-- prints: -- add
+-- prints: 200 = Button
+-- prints: 200.text = e 0
+-- prints: 200.onClick
+-- prints: 187: insert 200 before 191
+-- prints: e comes
+-- prints: -- b 1
+-- prints: 191.text = b 2
+-- prints: -- d 0
+-- prints: 198.text = d 1
+-- prints: -- end
+-- prints: e leaves
+-- prints: b leaves
+-- prints: d leaves
+-- prints: destroy 200
+-- prints: destroy 191
+-- prints: destroy 198
+-- prints: destroy 194
+-- prints: destroy 195
+-- prints: destroy 196
+-- prints: destroy 187

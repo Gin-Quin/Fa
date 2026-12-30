@@ -1,0 +1,10 @@
+-- The effect on the owner of an element doesn't allow a change that no direct write could make.
+type Group = { numbers: Array<Integer> }
+type Team = { readonly main: Group }
+
+function changeItem = (groups: Set<Group>, group: Group in groups) mutates groups => {
+	group.numbers.pop() -- error: EFF002
+}
+function changeMember = (teams: Array<Team>, group: Group in teams) mutates teams => {
+	group.numbers.pop() -- error: EFF002
+}

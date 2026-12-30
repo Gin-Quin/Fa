@@ -167,6 +167,7 @@ impl<'tree> Checker<'tree> {
 		let view = if spread && matches!(effect.path.as_slice(), [Step::Item(_)]) {
 			self.types.array_item(effect.declared)
 		} else if effect.path.is_empty()
+			&& !effect.invalidates
 			&& let Root::Parameter(position) = effect.root
 			&& let Some(argument) = values.get(position)
 			&& (argument.value_type() != effect.declared
@@ -255,11 +256,19 @@ impl<'tree> Checker<'tree> {
 		{
 			self.variadic_write(span);
 		}
+		if matches!(change, Change::Element) {
+			self.check_leaving(&selected, values, effect.root, span)?;
+		}
 		self.check_other_arguments(body, access, effect.root, values, owner, &selected)?;
 		if matches!(change, Change::Capacity) {
 			return self.check_change(body, local, &path, span, change);
 		}
 		self.check_change(body, local, &path, span, change.clone())?;
+		if matches!(change, Change::Element) {
+			body.calls_write(local, &path, change, span);
+			self.element_left(body, owner, &selected, span);
+			return Some(());
+		}
 		body.calls_write(local, &path, change, span);
 		self.change_fields(body, local, &path, fields, span);
 		if let Some(range) = self.fact_range(ty)
@@ -269,6 +278,53 @@ impl<'tree> Checker<'tree> {
 			self.sync_aliases(body, slot, None);
 		}
 		Some(())
+	}
+
+	/// Only a whole element can leave its pool.
+	fn check_leaving(
+		&mut self,
+		selected: &[FieldPath],
+		values: &[Value],
+		root: Root,
+		span: SourceSpan,
+	) -> Option<()> {
+		let is_element =
+			|path: &FieldPath| matches!(path.last(), Some(PathStep::Index(ty, _)) if ty.is_pool());
+		if selected.iter().all(is_element) {
+			return Some(());
+		}
+		let argument = match root {
+			Root::Parameter(position) => values.get(position).map(Value::span),
+			_ => None,
+		};
+		self.error(
+			codes::DEPENDENT_ARGUMENT,
+			"The function removes this element: pass a reference to a whole element of the pool",
+			argument.unwrap_or(span),
+		);
+		None
+	}
+
+	/// The size of the pool that lost an element is no longer known.
+	pub(crate) fn element_left(
+		&self,
+		body: &mut Body,
+		root: LocalId,
+		selected: &[FieldPath],
+		span: SourceSpan,
+	) {
+		for path in selected {
+			let Some((PathStep::Index(pool, _), owner)) = path.split_last() else {
+				continue;
+			};
+			self.change_fields(body, root, owner, FieldChange::Contents, span);
+			if let Some(range) = self.fact_range(*pool)
+				&& let Some(slot) = self.length_slot(body, root, owner, *pool, span)
+			{
+				body.facts.assign(slot, Side::within(range));
+				self.sync_aliases(body, slot, None);
+			}
+		}
 	}
 
 	/// The change of a value built for this call is lost with it.
@@ -332,7 +388,10 @@ impl<'tree> Checker<'tree> {
 			.filter(|&whole| whole == effect.declared)
 			.unwrap_or(value.value_type());
 		let actual = body.storage(&self.types, local, path).unwrap_or(passed);
-		self.check_effect_type(effect, actual, span)?;
+		// An element that leaves is not written: it can show fewer fields than it has.
+		if !effect.invalidates {
+			self.check_effect_type(effect, actual, span)?;
+		}
 		Some(passed)
 	}
 
@@ -349,7 +408,9 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Type, Change)> {
 		// A function can store another value in every place that its effects
 		// name, except in the variable that gives a parameter its value.
-		let mut change = if effect.path.is_empty() && !matches!(effect.root, Root::Module(_)) {
+		let mut change = if effect.path.is_empty() && effect.invalidates {
+			Change::Element
+		} else if effect.path.is_empty() && !matches!(effect.root, Root::Module(_)) {
 			Change::Replace
 		} else {
 			Change::Assign

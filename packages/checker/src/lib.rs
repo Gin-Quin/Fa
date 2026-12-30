@@ -56,6 +56,7 @@ mod objects;
 mod observers;
 mod parsing;
 mod parts;
+mod pools;
 mod portable;
 mod ranges;
 mod record_stores;

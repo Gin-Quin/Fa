@@ -107,9 +107,9 @@ impl<'tree> Checker<'tree> {
 			self.error(
 				codes::INCOMPATIBLE_COMPARISON,
 				format!(
-					"Cannot compare {} with the items of an `Array<{}>`",
+					"Cannot compare {} with the items of {}",
 					self.describe(item.value_type()),
-					self.type_name(element)
+					self.describe(array.value_type())
 				),
 				span,
 			);

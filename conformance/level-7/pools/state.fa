@@ -1,0 +1,77 @@
+-- Code that follows a pool runs again when an element comes, leaves or changes.
+type Node = { value: Integer }
+type Holder = { name: String, nodes: Pool<Node> }
+state nodes: Pool<Node> = []
+state holder: Holder = { name = "h", nodes = [] }
+derived total = nodes.size
+watch { console.log("size", nodes.size) }
+watch { console.log("nodes", nodes) }
+watch { for node in nodes { console.log("node", node.value) } }
+watch { console.log("many", total > 1) }
+watch { console.log("holder", holder.name) }
+watch { console.log("held", holder.nodes.size) }
+use first = nodes.add({ value = 1 })
+await Task.yield()
+console.log("-- add")
+use second = nodes.add({ value = 2 })
+await Task.yield()
+console.log("-- write")
+second.value = 3
+await Task.yield()
+console.log("-- delete")
+nodes.delete(first)
+await Task.yield()
+console.log("-- reuse the slot")
+nodes.add({ value = 4 })
+await Task.yield()
+console.log("-- deleteWhere")
+nodes.deleteWhere((node) => node.value > 3)
+await Task.yield()
+console.log("-- in a field")
+use held = holder.nodes.add({ value = 1 })
+await Task.yield()
+console.log(holder.nodes.take(held), nodes.size, total)
+await Task.yield()
+nodes.clear()
+-- prints: size 0
+-- prints: nodes []
+-- prints: many false
+-- prints: holder h
+-- prints: held 0
+-- prints: size 1
+-- prints: nodes [{ value = 1 }]
+-- prints: node 1
+-- prints: many false
+-- prints: -- add
+-- prints: size 2
+-- prints: nodes [{ value = 1 }, { value = 2 }]
+-- prints: node 1
+-- prints: node 2
+-- prints: many true
+-- prints: -- write
+-- prints: nodes [{ value = 1 }, { value = 3 }]
+-- prints: node 1
+-- prints: node 3
+-- prints: -- delete
+-- prints: size 1
+-- prints: nodes [{ value = 3 }]
+-- prints: node 3
+-- prints: many false
+-- prints: -- reuse the slot
+-- prints: size 2
+-- prints: nodes [{ value = 4 }, { value = 3 }]
+-- prints: node 4
+-- prints: node 3
+-- prints: many true
+-- prints: -- deleteWhere
+-- prints: size 1
+-- prints: nodes [{ value = 3 }]
+-- prints: node 3
+-- prints: many false
+-- prints: -- in a field
+-- prints: held 1
+-- prints: { value = 1 } 1 1
+-- prints: held 0
+-- prints: size 0
+-- prints: nodes []
+-- prints: many false

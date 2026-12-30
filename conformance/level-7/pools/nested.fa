@@ -1,0 +1,59 @@
+-- A pool in the elements of a pool, and elements of every kind.
+type Node = { name: String }
+type Group = { name: String, nodes: Pool<Node> }
+type Tree = { name: String, children: Pool<Tree> }
+
+mutable groups: Pool<Group> = []
+use first = groups.add({ name = "first", nodes = [] })
+use second = groups.add({ name = "second", nodes = [{ name = "x" }] })
+use node = first.nodes.add({ name = "a" })
+first.nodes.add({ name = "b" })
+groups.delete(second)
+console.log(node.name, groups.size)
+first.nodes.delete(node)
+console.log(groups)
+for group in groups {
+	use found = group.nodes.find((node) => node.name == "b")
+	use added = group.nodes.add({ name = "c" })
+	if found is not none { group.nodes.delete(found) }
+	console.log(added.name, group.nodes.size)
+}
+let taken = groups.take(first)
+console.log(taken, groups.size)
+
+mutable trees: Pool<Tree> = []
+use base = trees.add({ name = "base", children = [] })
+use child = base.children.add({ name = "child", children = [] })
+child.children.add({ name = "leaf", children = [] })
+let kept = copy trees
+base.children.delete(child)
+console.log(trees)
+console.log(kept)
+
+mutable shapes: Pool<Integer | String> = [1, "a", 2]
+use text = shapes.add("text")
+shapes.delete(text)
+shapes.add(3)
+console.log(shapes)
+
+mutable values: Pool<Integer?> = [1, none]
+use value = values.add(none)
+values.add(3)
+values.delete(value)
+console.log(values, values.size, none is in values)
+
+mutable names: Pool<String> = ["a", "b", "c"]
+use middle = names.find((name) => name == "b")
+if middle is not none {
+	middle += "!"
+	console.log(names.take(middle), names)
+}
+-- prints: a 1
+-- prints: [{ name = "first", nodes = [{ name = "b" }] }]
+-- prints: c 1
+-- prints: { name = "first", nodes = [{ name = "c" }] } 0
+-- prints: [{ name = "base", children = [] }]
+-- prints: [{ name = "base", children = [{ name = "child", children = [{ name = "leaf", children = [] }] }] }]
+-- prints: [1, "a", 2, 3]
+-- prints: [1, none, 3] 3 true
+-- prints: b! ["a", "c"]

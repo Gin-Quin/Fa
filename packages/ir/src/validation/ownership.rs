@@ -76,6 +76,20 @@ impl Owners {
 	}
 }
 
+/// Whether the steps that two places share are the same, whatever the values of their indices: a
+/// reference that moved can designate a place that another one names in its own way.
+fn is_below(owner: &Place, place: &Place) -> bool {
+	owner.local == place.local
+		&& (owner.path.iter().zip(&place.path)).all(|(a, b)| {
+			matches!(
+				(a, b),
+				(PathStep::Index(_), PathStep::Index(_))
+					| (PathStep::Byte(_), PathStep::Byte(_))
+					| (PathStep::View(_), PathStep::View(_))
+			) || a == b
+		})
+}
+
 impl Validator<'_, '_> {
 	pub(super) fn select(&mut self, source: Option<&crate::Selected>, target: Option<&Type>) {
 		let Some(Type::Selection(selection)) = target else {
@@ -99,8 +113,8 @@ impl Validator<'_, '_> {
 					&& ty != selection.read_type()
 					&& !ty.is_optional_of(&selection.item)
 			})
-			|| base.local != place.local
-			|| !place.path.starts_with(&base.path)
+			|| place.path.len() < base.path.len()
+			|| !is_below(&base, &place)
 		{
 			self.report(
 				Rule::Ownership,
@@ -249,16 +263,7 @@ impl Validator<'_, '_> {
 		}
 		let next = self.owners.resolve(place);
 		let compatible = self.owners.references.get(&local).is_some_and(|previous| {
-			previous.local == next.local
-				&& previous.path.len() == next.path.len()
-				&& previous.path.iter().zip(&next.path).all(|(a, b)| {
-					matches!(
-						(a, b),
-						(PathStep::Index(_), PathStep::Index(_))
-							| (PathStep::Byte(_), PathStep::Byte(_))
-							| (PathStep::View(_), PathStep::View(_))
-					) || a == b
-				})
+			previous.path.len() == next.path.len() && is_below(previous, &next)
 		});
 		if !compatible {
 			self.report(

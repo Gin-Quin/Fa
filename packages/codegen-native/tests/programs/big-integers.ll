@@ -33,17 +33,17 @@ define linkonce_odr hidden void @"print Array<BigInt>"(ptr %.first) #0 {
 	%.8 = icmp ult i64 %.7, %.2
 	br i1 %.8, label %.5, label %.6
 .5:
-	%.9 = icmp eq i64 %.7, 0
-	br i1 %.9, label %.10, label %.11
-.10:
-	br label %.12
-.11:
-	call void @fa_print_literal(ptr @.4, i64 2)
-	br label %.12
+	%.9 = load ptr, ptr %.first
+	%.10 = getelementptr inbounds ptr, ptr %.9, i64 %.7
+	%.11 = icmp eq i64 %.7, 0
+	br i1 %.11, label %.12, label %.13
 .12:
-	%.13 = load ptr, ptr %.first
-	%.14 = getelementptr inbounds ptr, ptr %.13, i64 %.7
-	%.15 = load ptr, ptr %.14
+	br label %.14
+.13:
+	call void @fa_print_literal(ptr @.4, i64 2)
+	br label %.14
+.14:
+	%.15 = load ptr, ptr %.10
 	call void @fa_print_big(ptr %.15)
 	%.16 = add i64 %.7, 1
 	store i64 %.16, ptr %".3"

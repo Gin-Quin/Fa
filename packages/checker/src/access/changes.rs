@@ -50,6 +50,14 @@ impl<'tree> Checker<'tree> {
 		if body.access.variadic == Some(root) && path.is_empty() {
 			self.variadic_write(span);
 		}
+		// Nothing outside designates an element that the body itself added.
+		if let Some(depth) = body.facts.references.own_element(path) {
+			let is_removed = depth + 1 == path.len() && matches!(change, Change::Element);
+			if !is_removed {
+				return Some(());
+			}
+			return self.record_change(body, root, &path[..depth], &Change::RetainItems, span);
+		}
 		if let Some(source) = body.local(root)?.capture_from {
 			// An unnamed capture stands for a place that this body reaches
 			// only through another function.
@@ -100,7 +108,11 @@ impl<'tree> Checker<'tree> {
 			Change::Remove(bounds) => {
 				steps.push(Step::Item(Selection::removed(body, root, bounds)))
 			}
-			Change::Assign | Change::Replace | Change::Payload | Change::Cancel => {}
+			Change::Assign
+			| Change::Replace
+			| Change::Payload
+			| Change::Element
+			| Change::Cancel => {}
 		}
 		let actual = Effect {
 			declared,
@@ -108,7 +120,7 @@ impl<'tree> Checker<'tree> {
 			path: steps,
 			invalidates: matches!(
 				change,
-				Change::Remove(_) | Change::Table { removed: true, .. }
+				Change::Remove(_) | Change::Element | Change::Table { removed: true, .. }
 			),
 		};
 		self.cover_effect(body, actual, span)
@@ -173,9 +185,10 @@ impl<'tree> Checker<'tree> {
 		let Root::Parameter(position) = effect.root else {
 			return None;
 		};
+		let is_removal = effect.invalidates && effect.path.is_empty();
 		let dependent = access
 			.dependent(position)
-			.filter(|dependent| dependent.changes_with_owner(&self.types))?;
+			.filter(|dependent| is_removal || dependent.changes_with_owner(&self.types))?;
 		let fields = dependent.fields.iter().filter_map(|&(ty, field)| {
 			let Type::Object(object) = ty else {
 				return None;
@@ -205,7 +218,15 @@ impl<'tree> Checker<'tree> {
 		let above = self.owner_effect(&body.access.interface, &actual);
 		let mut covered = false;
 		for (index, effect) in body.access.interface.changes.iter().enumerate() {
-			if effect.covers(&actual) || above.as_ref().is_some_and(|above| effect.covers(above)) {
+			let removed = match effect.path.is_empty() {
+				true => self.owner_effect(&body.access.interface, effect),
+				false => Some(effect.clone()),
+			};
+			if effect.covers(&actual)
+				|| above.as_ref().is_some_and(|above| effect.covers(above))
+				|| (removed.and_then(|effect| effect.count()))
+					.is_some_and(|count| count.covers(&actual))
+			{
 				if let Some((_, used)) = body.access.declarations.get_mut(index) {
 					*used = true;
 				}

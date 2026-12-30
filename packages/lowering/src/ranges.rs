@@ -1,7 +1,7 @@
 //! Stored ranges have optional endpoints. A loop and a membership test
 //! share the comparison with the end, including the case of equality.
 
-use fa_checker::checked::{self, Expression, IntegerBase, Type};
+use fa_checker::checked::{self, Expression, ExpressionKind, IntegerBase, Type};
 use fa_ir::{
 	BinaryOperator, Constant, Label, LengthUse, Operand, Overflow, PathStep, Place, Statement,
 	UnaryOperator, Value,
@@ -95,23 +95,26 @@ impl Builder<'_> {
 				inclusive: false,
 			},
 		};
+		let walked = array.value_type.is_pool().then(|| element.clone());
 		element
 			.path
 			.push(PathStep::Index(Operand::Place(index.clone())));
 		self.labeled_loop(|builder, label| {
 			builder.loop_test(label, &counter);
-			let found = builder.compare(BinaryOperator::Equal, item, Operand::Place(element));
-			builder.when(found, |builder| {
-				let hit = if boolean {
-					Operand::Constant(Constant::Boolean(true))
-				} else {
-					Operand::Place(index)
-				};
-				builder.emit(Statement::Assign {
-					place: result.clone(),
-					value: Value::Use(hit),
+			builder.when_live(walked, &counter, |builder| {
+				let found = builder.compare(BinaryOperator::Equal, item, Operand::Place(element));
+				builder.when(found, |builder| {
+					let hit = if boolean {
+						Operand::Constant(Constant::Boolean(true))
+					} else {
+						Operand::Place(index)
+					};
+					builder.emit(Statement::Assign {
+						place: result.clone(),
+						value: Value::Use(hit),
+					});
+					builder.emit(Statement::Break(label))
 				});
-				builder.emit(Statement::Break(label))
 			});
 			builder.advance(label, &counter);
 		});
@@ -226,6 +229,7 @@ impl Builder<'_> {
 		body: &checked::Block,
 		body_completes: bool,
 	) {
+		let walked = self.walked_pool(range);
 		let counter = self.start_count(local, code_point, range, body);
 		self.labeled_loop(|builder, label| {
 			builder.loop_test(label, &counter);
@@ -234,11 +238,36 @@ impl Builder<'_> {
 				counter: Some(counter.clone()),
 				result: None,
 			};
-			builder.loop_body(enclosing, body);
+			builder.when_live(walked, &counter, |builder| {
+				builder.loop_body(enclosing, body)
+			});
 			if body_completes {
 				builder.advance(label, &counter);
 			}
 		});
+	}
+
+	/// The pool whose slots a loop counts.
+	fn walked_pool(&mut self, range: &checked::Range) -> Option<Place> {
+		let checked::Range::Direct { end: Some(end), .. } = range else {
+			return None;
+		};
+		match &end.kind {
+			ExpressionKind::Length(pool, checked::LengthUse::Walk) if pool.value_type.is_pool() => {
+				Some(self.place(pool))
+			}
+			_ => None,
+		}
+	}
+
+	/// Runs the code for each slot, or only for those of a pool that hold an element.
+	fn when_live(&mut self, pool: Option<Place>, counter: &Counter, build: impl FnOnce(&mut Self)) {
+		let Some(pool) = pool else {
+			return build(self);
+		};
+		let slot = Operand::Place(counter.local.into());
+		let live = self.compare(BinaryOperator::IsLive, Operand::Place(pool), slot);
+		self.when(live, build);
 	}
 
 	fn loop_test(&mut self, label: Label, counter: &Counter) {

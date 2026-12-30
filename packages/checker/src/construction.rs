@@ -3,7 +3,6 @@
 
 use fa_parser::SourceSpan;
 
-use crate::array_methods::Change;
 use crate::check::Checker;
 use crate::checked::{
 	ArrayStorage, Block, ExpressionKind, Integer, Kind, Statement, TableKind, Type,
@@ -253,6 +252,12 @@ impl<'tree> Checker<'tree> {
 			return None;
 		};
 		let id = self.types.array_id(source.value_type())?;
+		if id.is_pool() || storage.is_pool() {
+			let item = self.types.item_type(id);
+			let result = expected.unwrap_or_else(|| self.types.array_with_storage(item, storage));
+			self.inferred_type(result, source.span())?;
+			return Some((self.collect_items(body, source, result)?, result));
+		}
 		let result = expected.unwrap_or_else(|| {
 			self.types
 				.array_with_storage(self.types.item_type(id), storage)
@@ -337,10 +342,7 @@ impl<'tree> Checker<'tree> {
 				} else {
 					converted.copied()
 				};
-				let insert = match target {
-					Type::Table(_) => crate::table_methods::table_put(result, converted, span),
-					_ => Change::Push.call(vec![result, converted], Type::Void, span),
-				};
+				let insert = checker.put_item(result, converted, span);
 				Some(Block {
 					statements: vec![Statement::Expression(insert.expression)],
 					result: None,

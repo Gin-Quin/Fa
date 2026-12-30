@@ -253,6 +253,10 @@ pub(super) fn name(function: &Function, place: &Place) -> String {
 			PathStep::Position(_) if is_payload || is_entry || is_derived(ty) => {}
 			PathStep::Position(i) => {
 				let field = &record.fields[i - record.offset].name;
+				// The links of a relation have no name in the program: they belong to their owner.
+				if field.rfind('#').is_some_and(|separator| separator > 0) {
+					return name;
+				}
 				if field.parse::<usize>().is_ok() {
 					name.push_str(&format!("[{field}]"));
 				} else if !field.starts_with('#') {

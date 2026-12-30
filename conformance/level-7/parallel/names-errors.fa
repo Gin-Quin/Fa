@@ -1,0 +1,27 @@
+-- target: native
+-- A name or a slice can lead every round to the same item.
+function rows = (xs: Array<Array<Integer>>) mutates xs[..] => {
+	for parallel i in 0..xs.length {
+		mutable use row = xs[i]
+		row.push(i) -- error: CONC023
+		reuse row = xs[0]
+		row.push(i) -- error: CONC023
+	}
+}
+mutable lists = [[1], [2]]
+rows(lists)
+
+function slices = (a: Array<Integer>) mutates a[..] => {
+	if a.length < 4 { return }
+	use first = a[0..3]
+	mutable use second = a[1..4]
+	for parallel i in 0..3 { second[i] = first[i] + 1 } -- error: CONC023
+	for parallel i in 0..3 {
+		mutable use own = a[3 - i..4]
+		if own.length > i { own[i] += 1 } -- error: CONC023
+	}
+	for parallel i in 0..3 { second[i] += 1 }
+	for parallel item in second { item += 1 }
+}
+mutable numbers = [1, 2, 3, 4]
+slices(numbers)

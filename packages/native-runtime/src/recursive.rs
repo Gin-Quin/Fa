@@ -38,7 +38,7 @@ struct Walk {
 	hash: u64,
 }
 
-static WALK: Global<Option<Walk>> = Global::new(None);
+static WALK: Global<Option<Walk>> = Global::new();
 
 fn walk<R>(change: impl FnOnce(&mut Walk) -> R) -> R {
 	WALK.with(|walk| change(walk.as_mut().expect("an operation is under way")))

@@ -1,0 +1,15 @@
+-- The first round finds an empty array, and the next ones another length.
+mutable total: Array<Integer> = []
+for i in 0..4 {
+	total = [if total.length > 0 { total[0] + i } else { 10 }]
+}
+console.log(total)
+mutable last = ""
+mutable names: Array<String> = []
+while names.length < 3 {
+	last = if names.length > 1 { names[1] } else { "-" }
+	names = [...names, "n{names.length}"]
+}
+console.log(last, names)
+-- prints: [16]
+-- prints: n1 ["n0", "n1", "n2"]

@@ -1,0 +1,35 @@
+-- target: native
+type Failure = Errors { Bad }
+
+state seen = 0
+let items = [1, 2, 3, 4]
+
+async function wait = () => { assert items.length > 0 } -- warning: W-BOOL-1
+function check = (value: Integer) throws Failure => {
+	if value > 2 { throw Failure.Bad }
+}
+
+for parallel item in items {
+	if item == 2 { break } -- error: CONC022
+}
+function find = (): Integer? => {
+	for parallel item in items {
+		if item == 2 { return item } -- error: CONC022
+	}
+	none
+}
+console.log(find())
+for parallel _item in items { watch { console.log(seen) } } -- error: CONC022
+for parallel _item in items { start wait() } -- error: CONC022
+for parallel _item in items { await wait() } -- error: CONC014
+for parallel item in items { check(item) } -- error: E-ERR-3
+console.log([for parallel item in items { item }]) -- error: CONC022
+let result = for parallel item in items { item } -- error: E-LOOP-6
+
+for parallel item in "abc" { console.log(item) } -- error: E-LOOP-1
+for parallel item in 0.. { console.log(item) } -- error: E-LOOP-1
+let range = 0..3
+for parallel item in range { console.log(item) } -- error: E-LOOP-1
+for parallel(count = 2) item in items { console.log(item) } -- error: FN023
+for parallel(2) item in items { console.log(item) } -- error: FN023
+for parallel(threads = "2") item in items { console.log(item) } -- error: E-TYPE-1

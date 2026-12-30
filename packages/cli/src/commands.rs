@@ -57,7 +57,7 @@ pub fn run(command: Command) -> Result<i32, Failure> {
 		}
 		Command::Help => print!("{HELP}"),
 		Command::Version => println!("fa {}", env!("CARGO_PKG_VERSION")),
-		Command::Check(selection) => sources::check(session, selection)?,
+		Command::Check { selection, target } => sources::check(session, selection, target)?,
 		Command::Run {
 			selection,
 			arguments,

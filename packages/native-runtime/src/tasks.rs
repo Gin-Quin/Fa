@@ -3,7 +3,7 @@
 //! A task runs coroutines of LLVM. Each call that waits has a frame, and the task keeps the
 //! innermost one. The state of this file is never lent while code of the program runs.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::Cell;
@@ -18,6 +18,8 @@ use crate::arrays::Array;
 use crate::memory::{fa_allocate, fa_release, shared};
 use crate::output::fa_flush;
 use crate::stop;
+use crate::threads::{Fresh, are_running};
+use crate::waits;
 
 /// The start of the frame of a coroutine. The handles of coroutines of C++ rely on it too.
 #[repr(C)]
@@ -104,24 +106,24 @@ struct Tasks {
 	is_closing: bool,
 }
 
-impl Tasks {
-	const fn new() -> Self {
-		Self {
-			turns: Turns::EMPTY,
-			running: Vec::new(),
-			turn_start: 0,
-			events_time: 0,
-			suspended: null_mut(),
-			status: null_mut(),
-			cancellations: VecDeque::new(),
-			blocking_calls: 0,
-			ends: 0,
-			detached: 0,
-			drain: None,
-			is_closing: false,
-		}
-	}
+impl Fresh for Tasks {
+	const FRESH: Self = Self {
+		turns: Turns::EMPTY,
+		running: Vec::new(),
+		turn_start: 0,
+		events_time: 0,
+		suspended: null_mut(),
+		status: null_mut(),
+		cancellations: VecDeque::new(),
+		blocking_calls: 0,
+		ends: 0,
+		detached: 0,
+		drain: None,
+		is_closing: false,
+	};
+}
 
+impl Tasks {
 	/// The running task, which waits from now on in the call of a frame. Without any when a
 	/// blocking call keeps the thread.
 	fn suspend(&mut self, frame: *mut Frame) -> Option<Rc<Task>> {
@@ -135,7 +137,7 @@ impl Tasks {
 	}
 }
 
-static TASKS: Global<Tasks> = Global::new(Tasks::new());
+static TASKS: Global<Tasks> = Global::new();
 
 /// What the tasks ask of the observers.
 #[derive(Clone, Copy)]
@@ -145,12 +147,13 @@ pub(crate) struct Observers {
 	/// Makes a detached task end with the run that starts it, if there is one.
 	pub keep_task: fn(&Rc<Task>),
 	/// What runs from here to `resume_reads` reads for nobody.
+	pub is_observing: fn() -> bool,
 	pub ignore_reads: fn(),
 	pub resume_reads: fn(),
 }
 
 /// The first observer fills it, so a program without any does not contain their code.
-pub(crate) static OBSERVERS: Global<Option<Observers>> = Global::new(None);
+pub(crate) static OBSERVERS: Global<Option<Observers>> = Global::new();
 
 /// What the tasks ask of the sockets.
 #[derive(Clone, Copy)]
@@ -163,7 +166,7 @@ pub(crate) struct Events {
 }
 
 /// The first wait fills it, as [`OBSERVERS`].
-pub(crate) static EVENTS: Global<Option<Events>> = Global::new(None);
+pub(crate) static EVENTS: Global<Option<Events>> = Global::new();
 
 /// The times are in nanoseconds.
 const MILLISECOND: u64 = 1_000_000;
@@ -407,6 +410,11 @@ fn observers() -> Option<Observers> {
 	OBSERVERS.with(|observers| *observers)
 }
 
+/// Whether an observer runs, which depends on what this thread reads.
+pub(crate) fn is_observing() -> bool {
+	observers().is_some_and(|observers| (observers.is_observing)())
+}
+
 /// Runs code that reads for no observer.
 fn unobserved<R>(code: impl FnOnce() -> R) -> R {
 	let Some(observers) = observers() else {
@@ -626,7 +634,7 @@ pub extern "C" fn fa_task_yield(frame: *mut Frame) -> bool {
 /// The number that names the next wait of the running task.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_task_ticket() -> i64 {
-	TASKS.with(|tasks| tasks.turns.ticket()) as i64
+	waits::ticket() as i64
 }
 
 /// The task waits for a wake with this ticket, or for a cancellation.
@@ -639,16 +647,32 @@ pub extern "C" fn fa_task_park(ticket: i64, frame: *mut Frame) -> bool {
 		Some(())
 	});
 	if is_parked.is_none() {
-		stop::blocked_forever();
+		if !are_running() {
+			stop::blocked_forever();
+		}
+		waits::wait(ticket as u64);
 	}
-	true
+	is_parked.is_some()
 }
 
 /// Makes ready the task that waits with this ticket, unless it left.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_task_wake(ticket: i64) {
-	if let Some(task) = TASKS.with(|tasks| tasks.turns.take_parked(ticket as u64)) {
-		task.wake();
+	if !wake_ticket(ticket as u64) && are_running() {
+		waits::wake(ticket as u64);
+	}
+}
+
+/// Tells whether a task of this thread waited with this ticket.
+fn wake_ticket(ticket: u64) -> bool {
+	let task = TASKS.with(|tasks| tasks.turns.take_parked(ticket));
+	task.map(Task::wake).is_some()
+}
+
+/// Makes ready the tasks that other threads have woken.
+pub(crate) fn wake_tickets(tickets: BTreeSet<u64>) {
+	for ticket in tickets {
+		wake_ticket(ticket);
 	}
 }
 
@@ -858,7 +882,7 @@ fn sleep_until(end: u64) {
 /// Forgets every task, for the search of leaks.
 #[cfg(feature = "checked")]
 pub(crate) fn forget() {
-	drop(TASKS.with(|tasks| core::mem::replace(tasks, Tasks::new())));
+	drop(TASKS.with(|tasks| core::mem::replace(tasks, Tasks::FRESH)));
 }
 
 #[cfg(test)]
@@ -930,7 +954,7 @@ mod tests {
 		// SAFETY: the entry starts as a task does, without the executor.
 		unsafe { resume(entry) };
 		assert!(fa_run_tasks().is_null());
-		drop(TASKS.with(|tasks| core::mem::replace(tasks, Tasks::new())));
+		drop(TASKS.with(|tasks| core::mem::replace(tasks, Tasks::FRESH)));
 	}
 
 	/// All in one test: the tasks of a program belong to one thread.

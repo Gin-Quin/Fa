@@ -36,6 +36,13 @@ pub enum Target {
 	Native,
 }
 
+/// Several threads can share the rounds of a loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parallel {
+	/// How many threads the program asks for.
+	pub threads: Option<LocalId>,
+}
+
 impl Target {
 	pub fn is_javascript(self) -> bool {
 		self != Self::Native
@@ -826,6 +833,11 @@ impl FunctionType {
 
 	pub fn returned(&self) -> Option<Selection> {
 		self.contract.access.returned()
+	}
+
+	/// Whether a call can change more than its arguments: a value of a module, or a component.
+	pub fn changes_outside(&self) -> bool {
+		self.contract.access.changes_outside()
 	}
 
 	/// Whether the function owns the argument of this parameter.
@@ -2432,6 +2444,7 @@ pub enum Statement {
 		range: Box<Range>,
 		body: Block,
 		body_completes: bool,
+		parallel: Option<Parallel>,
 	},
 	While {
 		/// With a binding the condition gives an optional, and the binding holds

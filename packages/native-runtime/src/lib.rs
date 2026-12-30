@@ -17,6 +17,7 @@ pub mod fields;
 pub mod files;
 pub mod growing_arrays;
 pub mod hashes;
+pub mod locks;
 pub mod memory;
 pub mod numbers;
 pub mod observers;
@@ -31,23 +32,7 @@ pub mod strings;
 pub mod tables;
 pub mod tasks;
 pub mod text;
+pub mod threads;
+pub mod waits;
 
-use core::cell::UnsafeCell;
-
-/// State of the program. A Fa program has one thread until level 7.
-struct Global<T>(UnsafeCell<T>);
-
-// SAFETY: only the thread of the program reaches the runtime.
-unsafe impl<T> Sync for Global<T> {}
-
-impl<T> Global<T> {
-	const fn new(value: T) -> Self {
-		Self(UnsafeCell::new(value))
-	}
-
-	/// Lends the state to `change`, which must not reach the same state again.
-	fn with<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
-		// SAFETY: one thread, and no function of the runtime calls generated code from here.
-		change(unsafe { &mut *self.0.get() })
-	}
-}
+use threads::Global;

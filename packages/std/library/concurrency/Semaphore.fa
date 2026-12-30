@@ -11,16 +11,16 @@ export type = @Cell {
 	#waiting: Array<Integer> = []
 	-- Those of the tasks that have a permit since, and that have not run yet.
 	#called: Array<Integer> = []
+	#isOpen = false
 
 	-- Waits until fewer permits than `limit` are taken.
 	async function acquire = (self, limit: Integer): Permit => {
 		let ticket = @taskTicket()
 		-- It gives the place back if this task is cancelled, even while it waits.
 		let permit = Permit { semaphore = self, ticket }
-		if not self.tryAcquire(limit) {
-			self.#join(ticket)
+		if not self.tryAcquire(limit, ticket) {
 			await @taskPark(ticket)
-			self.#arrive(ticket)
+			self.arrive(ticket)
 		}
 		permit
 	}
@@ -31,11 +31,15 @@ export type = @Cell {
 		state.#called.length
 	}
 
-	-- Takes a permit if there is one now.
-	function tryAcquire = (self, limit: Integer): Boolean => {
+	-- Takes a permit if there is one now, and tells whether it did. Otherwise, the ticket waits.
+	function tryAcquire = (self, limit: Integer, ticket: Integer? = none): Boolean => {
 		mutable use state = @contents(self)
-		let isFree = state.#taken < limit
-		if isFree { state.#taken += 1 }
+		let isFree = state.#isOpen or state.#taken < limit
+		if isFree {
+			state.#taken += 1
+		} else if ticket is not none {
+			state.#waiting.push(ticket)
+		}
 		isFree
 	}
 
@@ -50,9 +54,10 @@ export type = @Cell {
 		}
 	}
 
-	-- Gives a permit to every task that waits, above the limit.
+	-- Lets every task through from now on.
 	function admitAll = (self) => {
 		mutable use state = @contents(self)
+		state.#isOpen = true
 		for ticket in state.#waiting {
 			state.#called.push(ticket)
 			@taskWake(ticket)
@@ -68,21 +73,17 @@ export type = @Cell {
 		if 0 <= position < state.#waiting.length {
 			state.#waiting.delete(position)
 		} else {
-			self.#arrive(ticket)
+			self.arrive(ticket)
 			self.release()
 		}
 	}
 
-	function #arrive = (self, ticket: Integer) => {
+	-- The task of this ticket runs. Gives the number of tasks that were called before it.
+	function arrive = (self, ticket: Integer): Integer<min = 0> => {
 		mutable use state = @contents(self)
 		let position = state.#called.indexOf(ticket) ?? -1
-		if 0 <= position < state.#called.length {
-			state.#called.delete(position)
-		}
-	}
-
-	function #join = (self, ticket: Integer) => {
-		mutable use state = @contents(self)
-		state.#waiting.push(ticket)
+		if not (0 <= position < state.#called.length) { return 0 }
+		state.#called.delete(position)
+		position
 	}
 }

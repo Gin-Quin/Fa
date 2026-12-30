@@ -1,6 +1,8 @@
 //! One function of the program: its frame, its blocks and what each exit releases.
 
 use std::collections::HashMap;
+use std::fmt::Display;
+use std::mem::{replace, take};
 
 use fa_ir::{
 	Assertion, BinaryOperator, Block, Function, FunctionId, Label as LoopLabel, LocalId, ModuleId,
@@ -19,13 +21,15 @@ use crate::platform;
 use crate::printing::Context;
 use crate::references::Reference;
 use crate::runtime;
-use crate::type_functions::Transfer;
+use crate::type_functions::{Transfer, TypeFunction};
 use crate::unsupported::Result;
 
 pub struct Body<'module, 'a> {
 	pub writer: Writer<'module, 'a>,
 	pub function: &'a Function,
 	pub convention: Convention,
+	/// The errors that can leave the function.
+	errors: Option<&'a Type>,
 	/// The address of each local declared so far.
 	slots: Vec<Option<Word>>,
 	/// The locals that designate a place of another owner.
@@ -87,6 +91,7 @@ pub fn write_body<'a>(
 		writer: module.writer(),
 		function,
 		convention,
+		errors: function.errors.as_ref(),
 		slots: vec![None; function.locals.len()],
 		references: HashMap::new(),
 		exposed: exposed(&function.body),
@@ -98,6 +103,9 @@ pub fn write_body<'a>(
 	}
 	body.prepare_destructors(id)?;
 	body.receive_parameters()?;
+	if body.writer.module.has_threads && !body.convention.waits {
+		body.hold_contents()?;
+	}
 	(statements.iter()).try_for_each(|statement| body.statement(statement))?;
 	body.leave(0)?;
 	if body.convention.result == Return::Nothing {
@@ -170,7 +178,6 @@ impl<'a> Body<'_, 'a> {
 		let exposed = self.exposed.iter().find(|(owner, _)| *owner == local);
 		let slot = match exposed {
 			Some((_, module)) => self.writer.module.module_value(*module),
-			None if declared.is_static => self.writer.module.static_place(&declared.value_type),
 			None => (self.writer).slot(&declared.name, &declared.value_type),
 		};
 		self.slots[local.index()] = Some(slot.clone());
@@ -179,7 +186,12 @@ impl<'a> Body<'_, 'a> {
 
 	/// The address of a declared local.
 	pub fn address(&self, local: LocalId) -> Word {
-		self.slots[local.index()].clone().expect("validated use")
+		self.declared_address(local).expect("validated use")
+	}
+
+	/// The same, unless the local is declared further.
+	pub fn declared_address(&self, local: LocalId) -> Option<Word> {
+		self.slots[local.index()].clone()
 	}
 
 	fn block(&mut self, block: &Block, scope: Scope<'a>) -> Result<()> {
@@ -256,7 +268,12 @@ impl<'a> Body<'_, 'a> {
 				then_block,
 				else_block,
 			} => self.branch(condition, then_block, else_block),
-			Statement::Loop { label, body } => self.repeat(*label, body),
+			Statement::Loop {
+				label,
+				parallel: Some(parallel),
+				body,
+			} => self.share_rounds(*label, parallel, body),
+			Statement::Loop { label, body, .. } => self.repeat(*label, body),
 			Statement::Break(label) => {
 				let (depth, [_, end]) = self.find_loop(*label);
 				self.jump(depth, &end)
@@ -348,6 +365,11 @@ impl<'a> Body<'_, 'a> {
 			self.slots[local.index()] = Some(self.writer.module.module_value(*module));
 			return Ok(());
 		}
+		if let (true, Some(Value::Closure(id, _))) = (declared.is_static, value) {
+			let code = (self.writer).type_function(TypeFunction::Closure(*id, Vec::new()))?;
+			self.slots[local.index()] = Some(self.writer.module.function_value(&code));
+			return Ok(());
+		}
 		let slot = self.reserve(local);
 		if let (Ownership::View, Some(Value::Use(operand))) = (declared.ownership, value) {
 			let place = operand.place().expect("a view of a place");
@@ -399,7 +421,7 @@ impl<'a> Body<'_, 'a> {
 		Ok(())
 	}
 
-	fn repeat(&mut self, label: LoopLabel, body: &Block) -> Result<()> {
+	pub fn repeat(&mut self, label: LoopLabel, body: &Block) -> Result<()> {
 		let [next_round, end] = [(); 2].map(|()| self.writer.label());
 		self.writer.place(&next_round);
 		let target = Target::Loop {
@@ -507,14 +529,43 @@ impl<'a> Body<'_, 'a> {
 
 	/// The place that receives an error thrown here, with its type.
 	pub fn receiver(&self) -> (&'a Type, Word) {
-		let function = self.function;
+		self.possible_receiver().expect("validated failure")
+	}
+
+	/// The same, unless nothing can fail here.
+	pub fn possible_receiver(&self) -> Option<(&'a Type, Word)> {
 		match self.handler() {
-			Some((_, error, _)) => (&function.local(error).value_type, self.address(error)),
-			None => {
-				let errors = function.errors.as_ref().expect("validated failure");
-				(errors, Convention::error_slot())
+			Some((_, error, _)) => {
+				let errors = &self.function.local(error).value_type;
+				Some((errors, self.address(error)))
 			}
+			None => Some((self.errors?, Convention::error_slot())),
 		}
+	}
+
+	/// Writes a function apart, with the locals of this one. Its errors go where those of the
+	/// current statement would go.
+	pub fn write_apart(
+		&mut self,
+		convention: Convention,
+		header: impl Display,
+		write: impl FnOnce(&mut Self) -> Result<()>,
+	) -> Result<()> {
+		let errors = self.possible_receiver().map(|(errors, _)| errors);
+		let code = self.writer.beside();
+		let code = replace(&mut *self.writer, code);
+		let convention = replace(&mut self.convention, convention);
+		let errors = replace(&mut self.errors, errors);
+		let lives = take(&mut self.lives);
+		let scopes = replace(&mut self.scopes, vec![Scope::default()]);
+		write(self)?;
+		self.leave(0)?;
+		self.close_success();
+		let code = replace(&mut *self.writer, code);
+		self.writer.module.add_function(header, &code);
+		self.convention = convention;
+		(self.errors, self.lives, self.scopes) = (errors, lives, scopes);
+		Ok(())
 	}
 
 	/// Leaves for the handler, or leaves the function, once the error is in its place.

@@ -142,7 +142,6 @@ impl<'tree> Suite<'tree, '_> {
 				| View::Declaration { .. }
 				| View::Destructuring { .. } => {}
 				_ if syntax::alias(checker.tree, index).is_some() => {}
-				View::Later(construct, _) if construct.level > 2 => checker.later(construct, span),
 				_ => {
 					let message =
 						"A test file only declares values, functions, types, test groups and tests";

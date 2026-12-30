@@ -1,0 +1,7 @@
+-- A round can only write its item: the collection keeps the value, so the name has a use.
+mutable numbers = [1, 2]
+for number in numbers { number = 5 }
+mutable rows = [[1], [2]]
+for row in rows { row = [3] }
+console.log(numbers, rows)
+-- prints: [5, 5] [[3], [3]]

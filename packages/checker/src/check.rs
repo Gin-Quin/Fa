@@ -1195,10 +1195,6 @@ impl<'tree> Checker<'tree> {
 				}));
 			}
 			View::Invalid => return None,
-			View::Later(later, _) => {
-				self.later(later, span);
-				return None;
-			}
 			View::Tuple { .. } => {
 				self.error(
 					codes::UNKNOWN_TYPE,

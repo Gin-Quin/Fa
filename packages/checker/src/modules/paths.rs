@@ -6,7 +6,7 @@ use fa_parser::{Name, SourceSpan};
 
 use super::{Binding, Modules, Symbol};
 use crate::check::Checker;
-use crate::checked::FunctionId;
+use crate::checked::{FunctionId, Target};
 use crate::codes;
 use crate::entry::Role;
 use crate::identity::identity;
@@ -40,7 +40,7 @@ impl Modules<'_> {
 
 	fn namespace(&self, symbol: Symbol) -> bool {
 		match symbol {
-			Symbol::Refused | Symbol::Local(_) | Symbol::OnPage(_) | Symbol::Sleep => false,
+			Symbol::Refused | Symbol::Local(_) | Symbol::Missing(_) | Symbol::Sleep => false,
 			Symbol::Folder(_) | Symbol::Standard | Symbol::Time => true,
 			Symbol::Declaration(name) => self.namespaces.contains_key(&name),
 		}
@@ -68,7 +68,7 @@ impl Modules<'_> {
 
 	fn member(&self, symbol: Symbol, name: &str) -> Option<Symbol> {
 		match symbol {
-			Symbol::Refused | Symbol::Local(_) | Symbol::OnPage(_) | Symbol::Sleep => None,
+			Symbol::Refused | Symbol::Local(_) | Symbol::Missing(_) | Symbol::Sleep => None,
 			Symbol::Time if name == "sleep" => Some(Symbol::Sleep),
 			Symbol::Time => {
 				let library = self.codebase.standard()?;
@@ -199,11 +199,13 @@ impl<'tree> Checker<'tree> {
 
 	fn unavailable(&mut self, file: usize, span: SourceSpan) {
 		let module = &self.modules.codebase.files[file].module;
-		let message = format!(
-			"A page has no `std.{}`: use another target",
-			module.replace('/', ".")
-		);
-		self.error(codes::UNAVAILABLE_ON_PAGE, message, span);
+		let (owner, other) = match self.target {
+			Target::Web => ("A page", "another target"),
+			Target::Bun | Target::Native => ("A JavaScript program", "the native target"),
+		};
+		let module = module.replace('/', ".");
+		let message = format!("{owner} has no `std.{module}`: use {other}");
+		self.error(codes::MISSING_ON_TARGET, message, span);
 	}
 
 	fn refuse_path(&mut self, file: usize, operands: &[usize], len: usize) {
@@ -256,7 +258,7 @@ impl<'tree> Checker<'tree> {
 		let Some((symbol, len)) = path else {
 			return Some(None);
 		};
-		if let Symbol::OnPage(file) = symbol {
+		if let Symbol::Missing(file) = symbol {
 			self.refuse_path(file, operands, len);
 			return None;
 		}
@@ -345,7 +347,7 @@ impl<'tree> Checker<'tree> {
 				| Symbol::Standard
 				| Symbol::Time
 				| Symbol::Sleep
-				| Symbol::OnPage(_),
+				| Symbol::Missing(_),
 				_,
 			)) => None,
 			_ => Some(None),
@@ -454,13 +456,13 @@ impl<'tree> Checker<'tree> {
 			_ => return false,
 		};
 		let symbol = match self.path(body, operands, Some(index)) {
-			Ok(Some((Symbol::Standard | Symbol::Time | Symbol::Sleep | Symbol::OnPage(_), _)))
+			Ok(Some((Symbol::Standard | Symbol::Time | Symbol::Sleep | Symbol::Missing(_), _)))
 				if pass == AliasPass::Declarations =>
 			{
 				return false;
 			}
-			Ok(Some((symbol @ (Symbol::OnPage(_) | Symbol::Refused), len))) => {
-				if let Symbol::OnPage(file) = symbol {
+			Ok(Some((symbol @ (Symbol::Missing(_) | Symbol::Refused), len))) => {
+				if let Symbol::Missing(file) = symbol {
 					self.refuse_path(file, operands, len);
 				}
 				self.refused_alias(alias);
@@ -596,13 +598,13 @@ impl<'tree> Checker<'tree> {
 				}
 			};
 			if !report
-				&& (matches!(member, Symbol::OnPage(_) | Symbol::Refused)
+				&& (matches!(member, Symbol::Missing(_) | Symbol::Refused)
 					|| field.default.is_some())
 			{
 				return false;
 			}
-			if matches!(member, Symbol::OnPage(_) | Symbol::Refused) {
-				if let Symbol::OnPage(file) = member {
+			if matches!(member, Symbol::Missing(_) | Symbol::Refused) {
+				if let Symbol::Missing(file) = member {
 					self.unavailable(file, field.name.span());
 				}
 				let alias = field

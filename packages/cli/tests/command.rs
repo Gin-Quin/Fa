@@ -294,6 +294,16 @@ fn check_writes_nothing_for_a_right_program() {
 }
 
 #[test]
+fn a_file_alone_is_checked_for_the_target_that_the_command_names() {
+	let main = "for parallel item in [1, 2] { console.log(item) }\n";
+	let folder = folder("check-target", &[("main.fa", main)]);
+	let native = fa(&folder, &["check", "--target=native", "main.fa"]);
+	assert_eq!(native, outcome(0, "", ""));
+	let bun = fa(&folder, &["check", "main.fa"]);
+	assert!(bun.status == 1 && bun.errors.contains("CONC010"), "{bun:?}");
+}
+
+#[test]
 fn check_succeeds_with_a_warning_alone() {
 	let folder = folder("check-warning", &[("main.fa", "console.log(1)\n1 + 1\n")]);
 	assert_eq!(
@@ -1386,6 +1396,8 @@ fn package_check_includes_tests_but_build_excludes_them() {
 		"{check:?}"
 	);
 	assert_eq!(fa(&root, &["build"]), outcome(0, "", ""));
+	let target = fa(&root, &["check", "--target=bun"]);
+	assert!(target.errors.contains("remove `--target`"), "{target:?}");
 }
 
 #[test]

@@ -242,13 +242,21 @@ impl<'a> Writer<'a> {
 					else_block,
 				});
 			}
-			Statement::Loop { label, body } => {
+			Statement::Loop {
+				label,
+				parallel,
+				body,
+			} => {
 				self.pass_any(body);
 				let known = self.known.clone();
-				let label = *label;
+				let (label, parallel) = (*label, *parallel);
 				let body = self.block(body);
 				self.known = known;
-				self.statements.push(Statement::Loop { label, body });
+				self.statements.push(Statement::Loop {
+					label,
+					parallel,
+					body,
+				});
 			}
 			Statement::Catch {
 				body,

@@ -3,6 +3,9 @@
 use alloc::rc::Rc;
 use core::alloc::Layout;
 use core::ptr::{NonNull, null_mut};
+use core::sync::atomic::{AtomicIsize, Ordering::*};
+
+use crate::threads::are_running;
 
 /// The alignment that the C library gives to every block: enough for any Fa value.
 pub const ALIGNMENT: usize = 16;
@@ -59,14 +62,32 @@ pub unsafe extern "C" fn fa_resize(block: *mut u8, size: usize) -> *mut u8 {
 }
 
 /// What a block with several owners starts with: their number, or [`Owners::PROGRAM`].
-#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
-pub struct Owners(isize);
+pub struct Owners(AtomicIsize);
 
 impl Owners {
-	pub(crate) const ONE: Self = Self(1);
 	/// A constant of the program, which nobody releases.
-	const PROGRAM: Self = Self(-1);
+	const PROGRAM: isize = -1;
+
+	pub(crate) const fn one() -> Self {
+		Self(AtomicIsize::new(1))
+	}
+
+	/// Whether nothing else shares the block. Only its owner can then share it again.
+	pub(crate) fn is_one(&self) -> bool {
+		self.0.load(Acquire) == 1
+	}
+
+	/// Changes the number and gives the one before. Threads that share the block can do it at the
+	/// same time, which costs more.
+	fn add(&self, owners: isize) -> isize {
+		if are_running() {
+			return self.0.fetch_add(owners, AcqRel);
+		}
+		let before = self.0.load(Relaxed);
+		self.0.store(before + owners, Relaxed);
+		before
+	}
 }
 
 /// One more owner of a block.
@@ -75,10 +96,10 @@ impl Owners {
 /// `block` is null or a live block that starts with its owners.
 pub(crate) unsafe fn share<Block>(block: *mut Block) -> *mut Block {
 	// SAFETY: the caller lends the block.
-	if let Some(owners) = unsafe { block.cast::<Owners>().as_mut() }
-		&& *owners != Owners::PROGRAM
+	if let Some(owners) = unsafe { block.cast::<Owners>().as_ref() }
+		&& owners.0.load(Relaxed) != Owners::PROGRAM
 	{
-		owners.0 += 1;
+		owners.add(1);
 	}
 	block
 }
@@ -88,6 +109,10 @@ pub(crate) unsafe fn share<Block>(block: *mut Block) -> *mut Block {
 /// # Safety
 /// As for [`share`]. The owner does not use the block afterwards.
 pub(crate) unsafe fn give_back<Block>(block: *mut Block) {
+	// Another thread can release the block of a text as soon as this one forgets it.
+	if are_running() {
+		crate::strings::forget_cursor(block.cast());
+	}
 	// SAFETY: the caller lends the block, and the last owner gives it.
 	unsafe {
 		if forget_owner(block) {
@@ -102,13 +127,11 @@ pub(crate) unsafe fn give_back<Block>(block: *mut Block) {
 /// As for [`share`].
 pub(crate) unsafe fn forget_owner<Block>(block: *mut Block) -> bool {
 	// SAFETY: the caller lends the block.
-	match unsafe { block.cast::<Owners>().as_mut() } {
-		None | Some(&mut Owners::PROGRAM) => false,
-		Some(&mut Owners::ONE) => true,
-		Some(owners) => {
-			owners.0 -= 1;
-			false
-		}
+	match unsafe { block.cast::<Owners>().as_ref() } {
+		None => false,
+		Some(owners) if owners.is_one() => true,
+		Some(owners) if owners.0.load(Relaxed) == Owners::PROGRAM => false,
+		Some(owners) => owners.add(-1) == 1,
 	}
 }
 

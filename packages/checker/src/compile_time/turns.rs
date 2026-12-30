@@ -258,6 +258,14 @@ impl<'tree> Checker<'tree> {
 		source: syntax::For,
 		wants: Wants,
 	) -> Option<BlockValue> {
+		if source.parallel.is_some() {
+			self.error(
+				codes::PARALLEL_ROUND,
+				"An `@for` repeats its code while the program compiles: remove `parallel`",
+				self.span(source.iterable),
+			);
+			return None;
+		}
 		// The scope of the turn, and that of its block.
 		let unrolled = if body.lasts() && wants == Wants::Discard {
 			2

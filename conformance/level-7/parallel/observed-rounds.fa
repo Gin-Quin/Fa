@@ -1,0 +1,47 @@
+-- target: native
+-- A loop inside an observer runs on its thread, which records what the rounds read.
+type Board = { state items: Array<Integer> }
+function total = (items: Array<Integer>): Integer => items.length
+function check = (board: Board) => {
+	for parallel i in 0..20000 { assert total(board.items) + i > 0 }
+}
+mutable board: Board = { items = [1, 2] }
+watch { console.log("items", total(board.items)) }
+check(board)
+board.items.push(3)
+await Task.yield()
+
+state factor = 1
+function makeZeros = (): Array<Integer> => {
+	mutable zeros: Array<Integer> = []
+	for _i in 0..2000 { zeros.push(0) }
+	zeros
+}
+let zeros = makeZeros()
+derived sum = std.parallel.map(zeros, (_zero) => factor).reduce((a, b) => a + b, 0)
+watch {
+	mutable copies = copy zeros
+	for parallel item, i in copies { if i == 1500 { item = factor } }
+	console.log("factor", copies.reduce((a, b) => a + b, 0))
+}
+factor = 2
+await Task.yield()
+console.log(sum)
+
+type Shape = { state size: Integer, name: String }
+function sizes = (first: Integer): Integer => {
+	mutable shape: Shape = { size = first, name = "square" }
+	mutable before = [0, 0]
+	for parallel item in before { item = shape.size }
+	shape.size += 1
+	mutable after = [0, 0]
+	for parallel item in after { item = shape.size }
+	before[0] + after[1]
+}
+watch { console.log("sizes", sizes(factor)) }
+-- prints: items 2
+-- prints: items 3
+-- prints: factor 1
+-- prints: factor 2
+-- prints: 4000
+-- prints: sizes 5

@@ -154,6 +154,8 @@ pub enum BreakValue {
 	Unavailable,
 	/// An `@for` runs nothing: only its body is there.
 	Unrolled,
+	/// The other rounds of a `for parallel` run at the same time.
+	Parallel,
 	/// A `loop` used as a statement drops it.
 	Dropped,
 	/// A `loop` used as a value gives it, where `Wants` says.
@@ -255,6 +257,8 @@ pub struct Body<'tree> {
 	pub is_async: bool,
 	/// The code uses it.
 	pub waits: bool,
+	/// The code is a round of a `for parallel`.
+	pub in_rounds: bool,
 	/// An `@if` or an `@for` of the body left code out.
 	pub(crate) drops_code: bool,
 	/// The open scopes of an `@for` of a file: what they declare belongs to the file.
@@ -364,6 +368,7 @@ impl<'tree> Body<'tree> {
 			is_lent: false,
 			is_async: false,
 			waits: false,
+			in_rounds: false,
 			drops_code: false,
 			unrolled: 0,
 			started: None,

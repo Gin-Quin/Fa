@@ -401,6 +401,11 @@ impl Access {
 		})
 	}
 
+	pub(crate) fn changes_outside(&self) -> bool {
+		let mut roots = self.changes.iter().map(|change| change.root);
+		roots.any(|root| matches!(root, Root::Module(_) | Root::Events))
+	}
+
 	pub(crate) fn mutates(&self, position: usize) -> bool {
 		if self.dependent(position).is_some() {
 			return false;

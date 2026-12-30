@@ -1,0 +1,17 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local i: Int53 = 0
+	local end: Int53 = 3
+	loop @0 {
+		loop @1 parallel(i to end) {
+			local %0: Boolean = less(i, end)
+			if %0 {
+				return
+			}
+			break @1
+		}
+		break @0
+	}
+}

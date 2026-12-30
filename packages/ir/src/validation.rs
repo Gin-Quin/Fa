@@ -54,6 +54,7 @@ pub enum Rule {
 	AlwaysReturns,
 	ErrorTypes,
 	ValidWait,
+	ValidParallel,
 }
 
 impl Display for Rule {
@@ -694,7 +695,14 @@ impl<'program, 'errors> Validator<'program, 'errors> {
 				}
 				self.flow.mark_unreachable();
 			}
-			Statement::Loop { label, .. } => {
+			Statement::Loop {
+				label,
+				parallel,
+				body,
+			} => {
+				if let Some(parallel) = parallel {
+					self.parallel(parallel, *label, body);
+				}
 				if !self.labels.insert(*label) {
 					self.report(
 						Rule::UniqueLabels,

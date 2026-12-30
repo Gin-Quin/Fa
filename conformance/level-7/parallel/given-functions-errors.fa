@@ -1,0 +1,22 @@
+-- target: native
+-- A given function reads what the rounds change, itself or through others.
+mutable a: Array<Integer> = [1, 2, 3]
+function fill = (read: (Integer) => Integer) mutates a => {
+	for parallel item, i in a { item = read(i) }
+}
+fill((i) => if i > 0 { (a.get(i - 1) ?? 0) + 1 } else { 1 }) -- error: CONC023
+function mid = (read: (Integer) => Integer) mutates a => { fill((i) => read(i)) }
+mid((i) => a.length + i) -- error: CONC023
+mid((i) => i)
+
+type Reader = { read: (index: Integer) => Integer }
+let previous: Reader = { read = (index) => a.get(index - 1) ?? 0 }
+function call = (reader: Reader, index: Integer): Integer => reader.read(index)
+for parallel item, index in a { item = call(previous, index) } -- error: CONC023
+
+function zero = (_index: Integer): Integer => 0
+function before = (index: Integer): Integer => a.get(index - 1) ?? 0
+mutable chosen: (Integer) => Integer = zero
+mutable use name = chosen
+name = before
+for parallel item, index in a { item = chosen(index) } -- error: CONC023

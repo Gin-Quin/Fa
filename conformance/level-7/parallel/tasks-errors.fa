@@ -1,0 +1,30 @@
+-- target: native
+-- A task and an observer belong to one thread.
+mutable log: Array<Integer> = []
+async function bg = (i: Integer) mutates log => { for k in 0..20 { log.push(i + k) } }
+async function go = (i: Integer) mutates log => {
+	start bg(i)
+	await std.time.sleep(5)
+}
+for parallel i in 0..4 { go(i) } -- error: CONC022, CONC023
+state total = 1
+derived twice = total * 2
+async function readTotal = (): Integer => twice
+for parallel _i in 0..4 { readTotal() } -- error: CONC022
+async function own = (i: Integer): Integer => {
+	let t = start twiceOf(i)
+	await t
+}
+async function twiceOf = (i: Integer): Integer => i * 2
+for parallel i in 0..4 { own(i) }
+async function pause = () => { await std.time.sleep(1) }
+let t = start pause()
+for parallel _i in 0..4 { t.cancel() } -- error: CONC022
+mutable rows: Array<Array<Task<Void>>> = [[start pause()], [start pause()]]
+for parallel row in rows { row.clear() } -- error: CONC022
+
+async function follow = () => {
+	watch { console.log(total) }
+	await std.time.sleep(1)
+}
+for parallel _i in 0..4 { follow() } -- error: CONC022

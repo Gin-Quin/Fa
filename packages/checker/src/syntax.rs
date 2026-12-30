@@ -53,6 +53,8 @@ pub struct For {
 	pub index: Option<Name>,
 	pub iterable: usize,
 	pub body: usize,
+	/// The arguments of `parallel`.
+	pub parallel: Option<Box<[usize]>>,
 }
 
 pub struct Range {
@@ -296,8 +298,6 @@ pub enum View<'tree> {
 	Misplaced,
 	/// Code the parser could not read: it already reported it.
 	Invalid,
-	/// A construct of a later level, with the name it declares, if any.
-	Later(Later, Option<Name>),
 }
 
 /// Whether a body's last expression checks the function result at its own
@@ -1119,7 +1119,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		},
 		Node::For {
 			is_compile_time,
-			parallel: None,
+			parallel,
 			pattern,
 			index,
 			iterable,
@@ -1130,6 +1130,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 				index: *index,
 				iterable: *iterable,
 				body: *body,
+				parallel: parallel.clone(),
 			};
 			match is_compile_time {
 				true => View::StaticFor(source),
@@ -1255,10 +1256,7 @@ pub fn view(tree: &TypedSyntaxTree, written: usize) -> View<'_> {
 		},
 		Node::Invalid => View::Invalid,
 		Node::Placeholder => View::Placeholder,
-		other => match later_construct(other) {
-			Some(feature) => View::Later(feature, declared_name(other)),
-			None => View::Misplaced,
-		},
+		_ => View::Misplaced,
 	}
 }
 
@@ -1461,14 +1459,6 @@ fn ordering(operator: fa_parser::nodes::ComparisonOperator) -> ComparisonOperato
 		Syntax::LessThanOrEqual => ComparisonOperator::LessOrEqual,
 		Syntax::GreaterThan => ComparisonOperator::Greater,
 		Syntax::GreaterThanOrEqual => ComparisonOperator::GreaterOrEqual,
-	}
-}
-
-/// The name that a refused declaration declares, so that its uses report nothing more.
-fn declared_name(node: &Node) -> Option<Name> {
-	match node {
-		Node::Namespace { name, .. } => Some(*name),
-		_ => None,
 	}
 }
 
@@ -1808,7 +1798,6 @@ pub enum Member {
 		value: Option<usize>,
 	},
 	Spread(usize),
-	Later(Later),
 	NotField,
 	Invalid,
 }
@@ -1836,7 +1825,7 @@ pub fn member(tree: &TypedSyntaxTree, index: usize) -> Member {
 		} if mode == FieldMode::Plain => field(FieldMode::State, *name, *type_expression, *expression),
 		Node::Spread { right } if mode == FieldMode::Plain => Member::Spread(*right),
 		Node::Invalid => Member::Invalid,
-		other => later_construct(other).map_or(Member::NotField, Member::Later),
+		_ => Member::NotField,
 	}
 }
 
@@ -2054,15 +2043,6 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 	}
 }
 
-/// A disabled feature is separate from a recognized form in the wrong
-/// context, such as a statement between the fields of an object.
-fn later_construct(node: &Node) -> Option<Later> {
-	Some(match node {
-		Node::For { .. } => later("a parallel `for`", 7),
-		_ => return None,
-	})
-}
-
 /// Before `=>` the parser reads parentheses as a parameter list. In a
 /// pattern a single item is grouped, and several items form a tuple.
 fn pattern_item(tree: &TypedSyntaxTree, index: usize) -> usize {
@@ -2117,7 +2097,6 @@ pub enum Pattern {
 	Literal,
 	Range(Vec<Bound>),
 	Tuple,
-	Later(Later),
 	Invalid,
 }
 
@@ -2154,6 +2133,6 @@ pub fn pattern(tree: &TypedSyntaxTree, index: usize) -> Pattern {
 		| Node::Error
 		| Node::Members { .. } => Pattern::Type,
 		Node::Access { .. } => Pattern::Invalid,
-		other => later_construct(other).map_or(Pattern::Invalid, Pattern::Later),
+		_ => Pattern::Invalid,
 	}
 }

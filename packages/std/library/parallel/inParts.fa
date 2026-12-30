@@ -1,0 +1,33 @@
+---
+Several threads give the parts of the items to `work`. The lists that it returns are joined in the
+order of the items. The error of the first part that fails is the one of the call.
+---
+export function = <Item, Result, Failure>(
+	items: Array<Item>
+	work: (part: Array<Item>) throws Failure => Array<Result>
+): Array<Result> throws Failure => {
+	let length = items.length
+	mutable parts: Array<Array<Result>> = []
+	-- More parts than threads, since some of them can last longer.
+	for _part in 0..length.clamp(1, 64) { parts.push([]) }
+	let count = parts.length
+	for parallel part, index in parts {
+		let start = startOf(index, count, length)
+		let end = startOf(index + 1, count, length)
+		if start < end <= length { part = try work(items[start..end]) }
+	}
+	mutable results: Array<Result> = []
+	for part in parts {
+		for result in part { results.push(result) }
+	}
+	results
+}
+
+-- The position of the first item of a part.
+function startOf = (
+	part: Integer<min = 0>
+	count: Integer<min = 0>
+	length: Integer<min = 0>
+): Integer<min = 0> => {
+	if count == 0 { 0 } else { part * length // count }
+}

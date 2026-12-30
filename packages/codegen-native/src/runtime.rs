@@ -62,6 +62,10 @@ pub const ARRAY_OPEN: Function =
 pub const ARRAY_CLOSE: Function = function("fa_array_close", None, &[POINTER, WORD, WORD]);
 pub const ARRAY_SWAP: Function = function("fa_array_swap", None, &[POINTER, WORD, WORD, WORD]);
 pub const ARRAY_REVERSE: Function = function("fa_array_reverse", None, &[POINTER, WORD]);
+pub const HOLD_CONTENTS: Function = function("fa_hold_contents", None, &[POINTER]);
+pub const LEAVE_CONTENTS: Function = function("fa_leave_contents", None, &[POINTER]);
+pub const RUN_ROUNDS: Function = function("fa_run_rounds", Some(POINTER), &[POINTER]);
+
 pub const ARRAY_SORT: Function = function("fa_array_sort", None, &[POINTER, WORD, POINTER]);
 
 pub const OPEN_DESTRUCTOR: Function = function("fa_open_destructor", Some(WORD), &[POINTER]);

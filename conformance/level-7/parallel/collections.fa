@@ -1,0 +1,32 @@
+-- target: native
+use { AtomicInteger } = std.concurrency
+type User = { name: String, age: Integer }
+let total = AtomicInteger {}
+let set: Set<Integer> = [1, 2, 3]
+for parallel item in set { total.add(item) }
+mutable grown: GrowingArray<Integer> = []
+for i in 0..100 { grown.push(i) }
+for parallel item, i in grown { item += i }
+total.add(grown.reduce((a, b) => a + b, 0))
+let ages: Map<String, Integer> = [("a", 1), ("b", 2)]
+for parallel (key, value) in ages { total.add(value + key.length) }
+console.log(total.load())
+mutable users: Array<User> = []
+for i in 0..100 { users.push({ name = "u{i}", age = i }) }
+for parallel { name, age } in users { assert name == "u{age}" }
+mutable texts: Array<String> = users.map((_u) => "")
+for parallel user, i in users {
+	mutable parts: Array<String> = []
+	for step in 0..10 { parts.push("{user.name}é{step}") }
+	mutable all = ""
+	for part in parts { all += part }
+	texts[i] = all
+}
+console.log(texts.get(99), texts.get(99)?.length)
+mutable pool: Pool<User> = []
+for i in 0..10 { pool.add({ name = "p{i}", age = i }) }
+for parallel user in pool { user.age += 1 }
+console.log(pool.map((user) => user.age))
+-- prints: 9911
+-- prints: u99é0u99é1u99é2u99é3u99é4u99é5u99é6u99é7u99é8u99é9 50
+-- prints: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]

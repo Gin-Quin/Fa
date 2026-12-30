@@ -3,8 +3,8 @@
 
 use fa_checker::checked::{self, Expression, ExpressionKind, IntegerBase, Type};
 use fa_ir::{
-	BinaryOperator, Constant, Label, LengthUse, Operand, Overflow, PathStep, Place, Statement,
-	UnaryOperator, Value,
+	BinaryOperator, Constant, Label, LengthUse, Operand, Overflow, Parallel, PathStep, Place,
+	Statement, UnaryOperator, Value,
 };
 
 use super::{Builder, Counter, Destination, Enclosing, binary, unary};
@@ -168,6 +168,11 @@ impl Builder<'_> {
 		});
 	}
 
+	/// A temporary that holds an ordinary integer, even when the value has a smaller type.
+	fn ordinary(&mut self, value: Operand) -> Operand {
+		self.write(Destination::Temporary, self.integer(), Value::Use(value))
+	}
+
 	/// Read the source before entering the loop. A write to the original
 	/// range in the body cannot change the bounds or the end convention.
 	fn start_count(
@@ -176,6 +181,7 @@ impl Builder<'_> {
 		code_point: Option<checked::LocalId>,
 		range: &checked::Range,
 		body: &checked::Block,
+		is_parallel: bool,
 	) -> Counter {
 		let destination = self.named(local);
 		let limit = match range {
@@ -188,7 +194,14 @@ impl Builder<'_> {
 				self.expression(start, destination);
 				match end {
 					Some(end) => Limit::Bound {
-						end: self.preserve(end, |builder, local| builder.block_writes(body, local)),
+						end: match is_parallel {
+							true => {
+								let end = self.operand(end);
+								self.ordinary(end)
+							}
+							false => self
+								.preserve(end, |builder, local| builder.block_writes(body, local)),
+						},
 						inclusive: *inclusive,
 					},
 					None => Limit::Open,
@@ -223,15 +236,30 @@ impl Builder<'_> {
 	/// A `while` on the counter, which the end of the body and each `continue` advance.
 	pub(super) fn for_range(
 		&mut self,
-		local: checked::LocalId,
-		code_point: Option<checked::LocalId>,
+		(local, code_point): (checked::LocalId, Option<checked::LocalId>),
 		range: &checked::Range,
 		body: &checked::Block,
 		body_completes: bool,
+		parallel: Option<checked::Parallel>,
 	) {
 		let walked = self.walked_pool(range);
-		let counter = self.start_count(local, code_point, range, body);
-		self.labeled_loop(|builder, label| {
+		let counter = self.start_count(local, code_point, range, body, parallel.is_some());
+		let parallel = parallel.map(|parallel| {
+			let Limit::Bound { end, inclusive } = &counter.limit else {
+				unreachable!("a parallel loop knows its end")
+			};
+			Parallel {
+				counter: counter.local,
+				end: end.place().expect("a temporary").local,
+				is_inclusive: *inclusive,
+				threads: parallel.threads.map(|threads| {
+					let threads = self.bindings[&threads].local;
+					let threads = self.ordinary(Operand::Place(threads.into()));
+					threads.place().expect("a temporary").local
+				}),
+			}
+		});
+		self.counted_loop(parallel, |builder, label| {
 			builder.loop_test(label, &counter);
 			let enclosing = Enclosing {
 				label,

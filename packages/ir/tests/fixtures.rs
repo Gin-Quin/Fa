@@ -122,6 +122,7 @@ fn nested_loops(depth: u32) -> Program {
 		body = Block {
 			statements: vec![Statement::Loop {
 				label: Label(label),
+				parallel: None,
 				body,
 			}],
 		};
@@ -170,5 +171,5 @@ fn every_rule_has_a_program_that_breaks_only_that_rule() {
 		assert_eq!(reported, rule);
 		covered.insert(reported);
 	}
-	assert_eq!(covered.len(), 36);
+	assert_eq!(covered.len(), 37);
 }

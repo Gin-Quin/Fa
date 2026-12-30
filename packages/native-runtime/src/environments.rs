@@ -22,7 +22,7 @@ pub struct Environment {
 ///
 /// A function can capture another one, and so on: the last release of such a chain waits here
 /// instead of using the stack.
-static PENDING: Global<Option<*mut Environment>> = Global::new(None);
+static PENDING: Global<Option<*mut Environment>> = Global::new();
 
 /// A new environment with room for the captured values, which the caller writes.
 #[unsafe(no_mangle)]
@@ -33,7 +33,7 @@ pub extern "C" fn fa_environment_create(
 	let block = allocate(size_with_header(size_of::<Environment>(), bytes));
 	let environment: NonNull<Environment> = block.cast();
 	let header = Environment {
-		owners: Owners::ONE,
+		owners: Owners::one(),
 		release,
 	};
 	// SAFETY: the new block has room for the header.

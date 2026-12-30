@@ -206,6 +206,7 @@ impl<'tree> Checker<'tree> {
 				result: None,
 			},
 			body_completes: true,
+			parallel: None,
 		};
 		Some(void_block(vec![visit], Effects::NONE, span))
 	}

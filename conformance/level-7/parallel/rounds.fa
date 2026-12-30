@@ -1,0 +1,54 @@
+-- target: native
+type Point = { x: Integer, y: Integer, label: String = "p" }
+
+function norm = (point: Point): Integer => point.x * point.x + point.y * point.y
+function move = (point: Point, by: Integer) mutates point => { point.x += by }
+
+let scale = 3
+function scaled = (value: Integer): Integer => value * scale
+
+function each = (count: Integer, visit: (Integer) => Void) => {
+	for parallel i in 0..count { visit(i) }
+}
+
+mutable points: Array<Point> = []
+for i in 0..1000 { points.push({ x = i, y = i + 1 }) }
+
+for parallel point in points { point.y += 1 }
+for parallel point, i in points {
+	point.x += scaled(i)
+	point.label = "{point.label}{i}"
+	move(point, 1)
+}
+mutable norms = points.map((_point) => 0)
+for parallel(threads = 3) point, i in points {
+	if i %% 2 == 0 { continue }
+	mutable total = 0
+	for step in 0..3 { total += norm(point) + step }
+	norms[i] = total
+}
+console.log(points.get(999), norms.get(998), norms.get(999))
+mutable grid = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+for parallel row, i in grid {
+	for cell in row { cell += i }
+	for parallel cell in row { cell += 1 }
+	row.push(row.length)
+}
+console.log(grid)
+for parallel i in 0..=2 { grid[i] = [i] }
+console.log(grid)
+for parallel i in 5..5 { console.log(i) }
+for parallel(threads = 2) i in 7..=7 { console.log(i) }
+mutable names: Map<String, Integer> = [("a", 1), ("b", 2)]
+for parallel (_name, value) in names { value += 10 }
+console.log(names)
+each(3, (i) => { assert i < 3 })
+mutable texts = ["é", "b"]
+for parallel text in texts { text += "!" }
+console.log(texts)
+-- prints: { x = 3997, y = 1001, label = "p999" } 0 50934033
+-- prints: [[2, 3, 4, 3], [6, 7, 8, 3], [10, 11, 12, 3]]
+-- prints: [[0], [1], [2]]
+-- prints: 7
+-- prints: [("a", 11), ("b", 12)]
+-- prints: ["é!", "b!"]

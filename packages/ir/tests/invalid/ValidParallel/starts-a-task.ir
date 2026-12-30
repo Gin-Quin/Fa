@@ -1,0 +1,18 @@
+file "main.fa"
+entry main
+
+function main(): Void {
+	local i: Int53 = 0
+	local end: Int53 = 3
+	loop @0 {
+		loop @1 parallel(i to end) {
+			start wait()
+			break @1
+		}
+		break @0
+	}
+}
+
+async function wait(): Void {
+	call time.sleep(1)
+}

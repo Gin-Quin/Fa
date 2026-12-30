@@ -1,0 +1,34 @@
+-- target: native
+use { map, filter, reduce, some, every } = std.parallel
+type Failure = Errors { Bad = Integer }
+mutable numbers: Array<Integer> = []
+for i in 0..1000 { numbers.push(i) }
+let names = map(numbers, (n) => "n{n}")
+console.log(names.length, names.get(999))
+function check = (n: Integer): Integer throws Failure => {
+	if n %% 100 == 99 { throw Failure.Bad(n) }
+	n
+}
+let checked = map(numbers, check) catch error => {
+	console.log(error)
+	[]
+}
+console.log(checked)
+console.log(filter(numbers, (n) => n %% 250 == 3))
+console.log(reduce(numbers, (a, b) => a + b, 5))
+console.log(reduce(names, (a, b) => if a < b { b } else { a }, ""))
+console.log(some(numbers, (n) => n == 700), some(numbers, (n) => n == -1))
+console.log(every(numbers, (n) => n < 1000), every(numbers, (n) => n < 999))
+let empty: Array<Integer> = []
+console.log(map(empty, (n) => n + 1), reduce(empty, (a, b) => a + b, 7))
+console.log(std.parallel.map([1, 2], (n) => n * 2))
+-- prints: 1000 n999
+-- prints: Failure.Bad(99)
+-- prints: []
+-- prints: [3, 253, 503, 753]
+-- prints: 499505
+-- prints: n999
+-- prints: true false
+-- prints: true false
+-- prints: [] 7
+-- prints: [2, 4]

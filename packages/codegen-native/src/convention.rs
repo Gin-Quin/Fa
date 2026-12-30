@@ -60,6 +60,19 @@ impl Convention {
 		}
 	}
 
+	/// The function that runs some rounds of a loop. It can fail and gives nothing.
+	pub fn rounds(symbol: String) -> Self {
+		Self {
+			symbol,
+			has_environment: false,
+			result: Return::Nothing,
+			fails: true,
+			is_crossed: false,
+			waits: false,
+			parameters: Vec::new(),
+		}
+	}
+
 	/// The function that destroys the arguments of a call that never runs.
 	pub fn discard(function: &Function) -> Self {
 		Self {

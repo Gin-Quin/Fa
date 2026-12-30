@@ -1,0 +1,26 @@
+-- target: native
+-- The end and the number of threads can have a smaller type, and a round tests its own index.
+function count = (end: UInt8, last: Int64, limit: Integer<min = 0, max = 9>, threads: UInt8) => {
+	mutable numbers: Array<Integer> = []
+	for _i in 0..10 { numbers.push(0) }
+	for parallel(threads = threads) i in 0..end { if i < numbers.length { numbers[i] += 1 } }
+	for parallel i in 0..=last { if i < numbers.length { numbers[i] += 10 } }
+	for parallel i in 1..limit { if i < numbers.length { numbers[i] += 100 } }
+	console.log(numbers)
+}
+count(4, 5, 3, 2)
+
+type Player = { score: Integer }
+function add = (
+	players: Array<Player>
+	scores: Array<Integer>
+) throws IndexError mutates players[..] => {
+	for parallel score, i in scores { try players[i].score += score }
+}
+mutable players: Array<Player> = [{ score = 1 }, { score = 2 }]
+try add(players, [10, 20])
+console.log(players)
+add(players, [1, 1, 1]) catch error => console.log(error)
+-- prints: [11, 111, 111, 11, 10, 10, 0, 0, 0, 0]
+-- prints: [{ score = 11 }, { score = 22 }]
+-- prints: IndexError { index = 2, length = 2 }

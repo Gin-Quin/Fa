@@ -852,12 +852,9 @@ impl<'tree> Checker<'tree> {
 
 	/// A literal, or an expression refused without looking inside.
 	fn simple(&mut self, view: View<'tree>, span: SourceSpan, wants: Wants) -> Option<Value> {
-		let refusal = match view {
+		match view {
 			View::Integer(_) | View::BigInteger(_) | View::Float(_) | View::String(_)
-				if self.parser_reported(span) =>
-			{
-				return None;
-			}
+				if self.parser_reported(span) => {}
 			View::Integer(literal) => return self.literal(literal, span, wants),
 			View::BigInteger(text) => return Value::big_literal(self.text(text), span),
 			View::Float(value) => {
@@ -885,7 +882,6 @@ impl<'tree> Checker<'tree> {
 					"`()` is not a value: write a value between the parentheses",
 					span,
 				);
-				return None;
 			}
 			View::Placeholder => {
 				self.error(
@@ -893,7 +889,6 @@ impl<'tree> Checker<'tree> {
 					"`...` leaves out code in an example: write the code it stands for",
 					span,
 				);
-				return None;
 			}
 			View::Test { .. } => {
 				self.error(
@@ -901,12 +896,9 @@ impl<'tree> Checker<'tree> {
 					"Declare a test at the top level of a `.test.fa` file or in one of its namespaces",
 					span,
 				);
-				return None;
 			}
-			View::Later(later, _) => later,
 			View::ErrorType | View::Optional(_) | View::Union(_) => {
 				self.type_as_value(span);
-				return None;
 			}
 			View::For(_) | View::While { .. } => {
 				self.error(
@@ -914,7 +906,6 @@ impl<'tree> Checker<'tree> {
 					"A `for` or a `while` may run zero times, so it has no value: use a `loop` and `break` with the value",
 					span,
 				);
-				return None;
 			}
 			View::Property { .. } | View::Mount | View::Render(_) => {
 				self.error(
@@ -922,7 +913,6 @@ impl<'tree> Checker<'tree> {
 					"Only the body of a component declares this: write it directly there",
 					span,
 				);
-				return None;
 			}
 			_ => {
 				self.error(
@@ -930,10 +920,8 @@ impl<'tree> Checker<'tree> {
 					"This statement has no value. Write it on its own line",
 					span,
 				);
-				return None;
 			}
-		};
-		self.later(refusal, span);
+		}
 		None
 	}
 

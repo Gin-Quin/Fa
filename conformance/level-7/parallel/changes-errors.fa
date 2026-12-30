@@ -1,0 +1,68 @@
+-- target: native
+mutable count = 0
+mutable log: Array<Integer> = []
+mutable shelf = [1, 2, 3]
+let items = [1, 2, 3, 4]
+
+function bump = () mutates count => { count += 1 }
+function readShelf = (): Integer => shelf.length + (shelf.get(0) ?? 0)
+function each = (count: Integer, visit: (Integer) => Void) => {
+	for parallel i in 0..count { visit(i) }
+}
+function relay = (count: Integer, visit: (Integer) => Void) => each(count, visit)
+
+function local = () => {
+	mutable total = 0
+	for parallel item in items { total += item } -- error: CONC023
+	mutable list = [1, 2, 3]
+	for parallel item in items { list.push(item) } -- error: CONC023
+	for parallel i in 0..3 {
+		if i > 0 { list[i] = list[i - 1] } -- error: CONC023
+	}
+	for parallel i in 0..3 { list[i] = list.reduce((a, b) => a + b, 0) } -- error: CONC023
+	mutable first: Integer? = none
+	for parallel item in items {
+		if item == 3 { first = item } -- error: CONC023
+	}
+	console.log(total, list, first)
+	-- The function that has the rounds says it to those that call it.
+	each(3, (i) => { total += i }) -- error: CONC023
+	relay(3, (i) => { total += i }) -- error: CONC023
+}
+
+for parallel _item in items { bump() } -- error: CONC023
+for parallel item in items { count += item } -- error: CONC023
+for parallel item in items { log.push(item) } -- error: CONC023
+for parallel i in 0..3 { shelf[i] = readShelf() } -- error: CONC023
+each(3, (_i) => bump()) -- error: CONC023
+relay(3, (i) => { count = i }) -- error: CONC023
+local()
+
+-- A round can't look at an item that another one changes.
+for parallel value in shelf {
+	use others = shelf
+	console.log(others.get(0)) -- error: CONC023
+	value += 1
+}
+for parallel value, i in shelf {
+	value += if i > 0 { shelf[i - 1] } else { 0 } -- error: CONC023
+}
+for parallel value in shelf {
+	value = 1
+	assert shelf != [1] -- error: CONC023
+}
+mutable use slot = shelf
+for parallel _i in 0..3 { reuse slot = shelf } -- error: CONC023
+slot.push(1)
+
+for parallel i in 0..3 {
+	function put = (value: Integer) mutates count => { count += value }
+	put(i) -- error: CONC023
+}
+
+type Node = { value: Integer, children: Array<Node> }
+mutable tree: Array<Node> = [{ value = 1, children = [] }]
+for parallel node, i in tree {
+	for child in tree { assert i >= child.children.length } -- error: CONC023
+	node.children = []
+}

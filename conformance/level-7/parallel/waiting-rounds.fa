@@ -1,0 +1,48 @@
+-- target: native
+-- needs: threads
+use { AtomicInteger, Channel } = std.concurrency
+
+-- Each round has its own thread. It waits for a value that another one sends, and for a place in the queue.
+let queue = Channel<Integer> { capacity = 2 }
+let sum = AtomicInteger {}
+for parallel(threads = 8) i in 0..8 {
+	for value in 0..500 {
+		if i %% 2 == 0 { try queue.send(value) } else { sum.add(queue.receive() ?? -100000) }
+	}
+}
+console.log(sum.load(), queue.tryReceive())
+
+let closing = Channel<Integer> { capacity = 1 }
+let received = AtomicInteger {}
+for parallel(threads = 4) i in 0..4 {
+	if i == 0 {
+		for value in 0..100 { try closing.send(value) }
+		closing.close()
+	} else {
+		loop {
+			let value = closing.receive()
+			if value is none { break }
+			received.add(value)
+		}
+	}
+}
+console.log(received.load())
+
+-- A thread that receives several values has them in order.
+let ordered = Channel<Integer> {}
+for parallel(threads = 4) i in 0..4 {
+	if i == 0 {
+		for value in 0..5000 { ordered.trySend(value) }
+		ordered.close()
+	} else {
+		mutable last = -1
+		loop {
+			let value = ordered.receive()
+			if value is none { break }
+			assert value > last
+			last = value
+		}
+	}
+}
+-- prints: 499000 none
+-- prints: 4950

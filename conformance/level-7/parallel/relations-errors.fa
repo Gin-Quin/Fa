@@ -1,0 +1,25 @@
+-- target: native
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		score: Integer = 0
+		friends: Pool<Person in people>
+		friendOf: Pool<in people->friends>
+		mentor: (Person in people)?
+		mentees: Pool<people->mentor>
+	}
+}
+mutable town: Town = {}
+for i in 0..20 { town.people.add({ name = "p{i}" }) }
+use first = town.people.add({ name = "Ana" })
+use second = town.people.add({ name = "Bao" })
+first.friends.add(second)
+second.mentor = first
+for parallel person in town.people { person.score = person.name.length + person.friends.size } -- error: CONC023
+for parallel person in town.people { person.mentor = first } -- error: CONC023
+for parallel person in town.people { person.friends.add(first) } -- error: CONC023
+for parallel person in town.people { for friend in person.friends { friend.score += 1 } } -- error: CONC023
+for parallel person in town.people { person.score = person.mentor?.score ?? 0 } -- error: CONC023
+for parallel _i in 0..10 { town.people.add({ name = "x" }) } -- error: CONC023
+console.log(first.score)

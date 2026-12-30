@@ -1,0 +1,37 @@
+-- The errors of a callback are a parameter too: none, when it has none.
+type Failure = Errors { Bad = Integer }
+type Other = Errors { Worse }
+
+function each = <Item, Failing>(
+	items: Array<Item>
+	visit: (item: Item) throws Failing => Void
+) throws Failing => {
+	for item in items { try visit(item) }
+}
+function check = (value: Integer) throws Failure => {
+	if value > 1 { throw Failure.Bad(value) }
+}
+function choose = <Item, Failing>(
+	item: Item
+	first: (item: Item) throws Failing => Boolean
+	second: (item: Item) throws Failing => Boolean
+): Boolean throws Failing => {
+	if try first(item) { true } else { try second(item) }
+}
+
+each([1, 2, 3], (item) => { console.log(item) })
+each([1, 2, 3], check) catch error => { console.log(error) }
+each(["a"], (_item) => { throw Other.Worse }) catch error => { console.log(error) }
+let isChosen = choose(1, (item) => item > 1, (_item) => { throw Other.Worse }) catch _error => false
+function orZero = <Failing>(give: () throws Failing => Integer): Integer => {
+	give() catch _error => 0
+}
+console.log(orZero(() => 1), orZero(() => { throw Other.Worse }))
+console.log(isChosen, choose(1, (item) => item > 0, (item) => item < 0))
+-- prints: 1
+-- prints: 2
+-- prints: 3
+-- prints: Failure.Bad(2)
+-- prints: Other.Worse
+-- prints: 1 0
+-- prints: false true

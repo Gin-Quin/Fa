@@ -958,6 +958,21 @@ fn generic_brackets() {
 }
 
 #[test]
+fn a_keyword_after_a_dot_ends_its_line() {
+	for word in ["parallel", "type", "use", "for"] {
+		let kinds =
+			|source: &str| -> Vec<_> { tokenize(source).iter().map(|token| token.kind).collect() };
+		let tokens = kinds(&format!("std.{word}\nlet"));
+		assert_eq!(tokens[3..], [TokenKind::Stop, TokenKind::Let], "{word}");
+		assert_eq!(
+			kinds(&format!("std.{word} -1"))[3],
+			TokenKind::Minus,
+			"{word}"
+		);
+	}
+}
+
+#[test]
 fn copy_is_a_reserved_prefix_like_await() {
 	for (word, kind) in [("await", TokenKind::Await), ("copy", TokenKind::Copy)] {
 		assert_tokens(&format!("{word}\nvalue"), vec![kind, TokenKind::Identifier]);

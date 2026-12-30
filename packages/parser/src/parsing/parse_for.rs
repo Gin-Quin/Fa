@@ -79,14 +79,16 @@ pub(crate) fn parse_for(context: &mut Context<'_>, is_compile_time: bool) -> usi
 	)
 }
 
-/// Parse the optional `parallel` or `parallel(options)` modifier of a for loop.
+/// Parse the optional `parallel` or `parallel(options)` modifier of a for loop. After a space, the
+/// parenthesis opens the pattern of the item.
 fn parse_parallel_modifier(context: &mut Context<'_>) -> Option<Box<[usize]>> {
 	if context.kind() != TokenKind::Parallel {
 		return None;
 	}
+	let end = context.token().end;
 	context.go_to_next_token();
 
-	if is_parenthesis_open(context.kind()) {
+	if is_parenthesis_open(context.kind()) && context.token().start == end {
 		Some(parse_function_call_parameters(context).into_boxed_slice())
 	} else {
 		Some(Box::default())

@@ -1,0 +1,53 @@
+-- target: native
+use { AtomicInteger, Channel, Mutex, Semaphore } = std.concurrency
+
+let count = AtomicInteger {}
+let changed = AtomicInteger {}
+for parallel(threads = 8) i in 0..20000 {
+	count.increment()
+	if count.compareAndSwap(-1, 0) { console.log("never") }
+	let previous = changed.swap(i)
+	assert previous >= 0
+}
+console.log(count.load())
+
+let empty: Map<Integer, String> = []
+let names = Mutex { value = empty }
+for parallel(threads = 8) i in 0..2000 {
+	names.lock((guard) => {
+		guard.value[i %% 100] = (guard.value.get(i %% 100) ?? "") + "é"
+	})
+}
+names.lock((guard) => {
+	mutable total = 0
+	for (_key, name) in guard.value { total += name.length }
+	console.log(guard.value.size, total)
+})
+
+let turns = Semaphore {}
+let inside = AtomicInteger {}
+let most = AtomicInteger {}
+for parallel(threads = 8) _i in 0..500 {
+	let _permit = turns.acquire(2)
+	let now = inside.increment()
+	if now > 2 { most.store(now) }
+	inside.decrement()
+}
+console.log(inside.load(), most.load())
+
+-- The tasks of the thread that runs the loop go on after it.
+let queue = Channel<Integer> {}
+async function wait = (name: String): Void => {
+	console.log(name, await queue.receive())
+}
+let first = start wait("first")
+let second = start wait("second")
+await std.time.sleep(1)
+for parallel(threads = 4) _i in 0..2 { try queue.send(7) }
+await first
+await second
+-- prints: 20000
+-- prints: 100 2000
+-- prints: 0 0
+-- prints: first 7
+-- prints: second 7

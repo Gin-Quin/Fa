@@ -15,7 +15,7 @@ use fa_checker::{Diagnostic, SourceMap, SourceSpan};
 use fa_ir::{
 	BinaryOperator, Block, Call, Callee, Constant, FieldOrigin, FloatFunction, Foreign,
 	ForeignCode, Function, FunctionId, Label, LengthUse, Libraries, Local, LocalId, Location,
-	ModuleId, Operand, Outside, Overflow, Passing, PathStep, Place, Program, Statement,
+	ModuleId, Operand, Outside, Overflow, Parallel, Passing, PathStep, Place, Program, Statement,
 	UnaryOperator, Value,
 };
 use fa_parallel::in_parallel;
@@ -1027,7 +1027,11 @@ impl<'source> Builder<'source> {
 				range,
 				body,
 				body_completes,
-			} => self.for_range(*local, *code_point, range, body, *body_completes),
+				parallel,
+			} => {
+				let counted = (*local, *code_point);
+				self.for_range(counted, range, body, *body_completes, *parallel);
+			}
 			Break(value) => {
 				match (value, self.enclosing.result) {
 					(Some(value), Some(result)) => {
@@ -1052,7 +1056,11 @@ impl<'source> Builder<'source> {
 				condition,
 				text,
 				span,
-			} => self.assertion(condition, text, self.location(*span)),
+			} => {
+				let previous = self.notes.enter(self.context.types, condition);
+				self.assertion(condition, text, self.location(*span));
+				self.notes.leave(previous);
+			}
 		}
 	}
 
@@ -1094,10 +1102,19 @@ impl<'source> Builder<'source> {
 	}
 
 	fn labeled_loop(&mut self, build: impl FnOnce(&mut Self, Label)) {
+		self.counted_loop(None, build);
+	}
+
+	/// The same, where several threads can share the rounds.
+	fn counted_loop(&mut self, parallel: Option<Parallel>, build: impl FnOnce(&mut Self, Label)) {
 		let label = Label(self.label_count);
 		self.label_count += 1;
 		let body = self.nested(|builder| build(builder, label));
-		self.emit(Statement::Loop { label, body });
+		self.emit(Statement::Loop {
+			label,
+			parallel,
+			body,
+		});
 	}
 
 	// A jump in a condition or a bound belongs to the surrounding loop.

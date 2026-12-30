@@ -17,7 +17,7 @@ pub use program::{
 	Field, FieldOrigin, Float64, FloatFunction, Foreign, ForeignCode, Function, FunctionId,
 	FunctionType, Kind, Label, Layouts, LengthUse, Libraries, Local, LocalId, Location,
 	MAXIMUM_NESTING, Member, ModuleId, Observation, Operand, Outside, Overflow, Ownership,
-	Parameter, Passing, PathStep, Place, Platform, PlatformFile, Program, Range, Record,
+	Parallel, Parameter, Passing, PathStep, Place, Platform, PlatformFile, Program, Range, Record,
 	RecordFields, Recursive, Reference, Selected, Selection, SourcePath, SourceStep, Start,
 	Statement, StringOperation, Tagged, TaskType, Test, TestMode, Type, UnaryOperator, Value,
 	VariadicItem, field_names, is_tuple, step, values_are_positions,

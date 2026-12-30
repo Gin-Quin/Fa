@@ -120,7 +120,7 @@ impl Graph<'_> {
 					let handler = self.block(handler, after, on_failure);
 					edges.success = self.block(body, after, handler);
 				}
-				Statement::Loop { body, label } => {
+				Statement::Loop { body, label, .. } => {
 					self.loops.push(Loop {
 						label: *label,
 						header: here,

@@ -1,0 +1,18 @@
+use { AtomicBoolean } = std.concurrency
+use { inParts } = std.parallel
+
+---
+Whether `test` accepts an item. Several threads call it, also on items after the first accepted one.
+---
+export function = <Item, Failure>(
+	items: Array<Item>
+	test: (item: Item) throws Failure => Boolean
+): Boolean throws Failure => {
+	let isFound = AtomicBoolean {}
+	let _none = try inParts<Item, Boolean, Failure>(items, (part) => {
+		if not isFound.load() and try part.some(test) { isFound.store(true) }
+		mutable nothing: Array<Boolean> = []
+		nothing
+	})
+	isFound.load()
+}

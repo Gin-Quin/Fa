@@ -285,7 +285,7 @@ impl Writer<'_, '_> {
 	}
 
 	/// The function that gives back the blocks of a value, or null when it has none.
-	fn release_of(&mut self, value_type: Option<&Type>) -> Result<Word> {
+	pub fn release_of(&mut self, value_type: Option<&Type>) -> Result<Word> {
 		match value_type {
 			Some(value_type) if Layout::of(value_type).managed => {
 				self.type_function(TypeFunction::Release(value_type.clone()))

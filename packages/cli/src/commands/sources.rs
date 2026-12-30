@@ -85,23 +85,38 @@ pub fn compile_member(
 	compile(session, project, settings.target, checks.unwrap_or(default))
 }
 
-pub fn check(session: &mut Session, selection: Selection) -> Result<(), Failure> {
+pub fn check(
+	session: &mut Session,
+	selection: Selection,
+	target: Option<Target>,
+) -> Result<(), Failure> {
+	let of_package = || match target {
+		Some(_) => {
+			let message = "a package is checked for each of its targets: remove `--target`";
+			Err(Failure::Message(message.to_owned()))
+		}
+		None => Ok(()),
+	};
 	let mut failed = false;
 	match selection {
 		Selection::File(file) => {
 			let path = cwd()?.join(&file);
 			if !Configuration::check_file(&path).map_err(Failure::Message)? {
 				failed = match Package::containing(&path, None).map_err(Failure::Message)? {
-					Some((package, relative)) => check_package(session, package, Some(&relative))?,
+					Some((package, relative)) => {
+						of_package()?;
+						check_package(session, package, Some(&relative))?
+					}
 					None => {
 						let project = standalone(&file)?;
-						let target = project.target_alone();
+						let target = target.unwrap_or_else(|| project.target_alone());
 						compile(session, project, target, true)?.has_errors()
 					}
 				};
 			}
 		}
 		Selection::Packages(name) => {
+			of_package()?;
 			for package in selected("check", name.as_deref(), None)? {
 				failed |= check_package(session, package, None)?;
 			}

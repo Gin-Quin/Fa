@@ -29,6 +29,9 @@ const ENVIRONMENT: u64 = 8;
 /// captured values, then these values. `Environment` in the runtime.
 const RELEASE: u64 = 8;
 pub const CAPTURED: u64 = 16;
+
+/// What says which thread has the contents of a shared value, after them.
+pub const HOLD_SIZE: u64 = 8;
 /// What the environment of a forwarded callback holds: the address of the callback and that of
 /// the place which receives its error.
 const CALLBACK: u64 = CAPTURED;
@@ -304,8 +307,16 @@ impl Writer<'_, '_> {
 	/// Gives a new cell to a place: an environment that holds one value. Gives the place of this
 	/// value, which is not written yet.
 	pub fn create_cell(&mut self, contents: &Type, target: &Word) -> Result<Word> {
-		let cell = self.create_environment(Layout::of(contents).size, contents)?;
+		let size = Layout::of(contents).size;
+		let hold = size.next_multiple_of(HOLD_SIZE);
+		let has_threads = self.module.has_threads;
+		let size = if has_threads { hold + HOLD_SIZE } else { size };
+		let cell = self.create_environment(size, contents)?;
 		self.store(&cell, target);
+		if has_threads {
+			let hold = self.offset(&cell, CAPTURED + hold);
+			self.store(&Word::new(WORD, 0), &hold);
+		}
 		Ok(self.offset(&cell, CAPTURED))
 	}
 

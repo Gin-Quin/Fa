@@ -475,15 +475,6 @@ fn statement<'tree>(checker: &mut Checker<'tree>, body: &mut Body<'tree>, index:
 			is_predicate: false,
 		} => checker.local_function(body, index, name),
 		View::Watch => checker.watch_statement(body, index, span),
-		View::Later(construct, Some(name)) => {
-			if !syntax::alias(checker.tree, index)
-				.is_some_and(|(_, source)| checker.unknown_alias_source(Some(body), source))
-			{
-				checker.later(construct, span);
-			}
-			let _ = checker.declare(body, name, LocalKind::Let, None);
-			None
-		}
 		_ => expression_statement(checker, body, index),
 	}
 }
@@ -572,19 +563,35 @@ fn for_statement<'tree>(
 	source: syntax::For,
 	wants: Wants,
 ) -> Checked {
+	let is_parallel = source.parallel.is_some();
+	let threads = match &source.parallel {
+		Some(arguments) => checker.threads(body, arguments, checker.span(source.iterable))?,
+		None => None,
+	};
+	if (threads.as_ref()).is_some_and(|threads| !threads.effects.completes) {
+		return Some(threads?.into_statement());
+	}
 	body.open_scope();
 	let result = checker.count(body, &source).and_then(|iterable| {
 		let mut count = match iterable {
 			Source::Leaves(value) => return Some(value.into_statement()),
 			Source::Count(count) => count,
 		};
+		if is_parallel {
+			checker.share_rounds(body, &mut count, threads)?;
+		}
 		if wants == Wants::Item {
 			checker.count_rounds(body, &count);
 		}
 		let depth = body.iterations.len();
 		body.iterations.extend(count.iteration.take());
+		let around = (body.in_rounds, body.is_async);
+		if is_parallel {
+			(body.in_rounds, body.is_async) = (true, false);
+		}
 		let pass = repeat(checker, body, &Repetition::For(&count, wants), source.body);
-		let gives_turns = checker.gives_turns(body);
+		(body.in_rounds, body.is_async) = around;
+		let gives_turns = !is_parallel && checker.gives_turns(body);
 		body.iterations.truncate(depth);
 		let (_, mut block, _) = pass?;
 		if gives_turns {
@@ -604,6 +611,14 @@ pub fn for_items<'tree>(
 	source: syntax::For,
 	span: SourceSpan,
 ) -> Option<Value> {
+	if source.parallel.is_some() {
+		checker.error(
+			codes::PARALLEL_ROUND,
+			"The items of a list keep their order: use `std.parallel.map(items, …)`, or `for` without `parallel`",
+			span,
+		);
+		return None;
+	}
 	let (statement, effects) = for_statement(checker, body, source, Wants::Item)?;
 	let block = Block {
 		statements: vec![statement],
@@ -626,6 +641,7 @@ fn finish_count(count: Box<Count>, mut block: BlockValue) -> (Statement, Effects
 		range: counter.range,
 		body_completes: block.effects.completes,
 		body: block.block,
+		parallel: count.parallel,
 	};
 	let effects = counter.effects.then(Effects::effect(false, completes));
 	if prefix.is_empty() {
@@ -721,6 +737,7 @@ impl Repetition<'_> {
 		match self {
 			Self::Forever(break_value) => *break_value,
 			Self::For(_, Wants::Item) => BreakValue::Unavailable,
+			Self::For(count, _) if count.parallel.is_some() => BreakValue::Parallel,
 			_ => BreakValue::Refused,
 		}
 	}
@@ -1591,10 +1608,6 @@ fn assigned_place<'tree>(
 	let name = match syntax::view(checker.tree, root) {
 		View::Name(name) => checker.text(name),
 		View::Invalid => return None,
-		View::Later(construct, _) => {
-			checker.later(construct, span);
-			return None;
-		}
 		View::SafeAccess { .. } => {
 			checker.error(
 				codes::NOT_MUTABLE,
@@ -1656,6 +1669,10 @@ fn assigned_place<'tree>(
 	if body.facts.references.contains(local) {
 		body.mark_read(local);
 		checker.check_reference(body, local, span)?;
+	}
+	// The collection keeps what the code writes in its item.
+	if body.local(local)?.item_of.is_some() {
+		body.mark_read(local);
 	}
 	if !is_field && body.facts.references.is_view(local) {
 		checker.error(
@@ -1788,6 +1805,9 @@ fn break_statement<'tree>(
 	value: Option<usize>,
 ) -> Checked {
 	let break_value = innermost_loop(checker, body, span, "break")?;
+	if break_value == BreakValue::Parallel {
+		checker.stays_in_round(body, "`break`", span)?;
+	}
 	if value.is_some_and(|value| is_label(checker, body, value)) {
 		checker.error(
 			codes::LABELED_BREAK,
@@ -1844,7 +1864,9 @@ fn break_statement<'tree>(
 			return None;
 		}
 		(None, _) => None,
-		(Some(_), BreakValue::Unavailable | BreakValue::Unrolled) => return None,
+		(Some(_), BreakValue::Unavailable | BreakValue::Unrolled | BreakValue::Parallel) => {
+			return None;
+		}
 	};
 	let jumps = body.jumps.as_mut()?;
 	gather(&mut jumps.breaks, body.facts.clone());
@@ -1939,6 +1961,7 @@ fn return_statement<'tree>(
 		_ => Wants::Value,
 	};
 	let checked = value.map(|value| checker.value(body, value, wants));
+	checker.stays_in_round(body, "`return`", span)?;
 	// a function with a result proves its guarantees at the value returned
 	if value.is_none() && wants == Wants::Value {
 		checker.prove_guarantees(body, None, span);

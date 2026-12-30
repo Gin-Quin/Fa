@@ -5,14 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fa_ir::{
 	Block, Callee, FunctionId, LocalId, ModuleId, Operand, Ownership, PathStep, Place, Program,
-	Statement, Type, Value,
+	Record, Statement, Type, Value,
 };
 use rustc_hash::FxHashMap as HashMap;
 
 use super::super::flow::{Flow, Point};
 use super::super::places::is_derived;
+use super::super::value;
 use super::conversions::Conversions;
 use super::derived::operands;
+use crate::reactivity::Reach;
 
 /// The owner of a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,8 +28,27 @@ pub(super) enum Step {
 	Field(usize),
 	/// An item, or the value of an optional or of another union. A change above can take it away.
 	Content,
+	/// The items of a slice.
+	Slice,
 	/// A new item, which leaves the others in their place.
 	Added,
+	/// The item at the position of the counter of a parallel loop: each round has its own. A slice
+	/// starts at another item, so the name of this one counts too.
+	Round(LocalId, Option<LocalId>),
+}
+
+impl Step {
+	fn is_content(self) -> bool {
+		matches!(self, Self::Content | Self::Slice | Self::Round(..))
+	}
+
+	/// The same step for the callers, who don't have the counter.
+	fn seen_outside(self) -> Self {
+		match self {
+			Self::Round(..) => Self::Content,
+			_ => self,
+		}
+	}
 }
 
 /// An owner, or a part of it.
@@ -39,6 +60,7 @@ pub(super) struct Spot {
 	is_exact: bool,
 	/// Whether it always holds one number, one text or one Boolean.
 	is_plain: bool,
+	pub reach: Reach,
 }
 
 /// The longest path of a place. What is further down counts as some part of this one: functions that
@@ -52,6 +74,7 @@ impl Spot {
 			path: Vec::new(),
 			is_exact: true,
 			is_plain: false,
+			reach: Reach::Beside,
 		}
 	}
 
@@ -72,14 +95,33 @@ impl Spot {
 	/// Whether a change of this part can take away another part of the same owner.
 	pub fn removes(&self, part: &Self) -> bool {
 		let below = part.path.get(self.path.len()..).unwrap_or_default();
-		let holds_part = !part.is_exact || below.contains(&Step::Content);
+		let holds_part = !part.is_exact || below.iter().any(|step| step.is_content());
 		let takes = !self.is_plain && self.path.last() != Some(&Step::Added);
 		self.shares(part) && holds_part && takes
 	}
 
 	/// Whether a change can take the place away while its owner stays.
 	pub fn can_be_removed(&self) -> bool {
-		!self.is_exact || self.path.contains(&Step::Content)
+		!self.is_exact || self.path.iter().any(|step| step.is_content())
+	}
+
+	/// The path to the first item of this round. Those of two rounds are never the same place.
+	pub fn round(&self, counter: LocalId) -> Option<Vec<Step>> {
+		let mut steps = self.path.iter();
+		let end = steps.position(|step| matches!(step, Step::Round(own, _) if *own == counter))?;
+		let above = self.path[..end].iter().map(|step| step.seen_outside());
+		Some(above.chain([self.path[end]]).collect())
+	}
+
+	/// The same place for the callers.
+	pub fn seen_outside(mut self) -> Self {
+		(self.path.iter_mut()).for_each(|step| *step = step.seen_outside());
+		self
+	}
+
+	/// Whether the other place is inside this one.
+	pub fn is_above(&self, other: &Self) -> bool {
+		self.is_exact && self.shares(other) && self.path.len() < other.path.len()
 	}
 
 	/// What the place holds now: a change of the place takes it away.
@@ -99,8 +141,13 @@ impl Spot {
 
 	/// The part of this place that has the other path from a place of the same type.
 	pub fn join(mut self, part: &Self) -> Self {
+		self.reach = match self.reach {
+			Reach::Around if !part.path.is_empty() => part.reach,
+			reach => reach.max(part.reach),
+		};
 		if self.is_exact {
-			self.path.extend(&part.path);
+			let below = part.path.iter().map(|step| step.seen_outside());
+			self.path.extend(below);
 			self.is_exact = part.is_exact && self.path.len() <= MAXIMUM_STEPS;
 			self.path.truncate(MAXIMUM_STEPS);
 		}
@@ -116,12 +163,17 @@ impl Spot {
 		}
 		self.is_exact = false;
 		self.is_plain = part.is_plain;
+		self.reach = self.reach.max(part.reach);
 		self
 	}
 
 	/// This place as the value of another type: a member of the union that it holds, or else a
 	/// value that numbers its fields differently.
 	fn narrow(mut self, from: Option<&Type>, to: &Type) -> Self {
+		// The other type can hide which fields are `state` fields, so all of them count.
+		if self.reach == Reach::Around && from.is_none_or(|from| !to.has_states_of(from)) {
+			self.reach = Reach::Inside;
+		}
 		if self.is_exact && from != Some(to) {
 			self.is_exact = from.is_some_and(|from| from.alternatives().contains(to));
 			return self.content();
@@ -129,16 +181,32 @@ impl Spot {
 		self
 	}
 
-	fn enter(mut self, ty: &Type, steps: &[PathStep]) -> Self {
+	/// The part of the place at the end of these steps. `slice` is the place when it is a slice.
+	fn enter(
+		mut self,
+		ty: &Type,
+		steps: &[PathStep],
+		mut slice: Option<LocalId>,
+		counters: &BTreeMap<LocalId, LocalId>,
+	) -> Self {
 		let mut ty = ty.unfold();
+		let mut is_viewed = false;
 		for step in steps {
 			let is_union = matches!(ty, Type::Union(_));
+			if enters_state(step, ty) {
+				self.reach = Reach::Inside;
+			}
 			let selected = step.resolve(ty).filter(|_| self.is_exact);
 			let part = match step {
 				PathStep::Position(position) => Some(Step::Field(*position)),
-				PathStep::Index(_) | PathStep::Byte(_) | PathStep::View(_) | PathStep::Contents => {
-					Some(Step::Content)
+				PathStep::Index(Operand::Place(Place { local, path }))
+				| PathStep::Byte(Operand::Place(Place { local, path }))
+					if path.is_empty() && !is_viewed && counters.contains_key(local) =>
+				{
+					Some(Step::Round(counters[local], slice))
 				}
+				PathStep::Index(_) | PathStep::Byte(_) | PathStep::Contents => Some(Step::Content),
+				PathStep::View(_) => Some(Step::Slice),
 				PathStep::AsArray | PathStep::AsSet | PathStep::AsMap => None,
 				PathStep::Shared { .. } => {
 					self.is_exact = false;
@@ -149,11 +217,28 @@ impl Spot {
 				self.is_exact = false;
 				break;
 			};
+			// The bounds of a slice without a name can depend on the round.
+			is_viewed = matches!(step, PathStep::View(_));
+			slice = slice.filter(|_| part.is_none());
 			self.path.extend(is_union.then_some(Step::Content));
 			self.path.extend(part);
 			ty = next.unfold();
 		}
 		self
+	}
+}
+
+/// Whether the step leads into a `state` field.
+fn enters_state(step: &PathStep, ty: &Type) -> bool {
+	let is_state = |field: Option<(Record, usize)>| {
+		field.is_some_and(|(record, index)| record.fields[index].is_state)
+	};
+	match step {
+		PathStep::Position(position) => is_state(ty.field_step(*position)),
+		PathStep::Shared { tags, name } => {
+			(tags.iter()).any(|tag| is_state(ty.tagged_field(tag, name)))
+		}
+		_ => false,
 	}
 }
 
@@ -171,6 +256,8 @@ pub(super) type Closure<'ir> = (FunctionId, &'ir [Operand]);
 pub(super) struct Code<'ir> {
 	pub program: &'ir Program,
 	pub function: &'ir fa_ir::Function,
+	/// Whether the program has a parallel loop.
+	pub has_rounds: bool,
 	/// Whether the program uses the function as a value.
 	pub is_value: bool,
 	pub flow: Flow<'ir>,
@@ -190,6 +277,16 @@ pub(super) struct Code<'ir> {
 	conversions: Conversions<'ir>,
 	closures: Vec<Option<Closure<'ir>>>,
 	scopes: Vec<Scope>,
+	/// Those of the parallel loops, each one under its own name and under those of its copies.
+	counters: BTreeMap<LocalId, LocalId>,
+	/// The owners of the functions that another one can replace.
+	pub replaced: BTreeSet<LocalId>,
+	/// The names that `reuse` gives to another item.
+	renamed: BTreeSet<LocalId>,
+	/// The parameters that a closure captures as places, and not as values.
+	pub borrows: BTreeSet<LocalId>,
+	/// Whether the type of each local has a `state` field.
+	holds_state: Vec<bool>,
 }
 
 impl<'ir> Code<'ir> {
@@ -201,10 +298,22 @@ impl<'ir> Code<'ir> {
 		let count = function.locals.len();
 		let own = |local| Spot::whole(Root::Local(LocalId(local as u32)));
 		let flow = Flow::new(program, function);
+		let renamed = flow.steps.iter().filter_map(|step| match step {
+			Statement::Reborrow { local, .. } => Some(*local),
+			_ => None,
+		});
 		let mut code = Self {
 			program,
 			function,
+			has_rounds: false,
 			is_value: false,
+			counters: BTreeMap::new(),
+			replaced: BTreeSet::new(),
+			renamed: renamed.collect(),
+			borrows: BTreeSet::new(),
+			holds_state: (function.locals.iter())
+				.map(|local| local.value_type.holds_state())
+				.collect(),
 			conversions: Conversions::new(function, &flow),
 			flow,
 			cycle,
@@ -230,6 +339,7 @@ impl<'ir> Code<'ir> {
 			end,
 		});
 		code.end_transfers();
+		code.counters = code.counters();
 		code
 	}
 
@@ -295,18 +405,85 @@ impl<'ir> Code<'ir> {
 						root: Root::Local(*local),
 						is_exact: paths.len() == 1,
 						is_plain: false,
+						reach: Reach::Beside,
 						path: paths.pop().filter(|_| paths.is_empty()).unwrap_or_default(),
 					};
 					if selection.place().is_some_and(|place| self.is_slice(place)) {
-						part.path.push(Step::Content);
+						part.path.push(Step::Slice);
 						self.slices[local.index()] = true;
 					}
 					self.spots[local.index()] = self.spot(owner).join(&part);
 				}
-				Statement::Assign { place, .. } if place.path.is_empty() => {
-					self.closures[place.local.index()] = None;
-				}
+				Statement::Assign { place, .. } => self.replace_function(place),
 				_ => {}
+			}
+			(self.lent_to_change(statement).into_iter())
+				.for_each(|place| self.replace_function(place));
+		}
+	}
+
+	/// The places that a closure or a call can change.
+	fn lent_to_change(&self, statement: &'ir Statement) -> Vec<&'ir Place> {
+		let captured = match value(statement) {
+			Some(Value::Closure(id, _)) => Some(self.program.function(*id).parameters()),
+			_ => None,
+		};
+		let inputs = statement.inputs().iter().enumerate();
+		let lent = inputs.filter(|&(input, _)| {
+			let mode = captured.map(|captured| captured[input].ownership);
+			mode.unwrap_or_else(|| self.mode(statement, input)) == Ownership::Mutable
+		});
+		lent.flat_map(|(_, operand)| self.lent(operand)).collect()
+	}
+
+	/// The counters of the parallel loops, and the locals that only hold a copy of one: a test of
+	/// an index makes some.
+	fn counters(&self) -> BTreeMap<LocalId, LocalId> {
+		let counters = self.flow.steps.iter().filter_map(|step| match step {
+			Statement::Loop { parallel, .. } => Some(parallel.as_ref()?.counter),
+			_ => None,
+		});
+		let mut counters: BTreeMap<_, _> = counters.map(|counter| (counter, counter)).collect();
+		if counters.is_empty() {
+			return counters;
+		}
+		// What each local receives, or `None` for any other value.
+		let mut sources: BTreeMap<_, Vec<_>> = BTreeMap::new();
+		for step in &self.flow.steps {
+			let renamed = match step {
+				Statement::Borrow { place, .. } => Some(place),
+				_ => None,
+			};
+			for place in self.lent_to_change(step).into_iter().chain(renamed) {
+				sources.entry(place.local).or_default().push(None);
+			}
+			let (local, value) = match step {
+				Statement::Declare {
+					local,
+					value: Some(value),
+				} => (*local, value),
+				Statement::Assign { place, value } if place.path.is_empty() => (place.local, value),
+				_ => continue,
+			};
+			let copied = match value {
+				Value::Use(operand) => operand.place().filter(|place| place.path.is_empty()),
+				_ => None,
+			};
+			let copied = copied.map(|place| place.local);
+			sources.entry(local).or_default().push(copied);
+		}
+		loop {
+			let known = counters.len();
+			for (local, sources) in &sources {
+				let mut copied = sources.iter().map(|source| counters.get(source.as_ref()?));
+				if let Some(Some(&counter)) = copied.next()
+					&& copied.all(|other| other == Some(&counter))
+				{
+					counters.entry(*local).or_insert(counter);
+				}
+			}
+			if counters.len() == known {
+				return counters;
 			}
 		}
 	}
@@ -379,7 +556,19 @@ impl<'ir> Code<'ir> {
 			ty = stored;
 		}
 		self.stored[local.index()] = ty;
-		self.spots[local.index()] = self.given(place, ty);
+		let mut spot = self.given(place, ty);
+		if self.renamed.contains(&local) {
+			spot = spot.seen_outside();
+		}
+		self.spots[local.index()] = spot;
+	}
+
+	/// Nothing shows any more which function the place holds.
+	fn replace_function(&mut self, place: &Place) {
+		if let Root::Local(local) = self.spot(place).root {
+			self.closures[local.index()] = None;
+			self.replaced.insert(local);
+		}
 	}
 
 	/// The type of the place itself, whatever the name that leads to it.
@@ -472,9 +661,20 @@ impl<'ir> Code<'ir> {
 
 	pub fn spot(&self, place: &Place) -> Spot {
 		let spot = self.spots[place.local.index()].clone();
-		let mut spot = spot.enter(self.stored[place.local.index()], &place.path);
+		let stored = self.stored[place.local.index()];
+		let slice = self.slices[place.local.index()].then_some(place.local);
+		let mut spot = spot.enter(stored, &place.path, slice, &self.counters);
 		let holds = self.stored(place);
 		spot.is_plain = holds.is_some_and(|ty| ty.is_scalar() && ty.alternatives().len() == 1);
+		if spot.reach != Reach::Inside {
+			let holds_state =
+				self.holds_state[place.local.index()] && holds.is_none_or(Type::holds_state);
+			spot.reach = if holds_state {
+				Reach::Around
+			} else {
+				Reach::Beside
+			};
+		}
 		spot
 	}
 
@@ -500,6 +700,49 @@ impl<'ir> Code<'ir> {
 			Root::Module(module) => Some(module),
 			Root::Local(local) => self.modules.get(&local).copied(),
 		}
+	}
+
+	/// Whether an observer can follow what happens to this part of a value.
+	pub fn is_followed(&self, spot: &Spot, codes: &[Self]) -> bool {
+		let is_state = |code: &Self, local: LocalId| code.function.local(local).is_state;
+		let mut owners = codes.iter();
+		spot.reach != Reach::Beside
+			|| match self.root(spot.root) {
+				Root::Local(local) => is_state(self, local),
+				Root::Module(module) => owners.any(|code| {
+					let exposed = code.exposed.get(&module);
+					exposed.is_some_and(|&local| is_state(code, local))
+				}),
+			}
+	}
+
+	/// The parameter that the place is a part of.
+	pub fn parameter_of(&self, place: &Place) -> Option<LocalId> {
+		match self.spot(place).root {
+			Root::Local(local) if local.index() < self.function.parameter_count => Some(local),
+			_ => None,
+		}
+	}
+
+	/// The parameters that give this function, or those that it captured.
+	pub fn parameter_functions(&self, function: &Operand) -> Vec<LocalId> {
+		let Some(place) = function.place() else {
+			return Vec::new();
+		};
+		if let Some((_, (_, captures))) = self.closure(place) {
+			let captured = captures.iter();
+			return captured
+				.flat_map(|capture| self.parameter_functions(capture))
+				.collect();
+		}
+		let parameter = self.parameter_of(place).filter(|&parameter| {
+			matches!(self.function.local(parameter).value_type, Type::Function(_))
+		});
+		parameter.into_iter().collect()
+	}
+
+	pub fn is_parallel(&self) -> bool {
+		!self.counters.is_empty()
 	}
 
 	pub fn exposes_modules(&self) -> bool {

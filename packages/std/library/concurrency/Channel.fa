@@ -1,4 +1,4 @@
-use { ChannelClosed, Semaphore, Sending } = std.concurrency
+use { ChannelClosed, Permit, Semaphore, Sending } = std.concurrency
 
 ---
 A queue between tasks: each value goes to one receiver, in the order of the calls.
@@ -16,12 +16,8 @@ export type<Item> = @Cell {
 
 	-- Waits while the channel is full.
 	async function send = (self, item: Item) throws ChannelClosed => {
-		if self.trySend(item) { return }
-		mutable use state = @contents(self)
-		if state.#isClosed { throw ChannelClosed.ChannelClosed }
 		let ticket = @taskTicket()
-		state.#items.push(copy item)
-		state.#senders.push(ticket)
+		if try self.#put(item, ticket) { return }
 		let _sending = Sending { channel = self, ticket }
 		await @taskPark(ticket)
 		if self.#isRefused(ticket) { throw ChannelClosed.ChannelClosed }
@@ -40,21 +36,22 @@ export type<Item> = @Cell {
 
 	-- Waits for a value. Gives `none` once the channel is closed and empty.
 	async function receive = (self): Item? => {
-		use state = @contents(self)
-		let position = state.#values.countCalled()
-		if state.#values.tryAcquire(0) { return self.#take(position) }
-		if state.#isClosed and state.#items.length == 0 { return none }
-		mutable value = await state.#values.acquire(0)
-		value.spend()
-		self.#take(0)
+		let ticket = @taskTicket()
+		-- It gives the value back if this task is cancelled.
+		mutable permit = Permit { semaphore = self.#counter(), ticket }
+		mutable ready = self.#takeReady(ticket)
+		if ready is none {
+			await @taskPark(ticket)
+			ready = self.#takeCalled(ticket)
+		}
+		permit.spend()
+		ready.item
 	}
 
 	-- Gives `none` at once when no value is ready.
 	function tryReceive = (self): Item? => {
-		use state = @contents(self)
-		let position = state.#values.countCalled()
-		if not state.#values.tryAcquire(0) { return none }
-		self.#take(position)
+		let ready = self.#takeReady()
+		if ready is none { none } else { ready.item }
 	}
 
 	-- No value can be sent any more. Those of the queue can still be received.
@@ -79,6 +76,35 @@ export type<Item> = @Cell {
 		if not state.#isClosed and 0 <= item < state.#items.length {
 			state.#items.delete(item)
 		}
+	}
+
+	-- Puts the value in the queue, or among those that wait for a place. Tells whether it has one.
+	function #put = (self, item: Item, ticket: Integer): Boolean throws ChannelClosed => {
+		if self.trySend(item) { return true }
+		mutable use state = @contents(self)
+		if state.#isClosed { throw ChannelClosed.ChannelClosed }
+		state.#items.push(copy item)
+		state.#senders.push(ticket)
+		false
+	}
+
+	function #counter = (self): Semaphore => {
+		use state = @contents(self)
+		state.#values
+	}
+
+	-- What a call gives without waiting, or `none` when it has to wait. The ticket then does.
+	function #takeReady = (self, ticket: Integer? = none): { item: Item? }? => {
+		use state = @contents(self)
+		let position = state.#values.countCalled()
+		if not state.#values.tryAcquire(0, ticket) { return none }
+		{ item = self.#take(position) }
+	}
+
+	-- The value of a task that waited. The tasks called before it can run after it.
+	function #takeCalled = (self, ticket: Integer): { item: Item? } => {
+		use state = @contents(self)
+		{ item = self.#take(state.#values.arrive(ticket)) }
 	}
 
 	-- Whether the channel was closed before the value of this ticket had a place.

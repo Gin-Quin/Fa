@@ -7,6 +7,7 @@ use core::ptr::fn_addr_eq;
 
 use crate::Global;
 use crate::stop::Literal;
+use crate::threads::Fresh;
 
 /// Destroys the value at an address.
 type Destructor = unsafe extern "C" fn(*mut u8);
@@ -18,10 +19,14 @@ struct Children {
 	called: Option<Destructor>,
 }
 
-static CHILDREN: Global<Children> = Global::new(Children {
-	waiting: Vec::new(),
-	called: None,
-});
+impl Fresh for Children {
+	const FRESH: Self = Self {
+		waiting: Vec::new(),
+		called: None,
+	};
+}
+
+static CHILDREN: Global<Children> = Global::new();
 
 /// A place whose value moved away, inside a value whose destructor runs.
 struct Hole<'program> {
@@ -30,7 +35,7 @@ struct Hole<'program> {
 	type_name: &'program [u8],
 }
 
-static HOLES: Global<Vec<Hole>> = Global::new(Vec::new());
+static HOLES: Global<Vec<Hole>> = Global::new();
 
 /// Starts a destructor that can leave values for later. Gives the number of values that wait
 /// until its end. A destructor that the list calls lets the list go on with what it leaves, so
@@ -110,7 +115,7 @@ mod tests {
 		children: Vec<Node>,
 	}
 
-	static ENDED: Global<Vec<usize>> = Global::new(Vec::new());
+	static ENDED: Global<Vec<usize>> = Global::new();
 
 	unsafe extern "C" fn end(node: *mut u8) {
 		let waiting = fa_open_destructor(end);

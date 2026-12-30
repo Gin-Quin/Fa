@@ -4,52 +4,55 @@
 //! crosses the functions up to the call that lent it, and a task has no such call. One can also
 //! change a copy of its argument.
 
-use fa_ir::{Callee, LocalId, Operand, Statement, Type, Value};
+use std::collections::BTreeSet;
+
+use fa_ir::{Callee, LocalId, Operand, Statement};
 
 use super::super::flow::Point;
 use super::code::Root;
+use super::derived::operands;
 use super::walk::Walk;
-use super::{Access, Problem, Refusal};
+use super::{Access, Problem, Refusal, Summary};
 
-impl Walk<'_, '_> {
+impl<'ir> Walk<'_, 'ir> {
 	/// Finds the parameters whose function a task can call. Refuses to lend them a function whose
 	/// failure they do not declare.
 	pub fn started_callbacks(&mut self) {
 		for (here, &statement) in self.code.flow.steps.iter().enumerate() {
-			let (arguments, is_started): (&[Operand], &dyn Fn(usize) -> bool) = match statement {
-				Statement::Declare {
-					value: Some(Value::Closure(id, captures)),
-					..
-				} => (captures, &|input| {
-					self.summaries[id.index()].started.contains(&local(input))
-				}),
-				_ => match (statement.start(), statement.call()) {
-					(Some(start), _) => (&start.arguments, &|_| true),
-					(_, Some(call)) => (&call.arguments, &|input| self.starts(call.callee, input)),
-					_ => continue,
-				},
+			let started = match statement.start() {
+				Some(start) => start.arguments.iter().enumerate().collect(),
+				None => self.given(statement, |summary| &summary.started),
 			};
-			let started = (0..arguments.len()).filter(|&input| is_started(input));
-			for input in started.collect::<Vec<_>>() {
-				match &arguments[input] {
+			for (input, argument) in started {
+				match argument {
 					Operand::Forward(_) => self.refusals.push(failing(here, input)),
-					argument => self.start_callback(argument),
+					_ => {
+						let started = self.code.parameter_functions(argument);
+						self.summary.started.extend(started);
+					}
 				}
 			}
 		}
 	}
 
-	/// Whether a task that the callee starts can call this argument.
-	fn starts(&self, callee: Callee, input: usize) -> bool {
-		let is_started = |(function, parameter): (usize, LocalId)| {
-			let started = &self.summaries[function].started;
-			started.contains(&parameter)
+	/// The inputs that the statement gives to some of the parameters of what it calls, starts or
+	/// captures.
+	pub fn given(
+		&self,
+		statement: &'ir Statement,
+		parameters: impl Fn(&Summary) -> &BTreeSet<LocalId>,
+	) -> Vec<(usize, &'ir Operand)> {
+		let has = |(function, parameter): (usize, LocalId)| {
+			parameters(&self.summaries[function]).contains(&parameter)
 		};
-		match callee {
-			Callee::Function(id) => is_started((id.index(), local(input))),
-			Callee::Indirect(function) => self.receivers(function, input).any(is_started),
-			Callee::Builtin(_) => false,
-		}
+		let inputs = statement.inputs().iter().enumerate();
+		let known = operands(statement).map(|(id, _)| id.index());
+		let given = inputs.filter(|&(input, _)| match (known, statement.callee()) {
+			(Some(function), _) => has((function, local(input))),
+			(None, Some(Callee::Indirect(function))) => self.receivers(function, input).any(has),
+			_ => false,
+		});
+		given.collect()
 	}
 
 	/// Whether a function that waits, called through a value, can change a copy of its argument.
@@ -68,32 +71,10 @@ impl Walk<'_, '_> {
 	fn receivers(&self, function: LocalId, input: usize) -> impl Iterator<Item = (usize, LocalId)> {
 		let named = self.code.closure(&function.into());
 		let named = named.map(|(_, (id, captures))| (id.index(), local(captures.len() + input)));
-		let given = &self.code.function.signature(function).parameters;
-		let all = self.codes.iter().enumerate();
-		let all = all.filter(move |(_, code)| named.is_none() && code.is_value);
-		let all = all.filter_map(move |(id, code)| {
-			let captured = code.function.parameter_count.checked_sub(given.len())?;
-			let parameter = local(captured + input);
-			let has_type = code.function.local(parameter).value_type == given[input].value_type;
-			has_type.then_some((id, parameter))
-		});
+		let all = self.functions_of(self.code.function.signature(function));
+		let all = all.filter(move |_| named.is_none());
+		let all = all.map(move |(captured, id)| (id.index(), local(captured + input)));
 		named.into_iter().chain(all)
-	}
-
-	fn start_callback(&mut self, argument: &Operand) {
-		let Some(place) = argument.place() else {
-			return;
-		};
-		if let Some((_, (_, captures))) = self.code.closure(place) {
-			captures
-				.iter()
-				.for_each(|capture| self.start_callback(capture));
-		} else if let Root::Local(local) = self.code.spot(place).root
-			&& local.index() < self.code.function.parameter_count
-			&& let Type::Function(_) = self.code.function.local(local).value_type
-		{
-			self.summary.started.insert(local);
-		}
 	}
 }
 

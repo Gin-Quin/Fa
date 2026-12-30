@@ -5,7 +5,9 @@
 
 use std::collections::HashMap;
 
-use fa_ir::{Function, FunctionId, Kind, LocalId, Operand, Ownership, Place, Statement, Type};
+use fa_ir::{
+	Block, Function, FunctionId, Kind, LocalId, Operand, Ownership, Place, Statement, Type,
+};
 
 use crate::calls::Ending;
 use crate::convention::Slots;
@@ -30,9 +32,21 @@ pub struct Lives {
 impl<'a> Body<'_, 'a> {
 	/// Reserves what the destructors of the function need.
 	pub fn prepare_destructors(&mut self, id: FunctionId) -> Result<()> {
+		let body = &self.function.body;
+		self.prepare_lives(body);
+		let defers = |statement| matches!(statement, &Statement::DeferChild { .. });
+		if body.all_statements().any(defers) {
+			let destructor = self.writer.type_function(TypeFunction::Destroy(id))?;
+			let waiting = (self.writer).compute(&runtime::OPEN_DESTRUCTOR, &[destructor]);
+			self.at_exit(Ending::DestroyChildren(waiting));
+		}
+		Ok(())
+	}
+
+	/// Reserves what tells whether the locals that a block names still have their values.
+	pub fn prepare_lives(&mut self, block: &Block) {
 		let function = self.function;
-		let mut leaves_children = false;
-		for statement in function.body.all_statements() {
+		for statement in block.all_statements() {
 			let local = match statement {
 				Statement::Defer { local, .. } => *local,
 				Statement::Drop {
@@ -41,10 +55,6 @@ impl<'a> Body<'_, 'a> {
 					..
 				} => *local,
 				Statement::Finalize { place, .. } if owns_whole(function, place) => place.local,
-				Statement::DeferChild { .. } => {
-					leaves_children = true;
-					continue;
-				}
 				_ => continue,
 			};
 			if !self.lives.live.contains_key(&local) {
@@ -53,7 +63,7 @@ impl<'a> Body<'_, 'a> {
 				self.lives.live.insert(local, slot);
 			}
 		}
-		for operand in function.body.all_statements().flat_map(Statement::inputs) {
+		for operand in block.all_statements().flat_map(Statement::inputs) {
 			let Operand::Move(place) = operand else {
 				continue;
 			};
@@ -65,12 +75,6 @@ impl<'a> Body<'_, 'a> {
 				self.lives.holes.push((place, slot));
 			}
 		}
-		if leaves_children {
-			let destructor = self.writer.type_function(TypeFunction::Destroy(id))?;
-			let waiting = (self.writer).compute(&runtime::OPEN_DESTRUCTOR, &[destructor]);
-			self.at_exit(Ending::DestroyChildren(waiting));
-		}
-		Ok(())
 	}
 
 	/// Remembers that a place received a value.

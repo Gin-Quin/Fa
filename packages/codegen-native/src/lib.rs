@@ -19,6 +19,7 @@ mod layout;
 mod llvm;
 mod module;
 mod observers;
+mod parallel;
 mod places;
 mod platform;
 mod printing;
@@ -34,7 +35,7 @@ mod unsupported;
 mod values;
 mod variadic;
 
-use fa_ir::{FunctionId, Program};
+use fa_ir::{FunctionId, Program, Statement};
 use fa_parallel::in_parallel;
 
 use module::Module;
@@ -43,13 +44,15 @@ pub use unsupported::Unsupported;
 
 /// Generates the LLVM IR of a program that passed `fa_ir::validate`.
 pub fn generate(program: &Program) -> Result<String, Unsupported> {
-	write(program, None)
+	write(program, None, has_threads(program))
 }
 
 /// Generates the unit of each file of a program, from the signatures of the functions of the
 /// others.
 pub fn generate_units(program: &Program) -> Result<Vec<String>, Unsupported> {
-	let units = in_parallel(files(program), |file| write(program, Some(file)));
+	let has_threads = has_threads(program);
+	let write = |file| write(program, Some(file), has_threads);
+	let units = in_parallel(files(program), write);
 	units.into_iter().collect()
 }
 
@@ -64,8 +67,22 @@ fn files(program: &Program) -> Vec<&str> {
 	files
 }
 
-fn write(program: &Program, file: Option<&str>) -> Result<String, Unsupported> {
-	let mut module = Module::new(program, file);
+/// Whether several threads run a part of the program.
+fn has_threads(program: &Program) -> bool {
+	let mut statements = (program.functions.iter()).flat_map(|f| f.body.all_statements());
+	statements.any(|statement| {
+		matches!(
+			statement,
+			Statement::Loop {
+				parallel: Some(_),
+				..
+			}
+		)
+	})
+}
+
+fn write(program: &Program, file: Option<&str>, has_threads: bool) -> Result<String, Unsupported> {
+	let mut module = Module::new(program, file, has_threads);
 	for (index, function) in program.functions.iter().enumerate() {
 		if module.contains(function) {
 			let id = FunctionId(index as u32);

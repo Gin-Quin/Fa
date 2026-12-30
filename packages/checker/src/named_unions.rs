@@ -43,10 +43,6 @@ impl Checker<'_> {
 					operator: None,
 					value,
 				} if let View::Name(member) = syntax::view(self.tree, target) => (member, Some(value)),
-				View::Later(later, _) => {
-					self.later(later, span);
-					return None;
-				}
 				_ => {
 					self.error(
 						codes::TYPE_MISMATCH,

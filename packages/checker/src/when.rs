@@ -793,10 +793,6 @@ impl<'tree> Checker<'tree> {
 				);
 				None
 			}
-			Pattern::Later(construct) => {
-				self.later(construct, span);
-				None
-			}
 		}
 	}
 

@@ -1,0 +1,22 @@
+-- target: native
+-- A round runs a function that a value holds: any function of its type counts.
+mutable log: Array<Integer> = []
+mutable count = 0
+type H = { f: (n: Integer) => Void mutates log }
+type C = { f: (n: Integer) => Void mutates count }
+let h: H = { f = (n) => { log.push(n) } }
+let c: C = { f = (n) => { count += n } }
+function call = (h: H) mutates log => { h.f(1) }
+for parallel _i in 0..20 { call(h) } -- error: CONC023
+function go = (h: C) mutates count => { for parallel _i in 0..9 { h.f(1) } } -- error: CONC023
+go(c)
+function named = () mutates count => { c.f(1) }
+for parallel _i in 0..20 { named() } -- error: CONC023
+let many: Array<C> = [c]
+for parallel _i in 0..20 { many[0].f(1) } -- error: CONC023
+function each = (xs: Array<C>) mutates count => { for x in xs { x.f(1) } }
+for parallel _i in 0..20 { each(many) } -- error: CONC023
+let ok = std.parallel.map([1, 2], (n) => { -- error: CONC023
+	c.f(n)
+	n
+})

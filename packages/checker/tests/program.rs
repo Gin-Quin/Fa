@@ -956,14 +956,9 @@ fn an_explicit_copy_keeps_its_own_node_in_the_checked_program() {
 
 #[test]
 fn a_refusal_names_the_feature_and_its_later_level() {
-	for (source, feature, level) in [
-		("type Rows = Columnar<Integer>", "Columnar", 7),
-		("for parallel i in 0..3 { }", "parallel", 7),
-	] {
-		let (_, message) = pointed_text(source);
-		assert!(message.contains(feature), "{message}");
-		assert!(message.contains(&format!("level {level}")), "{message}");
-	}
+	let (_, message) = pointed_text("type Rows = Columnar<Integer>");
+	assert!(message.contains("Columnar"), "{message}");
+	assert!(message.contains("level 7"), "{message}");
 }
 
 #[test]

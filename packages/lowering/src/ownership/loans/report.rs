@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use fa_checker::{Diagnostic, SourceMap, codes};
-use fa_ir::{PathStep, Place};
+use fa_ir::{Callee, PathStep, Place};
 
 use super::super::notes::Site;
 use super::super::places;
@@ -70,6 +70,13 @@ fn error(
 		false => "`watch` block",
 	};
 	let line = map.file_position("", began.start).1 + 1;
+	// What the call shows can come from another function than the one that runs.
+	let of_a_type = match code.flow.steps[refusal.point].callee() {
+		Some(Callee::Indirect(local)) if code.closure(&local.into()).is_none() => {
+			". A function that is called through a value counts as any function with the same parameters"
+		}
+		_ => "",
+	};
 	let (number, message) = match refusal.problem {
 		Problem::Used if is_followed => {
 			let place = place.unwrap_or("This value".to_owned());
@@ -203,8 +210,48 @@ fn error(
 			);
 			(codes::ARGUMENT_ALIAS, message)
 		}
+		Problem::RoundChange => {
+			let place = place.unwrap_or("this value".to_owned());
+			let message = format!(
+				"The rounds of this `for parallel` run at the same time and share {place}: a round only changes its own item, like `items[index]`, or a shared value, like an `AtomicInteger`"
+			);
+			(codes::PARALLEL_CHANGE, message)
+		}
+		Problem::RoundCallee => {
+			let place = place.unwrap_or("a value of a module".to_owned());
+			let message = format!(
+				"The rounds of this `for parallel` run at the same time, and what they call here can change {place}. A function that is called through a value counts as any function with the same parameters. Call a function that changes nothing"
+			);
+			(codes::PARALLEL_CHANGE, message)
+		}
+		Problem::RoundRead => {
+			let place = place.unwrap_or("this value".to_owned());
+			let message = format!(
+				"Another round of this `for parallel` can change {place} at the same time. Read a copy made before the loop, or write the results in another array{of_a_type}"
+			);
+			(codes::PARALLEL_CHANGE, message)
+		}
+		Problem::RoundName => (
+			codes::PARALLEL_CHANGE,
+			"The rounds of this `for parallel` share this name, which `reuse` would change for all of them. Declare it inside the loop with `use`".to_owned(),
+		),
+		Problem::RoundSignal => (
+			codes::PARALLEL_CHANGE,
+			format!("A round of a `for parallel` can't change a `state` value, which `watch` blocks and `derived` values follow. Change it after the loop{of_a_type}"),
+		),
+		Problem::RoundThread => (
+			codes::PARALLEL_ROUND,
+			"The rounds of a `for parallel` run on several threads, and this uses the tasks, the `watch` blocks or the `derived` values of a single one. Do it before or after the loop".to_owned(),
+		),
+		Problem::RoundFunction => {
+			let place = place.unwrap_or("a value outside".to_owned());
+			let message = format!(
+				"This function changes {place}, and a `for parallel` calls it from several rounds at the same time. Return a value instead, or change a shared value, like an `AtomicInteger`"
+			);
+			(codes::PARALLEL_CHANGE, message)
+		}
 		Problem::Failing => {
-			let message = "This function can fail, and a task calls it, where nothing receives the error. Handle the error inside this function, or declare it in the type of the parameter with `throws`";
+			let message = "This function can fail, and a task or a round of a `for parallel` calls it, where nothing receives the error. Handle the error inside this function, or declare it in the type of the parameter with `throws`";
 			(codes::UNHANDLED_ERROR, message.to_owned())
 		}
 		Problem::Detached => {
@@ -221,12 +268,19 @@ fn error(
 		Problem::Used if is_followed => (used, began, "It reads the value here"),
 		Problem::Outlived if is_followed => (began, used, "Its subscription leaves here"),
 		Problem::Removed => (began, used, "This changes the value"),
+		Problem::RoundRead => (used, began, "The other round changes it here"),
 		Problem::Rewritten => (used, began, "This code runs while the task waits"),
 		Problem::Used
 		| Problem::Converted
 		| Problem::Failing
 		| Problem::Shared
 		| Problem::Unseen
+		| Problem::RoundChange
+		| Problem::RoundName
+		| Problem::RoundCallee
+		| Problem::RoundSignal
+		| Problem::RoundThread
+		| Problem::RoundFunction
 		| Problem::Hidden => (used, began, "The task starts here"),
 		Problem::Outlived => (began, used, "The task leaves here"),
 		Problem::Detached => (used, began, "The task inside it starts here"),

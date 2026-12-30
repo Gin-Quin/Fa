@@ -492,6 +492,7 @@ impl Inference<'_> {
 		}
 		if let Some((Argument::Type(previous), _)) = self.slots[i]
 			&& previous != ty
+			&& previous != Type::Never
 		{
 			checker.error(
 				codes::GENERIC_CONFLICT,
@@ -522,8 +523,19 @@ impl Inference<'_> {
 			Some(function.result),
 			span,
 		)?;
-		if let Some(errors) = signature.errors {
-			self.match_type(checker, errors, function.errors, span)?;
+		match signature
+			.errors
+			.map(|errors| (syntax::view(checker.tree, errors), errors))
+		{
+			// Another function can still give errors to the same parameter.
+			Some((View::Name(name), _)) if function.errors == Type::Never => {
+				let text = Some(checker.text(name));
+				if let Some(slot) = self.names.iter().position(|&slot| slot == text) {
+					self.slots[slot].get_or_insert((Argument::Type(Type::Never), span));
+				}
+			}
+			Some((_, errors)) => self.match_type(checker, errors, function.errors, span)?,
+			None => {}
 		}
 		Some(())
 	}

@@ -14,6 +14,7 @@ use crate::arrays::Array;
 use crate::memory::size_with_header;
 use crate::output::replace_surrogates;
 use crate::text::{Text, bytes, code_units, fa_text_copy, is_ascii, join, length, units};
+use crate::threads::Fresh;
 
 /// The bytes of code points, some of which can be surrogates.
 pub(crate) fn encode(code_points: impl Iterator<Item = u32>) -> Vec<u8> {
@@ -63,6 +64,10 @@ struct Cursor {
 	offset: usize,
 }
 
+impl Fresh for Cursor {
+	const FRESH: Self = Self::start(null_mut());
+}
+
 impl Cursor {
 	const fn start(text: Text) -> Self {
 		Self {
@@ -93,7 +98,7 @@ impl Cursor {
 /// The last character found in a string that is not ASCII. A loop over the characters of a string
 /// thus never counts them again from its start.
 #[cfg(not(test))]
-static CURSOR: Global<Cursor> = Global::new(Cursor::start(null_mut()));
+static CURSOR: Global<Cursor> = Global::new();
 
 #[cfg(test)]
 extern crate std;
@@ -101,23 +106,30 @@ extern crate std;
 // The tests of the runtime run in several threads.
 #[cfg(test)]
 std::thread_local! {
-	static CURSOR: Global<Cursor> = const { Global::new(Cursor::start(null_mut())) };
+	static CURSOR: Global<Cursor> = const { Global::new() };
 }
 
-fn with_cursor<R>(change: impl FnOnce(&mut Cursor) -> R) -> R {
+fn with_cursor<R>(change: impl FnOnce(&Global<Cursor>) -> R) -> R {
 	#[cfg(not(test))]
-	return CURSOR.with(change);
+	return change(&CURSOR);
 	#[cfg(test)]
-	return CURSOR.with(|cursor| cursor.with(change));
+	return CURSOR.with(change);
 }
 
 /// Another string can take the address of a block that ends.
 pub(crate) fn forget_cursor(block: *mut u8) {
 	with_cursor(|cursor| {
-		if cursor.text.cast() == block {
-			cursor.text = null_mut();
-		}
+		cursor.with_known(|cursor| {
+			if cursor.text.cast() == block {
+				cursor.text = null_mut();
+			}
+		});
 	});
+}
+
+/// The other threads can release the block of any string.
+pub(crate) fn forget_any_cursor() {
+	with_cursor(|cursor| cursor.with_known(|cursor| cursor.text = null_mut()));
 }
 
 /// The code units from a position. That of an ASCII string is a byte offset.
@@ -130,11 +142,13 @@ unsafe fn units_from<'a>(text: Text, position: usize) -> impl Iterator<Item = u1
 	let (skipped, offset) = match ascii {
 		true => (position, position),
 		false => with_cursor(|cursor| {
-			if cursor.text != text || cursor.position > position {
-				*cursor = Cursor::start(text);
-			}
-			cursor.move_to(bytes, position);
-			(cursor.position, cursor.offset)
+			cursor.with(|cursor| {
+				if cursor.text != text || cursor.position > position {
+					*cursor = Cursor::start(text);
+				}
+				cursor.move_to(bytes, position);
+				(cursor.position, cursor.offset)
+			})
 		}),
 	};
 	code_units(&bytes[offset..]).skip(position - skipped)

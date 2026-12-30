@@ -1,0 +1,10 @@
+-- target: native
+use { Channel } = std.concurrency
+
+let queue = Channel<Integer> {}
+for parallel(threads = 4) i in 0..4 {
+	if i == 3 { try queue.send(1) } else { queue.receive() }
+}
+console.log("never")
+-- stderr: stop: a blocking call waits for a task that cannot run
+-- exit: 101

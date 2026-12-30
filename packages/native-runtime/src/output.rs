@@ -6,15 +6,45 @@ use core::fmt::{self, Display, Write};
 use core::slice;
 
 use crate::Global;
+use crate::locks::Shared;
 use crate::text::{Text, bytes, join};
 
-/// The text that the printing functions build, one piece after the other. A single one is enough:
-/// printing a value runs no code of the program.
-static PIECES: Global<Vec<u8>> = Global::new(Vec::new());
+/// The text that the printing functions build, one piece after the other. One for each thread
+/// is enough: printing a value runs no code of the program.
+static PIECES: Global<Vec<u8>> = Global::new();
 
-/// Standard output waits here, until it is worth a call of the system.
-static WAITING: Global<Vec<u8>> = Global::new(Vec::new());
+/// Standard output waits here, until it is worth a call of the system. It has a fixed size, since
+/// the end of a program without memory needs it.
+static WAITING: Shared<Waiting> = Shared::new(Waiting {
+	bytes: [0; FULL],
+	length: 0,
+});
 const FULL: usize = 8192;
+
+struct Waiting {
+	bytes: [u8; FULL],
+	length: usize,
+}
+
+impl Waiting {
+	/// Tells whether the program can still write.
+	fn add(&mut self, line: &[u8]) -> bool {
+		if line.len() > FULL - self.length && !self.flush() {
+			return false;
+		}
+		let Some(place) = self.bytes[self.length..].get_mut(..line.len()) else {
+			return try_write(OUTPUT, line);
+		};
+		place.copy_from_slice(line);
+		self.length += line.len();
+		true
+	}
+
+	fn flush(&mut self) -> bool {
+		let length = core::mem::take(&mut self.length);
+		try_write(OUTPUT, &self.bytes[..length])
+	}
+}
 
 const OUTPUT: i32 = 1;
 pub(crate) const ERRORS: i32 = 2;
@@ -133,12 +163,16 @@ pub extern "C" fn fa_write_line(errors: bool) {
 		}
 		return;
 	}
-	PIECES.with(|pieces| {
+	let is_written = PIECES.with(|pieces| {
 		replace_surrogates(pieces);
-		WAITING.with(|waiting| waiting.extend_from_slice(pieces));
+		let is_written = WAITING.with(|waiting| waiting.add(pieces));
 		pieces.clear();
+		is_written
 	});
-	if WAITING.with(|waiting| waiting.len() >= FULL) || is_terminal() {
+	if !is_written {
+		exit_unwritten();
+	}
+	if is_terminal() {
 		flush();
 	}
 }
@@ -167,7 +201,7 @@ pub(crate) fn replace_surrogates(bytes: &mut [u8]) {
 }
 
 fn is_terminal() -> bool {
-	static ANSWER: Global<Option<bool>> = Global::new(None);
+	static ANSWER: Shared<Option<bool>> = Shared::new(None);
 	// SAFETY: the question changes nothing.
 	ANSWER.with(|answer| *answer.get_or_insert_with(|| unsafe { libc::isatty(OUTPUT) == 1 }))
 }
@@ -183,18 +217,14 @@ pub(crate) fn flush() {
 /// Before a call of C, which can write too, or end the process.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_flush() {
-	if WAITING.with(|waiting| !waiting.is_empty()) {
+	if WAITING.with(|waiting| waiting.length > 0) {
 		flush();
 	}
 }
 
 /// The same for a program that already ends with another status.
 pub(crate) fn flush_or_forget() -> bool {
-	WAITING.with(|waiting| {
-		let written = try_write(OUTPUT, waiting);
-		waiting.clear();
-		written
-	})
+	WAITING.with(Waiting::flush)
 }
 
 fn exit_unwritten() -> ! {
@@ -219,10 +249,7 @@ pub(crate) fn try_write(stream: i32, mut bytes: &[u8]) -> bool {
 /// The blocks of this file, which live as long as the program.
 #[cfg(feature = "checked")]
 pub(crate) fn held_blocks() -> isize {
-	[&PIECES, &WAITING]
-		.map(|held| held.with(|bytes| isize::from(bytes.capacity() > 0)))
-		.iter()
-		.sum()
+	PIECES.with(|pieces| isize::from(pieces.capacity() > 0))
 }
 
 /// Why the last call of the system failed.

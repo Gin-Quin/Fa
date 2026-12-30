@@ -1,0 +1,71 @@
+-- prints: [9, 19, 29]
+-- prints: 3 rounds
+-- prints: [[1, 0], [1, 1], [1, 2]]
+-- prints: caught 2
+-- prints: 5
+file "parallel-rounds.fa"
+entry main
+
+function check(value: Int53): Void throws Int53 {
+	local %0: Boolean = greater(value, 1)
+	if %0 {
+		throw value
+	}
+}
+
+function run(first: Int53, last: Int53, threads: Int53): Void throws Int53 {
+	local i: Int53 = first
+	loop @0 parallel(i through last, threads) {
+		local %0: Boolean = less_or_equal(i, last)
+		local %1: Boolean = not(%0)
+		if %1 {
+			break @0
+		}
+		local text: String = to_text(i)
+		call check(i)
+		i = add(i, 1)
+	}
+}
+
+function main(): Void {
+	local items: Array<Int53> = array(0, 1, 2)
+	local rows: Array<Array<Int53>> = array()
+	local %0: Array<Int53> = array(1)
+	call array.push(rows, %0)
+	call array.push(rows, %0)
+	call array.push(rows, move(%0))
+	local i: Int53 = 0
+	local end: Int53 = 3
+	loop @0 parallel(i to end) {
+		local %1: Boolean = less(i, end)
+		local %2: Boolean = not(%1)
+		if %2 {
+			break @0
+		}
+		local %3: Int53 = multiply(i, 10)
+		local %4: Int53 = add(%3, 9)
+		items[i] = add(items[i], %4)
+		items[i] = subtract(items[i], i)
+		call array.push(rows[i], i)
+		i = add(i, 1)
+	}
+	call console.log(items)
+	local %7: Int53 = length(items)
+	call console.log(%7, "rounds")
+	call console.log(rows)
+	do {
+		call run(0, 700, 4)
+	} catch error: Int53 {
+		call console.log("caught", error)
+	}
+	local start: Int53 = 5
+	loop @1 parallel(start to end) {
+		local %5: Boolean = less(start, end)
+		local %6: Boolean = not(%5)
+		if %6 {
+			break @1
+		}
+		start = add(start, 1)
+	}
+	call console.log(start)
+}

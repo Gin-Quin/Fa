@@ -268,7 +268,8 @@ impl<'tree> Checker<'tree> {
 		let errors = self.written_type(index, false)?;
 		let is_error =
 			|&error: &Type| self.types.is_error(error) || self.abstract_parameter(error).is_some();
-		if self.types.members(&errors).iter().all(is_error) {
+		// The generic parameter of the errors of a function that has none.
+		if errors == Type::Never || self.types.members(&errors).iter().all(is_error) {
 			return Some(errors);
 		}
 		let message = format!(
@@ -347,13 +348,25 @@ impl<'tree> Checker<'tree> {
 			return None;
 		}
 		let (checked, errors, _) = self.covered(body, Cover::Try(Type::Never), check)?;
-		if errors == Type::Never {
-			let message = "This code can't fail: remove `try`";
-			self.warning(codes::NEEDLESS_TRY, message, span);
-		} else {
+		if errors != Type::Never {
 			self.leave(body, errors, codes::UNDECLARED_PROPAGATION, span)?;
+		} else {
+			self.needless(
+				codes::NEEDLESS_TRY,
+				"This code can't fail: remove `try`",
+				span,
+			);
 		}
 		Some(checked)
+	}
+
+	/// Warns about code that can't fail. Another use of a generic function can have errors where this
+	/// one has none.
+	fn needless(&mut self, code: &'static str, message: &str, span: SourceSpan) {
+		let never = |ty| ty == Type::Never;
+		if !self.generics.active.types().any(never) {
+			self.warning(code, message, span);
+		}
 	}
 
 	/// A failure in the assigned value alone belongs to a `try` on that value.
@@ -403,7 +416,7 @@ impl<'tree> Checker<'tree> {
 			statements::expression_block(checker, body, left, wants)
 		})?;
 		let Some(failures) = failures else {
-			self.warning(
+			self.needless(
 				codes::NEEDLESS_CATCH,
 				"This code can't fail: remove `catch`",
 				span,

@@ -2140,6 +2140,8 @@ pub enum Statement {
 	},
 	Loop {
 		label: Label,
+		/// Whether several threads can share the rounds.
+		parallel: Option<Parallel>,
 		body: Block,
 	},
 	Break(Label),
@@ -2279,6 +2281,26 @@ impl Statement {
 			Callee::Function(function) => Some((function, &call.arguments)),
 			Callee::Indirect(_) | Callee::Builtin(_) => None,
 		}
+	}
+}
+
+/// A loop that counts, whose rounds don't depend on each other. An engine can run it as any other
+/// loop. It can also run it several times at once, each time with other values of these two locals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parallel {
+	/// The number of the round, which starts with that of the first one.
+	pub counter: LocalId,
+	/// The number of the last round, or the one after it.
+	pub end: LocalId,
+	pub is_inclusive: bool,
+	/// The number of threads that the program asks for.
+	pub threads: Option<LocalId>,
+}
+
+impl Parallel {
+	/// The locals that the loop reads before its first round.
+	pub fn inputs(&self) -> impl Iterator<Item = LocalId> {
+		[self.counter, self.end].into_iter().chain(self.threads)
 	}
 }
 

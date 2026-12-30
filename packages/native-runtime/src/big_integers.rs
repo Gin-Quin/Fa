@@ -52,7 +52,7 @@ fn write(value: &BigInt) -> Number {
 	// SAFETY: the block has room for the header, then for the digits.
 	unsafe {
 		number.write(Header {
-			owners: Owners::ONE,
+			owners: Owners::one(),
 			length: if value.sign() == Sign::Minus {
 				-length
 			} else {

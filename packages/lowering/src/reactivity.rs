@@ -16,6 +16,7 @@ use fa_ir::{Function, FunctionId, ModuleId, Program, Type};
 use fa_parallel::{BATCH, in_parallel};
 
 pub(crate) use conflicts::check;
+pub(crate) use parts::Reach;
 use signatures::{Signatures, source_type};
 use sources::Sources;
 use writer::Writer;

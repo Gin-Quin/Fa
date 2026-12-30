@@ -5,8 +5,8 @@ use fa_parser::{Name, SourceSpan};
 
 use crate::check::Checker;
 use crate::checked::{
-	Expression, ExpressionKind, FieldPath, Index, IndexInput, LengthUse, LocalId, PathStep, Range,
-	Statement, StringRead, Type, Types,
+	Expression, ExpressionKind, FieldPath, Index, IndexInput, LengthUse, LocalId, Parallel,
+	PathStep, Range, Statement, StringRead, Type, Types,
 };
 use crate::codes;
 use crate::facts::Side;
@@ -41,6 +41,7 @@ pub struct Count {
 	pub item: Option<Value>,
 	/// The collection behind an iterator, and what its items go through.
 	pub stages: Option<(Value, Stages)>,
+	pub parallel: Option<Parallel>,
 }
 
 impl Count {
@@ -250,6 +251,7 @@ impl<'tree> Checker<'tree> {
 			iteration: None,
 			item: None,
 			stages: None,
+			parallel: None,
 		}))
 	}
 
@@ -283,6 +285,7 @@ impl<'tree> Checker<'tree> {
 			iteration: None,
 			item: None,
 			stages: None,
+			parallel: None,
 		})))
 	}
 
@@ -361,6 +364,7 @@ impl<'tree> Checker<'tree> {
 			iteration: None,
 			item: None,
 			stages: None,
+			parallel: None,
 		}))
 	}
 
@@ -442,6 +446,7 @@ impl<'tree> Checker<'tree> {
 			iteration: Some(iteration),
 			item: Some(item),
 			stages: is_iterator.then_some((collection, stages)),
+			parallel: None,
 		})))
 	}
 

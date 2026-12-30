@@ -1,5 +1,7 @@
 //! The locals that a function names. A pass that declares more of them numbers them all again.
 
+use std::collections::BTreeSet;
+
 use super::{
 	Block, Callee, Function, LocalId, Operand, PathStep, Place, SourcePath, SourceStep, Statement,
 	Value,
@@ -102,7 +104,14 @@ impl Statement {
 				then_block.each_local(visit);
 				else_block.each_local(visit);
 			}
-			Self::Loop { body, .. } => body.each_local(visit),
+			Self::Loop { parallel, body, .. } => {
+				if let Some(parallel) = parallel {
+					visit(&mut parallel.counter);
+					visit(&mut parallel.end);
+					parallel.threads.iter_mut().for_each(&mut *visit);
+				}
+				body.each_local(visit);
+			}
 			Self::Catch {
 				body,
 				error,
@@ -121,6 +130,14 @@ impl Statement {
 }
 
 impl Block {
+	/// The locals that the block names, once each.
+	pub fn locals(&self) -> BTreeSet<LocalId> {
+		let mut locals = BTreeSet::new();
+		// The only walk through the names can change them.
+		(self.clone()).each_local(&mut |local| _ = locals.insert(*local));
+		locals
+	}
+
 	pub fn each_local(&mut self, visit: &mut impl FnMut(&mut LocalId)) {
 		let statements = self.statements.iter_mut();
 		statements.for_each(|statement| statement.each_local(visit));

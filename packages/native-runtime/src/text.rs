@@ -76,7 +76,7 @@ fn join_counted([left, right]: [&[u8]; 2], units: usize) -> Text {
 	// SAFETY: the block has room for the header, then for the three parts.
 	unsafe {
 		text.write(Header {
-			owners: Owners::ONE,
+			owners: Owners::one(),
 			bytes: length,
 			units,
 		});
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn fa_text_append(slot: *mut Text, right: Text) {
 		let left = *slot;
 		let units = length(left) + length(right);
 		let (old, added) = (bytes(left).len(), bytes(right).len());
-		if (*left).owners != Owners::ONE || surrogate_halves(bytes(left), bytes(right)).is_some() {
+		if !(*left).owners.is_one() || surrogate_halves(bytes(left), bytes(right)).is_some() {
 			*slot = join_counted([bytes(left), bytes(right)], units);
 			give_back(left);
 			return;

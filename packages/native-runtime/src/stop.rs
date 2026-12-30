@@ -1,6 +1,7 @@
 //! The ends of a program that are not normal: `design/intermediate-representation.md`, section 3.3.
 
 use core::slice;
+use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 use fa_operations::integers::{Integer, Operator};
 
@@ -53,6 +54,7 @@ fn stop_at(location: &Location, status: i32) -> ! {
 		print_digits(number.into(), false);
 	}
 	piece(b"\n");
+	be_the_last();
 	output::write_pieces_to_errors();
 	exit(status)
 }
@@ -92,6 +94,7 @@ pub extern "C" fn fa_stop_overflow(
 
 /// Ends without allocating: there may be no memory, or no stack.
 fn stop_with(message: &[u8], status: i32) -> ! {
+	be_the_last();
 	output::flush_or_forget();
 	output::try_write(output::ERRORS, message);
 	exit(status)
@@ -139,6 +142,20 @@ pub(crate) fn nothing_to_run() -> ! {
 /// The pending `watch` blocks never leave the turn that ends.
 pub(crate) fn endless_blocks() -> ! {
 	stop_with(b"stop: the watch blocks keep running each other\n", STOPPED)
+}
+
+/// Lets a single thread end the program. The other ones wait for the end.
+fn be_the_last() {
+	static LAST: AtomicI32 = AtomicI32::new(0);
+	// SAFETY: plain calls of the system.
+	unsafe {
+		let thread = libc::gettid();
+		let last = LAST.compare_exchange(0, thread, Relaxed, Relaxed);
+		// A stop can fail in its turn.
+		while last.is_err_and(|last| last != thread) {
+			libc::pause();
+		}
+	}
 }
 
 fn exit(status: i32) -> ! {

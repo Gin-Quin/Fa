@@ -185,6 +185,9 @@ impl<'tree> Checker<'tree> {
 
 	fn misplaced_await(&mut self, body: &Body, span: SourceSpan) {
 		let advice = match body.return_rule {
+			_ if body.in_rounds => {
+				"the rounds of a `for parallel` keep their threads. Call the function without `await`"
+			}
 			ReturnRule::Initializer | ReturnRule::FieldDefault => {
 				"a default or a module value is computed without waiting. Call the function without `await`"
 			}

@@ -319,6 +319,13 @@ impl<'text> Parser<'text> {
 		Ok(local)
 	}
 
+	/// The local with the name that follows.
+	fn known_local(&mut self, error: &str) -> Parsed<LocalId> {
+		let name = self.name()?;
+		let known = self.locals.get(name.text);
+		known.map(|known| known.0).ok_or_else(|| name.error(error))
+	}
+
 	/// The word before the name of an observed place.
 	fn state(&mut self) -> bool {
 		self.second() != ":" && self.consume("state")
@@ -608,6 +615,10 @@ impl<'text> Parser<'text> {
 			}
 			"loop" => Ok(Statement::Loop {
 				label: self.label()?,
+				parallel: match self.consume("parallel") {
+					true => Some(self.parallel()?),
+					false => None,
+				},
 				body: self.block(depth + 1)?,
 			}),
 			"do" => {
@@ -623,15 +634,32 @@ impl<'text> Parser<'text> {
 		}
 	}
 
+	/// The locals of a loop whose rounds several threads can share.
+	fn parallel(&mut self) -> Parsed<Parallel> {
+		self.require("(")?;
+		let counter = self.known_local("unknown counter")?;
+		let is_inclusive = self.consume("through");
+		if !is_inclusive {
+			self.require("to")?;
+		}
+		let end = self.known_local("unknown end")?;
+		let threads = match self.consume(",") {
+			true => Some(self.known_local("unknown number of threads")?),
+			false => None,
+		};
+		self.require(")")?;
+		Ok(Parallel {
+			counter,
+			end,
+			is_inclusive,
+			threads,
+		})
+	}
+
 	fn simple_statement(&mut self, keyword: Token<'_>) -> Parsed<Statement> {
 		match keyword.text {
 			"expose" => {
-				let name = self.name()?;
-				let local = self
-					.locals
-					.get(name.text)
-					.ok_or_else(|| name.error("unknown module local"))?
-					.0;
+				let local = self.known_local("unknown module local")?;
 				self.require("as")?;
 				self.require("module")?;
 				let module = ModuleId(self.number()?);
@@ -640,11 +668,7 @@ impl<'text> Parser<'text> {
 			"resolve" | "reselect" => {
 				let rebind = keyword.text == "reselect";
 				let local = if rebind {
-					let name = self.name()?;
-					self.locals
-						.get(name.text)
-						.ok_or_else(|| name.error("unknown reference"))?
-						.0
+					self.known_local("unknown reference")?
 				} else {
 					self.declaration(Ownership::Borrowed)?
 				};
@@ -670,12 +694,7 @@ impl<'text> Parser<'text> {
 				})
 			}
 			"reborrow" => {
-				let name = self.name()?;
-				let local = self
-					.locals
-					.get(name.text)
-					.ok_or_else(|| name.error("unknown reference"))?
-					.0;
+				let local = self.known_local("unknown reference")?;
 				self.require("=")?;
 				if self.consume("none") {
 					return Ok(Statement::ClearReference(local));
@@ -709,12 +728,7 @@ impl<'text> Parser<'text> {
 			}
 			"drop" | "drop_if_live" => {
 				self.require("(")?;
-				let name = self.name()?;
-				let local = self
-					.locals
-					.get(name.text)
-					.ok_or_else(|| name.error("unknown drop local"))?
-					.0;
+				let local = self.known_local("unknown drop local")?;
 				let destructor = if self.consume(",") {
 					let name = self.function_name()?;
 					Some(self.function_reference(name, "destructor")?)

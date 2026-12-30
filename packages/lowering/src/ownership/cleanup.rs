@@ -611,5 +611,9 @@ fn collection(function: &mut Function, destructor: FunctionId, recursive: bool) 
 			.push(Statement::Finalize { place, destructor });
 		body.statements.push(step(BinaryOperator::Add));
 	}
-	out.push(Statement::Loop { label, body });
+	out.push(Statement::Loop {
+		label,
+		parallel: None,
+		body,
+	});
 }

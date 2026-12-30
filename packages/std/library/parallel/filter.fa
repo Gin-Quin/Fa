@@ -1,0 +1,11 @@
+use { inParts } = std.parallel
+
+---
+The items that `test` keeps, in their order. Several threads call it.
+---
+export function = <Item, Failure>(
+	items: Array<Item>
+	test: (item: Item) throws Failure => Boolean
+): Array<Item> throws Failure => {
+	try inParts(items, (part) => try part.filter(test))
+}

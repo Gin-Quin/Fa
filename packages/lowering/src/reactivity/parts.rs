@@ -16,7 +16,7 @@ pub(super) struct Part {
 
 /// Where a part is among the `state` fields of the types on its way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Reach {
+pub(crate) enum Reach {
 	/// Neither in one, nor around one.
 	Beside,
 	Around,

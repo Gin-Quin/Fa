@@ -1,3 +1,5 @@
+use rustc_hash::FxHashSet as HashSet;
+
 use super::{Rule, Validator};
 use crate::*;
 
@@ -149,16 +151,7 @@ impl Validator<'_, '_> {
 
 	/// Only an async function can wait. The others keep the thread until the call ends.
 	fn waits(&mut self, call: &Call) {
-		let is_async = match call.callee {
-			Callee::Builtin(builtin) => builtin.is_async(),
-			Callee::Function(id) => {
-				(self.program.functions.get(id.index())).is_some_and(|function| function.is_async)
-			}
-			Callee::Indirect(local) => {
-				let local = self.function.locals.get(local.index());
-				matches!(local.map(|local| &local.value_type), Some(Type::Function(f)) if f.is_async)
-			}
-		};
+		let is_async = self.is_async(call);
 		if call.blocks {
 			let builtin = matches!(call.callee, Callee::Builtin(b) if b != Builtin::Sleep);
 			if !is_async || builtin {
@@ -169,6 +162,57 @@ impl Validator<'_, '_> {
 				Rule::ValidWait,
 				"only an async function makes a call that waits",
 			);
+		}
+	}
+
+	fn is_async(&self, call: &Call) -> bool {
+		match call.callee {
+			Callee::Builtin(builtin) => builtin.is_async(),
+			Callee::Function(id) => {
+				(self.program.functions.get(id.index())).is_some_and(|function| function.is_async)
+			}
+			Callee::Indirect(local) => {
+				let local = self.function.locals.get(local.index());
+				matches!(local.map(|local| &local.value_type), Some(Type::Function(f)) if f.is_async)
+			}
+		}
+	}
+
+	/// The rounds of a parallel loop leave it by its own end or by an error, and never wait.
+	pub(super) fn parallel(&mut self, parallel: &Parallel, label: Label, body: &Block) {
+		let types = parallel.inputs().map(|local| {
+			let local = Operand::Place(local.into());
+			self.operand(&local)
+		});
+		let types: Vec<_> = types.collect();
+		let is_whole = matches!(
+			types[0],
+			Some(Type::Integer(Range::INT53 | Range::NATIVE_INTEGER))
+		);
+		if !is_whole || types.iter().any(|ty| *ty != types[0]) {
+			let message = "a parallel loop counts with the ordinary integers of the target";
+			self.report(Rule::ValidParallel, message);
+		}
+		let mut labels = HashSet::from_iter([label]);
+		labels.extend(
+			body.all_statements()
+				.filter_map(|statement| match statement {
+					Statement::Loop { label, .. } => Some(*label),
+					_ => None,
+				}),
+		);
+		let leaves = body.all_statements().any(|statement| match statement {
+			Statement::Break(label) | Statement::Continue(label) => !labels.contains(label),
+			Statement::Return(_) | Statement::Start(_) => true,
+			_ => {
+				let waits = |call: &Call| !call.blocks && self.is_async(call);
+				statement.start().is_some() || statement.call().is_some_and(waits)
+			}
+		});
+		if leaves {
+			let message =
+				"a round of a parallel loop returns, jumps outside, waits or starts a task";
+			self.report(Rule::ValidParallel, message);
 		}
 	}
 

@@ -8,20 +8,23 @@ mod calls;
 mod code;
 mod conversions;
 mod derived;
+mod effects;
 mod report;
+mod rounds;
 mod uses;
 mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use fa_checker::{Diagnostic, SourceMap, cycles};
-use fa_ir::{LocalId, ModuleId, Program, Reference, Value};
+use fa_ir::{LocalId, ModuleId, Operand, Program, Reference, Statement, Value};
 
 use super::flow::Point;
 use super::notes::Site;
 use super::value;
 pub(crate) use code::Root;
 use code::{Code, Spot};
+use effects::Effects;
 use uses::Act;
 use walk::Walk;
 
@@ -104,6 +107,12 @@ struct Summary {
 	kept: BTreeMap<Holder, BTreeSet<Loan>>,
 	/// Its parameters that hold a function which a task can call.
 	started: BTreeSet<LocalId>,
+	/// Those that hold a function which the rounds of a parallel loop call.
+	shared: BTreeSet<LocalId>,
+	/// The parts of its parameters and of the modules that the rounds of a parallel loop change.
+	in_rounds: BTreeSet<Spot>,
+	/// What it does to the values that every thread can reach.
+	effects: Effects,
 }
 
 impl Summary {
@@ -144,6 +153,20 @@ enum Problem {
 	Shared,
 	/// A change above the place can take it away while an observer follows it.
 	Removed,
+	/// A round changes a place that does not belong to it.
+	RoundChange,
+	/// A function that a round calls, or a task that it starts, can change this value of a module.
+	RoundCallee,
+	/// A round looks at a place that another one can change.
+	RoundRead,
+	/// A round gives another place to a reference that they share.
+	RoundName,
+	/// The rounds change a value that an observer can follow.
+	RoundSignal,
+	/// A round uses the tasks or the observers of one thread.
+	RoundThread,
+	/// The rounds of a callee call a function that changes this place.
+	RoundFunction,
 }
 
 struct Refusal {
@@ -165,8 +188,17 @@ pub(crate) fn check(
 	map: &SourceMap,
 ) -> Result<(), Vec<Diagnostic>> {
 	let mut statements = (program.functions.iter()).flat_map(|f| f.body.all_statements());
-	if !statements.any(|statement| statement.start().is_some() || statement.observation().is_some())
-	{
+	let needs_check = |statement: &Statement| {
+		let is_parallel = matches!(
+			statement,
+			Statement::Loop {
+				parallel: Some(_),
+				..
+			}
+		);
+		is_parallel || statement.start().is_some() || statement.observation().is_some()
+	};
+	if !statements.any(needs_check) {
 		return Ok(());
 	}
 	let calls = program.functions.iter().map(|function| {
@@ -190,10 +222,18 @@ pub(crate) fn check(
 	let mut codes: Vec<_> = functions
 		.map(|(function, cycle)| Code::new(program, function, cycle))
 		.collect();
+	let has_rounds = codes.iter().any(Code::is_parallel);
+	codes
+		.iter_mut()
+		.for_each(|code| code.has_rounds = has_rounds);
 	for function in &program.functions {
 		for statement in function.body.all_statements() {
-			if let Some(Value::Closure(id, _)) = value(statement) {
-				codes[id.index()].is_value = true;
+			if let Some(Value::Closure(id, captures)) = value(statement) {
+				let captures = (0..).map(LocalId).zip(captures);
+				let borrows = captures.filter(|(_, capture)| matches!(capture, Operand::Borrow(_)));
+				let code = &mut codes[id.index()];
+				code.is_value = true;
+				code.borrows.extend(borrows.map(|(parameter, _)| parameter));
 			}
 		}
 	}
@@ -219,11 +259,20 @@ pub(crate) fn check(
 		let mut next = BTreeSet::new();
 		while let Some(rank) = round.pop_first() {
 			let function = order[rank];
-			let (summary, found) = Walk::run((&codes, &derivations), function, &summaries);
+			let (summary, found) = Walk::run(
+				(&codes, &derivations),
+				sites[function].as_deref(),
+				function,
+				&summaries,
+			);
 			refusals[function] = found;
 			let mut changed = Vec::new();
 			let known = &summaries[function];
-			let is_same = summary.started == known.started && summary.copies == known.copies;
+			let is_same = summary.started == known.started
+				&& summary.shared == known.shared
+				&& summary.in_rounds == known.in_rounds
+				&& summary.copies == known.copies
+				&& summary.effects == known.effects;
 			if codes[function].is_value && !is_same {
 				// Nothing lists the callers of a function that is called through a value.
 				changed.extend(0..order.len());

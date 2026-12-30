@@ -438,10 +438,6 @@ impl<'tree> Checker<'tree> {
 				);
 				return None;
 			}
-			Member::Later(construct) => {
-				self.later(construct, span);
-				return None;
-			}
 			Member::NotField => {
 				self.error(
 					codes::BLOCK_OF_FIELDS,
@@ -1014,10 +1010,6 @@ impl<'tree> Checker<'tree> {
 					format!("The field `{text}` needs a value: write `{text} = …`"),
 					span,
 				);
-				return None;
-			}
-			Member::Later(construct) => {
-				self.later(construct, span);
 				return None;
 			}
 			Member::NotField => {
@@ -1734,11 +1726,6 @@ impl<'tree> Checker<'tree> {
 		match step {
 			Step::Field(name) => match syntax::view(self.tree, name) {
 				View::Name(name) => self.field(body, value, name),
-				View::Later(construct, _) => {
-					let span = self.span(name);
-					self.later(construct, span);
-					None
-				}
 				_ => None,
 			},
 			Step::Call(node) => {

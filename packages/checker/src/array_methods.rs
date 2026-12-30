@@ -174,6 +174,7 @@ impl<'tree> Checker<'tree> {
 						range: Box::new(range),
 						body: next,
 						body_completes: true,
+						parallel: None,
 					},
 				],
 				result: Some(Box::new(result.expression)),

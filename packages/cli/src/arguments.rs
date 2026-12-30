@@ -20,7 +20,11 @@ pub enum Command {
 	Nothing,
 	Help,
 	Version,
-	Check(Selection),
+	Check {
+		selection: Selection,
+		/// The one that the program names, for a file without a package.
+		target: Option<Target>,
+	},
 	Run {
 		selection: Selection,
 		arguments: Vec<String>,
@@ -81,9 +85,9 @@ Commands:
   version                                   write the version of fa
 
 Target:
-  --target=bun|web|native                   what run, test and build compile for: JavaScript
+  --target=bun|web|native                   what the program is for: JavaScript
                                             that runs on Bun (the default), a page (build
-                                            only) or a native executable; applies to
+                                            and check) or a native executable; applies to
                                             compiler commands too
 
 Arithmetic:
@@ -152,7 +156,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 		match argument.as_str() {
 			option
 				if option.starts_with("--target=")
-					&& !matches!(name.as_str(), "check" | "format" | "compiler llvm") =>
+					&& !matches!(name.as_str(), "format" | "compiler llvm") =>
 			{
 				if target.is_some() {
 					return Err("`--target` is given twice".to_owned());
@@ -271,7 +275,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
 		Selection::File(file.expect("source file"))
 	};
 	Ok(match name.as_str() {
-		"check" => Command::Check(selection),
+		"check" => Command::Check { selection, target },
 		"run" => Command::Run {
 			selection,
 			arguments,

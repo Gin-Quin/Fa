@@ -55,6 +55,7 @@ mod names;
 mod object_unions;
 mod objects;
 mod observers;
+mod parallel;
 mod parsing;
 mod parts;
 mod pools;

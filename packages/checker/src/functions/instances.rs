@@ -272,8 +272,7 @@ impl<'tree> Checker<'tree> {
 				| View::Declaration { .. }
 				| View::Destructuring { .. }
 				| View::Use { .. }
-				| View::Watch
-				| View::Later(..) => statements::run(self, body, index, &mut block),
+				| View::Watch => statements::run(self, body, index, &mut block),
 				View::Mount => {
 					mounts.push(index);
 					true

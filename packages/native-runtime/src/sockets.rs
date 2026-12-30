@@ -15,19 +15,29 @@ use crate::Global;
 use crate::arrays::Array;
 use crate::bytes::encoded;
 use crate::files::{Answer, Outcome, Problem, checked};
+use crate::locks::Shared;
 use crate::output::{error_number, fa_flush};
 use crate::tasks::{EVENTS, Events, Frame, Task, end_after, milliseconds_until, suspend_until};
 use crate::text::{Text, bytes, join};
 
 /// The task that waits for each socket.
-static WAITING: Global<BTreeMap<c_int, Rc<Task>>> = Global::new(BTreeMap::new());
+static WAITING: Global<BTreeMap<c_int, Rc<Task>>> = Global::new();
 
 /// The listener of each accepted connection, until this listener is closed. A connection without one
 /// receives nothing more: it ends after the answer that it waits for.
-static ACCEPTED: Global<BTreeMap<c_int, Option<c_int>>> = Global::new(BTreeMap::new());
+static ACCEPTED: Shared<BTreeMap<c_int, Option<c_int>>> = Shared::new(BTreeMap::new());
 
 /// The sockets that the system watches, as one of its files.
-static WATCHED: Global<c_int> = Global::new(-1);
+static WATCHED: Global<Option<Watched>> = Global::new();
+
+struct Watched(c_int);
+
+impl Drop for Watched {
+	fn drop(&mut self) {
+		// SAFETY: the thread that made the file ends.
+		unsafe { libc::close(self.0) };
+	}
+}
 
 /// What the program reads in place of a number: it has to wait for the socket, to try later since
 /// the system has too many sockets, or to forget the connection.
@@ -81,11 +91,9 @@ pub extern "C" fn fa_wait_socket(
 
 fn watched() -> c_int {
 	WATCHED.with(|watched| {
-		if *watched < 0 {
-			// SAFETY: the call only makes a new file.
-			*watched = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
-		}
-		*watched
+		// SAFETY: the call only makes a new file.
+		let make = || Watched(unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) });
+		watched.get_or_insert_with(make).0
 	})
 }
 

@@ -1193,7 +1193,7 @@ impl<'run> Frame<'run> {
 				let flow = self.block(if holds { then_block } else { else_block });
 				self.branch(flow, usize::from(!holds))
 			}
-			Statement::Loop { label, body } => loop {
+			Statement::Loop { label, body, .. } => loop {
 				match self.block(body)? {
 					Flow::Completed => {}
 					Flow::Continue(target) if target == *label => {}

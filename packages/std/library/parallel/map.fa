@@ -1,0 +1,11 @@
+use { inParts } = std.parallel
+
+---
+What `change` gives for each item, in the order of the items. Several threads call it.
+---
+export function = <Item, Result, Failure>(
+	items: Array<Item>
+	change: (item: Item) throws Failure => Result
+): Array<Result> throws Failure => {
+	try inParts(items, (part) => try part.map(change))
+}

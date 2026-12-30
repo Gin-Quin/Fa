@@ -1,5 +1,7 @@
 //! The places that a statement uses, and those that a pending task or an observer forbids.
 
+use std::collections::BTreeSet;
+
 use fa_ir::{
 	ArrayStorage, Builtin, Callee, FunctionId, LocalId, Operand, Ownership, Place, Statement, Type,
 	Value,
@@ -48,18 +50,26 @@ impl<'ir> Walk<'_, 'ir> {
 			Changes::Item => vec![(lent.content(), Act::Change)],
 			Changes::Added => vec![(lent.added(), Act::Change)],
 			Changes::Of(function, position) => {
-				let expected = &self.code.program.function(function).locals[position].value_type;
-				let given = self.code.given(place, expected);
-				let parameter = Root::Local(LocalId(position as u32));
 				let summary = &self.summaries[function.index()];
-				let changes = summary.changes.iter();
-				let changes = changes.filter(|spot| spot.root == parameter);
-				let changes = changes
-					.map(|spot| (self.part(function, given.clone(), spot), summary.act(spot)));
-				changes.collect()
+				let changes = self.lent_parts(place, (function, position), &summary.changes);
+				(changes.map(|(given, own)| (given, summary.act(own)))).collect()
 			}
 		};
 		parts.into_iter()
+	}
+
+	/// The parts of a place that a function names as these parts of its parameter, with each one.
+	pub fn lent_parts<'a>(
+		&self,
+		place: &Place,
+		(function, position): (FunctionId, usize),
+		parts: &'a BTreeSet<Spot>,
+	) -> impl Iterator<Item = (Spot, &'a Spot)> {
+		let expected = &self.code.program.function(function).locals[position].value_type;
+		let given = self.code.given(place, expected);
+		let parameter = Root::Local(LocalId(position as u32));
+		let parts = parts.iter().filter(move |part| part.root == parameter);
+		parts.map(move |part| (self.part(function, given.clone(), part), part))
 	}
 
 	/// The uses that a pending task or an observer forbids.
@@ -326,7 +336,7 @@ impl<'ir> Walk<'_, 'ir> {
 	}
 
 	/// The places that a function given to a call captured.
-	fn captured(&self, function: Option<&Place>, input: Option<usize>, found: &mut Vec<Use>) {
+	pub fn captured(&self, function: Option<&Place>, input: Option<usize>, found: &mut Vec<Use>) {
 		if let Some((_, closure)) = function.and_then(|place| self.code.closure(place)) {
 			self.captured_by(closure, input, found);
 		}

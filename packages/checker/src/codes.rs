@@ -16,6 +16,12 @@ pub const TASK_ESCAPE: &str = "CONC018";
 pub const BLOCKING_WAIT: &str = "CONC020";
 /// A shared value would hold a value that has one owner.
 pub const SHARED_RESOURCE: &str = "CONC021";
+/// A parallel loop on a target without threads.
+pub const NATIVE_ONLY: &str = "CONC010";
+/// A round of a parallel loop would leave the loop or start a task.
+pub const PARALLEL_ROUND: &str = "CONC022";
+/// Two rounds of a parallel loop would use the same place, and one of them changes it.
+pub const PARALLEL_CHANGE: &str = "CONC023";
 /// An async function where a call must not wait.
 pub const ASYNC_FUNCTION: &str = "FN063";
 /// Code that nests deeper than `checked::MAXIMUM_DEPTH`.
@@ -98,8 +104,9 @@ pub const UNQUALIFIED_METHOD: &str = "FN043";
 
 /// The file name already designates its export.
 pub const FILE_NAME_CONFLICT: &str = "MOD004";
-/// A page has no files, and cannot be a server.
-pub const UNAVAILABLE_ON_PAGE: &str = "MOD020";
+/// A page has no files, and cannot be a server. Only a native program shares its memory between
+/// threads.
+pub const MISSING_ON_TARGET: &str = "MOD020";
 /// A binding would hide the starting point of a module path.
 pub const RESERVED_NAMESPACE: &str = "MOD019";
 /// An inner declaration takes priority over a prelude name.

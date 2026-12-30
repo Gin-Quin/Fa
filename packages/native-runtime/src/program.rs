@@ -4,12 +4,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::MaybeUninit;
+use core::ops::Range;
 use core::ptr::{null, null_mut};
 use core::slice;
 
 use crate::arrays::Array;
+use crate::locks::Shared;
 use crate::memory::Blocks;
 use crate::text::join;
+use crate::threads::Fresh;
 use crate::{Global, output, stop};
 
 #[global_allocator]
@@ -48,7 +51,7 @@ extern "C" fn main(count: c_int, values: *const *const c_char) -> c_int {
 }
 
 /// What the system gave to `main`.
-static ARGUMENTS: Global<(usize, *const *const c_char)> = Global::new((0, null()));
+static ARGUMENTS: Shared<(usize, *const *const c_char)> = Shared::new((0, null()));
 
 /// The arguments after the name of the program, as they are.
 fn arguments() -> impl Iterator<Item = &'static CStr> {
@@ -91,17 +94,24 @@ unsafe fn limit_memory() {
 	}
 }
 
-/// The addresses that the stack of the program can reach, from the lowest.
-static STACK: Global<(usize, usize)> = Global::new((0, 0));
+/// The addresses that the stack of the thread can reach.
+static STACK: Global<Option<Range<usize>>> = Global::new();
 
 /// The handler needs a stack, and that of the program is full.
 const HANDLER_STACK: usize = 64 * 1024;
-static HANDLER_MEMORY: Global<[u8; HANDLER_STACK]> = Global::new([0; HANDLER_STACK]);
+static HANDLER_MEMORY: Global<HandlerMemory> = Global::new();
+
+struct HandlerMemory([u8; HANDLER_STACK]);
+
+impl Fresh for HandlerMemory {
+	const FRESH: Self = Self([0; HANDLER_STACK]);
+}
 
 /// A frame can cross the guard page by as much as this before it touches the memory below.
 const BEYOND_THE_GUARD: usize = 1 << 20;
 
-unsafe fn report_stack_overflows() {
+/// Each thread calls it once, from its first function.
+pub(crate) unsafe fn report_stack_overflows() {
 	let local = 0u8;
 	let top = &raw const *core::hint::black_box(&local) as usize;
 	// SAFETY: the structures are those of the C library, filled before their use.
@@ -112,31 +122,31 @@ unsafe fn report_stack_overflows() {
 		}
 		let size = usize::try_from(limit.assume_init().rlim_cur).unwrap_or(usize::MAX);
 		STACK.with(|stack| {
-			*stack = (
-				top.saturating_sub(size).saturating_sub(BEYOND_THE_GUARD),
-				top,
-			);
+			*stack = Some(top.saturating_sub(size).saturating_sub(BEYOND_THE_GUARD)..top);
 		});
 		let handler_stack = libc::stack_t {
-			ss_sp: HANDLER_MEMORY.with(|memory| memory.as_mut_ptr().cast()),
+			ss_sp: HANDLER_MEMORY.with(|memory| memory.0.as_mut_ptr().cast()),
 			ss_flags: 0,
 			ss_size: HANDLER_STACK,
 		};
 		libc::sigaltstack(&handler_stack, null_mut());
 		let mut action = MaybeUninit::<libc::sigaction>::zeroed().assume_init();
 		action.sa_sigaction = on_segmentation_fault as *const () as usize;
-		action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK | libc::SA_RESETHAND;
+		action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
 		libc::sigaction(libc::SIGSEGV, &action, null_mut());
 	}
 }
 
-/// Returning from the handler repeats the access, which then ends the process as usual.
+/// Returning from the handler repeats the access. After another failure, it ends the process as
+/// usual.
 extern "C" fn on_segmentation_fault(_: c_int, info: *mut libc::siginfo_t, _: *mut c_void) {
 	// SAFETY: the system describes the access that failed.
 	let address = unsafe { (*info).si_addr() } as usize;
-	if STACK.with(|&mut (lowest, top)| (lowest..top).contains(&address)) {
+	if STACK.with(|stack| (stack.as_ref()).is_some_and(|stack| stack.contains(&address))) {
 		stop::stack_overflow();
 	}
+	// SAFETY: a plain call of the system.
+	unsafe { libc::signal(libc::SIGSEGV, libc::SIG_DFL) };
 }
 
 #[cfg(feature = "checked")]

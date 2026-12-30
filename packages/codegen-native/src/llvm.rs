@@ -91,6 +91,14 @@ pub struct Code {
 }
 
 impl Code {
+	/// Another function, which can use the names of this one for the same things.
+	pub fn beside(&self) -> Self {
+		Self {
+			names: self.names,
+			..Self::default()
+		}
+	}
+
 	/// A name that no local of the source can have.
 	fn fresh(&mut self) -> usize {
 		self.names += 1;
@@ -117,13 +125,14 @@ impl Code {
 	/// A slot of the frame, which holds anything until the first write.
 	pub fn slot(&mut self, name: &str, value_type: &str, alignment: u64) -> Word {
 		let slot = Word::pointer(quoted("%", name));
-		writeln!(
-			self.slots,
-			"\t{} = alloca {value_type}, align {alignment}",
-			slot.name
-		)
-		.expect("text grows");
+		self.reserve(&slot, value_type, alignment);
 		slot
+	}
+
+	/// Makes a slot under a name that the function does not have yet.
+	pub fn reserve(&mut self, slot: &Word, value_type: &str, alignment: u64) {
+		let slot = format!("{} = alloca {value_type}, align {alignment}", slot.name);
+		writeln!(self.slots, "\t{slot}").expect("text grows");
 	}
 
 	/// A slot for an address, which stays out of the frame of a coroutine.

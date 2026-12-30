@@ -1,0 +1,53 @@
+-- target: native
+use { AtomicInteger } = std.concurrency
+
+type Failure = Errors { Bad = String }
+
+function attempt = (value: Integer, limit: Integer): Integer throws Failure => {
+	if value >= limit { throw Failure.Bad("round {value}") }
+	value
+}
+
+let rounds = AtomicInteger {}
+-- The error is that of the first round that fails, as in an ordinary loop: those before it all run.
+function run = (count: Integer, limit: Integer) throws Failure => {
+	for parallel i in 0..count {
+		let text = "{i}"
+		try attempt(i, limit)
+		if text.length > 0 { rounds.increment() }
+	}
+}
+for limit in [1, 700, 99999] {
+	rounds.store(0)
+	run(100000, limit) catch error => { console.log(error) }
+	console.log(rounds.load() >= limit)
+}
+run(1000, 1000) catch _error => { console.log("never") }
+
+-- A handler inside a round keeps the error there.
+mutable caught = [0, 0, 0, 0]
+for parallel item, i in caught {
+	item = attempt(i, 2) catch _error => -1
+}
+console.log(caught)
+
+function inner = (rows: Array<Array<Integer>>) throws Failure => {
+	for parallel row in rows {
+		for value in row { try attempt(value, 5) }
+	}
+}
+inner([[1, 2], [3, 9, 8], [7]]) catch error => { console.log(error) }
+
+function everything = (first: Integer, last: Integer) throws Failure => {
+	for parallel i in first..=last { throw Failure.Bad("round {i}") }
+}
+everything(-9223372036854775808, 9223372036854775807) catch error => { console.log(error) }
+-- prints: Failure.Bad("round 1")
+-- prints: true
+-- prints: Failure.Bad("round 700")
+-- prints: true
+-- prints: Failure.Bad("round 99999")
+-- prints: true
+-- prints: [0, 1, -1, -1]
+-- prints: Failure.Bad("round 9")
+-- prints: Failure.Bad("round -9223372036854775808")

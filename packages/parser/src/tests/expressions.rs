@@ -220,6 +220,10 @@ fn parallel_for_loop() {
 		"for parallel(threads = 2) number in numbers { continue }",
 		"for parallel(threads = 2) number in numbers {\n\tcontinue\n}",
 	);
+	assert_statement(
+		"for parallel (key, value) in ages { continue }",
+		"for parallel (key, value) in ages {\n\tcontinue\n}",
+	);
 }
 
 #[test]

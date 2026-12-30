@@ -95,7 +95,7 @@ fn check_execution(
 		return Err("the program announces an error and compiles".to_string());
 	}
 
-	if program.is_whole() {
+	if program.is_whole() && !expected.needs_threads {
 		let mut output = Vec::new();
 		let mut errors = Vec::new();
 		let exit = interpret(program, &mut output, &mut errors);

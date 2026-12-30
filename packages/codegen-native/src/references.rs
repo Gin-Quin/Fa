@@ -52,6 +52,12 @@ impl<'a> Body<'_, 'a> {
 		}
 	}
 
+	/// The slots of a reference: that of the address, and that of a view.
+	pub fn reference_slots(&self, local: LocalId) -> Option<(Word, Option<Word>)> {
+		let reference = self.references.get(&local)?;
+		Some((reference.address.clone(), reference.view.clone()))
+	}
+
 	/// The type of what stands in a place.
 	pub fn stored_type(&self, place: &Place) -> &'a Type {
 		match self.references.get(&place.local) {

@@ -545,7 +545,25 @@ impl Printer<'_> {
 			Statement::Read(path) => write!(output, "read({})", self.source(path)),
 			Statement::Change(path) => write!(output, "change({})", self.source(path)),
 			Statement::If { condition, .. } => write!(output, "if {} {{", self.operand(condition)),
-			Statement::Loop { label, .. } => write!(output, "loop @{} {{", label.0),
+			Statement::Loop {
+				label, parallel, ..
+			} => {
+				write!(output, "loop @{} ", label.0)?;
+				if let Some(parallel) = parallel {
+					let [counter, end] = [parallel.counter, parallel.end].map(|id| self.name(id));
+					let to = if parallel.is_inclusive {
+						"through"
+					} else {
+						"to"
+					};
+					write!(output, "parallel({counter} {to} {end}")?;
+					if let Some(threads) = parallel.threads {
+						write!(output, ", {}", self.name(threads))?;
+					}
+					output.write_str(") ")?;
+				}
+				output.write_str("{")
+			}
 			Statement::Break(label) => write!(output, "break @{}", label.0),
 			Statement::Continue(label) => write!(output, "continue @{}", label.0),
 			Statement::Return(None) => output.write_str("return"),

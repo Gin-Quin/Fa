@@ -6,7 +6,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 use core::cmp::Ordering;
-use core::ptr::null_mut;
+use core::ptr::{null, null_mut};
 use core::slice;
 
 use fa_operations::integers::Integer;
@@ -18,12 +18,17 @@ use crate::memory::shared;
 use crate::stop;
 use crate::tasks::{self, OBSERVERS, Observers, Task};
 use crate::text::{Text, bytes, fa_text_copy, fa_text_release};
+use crate::threads::{Fresh, are_running};
 
 /// The place of a source holds the address of its node, or null while nobody needs one.
 pub type Source = observers::Source<Step, Code>;
 pub type Observer = observers::Observer<Step, Code>;
 
-static GRAPH: Global<Graph<Step, Code>> = Global::new(Graph::EMPTY);
+impl Fresh for Graph<Step, Code> {
+	const FRESH: Self = Self::EMPTY;
+}
+
+static GRAPH: Global<Graph<Step, Code>> = Global::new();
 
 /// A step of a path as generated code writes it.
 #[repr(C)]
@@ -209,6 +214,7 @@ fn end(observer: &Observer) {
 const FOR_TASKS: Observers = Observers {
 	run_pending,
 	keep_task,
+	is_observing: || GRAPH.with(|graph| graph.observing().is_some()),
 	ignore_reads: || GRAPH.with(|graph| graph.begin(None)),
 	resume_reads: || {
 		GRAPH.with(|graph| graph.finish(false));
@@ -280,10 +286,13 @@ unsafe fn path<'a>(steps: *const GivenStep, count: usize) -> impl Iterator<Item 
 /// Makes the node of a source before another place shares it.
 #[unsafe(no_mangle)]
 pub extern "C" fn fa_source_open(place: &mut *const Source) {
-	node(place);
+	if !are_running() {
+		node(place);
+	}
 }
 
-/// Another handle: that of the source at the end of a path.
+/// Another handle: that of the source at the end of a path. Null while several threads run, since
+/// nothing observes a value then.
 ///
 /// # Safety
 /// `steps` holds `count` steps.
@@ -293,12 +302,15 @@ pub unsafe extern "C" fn fa_source_part(
 	steps: *const GivenStep,
 	count: usize,
 ) -> *const Source {
+	if are_running() {
+		return null();
+	}
 	// SAFETY: the caller lends the path.
 	let steps = unsafe { path(steps, count) };
 	Rc::into_raw(steps.fold(node(place), |source, step| source.part(step)))
 }
 
-/// A handle on what stands for a part of one of these places.
+/// A handle on what stands for a part of one of these places. Null in the same case.
 ///
 /// # Safety
 /// `places` holds `count` addresses, each one that of the place of a source or null.
@@ -307,6 +319,9 @@ pub unsafe extern "C" fn fa_source_among(
 	places: *const *mut *const Source,
 	count: usize,
 ) -> *const Source {
+	if are_running() {
+		return null();
+	}
 	// SAFETY: the caller lends the addresses.
 	let places = unsafe { slice::from_raw_parts(places, count) }.iter();
 	// SAFETY: nothing else uses a place while its node is made. Two addresses can be the same.
@@ -460,7 +475,6 @@ pub(crate) fn forget() {
 
 #[cfg(test)]
 mod tests {
-	use core::ptr::null;
 
 	use super::*;
 	use crate::text::join;

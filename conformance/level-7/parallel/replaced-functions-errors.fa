@@ -1,0 +1,57 @@
+-- target: native
+-- A round calls a function that another one replaced: any function of its type counts.
+mutable a: Array<Integer> = [1, 2, 3]
+function zero = (_index: Integer): Integer => 0
+function before = (index: Integer): Integer => a.get(index - 1) ?? 0
+function once = (run: () => Void) => run()
+
+function assigned = (read: (Integer) => Integer) mutates a => {
+	mutable chosen = read
+	if a.length > 2 { chosen = before }
+	for parallel item, index in a { item = chosen(index) } -- error: CONC023
+}
+assigned(zero)
+
+function captured = () mutates a => {
+	mutable chosen: (Integer) => Integer = zero
+	function call = (index: Integer): Integer => chosen(index)
+	once(() => { chosen = before })
+	for parallel item, index in a { item = chosen(index) } -- error: CONC023
+	for parallel item, index in a { item = call(index) } -- error: CONC023
+}
+captured()
+
+type Filler = { fill: (read: (Integer) => Integer) => Void mutates a }
+let filler: Filler = {
+	fill = (read) => {
+		for parallel item, index in a { item = read(index) }
+	}
+}
+function relay = (filler: Filler, read: (Integer) => Integer) mutates a => {
+	filler.fill(read)
+}
+relay(filler, before) -- error: CONC023
+relay(filler, zero)
+
+state followed: Array<Integer> = [1, 2]
+type Raiser = { raise: (numbers: Array<Integer>) => Void mutates numbers }
+let raiser: Raiser = {
+	raise = (numbers) => {
+		for parallel number in numbers { number += 1 }
+	}
+}
+watch { console.log(followed) }
+raiser.raise(followed) -- error: CONC023
+
+mutable items = [0, 0, 0]
+for parallel i in 0..2 {
+	mutable own = i
+	mutable use other = own
+	other += 1
+	items[own] = 1 -- error: CONC023
+}
+for parallel i in 0..2 {
+	mutable own = i
+	once(() => { own = 0 })
+	if 0 <= own < items.length { items[own] = 1 } -- error: CONC023
+}

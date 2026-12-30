@@ -552,7 +552,7 @@ impl<'program> Translator<'program> {
 				then_block: self.block(then_block),
 				else_block: self.block(else_block),
 			},
-			Statement::Loop { label, body } => {
+			Statement::Loop { label, body, .. } => {
 				self.loops = true;
 				tree::Statement::While {
 					label: *label,

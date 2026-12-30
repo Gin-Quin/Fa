@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use fa_ir::{FunctionId, LocalId, ModuleId, Operand, Place, Reference, Statement, Value};
 
-use super::super::{flow::Point, value};
+use super::super::{flow::Point, notes::Site, value};
 use super::code::{Closure, Code, Root, Spot, handles};
 use super::derived::Derivations;
 use super::uses::Act;
@@ -26,6 +26,8 @@ pub(super) struct Walk<'a, 'ir> {
 	pub code: &'a Code<'ir>,
 	pub codes: &'a [Code<'ir>],
 	derivations: &'a Derivations,
+	/// The source of each statement, when this build read it.
+	pub sites: Option<&'a [Site]>,
 	pub summaries: &'a [Summary],
 	pub summary: Summary,
 	pub refusals: Vec<Refusal>,
@@ -37,6 +39,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 	/// What the function does with handles, and its errors.
 	pub fn run(
 		(codes, derivations): (&'a [Code<'ir>], &'a Derivations),
+		sites: Option<&'a [Site]>,
 		function: usize,
 		summaries: &'a [Summary],
 	) -> (Summary, Vec<Refusal>) {
@@ -45,6 +48,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 			code,
 			codes,
 			derivations,
+			sites,
 			summaries,
 			summary: Summary::default(),
 			refusals: Vec::new(),
@@ -53,6 +57,7 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 		walk.find_changes();
 		walk.find_reads();
 		walk.started_callbacks();
+		walk.check_rounds();
 		if !code.has_handles() && !walk.receives_handles() {
 			return (walk.summary, walk.refusals);
 		}
@@ -92,9 +97,9 @@ impl<'a, 'ir> Walk<'a, 'ir> {
 					});
 				}
 				if is_module || self.code.is_changeable(spot.root) {
-					self.summary.changes.insert(spot.clone());
+					self.summary.changes.insert(spot.clone().seen_outside());
 					if act == Act::ChangeCopy {
-						self.summary.copies.insert(spot.clone());
+						self.summary.copies.insert(spot.clone().seen_outside());
 					}
 				}
 				self.changes.push((spot, point));

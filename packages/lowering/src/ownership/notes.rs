@@ -29,6 +29,8 @@ pub(crate) struct Site {
 	pub(super) replaced: Option<Type>,
 	pub(super) put: Option<Type>,
 	pub(super) omitted: Vec<(fa_ir::Place, Type, Type)>,
+	/// The type of the called value says that the function only changes its arguments.
+	pub(super) changes_arguments: bool,
 }
 
 impl Site {
@@ -104,9 +106,15 @@ impl Site {
 			Start(call) => Self::at(call, types).inputs,
 			_ => Vec::new(),
 		};
+		let changes_arguments = match &value.kind {
+			IndirectCall { callee, .. } => matches!(callee.value_type, Type::Function(id)
+				if !types.function(id).changes_outside()),
+			_ => false,
+		};
 		Self {
 			source: Some(value.into()),
 			inputs,
+			changes_arguments,
 			..Self::default()
 		}
 	}

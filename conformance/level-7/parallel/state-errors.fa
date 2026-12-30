@@ -1,0 +1,40 @@
+-- target: native
+type Shape = { state size: Integer, name: String }
+
+mutable shapes: Array<Shape> = [{ size = 1, name = "a" }, { size = 2, name = "b" }]
+state counts = [1, 2, 3]
+derived total = counts.length
+
+function grow = (shape: Shape) mutates shape.size => { shape.size += 1 }
+function rename = (shape: Shape) mutates shape.name => { shape.name = "c" }
+function bump = (items: Array<Integer>) mutates items => {
+	for parallel item in items { item += 1 }
+}
+function twice = (items: Array<Integer>) mutates items => {
+	bump(items)
+	bump(items)
+}
+function own = () mutates counts => {
+	for parallel count in counts { count += 1 } -- error: CONC023
+}
+
+for parallel shape in shapes { shape.size += 1 } -- error: CONC023
+for parallel shape in shapes { grow(shape) } -- error: CONC023
+for parallel shape in shapes { shape = { size = 1, name = "b" } } -- error: CONC023
+for parallel count in counts { count += 1 } -- error: CONC023
+own()
+twice(counts) -- error: CONC023
+-- The other fields and the other collections are free, and a round can read a `state` value.
+for parallel shape in shapes { rename(shape) }
+mutable plain = [1, 2]
+twice(plain)
+for parallel i in 0..2 { assert counts.length > i }
+
+function wait = () => { assert plain.length > 0 }
+function begin = () => { start wait() }
+for parallel _i in 0..2 { console.log(total) } -- error: CONC022
+for parallel _i in 0..2 { begin() } -- error: CONC022
+std.parallel.map([1], (n) => { -- error: CONC022
+	begin()
+	n
+})

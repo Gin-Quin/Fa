@@ -1,0 +1,17 @@
+-- target: native
+type Counter = { count: Integer }
+function use1 = (items: Array<Integer>) requires counter: Counter mutates counter.count => {
+	for parallel item in items { counter.count += item } -- error: CONC023
+}
+function use2 = () requires counter: Counter mutates counter.count => { counter.count += 1 }
+function use3 = (items: Array<Integer>) requires counter: Counter mutates counter.count => {
+	for parallel _item in items { use2() } -- error: CONC023
+}
+function use4 = (items: Array<Integer>) requires counter: Counter => {
+	for parallel item in items { assert counter.count < item }
+}
+mutable place: Counter = { count = 1 }
+provide Counter = place
+use1([1])
+use3([1])
+use4([3])

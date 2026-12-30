@@ -240,9 +240,7 @@ impl<'tree> Checker<'tree> {
 					self.top_level_values
 						.extend(syntax::binding_names(self.tree, pattern));
 				}
-				View::Declaration { name, .. }
-				| View::Use { name, .. }
-				| View::Later(_, Some(name)) => {
+				View::Declaration { name, .. } | View::Use { name, .. } => {
 					self.top_level_values.push(name);
 				}
 				_ => {}
@@ -1766,10 +1764,6 @@ impl<'tree> Checker<'tree> {
 			}
 			View::Access(operands) => self.builtin(body, operands, span),
 			View::Invalid => None,
-			View::Later(later, _) => {
-				self.later(later, span);
-				None
-			}
 			_ => {
 				self.error(
 					codes::NOT_CALLABLE,

@@ -24,6 +24,8 @@ pub enum Target {
 pub struct Expectations {
 	/// The only target of the program, when another one gives another result.
 	pub target: Option<Target>,
+	/// Whether some rounds of a parallel loop wait for others. The interpreter runs them in order.
+	pub needs_threads: bool,
 	/// The lines of standard output, in order.
 	pub prints: Vec<String>,
 	/// The exit status: 0 when the program announces none.
@@ -88,6 +90,10 @@ fn record(expectations: &mut Expectations, comment: &str, line: usize) -> Result
 				_ => return Err(format!("line {line}: unknown target `{value}`")),
 			});
 		}
+		"needs" => match value.trim() {
+			"threads" => expectations.needs_threads = true,
+			_ => return Err(format!("line {line}: unknown need `{value}`")),
+		},
 		"prints" => expectations.prints.push(value.to_string()),
 		"stderr" => expectations.stderr.push(value.to_string()),
 		"exit" => {

@@ -25,8 +25,13 @@ impl Visit<'_> {
 					found(*local, false);
 				}
 				Statement::For {
-					local, code_point, ..
+					local,
+					code_point,
+					parallel,
+					..
 				} => {
+					let threads = parallel.and_then(|parallel| parallel.threads);
+					threads.iter().for_each(|&local| found(local, false));
 					found(*local, true);
 					code_point.iter().for_each(|&local| found(local, true));
 				}

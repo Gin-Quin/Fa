@@ -31,6 +31,8 @@ pub(crate) const DISPLAY_MANAGER: &str = "ui/Element.display";
 
 /// The parts of the standard library that need a system.
 const WITHOUT_PAGE: &[&str] = &["fs/File.fa", "fs/Directory.fa", "http/Server.fa"];
+/// The part that needs several threads with the same memory.
+const ONLY_NATIVE: &str = "parallel/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Symbol {
@@ -42,7 +44,7 @@ enum Symbol {
 	/// The function `std.time.sleep`.
 	Sleep,
 	/// A file of the library that needs what a page does not have, by its position in the codebase.
-	OnPage(usize),
+	Missing(usize),
 	/// A recognized declaration whose feature is unavailable in this compiler.
 	Refused,
 	/// A name of the code around a constant: only its type is known, once it is declared.
@@ -115,7 +117,7 @@ pub struct Modules<'tree> {
 	/// The `@if` and `@for` around declarations that wait for their constant: the scope that receives
 	/// the declarations, the place in the source, and whether only declarations belong there.
 	pub(crate) pending: VecDeque<(usize, usize, bool)>,
-	is_page: bool,
+	target: Target,
 	/// A loop may enter a lexical scope repeatedly during checking. Each
 	/// specialization of its enclosing function needs its own declarations.
 	blocks: HashMap<(Option<usize>, usize, u64), usize>,
@@ -177,7 +179,7 @@ impl<'tree> Modules<'tree> {
 			resolved_aliases: HashSet::default(),
 			aliases: Vec::new(),
 			pending: VecDeque::new(),
-			is_page: target == Target::Web,
+			target,
 			blocks: HashMap::default(),
 			uses: RefCell::default(),
 			crossed: RefCell::default(),
@@ -328,7 +330,7 @@ impl<'tree> Modules<'tree> {
 
 	fn entry_symbol(&self, entry: Entry) -> Option<Symbol> {
 		match entry {
-			Entry::File(file) if self.is_refused_on_page(file) => Some(Symbol::OnPage(file)),
+			Entry::File(file) if self.is_missing(file) => Some(Symbol::Missing(file)),
 			Entry::File(file) => {
 				let index = self.needed(file)?;
 				self.exports[index].map(Symbol::Declaration)
@@ -340,9 +342,15 @@ impl<'tree> Modules<'tree> {
 		}
 	}
 
-	fn is_refused_on_page(&self, file: usize) -> bool {
-		let path = &self.codebase.files[file].path;
-		self.is_page && self.codebase.is_standard(file) && WITHOUT_PAGE.contains(&path.as_str())
+	/// Whether the target lacks this file of the standard library.
+	fn is_missing(&self, file: usize) -> bool {
+		let path = self.codebase.files[file].path.as_str();
+		let is_missing = match self.target {
+			Target::Native => false,
+			Target::Bun => path.starts_with(ONLY_NATIVE),
+			Target::Web => path.starts_with(ONLY_NATIVE) || WITHOUT_PAGE.contains(&path),
+		};
+		is_missing && self.codebase.is_standard(file)
 	}
 
 	/// The name of a renderer that this file can give, and the folder of its files.
@@ -834,13 +842,6 @@ impl<'tree> Checker<'tree> {
 					self.register_reference(index, vec![name], module);
 					continue;
 				}
-				View::Later(feature, name) if module => {
-					self.later(feature, self.span(index));
-					if let Some(name) = name {
-						self.bind_declaration(name);
-					}
-					continue;
-				}
 				View::Destructuring { kind, pattern, .. }
 					if let Some(kind) = destructuring::declaration_kind(kind) =>
 				{
@@ -871,8 +872,7 @@ impl<'tree> Checker<'tree> {
 				}
 				View::Function { name, .. }
 				| View::TypeDeclaration { name, .. }
-				| View::Declaration { name, .. }
-				| View::Later(_, Some(name)) => name,
+				| View::Declaration { name, .. } => name,
 				_ => {
 					if module {
 						self.error(
@@ -924,8 +924,7 @@ impl<'tree> Checker<'tree> {
 			| View::Declaration { .. }
 			| View::Destructuring { .. }
 			| View::Static { .. }
-			| View::Use { .. }
-			| View::Later(_, Some(_)) => (
+			| View::Use { .. } => (
 				codes::REPEATED_DECLARATION,
 				"An `@for` of a file would declare this name once for each item: only `watch` blocks and tests can repeat",
 			),

@@ -1,0 +1,20 @@
+use { inParts } = std.parallel
+
+---
+Combines the items two by two, then with `initial`. Several threads do it, each one with items that
+follow each other. So the grouping has to change nothing, as for an addition or a maximum.
+---
+export function = <Item, Failure>(
+	items: Array<Item>
+	combine: (left: Item, right: Item) throws Failure => Item
+	initial: Item
+): Item throws Failure => {
+	let totals = try inParts<Item, Item, Failure>(items, (part) => {
+		mutable total: Array<Item> = []
+		for item in part {
+			total = [if total.length > 0 { try combine(total[0], item) } else { copy item }]
+		}
+		total
+	})
+	try totals.reduce(combine, initial)
+}

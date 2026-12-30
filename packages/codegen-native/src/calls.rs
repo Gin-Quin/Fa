@@ -33,6 +33,8 @@ pub enum Ending<'a> {
 	DestroyChildren(Word),
 	/// Runs the pending blocks and waits for the detached tasks.
 	Drain,
+	/// Lets the other threads have the contents of a shared value.
+	LeaveContents(Word),
 }
 
 /// What a parameter asks of an argument.
@@ -279,6 +281,11 @@ impl<'a> Body<'_, 'a> {
 				self.drain();
 				Ok(())
 			}
+			Ending::LeaveContents(hold) => {
+				let hold = std::slice::from_ref(hold);
+				self.writer.call(&runtime::LEAVE_CONTENTS, hold);
+				Ok(())
+			}
 			_ => self.writer.end_loan(ending),
 		}
 	}
@@ -390,9 +397,10 @@ impl Writer<'_, '_> {
 				self.release_lent(to, from, slot)
 			}
 			Ending::Gathered(gathered) => self.end_gathered(gathered),
-			Ending::Destroy(..) | Ending::DestroyChildren(_) | Ending::Drain => {
-				unreachable!("only a body destroys")
-			}
+			Ending::Destroy(..)
+			| Ending::DestroyChildren(_)
+			| Ending::Drain
+			| Ending::LeaveContents(_) => unreachable!("only the end of a block"),
 		}
 	}
 }

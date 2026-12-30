@@ -104,6 +104,7 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		span: SourceSpan,
 	) -> Option<(Statement, Effects)> {
+		self.stays_in_round(body, "`watch`", span)?;
 		let value = self.watch(body, index, span, false)?;
 		let local = body.temporary(span, value.value_type())?;
 		Some(initialize(self, body, local, value, None))

@@ -142,6 +142,8 @@ impl<'tree> Checker<'tree> {
 	) -> Option<Value> {
 		let span = index.span();
 		match bounds.proof() {
+			// The next rounds of a loop can find another length.
+			Proof::Never if self.loops.is_rehearsal() => return self.normalized(length, index),
 			Proof::Never => {
 				let message = match length.constant() {
 					Some(n) => format!("The index is out of bounds for a length of {n}"),

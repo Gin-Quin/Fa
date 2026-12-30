@@ -94,7 +94,14 @@ pub(crate) fn tokenize_range(
 		}
 
 		tokens.push(token);
-		previous_kind = kind;
+		// a keyword after a dot is the name of a member, which ends an operand
+		let is_member = matches!(previous_kind, TokenKind::Dot | TokenKind::QuestionMarkDot)
+			&& source.as_bytes()[token_start].is_ascii_alphabetic();
+		previous_kind = if is_member {
+			TokenKind::Identifier
+		} else {
+			kind
+		};
 	}
 
 	tokens.push(Token::new(TokenKind::End, end, end));

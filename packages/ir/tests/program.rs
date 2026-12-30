@@ -252,6 +252,7 @@ fn the_first_block_beyond_512_nested_loops_is_rejected_at_its_opening_brace() {
 	*body = Block {
 		statements: vec![Statement::Loop {
 			label: Label(512),
+			parallel: None,
 			body: std::mem::take(body),
 		}],
 	};

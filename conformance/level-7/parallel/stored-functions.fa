@@ -1,0 +1,26 @@
+-- target: native
+-- The type of a function that a value holds says that it changes nothing outside.
+mutable total = 0
+function each = (numbers: Array<Integer>, run: (Integer) => Void) => {
+	for number in numbers { run(number) }
+}
+each([1, 2], (number) => { total += number })
+type Adder = { put: (number: Integer) => Void mutates total }
+let adder: Adder = { put = (number) => { total += number } }
+adder.put(3)
+
+type Sink = { put: (number: Integer) => Void }
+type Setter = { set: (row: Array<Integer>, number: Integer) => Void mutates row }
+let sink: Sink = { put = (number) => { if number > 100 { console.log(number) } } }
+let setter: Setter = { set = (row, number) => { row.push(number) } }
+mutable rows = [[1], [2], [3]]
+for parallel row, i in rows {
+	sink.put(i)
+	setter.set(row, i)
+	for parallel j in 0..2 {
+		let k = j
+		if k < row.length { row[k] += total }
+	}
+}
+console.log(rows)
+-- prints: [[7, 6], [8, 7], [9, 8]]

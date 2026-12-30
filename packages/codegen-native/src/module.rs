@@ -23,6 +23,7 @@ pub struct Module<'a> {
 	pub program: &'a Program,
 	/// The file whose functions this unit contains. Without a file, it contains all of them.
 	file: Option<&'a str>,
+	pub has_threads: bool,
 	/// Each constant once, by its definition.
 	constants: HashMap<String, Word>,
 	/// The module values, the constants and their places, then the functions, as they are written.
@@ -37,14 +38,17 @@ pub struct Module<'a> {
 	callbacks: HashSet<FunctionId>,
 	/// The number of places of constants.
 	static_places: usize,
+	/// The number of functions that run the rounds of a loop.
+	loops: usize,
 	has_coroutines: bool,
 }
 
 impl<'a> Module<'a> {
-	pub fn new(program: &'a Program, file: Option<&'a str>) -> Self {
+	pub fn new(program: &'a Program, file: Option<&'a str>, has_threads: bool) -> Self {
 		Self {
 			program,
 			file,
+			has_threads,
 			constants: HashMap::new(),
 			globals: String::new(),
 			functions: String::new(),
@@ -53,6 +57,7 @@ impl<'a> Module<'a> {
 			module_values: HashSet::new(),
 			callbacks: HashSet::new(),
 			static_places: 0,
+			loops: 0,
 			has_coroutines: false,
 		}
 	}
@@ -109,6 +114,12 @@ impl<'a> Module<'a> {
 		address
 	}
 
+	/// The address of a new function that runs the rounds of a loop.
+	pub fn rounds(&mut self) -> Word {
+		self.loops += 1;
+		Word::pointer(format_args!("@rounds.{}", self.loops))
+	}
+
 	fn add_place(&mut self, address: &Word, linkage: &str, value_type: &Type) {
 		let (text, alignment) = (stored(value_type), Layout::of(value_type).alignment);
 		let definition = format!("global {text} zeroinitializer, align {alignment}");
@@ -145,6 +156,14 @@ impl<'a> Module<'a> {
 		.expect("text grows");
 		self.constants.insert(definition, address.clone());
 		address
+	}
+
+	/// A function value that captured nothing. Several threads can read it.
+	pub fn function_value(&mut self, code: &Word) -> Word {
+		self.constant(format!(
+			"{{ ptr, ptr }} {{ ptr {}, ptr null }}, align 8",
+			code.name
+		))
 	}
 
 	/// The bytes of a text that only the runtime reads, such as the name of a file.

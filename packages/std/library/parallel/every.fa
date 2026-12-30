@@ -1,0 +1,11 @@
+use { some } = std.parallel
+
+---
+Whether `test` accepts every item. Several threads call it, also on items after the first refused one.
+---
+export function = <Item, Failure>(
+	items: Array<Item>
+	test: (item: Item) throws Failure => Boolean
+): Boolean throws Failure => {
+	not (try some(items, (item) => not (try test(item))))
+}

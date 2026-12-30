@@ -61,6 +61,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		wants: Wants,
 	) -> Option<Value> {
+		self.stays_in_round(body, "`start`", span)?;
 		let operand = syntax::ungrouped(self.tree, operand);
 		let is_detached = wants == Wants::Discard;
 		let instance = body.lookup(INSTANCE).filter(|_| is_detached);

@@ -111,8 +111,13 @@ impl<'tree> Checker<'tree> {
 		if !value.effects.completes {
 			return Some(Source::Leaves(Box::new(value)));
 		}
-		if value.side.is_some() {
-			return self.chain_count(body, source, Chain::linked(value));
+		if let Some(many) = &value.side {
+			let is_list = many.is_list();
+			let chain = Chain::linked(value);
+			return match is_list && chain.source.effects.completes {
+				true => self.collection_count(body, source, chain),
+				false => self.chain_count(body, source, chain),
+			};
 		}
 		match value.value_type() {
 			other if self.is_range(other) => self.stored_count(body, source, value),

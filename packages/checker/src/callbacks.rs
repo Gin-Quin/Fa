@@ -256,7 +256,7 @@ impl<'tree> Checker<'tree> {
 		arguments: &[usize],
 		span: SourceSpan,
 	) -> Option<Value> {
-		let ty = self.inferred_type(chain.collection_type(), chain.source.span())?;
+		let ty = self.inferred_type(chain.collection_type, chain.source.span())?;
 		let (callback, seed, seed_first) = if method == Traversal::Reduce {
 			let ordered = self.builtin_arguments(
 				"reduce",

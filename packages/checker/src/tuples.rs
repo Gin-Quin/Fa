@@ -123,9 +123,28 @@ impl<'tree> Checker<'tree> {
 		index: usize,
 		span: SourceSpan,
 	) -> Option<Value> {
-		let value = self.value(body, target, Wants::Operand)?;
+		let outside = self.reads_side.replace(self.span(target));
+		let value = self.value(body, target, Wants::Operand);
+		self.reads_side = outside;
+		let mut value = value?;
 		self.check_borrowed_input(body, &value);
-		self.item_of(body, value, index, span, false)
+		let Some(many) = value.side.take_if(|many| many.is_list()) else {
+			self.no_side(&value)?;
+			return self.item_of(body, value, index, span, false);
+		};
+		if syntax::range(self.tree, index).is_none() && body.cover.is_none() {
+			let message = "`[]` can fail with `IndexError`: use `get`, `try` or `catch`";
+			self.error(codes::UNHANDLED_ERROR, message, span);
+			return None;
+		}
+		let slot = self.item_of(body, value, index, span, false)?;
+		if matches!(slot.value_type(), Type::Array(_)) {
+			let message = "A range does not select the elements of a side: use `filter`, which receives their index too";
+			self.error(codes::TYPE_MISMATCH, message, span);
+			return None;
+		}
+		let item = self.types.collection_item(many.items.value_type())?;
+		Some(many.items.clone().indexed(None, slot, item, span))
 	}
 
 	/// A tuple position, an array item or a UTF-16 code unit.

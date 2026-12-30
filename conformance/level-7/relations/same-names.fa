@@ -1,0 +1,45 @@
+-- The links of a relation belong to a declaration, even when others have the same names.
+type Model = {
+	nodes: GrowingPool<Node> = []
+	items: Pool<Item> = []
+	roads: Pool<Road.Item> = []
+	paths: Pool<Path.Item> = []
+	type Node = { value: Integer, itemsOf: Pool<items->node> }
+	type Item = { node: (Node in nodes)? }
+	type Road = { type Item = { node: (Node in nodes)? } }
+	type Path = { type Item = { node: (Node in nodes)? } }
+}
+mutable model: Model = {}
+use one = model.nodes.add({ value = 1 })
+use two = model.nodes.add({ value = 2 })
+use item = model.items.add({ node = one })
+use road = model.roads.add({ node = two })
+use path = model.paths.add({ node = one })
+console.log(
+	item.node?.value
+	road.node?.value
+	path.node?.value
+	one.itemsOf.size
+	two.itemsOf.size
+)
+
+-- A type can name its collection as the type around it does.
+type Outer = {
+	nodes: Pool<Node> = []
+	many: GrowingPool<Inner> = []
+	type Node = { value: Integer, next: (Node in nodes)?, previous: (nodes->next)? }
+	type Inner = {
+		nodes: GrowingPool<Node> = []
+		type Node = { value: Integer, next: (Node in nodes)? }
+	}
+}
+mutable outer: Outer = {}
+use a = outer.nodes.add({ value = 1 })
+use b = outer.nodes.add({ value = 2, next = a })
+use inner = outer.many.add({})
+use c = inner.nodes.add({ value = 3 })
+c.next = c
+outer.nodes.delete(a)
+console.log(b.next is none, c.next?.value)
+-- prints: 1 2 1 1 0
+-- prints: true 3

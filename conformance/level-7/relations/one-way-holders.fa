@@ -1,0 +1,54 @@
+-- The elements that hold a one-way side can leave their pool. The types can be generic.
+type World = {
+	kinds: GrowingPool<Kind> = []
+	units: Pool<Unit> = []
+	type Kind = { name: String }
+	type Unit = {
+		life: Integer
+		kind: (Kind in kinds)?
+		seen: Array<Kind in kinds>
+	}
+}
+mutable world: World = {}
+use elf = world.kinds.add({ name = "elf" })
+use orc = world.kinds.add({ name = "orc" })
+use one = world.units.add({ life = 1, kind = elf, seen = [orc, elf, orc] })
+console.log(one.kind?.name, one.seen.map((kind) => kind.name))
+world.units.delete(one)
+use two = world.units.add({ life = 2 })
+console.log(two.kind is none, two.seen.length)
+two.kind = orc
+world.units.deleteWhere((unit) => unit.kind?.name == "orc")
+console.log(world.units.size)
+
+type Chain<Item> = {
+	#nodes: GrowingPool<Node> = []
+	head: (Node in #nodes)?
+	type Node = {
+		value: Item
+		next: (Node in #nodes)?
+	}
+	function push = (
+		self
+		value: Item
+	): Node in self.#nodes mutates self.#nodes.size, self.#nodes[..].next, self.head => {
+		use node = self.#nodes.add({ value })
+		node.next = self.head
+		self.head = node
+		node
+	}
+}
+mutable chain: Chain<Integer> = {}
+use first = chain.push(7)
+chain.push(8)
+let independent = copy chain
+first.value = 9
+console.log(independent.head?.next?.value, chain.head?.next?.value)
+mutable words: Chain<String> = {}
+words.push("a")
+console.log(words.head?.value, words.head?.next is none)
+-- prints: elf ["orc", "elf", "orc"]
+-- prints: true 0
+-- prints: 0
+-- prints: 7 9
+-- prints: a true

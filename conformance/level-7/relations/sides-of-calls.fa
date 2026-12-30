@@ -1,0 +1,29 @@
+-- The element that a call gives has its links, wherever its owner is.
+type Town = {
+	people: Pool<Person> = []
+	type Person = {
+		name: String
+		friend: (Person in people)?
+		friendOf: Pool<people->friend>
+		friends: Pool<Person in people>
+		friendsOf: Pool<in people->friends>
+	}
+}
+type Person = Town.Person
+function named = (town: Town, name: String): Person in town.people mutates town.people.size => {
+	town.people.add({ name })
+}
+mutable towns: Array<Town> = [{}, {}]
+let names = ["Ana", "Bao"]
+for friend in named(towns[0], names[0]).friends { console.log(friend.name) }
+console.log(named(towns[1], names[1]).friend is none, named(towns[1], names[0]).friendOf.size)
+use ana = towns[0].people.find((person) => person.name == "Ana")
+if ana is not none {
+	use bao = towns[0].people.add({ name = "Bao", friend = ana })
+	bao.friends.add(ana)
+	ana.friends.add(bao)
+}
+for friend in towns[0].people.add({ name = "Cid" }).friends { console.log(friend.name) }
+console.log(towns[0].people.size, towns[1].people.size)
+-- prints: true 0
+-- prints: 3 2

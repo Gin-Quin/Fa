@@ -302,7 +302,7 @@ impl<'tree> Checker<'tree> {
 
 	/// Consume the nested types after a module or type name. A remaining
 	/// suffix can be an enumeration member, function, or ordinary field.
-	fn nested_path(
+	pub(crate) fn nested_path(
 		&self,
 		mut owner: usize,
 		operands: &[usize],

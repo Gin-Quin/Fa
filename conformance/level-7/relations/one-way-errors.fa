@@ -1,0 +1,57 @@
+-- A side needs no reverse side only when nothing removes its target.
+type Model = {
+	nodes: GrowingPool<Node> = []
+	some: GrowingPool<Label> = []
+	others: GrowingPool<Label> = []
+	things: Pool<Thing> = []
+	type Thing = {
+		next: (Thing in things)?    -- error: REL001
+		all: Array<Thing in things> -- error: REL001
+	}
+	type Label = {
+		text: String
+		node: (Node in nodes)? -- error: REL001
+	}
+	type Node = {
+		value: Integer
+		always: Node in nodes      -- error: REL002
+		loose: Pool<Node in nodes> -- error: REL001
+		ordered: Array<Node in nodes>
+		orderedOf: Pool<in nodes->ordered> -- error: REL007
+		children: Array<Node in nodes>
+	}
+	roots: Array<Node in nodes> -- error: REL007
+}
+mutable model: Model = {}
+use a = model.nodes.add({ value = 1 })
+let kept = a.children                              -- error: CL030
+a.children = [a]                                   -- error: E-DECL-3
+a.children.add(a)                                  -- error: E-OBJ-5
+a.children.sort()                                  -- error: E-OBJ-5
+a.children[0] = a                                  -- error: CL030
+console.log(a.children.size)                       -- error: E-OBJ-5
+console.log(a.children[0].value)                   -- error: E-ERR-3
+console.log(try a.children[0..1])                  -- error: E-TYPE-1
+for child in a.children { a.children.push(child) } -- error: E-LOOP-4
+use child = a.children.get(0)
+if child is not none {
+	model.nodes = []
+	console.log(child.value) -- error: REF001
+}
+function count = (node: Model.Node): Integer => node.children.length -- error: REL011
+console.log(count(a))                                                -- error: REF002
+
+-- Two pools hold the elements that have the side.
+type Graph = {
+	nodes: GrowingPool<Node> = []
+	others: Pool<Node> = []
+	type Node = { value: Integer, next: (Node in nodes)? } -- error: REL001
+}
+
+state labels: GrowingPool<Label> = []
+state notes: GrowingPool<Note> = []
+type Label = { text: String }
+type Note = {
+	title: String
+	label: (Label in labels)? -- error: REL001
+}

@@ -244,6 +244,40 @@ type Symmetric = {
 	}
 }
 
+-- A target that never disappears doesn't know its holders.
+type OneWay = {
+	targets: Links = []
+
+	function clear = (self) mutates self => self.targets = []
+	function targetOf = (self, holder: Slot): Link => linkAt(self.targets, holder)
+	function link = (self, holder: Slot, target: Link) mutates self => setLink(self.targets, holder, target)
+	function removeHolder = (self, holder: Slot) mutates self => setLink(self.targets, holder, -1)
+}
+
+-- The same with several targets, in order. One can be there twice.
+type OneWayList = {
+	targets: Lists = [[]]
+
+	function clear = (self) mutates self => self.targets = [[]]
+	function targetsAt = (self, holder: Slot): Slot => listAt(self.targets, holder)
+
+	function targetAt = (self, holder: Slot, index: Integer): Link => {
+		if index < 0 { -1 } else { itemAt(self.targets, holder, index) }
+	}
+
+	function includes = (self, holder: Slot, target: Slot): Boolean => {
+		self.targets.get(holder + 1)?.includes(target) ?? false
+	}
+
+	function link = (self, holder: Slot, target: Slot) mutates self => {
+		addTo(self.targets, holder, target)
+	}
+
+	function removeHolder = (self, holder: Slot) mutates self => {
+		self.targets.get(holder + 1)?.clear()
+	}
+}
+
 -- The field of an owner. Its only holder is the owner itself.
 type OwnerField = {
 	target: Link = -1

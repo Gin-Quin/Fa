@@ -346,7 +346,7 @@ impl<'tree> Checker<'tree> {
 			}
 		}
 		if let ObjectSite::Declaration(position) = site {
-			fields.extend(self.links_fields(members)?);
+			fields.extend(self.links_fields(position)?);
 			if has_sides {
 				self.declares_sides(position);
 			}
@@ -1038,7 +1038,7 @@ impl<'tree> Checker<'tree> {
 			&& let Some(side) = self.side_named(Type::Object(object), text)
 		{
 			let message = format!(
-				"Only a literal given to `add` can link its element: assign `{}` once the element is stored",
+				"Only a literal given to `add` can link its element: change `{}` once the element is stored",
 				self.text(side.name)
 			);
 			self.error(codes::SIDE_INITIALIZER, message, name.span());
@@ -1799,11 +1799,11 @@ impl<'tree> Checker<'tree> {
 	fn field(&mut self, body: &mut Body<'tree>, mut object: Value, name: Name) -> Option<Value> {
 		if let Some(many) = object.side.take() {
 			let span = SourceSpan::new(object.span().start, name.span().end);
-			if self.text(name) == "size" {
+			let size = if many.is_list() { "length" } else { "size" };
+			if self.text(name) == size {
 				return Some(self.length(object, span));
 			}
-			let pool = Receiver::Type(many.items.value_type());
-			return self.builtin_member(pool, name, None, span);
+			return self.builtin_member(Receiver::Type(many.ty), name, None, span);
 		}
 		self.field_access(object.value_type(), name)?;
 		if self

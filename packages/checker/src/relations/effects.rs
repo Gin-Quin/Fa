@@ -24,13 +24,14 @@ impl<'tree> Checker<'tree> {
 		};
 		let mut sides = self.sides(item).to_vec();
 		if let Owner::Field(ty, _) = owner {
-			let fields = self.sides(*ty);
-			let fields = fields
-				.iter()
-				.filter(|side| side.relation.kind == Kind::OwnerField);
-			sides.extend(fields.map(|side| Side {
+			let mut others = self.sides(*ty).to_vec();
+			others.retain(|side| side.relation.kind == Kind::OwnerField);
+			if let Some(owner) = self.declaration_of(*ty) {
+				others.extend_from_slice(&self.one_way_sides(owner));
+			}
+			sides.extend(others.into_iter().map(|side| Side {
 				end: End::Target,
-				..side.clone()
+				..side
 			}));
 		}
 		sides.retain(|side| self.is_end(owner, side));

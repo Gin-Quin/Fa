@@ -16,8 +16,8 @@ use crate::iterators::Chain;
 use crate::members::Receiver;
 use crate::scopes::Body;
 use crate::statements;
-use crate::syntax::{self, View};
-use crate::values::{Effects, Value};
+use crate::syntax::{self, SideShape, View};
+use crate::values::{Effects, Value, Wants};
 
 /// The links of a relation, and the value that owns its collections.
 #[derive(Clone)]
@@ -26,7 +26,8 @@ pub(crate) struct Links {
 	owner: Option<Value>,
 }
 
-/// A side that is a pool, as the methods and the loops read it. Its value is the set of the slots.
+/// A side with several elements, as the methods and the loops read it. Its value is the list of their
+/// slots.
 pub(crate) struct ManySide {
 	side: Side,
 	links: Links,
@@ -35,6 +36,15 @@ pub(crate) struct ManySide {
 	element: Expression,
 	/// The collection of the elements that the side gives.
 	pub items: Value,
+	/// The type whose members the side has.
+	pub ty: Type,
+}
+
+impl ManySide {
+	/// Whether the elements have an order.
+	pub fn is_list(&self) -> bool {
+		self.side.shape == SideShape::Array
+	}
 }
 
 impl<'tree> Checker<'tree> {
@@ -64,10 +74,11 @@ impl<'tree> Checker<'tree> {
 		let gives = relation.collection(side.end.other());
 		let Some((links, slot)) = self.side_position(body, &element, &side, span)? else {
 			let pool = self.collection_type(&relation, gives)?;
-			if side.is_many {
-				return Some(Value::new(ExpressionKind::Array(Vec::new()), pool, span));
-			}
 			let item = self.types.collection_item(pool)?;
+			if side.shape.is_many() {
+				let ty = self.many_type(&side, pool)?;
+				return Some(Value::new(ExpressionKind::Array(Vec::new()), ty, span));
+			}
 			// The code can ask, as it does of an element with links.
 			let ty = self.optional(item);
 			let absent = body.temporary(span, ty)?;
@@ -77,24 +88,21 @@ impl<'tree> Checker<'tree> {
 			return Some(sequence(vec![declared], absent, span));
 		};
 		let items = self.collection_value(body, &links, gives)?;
-		let item = self.types.collection_item(items.value_type())?;
-		let (list, method) = match (side.end, side.is_many) {
+		let (list, method) = match (side.end, side.shape.is_many()) {
 			(End::Holder, false) => ("", "targetOf"),
 			(End::Target, false) => ("", "holderOf"),
 			(End::Holder, true) => ("targets", "targetsAt"),
 			(End::Target, true) => ("holders", "holdersAt"),
 		};
 		let found = self.links_call(body, &links, method, vec![slot.clone()], span)?;
-		if !side.is_many {
-			let source = body.searched(&items)?;
-			let input = Some(IndexInput::Find(source));
-			let item = self.optional(item);
-			return Some(items.indexed(input, found, item, span));
+		if !side.shape.is_many() {
+			return self.found_target(body, items, found, span);
 		}
 		let list = self.member(links.value.clone(), list)?;
 		let set = self.types.collection_item(list.value_type())?;
 		let mut value = list.indexed(None, found, set, span);
 		value.side = Some(Rc::new(ManySide {
+			ty: self.many_type(&side, items.value_type())?,
 			side,
 			links,
 			slot,
@@ -102,6 +110,29 @@ impl<'tree> Checker<'tree> {
 			items,
 		}));
 		Some(value)
+	}
+
+	/// The type of a side with several elements, of which this pool has the type.
+	fn many_type(&mut self, side: &Side, pool: Type) -> Option<Type> {
+		let item = self.types.collection_item(pool)?;
+		Some(match side.shape {
+			SideShape::Array => self.types.array(item),
+			_ => pool,
+		})
+	}
+
+	/// The element at a slot, or `none` for -1.
+	fn found_target(
+		&mut self,
+		body: &mut Body<'tree>,
+		items: Value,
+		slot: Value,
+		span: SourceSpan,
+	) -> Option<Value> {
+		let input = Some(IndexInput::Find(body.searched(&items)?));
+		let item = self.types.collection_item(items.value_type())?;
+		let item = self.optional(item);
+		Some(items.indexed(input, slot, item, span))
 	}
 
 	/// A field that the compiler reads for itself.
@@ -198,7 +229,14 @@ impl<'tree> Checker<'tree> {
 				}
 			}
 		}
-		let links = self.links_at(body, relation, (root, found?), span)?;
+		// The code that finds the links runs before the element, and can't use what it names.
+		let mut inside = Vec::new();
+		element.expression.declared_locals(&mut |local| {
+			inside.extend(body.facts.references.known.remove_entry(&local));
+		});
+		let links = self.links_at(body, relation, (root, found?), span);
+		body.facts.references.known.extend(inside);
+		let links = links?;
 		let pool = self.collection_value(body, &links, collection)?;
 		let slot = slot_of(pool, element.clone(), slot_type, span);
 		Some(Some((links, slot)))
@@ -315,10 +353,11 @@ impl<'tree> Checker<'tree> {
 	) -> Option<(Statement, Effects)> {
 		self.writable_side(&side, span)?;
 		let name = self.text(side.name);
-		let Some(target) = target.filter(|_| !side.is_many) else {
-			let message = match side.is_many {
-				true => format!("Change `{name}` with `add`, `delete` and `clear`"),
-				false => format!("Assign an element or `none` to `{name}`"),
+		let Some(target) = target.filter(|_| !side.shape.is_many()) else {
+			let message = match side.shape {
+				SideShape::Pool => format!("Change `{name}` with `add`, `delete` and `clear`"),
+				SideShape::Array => format!("Change `{name}` with `push` and `clear`"),
+				_ => format!("Assign an element or `none` to `{name}`"),
 			};
 			self.error(codes::NOT_MUTABLE, message, span);
 			return None;
@@ -479,8 +518,11 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 	) -> Option<Value> {
 		let text = self.text(name);
+		let is_list = many.is_list();
 		match text {
-			"add" | "delete" | "clear" => {
+			"clear" | "add" | "delete" | "push"
+				if text == "clear" || is_list == (text == "push") =>
+			{
 				self.writable_side(&many.side, span)?;
 				let mut statements = Vec::new();
 				let (method, values) = if text == "clear" {
@@ -489,7 +531,7 @@ impl<'tree> Checker<'tree> {
 				} else {
 					let argument = self.single_argument(text, span, arguments, "target")?;
 					let target = self.present_slot(body, many, argument, &mut statements)?;
-					let method = if text == "add" { "link" } else { "unlink" };
+					let method = if text == "delete" { "unlink" } else { "link" };
 					(method, vec![many.slot.clone(), target])
 				};
 				let call = self.links_call(body, &many.links, method, values, span)?;
@@ -510,13 +552,17 @@ impl<'tree> Checker<'tree> {
 				let chain = Chain::linked(value);
 				let position =
 					self.traverse_collection(body, chain, Traversal::FindIndex, arguments, span)?;
-				let items = many.items.clone();
-				let source = body.searched(&items)?;
-				let item = self.types.collection_item(items.value_type())?;
-				let item = self.optional(item);
-				Some(items.indexed(Some(IndexInput::Find(source)), position, item, span))
+				self.found_target(body, many.items.clone(), position, span)
 			}
-			"isEmpty" => {
+			"get" if is_list => {
+				let argument = self.single_argument(text, span, arguments, "index")?;
+				let index =
+					self.value(body, argument, Wants::Type(Type::Integer(self.integer())))?;
+				let ends = vec![many.slot.clone(), index];
+				let slot = self.links_call(body, &many.links, "targetAt", ends, span)?;
+				self.found_target(body, many.items.clone(), slot, span)
+			}
+			"isEmpty" if !is_list => {
 				value.side = None;
 				let size = self.length(value, span);
 				self.argument_count(text, span, arguments, std::iter::empty())?;
@@ -527,10 +573,10 @@ impl<'tree> Checker<'tree> {
 					span,
 				)
 			}
-			_ if let Some(method) = Traversal::named(many.items.value_type(), text) => {
+			_ if let Some(method) = Traversal::named(many.ty, text) => {
 				self.traverse_collection(body, Chain::linked(value), method, arguments, span)
 			}
-			"size" => {
+			"size" | "length" if is_list == (text == "length") => {
 				value.side = None;
 				self.builtin_member(
 					Receiver::Value(Box::new(value)),

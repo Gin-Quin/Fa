@@ -1,0 +1,66 @@
+-- Without a reverse side, a field points at elements that nothing removes, alone or in order.
+type Model = {
+	nodes: GrowingPool<Node> = []
+	labels: GrowingPool<Label> = []
+	root: (Node in nodes)?
+	type Label = { text: String }
+	type Node = {
+		value: Integer
+		next: (Node in nodes)?
+		label: (Label in labels)?
+		children: Array<Node in nodes>
+	}
+	function sum = (self, node: Node in self.nodes): Integer => {
+		mutable total = node.value
+		for child in node.children { total += self.sum(child) }
+		total
+	}
+}
+mutable model: Model = {}
+use label = model.labels.add({ text = "one" })
+use a = model.nodes.add({ value = 1, label })
+use b = model.nodes.add({ value = 2, next = a, children = [a, a] })
+model.root = b
+a.next = b
+b.children.push(a)
+use c = model.nodes.add({ value = 5 })
+c.children.push(b)
+c.children.push(b)
+console.log(model.root?.value, model.root?.next?.label?.text, a.next?.next?.value)
+console.log(b.children.length, b.children.includes(b), b.children.includes(a))
+console.log(
+	b.children.get(0)?.value ?? "-"
+	b.children.get(3)?.value ?? "-"
+	b.children.get(-1)?.value ?? "-"
+)
+for child, index in c.children { console.log(index, child.value) }
+console.log(c.children.find((child) => child.next is not none)?.value ?? 0)
+console.log(model.sum(c), model.nodes.map((node) => node.next is none))
+
+-- A copy of the owner has its own links, and a copy of an element has none.
+let other = copy model
+a.value = 100
+b.children.clear()
+console.log(other.root?.children.map((child) => child.value), model.root?.children.length)
+let alone = copy c
+console.log(alone.children.length, alone.next is none, alone)
+
+-- A new collection ends the links to the elements of the old one, and theirs.
+model.labels = []
+console.log(model.nodes.map((node) => node.label is none))
+model.nodes = []
+console.log(model.root is none)
+use d = model.nodes.add({ value = 9 })
+console.log(d.children.length, d.next is none)
+-- prints: 2 one 1
+-- prints: 3 false true
+-- prints: 1 - -
+-- prints: 0 2
+-- prints: 1 2
+-- prints: 2
+-- prints: 15 [false, false, true]
+-- prints: [1, 1, 1] 0
+-- prints: 0 true { value = 5 }
+-- prints: [true, true, true]
+-- prints: true
+-- prints: 0 true

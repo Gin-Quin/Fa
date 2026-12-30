@@ -182,8 +182,8 @@ impl<'tree> Checker<'tree> {
 			}
 			let links = self.links_at(body, relation, (root, path), pool.span())?;
 			let targets = match syntax::view(self.tree, value) {
-				View::List(items) if side.is_many => items.to_vec(),
-				_ if side.is_many => {
+				View::List(items) if side.shape.is_many() => items.to_vec(),
+				_ if side.shape.is_many() => {
 					let message = "Write the elements to link between brackets, as in `[ana, bao]`";
 					self.error(codes::NOT_MUTABLE, message, self.span(value));
 					return None;

@@ -1,0 +1,26 @@
+-- Reactive code follows a one-way side.
+state nodes: GrowingPool<Node> = []
+type Node = {
+	value: Integer
+	next: (Node in nodes)?
+	children: Array<Node in nodes>
+}
+use a = nodes.add({ value = 1 })
+derived next = nodes.map((node) => node.next?.value ?? 0)
+derived children = nodes.map((node) => node.children.map((child) => child.value))
+console.log(next, children)
+use b = nodes.add({ value = 2, next = a, children = [a] })
+console.log(next, children)
+a.next = b
+b.children.push(b)
+console.log(next, children)
+b.value = 3
+console.log(next, children)
+b.children.clear()
+nodes = []
+console.log(next, children)
+-- prints: [0] [[]]
+-- prints: [0, 1] [[], [1]]
+-- prints: [2, 1] [[], [1, 2]]
+-- prints: [3, 1] [[], [1, 3]]
+-- prints: [] []

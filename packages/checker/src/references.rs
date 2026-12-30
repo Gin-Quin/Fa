@@ -259,7 +259,7 @@ impl Reference {
 
 #[derive(Clone, Default)]
 pub struct References {
-	known: BTreeMap<LocalId, Reference>,
+	pub(crate) known: BTreeMap<LocalId, Reference>,
 	/// The last moment when an element came in a pool.
 	clock: Integer,
 	/// The moment when the body started.

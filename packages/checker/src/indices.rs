@@ -188,8 +188,12 @@ impl<'tree> Checker<'tree> {
 				(_, Proof::Always) => format!("-{items}.length <= {name}"),
 				_ => format!("-{items}.length <= {name} {upper} {items}.length"),
 			};
+			let others = match operation {
+				"[]" => "`get`, `try` or `catch`",
+				_ => "`try` or `catch`",
+			};
 			self.error(codes::UNHANDLED_ERROR,
-				format!("`{operation}` can fail with `IndexError`. {naming} the index with `if {guard}`, or use `try` or `catch`."), span);
+				format!("`{operation}` can fail with `IndexError`. {naming} the index with `if {guard}`, or use {others}."), span);
 			return None;
 		}
 		self.held(body, index, span, |checker, body, local| {

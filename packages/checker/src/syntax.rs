@@ -544,10 +544,26 @@ pub fn block_declaration(tree: &TypedSyntaxTree, index: usize) -> Option<Name> {
 pub struct RelationSide {
 	pub collection: usize,
 	pub kind: SideKind,
-	/// Whether the field is a pool.
-	pub is_many: bool,
-	/// Whether the field always has a target, which nothing can promise.
-	pub is_required: bool,
+	pub shape: SideShape,
+}
+
+/// How many elements a side has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideShape {
+	/// `(…)?`
+	Optional,
+	/// Always one element, which nothing can promise.
+	Required,
+	/// `Pool<…>`: each element once, in no order.
+	Pool,
+	/// `Array<…>`: in order, and the same element can be there twice.
+	Array,
+}
+
+impl SideShape {
+	pub fn is_many(self) -> bool {
+		matches!(self, Self::Pool | Self::Array)
+	}
 }
 
 pub enum SideKind {
@@ -557,15 +573,19 @@ pub enum SideKind {
 	Reverse { field: Name, is_inside: bool },
 }
 
-/// `(Item in items)?`, `Pool<Item in items>`, `(items->field)?`, `Pool<items->field>` or
-/// `Pool<in items->field>`.
+/// `(Item in items)?`, `Pool<Item in items>`, `Array<Item in items>`, `(items->field)?`,
+/// `Pool<items->field>` or `Pool<in items->field>`.
 pub fn relation_side(tree: &TypedSyntaxTree, index: usize) -> Option<RelationSide> {
-	let (named, is_many, is_required) = match view(tree, index) {
-		View::Optional(inner) => (inner, false, false),
+	let (named, shape) = match view(tree, index) {
+		View::Optional(inner) => (inner, SideShape::Optional),
 		_ => match generic_type(tree, index) {
-			Some((name, &[item])) if tree.name(name) == "Pool" => (item, true, false),
+			Some((name, &[item])) => match tree.name(name) {
+				"Pool" => (item, SideShape::Pool),
+				"Array" => (item, SideShape::Array),
+				_ => return None,
+			},
 			Some(_) => return None,
-			None => (index, false, true),
+			None => (index, SideShape::Required),
 		},
 	};
 	let named = ungrouped(tree, named);
@@ -574,8 +594,7 @@ pub fn relation_side(tree: &TypedSyntaxTree, index: usize) -> Option<RelationSid
 			return Some(RelationSide {
 				collection: ungrouped(tree, *right),
 				kind: SideKind::Direct { item: *left },
-				is_many,
-				is_required,
+				shape,
 			});
 		}
 		Node::InRelation { right } => (ungrouped(tree, *right), true),
@@ -590,8 +609,7 @@ pub fn relation_side(tree: &TypedSyntaxTree, index: usize) -> Option<RelationSid
 			field: identifier(tree, ungrouped(tree, *right))?,
 			is_inside,
 		},
-		is_many,
-		is_required,
+		shape,
 	})
 }
 
@@ -2022,7 +2040,6 @@ pub fn parameter(tree: &TypedSyntaxTree, mut index: usize) -> Parameter {
 fn later_construct(node: &Node) -> Option<Later> {
 	Some(match node {
 		Node::For { .. } => later("a parallel `for`", 7),
-		Node::Link { .. } => later("a link", 7),
 		_ => return None,
 	})
 }

@@ -1,0 +1,15 @@
+-- A relation links the elements of one type.
+type Shop = {
+	boxes: Pool<Box<Integer>> = []
+	labels: GrowingPool<Label> = []
+	type Label = { text: String }
+	type Box<Content> = {
+		content: Content
+		label: (Label in labels)? -- error: REL007
+		next: (Box<Content> in boxes)?
+		nextOf: Pool<boxes->next>
+	}
+}
+mutable shop: Shop = {}
+use box = shop.boxes.add({ content = 1 })
+console.log(box.content)

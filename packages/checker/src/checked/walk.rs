@@ -63,6 +63,18 @@ impl Expression {
 		free_locals(|visit| self.any(visit))
 	}
 
+	/// The locals that this code declares.
+	pub(crate) fn declared_locals(&self, found: &mut dyn FnMut(LocalId)) {
+		self.any(&mut |visit| {
+			visit.locals(&mut |local, is_declared| {
+				if is_declared {
+					found(local);
+				}
+			});
+			false
+		});
+	}
+
 	pub fn any(&self, visit: &mut dyn FnMut(Visit) -> bool) -> bool {
 		use ExpressionKind::*;
 		if visit(Visit::Expression(self)) {

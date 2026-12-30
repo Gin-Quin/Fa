@@ -21,6 +21,8 @@ use crate::values::{Effects, Value, Wants};
 pub(crate) struct Chain {
 	pub source: Value,
 	pub items: Items,
+	/// The type of the collection that the code sees.
+	pub collection_type: Type,
 	/// The collection of the items, as the code names it.
 	elements: Value,
 	/// Whether the source has the slots of the items, in the pool of the elements.
@@ -105,6 +107,7 @@ impl Chain {
 
 	pub fn over(source: Value, items: Items) -> Self {
 		Self {
+			collection_type: source.value_type(),
 			elements: source.clone(),
 			source,
 			items,
@@ -118,6 +121,7 @@ impl Chain {
 		match side.side.take() {
 			Some(many) => Self {
 				is_linked: true,
+				collection_type: many.ty,
 				..Self::held(side, many.items.clone())
 			},
 			None => Self::entries(side),
@@ -127,14 +131,10 @@ impl Chain {
 	/// The items of a collection that the code around already holds in `source`.
 	pub fn held(source: Value, elements: Value) -> Self {
 		Self {
+			collection_type: elements.value_type(),
 			elements,
 			..Self::entries(source)
 		}
-	}
-
-	/// The type of the collection that the code sees.
-	pub fn collection_type(&self) -> Type {
-		self.elements.value_type()
 	}
 
 	fn makes_items(&self) -> bool {
@@ -231,7 +231,7 @@ impl<'tree> Checker<'tree> {
 		span: SourceSpan,
 		operation: impl FnOnce(&mut Self, &mut Body<'tree>, Value, &Stages) -> Option<Value>,
 	) -> Option<Value> {
-		let item = self.items_of(chain.collection_type(), chain.items)?;
+		let item = self.items_of(chain.collection_type, chain.items)?;
 		let mut source = chain.source.clone();
 		if is_kept && !chain.is_linked && !chain.makes_items() {
 			source = source.giving_items(&self.types, item);
@@ -275,7 +275,7 @@ impl<'tree> Checker<'tree> {
 		chain: Chain,
 		statements: &mut Vec<Statement>,
 	) -> Option<(Stages, Effects)> {
-		let item = self.items_of(chain.collection_type(), chain.items)?;
+		let item = self.items_of(chain.collection_type, chain.items)?;
 		let mut stages = Stages {
 			column: match chain.items {
 				Items::Column(field) => Some(field),

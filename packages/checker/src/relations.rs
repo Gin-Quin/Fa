@@ -16,7 +16,7 @@ use crate::check::Checker;
 use crate::checked::{Field, FieldDefault, FieldMode, Type};
 use crate::codes;
 use crate::names::Home;
-use crate::syntax::{self, Member, RelationSide, SideKind, View};
+use crate::syntax::{self, Member, RelationSide, SideKind, SideShape, View};
 use crate::values::Value;
 
 pub(crate) use elements::Elements;
@@ -34,6 +34,8 @@ pub(crate) struct Relations {
 	pub elements: HashMap<usize, Elements>,
 	/// The collections refused because their elements move.
 	moving: HashSet<Name>,
+	/// The one-way sides that the types inside a type declare.
+	one_way: HashMap<usize, Rc<[Side]>>,
 	/// The types whose sides are not checked yet.
 	declared: Vec<usize>,
 	are_declared: bool,
@@ -47,6 +49,9 @@ pub(crate) enum Kind {
 	OneToOne,
 	ManyToMany,
 	Symmetric,
+	/// A side without a reverse side, whose target never disappears.
+	OneWay,
+	OneWayList,
 	OwnerField,
 }
 
@@ -58,6 +63,8 @@ impl Kind {
 			Self::OneToOne => "OneToOne",
 			Self::ManyToMany => "ManyToMany",
 			Self::Symmetric => "Symmetric",
+			Self::OneWay => "OneWay",
+			Self::OneWayList => "OneWayList",
 			Self::OwnerField => "OwnerField",
 		}
 	}
@@ -85,8 +92,7 @@ impl End {
 pub(crate) struct Side {
 	pub name: Name,
 	pub end: End,
-	/// Whether the field is a pool.
-	pub is_many: bool,
+	pub shape: SideShape,
 	pub relation: Rc<Relation>,
 }
 
@@ -95,7 +101,7 @@ pub(crate) struct Relation {
 	/// The declaration of the type that owns both collections, or `None` for a module.
 	pub owner: Option<usize>,
 	pub direct: Name,
-	/// The reverse side, which names the relation.
+	/// The reverse side, which names the relation, or the direct one when there is no other.
 	pub reverse: Name,
 	/// The name of the hidden field of the owner.
 	pub links: String,
@@ -104,6 +110,10 @@ pub(crate) struct Relation {
 }
 
 impl Relation {
+	pub fn is_one_way(&self) -> bool {
+		matches!(self.kind, Kind::OneWay | Kind::OneWayList)
+	}
+
 	/// The collection of the elements at one end.
 	pub fn collection(&self, end: End) -> Collection {
 		match end {
@@ -125,11 +135,19 @@ type Refusal = Option<(&'static str, String, SourceSpan)>;
 
 const SHAPES: &str = "The reverse side of `field: (Item in items)?` is `Pool<items->field>` or `(items->field)?`, and the one of `field: Pool<Item in items>` is `Pool<in items->field>`";
 
-/// The name of the hidden field. No program can write it.
+/// The name of the hidden field. No program can write it. A relation has the name of the collection
+/// of its holders, and a one-way side the name of their type.
 fn links_name(holders: &str, field: &str) -> String {
 	match field.strip_prefix('#') {
 		Some(private) => format!("#{holders}#{private}#private"),
 		None => format!("#{holders}#{field}"),
+	}
+}
+
+fn one_way(shape: SideShape) -> Kind {
+	match shape.is_many() {
+		true => Kind::OneWayList,
+		false => Kind::OneWay,
 	}
 }
 
@@ -139,18 +157,23 @@ pub(crate) fn is_links_name(name: &str) -> bool {
 }
 
 impl<'tree> Checker<'tree> {
-	/// The fields that hold the links between the collections of a type.
-	pub(crate) fn links_fields(&mut self, members: &[usize]) -> Option<Vec<Field>> {
+	/// The fields that hold the links between the collections of a type. Its sides are only read as
+	/// they are written: their types would need this one.
+	pub(crate) fn links_fields(&mut self, owner: usize) -> Option<Vec<Field>> {
 		let mut links = Vec::new();
-		for (name, side) in self.written_sides(members) {
-			let is_own = self
-				.member_named(members, self.collection_name(&side))
-				.is_some();
-			if is_own && !side.is_many {
+		for (name, side) in self.sides_of(owner) {
+			if self.owner_of(owner, &side) == Some(owner) && side.shape == SideShape::Optional {
 				links.push((links_name(self.text(name), "target"), Kind::OwnerField));
 			}
 		}
-		self.nested_links(members, members, &mut links);
+		let inside = self.types_inside(owner);
+		for &position in &inside {
+			for (name, side) in self.sides_of(position) {
+				if self.owner_of(position, &side) == Some(owner) {
+					links.extend(self.links_of((owner, &inside), position, name, &side));
+				}
+			}
+		}
 		let fields = links.into_iter().map(|(name, kind)| {
 			Some(Field {
 				name,
@@ -163,33 +186,98 @@ impl<'tree> Checker<'tree> {
 		fields.collect()
 	}
 
-	/// The relations between the collections of a type, which the types inside it declare.
-	fn nested_links(&self, owner: &[usize], members: &[usize], links: &mut Vec<(String, Kind)>) {
-		for &member in members {
-			let View::TypeDeclaration { value, .. } = syntax::view(self.tree, member) else {
-				continue;
-			};
-			let View::Object(inner) = syntax::view(self.tree, value) else {
-				continue;
-			};
-			for (own, side) in self.written_sides(inner) {
-				let holders = self.collection_name(&side);
-				if let SideKind::Reverse { field, is_inside } = side.kind
-					&& self.member_named(owner, holders).is_some()
-					&& self.member_named(inner, holders).is_none()
-				{
-					let kind = match (side.is_many, is_inside) {
-						(_, true) => Kind::ManyToMany,
-						(true, _) => Kind::OneToMany,
-						_ if self.text(field) == self.text(own) => Kind::Symmetric,
-						_ => Kind::OneToOne,
-					};
-					let holders = self.text(holders.expect("a named collection"));
-					links.push((links_name(holders, self.text(field)), kind));
-				}
+	/// The links that a side of a type inside the owner declares.
+	fn links_of(
+		&self,
+		(owner, inside): (usize, &[usize]),
+		position: usize,
+		name: Name,
+		side: &RelationSide,
+	) -> Option<(String, Kind)> {
+		match side.kind {
+			SideKind::Reverse { field, is_inside } => {
+				let kind = match (side.shape.is_many(), is_inside) {
+					(_, true) => Kind::ManyToMany,
+					(true, _) => Kind::OneToMany,
+					_ if self.text(field) == self.text(name) => Kind::Symmetric,
+					_ => Kind::OneToOne,
+				};
+				let holders = self.text(self.collection_name(side)?);
+				Some((links_name(holders, self.text(field)), kind))
 			}
-			self.nested_links(owner, inner, links);
+			SideKind::Direct { .. } => {
+				let is_reversed = inside.iter().any(|&other| {
+					self.sides_of(other).iter().any(|(_, reverse)| {
+						matches!(reverse.kind, SideKind::Reverse { field, .. } if self.text(field) == self.text(name))
+							&& self.owner_of(other, reverse) == Some(owner)
+							&& self.written_item(owner, reverse) == Some(position)
+					})
+				});
+				let holder = self.path_inside(Some(owner), position);
+				(!is_reversed).then(|| {
+					let name = links_name(&holder, self.text(name));
+					(name, one_way(side.shape))
+				})
+			}
 		}
+	}
+
+	/// The types declared inside a type, at any depth.
+	fn types_inside(&self, owner: usize) -> Vec<usize> {
+		let mut found = vec![owner];
+		let mut read = 0;
+		while let Some(&parent) = found.get(read) {
+			read += 1;
+			let children = (0..self.declared_types.len())
+				.filter(|&position| self.declared_types[position].parent == Some(parent));
+			found.extend(children);
+		}
+		found.split_off(1)
+	}
+
+	/// The name of a type for the hidden fields of the type around it: `Road.Lane` gives `Road#Lane`.
+	fn path_inside(&self, owner: Option<usize>, position: usize) -> String {
+		let declared = &self.declared_types[position];
+		let name = self.text(declared.name);
+		match declared.parent.filter(|_| declared.parent != owner) {
+			Some(parent) => format!("{}#{name}", self.path_inside(owner, parent)),
+			None => name.to_owned(),
+		}
+	}
+
+	fn members_of(&self, position: usize) -> &'tree [usize] {
+		match syntax::view(self.tree, self.declared_types[position].value()) {
+			View::Object(members) => members,
+			_ => &[],
+		}
+	}
+
+	/// The nearest type around a side that declares its collection.
+	fn owner_of(&self, position: usize, side: &RelationSide) -> Option<usize> {
+		let name = self.collection_name(side)?;
+		let mut owner = Some(position);
+		while let Some(position) = owner
+			&& self.written_collection(position, name).is_none()
+		{
+			owner = self.declared_types[position].parent;
+		}
+		owner
+	}
+
+	/// The declaration of the elements of a collection, as the owner writes it.
+	fn written_item(&self, owner: usize, side: &RelationSide) -> Option<usize> {
+		let written = self.written_collection(owner, self.collection_name(side)?)?;
+		let (_, &[item]) = syntax::generic_type(self.tree, written)? else {
+			return None;
+		};
+		let single = [syntax::ungrouped(self.tree, item)];
+		let operands = match syntax::view(self.tree, item) {
+			View::Access(operands) => operands,
+			_ => &single,
+		};
+		let first = self.declared_type(self.text(syntax::identifier(self.tree, operands[0])?))?;
+		let (position, length) = self.nested_path(first, operands, 1, false);
+		(length == operands.len()).then_some(position)
 	}
 
 	/// Whether a member of a type is a side of a relation, which no value holds.
@@ -208,13 +296,6 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn written_sides(&self, members: &[usize]) -> Vec<(Name, RelationSide)> {
-		let sides = members
-			.iter()
-			.filter_map(|&member| self.written_side(member));
-		sides.collect()
-	}
-
 	/// The sides that the elements of a type have. The first request checks them.
 	pub(crate) fn sides(&mut self, ty: Type) -> Rc<[Side]> {
 		let Some(position) = self.declaration_of(ty) else {
@@ -225,7 +306,19 @@ impl<'tree> Checker<'tree> {
 		}
 		self.relations.sides.insert(position, Rc::default());
 		let mut sides = Vec::new();
-		for (name, written) in self.sides_of(position) {
+		let mut written_sides = self.sides_of(position);
+		if self.is_specialization(position)
+			&& let Some((side, _)) = (written_sides.iter())
+				.find(|(_, side)| self.owner_of(position, side) != Some(position))
+		{
+			let message = format!(
+				"A type with parameters has no relations: declare the parameters of `{}` on the type around it",
+				self.text(self.declared_types[position].name)
+			);
+			self.error(codes::RELATION_SHAPE, message, side.span());
+			written_sides.clear();
+		}
+		for (name, written) in written_sides {
 			match self.side(position, ty, name, &written) {
 				Ok(side) => sides.extend(side),
 				Err(Some((code, message, span))) => self.error(code, message, span),
@@ -256,7 +349,7 @@ impl<'tree> Checker<'tree> {
 		}
 	}
 
-	fn declaration_of(&self, ty: Type) -> Option<usize> {
+	pub(super) fn declaration_of(&self, ty: Type) -> Option<usize> {
 		match ty {
 			Type::Object(id) => self.types.object_owner(id),
 			_ => None,
@@ -264,10 +357,8 @@ impl<'tree> Checker<'tree> {
 	}
 
 	fn sides_of(&self, position: usize) -> Vec<(Name, RelationSide)> {
-		match syntax::view(self.tree, self.declared_types[position].value()) {
-			View::Object(members) => self.written_sides(members),
-			_ => Vec::new(),
-		}
+		let members = self.members_of(position).iter();
+		(members.filter_map(|&member| self.written_side(member))).collect()
 	}
 
 	/// The side `name` of a type, or nothing when its reverse side reports what is wrong.
@@ -281,18 +372,20 @@ impl<'tree> Checker<'tree> {
 		let side = |end, relation| Side {
 			name,
 			end,
-			is_many: written.is_many,
+			shape: written.shape,
 			relation: Rc::new(relation),
 		};
 		let (owner, collection) = self.named_collection(position, written)?;
 		let target = self.linked_item(owner, collection, written)?;
-		if written.is_required {
-			let message = "The target of a relation can disappear: write `(…)?`, or a `Pool` for several targets";
-			return Err(Some((
-				codes::REQUIRED_SIDE,
-				message.to_owned(),
-				name.span(),
-			)));
+		if written.shape == SideShape::Required {
+			let many = match self.only_grows(owner, collection) {
+				true => "an `Array`",
+				false => "a `Pool`",
+			};
+			let message = format!(
+				"An element can have no target, for example when it is copied: write `(…)?`, or {many} for several targets"
+			);
+			return Err(Some((codes::REQUIRED_SIDE, message, name.span())));
 		}
 		let SideKind::Direct { item } = written.kind else {
 			let relation = self.relation(position, ty, name, written)?;
@@ -311,7 +404,7 @@ impl<'tree> Checker<'tree> {
 			return Err(Some((codes::RELATION_SHAPE, message, self.span(item))));
 		}
 		if owner == Some(position) {
-			if written.is_many {
+			if written.shape.is_many() {
 				let message = "A field that points into a collection of its own type has one target: write `(…)?`";
 				let refusal = (codes::RELATION_SHAPE, message.to_owned(), name.span());
 				return Err(Some(refusal));
@@ -351,11 +444,22 @@ impl<'tree> Checker<'tree> {
 		if found.is_some() || other.is_some_and(|other| self.names_reverse(other, name, ty)) {
 			return Ok(found);
 		}
+		if self.only_grows(owner, collection) && written.shape != SideShape::Pool {
+			let relation = self.one_way(position, ty, name, (owner, collection), written)?;
+			return Ok(Some(side(End::Holder, relation)));
+		}
+		let other_way = match self.only_grows(owner, collection) {
+			true => "write an `Array` instead of the `Pool`".to_owned(),
+			false => format!(
+				"make `{}` a `GrowingPool`, which never removes its elements",
+				self.text(collection.name)
+			),
+		};
 		let message = format!(
-			"`{0}` has no reverse side: declare one in {1}, for example `{0}Of: {2}`",
+			"`{0}` has no reverse side: declare one in {1}, for example `{0}Of: {2}`, or {other_way}",
 			self.text(name),
 			self.describe(target),
-			match written.is_many {
+			match written.shape.is_many() {
 				true => format!("Pool<in …->{}>", self.text(name)),
 				false => format!("Pool<…->{}>", self.text(name)),
 			}
@@ -419,7 +523,7 @@ impl<'tree> Checker<'tree> {
 			holders,
 			targets,
 		};
-		if self.text(name) == self.text(field) && !written.is_many {
+		if self.text(name) == self.text(field) && !written.shape.is_many() {
 			if declaration != position {
 				let message = "Give the two sides different names: a side with the name of its reverse side links two elements of one type";
 				return refuse(codes::RELATION_SHAPE, message.to_owned());
@@ -438,13 +542,100 @@ impl<'tree> Checker<'tree> {
 			);
 			return refuse(codes::RELATION_SHAPE, message);
 		}
-		let kind = match (direct.is_many, written.is_many, is_inside) {
-			(false, true, false) => Kind::OneToMany,
-			(false, false, false) => Kind::OneToOne,
-			(true, true, true) => Kind::ManyToMany,
+		let kind = match (direct.shape, written.shape, is_inside) {
+			(SideShape::Optional, SideShape::Pool, false) => Kind::OneToMany,
+			(SideShape::Optional, SideShape::Optional, false) => Kind::OneToOne,
+			(SideShape::Pool, SideShape::Pool, true) => Kind::ManyToMany,
+			// The direct side reports it.
+			(SideShape::Required, ..) => return Err(None),
 			_ => return refuse(codes::RELATION_SHAPE, SHAPES.to_owned()),
 		};
 		Ok(relation(kind, targets))
+	}
+
+	/// Whether the elements of a collection stay there as long as it does.
+	fn only_grows(&mut self, owner: Option<usize>, collection: Collection) -> bool {
+		let ty = self.owned_type(owner, collection);
+		matches!(ty, Some(Type::Array(id)) if id.only_grows())
+	}
+
+	/// The relation of a direct side that needs no reverse side.
+	fn one_way(
+		&mut self,
+		position: usize,
+		ty: Type,
+		name: Name,
+		(owner, targets): (Option<usize>, Collection),
+		written: &RelationSide,
+	) -> Result<Relation, Refusal> {
+		let mut holders = Vec::new();
+		for &member in owner.map_or(&[] as &[usize], |owner| self.members_of(owner)) {
+			let Member::Field { name, .. } = syntax::member(self.tree, member) else {
+				continue;
+			};
+			let collection = Collection {
+				name,
+				is_module_value: false,
+			};
+			let held = self.owned_type(owner, collection);
+			if held
+				.is_some_and(|pool| pool.is_pool() && self.types.collection_item(pool) == Some(ty))
+			{
+				holders.push(collection);
+			}
+		}
+		if owner.is_none() && self.linked_item(owner, targets, written)? == ty {
+			holders.push(targets);
+		}
+		let &[holders] = holders.as_slice() else {
+			let advice = match owner {
+				Some(owner) => {
+					let owner = self.text(self.declared_types[owner].name);
+					format!("exactly one pool of `{owner}` holds {}", self.describe(ty))
+				}
+				None => "a type owns both collections".to_owned(),
+			};
+			let message = format!(
+				"`{}` needs a reverse side in the elements of `{}`, unless {advice}",
+				self.text(name),
+				self.text(targets.name),
+			);
+			return Err(Some((codes::NO_REVERSE, message, name.span())));
+		};
+		let holder = self.path_inside(owner, position);
+		Ok(Relation {
+			kind: one_way(written.shape),
+			owner,
+			direct: name,
+			reverse: name,
+			links: links_name(&holder, self.text(name)),
+			holders,
+			targets,
+		})
+	}
+
+	/// The one-way sides of the elements that a type owns.
+	fn one_way_sides(&mut self, owner: usize) -> Rc<[Side]> {
+		if let Some(known) = self.relations.one_way.get(&owner) {
+			return known.clone();
+		}
+		let mut sides = Vec::new();
+		for position in self.types_inside(owner) {
+			let ty = match self.sides_of(position).is_empty() {
+				true => None,
+				false => self.resolved(position, self.declared_types[position].name.span()),
+			};
+			let found = ty.map(|ty| self.sides(ty));
+			let found = found.iter().flat_map(|sides| sides.iter());
+			sides.extend(
+				found
+					.filter(|side| side.relation.is_one_way() && side.relation.owner == Some(owner))
+					.cloned(),
+			);
+		}
+		let sides: Rc<[Side]> = sides.into();
+		self.relations.one_way.insert(owner, sides.clone());
+		sides
 	}
 
 	/// The collection that a side names, and the declaration of the type that owns it.
@@ -454,21 +645,12 @@ impl<'tree> Checker<'tree> {
 		written: &RelationSide,
 	) -> Result<(Option<usize>, Collection), Refusal> {
 		let name = self.collection_name(written);
-		let mut owner = name.and(Some(position));
-		while let (Some(declaration), Some(name)) = (owner, name) {
-			let value = self.declared_types[declaration].value();
-			if let View::Object(members) = syntax::view(self.tree, value)
-				&& self.member_named(members, Some(name)).is_some()
-			{
-				return Ok((
-					owner,
-					Collection {
-						name,
-						is_module_value: false,
-					},
-				));
-			}
-			owner = self.declared_types[declaration].parent;
+		if let (Some(name), Some(owner)) = (name, self.owner_of(position, written)) {
+			let collection = Collection {
+				name,
+				is_module_value: false,
+			};
+			return Ok((Some(owner), collection));
 		}
 		let scope = self.declared_types[position].scope;
 		let global = |checker: &mut Self| checker.modules.lookup(checker.text(name?));
@@ -499,17 +681,7 @@ impl<'tree> Checker<'tree> {
 		written: &RelationSide,
 	) -> Result<Type, Refusal> {
 		let span = self.span(written.collection);
-		let ty = match owner {
-			Some(owner) => match self.resolved(owner, span).ok_or(None)? {
-				Type::Object(id) => {
-					let text = self.text(collection.name);
-					Field::find(self.types.fields(id), text).map(|(_, field)| field.value_type)
-				}
-				_ => None,
-			},
-			None => self.stored_type(collection.name),
-		};
-		match ty.ok_or(None)? {
+		match self.owned_type(owner, collection).ok_or(None)? {
 			Type::Array(id) if id.is_pool() => Ok(self.types.item_type(id)),
 			_ if !self.relations.moving.insert(collection.name) => Err(None),
 			other => {
@@ -521,6 +693,18 @@ impl<'tree> Checker<'tree> {
 				Err(Some((codes::MOVING_ELEMENTS, message, span)))
 			}
 		}
+	}
+
+	/// The type of a collection of an owner, or of a module.
+	fn owned_type(&mut self, owner: Option<usize>, collection: Collection) -> Option<Type> {
+		let Some(owner) = owner else {
+			return self.stored_type(collection.name);
+		};
+		let Type::Object(id) = self.resolved(owner, collection.name.span())? else {
+			return None;
+		};
+		let text = self.text(collection.name);
+		Field::find(self.types.fields(id), text).map(|(_, field)| field.value_type)
 	}
 
 	/// A type written inside a declaration.
@@ -536,20 +720,22 @@ impl<'tree> Checker<'tree> {
 		syntax::identifier(self.tree, side.collection)
 	}
 
-	/// The type that the members of an object type write for a collection. A side isn't one.
-	fn member_named(&self, members: &[usize], name: Option<Name>) -> Option<usize> {
-		members
-			.iter()
-			.find_map(|&member| match syntax::member(self.tree, member) {
-				Member::Field {
-					name: own,
-					type_expression,
-					..
-				} if self.text(own) == self.text(name?) => {
-					type_expression.filter(|&ty| syntax::relation_side(self.tree, ty).is_none())
-				}
-				_ => None,
+	/// The type that an owner writes for a collection. A side isn't one.
+	fn written_collection(&self, owner: usize, name: Name) -> Option<usize> {
+		let members = self.members_of(owner).iter();
+		members.copied().find_map(|member| {
+			let Member::Field {
+				name: own,
+				type_expression,
+				..
+			} = syntax::member(self.tree, member)
+			else {
+				return None;
+			};
+			type_expression.filter(|&ty| {
+				self.text(own) == self.text(name) && syntax::relation_side(self.tree, ty).is_none()
 			})
+		})
 	}
 
 	fn links_type(&mut self, kind: Kind) -> Option<Type> {

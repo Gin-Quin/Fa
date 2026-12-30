@@ -782,6 +782,10 @@ Decided by Fable on 2026-12-20.
 
 A [pool](pools.md) is a JavaScript array whose index is the slot. An element that leaves is a hole of this array, so `slot in pool` tells whether a slot holds one. Two properties of the array hold the free slots and the number of elements that left each slot. They are absent until an element leaves.
 
+### Cells
+
+A [cell](threads.md) is an object with one field, `{ contents: … }`. A copy of a handle is the same object, and a change of the contents is a store in its field. The [parked tasks](../packages/codegen-js/src/tasks.rs) stand in a `Map`, by ticket. A copy of a record inside the contents is always a real one, since any other handle can change them.
+
 ### Array operations
 
 Decided by Fable on 2026-12-20.

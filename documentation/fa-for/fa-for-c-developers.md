@@ -215,7 +215,7 @@ See [modules](/architecture/modules).
 
 ## Concurrency without data races
 
-Worker boundaries require an independent copy, a common Mutex or proven exclusive transfer; a Task never crosses, references cannot cross at all, and only thread-safe types (mutexes, atomics, channels) can be shared mutably — so a data race does not typecheck:
+Worker boundaries require an independent copy, a common Mutex or proven exclusive transfer; a Task never crosses, references cannot cross at all, and only shared types (mutexes, atomics, channels) can be shared mutably — so a data race does not typecheck:
 
 ```fa
 for parallel item, index in items {
@@ -223,7 +223,7 @@ for parallel item, index in items {
 }
 ```
 
-Native builds use Fa's own runtime, with a work-stealing pool for parallel iteration and one event loop per thread for async; asynchronous tasks run on one thread, and threads only come from workers and `for parallel`. Mutexes and atomics are available when you genuinely need shared state, with the guard released by scope rather than by an explicit unlock. See [concurrency](/advanced/concurrency).
+Native builds use Fa's own runtime, with a work-stealing pool for parallel iteration and one event loop per thread for async; asynchronous tasks run on one thread, and threads only come from workers and `for parallel`. Mutexes and atomics are available when you genuinely need shared state, and a lock ends with the function that it calls, without an explicit unlock. See [concurrency](/advanced/concurrency).
 
 ## What you gain and what you give up
 

@@ -174,7 +174,7 @@ console.log(counts.get("tea")) -- 2
 
 ## Keys
 
-A key needs well-defined equality. Numbers, strings, booleans, enumerations, tuples and objects can be keys. A function, task, reference or [thread-safe handle](/advanced/concurrency#thread-safety-and-synchronization) anywhere in a key prevents comparison.
+A key needs well-defined equality. Numbers, strings, booleans, enumerations, tuples and objects can be keys. A function, task, reference or [shared value](/advanced/concurrency#shared-values) anywhere in a key prevents comparison.
 
 Map keys use the same [structural comparison](/collections/sets#standard-hashing-and-equality) as set elements. Two `NaN` keys match, and both signs of zero denote one key. This applies at every depth. Map equality compares keys independently of order and compares their corresponding values with ordinary `==`. A `NaN` value therefore differs from itself.
 

@@ -131,7 +131,17 @@ function redirection = (address: String): Response =>
 
 A handler has the type `async (request: Request) => Response`. It throws nothing, so each error becomes a response. Each request has its own task, and a handler that waits delays no other client. When the client leaves early, the handler still runs to its end.
 
-The server keeps its handlers, and their type declares no change: a handler can read a value of the module, but can't change one (`EFF003`, `EFF004`). Values that the requests share belong in a file or a database. In memory, they will need a [`Mutex`](/advanced/concurrency#thread-safety-and-synchronization), which arrives with threads.
+The server keeps its handlers, and their type declares no change: a handler can read a value of the module, but can't change one (`EFF003`, `EFF004`). Values that the requests share belong in a file or a database. In memory, they are [shared values](/advanced/concurrency#shared-values), like a `Mutex` or an `AtomicInteger`, which any handler can use:
+
+```fa
+use { AtomicInteger } = std.concurrency
+use { Response, Server } = std.http
+
+let visits = AtomicInteger {}
+
+mutable server = Server {}
+server.get("/visits", (_request) => Response.text("{visits.increment()}"))
+```
 
 A page can't be a server: naming `std.http.Server` in a program for the target `web` is the error `MOD020`.
 

@@ -379,7 +379,7 @@ Every function of the exported namespace becomes a C function, named with the pr
 - Parameters and results have C types. A Fa value goes to C behind a `Pointer`: the header declares its type as an opaque `struct` (`typedef struct farm_Farm farm_Farm;`), and the interface gives C a function to free it.
 - A function that `throws` returns an `int`: `0` on success, and otherwise the position of the error member, starting at 1 (the header declares them as an `enum`). Its result goes through an extra last parameter, a pointer. `farm_last_error_message()` describes the last error of the calling thread.
 - An `async` function is exported as its blocking version. An exported function can't declare `requires`.
-- C can call the library from any thread, so its functions can't use a module-level `mutable` value unless its type is [thread-safe](/advanced/concurrency).
+- C can call the library from any thread, so its functions can't use a module-level `mutable` value, only a [shared value](/advanced/concurrency#shared-values).
 - The module-level values are initialized when the library is loaded.
 
 `fa build --target=native` writes the static library, shared library and header (for example `libfarm.a`, `libfarm.so`, `farm.h`) into `build/native/`. A C program links the static library with `-lm -pthread` and the libraries in `build.link`. Only API functions are visible; the library can be loaded with `dlopen`, and owned module values are destroyed on unload. Console output is flushed at the end of each API call.

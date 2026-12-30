@@ -250,7 +250,7 @@ let app = createApp(App { name = "MyApp", version = "1.0.0" })
 -- app now has the `config`, `database` and `router` properties
 ```
 
-In this planned form, plugins can be added, removed or reordered as long as each receives the fields it needs. Explicit copies preserve independent structure fields. A unique field prevents copying. The shared `Mutex` owns the connection, so extending the application copies its handle.
+In this planned form, plugins can be added, removed or reordered as long as each receives the fields it needs. Explicit copies preserve independent structure fields. A unique field prevents copying. The `Mutex` is a [shared value](/advanced/concurrency#shared-values), so extending the application copies its handle.
 
 ### Data migrations
 

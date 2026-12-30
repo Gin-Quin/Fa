@@ -6,6 +6,25 @@ Entries are grouped by date, newest first. Each test count describes the tree ch
 
 ## 2026-12-30
 
+### Shared values between tasks
+
+Rust formatting and Clippy passed · 1,109 tests passed
+
+This starts the fifth [step of level 7](tasks/Implement%20language%20level%207.md), the threads, with [what several tasks can change](../documentation/advanced/concurrency.md#shared-values): `Mutex`, `Channel`, `AtomicInteger` and `AtomicBoolean`. [The design](threads.md) explains it. [The task](tasks/Run%20code%20on%20several%20threads.md) lists what remains: `for parallel` and the workers.
+
+- The compiler has one new type, a counted handle, and three operations to wait and wake. The locks and the channels are 330 lines of Fa in the library.
+- `lock` calls a function with the value, instead of giving a guard to keep. The existing rules of callbacks then forbid every misuse of the value.
+- The handlers of a server can share a value, which they could not do before.
+- An error inside a function of the library is reported where the program asked for this function. An error inside a lambda is no longer hidden by a missing type.
+
+Two reviews followed, and the second one ran 420 programs. The main defects of both, all corrected:
+
+- A value sent while the channel was full could go after a later one, and a task that waited for a value could lose its turn. The channel now keeps the order of the calls.
+- A blocking call that waits for a lock or a channel compiled for a page and for Bun, then stopped the program (`CONC020`).
+- A `derived` value could change an atomic each time it was computed.
+- A recursive type that holds a shared value stopped the compiler.
+- In JavaScript, a record read from a lock could stay the same object as the one of the mutex.
+
 ### Relations without a reverse side
 
 Rust formatting and Clippy passed · 1,108 tests passed

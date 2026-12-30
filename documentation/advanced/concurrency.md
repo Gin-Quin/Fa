@@ -12,7 +12,7 @@ Fa gives you three tools, each suited to a different kind of work:
 - **parallel iterations**, for work that computes,
 - **workers**, for long-running background tasks with their own state.
 
-Async functions, tasks and cancellation work today, on Bun, in a page and in native executables, with `sleep` of `std.time`, [files](/operations/files) and [HTTP](/operations/http) to wait for. The rest arrives at level 7 of the compiler: parallel iterations, workers, channels, mutexes and atomics.
+Async functions, tasks and cancellation work today, on Bun, in a page and in native executables, with `sleep` of `std.time`, [files](/operations/files) and [HTTP](/operations/http) to wait for. So do [channels](#channels), [mutexes and atomics](#shared-values) between tasks. Parallel iterations and workers arrive next.
 
 Since Fa compiles to native code, WebAssembly and JavaScript, some of these tools are only available on specific targets (see [what each target supports](#what-each-target-supports)).
 
@@ -124,7 +124,7 @@ error[CONC020]: This call can wait (`fetchData` → `get` → `fetch`), and a pa
 | Network (HTTP client and server, sockets) | blocking or async | async | async | async |
 | Timers (`sleep`) | blocking or async | async | async | blocking or async |
 | Console output | blocking | blocking | blocking | blocking |
-| Waiting on a channel, a mutex or a worker | blocking or async | async | async | async |
+| Waiting for a channel, a mutex or a worker | blocking or async | async | async | async |
 
 The last row means that on JavaScript and WebAssembly, a blocking call can't wait for a channel, a mutex or a worker: only native threads can wait without stopping every other task.
 
@@ -233,7 +233,7 @@ async function loadAll = () mutates loaded => {
 }
 ```
 
-**Thread-safe values are the exception**: the methods of a `Mutex`, an atomic or a `Channel` don't declare `mutates self`, so several tasks can use the same one at once (see [thread safety](#thread-safety-and-synchronization)).
+**Shared values are the exception**: the methods of a `Mutex`, an atomic or a `Channel` don't declare `mutates self`, so several tasks can use the same one at once (see [shared values](#shared-values)).
 
 A task can't outlive the values it uses. Its data must belong to the caller, or to the task itself:
 
@@ -441,9 +441,9 @@ The iterations run in any order, on several threads. The body of a parallel loop
 - **Writes**: it can only write
 	- through the loop variable, when iterating over a `mutable` collection: each iteration owns its element (except the elements of a `Set` and the keys of a `Map`, which are read-only),
 	- to its own index, `target[index]` or a path below it (`target[index].score`), where `index` is the index of the loop and `target` is an `Array` or a `Columnar`. When the compiler can't prove that `index` is in bounds of `target` (here it can: `results` is a copy of `numbers`), the write is `try target[index] = ...`,
-	- to a [thread-safe](#thread-safety-and-synchronization) value,
+	- to a [shared value](#shared-values),
 	- to the values declared inside the body, which belong to the iteration.
-- **Calls**: a function called in the body follows the same rules through its effects: it can't modify a module-level value or a requirement unless it is thread-safe. Reading requirements is allowed. `console` output is allowed (the lines of different iterations may interleave).
+- **Calls**: a function called in the body follows the same rules through its effects: it can't modify a module-level value or a requirement unless it is a shared value. Reading requirements is allowed. `console` output is allowed (the lines of different iterations may interleave).
 - **Not allowed**: `break`, `return` and `await` (the body is not an async context), and writing a [reactive](/advanced/reactivity) value. `continue` ends the current iteration.
 - **Errors**: the body may throw. When an iteration fails, the iterations that haven't started are skipped, the running ones finish, and the error of the failed iteration with the smallest index is raised.
 - **Index**: the index binding is only available on collections with positions (`Array`, `Columnar`, `GrowingArray`).
@@ -507,12 +507,12 @@ async function main = () => {
 
 The rules:
 
-- The value the caller holds is a **unique handle** to the worker. It moves, `copy` is `MEM003`, and a parameter borrows it (unlike a Task-consuming parameter). WorkerPool, socket/listener, guard and subscription owners follow the same unique lifetime rule. Only Mutex, Channel and atomics share identity when copied.
+- The value the caller holds is a **unique handle** to the worker. It moves, `copy` is `MEM003`, and a parameter borrows it (unlike a Task-consuming parameter). WorkerPool, socket/listener and subscription owners follow the same unique lifetime rule. Only Mutex, Channel and atomics share identity when copied.
 - **Calls are queued**: a worker runs one call at a time, in the order the calls were made, so its state is never accessed by two threads at once. A method declared with `mutates self` modifies the worker's state, and needs a `mutable` handle.
 - The caller can't read or write the fields of a worker: it only calls its methods. The fields are given when the worker is created.
 - A started call uses the handle, like any started call uses its arguments: the worker can't be stopped or moved until the task is awaited or cancelled.
 - `stop()` waits for the call in progress, cancels the queued ones (their tasks fail with `Cancelled`) and stops the thread; the handle can't be used afterwards. A worker is also stopped when its handle is destroyed, at the end of its scope. A worker type can't declare a method named `stop`.
-- The code of a worker can't use a module-level `mutable` value unless its type is thread-safe; immutable module-level values are available.
+- The code of a worker can't use a module-level `mutable` value; shared values and immutable module-level values are available.
 - Methods of a worker type can't declare `requires`: requirements don't cross threads.
 - A method's errors reach the caller like those of any `async` function.
 
@@ -522,7 +522,7 @@ Arguments and results crossing a worker boundary require an independent value, a
 
 Individual [references](/advanced/owned-references) and [relations](/advanced/relations) cannot cross a worker boundary. A value that owns linked collections can cross with their links, as a copy or a transfer. [Requirements](/advanced/requirements) do not cross worker boundaries either.
 
-[Thread-safe values](#thread-safety-and-synchronization) are the only shared ones: a mutex, an atomic or a channel passed to a worker is the same mutex, atomic or channel on both sides.
+[Shared values](#shared-values) are the only ones that both sides keep: a mutex, an atomic or a channel passed to a worker is the same mutex, atomic or channel on both sides.
 
 ### 3. Worker pools
 
@@ -582,7 +582,7 @@ The task returned by `submit` also fails with the errors of its submitted functi
 
 ## Channels
 
-A channel moves values between tasks or threads. It is the preferred way for concurrent code to communicate.
+A channel moves values between tasks. It is the preferred way for concurrent code to communicate.
 
 ### Producer-consumer
 
@@ -592,7 +592,8 @@ use { sleep } = std.time
 
 async function producer = (channel: Channel<String>) => {
 	for index in 1..=100 {
-		await channel.send("Item {index}") catch error => return -- the channel was closed
+		-- The error says that the channel was closed.
+		await channel.send("Item {index}") catch _error => return
 		await sleep(100) -- simulate work
 	}
 	channel.close()
@@ -606,7 +607,7 @@ async function consumer = (channel: Channel<String>, id: String) => {
 }
 
 async function main = () => {
-	mutable channel = Channel<String> { capacity = 10 }
+	let channel = Channel<String> { capacity = 10 }
 
 	-- Start the producer and the consumers, then wait for all of them
 	await Task.all([
@@ -628,13 +629,13 @@ Several consumers can receive from the same channel: each value is received by e
 ```fa
 async function processJobs = (jobs: Channel<Job>, reports: Channel<Report>) => {
 	while let job = await jobs.receive() {
-		await reports.send(process(job)) catch error => return
+		await reports.send(process(job)) catch _error => return
 	}
 }
 
 async function main = () => {
-	mutable jobs = Channel<Job> { capacity = 16 }
-	mutable reports = Channel<Report> { capacity = 16 }
+	let jobs = Channel<Job> { capacity = 16 }
+	let reports = Channel<Report> { capacity = 16 }
 
 	-- Fan-out: three tasks take jobs from the same channel,
 	-- fan-in: and send their reports into the same channel.
@@ -647,52 +648,56 @@ async function main = () => {
 		])
 		reports.close()
 	}
-
-	for job in loadJobs() {
-		await jobs.send(job) catch error => break
+	let loading = start do {
+		for job in loadJobs() {
+			await jobs.send(job) catch _error => break
+		}
+		jobs.close()
 	}
-	jobs.close()
 
 	while let report = await reports.receive() {
 		console.log(report)
 	}
 
+	await loading
 	await processing
 }
 ```
+
+The jobs are sent by a task of their own. If `main` sent them all before it reads the reports, every task would wait as soon as both channels are full.
 
 ### The `Channel` type
 
 | Member | |
 | --- | --- |
-| `Channel<T> { capacity = 16 }` | creates a channel; without `capacity`, it is unbounded |
+| `Channel<T> { capacity = 16 }` | creates a channel; without `capacity`, it has no limit |
 | `send(value)` | async: waits while the channel is full; `throws ChannelClosed` when the channel is closed |
 | `receive()` | async: the next value, or `none` once the channel is closed and empty |
 | `trySend(value)` | sends without waiting; returns `false` when the channel is full or closed |
 | `tryReceive()` | receives without waiting; `none` when no value is ready |
 | `close()` | no value can be sent anymore; the values already sent can still be received |
 
-A value sent through a channel is copied (moved when it isn't used afterwards). `T` cannot contain escaping references or relation sides. A value that owns linked collections keeps their links.
+- The values keep the order of the calls that sent them, and go to the receivers in the order of their calls. A call that doesn't wait, like `tryReceive`, never takes the value of a task that waited before it.
+- `close()` refuses the values that still wait for a place: their `send` throws `ChannelClosed`.
+- The receiver gets its own copy of the value.
+- A task that is cancelled while it waits sends nothing and takes nothing.
+- `T` can't be a unique type, like a `Task` or a type with `destroy` (`CONC021`): a value that stays in a channel would have no owner to end it.
 
-## Thread safety and synchronization
+## Shared values
 
-The **thread-safe types** are:
+The **shared types** of `std.concurrency` are `Mutex<T>`, `AtomicInteger`, `AtomicBoolean` and `Channel<T>`. Several tasks can change the same shared value, which is a compile error for any other value.
 
-- `Mutex<T>`, `AtomicInteger`, `AtomicBoolean` and `Channel<T>`, from `std.concurrency`,
-- objects and tuples whose fields are all thread-safe.
+- **They are handles.** A copy of a shared value designates the same mutex, atomic or channel, which lives as long as one of its handles does. An object that contains one can be copied too: both objects then share it.
+- **Their methods don't declare `mutates self`.** So `let` is enough to declare one, a function that receives one declares no effect, and a function that is kept, like the handler of a server, can use one of the module.
+- **Only their methods reach their contents.** `mutex.value` is an error outside a lock (`E-OBJ-5`). A shared value has no equality (`E-CMP-1`), no text (`E-STR-12`) and can't be a key (`CL020`). In a union, its only companion is `none` (`TY040`).
+- **Nothing follows their changes.** A `watch` block or a component that reads one doesn't run again when it changes. Copy what you read into a `state`. A `derived` value can read one, and can't change it (`REA002`).
+- **They own ordinary data.** The contents can't be of a unique type (`CONC021`).
 
-They are the only values that can be shared mutably between tasks or threads; sharing any other mutable value is a compile error. They work differently from other values:
-
-- **They are handles.** A copy of a thread-safe value designates the same mutex, atomic or channel, which lives as long as one of its handles does. This is how a worker and its caller share a channel.
-- **Their methods don't declare `mutates self`.** Like Rust's `&self` methods on a `Mutex`, they modify the shared state from an immutable reference. So several tasks and threads can use the same one at once, and a function receiving one doesn't declare `mutates`.
-- **They are declared `mutable`** where they are created, like every value that changes: declaring one with `let` is an error.
-- **They hold owned data.** The T of Mutex/Channel cannot contain escaping references or relation sides. A value that owns linked collections is owned data, and keeps their links.
-
-Immutable values need none of this: a value that no thread modifies can be read by every thread.
+Two shared values that contain each other are never freed on native targets, because each one keeps the other alive.
 
 ### Mutexes
 
-A `Mutex` protects a value. Its handle is shared, but each guard returned by `lock()` or `tryLock()` is a unique owner of that acquisition: it moves, cannot be copied, and is borrowed in a parameter. `lock()` waits until the value is available, and returns a guard giving access to it:
+A `Mutex` protects a value. `lock` waits until no other task has the value, then gives it to a function:
 
 ```fa
 use { Mutex } = std.concurrency
@@ -703,54 +708,70 @@ type Stats = {
 }
 
 async function recordVisit = (stats: Mutex<Stats>) => {
-	do {
-		mutable guard = await stats.lock()
-		guard.value.visits += 1
-	} -- the lock is released here, when `guard` leaves its scope
+	await stats.lock((guard) => { guard.value.visits += 1 })
 }
 
 async function main = () => {
-	mutable stats = Mutex<Stats> { value = { visits = 0, errors = 0 } }
+	let stats = Mutex<Stats> { value = { visits = 0, errors = 0 } }
 
-	-- both tasks share `stats`, which is allowed because `Mutex` is thread-safe
 	await Task.all([
 		start recordVisit(stats)
 		start recordVisit(stats)
 	])
+
+	let visits = await stats.lock((guard) => guard.value.visits)
+	console.log(visits) -- 2
 }
 ```
 
-A guard is an ordinary value that owns the lock: it is released at the end of its scope, by the same rule as every other value. `guard.value` is a reference to the protected value, valid while the guard lives; it is written through a `mutable` guard. There is no `unlock`: keep the scope of a guard as small as possible.
+The function changes `guard.value` in place. Its result is the result of `lock`, and its errors are those of `lock`. The lock ends with the function, whichever way it ends: a result, an error or a cancellation. So there is no `unlock` to forget, and nothing can use the value after the lock.
 
-`lock()` is async: between tasks of the same thread, it waits without blocking the thread, and a task may `await` while it holds a guard. `tryLock()` returns the guard without waiting, or `none` when the mutex is locked.
-
-### Atomics
-
-Atomics are thread-safe numbers and booleans, modified without a lock:
+The function can wait, and it keeps the lock meanwhile. This is what makes a mutex useful between the tasks of one thread, which can only change a value under each other when they wait:
 
 ```fa
-use { AtomicInteger, Ordering } = std.concurrency
+use { Mutex } = std.concurrency
 
-mutable counter = AtomicInteger { value = 0 }
-
-counter.increment()
-let count = counter.load()
-counter.store(42)
-let swapped = counter.compareAndSwap(42, 100) -- `true` if the value was 42
-
--- With an explicit memory ordering
-counter.increment(ordering = Ordering.relaxed)
-counter.store(42, ordering = Ordering.sequential)
+async function renew = (token: Mutex<Token>): String throws HttpError => {
+	-- The other tasks wait for the new token, instead of asking for one each.
+	try await token.lock((guard) => {
+		if guard.value.isExpired() {
+			guard.value = try await askToken()
+		}
+		guard.value.text
+	})
+}
 ```
 
 | Member | |
 | --- | --- |
+| `Mutex<T> { value = … }` | creates a mutex that protects this value |
+| `lock(change)` | async: waits for the lock, in the order of the calls, then gives the result of the function |
+| `tryLock(change)` | async: calls the function if no task has the lock; returns whether it did |
+
+A function that asks for the lock that it already has waits for itself. When every task waits like this, the program stops with an error. Keep the function short, and take several locks in the same order everywhere.
+
+### Atomics
+
+An atomic is a shared number or boolean:
+
+```fa
+use { AtomicInteger } = std.concurrency
+
+let counter = AtomicInteger { value = 0 }
+
+counter.increment()
+let count = counter.load()
+counter.store(42)
+let isSwapped = counter.compareAndSwap(42, 100) -- `true` if the value was 42
+```
+
+| Member | |
+| --- | --- |
+| `AtomicInteger { value = 0 }`, `AtomicBoolean { value = false }` | creates an atomic; the value can be left out |
 | `load()`, `store(value)` | read and write the value |
 | `increment()`, `decrement()`, `add(amount)` | `AtomicInteger` only; return the new value |
 | `swap(value)` | writes the value and returns the previous one |
 | `compareAndSwap(expected, value)` | writes `value` if the current value is `expected`; returns whether it did |
-
-Every method takes an optional `ordering`: `Ordering.relaxed`, `Ordering.acquire`, `Ordering.release`, `Ordering.acquireRelease` or `Ordering.sequential` (the default).
 
 ## Requirements and concurrency
 
@@ -773,7 +794,7 @@ async function main = () => {
 
 The same rules apply to a task a function returns. If the function uses a requirement to compute a number and passes only that number to the task, the task can outlive the providing block.
 
-The body of a parallel loop can read the requirements, but not modify them unless they are thread-safe.
+The body of a parallel loop can read the requirements, but not modify them unless they are [shared values](#shared-values).
 
 Requirements do **not** cross worker boundaries. A worker only receives copies of the arguments it is given: to give it a value, pass it as an argument.
 
@@ -865,11 +886,11 @@ Blocking is a mode of the thread. A blocking call runs the same function while t
 
 ### Threads
 
-Workers, channels, locks, atomics and parallel iterations are planned for level 7.
+Workers and parallel iterations are planned for level 7. The shared types are written in Fa in the [library](../../packages/std/library/concurrency/), over one type of the compiler: see [threads](../../design/threads.md).
 
 - `for parallel` splits its range between threads, and the caller takes a part. The error of the smallest index wins.
 - A worker runs one call at a time, even while this call waits. A message copies its values or takes them from the sender. The state of a pool must be copyable, even with one worker.
-- A shared handle has an atomic count. It arrives once in each message, with wait queues of its own in the thread that receives it. A lock goes to its oldest local waiter before the other threads can take it.
-- A task and a guard never cross a thread.
+- A shared handle has an atomic count.
+- A task never crosses a thread.
 - A target can lack a blocking version of a primitive. The checker will follow the calls that block to report it.
 :::

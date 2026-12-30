@@ -353,6 +353,14 @@ Lead, after the B2 benchmarks.
 
 Serve woken tasks before tasks that voluntarily yielded or exhausted their budget. With a single queue, a timer could wait behind every CPU-bound task. Give yielded tasks a guaranteed share when both queues have work, and check timers during a tick. The share is one turn after 16 ready tasks, on every engine, so that a program prints the same lines everywhere (lead, 2026-12-27).
 
+### A lock takes a function
+
+Lead, 2026-12-30.
+
+`mutex.lock((guard) => …)` gives the value to a function for the time of a call. The documentation had a guard object, which `lock()` returned and whose end released the lock. This object needed a reference inside a value that moves, and rules of its own to keep the protected value from leaving it. A parameter already has all these rules: it can be changed under a declared effect, and it can't be kept.
+
+The end of a lock is also visible in the code, as the end of the function. With a guard, a program had to open a block to release a lock early.
+
 ### WorkerPool state must survive a restart
 
 Lead, November 2026. Worker ownership review, 2026-12-06.

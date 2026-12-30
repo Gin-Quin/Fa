@@ -281,7 +281,7 @@ See [testing](/architecture/testing) for more about tests.
 
 Requirements follow the code started with [`start`](/advanced/concurrency#calling-async-functions): a task started in the background runs on the same thread, and sees the values provided where it was started. A task uses its requirements like its arguments: a task that is kept can't outlive the block that provides them, and while it runs, a requirement it modifies can't be used by other code. A detached task (a `start` whose task is not kept) can't use requirements.
 
-The body of a [parallel loop](/advanced/concurrency#1-parallel-iterations) can read the requirements, but can't modify them unless they are thread-safe.
+The body of a [parallel loop](/advanced/concurrency#1-parallel-iterations) can read the requirements, but can't modify them unless they are [shared values](/advanced/concurrency#shared-values).
 
 Requirements do **not** cross worker boundaries. A [worker](/advanced/concurrency#multithreading) runs on another thread, and only receives copies of the arguments it is given: a value it needs has to be passed explicitly. The methods of a worker type can't declare requirements.
 

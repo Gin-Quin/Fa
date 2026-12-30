@@ -164,6 +164,10 @@ An environment is a block with a number of references, the function that release
 
 The entry lends a borrowed place as the caller lends an argument, at each call. It reads a scalar when the call starts. This is enough to [see every change](../conformance/ir/level-3/live-read.ir): the checker asks for a `mut` parameter when the place can change during the call, and refuses another argument that reaches a place the call changes (`REF013`). For the same reason a string lent to a call needs no reference of its own. A [`followed`](intermediate-representation.md#22-function) number is given by its address, which an observer reads after the call.
 
+### Shared values
+
+A [cell](threads.md) is a pointer to a block of the same form: a number of references, the function that releases the contents, then the contents. So a copy and a release of a cell are those of an environment.
+
 ### Functions that wait
 
 An async function is a [coroutine of LLVM](https://llvm.org/docs/Coroutines.html): what it needs after a wait stands in a **frame**, a block of the heap. [`coroutines.rs`](../packages/codegen-native/src/coroutines.rs) writes what every coroutine has, and LLVM splits the function into three: the call, what follows a wait, and the cancellation.

@@ -86,7 +86,8 @@ An engine depends on `fa-ir`, on helpers that know nothing of the language, and 
 | 7 | [Foreign code](foreign-code.md) | [Runs on Bun and native](tasks/Call%20C%20functions.md) |
 | 7 | [Files and HTTP](platform.md) | [Runs on Bun and native](tasks/Read%20files%20and%20use%20the%20network.md) |
 | 7 | [Pools](pools.md), [relations](relations.md) | [Runs on every engine](tasks/Store%20objects%20in%20pools.md) |
-| 7 | Workers, channels, locks, parallel loops | [Backlog](tasks/Run%20code%20on%20several%20threads.md) |
+| 7 | [Channels, locks and atomics](threads.md) between tasks | [Runs on every engine](tasks/Run%20code%20on%20several%20threads.md) |
+| 7 | Parallel loops, workers | [To do](tasks/Run%20code%20on%20several%20threads.md) |
 | 7 | Columnars | [To do](tasks/Store%20objects%20by%20column.md) |
 | After 4 | [Clean builds on every core](incremental-compilation.md#a-clean-build-in-parts) | Complete |
 | After 7 | Peak memory, throughput and generated code optimizations | Planned |

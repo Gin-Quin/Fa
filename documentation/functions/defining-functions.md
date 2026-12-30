@@ -501,7 +501,7 @@ console.log(readCount()) -- 3
 
 An escaping closure takes a snapshot when created. Ordinary values copy. A structure moves at its last use and otherwise requires an explicit snapshot (`MEM004`). A borrowed parameter, [`use`](/advanced/memory-management#aliases) alias or loop item cannot surrender its owner. First create `let snapshot = copy input`, then capture `snapshot` at its last use.
 
-An escaping closure cannot retain a reference into storage that may disappear before the call (`MEM004`). Capture data with `let name = holder.name` or keep the owner alive. The same restriction on writes applies to captured references and loop items. Worker transfer also obeys [thread safety](/advanced/concurrency#thread-safety-and-synchronization).
+An escaping closure cannot retain a reference into storage that may disappear before the call (`MEM004`). Capture data with `let name = holder.name` or keep the owner alive. The same restriction on writes applies to captured references and loop items. Worker transfer also obeys the rules of [workers](/advanced/concurrency#values-are-copied-across-threads).
 
 ```fa
 function main = () => {

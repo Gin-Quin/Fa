@@ -167,19 +167,19 @@ use { Channel } = std.concurrency
 
 async function producer = (channel: Channel<String>) => {
 	for index in 1..=10 {
-		await channel.send("item {index}")
+		await channel.send("item {index}") catch _error => return
 	}
 	channel.close()
 }
 
 async function main = () => {
-	mutable channel = Channel<String> { capacity = 10 }
+	let channel = Channel<String> { capacity = 10 }
 
 	await Task.all([start producer(channel), start consumer(channel)])
 }
 ```
 
-`start` is `go`, except that tasks run on one thread, like in JavaScript: CPU-bound work goes to `for parallel` or to workers. `Channel<T> { capacity = n }` is a buffered channel. A channel is a thread-safe type: its methods don't declare `mutates`, so several tasks can use the same channel at once. Ranging over a channel until it closes:
+`start` is `go`, except that tasks run on one thread, like in JavaScript: CPU-bound work goes to `for parallel` or to workers. `Channel<T> { capacity = n }` is a buffered channel. A channel is a [shared value](/advanced/concurrency#shared-values): a copy designates the same channel, and several tasks can use it at once. `sync.Mutex` is `Mutex<T>`, which holds the value that it protects: `await mutex.lock((guard) => { guard.value += 1 })`. Ranging over a channel until it closes:
 
 ```fa
 while let item = await channel.receive() {
@@ -187,7 +187,7 @@ while let item = await channel.receive() {
 }
 ```
 
-Data races are impossible by construction: worker boundaries require an independent copy, a common Mutex or proven exclusive transfer; a Task never crosses, references cannot cross at all, and only thread-safe types (channels, mutexes, atomics) can be shared mutably. `go vet` has nothing left to find.
+Data races are impossible by construction: worker boundaries require an independent copy, a common Mutex or proven exclusive transfer; a Task never crosses, references cannot cross at all, and only shared types (channels, mutexes, atomics) can be shared mutably. `go vet` has nothing left to find.
 
 For CPU-bound work, `for parallel` beats hand-rolled worker goroutines:
 

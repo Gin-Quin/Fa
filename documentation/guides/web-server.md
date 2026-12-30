@@ -195,7 +195,7 @@ server.post("/orders", (request) => {
 
 `placeOrder` receives the `Database` without it being passed at the call site: requirements are matched by type. Its signature still says that it needs one, and the compiler rejects any call path where no `Database` has been provided.
 
-The handler is stored by the server, so it can't capture a provided value: it provides the `Database` itself, for each request. It can use `pool` because a connection pool is a [thread-safe](/advanced/concurrency#thread-safety-and-synchronization) type, like a `Mutex`: its methods don't declare `mutates`, so any handler can call them. A handler can't change an ordinary value of the module. `Mutex` arrives with threads, at level 7 of the compiler.
+The handler is stored by the server, so it can't capture a provided value: it provides the `Database` itself, for each request. It can use `pool` because the methods of a connection pool don't declare `mutates`, like those of a [shared value](/advanced/concurrency#shared-values). A handler can't change an ordinary value of the module: put what the requests share in a `Mutex`, an atomic or a `Channel`.
 
 ## Concurrency
 

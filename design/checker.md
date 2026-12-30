@@ -2026,6 +2026,7 @@ Two task types convert only when they are the same. A fresh task can also become
 | `CONC017` | A detached task that would use a place, a reference or a requirement of its starter |
 | `CONC018` | A task that can last longer than a place that it uses |
 | `CONC020` | A blocking call that can wait, in a page or on Bun, reported by the [lowering](lowering.md#blocking-calls-that-can-wait) |
+| `CONC021` | A shared value that would hold a unique one |
 | `FN063` | An async function where the type says that calls don't wait |
 | `REF012` | A loop that waits over a module value that other tasks can change |
 | `REF013` | A use that conflicts with a pending task, or a module value lent to code that waits |
@@ -2174,6 +2175,14 @@ A pool is an [array with another storage](pools.md), so most of its rules are th
 [A side](relations.md) is no field: `person.friends` is found after the fields of a type, and becomes a read of the links beside the pool. A value that stands for a side that is a pool keeps [the element and the collection of its targets](../packages/checker/src/relations/links.rs) with it, for the method or the loop that reads it. Any other use reports `CL030`.
 
 The sides of a type are checked once every type that it names is known. An error of a side is reported there, and the uses of this side report nothing more.
+
+### Shared values
+
+A [cell](threads.md) is a type without places: [the marks of the library](../packages/checker/src/cells.rs) declare it and open it, and nothing else in the checker looks inside.
+
+A function of the library can be refused because of what the program gives it, such as a function that starts a task inside a lock. [The place that asked for it](../packages/checker/src/checked.rs) follows each function of the library made for given arguments, and the errors about its body are reported there. The names of the library stay out of these messages.
+
+When the result of a generic function depends on the body of a lambda, the checker [tries this body first](../packages/checker/src/generics/inference.rs). If it has an error, this error is the one reported, not the missing type.
 
 ### Compile-time code
 

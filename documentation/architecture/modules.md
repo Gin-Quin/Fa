@@ -417,7 +417,7 @@ An initializer can't propagate an error with `try`, since there is no function t
 
 On normal program exit, the program destroys the remaining module values in reverse initialization order.
 
-With the planned worker support, a `.worker.fa` file runs on the worker's thread. it can't use a module-level `mutable` value, unless the value's type is thread-safe (a `Mutex`, an atomic or a `Channel`, see [concurrency](/advanced/concurrency)).
+With the planned worker support, a `.worker.fa` file runs on the worker's thread. It can't use a module-level `mutable` value, only a [shared value](/advanced/concurrency#shared-values) (a `Mutex`, an atomic or a `Channel`).
 
 ## Advanced features
 
@@ -465,9 +465,9 @@ This table describes the full language. Columnars arrive at level 7. Every `std`
 | Standard library | `std`, including the [static namespaces](/architecture/configuration#configuration-at-compile-time) `std.package`, `std.build`, `std.develop` and `std.test` |
 | Standalone files and scripts | `arguments`, the command-line arguments |
 
-`std` is a namespace provided by the compiler, which holds the standard library: `std.concurrency` (`Mutex`, `AtomicInteger`, `AtomicBoolean`, `Ordering`, `Channel`, `ChannelClosed`, `WorkerPool`, `WorkerTimeout`), [`std.fs`](/operations/files) (`File`, `Directory`, `FileError`), [`std.json`](/operations/json) (`Json`, `JsonError`), [`std.http`](/operations/http) (`get`, `post`, `send`, `Server`, `Request`, `Response`, `HttpError`), `std.time` (`now`, `sleep`), `std.c` (the C types, see [foreign code](/advanced/foreign-code#c-types)), `std.ui` (the [base components](/advanced/components#the-base-components)), `std.html` and `std.plainText` (which [render a component](/advanced/components#rendering-to-a-value) to a `String`), and so on. In [foreign files](/advanced/foreign-code), the prelude also contains `Pointer` and `CString`. It is used like any namespace:
+`std` is a namespace provided by the compiler, which holds the standard library: `std.concurrency` (`Mutex`, `AtomicInteger`, `AtomicBoolean`, `Channel`, `ChannelClosed`, and later `WorkerPool` and `WorkerTimeout`), [`std.fs`](/operations/files) (`File`, `Directory`, `FileError`), [`std.json`](/operations/json) (`Json`, `JsonError`), [`std.http`](/operations/http) (`get`, `post`, `send`, `Server`, `Request`, `Response`, `HttpError`), `std.time` (`now`, `sleep`), `std.c` (the C types, see [foreign code](/advanced/foreign-code#c-types)), `std.ui` (the [base components](/advanced/components#the-base-components)), `std.html` and `std.plainText` (which [render a component](/advanced/components#rendering-to-a-value) to a `String`), and so on. In [foreign files](/advanced/foreign-code), the prelude also contains `Pointer` and `CString`. It is used like any namespace:
 
-```fa planned
+```fa
 use { Channel, Mutex } = std.concurrency
 ```
 

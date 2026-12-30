@@ -212,13 +212,12 @@ A `Task`, a type declaring `destroy` (a resource), and every composite owning on
 | `WorkerPool<Worker>` | unique; `shutdown()` or scope exit ends its pool |
 | `std.net.TcpListener` | unique; `close()` or destruction ends the listener |
 | `std.net.TcpStream` | unique; `close()` or destruction ends the socket |
-| `Guard<Value>` returned by Mutex locking | unique; destruction ends the lock acquisition |
 | `Subscription` | unique; `stop()` or scope exit ends the subscription |
-| `Mutex<Value>`, `Channel<Value>`, `AtomicInteger`, `AtomicBoolean` | shared synchronization handles; copies retain the same identity |
+| `Mutex<Value>`, `Channel<Value>`, `AtomicInteger`, `AtomicBoolean` | shared; a copy designates the same contents, which end with the last handle |
 
 Any further built-in lifetime owner, including a library server resource with close/stop/dispose, follows the unique rule; the explicit synchronization handles retain their sharing contract. A method name alone does not make an ordinary user type unique: its `destroy` does. Foreign `Pointer` and `CString` are addresses, not automatic allocation owners; foreign code wraps an owned C lifetime in a resource with `destroy`.
 
-To make a unique handle available to several users, put its one owner behind a common Mutex or communicate through a Channel to the task that owns it. Copying the handle itself cannot create another owner.
+A shared value can't hold a unique one (`CONC021`): nothing would tell when it ends. To make a resource available to several tasks, give it to one task, which receives the requests of the others through a `Channel`, or keep it in a scope that outlives the tasks that use it.
 
 ```fa
 let task = start do { 42 }
@@ -259,12 +258,12 @@ An implicit function adapter cannot copy a resource result into a plain data res
 
 ### Shared handles
 
-`Mutex`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An object, tuple, optional or union containing only ordinary values and these handles has ordinary value semantics: its data copies as values and its handles keep their identity. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Sharing a handle does not authorize an unprotected borrow of its payload.
+`Mutex`, `AtomicInteger`, `AtomicBoolean` and `Channel` handles share identity: assignment or `copy` gives access to the same state. An object, tuple, optional or union containing only ordinary values and these handles has ordinary value semantics: its data copies as values and its handles keep their identity. An explicit copy of a composite containing both a handle and a structure duplicates its owned data independently and retains the handle; keeping both composites requires `copy`. Only the methods of a shared value reach its contents.
 
-```fa planned
+```fa
 use { Mutex } = std.concurrency
-mutable mutex = Mutex { value = 1 }
-mutable same = mutex
+let mutex = Mutex { value = 1 }
+let same = mutex
 -- Both names designate the same protected value.
 ```
 
@@ -399,7 +398,7 @@ function reader = (input: Array<Integer>): Reader => {
 console.log(reader([1, 2])())
 ```
 
-Across workers, use an independent copy, a common `Mutex`, or a proven exclusive transfer invalidating the source and all its aliases. An unprotected alias or a value borrowed from `Guard.value` cannot escape its protection. A Task never crosses a worker boundary, including inside another value. See [thread safety](/advanced/concurrency#thread-safety-and-synchronization).
+Across workers, use an independent copy, a common `Mutex`, or a proven exclusive transfer invalidating the source and all its aliases. An unprotected alias or a value borrowed from `Guard.value` cannot escape its protection. A Task never crosses a worker boundary, including inside another value. See [shared values](/advanced/concurrency#shared-values).
 
 ## Diagnostics and fixes
 

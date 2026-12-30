@@ -115,6 +115,7 @@ The word `live`, as in `live items: Array<Int53>`, is `followed` for a place tha
 | Task | `Task<String>`, `Task<Void throws Check.Failed>` | The only handle of a [started call](#35-tasks), with the result and the error type of its function |
 | Observer | `Observer` | The only handle of a [derived value or a `watch` block](#36-reactivity) |
 | Source | `Source` | A handle on [who depends on a place](#36-reactivity) |
+| Cell | `Cell<Int53>`, `Cell<{ count: Int53 }>` | A counted handle on contents that all its copies share |
 | Tagged | `Shape.Point`, `Shape.Labelled(String)`, `Shape.Circle({ radius: Float64 })` | One named union member, with its data if any |
 | Transparent tag | `Greeting.Hello(= String)` | A distinct alternative whose printed form is its data |
 | Union | `Int53 \| String`, `Float64 \| { x: Int53 } \| None`, `Int53?` | The values of any one alternative |
@@ -153,6 +154,8 @@ A **function type** describes a call after capture. Its parameters with their ty
 
 A **task type** must match exactly on a store too. A handle moves and is never copied. A task has no equality. It prints as `<Task>`, in another value only. An **observer** follows the same rules and prints as `<Subscription>`.
 
+A **cell** holds what several names [share](threads.md). `record(x)` into a cell creates the contents and their first handle, and a copy of a cell is one more handle. The path `cell[contents]` goes [through the handle](../conformance/ir/level-7/cells.ir), so a store or a loan below it changes what every handle reads. The contents end with the last handle. Cells match exactly on a store, have no equality, and print as `<shared>`, in another value only. A move can't take a part of the contents, and a union that holds a cell has `None` as its only other alternative.
+
 A **pointer** is an [address in the memory of C](foreign-code.md), written `Pointer`. It is a scalar: a store copies it, and nothing destroys what it designates. It has an equality but no order, and prints as `<pointer>`, in another value only. A union that holds one has `None` as its only other alternative.
 
 A **source** can have several handles, which `source(path)` and `copy` make. It stands in a local, a parameter, a module value or a closure, beside the place that it follows, and is never a part of a record, a collection or a member. So a copy, a move or a comparison of a value never meets one. A source has no equality and is never printed.
@@ -179,9 +182,10 @@ A **union** has at least two alternatives, one per kind in the following order. 
 10. A task
 11. An observer
 12. A source
-13. An object
-14. Tagged alternatives in lexicographic order of their full tags
-15. `None`
+13. A cell
+14. An object
+15. Tagged alternatives in lexicographic order of their full tags
+16. `None`
 
 Both numeric kinds can coexist, as in [`Int53 | BigInt` and `Float64 | UInt64`](../conformance/ir/level-1/numeric-kinds.ir). The runtime representation selects the alternative. With [two fixed integer ranges](../packages/ir/tests/programs/integer-representations.ir), a store of a typed integer preserves its kind. A bare integer constant takes the ordinary kind within `Int53` and the wide kind beyond, unless only the other kind holds it. A constant ending in `n` is a `BigInt`.
 
@@ -544,7 +548,9 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | First failure | `call task.first_failed(tasks)` | A place holding an array of tasks | Waits for one of them to fail or to be cancelled. Gives the position of the first one, or -1 once all have succeeded. |
 | Begin | `call task.begin(t)` | A task place | Gives its turn at once to a task that stands in a [queue](#turns): one that has just started runs to its first wait, inside the current turn |
 | Yield | `call task.yield()` | None | Lets the other tasks that are ready run |
-| Park | `call task.park()` | None | Waits until a [cancellation](#cancellation), for a task that keeps values alive |
+| Ticket | `call task.ticket()` | None | Gives the number of the next wait of this task, which no other wait has |
+| Park | `call task.park(ticket)` | A ticket of the task that runs | Waits until a wake with this ticket, or a [cancellation](#cancellation) |
+| Wake | `call task.wake(ticket)` | A ticket | Makes the task that waits with it [ready](#turns). Does nothing when no task does |
 | Turn | `call task.turn()` | None | Does it when the turn has lasted too long |
 | Closing | `call task.is_closing()` | None | Whether the [drain](#the-end-of-a-program) of the entry has ended |
 | Sleep | `call time.sleep(ms)`, `block time.sleep(ms)` | An integer | Waits for this number of milliseconds, zero when it is negative |
@@ -616,7 +622,7 @@ source_path = "(" place { "," ( string | "length" | "items" | "item" "(" operand
 start      = "start" function_name "(" [ operand { "," operand } ] ")" [ "finalize" function_name ]
 overflow   = "or" ( "stop" string location | "wrap" | "saturate" | "none" | "round" )
 location   = "at" [ string ] number ":" number
-place      = name { "." field_name | "[" ( index | "byte:" index | tag ) "]" | shared
+place      = name { "." field_name | "[" ( index | "byte:" index | "contents" | tag ) "]" | shared
                   | "[view:" index ":" index "]"
                   | "[as:array]" | "[as:set]" | "[as:map]" }
 index      = integer | [ "@" ] name
@@ -629,7 +635,7 @@ item       = place | "spread" "(" place ")"
 float      = integer "." number [ exponent ] | integer exponent | "NaN" | "Infinity" | "-Infinity"
 exponent   = "e" [ "+" | "-" ] number
 type       = alternative { "|" alternative }
-alternative = ( named_type | enumeration | flags | array_type | table_type | function_type | task_type | record_type | tuple_type | tagged
+alternative = ( named_type | enumeration | flags | array_type | table_type | function_type | task_type | cell_type | record_type | tuple_type | tagged
               | recursive | selection ) { "?" }
 recursive  = "Rec" "<" number ">"
 selection  = ( "Selection" | "OptionalSelection" ) "<" type "," type ">"
@@ -643,6 +649,7 @@ array_type = ( "Array" | "GrowingArray" | "Pool" ) "<" type ">" | "InlineArray" 
 table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
 function_type = "Function" "<" [ "async" ] "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
 task_type  = "Task" "<" type [ "throws" type ] ">"
+cell_type  = "Cell" "<" type ">"
 input_type = [ mode ] [ "followed" ] type
 record_type = "{" [ field { "," field } ] "}"
 tuple_type = "(" type { "," type } ")"
@@ -658,7 +665,8 @@ callee     = function_name | "@" name | "console.log" | "console.error"
            | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
            | "array.reverse" | "array.sort" | "array.swap" | "pool.add"
            | "task.wait" | "task.is_cancelled" | "task.result" | "task.cancel" | "task.first"
-           | "task.first_failed" | "task.begin" | "task.yield" | "task.park" | "task.turn" | "task.is_closing" | "time.sleep"
+           | "task.first_failed" | "task.begin" | "task.yield" | "task.ticket" | "task.park" | "task.wake"
+           | "task.turn" | "task.is_closing" | "time.sleep"
            | "observer.watch" | "observer.derive" | "observer.refresh" | "observer.end"
 ```
 
@@ -782,7 +790,7 @@ Every engine gives the turns in the same order, so a program without a clock pri
 2. A task that yields goes to the end of the **yielded** queue.
 3. A sleep ends at the time of its call plus its duration. Before each turn, the tasks whose sleep has ended become ready, by end time then by order of the calls.
 4. The next turn goes to the first ready task. It goes to the first yielded task when none is ready, or once 16 ready turns in a row [have passed while a task stood in the yielded queue](../conformance/ir/level-5/yielded-share.ir).
-5. When no task is ready or yielded, the thread sleeps until the first end time. A task can only wait for a task that it owns. It can take its own handle [from a module value](../packages/interpreter/tests/programs/a-task-that-waits-for-itself-is-left.ir): it then never ends, and no engine destroys what it holds. When all of them wait for [one that is parked](../conformance/ir/level-6/park.ir), nothing can wake them: `stop: every task waits, and nothing can wake one`, with the status 101.
+5. When no task is ready or yielded, the thread sleeps until the first end time. A task can only wait for a task that it owns. It can take its own handle [from a module value](../packages/interpreter/tests/programs/a-task-that-waits-for-itself-is-left.ir): it then never ends, and no engine destroys what it holds. When all of them wait and [none can wake a ticket](../conformance/ir/level-6/park.ir), nothing can go on: `stop: every task waits, and nothing can wake one`, with the status 101.
 
 The end of a task makes the task that waits for it ready. A task keeps the way it ended, and its rank among the ends, after its outcome is taken or cancelled. A handle has one owner, so there is one such task at most. `task.first` and `task.first_failed` wait once for the whole array, and only the end that decides their answer makes them ready.
 

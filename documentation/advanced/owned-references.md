@@ -157,7 +157,8 @@ remove("ana")
 
 An invalidation targets every reference that **may** designate the invalidated element, and so does a mutation for the references into the mutated value. Two references are known to be distinct when the compiler can prove it, with a fixed set of facts: their keys or indices are known and different (exact values, integer ranges that don't intersect, or the same immutable value with different offsets, like `index` and `index + 1`), or one of them was returned by a call to `add` made after the other one existed. See [may designate](/advanced/reference-checking#may-designate) for the exact rules.
 
-```fa planned
+```fa
+type Person = { name: String }
 mutable people: Pool<Person> = []
 
 use ana = people.add({ name = "Ana" })
@@ -169,7 +170,7 @@ console.log(ana.name) -- fine: `bao` was returned by an `add` made after `ana` e
 use someone = people.find((person) => person.name == "Cleo")
 if someone is not none {
 	people.delete(someone)
-	console.log(ana.name) -- error: `ana` was invalidated by `people.delete`: `someone` may be `ana`
+	console.log(ana.name) -- error: REF001, `someone` may be `ana`
 }
 ```
 
@@ -196,7 +197,8 @@ console.log(someone.name) -- "Bao"
 
 When the element may be gone, declare the reference again with a lookup that returns an [optional](/values/optionals), then check the optional:
 
-```fa planned
+```fa
+type Person = { name: String, age: Integer }
 mutable people: Pool<Person> = []
 
 use ana = people.add({ name = "Ana", age = 31 })
@@ -204,7 +206,7 @@ people.add({ name = "Bao", age = 12 })
 
 people.deleteWhere((person) => person.age < 18) -- `mutates people`: invalidates every reference into it
 
-console.log(ana.name) -- error: `ana` was invalidated by `people.deleteWhere`: declare it again with `use ana = ...`
+console.log(ana.name) -- error: REF001, declare it again with `use ana = ...`
 
 use ana = people.find((person) => person.name == "Ana") -- type: `(Person in people)?`
 
@@ -230,7 +232,8 @@ function remove = (loser: String) => {
 
 A reference declared with [`mutable use`](/values/declaring-values#changing-what-a-reference-designates) is not declared again: it is moved with `reuse`, which makes it valid again.
 
-```fa planned
+```fa
+type Person = { name: String }
 mutable people: Pool<Person> = []
 
 mutable use current = people.add({ name = "Ana" })
@@ -244,17 +247,20 @@ After a condition or a loop that may move it, the compiler considers that a `mut
 
 A reference invalidated in one branch only is invalidated after the branches, and can be declared again there. A declaration again inside a branch or a loop body only lasts until the end of that block: to repair a reference from inside a branch or a loop, declare it with `mutable use` and move it with `reuse`.
 
-```fa planned
-mutable people: Pool<Person> = []
+```fa
+type Person = { name: String }
+function leave = (leaving: Boolean) => {
+	mutable people: Pool<Person> = []
 
-use ana = people.add({ name = "Ana" })
+	use ana = people.add({ name = "Ana" })
 
-if leaving {
-	people.delete(ana)
+	if leaving {
+		people.delete(ana)
+	}
+
+	console.log(ana.name) -- error: REF002, `ana` may have been invalidated
+	use ana = people.find((person) => person.name == "Ana") -- declared again
 }
-
-console.log(ana.name) -- error: `ana` may have been invalidated by `people.delete`
-use ana = people.find((person) => person.name == "Ana") -- fine: declared again
 ```
 
 See [control flow](/advanced/reference-checking#control-flow) for the exact rules, including loops.

@@ -1,9 +1,5 @@
 # Pools
 
-:::note
-Pools and growing pools are planned for level 7. This page describes their intended semantics and costs. For an indexed collection available today, use an [array](/collections/arrays).
-:::
-
 Like every collection, this type moves at a proven last use. Keeping both owners requires `copy value`. Storing its elements follows their own ownership category, and borrowing an element never copies it. See [structures](/advanced/memory-management#structures).
 
 A `Pool` stores unordered values with no uniqueness constraint. It is the collection to reach for when you need many objects to live somewhere and stay referenceable.
@@ -12,7 +8,9 @@ A `Pool` stores unordered values with no uniqueness constraint. It is the collec
 
 Insertion is fast, and stored objects keep a **stable address** even as the pool grows (see [how it works](#how-it-works)).
 
-```fa planned
+```fa
+type Human = { name: String, age: Integer }
+
 mutable pool: Pool<Human> = []
 
 use john = pool.add({ name = "John", age = 20 })
@@ -26,13 +24,13 @@ for human in pool {
 
 `add` returns a **reference** to the stored value. Bind it with `use` to reach the object later. A `let` binding would copy the value, and modifying the copy would leave the pool untouched.
 
-```fa planned
+```fa
 john.age += 1 -- modifies the Human stored in the pool
 ```
 
 An object literal given to `add` is built **directly in the pool** without first copying a temporary. Keep the reference with `use`.
 
-```fa planned
+```fa
 type Point = { x: Integer, y: Integer }
 
 mutable points: Pool<Point> = []
@@ -43,7 +41,7 @@ point.x += 1 -- modifies the stored point
 
 With `let`, the point is built in the pool, then copied out of it.
 
-```fa planned
+```fa
 let point = points.add({ x = 3, y = 4 }) -- an independent copy
 ```
 
@@ -51,15 +49,22 @@ A value with more fields than the element type is copied into the pool, and its 
 
 Storage can be planned with `from(source, capacity = n)`, the read-only `capacity` property and `reserve(additional)`. See [capacity and reservation](/collections/arrays#capacity-and-reservation) for the shared rules and effects.
 
+A pool has the [callback methods](/collections/arrays#callback-arguments) of an array, without the index: `map`, `filter`, `reduce`, `find`, `some`, `every` and `keyedBy`. `map` and `filter` give an `Array`. `includes`, `sum`, `isEmpty` and `values` work as for the other collections. `pool[0]`, `get`, `indexOf` and the methods that order the items don't exist, since an element has no position.
+
 ## Removing
 
 Remove a value with `delete`, passing a reference to it.
 
-```fa planned
+```fa
+type Human = { name: String }
+mutable pool: Pool<Human> = []
+use john = pool.add({ name = "John" })
+use jane = pool.add({ name = "Jane" })
+
 pool.delete(john)
 
-console.log(john.name) -- error, deletion invalidated john
 console.log(jane.name) -- jane is another element
+console.log(john.name) -- error: REF001
 ```
 
 `delete` returns nothing. `take(element)` removes the element the same way and returns it.
@@ -68,30 +73,57 @@ Deleting a value leaves the others in place. `delete(element)` declares `invalid
 
 When the compiler can't prove that a reference designates another element, it is invalidated too, and must be declared again before it is used.
 
-```fa planned
+```fa
+type Human = { name: String, age: Integer }
+mutable pool: Pool<Human> = []
+use jane = pool.add({ name = "Jane", age = 31 })
 use someone = pool.find((human) => human.age > 30) -- `(Human in pool)?`
 
 if someone is not none {
 	pool.delete(someone)
-	console.log(jane.name) -- error, someone may have been jane
+	console.log(jane.name) -- error: REF001
 }
 
 use jane = pool.find((human) => human.name == "Jane") -- declared again
 ```
 
-References stored in fields are [relations](/advanced/relations), cleaned up when their target is deleted. This cleanup writes the objects that pointed at the deleted one, and counts as an effect of `delete` (see [reference checking](/advanced/reference-checking#relations)).
+`someone` may have been `jane`.
 
 Removing values during a loop over the pool is a compile error, because it would invalidate the iteration. Use `deleteWhere` to select items for removal.
 
-```fa planned
+```fa
+type Human = { name: String }
+mutable pool: Pool<Human> = [{ name = "John" }, { name = "Jane" }]
+
 pool.deleteWhere((human) => human.name == "John")
+console.log(pool.size) -- 1
 ```
+
+A function that removes an element receives the pool and a reference to the element.
+
+```fa
+type Human = { name: String }
+
+function dismiss = (humans: Pool<Human>, human: Human in humans)
+	invalidates human
+=> {
+	console.log("goodbye", human.name)
+	humans.delete(human)
+}
+
+mutable humans: Pool<Human> = []
+use john = humans.add({ name = "John" })
+dismiss(humans, john)
+console.log(humans.size) -- 0
+```
+
+`delete` and `take` need a whole element: a field of one is refused, and so is a parameter whose type can also be a part of an element, as `Tree in trees` when a `Tree` holds a `Pool<Tree>` (`REF020`). A local function can't pass on a reference that it takes from the code around it: it looks for the element again, or receives the collection and the element as parameters.
 
 ## Stable references
 
 References into a pool survive insertions.
 
-```fa planned
+```fa
 mutable pool: Pool<Human> = []
 
 use john = pool.add({ name = "John", age = 20 })
@@ -122,15 +154,15 @@ When you never delete, use a [`GrowingPool`](/collections/growing-collections). 
 
 ## How it works
 
-A pool stores its elements in **pages** of fixed size. A page is allocated when the previous ones are full, and stays in place. Consequently `add` invalidates nothing.
+A pool stores its elements in **pages**. A page is allocated when the previous ones are full, twice as large as the last one, and stays in place. Consequently `add` invalidates nothing.
 
-Each page keeps an **occupancy bitmap**, one bit per slot, which tells the live slots from the free ones.
+An **occupancy bitmap**, one bit per slot, tells the live slots from the free ones.
 
-- `add` fills a free slot when there is one, taking it from the first page that has one, and otherwise appends the element after the last one. Filling the first pages first keeps the elements packed at the start of the pool.
-- `delete` marks the slot as free, without moving anything. A page that becomes empty is released.
-- `for` walks the pages in order and reads each bitmap 64 slots at a time. A run of free slots costs almost nothing, and a page is read contiguously.
+- `add` fills the slot that was freed last, and otherwise appends the element after the last one.
+- `delete` marks the slot as free, without moving anything. The pool keeps its pages until it is destroyed, or given another value.
+- `for` walks the pages in order, skips the free slots, and reads a page contiguously.
 
-Iteration follows slot order. After a deletion, the next `add` can fill the hole.
+Iteration follows slot order. After a deletion, the next `add` fills the hole. The order is the same on every target, but it says nothing about the age of the elements.
 
 | Operation | Cost |
 | --- | --- |
@@ -165,9 +197,9 @@ A deletable Pool stores persistent references as [relations](/advanced/relations
 :::implementation
 ## Implementation details
 
-### Level 7 design
+`Pool` and `GrowingPool` have one storage in the [intermediate representation](../../design/intermediate-representation.md), and the checker alone tells them apart. The [pool design](../../design/pools.md) describes the slots, the identity of an element and what each engine does.
 
-[Pools](../../design/compiler-architecture.md#language-levels) need stable slots whose identities distinguish equal elements, including equal scalar values. The shared IR and every engine must distinguish a pool from a set and preserve the identity returned by `add` or `find` through `delete` and `take`.
-
-A paged design can share occupancy information between iteration, free-slot reuse and destruction. Evaluate potentially throwing fields before publishing a slot. Deleting a slot must clean up relation edges, release owned contents once and invalidate old borrows before the slot can be reused. Pool equality compares multiplicities independently of slot order.
+- Native code keeps its pages in the segments of a growing array, with a bitmap and a list of the free slots, both created by the first removal. A reference is an address.
+- JavaScript uses an array with holes and a list of the free slots. A reference is the element itself, or a slot when the element is a number, a text or another value without identity.
+- Equality counts the equal elements on each side, so in the worst case it takes a time that grows with the square of the size.
 :::

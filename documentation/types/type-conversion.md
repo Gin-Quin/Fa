@@ -254,7 +254,7 @@ let backToArray = Array.from(set)
 console.log(backToArray) -- [1, 2, 3]
 ```
 
-The same interface is planned for pools at level 7, with `Pool.from(array)`. See [creating collections](/collections/arrays#creating-collections).
+`Pool.from(array)` does the same for a [pool](/collections/pools). See [creating collections](/collections/arrays#creating-collections).
 
 ## Summary
 

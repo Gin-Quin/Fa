@@ -327,7 +327,7 @@ Some operations remove a precise element of a collection, or shift the following
 
 A function that can do this declares it with the `invalidates` effect:
 
-```fa planned
+```fa
 type Inventory = {
 	items: Pool<String>
 

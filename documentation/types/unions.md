@@ -65,10 +65,10 @@ The following groups share a runtime kind.
 
 - Numbers include `Integer`, smaller sized integers and their ranges, `Float`, `Float32`, `Float64`, `Percentage`, enumerations and `Fields` with at most 32 flags.
 - Big integers include `BigInt`, explicit `Int64`, `UInt64`, `Int128` and `UInt128`, and `Fields` with more than 32 flags.
-- Arrays include `Array`, `GrowingArray`, `InlineArray` and tuples. The planned `OrderedColumnar` also shares this kind.
+- Arrays include `Array`, `GrowingArray`, `InlineArray`, `Pool`, `GrowingPool` and tuples. The planned `OrderedColumnar` also shares this kind.
 - Maps share a kind with growing maps. Sets share a separate kind with growing sets.
 
-Strings, Booleans, `none`, functions, bytes, objects and other collections such as the planned `Pool` each have their own kind.
+Strings, Booleans, `none`, functions, bytes and objects each have their own kind.
 
 `Integer | Float` is ambiguous because both are numbers. So is `{ name: String } | { name: String, age: Integer }` because the first object has no required field of its own. Use a [named union](#named-unions) for these cases. If a value satisfies several object members at once, copy it into a specific member type before storing it in the union.
 

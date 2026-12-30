@@ -88,7 +88,7 @@ A collection loop binds each element in place. If the collection is immutable, i
 | A destructured element | The corresponding fields or tuple parts with the same write permissions |
 | Range | An immutable integer |
 | `String` | An immutable string containing one code point |
-| Planned `Pool` and `Columnar` | Elements, writable when the collection is mutable |
+| `Pool`, `GrowingPool` | Elements, writable when the collection is mutable |
 | [Iterator](#element-by-element-with-values) | The elements of the collection, or what the last `map` gave |
 
 A loop binding continues to name the current place even when the body updates the item by index. A `...rest` binding holds a separate value.

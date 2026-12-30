@@ -344,15 +344,15 @@ function reset = () mutates names => {
 }
 ```
 
-A module can also export a mutable value. In the planned pool example below, the file `people.fa` supplies a stable place. Assigning an empty collection through that place destroys all the old people, as `people.clear()` would.
+A module can also export a mutable value. In the example below, the file `people.fa` supplies a stable place. Assigning an empty collection through that place destroys all the old people, as `people.clear()` would.
 
-```fa planned
+```fa
 -- people.fa
 use Person = folder.Person
 export mutable: Pool<Person> = []
 ```
 
-```fa planned
+```fa
 -- In a neighboring file
 use people = folder.people
 

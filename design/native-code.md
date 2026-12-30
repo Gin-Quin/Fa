@@ -52,6 +52,7 @@ The generated text never reaches the user, except with `fa compiler llvm <file.f
 | Optional of a value that is never null: a string, a `BigInt`, a function, a task, an observer, a pointer, a `Rec<n>` | This value, or null for `none`. It has no tag. |
 | Array, `Bytes` | `{ items, length, capacity }`, with the items side by side |
 | Growing array | `{ segments, length, start }`, with the items in [segments](#growing-arrays) |
+| Pool | `{ segments, length, start, holes }`: a [growing array](#growing-arrays) whose length counts the slots, and the address of its [free slots](#pools) |
 | Set, map | An [array of entry addresses](#sets-and-maps) in insertion order and its index of hashes |
 | Function | `{ code, environment }` |
 | Task | A pointer to its [state](#tasks), in the runtime |
@@ -119,6 +120,10 @@ A [growing array](decisions.md#growingarray-keeps-stable-segments) never moves a
 The highest bit of a position gives the segment of an item. A `push` that needs a new segment leaves the previous ones as they were. A view therefore stays valid after it, with the addresses that it read.
 
 Only a `push` changes the length. The runtime adds the segments and releases them. Everything else goes through the address of an item, which generated code computes. `join` reads items side by side, so it takes a temporary array that borrows the texts.
+
+### Pools
+
+The [slots of a pool](pools.md) stand in the segments of a growing array, so an element never moves. `holes` is null until an element leaves. It then holds the list of the free slots, a bit for each slot that tells whether it is free, and the number of elements that left each slot. The runtime keeps them, and gives the slot of an address by looking for the segment that contains it.
 
 ### Sets and maps
 

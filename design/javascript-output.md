@@ -778,6 +778,10 @@ Decided by Fable on 2026-12-20.
 - **Compare and print by item type.** The [translation](#33-statements-and-values) applies field equality after a length test and field printing before joining the items. In a callback, an item and its counterpart are places, so both operations can descend through further fields and indices.
 - **Only the active items are represented.** Dynamic, growing and inline arrays all use this layout. A bound on the initialized prefix or a constant capacity comes from the checked program.
 
+### Pools
+
+A [pool](pools.md) is a JavaScript array whose index is the slot. An element that leaves is a hole of this array, so `slot in pool` tells whether a slot holds one. Two properties of the array hold the free slots and the number of elements that left each slot. They are absent until an element leaves.
+
 ### Array operations
 
 Decided by Fable on 2026-12-20.

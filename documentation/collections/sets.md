@@ -215,7 +215,7 @@ The planned expansion produces three `console.log` lines with no runtime lookup 
 ## Choosing a set
 
 - Need unique values and membership tests on primitives or small values? `Set`.
-- Need many objects with stable references? [`Pool`](/collections/pools) is planned for level 7.
+- Need many objects with stable references? [`Pool`](/collections/pools).
 - Need a fixed set of names known at compile time? A [key set](/types/fields#key-sets), written `{ ... }`.
 
 :::implementation

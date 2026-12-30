@@ -145,6 +145,7 @@ The checker registers the declarations of all supplied files, resolves aliases, 
 | `literal_parts.rs` | Intervals retained for parts of immutable literals, including nested fields and items. |
 | `tables.rs` | Set and map types, key compatibility, duplicate keys, lookups, map targets and membership facts. |
 | `table_methods.rs` | Table operations, changes in size and restrictions on growing tables. |
+| `pools.rs` | [Pools](pools.md): what adds, removes and designates an element. |
 | `callbacks.rs` | The types and effects of collection callbacks, their arguments, accumulators and result construction. |
 | `codes.rs` | The diagnostic codes, one line each. |
 
@@ -165,7 +166,7 @@ Three rules keep one problem to one diagnostic. An expression with an error has 
 | `CL024` | `sum()` on an array with nonnumeric items. | Legacy |
 | `CL025` | `sort()` or `sortInPlace()` on items with no natural order. | Legacy |
 | `CL026` | More than one collection type can receive a list literal. Specify its kind. | Level 2 |
-| `CL040` | A method can move or remove an existing item of a growing array. | Legacy |
+| `CL040` | A method can move or remove an existing item of a growing array or a growing pool. | Legacy |
 | `CL060` | The facts exclude an index or a required slice endpoint. | Legacy |
 | `CL061` | A fixed capacity must be a closed integer expression within `UInt32`. | Level 1 |
 | `CL062` | A literal exceeds its fixed capacity or a push certainly has no room. | Level 1 |
@@ -2158,6 +2159,14 @@ A [chain](../packages/checker/src/iterators.rs) starts at `values()` or `keys()`
 A method of a collection is the same traversal without steps. An item made by a `map` belongs to its round, so the end can move it. An item of the collection needs a `copy` to be kept, like in a method of the collection.
 
 The callbacks run in turn. The end of the chain therefore applies the effects of all of them, then checks the references that each one uses. A `for` does it at each round, and also joins [what was known when a step skipped the body](../packages/checker/src/statements.rs). The errors of the steps go to the `try` written before the chain, or to the code around the loop.
+
+### Pools
+
+A pool is an [array with another storage](pools.md), so most of its rules are those of arrays. The checker adds three things:
+
+- **The moments of the elements.** The references to a pool [carry the moment](../packages/checker/src/references/ages.rs) when their element was added. It stands where the index of an array item stands, so the comparison of two places is the same.
+- **The removal of an element**, [a change of its own](../packages/checker/src/access/calls.rs): it ends the references to this element and to what it holds, and no other.
+- **What a pool lacks**: an index, an order, a slice and a place in a key.
 
 ### Compile-time code
 

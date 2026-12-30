@@ -27,7 +27,7 @@ mutable buffer = Array<Integer>.from([], capacity = 1000)
 ```
 
 :::note
-Every target supports [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. Pools and columnars are planned for level 7.
+Every target supports [moves and explicit copies](/advanced/memory-management), references to items and slices, and mutation effects. For objects that keep their place, use a [pool](/collections/pools). Columnars are planned for level 7.
 :::
 
 Arrays own their storage. The native design allows immutable values in read-only data or bounded stack storage. See [memory management](/advanced/memory-management).
@@ -36,7 +36,7 @@ For a small list with a fixed maximum length, use an [InlineArray](/collections/
 
 ## Creating collections
 
-A list literal `[...]` can construct any collection, including `Array`, `Set`, `Map` and, at level 7, `Pool` and `Columnar`. Use braces `{ ... }` for objects. A declaration, parameter, result type or field can give the literal its collection type.
+A list literal `[...]` can construct any collection, including `Array`, `Set`, `Map` and `Pool`, and `Columnar` at level 7. Use braces `{ ... }` for objects. A declaration, parameter, result type or field can give the literal its collection type.
 
 ```fa
 let numbers: Set<Integer> = [1, 2, 3]

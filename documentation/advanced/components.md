@@ -247,7 +247,7 @@ The tree is reactive without being built again, and there is no virtual tree to 
 | `Array`, a range | its position: when the item at a position changes, the instance there gets the new item; the instances at the end are created and destroyed as the length changes |
 | `Map`, like the one that `keyedBy` gives | its key |
 | `Set` | its value |
-| [`Pool`](/collections/pools) | its item, wherever the others go |
+| [`Pool`](/collections/pools) | its item, wherever the others go. After `clear()` or the assignment of another pool, its place |
 
 So the rows of a list that keep a state of their own (a row being edited, an open panel), and whose items are removed or reordered, are kept in a `Pool` or in a `Map`: each row then keeps its instance.
 

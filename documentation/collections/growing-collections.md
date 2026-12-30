@@ -3,7 +3,7 @@
 A growing collection accepts new items and keeps every existing item until the whole collection is replaced or destroyed. Updates can change a stored value.
 
 :::note
-`GrowingArray`, `GrowingMap` and `GrowingSet` work today, with their references and ownership effects. Pools, columnars and stored links are planned for level 7.
+`GrowingArray`, `GrowingMap`, `GrowingSet` and `GrowingPool` work today, with their references and ownership effects. Columnars and stored links are planned for level 7.
 :::
 
 A growing collection guarantees that **any reference to an item stays valid for the lifetime of the collection**. Replacing the item invalidates references into memory the old item owned, such as a slice of a string. See [mutations](/advanced/owned-references#mutations).
@@ -30,7 +30,7 @@ They are created like any other collection, from a list literal typed by the con
 
 Growing collections omit methods that remove or relocate items. Calls to `delete`, `take`, `deleteWhere`, `pop` or `clear` are errors. `GrowingArray` also prohibits `insert`, `sortInPlace` and `reverseInPlace`.
 
-The [callback methods](/collections/arrays#callback-arguments) `map` and `filter` construct ordinary collections. Filtering a growing array, map or set produces an `Array`, `Map` or `Set` respectively. Mapping a growing map preserves its keys in a `Map`. Mapping a growing array or set produces an `Array`. So do `sort` and `reverse` on a growing array.
+The [callback methods](/collections/arrays#callback-arguments) `map` and `filter` construct ordinary collections. Filtering a growing array, map or set produces an `Array`, `Map` or `Set` respectively. Mapping a growing map preserves its keys in a `Map`. Mapping a growing array or set produces an `Array`, and so do mapping and filtering a growing pool. So do `sort` and `reverse` on a growing array.
 
 ```fa
 let scores: GrowingMap<String, Integer> = [("ana", 5), ("bao", 9)]
@@ -67,9 +67,10 @@ for (_, score) in scores {
 console.log(scores.get("ana"), scores.get("bao")) -- 6 10
 ```
 
-A growing pool will also let you keep references across insertions.
+A growing pool also lets you keep references across insertions.
 
-```fa planned
+```fa
+type Human = { name: String, age: Integer }
 mutable humans: GrowingPool<Human> = []
 
 use john = humans.add({ name = "John", age = 30 })

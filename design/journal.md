@@ -4,6 +4,25 @@
 
 Entries are grouped by date, newest first. Each test count describes the tree checked at that point. Use `just tasks list --status todo` for current work. The original review notes and experiments through 20 December remain available with `git show e971f59be:design/journal.md`.
 
+## 2026-12-30
+
+### Pools
+
+Rust formatting and Clippy passed · 1,109 tests passed
+
+This starts the fourth [step of level 7](tasks/Implement%20language%20level%207.md): [`Pool` and `GrowingPool`](../documentation/collections/pools.md), whose elements never move. A reference to an element stays valid until this element is removed, whatever happens to the others. [The design](pools.md) explains it. [The task](tasks/Store%20objects%20in%20pools.md) lists what remains: relations, links and columnars.
+
+- For the engines, a pool is an array with free slots and four more operations.
+- For the checker, the moment when an element was added stands where an array has an index. The comparison of two places is the same.
+- The rows of a component follow the elements of a pool, even when another element takes a slot in the same turn.
+
+Two reviews ran hundreds of programs. The main defects, all corrected:
+
+- A nested loop forgot what a round of the outer loop had invalidated, with arrays too.
+- Two names that had chosen between the same elements at different moments counted as one element, with arrays too.
+- A function could remove a part of an element, when a type contains itself.
+- In JavaScript, `clear()` on a pool that was lent kept its old free slots.
+
 ## 2026-12-29
 
 ### Files, HTTP and the clock

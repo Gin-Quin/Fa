@@ -1,7 +1,7 @@
 # Performance
 
 :::note
-The [current compiler](/getting-started/installation) builds optimized native executables. Profiling, columnars, pools and parallel iteration are planned.
+The [current compiler](/getting-started/installation) builds optimized native executables. Profiling, columnars and parallel iteration are planned.
 :::
 
 Fa is designed so that the straightforward version of your code is already fast. This guide covers the cases where it is not, and what to do about them.

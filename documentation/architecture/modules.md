@@ -158,15 +158,15 @@ console.log(before, visits) -- 0 1
 
 A read of `visits` sees the latest value. The earlier `let` keeps the value it read. The [module-level value](/values/declaring-values#module-level-values) lives as long as the program.
 
-The following example uses pools, planned for level 7.
+The following example exports a [pool](/collections/pools):
 
-```fa planned
+```fa
 -- people.fa
 use Person = folder.Person
 export mutable: Pool<Person> = []
 ```
 
-```fa planned
+```fa
 use people = folder.people
 
 function addAna = () mutates people => {
@@ -187,7 +187,7 @@ export function = (x: Integer, y: Integer) => x + y
 
 `export async function` declares an [asynchronous function](/advanced/concurrency).
 
-```fa planned
+```fa
 use { HttpError } = std.http
 
 export async function = (url: String): String throws HttpError => {
@@ -345,9 +345,9 @@ export function = (n: Integer): String => {
 }
 ```
 
-The same rule applies to an anonymous `export mutable` value and a type that refers to itself. These examples also use pools, planned for level 7.
+The same rule applies to an anonymous `export mutable` value and a type that refers to itself.
 
-```fa planned
+```fa
 -- in "people.fa"
 use Person = folder.Person
 export mutable: Pool<Person> = []
@@ -453,7 +453,7 @@ export namespace = {
 
 Every file sees the **prelude**, the names the compiler provides. It comes last in [name lookup](#name-lookup).
 
-This table describes the full language. Pools, columnars and foreign types arrive at level 7. Of the `std` APIs below, `std.time.sleep`, `std.ui`, `std.html`, `std.plainText` and the static namespaces are available.
+This table describes the full language. Columnars arrive at level 7. Every `std` API below is available, except `std.concurrency`.
 
 | Kind | Names |
 | --- | --- |
@@ -583,7 +583,7 @@ The compiler infers the `mutates` and `invalidates` effects of the entry functio
 
 An `async` entry function can use `await`.
 
-```fa planned
+```fa
 -- application/main.fa
 use { HttpError } = std.http
 

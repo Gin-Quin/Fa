@@ -91,7 +91,7 @@ The type that decides the owning edges is the type of the path as the callee dec
 
 ### What a body may do
 
-A function with a block body or an explicit [`ensures`](/functions/contracts#writing-a-contract) must declare effects covering every effect of the body. Other expression bodies infer them. A declared path covers the paths below it; `[..]` covers every index and key; a declared effect covers its implied effects (see [relations](#relations)). Effects on the function's own local values are not effects of the function.
+A function with a block body or an explicit [`ensures`](/functions/contracts#writing-a-contract) must declare effects covering every effect of the body. Other expression bodies infer them. A declared path covers the paths below it; `[..]` covers every index and key; a declared effect covers its implied effects (see [relations](#relations)). Effects on the function's own local values are not effects of the function. Neither are the changes of an element that the body itself adds to a pool, since nothing else designates it yet: its removal only `mutates pool.size`.
 
 Every declared `mutates` path must also cover an effect that the body actually performs. Declaring an unused mutation is an error, including on a single-expression body or a function with an explicit function type. The covering rules still allow `mutates player` for a body that writes `player.score`.
 
@@ -118,7 +118,9 @@ Two places **may designate** the same place unless the checker proves them disti
 
 These are the only rules for proving distinct identities. [Contracts](/functions/contracts) supply ranges and exact values to them. An ordering between two different symbols alone does not establish distinct identities here. A guarantee about a value never restores an invalidated reference.
 
-**Fresh references** are returned by the built-in `add` of `Pool`, `GrowingPool`, `Columnar` and `GrowingColumnar`, and by a function whose every returned reference provably comes from such an `add` in its body, or from another function that returns fresh references. Freshness is inferred, and is part of the function's interface, like its inferred effects. A call through a function value never returns a fresh reference.
+**Fresh references** are returned by the built-in `add` of `Pool`, `GrowingPool`, `Columnar` and `GrowingColumnar`, and by a function whose every returned reference provably comes from such an `add` in its body, or from another function that returns fresh references. Freshness is inferred, and is part of the function's interface, like its inferred effects. A call through a function value never returns a fresh reference. An element that one round of a loop added is not fresh for the next rounds, which only know that it was there before they started.
+
+A reference to a whole element is needed to remove it from a pool: `delete(element)`, `take(element)` and a call that `invalidates element` refuse a place inside the element, and a parameter `element: T in c` when a `T` can hold another `T` (`REF020`). They also refuse a reference that a local function takes from the code around it, as does an argument typed `T in c`: the function finds the element again, or receives the collection and the element.
 
 Other identity facts don't cross a user function: a reference returned by `pick(people, 2)` has an unknown index. Built-in operations keep them: `getOrInsert(key)` returns a reference whose key is the identity of `key`.
 
@@ -299,7 +301,7 @@ numbers.push(first) -- valid: `first` is a copy
 
 Two overlaps are allowed, because the callee's signature declares them, so the callee checks its body knowing them:
 
-- the argument of a parameter typed `T in p` is inside the argument of `p` (`people.delete(ana)`, `list.remove(node)`);
+- the argument of a parameter typed `T in p` is inside the argument of `p`, or inside the module-level value `p` (`people.delete(ana)`, `list.remove(node)`);
 - an implied effect on `C[..].f` overlaps the argument of a parameter typed `T in C`: [`befriend(ana, bao)`](/advanced/relations#effects), with two parameters typed `Person in people`, writes the reverse sides of `people[..]`.
 
 The declared effects are still checked: `befriend` declares `mutates person.bestFriend`, so `befriend(ana, ana)`, or `befriend(ana, someone)` where `someone` may be `ana`, is an error.
@@ -477,7 +479,8 @@ function example = (
 
 ### A reference found before an `add`
 
-```fa planned
+```fa
+type Person = { name: String }
 mutable pool: Pool<Person> = []
 pool.add(Person { name = "Ana" })
 
@@ -486,11 +489,11 @@ use added = pool.add(Person { name = "Bao" })          -- fresh
 
 if found is not none {
 	pool.delete(found)
-	console.log(added.name) -- valid: `added` is distinct from every reference that existed before its `add`
+	console.log(added.name) -- valid: `added` is distinct from `found`
 }
 ```
 
-A reference found after the `add` may designate the added element: deleting it invalidates `added`.
+`added` is distinct from every reference that existed before its `add`. A reference found after the `add` may designate the added element: deleting it invalidates `added`.
 
 ### A function that returns a reference into its parameter
 
@@ -515,13 +518,15 @@ console.log(chosen.name) -- error, `delete` may have moved `chosen`
 
 ### A callback that reads a reference into the mutated collection
 
-```fa planned
+```fa
+type Person = { name: String, age: Integer }
 mutable people: Pool<Person> = []
 use ana = people.add(Person { name = "Ana", age = 31 })
-
-people.deleteWhere((person) => person.age < ana.age) -- error: the callback captures `ana`, a reference into `people`, which `deleteWhere` mutates
-
 let limit = ana.age
+
+-- The callback captures `ana`, a reference into `people`,
+-- which `deleteWhere` changes.
+people.deleteWhere((person) => person.age < ana.age) -- error: REF013
 people.deleteWhere((person) => person.age < limit) -- valid: `limit` is a copy
 ```
 
@@ -543,16 +548,20 @@ In `LinkedList.remove` (see [relations](/advanced/relations#example-a-linked-lis
 
 ### Invalidated in one branch only
 
-```fa planned
-mutable people: Pool<Person> = []
-use ana = people.add(Person { name = "Ana" })
+```fa
+type Person = { name: String }
+function leave = (leaving: Boolean) => {
+	mutable people: Pool<Person> = []
+	use ana = people.add(Person { name = "Ana" })
 
-if leaving {
-	people.delete(ana)
+	if leaving {
+		people.delete(ana)
+	}
+
+	console.log(ana.name) -- error: REF002, `ana` may have been invalidated
+	-- It may be invalidated, so it can be declared again.
+	use ana = people.find((person) => person.name == "Ana")
 }
-
-console.log(ana.name) -- error: `ana` may have been invalidated by `people.delete`
-use ana = people.find((person) => person.name == "Ana") -- valid: `ana` may be invalidated, so it can be declared again
 ```
 
 ## Link containment

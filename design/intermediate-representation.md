@@ -107,6 +107,7 @@ The word `live`, as in `live items: Array<Int53>`, is `followed` for a place tha
 | Array | `Array<Int53>`, `Array<{ x: Int53 }?>`, `Array<Array<String>>` | Any number of values of one item type, in order |
 | Growing array | `GrowingArray<Int53>` | An array that only gains items, at its end. No item ever moves |
 | Inline array | `InlineArray<Int53, 4>` | An array of at most this many items. A new last item moves no other one |
+| Pool | `Pool<Int53>` | An array that frees the slot of an item it loses. No other item moves |
 | Set | `Set<String>` | Unique items in insertion order |
 | Map | `Map<String, Int53>` | Key and value pairs in insertion order, one pair per key |
 | Function | `Function<(Int53, String): Boolean throws Check.Failed>` | A callable with these remaining parameters, result and optional error type |
@@ -142,7 +143,9 @@ An object accepts another when each expected field finds a field of the same nam
 
 An **array** accepts another array when its item type accepts the source item type by the field rule. The item type can be any type with values, including a union. A tuple and an array share a kind but neither accepts the other.
 
-The **storage** of an array (`Array`, `GrowingArray` or `InlineArray`) decides which changes leave its items in their places, and so which references survive them. It gives no kind of its own. A [store](../packages/ir/tests/programs/array-storages.ir) copies or moves the items into the storage of its destination. A borrowed argument stays where it stands, so it keeps its storage at every depth.
+The **storage** of an array (`Array`, `GrowingArray`, `InlineArray` or `Pool`) decides which changes leave its items in their places, and so which references survive them. It gives no kind of its own. A [store](../packages/ir/tests/programs/array-storages.ir) copies or moves the items into the storage of its destination. A borrowed argument stays where it stands, so it keeps its storage at every depth.
+
+A [pool](pools.md) has **slots**: its indices are those of its slots, and a slot can be free. A place never designates a free slot. Its items have no order, so an array goes into a pool and never the reverse, a pool never equals an array, and no key of a table contains one. An array goes in with its first item in the first slot. A copy of a pool keeps the free slots.
 
 A **table** is a set or a map. Its item type is the element type for a set and the tuple `(K, V)` for a map. Its key is the whole element or the first tuple item, respectively. Table stores require identical table types. Every key must support equality.
 
@@ -307,8 +310,11 @@ A value is one operation. It is the right side of a declaration or of an assignm
 | Closure | `closure plus(base)` | A function identifier and the operands for a prefix of its parameters | The function with those values bound |
 | Array or table | `array(a, b)`, `array()` | Zero or more operands fitting the destination item type | A new array, set or map |
 | Key lookup | `key_index(scores, name)` | A set or map and a key | The zero-based position or `-1` if absent |
+| Live slot | `is_live(pool, slot)` | A pool and an integer below its `walk` | Whether the slot holds an item |
+| Slot | `slot_of(pool, pool[slot])` | A pool, and the place of one of its items | The slot of this item |
+| Departures | `departures(pool, slot)` | A pool and an integer below its `walk` | How many items have left the slot, so `(slot, departures)` identifies an item for as long as the pool exists |
 | Length | `length(items)`, `length(text)` | A plain array, table, byte sequence or string | `Integer<0, 281474976710656>` for the number of items, bytes or code units |
-| Bound, walk | `bound(items)`, `walk(items)` | The same | The same number, read [to test an index or to go over the items](#36-reactivity) |
+| Bound, walk | `bound(items)`, `walk(items)` | The same | The same number, read [to test an index or to go over the items](#36-reactivity). The `walk` of a pool counts its free slots too |
 | Slice | `slice(items, start, end)`, `slice(text, start, end)` | A plain array, byte sequence or string and two integers with `0 <= start <= end <= length` | A value of the same type with the items, bytes or UTF-16 units from `start` up to but excluding `end` |
 | To bytes | `to_bytes(items)` | An array of bytes | `Bytes` |
 | Filled bytes | `filled_bytes(count, value)` | A nonnegative length and a byte | `Bytes` |
@@ -521,8 +527,9 @@ A direct call names a function of the program or a **built-in**. An indirect cal
 | Table put | `call table.put(items, item)` | A set or map place and an item | Inserts or replaces as in construction. Returns `true` only for a new key. |
 | Table take | `call table.take(items, index)` | A set or map place and a valid integer position | Removes and returns that item, shifting later items down. |
 | Array push | `call array.push(items, value)` | An array place and an item | Appends the item and returns `Void` |
+| Pool add | `call pool.add(pool, value)` | A pool place and an item | Puts the item in the slot freed last, or in a new one, and returns the slot |
 | Array insert | `call array.insert(items, index, value)` | An array place, an integer from zero through the length and an item | Inserts the item at the index, shifting later items up, and returns `Void` |
-| Array delete | `call array.delete(items, index)` | An array place and an integer index below the length and at least zero | Removes the item, shifting later items down, and returns `Void` |
+| Array delete | `call array.delete(items, index)` | An array place and an integer index below the length and at least zero | Removes the item, shifting later items down, and returns `Void`. A pool frees the slot instead |
 | Array take | `call array.take(items, index)` | As for `delete` | Removes the item as `delete` does and returns it with the item type |
 | Array pop | `call array.pop(items)` | An array place | Removes and returns the last item, or gives `none` when empty. The result adds `None` to the item type unless already present. |
 | Array exchange | `call array.swap(items, i, j)` | An array place and two valid indices | Exchanges two items, which may be the same, without a copy and returns `Void` |
@@ -592,6 +599,7 @@ value      = operand
            | "closure" function_name "(" [ operand { "," operand } ] ")"
            | "select" "(" place "," reference ")" | "absent" "(" ")"
            | "key_index" "(" operand "," operand ")"
+           | ( "is_live" | "slot_of" | "departures" ) "(" operand "," operand ")"
            | "is" "(" operand "," type ")"
            | "tag" "(" tag [ "," operand ] ")"
            | "array" "(" [ operand { "," operand } ] ")"
@@ -631,7 +639,7 @@ enumeration = "Enum" "{" [ identifier { "," identifier } | pinned { "," pinned }
 pinned     = identifier "=" integer
 flags      = "Fields" "{" [ flag_path { "," flag_path } ] "}"
 flag_path  = identifier { "." identifier }
-array_type = ( "Array" | "GrowingArray" ) "<" type ">" | "InlineArray" "<" type "," integer ">"
+array_type = ( "Array" | "GrowingArray" | "Pool" ) "<" type ">" | "InlineArray" "<" type "," integer ">"
 table_type = "Set" "<" type ">" | "Map" "<" type "," type ">"
 function_type = "Function" "<" [ "async" ] "(" [ input_type { "," input_type } ] ")" ":" type [ "throws" type ] ">"
 task_type  = "Task" "<" type [ "throws" type ] ">"
@@ -648,7 +656,7 @@ label      = "@" number
 callee     = function_name | "@" name | "console.log" | "console.error"
            | "table.put" | "table.take"
            | "array.push" | "array.insert" | "array.delete" | "array.take" | "array.pop"
-           | "array.reverse" | "array.sort" | "array.swap"
+           | "array.reverse" | "array.sort" | "array.swap" | "pool.add"
            | "task.wait" | "task.is_cancelled" | "task.result" | "task.cancel" | "task.first"
            | "task.first_failed" | "task.begin" | "task.yield" | "task.park" | "task.turn" | "task.is_closing" | "time.sleep"
            | "observer.watch" | "observer.derive" | "observer.refresh" | "observer.end"
@@ -899,12 +907,12 @@ The validator checks a program before any engine reads it. It reports every brok
 | `DeclaredInOrder` | declares each local that is not a parameter exactly once, in the order of the locals of the function, and declares no parameter. |
 | `UsedInScope` | reads and assigns a local, its fields or items only after its declaration, inside the block that declares it. The `error` of a `do … catch` is declared at the start of its handler. |
 | `AssignedBeforeRead` | reads a local only when it holds a value on every incoming path. A move or drop consumes a binding and any references into it. A field moved on one path is missing after the paths meet, and its siblings stay readable. A handler retains only entry assignments still live at every failure. Loop entries include back edges and `continue` paths until no further assignment is lost. |
-| `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor do `Float32` and `Float64`. A float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array, byte sequence or string. `length` also accepts a table, and `bound` and `walk` follow it. A path starts at a place of type `Source` or `Source?`, and an `item` is an integer or a string. `key_index` requires a table and a compatible key. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, tables, functions, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
+| `OperandTypes` | gives `assertion_failed` one or two operands. It gives each operation operands of the types its row of [values](#25-values) allows. Integers and floats never mix, nor do `Float32` and `Float64`. A float constant beside a `Float32` place, or alone in an operation whose destination is a `Float32`, is a `Float32` when it is a binary32 value. The type in `is` must be an exact alternative of the union operand. Equality checks every shared kind. For record equality one type must accept the other under the [equality rule](#25-values). Two unrelated objects or tuples of different lengths fail this rule. Array indices and slice bounds require integers. `slice` and `length` accept a plain array, byte sequence or string. `length` also accepts a table or a pool, and `bound` and `walk` follow it. A path starts at a place of type `Source` or `Source?`, and an `item` is an integer or a string. `key_index` requires a table and a compatible key. `is_live`, `slot_of` and `departures` require a pool, and `slot_of` a place. `unit_at`, `code_unit_at` and `code_point_at` require a plain string and an integer. The validator trusts the bound of the index. Arrays and records admit `to_text` and compare by the same field rule. Arithmetic and ordering refuse arrays, tables, functions, records, tagged values and enumerations. Enumeration equality requires the same enumeration or an integer. |
 | `ResultType` | checks each store by the [rule of types](#23-types). A `slice` stores like a use of its array, byte sequence or string. A `record` requires one record shape and one argument per field, checked as for a call. An `array` requires a single array or table alternative and checks each argument against its item type. An exposed local must have the exact type of its module value. A `tag` requires a destination alternative with the given tag and exactly its data operands. A float operation (arithmetic, `negate`, `to_float`, the float functions but the two tests) requires a destination whose number alternative is its float type, never a wider one, because the engines round where the destination says. Integer arithmetic requires a plain integer destination whose bounds govern [overflow](#25-values), except that `or none` requires an optional integer destination. |
 | `OverflowOnArithmeticOnly` | writes `or stop`, `or wrap`, `or saturate`, `or none` or `or round` only on the integer arithmetic operations of [section 2.5](#25-values). |
 | `BooleanCondition` | tests a Boolean in each `if`, never a union. |
 | `KnownCallee` | names existing functions for direct calls, closures and module bindings. An indirect call requires a local of plain function type. |
-| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A growing array accepts `array.push` alone. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. An observer call requires the place of an observer, and `watch` and `derive` a moved function of their exact type. A function argument follows the [rule of types](#23-types), including an object with more fields. A borrowed one keeps the storage of its arrays. A constant must be inside its range or belong to its enumeration. |
+| `CallArguments` | gives each call the number and the types of arguments its callee takes. A closure supplies a prefix of the target parameters. An indirect call supplies the remaining arguments. Both console calls accept every type with values. An array call requires a place with an array alternative, a plain integer for each index and an item that fits as in `array`. A growing array accepts `array.push` alone. A pool accepts `array.delete`, `array.take` and `pool.add`, which no other array accepts. A table call requires a table place and either a compatible item for `put` or an integer index for `take`. An observer call requires the place of an observer, and `watch` and `derive` a moved function of their exact type. A function argument follows the [rule of types](#23-types), including an object with more fields. A borrowed one keeps the storage of its arrays. A constant must be inside its range or belong to its enumeration. |
 | `CallResult` | uses a call as a value when its callee returns a value, and as a statement when it returns `Void` or `Never`. |
 | `UniqueLabels` | gives a different label to each loop of a function. |
 | `LabelInScope` | targets with `break` and `continue` a loop that encloses them. |
@@ -1116,7 +1124,7 @@ Decided by Fable on 2026-12-20.
 - **The destination supplies the item type.** The same constructor walk feeds every operand to its slot, including zero operands for `array()`. The unary operation `length` gives an integer.
 - **Every index is proven.** A place holds positions and indices. The checker supplies signed bounds and failure paths. The interpreter verifies the selected alternative and the normalized position before entering an item.
 - **An array is a value.** The interpreter stores and meters item slots like record fields, shares the allocation and copies along a written path. A change of item type projects and verifies each item. Equality compares lengths and ordered contents. Both consoles and `to_text` use the same bracketed form and field quoting.
-- **Inline and growing arrays** are arrays with another storage, which holds the initialized items only. The checker supplies the capacity checks. `array.push` is the only array call that a growing array accepts. The interpreter and JavaScript treat every storage alike.
+- **Inline and growing arrays** are arrays with another storage, which holds the initialized items only. The checker supplies the capacity checks. `array.push` is the only array call that a growing array accepts. The interpreter and JavaScript treat these storages alike.
 
 ### Array operations
 
